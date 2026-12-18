@@ -26,6 +26,7 @@ const {
   ToolGroupManager,
   Enums: csToolsEnums,
   segmentation,
+  batch,
   PlanarFreehandContourSegmentationTool,
 } = cornerstoneTools;
 
@@ -95,13 +96,16 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 addButtonToToolbar({
   title: 'Convert contour segmentation to labelmap segmentation',
   onClick: () => {
-    const item = segmentation.get(segmentationId);
-    if (!item) return;
+    const mask = segmentation.get(segmentationId);
+    if (!mask) return;
 
     const output = renderingEngine.getViewport(viewportId2);
-    item.display.forViewport(output).setRepresentation('Labelmap');
-    cornerstoneTools.context.forViewport(output).configure({
-      scope: { exclude: [] },
+    const onOutput = mask.display.forViewport(output);
+    // Asking for a labelmap runs the conversion. Choose it before opening
+    // the eye so that the contour is never drawn here.
+    batch(() => {
+      onOutput.setRepresentation('Labelmap');
+      onOutput.resetVisibility();
     });
   },
 });
@@ -237,10 +241,10 @@ async function run() {
     .forViewport(renderingEngine.getViewport(viewportId1))
     .configure({ activeSegmentationId: segmentationId });
 
-  // Keep the output empty until the user requests a conversion.
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ scope: { exclude: [{ segmentationId }] } });
+  // The right viewport shows the same images, so it would draw the contour
+  // at once. Keep it hidden there until the user converts it.
+  const mask = segmentation.get(segmentationId);
+  mask.display.forViewport(viewport2).setVisible(false);
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

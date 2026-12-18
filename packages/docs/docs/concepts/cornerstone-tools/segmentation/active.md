@@ -27,9 +27,11 @@ const record = id && segmentation.state.getSegmentation(id);
 
 A missing or ineligible target leaves the pane without a usable selection.
 There is no fallback to another segmentation. Closing the selected mask's
-eye keeps the selection and blocks painting. Removing the mask through
-`scope.exclude` clears it. Use `left.configure({ activeSegmentationId: undefined })`
-to clear it explicitly. Use `left.restore(initial)` to restore an earlier layout.
+eye keeps the selection and blocks painting. Leaving the mask out of the
+pane with `left.scope.exclude({ segmentationId: 'liver' })` clears it, and
+`left.scope.reset({ segmentationId: 'liver' })` does not select it again.
+Use `left.configure({ activeSegmentationId: undefined })` to clear it
+explicitly. Use `left.restore(initial)` to restore an earlier layout.
 
 The [segment index](./segmentIndex.md) belongs to the segmentation. Two
 panes can edit the same selected segment at different dimension groups.

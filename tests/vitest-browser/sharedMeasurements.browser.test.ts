@@ -48,7 +48,7 @@ function register(set: string, size: number, frame = 'shared', phases = 1) {
 const share = (v: PlanarViewport) =>
   context
     .forViewport(v)
-    .configure({ scope: { annotation: { dimensionGroup: 'same' } } });
+    .scope.configure({ annotation: { dimensionGroup: 'same' } });
 const lines = (v: PlanarViewport) =>
   v.element.querySelectorAll('svg line,svg path').length;
 async function start() {

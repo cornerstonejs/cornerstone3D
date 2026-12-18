@@ -34,7 +34,9 @@ const attach =
   paletteKey +
   ' to segment colors. Rendering is automatic';
 const remove =
-  'To remove a row, remember exclusions for this presentation and use context.forViewport(viewport).configure({ scope: { exclude: [{ segmentationId }] } }). To keep the row use mask.display.forViewport(viewport).setVisible(false). Neither deletes data';
+  'To leave the mask out of one viewport use context.forViewport(viewport).scope.exclude({ segmentationId }). scope.reset({ segmentationId }) brings it back. To hide it and keep the row use mask.display.forViewport(viewport).setVisible(false). 5.x could make another mask active: choose the next target with configure({ activeSegmentationId }). Neither deletes data';
+const removeAll =
+  "5.x also emptied the segmentation state: use segmentation.removeAllSegmentations(). To keep the data, exclude the rows of view.list('segmentation') in each viewport in one batch, or close their eyes";
 const pane =
   'use context.forViewport(viewport). A viewport ID alone cannot identify its rendering engine';
 const style =
@@ -74,7 +76,7 @@ export const segmentationChanges: Record<string, string> = {
   'segmentation.triggerSegmentationEvents.triggerSegmentationRepresentationModified':
     'use item.display.forViewport(viewport) to change presentation. The view publishes its own changes',
   'segmentation.triggerSegmentationEvents.triggerSegmentationRepresentationRemoved':
-    'hide with item.display.forViewport(viewport).setVisible(false) or remove through scope.exclude',
+    'hide with item.display.forViewport(viewport).setVisible(false) or leave it out with context.forViewport(viewport).scope.exclude(target)',
   'utilities.segmentation.thresholdSegmentationByRange':
     'use utilities.segmentation.thresholdVolumeByRange with explicit bounds and options',
   'utilities.segmentation.segmentContourAction':
@@ -118,8 +120,8 @@ export const segmentationChanges: Record<string, string> = {
   'segmentation.addSegmentationRepresentations': attach,
   'segmentation.removeSegmentationRepresentation': remove,
   'segmentation.removeSegmentationRepresentations': remove,
-  'segmentation.removeAllSegmentationRepresentations': remove,
-  'segmentation.state.removeAllSegmentationRepresentations': remove,
+  'segmentation.removeAllSegmentationRepresentations': removeAll,
+  'segmentation.state.removeAllSegmentationRepresentations': removeAll,
   'segmentation.state.removeSegmentationRepresentation': remove,
   'segmentation.state.getViewportIdsWithSegmentation':
     'ask for the actual viewports with segmentation.state.getViewportsWithSegmentation',

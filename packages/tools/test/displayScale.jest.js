@@ -98,7 +98,7 @@ it.each([false, true])(
     cleanup.forEach((stop) => stop());
     expect(matches).toBe(500);
     expect(counts).toEqual([40, 0]);
-    left.configure({ scope: { annotation: { dimensionGroup: 'same' } } });
+    left.scope.configure({ annotation: { dimensionGroup: 'same' } });
     const pet = measure(() => filterFindings(first, records));
     expect(filterFindings(first, records).length).toBe(N);
     const listingPet = measure(() => left.list(kind));

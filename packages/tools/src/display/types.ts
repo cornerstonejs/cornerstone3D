@@ -83,12 +83,16 @@ export type SourceRules = Partial<SourceScopeKeys> & {
 export type WhereConditions = {
   [K in keyof RecordScopeKeys]?: RecordScopeKeys[K] | null;
 };
-export type DisplayScope = {
+/** Rules that decide what belongs in a viewport. A supplied category replaces its rules. */
+export type ScopeRules = {
   default?: SourceRules;
   annotation?: SourceRules;
   segmentation?: SourceRules;
   where?: WhereConditions | null;
-  /** Complete set of findings omitted by this presentation. Pass [] to clear. */
+};
+/** The scope of an initial or saved presentation. */
+export type DisplayScope = ScopeRules & {
+  /** Findings left out of the viewport, each with its descendants. */
   exclude?: readonly FindingTarget[];
 };
 type DisplayColor = string | Types.RGB | [number, number, number, number];
@@ -191,12 +195,11 @@ export type TargetSettings =
   | MaskSettings<SegmentTarget>
   | MaskSettings<CollectionTarget>;
 
-/** Pane options. A supplied collection map or source category replaces that choice. */
+/** Pane options. A supplied collection map replaces that choice. */
 export type DisplaySettings = {
   editing?: boolean;
   collections?: Readonly<Record<string, CollectionMode>>;
   drawTo?: string;
-  scope?: DisplayScope;
   defaultRepresentation?: DisplayRepresentation;
   /** A single eligible segmentation is selected initially. Pass undefined
    * explicitly to clear the edit target. Omission preserves the choice. */
@@ -206,6 +209,7 @@ export type DisplaySettings = {
 
 /** JSON presentation for restoring or capturing a viewport. */
 export type DisplaySnapshot = DisplaySettings & {
+  scope?: DisplayScope;
   /** Opaque lifetime tokens. A replacement with the same UID is a different item. */
   identities?: Readonly<Record<string, string>>;
   styles?: RepresentationStyles;
@@ -332,8 +336,29 @@ interface PresentationControls {
   subscribe(listener: (event: Event) => void): () => void;
 }
 
+/** What belongs in one live viewport. The eye is separate. */
+export interface ViewportScope {
+  /** A detached copy of the rules and exceptions in force. */
+  get(): {
+    annotation: SourceRules;
+    segmentation: SourceRules;
+    where?: WhereConditions;
+    exclude: FindingTarget[];
+  };
+  /** A supplied category replaces its rules, and `default` supplies both.
+   * Omitted categories and the exceptions stay. */
+  configure(rules: ScopeRules): boolean;
+  /** Leave one finding and its descendants out of this viewport. */
+  exclude(target: FindingTarget): boolean;
+  /** Clear this target's exception. The other rules still apply. */
+  reset(target: FindingTarget): boolean;
+  /** Return to the initial scope, including its exceptions. */
+  reset(): boolean;
+}
+
 /** Display settings and decisions for one live viewport. */
 export interface ViewportDisplay extends PresentationControls {
+  readonly scope: ViewportScope;
   setDefaultStyle(target: ToolStyleTarget, style: DrawingStyle): boolean;
   setDefaultStyle<R extends DisplayRepresentation>(
     target: R,

@@ -32,9 +32,7 @@ pane and keep the phase check.
 import { annotation, context, segmentation } from '@cornerstonejs/tools';
 
 const pet = context.forViewport(petViewport);
-pet.configure({
-  scope: { annotation: { dimensionGroup: 'same' } },
-});
+pet.scope.configure({ annotation: { dimensionGroup: 'same' } });
 ```
 
 The frame of reference and slice still have to match. A measurement
@@ -78,6 +76,36 @@ onPet.setVisible(false);
 Use `onPet.resetVisibility()` to follow the shared eye again. Calling
 `onPet.setVisible(true)` would instead leave a local choice in place.
 The eye never adds a finding that the scope excludes.
+
+## Hide a mask or leave it out of a pane
+
+In 5.x, removing a representation took the mask out of one viewport.
+If it was the active mask, another mask could become active.
+
+```ts title="5.x"
+segmentation.removeSegmentationRepresentation(ctViewport.id, {
+  segmentationId: 'organs',
+});
+```
+
+In 6.0 the mask appears wherever its scope allows, so decide what the
+reader means. Hiding keeps the row and the brush target, and painting
+is refused until the eye opens. Excluding takes the row out of this
+pane only. If the mask was active, the pane has no target afterwards, so
+choose the next one yourself.
+
+```ts title="6.0"
+const organs = segmentation.get('organs');
+if (!organs) throw new Error('Missing organs');
+const onCt = organs.display.forViewport(ctViewport);
+onCt.setVisible(false); // hide: the row and the brush target stay
+
+const ct = context.forViewport(ctViewport);
+const target = { segmentationId: 'organs' };
+ct.scope.exclude(target); // leave it out of this pane only
+ct.configure({ activeSegmentationId: 'lesions' });
+ct.scope.reset(target); // the usual rules decide again
+```
 
 ## Export everything the reader measured
 

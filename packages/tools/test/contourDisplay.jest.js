@@ -406,7 +406,7 @@ it('interpolates one source, segmentation, segment and group, including hidden m
   generated('reader', {
     target: { segmentationId: 'another', segmentIndex: 1 },
   });
-  context.forViewport(viewport).configure({ scope: { segmentation: {} } });
+  context.forViewport(viewport).scope.configure({ segmentation: {} });
   annotation.get('b').display.forViewport(viewport).setVisible(false);
   const found = getInterpolationData({
     annotation: a,

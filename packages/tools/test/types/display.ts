@@ -1,5 +1,6 @@
 // Compiled against the built packages with strictNullChecks on.
 import {
+  init,
   display,
   context,
   collections,
@@ -122,10 +123,32 @@ const unsubscribe = view.subscribe((event) => {
 unsubscribe();
 const segment = { segmentationId: 'ct', segmentIndex: 2 };
 const measure = { annotationUID: 'length' };
-view.configure({
-  collections: { r1: 'edit', r2: 'view' },
-  scope: { annotation: { displaySet: 'same', dimensionGroup: 'same' } },
+view.configure({ collections: { r1: 'edit', r2: 'view' } });
+view.scope.configure({
+  annotation: { displaySet: 'same', dimensionGroup: 'same' },
 });
+const scope: Types.ViewportScope = view.scope;
+scope.exclude(measure);
+scope.exclude({ segmentationId: segment.segmentationId });
+scope.reset(segment);
+scope.reset();
+for (const target of scope.get().exclude)
+  console.info(target.annotationUID ?? target.segmentationId);
+const rules: Types.ScopeRules = { segmentation: { dimensionGroup: 'same' } };
+scope.configure(rules);
+// Saved layouts keep their scope, including the exclusions.
+view.restore({ scope: { ...scope.get(), exclude: [segment, measure] } });
+init({ display: { scope: { annotation: {}, exclude: [measure] } } });
+// @ts-expect-error Scope changes go through view.scope.
+view.configure({ scope: { segmentation: {} } });
+// @ts-expect-error Exceptions change one target at a time.
+scope.configure({ exclude: [segment] });
+// @ts-expect-error A collection is not a finding.
+scope.exclude({ collectionId: 'r1' });
+// @ts-expect-error A missing target must not reset the whole scope.
+scope.reset(undefined);
+// @ts-expect-error The scope belongs to its viewport.
+view.scope = scope;
 const drawing = annotation
   .get(measure.annotationUID)!
   .display.forViewport(viewport);
@@ -140,7 +163,7 @@ segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.4 });
 part.setStyle({ color: [10, 20, 30] });
 part.resetStyle('color');
 local.resetRepresentation();
-view.configure({ scope: { segmentation: {} } });
+view.scope.configure({ segmentation: {} });
 part.setStyle({ color: [22, 137, 141] });
 local.setRepresentation('Labelmap');
 view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
@@ -305,18 +328,16 @@ display.addScopeKey('coverage', {
 display.addScopeKey('reviewed', {
   annotation: (record, value) => !!record.data.reviewed === value,
 });
-view.configure({
-  scope: {
-    annotation: { coverage: 0.8, study: 'same' },
-    where: { reviewed: true },
-  },
+view.scope.configure({
+  annotation: { coverage: 0.8, study: 'same' },
+  where: { reviewed: true },
 });
 // @ts-expect-error Unknown application scope key.
-view.configure({ scope: { segmentation: { covergae: 0.8 } } });
+view.scope.configure({ segmentation: { covergae: 0.8 } });
 // @ts-expect-error Wrong parameter type.
-view.configure({ scope: { segmentation: { coverage: 'same' } } });
+view.scope.configure({ segmentation: { coverage: 'same' } });
 // @ts-expect-error A record key does not belong in a source rule.
-view.configure({ scope: { segmentation: { reviewed: false } } });
+view.scope.configure({ segmentation: { reviewed: false } });
 
 const layerOptions: Types.DisplayStyle<'Labelmap'> = { smoothEdges: true };
 view.setDefaultStyle('Labelmap', layerOptions);

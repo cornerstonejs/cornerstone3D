@@ -156,7 +156,7 @@ export async function mountExample(
         ? { displaySet: 'same' as const }
         : { displaySet: 'same' as const, dimensionGroup: 'same' as const };
       for (const view of [left, right])
-        view.configure({ scope: { annotation: rule } });
+        view.scope.configure({ annotation: rule });
     });
   const lock = get('lock');
   const readOnly = get<HTMLInputElement>('read-only');

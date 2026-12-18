@@ -403,7 +403,7 @@ test('requires known phase for custom equality and permits static masks by expli
     );
     const masks = ['allPhases', 'singleMask'];
     for (const view of views)
-      view.configure({ scope: { segmentation: { cardiacPhase: 'same' } } });
+      view.scope.configure({ segmentation: { cardiacPhase: 'same' } });
     for (const [n, segmentationId] of masks.entries()) {
       const referencedImageIds = n
         ? other.imageIds.slice(45, 50)
@@ -434,7 +434,7 @@ test('requires known phase for custom equality and permits static masks by expli
       [false, false],
     ]);
     for (const view of views)
-      view.configure({ scope: { segmentation: { cardiacOrStatic: true } } });
+      view.scope.configure({ segmentation: { cardiacOrStatic: true } });
     expect(groups()).toEqual([
       [true, true],
       [false, true],
@@ -1025,7 +1025,7 @@ test('measurement undo navigates without committing or dismissing the other phas
   await expect
     .poll(() => left.getActors().filter((a) => a.representationUID).length)
     .toBe(1);
-  view.configure({ scope: { annotation: { displaySet: 'same' } } });
+  view.scope.configure({ annotation: { displaySet: 'same' } });
   const record = LengthTool.hydrate(left, [
     [28, 32, 2],
     [33, 32, 2],

@@ -408,19 +408,22 @@ it('keeps eyes and identities distinct across kinds, ancestors, engines and repl
 });
 
 it('applies only valid patches and copies settings by value', () => {
-  const patch = {
-    collections: { A: 'edit' },
-    scope: { annotation: { displaySet: 'same' } },
-  };
+  const patch = { collections: { A: 'edit' } };
+  const rules = { annotation: { displaySet: 'same' } };
   left.configure(patch);
+  left.scope.configure(rules);
   patch.collections.A = 'hidden';
-  left.configure({ scope: { segmentation: {} } });
+  rules.annotation.displaySet = 'typo';
+  left.scope.configure({ segmentation: {} });
   expect(left.drawTo).toBe('A');
   expect(() =>
     left.configure({
       collections: {},
-      scope: { annotation: { displaySets: 'same' } },
+      scope: { annotation: { displaySet: 'same' } },
     })
+  ).toThrow(/view\.scope\.configure/);
+  expect(() =>
+    left.scope.configure({ annotation: { displaySets: 'same' } })
   ).toThrow();
   expect(() => left.configure({ collectons: {} })).toThrow();
   expect(() =>
@@ -700,14 +703,14 @@ it('checks all keys on a single source, guards frames and fails closed after dis
     'b',
     (place) => place.displaySetId !== 'CT'
   );
-  fusion.configure({ scope: { annotation: { a: 'same', b: 'same' } } });
+  fusion.scope.configure({ annotation: { a: 'same', b: 'same' } });
   expect(fusion.inspect(length).reason).toBe('scope');
-  fusion.configure({ scope: { annotation: { a: 'same' } } });
+  fusion.scope.configure({ annotation: { a: 'same' } });
   expect(fusion.inspect(length).visible).toBe(true);
   releaseA();
   expect(fusion.inspect(length).reason).toBe('scope');
   releaseB();
-  fusion.configure({ scope: { annotation: {} } });
+  fusion.scope.configure({ annotation: {} });
   annotation.state.addAnnotation(
     measure('other', { FrameOfReferenceUID: 'other' })
   );
@@ -804,7 +807,7 @@ it('does not use a synthetic frame to show a point from an unrelated real frame'
         displaySetId: undefined,
       })
     );
-    left.configure({ scope: { annotation: {} } });
+    left.scope.configure({ annotation: {} });
     expect(left.inspect(length).reason).toBe('frameOfReference');
   } finally {
     metaData.removeProvider(noFrame);
@@ -836,7 +839,7 @@ it('requires known values on both sides of a custom equality rule', () => {
   const combined = context.forViewport(pane('fusion', 10, ['CT', 'PET']));
   const plain = context.forViewport(pane('static', 10, ['CT']));
   for (const view of [combined, plain])
-    view.configure({ scope: { annotation: { phase: 'same' } } });
+    view.scope.configure({ annotation: { phase: 'same' } });
   expect(combined.inspect(length).reason).toBe('scope');
   expect(plain.inspect(length)).toMatchObject({
     eligible: false,
@@ -849,9 +852,9 @@ it('requires known values on both sides of a custom equality rule', () => {
 it('never borrows a static fusion partner to pass the dimension-group check', () => {
   const fusion = context.forViewport(pane('fusion', 20, ['CT', 'PET']));
   annotation.state.addAnnotation(measure());
-  fusion.configure({ scope: { annotation: { dimensionGroup: 'same' } } });
+  fusion.scope.configure({ annotation: { dimensionGroup: 'same' } });
   expect(fusion.inspect(length).reason).toBe('scope');
-  fusion.configure({ scope: { annotation: {} } });
+  fusion.scope.configure({ annotation: {} });
   expect(fusion.inspect(length).wouldDraw).toBe(true);
 });
 
@@ -861,7 +864,7 @@ it('does not let an old cleanup remove a new scope registration', () => {
   old();
   const current = display.addScopeKey('visit', visit);
   try {
-    left.configure({ scope: { annotation: { visit: 'same' } } });
+    left.scope.configure({ annotation: { visit: 'same' } });
     annotation.state.addAnnotation(measure());
     old();
     expect(left.inspect(length).visible).toBe(true);
@@ -923,10 +926,12 @@ it('resolves a mask once per refresh across its segment rows and its active choi
   const remove = display.addScopeKey('visit', visit);
   try {
     mask('default');
-    left.configure({
-      activeSegmentationId: 'liver',
-      scope: { segmentation: { visit: 'same' } },
-      renderInactiveSegmentations: false,
+    batch(() => {
+      left.configure({
+        activeSegmentationId: 'liver',
+        renderInactiveSegmentations: false,
+      });
+      left.scope.configure({ segmentation: { visit: 'same' } });
     });
     visit.mockClear();
     expect(left.list().map((row) => row.target)).toEqual([

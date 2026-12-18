@@ -303,10 +303,14 @@ its parent's eye and leaves sibling eyes unchanged. Siblings whose eyes
 were already open can therefore reappear. Keep one sibling explicitly
 hidden to test this.
 
-For the old **Remove from viewport** action, exclude the row through
-`scope.exclude`. Reapply the presentation's list on every source change.
-See [two CT panes and a replacement PET](./6-display-layer.md#hide-a-row-or-remove-it-from-one-presentation).
-Changing the eye or excluding a target leaves the data intact.
+For the old **Remove from viewport** action, leave the mask out with
+`context.forViewport(viewport).scope.exclude({ segmentationId })`.
+`scope.reset({ segmentationId })` brings it back, and the eye only hides
+it. A 5.x removal could make another mask active. In 6.0 excluding the
+active mask clears that viewport's brush target and selects nothing
+else. Choose the next target with `configure({ activeSegmentationId })`.
+See [hide a row or leave it out of one viewport](./6-display-layer.md#hide-a-row-or-leave-it-out-of-one-viewport).
+Neither the eye nor an exclusion changes the data.
 
 ### Replace a style or initialize an eye
 

@@ -5,3 +5,4 @@ segmentation.addSegmentationRepresentations(id, [{ segmentationId, type, config:
 segmentation.setDefaultStyle('Labelmap', { useSliceRendering: false, ...preferences });
 segmentation.removeSegmentationRepresentation(id, { segmentationId });
 unrelated.setStyle({ useSliceRendering: true });
+segmentation.removeAllSegmentationRepresentations();

@@ -95,14 +95,13 @@ its current slice. The two grids may have different spacing or slice
 order. An image-only reference still has to match its image.
 
 ```ts
-right.configure({
-  scope: { annotation: { dimensionGroup: 'same' } },
-});
+right.scope.configure({ annotation: { dimensionGroup: 'same' } });
 ```
 
-To start an entire application this way, supply the default once during
-tools initialization, before creating viewports. This is an alternative
-to configuring each pane.
+`view.scope` holds the scope of one live viewport. `view.configure()`
+does not accept `scope`. To start an entire application this way,
+supply the default once during tools initialization, before creating
+viewports. This is an alternative to configuring each pane.
 
 ```ts
 function initializePetCtViewer() {
@@ -116,9 +115,9 @@ function initializePetCtViewer() {
 call takes precedence and **replaces** that rule. Omitted categories keep
 their previous choices when `default` is absent. To compare across phases
 on the same series for annotations only, use
-`{ scope: { annotation: { displaySet: 'same' } } }`. To apply only the
-frame and spatial checks for both, use `{ scope: { default: {} } }`.
-Collection access, record filters and eyes still apply.
+`{ annotation: { displaySet: 'same' } }`. To apply only the frame and
+spatial checks for both, use `{ default: {} }`. Exclusions, collection
+access, record filters and eyes still apply.
 
 Keep the frame, image reference, display set and phase when importing
 data. An item with only a frame has no known source to exclude.
@@ -201,15 +200,13 @@ const removeReviewer = display.addScopeKey('reviewer', {
     item.metadata.reviewer === name,
 });
 
-right.configure({
-  scope: {
-    segmentation: {
-      study: 'same',
-      compatibleView: 0.8,
-      dimensionGroup: 'same',
-    },
-    where: { reviewer: 'alice' },
+right.scope.configure({
+  segmentation: {
+    study: 'same',
+    compatibleView: 0.8,
+    dimensionGroup: 'same',
   },
+  where: { reviewer: 'alice' },
 });
 ```
 
@@ -232,45 +229,58 @@ Register keys before using or restoring their settings. Keep resolvers
 synchronous and free of side effects. The returned functions unregister
 the keys when the app no longer uses them.
 
-### Hide a row or remove it from one presentation
+### Hide a row or leave it out of one viewport
 
-A hidden item stays in the list with a closed eye. Removing it from a
-presentation also excludes it from drawing, picking and editing.
-For example, two viewports can show the same CT. The reader can remove a
-mask on the left and keep it on the right.
+A hidden item stays in the list with a closed eye. An excluded item
+leaves this viewport's list and is not drawn, picked or edited there.
+For example, two viewports show the same CT. The reader leaves the liver
+out on the left and keeps it on the right.
 
 ```ts
-// These keys identify saved layouts in this app. The two CTs have distinct keys.
-const removals = new Map<string, Set<string>>();
+left.scope.exclude(liver);
+left.scope.exclude({ annotationUID: 'a1' });
 
-function applyRemovals(viewport: CoreTypes.IViewport, presentation: string) {
-  const exclude = Array.from(
-    removals.get(presentation) ?? [],
-    (segmentationId) => ({ segmentationId })
-  );
-  context.forViewport(viewport).configure({ scope: { exclude } });
-}
-
-removals.set('left-ct', new Set(['liver']));
-applyRemovals(leftViewport, 'left-ct');
-applyRemovals(rightViewport, 'right-ct');
-
-// When PET replaces the left CT, apply PET's list, even when it is empty.
-applyRemovals(leftViewport, 'left-pet');
+// Later, the usual rules decide again for the liver alone.
+left.scope.reset(liver);
+console.log(left.scope.get().exclude); // [{ annotationUID: 'a1' }]
 ```
 
-`exclude` replaces the list. Pass `[]` to clear it. Other scope rules still
-apply. A target can specify an annotation, a segmentation or a segment.
-Removing a segmentation excludes its segments and their contours.
-Undoing a deletion restores that item's exclusion in the same pane
-unless the application changed the list in the meantime. Reapplying the
-same exclusions preserves the undo behavior. A new
-segmentation that reuses the ID does not inherit the exclusion.
-The setting belongs to this live viewport until the app replaces it or
-restores a snapshot. A new CT viewport starts with the normal rules.
-Removing the selected segmentation clears the brush target. Allowing
-it back does not select it. A closed eye alone preserves the selection
-and blocks painting while hidden.
+Each call changes one exception, so two features never undo each
+other's choices. Repeating a call is harmless and returns `false`. A
+target names an annotation, a segmentation or a segment. A segmentation
+contour uses its annotation UID. Excluding a segmentation also excludes
+its segments and their contours, and resetting one segment leaves that
+parent exclusion in place. After a reset the frame, the source and
+`where` rules and the eye can still keep an item off screen.
+`view.inspect(target)` explains a missing row with `reason` and
+`scopeKey`.
+
+`get()` returns a copy of the rules and exceptions in force. Changing the
+copy has no effect. `reset()` without a target returns this viewport to
+the initial scope, including the exceptions given to
+`initTools({ display: { scope: { exclude } } })`. It leaves styles,
+eyes, representations, collections and editing alone. Put scope changes
+and other settings of one or more viewports in one `batch` to publish
+them together.
+
+Excluding the selected segmentation clears this viewport's brush target.
+Nothing else is selected, and resetting the exclusion does not select it
+again. Choose the next target with `left.configure({ activeSegmentationId })`.
+A viewport that has never chosen still selects its only eligible mask.
+A closed eye keeps the selection and refuses painting while hidden. A
+"show all" built on `view.list()` rows never reaches an excluded item.
+
+An exclusion belongs to this live viewport. It stays when the viewport
+shows another series, and a new viewport starts with the initial scope.
+When the left viewport changes from CT to PET, the app decides what it
+should show: restore the layout saved for PET, restore the earlier CT
+layout, or call `left.scope.reset()` to start again. `restore()` replaces
+the whole list of exceptions. A new segmentation that reuses an ID does
+not inherit an exclusion.
+
+The 6.0 betas set the whole list with `view.configure({ scope: { exclude } })`.
+Rewrite each such call by what it meant. Turning the list into a series
+of `exclude` calls would keep the exceptions that the list used to drop.
 
 ## One collection is enough for most applications
 
@@ -754,8 +764,14 @@ Suppose you save a view-only pane with two hidden annotations.
   identity to verify. The whole restore then fails with `noTarget`. Take
   a fresh snapshot after loading to reuse the selection later.
 - Visibility, style and exclusion settings saved before the item loaded
-  can still apply by ID when it arrives. Rearranging the same exclusions
-  preserves them across Undo.
+  can still apply by ID when it arrives.
+- While Undo can bring a deleted item back, `snapshot()` keeps the
+  item's local eye, style, representation and exclusion with its
+  identity. Undo brings them back in each viewport whose layout still
+  holds them. `restore()` replaces them like any other choice, so Undo
+  never revives a choice from a layout that was replaced. Restoring the
+  same layout, in any order, keeps them. `scope.reset()` drops a waiting
+  exclusion.
 
 Restoring an unchanged layout returns `false` without a refusal event.
 An effective snapshot captures the eyes of all loaded items. Use

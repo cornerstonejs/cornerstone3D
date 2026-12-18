@@ -19,12 +19,14 @@ import type { Entry } from '../stateManagement/records';
 import {
   initializePane,
   addScopeKey,
+  changeScope,
   collections,
   configure,
   editing,
   restore,
   destination,
   getStyle,
+  readScope,
   whereFor,
   renderInactive,
   resetStyles,
@@ -69,6 +71,8 @@ import type {
   DisplaySettings,
   DisplaySnapshot,
   DisplayTarget,
+  ScopeRules,
+  ViewportScope,
   ViewportSelector,
 } from './types';
 
@@ -268,7 +272,23 @@ function forViewport(selector: ViewportSelector): ViewportDisplay {
   function list(kind?: FindingKind): DisplayInspection[] {
     return inspectEntries(current(), findings(kind), true);
   }
+  const scope: ViewportScope = Object.freeze({
+    get: () => readScope(current()),
+    configure: (rules: ScopeRules) =>
+      changeScope(current(), { kind: 'rules', rules }),
+    exclude: (target: FindingTarget) =>
+      changeScope(current(), { kind: 'exclude', target }),
+    reset(...args: [FindingTarget?]) {
+      // A missing target is a mistake, not a request to reset everything.
+      if (args.length && !args[0])
+        throw new Error('Expected a target. Call reset() for the whole scope');
+      return changeScope(current(), { kind: 'reset', target: args[0] });
+    },
+  });
   return {
+    get scope() {
+      return scope;
+    },
     resetStyles: () => resetStyles(current()),
     setDefaultStyle: (target, style) => setStyle(current(), target, style),
     resetDefaultStyle: (target, field) =>

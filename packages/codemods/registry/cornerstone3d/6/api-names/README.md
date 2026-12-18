@@ -558,10 +558,13 @@ false when there is no pending preview in that phase.
   Replace `CONSTANTS.COLOR_LUT[index]` with
   `display.defaultSegmentColor(index)` for the default display color.
   Import `COLOR_LUT` from `@cornerstonejs/tools/constants` for the array.
-- Set the eye to keep a row. To remove a row from the current presentation,
-  keep the complete exclusion list in the application and apply
-  `view.configure({ scope: { exclude } })`. Reapply the right list, including
-  an empty list, when the source changes.
+- Close the eye to hide a mask and keep its row. To leave it out of one
+  viewport, use `view.scope.exclude({ segmentationId })`.
+  `view.scope.reset(target)` brings it back. 5.x could make another mask
+  active, so choose the next target with
+  `view.configure({ activeSegmentationId })`. A beta
+  `view.configure({ scope: { exclude } })` replaced the whole list. The
+  step reports it instead of rewriting it. Keep only the exceptions it meant.
 - Literal `useSliceRendering` flags are removed in recognized mask options.
   Keep `smoothEdges`. A computed value, a spread or a side effect needs review.
 - Keep custom keyboard shortcuts. If the application handles Escape, call

@@ -200,7 +200,7 @@ it('preserves an explicit clear, exclusion and removal without redirecting the b
   left.configure({ activeSegmentationId: 'organs' });
   right.configure({ activeSegmentationId: 'organs' });
   add('other');
-  left.configure({ scope: { exclude: [mask] } });
+  left.scope.exclude(mask);
   expect(left.activeSegmentationId).toBeUndefined();
   unload(mask);
   expect(right.activeSegmentationId).toBeUndefined();
@@ -212,12 +212,11 @@ it.each([undefined, 'effective'])(
   (mode) => {
     add();
     const pending = { segmentationId: 'not-loaded-yet' };
-    left.configure({
-      activeSegmentationId: 'organs',
-      scope: { exclude: [pending] },
-    });
+    left.configure({ activeSegmentationId: 'organs' });
+    left.scope.exclude(pending);
     const snap = JSON.parse(JSON.stringify(left.snapshot(mode)));
-    left.configure({ editing: false, scope: { exclude: [] } });
+    left.configure({ editing: false });
+    left.scope.reset(pending);
     expect(left.restore(snap)).toBe(true);
     expect(left.editing).toBe(true);
     expect(left.activeSegmentationId).toBe('organs');
@@ -239,7 +238,8 @@ it.each([undefined, 'effective'])(
       .segment(1)
       .display.forViewport(a)
       .setVisible(false);
-    left.configure({ editing: false, scope: { exclude: [liver] } });
+    left.configure({ editing: false });
+    left.scope.exclude(liver);
     const saved = JSON.parse(JSON.stringify(left.snapshot(mode)));
     const original = JSON.stringify(saved);
     unload(mask);
@@ -304,46 +304,42 @@ it.each([undefined, 'effective'])(
   }
 );
 
-it.each(['configure', 'restore'])(
-  'compares exclusions by membership during %s across delete and undo',
-  (action) => {
-    length();
-    add();
-    const target = { annotationUID: uid };
-    const kidney = { ...mask, segmentIndex: 2 };
-    const previous = [target, liver, kidney];
-    left.configure({ scope: { exclude: previous } });
-    history.clear();
-    const remove = () =>
-      annotation.state.removeAnnotation(uid, {
-        viewport: b,
-        recordHistory: true,
-      });
-    const apply = (exclude) => {
-      const saved = left.snapshot();
-      const scope = { ...saved.scope, exclude };
-      return action === 'configure'
-        ? left.configure({ scope })
-        : left.restore({ ...saved, scope });
-    };
-    remove();
-    const notify = jest.fn();
-    const stop = left.subscribe(notify);
-    try {
-      expect(apply([kidney, liver, kidney])).toBe(false);
-      expect(notify).not.toHaveBeenCalled();
-    } finally {
-      stop();
-    }
-    expect(history.undo()).toBe(true);
-    expect(left.inspect(target).eligible).toBe(false);
-    expect(right.inspect(target).eligible).toBe(true);
-    remove();
-    expect(apply([kidney])).toBe(true);
-    expect(history.undo()).toBe(true);
-    expect(left.inspect(target).eligible).toBe(true);
+it('compares exclusions by membership when restoring across delete and undo', () => {
+  length();
+  add();
+  const target = { annotationUID: uid };
+  const kidney = { ...mask, segmentIndex: 2 };
+  for (const item of [target, liver, kidney]) left.scope.exclude(item);
+  history.clear();
+  const remove = () =>
+    annotation.state.removeAnnotation(uid, {
+      viewport: b,
+      recordHistory: true,
+    });
+  const apply = (exclude) => {
+    const saved = left.snapshot();
+    return left.restore({ ...saved, scope: { ...saved.scope, exclude } });
+  };
+  remove();
+  // The layout keeps the deleted annotation while Undo can bring it back.
+  expect(left.scope.get().exclude).toEqual([liver, kidney]);
+  expect(left.snapshot().scope.exclude).toEqual([target, liver, kidney]);
+  const notify = jest.fn();
+  const stop = left.subscribe(notify);
+  try {
+    expect(apply([kidney, target, liver, kidney])).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    stop();
   }
-);
+  expect(history.undo()).toBe(true);
+  expect(left.inspect(target).eligible).toBe(false);
+  expect(right.inspect(target).eligible).toBe(true);
+  remove();
+  expect(apply([kidney])).toBe(true);
+  expect(history.undo()).toBe(true);
+  expect(left.inspect(target).eligible).toBe(true);
+});
 
 it('keeps a pending eye and style through JSON before and after the target loads', () => {
   add();
@@ -372,21 +368,36 @@ it('keeps a pending eye and style through JSON before and after the target loads
   }
 });
 
-it.each(['configure', 'restore'])(
-  'preserves an undoable exclusion across a no-op %s',
-  (action) => {
+it.each([
+  [
+    'a restore of the same layout',
+    (view) => view.restore(view.snapshot()),
+    true,
+  ],
+  ['another exclusion', (view) => view.scope.exclude(liver), true],
+  ['a reset of another target', (view) => view.scope.reset(liver), true],
+  ['a rule change', (view) => view.scope.configure({ annotation: {} }), true],
+  [
+    'a reset of the deleted target',
+    (view) => view.scope.reset({ annotationUID: uid }),
+    false,
+  ],
+  ['a reset of the whole scope', (view) => view.scope.reset(), false],
+])(
+  'after %s, Undo of a deletion keeps its exclusion: %s',
+  (_, change, kept) => {
     length();
+    add();
     const target = { annotationUID: uid };
-    left.configure({ scope: { exclude: [target] } });
+    left.scope.exclude(target);
     history.clear();
     annotation.state.removeAnnotation(uid, {
       viewport: b,
       recordHistory: true,
     });
-    if (action === 'restore') left.restore(left.snapshot());
-    else left.configure({ scope: { exclude: [] } });
+    change(left);
     expect(history.undo()).toBe(true);
-    expect(left.inspect(target).eligible).toBe(false);
+    expect(left.inspect(target).eligible).toBe(!kept);
     expect(right.inspect(target).eligible).toBe(true);
   }
 );
@@ -501,7 +512,7 @@ it.each(['selection', 'exclusion', 'override'])(
     if (choice === 'selection') {
       left.configure({ activeSegmentationId: 'organs' });
     } else if (choice === 'exclusion') {
-      left.configure({ scope: { exclude: [mask] } });
+      left.scope.exclude(mask);
     } else {
       // Isolate the stale override from the automatically selected parent.
       left.configure({ activeSegmentationId: undefined });
@@ -540,7 +551,7 @@ it.each(['selection', 'exclusion', 'override'])(
 it('refuses a cross-viewport batch if a captured item has been replaced', () => {
   const item = length();
   add();
-  right.configure({ scope: { exclude: [mask] } });
+  right.scope.exclude(mask);
   const saved = right.snapshot('effective');
   unload(mask);
   add();
@@ -558,29 +569,136 @@ it('restores local exclusions on Undo only for the same item and presentation', 
   const target = { annotationUID: uid };
   length();
   add();
-  left.configure({ scope: { exclude: [target, mask] } });
+  left.scope.exclude(target);
+  left.scope.exclude(mask);
   const remove = () =>
     annotation.state.removeAnnotation(uid, { recordHistory: true });
   remove();
-  expect(left.snapshot().scope.exclude).toEqual([mask]);
+  expect(left.scope.get().exclude).toEqual([mask]);
   expect(history.undo()).toBe(true);
   expect(left.inspect(target).eligible).toBe(false);
   expect(right.inspect(target).eligible).toBe(true);
-  expect(left.snapshot().scope.exclude).toEqual([target, mask]);
+  expect(left.scope.get().exclude).toEqual([target, mask]);
   expect(history.redo()).toBe(true);
-  left.configure({ scope: { exclude: [] } });
+  left.scope.reset();
   expect(history.undo()).toBe(true);
   expect(left.inspect(target).eligible).toBe(true);
-  left.configure({ scope: { exclude: [target] } });
+  left.scope.exclude(target);
   remove();
-  // Applying the already empty list leaves the undo record intact.
-  left.configure({ scope: { exclude: [] } });
+  // A reset that changes nothing leaves the undo record intact.
+  expect(left.scope.reset(mask)).toBe(false);
   history.undo();
   expect(left.inspect(target).eligible).toBe(false);
   remove();
   length();
   expect(left.inspect(target).eligible).toBe(true);
+  expect(left.snapshot().scope.exclude).toBeUndefined();
 });
+
+describe.each(['eye', 'exclusion'])(
+  'undo of a deleted segment hidden on the left by its %s',
+  (form) => {
+    function showOn(viewport, displaySetId) {
+      viewport.getViewReference = () => ({
+        FrameOfReferenceUID: 'frame',
+        displaySetId,
+      });
+      viewport.getDisplaySets = () => [{ displaySetId }];
+    }
+    function hideOnLeft() {
+      if (form === 'eye')
+        segmentation
+          .get('organs')
+          .segment(1)
+          .display.forViewport(a)
+          .setVisible(false);
+      else left.scope.exclude(liver);
+    }
+    let petLayout, ctLayout;
+    beforeEach(() => {
+      showOn(b, 'pet');
+      add();
+      expect(left.inspect(liver).visible).toBe(true);
+      expect(right.inspect(liver).visible).toBe(true);
+      petLayout = JSON.parse(JSON.stringify(right.snapshot()));
+      hideOnLeft();
+      expect(left.inspect(liver).visible).toBe(false);
+      ctLayout = JSON.parse(JSON.stringify(left.snapshot()));
+      history.clear();
+      expect(
+        segmentation.removeSegment('organs', 1, { recordHistory: true })
+      ).toBe(true);
+    });
+
+    it('follows the PET presentation restored after a source switch', () => {
+      showOn(a, 'pet');
+      left.restore(petLayout);
+      expect(left.snapshot()).toEqual(right.snapshot());
+      expect(history.undo()).toBe(true);
+      expect(left.inspect(liver)).toMatchObject({
+        eligible: true,
+        visible: true,
+      });
+      expect(right.inspect(liver)).toMatchObject({
+        eligible: true,
+        visible: true,
+      });
+      expect(left.snapshot()).toEqual(right.snapshot());
+    });
+
+    it('restores the local choice in the unchanged presentation', () => {
+      expect(left.restore(left.snapshot())).toBe(false);
+      expect(history.undo()).toBe(true);
+      expect(left.inspect(liver).visible).toBe(false);
+      expect(left.inspect(liver).eligible).toBe(form === 'eye');
+      expect(right.inspect(liver).visible).toBe(true);
+    });
+
+    it('restores the local choice from the CT layout saved before the deletion', () => {
+      showOn(a, 'pet');
+      left.restore(petLayout);
+      showOn(a, 'ct');
+      expect(left.restore(ctLayout)).toBe(true);
+      expect(history.undo()).toBe(true);
+      expect(left.inspect(liver).visible).toBe(false);
+      expect(left.inspect(liver).eligible).toBe(form === 'eye');
+      expect(right.inspect(liver).visible).toBe(true);
+    });
+
+    it('keeps the local choice through an effective snapshot of the same layout', () => {
+      const effective = JSON.parse(JSON.stringify(left.snapshot('effective')));
+      left.restore(effective);
+      expect(left.restore(effective)).toBe(false);
+      expect(history.undo()).toBe(true);
+      expect(left.inspect(liver).visible).toBe(false);
+      expect(left.inspect(liver).eligible).toBe(form === 'eye');
+    });
+
+    it('never gives the choice to a new segment that reuses the index', () => {
+      const saved = JSON.parse(JSON.stringify(left.snapshot()));
+      expect(segmentation.addSegment('organs', { segmentIndex: 1 })).toBe(1);
+      expect(left.inspect(liver)).toMatchObject({
+        eligible: true,
+        visible: true,
+      });
+      expect(left.snapshot().overrides).toBeUndefined();
+      expect(left.snapshot().scope.exclude).toBeUndefined();
+      // The saved layout names the deleted lifetime, so it is refused.
+      expect(left.restore(saved)).toBe(false);
+      expect(history.undo()).toBe(false);
+    });
+
+    it('carries the local choice to another viewport that restores the layout', () => {
+      const saved = JSON.parse(JSON.stringify(left.snapshot()));
+      expect(right.restore(saved)).toBe(true);
+      expect(right.snapshot()).toEqual(saved);
+      expect(history.undo()).toBe(true);
+      expect(right.inspect(liver).visible).toBe(false);
+      expect(right.inspect(liver).eligible).toBe(form === 'eye');
+      expect(left.inspect(liver).visible).toBe(false);
+    });
+  }
+);
 
 it.each(['Inside', 'Border'])(
   'picks the next visible overlapping layer in each viewport (%s)',

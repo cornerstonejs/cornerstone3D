@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "4",
-        "rule": "set: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+        "rule": "set: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "5",
-        "rule": "set: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+        "rule": "set: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "update: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+        "rule": "update: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
       },
       "count": 1
     },
@@ -60,7 +60,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "update: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+        "rule": "update: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
       },
       "count": 1
     },
@@ -68,7 +68,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "update: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+        "rule": "update: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
       },
       "count": 1
     },
@@ -76,7 +76,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "9",
-        "rule": "display.update: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance. Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+        "rule": "display.update: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance. Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
       },
       "count": 1
     }

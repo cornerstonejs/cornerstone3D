@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "11",
-        "rule": "set: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+        "rule": "set: Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly"
       },
       "count": 1
     },

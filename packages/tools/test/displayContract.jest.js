@@ -127,7 +127,7 @@ it('refreshes measurements on image load without dirtying the segmentation bound
 it('rejects lossy settings without widening a saved scope', () => {
   const previous = left.snapshot();
   expect(() =>
-    left.configure({ scope: { annotation: new Map([['displaySet', 'same']]) } })
+    left.scope.configure({ annotation: new Map([['displaySet', 'same']]) })
   ).toThrow(/JSON/);
   expect(() => left.restore({ collections: new Set(['default']) })).toThrow(
     /JSON/
@@ -151,7 +151,7 @@ it('keeps all matching records regardless of pane and preflights the complete cl
   expect(() => store.removeAnnotations(query, other.element)).toThrow();
   expect(store.removeAnnotations(query, { viewport: other })).toBe(false);
   expect(store.getAnnotations(query)).toHaveLength(3);
-  right.configure({ scope: { annotation: { dimensionGroup: 'same' } } });
+  right.scope.configure({ annotation: { dimensionGroup: 'same' } });
   expect(store.removeAnnotations(query, { viewport: other })).toBe(true);
   expect(store.getAnnotations(query)).toHaveLength(0);
 });
@@ -185,7 +185,7 @@ it('resolves startup rules by value, preserves per-pane choices and restores the
   addMask();
   expect(paneA.inspect(a).eligible).toBe(false);
   expect(paneA.inspect(area).eligible).toBe(false);
-  paneA.configure({ scope: { annotation: { dimensionGroup: 'same' } } });
+  paneA.scope.configure({ annotation: { dimensionGroup: 'same' } });
   const saved = JSON.parse(JSON.stringify(paneA.snapshot()));
   expect(saved.scope).toEqual({
     segmentation: { displaySet: 'same' },
@@ -200,9 +200,7 @@ it('resolves startup rules by value, preserves per-pane choices and restores the
   fresh.restore(saved);
   expect(fresh.inspect(mask).eligible).toBe(false);
   expect(fresh.inspect(a).eligible).toBe(true);
-  fresh.configure({
-    scope: { default: {}, annotation: { displaySet: 'same' } },
-  });
+  fresh.scope.configure({ default: {}, annotation: { displaySet: 'same' } });
   expect(fresh.inspect(mask).eligible).toBe(true);
   expect(fresh.inspect(a).eligible).toBe(false);
 });
@@ -279,17 +277,19 @@ it('clears an explicitly removed active mask without selecting anything when it 
   const other = context.forViewport(pane('peer'));
   other.configure({ activeSegmentationId: 'liver' });
   left.configure({ activeSegmentationId: 'liver' });
-  left.configure({ scope: { exclude: [area] } });
+  left.scope.exclude(area);
   expect(left.activeSegmentationId).toBe('liver');
-  left.configure({ scope: { exclude: [mask] } });
+  left.scope.exclude(mask);
   const removed = left.snapshot();
   expect(removed.activeSegmentationId).toBeUndefined();
-  left.configure({ scope: { exclude: [] } });
+  left.scope.reset(mask);
   expect(left.inspect(mask).eligible).toBe(true);
+  expect(left.inspect(area).eligible).toBe(false);
   expect(left.activeSegmentationId).toBeUndefined();
   expect(other.activeSegmentationId).toBe('liver');
   left.restore(removed);
-  left.configure({ scope: { exclude: [] } });
+  left.scope.reset();
+  expect(left.inspect(area).eligible).toBe(true);
   expect(left.activeSegmentationId).toBeUndefined();
 });
 
@@ -304,11 +304,17 @@ it('applies removals to the incoming presentation and keeps eyes, peer panes and
   selection.display.forViewport(axial).resetVisibility();
   const refresh = jest.fn(),
     stop = left.subscribe(refresh);
-  const ids = [mask, a, mask];
-  left.configure({ scope: { exclude: ids }, activeSegmentationId: 'liver' });
-  ids.length = 0;
+  const first = { ...mask };
+  batch(() => {
+    left.scope.exclude(first);
+    left.scope.exclude(a);
+    left.scope.exclude(mask);
+    left.configure({ activeSegmentationId: 'liver' });
+  });
+  first.segmentationId = 'other';
   const saved = JSON.parse(JSON.stringify(left.snapshot()));
   expect(saved.scope.exclude).toEqual([mask, a]);
+  expect(left.scope.get().exclude).toEqual([mask, a]);
   expect(left.list('segmentation').map((r) => r.target.segmentationId)).toEqual(
     ['other']
   );
@@ -326,12 +332,15 @@ it('applies removals to the incoming presentation and keeps eyes, peer panes and
   expect(peer.inspect(area).visible).toBe(true);
   expect(peer.inspect(a).visible).toBe(true);
   expect(refresh).toHaveBeenCalledTimes(1);
-  left.configure({ scope: { exclude: [mask, a] } });
+  expect(left.scope.exclude(a)).toBe(false);
   expect(refresh).toHaveBeenCalledTimes(1);
-  // The app supplies the incoming presentation, including its empty list.
+  // The app chooses the incoming presentation. Here PET starts afresh.
   axial.getDisplaySets = () => [{ displaySetId: 'PET' }];
   axial.getViewReference = pane('left', ['PET']).getViewReference;
-  left.configure({ scope: { exclude: [] }, activeSegmentationId: undefined });
+  batch(() => {
+    left.scope.reset();
+    left.configure({ activeSegmentationId: undefined });
+  });
   expect(left.inspect(mask).visible).toBe(true);
   expect(left.inspect(a)).toMatchObject({
     scopeKey: 'displaySet',
@@ -344,12 +353,13 @@ it('applies removals to the incoming presentation and keeps eyes, peer panes and
   axial.getViewReference = pane('left').getViewReference;
   left.restore(saved);
   expect(left.inspect(area).eligible).toBe(false);
-  left.configure({ scope: { exclude: [a] } });
+  left.scope.reset(mask);
   expect(left.inspect(area).visible).toBe(true);
   expect(left.inspect(a).eligible).toBe(false);
-  expect(() =>
-    left.configure({ scope: { exclude: [{ collectionId: 'default' }] } })
-  ).toThrow();
+  expect(() => left.scope.exclude({ collectionId: 'default' })).toThrow();
+  expect(() => left.scope.configure({ exclude: [mask] })).toThrow(
+    /scope\.exclude/
+  );
   expect(history.canUndo).toBe(false);
   segmentation.removeSegmentation('liver');
   addMask();
@@ -377,12 +387,11 @@ it.each(['source', 'comparator', 'record'])(
     const report = jest.spyOn(console, 'error').mockImplementation(() => {});
     const unregister = display.addScopeKey('reviewed', rule);
     try {
-      left.configure({
-        scope:
-          kind === 'record'
-            ? { where: { reviewed: true } }
-            : { annotation: { reviewed: 'same' } },
-      });
+      left.scope.configure(
+        kind === 'record'
+          ? { where: { reviewed: true } }
+          : { annotation: { reviewed: 'same' } }
+      );
       expect(left.inspect(a)).toMatchObject({
         eligible: false,
         scopeKey: 'reviewed',
@@ -437,8 +446,7 @@ it('requires one source for the study and geometry tests, validates settings, an
       ({ PET: 0.95, SCOUT: 0.2, CT: 1 })[target.displaySetId] >= minimum,
   });
   const fusion = context.forViewport(pane('fusion', ['SCOUT', 'PET']));
-  const settings = { scope: { annotation: { study: 'same', coverage: 0.8 } } };
-  fusion.configure(settings);
+  fusion.scope.configure({ annotation: { study: 'same', coverage: 0.8 } });
   store.addAnnotation(record('a'));
   expect(fusion.inspect(a)).toMatchObject({
     reason: 'scope',
@@ -446,14 +454,10 @@ it('requires one source for the study and geometry tests, validates settings, an
     scopeKey: 'coverage',
   });
   const saved = fusion.snapshot();
-  expect(() =>
-    fusion.configure({ scope: { default: { coverage: 7 } } })
-  ).toThrow();
-  expect(() =>
-    fusion.configure({ scope: { where: { study: 'x' } } })
-  ).toThrow();
+  expect(() => fusion.scope.configure({ default: { coverage: 7 } })).toThrow();
+  expect(() => fusion.scope.configure({ where: { study: 'x' } })).toThrow();
   expect(fusion.snapshot()).toEqual(saved);
-  fusion.configure({ scope: { annotation: { study: 'same' } } });
+  fusion.scope.configure({ annotation: { study: 'same' } });
   expect(fusion.inspect(a).eligible).toBe(true);
   stop();
   expect(fusion.inspect(a)).toMatchObject({
@@ -473,26 +477,26 @@ it('filters records in one pass, keeps phases independent and applies owner rule
   store.addAnnotations([record('a'), record('b', 'CT', 'bob')]);
   addMask();
   const choices = { where: { organ: 'Lesion', reader: 'alice' } };
-  left.configure({ scope: choices });
+  left.scope.configure(choices);
   expect(left.inspect(b).scopeKey).toBe('reader');
   expect(left.list('segment').map((row) => row.target)).toEqual([area]);
   expect(accepts).toHaveBeenCalledTimes(2);
-  left.configure({ scope: { where: { data: false } } });
+  left.scope.configure({ where: { data: false } });
   expect(left.inspect(area).scopeKey).toBe('data');
   expect(left.check('paint', area)).toMatchObject({
     allowed: false,
     scopeKey: 'data',
   });
   const later = context.forViewport(pane('later', ['CT'], 20));
-  later.configure({ scope: choices });
+  later.scope.configure(choices);
   expect(later.inspect(a)).toMatchObject({
     eligible: false,
     scopeKey: 'dimensionGroup',
   });
-  left.configure({ scope: { where: { reader: null } } });
+  left.scope.configure({ where: { reader: null } });
   expect(left.inspect(b).eligible).toBe(true);
   expect(left.inspect(area).eligible).toBe(false);
-  left.configure({ scope: { where: null } });
+  left.scope.configure({ where: null });
   expect(left.inspect(area).eligible).toBe(true);
 });
 
@@ -500,12 +504,12 @@ it('checks native surfaces with the same source and segment rules including a tr
   addMask({
     representation: { type: 'Surface', data: { geometryIds: new Map() } },
   });
-  right.configure({ scope: { segmentation: { displaySet: 'same' } } });
+  right.scope.configure({ segmentation: { displaySet: 'same' } });
   expect(right.inspect(mask)).toMatchObject({
     eligible: false,
     scopeKey: 'displaySet',
   });
-  right.configure({ scope: { segmentation: {} } });
+  right.scope.configure({ segmentation: {} });
   expect(right.inspect(mask).eligible).toBe(true);
   unload(mask);
   addMask({
@@ -709,11 +713,9 @@ it('rejects invalid styles, illegal writes, nested, mixed, asynchronous and aban
   expect(() =>
     left.configure({ collections: { default: 'hidden' } })
   ).toThrow();
+  expect(() => left.scope.configure({ annotation: ['displaySet'] })).toThrow();
   expect(() =>
-    left.configure({ scope: { annotation: ['displaySet'] } })
-  ).toThrow();
-  expect(() =>
-    left.configure({ scope: { annotation: { displaySet: true } } })
+    left.scope.configure({ annotation: { displaySet: true } })
   ).toThrow();
   expect(left.snapshot()).toEqual(initial);
   expect(store.getAnnotation('a').data.label).toBeUndefined();

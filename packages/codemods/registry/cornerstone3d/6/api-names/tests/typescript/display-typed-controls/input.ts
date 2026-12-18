@@ -31,3 +31,5 @@ pane.configure({ activeSegmentationId: undefined });
 pane.restore(snapshot);
 const custom = { representation: null };
 custom.view.update({ drawTo: null });
+pane.configure({ scope: { exclude: [{ segmentationId: 'liver' }] } });
+pane.restore({ scope: { exclude: [{ segmentationId: 'liver' }] } });

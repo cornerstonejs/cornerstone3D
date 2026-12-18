@@ -7,6 +7,11 @@ import type { Run } from '../rules.ts';
 const tools = '@cornerstonejs/tools';
 const representation =
   'Use defaultRepresentation for the viewport default. Choose a representation on the item display for one segmentation. Omit a missing default rather than passing null';
+const scopeCategories =
+  'Use scope.annotation for measurements and scope.segmentation for all segmentation representations. Check which source and phase should match';
+// A beta list replaced every exception. Never turn it into additions only.
+const scopeMoved =
+  'Move rules to view.scope.configure(rules). Change one exception with view.scope.exclude(target) or view.scope.reset(target). An exclude list here replaced every exception, so keep only the exceptions this call meant';
 
 function toolsType(node: Node) {
   if (node?.kind() !== 'nested_type_identifier') return;
@@ -70,6 +75,22 @@ export function typedSegmentationInput(value: Node): boolean {
   return toolsType(recordType(value)) === 'SegmentationPublicInput';
 }
 
+/** A beta scope used one category per representation. */
+function renamedScope(input: Node | undefined) {
+  return (
+    input?.kind() === 'object' &&
+    input
+      .children()
+      .some(
+        (n) =>
+          n.kind() === 'pair' &&
+          ['measurement', 'contour', 'labelmap', 'surface'].includes(
+            staticKeyName(n.field('key'))
+          )
+      )
+  );
+}
+
 export function checkSettings(run: Run, value: Node, snapshot = false) {
   if (value?.kind() !== 'object') return;
   for (const pair of value.children()) {
@@ -86,21 +107,9 @@ export function checkSettings(run: Run, value: Node, snapshot = false) {
     else if (!snapshot && (name === 'styles' || name === 'overrides'))
       reason =
         'Use item.display.forViewport(viewport) for local appearance or restore a complete DisplaySnapshot. configure only accepts pane options';
-    else if (
-      name === 'scope' &&
-      input?.kind() === 'object' &&
-      input
-        .children()
-        .some(
-          (n) =>
-            n.kind() === 'pair' &&
-            ['measurement', 'contour', 'labelmap', 'surface'].includes(
-              staticKeyName(n.field('key'))
-            )
-        )
-    )
-      reason =
-        'Use scope.annotation for measurements and scope.segmentation for all segmentation representations. Check which source and phase should match';
+    else if (name === 'scope' && !snapshot)
+      reason = scopeMoved + (renamedScope(input) ? '. ' + scopeCategories : '');
+    else if (name === 'scope' && renamedScope(input)) reason = scopeCategories;
     else if (
       name === 'collections' &&
       input?.kind() === 'object' &&

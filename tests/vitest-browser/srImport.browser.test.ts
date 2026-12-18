@@ -157,11 +157,11 @@ test('2D SR restores a CT length on the matching PET plane only when scope allow
         displaySetId: 'pt',
         options: { orientation, initialImageIdIndex: 2 },
       });
-      pane.configure({
-        scope: { annotation: { displaySet: 'same', dimensionGroup: 'same' } },
+      pane.scope.configure({
+        annotation: { displaySet: 'same', dimensionGroup: 'same' },
       });
       expect(pane.inspect(target)?.reason).toBe('scope');
-      pane.configure({ scope: { annotation: { dimensionGroup: 'same' } } });
+      pane.scope.configure({ annotation: { dimensionGroup: 'same' } });
       await renderAndWait(element, v);
       expect(pane.inspect(target)?.wouldDraw).toBe(true);
       expect(

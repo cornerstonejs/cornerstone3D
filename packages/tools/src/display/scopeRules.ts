@@ -6,8 +6,10 @@ import {
 } from '../stateManagement/records';
 import type {
   DisplayScope,
+  FindingTarget,
   RecordConditions,
   ScopeResolver,
+  ScopeRules,
   SourceComparator,
   SourceRules,
 } from './types';
@@ -105,45 +107,41 @@ function validateSource(rules: SourceRules) {
   }
 }
 
-/** Resolve a replacement per source category and a patch per record key. */
-export function resolveScope(
+/** An exception names one annotation, segmentation or segment. */
+export function findingKey(target: FindingTarget) {
+  checkObject(target, 'excluded finding');
+  if (
+    Object.keys(target).some(
+      (key) =>
+        !['annotationUID', 'segmentationId', 'segmentIndex'].includes(key)
+    )
+  ) {
+    throw new Error('Expected an annotation, segmentation or segment target');
+  }
+  return targetKey(target);
+}
+
+/** Resolve a replacement per source category and a patch per record key.
+ * The exceptions stay as they are. */
+export function resolveRules(
   current: ResolvedScope,
-  patch: DisplayScope
+  patch: ScopeRules
 ): ResolvedScope {
   checkObject(patch, 'scope');
   for (const key of Object.keys(patch)) {
-    if (
-      !['annotation', 'segmentation', 'default', 'where', 'exclude'].includes(
-        key
-      )
-    )
+    if (key === 'exclude')
+      throw new Error(
+        'Change exceptions with scope.exclude(target) or scope.reset(target)'
+      );
+    if (!['annotation', 'segmentation', 'default', 'where'].includes(key))
       throw new Error('Unknown display scope ' + key);
-    if (key !== 'where' && key !== 'exclude') validateSource(patch[key]);
+    if (key !== 'where') validateSource(patch[key]);
   }
   const next: ResolvedScope = {
     annotation: patch.annotation ?? patch.default ?? current.annotation,
     segmentation: patch.segmentation ?? patch.default ?? current.segmentation,
   };
-  if (patch.exclude !== undefined) {
-    if (!Array.isArray(patch.exclude))
-      throw new TypeError('Expected a list of finding targets for exclude');
-    const unique = new Map<string, DisplayScope['exclude'][number]>();
-    for (const target of patch.exclude) {
-      checkObject(target, 'excluded finding');
-      if (
-        Object.keys(target).some(
-          (key) =>
-            !['annotationUID', 'segmentationId', 'segmentIndex'].includes(key)
-        )
-      ) {
-        throw new Error(
-          'Expected an annotation, segmentation or segment target'
-        );
-      }
-      unique.set(targetKey(target), target);
-    }
-    if (unique.size) next.exclude = Array.from(unique.values());
-  } else if (current.exclude) next.exclude = current.exclude;
+  if (current.exclude) next.exclude = current.exclude;
   if (patch.where === null) return next;
   const conditions = { ...current.where };
   if (patch.where !== undefined) {
@@ -168,5 +166,23 @@ export function resolveScope(
     }
   }
   if (Object.keys(conditions).length) next.where = conditions;
+  return next;
+}
+
+/** An initial or saved scope also replaces the list of exceptions. */
+export function resolveScope(
+  current: ResolvedScope,
+  scope: DisplayScope
+): ResolvedScope {
+  checkObject(scope, 'scope');
+  const { exclude, ...rules } = scope;
+  const next = resolveRules(current, rules);
+  if (exclude === undefined) return next;
+  if (!Array.isArray(exclude))
+    throw new TypeError('Expected a list of finding targets for exclude');
+  const unique = new Map<string, FindingTarget>();
+  for (const target of exclude) unique.set(findingKey(target), target);
+  if (unique.size) next.exclude = Array.from(unique.values());
+  else delete next.exclude;
   return next;
 }

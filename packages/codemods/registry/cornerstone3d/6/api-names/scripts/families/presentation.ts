@@ -36,7 +36,7 @@ const methods = new Set([
 ]);
 const viewControls = new Set(['list', 'set', 'update', 'snapshot']);
 const settingsNote =
-  'Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly';
+  'Use configure for pane options, view.scope for scope rules and exclusions, and restore for a snapshot. Review null resets, collection access, styles and overrides. Select the edit target explicitly';
 const previewNote =
   'Use segmentation.getPreview(viewport) on the live viewport for the selected segmentation and phase. A missing preview returns undefined';
 const toItem =

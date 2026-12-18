@@ -293,7 +293,7 @@ test('beta display moves report ambiguous uses and migrate nested calls in one r
       .sort((a, b) => a - b);
   assert.deepEqual(lines(0), []);
   assert.deepEqual(lines(1), [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]);
-  assert.deepEqual(lines(2), [10, 11, 12, 13, 19, 23, 24, 25, 26, 27, 28]);
+  assert.deepEqual(lines(2), [10, 11, 12, 13, 19, 23, 24, 25, 26, 27, 28, 34]);
   assert.deepEqual(lines(3), []);
   assert.equal(migrate(inputs, options).summary.totals.filesChanged, 0);
 });

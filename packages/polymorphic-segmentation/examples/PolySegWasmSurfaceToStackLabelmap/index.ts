@@ -27,6 +27,7 @@ const {
   ToolGroupManager,
   Enums: csToolsEnums,
   segmentation,
+  batch,
 } = cornerstoneTools;
 
 setTitleAndDescription(
@@ -82,13 +83,16 @@ const viewportId2 = 'CT';
 addButtonToToolbar({
   title: 'Convert surface to labelmap',
   onClick: () => {
-    const item = segmentation.get(segmentationId);
-    if (!item) return;
+    const mask = segmentation.get(segmentationId);
+    if (!mask) return;
 
     const output = renderingEngine.getViewport(viewportId2);
-    item.display.forViewport(output).setRepresentation('Labelmap');
-    cornerstoneTools.context.forViewport(output).configure({
-      scope: { exclude: [] },
+    const onOutput = mask.display.forViewport(output);
+    // Asking for a labelmap runs the conversion. Choose it before opening
+    // the eye so that the surface is never drawn here.
+    batch(() => {
+      onOutput.setRepresentation('Labelmap');
+      onOutput.resetVisibility();
     });
   },
 });
@@ -197,10 +201,10 @@ async function run() {
     .get(segmentationId)
     .display.forViewport(input)
     .setRepresentation('Surface');
-  // Keep the output empty until the user requests a conversion.
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ scope: { exclude: [{ segmentationId }] } });
+  // The CT viewport would draw the outline of the surface at once. Keep it
+  // hidden there until the user converts it.
+  const mask = segmentation.get(segmentationId);
+  mask.display.forViewport(stackViewport).setVisible(false);
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

@@ -4,6 +4,8 @@ import { deferRegistration } from '../stateManagement/batchScope';
 import { released } from './lifetime';
 import {
   defaultScope,
+  findingKey,
+  resolveRules,
   resolveScope,
   clearScopeKeys,
   type ResolvedScope,
@@ -47,9 +49,11 @@ import type {
   ScopeKind,
   DisplaySnapshot,
   DisplayScope,
+  ScopeRules,
   SegmentationTarget,
   DisplayRepresentation,
   StyleTarget,
+  ViewportScope,
 } from './types';
 
 type Viewport = Types.IViewport;
@@ -70,10 +74,11 @@ type TargetSettings = {
   representation?: DisplayRepresentation | null;
 };
 type Patch = DisplaySettings & {
+  scope?: DisplayScope;
   styles?: RepresentationStyles;
   overrides?: readonly TargetSettings[];
 };
-type Settings = Omit<DisplaySettings, 'scope'> & {
+type Settings = DisplaySettings & {
   scope?: ResolvedScope;
   styles?: RepresentationStyles;
   overrides: Map<string, TargetSettings>;
@@ -183,52 +188,77 @@ export function forUnselectedPanes(select: (viewport: Viewport) => void) {
   });
 }
 
-// Undo can bring back the original item and its eyes. A new object reusing
-// the same ID has no access to this weakly held presentation.
-// An app can replace the exclusion list while a deletion is undoable.
-// Undo must not reinsert a row into that new presentation.
-const exclusionVersions = new WeakMap<Settings, number>();
-type RemovedPresentation = {
+// While Undo can bring a deleted item back, its local choices stay with the
+// presentation that made them. A snapshot carries them and a restore replaces
+// them, so Undo never revives a choice from a presentation that was replaced.
+// An item that reuses the ID has a new lifetime and never receives them.
+type Dormant = {
+  entry: WeakRef<Entry>;
   override?: TargetSettings;
-  exclusion?: { index: number; target: FindingTarget; version?: number };
+  exclusion?: { index: number; target: FindingTarget };
 };
-const removed = new WeakMap<Entry, WeakMap<Settings, RemovedPresentation>>();
+let dormant = new WeakMap<Settings, Map<string, Dormant>>();
+// The last deleted lifetime of each ID, so a restore can name it again.
+let deletedEntries = new Map<string, WeakRef<Entry>>();
+const forgotten = new FinalizationRegistry<string>((key) => {
+  if (!deletedEntries.get(key)?.deref()) deletedEntries.delete(key);
+});
+
+/** A copy of the records whose item can still return. Others are dropped. */
+function returning(store: Settings) {
+  const records = dormant.get(store);
+  const found = new Map<string, Dormant>();
+  for (const [key, record] of records ?? []) {
+    const entry = record.entry.deref();
+    if (entry && !getEntry(entry.target)) found.set(key, record);
+    else records.delete(key);
+  }
+  return found;
+}
+
 onAttach((entry) => {
-  const saved = removed.get(entry);
-  if (!saved) return;
+  const { key } = entry;
+  if (!deletedEntries.delete(key)) return;
+  forgotten.unregister(entry);
   eachStore((store) => {
-    const { override, exclusion } = saved.get(store) ?? {};
-    if (override) store.overrides.set(entry.key, override);
-    if (exclusion && exclusion.version === exclusionVersions.get(store)) {
-      const targets = [...(store.scope.exclude ?? [])];
-      targets.splice(exclusion.index, 0, exclusion.target);
+    const records = dormant.get(store);
+    const record = records?.get(key);
+    if (!record) return;
+    records.delete(key);
+    if (record.entry.deref() !== entry) return;
+    if (record.override) store.overrides.set(key, record.override);
+    const { exclusion } = record;
+    const targets = [...(store.scope?.exclude ?? [])];
+    if (exclusion && !targets.some((item) => targetKey(item) === key)) {
+      targets.splice(
+        Math.min(exclusion.index, targets.length),
+        0,
+        exclusion.target
+      );
       store.scope.exclude = targets;
     }
   });
-  removed.delete(entry);
 });
 
 onDetach((entry, remember) => {
   highlights.delete(entry);
   const { key, target } = entry;
-  const saved = remember && new WeakMap<Settings, RemovedPresentation>();
-  if (saved) removed.set(entry, saved);
+  if (remember) {
+    deletedEntries.set(key, new WeakRef(entry));
+    forgotten.register(entry, key, entry);
+  }
   eachStore((store) => {
     const override = store.overrides.get(key);
     store.overrides.delete(key);
     const excluded = store.scope?.exclude;
     const index = excluded?.findIndex((item) => targetKey(item) === key) ?? -1;
-    if (saved && (override || index >= 0)) {
-      saved.set(store, {
+    if (remember && (override || index >= 0)) {
+      let records = dormant.get(store);
+      if (!records) dormant.set(store, (records = new Map()));
+      records.set(key, {
+        entry: new WeakRef(entry),
         override,
-        exclusion:
-          index < 0
-            ? undefined
-            : {
-                index,
-                target: excluded[index],
-                version: exclusionVersions.get(store),
-              },
+        exclusion: index < 0 ? undefined : { index, target: excluded[index] },
       });
     }
     if (index >= 0) {
@@ -259,6 +289,8 @@ export function releaseSettings(viewport: Viewport) {
 export function resetSettings() {
   shared = fresh();
   locals = new WeakMap();
+  dormant = new WeakMap();
+  deletedEntries = new Map();
   clearScopeKeys();
   initialScope = defaultScope;
   live.clear();
@@ -307,6 +339,18 @@ export function destination(viewport?: Viewport): string | undefined {
 
 export function scopeFor(viewport: Viewport, kind: ScopeKind) {
   return (locals.get(viewport)?.scope ?? initialScope)[kind];
+}
+
+/** A detached copy. Reading never selects a mask or notifies. */
+export function readScope(viewport: Viewport) {
+  const { annotation, segmentation, where, exclude } =
+    locals.get(viewport)?.scope ?? initialScope;
+  return copy({
+    annotation,
+    segmentation,
+    ...(where && { where }),
+    exclude: exclude ?? [],
+  }) as ReturnType<ViewportScope['get']>;
 }
 
 // Resolve an immutable exclusion list once. No record lookups on the
@@ -760,14 +804,14 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 const options = [
   'editing',
-  'scope',
   'collections',
   'drawTo',
   'defaultRepresentation',
   'activeSegmentationId',
   'renderInactiveSegmentations',
 ];
-const fields = [...options, 'styles', 'overrides'];
+// A saved presentation also holds the scope and local appearance.
+const fields = [...options, 'scope', 'styles', 'overrides'];
 const lifetimes = new WeakMap<Entry, string>();
 function lifetime(entry: Entry) {
   let id = lifetimes.get(entry);
@@ -794,16 +838,34 @@ function* snapshotTargets(data: Patch): Iterable<{
   }
 }
 
+/** A reset without a target returns to the initial scope. */
+type ScopeChange =
+  | { kind: 'rules'; rules: ScopeRules }
+  | { kind: 'exclude' | 'reset'; target?: FindingTarget };
 type Command = {
   viewport?: Viewport;
-  action: 'configure' | 'restore' | 'items' | 'resetStyles';
+  action: 'configure' | 'restore' | 'items' | 'resetStyles' | 'scope';
   input: Patch & Pick<DisplaySnapshot, 'identities'>;
   owner?: Entry;
   reset?: { target: StyleTarget; field?: string; kind?: DisplayRepresentation };
+  scope?: ScopeChange;
   clearSelection?: boolean;
 };
 
-function applyOptions(next: Settings, input: DisplaySettings) {
+// A removed row cannot keep a dormant brush target. Opening the eye or
+// restoring a single child is independent of this choice.
+function excludesSelection(next: Settings) {
+  const id = next.activeSegmentationId;
+  return (
+    !!id &&
+    !!next.scope?.exclude?.some(
+      (target) =>
+        target.segmentationId === id && target.segmentIndex === undefined
+    )
+  );
+}
+
+function applyOptions(next: Settings, input: Patch) {
   const {
     collections: map,
     drawTo,
@@ -867,10 +929,51 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
     }
     patchOverride(next, change);
   }
-  for (const { action, input, reset, clearSelection } of commands) {
+  // Undefined while the plan leaves the store's dormant choices alone.
+  let staged: Map<string, Dormant> | undefined;
+  const dormantRecords = () => (staged ??= returning(store));
+  function dropExclusion(key: string) {
+    const records = dormantRecords();
+    const { entry, override, exclusion } =
+      records.get(key) ?? ({} as Partial<Dormant>);
+    if (!exclusion) return;
+    if (override) records.set(key, { entry, override });
+    else records.delete(key);
+  }
+  for (const command of commands) {
+    const { action, input, reset, clearSelection } = command;
     if (action === 'restore') {
       next = { ...fresh(), scope: copy(initialScope) };
+      staged = new Map();
       for (const key of store.overrides.keys()) touched.add(key);
+    }
+    if (action === 'scope') {
+      const scope = next.scope ?? initialScope;
+      const change = command.scope;
+      if (change.kind === 'rules') {
+        next.scope = resolveRules(scope, change.rules);
+      } else if (change.kind === 'reset' && change.target === undefined) {
+        next.scope = copy(initialScope);
+        for (const key of [...dormantRecords().keys()]) dropExclusion(key);
+      } else {
+        const { target } = change;
+        const key = findingKey(target);
+        const list = scope.exclude ?? [];
+        const others = list.filter((item) => targetKey(item) !== key);
+        // Excluding twice is harmless and keeps the original position.
+        const targets =
+          change.kind === 'reset'
+            ? others
+            : others.length < list.length
+              ? list
+              : [...list, target];
+        next.scope = { ...scope };
+        if (targets.length) next.scope.exclude = targets;
+        else delete next.scope.exclude;
+        dropExclusion(key);
+      }
+      if (excludesSelection(next)) next.activeSegmentationId = undefined;
+      continue;
     }
     if (action === 'resetStyles') {
       delete next.styles;
@@ -886,6 +989,8 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
       continue;
     }
     if (action !== 'items') {
+      if (action === 'configure' && Object.hasOwn(input, 'scope'))
+        throw new Error('Change the scope with view.scope.configure(rules)');
       checkFields(
         input,
         action === 'restore' ? [...fields, 'identities'] : options
@@ -896,14 +1001,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
         (action === 'restore' &&
           input.identities?.selection === 'cleared' &&
           !input.activeSegmentationId) ||
-        // A removed row cannot keep a dormant brush target. Opening the
-        // eye or restoring a single child is independent of this choice.
-        (next.activeSegmentationId &&
-          next.scope?.exclude?.some(
-            (target) =>
-              target.segmentationId === next.activeSegmentationId &&
-              target.segmentIndex === undefined
-          ))
+        excludesSelection(next)
       ) {
         next.activeSegmentationId = undefined;
       }
@@ -978,8 +1076,21 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
       // Missing records with saved lifetimes were deleted. Forget their
       // presentation, including the old active ID, without selecting a peer.
       // A rule saved by ID before loading has no lifetime and stays pending.
+      // While Undo can bring the deleted item back, its choices wait for it.
+      const token = (target: DisplayTarget) =>
+        input.identities[targetKey(target)];
       const deleted = (target: DisplayTarget) =>
-        input.identities[targetKey(target)] !== undefined && !getEntry(target);
+        token(target) !== undefined && !getEntry(target);
+      const keep = (target: DisplayTarget, part: Omit<Dormant, 'entry'>) => {
+        const entry = deletedEntries.get(targetKey(target))?.deref();
+        if (!entry || lifetimes.get(entry) !== token(target)) return;
+        const records = dormantRecords();
+        records.set(entry.key, {
+          entry: new WeakRef(entry),
+          ...records.get(entry.key),
+          ...part,
+        });
+      };
       if (
         input.activeSegmentationId &&
         deleted({ segmentationId: input.activeSegmentationId })
@@ -987,20 +1098,39 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
         next.activeSegmentationId = undefined;
       }
       if (next.scope?.exclude) {
-        const remaining = next.scope.exclude.filter(
-          (target) => !deleted(target)
-        );
+        const remaining = next.scope.exclude.filter((target, index) => {
+          if (!deleted(target)) return true;
+          keep(target, { exclusion: { index, target } });
+          return false;
+        });
         if (remaining.length) next.scope.exclude = remaining;
         else delete next.scope.exclude;
       }
-      for (const [key, { target }] of next.overrides) {
-        if (!('toolName' in target) && deleted(target))
-          next.overrides.delete(key);
+      for (const [key, row] of next.overrides) {
+        if ('toolName' in row.target || !deleted(row.target)) continue;
+        next.overrides.delete(key);
+        keep(row.target, { override: row });
       }
     }
   }
-  // Exclusions are a set. Keep the existing order and version across
-  // equivalent layouts so Undo can reattach a temporarily removed target.
+  // Dormant choices form a set. An equivalent set keeps the stored records.
+  let dormantChanged = false;
+  if (staged) {
+    const before = returning(store);
+    dormantChanged =
+      before.size !== staged.size ||
+      [...staged].some(([key, record]) => {
+        const old = before.get(key);
+        return (
+          !old ||
+          old.entry.deref() !== record.entry.deref() ||
+          !sameValue(old.override, record.override) ||
+          !old.exclusion !== !record.exclusion
+        );
+      });
+    if (!dormantChanged) staged = undefined;
+  }
+  // Exclusions are a set. Keep the existing order across equivalent layouts.
   const prior = store.scope?.exclude;
   const proposed = next.scope?.exclude;
   if (
@@ -1024,7 +1154,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
         (field === 'activeSegmentationId' &&
           Object.hasOwn(store, field) !== Object.hasOwn(next, field)))
   );
-  if (!changes.length && !fieldsChanged.length) return;
+  if (!changes.length && !fieldsChanged.length && !dormantChanged) return;
   const eligibility =
     !current ||
     fieldsChanged.some((key) =>
@@ -1036,12 +1166,8 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
     access: eligibility || fieldsChanged.includes('editing'),
     apply(eyes: Set<Entry>) {
       if (!current) settings(viewport, store);
-      if (
-        fieldsChanged.includes('scope') &&
-        !sameValue(store.scope?.exclude, next.scope?.exclude)
-      ) {
-        exclusionVersions.set(store, (exclusionVersions.get(store) ?? 0) + 1);
-      }
+      if (staged?.size) dormant.set(store, staged);
+      else if (staged) dormant.delete(store);
       for (const key of fieldsChanged) {
         if (!Object.hasOwn(next, key)) delete store[key];
         else store[key] = next[key];
@@ -1147,12 +1273,38 @@ export function configure(viewport: Viewport, input: DisplaySettings) {
 export function restore(viewport: Viewport, input: DisplaySnapshot) {
   return change(viewport, 'restore', input);
 }
+/** Change the rules or one exception, staged like every other setting. */
+export function changeScope(viewport: Viewport, scope: ScopeChange) {
+  return stage(prepareSettings, {
+    viewport,
+    action: 'scope',
+    input: {},
+    scope: copy(scope),
+  });
+}
+
+/** Put the exclusions of deleted items back near their old positions. */
+function withExclusions(scope: ResolvedScope, waiting: Dormant[]) {
+  const exclusions = waiting
+    .flatMap(({ exclusion }) => (exclusion ? [exclusion] : []))
+    .sort((a, b) => a.index - b.index);
+  if (!scope || !exclusions.length) return scope;
+  const targets = [...(scope.exclude ?? [])];
+  for (const { index, target } of exclusions)
+    targets.splice(Math.min(index, targets.length), 0, target);
+  return { ...scope, exclude: targets };
+}
 
 export function snapshot(
   viewport: Viewport,
   mode?: 'effective'
 ): DisplaySnapshot {
-  const { overrides, ...own } = locals.get(viewport) ?? paneDefaults();
+  const store = locals.get(viewport);
+  const { overrides, ...own } = store ?? paneDefaults();
+  // A deleted item's choices stay in the layout while Undo can bring it back.
+  const waiting = store ? [...returning(store).values()] : [];
+  const rows = waiting.flatMap(({ override }) => (override ? [override] : []));
+  const scope = withExclusions(own.scope, waiting);
   function save(data: Patch): DisplaySnapshot {
     const identities: Record<string, string> = {};
     // JSON omits undefined. Preserve a deliberately empty selection without
@@ -1164,13 +1316,18 @@ export function snapshot(
       const entry = getEntry(target);
       if (entry) identities[entry.key] = lifetime(entry);
     }
+    for (const record of waiting) {
+      const entry = record.entry.deref();
+      if (entry) identities[entry.key] = lifetime(entry);
+    }
     return copy(
       Object.keys(identities).length ? { ...data, identities } : data
     ) as DisplaySnapshot;
   }
   if (mode === undefined) {
+    const local = [...overrides.values(), ...rows];
     return save(
-      overrides.size ? { ...own, overrides: [...overrides.values()] } : own
+      local.length ? { ...own, scope, overrides: local } : { ...own, scope }
     );
   }
   if (mode !== 'effective') throw new Error('Unknown display snapshot mode');
@@ -1199,12 +1356,12 @@ export function snapshot(
     styles: mergeStyles(shared.styles, own.styles),
     collections: collections(viewport),
     drawTo: own.drawTo,
-    scope: own.scope,
+    scope,
     editing: editing(viewport),
     defaultRepresentation: own.defaultRepresentation,
     activeSegmentationId: activeId(viewport),
     renderInactiveSegmentations: renderInactive(viewport),
-    overrides: [...effective.values()],
+    overrides: [...effective.values(), ...rows],
   }) as DisplaySnapshot;
 }
 
