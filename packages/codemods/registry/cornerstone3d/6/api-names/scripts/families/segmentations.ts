@@ -45,9 +45,13 @@ const dataColor =
   'A display color leaves SEG export unchanged. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true })';
 const rows =
   "use view.list('segmentation') for eligible rows and wouldDraw for rendered rows";
+// setStyle without a viewport sets the shared display color, which
+// segment.display.getColor() returns, so an export that reads it writes it.
+const sharedColor =
+  'An export that reads segment.display.getColor() writes a shared display color. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true })';
 const palette =
   'Keep the palette in the application. Supply stored colors on segments or set segment.display.setStyle({ color }). ' +
-  dataColor;
+  sharedColor;
 export const segmentationChanges: Record<string, string> = {
   'Types.SegmentationRepresentation':
     'use Types.DisplayInspection for a row from view.list or view.inspect',
