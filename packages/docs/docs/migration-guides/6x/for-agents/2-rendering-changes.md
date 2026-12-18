@@ -4904,6 +4904,14 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
 
 ## Smaller changes
 
+- **Vertex buffers carry 256 spare bytes.** Each vertex buffer that a
+  Cornerstone render window uploads allocates 256 bytes after its data, and
+  no draw reads them. Samsung's ANGLE on Vulkan on the Galaxy S24 with
+  Exynos (Xclipse GPU) reads the last vertex of a buffer as zeros for every
+  attribute after the position, so one triangle of each image quad sampled
+  its diagonal and drew vertical bands over the image and its masks. With
+  the spare bytes the last vertex reads whole. vtk.js actors of the
+  application in a planar viewport get the same padding.
 - **A stack layer with no opacity ramp has an opacity function of 1.** On
   the GPU backend the vtk.js actor of a stack whose appearance has no
   opacity ramp (`colormap.opacityMapping` or `colormap.threshold`) has an

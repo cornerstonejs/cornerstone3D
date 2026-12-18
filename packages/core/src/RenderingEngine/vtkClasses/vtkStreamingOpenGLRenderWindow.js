@@ -1,5 +1,6 @@
 import { applyNorm16ExtensionGate } from './norm16ExtensionGate';
 import { applyFloatLinearExtensionGate } from './floatLinearFilter';
+import { padVertexBufferUploads } from './vertexBufferPadding';
 import { createForwardPass } from './createForwardPass';
 import macro from '@kitware/vtk.js/macros';
 import vtkOpenGLRenderWindow from '@kitware/vtk.js/Rendering/OpenGL/RenderWindow';
@@ -140,7 +141,9 @@ function vtkStreamingOpenGLRenderWindow(publicAPI, model) {
         restoreExtension = context.getExtension('WEBGL_lose_context');
         lastRelease = releasedContexts;
       }
-      return applyFloatLinearExtensionGate(applyNorm16ExtensionGate(context));
+      return applyFloatLinearExtensionGate(
+        applyNorm16ExtensionGate(padVertexBufferUploads(context))
+      );
     } catch (error) {
       if (!contextRefused(model.canvas)) {
         throw error;
