@@ -264,6 +264,10 @@
         "name": "Custom scope rules",
         "description": "Register application rules that decide which lengths a viewport shows: the same cardiac phase, nearby dimension groups or one reader."
       },
+      "petCtFusionScope": {
+        "name": "What appears where on PET/CT",
+        "description": "See which of a CT, a PET and their fusion show a CT length and a CT mask. Widen the scope of the PET, or close the eye of the length there."
+      },
       "resetDefaultStyle": {
         "name": "Reset style defaults",
         "description": "Reset one tool or labelmap setting in a viewport and watch it follow later application changes."
