@@ -5,8 +5,8 @@ import { addToggleButtonToToolbar } from '../../../../utils/demo/helpers';
 
 async function run() {
   const { ct, pet, ctImageIds, petImageIds } = await preparePetCtMask(
-    'Show a CT mask on PET',
-    'Paint in sagittal CT, then turn on Show mask on PET. Paint in either view. Both use the same CT mask.',
+    'Show and edit a CT mask on PET',
+    'Paint in sagittal CT, then turn on Show mask on PET. Paint in either view: the brush maps each stroke to the same CT mask in world coordinates, even on the axial PET.',
     // These are the built-in defaults. An app can omit them or set them once at startup.
     // Cornerstone also checks the frame of reference automatically.
     {
@@ -28,7 +28,14 @@ async function run() {
   });
   ctVolume.load();
   displaySetRegistry.add('ct', { imageIds: ctImageIds, volumeId });
-  displaySetRegistry.add('pet', { imageIds: petImageIds });
+  const petVolume = await volumeLoader.createAndCacheVolume('PT_VOLUME_ID', {
+    imageIds: petImageIds,
+  });
+  petVolume.load();
+  displaySetRegistry.add('pet', {
+    imageIds: petImageIds,
+    volumeId: petVolume.volumeId,
+  });
   await Promise.all([
     ct.setDisplaySets({
       displaySetId: 'ct',
@@ -36,7 +43,7 @@ async function run() {
     }),
     pet.setDisplaySets({
       displaySetId: 'pet',
-      options: { initialImageIdIndex: 70 },
+      options: { orientation: Enums.OrientationAxis.AXIAL },
     }),
   ]);
 

@@ -41,6 +41,11 @@ const aliases = {
   volumeViewportOrientation: ['acquisitionOrientation'],
   volumeViewportSynchronization: ['planarViewportSynchronization'],
   doubleClickWithStackAnnotationTools: ['doubleClickWithAnnotationTools'],
+  // The PET/CT mask examples, named after the plane of the CT; the one with
+  // the eye button on PET merged into the sagittal one.
+  stackAndStackLabelmap: ['petCtLabelmapAcquisition'],
+  stackAndVolumeLabelmap: ['petCtLabelmapSagittal'],
+  volumeAndVolumeLabelmap: ['petCtLabelmapSagittal'],
 };
 
 function exampleName(name) {

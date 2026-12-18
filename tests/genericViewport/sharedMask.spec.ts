@@ -1,11 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createExampleUrl } from '../utils';
 
-for (const name of [
-  'stackAndVolumeLabelmap',
-  'volumeAndVolumeLabelmap',
-  'stackAndStackLabelmap',
-]) {
+for (const name of ['petCtLabelmapSagittal', 'petCtLabelmapAcquisition']) {
   test(
     name + ' paints the CT mask from PET and undoes it once',
     async ({ page }) => {
@@ -19,7 +15,7 @@ for (const name of [
         () => !!window.cornerstoneTools?.segmentation.get('SEGMENTATION')
       );
 
-      if (name === 'stackAndVolumeLabelmap') {
+      if (name === 'petCtLabelmapSagittal') {
         await page.getByRole('button', { name: 'Show mask on PET' }).click();
       }
       const atCenter = () =>

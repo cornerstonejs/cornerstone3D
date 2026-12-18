@@ -459,15 +459,11 @@
         "name": "Labelmap Overlap Playground",
         "description": "Minimal overlap demo with brush and eraser variants, segment selection, and an Allow Overlap toggle, with or without cpu=true."
       },
-      "stackAndVolumeLabelmap": {
-        "name": "Show a CT Mask on PET",
-        "description": "Show or hide a mask in one viewport and edit it from either compatible series."
+      "petCtLabelmapSagittal": {
+        "name": "Show and Edit a CT Mask on PET",
+        "description": "Show or hide a CT mask on PET, and edit the same mask from sagittal CT or axial PET."
       },
-      "volumeAndVolumeLabelmap": {
-        "name": "Edit One Mask Across Two Series",
-        "description": "Edit the same mask from different planes in two preloaded series."
-      },
-      "stackAndStackLabelmap": {
+      "petCtLabelmapAcquisition": {
         "name": "Share a Frame-Based Labelmap",
         "description": "Map CT mask frames to acquired PET images."
       },
