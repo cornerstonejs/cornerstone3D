@@ -155,6 +155,10 @@ The path is system-wide rather than loader-specific, so it is also where `@corne
 
 A **subpath** deployment therefore has to declare one of the two. `onnxruntime-web@1.17` exports only its JavaScript entry points, so its binaries cannot be located relative to the module that loads them the way the codecs' can — there is no base to derive and nothing to fall back to. Set `wasmBasePath`, or set `PUBLIC_URL` to where the application is mounted. Either way the location stops depending on the route the user happens to be on.
 
+### Core's WebAssembly module and a Content-Security-Policy
+
+Core contains a 3.4 KB WebAssembly SIMD module that speeds up slice sampling on the CPU, which the default plane path uses. It is embedded in the JavaScript, so there is no file to copy and `wasmBasePath` plays no part. Under a Content-Security-Policy, add `'wasm-unsafe-eval'` to `script-src`; it allows WebAssembly only, not JavaScript `eval`. Without it, or in a browser without WebAssembly SIMD (Safari before 16.4), the same pictures come from the JavaScript path, which can be slower, and the browser records one CSP violation. The module reserves 640 KiB of memory on first use.
+
 ---
 
 ## Vite

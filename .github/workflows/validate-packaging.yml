@@ -26,6 +26,10 @@ jobs:
           node-version: '24'
       - name: Rebuild the pinned PolySeg launcher and WASM and check allocation failure
         run: sh packages/polyseg-wasm/scripts/build-wasm.sh --verify
+      - name: Rebuild the core reslice WASM and check it matches the committed module
+        run: |
+          node packages/core/wasm/reslice/build.mjs
+          git diff --exit-code -- packages/core/src/utilities/resliceWasm.generated.ts
 
   build-packages:
     runs-on: ubuntu-latest

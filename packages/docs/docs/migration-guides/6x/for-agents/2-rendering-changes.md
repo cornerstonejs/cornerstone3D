@@ -253,6 +253,27 @@ built them, 65 ms in 5.18.3, which builds its 3D textures and programs in its
 mounts and shows its first picture 16 ms later), 22 ms after the first CT
 frame (54 ms).
 
+### The WebAssembly module of the CPU sampler
+
+Core embeds a 3,369-byte WebAssembly SIMD module as base64 text in
+`utilities/resliceWasm.generated.ts`, so it is part of the core build: there
+is no `.wasm` file to copy and `wasmBasePath` plays no part. It runs in the
+default planar path, not only on the CPU backend: under `textureMode: 'auto'`
+a view of a volume without a slab is sampled on the CPU and drawn as a 2D
+texture, and `utilities.sampleVolumeSlice` uses it too. Core compiles it on
+first use, once per page or worker, and keeps a failure without retrying.
+Under a Content-Security-Policy the compile needs `'wasm-unsafe-eval'` in
+`script-src`; that keyword allows WebAssembly only, not JavaScript `eval`.
+Without it, or without WebAssembly SIMD (Safari before 16.4), the typed-array
+JavaScript path gives the same values. It can be much slower for a maximum
+intensity projection slab sampled on the CPU and is about as fast for most
+other planes. The browser then reports one CSP violation (`blockedURI`
+`'wasm-eval'`), and Cornerstone logs nothing. No setting turns the module
+off. It reserves 640 KiB of memory on first use, for the life of the page.
+`packages/core/wasm/reslice/build.mjs` rebuilds it from `reslice.cpp` in a
+pinned Docker image, and CI checks that the committed module matches the
+source.
+
 ## A volume slice sits on a slice centre
 
 A planar viewport moves through a volume in whole slices: steps of the spacing
