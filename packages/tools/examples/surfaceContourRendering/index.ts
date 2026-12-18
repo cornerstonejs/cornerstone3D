@@ -366,9 +366,9 @@ async function run() {
   // Unlike the built-in 'auto', the planar views prefer contours. The 3D view
   // keeps 'auto'.
   for (const id of [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]) {
-    cornerstoneTools.context
-      .forViewport(renderingEngine.getViewport(id))
-      .configure({ defaultRepresentation: 'Contour' });
+    const viewport: PlanarViewport = renderingEngine.getViewport(id);
+    const view = cornerstoneTools.context.forViewport(viewport);
+    view.configure({ defaultRepresentation: 'Contour' });
   }
 
   // Final render
