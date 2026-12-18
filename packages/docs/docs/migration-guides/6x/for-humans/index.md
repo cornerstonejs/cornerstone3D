@@ -21,8 +21,7 @@ Reported by the community:
 [#453](https://github.com/cornerstonejs/cornerstone3D/issues/453),
 [#846](https://github.com/cornerstonejs/cornerstone3D/issues/846),
 [#2469](https://github.com/cornerstonejs/cornerstone3D/issues/2469),
-[#2530](https://github.com/cornerstonejs/cornerstone3D/issues/2530),
-[#510](https://github.com/cornerstonejs/cornerstone3D/issues/510).
+[#2530](https://github.com/cornerstonejs/cornerstone3D/issues/2530).
 
 In 5.x, displaying 2D slices of a series was split across two incompatible
 viewport classes, each backed by a different GPU texture model:
