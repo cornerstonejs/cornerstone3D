@@ -8,7 +8,7 @@ summary: Verify image rendering, appearance, volume sampling, events and viewpor
 
 The [codemods](./3-api-map.md#what-the-codemods-handle) can update
 settings and appearance calls. Check the resulting pixels, the selected
-layer and the phase in each pane. [Compare the 5.x and 6.0 controls](../for-humans/2-rendering.md).
+layer and the phase in each pane. [Why one planar viewport](../for-humans/2-planar-viewport.md).
 
 Use this reference to check 6.0 against the same scenes in your 5.x
 application. The generic viewports available as an option in 5.x are the
@@ -83,7 +83,7 @@ See [the render plan](#the-render-plan).
 
 ### What the memory examples measure
 
-The [illustrated overview](../for-humans/2-rendering.md#petct-and-4d-memory)
+The [human guide](../for-humans/3-dimension-groups.md#memory-no-texture-of-the-whole-volume)
 compares 5.29.8 volume viewports with 6.0 planar viewports in `'auto'`
 mode on the same synthetic inputs. We tracked WebGL texture allocations,
 updates and deletions in Chrome 159 with SwiftShader on macOS. Each pane

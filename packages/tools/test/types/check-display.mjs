@@ -9,23 +9,83 @@ let examples = 0;
 
 const migrationDir = resolve('packages/docs/docs/migration-guides/6x');
 // Provide only the values each page assumes the viewer has already created.
+// The human pages show calls without imports or setup, so each page's
+// imports are here too.
 const humanInputs = {
-  'for-humans/index.md': 'declare const viewport: Pane;',
-  'for-humans/1-viewports.md': `
-    declare const engine: import('@cornerstonejs/core').RenderingEngine;
-    declare const leftElement: HTMLDivElement, rightElement: HTMLDivElement;
+  'for-humans/1-display-sets.md': `
+    import { displaySetRegistry } from '@cornerstonejs/core';
+    import {
+      compiledDisplaySetRules,
+      createDisplaySetFromGroup,
+      registerDisplaySetMetadata,
+      splitImageIdsBySplitRules,
+      type IDisplaySet,
+      type InstanceGroup,
+      type NaturalizedInstance,
+    } from '@cornerstonejs/metadata';
+    declare const viewport: Pane;
     declare const imageIds: string[];
-    declare function showSlice(index: number): void;
+    declare const group: InstanceGroup, splitNumber: number;
+    declare const displaySet: IDisplaySet;
+    declare function getNaturalizedInstance(
+      imageId: string
+    ): NaturalizedInstance | undefined;
   `,
-  'for-humans/2-rendering.md': `
-    declare const fusion: Pane, other: Pane, left: Pane, right: Pane;
-    declare const petDisplaySetId: string;
+  'for-humans/2-planar-viewport.md': `
+    import { Enums, setTextureMode } from '@cornerstonejs/core';
+    declare const viewport: Pane;
+    declare const displaySetId: string;
   `,
-  'for-humans/3-display.md': `
-    declare const petViewport: Pane, ctViewport: Pane;
-    declare const threeDViewport: import('@cornerstonejs/core').VolumeViewport3D;
+  'for-humans/3-dimension-groups.md': `
+    declare const left: Pane, right: Pane;
   `,
-  'for-humans/4-editing.md': 'declare const left: Pane, right: Pane;',
+  'for-humans/5-scope.md': `
+    import { display, init, segmentation, type Types } from '@cornerstonejs/tools';
+    declare module '@cornerstonejs/tools' {
+      interface SourceScopeKeys {
+        cardiacPhase: 'same';
+      }
+    }
+    declare const view: Types.ViewportDisplay;
+    declare const representation: Parameters<
+      typeof segmentation.addSegmentations
+    >[0][number]['representation'];
+    declare function cardiacPhaseOf(place: {
+      dimensionGroupNumber?: number;
+    }): string | undefined;
+  `,
+  'for-humans/6-annotations-and-segmentations.md': `
+    import { utilities } from '@cornerstonejs/core';
+    import {
+      annotation,
+      hotkeys,
+      segmentation,
+      type LiveAnnotation,
+      type LiveSegment,
+      type LiveSegmentation,
+      type Types,
+    } from '@cornerstonejs/tools';
+    declare const lengthUID: string;
+    declare const length: LiveAnnotation;
+    declare const mask: LiveSegmentation;
+    declare const kidney: LiveSegment;
+    declare const view: Types.ViewportDisplay;
+    declare const viewport: Pane, petViewport: Pane;
+    declare const viewerElement: HTMLElement;
+  `,
+  'for-humans/7-measurements.md': `
+    import {
+      annotation,
+      type LiveAnnotation,
+      type LiveSegment,
+      type Types,
+    } from '@cornerstonejs/tools';
+    declare const length: LiveAnnotation;
+    declare const kidney: LiveSegment;
+    declare const view: Types.ViewportDisplay;
+    declare const viewport: Pane;
+    declare const FrameOfReferenceUID: string;
+  `,
 };
 const agentGuides = [
   '5-two-viewport-example.md',

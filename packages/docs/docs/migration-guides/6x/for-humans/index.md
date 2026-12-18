@@ -1,65 +1,75 @@
 ---
 id: index
 title: For humans
-summary: Compare the 5.x and 6.0 APIs for a CT viewer, from switching planes to deciding where a measurement appears.
+summary: What held Cornerstone back before 6.0, with a link from each limit to the page that explains the decision 6.0 made about it.
 ---
 
-# For humans
+# What held Cornerstone back before 6.0
 
-A reader scrolls through a CT, stops on a lesion and clicks **Sagittal**.
-What should your button do?
+Cornerstone 6.0 breaks the 5.x API on purpose. Each break answers a limit
+that viewers met in 5.x and earlier. This page names those limits. The pages
+after it take one decision at a time and explain why it was made.
 
-In 5.x, if you started with a stack viewport, switching planes meant
-converting it to a volume viewport. The helper returned a replacement
-viewport. Code holding the original object had to get the new one.
+## Two kinds of viewport
 
-```ts title="5.x"
-import { Enums, utilities } from '@cornerstonejs/core';
+A 5.x viewer chose between a **stack viewport**, which showed the acquired
+images one at a time, and a **volume viewport**, which showed a plane cut
+through a volume. They loaded data differently: a stack viewport took a list
+of image ids, a volume viewport a volume built from them. To show another
+plane in a stack viewport, the application converted it into a volume
+viewport (`utilities.convertStackToVolumeViewport`), and the code that held
+the old viewport had to find the new one.
 
-const sagittal = await utilities.convertStackToVolumeViewport({
-  viewport: stackViewport,
-  options: { orientation: Enums.OrientationAxis.SAGITTAL },
-});
-```
+See [Display sets](./1-display-sets.md) and
+[Planar viewport](./2-planar-viewport.md).
 
-In 6.0 the same **planar viewport** handles both views. Once it has a
-series with suitable geometry, the button changes the plane in place.
+## Measurements and masks split by viewport kind
 
-```ts title="6.0"
-import { Enums } from '@cornerstonejs/core';
+Whether a measurement appeared depended on the kind of viewport. A stack
+viewport showed the annotations of the image on screen. A volume viewport
+showed any annotation of the same frame of reference that lay in its slice.
 
-viewport.setOrientation(Enums.OrientationAxis.SAGITTAL);
-```
+Masks had a stack form, a list of label images, and a volume form, with
+helpers to convert between the two (`convertStackToVolumeLabelmap`,
+`convertVolumeToStackLabelmap`). To show a mask, the application added it to
+each viewport with `addSegmentationRepresentations(viewportId, …)`, and set
+the color and visibility of a segment per viewport id. Annotations had other
+functions for the same jobs. Nothing in a viewport said which findings it
+should show, so a layout that compares a current and a prior study, or two
+readers, had no place to state that rule.
 
-![The 5.x stack workflow replaces the viewport. The 6.0 workflow keeps one viewport and changes its plane.](./diagrams/planes.svg)
+See [Viewport scope](./5-scope.md),
+[One API for annotations and segmentations](./6-annotations-and-segmentations.md)
+and [Measurements and statistics](./7-measurements.md).
 
-[Try it on a CT](pathname:///live-examples/basicPlanar.html). Load the full
-series, scroll to a landmark and change the plane. The same viewport keeps
-the selected location. A 3D rendering of the whole volume still has a
-dedicated viewport.
+## Memory and the size of a 3D texture
 
-## Inside the viewer
+To show one slice, a volume viewport uploaded the whole series to the GPU as
+one 3D texture. In a measured layout of ten viewports with CT, PET and fusion,
+the image textures took **335.6 MiB**. A series larger than the 3D texture
+size of the GPU could not be shown in MPR as acquired: 5.x could only fit it
+with lossy downsampling, which changes the pixels the reader sees.
 
-Each page compares the same task in 5.x and 6.0. The snippets for a
-version share their imports and variables within that page.
+See [Planar viewport](./2-planar-viewport.md) and
+[Dimension groups and memory](./3-dimension-groups.md).
 
-1. **[Open a series and change planes](./1-viewports.md)** — Register a
-   series once and show it in two panes. Replace two slice listeners with one.
-2. **[Control the image and compare phases](./2-rendering.md)** — Change
-   the PET window without moving the CT, keep a reference phase still
-   during playback, [copy the view to a pane of another size](./2-rendering.md#view-state-vs-framing)
-   and see what changed in GPU memory.
-3. **[Show measurements and masks](./3-display.md)** — Decide whether a CT
-   length appears on PET, hide one segment in one pane, export hidden
-   measurements and [use the same calls for annotations and segments](./3-display.md#get-the-finding-or-the-pane-then-act-on-it).
-4. **[Edit a segmentation](./4-editing.md)** — Choose a brush target,
-   inspect a preview from another plane and undo a rejection. See what
-   smooth outlines and faster PolySeg conversions change.
+## Phones and tablets
 
-## Start the migration
+Phones and tablets have less GPU memory, and some report limits they do not
+keep. Some Android devices report a 3D texture size of 2048 or more but draw
+only 256 values per axis, so a volume can turn into a gray image or the page
+can lose its WebGL context. iOS stops a tab that runs out of GPU memory, without
+an event. 5.x could detect these failures and downsample volumes, but MPR
+still needed a 3D texture of the whole series.
 
-The [codemods](../index.md#run-the-codemods) can update calls throughout a
-viewer. Use the examples here to decide what the reader should see when
-the report asks for a choice. The [agent workflow](../for-agents/index.md)
-covers the patch, individual API replacements and checks to run before
-shipping.
+See [Planar viewport](./2-planar-viewport.md).
+
+## 4D and dimension groups
+
+Only volume viewports handled 4D series, and the dimension group belonged to
+the volume. Changing it in one viewport changed every viewport of that volume,
+so two viewports could not compare two dimension groups of one series. Each
+change also rewrote the whole 3D texture: in a measured 4D viewport, five
+changes uploaded 300 planes to show one slice.
+
+See [Dimension groups and memory](./3-dimension-groups.md).

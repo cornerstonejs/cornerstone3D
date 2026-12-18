@@ -334,10 +334,12 @@ module.exports = {
               label: 'For humans',
               link: { type: 'doc', id: 'migration-guides/6x/for-humans/index' },
               items: [
-                'migration-guides/6x/for-humans/viewports',
-                'migration-guides/6x/for-humans/rendering',
-                'migration-guides/6x/for-humans/display',
-                'migration-guides/6x/for-humans/editing',
+                'migration-guides/6x/for-humans/display-sets',
+                'migration-guides/6x/for-humans/planar-viewport',
+                'migration-guides/6x/for-humans/dimension-groups',
+                'migration-guides/6x/for-humans/scope',
+                'migration-guides/6x/for-humans/annotations-and-segmentations',
+                'migration-guides/6x/for-humans/measurements',
               ],
             },
             {

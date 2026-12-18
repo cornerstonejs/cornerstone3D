@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 262" width="624" height="262" role="img" aria-labelledby="scope-title scope-desc">
-  <title id="scope-title">Where a CT measurement appears</title>
-  <desc id="scope-desc">Three panes share one frame, slice and phase. The measurement follows the CT into fusion. A compatible segmentation can also appear on PET.</desc>
-  <rect width="624" height="262" rx="18" fill="#101e33"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 336" width="624" height="336" role="img" aria-labelledby="scope-title scope-desc">
+  <title id="scope-title">What each viewport shows by default</title>
+  <desc id="scope-desc">A CT, a PET and their fusion share one frame of reference, slice and dimension group. A length drawn on the CT belongs to the CT display set, so the CT and the fusion show it and the PET does not. A segmentation made on the CT belongs to its frame of reference, so all three viewports show it.</desc>
+  <rect width="624" height="336" rx="18" fill="#101e33"/>
   <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#ecf5ff" font-size="22" font-weight="600">
     <defs>
       <g id="scope-slice">
@@ -44,8 +44,18 @@
       <use href="#scope-mask"/>
       <use href="#scope-ruler"/>
     </g>
-    <text x="109" y="236">Ruler + mask</text>
-    <text x="312" y="236" fill="#98f7cd">Mask only</text>
-    <text x="515" y="236">Ruler + mask</text>
+    <g font-size="18">
+      <text x="109" y="224" fill="#ffe49a">Length</text>
+      <text x="312" y="224" fill="#8fa3bb" font-weight="500">No length</text>
+      <text x="515" y="224" fill="#ffe49a">Length</text>
+      <text x="109" y="250" fill="#98f7cd">Segmentation</text>
+      <text x="312" y="250" fill="#98f7cd">Segmentation</text>
+      <text x="515" y="250" fill="#98f7cd">Segmentation</text>
+    </g>
+    <path d="M40 272H584" stroke="#2c4561" stroke-width="2"/>
+    <g font-size="16" font-weight="500" fill="#c9d8ea">
+      <text x="312" y="298"><tspan fill="#ffe49a" font-weight="600">A length</tspan> belongs to its display set.</text>
+      <text x="312" y="322"><tspan fill="#98f7cd" font-weight="600">A segmentation</tspan> belongs to its frame of reference.</text>
+    </g>
   </g>
 </svg>

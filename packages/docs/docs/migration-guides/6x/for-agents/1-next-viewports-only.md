@@ -9,7 +9,7 @@ summary: Replace 5.x viewport classes and compatibility adapters. Register a dis
 The [codemods](./3-api-map.md#what-the-codemods-handle) handle common
 viewport inputs and loading calls. Use this page to review the generated
 display set IDs, the owner of each registration and the initial plane.
-[Compare the two-pane code](../for-humans/1-viewports.md).
+[Why viewports take display sets](../for-humans/1-display-sets.md).
 
 Cornerstone3D 5.x offered a legacy API and an opt-in generic viewport API.
 Some applications used `rendering.useGenericViewport` to try the generic
