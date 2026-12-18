@@ -105,12 +105,12 @@ export async function mountExample(
       viewport.setViewState({ dimensionGroupNumber: input.valueAsNumber });
       viewport.render();
     };
-    eye.onclick = () =>
-      segmentation
-        .get(lesion.segmentationId)
-        .segment(lesion.segmentIndex)
-        .display.forViewport(viewport)
-        .setVisible(!view.inspect(lesion)?.eye);
+    eye.onclick = () => {
+      const mask = segmentation.get(lesion.segmentationId);
+      const segment = mask.segment(lesion.segmentIndex);
+      const shown = view.inspect(lesion)?.eye;
+      segment.display.forViewport(viewport).setVisible(!shown);
+    };
     const refresh = () => {
       const group = String(viewport.getViewReference().dimensionGroupNumber);
       input.value = group;

@@ -125,7 +125,7 @@ function updateSegmentationConfig(config: cstTypes.ContourStyle) {
 
 // ============================= //
 
-addSegmentIndexDropdown(segmentationId);
+addSegmentIndexDropdown(segmentationId, segmentIndexes);
 
 addDropdownToToolbar({
   options: { map: toolMap },
@@ -136,11 +136,9 @@ addToggleButtonToToolbar({
   title: 'Show/Hide All Segments',
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
+    const mask = segmentation.get(segmentationId);
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport(viewport)
-      .setVisible(!toggle);
+    mask.display.forViewport(viewport).setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -152,12 +150,10 @@ addButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState();
     const { segmentIndex: activeSegmentIndex } = addSegmentIndexDropdown;
     const visible = !segmentsVisibility[activeSegmentIndex];
+    const mask = segmentation.get(segmentationId);
+    const segment = mask.segment(activeSegmentIndex);
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .segment(activeSegmentIndex)
-      .display.forViewport(viewport)
-      .setVisible(visible);
+    segment.display.forViewport(viewport).setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -251,10 +247,17 @@ async function run() {
   // Render the image
   renderingEngine.render();
 
-  // Add a segmentation that will contains the contour annotations
+  // Add a segmentation that will contain the contour annotations. Declare
+  // every segment of the Segment Index dropdown, so that a segment can be
+  // styled or hidden before anything is drawn in it.
+  const segments: Record<number, { label: string }> = {};
+  for (const segmentIndex of segmentIndexes) {
+    segments[segmentIndex] = { label: `Segment ${segmentIndex}` };
+  }
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },

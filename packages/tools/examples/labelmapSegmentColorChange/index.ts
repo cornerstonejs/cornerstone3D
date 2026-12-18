@@ -17,8 +17,10 @@ async function run() {
     [{ segmentationId, offset: 0 }]
   );
   const mask = segmentation.get(segmentationId);
-  mask.segment(1).display.forViewport(left).setStyle({ color: '#0000ff' });
-  mask.segment(2).display.forViewport(left).setStyle({ color: '#ffff00' });
+  const segment1 = mask.segment(1);
+  const segment2 = mask.segment(2);
+  segment1.display.forViewport(left).setStyle({ color: '#0000ff' });
+  segment2.display.forViewport(left).setStyle({ color: '#ffff00' });
 
   for (const viewport of [left, right]) {
     const side = viewport === left ? 'Left' : 'Right';

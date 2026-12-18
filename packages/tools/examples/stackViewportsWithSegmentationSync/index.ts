@@ -262,8 +262,10 @@ async function run() {
     synchronizer.add({ renderingEngineId, viewportId: viewportIds[0] });
     synchronizer.add({ renderingEngineId, viewportId: viewportIds[1] });
   }
+  // Show the mask on the left viewport only.
+  const mask = segmentation.get(segmentationId);
   const right = stackViewports[1];
-  segmentation.get(segmentationId).display.forViewport(right).setVisible(false);
+  mask.display.forViewport(right).setVisible(false);
 }
 
 run();

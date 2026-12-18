@@ -213,11 +213,10 @@ async function initializeViewport(
     id: 'mask-' + viewportId,
     title: viewportId.split('_')[1].toLowerCase() + ' mask',
     checked: true,
-    onChange: (shown) =>
-      segmentation
-        .get(segmentationId)
-        .display.forViewport(viewport)
-        .setVisible(shown),
+    onChange: (shown) => {
+      const mask = segmentation.get(segmentationId);
+      mask.display.forViewport(viewport).setVisible(shown);
+    },
   });
 }
 

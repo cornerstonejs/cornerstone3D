@@ -124,19 +124,12 @@ addToggleButtonToToolbar({
   title: 'Show/Hide All Segments',
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
+    const mask = segmentation.get(segmentationId);
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport({ renderingEngineId, viewportId: viewportIds[0] })
-      .setVisible(!toggle);
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport({ renderingEngineId, viewportId: viewportIds[1] })
-      .setVisible(!toggle);
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport({ renderingEngineId, viewportId: viewportIds[2] })
-      .setVisible(!toggle);
+    for (const viewportId of viewportIds) {
+      const viewport = { renderingEngineId, viewportId };
+      mask.display.forViewport(viewport).setVisible(!toggle);
+    }
 
     segmentsVisibility.fill(!toggle);
   },
@@ -147,22 +140,13 @@ addButtonToToolbar({
   onClick: function () {
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
+    const mask = segmentation.get(segmentationId);
+    const segment = mask.segment(activeSegmentIndex);
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .segment(activeSegmentIndex)
-      .display.forViewport({ renderingEngineId, viewportId: viewportIds[0] })
-      .setVisible(visible);
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .segment(activeSegmentIndex)
-      .display.forViewport({ renderingEngineId, viewportId: viewportIds[1] })
-      .setVisible(visible);
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .segment(activeSegmentIndex)
-      .display.forViewport({ renderingEngineId, viewportId: viewportIds[2] })
-      .setVisible(visible);
+    for (const viewportId of viewportIds) {
+      const viewport = { renderingEngineId, viewportId };
+      segment.display.forViewport(viewport).setVisible(visible);
+    }
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -233,19 +217,14 @@ function getSegmentsVisibilityState() {
   return segmentsVisibility;
 }
 
-function updateSegmentationConfig(config) {
-  const style = cornerstoneTools.segmentation
-    .get(segmentationId)
-    .display.getStyle(csToolsEnums.SegmentationRepresentations.Contour);
-
-  const mergedConfig = { ...style, ...config };
-
-  cornerstoneTools.segmentation
-    .get(segmentationId)
-    .display.setStyle(
-      mergedConfig,
-      csToolsEnums.SegmentationRepresentations.Contour
-    );
+function updateSegmentationConfig(style) {
+  const mask = segmentation.get(segmentationId);
+  // setStyle changes only the fields it is given. The other fields keep
+  // following the default styles.
+  mask.display.setStyle(
+    style,
+    csToolsEnums.SegmentationRepresentations.Contour
+  );
 }
 
 /**
@@ -413,10 +392,16 @@ async function run() {
 
   // Add a segmentation that will contain the contour annotations. Each
   // viewport makes its only segmentation the active one, so livewire draws
-  // into it.
+  // into it. Declare every segment of the Segment Index dropdown, so that a
+  // segment can be styled or hidden before anything is drawn in it.
+  const segments: Record<number, { label: string }> = {};
+  for (const segmentIndex of segmentIndexes) {
+    segments[segmentIndex] = { label: `Segment ${segmentIndex}` };
+  }
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },

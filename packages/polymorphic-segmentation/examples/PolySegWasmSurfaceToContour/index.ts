@@ -207,14 +207,11 @@ async function run() {
     },
   ]);
 
+  const mask = segmentation.get(segmentationId);
   const input = renderingEngine.getViewport(viewportId1);
-  segmentation
-    .get(segmentationId)
-    .display.forViewport(input)
-    .setRepresentation('Surface');
+  mask.display.forViewport(input).setRepresentation('Surface');
   // The CT viewport would draw the outline of the surface at once. Keep it
   // hidden there until the user converts it.
-  const mask = segmentation.get(segmentationId);
   mask.display.forViewport(viewport2).setVisible(false);
 
   // Render the image

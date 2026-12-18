@@ -219,12 +219,11 @@ async function run() {
     ],
   });
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .setDefaultStyle('Contour', {
-      outlineWidth: 5,
-      outlineDash: '10, 10',
-    });
+  const view1 = cornerstoneTools.context.forViewport(viewport1);
+  view1.setDefaultStyle('Contour', {
+    outlineWidth: 5,
+    outlineDash: '10, 10',
+  });
 
   renderingEngine.render();
 }

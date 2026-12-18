@@ -293,12 +293,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({
-      collections: { [volumeSegLabelmapId]: 'edit' },
-      activeSegmentationId: volumeSegLabelmapId,
-    });
+  const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
+  const labelmapView = cornerstoneTools.context.forViewport(viewport2);
+  labelmapView.configure({
+    collections: { [volumeSegLabelmapId]: 'edit' },
+    activeSegmentationId: volumeSegLabelmapId,
+  });
 
   segmentation.addSegmentations([
     {
@@ -314,21 +314,21 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId4))
-    .configure({
-      collections: { [volumeSegContourId]: 'edit' },
-      activeSegmentationId: volumeSegContourId,
-    });
+  const volumeContourViewport: PlanarViewport =
+    renderingEngine.getViewport(viewportId4);
+  const contourView = cornerstoneTools.context.forViewport(
+    volumeContourViewport
+  );
+  contourView.configure({
+    collections: { [volumeSegContourId]: 'edit' },
+    activeSegmentationId: volumeSegContourId,
+  });
 
   // Place segment 1 and segment 2 SEGMENT_SLICE_SEPARATION slices apart (i.e.
   // NON-adjacent) to demonstrate that the hovered label is scoped to the
   // current slice. addMockContourSegmentation projects the contour onto the
   // viewport's current focal plane, so we seed segment 1, scroll several slices
   // away, seed segment 2, then return to segment 1's slice.
-  const volumeContourViewport: PlanarViewport =
-    renderingEngine.getViewport(viewportId4);
-
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
     viewport: volumeContourViewport,
@@ -445,12 +445,11 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({
-      collections: { [stackSegLabelmapId]: 'edit' },
-      activeSegmentationId: stackSegLabelmapId,
-    });
+  const labelmapView = cornerstoneTools.context.forViewport(viewport1);
+  labelmapView.configure({
+    collections: { [stackSegLabelmapId]: 'edit' },
+    activeSegmentationId: stackSegLabelmapId,
+  });
 
   segmentation.addSegmentations([
     {
@@ -462,12 +461,11 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId3))
-    .configure({
-      collections: { [stackSegContourId]: 'edit' },
-      activeSegmentationId: stackSegContourId,
-    });
+  const contourView = cornerstoneTools.context.forViewport(viewport3);
+  contourView.configure({
+    collections: { [stackSegContourId]: 'edit' },
+    activeSegmentationId: stackSegContourId,
+  });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,

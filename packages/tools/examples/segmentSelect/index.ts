@@ -286,12 +286,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({
-      collections: { [volumeSegLabelmapId]: 'edit' },
-      activeSegmentationId: volumeSegLabelmapId,
-    });
+  const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
+  const labelmapView = cornerstoneTools.context.forViewport(viewport2);
+  labelmapView.configure({
+    collections: { [volumeSegLabelmapId]: 'edit' },
+    activeSegmentationId: volumeSegLabelmapId,
+  });
 
   segmentation.addSegmentations([
     {
@@ -303,12 +303,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId4))
-    .configure({
-      collections: { [volumeSegContourId]: 'edit' },
-      activeSegmentationId: volumeSegContourId,
-    });
+  const viewport4: PlanarViewport = renderingEngine.getViewport(viewportId4);
+  const contourView = cornerstoneTools.context.forViewport(viewport4);
+  contourView.configure({
+    collections: { [volumeSegContourId]: 'edit' },
+    activeSegmentationId: volumeSegContourId,
+  });
 
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
@@ -370,12 +370,11 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({
-      collections: { [stackSegLabelmapId]: 'edit' },
-      activeSegmentationId: stackSegLabelmapId,
-    });
+  const labelmapView = cornerstoneTools.context.forViewport(viewport1);
+  labelmapView.configure({
+    collections: { [stackSegLabelmapId]: 'edit' },
+    activeSegmentationId: stackSegLabelmapId,
+  });
 
   segmentation.addSegmentations([
     {
@@ -387,12 +386,11 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId3))
-    .configure({
-      collections: { [stackSegContourId]: 'edit' },
-      activeSegmentationId: stackSegContourId,
-    });
+  const contourView = cornerstoneTools.context.forViewport(viewport3);
+  contourView.configure({
+    collections: { [stackSegContourId]: 'edit' },
+    activeSegmentationId: stackSegContourId,
+  });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,

@@ -262,9 +262,10 @@ function updateSegmentationDropdown() {
     .getSegmentations()
     .map((seg) => seg.segmentationId);
 
-  state.segmentationId = cornerstoneTools.context.forViewport(
-    state.renderingEngine.getViewport(state.viewportIds[0])
-  ).activeSegmentationId;
+  const firstViewportId = state.viewportIds[0];
+  const firstViewport = state.renderingEngine.getViewport(firstViewportId);
+  const firstView = cornerstoneTools.context.forViewport(firstViewport);
+  state.segmentationId = firstView.activeSegmentationId;
 
   // Create a map with objects that can have properties set on them
   const optionsMap = new Map(
@@ -282,11 +283,12 @@ function updateSegmentationDropdown() {
       map: optionsMap,
     },
     onSelectedValueChange: (key: string | number) => {
-      state.viewportIds.forEach((viewportId) => {
-        cornerstoneTools.context
-          .forViewport(state.renderingEngine.getViewport(viewportId))
-          .configure({ activeSegmentationId: key.toString() });
-      });
+      const activeSegmentationId = key.toString();
+      for (const viewportId of state.viewportIds) {
+        const viewport = state.renderingEngine.getViewport(viewportId);
+        const view = cornerstoneTools.context.forViewport(viewport);
+        view.configure({ activeSegmentationId });
+      }
 
       updateSegmentationDropdown();
     },

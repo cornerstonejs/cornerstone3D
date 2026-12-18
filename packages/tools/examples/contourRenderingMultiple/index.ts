@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  getRenderingEngine,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -225,34 +224,25 @@ async function run() {
     )
   );
 
-  // Add button to add contour representation to sagittal and coronal viewports
+  const contours = segmentation.get(segmentationId);
+  const sagittalViewport = renderingEngine.getViewport(viewportId2);
+  const coronalViewport = renderingEngine.getViewport(viewportId3);
+
+  // Start with the contours on the axial view only.
+  contours.display.forViewport(sagittalViewport).setVisible(false);
+  contours.display.forViewport(coronalViewport).setVisible(false);
+
+  // Add a button that shows the contours on the sagittal and coronal views
   addButtonToToolbar({
     title: 'Add Contours to Sagittal and Coronal Views',
-    onClick: async () => {
-      // Get the rendering engine
-      const renderingEngine = getRenderingEngine(renderingEngineId);
-
-      cornerstoneTools.segmentation
-        .get(segmentationId)
-        .display.forViewport(renderingEngine.getViewport(viewportId2))
-        .setVisible(true);
-
-      cornerstoneTools.segmentation
-        .get(segmentationId)
-        .display.forViewport(renderingEngine.getViewport(viewportId3))
-        .setVisible(true);
+    onClick: () => {
+      contours.display.forViewport(sagittalViewport).setVisible(true);
+      contours.display.forViewport(coronalViewport).setVisible(true);
 
       // Render to update the viewports
       renderingEngine.render();
     },
   });
-
-  for (const id of [viewportId2, viewportId3]) {
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport(renderingEngine.getViewport(id))
-      .setVisible(false);
-  }
 
   // Render the image
   renderingEngine.render();

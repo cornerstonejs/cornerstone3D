@@ -142,16 +142,21 @@ function updateSegmentationDropdownOptions(activeSegmentationId) {
 async function addNewSegmentation() {
   const newSegmentationId = `SEGMENTATION_${segmentationSequenceId++}`;
 
+  // Declare every segment of the Segment Index dropdown, so that a segment
+  // can be styled or hidden before anything is drawn in it.
+  const segments: Record<number, { label: string }> = {};
+  for (const segmentIndex of segmentIndexes) {
+    segments[segmentIndex] = { label: `Segment ${segmentIndex}` };
+  }
   segmentation.addSegmentations([
     {
       segmentationId: newSegmentationId,
+      segments,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
     },
   ]);
-
-  // Add the segmentation representation to the viewport
 
   // Update global state
   segmentationIds.push(newSegmentationId);
@@ -189,19 +194,14 @@ function getSegmentsVisibilityState(activeSegmentationId: string) {
 
 // ============================= //
 
-function updateCurrentSegmentationConfig(config) {
-  const style = cornerstoneTools.segmentation
-    .get(activeSegmentationId)
-    .display.getStyle(csToolsEnums.SegmentationRepresentations.Contour);
-
-  const mergedConfig = { ...style, ...config };
-
-  cornerstoneTools.segmentation
-    .get(activeSegmentationId)
-    .display.setStyle(
-      mergedConfig,
-      csToolsEnums.SegmentationRepresentations.Contour
-    );
+function updateCurrentSegmentationConfig(style) {
+  const mask = segmentation.get(activeSegmentationId);
+  // setStyle changes only the fields it is given. The other fields keep
+  // following the default styles.
+  mask.display.setStyle(
+    style,
+    csToolsEnums.SegmentationRepresentations.Contour
+  );
 }
 const Splines = {
   CatmullRomSplineROI: {
@@ -271,12 +271,11 @@ addToggleButtonToToolbar({
   title: 'Show/Hide All Segments',
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState(activeSegmentationId);
+    const mask = segmentation.get(activeSegmentationId);
 
     viewportIds.forEach((viewportId) => {
-      cornerstoneTools.segmentation
-        .get(activeSegmentationId)
-        .display.forViewport({ renderingEngineId, viewportId })
-        .setVisible(!toggle);
+      const viewport = { renderingEngineId, viewportId };
+      mask.display.forViewport(viewport).setVisible(!toggle);
     });
 
     segmentsVisibility.fill(!toggle);
@@ -288,13 +287,12 @@ addButtonToToolbar({
   onClick: function () {
     const segmentsVisibility = getSegmentsVisibilityState(activeSegmentationId);
     const visible = !segmentsVisibility[activeSegmentIndex];
+    const mask = segmentation.get(activeSegmentationId);
+    const segment = mask.segment(activeSegmentIndex);
 
     viewportIds.forEach((viewportId) => {
-      cornerstoneTools.segmentation
-        .get(activeSegmentationId)
-        .segment(activeSegmentIndex)
-        .display.forViewport({ renderingEngineId, viewportId })
-        .setVisible(visible);
+      const viewport = { renderingEngineId, viewportId };
+      segment.display.forViewport(viewport).setVisible(visible);
     });
 
     segmentsVisibility[activeSegmentIndex] = visible;

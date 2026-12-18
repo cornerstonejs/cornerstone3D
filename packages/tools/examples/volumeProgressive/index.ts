@@ -1070,11 +1070,14 @@ async function run() {
     const colorTransfer = [0, 0, 0, 0];
     const scalarOpacity = [0, 0];
 
+    // Use the colours that the third sagittal viewport draws.
+    const mask = csToolsSegmentation.get(segmentationId);
+    const sagittalViewport = renderingEngine.getViewport(viewportIds[2]);
+
     for (const segmentIndex of segmentIndices) {
-      const [r, g, b] = cornerstoneTools.segmentation
-        .get(segmentationId)
-        .segment(segmentIndex)
-        .display.forViewport({ renderingEngineId, viewportId: viewportIds[2] })
+      const segment = mask.segment(segmentIndex);
+      const [r, g, b] = segment.display
+        .forViewport(sagittalViewport)
         .getColor();
 
       colorTransfer.push(segmentIndex, r / 255, g / 255, b / 255);

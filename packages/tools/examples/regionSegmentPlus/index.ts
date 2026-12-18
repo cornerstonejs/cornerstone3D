@@ -302,19 +302,17 @@ async function run() {
   toolGroup.addViewport(viewportId1, renderingEngineId);
   toolGroup.addViewport(viewportId2, renderingEngineId);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({
-      collections: { [segmentationId1]: 'edit' },
-      activeSegmentationId: segmentationId1,
-    });
+  const view1 = cornerstoneTools.context.forViewport(viewport1);
+  view1.configure({
+    collections: { [segmentationId1]: 'edit' },
+    activeSegmentationId: segmentationId1,
+  });
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({
-      collections: { [segmentationId2]: 'edit' },
-      activeSegmentationId: segmentationId2,
-    });
+  const view2 = cornerstoneTools.context.forViewport(viewport2);
+  view2.configure({
+    collections: { [segmentationId2]: 'edit' },
+    activeSegmentationId: segmentationId2,
+  });
 
   renderingEngine.renderViewports([viewportId1, viewportId2]);
 }

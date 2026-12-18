@@ -431,12 +431,12 @@ async function run() {
         },
       },
     ]);
-    cornerstoneTools.context
-      .forViewport(renderingEngine.getViewport(viewportIds[index]))
-      .configure({
-        collections: { [segmentationId]: 'edit' },
-        activeSegmentationId: segmentationId,
-      });
+    const viewport = renderingEngine.getViewport(viewportIds[index]);
+    const view = cornerstoneTools.context.forViewport(viewport);
+    view.configure({
+      collections: { [segmentationId]: 'edit' },
+      activeSegmentationId: segmentationId,
+    });
   }
 
   frameOfReferenceUID = volumeViewport.getFrameOfReferenceUID();

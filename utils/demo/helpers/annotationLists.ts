@@ -29,10 +29,8 @@ export function showLists(
     for (const annotationUID of new Set([...before, ...after])) {
       const visible = after.has(annotationUID);
       if (before.has(annotationUID) === visible) continue;
-      annotation
-        .get(annotationUID)
-        ?.display.forViewport(viewport)
-        .setVisible(visible);
+      const item = annotation.get(annotationUID);
+      item?.display.forViewport(viewport).setVisible(visible);
     }
   });
 }

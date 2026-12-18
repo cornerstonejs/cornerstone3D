@@ -146,21 +146,15 @@ function getSegmentsVisibilityState() {
   return segmentsVisibility;
 }
 
-function updateSegmentationConfig(config) {
-  const currentConfig = cornerstoneTools.segmentation
-    .get(segmentationId)
-    .segment(activeSegmentIndex)
-    .display.getStyle(csToolsEnums.SegmentationRepresentations.Contour);
-
-  const mergedConfig = { ...currentConfig, ...config };
-
-  cornerstoneTools.segmentation
-    .get(segmentationId)
-    .segment(activeSegmentIndex)
-    .display.setStyle(
-      mergedConfig,
-      csToolsEnums.SegmentationRepresentations.Contour
-    );
+function updateSegmentationConfig(style) {
+  const mask = segmentation.get(segmentationId);
+  const segment = mask.segment(activeSegmentIndex);
+  // setStyle changes only the fields it is given. The other fields keep
+  // following the shared and default styles.
+  segment.display.setStyle(
+    style,
+    csToolsEnums.SegmentationRepresentations.Contour
+  );
 }
 
 const toolbar = document.getElementById('demo-toolbar');
@@ -195,15 +189,12 @@ addToggleButtonToToolbar({
   title: 'Show/Hide All Segments',
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
+    const mask = segmentation.get(segmentationId);
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport(renderingEngine.getViewport(viewportIds[0]))
-      .setVisible(!toggle);
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport(renderingEngine.getViewport(viewportIds[1]))
-      .setVisible(!toggle);
+    for (const viewportId of viewportIds) {
+      const viewport = renderingEngine.getViewport(viewportId);
+      mask.display.forViewport(viewport).setVisible(!toggle);
+    }
 
     segmentsVisibility.fill(!toggle);
 
@@ -216,17 +207,13 @@ addButtonToToolbar({
   onClick: function () {
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
+    const mask = segmentation.get(segmentationId);
+    const segment = mask.segment(activeSegmentIndex);
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .segment(activeSegmentIndex)
-      .display.forViewport(renderingEngine.getViewport(viewportIds[0]))
-      .setVisible(visible);
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .segment(activeSegmentIndex)
-      .display.forViewport(renderingEngine.getViewport(viewportIds[1]))
-      .setVisible(visible);
+    for (const viewportId of viewportIds) {
+      const viewport = renderingEngine.getViewport(viewportId);
+      segment.display.forViewport(viewport).setVisible(visible);
+    }
 
     segmentsVisibility[activeSegmentIndex] = visible;
     renderingEngine.render();
@@ -461,10 +448,17 @@ async function run() {
   // Render the image
   renderingEngine.renderViewports(viewportIds);
 
-  // Add a segmentation that will contains the contour annotations
+  // Add a segmentation that will contain the contour annotations. Declare
+  // every segment of the Segment Index dropdown, so that a segment can be
+  // styled or hidden before anything is drawn in it.
+  const segments: Record<number, { label: string }> = {};
+  for (const segmentIndex of segmentIndexes) {
+    segments[segmentIndex] = { label: `Segment ${segmentIndex}` };
+  }
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },

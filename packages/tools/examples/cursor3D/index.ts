@@ -211,7 +211,8 @@ function addSphere(viewport: VolumeViewport3D, point) {
     sphereActor.getProperty().setColor(0.0, 0.0, 1.0);
     viewport.getRenderer().addActor(sphereActor);
   } else {
-    sphereActor.getMapper().getInputConnection().filter.setCenter(point);
+    const sphereSource = sphereActor.getMapper().getInputConnection().filter;
+    sphereSource.setCenter(point);
   }
   viewport.render();
 }

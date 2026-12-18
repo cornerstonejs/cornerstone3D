@@ -150,11 +150,10 @@ addToggleButtonToToolbar({
   title: 'Show/Hide All Segments',
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
+    const mask = segmentation.get(segmentationId);
+    const viewport = { renderingEngineId, viewportId };
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .display.forViewport({ renderingEngineId, viewportId })
-      .setVisible(!toggle);
+    mask.display.forViewport(viewport).setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -165,12 +164,11 @@ addButtonToToolbar({
   onClick: function () {
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
+    const mask = segmentation.get(segmentationId);
+    const segment = mask.segment(activeSegmentIndex);
+    const viewport = { renderingEngineId, viewportId };
 
-    cornerstoneTools.segmentation
-      .get(segmentationId)
-      .segment(activeSegmentIndex)
-      .display.forViewport({ renderingEngineId, viewportId })
-      .setVisible(visible);
+    segment.display.forViewport(viewport).setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -321,10 +319,17 @@ async function run() {
   // Render the image
   renderingEngine.render();
 
-  // Add a segmentation that will contains the contour annotations
+  // Add a segmentation that will contain the contour annotations. Declare
+  // every segment of the Segment Index dropdown, so that a segment can be
+  // styled or hidden before anything is drawn in it.
+  const segments: Record<number, { label: string }> = {};
+  for (const segmentIndex of segmentIndexes) {
+    segments[segmentIndex] = { label: `Segment ${segmentIndex}` };
+  }
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
         data: {

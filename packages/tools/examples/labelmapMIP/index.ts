@@ -69,17 +69,9 @@ viewportGrid.appendChild(element2);
 content.appendChild(viewportGrid);
 
 function showProjection(visible: boolean) {
-  const mip = cornerstoneTools.context.forViewport({
-    renderingEngineId,
-    viewportId: viewportId2,
-  });
-  cornerstoneTools.segmentation
-    .get(segmentationId)
-    .display.forViewport({
-      renderingEngineId,
-      viewportId: viewportId2,
-    })
-    .setVisible(visible);
+  const mask = cornerstoneTools.segmentation.get(segmentationId);
+  const mipViewport = { renderingEngineId, viewportId: viewportId2 };
+  mask.display.forViewport(mipViewport).setVisible(visible);
 }
 
 addButtonToToolbar({

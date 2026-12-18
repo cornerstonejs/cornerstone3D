@@ -79,9 +79,9 @@ content.append(instructions);
 addButtonToToolbar({
   title: 'Clear Reference Point',
   onClick: () => {
-    ToolGroupManager.getToolGroup(toolGroupId)
-      .getToolInstance(WorldCrosshairTool.toolName)
-      .clearWorldPoint();
+    const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
+    const crosshair = toolGroup.getToolInstance(WorldCrosshairTool.toolName);
+    crosshair.clearWorldPoint();
   },
 });
 
