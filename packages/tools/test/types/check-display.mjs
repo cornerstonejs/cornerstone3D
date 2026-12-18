@@ -75,7 +75,8 @@ const humanInputs = {
     } from '@cornerstonejs/tools';
     declare const lengthUID: string;
     declare const length: LiveAnnotation;
-    declare const mask: LiveSegmentation;
+    declare const organs: LiveSegmentation;
+    declare const contours: LiveSegmentation;
     declare const kidney: LiveSegment;
     declare const view: Types.ViewportDisplay;
     declare const viewport: Pane, petViewport: Pane;

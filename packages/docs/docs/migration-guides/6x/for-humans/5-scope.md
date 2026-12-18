@@ -116,9 +116,9 @@ segmentation.addSegmentationRepresentations(viewportId, [
 
 In 6.0, add the segmentation once. Every eligible planar viewport draws it using
 its source representation (`'source'`, the type the data came with). A 3D
-viewport automatically draws segmentations that arrive as a **surface**; a
-labelmap or contour renders in 3D when `'Surface'` is chosen (PolySeg converts
-it on demand).
+viewport shows segmentations as **surfaces only**: a segmentation that arrives
+as a surface draws automatically, a labelmap or contour needs `'Surface'` chosen
+(PolySeg converts it on demand), and `'Labelmap'` is refused in 3D.
 
 ```ts
 // Add once; every eligible planar viewport draws it

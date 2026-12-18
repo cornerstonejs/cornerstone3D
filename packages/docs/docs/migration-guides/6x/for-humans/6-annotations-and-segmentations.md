@@ -1,37 +1,42 @@
 ---
 id: annotations-and-segmentations
 title: One API for annotations and segmentations
-summary: Work with annotations, segmentations, and segments through one consistent object API—everywhere or in a single viewport.
+summary: Work with annotations, labelmap segmentations, contour segmentations, and individual segments through one consistent object API—everywhere or in a single viewport.
 ---
 
 # One API for annotations and segmentations
 
-In 5.x, annotations and segments had completely separate APIs: annotation
-visibility and styles applied globally by UID, while segment color and
+In 5.x, annotations, labelmaps, contours, and segments each had separate APIs:
+annotation visibility and styles applied globally by UID, segment color and
 visibility required a `viewportId`, `segmentationId`, and `segmentIndex`, and
 contour segmentations depended on a tool group just to draw.
 
-In 6.0, every finding is a live object with the same calls for styling,
-visibility, and locking—globally or per viewport.
+In 6.0, **every finding**—an annotation, a labelmap segmentation, a contour
+segmentation, or a single segment—is a live object with the exact same
+`.display` and locking calls, globally or in one viewport.
 
-## Get a finding object
+## Get any finding as an object
 
 ```ts
-// Get an annotation by its UID
+// An annotation (for example, a Length)
 annotation.get(lengthUID);
 
-// Get a segmentation by its id, and segment 1 inside it
+// A labelmap segmentation, and one segment inside it
 segmentation.get('organs');
-mask.segment(1);
+organs.segment(1);
+
+// A contour segmentation
+segmentation.get('tumorContours');
 ```
 
-Below, `length` is that annotation, `mask` is the segmentation, and `kidney` is
-segment 1 (`undefined` if missing). Each object also exposes read-only fields
+Below, `length` is that `Length` annotation, `organs` is the labelmap
+segmentation, `contours` is the contour segmentation, and `kidney` is segment 1
+of `organs` (`undefined` if missing). Each object also exposes read-only fields
 (`length.toolName`, `length.label`, `kidney.segmentUID`,
-`mask.activeSegmentIndex`) while stored mutations continue to go through the
-state functions with undo support.
+`organs.activeSegmentIndex`) while stored edits still go through the state
+functions with undo support.
 
-## Same calls for annotations and segments
+## Same calls for annotations, labelmaps, contours, and segments
 
 ```ts title="5.x"
 // Annotations: global by UID
@@ -58,29 +63,42 @@ segmentation.segmentLocking.setSegmentIndexLocked('organs', 1, true);
 ```
 
 ```ts
-// Set color everywhere
-length.display.setStyle({ color: 'yellow' });
+// Style and color: same .display API for all four
+length.display.setStyle({ color: 'yellow', lineWidth: 2 });
+organs.display.setStyle({ fillAlpha: 0.4, renderOutline: true });
+contours.display.setStyle({
+  color: 'yellow',
+  fillAlpha: 0.2,
+  outlineWidth: 2,
+});
 kidney.display.setStyle({ color: 'yellow' });
 
-// Hide everywhere
+// Hide any of them everywhere with the same call
 length.display.setVisible(false);
+organs.display.setVisible(false);
+contours.display.setVisible(false);
 kidney.display.setVisible(false);
 
-// Lock against edits (unlock() lifts the lock)
+// Lock any of them against edits (unlock() lifts the lock)
 length.lock();
+organs.lock();
+contours.lock();
 kidney.lock();
 ```
 
-`mask.display.setVisible(false)` and `mask.lock()` apply to all segments of a
-segmentation at once.
+On a segmentation (`organs` or `contours`), `display.setVisible(false)` and
+`lock()` apply to all of its segments at once.
 
 ## Override in one viewport
 
-Every finding supports `display.forViewport(viewport)` for per-viewport style
-and visibility—including annotations, which had no per-viewport eye in 5.x.
+Every finding—annotations, labelmaps, contours, and segments—supports
+`display.forViewport(viewport)` for per-viewport style, color, and visibility
+(in 5.x, annotations had no per-viewport eye).
 
 ```ts
-// Hide the kidney only in the PET viewport
+// Hide a Length, contours, or one segment on PET only
+length.display.forViewport(petViewport).setVisible(false);
+contours.display.forViewport(petViewport).setVisible(false);
 kidney.display.forViewport(petViewport).setVisible(false);
 
 // Read the effective color drawn there (for example, in a legend)
@@ -99,29 +117,34 @@ Set shared defaults app-wide or per viewport (`view` is
 `context.forViewport(viewport)`). Per-finding styles always win over defaults.
 
 ```ts
-// Default style for all Length annotations
+// Defaults for Length annotations, labelmaps, and contours
 annotation.setDefaultStyle('Length', { color: 'gold' });
-
-// Default style for all labelmaps app-wide
 segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.3 });
+segmentation.setDefaultStyle('Contour', {
+  fillAlpha: 0.2,
+  outlineWidth: 2,
+});
 
-// Default labelmap style in this viewport only
+// Override labelmap style in this viewport only
 view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
 ```
 
 ## Contour segmentations behave like any segmentation
 
-A segmentation drawn as contours now behaves **exactly** like a labelmap or a
-surface: it draws in every viewport its scope allows, **with or without a tool
-group**, and its appearance comes **only from the display styles**. Tool groups
-are only needed for interactive editing.
+A segmentation drawn as contours behaves **exactly** like any other
+segmentation: it draws in every viewport its scope allows, **with or without a
+tool group**, and its look—**fill, outline, line width, and color**—comes **only
+from these display styles**, never from a contour tool's settings. Tool groups
+add interactive editing only.
 
 ```ts
 // Render this segmentation as contours in this viewport
-mask.display.forViewport(viewport).setRepresentation('Contour');
+organs.display.forViewport(viewport).setRepresentation('Contour');
 
-// Hide it in this viewport
-mask.display.forViewport(viewport).setVisible(false);
+// Style its contours in this viewport through .display
+organs.display
+  .forViewport(viewport)
+  .setStyle({ fillAlpha: 0.2, outlineWidth: 2 });
 ```
 
 Each viewport renders one representation of a segmentation at a time (for a
