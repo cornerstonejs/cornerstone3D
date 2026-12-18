@@ -276,7 +276,8 @@ export type DisplayInspection<T extends DisplayTarget = DisplayTarget> =
     wouldDraw: boolean;
     /** `'tool'`: the tool group lacks the annotation's tool or holds it
      * `Disabled`. For a contour of a segmentation, its tool was never
-     * registered with `addTool`. */
+     * registered with `addTool`. For a segmentation or segment shown as
+     * contours, none of its contours can draw for that reason. */
     reason?: DisplayReason;
     representation?: SegmentationRepresentations | null;
   };

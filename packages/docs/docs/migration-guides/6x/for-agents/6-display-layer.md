@@ -795,6 +795,8 @@ the current slice as well.
 | Wrong phase                       | false      | true  | false     | false       | `scope`          |
 | Length tool not drawing here      | true       | true  | true      | false       | `tool`           |
 | Spline contour, tool not added    | true       | true  | true      | false       | `tool`           |
+| Segment, no contour can draw      | true       | true  | true      | false       | `tool`           |
+| Segmentation, no contour can draw | true       | true  | true      | false       | `tool`           |
 
 Each row assumes the other conditions pass. `wouldDraw` is a display
 decision. Wait for a render event when you need completed pixels.
@@ -802,8 +804,15 @@ decision. Wait for a render event when you need completed pixels.
 holds it `Disabled`. A segmentation, its segments and its contours draw
 in every pane, as labelmaps and surfaces do, whatever the tool group
 holds. A contour of a segmentation gets `tool` only when the class of its
-tool was never registered with `addTool`: then it draws nowhere. The rows
-of its segmentation and segment do not check the tools of their contours.
+tool was never registered with `addTool`: then it draws nowhere. A
+segmentation or segment shown as contours gets `tool` too when it has
+contours and none of them can draw. One contour that can draw, as an
+imported RTSTRUCT contour, keeps it drawn, and a segment without
+contours keeps its answer. A reason found before the tool check stays:
+`collection`, `scope`, `frameOfReference`, `hidden`, `inactive` or
+`representation`. `position`, which only an annotation row has, comes
+after `tool`. A segmentation or segment shown as a labelmap or a surface
+does not check its contours.
 Use the selected target and the actual action for button states.
 
 ```ts

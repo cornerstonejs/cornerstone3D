@@ -1051,9 +1051,166 @@ describe('a contour segmentation looks as the display styles say, whatever its t
     expect(view.inspect(imported)).toMatchObject({ wouldDraw: true });
     expect(view.inspect(imported).reason).toBeUndefined();
     addTool(Freehand);
-    // The rows of the segmentation and its segments stay drawn.
+    // The freehand contour can draw, so its segment and segmentation do.
     expect(view.inspect(next)).toMatchObject({ wouldDraw: true });
     expect(view.inspect(from)).toMatchObject({ wouldDraw: true });
+  });
+});
+describe('a segmentation or segment shown as contours does not draw when none of its contours can', () => {
+  const spline = SplineContourSegmentationTool.toolName;
+  // Never registered in this file.
+  const livewire = 'LivewireContourSegmentationTool';
+  const notDrawn = { visible: true, wouldDraw: false, reason: 'tool' };
+  let view;
+  beforeEach(() => {
+    observe(viewport, {
+      current: [{ segmentationId: 'mask', type: 'Contour' }],
+      cleanup: new Set(),
+      dispose() {},
+    });
+    view = context.forViewport(viewport);
+  });
+  afterEach(() => {
+    unobserve(viewport);
+  });
+
+  function contour(annotationUID, toolName, segment = from) {
+    const item = {
+      annotationUID,
+      metadata: {
+        toolName,
+        FrameOfReferenceUID: 'frame',
+        displaySetId: 'series',
+        dimensionGroupNumber: 10,
+        viewPlaneNormal: [0, 0, 1],
+      },
+      data: {
+        segmentation: { ...segment },
+        handles: { points: [] },
+        contour: {
+          closed: true,
+          polyline: [
+            [0, 0, 5],
+            [20, 0, 5],
+            [20, 20, 5],
+            [0, 20, 5],
+          ],
+        },
+      },
+    };
+    expect(addAnnotation(item)).toBe(annotationUID);
+  }
+  function expectDrawn(target) {
+    const row = view.inspect(target);
+    expect(row).toMatchObject({ visible: true, wouldDraw: true });
+    expect(row.reason).toBeUndefined();
+  }
+
+  it('says a segment does not draw when none of its contours can, whatever their tools', () => {
+    contour('spline', spline);
+    contour('livewire', livewire);
+    expect(view.inspect(from)).toMatchObject(notDrawn);
+    // A segment without contours keeps its answer.
+    expectDrawn(other);
+    // With one of the two tools registered, its contour draws.
+    addTool(SplineContourSegmentationTool);
+    try {
+      expectDrawn(from);
+    } finally {
+      removeTool(SplineContourSegmentationTool);
+    }
+    expect(view.inspect(from)).toMatchObject(notDrawn);
+  });
+
+  it('keeps a segment drawn when one of its contours can', () => {
+    contour('spline', spline);
+    expect(view.inspect(from)).toMatchObject(notDrawn);
+    // Imported RTSTRUCT contours use the freehand tool, which always draws.
+    contour('outline', Freehand.toolName);
+    expectDrawn(from);
+    annotation.state.removeAnnotation('outline');
+    expect(view.inspect(from)).toMatchObject(notDrawn);
+  });
+
+  it('says a segmentation does not draw when none of its contours can, and draws when one segment can', () => {
+    contour('spline', spline);
+    contour('livewire', livewire, other);
+    expect(view.inspect(next)).toMatchObject(notDrawn);
+    contour('outline', Freehand.toolName, other);
+    expectDrawn(next);
+    expect(view.inspect(from)).toMatchObject(notDrawn);
+    expectDrawn(other);
+  });
+
+  it('keeps an earlier reason: the eye, the scope, the representation', () => {
+    contour('spline', spline);
+    expect(view.inspect(from)).toMatchObject(notDrawn);
+    const mask = segmentation.get('mask');
+    const segment = mask.segment(1);
+    segment.display.forViewport(viewport).setVisible(false);
+    expect(view.inspect(from)).toMatchObject({
+      visible: false,
+      wouldDraw: false,
+      reason: 'hidden',
+    });
+    // The eye of a segment does not make a contour of the segmentation draw.
+    expect(view.inspect(next)).toMatchObject(notDrawn);
+    mask.display.forViewport(viewport).setVisible(false);
+    expect(view.inspect(next)).toMatchObject({
+      visible: false,
+      wouldDraw: false,
+      reason: 'hidden',
+    });
+    mask.display.forViewport(viewport).setVisible(true);
+    segment.display.forViewport(viewport).setVisible(true);
+    view.scope.exclude(from);
+    expect(view.inspect(from)).toMatchObject({
+      eligible: false,
+      wouldDraw: false,
+      reason: 'scope',
+    });
+    view.scope.reset(from);
+    expect(view.inspect(from)).toMatchObject(notDrawn);
+    // Shown as a labelmap, the rows answer for the labelmap.
+    masks.updateSegmentation('mask', {
+      representationData: {
+        ...stored().representationData,
+        Labelmap: { imageIds: [] },
+      },
+    });
+    mask.display.forViewport(viewport).setRepresentation('Labelmap');
+    expectDrawn(from);
+    expectDrawn(next);
+  });
+
+  it('gives list() and a subscribed panel the rows of inspect()', () => {
+    contour('spline', spline);
+    contour('outline', Freehand.toolName, other);
+    for (const kind of ['segmentation', 'segment', undefined]) {
+      for (const row of view.list(kind))
+        expect(row).toEqual(view.inspect(row.target));
+    }
+    expect(
+      view
+        .list('segment')
+        .map(({ target, wouldDraw, reason }) => [
+          target.segmentIndex,
+          wouldDraw,
+          reason,
+        ])
+    ).toEqual([
+      [1, false, 'tool'],
+      [2, true, undefined],
+    ]);
+    const panel = [];
+    const stop = view.subscribe(() => panel.push(view.list('segmentation')[0]));
+    try {
+      annotation.state.removeAnnotation('outline');
+    } finally {
+      stop();
+    }
+    expect(panel.at(-1)).toMatchObject(notDrawn);
+    expect(panel.at(-1)).toEqual(view.inspect(next));
   });
 });
 it('calls back once after the next annotation render of a viewport, which draws its contours', () => {

@@ -1,7 +1,7 @@
 import { refreshOnce, outsideBatch } from '../stateManagement/batch';
 import { Enums, eventTarget, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { Events, ChangeTypes } from '../enums';
+import { Events, ChangeTypes, SegmentationRepresentations } from '../enums';
 import type { Annotation } from '../types/AnnotationTypes';
 import { cancelDrawing, leaveDrawing } from './drawing';
 import { inputHeld } from '../eventListeners/pointerState';
@@ -165,6 +165,37 @@ function subscribe(
   return dispose;
 }
 
+/**
+ * Whether a contour below a segmentation or segment can draw, or undefined
+ * when it has no contour. A contour can draw once its tool class is
+ * registered. The contours of a segment mostly share one or two tools, so the
+ * walk ends at the first contour that can draw: the contours of an imported
+ * RTSTRUCT cost one contour per segment. Nothing is kept between queries,
+ * because a contour can change its tool in place.
+ */
+function contoursCanDraw(
+  entry: Entry,
+  known: Map<Entry, boolean | undefined>
+): boolean | undefined {
+  if (known.has(entry)) return known.get(entry);
+  let result: boolean | undefined;
+  for (const child of entry.children) {
+    const contour = child.target.annotationUID && (child.data() as Annotation);
+    let drawn: boolean | undefined;
+    if (contour?.data?.segmentation)
+      drawn = isContourToolRegistered(contour.metadata.toolName);
+    if (!drawn && child.children.size)
+      drawn = contoursCanDraw(child, known) ?? drawn;
+    if (drawn) {
+      result = true;
+      break;
+    }
+    if (drawn === false) result = false;
+  }
+  known.set(entry, result);
+  return result;
+}
+
 /** A panel and a single-target query use the same decisions. Resolve the
  * camera, reference check and tool group once for the entire panel. The tool
  * group decides only for annotations that are not contours of a segmentation.
@@ -180,6 +211,7 @@ function inspectEntries(
     mounted && getToolGroupForViewport(viewport.id, viewport.renderingEngineId);
   const rows: DisplayInspection[] = [];
   const positions = new Map<Annotation, DisplayInspection>();
+  const drawable = new Map<Entry, boolean | undefined>();
   for (const entry of entries) {
     if (!entry) continue;
     const row = describe(context, entry, eligibleOnly);
@@ -190,13 +222,20 @@ function inspectEntries(
     // A segmentation draws its contours in every viewport, as it draws its
     // labelmap or surface, once their tool is registered. Any other
     // annotation needs its tool in the tool group of the viewport, in a mode
-    // that draws.
-    if (mounted && row.visible && annotation) {
-      const { toolName } = annotation.metadata;
-      const mode = group?.getToolOptions(toolName)?.mode;
-      const drawn = annotation.data?.segmentation
-        ? isContourToolRegistered(toolName)
-        : !!mode && mode !== 'Disabled';
+    // that draws. A segmentation or segment shown as contours draws nothing
+    // when it has contours and none of them can draw. Every earlier reason,
+    // as the eye, the scope or the representation, stays.
+    if (mounted && row.visible) {
+      let drawn = true;
+      if (annotation) {
+        const { toolName } = annotation.metadata;
+        const mode = group?.getToolOptions(toolName)?.mode;
+        drawn = annotation.data?.segmentation
+          ? isContourToolRegistered(toolName)
+          : !!mode && mode !== 'Disabled';
+      } else if (row.representation === SegmentationRepresentations.Contour) {
+        drawn = contoursCanDraw(entry, drawable) !== false;
+      }
       if (!drawn) {
         row.wouldDraw = false;
         row.reason = 'tool';
