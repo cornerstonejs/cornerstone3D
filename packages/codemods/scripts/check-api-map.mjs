@@ -81,6 +81,10 @@ const UNREACHABLE = {
     'a behaviour change: a mounted viewport no longer reads the registration again',
   Volume3DRequestedRenderMode:
     'the type of the renderMode mount option, which render-modes deletes or reports; the type was not exported at 6.0.0-beta.2',
+  addLabelmapToVolume3DNextViewport:
+    'a name of the deleted module volume3DNextLabelmap of the 6.0 betas: generic-names reports an import of the module',
+  isVolume3DNextViewport:
+    'a name of the deleted module volume3DNextLabelmap of the 6.0 betas: generic-names reports an import of the module',
 };
 
 /** Names of a code cell that say where, not what: receivers, namespaces, arguments. */

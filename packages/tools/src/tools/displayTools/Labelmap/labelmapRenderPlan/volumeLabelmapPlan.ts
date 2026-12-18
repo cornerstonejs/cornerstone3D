@@ -39,10 +39,6 @@ import type {
   LabelmapRenderPlan,
   LabelmapRenderPlanMountResult,
 } from './types';
-import {
-  addLabelmapToVolume3DViewport,
-  isVolume3DViewport,
-} from './volume3DLabelmap';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -52,9 +48,9 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 const { uuidv4 } = utilities;
 
 /**
- * The render plan of a labelmap on a viewport that shows a volume: a planar
- * viewport in volume mode, or a 3D viewport. The labelmap volumes are mounted
- * as overlay display sets of the viewport.
+ * The render plan of a labelmap on a planar viewport that cuts its slice
+ * from a volume. The labelmap volumes are mounted as overlay display sets of
+ * the viewport. A 3D viewport shows segmentations only as surfaces.
  */
 function createVolumeLabelmapPlan({
   config,
@@ -182,11 +178,8 @@ async function mountVolumeLabelmap({
 
   let blendMode = config?.blendMode ?? Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
 
-  let useIndependentComponents =
-    blendMode === Enums.BlendModes.LABELMAP_EDGE_PROJECTION_BLEND;
-
   // Add dimension check before deciding to use independent components
-  if (useIndependentComponents) {
+  if (blendMode === Enums.BlendModes.LABELMAP_EDGE_PROJECTION_BLEND) {
     const referenceVolumeId = volumeCompatibleViewport.getVolumeId?.();
     const segLabelmapVolumeId = labelmapLayers[0]?.volumeId;
     // Independent-components (edge-projection) rendering requires BOTH the
@@ -204,7 +197,6 @@ async function mountVolumeLabelmap({
       : undefined;
 
     if (!baseVolume || !segVolume) {
-      useIndependentComponents = false;
       blendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
       cs3dLogger.debug(
         'Independent components unavailable (missing reference or segmentation volume) - falling back to regular volume addition'
@@ -219,13 +211,11 @@ async function mountVolumeLabelmap({
         segDims[2] !== refDims[2]
       ) {
         // If dimensions don't match, fallback to regular volume addition
-        useIndependentComponents = false;
         blendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
         cs3dLogger.debug(
           'Dimensions mismatch - falling back to regular volume addition'
         );
       } else if (!combinedTextureFitsGpuSettings(baseVolume)) {
-        useIndependentComponents = false;
         blendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
         cs3dLogger.warn(
           `The GPU settings cannot hold the full-resolution two-component texture of edge projection for ${baseVolume.volumeId}, so the labelmap uses a separate actor`
@@ -238,18 +228,6 @@ async function mountVolumeLabelmap({
     return addLabelmapToPlanarVolumeViewport({
       blendMode,
       slabThickness: sourceSlabThickness(viewport, segmentation),
-      labelmapLayers,
-      segmentationId,
-      viewport,
-      visibility,
-    });
-  }
-
-  if (isVolume3DViewport(viewport)) {
-    return addLabelmapToVolume3DViewport({
-      blendMode: useIndependentComponents
-        ? Enums.BlendModes.MAXIMUM_INTENSITY_BLEND
-        : blendMode,
       labelmapLayers,
       segmentationId,
       viewport,

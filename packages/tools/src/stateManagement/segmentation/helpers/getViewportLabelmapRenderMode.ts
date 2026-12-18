@@ -5,6 +5,11 @@ export type ViewportLabelmapRenderMode = 'image' | 'volume' | 'unsupported';
 export default function getViewportLabelmapRenderMode(
   viewport: Types.IViewport
 ): ViewportLabelmapRenderMode {
+  // A 3D viewport shows segmentations only as surfaces, never a labelmap.
+  if (viewport.type === Enums.ViewportType.VOLUME_3D) {
+    return 'unsupported';
+  }
+
   const compatibilityViewport = viewport as Types.IViewport & {
     getCurrentImageId?: () => string;
     getDefaultActor?: () => Types.ActorEntry | undefined;

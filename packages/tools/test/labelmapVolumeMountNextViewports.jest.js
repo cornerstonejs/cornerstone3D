@@ -21,7 +21,6 @@ import renderingEngineCache from '../../core/src/RenderingEngine/renderingEngine
 import { createPlanarViewportOnStandInEngine } from '../../core/test/utils/planarViewportOnStandInEngine';
 import { resolveLabelmapRenderPlan } from '../src/tools/displayTools/Labelmap/labelmapRenderPlan';
 import { addLabelmapToPlanarVolumeViewport } from '../src/tools/displayTools/Labelmap/labelmapRenderPlan/planarVolumeLabelmap';
-import { addLabelmapToVolume3DViewport } from '../src/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DLabelmap';
 
 jest.mock(
   '../src/tools/displayTools/Labelmap/labelmapRenderPlan/planarVolumeLabelmap',
@@ -34,22 +33,6 @@ jest.mock(
       ...actual,
       addLabelmapToPlanarVolumeViewport: jest.fn(
         actual.addLabelmapToPlanarVolumeViewport
-      ),
-    };
-  }
-);
-
-jest.mock(
-  '../src/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DLabelmap',
-  () => {
-    const actual = jest.requireActual(
-      '../src/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DLabelmap'
-    );
-
-    return {
-      ...actual,
-      addLabelmapToVolume3DViewport: jest.fn(
-        actual.addLabelmapToVolume3DViewport
       ),
     };
   }
@@ -232,7 +215,6 @@ describe('The volume labelmap mount on the next viewports', () => {
       expect(addLabelmapToPlanarVolumeViewport.mock.calls[0][0].blendMode).toBe(
         blendMode ?? BlendModes.MAXIMUM_INTENSITY_BLEND
       );
-      expect(addLabelmapToVolume3DViewport).not.toHaveBeenCalled();
       expect(viewport.getDisplaySetRole(labelmapRepresentationUID)).toBe(
         'overlay'
       );
@@ -250,7 +232,7 @@ describe('The volume labelmap mount on the next viewports', () => {
     ['the default blend mode', undefined],
     ['edge projection', BlendModes.LABELMAP_EDGE_PROJECTION_BLEND],
   ])(
-    'mounts the labelmap of a 3D viewport as an overlay display set, with %s',
+    'mounts no labelmap on a 3D viewport, which shows segmentations only as surfaces, with %s',
     async (_name, blendMode) => {
       let viewport;
 
@@ -266,30 +248,26 @@ describe('The volume labelmap mount on the next viewports', () => {
       });
 
       expect(viewport.type).toBe(ViewportType.VOLUME_3D);
-      expect(viewport.addVolumes).toBeUndefined();
 
       const { renderPlan, mountResult } = await mountLabelmap(
         viewport,
         blendMode
       );
 
-      expect(renderPlan.renderMode).toBe('volume');
-      expect(renderPlan.kind).toBe('legacy-volume');
-      expect(addLabelmapToVolume3DViewport).toHaveBeenCalledTimes(1);
-      expect(addLabelmapToVolume3DViewport.mock.calls[0][0].viewport).toBe(
-        viewport
-      );
-      expect(addLabelmapToVolume3DViewport.mock.calls[0][0].blendMode).toBe(
-        BlendModes.MAXIMUM_INTENSITY_BLEND
-      );
+      expect(renderPlan.renderMode).toBe('unsupported');
+      expect(renderPlan.kind).toBe('unsupported');
+      expect(mountResult).toBeUndefined();
       expect(addLabelmapToPlanarVolumeViewport).not.toHaveBeenCalled();
-      expect(mountResult.uid).toBe(
+      expect(
+        viewport.getDisplaySets().map((entry) => entry.displaySetId)
+      ).toEqual([displaySetId]);
+      expect(
         viewport
           .getActors()
-          .find(
+          .some(
             (entry) => entry.representationUID === labelmapRepresentationUID
-          ).uid
-      );
+          )
+      ).toBe(false);
     }
   );
 });

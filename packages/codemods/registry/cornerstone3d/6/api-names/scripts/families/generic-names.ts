@@ -109,19 +109,20 @@ const MOVED_MODULES: MovedModules = {
         PlanarNextVolumeViewport: 'PlanarVolumeViewport',
       },
     },
-  [`${TOOLS_PACKAGE}/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DNextLabelmap`]:
-    {
-      to: `${TOOLS_PACKAGE}/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DLabelmap`,
-      names: {
-        addLabelmapToVolume3DNextViewport: 'addLabelmapToVolume3DViewport',
-        isVolume3DNextViewport: 'isVolume3DViewport',
-      },
-    },
 };
+
+/** What to use instead of the module that mounted a labelmap in 3D. */
+const SURFACES_ONLY =
+  "a 3D viewport shows segmentations only as surfaces: choose 'Surface' there with mask.display.forViewport(viewport).setRepresentation('Surface')";
 
 /** The modules of a subpath that 6.0 deleted, with what to use instead. */
 const DELETED_MODULES: Record<string, string> = {
   [`${CORE_PACKAGE}/types/IGenericViewport`]: 'use Types.IViewport',
+  // Its names in the 6.0 betas: up to beta 2, then from beta 3.
+  [`${TOOLS_PACKAGE}/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DNextLabelmap`]:
+    SURFACES_ONLY,
+  [`${TOOLS_PACKAGE}/tools/displayTools/Labelmap/labelmapRenderPlan/volume3DLabelmap`]:
+    SURFACES_ONLY,
 };
 
 /** The import and export statements of a file that name a module. */

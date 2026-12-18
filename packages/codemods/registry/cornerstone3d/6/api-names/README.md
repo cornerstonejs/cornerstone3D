@@ -49,20 +49,21 @@ already receives the converter package through that add-on.
   `displayTools/Labelmap/labelmapRenderPlan/planarGenericVolumeLabelmap`
   becomes `planarVolumeLabelmap`. A renamed name in such an import keeps its
   local name (`import { resolveViewportVolumeId as resolveGenericViewportVolumeId }`).
-  The module `displayTools/Labelmap/labelmapRenderPlan/volume3DNextLabelmap`
-  becomes `volume3DLabelmap` (`addLabelmapToVolume3DNextViewport` and
-  `isVolume3DNextViewport` become `addLabelmapToVolume3DViewport` and
-  `isVolume3DViewport`), and `isPlanarNextVolumeViewport` and
-  `PlanarNextVolumeViewport` of `planarGenericVolumeLabelmap` become
-  `isPlanarVolumeViewport` and `PlanarVolumeViewport`.
+  `isPlanarNextVolumeViewport` and `PlanarNextVolumeViewport` of
+  `planarGenericVolumeLabelmap` become `isPlanarVolumeViewport` and
+  `PlanarVolumeViewport`.
 - Reported, manual: `utilities.isGenericViewport(...)` (true for every
   viewport in 6.0: delete the test and the branch for the other case),
   `renderingEngineExportsV2` (import each class and function by its own
   name), and `IGenericViewport`, `isGenericViewport` and
   `resolveGenericViewportVolumeId` imported from the subpaths
   `@cornerstonejs/core/types` and `@cornerstonejs/core/utilities`, an import
-  of the deleted module `@cornerstonejs/core/types/IGenericViewport`, and a
-  namespace import of a renamed module whose names changed.
+  of the deleted module `@cornerstonejs/core/types/IGenericViewport`, an
+  import of the deleted module
+  `displayTools/Labelmap/labelmapRenderPlan/volume3DLabelmap` of the 6.0
+  betas (`volume3DNextLabelmap` before beta 3), which mounted a labelmap in
+  3D (a 3D viewport shows segmentations only as surfaces), and a namespace
+  import of a renamed module whose names changed.
 
 ### Display sets
 
