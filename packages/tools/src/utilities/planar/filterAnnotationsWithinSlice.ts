@@ -80,6 +80,15 @@ function getAnnotationPoints(annotation: Annotation): Types.Point3[] {
 }
 
 /**
+ * Whether an annotation shows in any orientation of the view: data of one
+ * point, as a Probe, has no plane of its own, so it is on every slice that
+ * passes through its point.
+ */
+export function showsInAnyOrientation(annotation: Annotation): boolean {
+  return getAnnotationPoints(annotation).length === 1;
+}
+
+/**
  * Whether points place an annotation in the world: those of its data, or
  * else the point of its plane restriction. Another annotation, as a key
  * image without a point, is placed only by what its reference names.
@@ -136,7 +145,7 @@ export function isAnnotationOnSlice(
     return false;
   }
 
-  if (dataPoints.length === 1) {
+  if (showsInAnyOrientation(annotation)) {
     return isDepthInSliceBand(band, getSliceBandDepth(band, points[0]));
   }
 

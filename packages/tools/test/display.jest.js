@@ -968,6 +968,34 @@ it('builds one position check per panel refresh and agrees with individual inspe
   );
 });
 
+it('reports a one-point annotation off the slice of a turned view as on another slice', () => {
+  const reference = first.getViewReference();
+  reference.viewPlaneNormal = [1, 0, 0];
+  try {
+    const probe = measure('probe', {
+      toolName: 'Probe',
+      viewPlaneNormal: [0, 0, 1],
+      sliceIndex: 9,
+    });
+    probe.data.handles.points = [[0, 0, 0]];
+    const line = measure('line', {
+      viewPlaneNormal: [0, 0, 1],
+      sliceIndex: 9,
+    });
+    annotation.state.addAnnotations([probe, line]);
+    expect(left.inspect({ annotationUID: 'probe' })).toMatchObject({
+      wouldDraw: false,
+      position: 'otherSlice',
+    });
+    expect(left.inspect({ annotationUID: 'line' })).toMatchObject({
+      wouldDraw: false,
+      position: 'otherPlane',
+    });
+  } finally {
+    delete reference.viewPlaneNormal;
+  }
+});
+
 it('distinguishes a hidden eye from a different slice and releases subscriptions', () => {
   annotation.state.addAnnotation(measure('liver', { sliceIndex: 1 }));
   const refresh = jest.fn();

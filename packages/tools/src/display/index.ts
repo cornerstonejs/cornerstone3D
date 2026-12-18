@@ -7,6 +7,7 @@ import { cancelDrawing, leaveDrawing } from './drawing';
 import { inputHeld } from '../eventListeners/pointerState';
 import cancelActiveManipulations from '../store/cancelActiveManipulations';
 import { filterByPosition } from '../utilities/planar/filterAnnotationsForDisplay';
+import { showsInAnyOrientation } from '../utilities/planar/filterAnnotationsWithinSlice';
 import {
   allEntries,
   annotationEntry,
@@ -214,9 +215,12 @@ function inspectEntries(
       continue;
     }
     const there = annotation.metadata?.viewPlaneNormal;
+    // A one-point annotation, as a Probe, has no plane of its own: off the
+    // slice it is on another slice, in any orientation.
     const otherPlane =
       here &&
       there &&
+      !showsInAnyOrientation(annotation) &&
       Math.abs(here.reduce((n, x, i) => n + x * there[i], 0)) < 0.999;
     row.position = otherPlane ? 'otherPlane' : 'otherSlice';
     row.wouldDraw = false;
