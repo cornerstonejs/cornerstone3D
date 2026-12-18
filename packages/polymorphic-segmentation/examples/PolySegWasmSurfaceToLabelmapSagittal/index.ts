@@ -203,7 +203,7 @@ async function run() {
   });
 
   // Both views match the scope. With 'source', they use the Surface supplied
-  // here, but a 3D view without an image draws it only when asked, as below.
+  // here. The 3D view draws it although it shows no image.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -220,8 +220,6 @@ async function run() {
   ]);
 
   const mask = segmentation.get(segmentationId);
-  const input = renderingEngine.getViewport(viewportId1);
-  mask.display.forViewport(input).setRepresentation('Surface');
   // The CT viewport would draw the outline of the surface at once. Keep it
   // hidden there until the user converts it.
   mask.display.forViewport(viewport2).setVisible(false);
