@@ -261,8 +261,8 @@ async function run() {
     },
   ]);
 
-  // The 3D viewport draws a labelmap only when asked, so it stays empty
-  // until the user asks it for a surface.
+  // The 3D viewport shows segmentations only as surfaces, so it stays
+  // empty until the user asks it for a surface.
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

@@ -17,6 +17,7 @@ import {
   isExcluded,
   editing,
   destination,
+  drawsRepresentation,
   eye,
   eyesOpen,
   modeFor,
@@ -177,12 +178,6 @@ export function selectInitialSegmentations(suppressEvents = false) {
   if (!suppressEvents) for (const viewport of changed) displayChanged(viewport);
 }
 
-/** A display set of the pane's own, such as an image. The surfaces it draws
- * for segmentations are display sets too, but never count as one. */
-function showsOwnDisplaySet(viewport: Viewport) {
-  return !!viewport.getDisplaySets?.({ includeSegmentations: false })?.length;
-}
-
 function presentation(
   context: Evaluation,
   entry: Entry,
@@ -208,20 +203,10 @@ function presentation(
       return refused('representation');
     }
     const mask = segmentation.data() as Segmentation;
-    if (viewport.type === 'volume3d') {
-      // A 3D pane draws a surface with or without an image. It has no slice
-      // for contour lines. It uploads a labelmap texture only for a type
-      // chosen for it, never for the source type, and only over a display
-      // set of its own, such as the image.
-      if (
-        representation === Representation.Contour ||
-        (representation === Representation.Labelmap &&
-          (!preferredRepresentation(viewport, segmentation) ||
-            !showsOwnDisplaySet(viewport)))
-      ) {
-        return refused('representation');
-      }
-    }
+    // A 3D pane draws a surface, with or without an image. Labelmap or
+    // contour data there waits for 'Surface', which converts it.
+    if (!drawsRepresentation(viewport.type, representation))
+      return refused('representation');
     if (
       representation === Representation.Contour &&
       mask.sourceRepresentation === Representation.Labelmap

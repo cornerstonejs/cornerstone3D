@@ -205,11 +205,11 @@ export type DisplaySettings = {
   collections?: Readonly<Record<string, CollectionMode>>;
   drawTo?: string;
   /** Without one the viewport follows the application default for its
-   * type. A 3D viewport skips a single application default of `'Labelmap'`
-   * or `'Contour'`, a preference for planar views, and draws the source
-   * type. `'source'` draws the source type even when the application
-   * prefers another. `resetDefaultRepresentation()` follows the application
-   * default again. */
+   * type. A 3D viewport shows segmentations only as surfaces: it refuses
+   * `'Labelmap'` and `'Contour'` here, and skips a single application
+   * default of either, a preference for planar views. `'source'` draws the
+   * source type even when the application prefers another.
+   * `resetDefaultRepresentation()` follows the application default again. */
   defaultRepresentation?: DefaultRepresentation;
   /** A single eligible segmentation is selected initially. Pass undefined
    * explicitly to clear the edit target. Omission preserves the choice. */
@@ -316,6 +316,9 @@ type ItemActions<T extends DisplayTarget> = {
   : {}) &
   (T extends SegmentationTarget
     ? {
+        /** A 3D viewport shows segmentations only as surfaces: it refuses
+         * `'Labelmap'` and `'Contour'` chosen for it, and skips a shared
+         * choice of either, which is for planar viewports. */
         setRepresentation(representation: DisplayRepresentation): boolean;
         resetRepresentation(): boolean;
       }

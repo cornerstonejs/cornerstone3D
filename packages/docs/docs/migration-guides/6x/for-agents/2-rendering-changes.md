@@ -970,8 +970,8 @@ The type is `Types.EventTypes.DisplaySetAppearanceChangedEvent` (and
 ### What does not fire
 
 - The labelmap of a segmentation on a planar viewport, and a segmentation
-  volume or surface on a 3D viewport: the segmentation style owns their
-  look. The legacy viewports fired no VOI event for a labelmap either.
+  surface on a 3D viewport: the segmentation style owns their look. The
+  legacy viewports fired no VOI event for a labelmap either.
 - A display set that is not mounted. Its overrides are stored and the mount
   fires them.
 - A viewport made with `suppressEvents`.
@@ -3869,13 +3869,14 @@ viewport.getDisplaySetAppearance();
   first marker of each viewport stayed in the shared render window and drew
   in the corner of every viewport, so a view could show the marker of
   another view. Each tool now makes the markers of its own tool group only.
-- **A labelmap shows in 3D.** In 5.x a Labelmap representation drew nothing
-  on a next 3D viewport. A 3D viewport with a mounted volume takes a labelmap
-  of its frame of reference, as a planar viewport in a reformat does, also
-  one derived from another series (a PT labelmap on a CT). Differs: polySeg
-  makes the labelmap as a volume from contours or surfaces on a 3D viewport
-  with a mounted volume. In 5.x it made it as images, one for each image of
-  the volume there.
+- **A 3D viewport shows segmentations only as surfaces.** The legacy 3D
+  viewport drew a Labelmap representation as a volume, with the maximum
+  intensity blend, and the next 3D viewport of 5.29 drew nothing. A 3D
+  viewport draws surface data, and a labelmap or contours as a surface once
+  `'Surface'` is chosen for it, which converts them with the PolySeg add-on.
+  It mounts no labelmap volume. `'Labelmap'` and `'Contour'` chosen for a 3D
+  viewport throw: see
+  [Choose the representation](./6-display-layer.md#choose-the-representation).
 - **Zoom and pan.** Zoom 1 and pan `[0, 0]` are the fit of a reset. They are
   read and written through `viewportProjection`, as on every next viewport.
   A 3D viewport also has `getZoom`, `setZoom`, `getPan` and `setPan`, as the

@@ -122,6 +122,15 @@ video, whole slide and ECG each keep a dedicated viewport type.
   called it in place of `init()` must call `init()`: `setRenderBackend()`
   does not mark it. `rendering.useLegacyCameraFOV` stays: the 3D viewport
   reads it.
+- **A labelmap drawn as a volume in a 3D viewport.** The legacy 3D viewport
+  drew a Labelmap representation added to it as a volume, with the maximum
+  intensity blend. A 3D viewport shows segmentations only as surfaces.
+  Choose `'Surface'` for it, and the PolySeg add-on converts the labelmap:
+  `mask.display.forViewport(viewport).setRepresentation('Surface')`, or
+  `display: { defaultRepresentation: { volume3d: 'Surface' } }` at `init` for
+  every 3D viewport. `'Labelmap'` and `'Contour'` chosen for a 3D viewport
+  throw. See
+  [Choose the representation](./6-display-layer.md#choose-the-representation).
 
 ## The viewport types
 

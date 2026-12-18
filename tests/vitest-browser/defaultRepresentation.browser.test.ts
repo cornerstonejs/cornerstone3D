@@ -111,7 +111,13 @@ function centre(viewport: VolumeViewport3D) {
   return Array.from(copy.getImageData(0, 0, 1, 1).data);
 }
 
-test('an application default of Labelmap uploads no labelmap volume in a 3D viewport', async () => {
+const surfacesOnly = /A 3D viewport shows segmentations only as surfaces/;
+
+test('a 3D viewport uploads no labelmap volume for any choice of Labelmap', async () => {
+  // The 3D type takes no Labelmap. A refused init sets nothing.
+  expect(() =>
+    init({ display: { defaultRepresentation: { volume3d: Labelmap } } })
+  ).toThrow(surfacesOnly);
   const { three, imageIds } = await start(Labelmap);
   const view = context.forViewport(three);
   await frames(3);
@@ -121,46 +127,28 @@ test('an application default of Labelmap uploads no labelmap volume in a 3D view
   addLabelmap(imageIds);
   await renderAndWait(three.element, three);
   await frames(10);
-  expect(textureBytes()).toBe(baseline);
-  expect(drawn(three)).toBe(false);
-  expect(view.inspect(mask)).toMatchObject({
+  const waits = {
     representation: 'Labelmap',
     visible: false,
     reason: 'representation',
-  });
+  };
+  expect(view.inspect(mask)).toMatchObject(waits);
 
-  // A default chosen for this viewport is the choice that uploads it.
-  view.configure({ defaultRepresentation: Labelmap });
-  await expect.poll(() => drawn(three)).toBe(true);
+  // The 3D viewport skips a shared choice, which is for planar viewports,
+  // and refuses its own.
+  const display = segmentation.get(mask.segmentationId).display;
+  expect(display.setRepresentation(Labelmap)).toBe(true);
+  expect(() => view.configure({ defaultRepresentation: Labelmap })).toThrow(
+    surfacesOnly
+  );
+  expect(() => display.forViewport(three).setRepresentation(Labelmap)).toThrow(
+    surfacesOnly
+  );
   await renderAndWait(three.element, three);
-  await expect.poll(textureBytes).toBeGreaterThan(baseline);
-
-  // The source type never counts as that choice.
-  view.configure({ defaultRepresentation: 'source' });
-  await expect.poll(() => drawn(three)).toBe(false);
-  expect(view.inspect(mask)).toMatchObject({ reason: 'representation' });
-});
-
-test('an application default of Labelmap for the 3D type uploads the labelmap volume in a 3D viewport', async () => {
-  const { three, imageIds } = await start({ volume3d: Labelmap });
-  const view = context.forViewport(three);
-  await frames(3);
-  const baseline = textureBytes();
-  expect(baseline).toBeGreaterThan(0);
-  addLabelmap(imageIds);
-  // The value for the 3D type is the application's choice for it.
-  await expect.poll(() => drawn(three)).toBe(true);
-  await renderAndWait(three.element, three);
-  await expect.poll(textureBytes).toBeGreaterThan(baseline);
-  expect(view.inspect(mask)).toMatchObject({
-    representation: 'Labelmap',
-    visible: true,
-  });
-
-  // The viewport's own 'source' wins over the default of its type.
-  view.configure({ defaultRepresentation: 'source' });
-  await expect.poll(() => drawn(three)).toBe(false);
-  expect(view.inspect(mask)).toMatchObject({ reason: 'representation' });
+  await frames(10);
+  expect(view.inspect(mask)).toMatchObject(waits);
+  expect(drawn(three)).toBe(false);
+  expect(textureBytes()).toBe(baseline);
 });
 
 test('an application default of Surface for the 3D type converts a labelmap in a 3D viewport without an image', async () => {
@@ -325,9 +313,9 @@ test('a 3D viewport without an image draws a surface segmentation with no settin
   expect(drawn(three)).toBe(true);
 });
 
-// The surface that a 3D viewport draws is a display set too. It is no image,
-// before or after a choice is dropped, so a labelmap waits there.
-test('a 3D viewport without an image draws no labelmap once it draws a surface', async () => {
+// The surface that a 3D viewport draws is a display set too. A labelmap
+// next to it waits for 'Surface', whatever is chosen for planar viewports.
+test('a 3D viewport without an image draws no labelmap next to a surface it draws', async () => {
   const { three, imageIds } = await start('source', false);
   const view = context.forViewport(three);
   const { frameOfReferenceUID } = metaData.get(
@@ -339,17 +327,17 @@ test('a 3D viewport without an image draws no labelmap once it draws a surface',
   await frames(3);
   const baseline = textureBytes();
   addLabelmap(imageIds);
-  const local = segmentation
-    .get(mask.segmentationId)
-    .display.forViewport(three);
+  const display = segmentation.get(mask.segmentationId).display;
   const waits = {
     representation: 'Labelmap',
     visible: false,
     reason: 'representation',
   };
   expect(view.inspect(mask)).toMatchObject(waits);
-  // Even a labelmap chosen there needs an image of the viewport's own.
-  local.setRepresentation(Labelmap);
+  display.setRepresentation(Labelmap);
+  expect(() => display.forViewport(three).setRepresentation(Labelmap)).toThrow(
+    surfacesOnly
+  );
   await frames(10);
   expect(view.inspect(mask)).toMatchObject(waits);
   expect(view.check('paint', { ...mask, segmentIndex: 1 })).toEqual({
@@ -360,17 +348,15 @@ test('a 3D viewport without an image draws no labelmap once it draws a surface',
     'model-Surface-1',
   ]);
   expect(textureBytes()).toBe(baseline);
-  local.resetRepresentation();
+  display.resetRepresentation();
   await frames(5);
   expect(view.inspect(mask)).toMatchObject(waits);
   expect(view.inspect(model)).toMatchObject({ visible: true });
 });
 
-test('a 3D viewport draws the surface again after resetDefaultRepresentation', async () => {
+test('a 3D viewport refuses Contour as its own default and keeps drawing the surface', async () => {
   const { three } = await start(Labelmap);
   const view = context.forViewport(three);
-  // Its own default is a type it refuses, so the surface is not drawn.
-  view.configure({ defaultRepresentation: Contour });
   const geometryId = 'square-reset';
   await geometryLoader.createAndCacheGeometry(geometryId, {
     type: CoreEnums.GeometryType.SURFACE,
@@ -393,19 +379,22 @@ test('a 3D viewport draws the surface again after resetDefaultRepresentation', a
       },
     },
   ]);
-  await frames(5);
-  expect(drawn(three)).toBe(false);
-  expect(view.inspect(model)).toMatchObject({
-    representation: 'Contour',
-    visible: false,
-  });
-  // Back to the application default, which a 3D viewport skips for
-  // 'Labelmap': it draws the source type, the surface.
-  expect(view.resetDefaultRepresentation()).toBe(true);
+  // The application default is 'Labelmap', which a 3D viewport skips: it
+  // draws the source type, the surface.
   await expect.poll(() => drawn(three)).toBe(true);
+  expect(() => view.configure({ defaultRepresentation: Contour })).toThrow(
+    surfacesOnly
+  );
+  await frames(5);
+  expect(drawn(three)).toBe(true);
   expect(view.inspect(model)).toMatchObject({
     representation: 'Surface',
     visible: true,
   });
   expect(view.snapshot()).not.toHaveProperty('defaultRepresentation');
+  // Its own 'Surface' and the reset to the default it skips keep it drawn.
+  view.configure({ defaultRepresentation: Surface });
+  expect(view.resetDefaultRepresentation()).toBe(true);
+  await frames(5);
+  expect(drawn(three)).toBe(true);
 });

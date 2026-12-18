@@ -311,16 +311,20 @@ it('resolves an item choice, then the viewport default, then the application def
   expect(late.snapshot()).not.toHaveProperty('defaultRepresentation');
 
   // A 3D viewport skips an application default of 'Labelmap' or 'Contour'
-  // and draws the source type. The choices above it still win, also when
-  // they name the type it skipped.
+  // and draws the source type. A shared 'Surface' reaches it. It skips a
+  // shared 'Labelmap' or 'Contour' too, and falls to its own default.
   const threeDViewport = pane('3d', { type: 'volume3d' });
   const threeD = context.forViewport(threeDViewport);
   expect(threeD.inspect(organs).representation).toBe('Labelmap');
   mask.display.setRepresentation('Surface');
   expect(threeD.inspect(organs).representation).toBe('Surface');
+  mask.display.setRepresentation('Contour');
+  expect(threeD.inspect(organs).representation).toBe('Labelmap');
+  expect(right.inspect(organs).representation).toBe('Contour');
+  threeD.configure({ defaultRepresentation: 'Surface' });
+  expect(threeD.inspect(organs).representation).toBe('Surface');
   mask.display.resetRepresentation();
-  threeD.configure({ defaultRepresentation: 'Contour' });
-  expect(threeD.inspect(organs).representation).toBe('Contour');
+  threeD.configure({ defaultRepresentation: 'source' });
   mask.display.forViewport(threeDViewport).setRepresentation('Surface');
   expect(threeD.inspect(organs).representation).toBe('Surface');
 });
@@ -427,25 +431,22 @@ it('lets a 3D viewport skip the application default again after resetDefaultRepr
   const view = context.forViewport(pane('3d', { type: 'volume3d' }));
   addMask();
   addMask(model, { representation: surfaceData() });
-  view.configure({ defaultRepresentation: 'Labelmap' });
-  expect(view.inspect(organs)).toMatchObject({
-    representation: 'Labelmap',
-    visible: true,
-  });
-  expect(view.inspect(model)).toMatchObject({
-    representation: 'Labelmap',
-    visible: false,
-    reason: 'representation',
-  });
-  expect(view.resetDefaultRepresentation()).toBe(true);
-  expect(view.inspect(organs)).toMatchObject({
-    representation: 'Labelmap',
-    visible: false,
-    reason: 'representation',
-  });
-  expect(view.inspect(model)).toMatchObject({
-    representation: 'Surface',
-    visible: true,
+  withConversions(() => {
+    view.configure({ defaultRepresentation: 'Surface' });
+    expect(view.inspect(organs)).toMatchObject({
+      representation: 'Surface',
+      visible: true,
+    });
+    expect(view.resetDefaultRepresentation()).toBe(true);
+    expect(view.inspect(organs)).toMatchObject({
+      representation: 'Labelmap',
+      visible: false,
+      reason: 'representation',
+    });
+    expect(view.inspect(model)).toMatchObject({
+      representation: 'Surface',
+      visible: true,
+    });
   });
 });
 
@@ -515,55 +516,117 @@ it('rejects invalid defaults and keeps source out of item choices', () => {
   expect(view.inspect(organs).representation).toBe('Labelmap');
 });
 
-it('opens a 3D viewport to a labelmap volume only for a choice made for that viewport or item', () => {
-  initializeDisplay({ defaultRepresentation: 'Labelmap' });
-  const threeD = pane('3d', { type: 'volume3d' });
-  const view = context.forViewport(threeD);
-  const planar = context.forViewport(pane('planar'));
-  const mask = addMask();
-  const refused = {
-    representation: 'Labelmap',
-    visible: false,
-    reason: 'representation',
-  };
-  const shown = { representation: 'Labelmap', visible: true };
-  expect(planar.inspect(organs)).toMatchObject(shown);
-  expect(view.inspect(organs)).toMatchObject(refused);
-  // The source type never counts as the choice.
-  view.configure({ defaultRepresentation: 'source' });
-  expect(view.inspect(organs)).toMatchObject(refused);
-  view.configure({ defaultRepresentation: 'Labelmap' });
-  expect(view.inspect(organs)).toMatchObject(shown);
-  view.restore({});
-  expect(view.inspect(organs)).toMatchObject(refused);
-  mask.display.setRepresentation('Labelmap');
-  expect(view.inspect(organs)).toMatchObject(shown);
-  mask.display.resetRepresentation();
-  const local = mask.display.forViewport(threeD);
-  local.setRepresentation('Labelmap');
-  expect(view.inspect(organs)).toMatchObject(shown);
-  local.resetRepresentation();
-  expect(view.inspect(organs)).toMatchObject(refused);
-  view.configure({ defaultRepresentation: 'Contour' });
-  expect(view.inspect(organs)).toMatchObject({
-    representation: 'Contour',
-    visible: false,
-    reason: 'representation',
-  });
-  view.restore({});
+it.each(['Labelmap', 'Contour'])(
+  'refuses %s chosen for a 3D viewport and changes nothing',
+  (type) => {
+    const threeD = pane('3d', { type: 'volume3d' });
+    const planarViewport = pane('planar');
+    const view = context.forViewport(threeD);
+    const planar = context.forViewport(planarViewport);
+    const mask = addMask();
+    const local = mask.display.forViewport(threeD);
+    const before = view.snapshot();
+    const refused =
+      'A 3D viewport shows segmentations only as surfaces, not as ' + type;
+    expect(() => view.configure({ defaultRepresentation: type })).toThrow(
+      refused
+    );
+    expect(() => local.setRepresentation(type)).toThrow(refused);
+    // A restore is a choice for the viewport too.
+    expect(() => view.restore({ defaultRepresentation: type })).toThrow(
+      refused
+    );
+    expect(() =>
+      view.restore({ overrides: [{ target: organs, representation: type }] })
+    ).toThrow(refused);
+    // A batch with a refused choice changes nothing.
+    expect(() =>
+      batch(() => {
+        view.configure({ editing: false });
+        local.setRepresentation(type);
+      })
+    ).toThrow(refused);
+    expect(view.editing).toBe(true);
+    expect(view.snapshot()).toEqual(before);
+    expect(view.inspect(organs)).toMatchObject({
+      representation: 'Labelmap',
+      visible: false,
+      reason: 'representation',
+    });
 
-  // The 3D viewport skips the application default, so surface data shows.
-  // The viewport's own 'Labelmap' is a choice and applies to it.
-  addMask(model, { representation: surfaceData() });
-  const surface = { representation: 'Surface', visible: true };
-  expect(view.inspect(model)).toMatchObject(surface);
-  view.configure({ defaultRepresentation: 'Labelmap' });
-  expect(view.inspect(model)).toMatchObject(refused);
-  view.configure({ defaultRepresentation: 'source' });
-  expect(view.inspect(model)).toMatchObject(surface);
-});
+    // A planar viewport takes the same choices, and a 3D viewport 'Surface'.
+    planar.configure({ defaultRepresentation: type });
+    mask.display.forViewport(planarViewport).setRepresentation(type);
+    expect(planar.inspect(organs).representation).toBe(type);
+    view.configure({ defaultRepresentation: 'Surface' });
+    local.setRepresentation('Surface');
+    expect(view.inspect(organs).representation).toBe('Surface');
+  }
+);
 
-it('draws surface data in a 3D viewport with or without an image and makes a labelmap or contour wait for a choice', () => {
+it.each(['Labelmap', 'Contour'])(
+  'skips a shared choice of %s in a 3D viewport, which falls to its own default and then the default of its type',
+  (type) => {
+    initializeDisplay({ defaultRepresentation: { volume3d: 'Surface' } });
+    const threeD = pane('3d', { type: 'volume3d' });
+    const view = context.forViewport(threeD);
+    const planar = context.forViewport(pane('planar'));
+    const mask = addMask();
+    const asked = () => preferredRepresentation(threeD, getEntry(organs));
+    expect(mask.display.setRepresentation(type)).toBe(true);
+    expect(planar.inspect(organs).representation).toBe(type);
+    // The default of its type.
+    expect(view.inspect(organs).representation).toBe('Surface');
+    expect(asked()).toBe('Surface');
+    // Its own default.
+    view.configure({ defaultRepresentation: 'source' });
+    expect(view.inspect(organs)).toMatchObject({
+      representation: 'Labelmap',
+      visible: false,
+      reason: 'representation',
+    });
+    expect(asked()).toBe(undefined);
+
+    // The effective layout holds no choice the viewport skips, so it
+    // restores there. A planar layout with that choice does not.
+    const effective = view.snapshot('effective');
+    const row = effective.overrides.find(
+      ({ target }) => target.segmentationId === organs.segmentationId
+    );
+    expect(row).not.toHaveProperty('representation');
+    expect(() => view.restore(effective)).not.toThrow();
+    expect(view.inspect(organs).representation).toBe('Labelmap');
+    expect(planar.snapshot('effective').overrides).toContainEqual(
+      expect.objectContaining({ target: organs, representation: type })
+    );
+    expect(() => view.restore(planar.snapshot('effective'))).toThrow(
+      'A 3D viewport shows segmentations only as surfaces, not as ' + type
+    );
+  }
+);
+
+it.each(['Labelmap', 'Contour'])(
+  'draws the source type in a 3D viewport under a shared choice of %s without any default',
+  (type) => {
+    const view = context.forViewport(pane('3d', { type: 'volume3d' }));
+    addMask();
+    const surface = addMask(model, { representation: surfaceData() });
+    expect(surface.display.setRepresentation(type)).toBe(true);
+    // Surface data stays drawn: the shared choice is for planar viewports.
+    expect(view.inspect(model)).toMatchObject({
+      representation: 'Surface',
+      visible: true,
+    });
+    segmentation.get(organs.segmentationId).display.setRepresentation(type);
+    expect(view.inspect(organs)).toMatchObject({
+      representation: 'Labelmap',
+      visible: false,
+      reason: 'representation',
+    });
+  }
+);
+
+it('draws surface data in a 3D viewport with or without an image and makes a labelmap or contour wait for Surface', () => {
   const image = pane('3d', { type: 'volume3d' });
   const empty = pane('empty3d', { type: 'volume3d', sets: [] });
   // A 3D viewport whose only display set is a surface it draws for a
@@ -601,36 +664,27 @@ it('draws surface data in a 3D viewport with or without an image and makes a lab
       );
   }
 
-  // A labelmap chosen for a 3D viewport is drawn over an image only. A
-  // surface the viewport draws is not one, and check() agrees.
-  for (const viewport of viewports)
-    context
-      .forViewport(viewport)
-      .configure({ defaultRepresentation: 'Labelmap' });
+  // Neither is drawn as such in 3D, with or without an image, also under a
+  // shared choice of its type, which a 3D viewport skips. check() agrees.
+  segmentation.get(organs.segmentationId).display.setRepresentation('Labelmap');
+  segmentation.get(outline.segmentationId).display.setRepresentation('Contour');
   const segment = { segmentationId: 'organs', segmentIndex: 1 };
-  expect(context.forViewport(image).inspect(organs)).toMatchObject({
-    representation: 'Labelmap',
-    visible: true,
-  });
-  for (const viewport of [empty, drawing]) {
+  for (const viewport of viewports) {
     const view = context.forViewport(viewport);
     expect(view.inspect(organs)).toMatchObject(waits('Labelmap'));
+    expect(view.inspect(outline)).toMatchObject(waits('Contour'));
     expect(view.check('paint', segment)).toEqual({
       allowed: false,
       reason: 'representation',
     });
-  }
-
-  // A contour is never drawn as contour lines in 3D, even when chosen.
-  for (const viewport of viewports) {
-    const view = context.forViewport(viewport);
-    view.configure({ defaultRepresentation: 'Contour' });
-    expect(view.inspect(outline)).toMatchObject(waits('Contour'));
-    // A surface chosen for the viewport draws surface data again.
+    // 'Surface' chosen for the viewport converts them with the add-on.
     view.configure({ defaultRepresentation: 'Surface' });
-    expect(view.inspect(model)).toMatchObject({
-      representation: 'Surface',
-      visible: true,
+    withConversions(() => {
+      for (const target of [organs, outline, model])
+        expect(view.inspect(target)).toMatchObject({
+          representation: 'Surface',
+          visible: true,
+        });
     });
   }
 });
@@ -710,13 +764,12 @@ it.each(['Labelmap', 'Contour'])(
         mounts: defaultRepresentation,
       });
 
-    // The 3D viewport's own default is the choice that opens the labelmap.
+    // The 3D viewport refuses that type as its own default.
     const threeD = context.forViewport(pane('3d-own', { type: 'volume3d' }));
-    threeD.configure({ defaultRepresentation: 'Labelmap' });
-    expect(threeD.inspect(organs)).toMatchObject({
-      representation: 'Labelmap',
-      visible: true,
-    });
+    expect(() => threeD.configure({ defaultRepresentation })).toThrow(
+      'A 3D viewport shows segmentations only as surfaces, not as ' +
+        defaultRepresentation
+    );
   }
 );
 
@@ -807,36 +860,31 @@ it('takes an application default per viewport type as the application’s own ch
   });
 });
 
-it('uploads a labelmap volume in 3D for an application default of the 3D type', () => {
-  initializeDisplay({ defaultRepresentation: { volume3d: 'Labelmap' } });
-  const planar = context.forViewport(pane('planar'));
-  const threeD = context.forViewport(pane('3d', { type: 'volume3d' }));
-  const empty3D = context.forViewport(
-    pane('empty3d', { type: 'volume3d', sets: [] })
-  );
-  const mask = addMask();
-  expect(threeD.inspect(organs)).toMatchObject({
-    representation: 'Labelmap',
-    visible: true,
-  });
-  // Without an image a 3D viewport draws no labelmap volume.
-  expect(empty3D.inspect(organs)).toMatchObject({
-    representation: 'Labelmap',
-    visible: false,
-    reason: 'representation',
-  });
-  // The missing planar entry draws the source type.
-  expect(planar.inspect(organs)).toMatchObject({
-    representation: 'Labelmap',
-    visible: true,
-  });
-  // A choice for the mask still wins over the default of the type.
-  mask.display.setRepresentation('Contour');
-  expect(threeD.inspect(organs)).toMatchObject({
-    representation: 'Contour',
-    visible: false,
-  });
-});
+it.each(['Labelmap', 'Contour'])(
+  'refuses %s as the application default of the 3D type and sets no default',
+  (type) => {
+    const refused =
+      'A 3D viewport shows segmentations only as surfaces, not as ' + type;
+    expect(() =>
+      initializeDisplay({
+        defaultRepresentation: { planar: 'Contour', volume3d: type },
+      })
+    ).toThrow(refused);
+    expect(() =>
+      init({ display: { defaultRepresentation: { volume3d: type } } })
+    ).toThrow(refused);
+    // Not even the planar value of the refused initialization applies.
+    const planar = context.forViewport(pane('planar'));
+    const threeD = context.forViewport(pane('3d', { type: 'volume3d' }));
+    addMask();
+    expect(planar.inspect(organs).representation).toBe('Labelmap');
+    expect(threeD.inspect(organs)).toMatchObject({
+      representation: 'Labelmap',
+      visible: false,
+      reason: 'representation',
+    });
+  }
+);
 
 it.each([
   ['Labelmap', { planar: 'Labelmap', video: 'Labelmap' }],

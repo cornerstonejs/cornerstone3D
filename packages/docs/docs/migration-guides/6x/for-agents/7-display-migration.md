@@ -61,14 +61,16 @@ once the viewport is checked, and each add call the codemod reported
 that restates that type. Keep a choice
 only where a viewport draws another type: `view.configure({ defaultRepresentation })`
 for all masks in that viewport, or the mask's `setRepresentation(type)`
-for one mask. A 3D viewport that showed a 5.x labelmap volume needs that
-choice. When every 3D viewport added its masks as one type, give the 3D
-type that application default instead:
-`display: { defaultRepresentation: { volume3d: 'Surface' } }` or
-`{ volume3d: 'Labelmap' }`. A 3D viewport draws surface data by itself,
-with or without an image, and skips a single application default of
-`'Labelmap'` or `'Contour'`, a preference for planar views, so it needs no
-`'source'` of its own to keep showing surfaces. Do not add
+for one mask. A 3D viewport shows segmentations only as surfaces. One that
+showed a 5.x labelmap volume needs `'Surface'` chosen, which converts the
+labelmap with the add-on, and `'Labelmap'` or `'Contour'` chosen for it
+throws. When every 3D viewport should show surfaces, give the 3D type
+that application default instead:
+`display: { defaultRepresentation: { volume3d: 'Surface' } }`. A 3D
+viewport draws surface data by itself, with or without an image, and
+skips a shared choice or a single application default of `'Labelmap'` or
+`'Contour'`, preferences for planar views, so it needs no `'source'` of
+its own to keep showing surfaces. Do not add
 `display: { defaultRepresentation: 'source' }` or the built-in scope to
 `init`: they are the defaults. Check a viewport that opens after the data
 and a saved layout. See [Choose the representation](./6-display-layer.md#choose-the-representation).

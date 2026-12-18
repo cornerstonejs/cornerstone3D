@@ -143,9 +143,9 @@ export type Config = {
      * `{ planar: 'source', volume3d: 'Surface' }`. A missing type draws
      * `'source'`, and an unknown type throws. The value for a type is the
      * application's own choice for it: `volume3d: 'Surface'` converts a
-     * labelmap or contours with the PolySeg add-on, and
-     * `volume3d: 'Labelmap'` uploads a labelmap volume, as a default chosen
-     * for the viewport does. */
+     * labelmap or contours with the PolySeg add-on. A 3D viewport shows
+     * segmentations only as surfaces, so `volume3d` throws for `'Labelmap'`
+     * and `'Contour'`. */
     defaultRepresentation?:
       | import('./display/types').DefaultRepresentation
       | Partial<

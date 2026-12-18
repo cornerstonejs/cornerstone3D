@@ -3,7 +3,6 @@ import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
 import addOrUpdateSurfaceToElement from '../src/tools/displayTools/Surface/addOrUpdateSurfaceToElement';
 import removeSurfaceFromElement from '../src/tools/displayTools/Surface/removeSurfaceFromElement';
-import { createSeries } from '../../core/test/utils/planarSeriesBothModes';
 import { drawsFromVolume } from '../src/internal/viewportDrawing';
 
 const { utilities, Enums, volumeLoader, geometryLoader, cache } = cornerstone3D;
@@ -83,22 +82,6 @@ const LEGACY_CLIPPING_PLANE_ORIGINS = [
   [15, 20, 1.92],
   [15, 20, 22.08],
 ];
-
-/**
- * The look of the labelmap actor of the legacy 3D viewport for the values 0,
- * 1 and 2: red, green, blue and opacity.
- */
-const LEGACY_LABELMAP_LOOKS = [
-  [0, 0, 0, 0],
-  [0.8666666666666667, 0.32941176470588235, 0.32941176470588235, 0.5],
-  [0.30196078431372547, 0.8941176470588236, 0.4745098039215686, 0.5],
-];
-
-/**
- * The blend mode of the mapper of the labelmap actor of the legacy 3D
- * viewport: the maximum intensity blend.
- */
-const LEGACY_LABELMAP_BLEND_MODE = 1;
 
 /**
  * Makes a direct next 3D viewport in the rendering engine and adds it to the
@@ -254,50 +237,6 @@ function labelmapActorsOf(viewport) {
     .filter(({ representationUID }) =>
       String(representationUID ?? '').startsWith('labelmap3D')
     );
-}
-
-/**
- * The look of the labelmap actor of the viewport for the values 0, 1 and 2:
- * red, green, blue and opacity.
- */
-function looksOf(viewport) {
-  const { actor } = labelmapActorsOf(viewport)[0];
-  const property = actor.getProperty();
-
-  return [0, 1, 2].map((value) => {
-    const rgb = [];
-
-    property.getRGBTransferFunction(0).getColor(value, rgb);
-
-    return [...rgb, property.getScalarOpacity(0).getValue(value)];
-  });
-}
-
-/**
- * Makes a labelmap of the volume, adds it as a segmentation and shows its
- * Labelmap representation on the viewport. Waits for the labelmap actor.
- */
-async function showLabelmap(volumeId, viewport) {
-  await volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
-    volumeId: 'labelmap3D',
-  });
-  segmentation.addSegmentations([
-    {
-      segmentationId: 'labelmap3D',
-      representation: {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        data: { volumeId: 'labelmap3D' },
-      },
-    },
-  ]);
-  csTools3d.context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: 'labelmap3D' });
-  csTools3d.segmentation
-    .get('labelmap3D')
-    .display.forViewport(viewport)
-    .setRepresentation(csToolsEnums.SegmentationRepresentations.Labelmap);
-  await waitFor(() => labelmapActorsOf(viewport).length > 0);
 }
 
 describe('Tools on a direct next 3D viewport -- ', () => {
@@ -537,73 +476,37 @@ describe('Tools on a direct next 3D viewport -- ', () => {
     ToolGroupManager.destroyToolGroup('nextCropping');
   });
 
-  it('shows a labelmap of a Labelmap representation as on the legacy 3D viewport', async function () {
+  it('mounts no labelmap actor on a direct next 3D viewport, which refuses Labelmap for itself and skips a shared Labelmap', async function () {
     const next = createNextViewport(renderingEngine);
     const volumeId = await showVolume(next);
-
-    await showLabelmap(volumeId, next);
-
-    expect(labelmapActorsOf(next).length).toBe(1);
-    expect(labelmapActorsOf(next)[0].actor.getClassName()).toBe('vtkVolume');
-    expect(labelmapActorsOf(next)[0].actor.getVisibility()).toBe(true);
-
-    await waitFor(() => looksOf(next)[1][3] === LEGACY_LABELMAP_LOOKS[1][3]);
-
-    expect(looksOf(next)).toEqual(LEGACY_LABELMAP_LOOKS);
-    expect(labelmapActorsOf(next)[0].actor.getMapper().getBlendMode()).toBe(
-      LEGACY_LABELMAP_BLEND_MODE
-    );
-
-    csTools3d.segmentation
-      .get('labelmap3D')
-      .display.forViewport(next)
-      .setVisible(false);
-    await waitFor(() => !labelmapActorsOf(next).length);
-
-    expect(labelmapActorsOf(next).length).toBe(0);
-  });
-
-  it('adds and mounts the labelmap of a PT series, with its PT image ids as referenced image ids, on a 3D viewport of a CT series in the same frame of reference', async function () {
-    const next = createNextViewport(renderingEngine);
-    const ct = await createSeries({ id: 'next3DCT' });
-    const pt = await createSeries({ id: 'next3DPT', info: { PT: true } });
     const { Labelmap } = csToolsEnums.SegmentationRepresentations;
 
-    cornerstone3D.displaySetRegistry.add('next3DCT', {
-      imageIds: ct.imageIds,
-      volumeId: ct.volumeId,
-    });
-    await next.setDisplaySets({
-      displaySetId: 'next3DCT',
-    });
-    await volumeLoader.createAndCacheDerivedLabelmapVolume(pt.volumeId, {
+    await volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
       volumeId: 'labelmap3D',
     });
     segmentation.addSegmentations([
       {
         segmentationId: 'labelmap3D',
-        representation: {
-          type: Labelmap,
-          data: { volumeId: 'labelmap3D', referencedImageIds: pt.imageIds },
-        },
+        representation: { type: Labelmap, data: { volumeId: 'labelmap3D' } },
       },
     ]);
-    csTools3d.context
-      .forViewport(next)
-      .configure({ activeSegmentationId: 'labelmap3D' });
-    csTools3d.segmentation
-      .get('labelmap3D')
-      .display.forViewport(next)
-      .setRepresentation(Labelmap);
+    const mask = csTools3d.segmentation.get('labelmap3D');
+    const view = csTools3d.context.forViewport(next);
+
+    expect(() => mask.display.forViewport(next).setRepresentation(Labelmap))
+      .withContext('a Labelmap chosen for the 3D viewport')
+      .toThrowError(/A 3D viewport shows segmentations only as surfaces/);
+    expect(mask.display.setRepresentation(Labelmap)).toBe(true);
+    next.render();
     await waitFor(() => labelmapActorsOf(next).length > 0);
 
-    expect(next.getCurrentMode()).toBe('volume3d');
-    expect(next.getImageIds()).toEqual(ct.imageIds);
-    expect(
-      csTools3d.context
-        .forViewport(next)
-        .inspect({ segmentationId: 'labelmap3D' }).representation
-    ).toBe(Labelmap);
-    expect(labelmapActorsOf(next).length).toBe(1);
+    expect(labelmapActorsOf(next).length).toBe(0);
+    expect(view.inspect({ segmentationId: 'labelmap3D' })).toEqual(
+      jasmine.objectContaining({
+        representation: Labelmap,
+        visible: false,
+        reason: 'representation',
+      })
+    );
   });
 });

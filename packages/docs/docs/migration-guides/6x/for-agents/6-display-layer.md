@@ -416,12 +416,12 @@ Use `leftMask.resetRepresentation()` to follow the shared choice again.
 The data must be available or computable by the installed conversion
 add-on. Edit the source representation. A derived surface cannot be painted.
 
-A 3D pane draws surface data by itself, with or without an image. A
-labelmap or contours wait for a choice: select `'Surface'` to convert
-them with the add-on, or `'Labelmap'` for a volume texture over the
-pane's image. Until then `inspect()` answers `visible: false` with
-`reason: 'representation'`. The pane skips an application default of
-`'Labelmap'` or `'Contour'`, a preference for planar views, see
+A 3D pane shows segmentations only as surfaces. It draws surface data by
+itself, with or without an image. A labelmap or contours wait for
+`'Surface'`, which converts them with the add-on. Until then `inspect()`
+answers `visible: false` with `reason: 'representation'`. The pane refuses
+`'Labelmap'` and `'Contour'` chosen for it, and skips a shared choice or
+an application default of either, a preference for planar views, see
 [Choose the representation](#choose-the-representation).
 For a 4D labelmap, each dimension group has its own generated surface.
 A 3D pane has no slice on which to draw contour lines. Use
@@ -504,13 +504,22 @@ Each viewport draws one representation per segmentation. The first of
 these choices that exists wins:
 
 1. the mask's choice in this viewport, `leftMask.setRepresentation(type)`;
-2. the mask's shared choice, `liverHandle.display.setRepresentation(type)`;
+2. the mask's shared choice, `liverHandle.display.setRepresentation(type)`,
+   which a 3D pane skips when it is `'Labelmap'` or `'Contour'`;
 3. the viewport's own default, `left.configure({ defaultRepresentation })`;
 4. the application default for the viewport's type,
    `initTools({ display: { defaultRepresentation } })`: one value for
    every viewport, which a 3D pane skips when it is `'Labelmap'` or
    `'Contour'`, or one value per viewport type;
 5. the source type.
+
+A 3D pane shows segmentations only as surfaces. It refuses `'Labelmap'`
+and `'Contour'` at steps 1 and 3 and as the `volume3d` value of step 4:
+`setRepresentation()`, `configure()`, `restore()` and `init()` throw
+`A 3D viewport shows segmentations only as surfaces, not as Labelmap` and
+change nothing, also in a `batch()`. At step 2 and as a single value at
+step 4 they are choices for planar panes, so a 3D pane skips them and goes
+on to the next step.
 
 `'source'` is a value for the defaults only, and it draws the source
 type. Omitting the application default is the same as `'source'`.
@@ -570,22 +579,19 @@ throws at `init`. A viewport's own default stays one value.
 A single application default is a fallback, not a choice for a 3D pane.
 A 3D pane skips a single default of `'Labelmap'` or `'Contour'`,
 because it is a preference for planar views, and draws the source type
-as if no default was set: it answers `inspect()`, mounts, uploads and
-converts exactly as without one. A labelmap or contour source is then
-refused with `reason: 'representation'`, and every 3D pane draws surface
-data, with or without an image. A single default of `'Surface'` applies
-in every 3D pane.
+as if no default was set: it answers `inspect()`, mounts and converts
+exactly as without one. A labelmap or contour source is then refused
+with `reason: 'representation'`, and every 3D pane draws surface data,
+with or without an image. A single default of `'Surface'` applies in
+every 3D pane.
 
 The `volume3d` value is the application's own choice for 3D panes, as
 a default chosen for each of them would be. `volume3d: 'Surface'` draws
 every segmentation as a surface and converts a labelmap or contours with
-the add-on, also in a pane without an image. `volume3d: 'Labelmap'`
-uploads a labelmap volume in every 3D pane that shows an image. Without
-that value, a 3D pane uploads a labelmap volume only for a choice for
-that pane or that mask: steps 1 to 3 above, never the source type. A 3D
-pane without an image of its own draws no labelmap volume, also for a
-choice, and `inspect()` says so: a surface that it draws for a
-segmentation does not count as its image.
+the add-on, also in a pane without an image. `volume3d: 'source'` draws
+surface data only. A 3D pane never uploads a labelmap volume and never
+asks the add-on for a labelmap or contours, so it allocates no labelmap
+texture.
 
 A 3D pane without an image has no frame of reference until the first
 surface it mounts gives it one. Until then the frame does not limit its
@@ -598,9 +604,9 @@ Keep only the choices that change something. A setter that restates the
 default pins that viewport, so a later shared choice no longer reaches
 it, and it adds an override to every saved layout. When you migrate a
 5.x add call, delete it if its type is the one given to `addSegmentations`.
-Keep a choice where a viewport draws another type, or a labelmap volume
-in 3D: the viewport's default for all its masks, or the mask's
-`setRepresentation(type)` for one mask.
+Keep a choice where a viewport draws another type, such as `'Surface'`
+for labelmap or contour data in 3D: the viewport's default for all its
+masks, or the mask's `setRepresentation(type)` for one mask.
 
 `snapshot()` saves the viewport's own default, including `'source'`, and
 never the application default. `restore()` brings back exactly that.
@@ -610,6 +616,11 @@ never set one, and changes nothing else. It returns `false` when the viewport ha
 default of its own, and inside `batch()` it is staged with the other
 changes. `restore({})` also drops the default, but it resets every other
 setting of the viewport too.
+
+A layout restored on a 3D pane is a choice for that pane: a
+`'Labelmap'` or `'Contour'` in its default or its masks' choices throws,
+as `configure()` does. `snapshot('effective')` of a 3D pane leaves out a
+shared choice that it skips, so the pane restores its own layout.
 
 ### Editing overlapping masks
 

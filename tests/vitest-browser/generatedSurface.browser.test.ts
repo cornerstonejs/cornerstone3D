@@ -397,7 +397,7 @@ test('reordering, naming or adding an empty segment reuses the generated mesh', 
   expect(compute).toHaveBeenCalledTimes(2);
 }, 18000);
 
-test.each(['edit', 'hide', 'switch', 'unload', 'reuse', 'destroy'])(
+test.each(['edit', 'hide', 'reset', 'unload', 'reuse', 'destroy'])(
   'a queued 3D replacement respects a later %s',
   async (action) => {
     const { local } = await start();
@@ -438,7 +438,9 @@ test.each(['edit', 'hide', 'switch', 'unload', 'reuse', 'destroy'])(
           true
         );
       if (action === 'hide') display.setVisible(false);
-      if (action === 'switch') display.setRepresentation(Labelmap);
+      // Back to the source type, a labelmap, which a 3D viewport does not
+      // draw: the replacement surface is no longer wanted there.
+      if (action === 'reset') display.resetRepresentation();
       if (action === 'destroy') ctx.renderingEngine.disableElement('queue');
       if (action === 'reuse' || action === 'unload') {
         unload({ segmentationId: id });

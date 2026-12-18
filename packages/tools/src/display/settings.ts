@@ -96,6 +96,32 @@ const viewportTypes = ['planar', 'volume3d', 'video'];
 const initialCollections = { [DEFAULT_COLLECTION]: 'edit' } as const;
 const fresh = (): Settings => ({ overrides: new Map() });
 
+/** Whether a viewport of this type draws a representation. A 3D viewport
+ * shows segmentations as surfaces only: it has no slice for contour lines,
+ * and a labelmap shows there as a surface made from it. 'source' and no
+ * choice pass, since they name no type. */
+export function drawsRepresentation(
+  viewportType: string | undefined,
+  representation: DefaultRepresentation | null | undefined
+) {
+  return (
+    viewportType !== 'volume3d' ||
+    (representation !== 'Labelmap' && representation !== 'Contour')
+  );
+}
+
+/** A choice made for a viewport, or for its type, must be one it draws. */
+function checkDrawn(
+  viewportType: string | undefined,
+  representation: DefaultRepresentation | null | undefined
+) {
+  if (!drawsRepresentation(viewportType, representation))
+    throw new Error(
+      'A 3D viewport shows segmentations only as surfaces, not as ' +
+        representation
+    );
+}
+
 /** Initialization is the only point at which an app chooses starting rules. */
 export function initializeScope(scope?: DisplayScope) {
   initialScope =
@@ -105,7 +131,8 @@ export function initializeScope(scope?: DisplayScope) {
 }
 
 /** Check an application default and drop 'source', which is the same as
- * none. A missing viewport type draws the source type. */
+ * none. A missing viewport type draws the source type, and the 3D type
+ * takes only a type it draws. */
 function applicationRepresentation(
   value: DefaultRepresentation | Partial<Record<string, DefaultRepresentation>>
 ): DisplayRepresentation | ReadonlyMap<string, DisplayRepresentation> {
@@ -127,6 +154,7 @@ function applicationRepresentation(
       );
     if (choice === undefined) continue;
     checkDefaultRepresentation(choice);
+    checkDrawn(type, choice);
     if (choice !== 'source') byType.set(type, choice);
   }
   return byType;
@@ -433,11 +461,14 @@ export function renderInactive(viewport: Viewport) {
 }
 
 /** The item's choice in this viewport, its shared choice, then the
- * viewport's own default, which can be 'source'. */
-function chosenRepresentation(local: Settings | undefined, entry?: Entry) {
+ * viewport's own default, which can be 'source'. A 3D viewport skips a
+ * shared choice it does not draw, which is for planar viewports. */
+function chosenRepresentation(viewport: Viewport, entry?: Entry) {
+  const local = locals.get(viewport);
+  const common = shared.overrides.get(entry?.key)?.representation;
   return (
     local?.overrides.get(entry?.key)?.representation ??
-    shared.overrides.get(entry?.key)?.representation ??
+    (drawsRepresentation(viewport.type, common) ? common : undefined) ??
     local?.defaultRepresentation
   );
 }
@@ -453,22 +484,21 @@ function concrete(choice: DefaultRepresentation | undefined) {
  * preference for planar views, and draws the source type, as if no default
  * was set. */
 function applicationDefault(viewport: Viewport) {
-  if (initialRepresentation instanceof Map)
-    return initialRepresentation.get(viewport.type);
-  const planarPreference =
-    initialRepresentation === 'Labelmap' || initialRepresentation === 'Contour';
-  return planarPreference && viewport.type === 'volume3d'
-    ? undefined
-    : (initialRepresentation as DisplayRepresentation | undefined);
+  const choice =
+    initialRepresentation instanceof Map
+      ? initialRepresentation.get(viewport.type)
+      : initialRepresentation;
+  return drawsRepresentation(viewport.type, choice) ? choice : undefined;
 }
 
 /** The representation asked for before the source type applies. A
  * viewport without its own default follows the application's for its
- * type, except for the single default a 3D viewport skips, so a 3D
- * viewport uploads a labelmap volume only for a choice made for it or for
- * its type. Drawing, inspect() and conversions all read this one answer. */
+ * type. A 3D viewport skips a shared choice or a single application default
+ * of 'Labelmap' or 'Contour', and refuses them for itself, so only
+ * 'Surface' is asked for there. Drawing, inspect() and conversions all read
+ * this one answer. */
 export function preferredRepresentation(viewport: Viewport, entry?: Entry) {
-  const choice = chosenRepresentation(locals.get(viewport), entry);
+  const choice = chosenRepresentation(viewport, entry);
   return concrete(choice ?? applicationDefault(viewport));
 }
 
@@ -963,7 +993,7 @@ function excludesSelection(next: Settings) {
   );
 }
 
-function applyOptions(next: Settings, input: Patch) {
+function applyOptions(next: Settings, input: Patch, viewport?: Viewport) {
   const {
     collections: map,
     drawTo,
@@ -990,6 +1020,7 @@ function applyOptions(next: Settings, input: Patch) {
     next.activeSegmentationId = assertId(activeSegmentationId);
   if (defaultRepresentation !== undefined) {
     checkDefaultRepresentation(defaultRepresentation);
+    checkDrawn(viewport?.type, defaultRepresentation);
     next.defaultRepresentation = defaultRepresentation;
   }
   if (editing !== undefined) {
@@ -1024,6 +1055,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
       if (previous) next.overrides.set(key, previous);
     }
     patchOverride(next, change);
+    checkDrawn(viewport?.type, change.representation);
   }
   // Undefined while the plan leaves the store's dormant choices alone.
   let staged: Map<string, Dormant> | undefined;
@@ -1095,7 +1127,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
         input,
         action === 'restore' ? [...fields, 'identities'] : options
       );
-      applyOptions(next, input);
+      applyOptions(next, input, viewport);
       if (
         clearSelection ||
         (action === 'restore' &&
@@ -1452,7 +1484,14 @@ export function snapshot(
   }
   if (mode !== 'effective') throw new Error('Unknown display snapshot mode');
   const effective = new Map<string, TargetSettings>();
-  for (const [key, value] of shared.overrides) effective.set(key, value);
+  // A shared choice that this viewport skips has no effect here.
+  for (const [key, value] of shared.overrides)
+    effective.set(
+      key,
+      drawsRepresentation(viewport.type, value.representation)
+        ? value
+        : { ...value, representation: undefined }
+    );
   for (const [key, value] of overrides) {
     const other = effective.get(key);
     effective.set(key, {

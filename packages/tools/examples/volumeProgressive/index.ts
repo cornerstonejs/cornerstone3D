@@ -1010,7 +1010,8 @@ async function run() {
     );
 
     // All five views match the scope. With 'source', the planar views use the
-    // Labelmap supplied here, and a 3D view draws a labelmap only when asked.
+    // Labelmap supplied here. A 3D view shows segmentations only as surfaces,
+    // so it draws none of this one.
     csToolsSegmentation.addSegmentations([
       {
         segmentationId,
