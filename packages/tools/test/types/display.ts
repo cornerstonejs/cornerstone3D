@@ -148,6 +148,17 @@ view.configure({ defaultRepresentation: sourceType });
 view.configure({ defaultRepresentation: 'auto' });
 // @ts-expect-error 'source' is the name of the source type.
 init({ display: { defaultRepresentation: 'auto' } });
+// The application default can also take one value per viewport type.
+init({
+  display: { defaultRepresentation: { planar: 'source', volume3d: 'Surface' } },
+});
+init({ display: { defaultRepresentation: { video: sourceType } } });
+// @ts-expect-error A viewport's own default is one value.
+view.configure({ defaultRepresentation: { planar: 'Contour' } });
+// @ts-expect-error A type that draws no segmentation has no default.
+init({ display: { defaultRepresentation: { wholeSlide: 'Labelmap' } } });
+// @ts-expect-error 'source' is the name of the source type.
+init({ display: { defaultRepresentation: { volume3d: 'auto' } } });
 const ownDefault: Types.DefaultRepresentation | undefined =
   view.snapshot().defaultRepresentation;
 view.restore({ defaultRepresentation: ownDefault });

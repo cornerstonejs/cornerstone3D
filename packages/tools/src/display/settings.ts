@@ -85,8 +85,14 @@ type Settings = DisplaySettings & {
   overrides: Map<string, TargetSettings>;
 };
 let initialScope = defaultScope;
-// Undefined draws the source type, as 'source' does.
-let initialRepresentation: DisplayRepresentation | undefined;
+// The application default: one for every viewport, or one per viewport
+// type. Undefined draws the source type, as 'source' does.
+let initialRepresentation:
+  | DisplayRepresentation
+  | ReadonlyMap<string, DisplayRepresentation>
+  | undefined;
+// The viewport types that draw segmentations.
+const viewportTypes = ['planar', 'volume3d', 'video'];
 const initialCollections = { [DEFAULT_COLLECTION]: 'edit' } as const;
 const fresh = (): Settings => ({ overrides: new Map() });
 
@@ -98,18 +104,46 @@ export function initializeScope(scope?: DisplayScope) {
       : resolveScope(defaultScope, copy(scope));
 }
 
+/** Check an application default and drop 'source', which is the same as
+ * none. A missing viewport type draws the source type. */
+function applicationRepresentation(
+  value: DefaultRepresentation | Partial<Record<string, DefaultRepresentation>>
+): DisplayRepresentation | ReadonlyMap<string, DisplayRepresentation> {
+  if (value === undefined || value === 'source') return;
+  if (typeof value !== 'object' || value === null) {
+    checkDefaultRepresentation(value as DefaultRepresentation);
+    return value as DisplayRepresentation;
+  }
+  if (Array.isArray(value))
+    throw new Error('Expected a representation or one per viewport type');
+  const byType = new Map<string, DisplayRepresentation>();
+  for (const [type, choice] of Object.entries(value)) {
+    if (!viewportTypes.includes(type))
+      throw new Error(
+        'Unknown viewport type ' +
+          type +
+          ' in defaultRepresentation. Use ' +
+          viewportTypes.join(', ')
+      );
+    if (choice === undefined) continue;
+    checkDefaultRepresentation(choice);
+    if (choice !== 'source') byType.set(type, choice);
+  }
+  return byType;
+}
+
 /** The starting rules and the application's default representation. A
  * refused value changes neither. */
 export function initializeDisplay(display?: {
   scope?: DisplayScope;
-  defaultRepresentation?: DefaultRepresentation;
+  defaultRepresentation?:
+    | DefaultRepresentation
+    | Partial<Record<string, DefaultRepresentation>>;
 }) {
   const { scope, defaultRepresentation } = display ?? {};
-  if (defaultRepresentation !== undefined)
-    checkDefaultRepresentation(defaultRepresentation);
+  const representation = applicationRepresentation(defaultRepresentation);
   initializeScope(scope);
-  initialRepresentation =
-    defaultRepresentation === 'source' ? undefined : defaultRepresentation;
+  initialRepresentation = representation;
 }
 
 let shared = fresh();
@@ -414,22 +448,25 @@ function concrete(choice: DefaultRepresentation | undefined) {
     | undefined;
 }
 
-/** A 3D viewport skips an application default of 'Labelmap' or 'Contour'.
- * It is a preference for planar views, so the 3D viewport draws the source
- * type, as if no default was set. */
+/** A default for the viewport's type is the application's own choice for
+ * it. A 3D viewport skips a single default of 'Labelmap' or 'Contour', a
+ * preference for planar views, and draws the source type, as if no default
+ * was set. */
 function applicationDefault(viewport: Viewport) {
+  if (initialRepresentation instanceof Map)
+    return initialRepresentation.get(viewport.type);
   const planarPreference =
     initialRepresentation === 'Labelmap' || initialRepresentation === 'Contour';
   return planarPreference && viewport.type === 'volume3d'
     ? undefined
-    : initialRepresentation;
+    : (initialRepresentation as DisplayRepresentation | undefined);
 }
 
 /** The representation asked for before the source type applies. A
- * viewport without its own default follows the application's, except for
- * the default a 3D viewport skips, so a 3D viewport uploads a labelmap
- * volume only for a choice made for it. Drawing, inspect() and conversions
- * all read this one answer. */
+ * viewport without its own default follows the application's for its
+ * type, except for the single default a 3D viewport skips, so a 3D
+ * viewport uploads a labelmap volume only for a choice made for it or for
+ * its type. Drawing, inspect() and conversions all read this one answer. */
 export function preferredRepresentation(viewport: Viewport, entry?: Entry) {
   const choice = chosenRepresentation(locals.get(viewport), entry);
   return concrete(choice ?? applicationDefault(viewport));
@@ -541,7 +578,7 @@ function checkRepresentation(value: DisplayRepresentation) {
 
 /** 'source' is a default only. An item always names a concrete type. */
 function checkDefaultRepresentation(value: DefaultRepresentation) {
-  if (value === null) throw new Error('Expected a representation');
+  if (typeof value !== 'string') throw new Error('Expected a representation');
   if (value !== 'source') checkRepresentation(value);
 }
 

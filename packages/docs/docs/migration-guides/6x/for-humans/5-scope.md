@@ -173,16 +173,24 @@ view.configure({ defaultRepresentation: 'Surface' });
 view.resetDefaultRepresentation();
 ```
 
-The application default is set once, at startup.
+The application default is set once, at startup, for each type of
+viewport. A type you leave out draws each segmentation as it came.
 
 ```ts
-// Planar viewports draw segmentations as contours
-init({ display: { defaultRepresentation: 'Contour' } });
+// Planar viewports draw contours, 3D viewports draw surfaces
+init({
+  display: {
+    defaultRepresentation: { planar: 'Contour', volume3d: 'Surface' },
+  },
+});
 ```
 
-A 3D viewport skips an application default of `'Labelmap'` or
-`'Contour'`. Such a default is a preference for planar viewports, so the
-3D viewport chooses as if none was set. A choice for one segmentation, as
-in [One API for annotations and segmentations](./6-annotations-and-segmentations.md),
+The value for 3D viewports is your choice for all of them: `'Surface'`
+converts each labelmap and set of contours with PolySeg, and `'Labelmap'`
+uploads a labelmap volume. One value without a type, such as
+`defaultRepresentation: 'Contour'`, applies to every viewport, but a 3D
+viewport skips `'Labelmap'` and `'Contour'`: that is a preference for
+planar viewports. A choice for one segmentation, as in
+[One API for annotations and segmentations](./6-annotations-and-segmentations.md),
 wins over both defaults. The full order is in
 [Choose the representation](../for-agents/6-display-layer.md#choose-the-representation).

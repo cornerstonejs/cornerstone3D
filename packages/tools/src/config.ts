@@ -131,11 +131,29 @@ export type Config = {
   addons?: AddOns;
   display?: {
     scope?: import('./display/types').DisplayScope;
-    /** The default of every viewport that sets none. A 3D viewport skips
-     * `'Labelmap'` and `'Contour'`, preferences for planar views, and draws
-     * the source type. The built-in `'source'` draws each segmentation as the
-     * type it was added with, or one its data has, and never converts. */
-    defaultRepresentation?: import('./display/types').DefaultRepresentation;
+    /** The default of every viewport that sets none of its own. The built-in
+     * `'source'` draws each segmentation as the type it was added with, or
+     * one its data has, and never converts.
+     *
+     * One value applies to every viewport. A 3D viewport skips `'Labelmap'`
+     * and `'Contour'`, preferences for planar views, and draws the source
+     * type.
+     *
+     * An object gives one value per viewport type, for example
+     * `{ planar: 'source', volume3d: 'Surface' }`. A missing type draws
+     * `'source'`, and an unknown type throws. The value for a type is the
+     * application's own choice for it: `volume3d: 'Surface'` converts a
+     * labelmap or contours with the PolySeg add-on, and
+     * `volume3d: 'Labelmap'` uploads a labelmap volume, as a default chosen
+     * for the viewport does. */
+    defaultRepresentation?:
+      | import('./display/types').DefaultRepresentation
+      | Partial<
+          Record<
+            'planar' | 'volume3d' | 'video',
+            import('./display/types').DefaultRepresentation
+          >
+        >;
   };
   computeWorker?: ComputeWorkerConfig;
   segmentation?: SegmentationConfig;

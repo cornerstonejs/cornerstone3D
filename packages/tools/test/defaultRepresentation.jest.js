@@ -11,6 +11,7 @@ import {
   segmentation,
 } from '../src';
 import { resetDisplay } from '../src/display';
+import { getConfig, setConfig } from '../src/config';
 import {
   initializeDisplay,
   preferredRepresentation,
@@ -726,4 +727,160 @@ it('keeps an application default of Surface in a 3D viewport', () => {
       representation: 'Surface',
       mounts: 'Surface',
     });
+});
+
+/** Run with a conversion add-on that can compute every representation. */
+function withConversions(run) {
+  const config = getConfig();
+  setConfig({
+    ...config,
+    addons: { polySeg: { canComputeRequestedRepresentation: () => true } },
+  });
+  try {
+    run();
+  } finally {
+    setConfig(config);
+  }
+}
+
+it('takes an application default per viewport type as the application’s own choice', () => {
+  initializeDisplay({
+    defaultRepresentation: { planar: 'source', volume3d: 'Surface' },
+  });
+  const planar = pane('planar');
+  const threeD = pane('3d', { type: 'volume3d' });
+  const empty3D = pane('empty3d', { type: 'volume3d', sets: [] });
+  const video = pane('video', { type: 'video' });
+  addMask();
+  addMask(outline, {
+    representation: { type: 'Contour', data: { geometryIds: [] } },
+  });
+  addMask(model, { representation: surfaceData() });
+  const targets = { organs, outline, model };
+  const asked = (viewport) =>
+    Object.fromEntries(
+      Object.entries(targets).map(([name, target]) => [
+        name,
+        preferredRepresentation(viewport, getEntry(target)),
+      ])
+    );
+  // 'source' for planar viewports, and no key for video: each draws the
+  // type it was added with, and nothing converts.
+  for (const viewport of [planar, video]) {
+    const view = context.forViewport(viewport);
+    expect(asked(viewport)).toEqual({
+      organs: undefined,
+      outline: undefined,
+      model: undefined,
+    });
+    expect(view.inspect(organs).representation).toBe('Labelmap');
+    expect(view.inspect(outline).representation).toBe('Contour');
+  }
+  // The 3D entry asks every 3D viewport, with or without an image, for a
+  // surface, which converts a labelmap or contours.
+  withConversions(() => {
+    for (const viewport of [threeD, empty3D]) {
+      const view = context.forViewport(viewport);
+      expect(asked(viewport)).toEqual({
+        organs: 'Surface',
+        outline: 'Surface',
+        model: 'Surface',
+      });
+      for (const target of Object.values(targets))
+        expect(view.inspect(target)).toMatchObject({
+          representation: 'Surface',
+          visible: true,
+        });
+      // It is a default: the viewport's own and the mask's choices win.
+      view.configure({ defaultRepresentation: 'source' });
+      expect(view.inspect(organs)).toMatchObject({
+        representation: 'Labelmap',
+        visible: false,
+        reason: 'representation',
+      });
+      expect(view.inspect(model)).toMatchObject({ visible: true });
+      // Dropping the viewport's own default follows its type again.
+      expect(view.resetDefaultRepresentation()).toBe(true);
+      expect(view.inspect(organs).representation).toBe('Surface');
+      expect(view.snapshot()).not.toHaveProperty('defaultRepresentation');
+    }
+  });
+});
+
+it('uploads a labelmap volume in 3D for an application default of the 3D type', () => {
+  initializeDisplay({ defaultRepresentation: { volume3d: 'Labelmap' } });
+  const planar = context.forViewport(pane('planar'));
+  const threeD = context.forViewport(pane('3d', { type: 'volume3d' }));
+  const empty3D = context.forViewport(
+    pane('empty3d', { type: 'volume3d', sets: [] })
+  );
+  const mask = addMask();
+  expect(threeD.inspect(organs)).toMatchObject({
+    representation: 'Labelmap',
+    visible: true,
+  });
+  // Without an image a 3D viewport draws no labelmap volume.
+  expect(empty3D.inspect(organs)).toMatchObject({
+    representation: 'Labelmap',
+    visible: false,
+    reason: 'representation',
+  });
+  // The missing planar entry draws the source type.
+  expect(planar.inspect(organs)).toMatchObject({
+    representation: 'Labelmap',
+    visible: true,
+  });
+  // A choice for the mask still wins over the default of the type.
+  mask.display.setRepresentation('Contour');
+  expect(threeD.inspect(organs)).toMatchObject({
+    representation: 'Contour',
+    visible: false,
+  });
+});
+
+it.each([
+  ['Labelmap', { planar: 'Labelmap', video: 'Labelmap' }],
+  ['Contour', { planar: 'Contour', video: 'Contour' }],
+  ['Surface', { planar: 'Surface', volume3d: 'Surface', video: 'Surface' }],
+  ['source', {}],
+])(
+  'gives a single application default of %s what the same value per viewport type gives, without Labelmap or Contour for 3D',
+  (single, byType) => {
+    expect(resolveIn3D(single)).toEqual(resolveIn3D(byType));
+  }
+);
+
+it('refuses an unknown viewport type or value in the application default and keeps the built-in one', () => {
+  const builtIn = context.forViewport(pane('before')).scope.get();
+  for (const [value, message] of [
+    [
+      { planar: 'Labelmap', wholeSlide: 'Labelmap' },
+      /Unknown viewport type wholeSlide/,
+    ],
+    [{ volume3D: 'Surface' }, /Unknown viewport type volume3D/],
+    [{ planar: 'Mesh' }, /Unknown representation Mesh/],
+    [{ planar: 'auto' }, /Unknown representation auto/],
+    [{ planar: null }, /Expected a representation/],
+    [['Labelmap'], /Expected a representation or one per viewport type/],
+  ]) {
+    expect(() =>
+      initializeDisplay({
+        scope: { default: {} },
+        defaultRepresentation: value,
+      })
+    ).toThrow(message);
+  }
+  expect(() =>
+    init({ display: { defaultRepresentation: { ecg: 'Contour' } } })
+  ).toThrow(/Unknown viewport type ecg in defaultRepresentation/);
+  const viewport = pane('after');
+  const view = context.forViewport(viewport);
+  expect(view.scope.get()).toEqual(builtIn);
+  addMask();
+  expect(view.inspect(organs).representation).toBe('Labelmap');
+  // A viewport's own default is one value.
+  expect(() =>
+    view.configure({ defaultRepresentation: { planar: 'Contour' } })
+  ).toThrow(/Expected a representation/);
+  expect(view.snapshot()).not.toHaveProperty('defaultRepresentation');
 });

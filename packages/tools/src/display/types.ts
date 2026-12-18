@@ -109,9 +109,9 @@ export type StyleByRepresentation = {
   Surface: SurfaceStyle & MaskStyle;
 };
 export type DisplayRepresentation = `${SegmentationRepresentations}`;
-/** A default for the application or for one viewport. `'source'` draws each
- * segmentation as the representation given to addSegmentations, or one its
- * data already has, and never converts. */
+/** A default for the application, for one viewport type or for one
+ * viewport. `'source'` draws each segmentation as the representation given
+ * to addSegmentations, or one its data already has, and never converts. */
 export type DefaultRepresentation = 'source' | DisplayRepresentation;
 /** The wildcard applies to every annotation tool. */
 export type ToolStyleTarget = Readonly<{
@@ -204,11 +204,12 @@ export type DisplaySettings = {
   editing?: boolean;
   collections?: Readonly<Record<string, CollectionMode>>;
   drawTo?: string;
-  /** Without one the viewport follows the application default. A 3D
-   * viewport skips an application default of `'Labelmap'` or `'Contour'`,
-   * a preference for planar views, and draws the source type. `'source'`
-   * draws the source type even when the application prefers another.
-   * `resetDefaultRepresentation()` follows the application default again. */
+  /** Without one the viewport follows the application default for its
+   * type. A 3D viewport skips a single application default of `'Labelmap'`
+   * or `'Contour'`, a preference for planar views, and draws the source
+   * type. `'source'` draws the source type even when the application
+   * prefers another. `resetDefaultRepresentation()` follows the application
+   * default again. */
   defaultRepresentation?: DefaultRepresentation;
   /** A single eligible segmentation is selected initially. Pass undefined
    * explicitly to clear the edit target. Omission preserves the choice. */
@@ -390,7 +391,7 @@ export interface ViewportDisplay extends PresentationControls {
   ): StyleByRepresentation[R];
   configure(settings: DisplaySettings): boolean;
   /** Drop this viewport's own `defaultRepresentation`, so it follows the
-   * application default again. False when it has none. */
+   * application default for its type again. False when it has none. */
   resetDefaultRepresentation(): boolean;
   snapshot(mode?: 'effective'): DisplaySnapshot;
   /** A stale item refuses the entire restore and emits CHANGE_REFUSED. */

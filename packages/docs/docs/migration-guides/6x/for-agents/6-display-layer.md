@@ -476,11 +476,13 @@ these choices that exists wins:
 1. the mask's choice in this viewport, `leftMask.setRepresentation(type)`;
 2. the mask's shared choice, `liverHandle.display.setRepresentation(type)`;
 3. the viewport's own default, `left.configure({ defaultRepresentation })`;
-4. the application default, `initTools({ display: { defaultRepresentation } })`,
-   which a 3D pane skips when it is `'Labelmap'` or `'Contour'`;
+4. the application default for the viewport's type,
+   `initTools({ display: { defaultRepresentation } })`: one value for
+   every viewport, which a 3D pane skips when it is `'Labelmap'` or
+   `'Contour'`, or one value per viewport type;
 5. the source type.
 
-`'source'` is a value for the two defaults only, and it draws the source
+`'source'` is a value for the defaults only, and it draws the source
 type. Omitting the application default is the same as `'source'`.
 A viewport configured with `'source'` ignores a concrete application
 default, while choices for a mask still win. A viewport without its own
@@ -501,25 +503,39 @@ of a pane that shows contours, so that the contours can be selected and
 edited there.
 
 ```ts
-// At startup, before any viewport. 'source' is the built-in default.
-initTools({ display: { defaultRepresentation: 'source' } });
+// At startup, before any viewport. Each type without a value draws 'source'.
+initTools({
+  display: { defaultRepresentation: { planar: 'source', volume3d: 'Surface' } },
+});
 right.configure({ defaultRepresentation: 'Contour' }); // all masks, right pane
 right.configure({ defaultRepresentation: 'source' }); // the source type again
 right.resetDefaultRepresentation(); // follow the application default again
 ```
 
-An application default is a fallback, not a choice for a 3D pane. A 3D
-pane skips an application default of `'Labelmap'` or `'Contour'`,
+The application default takes one value per viewport type as an
+object with the keys `planar`, `volume3d` and `video`, the types that
+draw segmentations. A missing key draws `'source'`, and any other key
+throws at `init`. A viewport's own default stays one value.
+
+A single application default is a fallback, not a choice for a 3D pane.
+A 3D pane skips a single default of `'Labelmap'` or `'Contour'`,
 because it is a preference for planar views, and draws the source type
 as if no default was set: it answers `inspect()`, mounts, uploads and
 converts exactly as without one. A labelmap or contour source is then
 refused with `reason: 'representation'`, and every 3D pane draws surface
-data, with or without an image. A 3D pane uploads a labelmap volume only
-for a choice for that pane or that mask: steps 1 to 3 above, never the
-source type. A 3D pane without an image of its own draws no labelmap
-volume, also for a choice, and `inspect()` says so: a surface that it
-draws for a segmentation does not count as its image. An application
-default of `'Surface'` applies in every 3D pane.
+data, with or without an image. A single default of `'Surface'` applies
+in every 3D pane.
+
+The `volume3d` value is the application's own choice for 3D panes, as
+a default chosen for each of them would be. `volume3d: 'Surface'` draws
+every segmentation as a surface and converts a labelmap or contours with
+the add-on, also in a pane without an image. `volume3d: 'Labelmap'`
+uploads a labelmap volume in every 3D pane that shows an image. Without
+that value, a 3D pane uploads a labelmap volume only for a choice for
+that pane or that mask: steps 1 to 3 above, never the source type. A 3D
+pane without an image of its own draws no labelmap volume, also for a
+choice, and `inspect()` says so: a surface that it draws for a
+segmentation does not count as its image.
 
 Keep only the choices that change something. A setter that restates the
 default pins that viewport, so a later shared choice no longer reaches
@@ -532,8 +548,8 @@ in 3D: the viewport's default for all its masks, or the mask's
 `snapshot()` saves the viewport's own default, including `'source'`, and
 never the application default. `restore()` brings back exactly that.
 `resetDefaultRepresentation()` drops the viewport's own default, so it
-follows the application default again, as a viewport that never set one,
-and changes nothing else. It returns `false` when the viewport has no
+follows the application default for its type again, as a viewport that
+never set one, and changes nothing else. It returns `false` when the viewport has no
 default of its own, and inside `batch()` it is staged with the other
 changes. `restore({})` also drops the default, but it resets every other
 setting of the viewport too.
