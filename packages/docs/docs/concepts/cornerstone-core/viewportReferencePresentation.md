@@ -10,7 +10,7 @@ The reference and the framing of a viewport specify what image a viewport
 is displaying, and how the image is framed. These are specified in several ways
 so that a view can be transfered from one viewport to another, or can be remembered in order
 to restore a view later. Getting a reference can be done either for the current image,
-or a specific image in the stack, ordered/numbered in the same way that the scrolling positions
+or a specific slice of the view, ordered/numbered in the same way that the scrolling positions
 are numbered/ordered.
 
 Some specific use cases for this are:
@@ -20,7 +20,7 @@ Some specific use cases for this are:
   - Uses `isReferenceViewable` to determine if the tool should be displayed or not
   - Uses `isReferenceViewable` to determine which of a set of viewports is best suited to navigating to an image
   - Uses `setViewReference(viewRef)` to navigate to the specified image
-- Restoring an earlier view or showing a stack as a volume or vice-versa
+- Restoring an earlier view, or showing it again in another plane or another viewport
   - Uses `ViewReference` and `ViewFraming` to store the image information,
     and `getDisplaySetAppearance` to store the VOI, which the framing
     does not hold
@@ -37,96 +37,94 @@ Some specific use cases for this are:
 A view reference specifies what image a view contains, typically identified as the referenced
 image id, as well as the frame of reference/focal point related information. Specifically, this
 allows correct correlation between viewports containing the same images or same frame of reference
-but in different orderings, stack image Ids or volumes.
+but in different orders of their image ids, or in volumes.
 
 A very important use case for the view reference is as a base for the metadata for annotations
 where the annotation metadata specifies which image it applies to. The view reference in that
 case is used both to determine if an image is applicable to a given view, as well as to
 determine if a viewport could navigate to display the given annotation, either with or without
 navigation and/or orientation changes. Then, to navigate to the given reference,
-the `viewport.setViewReference` is called to apply the given navigation. This applies
-to a planar viewport that shows a stack (stack mode) and to one that shows a volume
-(volume mode).
+the `viewport.setViewReference` is called to apply the given navigation. A planar
+viewport answers with one rule in the acquisition plane and in a reformat,
+however it draws (see [One rule, however the viewport draws](#one-rule-however-the-viewport-draws)).
 
 The `ViewReference` contains a number of fields that determine the view, the
-important ones being `referencedImageId` for stack views, and `volumeId` combined
-with `cameraFocalPoint, viewPlaneNormal, FrameOfReferenceUID` for volumes.
-Where possible, a planar viewport populates both sets of information, in stack
-mode and in volume mode, in order to allow the view to apply to either image type.
+important ones being `referencedImageId` for an image, and `cameraFocalPoint`,
+`viewPlaneNormal` and `FrameOfReferenceUID` for a plane. A planar viewport
+fills in both where it can, so that a reference applies to a view in the
+acquisition plane and to a reformat.
 
 ### referencedImageId
 
-The referenced image id allows specifying non-frame of reference based stack type images. This is
-a single image typically, and can be used in stack mode to navigate to a specific image.
-The value is provided in volume mode when getting a reference to an acquisition
-orientation single image, so that those view references are compatible with stack mode.
+The referenced image id names one image. An image identifies its data
+itself, so it needs no frame of reference, and a viewport that has the image
+can navigate to it. A planar viewport gives it whenever the slice on display
+is an image, which is the case in the acquisition plane. A slice of a
+reformat, such as a sagittal slice of an axial series, lies on no image and
+names none.
 
 #### `referencedImageId` and `sliceIndex`
 
-Stack mode uses the sliceIndex and referencedImageId combined to try to quickly
-guess the `imageIdIndex` value for a given referencedImageId. If the referencedImageId is
-identical to the one at the given sliceIndex then it can directly use the sliceIndex, otherwise it
-needs to find the `imageIdIndex`. `sliceIndex` is never required.
+The slice index counts the slices of the view. Where a planar viewport draws
+its images, it is the index into its image ids. Where it cuts the slice from
+the volume of the images, it counts the slices of its plane, sorted by
+position, so the same image can have another index. A reference that names an
+image or a point is checked by those, and its slice index counts only where
+nothing else places it, or for a range of slices. `sliceIndex` is never
+required.
 
 For video viewports, the referenced image id will be the video image id, while the slice
 index can be either a single frame or it can be an array range
 
 ### Frame of reference, focal point and normal
 
-The frame of reference and focal point/normal values can be used in volume mode to
-specify other views than the acquisition plane views. The values are provided when available
-in stack mode and can be consumed in volume mode.
+The frame of reference, focal point and normal place a reference in space,
+so it also applies to a reformat and to other data of the same frame of
+reference. A planar viewport gives them in every plane. A reference that
+names only a frame of reference places nothing, and it is viewable on any
+slice of that frame.
 
 ### `volumeId`, `sliceIndex` and `viewPlaneNormal`
 
-When a planar viewport in volume mode creates a view reference, it includes the volume
-id, slice index and view plane normal. This allows for quick identification of
-whether a viewport is showing a given reference, as well as navigating quickly to
-the given view. This is primarily used in `isReferenceViewable` which can
-be called many times on volume views in order to determine annotation tool
-views.
+Where a planar viewport cuts the slice from the volume of the images, its
+reference also names that volume (`volumeId`), with the slice index and the
+view plane normal of the view. Where it draws its images, the reference
+names no volume. A reference that names a volume is viewable only on a
+viewport that has mounted that volume (`viewport.hasVolumeId(volumeId)`),
+and `setViewReference` uses its slice index only where the viewport cuts the
+slice from that volume.
 
-Note that stack mode does not provide the `volumeId`, so this optimization
-cannot be used for those references.
+### One rule, however the viewport draws
 
-These values are not required for navigation, but for annotation display detection
-they are required to detect the view applicability.
+`isReferenceViewable` gives the same answer for the same display set on the
+same slice, whether the viewport draws its images or cuts the slice from
+their volume, and after a change of render backend or texture mode. A
+reference is viewable when what it names is mounted (its frame of reference,
+display set, volume or image) and it lies in the plane, on the slice and in
+the dimension group on display. `withNavigation` also takes another slice or
+dimension group of that plane, and `withOrientation` another plane.
 
-### References in stack mode
+- **An image decides by itself.** In the acquisition plane a reference whose
+  image is on display is viewable whatever plane it names, and one whose
+  image the viewport has is viewable with navigation. In a reformat an image
+  of the viewport is viewable with orientation and navigation.
+- **A point places a reference.** A focal point, a plane restriction or the
+  points of an annotation place it. With orientation alone the view turns
+  about its focal point and moves through no slice.
+- **Images turn only when they can be reformatted.** In the acquisition
+  plane, `withOrientation` takes another plane when the images form a
+  regular grid, and `asVolume` asks the same without the grid.
 
-A planar viewport in stack mode creates references containing:
+_warning_ do not assume that the slice index of one view correlates to the
+slice index of another, even when both show the SAME image, or that the
+frame number has ANY correlation to slice index or vice-versa.
 
-- referencedImageId and sliceIndex
-- Frame of reference, focal point and normal when available
-
-It can do this for both the currently displayed image, and images referenced by
-slice index, where the slice index is the index into the imageIds.
-
-_warning_ do not assume that the slice index for volumes in any way correlates to
-slice indices for stacks, or that two stacks displaying the SAME image use corresponding
-slice indices, or that the frame number has ANY correlation to slice index or vice-versa.
-
-In stack mode `setViewReference` moves to the image that the reference names,
-else to its slice index, else to the image nearest to its focal point (at most
-one slice spacing away, in a plane parallel to the reference). A reference that
-names an image that the stack does not hold moves nothing.
-
-`isReferenceViewable` in stack mode will additionally use the slice
-index for a quick check of whether the image is found at the given location,
-but does not rely on the slice index for that, it is just faster that way.
-
-### References in volume mode
-
-A planar viewport in volume mode creates references with:
-
-- referencedImageId appropriate for an acquisition view
-- Frame of reference, focal point and normal
-- volumeId and slice index for the view in focus.
-
-It will first use any volume id, slice index and normal to determine whether
-the reference applies or to navigate to it, and then apply the frame of
-reference/focal/normal. A reference with another normal turns the view to that
-normal.
+`setViewReference` goes to the image that the reference names, else to the
+slice of its point, else to its slice index. For a reference of another
+plane it turns the view, where the images can be reformatted. A reference
+that names an image that a viewport drawing its images does not hold moves
+nothing. The [rendering changes](../../migration-guides/6x/for-agents/2-rendering-changes.md)
+list every case that differs from the 5.x stack and volume viewports.
 
 Specific additional behaviour for detecting 1d and 2d points maybe added in the
 future (to allow lines and points to appear on view other than original).
@@ -155,8 +153,8 @@ below).
 Some typical uses cases for the framing are:
 
 - Remembering how an image is presented to allow displaying the same framing later,
-  e.g., when a viewport is used to display another stack and then is returned to
-  the original stack.
+  e.g., when a viewport shows another series and then returns to the
+  original one.
 - Syncing similar but not identical viewports, for example, syncing some or all framing
   attributes between different CT views.
 - Resizing of viewports, used to remember the relative positions so that the
@@ -187,27 +185,24 @@ if (viewport.isReferenceViewable(metadata, { withNavigation: true })) {
   viewport.setViewReference(metadata);
 } else {
   // throw error indicating view isn't compatible or other behaviour
-  // such as changing to a volume or display a different set of images ids etc
+  // such as mounting another display set
 }
 ```
 
 ### Finding the best viewport for displaying an annotation
 
-A viewport that draws its images shows them in their acquisition plane, and
-turns to another plane by moving to the volume of its images by itself, when
-they form a regular grid. So `isReferenceViewable` without `withOrientation`
-is false for a reference in another plane, and with `withOrientation` it
-answers for that turn, as `setViewReference` makes it: a reference that names
-no image is viewable when it is in the frame of reference of the viewport.
+A viewport in the acquisition plane turns to another plane by itself when its
+images form a regular grid. So `isReferenceViewable` without
+`withOrientation` is false for a reference in another plane, and with
+`withOrientation` it answers for that turn, as `setViewReference` makes it.
 The option `asVolume` asks the same without the grid, as on the legacy stack
-viewport. A reference in
-another plane comes from a volume: it names that volume (`volumeId`) and the display set it was made on
-(`displaySetId`), and no image, so only a viewport that shows that display set
-takes it. To show
-such a reference on a stack, choose a stack that shows the images of the
-volume, and mount the display set of the reference there. The function then
-resolves with the viewport, and `viewport.setViewReference(metadata)` turns it
-to the plane of the reference.
+viewport. A reference made in a reformat names the volume (`volumeId`) and
+the display set it was made on (`displaySetId`), and no image, so only a
+viewport that has mounted that display set or volume takes it. To show such a
+reference in a viewport that shows the same images under another display set,
+mount the display set of the reference there. The function then resolves
+with the viewport, and `viewport.setViewReference(metadata)` turns it to the
+plane of the reference.
 
 ```ts
 import { cache, PlanarViewport } from '@cornerstonejs/core';
@@ -242,8 +237,8 @@ async function findViewportForAnnotation(
   );
   if (orientationViewport) return orientationViewport;
 
-  // If there is a viewport showing a stack of the images of the volume of
-  // the reference, show the display set of the reference there as a volume.
+  // If a viewport shows the images of the volume of the reference under
+  // another display set, mount the display set of the reference there.
   const volumeImageIds = metadata.volumeId
     ? cache.getVolume(metadata.volumeId)?.imageIds
     : undefined;

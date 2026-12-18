@@ -36,7 +36,7 @@ Here are other benefits of the new approach:
 1. Single Source of Truth
    - Previously: Data existed in both image cache and volume cache, leading to synchronization issues.
    - Now: Only one source of truth - the image cache.
-   - Benefits: Improved syncing between stack and volume segmentations.
+   - Benefits: Improved syncing between a labelmap given as images and one given as a volume.
 
 2. New Volume Creation Approach
    - Everything now loads as images.

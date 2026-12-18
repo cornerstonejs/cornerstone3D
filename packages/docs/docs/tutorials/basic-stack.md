@@ -50,10 +50,10 @@ const renderingEngineId = 'myRenderingEngine';
 const renderingEngine = new RenderingEngine(renderingEngineId);
 ```
 
-We can then create a `viewport` inside the renderingEngine by using the `enableElement` API. A planar viewport shows a stack of images or a slice of a volume, so we specify the type of the viewport to be `PLANAR`.
+We can then create a `viewport` inside the renderingEngine by using the `enableElement` API. A planar viewport shows the images in their acquisition plane or in a reformat, so we specify the type of the viewport to be `PLANAR`.
 
 ```js
-const viewportId = 'CT_AXIAL_STACK';
+const viewportId = 'CT';
 
 const viewportInput = {
   viewportId,
@@ -83,7 +83,7 @@ const imageIds = await createImageIdsAndCacheMetaData({
 
 ```js
 const viewport = renderingEngine.getViewport(viewportId);
-const displaySetId = 'ctStack';
+const displaySetId = 'ct';
 
 displaySetRegistry.add(displaySetId, {
   imageIds,
@@ -98,9 +98,9 @@ viewport.render();
 ```
 
 :::note Tip
-Since imageIds is an arrays of imageId, we can set which one to be displayed using
-the `initialImageIdIndex` option of the mount. A display set mounted without a
-mode shows as a stack in its acquisition plane.
+Since imageIds is an array of imageIds, we can set which one to be displayed using
+the `initialImageIdIndex` option of the mount. A mount without an orientation
+shows the images in their acquisition plane.
 :::
 
 ## Final code
@@ -146,7 +146,7 @@ async function run() {
   const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportId = 'CT_AXIAL_STACK';
+  const viewportId = 'CT';
 
   const viewportInput = {
     viewportId,
@@ -157,7 +157,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   const viewport = renderingEngine.getViewport(viewportId);
-  const displaySetId = 'ctStack';
+  const displaySetId = 'ct';
 
   displaySetRegistry.add(displaySetId, {
     imageIds,

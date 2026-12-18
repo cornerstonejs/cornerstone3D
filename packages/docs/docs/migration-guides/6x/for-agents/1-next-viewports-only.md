@@ -230,8 +230,8 @@ decide how its data is loaded. What each family reads:
 | Whole slide   | `{ imageIds, options: { webClient } }`, or `{ imageIds, webClient }`, or `{ imageIds }` with a `WADO_WEB_CLIENT` metadata provider |
 
 - **One registration serves a planar and a 3D viewport.** A volume that both
-  show is registered once, with its `imageIds`: a planar viewport in volume
-  mode and a 3D viewport make the same volume id from them
+  show is registered once, with its `imageIds`: a planar viewport in a
+  reformat and a 3D viewport make the same volume id from them
   (`utilities.getDefaultVolumeId(imageIds)`), so they share one volume of the
   cache. A `volumeId` in the registration names the volume instead.
 - **A descriptor that a family cannot read fails the mount** with a message
@@ -342,8 +342,8 @@ plane, see
 [Events and image loading of a planar viewport](./2-rendering-changes.md#events-and-image-loading-of-a-planar-viewport).
 
 - **`initialImageIdIndex` is a mount option.** It indexes the registered
-  image ids: the image of a stack, the slice of a volume in its acquisition
-  plane. A planar mount of a descriptor that still has it fails with
+  image ids: in the acquisition plane, the image to show, whether the
+  viewport draws it or cuts it from the volume of the images. A planar mount of a descriptor that still has it fails with
   `[PlanarViewport] The display set "ct" is registered with initialImageIdIndex, which is a mount option: remove it from the descriptor and pass it on the mount, setDisplaySets({ displaySetId, options: { initialImageIdIndex } })`.
   It fails, and does not warn, because a descriptor is shared by every
   viewport: an index left in it would open each viewport on another image

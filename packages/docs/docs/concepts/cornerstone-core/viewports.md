@@ -1,7 +1,7 @@
 ---
 id: viewports
 title: Viewports
-summary: Core rendering components that act as cameras for displaying medical images with different capabilities including stack viewing, MPR, 3D rendering, and video playback
+summary: Core rendering components that act as cameras for displaying medical images with different capabilities including the acquisition plane, reformats and MPR, 3D rendering, and video playback
 ---
 
 # Viewports
@@ -32,30 +32,27 @@ copying camera objects between viewport families.
 
 ## Planar viewport
 
-`PlanarViewport`, made with `ViewportType.PLANAR`. One class shows a stack of
-images or a slice of a volume. The application says what to show and where;
-the viewport decides whether it draws the images or their volume, and the
-picture is the same either way. `viewport.getRenderPlan()` reports how each
-layer is drawn.
+`PlanarViewport`, made with `ViewportType.PLANAR`. One class shows every 2D
+view of a series. The application says what to show and in which plane:
 
-- **Stack mode**: the mount names no orientation, or `ACQUISITION`, and the
-  viewport draws the images of the display set. Suitable for
-  rendering a stack of images, that might or might not belong to the same
-  series. A stack can include 2D images of various shapes, sizes and
-  directions, and shows in its acquisition plane.
-- **Volume mode**: the mount names an orientation other than `ACQUISITION`
-  (a named plane or view vectors, also when that plane is the plane of the
-  images), asks for a slab, or shows a display set whose volume is a dynamic
-  volume of the cache or that is registered with a `volumeId` and no image
-  ids. A `volumeId` names the volume and never chooses it. A viewport in
-  stack mode moves to volume mode in place by itself when it is asked for
-  another plane or a slab, or when a tool needs the volume (Crosshairs); it
-  does not go back before the next `setDisplaySets`. Suitable for
-  rendering a volumetric data which is considered as one 3D image. It enables
-  Multi-planar reformation or reconstruction (MPR) by design, in which you can
-  visualize the volume from various different orientations without addition
-  of performance costs. It is also the mode for image fusion between two
-  series: the first display set is the source, the others are overlays.
+- **Acquisition**: the mount names no orientation, or `ACQUISITION`. The
+  viewport shows the images in the plane they were acquired in, also when
+  that plane is tilted. The images might or might not belong to the same
+  series, and can have various shapes, sizes and directions.
+- **Reformat**: the mount names an anatomical plane (`AXIAL`, `SAGITTAL`,
+  `CORONAL`) or view vectors, and the viewport reconstructs that plane from
+  the images, so they need enough geometry for it. Several planar viewports
+  of one series, each in another plane, make an MPR layout. `setOrientation`
+  turns a viewport to another plane in place.
+- **Fusion**: the first display set is the source and the others are
+  overlays, in either plane.
+
+How the viewport draws is its own choice. In the acquisition plane it draws
+the images as they are, or cuts the slice from the volume of the images, and
+the picture is the same either way. A reformat and a slab are cut from the
+volume. A `volumeId` names the volume in the cache and never chooses how the
+viewport draws. `viewport.getRenderPlan()` reports how each layer is drawn,
+for diagnostics only.
 
 ## 3D Viewport
 

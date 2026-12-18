@@ -61,8 +61,8 @@ stages: [
   ],
 ```
 
-Images for the stack viewport can be loaded with a lower resolution/lossy
-version first, followed by increasingly higher resolutions, and finally
+Images that a planar viewport loads one at a time, as it does for the
+acquisition plane, can be loaded with a lower resolution/lossy version first, followed by increasingly higher resolutions, and finally
 the final version being a lossless representation.
 
 For HTJ2K, this is done automatically when the image is encoded in progressive
@@ -122,7 +122,7 @@ done against any DICOMweb server supporting HTJ2K and byte range requests.
 
 See the stackProgressive example for stack details.
 
-Stack viewports need to be configured for progressive streaming by registering
+Images loaded one at a time need to be configured for progressive streaming by registering
 metadata for the imageId or the default `stack` metadata as an `IRetrieveConfiguration`
 value. This value contains the stages to run, as well as the retrieve configuration
 for each stage. In specific, the `streaming` value needs to be set on the

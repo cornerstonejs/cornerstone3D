@@ -15,10 +15,13 @@ application. The generic viewports available as an option in 5.x are the
 basis for 6.0. See [migrating viewports](./1-next-viewports-only.md) and
 the [5.x API map](./3-api-map.md) for the calls to change.
 
-The terms _stack mode_ and _volume mode_ in the detailed comparisons
-describe where the pixels come from. The renderer may use an acquired
-image or sample a volume. Both use the same `PlanarViewport`. The
-application chooses the plane and the display set.
+The application chooses the display set and the plane: the acquisition
+plane, a reformat, or several planes for MPR. How a planar viewport draws
+is its own choice and no API reads it. In the acquisition plane it draws
+the images as they are, or cuts the slice from the volume of the images,
+with the same picture; a reformat and a slab are always cut from the
+volume. Where a comparison depends on that choice, it says so in these
+words.
 
 Some examples type the event parameter to show its detail. For a DOM
 listener in strict TypeScript, cast the listener to `EventListener` as in
@@ -301,7 +304,7 @@ the marker counts as off the slice only beyond half the slice spacing.
 `SliceIntersectionTool` draws the lines of the other planes, and moves, turns
 and thickens them. Together they are the crosshair for the next viewports.
 
-`CrosshairsTool` still works on a next planar viewport in volume mode. It moves
+`CrosshairsTool` still works on the planar viewports of an MPR layout. It moves
 through the slices, with its centre on a slice centre. Its rotation handles
 turn the planes of the other viewports about the centre, through the
 orientation of the view state, and a pixel keeps its size in mm. Its slab
@@ -685,7 +688,7 @@ const [layer] = viewport.getRenderPlan();
   out.
 - **`loop` wraps a volume too.**
   `utilities.scroll(viewport, { delta, loop: true })` wraps at both ends in
-  stack mode and in volume mode. The legacy volume viewport ignored `loop`.
+  every plane. The legacy volume viewport ignored `loop`.
   `StackScrollTool` passes its `loop` configuration on, so a tool that is set
   to loop wraps a volume too.
 - **A volume too large for a 3D texture draws its slabs on the CPU.**
@@ -713,7 +716,7 @@ const [layer] = viewport.getRenderPlan();
 
 - **`jumpToSlice` with a `volumeId` counts the slices of that volume.**
   `utilities.jumpToSlice(element, { imageIndex, volumeId })`, with the id of
-  another volume that the viewport shows in volume mode, goes to slice
+  another volume that the viewport shows, such as the PET of a fusion, goes to slice
   `imageIndex` of that volume along the view, and clips the index to its
   slices. In 5.x the index counted the slices of the source volume while
   each step went by the spacing of the named volume, so the jump landed
@@ -751,13 +754,13 @@ const [layer] = viewport.getRenderPlan();
   detail of `NEW_IMAGE`.
   `delta` is the delta asked for, `direction` is `-1` toward the first
   position and `1` toward the last. `displaySetId` is the source display set.
-  `volumeId` is the volume of the steps in volume mode: the `volumeId` of the
-  scroll, else the volume on display. `imageId` is the image on display,
+  `volumeId` is the volume of the steps where the viewport cuts the slice
+  from a volume: the `volumeId` of the scroll, else the volume on display. `imageId` is the image on display,
   undefined for an oblique cut or a reformat.
 - **What 5.x did.** `STACK_SCROLL_OUT_OF_BOUNDS` fired on
-  `eventTarget` from `utilities.scroll` in stack mode and on a video, with
+  `eventTarget` from `utilities.scroll` on a stack viewport and on a video, with
   `loop` too, before the scroll, with `{ imageIdIndex, direction }`: the
-  image before the scroll and the delta. In volume mode `utilities.scroll`
+  image before the scroll and the delta. On a volume viewport `utilities.scroll`
   fired `VOLUME_VIEWPORT_SCROLL` after each scroll, and
   `VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS` in its place past an end in the
   acquisition plane only, with `volumeId`, `viewport`, `delta`,
@@ -1346,7 +1349,7 @@ into a colormap whose type has an `opacity`, and each read of
   display area gave and moves or grows it. A zoom with no `anchorCanvas` is
   about the centre of the canvas. After it `viewport.getViewState().displayArea`
   is undefined. The pan tool, the zoom tool and a zoom and pan synchronizer
-  work this way, in stack mode and in volume mode. Before this change the
+  work this way, in every plane. Before this change the
   display area stayed: a pan did nothing and a zoom was multiplied by the
   zoom of the display area. To set a display area again, call
   `viewport.setViewState({ displayArea })`. `setPan(pan)` and `setZoom(zoom)`
@@ -1562,8 +1565,8 @@ into a colormap whose type has an `opacity`, and each read of
   `resetViewState()`. A display area does not change the interpolation
   either.
 - **A stretch is the scale pair of the view state.**
-  `viewport.setViewState({ scale: [x, y] })` stretches the picture, in stack
-  mode and in volume mode, on the GPU and on the CPU.
+  `viewport.setViewState({ scale: [x, y] })` stretches the picture, in every
+  plane, on the GPU and on the CPU.
   `viewportProjection.getFraming(viewport, { selector: { scale: true } })`
   returns the pair in its `scale`. A planar viewport has no `setAspectRatio()`,
   and the `aspectRatio` option is not applied.
@@ -1598,8 +1601,8 @@ another size and another place. These calls give the legacy picture:
 
 Steps 2 and 3 go through `viewportProjection.withFraming`. In step 1 the
 focal point of the view reference is the centre of the slice that the source
-draws (see "getViewReference() in volume mode names the image of the slice
-on display"), so a target of a finer grid goes to that centre, up to half a
+draws (see "The referenced image of a cut slice is the image of the slice on
+display"), so a target of a finer grid goes to that centre, up to half a
 slice of the source away from the point that the source shows. To give the
 target the point of the source, write a reference of a point and a plane:
 `{ FrameOfReferenceUID, viewPlaneNormal, cameraFocalPoint }` with the focal
@@ -1735,10 +1738,10 @@ dimension group of its own shows the image of its dimension group under the
 labelmap of the dimension group of the volume, and the brush paints that
 labelmap. The labelmap of a 4D series otherwise follows the dimension group
 as the [5.x migration notes](../../5x/1-migration-notes.md) describe for
-labelmaps of a 4D series. Read its stack viewport as a planar viewport in
-stack mode, and its volume viewport as a planar viewport in volume mode: an
-edit in stack mode first selects the dimension group of the image on
-display.
+labelmaps of a 4D series. Read its stack viewport as a planar viewport that
+draws its images, and its volume viewport as one that cuts the slice from
+the volume of the images: an edit where the viewport draws its images first
+selects the dimension group of the image on display.
 
 ## A task after the render of a frame
 
@@ -1866,11 +1869,12 @@ remove();
   - `imageId` is the image on display, which is what
     `viewport.getCurrentImageId()` gives. It is undefined for a cut of a
     volume that shows no single image.
-  - `image` is the image object in stack mode. It is undefined in volume
-    mode and on a video.
+  - `image` is the image object where the viewport draws its images. It is
+    undefined where it cuts the slice from the volume of the images, and on
+    a video.
 - **`NEW_IMAGE` fires once at a mount and once for each change.** At a mount
-  it fires once, for what the mount shows: the image of a stack, or the slice
-  of a volume. Then it fires once for each change of the image or of the
+  it fires once, for what the mount shows: the image in the acquisition
+  plane, or the slice of a reformat. Then it fires once for each change of the image or of the
   slice of the source. A better stage of a progressive load of the image on
   display fires it again, with the better image. A display set that is
   mounted over the source, such as the second volume of a fusion, fires
@@ -1882,8 +1886,8 @@ remove();
 - **`CAMERA_MODIFIED` fires on each change of the view state,** a scroll
   included, and once after the source mounts. Restoring the same planar
   state twice does not fire a second camera event. `CAMERA_RESET` fires from
-  `resetViewState()` only, also in stack mode, where the legacy viewport
-  never fired it.
+  `resetViewState()` only, also in the acquisition plane, where the legacy
+  stack viewport never fired it.
 - **No `PRE_STACK_NEW_IMAGE` and no `STACK_VIEWPORT_SCROLL`.** Both are gone
   from `Enums.Events`, as are `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE`. A
   scroll is a view state change like any other. `CAMERA_MODIFIED` fires at once when an
@@ -1924,9 +1928,9 @@ remove();
   a prefetch.
 - **One appearance event in place of `VOI_MODIFIED` and
   `COLORMAP_MODIFIED`.** `DISPLAY_SET_APPEARANCE_CHANGED` fires once for each
-  change, in stack mode and in volume mode, on the GPU and on the CPU, with
-  `cause` and `changedKeys`; a call that changes nothing fires none, also in
-  volume mode, where the legacy volume viewport fired for each call. A window
+  change, in every plane, on the GPU and on the CPU, with `cause` and
+  `changedKeys`; a call that changes nothing fires none, where the legacy
+  volume viewport fired for each call. A window
   set equal to the one on display fires one, because it becomes an override.
   A scroll to an image with another window of its own fires it with cause
   `'default'`, on the GPU and on the CPU; while a window is set a scroll
@@ -2046,13 +2050,14 @@ remove();
   }
   ```
 
-- **A stack stays where it is for a reference of other images.** In stack
-  mode, `setViewReference` with a reference that names an image the stack
-  does not hold moves nothing, whatever slice index or focal point comes
+- **A stack stays where it is for a reference of other images.** Where the
+  viewport draws its images, `setViewReference` with a reference
+  that names an image it does not hold moves nothing, whatever slice index or focal point comes
   with it, as on the legacy stack viewport. In 5.x the next stack went to the
-  slice index of such a reference, which counts in the other series. In
-  volume mode a reference of another series in the same frame of reference
-  still moves the view to its plane, as on the legacy volume viewport.
+  slice index of such a reference, which counts in the other series. Where
+  the viewport cuts the slice from the volume of the images, a reference of
+  another series in the same frame of reference still moves the view to its
+  plane, as on the legacy volume viewport.
 - **A stack stays where it is for a reference of a volume that names no
   image.** A sagittal or coronal reconstruction can give a
   `volumeId`, no image, and a slice index that counts in the slices of that
@@ -2169,17 +2174,20 @@ true })`, in the plane of the images whether the viewport draws them or cuts
   them from their volume. In another plane the half slice is half the
   spacing of the volume along the view.
 
-- **A stack takes a slice index only of its own display set.** In stack
-  mode `setViewReference({ displaySetId: 'other', sliceIndex: 3 })` moves
+- **A stack takes a slice index only of its own display set.** Where the
+  viewport draws its images,
+  `setViewReference({ displaySetId: 'other', sliceIndex: 3 })` moves
   nothing. A slice index past the last
   image or between two images moves nothing either. A slice index with no
   display set, or with the display set of the stack, goes to that image.
-- **The referenced image of a volume view is the image of the slice on
-  display.** `getViewReference()` in volume mode names the image of the slice
-  whose centre is its `cameraFocalPoint`. A slice that lies on no image, as a slice of an
+- **The referenced image of a cut slice is the image of the slice on
+  display.** Where the viewport cuts the slice from the volume of the
+  images, `getViewReference()` names the image of the slice whose centre is
+  its `cameraFocalPoint`. A slice that lies on no image, as a slice of an
   oblique view, names none.
-- **A volume goes where the legacy volume went for a part of a reference.**
-  In volume mode, `setViewReference` uses a `sliceIndex` only with the
+- **A cut slice goes where the legacy volume went for a part of a
+  reference.** Where the viewport cuts the slice from the volume of the
+  images, `setViewReference` uses a `sliceIndex` only with the
   `volumeId` of the volume and a `viewPlaneNormal`; a slice index without
   them moves nothing. In the acquisition plane a named image goes before a
   `cameraFocalPoint`, and an image of another series of the frame of
@@ -2609,11 +2617,13 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   `clipAndCacheSurfacesForViewport` has the `sliceIndex` of its slice. The
   points of a contour are the same, in another order.
 - **A Surface representation shows as its cut.** On a planar viewport the
-  surface of each segment is a prop of the renderer of the viewport. In
-  volume mode it is clipped to the slice on display, 0.05 mm on each side, as
+  surface of each segment is a prop of the renderer of the viewport. Where
+  the viewport cuts the slice from the volume of the images, the surface is
+  clipped to the slice on display, 0.05 mm on each side, as
   on the legacy volume viewport: a thin outline on a slice that cuts the
   surface, nothing on a slice that does not, and the clipping follows each
-  scroll. In stack mode it is drawn whole, as on the legacy stack viewport:
+  scroll. Where the viewport draws its images, the surface is drawn whole,
+  as on the legacy stack viewport:
   in front of the image where it stands toward the viewer, hidden by the
   image where it stands behind it. Adding a surface does not move the view.
   The legacy viewport reset its camera, which moved a volume to its centre
@@ -2634,8 +2644,8 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
 
 ## vtk.js actors and widgets of the application in a planar viewport
 
-- **A prop goes into the renderer of the viewport.** In stack mode and in
-  volume mode, as on a 3D viewport:
+- **A prop goes into the renderer of the viewport.** In every plane, as on
+  a 3D viewport:
 
   ```ts
   viewport.getRenderer().addActor(actor);
@@ -2811,7 +2821,7 @@ segmentation
 The labelmap must share the viewport's frame of reference. To check
 which data a pane can display, see [segmentation scope](./6-display-layer.md#choose-what-travels-between-panes).
 
-## A stack labelmap image is matched by reference, then by plane
+## A labelmap image is matched by reference, then by plane
 
 A derived labelmap keeps the origin, orientation, dimensions and spacing
 of its source at creation. A stroke maps from world coordinates into
@@ -3747,10 +3757,11 @@ viewport.getDisplaySetAppearance();
   another view. Each tool now makes the markers of its own tool group only.
 - **A labelmap shows in 3D.** In 5.x a Labelmap representation drew nothing
   on a next 3D viewport. A 3D viewport with a mounted volume takes a labelmap
-  of its frame of reference, as a planar viewport in volume mode, also one
-  derived from another series (a PT labelmap on a CT). Differs: polySeg makes
-  a volume labelmap from contours or surfaces on a 3D viewport with a mounted
-  volume. In 5.x it made a stack labelmap of the images of the volume there.
+  of its frame of reference, as a planar viewport in a reformat does, also
+  one derived from another series (a PT labelmap on a CT). Differs: polySeg
+  makes the labelmap as a volume from contours or surfaces on a 3D viewport
+  with a mounted volume. In 5.x it made it as images, one for each image of
+  the volume there.
 - **Zoom and pan.** Zoom 1 and pan `[0, 0]` are the fit of a reset. They are
   read and written through `viewportProjection`, as on every next viewport.
   A 3D viewport also has `getZoom`, `setZoom`, `getPan` and `setPan`, as the
@@ -4019,8 +4030,8 @@ viewport.getDisplaySetAppearance();
   `CAMERA_RESET`.
 - **A labelmap over a video.** A video viewport shows a labelmap segmentation,
   and the brush, the eraser and the threshold brush paint into it. No 5.x
-  release showed one, from 5.0.0 to 5.18.2. The labelmap is a stack labelmap
-  with one labelmap image for each frame of the video, derived from the image
+  release showed one, from 5.0.0 to 5.18.2. The labelmap is given as images,
+  one labelmap image for each frame of the video, derived from the image
   ids of the frames (`.../frames/1`, `.../frames/2`, and so on):
 
   ```js
@@ -4240,8 +4251,8 @@ viewport.getDisplaySetAppearance();
   alone in the group, or mounted before the synchronizer was made), that
   pane is the group. With no such pane, or with several none of which is in
   step, the pane keeps its own zoom and pan and writes nothing; the next
-  change of a pane drives the group. This holds for planar panes in stack
-  and in volume mode and for 3D panes. A change of a camera (a zoom, a pan,
+  change of a pane drives the group. This holds for planar panes in every
+  plane and for 3D panes. A change of a camera (a zoom, a pan,
   a scroll, a reset) still gives every other pane the zoom and the pan of
   the pane that changed.
 
@@ -4488,14 +4499,14 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   ```
 
 - **The contours of a contour segmentation show only on a viewport that has
-  its contour representation, in stack and in volume mode.** The filter of
+  its contour representation, in every plane.** The filter of
   the freehand contour tools (`filterInteractableAnnotationsForElement` of
   `PlanarFreehandROITool`, which `PlanarFreehandContourSegmentationTool`
   inherits) gives the annotations that the viewport shows and, of a contour
   segmentation, those of a segmentation with a Contour representation on the
   viewport; a hidden segment or a hidden representation draws nothing on any
   viewport. The cut of a contour set on a viewport of another plane follows
-  the same rule. 5.x kept that rule in volume mode only; in stack mode a
+  the same rule. 5.x kept that rule on a volume viewport only; a stack
   viewport drew the contours of every segmentation of its frame of reference
   on its image once one annotation of the tool passed the rule.
 - **A synchronizer keeps apart the options of two rendering engines whose
@@ -4589,8 +4600,10 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   world width keeps the ratio of the viewport. The legacy loupe and glass
   dropped it: on a legacy stack viewport with `setAspectRatio([2, 1])` they
   showed the image unstretched.
-- **`MIPJumpToClickTool` works in volume mode.** On a stack it finds no
-  point, and it does not throw.
+- **`MIPJumpToClickTool` works where the clicked viewport cuts its slice
+  from a volume,** as a MIP slab does, and moves every planar viewport among
+  its targets to the brightest point. Clicked where the viewport draws its
+  images, it has no volume to search and throws an error.
 - **`CrosshairsTool` and `VolumeCroppingControlTool` leave a viewport that
   reset itself.** On its `CAMERA_RESET` they reset the views of the other
   viewports of their group, and not that one again, so
@@ -4615,18 +4628,19 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   or in another orientation, and a range of frames of a video, on the next
   viewports. An annotation over a range of images of a stack shows on every
   image of the range, as on the legacy stack viewport.
-- **A range of slices also counts in volume mode.** An annotation with a
+- **A range of slices counts however the viewport draws.** An annotation with a
   range (a `multiSliceReference` in its metadata, which `AnnotationMultiSlice`
   sets, or a view reference made with `rangeEndSliceIndex`) shows on the
-  slices of its range and not on the others, in volume mode as in stack mode.
-  A range of images shows on the slices that show those images, in a stack or
-  in a volume of the series. A range of slices of a volume in another plane
+  slices of its range and not on the others, where the viewport draws its
+  images and where it cuts the slice from the volume of the images. A range
+  of images shows on the slices that show those images, in the acquisition
+  plane however it is drawn. A range of slices of a reformat
   names no images: it counts in the slices of that plane of that volume, so
   it shows on those slices of a viewport that shows the volume in that plane,
   and in no other plane. The viewport decides such an annotation by its
-  reference, as in stack mode, so it needs the frame of reference of the
-  viewport. An annotation without a range is still drawn on a volume by where
-  it lies. In 5.x the tools drew every annotation on a volume by where it
+  reference, as for its images, so it needs the frame of reference of the
+  viewport. An annotation without a range is still drawn on a slice cut from
+  a volume by where it lies. In 5.x the tools drew every annotation on a volume by where it
   lies, on the legacy volume viewport as on a next viewport in volume mode,
   so a range did not spread it over the slices: it showed only on the slice
   where it lies.
@@ -4789,7 +4803,7 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   when its canvas changed size, which clears it, so no frame shows the
   cleared canvas. A resize draws once,
   also when a listener of its `CAMERA_MODIFIED` draws the view (the sync of
-  a stack labelmap). The fine sample of a volume at rest comes 100 ms after
+  a labelmap given as images). The fine sample of a volume at rest comes 100 ms after
   the last resize of a drag, as after a pan. The example `cpuResizeFlash`
   shows the time that the canvas stays blank.
 - **The web worker manager makes an instance of a worker when a task needs
@@ -4979,7 +4993,7 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
 - **`utilities.segmentation.getUniqueSegmentIndices` of the tools reads the
   voxels of a labelmap.** For a labelmap segmentation it gives the segments
   that have at least one voxel, in every labelmap of the segmentation, for a
-  stack and for a volume labelmap. A 4D labelmap gives the segments of the
+  labelmap given as images and for one given as a volume. A 4D labelmap gives the segments of the
   dimension group on display. In 5.x it gave the segment list
   (`segmentation.segments`): a segment stayed after an undo, an erase or
   `clearSegmentValue` took its last voxel, a segment came as soon as it was
@@ -5025,7 +5039,7 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
 - **A planar viewport whose volume left the cache gives its frame of
   reference.** The cache deletes the image data of a volume that it removes
   (`cache.purgeCache()`, `cache.removeVolumeLoadObject(volumeId)`). A
-  planar viewport in volume mode that still shows such a volume resolves no
+  planar viewport that still cuts its slices from such a volume resolves no
   view, so `getFrameOfReferenceUID()` gives the frame of reference of its
   data and draws nothing until the volume is mounted again. Applications
   can still purge the cache before destroying their tool groups.

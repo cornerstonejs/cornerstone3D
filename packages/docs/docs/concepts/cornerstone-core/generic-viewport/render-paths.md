@@ -13,8 +13,8 @@ updates from the viewport.
 
 Examples include:
 
-- CPU image slice rendering for stack images.
-- CPU volume slice rendering for volume data.
+- CPU rendering of the images as they are, in their acquisition plane.
+- CPU rendering of a slice cut from the volume of the images.
 - VTK image mapper rendering.
 - VTK volume slice rendering.
 - DOM video element rendering.
@@ -29,8 +29,11 @@ viewport family's render path resolver returns the first catalogued path that
 matches the loaded data and internal decision. The selected path can also
 narrow the root viewport render context into the runtime context it needs.
 
-For planar viewports, stack-like image ids select an image path, while
-volume-backed data and reformatted orientations select a volume slice path.
+For planar viewports, a mount in the acquisition plane selects an image path
+that draws the images as they are, while a reformat, a slab and data
+registered only as a volume select a volume slice path that cuts the slice
+from the volume of the images. A viewport on an image path moves to a volume
+slice path in place when it is turned to a reformat or asked for a slab.
 CPU/GPU selection comes from rendering configuration, thresholds, and runtime
 support. Source vs overlay role is not used to decide the render path.
 

@@ -12,8 +12,8 @@ and a 3D pane share the data.
 
 ## Adding segmentations
 
-For a volume labelmap, first create a derived volume using the source
-geometry. A segmentation ID identifies the finding. A volume ID identifies
+For a labelmap given as a volume, first create a derived volume using the
+source geometry. A segmentation ID identifies the finding. A volume ID identifies
 the cached pixels.
 
 ```ts
@@ -44,16 +44,17 @@ segmentation.addSegmentations([
 ]);
 ```
 
-For an image labelmap, pass `{ imageIds: labelmapImageIds, referencedImageIds: sourceImageIds }`
-as the data. For contours, see [contour sets](./contour.md). Keep a
+For a labelmap given as images, pass
+`{ imageIds: labelmapImageIds, referencedImageIds: sourceImageIds }` as the data. For contours, see [contour sets](./contour.md). Keep a
 phase-specific import tied to its group with
 `source: { displaySetId, dimensionGroupNumber }`. A mask shared across
 phases can omit the group. Every segmentation belongs to a collection.
 Omit `collectionId` to use `default`.
 
 Images that do not form a regular volume, such as a series with a missing
-slice, keep one mask frame for each image. This holds for an image labelmap
-and for a labelmap volume derived from a reconstruction of the series. A
+slice, keep one mask frame for each image. This holds for a labelmap given as
+images and for one given as a volume derived from a reconstruction of the
+series. A
 brush stroke on an acquired image changes the frame of that image. In a pane
 that shows the same reconstruction, a stroke changes the frame of the image
 drawn at that slice. In any other pane the frame cannot be established, so

@@ -12,9 +12,10 @@ each display set independently.
 
 ## Create A Planar Viewport
 
-Use `ViewportType.PLANAR` for stack-like and volume-slice 2D workflows.
-The viewport infers the render path from the registered dataset shape,
-requested orientation, rendering configuration and WebGL support.
+Use `ViewportType.PLANAR` for every 2D view of a series: the acquisition
+plane, a reformat, or several planes for MPR. The viewport infers the render
+path from the registered dataset shape, requested orientation, rendering
+configuration and WebGL support.
 
 ```ts
 import {
@@ -38,25 +39,27 @@ renderingEngine.enableElement({
 const viewport = renderingEngine.getViewport<PlanarViewport>('CT_AXIAL');
 ```
 
-Planar render-path selection is internal. Stack-like image-id data uses an
-image path; volume-backed data or reformatted orientations use a volume slice
-path. CPU/GPU choice is made by the planar render-path decision service from
-runtime rendering configuration and thresholds.
+Planar render-path selection is internal. In the acquisition plane the
+viewport draws the images as they are, or cuts the slice from the volume of
+the images; a reformat, a slab and data registered only as a volume are cut
+from the volume. CPU/GPU choice is made by the planar render-path decision
+service from runtime rendering configuration and thresholds.
 
-## Add Stack Data
+## Show The Acquisition Plane
 
-Register stack-like data in `displaySetRegistry`, then mount it with
-`setDisplaySets()`.
+Register the images in `displaySetRegistry`, then mount them with
+`setDisplaySets()`. A mount without an orientation shows the plane the images
+were acquired in.
 
 ```ts
-const stackDisplaySetId = 'ct-stack';
+const ctDisplaySetId = 'ct';
 
-displaySetRegistry.add(stackDisplaySetId, {
+displaySetRegistry.add(ctDisplaySetId, {
   imageIds,
 });
 
 await viewport.setDisplaySets({
-  displaySetId: stackDisplaySetId,
+  displaySetId: ctDisplaySetId,
   options: {
     initialImageIdIndex: 0,
     appearance: { voiRange: { lower: -1500, upper: 2500 } },
@@ -81,22 +84,16 @@ the viewport.
 Use the `displaySetId` you provided for later appearance updates, removal,
 and view-reference operations.
 
-## Add Volume Slice Data
+## Show A Reformat
 
-Volume slice data uses the same viewport API. The mount names an orientation
-other than `ACQUISITION`, so the viewport selects a volume slice render path;
-in the plane of the images the viewport decides by itself whether it draws
-the images or their volume, and the picture is the same. The `volumeId` of
-the registration names the volume in the cache and never chooses the path.
+A reformat uses the same display set and the same viewport API. The mount
+names an orientation other than `ACQUISITION`, so the viewport cuts the slice
+from the volume of the images; in the acquisition plane the viewport decides
+by itself whether it draws the images or cuts the slice, and the picture is
+the same. A registration can also name the volume in the cache with
+`volumeId`, as the overlay below does; the `volumeId` never chooses the path.
 
 ```ts
-const ctDisplaySetId = 'ct-volume-source';
-
-displaySetRegistry.add(ctDisplaySetId, {
-  imageIds: ctImageIds,
-  volumeId: ctVolumeId,
-});
-
 await viewport.setDisplaySets({
   displaySetId: ctDisplaySetId,
   options: {
@@ -159,7 +156,7 @@ await viewport.setDisplaySets(
 ```
 
 Use `reference` only when the registered data is semantically derived from
-another object. Source stack and volume data usually do not need it because
+another object. Source images and volumes usually do not need it because
 their `displaySetId`, `imageIds`, and optional `volumeId` are already the
 public identity.
 
@@ -222,8 +219,9 @@ legacy viewports. They call `viewportProjection.getFraming` and
 families, synchronizers and calculations: `withFraming` returns the next
 native `ViewState` without applying it.
 
-Use `setImageIdIndex()` for index-style navigation. For volume-backed data,
-the viewport resolves the requested index into a volume slice point internally.
+Use `setImageIdIndex()` for index-style navigation. Where the viewport cuts
+the slice from the volume of the images, it resolves the requested index into
+a slice point of that volume internally.
 
 ```ts
 await viewport.setImageIdIndex(viewport.getCurrentImageIdIndex() + 1);

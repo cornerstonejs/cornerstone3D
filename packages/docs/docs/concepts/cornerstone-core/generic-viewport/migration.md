@@ -47,8 +47,9 @@ renderingEngine.enableElement({
 await viewport.setVolumes([{ volumeId }]);
 ```
 
-Now, planar 2D viewing uses `PLANAR`, and the data/render path decides
-whether the source is stack-like or volume-slice-like:
+Now, every 2D view of a series uses `PLANAR`, in the acquisition plane or in
+a reformat, and the viewport decides whether it draws the images or cuts the
+slice from their volume:
 
 ```ts
 renderingEngine.enableElement({
@@ -60,7 +61,7 @@ renderingEngine.enableElement({
 const viewport = renderingEngine.getViewport(viewportId) as PlanarViewport;
 ```
 
-## Stack Data
+## From `setStack`
 
 Before:
 
@@ -75,7 +76,7 @@ stackViewport.render();
 Now:
 
 ```ts
-const displaySetId = 'ct-stack';
+const displaySetId = 'ct';
 
 displaySetRegistry.add(displaySetId, {
   imageIds,
@@ -91,7 +92,7 @@ await viewport.setDisplaySets({
 viewport.render();
 ```
 
-## Volume Slice Data
+## From `setVolumes`
 
 Before:
 
@@ -109,7 +110,7 @@ await volumeViewport.setVolumes([
 Now:
 
 ```ts
-const displaySetId = 'ct-volume';
+const displaySetId = 'ct';
 
 displaySetRegistry.add(displaySetId, {
   imageIds,
@@ -343,9 +344,9 @@ Now:
 await viewport.setImageIdIndex(index);
 ```
 
-For stack-backed data, this stores a stack index. For volume-backed data, the
-viewport resolves the index into a volume slice point so the state has one slice
-locator.
+Where the viewport draws its images, this stores an image index. Where it cuts
+the slice from the volume of the images, the viewport resolves the index into a
+slice point of that volume, so the state has one slice locator.
 
 For spatial navigation across viewports:
 
@@ -382,8 +383,8 @@ presentation, use [scope exclusions](../../../migration-guides/6x/for-agents/6-d
 
 ## Recommended Migration Order
 
-1. Move viewport creation to `ViewportType.PLANAR` for planar 2D stack and
-   volume-slice workflows.
+1. Move the creation of every 5.x stack and orthographic viewport to
+   `ViewportType.PLANAR`.
 2. Register each source or overlay as a logical display set id.
 3. Replace `setStack()` and `setVolumes()` with `setDisplaySets()` or
    `addDisplaySet()`.

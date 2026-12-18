@@ -62,7 +62,9 @@ const renderingEngineId = 'myRenderingEngine';
 const renderingEngine = new RenderingEngine(renderingEngineId);
 ```
 
-Loading a volume is possible by using the `volumeLoader` API.
+A planar viewport builds and loads the volume of the images itself when its
+plane needs it, so creating the volume is optional. Here we create it with the
+`volumeLoader` API, under an id that we choose, to start loading it ourselves.
 
 ```js
 const volumeId = 'myVolume';
@@ -99,10 +101,12 @@ const viewportInput = [
 renderingEngine.setViewports(viewportInput);
 ```
 
-A planar viewport shows a stack of images or a slice of a volume. The
-orientation in its options gives the plane in which it shows a volume.
+A planar viewport shows the images in their acquisition plane or in a
+reformat. The orientation in its options names the plane: axial in one
+viewport and sagittal in the other, a small MPR layout.
 
-RenderingEngine will handle creation of the viewports. Next, we need to perform the `load` on the volume.
+RenderingEngine will handle creation of the viewports. Next, we start loading
+the volume. Without this call, the viewports would load it when they show it.
 
 :::note Important
 Defining a volume is not the same as loading it.
@@ -113,13 +117,14 @@ Defining a volume is not the same as loading it.
 volume.load();
 ```
 
-Finally, register the volume once as a display set, under an id that we
+Finally, register the images once as a display set, under an id that we
 choose, and show it in both viewports. Each viewport names an orientation, so
-it draws a cut of the volume; the `volumeId` names the volume that the
-viewports show.
+it cuts its slice from the volume of the images. The `volumeId` names the
+volume created above; without it, the viewports would build another volume
+of the same images.
 
 ```js
-const displaySetId = 'ctVolume';
+const displaySetId = 'ct';
 
 displaySetRegistry.add(displaySetId, {
   imageIds,
@@ -226,7 +231,7 @@ async function run() {
 
   volume.load();
 
-  const displaySetId = 'ctVolume';
+  const displaySetId = 'ct';
 
   displaySetRegistry.add(displaySetId, {
     imageIds,

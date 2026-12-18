@@ -217,13 +217,14 @@ those annotations appear on.
 ## Where `T` comes from
 
 A new annotation takes `T` once, at creation, from the slab of the viewport
-that the user drew in. The view reference of a planar viewport in volume mode
-supplies the value as `planeRestriction.referencePlaneThickness`, and the tools
+that the user drew in. Where a planar viewport cuts the slice from the volume of
+the images, its view reference supplies the value as
+`planeRestriction.referencePlaneThickness`, and the tools
 copy the view reference into the annotation. After creation, `T` belongs to the
 annotation and lives on `PlaneRestriction.referencePlaneThickness`.
 
 When a reference records no thickness, `T` defaults to one voxel along the
-normal. A planar viewport in stack mode records none and uses that default,
+normal. Where a planar viewport draws its images, it records none and uses that default,
 and so does every annotation that predates the field.
 
 A `T` of 0 or less also counts as unrecorded and takes the same default. A

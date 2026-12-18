@@ -59,9 +59,9 @@ data lookup. A render path owns only the runtime implementation for one data
 shape and internal render-path decision. A binding owns one mounted dataset in
 the viewport.
 
-For planar imaging, one `PlanarViewport` can now display stack-like data,
-volume slice data, CPU image data, VTK image data, and VTK volume slice data
-behind the same clean API. The render path is inferred from dataset shape,
+For planar imaging, one `PlanarViewport` now shows the acquisition plane and
+any reformat of a series, on the CPU or with VTK, as images or as slices cut
+from their volume, behind the same clean API. The render path is inferred from dataset shape,
 orientation, rendering configuration, and segmentation slice-rendering needs
 instead of being passed by application code or hardwired into a separate stack
 or volume viewport class.
