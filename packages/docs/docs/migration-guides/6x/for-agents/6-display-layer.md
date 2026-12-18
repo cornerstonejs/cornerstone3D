@@ -413,6 +413,8 @@ add-on. Edit the source representation. A derived surface cannot be painted.
 
 A 3D pane shows surface data by default. Select `'Surface'` to convert
 a labelmap or contours with the add-on, or `'Labelmap'` for a volume texture.
+Only a choice for that pane or that mask counts, see
+[Choose the representation](#choose-the-representation).
 For a 4D labelmap, each dimension group has its own generated surface.
 A 3D pane has no slice on which to draw contour lines. Use
 `renderInactiveSegmentations: false` for a pane that draws only the
@@ -459,6 +461,57 @@ Use `segmentation.addSegment` for a row and `segmentation.updateSegment`
 for the stored label or color. A selected index need not have pixels yet.
 Overlapping segments may use different labelmaps and label values.
 Pass the public segment index to data operations.
+
+### Choose the representation
+
+Each viewport draws one representation per segmentation. The first of
+these choices that exists wins:
+
+1. the mask's choice in this viewport, `leftMask.setRepresentation(type)`;
+2. the mask's shared choice, `liverHandle.display.setRepresentation(type)`;
+3. the viewport's own default, `left.configure({ defaultRepresentation })`;
+4. the application default, `initTools({ display: { defaultRepresentation } })`;
+5. the automatic selection.
+
+`'auto'` is a value for the two defaults only, and it selects
+automatically. Omitting the application default is the same as `'auto'`.
+A viewport configured with `'auto'` ignores a concrete application
+default, while choices for a mask still win. A viewport without its own
+default follows the application default, also when it opens after the
+data. `setRepresentation()`, `inspect()`, stored data and conversions
+always use a concrete type, and `setRepresentation('auto')` throws.
+
+The automatic selection takes the type given to `addSegmentations`.
+Without one it takes a surface in a 3D pane, then the labelmap, contour
+or surface that the data has. It never starts a conversion. A choice can:
+when the data lacks the chosen type, the add-on computes it.
+
+```ts
+// At startup, before any viewport. 'auto' is the built-in default.
+initTools({ display: { defaultRepresentation: 'auto' } });
+right.configure({ defaultRepresentation: 'Contour' }); // all masks, right pane
+right.configure({ defaultRepresentation: 'auto' }); // automatic again
+```
+
+An application default is a fallback, not a choice for a 3D pane. A 3D
+pane uploads a labelmap volume only for a choice for that pane or that
+mask: steps 1 to 3 above. With `defaultRepresentation: 'Labelmap'` at
+initialization, a 3D pane resolves the labelmap and refuses it with
+`reason: 'representation'`, also for surface data. Configure that pane
+with `'auto'` or `'Surface'`. A 3D pane without an image of its own
+draws a surface only for such a choice too.
+
+Keep only the choices that change something. A setter that restates the
+default pins that viewport, so a later shared choice no longer reaches
+it, and it adds an override to every saved layout. When you migrate a
+5.x add call, delete it if its type is the one given to `addSegmentations`.
+Keep a choice where a viewport draws another type, or a labelmap volume
+in 3D: the viewport's default for all its masks, or the mask's
+`setRepresentation(type)` for one mask.
+
+`snapshot()` saves the viewport's own default, including `'auto'`, and
+never the application default. `restore()` brings back exactly that, and
+`restore({})` makes the viewport follow the application default again.
 
 ### Editing overlapping masks
 

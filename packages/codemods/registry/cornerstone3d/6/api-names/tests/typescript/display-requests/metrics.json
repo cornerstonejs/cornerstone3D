@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "segmentation.addSegmentationRepresentations: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly"
+        "rule": "segmentation.addSegmentationRepresentations: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly. Delete this call if it restates the type given to addSegmentations: it pins this pane and adds an override to saved layouts. Keep it for another type or a labelmap volume in 3D"
       },
       "count": 1
     },
@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.addContourRepresentationToViewport: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly"
+        "rule": "segmentation.addContourRepresentationToViewport: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly. Delete this call if it restates the type given to addSegmentations: it pins this pane and adds an override to saved layouts. Keep it for another type or a labelmap volume in 3D"
       },
       "count": 1
     }

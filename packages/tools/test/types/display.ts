@@ -139,6 +139,20 @@ scope.configure(rules);
 // Saved layouts keep their scope, including the exclusions.
 view.restore({ scope: { ...scope.get(), exclude: [segment, measure] } });
 init({ display: { scope: { annotation: {}, exclude: [measure] } } });
+// One type for the application and the viewport default.
+const automatic: Types.DefaultRepresentation = 'auto';
+init({ display: { defaultRepresentation: automatic } });
+view.configure({ defaultRepresentation: 'Surface' });
+view.configure({ defaultRepresentation: automatic });
+const ownDefault: Types.DefaultRepresentation | undefined =
+  view.snapshot().defaultRepresentation;
+view.restore({ defaultRepresentation: ownDefault });
+// @ts-expect-error Unknown representation.
+init({ display: { defaultRepresentation: 'Mesh' } });
+view.restore({
+  // @ts-expect-error A saved item choice is always concrete.
+  overrides: [{ target: { segmentationId: 'ct' }, representation: 'auto' }],
+});
 // @ts-expect-error Scope changes go through view.scope.
 view.configure({ scope: { segmentation: {} } });
 // @ts-expect-error Exceptions change one target at a time.
@@ -166,6 +180,10 @@ local.resetRepresentation();
 view.scope.configure({ segmentation: {} });
 part.setStyle({ color: [22, 137, 141] });
 local.setRepresentation('Labelmap');
+// @ts-expect-error 'auto' is only a default. An item names its type.
+local.setRepresentation('auto');
+// @ts-expect-error Also for the shared choice.
+organs.display.setRepresentation('auto');
 view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
 annotation.resetDefaultStyle('Length', 'lineDash');
 annotation.resetDefaultStyle('Length');

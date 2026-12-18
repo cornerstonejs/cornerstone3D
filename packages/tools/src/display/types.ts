@@ -109,6 +109,9 @@ export type StyleByRepresentation = {
   Surface: SurfaceStyle & MaskStyle;
 };
 export type DisplayRepresentation = `${SegmentationRepresentations}`;
+/** A default for the application or for one viewport. `'auto'` draws the
+ * representation given to addSegmentations, or one the data already has. */
+export type DefaultRepresentation = 'auto' | DisplayRepresentation;
 /** The wildcard applies to every annotation tool. */
 export type ToolStyleTarget = Readonly<{
   toolName: string;
@@ -200,7 +203,9 @@ export type DisplaySettings = {
   editing?: boolean;
   collections?: Readonly<Record<string, CollectionMode>>;
   drawTo?: string;
-  defaultRepresentation?: DisplayRepresentation;
+  /** Without one the viewport follows the application default. `'auto'`
+   * selects automatically even when the application prefers a type. */
+  defaultRepresentation?: DefaultRepresentation;
   /** A single eligible segmentation is selected initially. Pass undefined
    * explicitly to clear the edit target. Omission preserves the choice. */
   activeSegmentationId?: string | undefined;

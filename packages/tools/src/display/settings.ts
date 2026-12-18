@@ -51,6 +51,7 @@ import type {
   DisplayScope,
   ScopeRules,
   SegmentationTarget,
+  DefaultRepresentation,
   DisplayRepresentation,
   StyleTarget,
   ViewportScope,
@@ -84,6 +85,8 @@ type Settings = DisplaySettings & {
   overrides: Map<string, TargetSettings>;
 };
 let initialScope = defaultScope;
+// Undefined runs the automatic selection, as 'auto' does.
+let initialRepresentation: DisplayRepresentation | undefined;
 const initialCollections = { [DEFAULT_COLLECTION]: 'edit' } as const;
 const fresh = (): Settings => ({ overrides: new Map() });
 
@@ -93,6 +96,20 @@ export function initializeScope(scope?: DisplayScope) {
     scope === undefined
       ? defaultScope
       : resolveScope(defaultScope, copy(scope));
+}
+
+/** The starting rules and the application's default representation. A
+ * refused value changes neither. */
+export function initializeDisplay(display?: {
+  scope?: DisplayScope;
+  defaultRepresentation?: DefaultRepresentation;
+}) {
+  const { scope, defaultRepresentation } = display ?? {};
+  if (defaultRepresentation !== undefined)
+    checkDefaultRepresentation(defaultRepresentation);
+  initializeScope(scope);
+  initialRepresentation =
+    defaultRepresentation === 'auto' ? undefined : defaultRepresentation;
 }
 
 let shared = fresh();
@@ -293,6 +310,7 @@ export function resetSettings() {
   deletedEntries = new Map();
   clearScopeKeys();
   initialScope = defaultScope;
+  initialRepresentation = undefined;
   live.clear();
 }
 
@@ -380,11 +398,34 @@ export function renderInactive(viewport: Viewport) {
   return locals.get(viewport)?.renderInactiveSegmentations ?? true;
 }
 
-export function preferredRepresentation(viewport: Viewport, entry?: Entry) {
-  const local = locals.get(viewport);
-  return (local?.overrides.get(entry?.key)?.representation ??
+/** The item's choice in this viewport, its shared choice, then the
+ * viewport's own default, which can be 'auto'. */
+function chosenRepresentation(local: Settings | undefined, entry?: Entry) {
+  return (
+    local?.overrides.get(entry?.key)?.representation ??
     shared.overrides.get(entry?.key)?.representation ??
-    local?.defaultRepresentation) as SegmentationRepresentations;
+    local?.defaultRepresentation
+  );
+}
+
+function concrete(choice: DefaultRepresentation | undefined) {
+  return (choice === 'auto' ? undefined : choice) as
+    | SegmentationRepresentations
+    | undefined;
+}
+
+/** The representation asked for before the automatic selection runs. A
+ * viewport without its own default follows the application's. */
+export function preferredRepresentation(viewport: Viewport, entry?: Entry) {
+  const choice = chosenRepresentation(locals.get(viewport), entry);
+  return concrete(choice ?? initialRepresentation);
+}
+
+/** A choice made for this item or this viewport. A 3D viewport needs one to
+ * upload a labelmap volume or to draw without an image of its own. An
+ * inherited application default never counts. */
+export function explicitRepresentation(viewport: Viewport, entry?: Entry) {
+  return concrete(chosenRepresentation(locals.get(viewport), entry));
 }
 
 /** Seed a legacy import once. Presentation lives only in the override map. */
@@ -489,6 +530,12 @@ function checkRepresentation(value: DisplayRepresentation) {
   ) {
     throw new Error('Unknown representation ' + value);
   }
+}
+
+/** 'auto' is a default only. An item always names a concrete type. */
+function checkDefaultRepresentation(value: DefaultRepresentation) {
+  if (value === null) throw new Error('Expected a representation');
+  if (value !== 'auto') checkRepresentation(value);
 }
 
 function checkBoolean(value: boolean) {
@@ -891,9 +938,7 @@ function applyOptions(next: Settings, input: Patch) {
   if (activeSegmentationId !== undefined)
     next.activeSegmentationId = assertId(activeSegmentationId);
   if (defaultRepresentation !== undefined) {
-    if (defaultRepresentation === null)
-      throw new Error('Expected a representation');
-    checkRepresentation(defaultRepresentation);
+    checkDefaultRepresentation(defaultRepresentation);
     next.defaultRepresentation = defaultRepresentation;
   }
   if (editing !== undefined) {

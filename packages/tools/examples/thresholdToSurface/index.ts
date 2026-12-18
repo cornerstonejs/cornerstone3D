@@ -9,6 +9,7 @@ import {
   TrackballRotateTool,
   ToolGroupManager,
   addTool,
+  context,
   segmentation,
   utilities as toolUtilities,
 } from '@cornerstonejs/tools';
@@ -86,10 +87,13 @@ async function run() {
     left.caption.textContent = 'Selected · ' + selected.join(', ');
   }
   apply(100, 300, false);
+  // Prefer surfaces in the 3D view. It draws one generated from the labelmap
+  // and updates it after each edit. The planar view keeps the labelmap.
+  context.forViewport(viewport).configure({ defaultRepresentation: 'Surface' });
+  // The eye button hides this segmentation in the 3D view only.
   const surface = segmentation
     .get(segmentationId)
     .display.forViewport(viewport);
-  surface.setRepresentation('Surface');
   caption.textContent = '3D surface';
   for (const [lower, upper] of [
     [100, 300],

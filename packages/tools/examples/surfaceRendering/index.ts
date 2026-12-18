@@ -247,10 +247,6 @@ async function run() {
 
   viewport3d.render();
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ defaultRepresentation: 'Surface' });
-
   toolGroup.setToolEnabled(SegmentationIntersectionTool.toolName);
 
   // Render the image

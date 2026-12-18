@@ -26,6 +26,7 @@ import {
 import { observe, notifySurfaceRemoved } from './mounted';
 import { scopeContext } from './scope';
 import {
+  explicitRepresentation,
   eyesOpen,
   initializePane,
   preferredRepresentation,
@@ -108,10 +109,12 @@ export function bindDisplay(element: HTMLDivElement) {
           const { segmentationId } = mask;
           const info = describe(context, entry);
           const type = info.representation;
+          // A 3D pane without an image draws only a surface chosen for this
+          // item or this pane, never one from the application default.
           if (
             !ready &&
             (type !== Representation.Surface ||
-              !preferredRepresentation(viewport, entry))
+              !explicitRepresentation(viewport, entry))
           )
             continue;
           if (

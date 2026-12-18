@@ -702,6 +702,7 @@ exports[`keeps the published package indexes and display entry points deliberate
     "ContourSegmentationData",
     "ContourStyle",
     "ControlPointInfo",
+    "DefaultRepresentation",
     "Display",
     "DisplayAction",
     "DisplayDecision",

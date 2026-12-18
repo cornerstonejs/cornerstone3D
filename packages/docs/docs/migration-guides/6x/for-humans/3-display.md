@@ -38,6 +38,35 @@ pet.scope.configure({ annotation: { dimensionGroup: 'same' } });
 The frame of reference and slice still have to match. A measurement
 tied only to a specific image still requires that image. [Try sharing measurements across phases](pathname:///live-examples/viewportDisplay.html).
 
+## Show a mask without adding it to each pane
+
+In 5.x a viewport drew a segmentation only after you added a
+representation to that viewport.
+
+```ts title="5.x"
+await segmentation.addSegmentationRepresentations(ctViewport.id, [
+  { segmentationId: 'organs', type: SegmentationRepresentations.Labelmap },
+]);
+```
+
+In 6.0 you add the data once. Every pane whose scope admits it draws it,
+including a pane opened later, as the representation you added. Delete
+the 5.x call. Set a default only where a pane should draw something else.
+
+```ts title="6.0"
+// This 3D pane draws the mask as a surface. Other panes keep the labelmap.
+context
+  .forViewport(threeDViewport)
+  .configure({ defaultRepresentation: 'Surface' });
+```
+
+`init({ display: { defaultRepresentation } })` sets the default for every
+pane at startup. A pane's own default wins over it, and `'auto'` gives a
+pane the automatic choice back. A choice for one mask,
+`mask.display.setRepresentation(type)`, wins over both. A 3D pane uploads
+a labelmap volume only when you choose `'Labelmap'` for that pane or that
+mask. See the [order of these choices](../for-agents/6-display-layer.md#choose-the-representation).
+
 ## Hide one segment in one pane
 
 The kidney is segment 1 of `organs`. The reader wants to hide just that

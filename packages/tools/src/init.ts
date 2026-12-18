@@ -1,6 +1,6 @@
 import { allRecords } from './stateManagement/annotation/annotationIndex';
 import { removeRecords } from './stateManagement/annotation/removeRecords';
-import { initializeScope } from './display/settings';
+import { initializeDisplay } from './display/settings';
 import { resetDisplay } from './display';
 import { eventTarget, Enums } from '@cornerstonejs/core';
 import { Events as TOOLS_EVENTS } from './enums';
@@ -39,7 +39,7 @@ export function init(defaultConfiguration = {} as Config): void {
     return;
   }
 
-  initializeScope(defaultConfiguration.display?.scope);
+  initializeDisplay(defaultConfiguration.display);
   registerBuiltInSegmentationRepresentationDisplays();
   setConfig(defaultConfiguration);
 

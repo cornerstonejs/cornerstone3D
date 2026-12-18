@@ -18,6 +18,7 @@ import {
   destination,
   eye,
   eyesOpen,
+  explicitRepresentation,
   modeFor,
   preferredRepresentation,
   renderInactive,
@@ -203,11 +204,12 @@ function presentation(
     const mask = segmentation.data() as Segmentation;
     if (viewport.type === 'volume3d') {
       // A 3D pane has no slice for contour lines. Upload a labelmap texture
-      // only when the caller explicitly chose it for this pane or by default.
+      // only when it was chosen for this item or this pane. An application
+      // default for planar masks must not reach every 3D pane.
       if (
         representation === Representation.Contour ||
         (representation === Representation.Labelmap &&
-          !preferredRepresentation(viewport, segmentation))
+          !explicitRepresentation(viewport, segmentation))
       ) {
         return refused('representation');
       }

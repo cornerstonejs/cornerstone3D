@@ -30,7 +30,7 @@ const readEye =
   readNote +
   ' Use view.inspect(target)?.eye for a local eye or visible for inherited visibility. Neither means the item is on this slice.';
 const attach =
-  'add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert ' +
+  'add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. Every compatible viewport draws the type given there. For another type in one viewport use mask.display.forViewport(viewport).setRepresentation(type), or configure({ defaultRepresentation: type }) for all its masks. Convert ' +
   paletteKey +
   ' to segment colors. Rendering is automatic';
 const remove =
@@ -525,7 +525,7 @@ export const rewriteSegmentation: Rewrite = (path, args, use) => {
         representation +
         ')',
       review:
-        'Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly',
+        'Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly. Delete this call if it restates the type given to addSegmentations: it pins this pane and adds an override to saved layouts. Keep it for another type or a labelmap volume in 3D',
     };
   }
   if (

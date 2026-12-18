@@ -129,7 +129,12 @@ type SegmentationConfig = {
  */
 export type Config = {
   addons?: AddOns;
-  display?: { scope?: import('./display/types').DisplayScope };
+  display?: {
+    scope?: import('./display/types').DisplayScope;
+    /** The default of every viewport that sets none. The built-in
+     * `'auto'` selects from the data. */
+    defaultRepresentation?: import('./display/types').DefaultRepresentation;
+  };
   computeWorker?: ComputeWorkerConfig;
   segmentation?: SegmentationConfig;
 };

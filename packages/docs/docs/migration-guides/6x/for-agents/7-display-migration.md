@@ -50,6 +50,18 @@ a different frame of reference also prevents display. Transform the
 geometry into the displayed frame before registering it. Never fix a
 coordinate mismatch by changing the frame UID alone.
 
+**Representations.** A 5.x add call chose the representation of one
+viewport. In 6.0 every compatible viewport draws the type given to
+`addSegmentations`. Delete each add call that restates that type, and
+the `setRepresentation` line the codemod wrote for it. Keep a choice
+only where a viewport draws another type: `view.configure({ defaultRepresentation })`
+for all masks in that viewport, or the mask's `setRepresentation(type)`
+for one mask. A 3D viewport that showed a 5.x labelmap volume needs that
+choice, because an application default does not reach it. Do not add
+`display: { defaultRepresentation: 'auto' }` or the built-in scope to
+`init`: they are the defaults. Check a viewport that opens after the data
+and a saved layout. See [Choose the representation](./6-display-layer.md#choose-the-representation).
+
 ### Other retained calls to check
 
 | 5.x pattern                                                                                      | 6.0 behavior and check                                                                                                                                                                                                                                                                                               |

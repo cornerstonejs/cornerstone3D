@@ -185,10 +185,6 @@ async function run() {
 
   viewport3d.render();
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ defaultRepresentation: 'Surface' });
-
   setTimeout(() => {
     viewport3d.setViewState({ parallelScale: 100 });
     viewport3d.render();

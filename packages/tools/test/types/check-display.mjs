@@ -21,8 +21,10 @@ const humanInputs = {
     declare const fusion: Pane, other: Pane, left: Pane, right: Pane;
     declare const petDisplaySetId: string;
   `,
-  'for-humans/3-display.md':
-    'declare const petViewport: Pane, ctViewport: Pane;',
+  'for-humans/3-display.md': `
+    declare const petViewport: Pane, ctViewport: Pane;
+    declare const threeDViewport: import('@cornerstonejs/core').VolumeViewport3D;
+  `,
   'for-humans/4-editing.md': 'declare const left: Pane, right: Pane;',
 };
 const agentGuides = [

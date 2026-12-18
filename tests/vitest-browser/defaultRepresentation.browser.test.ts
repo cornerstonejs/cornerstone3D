@@ -1,0 +1,156 @@
+import { afterEach, expect, test } from 'vitest';
+import {
+  displaySetRegistry,
+  geometryLoader,
+  getGpuMemoryByKind,
+  imageLoader,
+  Enums as CoreEnums,
+  type VolumeViewport3D,
+} from '@cornerstonejs/core';
+import {
+  context,
+  Enums,
+  init,
+  segmentation,
+  type Types,
+} from '@cornerstonejs/tools';
+import {
+  FAKE_VOLUME_LOADER_SCHEME,
+  renderAndWait,
+  setupTools,
+  type ToolsContext,
+} from './harness';
+
+const { Labelmap, Surface } = Enums.SegmentationRepresentations;
+const mask = { segmentationId: 'mask' };
+const model = { segmentationId: 'model' };
+let ctx: ToolsContext | undefined;
+const elements: HTMLElement[] = [];
+
+afterEach(() => {
+  ctx?.cleanup();
+  ctx = undefined;
+  for (const element of elements.splice(0)) element.remove();
+});
+
+const frames = (count: number) =>
+  new Promise<void>((resolve) => {
+    const step = () => (--count > 0 ? requestAnimationFrame(step) : resolve());
+    requestAnimationFrame(step);
+  });
+
+/** An application default, a planar viewport without data and a 3D one. */
+async function start(
+  defaultRepresentation: Types.DefaultRepresentation,
+  image = true
+) {
+  // The first initialization chooses. The harness's own init() is ignored.
+  init({ display: { defaultRepresentation } });
+  const tools = await setupTools({
+    viewport: {
+      skipDisplaySets: true,
+      renderMode: 'vtkCpuSlice',
+      stack: { sliceCount: 12 },
+    },
+  });
+  ctx = tools;
+  const element = document.createElement('div');
+  element.style.cssText = 'width:200px;height:200px';
+  document.body.append(element);
+  elements.push(element);
+  tools.renderingEngine.enableElement({
+    viewportId: 'three',
+    type: CoreEnums.ViewportType.VOLUME_3D,
+    element,
+  });
+  const three = tools.renderingEngine.getViewport<VolumeViewport3D>('three');
+  if (image) {
+    displaySetRegistry.add('ct', {
+      imageIds: tools.imageIds,
+      volumeId: `${FAKE_VOLUME_LOADER_SCHEME}:ct`,
+    });
+    await three.setDisplaySets({ displaySetId: 'ct' });
+    await renderAndWait(three.element, three);
+  }
+  return { three, imageIds: tools.imageIds };
+}
+
+const drawn = (viewport: VolumeViewport3D) =>
+  viewport.getActors().some((entry) => entry.representationUID);
+const textureBytes = () => getGpuMemoryByKind().texture;
+
+test('an application default of Labelmap uploads no labelmap volume in a 3D viewport', async () => {
+  const { three, imageIds } = await start(Labelmap);
+  const view = context.forViewport(three);
+  await frames(3);
+  const baseline = textureBytes();
+  // The source volume is the only texture so far.
+  expect(baseline).toBeGreaterThan(0);
+  const labels = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+  for (const label of labels) label.voxelManager.setAtIJK(32, 32, 0, 1);
+  segmentation.addSegmentations([
+    {
+      ...mask,
+      segments: { 1: { color: [255, 0, 0] } },
+      representation: {
+        type: Labelmap,
+        data: {
+          imageIds: labels.map((label) => label.imageId),
+          referencedImageIds: imageIds,
+        },
+      },
+    },
+  ]);
+  await renderAndWait(three.element, three);
+  await frames(10);
+  expect(textureBytes()).toBe(baseline);
+  expect(drawn(three)).toBe(false);
+  expect(view.inspect(mask)).toMatchObject({
+    representation: 'Labelmap',
+    visible: false,
+    reason: 'representation',
+  });
+
+  // A default chosen for this viewport is the choice that uploads it.
+  view.configure({ defaultRepresentation: Labelmap });
+  await expect.poll(() => drawn(three)).toBe(true);
+  await renderAndWait(three.element, three);
+  await expect.poll(textureBytes).toBeGreaterThan(baseline);
+
+  // The automatic selection never counts as that choice.
+  view.configure({ defaultRepresentation: 'auto' });
+  await expect.poll(() => drawn(three)).toBe(false);
+  expect(view.inspect(mask)).toMatchObject({ reason: 'representation' });
+});
+
+test('a 3D viewport without an image draws a surface only when asked for there', async () => {
+  const { three } = await start(Surface, false);
+  const view = context.forViewport(three);
+  const geometryId = 'model-1';
+  await geometryLoader.createAndCacheGeometry(geometryId, {
+    type: CoreEnums.GeometryType.SURFACE,
+    geometryData: {
+      id: geometryId,
+      color: [200, 0, 0],
+      frameOfReferenceUID: 'model-frame',
+      points: [0, 0, 5, 30, 0, 5, 30, 20, 5, 0, 20, 5],
+      polys: [3, 0, 1, 2, 3, 0, 2, 3],
+      segmentIndex: 1,
+    },
+  });
+  segmentation.addSegmentations([
+    {
+      ...model,
+      segments: { 1: { label: 'Model' } },
+      representation: {
+        type: Surface,
+        data: { geometryIds: new Map([[1, geometryId]]) },
+      },
+    },
+  ]);
+  await frames(5);
+  // The application default does not ask an empty 3D viewport for it.
+  expect(drawn(three)).toBe(false);
+  view.configure({ defaultRepresentation: Surface });
+  await expect.poll(() => drawn(three)).toBe(true);
+});

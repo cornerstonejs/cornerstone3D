@@ -595,6 +595,9 @@ operation.
   the stored setting. Use `view.inspect(target)?.wouldDraw` for a render decision.
 - **Review** calls that used to attach a representation. All compatible
   panes can show the same data. Set collections and scope to constrain it.
+  Delete a rewritten `setRepresentation` call that restates the type given
+  to `addSegmentations`. It would pin that pane and add an override to its
+  saved layouts.
 - **Manual** entries include unresolved viewport IDs, computed segment
   maps, ambiguous active rows, custom managers, mutable internal state,
   and previews without an origin. Use `segmentation.getPreview(viewport)`
