@@ -918,8 +918,13 @@ class SplineROITool extends ContourSegmentationBaseTool {
       // Not locked or creating and hovering over handle, so render handle.
       activeHandleCanvasCoords = [canvasCoordinates[activeHandleIndex]];
     }
+    const handlesShown = !!(
+      activeHandleCanvasCoords ||
+      newAnnotation ||
+      highlighted
+    );
 
-    if (activeHandleCanvasCoords || newAnnotation || highlighted) {
+    if (handlesShown) {
       const handleGroupUID = '0';
 
       // Move this call to the base class (contour seg) in the near future
@@ -983,7 +988,12 @@ class SplineROITool extends ContourSegmentationBaseTool {
       }
     }
 
-    if (splineConfig.showControlPointsConnectors) {
+    // The connectors help to edit. A spline of a segmentation shows them with
+    // its handles; at rest it looks like every contour of its segmentation.
+    if (
+      splineConfig.showControlPointsConnectors &&
+      (handlesShown || !this.isSegmentationContour(annotation))
+    ) {
       const controlPointsConnectors = [...canvasCoordinates];
 
       // Connect the last point to the first one when the spline is closed
@@ -1003,7 +1013,9 @@ class SplineROITool extends ContourSegmentationBaseTool {
       );
     }
 
-    this._renderStats(annotation, enabledElement, svgDrawingHelper);
+    // A segmentation shows no statistics text, as a labelmap shows none.
+    if (!this.isSegmentationContour(annotation))
+      this._renderStats(annotation, enabledElement, svgDrawingHelper);
 
     annotation.invalidated = false;
     return true;

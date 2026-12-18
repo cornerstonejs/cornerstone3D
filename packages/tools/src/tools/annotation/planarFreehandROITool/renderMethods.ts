@@ -38,16 +38,17 @@ function _getRenderingOptions(
     });
 
   const { closed: isClosedContour } = annotation.data.contour;
+  // The fill of a segmentation comes from its Contour style only.
+  const configuredFill = this.isSegmentationContour(annotation)
+    ? undefined
+    : this.configuration?.fillOpacity;
 
   const options = {
     color,
     width: lineWidth,
     lineDash,
     fillColor,
-    fillOpacity:
-      this.configuration?.fillOpacity !== undefined
-        ? this.configuration.fillOpacity
-        : fillOpacity,
+    fillOpacity: configuredFill !== undefined ? configuredFill : fillOpacity,
     closePath: isClosedContour,
   };
 
@@ -204,7 +205,12 @@ function renderOpenContour(
 
   const activeHandleIndex = annotation.data.handles.activeHandleIndex;
 
-  if (this.configuration.alwaysRenderOpenContourHandles?.enabled === true) {
+  // A contour of a segmentation draws an end handle only under the pointer,
+  // as its other handles.
+  if (
+    this.configuration.alwaysRenderOpenContourHandles?.enabled === true &&
+    !this.isSegmentationContour(annotation)
+  ) {
     const radius = this.configuration.alwaysRenderOpenContourHandles.radius;
 
     // Draw highlighted points

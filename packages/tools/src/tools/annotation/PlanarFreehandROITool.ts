@@ -543,14 +543,15 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     const isDrawing = this.isDrawing;
     const isEditingOpen = this.isEditingOpen;
     const isEditingClosed = this.isEditingClosed;
+    const crosshairs = this.drawsOnePointAsCrosshairs(
+      annotation,
+      renderContext.annotationStyle
+    );
 
     if (!(isDrawing || isEditingOpen || isEditingClosed)) {
       // No annotations are currently being modified, so we can just use the
       // render contour method to render all of them
-      if (
-        this.configuration.displayOnePointAsCrosshairs &&
-        annotation.data.contour.polyline.length === 1
-      ) {
+      if (crosshairs) {
         renderStatus = this.renderPointContourWithMarker(
           enabledElement,
           svgDrawingHelper,
@@ -596,10 +597,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
 
         renderStatus = true;
       } else {
-        if (
-          this.configuration.displayOnePointAsCrosshairs &&
-          annotation.data.contour.polyline.length === 1
-        ) {
+        if (crosshairs) {
           renderStatus = this.renderPointContourWithMarker(
             enabledElement,
             svgDrawingHelper,
@@ -626,9 +624,27 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       renderingEngine,
       enabledElement
     );
-    this._renderStats(annotation, viewport, enabledElement, svgDrawingHelper);
+    // A segmentation shows no statistics text, as a labelmap shows none.
+    if (!this.isSegmentationContour(annotation))
+      this._renderStats(annotation, viewport, enabledElement, svgDrawingHelper);
 
     return renderStatus;
+  }
+
+  /**
+   * Whether a contour of one point draws as a circle with a cross. The
+   * Contour style decides for a contour of a segmentation, the configuration
+   * of the tool for any other contour.
+   */
+  private drawsOnePointAsCrosshairs(
+    annotation: PlanarFreehandROIAnnotation,
+    annotationStyle: AnnotationRenderContext['annotationStyle']
+  ): boolean {
+    if (annotation.data.contour.polyline.length !== 1) return false;
+    const style = annotationStyle as { renderOnePointAsCrosshairs?: boolean };
+    return this.isSegmentationContour(annotation)
+      ? !!style.renderOnePointAsCrosshairs
+      : !!this.configuration.displayOnePointAsCrosshairs;
   }
 
   _calculateStatsIfActive(

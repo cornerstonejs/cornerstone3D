@@ -17,6 +17,9 @@ export type BaseContourStyle = {
   renderFill?: boolean;
   /** fill alpha */
   fillAlpha?: number;
+  /** draw a contour of a single point as a circle with a cross; without it
+   * such a contour draws nothing */
+  renderOnePointAsCrosshairs?: boolean;
 };
 
 /**

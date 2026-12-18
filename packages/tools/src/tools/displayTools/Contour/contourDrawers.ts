@@ -9,9 +9,10 @@ import type { IToolClassReference } from '../../../types';
  * The contours of a segmentation draw in every viewport that shows them, as
  * a labelmap or a surface does, whatever the viewport's tool group holds. A
  * tool of the group in a mode that draws keeps drawing its contours, with its
- * configuration and its hover and edit states. Any other contour tool draws
- * through one instance kept here. That instance belongs to no tool group, so
- * it gets no input, and it draws only the contours of segmentations.
+ * hover and edit states. Any other contour tool draws through one instance
+ * kept here. That instance belongs to no tool group, so it gets no input, and
+ * it draws only the contours of segmentations. Either way the look of a
+ * contour comes from the display styles of its segmentation.
  */
 const drawers = new Map<
   string,
@@ -62,8 +63,8 @@ function drawerFor(toolName: string) {
   }
   if (!entry.drawer) return;
   // Draw with the configuration that the application gave the tool, so that
-  // a contour looks the same in every viewport. A spline drawn with another
-  // resolution would be recomputed by each viewport in turn.
+  // a contour has the same outline in every viewport. A spline drawn with
+  // another resolution would be recomputed by each viewport in turn.
   const owner = state.toolGroups.find((group) => group.hasTool(toolName));
   entry.drawer.configuration =
     owner?.getToolInstance(toolName).configuration ?? entry.defaults;

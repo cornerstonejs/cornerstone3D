@@ -68,6 +68,27 @@ const CORE_CHECKS = [
   'viewportSupportsStackCalibration',
 ];
 
+/** The tools that draw the contours of a segmentation. */
+const CONTOUR_SEGMENTATION_TOOLS = [
+  'PlanarFreehandContourSegmentationTool',
+  'SplineContourSegmentationTool',
+  'LivewireContourSegmentationTool',
+];
+
+/**
+ * The keys of the configuration of those tools that changed how the contours
+ * of a segmentation look. In 6.0 the display styles give that look.
+ */
+const CONTOUR_LOOK_KEYS = [
+  'fillOpacity',
+  'displayOnePointAsCrosshairs',
+  'alwaysRenderOpenContourHandles',
+  'calculateStats',
+  'getTextLines',
+  'showControlPointsConnectors',
+  'showInterpolationPolyline',
+];
+
 /**
  * The state of one run of the transform on a file.
  */
@@ -438,6 +459,110 @@ function reportRotateViewport(run: Run): void {
 }
 
 /**
+ * Tells whether an argument names a contour segmentation tool of the tools:
+ * its name in a string, or `toolName` of its class, imported by name or read
+ * from the namespace of the tools.
+ */
+function isContourSegmentationTool(node: Node | undefined): boolean {
+  if (node?.kind() === 'string') {
+    return CONTOUR_SEGMENTATION_TOOLS.includes(node.text().slice(1, -1));
+  }
+
+  if (
+    node?.kind() !== 'member_expression' ||
+    node.field('property')?.text() !== 'toolName'
+  ) {
+    return false;
+  }
+
+  const owner = node.field('object');
+
+  if (owner?.kind() === 'identifier') {
+    return CONTOUR_SEGMENTATION_TOOLS.some((name) =>
+      isToolsBinding(owner, name)
+    );
+  }
+
+  const namespace =
+    owner?.kind() === 'member_expression' ? owner.field('object') : undefined;
+
+  return (
+    namespace?.kind() === 'identifier' &&
+    CONTOUR_SEGMENTATION_TOOLS.includes(owner.field('property')?.text()) &&
+    isToolsBinding(namespace, '*')
+  );
+}
+
+/**
+ * Reports each key of the configuration of a contour segmentation tool that
+ * changed how its contours look: `setToolConfiguration(name, configuration)`,
+ * `addTool(name, configuration)` and `addToolInstance(name, parent,
+ * configuration)` with the configuration written as an object. In 6.0 the
+ * display styles give the look of a contour segmentation; the tool keeps the
+ * shape of the outline and what it draws while it edits.
+ */
+function reportContourToolLook(run: Run): void {
+  for (const call of run.rootNode.findAll({
+    rule: { kind: 'call_expression' },
+  })) {
+    const callee = call.field('function');
+    const method =
+      callee?.kind() === 'member_expression'
+        ? callee.field('property')?.text()
+        : undefined;
+
+    if (
+      !['setToolConfiguration', 'addTool', 'addToolInstance'].includes(method)
+    ) {
+      continue;
+    }
+
+    const args =
+      call
+        .field('arguments')
+        ?.children()
+        .filter((child) => child.isNamed() && child.kind() !== 'comment') ?? [];
+    const [tool, configuration] =
+      method === 'addToolInstance' ? args.slice(1) : args;
+
+    if (
+      !isContourSegmentationTool(tool) ||
+      configuration?.kind() !== 'object'
+    ) {
+      continue;
+    }
+
+    // The keys at any depth, such as `showControlPointsConnectors` of a
+    // spline type or `showInterpolationPolyline` of `interpolation`.
+    for (const member of configuration.findAll({
+      rule: {
+        any: [
+          { kind: 'pair' },
+          { kind: 'method_definition' },
+          { kind: 'shorthand_property_identifier' },
+        ],
+      },
+    })) {
+      const key =
+        member.kind() === 'shorthand_property_identifier'
+          ? member
+          : member.field(member.kind() === 'pair' ? 'key' : 'name');
+      const name = key?.text().replace(/^(['"])(.*)\1$/, '$2');
+
+      if (CONTOUR_LOOK_KEYS.includes(name)) {
+        manual.increment(
+          site(
+            run.root,
+            `${method} of a contour segmentation tool: the key ${name}`,
+            key
+          )
+        );
+      }
+    }
+  }
+}
+
+/**
  * Reports a dynamic `import()` or a `require()` of a module of the tools that
  * 6.0 moves or deletes whole: its path no longer resolves, and the names that
  * the code reads from it cannot be followed.
@@ -509,6 +634,7 @@ const codemod: Codemod<TSX> = (root) => {
 
   reportRotateViewport(run);
   reportDynamicImports(run);
+  reportContourToolLook(run);
 
   if (!run.edits.all().length) {
     return null;

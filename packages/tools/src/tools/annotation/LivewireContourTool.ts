@@ -1091,7 +1091,9 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       this._throttledCalculateCachedStats(annotation, element);
     }
 
-    this._renderStats(annotation, enabledElement, svgDrawingHelper);
+    // A segmentation shows no statistics text, as a labelmap shows none.
+    if (!this.isSegmentationContour(annotation))
+      this._renderStats(annotation, enabledElement, svgDrawingHelper);
 
     return true;
   }

@@ -856,3 +856,148 @@ describe('a contour segmentation draws in every viewport, as a labelmap does', (
     expect(drawers()).toEqual([]);
   });
 });
+describe('a contour segmentation looks as the display styles say, whatever its tool is configured to', () => {
+  const groupId = 'contour look';
+  let mount;
+  let group;
+  beforeEach(() => {
+    for (const Tool of [Freehand, FreehandROI]) addTool(Tool);
+    mount = {
+      current: [
+        {
+          segmentationId: 'mask',
+          type: 'Contour',
+          visible: true,
+          segments: { 1: { visible: true }, 2: { visible: true } },
+        },
+      ],
+      cleanup: new Set(),
+      dispose() {},
+    };
+    observe(viewport, mount);
+    Object.assign(viewport, {
+      worldToCanvas: ([x, y]) => [x, y],
+      getImageData: () => ({}),
+    });
+    context.forViewport(viewport).configure({ activeSegmentationId: 'mask' });
+    group = ToolGroupManager.createToolGroup(groupId);
+    group.addTool(Freehand.toolName);
+    // The fake viewport has no image to measure.
+    group.addTool(FreehandROI.toolName, { calculateStats: false });
+  });
+  afterEach(() => {
+    ToolGroupManager.destroyToolGroup(groupId);
+    unobserve(viewport);
+    for (const Tool of [Freehand, FreehandROI]) removeTool(Tool);
+  });
+
+  /** Draws one annotation with the group's tool, as the annotation render
+   * does, and gives the fill opacity and the stroke width of each path. */
+  function draw(toolName, item) {
+    const tool = group.getToolInstance(toolName);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const nodes = new Map();
+    const svgDrawingHelper = {
+      svgLayerElement: svg,
+      svgNodeCacheForCanvas: {},
+      getSvgNode: (key) => nodes.get(key),
+      appendNode: (node, key) => {
+        nodes.set(key, node);
+        svg.appendChild(node);
+      },
+      setNodeTouched: () => undefined,
+      clearUntouched: () => undefined,
+    };
+    const styleSpecifier = {
+      toolName,
+      viewport,
+      viewportId: viewport.id,
+      annotationUID: item.annotationUID,
+    };
+    tool.renderAnnotationInstance({
+      enabledElement: { viewport, renderingEngine: {} },
+      targetId: 'target',
+      annotation: item,
+      annotationStyle: tool.getAnnotationStyle({
+        annotation: item,
+        styleSpecifier,
+      }),
+      svgDrawingHelper,
+    });
+    return [...svg.querySelectorAll('path')].map((path) => [
+      Number(path.getAttribute('fill-opacity')),
+      Number(path.getAttribute('stroke-width')),
+    ]);
+  }
+  const measurement = (polyline) => ({
+    annotationUID: 'roi',
+    metadata: { toolName: FreehandROI.toolName, FrameOfReferenceUID: 'frame' },
+    data: { handles: { points: [] }, contour: { closed: true, polyline } },
+  });
+  const point = (toolName, segment = from) => ({
+    annotationUID: 'point',
+    metadata: { toolName, FrameOfReferenceUID: 'frame' },
+    data: {
+      segmentation: segment,
+      handles: { points: [] },
+      contour: { closed: true, polyline: [[5, 5, 5]] },
+    },
+  });
+
+  it('takes the fill and the outline of a contour from the styles, never from the tool', () => {
+    const outline = square('outline');
+    // The defaults of the active segmentation: fill 0.5, outline 1.
+    expect(draw(Freehand.toolName, outline)).toEqual([[0.5, 1]]);
+    group.setToolConfiguration(Freehand.toolName, { fillOpacity: 0 });
+    expect(draw(Freehand.toolName, outline)).toEqual([[0.5, 1]]);
+
+    segmentation.setDefaultStyle('Contour', { outlineWidth: 3 });
+    expect(draw(Freehand.toolName, outline)).toEqual([[0.5, 3]]);
+    context
+      .forViewport(viewport)
+      .setDefaultStyle('Contour', { fillAlpha: 0.2 });
+    expect(draw(Freehand.toolName, outline)).toEqual([[0.2, 3]]);
+    segmentation.get('mask').display.setStyle({ renderFill: false }, 'Contour');
+    expect(draw(Freehand.toolName, outline)).toEqual([[0, 3]]);
+    segmentation
+      .get('mask')
+      .segment(1)
+      .display.setStyle({ renderFill: true, outlineWidth: 5 }, 'Contour');
+    expect(draw(Freehand.toolName, outline)).toEqual([[0.2, 5]]);
+    group.setToolConfiguration(Freehand.toolName, { fillOpacity: 0.9 });
+    expect(draw(Freehand.toolName, outline)).toEqual([[0.2, 5]]);
+
+    // A freehand ROI measures: its tool keeps the fill.
+    const roi = measurement(outline.data.contour.polyline);
+    expect(draw(FreehandROI.toolName, roi)[0][0]).toBe(0);
+    group.setToolConfiguration(FreehandROI.toolName, { fillOpacity: 0.7 });
+    expect(draw(FreehandROI.toolName, roi)[0][0]).toBe(0.7);
+  });
+
+  it('draws a contour of one point as a cross when its Contour style asks, not when its tool does', () => {
+    const contour = point(Freehand.toolName);
+    group.setToolConfiguration(Freehand.toolName, {
+      displayOnePointAsCrosshairs: true,
+    });
+    // One point alone draws no path.
+    expect(draw(Freehand.toolName, contour)).toEqual([]);
+    segmentation.setDefaultStyle('Contour', {
+      renderOnePointAsCrosshairs: true,
+    });
+    // The circle and the two lines of the cross.
+    expect(draw(Freehand.toolName, contour)).toHaveLength(3);
+    segmentation
+      .get('mask')
+      .display.setStyle({ renderOnePointAsCrosshairs: false }, 'Contour');
+    expect(draw(Freehand.toolName, contour)).toEqual([]);
+
+    // A freehand ROI of one point follows its tool.
+    const roi = { ...point(FreehandROI.toolName), data: { ...contour.data } };
+    delete roi.data.segmentation;
+    expect(draw(FreehandROI.toolName, roi)).toEqual([]);
+    group.setToolConfiguration(FreehandROI.toolName, {
+      displayOnePointAsCrosshairs: true,
+    });
+    expect(draw(FreehandROI.toolName, roi)).toHaveLength(3);
+  });
+});

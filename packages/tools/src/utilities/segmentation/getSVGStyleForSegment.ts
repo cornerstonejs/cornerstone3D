@@ -129,6 +129,7 @@ export function getSVGStyleForSegment({
     lineWidth,
     fillOpacity,
     lineDash,
+    renderOnePointAsCrosshairs: !!mergedConfig.renderOnePointAsCrosshairs,
     textbox: {
       color,
     },

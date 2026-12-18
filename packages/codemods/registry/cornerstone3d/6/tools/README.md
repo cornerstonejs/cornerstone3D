@@ -48,6 +48,16 @@ longer resolves); a dynamic `import()` or a `require()` of a module that
 6.0 moves or deletes whole;
 `utilities.spatial.rotateViewportAroundWorldPoint`.
 
+Also manual: each key that changed how the contours of a segmentation look
+(`fillOpacity`, `displayOnePointAsCrosshairs`,
+`alwaysRenderOpenContourHandles`, `calculateStats`, `getTextLines`,
+`showControlPointsConnectors`, `showInterpolationPolyline`, at any depth) in
+the configuration of `PlanarFreehandContourSegmentationTool`,
+`SplineContourSegmentationTool` or `LivewireContourSegmentationTool`, given as
+an object to `setToolConfiguration`, `addTool` or `addToolInstance`. In 6.0
+the display styles give that look (`setDefaultStyle('Contour', style)` and
+`setStyle(style, 'Contour')`); see the API map.
+
 Also manual, at line 1: `the file was not analysed:` with the reason, for a
 file whose names cannot be looked up (the tool cannot read it, or a name is
 declared twice in one scope). The file stays as it is. See the README of
