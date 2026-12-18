@@ -1,0 +1,348 @@
+/* stylelint-disable docusaurus/copyright-header */
+
+/* Text colours keep at least 4.5:1 and state dots at least 3:1 against
+   their backgrounds in both themes. */
+.figure {
+  --ba-bg: var(--ifm-background-surface-color);
+  --ba-border: var(--ifm-color-emphasis-300);
+  --ba-divider: var(--ifm-color-emphasis-200);
+  --ba-header-bg: #f6f8fb;
+  --ba-track-bg: #eceff4;
+  --ba-hover-bg: rgb(0 0 0 / 5%);
+  --ba-title: #1c2733;
+  --ba-muted: #555d6b;
+  --ba-caption: var(--ifm-font-color-base);
+  --ba-focus: #0151d9;
+  --ba-before-accent: #d9583c;
+  --ba-before-ink: #a33a1f;
+  --ba-before-tint: #faebe8;
+  --ba-before-edge: rgb(217 88 60 / 45%);
+  --ba-after-accent: #0d8a72;
+  --ba-after-ink: #06654f;
+  --ba-after-tint: #e2f1ee;
+  --ba-after-edge: rgb(13 138 114 / 45%);
+  --ba-duration: 280ms;
+
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 1.75rem 0;
+  border: 1px solid var(--ba-border);
+  border-radius: 1rem;
+  background: var(--ba-bg);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+  overflow: hidden;
+}
+
+html[data-theme='dark'] .figure {
+  --ba-bg: #0c1238;
+  --ba-border: #26306b;
+  --ba-divider: #1f2860;
+  --ba-header-bg: #101842;
+  --ba-track-bg: #0a0f30;
+  --ba-hover-bg: rgb(255 255 255 / 7%);
+  --ba-title: #ffffff;
+  --ba-muted: #b4c0dc;
+  --ba-caption: #c8d2ea;
+  --ba-focus: #ffffff;
+  --ba-before-accent: #f08060;
+  --ba-before-ink: #ffb29b;
+  --ba-before-tint: #2f2138;
+  --ba-before-edge: rgb(240 128 96 / 50%);
+  --ba-after-accent: #4ee0bc;
+  --ba-after-ink: #4ee0bc;
+  --ba-after-tint: #142c44;
+  --ba-after-edge: rgb(78 224 188 / 45%);
+
+  box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+}
+
+/* Header: title on the left, switch on the right; stacks when narrow. */
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--ba-divider);
+  background: var(--ba-header-bg);
+}
+
+.title {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--ba-title);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+.toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 0.25rem;
+  margin-left: auto;
+  padding: 0.25rem;
+  border: 1px solid var(--ba-divider);
+  border-radius: 999px;
+  background: var(--ba-track-bg);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 36px;
+  margin: 0;
+  padding: 0.3rem 0.85rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ba-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 180ms ease-out,
+    border-color 180ms ease-out,
+    color 180ms ease-out;
+}
+
+.button:hover {
+  background: var(--ba-hover-bg);
+  color: var(--ba-title);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--ba-focus);
+  outline-offset: 2px;
+}
+
+/* Hollow dot when off, filled dot when on: the state does not rest on
+   colour alone. */
+.dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  opacity: 0.7;
+}
+
+.button[aria-pressed='true'] {
+  cursor: default;
+}
+
+.button[aria-pressed='true'] .dot {
+  box-shadow: none;
+  opacity: 1;
+}
+
+.button.before[aria-pressed='true'] {
+  border-color: var(--ba-before-edge);
+  background: var(--ba-before-tint);
+  color: var(--ba-before-ink);
+}
+
+.button.before[aria-pressed='true'] .dot {
+  background: var(--ba-before-accent);
+}
+
+.button.after[aria-pressed='true'] {
+  border-color: var(--ba-after-edge);
+  background: var(--ba-after-tint);
+  color: var(--ba-after-ink);
+}
+
+.button.after[aria-pressed='true'] .dot {
+  background: var(--ba-after-accent);
+}
+
+/* Stage: both panels share one grid cell, so its height is the taller
+   panel's and never changes when the reader switches. */
+
+.stage {
+  display: grid;
+  padding: 1rem 1rem 0;
+}
+
+.panel {
+  grid-area: 1 / 1;
+  align-self: center;
+  min-width: 0;
+  opacity: 0;
+  transform: translateY(4px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--ba-duration) ease-out,
+    transform var(--ba-duration) ease-out,
+    visibility 0s linear var(--ba-duration);
+}
+
+.panel.active {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--ba-duration) ease-out,
+    transform var(--ba-duration) ease-out,
+    visibility 0s linear 0s;
+}
+
+/* MDX wraps a Markdown image in a paragraph; keep the image flush. */
+.stage p {
+  margin: 0;
+}
+
+.panel > :first-child {
+  margin-top: 0;
+}
+
+.panel > :last-child {
+  margin-bottom: 0;
+}
+
+.stage img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+}
+
+/* Caption */
+
+.caption {
+  display: grid;
+  padding: 0.85rem 1rem 1rem;
+  color: var(--ba-caption);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.captionRow {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: baseline;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.captionSizer {
+  visibility: hidden;
+}
+
+.captionEnter {
+  animation: captionIn var(--ba-duration) ease-out;
+}
+
+@keyframes captionIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.captionText {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.pill {
+  flex: none;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+}
+
+.pill.before {
+  border-color: var(--ba-before-edge);
+  background: var(--ba-before-tint);
+  color: var(--ba-before-ink);
+}
+
+.pill.after {
+  border-color: var(--ba-after-edge);
+  background: var(--ba-after-tint);
+  color: var(--ba-after-ink);
+}
+
+/* Phone width: the switch takes the full row with two equal targets. */
+
+@media (max-width: 480px) {
+  .header {
+    padding: 0.65rem 0.75rem;
+  }
+
+  .toggle {
+    flex: 1 1 100%;
+  }
+
+  .button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0.3rem 0.5rem;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .stage {
+    padding: 0.75rem 0.75rem 0;
+  }
+
+  .caption {
+    padding: 0.75rem 0.75rem 0.85rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel,
+  .panel.active,
+  .button {
+    transition: none !important;
+  }
+
+  .panel,
+  .panel.active {
+    transform: none !important;
+  }
+
+  .captionEnter {
+    animation: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .button[aria-pressed='true'] {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .button[aria-pressed='true'] .dot {
+    background: HighlightText;
+  }
+
+  .button:focus-visible {
+    outline-color: CanvasText;
+  }
+}
