@@ -31,7 +31,8 @@ for (const viewport of [left, right]) {
 
 In 6.0 registration is enough for compatible panes with the default
 scope. You can drop that loop. If the right pane should show a contour
-instead, change just that pane. Here the segmentation has both
+instead, change just that pane, which draws contours only while it belongs
+to a tool group. Here the segmentation has both
 representations available.
 
 ```ts title="6.0"

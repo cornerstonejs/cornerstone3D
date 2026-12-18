@@ -94,6 +94,7 @@ on that pane and retain the phase check. If a measurement identifies its
 plane in world coordinates, the receiving pane checks that plane against
 its current slice. The two grids may have different spacing or slice
 order. An image-only reference still has to match its image.
+Try [What appears where on PET/CT](pathname:///live-examples/petCtFusionScope.html).
 
 ```ts
 right.scope.configure({ annotation: { dimensionGroup: 'same' } });
@@ -228,7 +229,8 @@ The example filters standalone annotations only. A blocked row reports
 clear that condition or `where: null` to clear all record conditions.
 Register keys before using or restoring their settings. Keep resolvers
 synchronous and free of side effects. The returned functions unregister
-the keys when the app no longer uses them.
+the keys when the app no longer uses them. Try
+[Custom scope rules](pathname:///live-examples/customScopeRules.html).
 
 ### Hide a row or leave it out of one viewport
 
@@ -485,7 +487,10 @@ always use a concrete type, and `setRepresentation('auto')` throws.
 The automatic selection takes the type given to `addSegmentations`.
 Without one it takes a surface in a 3D pane, then the labelmap, contour
 or surface that the data has. It never starts a conversion. A choice can:
-when the data lacks the chosen type, the add-on computes it.
+when the data lacks the chosen type, the add-on computes it. A pane draws
+a contour only when it belongs to a tool group, to which Cornerstone adds
+`PlanarFreehandContourSegmentationTool` in passive mode. A pane without one
+lists the rows of the mask with `wouldDraw: false` and `reason: 'tool'`.
 
 ```ts
 // At startup, before any viewport. 'auto' is the built-in default.
@@ -666,6 +671,14 @@ const unsubscribe = right.subscribe(refresh);
 refresh();
 // Call unsubscribe() on unmount.
 ```
+
+`right.subscribe(refresh)` calls `refresh` when a row of that viewport
+may change, a scroll included. Unless the viewport has a `where`
+condition, it skips the handle moves, drags and new statistics of an
+annotation that the viewport leaves out. So a list of every stored item,
+such as one built on `display.list()`, also needs
+`display.subscribe(refresh)`. The shared subscription hears every change
+of the stored data, and no change of the settings of one viewport.
 
 `list` returns eligible rows for `'annotation'`, `'segmentation'`,
 `'segment'` or `'contour'`. A segmentation contour belongs to the last

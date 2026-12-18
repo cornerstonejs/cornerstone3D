@@ -18,7 +18,8 @@ export const VOLUME3D_PROJECTION_ID = 'volume3d';
 
 /**
  * The fit of a 3D viewport: the camera that `resetViewState` would give for
- * the content and the direction of the camera now. It is the reference of
+ * the content, looking along the view plane normal of the camera now at
+ * rotation 0, so a turn about the view axis keeps it. It is the reference of
  * the zoom and the pan of the projection, and it is computed, not stored.
  */
 export type Volume3DProjectionFit = {
@@ -63,7 +64,8 @@ export type Volume3DRenderTarget = Pick<Volume3DViewportRenderContext, 'vtk'>;
 /**
  * The framing of a 3D viewport. `zoom` and `pan` have the meaning of the
  * planar viewport, measured against the fit that `resetViewState` gives for
- * the direction of the camera now:
+ * the view plane normal of the camera now at rotation 0, so a rotation keeps
+ * them:
  *
  * - `zoom` is 1 for the fit and 2 when the picture is twice as large. For a
  *   parallel camera it is the parallel scale of the fit over the parallel

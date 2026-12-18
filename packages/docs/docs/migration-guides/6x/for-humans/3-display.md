@@ -36,7 +36,7 @@ pet.scope.configure({ annotation: { dimensionGroup: 'same' } });
 ```
 
 The frame of reference and slice still have to match. A measurement
-tied only to a specific image still requires that image. [Try sharing measurements across phases](pathname:///live-examples/viewportDisplay.html).
+tied only to a specific image still requires that image. [Try sharing measurements across phases](pathname:///live-examples/viewportDisplay.html). [See what appears where on PET/CT](pathname:///live-examples/petCtFusionScope.html).
 
 ## Show a mask without adding it to each pane
 

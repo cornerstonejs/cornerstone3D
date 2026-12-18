@@ -107,7 +107,10 @@ video, whole slide and ECG each keep a dedicated viewport type.
   viewport did on such a device. A 3D viewport needs WebGL: its
   `enableElement` throws there. To force the CPU on the planar
   viewports, set `rendering.planar.renderBackend` to `'cpu'`, or call
-  `setRenderBackend('cpu')`. In place of `getShouldUseCPURendering()` read
+  `setRenderBackend('cpu')`. To pin one display set, pass
+  `renderBackend: 'cpu'` to its mount, as
+  [MPR on the CPU](pathname:///live-examples/mprCpuBackend.html) does. In
+  place of `getShouldUseCPURendering()` read
   `getEffectiveRenderBackend() === 'cpu'`, or `draw` (`'canvas'`) in
   `viewport.getRenderPlan()`. In place of `setUseCPURendering(false)` and
   `resetUseCPURendering()` call `setRenderBackend('auto')`.

@@ -3772,7 +3772,10 @@ viewport.getDisplaySetAppearance();
   canvas point that the picture stays under, not `storeAsInitialCamera`. The
   zoom is measured against the fit for the direction of the camera now. So
   it changes when the camera turns to a side where the content has another
-  extent. The legacy members measured against the camera of the last reset.
+  extent. A rotation about the view axis keeps it: the fit is the one of the
+  view plane normal at rotation 0, and a patch with a rotation and a zoom
+  gives that zoom. The legacy members measured against the camera of the
+  last reset.
   `resetViewState()` takes no `storeAsInitialCamera`.
 - **The rotation is absolute also when the camera looks along the view up of
   rotation 0.** There that view up gives no direction, so the rotation of
