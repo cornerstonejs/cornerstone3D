@@ -425,7 +425,7 @@ async function addSegmentationsToState() {
   });
 
   // All three views match the scope, with PET alone or fused with CT. With
-  // 'auto', they use the Labelmap supplied here.
+  // 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -455,7 +455,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

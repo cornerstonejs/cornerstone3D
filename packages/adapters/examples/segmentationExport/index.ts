@@ -189,7 +189,7 @@ async function addSegmentationsToState() {
     }
   );
 
-  // All three views match the scope. With 'auto', they use the Labelmap supplied here.
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   // The mock data below writes labels 1 and 2, so declare both segments, with
   // the names the SEG gives them.
   segmentation.addSegmentations([
@@ -233,7 +233,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

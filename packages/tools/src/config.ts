@@ -132,8 +132,9 @@ export type Config = {
   display?: {
     scope?: import('./display/types').DisplayScope;
     /** The default of every viewport that sets none. A 3D viewport skips
-     * `'Labelmap'` and `'Contour'`, preferences for planar views, and
-     * selects automatically. The built-in `'auto'` selects from the data. */
+     * `'Labelmap'` and `'Contour'`, preferences for planar views, and draws
+     * the source type. The built-in `'source'` draws each segmentation as the
+     * type it was added with, or one its data has, and never converts. */
     defaultRepresentation?: import('./display/types').DefaultRepresentation;
   };
   computeWorker?: ComputeWorkerConfig;

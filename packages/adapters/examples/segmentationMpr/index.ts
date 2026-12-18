@@ -326,7 +326,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

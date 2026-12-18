@@ -140,10 +140,14 @@ scope.configure(rules);
 view.restore({ scope: { ...scope.get(), exclude: [segment, measure] } });
 init({ display: { scope: { annotation: {}, exclude: [measure] } } });
 // One type for the application and the viewport default.
-const automatic: Types.DefaultRepresentation = 'auto';
-init({ display: { defaultRepresentation: automatic } });
+const sourceType: Types.DefaultRepresentation = 'source';
+init({ display: { defaultRepresentation: sourceType } });
 view.configure({ defaultRepresentation: 'Surface' });
-view.configure({ defaultRepresentation: automatic });
+view.configure({ defaultRepresentation: sourceType });
+// @ts-expect-error 'source' is the name of the source type.
+view.configure({ defaultRepresentation: 'auto' });
+// @ts-expect-error 'source' is the name of the source type.
+init({ display: { defaultRepresentation: 'auto' } });
 const ownDefault: Types.DefaultRepresentation | undefined =
   view.snapshot().defaultRepresentation;
 view.restore({ defaultRepresentation: ownDefault });
@@ -155,7 +159,7 @@ view.resetDefaultRepresentation('Surface');
 init({ display: { defaultRepresentation: 'Mesh' } });
 view.restore({
   // @ts-expect-error A saved item choice is always concrete.
-  overrides: [{ target: { segmentationId: 'ct' }, representation: 'auto' }],
+  overrides: [{ target: { segmentationId: 'ct' }, representation: 'source' }],
 });
 // @ts-expect-error Scope changes go through view.scope.
 view.configure({ scope: { segmentation: {} } });
@@ -184,10 +188,10 @@ local.resetRepresentation();
 view.scope.configure({ segmentation: {} });
 part.setStyle({ color: [22, 137, 141] });
 local.setRepresentation('Labelmap');
-// @ts-expect-error 'auto' is only a default. An item names its type.
-local.setRepresentation('auto');
+// @ts-expect-error 'source' is only a default. An item names its type.
+local.setRepresentation('source');
 // @ts-expect-error Also for the shared choice.
-organs.display.setRepresentation('auto');
+organs.display.setRepresentation('source');
 view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
 annotation.resetDefaultStyle('Length', 'lineDash');
 annotation.resetDefaultStyle('Length');

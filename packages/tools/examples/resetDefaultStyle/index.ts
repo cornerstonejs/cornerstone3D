@@ -34,11 +34,11 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
-  // The study adds its mask once. Both views match the scope, and with 'auto'
+  // The study adds its mask once. Both views match the scope, and with 'source'
   // they use the Labelmap it supplies.
   const study = createIntensityStudy();
   const { mask, source, segmentationId } = study;

@@ -42,7 +42,7 @@ export async function mountExample(
         annotation: { displaySet: 'same', dimensionGroup: 'same' },
         segmentation: { dimensionGroup: 'same' },
       },
-      defaultRepresentation: 'auto',
+      defaultRepresentation: 'source',
     },
   });
   const study = createStudy();
@@ -142,7 +142,7 @@ export async function mountExample(
   const right = await makePane('right', 20);
   const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
   // Both panes match the scope, and each draws the mask frames of its own
-  // dimension group. With 'auto', they use the Labelmap supplied here.
+  // dimension group. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: lesion.segmentationId,

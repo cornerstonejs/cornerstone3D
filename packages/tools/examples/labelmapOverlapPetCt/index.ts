@@ -228,7 +228,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
       segmentation: {
         overwriteMode: 'all',
@@ -305,7 +305,7 @@ async function run() {
   const labelmapImages = imageLoader.createAndCacheDerivedImages(ctImageIds);
 
   // The CT and PET views share the frame of reference, so all six match the
-  // scope. With 'auto', they use the Labelmap supplied here.
+  // scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

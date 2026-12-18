@@ -261,7 +261,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -317,7 +317,7 @@ async function run() {
   // Add the viewport to the toolgroup
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // The view matches the scope. With 'auto', it uses the Labelmap supplied here.
+  // The view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: 'SEGMENTATION_ID',

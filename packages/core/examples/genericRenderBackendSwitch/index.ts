@@ -300,7 +300,7 @@ async function addSegmentationOverlays(
   });
 
   // All three views match the scope of every mask, and the collections below
-  // keep one mask in each. With 'auto', they use the Labelmap supplied here.
+  // keep one mask in each. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegmentationId,
@@ -544,7 +544,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

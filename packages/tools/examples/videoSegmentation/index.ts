@@ -190,7 +190,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -244,7 +244,7 @@ async function run() {
 
   renderingEngine.renderViewports([viewportId]);
 
-  // The video view matches the scope. With 'auto', it uses the Labelmap supplied here.
+  // The video view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

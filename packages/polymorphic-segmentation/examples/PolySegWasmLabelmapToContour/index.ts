@@ -139,7 +139,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -247,7 +247,7 @@ async function run() {
     volumeId: segmentationId,
   });
 
-  // Both views match the scope. With 'auto', they use the Labelmap supplied here.
+  // Both views match the scope. With 'source', they use the Labelmap supplied here.
   await segmentation.addSegmentations([
     {
       segmentationId,

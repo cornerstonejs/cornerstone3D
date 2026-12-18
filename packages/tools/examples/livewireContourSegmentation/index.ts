@@ -240,7 +240,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -405,7 +405,7 @@ async function run() {
   for (const segmentIndex of segmentIndexes) {
     segments[segmentIndex] = { label: `Segment ${segmentIndex}` };
   }
-  // All three views match the scope. With 'auto', they use the Contour supplied here.
+  // All three views match the scope. With 'source', they use the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

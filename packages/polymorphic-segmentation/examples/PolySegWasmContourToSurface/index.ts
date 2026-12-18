@@ -176,7 +176,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -269,7 +269,7 @@ async function run() {
     visible: false,
   });
 
-  // Both views match the scope. With 'auto', they use the Contour supplied here.
+  // Both views match the scope. With 'source', they use the Contour supplied here.
   await segmentation.addSegmentations([
     {
       segmentationId,

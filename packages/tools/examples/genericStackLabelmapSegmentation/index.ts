@@ -229,7 +229,7 @@ addButtonToToolbar({
     segmentationIds.push(newSegmentationId);
 
     // The new mask joins the 'ct' collection, which only the CT view keeps. With
-    // 'auto', that view uses the Labelmap supplied here.
+    // 'source', that view uses the Labelmap supplied here.
     segmentation.addSegmentations([
       {
         segmentationId: newSegmentationId,
@@ -421,7 +421,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -500,7 +500,7 @@ async function run() {
   renderingEngine.renderViewports([viewportId, viewportId2]);
 
   // Each view keeps one collection, set below: 'ct' in the CT view and 'mg' in
-  // the MG view. With 'auto', both use the Labelmap supplied here.
+  // the MG view. With 'source', both use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: segmentationIds[0],

@@ -12,7 +12,7 @@ setTitleAndDescription(
 
 async function run() {
   const segmentationId = 'SEGMENTATION_ID_1';
-  // The helper adds the mask once. Both views match the scope, and with 'auto'
+  // The helper adds the mask once. Both views match the scope, and with 'source'
   // they use the Labelmap the helper supplies.
   const [left, right] = await createLabelmapExample(
     ['CT_AXIAL_STACK', 'CT_AXIAL_STACK_2'],
@@ -26,7 +26,7 @@ async function run() {
             annotation: { displaySet: 'same', dimensionGroup: 'same' },
             segmentation: { dimensionGroup: 'same' },
           },
-          defaultRepresentation: 'auto',
+          defaultRepresentation: 'source',
         },
       },
     }

@@ -19,7 +19,7 @@ async function run() {
             annotation: { displaySet: 'same', dimensionGroup: 'same' },
             segmentation: { dimensionGroup: 'same' },
           },
-          defaultRepresentation: 'auto',
+          defaultRepresentation: 'source',
         },
       },
     }
@@ -36,7 +36,7 @@ async function run() {
   utilities.stackContextPrefetch.enable(pet.element);
   const frames = imageLoader.createAndCacheDerivedLabelmapImages(ctImageIds);
   // The CT and PET views share the frame of reference, so both match the scope.
-  // With 'auto', they use the Labelmap supplied here.
+  // With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

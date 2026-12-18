@@ -127,15 +127,15 @@ test('an application default of Labelmap uploads no labelmap volume in a 3D view
   await renderAndWait(three.element, three);
   await expect.poll(textureBytes).toBeGreaterThan(baseline);
 
-  // The automatic selection never counts as that choice.
-  view.configure({ defaultRepresentation: 'auto' });
+  // The source type never counts as that choice.
+  view.configure({ defaultRepresentation: 'source' });
   await expect.poll(() => drawn(three)).toBe(false);
   expect(view.inspect(mask)).toMatchObject({ reason: 'representation' });
 });
 
-// 'auto' is the run without an application default. A 3D viewport skips a
+// 'source' is the run without an application default. A 3D viewport skips a
 // 'Labelmap' or 'Contour' default and draws the same.
-test.each(['auto', Labelmap, Contour] as const)(
+test.each(['source', Labelmap, Contour] as const)(
   'a 3D viewport draws a surface segmentation under an application default of %s',
   async (defaultRepresentation) => {
     const { three } = await start(defaultRepresentation);
@@ -255,7 +255,7 @@ test('a 3D viewport draws the surface again after resetDefaultRepresentation', a
     visible: false,
   });
   // Back to the application default, which a 3D viewport skips for
-  // 'Labelmap': it selects automatically and draws the surface.
+  // 'Labelmap': it draws the source type, the surface.
   expect(view.resetDefaultRepresentation()).toBe(true);
   await expect.poll(() => drawn(three)).toBe(true);
   expect(view.inspect(model)).toMatchObject({

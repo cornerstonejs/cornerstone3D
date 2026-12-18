@@ -158,7 +158,7 @@ async function addSegmentationsToState(frameOfReferenceUID: string) {
     frameOfReferenceUID,
   });
 
-  // All four views match the scope. With 'auto', the 3D view uses the Surface
+  // All four views match the scope. With 'source', the 3D view uses the Surface
   // supplied here. The planar views prefer contours, set below.
   segmentation.addSegmentations([
     {
@@ -186,7 +186,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -368,8 +368,8 @@ async function run() {
   // Render all viewports
   renderingEngine.render();
 
-  // Unlike the built-in 'auto', the planar views prefer contours. The 3D view
-  // keeps 'auto'.
+  // Unlike the built-in 'source', the planar views prefer contours. The 3D view
+  // keeps 'source'.
   for (const id of [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]) {
     const viewport: PlanarViewport = renderingEngine.getViewport(id);
     const view = cornerstoneTools.context.forViewport(viewport);

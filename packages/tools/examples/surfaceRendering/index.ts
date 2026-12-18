@@ -96,7 +96,7 @@ async function addSegmentationsToState(frameOfReferenceUID: string) {
     frameOfReferenceUID,
   });
 
-  // Both views match the scope. With 'auto', they use the Surface supplied here.
+  // Both views match the scope. With 'source', they use the Surface supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -123,7 +123,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

@@ -85,7 +85,7 @@ type Settings = DisplaySettings & {
   overrides: Map<string, TargetSettings>;
 };
 let initialScope = defaultScope;
-// Undefined runs the automatic selection, as 'auto' does.
+// Undefined draws the source type, as 'source' does.
 let initialRepresentation: DisplayRepresentation | undefined;
 const initialCollections = { [DEFAULT_COLLECTION]: 'edit' } as const;
 const fresh = (): Settings => ({ overrides: new Map() });
@@ -109,7 +109,7 @@ export function initializeDisplay(display?: {
     checkDefaultRepresentation(defaultRepresentation);
   initializeScope(scope);
   initialRepresentation =
-    defaultRepresentation === 'auto' ? undefined : defaultRepresentation;
+    defaultRepresentation === 'source' ? undefined : defaultRepresentation;
 }
 
 let shared = fresh();
@@ -399,7 +399,7 @@ export function renderInactive(viewport: Viewport) {
 }
 
 /** The item's choice in this viewport, its shared choice, then the
- * viewport's own default, which can be 'auto'. */
+ * viewport's own default, which can be 'source'. */
 function chosenRepresentation(local: Settings | undefined, entry?: Entry) {
   return (
     local?.overrides.get(entry?.key)?.representation ??
@@ -409,14 +409,14 @@ function chosenRepresentation(local: Settings | undefined, entry?: Entry) {
 }
 
 function concrete(choice: DefaultRepresentation | undefined) {
-  return (choice === 'auto' ? undefined : choice) as
+  return (choice === 'source' ? undefined : choice) as
     | SegmentationRepresentations
     | undefined;
 }
 
 /** A 3D viewport skips an application default of 'Labelmap' or 'Contour'.
- * It is a preference for planar views, so the 3D viewport selects
- * automatically, as if no default was set. */
+ * It is a preference for planar views, so the 3D viewport draws the source
+ * type, as if no default was set. */
 function applicationDefault(viewport: Viewport) {
   const planarPreference =
     initialRepresentation === 'Labelmap' || initialRepresentation === 'Contour';
@@ -425,7 +425,7 @@ function applicationDefault(viewport: Viewport) {
     : initialRepresentation;
 }
 
-/** The representation asked for before the automatic selection runs. A
+/** The representation asked for before the source type applies. A
  * viewport without its own default follows the application's, except for
  * the default a 3D viewport skips. Drawing, inspect() and conversions all
  * read this one answer. */
@@ -545,10 +545,10 @@ function checkRepresentation(value: DisplayRepresentation) {
   }
 }
 
-/** 'auto' is a default only. An item always names a concrete type. */
+/** 'source' is a default only. An item always names a concrete type. */
 function checkDefaultRepresentation(value: DefaultRepresentation) {
   if (value === null) throw new Error('Expected a representation');
-  if (value !== 'auto') checkRepresentation(value);
+  if (value !== 'source') checkRepresentation(value);
 }
 
 function checkBoolean(value: boolean) {

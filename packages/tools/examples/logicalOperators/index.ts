@@ -272,7 +272,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -377,7 +377,7 @@ async function run() {
   renderingEngine.render();
 
   // Add a segmentation for the contour annotations. The view matches the scope.
-  // With 'auto', it uses the Contour supplied here.
+  // With 'source', it uses the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

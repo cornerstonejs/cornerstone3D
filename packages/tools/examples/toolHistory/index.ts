@@ -176,7 +176,7 @@ async function addSegmentationsToState() {
     volumeId: labelmapSegmentationId,
   });
 
-  // The view matches the scope of both. With 'auto', it uses the Labelmap and
+  // The view matches the scope of both. With 'source', it uses the Labelmap and
   // the Contour supplied here.
   segmentation.addSegmentations([
     {
@@ -213,7 +213,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

@@ -53,7 +53,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -127,7 +127,7 @@ async function run() {
       mask.disabled = true;
       const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
       const segmentationId = 'MY_SEGMENTATION_ID';
-      // The view matches the scope, with or without PET. With 'auto', it uses
+      // The view matches the scope, with or without PET. With 'source', it uses
       // the Labelmap supplied here.
       await segmentation.addSegmentations([
         {

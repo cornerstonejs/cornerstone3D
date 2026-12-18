@@ -157,7 +157,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -288,7 +288,7 @@ async function _handleSagittalViewports(volumeImageIds, renderingEngine) {
   });
 
   // Both CT views match the scope, and the one configured below keeps this
-  // collection. With 'auto', it uses the Labelmap supplied here.
+  // collection. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegLabelmapId,
@@ -312,7 +312,7 @@ async function _handleSagittalViewports(volumeImageIds, renderingEngine) {
     activeSegmentationId: volumeSegLabelmapId,
   });
 
-  // The other CT view keeps this collection. With 'auto', it uses the Contour
+  // The other CT view keeps this collection. With 'source', it uses the Contour
   // supplied here.
   segmentation.addSegmentations([
     {
@@ -447,7 +447,7 @@ async function _handleAcquisitionViewports(stackImageIds: string[]) {
   });
 
   // Both ultrasound views match the scope, and the one configured below keeps
-  // this collection. With 'auto', it uses the Labelmap supplied here.
+  // this collection. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegLabelmapId,
@@ -467,7 +467,7 @@ async function _handleAcquisitionViewports(stackImageIds: string[]) {
     activeSegmentationId: stackSegLabelmapId,
   });
 
-  // The other ultrasound view keeps this collection. With 'auto', it uses the
+  // The other ultrasound view keeps this collection. With 'source', it uses the
   // Contour supplied here.
   segmentation.addSegmentations([
     {

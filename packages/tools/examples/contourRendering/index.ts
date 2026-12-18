@@ -76,7 +76,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -134,7 +134,7 @@ async function run() {
   const geometriesInfo =
     await createAndCacheGeometriesFromContours('SampleContour');
 
-  // The view matches the scope. With 'auto', it uses the Contour supplied here.
+  // The view matches the scope. With 'source', it uses the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

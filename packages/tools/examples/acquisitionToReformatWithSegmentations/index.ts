@@ -45,7 +45,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -78,7 +78,7 @@ async function run() {
   toolUtilities.stackContextPrefetch.enable(element);
   viewport.render();
 
-  // The view matches the scope in every plane. With 'auto', it uses the Labelmap
+  // The view matches the scope in every plane. With 'source', it uses the Labelmap
   // supplied here. Both brush strategies write the same data, irrespective of
   // how the CT is rendered.
   const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);

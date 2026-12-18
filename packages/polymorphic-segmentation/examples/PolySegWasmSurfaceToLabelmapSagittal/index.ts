@@ -130,7 +130,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -202,7 +202,7 @@ async function run() {
     frameOfReferenceUID: viewport2.getFrameOfReferenceUID(),
   });
 
-  // Both views match the scope. With 'auto', they use the Surface supplied
+  // Both views match the scope. With 'source', they use the Surface supplied
   // here, but a 3D view without an image draws it only when asked, as below.
   segmentation.addSegmentations([
     {

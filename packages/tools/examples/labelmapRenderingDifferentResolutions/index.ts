@@ -102,7 +102,7 @@ async function addSegmentations() {
     localVolumeOptions
   );
 
-  // The view matches the scope of both masks. With 'auto', it uses the Labelmap supplied for each.
+  // The view matches the scope of both masks. With 'source', it uses the Labelmap supplied for each.
   segmentation.addSegmentations([
     {
       segmentationId: highResSegmentationId,
@@ -152,7 +152,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

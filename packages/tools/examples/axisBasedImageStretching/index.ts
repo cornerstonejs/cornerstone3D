@@ -385,7 +385,7 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // All four views match the scope. With 'auto', they use the Labelmap supplied here.
+  // All four views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -415,7 +415,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

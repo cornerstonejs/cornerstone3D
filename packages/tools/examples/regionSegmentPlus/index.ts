@@ -181,7 +181,7 @@ async function addSegmentationToState(imageIds, segId) {
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
   // Only the view of this series matches the scope, and its collections keep
-  // this mask. With 'auto', it uses the Labelmap supplied here.
+  // this mask. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: segId,
@@ -206,7 +206,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

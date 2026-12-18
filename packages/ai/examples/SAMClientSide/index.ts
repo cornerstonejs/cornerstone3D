@@ -241,7 +241,7 @@ async function updateViewport() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -298,7 +298,7 @@ async function updateViewport() {
 
   const segmentationImageIds = segmentationImages.map((image) => image.imageId);
 
-  // The view matches the scope. With 'auto', it uses the Labelmap supplied here.
+  // The view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

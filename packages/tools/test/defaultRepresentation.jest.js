@@ -173,7 +173,7 @@ it.each(examples)(
     const stated = exampleDefaults(path);
     const { exclude, ...rules } = context.forViewport(pane('a')).scope.get();
     expect(exclude).toEqual([]);
-    expect(stated).toEqual({ scope: rules, defaultRepresentation: 'auto' });
+    expect(stated).toEqual({ scope: rules, defaultRepresentation: 'source' });
     resetDisplay();
     initializeDisplay(stated);
     expect(context.forViewport(pane('b')).scope.get()).toEqual({
@@ -292,13 +292,13 @@ it('resolves an item choice, then the viewport default, then the application def
   mask.display.resetRepresentation();
   expect(left.inspect(organs).representation).toBe('Surface');
 
-  // An explicit 'auto' beats the application default. The automatic
-  // selection uses the type given to addSegmentations.
-  left.configure({ defaultRepresentation: 'auto' });
+  // An explicit 'source' beats the application default. It draws the
+  // type given to addSegmentations.
+  left.configure({ defaultRepresentation: 'source' });
   expect(left.inspect(organs).representation).toBe('Labelmap');
   expect(right.inspect(organs).representation).toBe('Contour');
   left.configure({ editing: false, renderInactiveSegmentations: false });
-  expect(left.snapshot().defaultRepresentation).toBe('auto');
+  expect(left.snapshot().defaultRepresentation).toBe('source');
   expect(left.inspect(organs).representation).toBe('Labelmap');
   mask.display.setRepresentation('Contour');
   expect(left.inspect(organs).representation).toBe('Contour');
@@ -310,7 +310,7 @@ it('resolves an item choice, then the viewport default, then the application def
   expect(late.snapshot()).not.toHaveProperty('defaultRepresentation');
 
   // A 3D viewport skips an application default of 'Labelmap' or 'Contour'
-  // and selects automatically. The choices above it still win, also when
+  // and draws the source type. The choices above it still win, also when
   // they name the type it skipped.
   const threeDViewport = pane('3d', { type: 'volume3d' });
   const threeD = context.forViewport(threeDViewport);
@@ -324,7 +324,7 @@ it('resolves an item choice, then the viewport default, then the application def
   expect(threeD.inspect(organs).representation).toBe('Surface');
 });
 
-it('saves only the viewport’s own default and restores inherited and automatic choices apart', () => {
+it('saves only the viewport’s own default and restores inherited and source choices apart', () => {
   initializeDisplay({ defaultRepresentation: 'Contour' });
   const left = context.forViewport(pane('left'));
   const right = context.forViewport(pane('right'));
@@ -334,11 +334,11 @@ it('saves only the viewport’s own default and restores inherited and automatic
       'defaultRepresentation'
     );
 
-  left.configure({ defaultRepresentation: 'auto' });
+  left.configure({ defaultRepresentation: 'source' });
   const saved = JSON.parse(JSON.stringify(left.snapshot()));
   const effective = JSON.parse(JSON.stringify(left.snapshot('effective')));
-  expect(saved.defaultRepresentation).toBe('auto');
-  expect(effective.defaultRepresentation).toBe('auto');
+  expect(saved.defaultRepresentation).toBe('source');
+  expect(effective.defaultRepresentation).toBe('source');
   expect(right.restore(saved)).toBe(true);
   expect(right.inspect(organs).representation).toBe('Labelmap');
   expect(right.snapshot()).toEqual(saved);
@@ -366,7 +366,7 @@ it('follows the application default again after resetDefaultRepresentation', () 
   expect(left.resetDefaultRepresentation()).toBe(false);
   expect(changes).not.toHaveBeenCalled();
 
-  for (const own of ['Surface', 'auto']) {
+  for (const own of ['Surface', 'source']) {
     left.configure({ defaultRepresentation: own });
     expect(left.snapshot().defaultRepresentation).toBe(own);
     changes.mockClear();
@@ -467,7 +467,7 @@ it('takes the application default from the first initialization and forgets it o
   }
 });
 
-it('rejects invalid defaults and keeps auto out of item choices', () => {
+it('rejects invalid defaults and keeps source out of item choices', () => {
   const builtIn = context.forViewport(pane('before')).scope.get();
   expect(() =>
     initializeDisplay({ scope: { default: {} }, defaultRepresentation: 'Mesh' })
@@ -475,8 +475,11 @@ it('rejects invalid defaults and keeps auto out of item choices', () => {
   expect(() => initializeDisplay({ defaultRepresentation: null })).toThrow(
     /Expected a representation/
   );
-  expect(() => init({ display: { defaultRepresentation: 'AUTO' } })).toThrow(
-    /Unknown representation AUTO/
+  expect(() => init({ display: { defaultRepresentation: 'SOURCE' } })).toThrow(
+    /Unknown representation SOURCE/
+  );
+  expect(() => init({ display: { defaultRepresentation: 'auto' } })).toThrow(
+    /Unknown representation auto/
   );
   const viewport = pane('after');
   const view = context.forViewport(viewport);
@@ -490,16 +493,23 @@ it('rejects invalid defaults and keeps auto out of item choices', () => {
   expect(() => view.configure({ defaultRepresentation: null })).toThrow(
     /Expected a representation/
   );
-  expect(() => view.restore({ defaultRepresentation: 'AUTO' })).toThrow();
-  expect(() => mask.display.setRepresentation('auto')).toThrow(
+  expect(() => view.configure({ defaultRepresentation: 'auto' })).toThrow(
     /Unknown representation auto/
   );
-  expect(() =>
-    mask.display.forViewport(viewport).setRepresentation('auto')
-  ).toThrow(/Unknown representation auto/);
-  expect(() =>
-    view.restore({ overrides: [{ target: organs, representation: 'auto' }] })
-  ).toThrow(/Unknown representation auto/);
+  expect(() => view.restore({ defaultRepresentation: 'auto' })).toThrow(
+    /Unknown representation auto/
+  );
+  for (const value of ['source', 'auto']) {
+    expect(() => mask.display.setRepresentation(value)).toThrow(
+      'Unknown representation ' + value
+    );
+    expect(() =>
+      mask.display.forViewport(viewport).setRepresentation(value)
+    ).toThrow('Unknown representation ' + value);
+    expect(() =>
+      view.restore({ overrides: [{ target: organs, representation: value }] })
+    ).toThrow('Unknown representation ' + value);
+  }
   expect(view.snapshot()).not.toHaveProperty('defaultRepresentation');
   expect(view.inspect(organs).representation).toBe('Labelmap');
 });
@@ -518,8 +528,8 @@ it('opens a 3D viewport to a labelmap volume only for a choice made for that vie
   const shown = { representation: 'Labelmap', visible: true };
   expect(planar.inspect(organs)).toMatchObject(shown);
   expect(view.inspect(organs)).toMatchObject(refused);
-  // The automatic selection never counts as the choice.
-  view.configure({ defaultRepresentation: 'auto' });
+  // The source type never counts as the choice.
+  view.configure({ defaultRepresentation: 'source' });
   expect(view.inspect(organs)).toMatchObject(refused);
   view.configure({ defaultRepresentation: 'Labelmap' });
   expect(view.inspect(organs)).toMatchObject(shown);
@@ -548,7 +558,7 @@ it('opens a 3D viewport to a labelmap volume only for a choice made for that vie
   expect(view.inspect(model)).toMatchObject(surface);
   view.configure({ defaultRepresentation: 'Labelmap' });
   expect(view.inspect(model)).toMatchObject(refused);
-  view.configure({ defaultRepresentation: 'auto' });
+  view.configure({ defaultRepresentation: 'source' });
   expect(view.inspect(model)).toMatchObject(surface);
 });
 
@@ -575,7 +585,7 @@ function resolveIn3D(defaultRepresentation) {
         const { eligible, visible, representation, reason } =
           view.inspect(target);
         // The preference that mounting draws, and converts to when the data
-        // lacks it. Undefined runs the automatic selection, which converts
+        // lacks it. Undefined draws the source type, which converts
         // nothing.
         const mounts = preferredRepresentation(viewport, getEntry(target));
         return { eligible, visible, representation, reason, mounts };

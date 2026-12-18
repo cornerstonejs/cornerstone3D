@@ -510,7 +510,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
@@ -1009,7 +1009,7 @@ async function run() {
       ])
     );
 
-    // All five views match the scope. With 'auto', the planar views use the
+    // All five views match the scope. With 'source', the planar views use the
     // Labelmap supplied here, and a 3D view draws a labelmap only when asked.
     csToolsSegmentation.addSegmentations([
       {

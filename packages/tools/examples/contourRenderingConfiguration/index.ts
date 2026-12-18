@@ -99,7 +99,7 @@ async function addSegmentationsToState(imageIds: string[]) {
   const geometryIds =
     await createAndCacheGeometriesFromContours('CircleContour');
 
-  // The view matches the scope. With 'auto', it uses the Contour supplied here.
+  // The view matches the scope. With 'source', it uses the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -130,7 +130,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

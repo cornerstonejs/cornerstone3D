@@ -477,19 +477,19 @@ these choices that exists wins:
 3. the viewport's own default, `left.configure({ defaultRepresentation })`;
 4. the application default, `initTools({ display: { defaultRepresentation } })`,
    which a 3D pane skips when it is `'Labelmap'` or `'Contour'`;
-5. the automatic selection.
+5. the source type.
 
-`'auto'` is a value for the two defaults only, and it selects
-automatically. Omitting the application default is the same as `'auto'`.
-A viewport configured with `'auto'` ignores a concrete application
+`'source'` is a value for the two defaults only, and it draws the source
+type. Omitting the application default is the same as `'source'`.
+A viewport configured with `'source'` ignores a concrete application
 default, while choices for a mask still win. A viewport without its own
 default follows the application default as step 4 says, also when it
 opens after the data. `setRepresentation()`, `inspect()`, stored data
 and conversions always use a concrete type, and
-`setRepresentation('auto')` throws.
+`setRepresentation('source')` throws.
 
-The automatic selection takes the type given to `addSegmentations`.
-Without one it takes a surface in a 3D pane, then the labelmap, contour
+The source type is the type given to `addSegmentations`.
+Without one it is a surface in a 3D pane, then the labelmap, contour
 or surface that the data has. It never starts a conversion. A choice can:
 when the data lacks the chosen type, the add-on computes it. A pane draws
 a contour as it draws a labelmap or a surface, with or without a tool
@@ -500,22 +500,22 @@ of a pane that shows contours, so that the contours can be selected and
 edited there.
 
 ```ts
-// At startup, before any viewport. 'auto' is the built-in default.
-initTools({ display: { defaultRepresentation: 'auto' } });
+// At startup, before any viewport. 'source' is the built-in default.
+initTools({ display: { defaultRepresentation: 'source' } });
 right.configure({ defaultRepresentation: 'Contour' }); // all masks, right pane
-right.configure({ defaultRepresentation: 'auto' }); // automatic again
+right.configure({ defaultRepresentation: 'source' }); // the source type again
 right.resetDefaultRepresentation(); // follow the application default again
 ```
 
 An application default is a fallback, not a choice for a 3D pane. A 3D
 pane skips an application default of `'Labelmap'` or `'Contour'`,
-because it is a preference for planar views, and selects automatically
+because it is a preference for planar views, and draws the source type
 as if no default was set: it answers `inspect()`, mounts, uploads and
 converts exactly as without one. A labelmap or contour source is then
 refused with `reason: 'representation'`, and a pane that shows an image
 draws surface data. A 3D pane uploads a labelmap volume only for a
 choice for that pane or that mask: steps 1 to 3 above, never the
-automatic selection. An application default of `'Surface'` applies in a
+source type. An application default of `'Surface'` applies in a
 3D pane that shows an image. A 3D pane without an image of its own
 draws a surface only for a choice for that pane or that mask.
 
@@ -527,7 +527,7 @@ Keep a choice where a viewport draws another type, or a labelmap volume
 in 3D: the viewport's default for all its masks, or the mask's
 `setRepresentation(type)` for one mask.
 
-`snapshot()` saves the viewport's own default, including `'auto'`, and
+`snapshot()` saves the viewport's own default, including `'source'`, and
 never the application default. `restore()` brings back exactly that.
 `resetDefaultRepresentation()` drops the viewport's own default, so it
 follows the application default again, as a viewport that never set one,

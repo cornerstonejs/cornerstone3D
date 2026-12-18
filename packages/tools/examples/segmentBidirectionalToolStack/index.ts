@@ -173,7 +173,7 @@ async function addSegmentationsToState(imageIds) {
   const segImages =
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
-  // The view matches the scope. With 'auto', it uses the Labelmap supplied here.
+  // The view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -230,7 +230,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });

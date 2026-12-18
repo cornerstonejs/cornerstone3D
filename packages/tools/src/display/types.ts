@@ -109,9 +109,10 @@ export type StyleByRepresentation = {
   Surface: SurfaceStyle & MaskStyle;
 };
 export type DisplayRepresentation = `${SegmentationRepresentations}`;
-/** A default for the application or for one viewport. `'auto'` draws the
- * representation given to addSegmentations, or one the data already has. */
-export type DefaultRepresentation = 'auto' | DisplayRepresentation;
+/** A default for the application or for one viewport. `'source'` draws each
+ * segmentation as the representation given to addSegmentations, or one its
+ * data already has, and never converts. */
+export type DefaultRepresentation = 'source' | DisplayRepresentation;
 /** The wildcard applies to every annotation tool. */
 export type ToolStyleTarget = Readonly<{
   toolName: string;
@@ -205,8 +206,8 @@ export type DisplaySettings = {
   drawTo?: string;
   /** Without one the viewport follows the application default. A 3D
    * viewport skips an application default of `'Labelmap'` or `'Contour'`,
-   * a preference for planar views, and selects automatically. `'auto'`
-   * selects automatically even when the application prefers a type.
+   * a preference for planar views, and draws the source type. `'source'`
+   * draws the source type even when the application prefers another.
    * `resetDefaultRepresentation()` follows the application default again. */
   defaultRepresentation?: DefaultRepresentation;
   /** A single eligible segmentation is selected initially. Pass undefined

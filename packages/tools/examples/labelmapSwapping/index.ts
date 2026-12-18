@@ -92,7 +92,7 @@ async function addSegmentationsToState() {
   );
 
   // The view matches the scope of both masks, and its collections keep one at a
-  // time (see show). With 'auto', it uses the Labelmap supplied here.
+  // time (see show). With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: segmentationId1,
@@ -144,7 +144,7 @@ async function run() {
           annotation: { displaySet: 'same', dimensionGroup: 'same' },
           segmentation: { dimensionGroup: 'same' },
         },
-        defaultRepresentation: 'auto',
+        defaultRepresentation: 'source',
       },
     },
   });
