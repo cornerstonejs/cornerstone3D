@@ -150,18 +150,16 @@ organs.display
 Each viewport renders one representation of a segmentation at a time (for a
 filled mask with a border, keep `'Labelmap'` with outline rendering enabled).
 
-A contour segmentation takes its look from the display styles, as a
-labelmap does, never from the contour tool. In 5.x the tool's settings,
-such as the `fillOpacity` of the freehand contour tool, changed how the
-contours looked, so two tool groups could draw one segment differently.
-Now every viewport draws it the same.
+In 5.x the contour tool's settings, such as its `fillOpacity`, changed
+the look, so two tool groups could draw one segment differently. Now every
+viewport draws it the same.
 
 ```ts
 // Every contour segmentation, in every viewport
 segmentation.setDefaultStyle('Contour', { fillAlpha: 0.2 });
 
 // A contour of one point, such as an RTSTRUCT marker, as a cross
-mask.display.setStyle({ renderOnePointAsCrosshairs: true }, 'Contour');
+organs.display.setStyle({ renderOnePointAsCrosshairs: true }, 'Contour');
 ```
 
 Two things stay as in 5.x. A contour drawn with the spline or livewire
