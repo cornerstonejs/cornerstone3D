@@ -3,7 +3,12 @@ import {
   registerDefaultProviders,
   registerDisplaySetMetadata,
 } from '@cornerstonejs/metadata';
-import { cache, eventTarget, displaySetRegistry } from '@cornerstonejs/core';
+import {
+  cache,
+  eventTarget,
+  displaySetRegistry,
+  utilities,
+} from '@cornerstonejs/core';
 import { getToolCandidates } from '../src/stateManagement/annotation/toolAnnotations';
 import { Events } from '../src/enums';
 import CircleROITool from '../src/tools/annotation/CircleROITool';
@@ -714,5 +719,30 @@ describe('the pass that recalculates stored results', () => {
     } finally {
       removeAllAnnotations();
     }
+  });
+});
+
+describe('hydrate with a viewport id', () => {
+  const log = utilities.logger.toolsLog.getLogger('tools.base.AnnotationTool');
+  const points = [
+    [0, 0, 0],
+    [3, 4, 0],
+  ];
+
+  it('warns when no single enabled viewport has the id', () => {
+    const warn = jest.spyOn(log, 'warn').mockImplementation(() => {});
+    expect(LengthTool.hydrate('missing-viewport', points)).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('"missing-viewport"');
+
+    // Both ID components name one viewport, so this form needs no warning.
+    warn.mockClear();
+    expect(
+      LengthTool.hydrate(
+        { viewportId: 'missing-viewport', renderingEngineId: 'engine' },
+        points
+      )
+    ).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
   });
 });

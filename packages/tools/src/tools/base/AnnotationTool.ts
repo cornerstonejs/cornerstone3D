@@ -54,6 +54,7 @@ import { getTextBoxCoordsCanvas } from '../../utilities/drawing';
 import type { SVGDrawingHelper } from '../../types';
 import getViewportICamera from '../../utilities/getViewportICamera';
 const { DefaultHistoryMemo } = csUtils.HistoryMemo;
+const log = csUtils.logger.toolsLog.getLogger('tools.base.AnnotationTool');
 
 /**
  * Abstract class for tools which create and display annotations on the
@@ -842,6 +843,13 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   ) {
     const viewport =
       typeof pane === 'string' ? uniqueViewport(pane) : resolveViewport(pane);
+    // Two rendering engines can each have a viewport with the same id.
+    if (!viewport && typeof pane === 'string') {
+      log.warn(
+        `hydrate: no single enabled viewport has the id "${pane}". ` +
+          'Pass the viewport, or { viewportId, renderingEngineId }.'
+      );
+    }
     if (!viewport || released(viewport) || !points.length) return;
     const camera = getViewportICamera(viewport);
     const normal = options.viewPlaneNormal ?? camera.viewPlaneNormal;

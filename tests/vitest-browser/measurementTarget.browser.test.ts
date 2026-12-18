@@ -1,5 +1,10 @@
-import { expect, test } from 'vitest';
-import { displaySetRegistry } from '@cornerstonejs/core';
+import { expect, test, vi } from 'vitest';
+import {
+  Enums,
+  RenderingEngine,
+  displaySetRegistry,
+  utilities,
+} from '@cornerstonejs/core';
 import { LengthTool, annotation } from '@cornerstonejs/tools';
 import { setupTools, mouseDrag, renderAndWait } from './harness';
 
@@ -73,6 +78,41 @@ test('the live annotation reads the Length that the tool measured', async () => 
       .toBeGreaterThan(result.length);
     expect(Object.isFrozen(line.getMeasurements()[0])).toBe(true);
   } finally {
+    ctx.cleanup();
+  }
+});
+
+test('hydrate warns when two rendering engines share the viewport id', async () => {
+  const ctx = await setupTools({
+    tools: [LengthTool],
+    viewport: { width: 200, height: 200 },
+  });
+  const element = document.createElement('div');
+  element.style.cssText = 'width:200px;height:200px';
+  document.body.append(element);
+  const other = new RenderingEngine('hydrate-second-engine');
+  const log = utilities.logger.toolsLog.getLogger('tools.base.AnnotationTool');
+  const warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+  try {
+    const { viewport } = ctx;
+    other.enableElement({
+      element,
+      viewportId: viewport.id,
+      type: Enums.ViewportType.PLANAR,
+    });
+    const points = [
+      viewport.canvasToWorld([50, 50]),
+      viewport.canvasToWorld([150, 50]),
+    ];
+    expect(LengthTool.hydrate(viewport.id, points)).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain(viewport.id);
+    expect(LengthTool.hydrate(viewport, points)?.annotationUID).toBeTruthy();
+    expect(warn).toHaveBeenCalledTimes(1);
+  } finally {
+    warn.mockRestore();
+    other.destroy();
+    element.remove();
     ctx.cleanup();
   }
 });
