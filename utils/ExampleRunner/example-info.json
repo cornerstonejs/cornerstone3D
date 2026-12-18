@@ -260,6 +260,10 @@
         "name": "Link reconstructed slices",
         "description": "Scroll groups 10 and 20 together while panning and zooming each viewport independently."
       },
+      "customScopeRules": {
+        "name": "Custom scope rules",
+        "description": "Register application rules that decide which lengths a viewport shows: the same cardiac phase, nearby dimension groups or one reader."
+      },
       "resetDefaultStyle": {
         "name": "Reset style defaults",
         "description": "Reset one tool or labelmap setting in a viewport and watch it follow later application changes."
