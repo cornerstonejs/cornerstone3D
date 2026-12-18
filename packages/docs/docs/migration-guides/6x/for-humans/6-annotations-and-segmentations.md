@@ -141,6 +141,11 @@ segmentation.setDefaultStyle('Contour', { fillAlpha: 0.2 });
 mask.display.setStyle({ renderOnePointAsCrosshairs: true }, 'Contour');
 ```
 
+As in 5.x, a contour drawn with the spline or livewire contour tool needs
+that tool registered with `addTool`, or it is drawn nowhere and
+`view.inspect()` says `reason: 'tool'`. Imported RTSTRUCT contours need
+nothing.
+
 ## Active editing, listing, and previews
 
 The viewport display controller replaces the 5.x functions that took a

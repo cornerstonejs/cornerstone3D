@@ -274,8 +274,9 @@ export type DisplayInspection<T extends DisplayTarget = DisplayTarget> =
     visible: boolean;
     position?: 'onSlice' | 'otherSlice' | 'otherPlane';
     wouldDraw: boolean;
-    /** `'tool'` is only for an annotation that is not a contour of a
-     * segmentation: the tool group lacks its tool or holds it `Disabled`. */
+    /** `'tool'`: the tool group lacks the annotation's tool or holds it
+     * `Disabled`. For a contour of a segmentation, its tool was never
+     * registered with `addTool`. */
     reason?: DisplayReason;
     representation?: SegmentationRepresentations | null;
   };

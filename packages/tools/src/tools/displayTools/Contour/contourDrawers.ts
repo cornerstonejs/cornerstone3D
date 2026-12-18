@@ -71,6 +71,23 @@ function drawerFor(toolName: string) {
   return entry.drawer;
 }
 
+/** Imported contours and cuts use this tool, which the segmentation render
+ * registers itself when a viewport shows contours. */
+const freehandContourToolName = 'PlanarFreehandContourSegmentationTool';
+
+/**
+ * Whether a contour of a segmentation stored under this tool name can be
+ * drawn. As in 5.x, its tool class must be registered with `addTool`, as for
+ * a spline or livewire contour. The freehand contour tool always can.
+ *
+ * @param toolName - The `metadata.toolName` of the contour.
+ */
+export function isContourToolRegistered(toolName: string): boolean {
+  return (
+    toolName === freehandContourToolName || !!state.tools[toolName]?.toolClass
+  );
+}
+
 /**
  * The drawers of the contour tools that the tool group of a viewport does not
  * draw with, so that its annotation render draws each contour once.

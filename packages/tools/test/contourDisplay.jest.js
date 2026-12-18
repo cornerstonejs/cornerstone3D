@@ -18,6 +18,7 @@ import {
   LengthTool,
   PlanarFreehandContourSegmentationTool as Freehand,
   PlanarFreehandROITool as FreehandROI,
+  SplineContourSegmentationTool,
   ToolGroupManager,
 } from '../src';
 import { observe, unobserve } from '../src/display/mounted';
@@ -999,5 +1000,59 @@ describe('a contour segmentation looks as the display styles say, whatever its t
       displayOnePointAsCrosshairs: true,
     });
     expect(draw(FreehandROI.toolName, roi)).toHaveLength(3);
+  });
+
+  it('says a contour does not draw when its tool was never registered', () => {
+    const view = context.forViewport(viewport);
+    const contour = (annotationUID, toolName) => {
+      const item = {
+        annotationUID,
+        metadata: {
+          toolName,
+          FrameOfReferenceUID: 'frame',
+          displaySetId: 'series',
+          dimensionGroupNumber: 10,
+          viewPlaneNormal: [0, 0, 1],
+        },
+        data: {
+          segmentation: { ...from },
+          handles: { points: [] },
+          contour: {
+            closed: true,
+            polyline: [
+              [0, 0, 5],
+              [20, 0, 5],
+              [20, 20, 5],
+              [0, 20, 5],
+            ],
+          },
+        },
+      };
+      expect(addAnnotation(item)).toBe(annotationUID);
+      return { annotationUID };
+    };
+    const spline = contour('spline', 'SplineContourSegmentationTool');
+    expect(view.inspect(spline)).toMatchObject({
+      visible: true,
+      wouldDraw: false,
+      reason: 'tool',
+    });
+    addTool(SplineContourSegmentationTool);
+    try {
+      expect(view.inspect(spline)).toMatchObject({ wouldDraw: true });
+      expect(view.inspect(spline).reason).toBeUndefined();
+    } finally {
+      removeTool(SplineContourSegmentationTool);
+    }
+    // The segmentation registers the freehand contour tool by itself, for
+    // imported contours and cuts.
+    removeTool(Freehand);
+    const imported = contour('imported', Freehand.toolName);
+    expect(view.inspect(imported)).toMatchObject({ wouldDraw: true });
+    expect(view.inspect(imported).reason).toBeUndefined();
+    addTool(Freehand);
+    // The rows of the segmentation and its segments stay drawn.
+    expect(view.inspect(next)).toMatchObject({ wouldDraw: true });
+    expect(view.inspect(from)).toMatchObject({ wouldDraw: true });
   });
 });

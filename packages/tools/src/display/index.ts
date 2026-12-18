@@ -38,6 +38,7 @@ import {
   snapshot,
 } from './settings';
 import getToolGroupForViewport from '../store/ToolGroupManager/getToolGroupForViewport';
+import { isContourToolRegistered } from '../tools/displayTools/Contour/contourDrawers';
 import {
   unobserve,
   mountedViews,
@@ -165,7 +166,8 @@ function subscribe(
 
 /** A panel and a single-target query use the same decisions. Resolve the
  * camera, reference check and tool group once for the entire panel. The tool
- * group decides only for annotations that are not contours of a segmentation. */
+ * group decides only for annotations that are not contours of a segmentation.
+ * A contour of a segmentation needs only its tool class registered. */
 function inspectEntries(
   viewport: Viewport,
   entries: Iterable<Entry>,
@@ -185,16 +187,16 @@ function inspectEntries(
     const annotation =
       entry.target.annotationUID && (entry.data() as Annotation);
     // A segmentation draws its contours in every viewport, as it draws its
-    // labelmap or surface. Any other annotation needs its tool in the tool
-    // group of the viewport, in a mode that draws.
-    if (
-      mounted &&
-      row.visible &&
-      annotation &&
-      !annotation.data?.segmentation
-    ) {
-      const mode = group?.getToolOptions(annotation.metadata.toolName)?.mode;
-      if (!mode || mode === 'Disabled') {
+    // labelmap or surface, once their tool is registered. Any other
+    // annotation needs its tool in the tool group of the viewport, in a mode
+    // that draws.
+    if (mounted && row.visible && annotation) {
+      const { toolName } = annotation.metadata;
+      const mode = group?.getToolOptions(toolName)?.mode;
+      const drawn = annotation.data?.segmentation
+        ? isContourToolRegistered(toolName)
+        : !!mode && mode !== 'Disabled';
+      if (!drawn) {
         row.wouldDraw = false;
         row.reason = 'tool';
       }

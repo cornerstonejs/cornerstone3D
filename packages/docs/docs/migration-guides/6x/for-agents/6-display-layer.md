@@ -530,6 +530,16 @@ the scope. A tool group adds only editing: Cornerstone adds
 of a pane that shows contours, so that the contours can be selected and
 edited there.
 
+A contour is drawn by the class of its tool, `metadata.toolName`. That
+class must be registered with `addTool`, as in 5.x, or the contour draws
+nowhere and `inspect()` answers `wouldDraw: false, reason: 'tool'` for it.
+Register `SplineContourSegmentationTool` and
+`LivewireContourSegmentationTool`, or call the tool group's
+`addToolInstance` for a name of yours, before you restore contours drawn
+with them. Imported RTSTRUCT contours, cuts and contours converted from a
+labelmap or a surface use `PlanarFreehandContourSegmentationTool`, which
+Cornerstone registers itself.
+
 ```ts
 // At startup, before any viewport. Each type without a value draws 'source'.
 initTools({
@@ -772,12 +782,16 @@ the current slice as well.
 | Collection omitted from this pane | false      | true  | false     | false       | `collection`     |
 | Wrong phase                       | false      | true  | false     | false       | `scope`          |
 | Length tool not drawing here      | true       | true  | true      | false       | `tool`           |
+| Spline contour, tool not added    | true       | true  | true      | false       | `tool`           |
 
 Each row assumes the other conditions pass. `wouldDraw` is a display
 decision. Wait for a render event when you need completed pixels.
 `tool` means that the pane's tool group lacks the annotation's tool or
-holds it `Disabled`. A segmentation, its segments and its contours never
-get it: they draw in every pane, as labelmaps and surfaces do.
+holds it `Disabled`. A segmentation, its segments and its contours draw
+in every pane, as labelmaps and surfaces do, whatever the tool group
+holds. A contour of a segmentation gets `tool` only when the class of its
+tool was never registered with `addTool`: then it draws nowhere. The rows
+of its segmentation and segment do not check the tools of their contours.
 Use the selected target and the actual action for button states.
 
 ```ts
