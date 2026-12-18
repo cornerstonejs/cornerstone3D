@@ -57,6 +57,12 @@ jest.mock('./segmentationEventManager', () => ({
   addDefaultSegmentationListener: jest.fn(),
 }));
 
+jest.mock('../annotation/AnnotationRenderingEngine', () => ({
+  annotationRenderingEngine: {
+    afterNextRender: jest.fn(),
+  },
+}));
+
 jest.mock(
   '../../tools/annotation/PlanarFreehandContourSegmentationTool',
   () => ({
@@ -67,7 +73,12 @@ jest.mock(
   })
 );
 
-import { getEnabledElementByViewportId } from '@cornerstonejs/core';
+import {
+  getEnabledElementByViewportId,
+  triggerEvent,
+} from '@cornerstonejs/core';
+import { annotationRenderingEngine } from '../annotation/AnnotationRenderingEngine';
+import { Events } from '../../enums';
 import { getSegmentation } from './getSegmentation';
 import { getSegmentationRepresentations } from './getSegmentationRepresentation';
 import { getSegmentationRepresentationDisplay } from './SegmentationRepresentationDisplayRegistry';
@@ -140,6 +151,61 @@ describe('SegmentationRenderingEngine', () => {
     await flushMacrotask();
 
     expect(viewport.render).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires SEGMENTATION_RENDERED for a contour after the annotation render that draws it, once', async () => {
+    const element = document.createElement('div');
+    const imageRendered = () =>
+      element.dispatchEvent(
+        new CustomEvent('IMAGE_RENDERED', {
+          detail: { element, viewportId: 'order' },
+        })
+      );
+    const viewport = {
+      id: 'order',
+      renderingEngineId: 'engine',
+      element,
+      render: jest.fn(imageRendered),
+    };
+    getEnabledElementByViewportIdMock.mockReturnValue({ viewport });
+    getSegmentationRepresentationsMock.mockReturnValue([
+      { segmentationId: 'outline', type: 'Contour' },
+      { segmentationId: 'mask', type: 'Labelmap' },
+    ]);
+    getSegmentationMock.mockReturnValue({
+      representationData: { Contour: {}, Labelmap: {} },
+    });
+    getSegmentationRepresentationDisplayMock.mockReturnValue({
+      render: jest.fn(),
+    });
+    const afterNextRender =
+      annotationRenderingEngine.afterNextRender as jest.Mock;
+    const fired = () =>
+      (triggerEvent as jest.Mock).mock.calls
+        .filter(([, name]) => name === Events.SEGMENTATION_RENDERED)
+        .map(([, , detail]) => [detail.segmentationId, detail.type]);
+
+    segmentationRenderingEngine._triggerRender('order');
+    await flushPromises();
+    await flushMacrotask();
+
+    // The labelmap is on screen with the image; the contours are drawn by the
+    // annotation render that the image render requests.
+    expect(viewport.render).toHaveBeenCalledTimes(1);
+    expect(fired()).toEqual([['mask', 'Labelmap']]);
+    expect(afterNextRender).toHaveBeenCalledTimes(1);
+    const [[target, contoursDrawn]] = afterNextRender.mock.calls;
+    expect(target).toBe(element);
+    contoursDrawn();
+    expect(fired()).toEqual([
+      ['mask', 'Labelmap'],
+      ['outline', 'Contour'],
+    ]);
+
+    // A later image render of the same segmentation render fires nothing.
+    imageRendered();
+    expect(fired()).toHaveLength(2);
+    expect(afterNextRender).toHaveBeenCalledTimes(1);
   });
 
   it('recovers the next frame after a synchronous display failure', async () => {

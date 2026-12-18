@@ -21,6 +21,7 @@ import { state } from '../../store/state';
 import PlanarFreehandContourSegmentationTool from '../../tools/annotation/PlanarFreehandContourSegmentationTool';
 import { getToolGroupForViewport } from '../../store/ToolGroupManager';
 import { addDefaultSegmentationListener } from './segmentationEventManager';
+import { annotationRenderingEngine } from '../annotation/AnnotationRenderingEngine';
 import { getSegmentationRepresentationDisplay } from './SegmentationRepresentationDisplayRegistry';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -220,19 +221,33 @@ class SegmentationRenderingEngine {
           onSegmentationRender as EventListener
         );
 
-        if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
-        segmentationDetails.forEach((detail) => {
-          const eventDetail: SegmentationRenderedEventDetail = {
-            viewportId,
-            renderingEngineId: viewport.renderingEngineId,
-            segmentationId: detail.segmentationId,
-            type: detail.type,
-          };
+        function announce(details: typeof segmentationDetails) {
+          if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
+          details.forEach((detail) => {
+            const eventDetail: SegmentationRenderedEventDetail = {
+              viewportId,
+              renderingEngineId: viewport.renderingEngineId,
+              segmentationId: detail.segmentationId,
+              type: detail.type,
+            };
 
-          triggerEvent(eventTarget, csToolsEvents.SEGMENTATION_RENDERED, {
-            ...eventDetail,
+            triggerEvent(eventTarget, csToolsEvents.SEGMENTATION_RENDERED, {
+              ...eventDetail,
+            });
           });
-        });
+        }
+
+        if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
+        const isContour = (detail: (typeof segmentationDetails)[number]) =>
+          detail.type === SegmentationRepresentations.Contour;
+        announce(segmentationDetails.filter((detail) => !isContour(detail)));
+        // The annotation render that this image render requests draws the
+        // contours. Their event waits for it, so they are on screen then.
+        const contours = segmentationDetails.filter(isContour);
+        if (contours.length)
+          annotationRenderingEngine.afterNextRender(element, () =>
+            announce(contours)
+          );
       }
 
       // For all viewports, trigger a re-render

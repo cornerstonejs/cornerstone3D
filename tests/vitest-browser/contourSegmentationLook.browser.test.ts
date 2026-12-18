@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from 'vitest';
-import { utilities, type Types } from '@cornerstonejs/core';
+import { eventTarget, utilities, type Types } from '@cornerstonejs/core';
 import {
   annotation,
   context,
+  destroy,
   Enums,
+  init,
   LivewireContourSegmentationTool,
   PlanarFreehandContourSegmentationTool,
   PlanarFreehandROITool,
@@ -12,7 +14,11 @@ import {
   utilities as toolsUtilities,
   type Types as ToolTypes,
 } from '@cornerstonejs/tools';
-import { setupTools, type PlanarViewportContext } from './harness';
+import {
+  createPlanarViewport,
+  setupTools,
+  type PlanarViewportContext,
+} from './harness';
 
 // A segmentation drawn as contours takes its look from the display styles
 // only, as a labelmap does. The configuration of a contour tool shapes the
@@ -205,4 +211,49 @@ test('a spline or livewire contour of a segmentation draws no control polygon an
   annotation.state.getAnnotation('spline').highlighted = false;
   toolsUtilities.triggerAnnotationRender(element);
   await expect.poll(() => svgNodes(element, 'polyline')).toBe(0);
+});
+
+test('SEGMENTATION_RENDERED of a contour fires when its contours are drawn', async () => {
+  init();
+  const ctx = await createPlanarViewport({ width: 256, height: 256 });
+  cleanups.push(() => {
+    ctx.cleanup();
+    destroy();
+  });
+  const { element, viewport } = ctx;
+  // The paths on screen at each event of a contour, by segmentation.
+  const pathsAtEvent: Record<string, number[]> = {};
+  const listener = (event: Event) => {
+    const { detail } =
+      event as ToolTypes.EventTypes.SegmentationRenderedEventType;
+    if (detail.viewportId !== viewport.id || detail.type !== Contour) return;
+    (pathsAtEvent[detail.segmentationId] ??= []).push(
+      svgNodes(element, 'path')
+    );
+  };
+  eventTarget.addEventListener(
+    Enums.Events.SEGMENTATION_RENDERED,
+    listener as EventListener
+  );
+  cleanups.push(() =>
+    eventTarget.removeEventListener(
+      Enums.Events.SEGMENTATION_RENDERED,
+      listener as EventListener
+    )
+  );
+
+  addSegmentation(ctx, 'outline');
+  addOutline(ctx, 'outline-1', Freehand.toolName, ring(ctx), {
+    segmentation: { segmentationId: 'outline', segmentIndex: 1 },
+  });
+  await expect.poll(() => pathsAtEvent.outline?.length).toBeGreaterThan(0);
+  expect(pathsAtEvent.outline).toEqual(pathsAtEvent.outline.map(() => 1));
+
+  // A second segmentation: each of its events comes with both contours drawn.
+  addSegmentation(ctx, 'corner');
+  addOutline(ctx, 'corner-1', Freehand.toolName, ring(ctx, CORNER), {
+    segmentation: { segmentationId: 'corner', segmentIndex: 1 },
+  });
+  await expect.poll(() => pathsAtEvent.corner?.length).toBeGreaterThan(0);
+  expect(pathsAtEvent.corner).toEqual(pathsAtEvent.corner.map(() => 2));
 });

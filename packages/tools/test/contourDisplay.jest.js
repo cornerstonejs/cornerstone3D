@@ -1056,3 +1056,55 @@ describe('a contour segmentation looks as the display styles say, whatever its t
     expect(view.inspect(from)).toMatchObject({ wouldDraw: true });
   });
 });
+it('calls back once after the next annotation render of a viewport, which draws its contours', () => {
+  const {
+    annotationRenderingEngine: engine,
+  } = require('../src/stateManagement/annotation/AnnotationRenderingEngine');
+  const order = [];
+  const draw = jest
+    .spyOn(engine, '_triggerRender')
+    .mockImplementation(() => order.push('draw'));
+  const report = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const { element } = viewport;
+  engine.addViewportElement(viewport.id, element);
+  try {
+    engine.afterNextRender(element, () => order.push('after'));
+    expect(order).toEqual([]);
+    engine._renderFlaggedViewports();
+    expect(order).toEqual(['draw', 'after']);
+    engine.renderViewport(element);
+    engine._renderFlaggedViewports();
+    expect(order).toEqual(['draw', 'after', 'draw']);
+
+    // A callback added during a draw waits for the next draw.
+    order.length = 0;
+    draw.mockImplementationOnce(() => {
+      order.push('draw');
+      engine.afterNextRender(element, () => order.push('next'));
+    });
+    engine.afterNextRender(element, () => order.push('after'));
+    engine._renderFlaggedViewports();
+    expect(order).toEqual(['draw', 'after']);
+    engine._renderFlaggedViewports();
+    expect(order).toEqual(['draw', 'after', 'draw', 'next']);
+
+    // A failed draw still calls back.
+    order.length = 0;
+    draw.mockImplementationOnce(() => {
+      throw new Error('broken tool');
+    });
+    engine.afterNextRender(element, () => order.push('after'));
+    engine._renderFlaggedViewports();
+    expect(order).toEqual(['after']);
+
+    // An element that the engine does not draw gets the call at once.
+    engine.afterNextRender(document.createElement('div'), () =>
+      order.push('elsewhere')
+    );
+    expect(order).toEqual(['after', 'elsewhere']);
+  } finally {
+    engine.removeViewportElement(viewport.id, element);
+    draw.mockRestore();
+    report.mockRestore();
+  }
+});

@@ -30,6 +30,7 @@ const { Active, Passive, Enabled } = ToolModes;
 class AnnotationRenderingEngine {
   public hasBeenDestroyed: boolean;
   private _needsRender: Set<HTMLDivElement> = new Set();
+  private _afterRender = new Map<HTMLDivElement, Array<() => void>>();
   private _animationFrameSet = false;
   private _animationFrameHandle: number | null = null;
   private _viewportElements: Set<HTMLDivElement>;
@@ -58,6 +59,7 @@ class AnnotationRenderingEngine {
 
     // delete element from needsRender if element exist
     this._needsRender.delete(element);
+    this._afterRender.delete(element);
 
     if (!this._needsRender.size) this._reset();
   }
@@ -69,6 +71,26 @@ class AnnotationRenderingEngine {
    * @param element - The element to render.
    */
   public renderViewport(element: HTMLDivElement): void {
+    this._setViewportsToBeRenderedNextFrame([element]);
+  }
+
+  /**
+   * Requests a render of the element and calls `callback` once that render
+   * has drawn, also when it fails. This render draws the contours of
+   * segmentations, so their render event waits for it. An element that this
+   * engine does not draw gets the call at once.
+   *
+   * @param element - The element of the viewport.
+   * @param callback - Called once, after the draw.
+   */
+  public afterNextRender(element: HTMLDivElement, callback: () => void): void {
+    if (!this._viewportElements.has(element)) {
+      callback();
+      return;
+    }
+    const callbacks = this._afterRender.get(element) ?? [];
+    callbacks.push(callback);
+    this._afterRender.set(element, callbacks);
     this._setViewportsToBeRenderedNextFrame([element]);
   }
 
@@ -95,10 +117,24 @@ class AnnotationRenderingEngine {
           !this._viewportElements.has(element)
         )
           continue;
+        // Taken before the draw: a callback added during it waits for the
+        // next render.
+        const callbacks = this._afterRender.get(element);
+        this._afterRender.delete(element);
         try {
           this._triggerRender(element);
         } catch (error) {
           console.error('Cornerstone annotation render failed', error);
+        }
+        for (const callback of callbacks ?? []) {
+          try {
+            callback();
+          } catch (error) {
+            console.error(
+              'Cornerstone annotation render callback failed',
+              error
+            );
+          }
         }
       }
     } finally {

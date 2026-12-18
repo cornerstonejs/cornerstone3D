@@ -4355,8 +4355,12 @@ viewport.getDisplaySetAppearance();
   on the core `eventTarget` can report an optional `target`,
   `viewportId` and `renderingEngineId`. It can cover more than one
   item. `SEGMENTATION_RENDERED` reports `segmentationId`, `viewportId`,
-  `type` and optionally `renderingEngineId` after rendering. A later
-  frame can still add cuts for another plane. See
+  `type` and optionally `renderingEngineId` after rendering: for a labelmap
+  or a surface when the image has rendered, for a Contour representation
+  once the annotation render has drawn the contours of that render, so
+  they are on screen. In 5.x it fired for contours too when the image had
+  rendered, before the annotation render drew them. A later frame can still
+  add cuts for another plane. See
   [event handling and projected contours](./7-display-migration.md#work-with-projected-contours).
 - **A contour of a contour set has the plane of its points.** The Contour
   representation makes an annotation for each contour of a contour set
@@ -4428,8 +4432,9 @@ viewport.getDisplaySetAppearance();
     `segmentation.getContourCutsState(viewport, segmentationId)`
     gives `'pending'` or `'complete'` at any time, so a caller that
     subscribes late asks it first. `SEGMENTATION_RENDERED`
-    fires before the cuts, as before, and `ANNOTATION_RENDERED` after each
-    batch of them, with nothing that marks the last.
+    fires once the contours of its render are drawn, which can be before
+    the cuts, as before, and `ANNOTATION_RENDERED` after each batch of them,
+    with nothing that marks the last.
 
   [Observe completion](./7-display-migration.md#work-with-projected-contours)
   on the actual viewport. When the viewport goes away, unsubscribe.
