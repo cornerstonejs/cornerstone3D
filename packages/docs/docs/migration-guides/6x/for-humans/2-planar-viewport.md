@@ -156,9 +156,9 @@ Mobile rendering is checked at three levels:
 
 - **Browser emulation, on every pull request that touches rendering:**
   Chromium phone (2 viewports) and tablet (4 viewports) touch layouts.
-- **Simulators and emulator, when the repository turns them on:** iPhone 16
-  and iPad Pro 11-inch (M5) simulators with Safari; Android emulator (API 36,
-  Pixel 9 profile) with Chrome.
+- **Simulators and emulator, when a maintainer starts the full run:** iPhone
+  16 and iPad Pro 11-inch (M5) simulators with Safari; Android emulator (API
+  36, Pixel 9 profile) with Chrome.
 - **Real phones and tablets on BrowserStack, when a maintainer starts them:**
   iPhone 16 and iPad Pro with Safari; Pixel 9, Galaxy S24, Galaxy M32, and
   Pixel 6 with Chrome.
