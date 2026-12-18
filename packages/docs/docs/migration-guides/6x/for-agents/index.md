@@ -8,7 +8,8 @@ summary: Run all eight codemods on a 5.x application, resolve review and manual 
 
 Upgrade one Cornerstone3D 5.x application to 6.0. Preserve its workflows,
 including stored measurements, segmentation edits and exports. Use the
-[illustrated overview](../for-humans/index.md) to discuss any changes to those workflows.
+[guide for humans](../for-humans/index.md) to discuss any changes to those workflows.
+A coding agent can read this guide as [plain Markdown](pathname:///docs/llm/migration-guides/6x/for-agents/index.md).
 
 ## Record a 5.x baseline
 
@@ -39,17 +40,16 @@ Substitute your actual source roots for `src`, such as `apps/viewer/src packages
 Keep reports outside those roots. Omit `--steps` so the installed runner runs
 the complete workflow in this order.
 
-1. `settings`
-2. `viewport-types`
-3. `classes-and-types`
-4. `events`
-5. `display-sets`
-6. `viewport-members`
-7. `tools`
-8. `api-names`
+1. `settings` removes obsolete switches and translates CPU settings.
+2. `viewport-types` maps stack and orthographic inputs to `PLANAR`.
+3. `classes-and-types` updates class names and TypeScript types.
+4. `events` updates event names and types and flags listeners to review.
+5. `display-sets` converts supported data loading calls to registrations and mounts.
+6. `viewport-members` updates calls for navigation, framing and image appearance.
+7. `tools` moves supported imports and reports removed helpers.
+8. `api-names` handles remaining names and flags display and editing decisions.
 
-These are step names inside **one package**. The [index](../index.md#what-runs-in-order)
-explains the order. The [coverage table](./3-api-map.md#what-the-codemods-handle)
+These are step names inside **one package**. The [coverage table](./3-api-map.md#what-the-codemods-handle)
 shows what each step can change and what to verify. Use the API map to
 answer questions from the report. Do not apply each row as another edit.
 

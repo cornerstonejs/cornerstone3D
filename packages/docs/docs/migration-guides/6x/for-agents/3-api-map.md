@@ -621,7 +621,7 @@ class.
 
 The 5.x generic viewports were opt-in. Applications that enabled them
 should check the additional names below. The `api-names` step runs at the
-end of the [full codemod sequence](../index.md#what-runs-in-order). It
+end of the [full codemod sequence](./index.md#preview-all-eight-codemods). It
 reports references that require application-specific decisions.
 
 ### Display set names

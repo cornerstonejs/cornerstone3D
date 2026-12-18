@@ -112,7 +112,7 @@ smallest to start with.
 
 ### The codemod
 
-The [migration index](../index.md#run-the-codemods) lists the full sequence.
+The [agent guide](./index.md#preview-all-eight-codemods) lists the full sequence.
 Install `@cornerstonejs/codemods` in the application, then use the same
 `cornerstone-migrate` executable for the dry run and the actual edits.
 Keep the package lock and both reports. Follow the

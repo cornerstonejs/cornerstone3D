@@ -33,7 +33,7 @@ const read = (path) => readFileSync(path, 'utf8');
 const viewer = (name) =>
   fileURLToPath(new URL('./viewer/' + name + '.ts', import.meta.url));
 
-test('the migration index and agent guide run the full workflow in order', () => {
+test('the API map and the agent guide run the full workflow in order', () => {
   const steps = workflowSteps();
   const guide = new URL(
     '../../docs/docs/migration-guides/6x/',
@@ -51,25 +51,24 @@ test('the migration index and agent guide run the full workflow in order', () =>
     'The API map must explain each step in execution order'
   );
 
-  for (const page of ['index.md', 'for-agents/index.md']) {
-    const text = read(new URL(page, guide));
-    const listed = Array.from(
-      text.matchAll(/^\d+\. `([\w-]+)`/gm),
-      (match) => match[1]
-    );
-    assert.deepEqual(listed, steps, page);
+  // The landing page only links the two guides; the agent guide runs the steps.
+  const text = read(new URL('for-agents/index.md', guide));
+  const listed = Array.from(
+    text.matchAll(/^\d+\. `([\w-]+)`/gm),
+    (match) => match[1]
+  );
+  assert.deepEqual(listed, steps);
 
-    const commands = text
-      .split('\n')
-      .filter((line) =>
-        line.startsWith('./node_modules/.bin/cornerstone-migrate ')
-      );
-    assert.equal(commands.length, 2, page);
-    assert.match(commands[0], / --dry-run\b/, page);
-    assert.doesNotMatch(commands[1], / --dry-run\b/, page);
-    for (const command of commands) {
-      assert.doesNotMatch(command, / --steps\b/, page);
-    }
+  const commands = text
+    .split('\n')
+    .filter((line) =>
+      line.startsWith('./node_modules/.bin/cornerstone-migrate ')
+    );
+  assert.equal(commands.length, 2);
+  assert.match(commands[0], / --dry-run\b/);
+  assert.doesNotMatch(commands[1], / --dry-run\b/);
+  for (const command of commands) {
+    assert.doesNotMatch(command, / --steps\b/);
   }
 });
 
