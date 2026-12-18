@@ -46,7 +46,7 @@ export async function createEmptySegmentation(state) {
   }
 }
 
-export async function createSegmentation({ state, labelMapImages }) {
+export async function createSegmentation({ state, labelMapImages, segments }) {
   const { segmentationId } = state;
 
   const imageIds = labelMapImages?.flat().map((image) => image.imageId);
@@ -54,6 +54,7 @@ export async function createSegmentation({ state, labelMapImages }) {
   csToolsSegmentation.addSegmentations([
     {
       segmentationId,
+      segments,
       representation: {
         type: cornerstoneTools.Enums.SegmentationRepresentations.Labelmap,
         data: {
@@ -122,7 +123,7 @@ export async function loadSegmentationFromImageId(segImageId: string, state) {
         )
       : [segImageId];
 
-  const { labelMapImages } =
+  const { labelMapImages, segMetadata } =
     await Cornerstone3D.Segmentation.createFromDicomSegImageId(
       referenceImageIds,
       segImageId,
@@ -132,7 +133,20 @@ export async function loadSegmentationFromImageId(segImageId: string, state) {
       }
     );
 
-  await createSegmentation({ state, labelMapImages });
+  // Keep the SEG's own segments: their labels and colors.
+  const segments = {};
+  for (const segment of segMetadata.data) {
+    if (!(segment?.SegmentNumber > 0)) {
+      continue;
+    }
+    const lab = segment.RecommendedDisplayCIELabValue;
+    segments[segment.SegmentNumber] = {
+      label: segment.SegmentLabel,
+      ...(lab && { color: dcmjs.data.Colors.dicomlab2RGB8(lab) }),
+    };
+  }
+
+  await createSegmentation({ state, labelMapImages, segments });
 }
 
 export async function exportSegmentation(state) {
@@ -186,11 +200,12 @@ export async function exportSegmentation(state) {
     labelmaps2D,
   };
 
+  // The color is the one each segment is drawn with: its display color if
+  // one was set, else its own color, else the default palette color.
+  const mask = csToolsSegmentation.get(segmentationId);
   labelmap3D.segmentsOnLabelmap.forEach((segmentIndex) => {
-    const color =
-      cornerstoneTools.segmentation.state.getSegmentation(segmentationId)
-        ?.segments[segmentIndex]?.color ??
-      cornerstoneTools.display.defaultSegmentColor(segmentIndex);
+    const segment = mask.segment(segmentIndex);
+    const color = segment.display.getColor();
     const RecommendedDisplayCIELabValue = dcmjs.data.Colors.rgb2DICOMLAB(
       color.slice(0, 3).map((value) => value / 255)
     ).map((value) => Math.round(value));

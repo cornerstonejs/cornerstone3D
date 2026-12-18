@@ -112,19 +112,24 @@ addButtonToToolbar({
 
     const images = volume.getCornerstoneImages();
 
+    // The adapter reads the labelmap as one array of labels.
+    const { dimensions, voxelManager } = segmentationVolume;
+    const scalarData = voxelManager.getCompleteScalarDataArray();
     const labelmapObj = {
-      ...Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D(
-        segmentationVolume
-      ),
+      ...Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D({
+        scalarData,
+        dimensions,
+      }),
       metadata: [],
     };
 
-    // Supply the segment metadata used by this export.
+    // Supply the segment metadata used by this export. The color is the one
+    // the segment is drawn with: its display color if one was set, else its
+    // own color, else the default palette color.
+    const mask = segmentation.get(segmentationId);
     labelmapObj.segmentsOnLabelmap.forEach((segmentIndex) => {
-      const color =
-        cornerstoneTools.segmentation.state.getSegmentation(segmentationId)
-          ?.segments[segmentIndex]?.color ??
-        cornerstoneTools.display.defaultSegmentColor(segmentIndex);
+      const segment = mask.segment(segmentIndex);
+      const color = segment.display.getColor();
 
       const segmentMetadata = generateMockMetadata(segmentIndex, color);
       labelmapObj.metadata[segmentIndex] = segmentMetadata;
@@ -151,7 +156,7 @@ function createMockEllipsoidSegmentation(
   center,
   labels = [1, 2]
 ) {
-  const { dimensions, scalarData } = segmentationVolume;
+  const { dimensions, voxelManager } = segmentationVolume;
 
   const centerToUse =
     center === 'center'
@@ -169,9 +174,9 @@ function createMockEllipsoidSegmentation(
             (z - centerToUse[2]) * (z - centerToUse[2])
         );
         if (distanceFromCenter < innerRadius) {
-          scalarData[voxelIndex] = labels[0];
+          voxelManager.setAtIndex(voxelIndex, labels[0]);
         } else if (distanceFromCenter < outerRadius) {
-          scalarData[voxelIndex] = labels[1];
+          voxelManager.setAtIndex(voxelIndex, labels[1]);
         }
 
         voxelIndex++;
@@ -189,10 +194,15 @@ async function addSegmentationsToState() {
     }
   );
 
-  // Add the segmentations to state
+  // Add the segmentations to state. The mock data below writes labels 1
+  // and 2, so declare both segments, with the names the SEG gives them.
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: {
+        1: { label: 'Tissue 1' },
+        2: { label: 'Tissue 2' },
+      },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,

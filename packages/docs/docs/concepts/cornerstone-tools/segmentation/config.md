@@ -48,13 +48,18 @@ scope. Temporary highlights stay out of `getStyle()` and saved layouts.
 
 Use `local.getColor()` for the effective swatch and
 `display.defaultSegmentColor(2)` for the fallback at index 2.
-A display override leaves export and Undo alone. To change the color in
-a saved SEG, update the data.
+A display override is not data: Undo does not record it. An export that
+reads `segment.display.getColor()` writes the shared display color if one
+is set, else the stored color, else the palette color. A color set for
+one viewport is not part of it. To change the stored color, update the
+data.
 
 ```ts
 const target = { segmentationId: 'liver', segmentIndex: 2 };
 const changed = segmentation.updateSegment(
-  target, { color: [38, 219, 180] }, { viewport, recordHistory: true }
+  target,
+  { color: [38, 219, 180] },
+  { viewport, recordHistory: true }
 );
 if (changed) local.resetStyle('color');
 ```
