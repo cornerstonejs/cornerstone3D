@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -90,12 +89,11 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
     return;
   }
 
-  const { flipHorizontal = false, flipVertical = false } =
-    viewport.getViewState();
-  const { rotation = 0 } =
-    viewportProjection.getFraming(viewport, {
-      selector: { rotation: true },
-    }) ?? {};
+  const {
+    rotation = 0,
+    flipHorizontal = false,
+    flipVertical = false,
+  } = viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -187,18 +185,9 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { rotation = 0 } =
-      viewportProjection.getFraming(viewport, {
-        selector: { rotation: true },
-      }) ?? {};
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: rotation + 90,
-    });
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation: rotation + 90 });
     viewport.render();
   },
 });

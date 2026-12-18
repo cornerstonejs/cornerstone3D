@@ -7,7 +7,6 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -697,13 +696,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
   toolGroupVRT.addViewport(viewportId4, renderingEngineId);
 
   viewport.resetViewState();
-  const zoomedViewState = viewportProjection.withFraming(viewport, {
-    zoom: 1.2,
-  });
-
-  if (zoomedViewState) {
-    viewport.setViewState(zoomedViewState);
-  }
+  viewport.setViewFraming({ zoom: 1.2 });
 
   // Force VTK pipeline to size and render (workaround for volume not showing until interaction)
   renderingEngine.resize(true, true);

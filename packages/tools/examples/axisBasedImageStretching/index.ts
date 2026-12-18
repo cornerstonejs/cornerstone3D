@@ -8,7 +8,6 @@ import {
   getRenderingEngine,
   getEffectiveRenderBackend,
   setRenderBackend,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -266,9 +265,7 @@ const applyAspectRatio = (vp: PlanarViewport, aspect: Types.Point2) => {
   if (isFitViewportAfterStretch) {
     vp.setViewState({ scale: [stretch, 1], scaleMode: 'fitAspect' });
   } else {
-    const [scaleX] = viewportProjection.getFraming(vp, {
-      selector: { scale: true },
-    })?.scale ?? [1, 1];
+    const [scaleX] = vp.getViewFraming({ scale: true })?.scale ?? [1, 1];
 
     vp.setViewState({ scale: [scaleX, scaleX / stretch], scaleMode: 'fit' });
   }
@@ -361,12 +358,7 @@ addDropdownToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
     volumeViewportIds.forEach((id) => {
       const vp = renderingEngine.getViewport<PlanarViewport>(id);
-      const viewState = viewportProjection.withFraming(vp, { rotation });
-
-      if (viewState) {
-        vp.setViewState(viewState);
-      }
-
+      vp.setViewFraming({ rotation });
       vp.render();
     });
   },

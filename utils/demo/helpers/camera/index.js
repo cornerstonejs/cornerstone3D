@@ -1,10 +1,10 @@
 import getRandomlyTranslatedAndZoomedCameraProperties from './getRandomlyTranslatedAndZoomedCameraProperties';
-import getRandomZoomAndPanPresentation from './getRandomZoomAndPanPresentation';
+import getRandomZoomAndPanFraming from './getRandomZoomAndPanFraming';
 import createObliqueAngleController from './createObliqueAngleController';
 
 const camera = {
   getRandomlyTranslatedAndZoomedCameraProperties,
-  getRandomZoomAndPanPresentation,
+  getRandomZoomAndPanFraming,
   createObliqueAngleController,
 };
 

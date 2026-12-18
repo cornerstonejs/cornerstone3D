@@ -4,7 +4,6 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -146,15 +145,10 @@ addButtonToToolbar({
     // defaults for this demo. Note that changes could be relative instead.
     viewport.resetViewState();
 
-    const presentation = cameraHelpers.getRandomZoomAndPanPresentation(
-      viewport,
-      50
-    );
-    const viewState =
-      presentation && viewportProjection.withFraming(viewport, presentation);
+    const framing = cameraHelpers.getRandomZoomAndPanFraming(viewport, 50);
 
-    if (viewState) {
-      viewport.setViewState(viewState);
+    if (framing) {
+      viewport.setViewFraming(framing);
     }
     viewport.render();
   },
@@ -170,13 +164,7 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Apply the rotation to the camera of the viewport
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: Math.random() * 360,
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
+    viewport.setViewFraming({ rotation: Math.random() * 360 });
     viewport.render();
   },
 });

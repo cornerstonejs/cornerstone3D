@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -29,24 +28,6 @@ type DisplayAreaSize = number | [number, number];
 
 let viewport: PlanarViewport;
 let displayArea: Types.ViewFraming | 'none' = 'none';
-
-/**
- * Applies portable presentation edits through projection, then mutates the
- * Planar view state explicitly.
- */
-function applyPlanarProjectionPresentation(
-  viewport: PlanarViewport,
-  presentation: Types.ViewFraming
-): void {
-  const nextViewState = viewportProjection.withFraming<
-    Parameters<PlanarViewport['setViewState']>[0],
-    Types.ViewFraming
-  >(viewport, presentation);
-
-  if (nextViewState) {
-    viewport.setViewState(nextViewState);
-  }
-}
 
 setTitleAndDescription(
   'Stack Position Next',
@@ -166,7 +147,7 @@ addDropdownToToolbar({
     }
 
     displayArea = selectedDisplayArea;
-    applyPlanarProjectionPresentation(viewport, selectedDisplayArea);
+    viewport.setViewFraming(selectedDisplayArea);
     viewport.render();
   },
 });

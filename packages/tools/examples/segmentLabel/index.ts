@@ -1,10 +1,5 @@
 import type { PlanarViewport } from '@cornerstonejs/core';
-import {
-  Enums,
-  RenderingEngine,
-  imageLoader,
-  viewportProjection,
-} from '@cornerstonejs/core';
+import { Enums, RenderingEngine, imageLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -486,13 +481,7 @@ async function _handleStackViewports(stackImageIds: string[]) {
 
   setTimeout(() => {
     [viewport1, viewport3].forEach((viewport) => {
-      const viewState = viewportProjection.withFraming(viewport, {
-        zoom: 5,
-      });
-
-      if (viewState) {
-        viewport.setViewState(viewState);
-      }
+      viewport.setViewFraming({ zoom: 5 });
     });
     renderingEngine.render();
   }, 100);

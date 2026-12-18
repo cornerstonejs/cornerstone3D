@@ -4,7 +4,6 @@ import {
   Enums,
   getRenderingEngine,
   volumeLoader,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -74,11 +73,8 @@ element.addEventListener(Events.CAMERA_MODIFIED, () => {
     return;
   }
 
-  const { flipHorizontal = false } = viewport.getViewState();
-  const { rotation = 0 } =
-    viewportProjection.getFraming(viewport, {
-      selector: { rotation: true },
-    }) ?? {};
+  const { rotation = 0, flipHorizontal = false } =
+    viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -170,14 +166,7 @@ addDropdownToToolbar({
 
     viewport.setViewState({ displayArea: area });
     viewport.setViewState({ flipHorizontal });
-
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation,
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
+    viewport.setViewFraming({ rotation });
 
     viewport.render();
   },
@@ -200,17 +189,9 @@ addButtonToToolbar({
   onClick: () => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    const { rotation = 0 } =
-      viewportProjection.getFraming(viewport, {
-        selector: { rotation: true },
-      }) ?? {};
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: rotation + 30,
-    });
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
+    viewport.setViewFraming({ rotation: rotation + 30 });
     viewport.render();
   },
 });

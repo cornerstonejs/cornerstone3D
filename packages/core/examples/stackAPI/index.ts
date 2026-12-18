@@ -248,7 +248,7 @@ addButtonToToolbar({
     // defaults for this demo. Note that changes could be relative instead.
     viewport.resetViewState();
 
-    const framing = cameraHelpers.getRandomZoomAndPanPresentation(viewport, 50);
+    const framing = cameraHelpers.getRandomZoomAndPanFraming(viewport, 50);
 
     if (framing) {
       viewport.setViewFraming(framing);

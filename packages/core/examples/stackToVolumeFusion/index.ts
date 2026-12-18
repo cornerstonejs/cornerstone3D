@@ -3,7 +3,6 @@ import {
   Enums,
   displaySetRegistry,
   imageLoader,
-  viewportProjection,
   type PlanarViewport,
 } from '@cornerstonejs/core';
 import {
@@ -71,11 +70,7 @@ async function run() {
       appearance: ctPresentation(),
     },
   });
-  const framing = viewportProjection.withFraming(viewport, {
-    zoom: 2.4,
-    pan: [-100 / 2.4, -100 / 2.4],
-  });
-  if (framing) viewport.setViewState(framing);
+  viewport.setViewFraming({ zoom: 2.4, pan: [-100 / 2.4, -100 / 2.4] });
   viewport.render();
 
   // Fetch the PET series only on request. It is an overlay on the CT.

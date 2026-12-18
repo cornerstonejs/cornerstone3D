@@ -3,7 +3,6 @@ import {
   getRenderingEngine,
   RenderingEngine,
   Enums,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -51,21 +50,13 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const presentation = viewportProjection.getFraming(viewport, {
-      selector: { zoom: true, pan: true },
-    });
-    const zoom = presentation?.zoom ?? 1;
-    const pan = presentation?.pan ?? [0, 0];
+    const framing = viewport.getViewFraming({ zoom: true, pan: true });
+    const zoom = framing?.zoom ?? 1;
+    const pan = framing?.pan ?? [0, 0];
 
     console.log('Current pan', JSON.stringify([pan[0] * zoom, pan[1] * zoom]));
 
-    const panned = viewportProjection.withFraming(viewport, {
-      pan: [pan[0] + 5 / zoom, pan[1]],
-    });
-
-    if (panned) {
-      viewport.setViewState(panned);
-    }
+    viewport.setViewFraming({ pan: [pan[0] + 5 / zoom, pan[1]] });
 
     viewport.render();
   },
@@ -80,16 +71,9 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const presentation = viewportProjection.getFraming(viewport, {
-      selector: { zoom: true, pan: true },
-    });
-    const zoomed = viewportProjection.withFraming(viewport, {
-      zoom: (presentation?.zoom ?? 1) * 1.05,
-    });
+    const { zoom = 1 } = viewport.getViewFraming({ zoom: true }) ?? {};
 
-    if (zoomed) {
-      viewport.setViewState(zoomed);
-    }
+    viewport.setViewFraming({ zoom: zoom * 1.05 });
 
     viewport.render();
   },

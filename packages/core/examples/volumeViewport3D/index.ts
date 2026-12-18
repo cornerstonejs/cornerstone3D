@@ -4,7 +4,6 @@ import {
   Enums,
   getRenderingEngine,
   RenderingEngine,
-  viewportProjection,
   volumeLoader,
   displaySetRegistry,
 } from '@cornerstonejs/core';
@@ -77,13 +76,7 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
     // Apply the rotation to the camera of the viewport
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: Math.random() * 360,
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
+    viewport.setViewFraming({ rotation: Math.random() * 360 });
     viewport.render();
   },
 });

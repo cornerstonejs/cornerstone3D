@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -96,12 +95,11 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
     return;
   }
 
-  const { flipHorizontal = false, flipVertical = false } =
-    viewport.getViewState();
-  const { rotation = 0 } =
-    viewportProjection.getFraming(viewport, {
-      selector: { rotation: true },
-    }) ?? {};
+  const {
+    rotation = 0,
+    flipHorizontal = false,
+    flipVertical = false,
+  } = viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -266,14 +264,7 @@ addButtonToToolbar({
 
     const rotation = Math.random() * 360;
 
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation,
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation });
     viewport.render();
   },
 });
@@ -287,14 +278,7 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: 0,
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation: 0 });
     viewport.render();
   },
 });
@@ -308,18 +292,9 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { rotation = 0 } =
-      viewportProjection.getFraming(viewport, {
-        selector: { rotation: true },
-      }) ?? {};
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: rotation + 30,
-    });
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation: rotation + 30 });
     viewport.render();
   },
 });

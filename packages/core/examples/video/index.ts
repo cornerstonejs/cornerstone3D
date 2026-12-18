@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  viewportProjection,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -54,10 +53,7 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
     return;
   }
 
-  const { rotation = 0 } =
-    viewportProjection.getFraming(viewport, {
-      selector: { rotation: true },
-    }) ?? {};
+  const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
 });

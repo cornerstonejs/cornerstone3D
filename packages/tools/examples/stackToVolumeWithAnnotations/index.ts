@@ -2,7 +2,6 @@ import {
   RenderingEngine,
   displaySetRegistry,
   Enums,
-  viewportProjection,
   volumeLoader,
   type PlanarViewport,
 } from '@cornerstonejs/core';
@@ -77,7 +76,8 @@ async function run() {
     title: 'Show axial reconstruction',
     onClick: async () => {
       toggle.disabled = true;
-      const framing = viewportProjection.getFraming(viewport);
+      // Keep how the view frames the image when its content changes.
+      const framing = viewport.getViewFraming();
       const initialViewReference = viewport.getViewReference();
       const { AXIAL, ACQUISITION } = Enums.OrientationAxis;
       try {
@@ -89,8 +89,7 @@ async function run() {
             initialViewReference,
           },
         });
-        const state = viewportProjection.withFraming(viewport, framing);
-        if (state) viewport.setViewState(state);
+        if (framing) viewport.setViewFraming(framing);
         viewport.render();
         reconstructed = !reconstructed;
         toggle.textContent = reconstructed

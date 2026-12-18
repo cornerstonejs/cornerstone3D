@@ -5,7 +5,6 @@ import {
   volumeLoader,
   getRenderingEngine,
   getEnabledElement,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -275,14 +274,7 @@ addDropdownToToolbar({
     defaultValue: rotations[0],
   },
   onSelectedValueChange: (value) => {
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: Number(value),
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation: Number(value) });
     viewport.render();
   },
 });
@@ -323,17 +315,12 @@ function resize() {
   const renderingEngine = getRenderingEngine(renderingEngineId);
 
   if (renderingEngine) {
-    const presentations = viewports.map((viewport) =>
-      viewportProjection.getFraming(viewport)
-    );
+    // Keep how each viewport frames its image across the new size.
+    const framings = viewports.map((viewport) => viewport.getViewFraming());
     renderingEngine.resize(true, false);
     viewports.forEach((viewport, idx) => {
-      const viewState =
-        presentations[idx] &&
-        viewportProjection.withFraming(viewport, presentations[idx]);
-
-      if (viewState) {
-        viewport.setViewState(viewState);
+      if (framings[idx]) {
+        viewport.setViewFraming(framings[idx]);
       }
     });
   }
@@ -347,19 +334,18 @@ function resize() {
  * If match on orientation is false, it applies to all viewports that contain
  * the same image set and are capable of the new orientation.
  *
- * If applyPresentation is true, then viewports which do NOT match get the presentation
- * applied additionally.
+ * If applyPresentation is true, then viewports which do NOT match get the
+ * framing applied additionally.
  *
- * The presentation is read after the view reference is set:
- * `viewportProjection.withFraming` gives the whole view state, with the
- * slice that the viewport shows at that time.
+ * The framing is set after the view reference: it changes how the image
+ * sits in the viewport, and keeps the slice that the viewport shows then.
  */
 function viewportRenderedListener(event) {
   const { element } = event.detail;
   const renderedViewport = getPlanarViewport(element);
   viewport = renderedViewport;
   const viewRef = renderedViewport.getViewReference();
-  const viewPres = viewportProjection.getFraming(renderedViewport);
+  const framing = renderedViewport.getViewFraming();
   for (const destElement of setViewElements) {
     const destViewport = getPlanarViewport(destElement);
     const isViewable = destViewport.isReferenceViewable(viewRef, {
@@ -373,10 +359,8 @@ function viewportRenderedListener(event) {
     if (isViewable) {
       destViewport.setViewReference(viewRef);
     }
-    const destViewState =
-      viewPres && viewportProjection.withFraming(destViewport, viewPres);
-    if (destViewState) {
-      destViewport.setViewState(destViewState);
+    if (framing) {
+      destViewport.setViewFraming(framing);
     }
     destViewport.render();
   }

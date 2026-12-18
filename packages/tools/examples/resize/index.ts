@@ -5,7 +5,6 @@ import {
   volumeLoader,
   getRenderingEngine,
   getEnabledElement,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -266,14 +265,7 @@ addDropdownToToolbar({
     defaultValue: rotations[0],
   },
   onSelectedValueChange: (value) => {
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: Number(value),
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation: Number(value) });
     viewport.render();
   },
 });
@@ -287,9 +279,7 @@ addDropdownToToolbar({
   },
   onSelectedValueChange: (value) => {
     const aspect = (value as string).split(':').map((it) => Number(it));
-    const [scaleX] = viewportProjection.getFraming(viewport, {
-      selector: { scale: true },
-    })?.scale ?? [1, 1];
+    const [scaleX] = viewport.getViewFraming({ scale: true })?.scale ?? [1, 1];
 
     viewport.setViewState({
       scale: [scaleX, (scaleX * aspect[1]) / aspect[0]],
@@ -405,18 +395,12 @@ function resize() {
   const renderingEngine = getRenderingEngine(renderingEngineId);
 
   if (renderingEngine) {
-    const presentations = viewports.map((viewport) =>
-      viewportProjection.getFraming(viewport)
-    );
+    // Keep how each viewport frames its image across the new size.
+    const framings = viewports.map((viewport) => viewport.getViewFraming());
     renderingEngine.resize(true, false);
     viewports.forEach((viewport, idx) => {
-      const viewState = viewportProjection.withFraming(
-        viewport,
-        presentations[idx]
-      );
-
-      if (viewState) {
-        viewport.setViewState(viewState);
+      if (framings[idx]) {
+        viewport.setViewFraming(framings[idx]);
       }
     });
   }

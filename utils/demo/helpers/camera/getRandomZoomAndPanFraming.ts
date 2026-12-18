@@ -2,8 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 
 /**
- * A random zoom and pan for a next planar viewport, as the patch that
- * `viewportProjection.withFraming` takes. It draws the numbers that
+ * A random zoom and pan for a planar viewport, as the framing that
+ * `viewport.setViewFraming` takes. It draws the numbers that
  * `getRandomlyTranslatedAndZoomedCameraProperties` draws for a legacy camera:
  * a factor on the parallel scale, and a move of the focal point of up to
  * `maxTranslateInMM` along each axis of the view. The move in mm becomes a
@@ -13,7 +13,7 @@ import { vec3 } from 'gl-matrix';
  * @param maxTranslateInMM - The longest move along one axis of the view, in mm.
  * @returns The zoom and the pan, or undefined while the viewport shows nothing.
  */
-export default function getRandomZoomAndPanPresentation(
+export default function getRandomZoomAndPanFraming(
   viewport: PlanarViewport,
   maxTranslateInMM: number
 ): { zoom: number; pan: Types.Point2 } | undefined {

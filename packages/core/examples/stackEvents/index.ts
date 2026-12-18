@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   getRenderingEngine,
   Enums,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -174,15 +173,10 @@ addButtonToToolbar({
     // defaults for this demo. Note that changes could be relative instead.
     viewport.resetViewState();
 
-    const presentation = cameraHelpers.getRandomZoomAndPanPresentation(
-      viewport,
-      50
-    );
-    const viewState =
-      presentation && viewportProjection.withFraming(viewport, presentation);
+    const framing = cameraHelpers.getRandomZoomAndPanFraming(viewport, 50);
 
-    if (viewState) {
-      viewport.setViewState(viewState);
+    if (framing) {
+      viewport.setViewFraming(framing);
     }
     viewport.render();
   },
