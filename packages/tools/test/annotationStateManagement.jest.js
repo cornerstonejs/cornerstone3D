@@ -21,36 +21,41 @@ function mockGetEnabledElement(element) {
   return mockEnabledElements.get(element);
 }
 
-jest.mock('@cornerstonejs/core', () => ({
-  ...jest.requireActual('@cornerstonejs/core'),
-  Enums: {
-    Events: {
-      IMAGE_VOLUME_MODIFIED: 'CORNERSTONE_IMAGE_VOLUME_MODIFIED',
-    },
-  },
-  eventTarget: mockEventTarget,
-  triggerEvent: (...args) => mockTriggerEvent(...args),
-  getEnabledElement: (...args) => mockGetEnabledElement(...args),
-  getEnabledElementByIds: jest.fn(),
-  utilities: {
-    logger: {
-      toolsLog: {
-        getLogger: jest.fn(() => ({
-          debug: jest.fn(),
-          info: jest.fn(),
-          warn: jest.fn(),
-          error: jest.fn(),
-          setLevel: jest.fn(),
-        })),
+// Keep the rest of core: the live segment handle loads the statistics
+// calculators, which read core enums and utilities when they load.
+jest.mock('@cornerstonejs/core', () => {
+  const core = jest.requireActual('@cornerstonejs/core');
+  return {
+    ...core,
+    Enums: {
+      ...core.Enums,
+      Events: {
+        IMAGE_VOLUME_MODIFIED: 'CORNERSTONE_IMAGE_VOLUME_MODIFIED',
       },
     },
-    HistoryMemo: jest.requireActual('@cornerstonejs/core').utilities
-      .HistoryMemo,
-    uuidv4: jest.fn(() => `uuid-${mockUuidCounter++}`),
-    deepClone: (value) =>
-      value === undefined ? value : JSON.parse(JSON.stringify(value)),
-  },
-}));
+    eventTarget: mockEventTarget,
+    triggerEvent: (...args) => mockTriggerEvent(...args),
+    getEnabledElement: (...args) => mockGetEnabledElement(...args),
+    getEnabledElementByIds: jest.fn(),
+    utilities: {
+      ...core.utilities,
+      logger: {
+        toolsLog: {
+          getLogger: jest.fn(() => ({
+            debug: jest.fn(),
+            info: jest.fn(),
+            warn: jest.fn(),
+            error: jest.fn(),
+            setLevel: jest.fn(),
+          })),
+        },
+      },
+      uuidv4: jest.fn(() => `uuid-${mockUuidCounter++}`),
+      deepClone: (value) =>
+        value === undefined ? value : JSON.parse(JSON.stringify(value)),
+    },
+  };
+});
 
 const { batch } = require('../src/stateManagement/batch');
 const { liveAnnotation } = require('../src/stateManagement/locking');

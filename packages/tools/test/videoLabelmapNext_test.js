@@ -771,6 +771,10 @@ describe('A labelmap over a direct next video viewport -- ', () => {
       FRAME_6_BLOCK.frame
     );
     expect(frame6.count.value).toBe(20 * 24);
+    // The live segment reads the frame on display, as the utility does.
+    const segment = csTools3d.segmentation.get(segmentationId).segment(1);
+    expect(await segment.computeStatistics()).toEqual(frame6);
+    expect(await segment.computeStatistics({ viewport: next })).toEqual(frame6);
 
     await goToFrame(next, FRAME_12_BLOCK.frame);
 

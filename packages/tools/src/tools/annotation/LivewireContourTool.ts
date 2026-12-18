@@ -1,4 +1,10 @@
 import { findContourBoundary } from '../../utilities/contours/region';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import { areaValues } from '../../stateManagement/annotation/measurementValues';
 import { beginDrawing, endDrawing, clearNodeRedo } from '../../display/drawing';
 import { vec3 } from 'gl-matrix';
 import {
@@ -50,6 +56,12 @@ const CLICK_CLOSE_CURVE_SQR_DIST = 10 ** 2; // px
 
 class LivewireContourTool extends ContourSegmentationBaseTool {
   public static toolName = 'LivewireContour';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const values: ToolMeasurements['LivewireContour'] = areaValues(stats);
+    return values;
+  }
 
   protected scissors: LivewireScissors;
   /** The scissors from the next handle, used for editing */

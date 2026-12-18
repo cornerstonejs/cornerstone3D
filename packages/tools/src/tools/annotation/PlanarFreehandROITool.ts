@@ -1,4 +1,16 @@
 import { findContourBoundary } from '../../utilities/contours/region';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  areaValues,
+  finite,
+  intensityValues,
+  present,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
@@ -109,6 +121,25 @@ const { pointCanProjectOnLine } = polyline;
 
 class PlanarFreehandROITool extends ContourSegmentationBaseTool {
   static toolName = 'PlanarFreehandROI';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const area = areaValues(stats);
+    const length = finite(stats.length);
+    const unit = text(stats.unit);
+    let values: ToolMeasurements['PlanarFreehandROI'];
+    if (area) {
+      values = present({
+        ...area,
+        perimeter: finite(stats.perimeter),
+        unit,
+        ...intensityValues(stats),
+      });
+    } else if (length !== undefined && unit !== undefined) {
+      values = { length, unit };
+    }
+    return values;
+  }
 
   _throttledCalculateCachedStats: Function;
   private commonData?: PlanarFreehandROICommonData;

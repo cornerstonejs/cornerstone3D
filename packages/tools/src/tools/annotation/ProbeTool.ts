@@ -1,5 +1,14 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  channels,
+  present,
+  units,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 /* eslint-disable @typescript-eslint/no-empty-function */
 import { vec2, vec3 } from 'gl-matrix';
@@ -98,6 +107,22 @@ const { transformWorldToIndex } = csUtils;
 
 class ProbeTool extends AnnotationTool {
   static toolName = 'Probe';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const value = channels(stats.value);
+    if (value === undefined) return;
+    const index = channels(stats.index);
+    const values: ToolMeasurements['Probe'] = present({
+      value,
+      modalityUnit: units(stats.modalityUnit),
+      index:
+        Array.isArray(index) && index.length === 3
+          ? (index as Types.Point3)
+          : undefined,
+    });
+    return values;
+  }
 
   public static probeDefaults = {
     supportedInteractionTypes: ['Mouse', 'Touch'],

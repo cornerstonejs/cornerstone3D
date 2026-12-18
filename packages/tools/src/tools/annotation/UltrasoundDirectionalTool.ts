@@ -1,4 +1,14 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  channels,
+  present,
+  units,
+} from '../../stateManagement/annotation/measurementValues';
 import { ChangeTypes, Events } from '../../enums';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -54,6 +64,31 @@ const { transformWorldToIndexContinuous } = csUtils;
  */
 class UltrasoundDirectionalTool extends AnnotationTool {
   static toolName = 'UltrasoundDirectionalTool';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const xValues = channels(stats.xValues);
+    const yValues = channels(stats.yValues);
+    const unitList = units(stats.units);
+    if (
+      !Array.isArray(xValues) ||
+      !Array.isArray(yValues) ||
+      !Array.isArray(unitList) ||
+      unitList.some((unit) => !unit)
+    )
+      return;
+    const values: ToolMeasurements['UltrasoundDirectionalTool'] = present({
+      xValues,
+      yValues,
+      units: unitList,
+      isHorizontal:
+        typeof stats.isHorizontal === 'boolean'
+          ? stats.isHorizontal
+          : undefined,
+      isUnitless: stats.isUnitless === true,
+    });
+    return values;
+  }
 
   startedDrawing: boolean;
   _throttledCalculateCachedStats: Function;

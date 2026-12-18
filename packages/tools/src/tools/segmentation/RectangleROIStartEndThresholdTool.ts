@@ -1,4 +1,16 @@
 import { getToolAnnotations } from '../../stateManagement/annotation/toolAnnotations';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  intensityValues,
+  present,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
+import { markMeasured } from '../../stateManagement/annotation/resultFreshness';
 import {
   sliceAxis,
   sliceCoordinate,
@@ -73,6 +85,18 @@ const { transformWorldToIndex } = csUtils;
  */
 class RectangleROIStartEndThresholdTool extends RectangleROITool {
   static toolName;
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const values: ToolMeasurements['RectangleROIStartEndThreshold'] = present({
+      area: finite(stats.area),
+      areaUnit: text(stats.areaUnit),
+      ...intensityValues(stats),
+    });
+    return values.area === undefined && values.mean === undefined
+      ? undefined
+      : values;
+  }
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
@@ -477,6 +501,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       areaUnit: measureInfo.areaUnit,
       modalityUnit,
     };
+    markMeasured(annotation, data.cachedStats.statistics);
   }
 
   _calculateCachedStatsTool(annotation, enabledElement) {

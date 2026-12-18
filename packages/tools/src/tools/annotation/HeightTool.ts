@@ -1,4 +1,13 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
 import { ChangeTypes, Events } from '../../enums';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -85,6 +94,15 @@ const { transformWorldToIndex } = csUtils;
 
 class HeightTool extends AnnotationTool {
   static toolName = 'Height';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const height = finite(stats.height);
+    const unit = text(stats.unit);
+    if (height === undefined || unit === undefined) return;
+    const values: ToolMeasurements['Height'] = { height, unit };
+    return values;
+  }
 
   _throttledCalculateCachedStats: Function;
   editData: {

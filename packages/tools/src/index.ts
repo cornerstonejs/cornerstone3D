@@ -222,5 +222,8 @@ export { unload } from './stateManagement/unload';
 export interface SourceScopeKeys {}
 export interface RecordScopeKeys {}
 export interface CustomToolStyles {}
+/** Augment with the values that a custom tool's `readMeasurement` returns,
+ * by tool name, to narrow its results of `getMeasurements()`. */
+export interface CustomToolMeasurements {}
 
 export { hotkeys } from './hotkeys';

@@ -1,4 +1,13 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  present,
+} from '../../stateManagement/annotation/measurementValues';
 import { beginDrawing, endDrawing } from '../../display/drawing';
 import { vec3 } from 'gl-matrix';
 import { ChangeTypes, Events } from '../../enums';
@@ -53,6 +62,18 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 
 class CobbAngleTool extends AnnotationTool {
   static toolName = 'CobbAngle';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const angle = finite(stats.angle);
+    if (angle === undefined) return;
+    const values: ToolMeasurements['CobbAngle'] = present({
+      angle,
+      arc1Angle: finite(stats.arc1Angle),
+      arc2Angle: finite(stats.arc2Angle),
+    });
+    return values;
+  }
 
   angleStartedNotYetCompleted: boolean;
   _throttledCalculateCachedStats: Function;

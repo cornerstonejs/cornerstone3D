@@ -68,6 +68,7 @@ two live viewports. Each example shows a separate choice an app can make.
 | Change this item in one viewport                            | `item.display.forViewport(viewport)`                                                                           |
 | Register a scope key or inspect a record without a viewport | `display`                                                                                                      |
 | Lock or edit the data                                       | `annotation.get(uid)` or `segmentation.get(id)` for locks, the state and segmentation functions for data edits |
+| Read an item's IDs, label, results or statistics            | [The live handle](#read-an-item-and-its-measurements)                                                          |
 | Upgrade from 5.x                                            | [Changed behavior and replacement calls](./7-display-migration.md)                                             |
 
 ## Choose what travels between panes
@@ -845,6 +846,132 @@ should travel with the layout. If you have IDs, use
 can each have a pane with the same viewport ID. Pass both IDs to
 `getEnabledElementByIds` and `ToolGroupManager.getToolGroupForViewport`.
 
+## Read an item and its measurements
+
+The live handle that locks an item also reads it. The fields are
+read-only. Change the data with the state and segmentation functions,
+which check access and record Undo.
+
+| Live handle                            | Read-only fields                                        | Reads                                                    |
+| -------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------- |
+| `annotation.get(uid)`                  | `annotationUID`, `toolName`, `label`                    | `getMeasurements()`, `getMeasurements({ viewport })`     |
+| `segmentation.get(id)`                 | `segmentationId`, `label`, `activeSegmentIndex`         | `segment(index)`                                         |
+| `segmentation.get(id)?.segment(index)` | `segmentationId`, `segmentIndex`, `segmentUID`, `label` | `computeStatistics()`, `computeStatistics({ viewport })` |
+
+```ts
+function showLength(annotationUID: string) {
+  const line = annotation.get(annotationUID);
+  if (!line) return;
+  const results = line.getMeasurements();
+  if (results.length !== 1) return;
+  const [result] = results;
+  if (result?.toolName === 'Length') {
+    console.log(line.label, result.length, result.unit);
+  }
+}
+
+function renameFindings(annotationUID: string, segmentationId: string) {
+  annotation.state.updateAnnotationData(
+    annotationUID,
+    { label: 'Lesion 1' },
+    { recordHistory: true }
+  );
+  segmentation.updateSegment(
+    { segmentationId, segmentIndex: 1 },
+    { label: 'Liver' },
+    { recordHistory: true }
+  );
+}
+```
+
+A field reads the stored data of the handle's own item. An update shows
+through the same handle, also one that replaces the stored segmentation.
+After a removal the IDs stay and the other fields read `undefined`. A new
+item with the same ID gets a new handle. Undo of the removal brings the
+reads back. A label is read as stored: an empty label stays empty, and no
+label is generated. `activeSegmentIndex` can name a segment that the first
+stroke creates. Reading it creates and selects nothing. Read the raw records
+with `annotation.state.getAnnotation(uid)` and
+`segmentation.state.getSegmentation(id)`, for example for an export.
+
+`getMeasurements()` returns one result per measured target, as frozen
+copies. Each result has `toolName`, a `targetId` and the values of the
+tool, such as `length` and `unit` for a Length, or `area`, `areaUnit`,
+`mean`, `max` and `modalityUnit` for a rectangle ROI. Check `toolName`
+before reading the values. Compare a `targetId`, but do not parse it.
+
+- Without options, the list has every current result. With `{ viewport }`,
+  it has the results of the targets that the viewport measures. The tool
+  in the viewport's tool group chooses them with its configured filters,
+  as when it draws its text. A viewport whose tool group lacks the tool
+  uses the tool's defaults. Visibility, the active viewport and the order
+  of the results never choose a target.
+- An empty list means that nothing is measured. A result is left out while
+  it is pending or incomplete, and when it was measured with other
+  handles. A read never calculates. Show the target to let the tool
+  measure it.
+- A result that arrives with the annotation, such as a value from an
+  imported report, belongs to its handles. It stays, also without its
+  image, until the handles change.
+- An instance added with `addToolInstance` reports the values of its parent
+  tool, under the parent's name. Register the tool with `addTool`, or the
+  list is empty.
+
+```ts
+function compareROI(
+  roiUID: string,
+  ctViewport: CoreTypes.IViewport,
+  petViewport: CoreTypes.IViewport,
+  fusionViewport: CoreTypes.IViewport
+) {
+  const roi = annotation.get(roiUID);
+  if (!roi) return;
+
+  const all = roi.getMeasurements();
+  const ct = roi.getMeasurements({ viewport: ctViewport });
+  const pet = roi.getMeasurements({ viewport: petViewport });
+  const fusion = roi.getMeasurements({ viewport: fusionViewport });
+
+  roi.display.forViewport(ctViewport).setVisible(false);
+  // Hiding the drawing leaves the CT results available.
+  const stillMeasured = roi.getMeasurements({ viewport: ctViewport });
+  return { all, ct, pet, fusion, stillMeasured };
+}
+```
+
+A fusion viewport whose rectangle ROI measures CT and PET returns two
+results. Two views of the same volume share its result. A filter that
+selects nothing returns an empty list. For a dynamic volume, a viewport at
+dimension group 10 and another at group 20 each select the result of their
+group.
+
+`computeStatistics()` returns the `NamedStatistics` of
+`utilities.segmentation.getStatistics` for this segment. A viewport selects
+the dimension group or the video frame that it shows, as in the utility. It
+does not change the source volume of the segmentation. The result is
+`undefined` when the utility has no data, and when the segment is removed or
+replaced before the calculation ends. Nothing starts for a removed segment.
+For several segments, or one result for a group of segments, call the utility.
+
+```ts
+async function compareKidney(
+  segmentationId: string,
+  leftPane: CoreTypes.IViewport,
+  rightPane: CoreTypes.IViewport
+) {
+  const organs = segmentation.get(segmentationId);
+  const kidney = organs?.segment(1);
+  if (!organs || !kidney) return;
+
+  console.log(organs.label, organs.activeSegmentIndex);
+  console.log(kidney.label, kidney.segmentUID, kidney.display.getColor());
+
+  kidney.display.forViewport(leftPane).setVisible(false);
+  const stats = await kidney.computeStatistics({ viewport: rightPane });
+  if (stats?.mean) console.log(stats.mean.value, stats.mean.unit);
+}
+```
+
 ## Keep editing simple
 
 For a user's lock button, get a live handle. The stored object returned
@@ -1159,3 +1286,34 @@ or `undefined`.
   Use `static viewportLocal = true` for guides tied to one pane.
   The AI package exports `MarkerIncludeTool`, `MarkerExcludeTool` and
   `BoxPromptTool` for that purpose. Prompts belong to their pending mask.
+- For `getMeasurements()`, give a measuring tool a static
+  `readMeasurement(stats)`. It receives one stored result and returns the
+  values to report, or `undefined` while the result is incomplete. The
+  results come from the `cachedStats` keys that name a target, which start
+  with `imageId:`, `volumeId:`, `videoId:` or `frameOfReference:`. A
+  subclass without its own `readMeasurement` reports the values and the
+  name of its parent. Declare the values to narrow them in TypeScript.
+  A result written outside the tool's calculation counts as current only
+  while the annotation is not `invalidated`.
+
+```ts
+declare module '@cornerstonejs/tools' {
+  interface CustomToolMeasurements {
+    Thickness: { thickness: number; unit: string };
+  }
+}
+
+/** Assign as `static readMeasurement = readThickness` on the tool. */
+function readThickness(stats: Record<string, unknown>) {
+  const { thickness, unit } = stats;
+  return typeof thickness === 'number' && typeof unit === 'string'
+    ? { thickness, unit }
+    : undefined;
+}
+
+function logThickness(annotationUID: string) {
+  for (const result of annotation.get(annotationUID)?.getMeasurements() ?? []) {
+    if (result.toolName === 'Thickness') console.log(result.thickness);
+  }
+}
+```

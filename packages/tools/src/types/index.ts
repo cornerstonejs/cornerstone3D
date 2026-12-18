@@ -198,6 +198,7 @@ export type {
   AcceptInterpolationSelector,
 } from './InterpolationTypes';
 export type { AnnotationOptions } from '../stateManagement/annotationStore';
+export type { MeasurementResult } from './MeasurementResultTypes';
 export type {
   SegmentMaskInput,
   SegmentMaskOptions,

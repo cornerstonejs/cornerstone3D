@@ -1,5 +1,13 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import { Events, ChangeTypes, MeasurementType } from '../../enums';
 import {
@@ -90,6 +98,15 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 
 class LengthTool extends AnnotationTool {
   static toolName = 'Length';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const length = finite(stats.length);
+    const unit = text(stats.unit);
+    if (length === undefined || unit === undefined) return;
+    const values: ToolMeasurements['Length'] = { length, unit };
+    return values;
+  }
 
   _throttledCalculateCachedStats: Function;
   editData: {

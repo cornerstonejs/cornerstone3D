@@ -1,5 +1,14 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  areaValues,
+  intensityValues,
+  present,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import { AnnotationTool, measurementTargetFilters } from '../base';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
@@ -98,6 +107,17 @@ const { createRectangleShape } = csUtils.voxelSlab;
 
 class RectangleROITool extends AnnotationTool {
   static toolName = 'RectangleROI';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const area = areaValues(stats);
+    if (!area) return;
+    const values: ToolMeasurements['RectangleROI'] = present({
+      ...area,
+      ...intensityValues(stats),
+    });
+    return values;
+  }
 
   _throttledCalculateCachedStats: Function;
   editData: {

@@ -1,5 +1,14 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  areaValues,
+  intensityValues,
+  present,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import { AnnotationTool } from '../base';
 
@@ -111,6 +120,17 @@ const { createEllipseShape } = csUtils.voxelSlab;
 
 class EllipticalROITool extends AnnotationTool {
   static toolName = 'EllipticalROI';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const area = areaValues(stats);
+    if (!area) return;
+    const values: ToolMeasurements['EllipticalROI'] = present({
+      ...area,
+      ...intensityValues(stats),
+    });
+    return values;
+  }
 
   _throttledCalculateCachedStats: Function;
   editData: {

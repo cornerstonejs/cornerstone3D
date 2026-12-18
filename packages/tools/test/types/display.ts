@@ -337,8 +337,66 @@ declare module '@cornerstonejs/tools' {
   interface CustomToolStyles {
     guideColor?: string;
   }
+  interface CustomToolMeasurements {
+    Diameter: { diameter: number; unit: string };
+  }
 }
 view.setDefaultStyle({ toolName: 'Guide' }, { guideColor: 'blue' });
+
+// The live objects read their data and never write it.
+const line = annotation.get(measure.annotationUID);
+if (line) {
+  const uid: string = line.annotationUID;
+  const toolName: string | undefined = line.toolName;
+  const label: string | undefined = line.label;
+  console.info(uid, toolName, label);
+  const results = line.getMeasurements({ viewport });
+  const [result] = results;
+  if (result?.toolName === 'Length') {
+    const length: number = result.length;
+    const unit: string = result.unit;
+    console.info(length, unit);
+    // @ts-expect-error A result is read-only.
+    result.length = 0;
+  }
+  if (result?.toolName === 'RectangleROI') {
+    const area: number = result.area;
+    const mean: number | readonly number[] | undefined = result.mean;
+    console.info(area, mean, result.areaUnit, result.modalityUnit);
+    // @ts-expect-error A rectangle has no length.
+    console.info(result.length);
+  }
+  if (result?.toolName === 'Diameter') console.info(result.diameter);
+  // @ts-expect-error The list of results is read-only.
+  results.push(result);
+  // @ts-expect-error The handle has no writable label.
+  line.label = 'Lesion 1';
+  // @ts-expect-error Nor a raw data mirror.
+  console.info(line.data);
+  // @ts-expect-error Only the plural method reads measurements.
+  line.getMeasurement();
+  // @ts-expect-error Pass the viewport object, or nothing.
+  line.getMeasurements({});
+}
+const kidney = organs.segment(2);
+if (kidney) {
+  const index: number = kidney.segmentIndex;
+  const segmentUID: string | undefined = kidney.segmentUID;
+  console.info(index, segmentUID, kidney.label, kidney.segmentationId);
+  kidney.computeStatistics({ viewport }).then((stats) => {
+    if (stats) console.info(stats.mean.value, stats.mean.unit);
+  });
+  // @ts-expect-error The segment index is the identity of the handle.
+  kidney.segmentIndex = 3;
+  // @ts-expect-error A segment has no measurements.
+  kidney.getMeasurements();
+}
+const selected: number | undefined = organs.activeSegmentIndex;
+console.info(selected, organs.label, organs.segmentationId);
+// @ts-expect-error Change the selection with segmentIndex.setActiveSegmentIndex.
+organs.activeSegmentIndex = 1;
+// @ts-expect-error A segmentation has no measurements.
+organs.getMeasurements();
 display.addScopeKey('study', ({ displaySetId }) => displaySetId);
 display.addScopeKey('coverage', {
   matches: ({ sameSource }, minimum) => sameSource === true && minimum >= 0,

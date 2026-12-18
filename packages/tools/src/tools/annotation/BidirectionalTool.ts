@@ -1,5 +1,13 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import { vec2, vec3 } from 'gl-matrix';
 import {
@@ -88,6 +96,17 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 
 class BidirectionalTool extends AnnotationTool {
   static toolName = 'Bidirectional';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const length = finite(stats.length);
+    const width = finite(stats.width);
+    const unit = text(stats.unit);
+    if (length === undefined || width === undefined || unit === undefined)
+      return;
+    const values: ToolMeasurements['Bidirectional'] = { length, width, unit };
+    return values;
+  }
 
   _throttledCalculateCachedStats: Function;
   editData: {

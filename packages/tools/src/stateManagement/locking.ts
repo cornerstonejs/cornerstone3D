@@ -5,6 +5,9 @@ import {
   type Types,
 } from '@cornerstonejs/core';
 import { liveContour, type LiveContour } from './annotation/liveContour';
+import { getMeasurements, viewportOption } from './annotation/getMeasurements';
+import { finite, text } from './annotation/measurementValues';
+import getStatistics from '../utilities/segmentation/getStatistics';
 import { check, checkData } from '../display/evaluation';
 import { released } from '../display/lifetime';
 import { itemDisplay } from '../display/itemDisplay';
@@ -15,6 +18,10 @@ import type {
   SegmentTarget,
   CollectionTarget,
 } from '../display/types';
+import type { Annotation } from '../types/AnnotationTypes';
+import type { NamedStatistics } from '../types/CalculatorTypes';
+import type { MeasurementResult } from '../types/MeasurementResultTypes';
+import type { Segment, Segmentation } from '../types/SegmentationStateTypes';
 import { Events } from '../enums';
 import { stage, publish, type Prepared } from './batch';
 import {
@@ -44,14 +51,45 @@ export interface Lockable {
 export interface LiveCollection extends Lockable {
   readonly display: ItemDisplay<CollectionTarget>;
 }
+/** Identity fields remain after removal. The other fields then read
+ * undefined. Change the data with the state and segmentation functions. */
 export interface LiveAnnotation extends Lockable {
+  readonly annotationUID: string;
+  readonly toolName: string | undefined;
+  /** The stored label. It can be empty. */
+  readonly label: string | undefined;
   readonly display: ItemDisplay<AnnotationTarget>;
   readonly contour?: LiveContour;
+  /**
+   * The current results, one per measured target, as frozen copies. With a
+   * viewport, only the targets that viewport measures with the tool's
+   * filters. Empty when nothing is measured. A read never calculates.
+   */
+  getMeasurements(options?: {
+    viewport: Types.IViewport;
+  }): readonly MeasurementResult[];
 }
 export interface LiveSegment extends Lockable {
+  readonly segmentationId: string;
+  readonly segmentIndex: number;
+  /** Stays the same when the index or the label changes. */
+  readonly segmentUID: string | undefined;
+  readonly label: string | undefined;
   readonly display: ItemDisplay<SegmentTarget>;
+  /**
+   * The statistics of this segment from `utilities.segmentation.getStatistics`.
+   * A viewport selects the dimension group or video frame it shows. Undefined
+   * when there is no data, or when the segment is removed or replaced.
+   */
+  computeStatistics(options?: {
+    viewport: Types.IViewport;
+  }): Promise<NamedStatistics | undefined>;
 }
 export interface LiveSegmentation extends Lockable {
+  readonly segmentationId: string;
+  readonly label: string | undefined;
+  /** The selected index. It can name a segment that a first stroke will create. */
+  readonly activeSegmentIndex: number | undefined;
   readonly display: ItemDisplay<SegmentationTarget>;
   segment(index: number): LiveSegment | undefined;
 }
@@ -159,6 +197,25 @@ function prepareLocks(
   };
 }
 
+/** Delegates to getStatistics. Nothing starts for a removed segment, and a
+ * result that arrives after its removal or replacement is dropped. */
+async function computeStatistics(
+  entry: Entry,
+  options?: { viewport: Types.IViewport }
+): Promise<NamedStatistics | undefined> {
+  const viewport = viewportOption(options);
+  if (!isCurrent(entry) || (viewport && released(viewport))) return;
+  const { segmentationId, segmentIndex } = entry.target;
+  const stats = await getStatistics({
+    segmentationId,
+    segmentIndices: segmentIndex,
+    viewport,
+  });
+  if (!isCurrent(entry) || !Array.isArray((stats as NamedStatistics)?.array))
+    return;
+  return stats as NamedStatistics;
+}
+
 const handles = new WeakMap<Entry, Lockable>();
 function live(entry?: Entry): Lockable | undefined {
   if (!entry) return;
@@ -179,12 +236,47 @@ function live(entry?: Entry): Lockable | undefined {
   Object.defineProperty(handle, 'display', {
     get: () => (display ??= itemDisplay(entry)),
   });
-  if (entry.target.annotationUID)
+  // Read the current data of this lifetime. A replaced snapshot is visible,
+  // a new item with the same ID is not.
+  const field = <T>(read: (data: T) => unknown) => ({
+    enumerable: true,
+    get: () => (isCurrent(entry) ? read(entry.data() as T) : undefined),
+  });
+  const { annotationUID, segmentationId, segmentIndex } = entry.target;
+  if (annotationUID) {
     Object.defineProperty(handle, 'contour', {
       get: () => (isCurrent(entry) ? liveContour(entry) : undefined),
     });
-  const { segmentationId, segmentIndex } = entry.target;
+    Object.defineProperties(handle, {
+      annotationUID: { value: annotationUID, enumerable: true },
+      toolName: field((record: Annotation) => text(record?.metadata?.toolName)),
+      label: field((record: Annotation) => text(record?.data?.label)),
+      getMeasurements: {
+        value: (options?: { viewport: Types.IViewport }) =>
+          getMeasurements(entry, options),
+      },
+    });
+  }
+  if (segmentIndex) {
+    Object.defineProperties(handle, {
+      segmentationId: { value: segmentationId, enumerable: true },
+      segmentIndex: { value: segmentIndex, enumerable: true },
+      segmentUID: field((segment: Segment) => text(segment?.segmentUID)),
+      label: field((segment: Segment) => text(segment?.label)),
+      computeStatistics: {
+        value: (options?: { viewport: Types.IViewport }) =>
+          computeStatistics(entry, options),
+      },
+    });
+  }
   if (segmentationId && !segmentIndex) {
+    Object.defineProperties(handle, {
+      segmentationId: { value: segmentationId, enumerable: true },
+      label: field((mask: Segmentation) => text(mask?.label)),
+      activeSegmentIndex: field((mask: Segmentation) =>
+        finite(mask?.activeSegmentIndex)
+      ),
+    });
     (handle as LiveSegmentation).segment = (index) => {
       if (!Number.isSafeInteger(index) || index < 1)
         throw new RangeError('Segment index must be a positive integer');

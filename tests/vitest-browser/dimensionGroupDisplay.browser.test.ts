@@ -1830,7 +1830,7 @@ describe('shared dynamic volume', () => {
     segmentation.addSegmentations([
       {
         segmentationId: target.segmentationId,
-        segments: { 1: {}, 255: {} },
+        segments: { 1: {}, 7: {}, 255: {} },
         representation: {
           type: Enums.SegmentationRepresentations.Labelmap,
           data: {
@@ -1858,6 +1858,17 @@ describe('shared dynamic volume', () => {
       mean: { value: 140 },
     });
     expect(high).toMatchObject({ count: { value: 1 }, mean: { value: 140 } });
+    // The live segment reads the same group as the utility.
+    const segment = segmentation.get(target.segmentationId)?.segment(1);
+    expect(await segment?.computeStatistics({ viewport: left })).toEqual(first);
+    expect(await segment?.computeStatistics({ viewport: right })).toEqual(
+      second
+    );
+    // Segment 7 has no voxels.
+    const empty = segmentation.get(target.segmentationId)?.segment(7);
+    expect(await empty?.computeStatistics({ viewport: left })).toEqual(
+      await sample(left, 7)
+    );
     const metabolic = (viewport: typeof left | typeof right) =>
       toolUtilities.segmentation.computeMetabolicStats({
         segmentationIds: [target.segmentationId],

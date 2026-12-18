@@ -1,6 +1,11 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import { finite } from '../../stateManagement/annotation/measurementValues';
 import { beginDrawing, endDrawing } from '../../display/drawing';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import { ChangeTypes, Events } from '../../enums';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
@@ -51,6 +56,14 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 
 class AngleTool extends AnnotationTool {
   static toolName = 'Angle';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const angle = finite(stats.angle);
+    if (angle === undefined) return;
+    const values: ToolMeasurements['Angle'] = { angle };
+    return values;
+  }
 
   angleStartedNotYetCompleted: boolean;
   _throttledCalculateCachedStats: Function;

@@ -1,8 +1,9 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type { MeasurementValues } from '../../types/MeasurementResultTypes';
 import { check } from '../../display/evaluation';
 import { rejectChange } from '../../stateManagement/records';
 import type { ViewportSelector } from '../../display/types';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import { segmentColor as getSegmentColor } from '../../display/colors';
@@ -46,6 +47,11 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 
 class SegmentBidirectionalTool extends BidirectionalTool {
   static toolName = 'SegmentBidirectional';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    return BidirectionalTool.readMeasurement(stats);
+  }
 
   editData: {
     annotation: Annotation;

@@ -38,3 +38,41 @@ test('an empty pane ignores a Length drag and immediately works when an image ar
     ctx.cleanup();
   }
 });
+
+test('the live annotation reads the Length that the tool measured', async () => {
+  const ctx = await setupTools({
+    tools: [LengthTool],
+    activeTool: LengthTool.toolName,
+    viewport: { width: 300, height: 300 },
+  });
+  try {
+    const { element, viewport } = ctx;
+    await renderAndWait(element, viewport);
+    mouseDrag(element, [100, 120], [180, 120]);
+    const [record] = annotation.state.getAnnotations({ toolName: 'Length' });
+    const line = annotation.get(record.annotationUID);
+    await expect.poll(() => line?.getMeasurements().length).toBe(1);
+    const [[targetId, stored]] = Object.entries(record.data.cachedStats) as [
+      string,
+      { length: number; unit: string },
+    ][];
+    const [result] = line.getMeasurements();
+    expect(result).toEqual({
+      toolName: 'Length',
+      targetId,
+      length: stored.length,
+      unit: stored.unit,
+    });
+    expect(line.getMeasurements({ viewport })).toEqual([result]);
+    expect(line.toolName).toBe('Length');
+
+    // Moving an end measures the line again.
+    mouseDrag(element, [180, 120], [220, 120]);
+    await expect
+      .poll(() => line.getMeasurements()[0]?.length)
+      .toBeGreaterThan(result.length);
+    expect(Object.isFrozen(line.getMeasurements()[0])).toBe(true);
+  } finally {
+    ctx.cleanup();
+  }
+});

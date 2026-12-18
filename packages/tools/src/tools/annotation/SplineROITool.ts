@@ -1,7 +1,12 @@
 import { completeContour } from '../../stateManagement/annotation/helpers/completeContour';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import { areaValues } from '../../stateManagement/annotation/measurementValues';
 import { findContourBoundary } from '../../utilities/contours/region';
 import { beginDrawing, endDrawing, clearNodeRedo } from '../../display/drawing';
-import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import {
   getEnabledElement,
@@ -94,6 +99,12 @@ const splineToolNames = [
 
 class SplineROITool extends ContourSegmentationBaseTool {
   static toolName = 'SplineROI';
+
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const values: ToolMeasurements['SplineROI'] = areaValues(stats);
+    return values;
+  }
   protected splineToolNames = [
     'CatmullRomSplineROI',
     'LinearSplineROI',
