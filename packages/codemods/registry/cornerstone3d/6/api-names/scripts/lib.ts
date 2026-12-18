@@ -953,7 +953,7 @@ export function removeStatement(rootNode: Node, statement: Node): Edit {
  * Returns a name with the characters of a regular expression escaped.
  */
 function escapeName(name: string): string {
-  return name.replace(/[$]/g, '\\$');
+  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

@@ -151,7 +151,7 @@ function stepSources() {
  * module path.
  */
 function isNamed(source, name) {
-  const word = name.replace(/[$]/g, '\\$');
+  const word = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   return new RegExp(
     `['"\`|(/]${word}['"\`|)]|(^|[\\s{,])${word}\\s*:|['"\`]${word}[.(:\\s]|[.]${word}['"\`]`,

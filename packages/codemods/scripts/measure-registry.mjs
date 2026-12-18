@@ -295,7 +295,7 @@ function isAtLeftSite(error, hunk, beforeLines, rules) {
     .join('\n');
 
   return names.some((name) => {
-    const escaped = name.replace(/[.$]/g, '\\$&');
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     return (
       new RegExp(`(^|[^\\w$])${escaped}([^\\w$]|$)`, 'm').test(old) &&
