@@ -9,7 +9,9 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # ubuntu-latest is Ubuntu 26.04 now, and Playwright 1.59.1 cannot install
+    # its Chromium there. Move on when Playwright is raised to 1.61 or later.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
