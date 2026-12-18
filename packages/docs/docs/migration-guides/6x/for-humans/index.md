@@ -50,8 +50,8 @@ version share their imports and variables within that page.
    during playback, [copy the view to a pane of another size](./2-rendering.md#view-state-vs-framing)
    and see what changed in GPU memory.
 3. **[Show measurements and masks](./3-display.md)** — Decide whether a CT
-   length appears on PET, hide one segment in one pane and export hidden
-   measurements.
+   length appears on PET, hide one segment in one pane, export hidden
+   measurements and [use the same calls for annotations and segments](./3-display.md#get-the-finding-or-the-pane-then-act-on-it).
 4. **[Edit a segmentation](./4-editing.md)** — Choose a brush target,
    inspect a preview from another plane and undo a rejection. See what
    smooth outlines and faster PolySeg conversions change.

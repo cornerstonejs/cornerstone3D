@@ -1,7 +1,7 @@
 ---
 id: display
 title: Measurements and masks
-summary: Decide where a CT measurement appears, hide one segment on PET and keep hidden records in an export.
+summary: Decide where a CT measurement appears, hide one segment on PET, keep hidden records in an export and use the same calls for annotations and segments.
 ---
 
 # Measurements and masks
@@ -167,5 +167,106 @@ The [codemod report](../for-agents/index.md#read-the-report) flags calls
 where it cannot tell whether a panel needs eligible items or an export
 needs stored data. Test both with a hidden length and another on a
 different slice.
+
+## Get the finding or the pane, then act on it
+
+### Style, hide and lock
+
+In 5.x an annotation and a segment had different functions for the same
+job. Two of the segment functions also needed a viewport ID.
+
+```ts title="5.x"
+annotation.config.style.setAnnotationStyles(lengthUID, { color: 'yellow' });
+annotation.visibility.setAnnotationVisibility(lengthUID, false);
+annotation.locking.setAnnotationLocked(lengthUID, true);
+
+segmentation.config.color.setSegmentIndexColor(
+  ctViewport.id,
+  'organs',
+  1,
+  [255, 255, 0, 255]
+);
+segmentation.config.visibility.setSegmentIndexVisibility(
+  ctViewport.id,
+  { segmentationId: 'organs' },
+  1,
+  false
+);
+segmentation.segmentLocking.setSegmentIndexLocked('organs', 1, true);
+```
+
+In 6.0 you get the finding as an object and make the same calls on it.
+`annotation.get(uid)` returns an annotation, `segmentation.get(id)` a
+segmentation, and its `segment(index)` one segment.
+
+```ts title="6.0"
+function styleHideAndLock(lengthUID: string) {
+  const length = annotation.get(lengthUID);
+  const kidney = segmentation.get('organs')?.segment(1);
+  if (!length || !kidney) return;
+
+  length.display.setStyle({ color: 'yellow' });
+  kidney.display.setStyle({ color: 'yellow' });
+  length.display.setVisible(false);
+  kidney.display.setVisible(false);
+  length.lock();
+  kidney.lock();
+}
+```
+
+`display` and `display.forViewport(viewport)` work as in
+[Hide one segment in one pane](#hide-one-segment-in-one-pane). A default
+for every finding of a kind is one call too:
+`annotation.setDefaultStyle('Length', style)` or
+`segmentation.setDefaultStyle('Labelmap', style)`.
+
+### Read a finding
+
+In 5.x you read a length from `data.cachedStats`, keyed by a target ID.
+In 6.0 the same objects read their label and IDs, the values an
+annotation measured and the statistics of a segment.
+
+```ts title="6.0"
+async function report(lengthUID: string) {
+  const length = annotation.get(lengthUID);
+  const kidney = segmentation.get('organs')?.segment(1);
+  if (!length || !kidney) return;
+
+  console.log(length.toolName, length.label, kidney.segmentUID, kidney.label);
+  for (const result of length.getMeasurements({ viewport: ctViewport })) {
+    if (result.toolName === 'Length') console.log(result.length, result.unit);
+  }
+  const stats = await kidney.computeStatistics({ viewport: ctViewport });
+  console.log(stats?.volume?.value, stats?.volume?.unit);
+}
+```
+
+### Configure and inspect one pane
+
+In 5.x each setting and list of a pane was its own function that took
+the viewport ID.
+
+```ts title="5.x"
+segmentation.activeSegmentation.setActiveSegmentation(ctViewport.id, 'organs');
+segmentation.config.style.setRenderInactiveSegmentations(ctViewport.id, false);
+const masks = segmentation.state.getSegmentationRepresentations(ctViewport.id);
+```
+
+In 6.0 `context.forViewport(viewport)` gives you one object for the
+pane. `configure` changes its settings and `scope` decides what belongs
+in it, as in [Where a measurement appears](#where-a-measurement-appears).
+`list` gives the rows of its panel, and `inspect` tells why one finding
+is or is not shown.
+
+```ts title="6.0"
+const view = context.forViewport(ctViewport);
+view.configure({
+  activeSegmentationId: 'organs',
+  renderInactiveSegmentations: false,
+});
+const masks = view.list('segmentation');
+const lesions = view.inspect({ segmentationId: 'lesions' });
+if (lesions && !lesions.visible) console.log(lesions.reason);
+```
 
 Next, [edit one mask from multiple views](./4-editing.md).
