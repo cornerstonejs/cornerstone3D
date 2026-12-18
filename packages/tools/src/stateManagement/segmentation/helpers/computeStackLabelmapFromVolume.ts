@@ -14,7 +14,13 @@ function getStackImageIds(segmentationVolume: Types.IImageVolume): string[] {
   );
 }
 
-// This function is responsible for the conversion calculations
+/**
+ * Returns data and changes nothing: the labelmap images of a labelmap
+ * volume in the cache, those of every dimension group for a 4D labelmap.
+ *
+ * @param args.volumeId - The id of the labelmap volume in the cache.
+ * @returns The image ids of the labelmap.
+ */
 export async function computeStackLabelmapFromVolume({
   volumeId,
 }: {
@@ -25,7 +31,25 @@ export async function computeStackLabelmapFromVolume({
   return { imageIds: getStackImageIds(segmentationVolume) };
 }
 
-/** Expose every frame on the primary layer without changing other layers. */
+/**
+ * Changes the state of a segmentation: its primary labelmap, given as a
+ * volume, also gets the list of the images of the volume, those of every
+ * dimension group for a 4D labelmap, and `SEGMENTATION_MODIFIED` fires. With
+ * `options.removeOriginal` the layer also drops the volume, is stored as
+ * images from then on, and the volume leaves the cache. Other layers stay as
+ * they are.
+ *
+ * An application does not need it when a viewport changes plane or render
+ * backend: a viewport draws and edits a labelmap given as images or as a
+ * volume, on any plane and backend.
+ *
+ * @param args.segmentationId - The segmentation.
+ * @param args.options.removeOriginal - Whether the layer drops its volume.
+ * @returns Whether it changed the segmentation. False, with the
+ *   segmentation unchanged, when it does not exist or refuses the change,
+ *   or when its primary labelmap has no volume in the cache or the volume
+ *   has no images.
+ */
 export async function convertVolumeToStackLabelmap({
   segmentationId,
   options,
