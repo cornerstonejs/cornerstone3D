@@ -192,6 +192,30 @@ describe('BaseViewport', () => {
       ]);
     });
 
+    it('rejects an array of entries with a TypeError that says to pass them as arguments, and keeps what the viewport shows', async () => {
+      const { element, viewport } = createHarness();
+
+      await mountDisplaySet(viewport, 'ds-1');
+
+      const events = [];
+      element.addEventListener(Events.DISPLAY_SETS_CHANGED, (evt) =>
+        events.push(evt.detail)
+      );
+
+      const call = viewport.setDisplaySets([
+        { displaySetId: 'ds-2', options: { renderMode: 'fake' } },
+      ]);
+
+      await expect(call).rejects.toThrow(TypeError);
+      await expect(call).rejects.toThrow(
+        /takes each entry as an argument, not an array: call setDisplaySets\(first, second\) or setDisplaySets\(\.\.\.entries\)/
+      );
+      expect(viewport.getDisplaySets()).toEqual([
+        { displaySetId: 'ds-1', options: { role: 'source' } },
+      ]);
+      expect(events).toEqual([]);
+    });
+
     it('replaces all previously mounted display sets', async () => {
       const { viewport } = createHarness();
       const firstAttachment = createAttachment();

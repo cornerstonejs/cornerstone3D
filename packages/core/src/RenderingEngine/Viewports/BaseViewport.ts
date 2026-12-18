@@ -418,11 +418,23 @@ abstract class BaseViewport<
    * Wraps the `setDisplaySets` of the family, which each family writes, so
    * that the viewport holds the promise of the newest call for
    * `queueAddDisplaySet`, until it settles (also when it rejects).
+   *
+   * A call with an array rejects with a `TypeError` and changes nothing: the
+   * entries are arguments, and an array would otherwise be read as one entry
+   * without a display set id.
    */
   private keepPendingSetDisplaySets(
     setDisplaySets: this['setDisplaySets']
   ): this['setDisplaySets'] {
     return (...entries) => {
+      if (Array.isArray(entries[0])) {
+        return Promise.reject(
+          new TypeError(
+            `[${this.type}] setDisplaySets takes each entry as an argument, not an array: call setDisplaySets(first, second) or setDisplaySets(...entries).`
+          )
+        );
+      }
+
       const run = setDisplaySets.apply(this, entries);
       const pending = run
         .catch(() => undefined)

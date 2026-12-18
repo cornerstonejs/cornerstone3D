@@ -74,7 +74,8 @@ first draw (`appearance`). The mount draws once with that appearance and fires
 
 `setDisplaySets()` is variadic; the first entry becomes the source binding
 unless a role is provided explicitly. Each call replaces all currently mounted
-display sets.
+display sets. `setDisplaySets()` with no entry removes every display set from
+the viewport.
 
 `setDisplaySets()` and `addDisplaySet()` do not return runtime rendering ids.
 Use the `displaySetId` you provided for later appearance updates, removal,
