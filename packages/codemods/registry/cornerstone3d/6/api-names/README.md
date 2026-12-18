@@ -448,6 +448,44 @@ The tools package removed the 5.x alias `synchronizers.createStackImageSynchroni
 - Left: a member of that name on another object, such as a module of the
   application or an object literal, and a local function of that name.
 
+### Viewport class names
+
+Three functions and a key of the configuration named a viewport class of
+5.x. 6.0 names them by what they do and keeps each 5.x name through 6.x as
+a deprecated alias of the same function, and as a deprecated key, so a site
+that the step leaves still works.
+
+- `utilities.getCurrentVolumeViewportSlice` of the core becomes
+  `utilities.getCurrentSliceData`,
+  `utilities.getVolumeViewportsContainingSameVolumes` becomes
+  `utilities.getViewportsWithSameVolumes`, and
+  `utilities.getClosestImageIdForStackViewport` of the tools becomes
+  `utilities.getClosestSourceImageId`: a member, a member of a namespace
+  import, a string in brackets and a destructured key, which keeps its local
+  name. In an import or a re-export of `@cornerstonejs/core/utilities`,
+  `@cornerstonejs/tools/utilities` or
+  `@cornerstonejs/tools/utilities/annotationHydration` the name keeps its
+  local or public name (`import { getCurrentSliceData as getCurrentVolumeViewportSlice }`),
+  and so does a member of a namespace import of such a module.
+- The modules `@cornerstonejs/core/utilities/getCurrentVolumeViewportSlice`
+  and `@cornerstonejs/core/utilities/getVolumeViewportsContainingSameVolumes`
+  become `getCurrentSliceData` and `getViewportsWithSameVolumes`.
+- The key `rendering.strictZSpacingForVolumeViewport` becomes
+  `rendering.strictSliceSpacing` in an object literal that the file gives to
+  `init` or `setConfiguration` of the core, directly or through a `const`,
+  or types `Types.Cornerstone3DConfig`. After a spread of
+  `getConfiguration().rendering` the renamed key still comes last, so its
+  value wins.
+- Reported, manual: an object that has both keys (the new key wins, also
+  when it is false); the 5.x key in any other object of a file that imports
+  Cornerstone, such as a `rendering` that reaches `init` through a shorthand
+  or a `let`, and each read or write of it, such as
+  `getConfiguration().rendering.strictZSpacingForVolumeViewport`
+  (`getConfiguration()` holds only the new key); a member of the `utilities`
+  of the core or of the tools read with a computed name (`utilities[name]`).
+- Left: the same names on an object of the application, such as its own
+  `utilities` or an `init` of its own, and a local name.
+
 ### Dimension group names
 
 A 4D series can group images by time, b-value, echo or cardiac trigger.

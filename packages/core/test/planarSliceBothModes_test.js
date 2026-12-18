@@ -316,7 +316,7 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       await showStack(stackCpu, series, 3, { renderBackend: 'cpu' });
       await showVolume(volume, series, 3);
 
-      const volumeSlice = utilities.getCurrentVolumeViewportSlice(volume);
+      const volumeSlice = utilities.getCurrentSliceData(volume);
 
       expect(volumeSlice.width).toBe(32);
       expect(volumeSlice.height).toBe(24);
@@ -329,7 +329,7 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
         [stackCpu, 0],
         [volume, 3],
       ].forEach(([viewport, k]) => {
-        const slice = utilities.getCurrentVolumeViewportSlice(viewport);
+        const slice = utilities.getCurrentSliceData(viewport);
         const { voxelManager } = viewport.getImageData();
 
         expect(slice.width).toBe(volumeSlice.width);
@@ -352,6 +352,37 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       });
     });
 
+    it('gives the same slice under the 5.x name getCurrentVolumeViewportSlice, which 6.x keeps as a deprecated alias', async function () {
+      const series = await createSeries();
+      const stack = createNextViewport(renderingEngine, 'stack');
+      const volume = createNextViewport(renderingEngine, 'volume');
+
+      await showStack(stack, series, 3);
+      await showVolume(volume, series, 3);
+
+      expect(utilities.getCurrentVolumeViewportSlice).toBe(
+        utilities.getCurrentSliceData
+      );
+      [stack, volume].forEach((viewport) => {
+        const slice = utilities.getCurrentSliceData(viewport);
+        const legacySlice = utilities.getCurrentVolumeViewportSlice(viewport);
+
+        expect(legacySlice.width).toBe(slice.width);
+        expect(legacySlice.height).toBe(slice.height);
+        expect(Array.from(legacySlice.scalarData)).toEqual(
+          Array.from(slice.scalarData)
+        );
+        expectPointsClose(
+          legacySlice.sliceToIndexMatrix,
+          slice.sliceToIndexMatrix
+        );
+        expectPointsClose(
+          legacySlice.indexToSliceMatrix,
+          slice.indexToSliceMatrix
+        );
+      });
+    });
+
     it('gives the same slice for a flipped stack and a flipped volume: the pixels stay in the order of the image, and the matrix follows the view', async function () {
       const series = await createSeries();
       const stack = createNextViewport(renderingEngine, 'stack');
@@ -364,8 +395,8 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       await renderAndWait(stack);
       await renderAndWait(volume);
 
-      const stackSlice = utilities.getCurrentVolumeViewportSlice(stack);
-      const volumeSlice = utilities.getCurrentVolumeViewportSlice(volume);
+      const stackSlice = utilities.getCurrentSliceData(stack);
+      const volumeSlice = utilities.getCurrentSliceData(volume);
 
       expect(stackSlice.width).toBe(32);
       expect(stackSlice.height).toBe(24);

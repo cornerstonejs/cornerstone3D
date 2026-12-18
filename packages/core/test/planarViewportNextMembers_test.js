@@ -421,6 +421,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
         await renderAndWait(next);
 
         const legacySlice = LEGACY_SLICES[name];
+        // The 5.x name on purpose: a caller of 5.x gets the slice of 5.x.
         const nextSlice = utilities.getCurrentVolumeViewportSlice(next);
 
         expect(nextSlice.width).toBe(legacySlice.width);

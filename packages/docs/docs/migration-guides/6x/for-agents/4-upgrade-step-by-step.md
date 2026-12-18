@@ -69,7 +69,7 @@ next viewports side by side.
 | The next viewport types with `setDisplaySets`, `setDisplaySetAppearance`, `setViewState`, `viewportProjection` and view references                 | Work                   | Work    |
 | `viewport.getRenderPlan()`, `viewport.isDestroyed`, `viewport.getDisplaySetIdForVolumeId()` and `calibrateSpacing()` of every next planar viewport | Not there              | Work    |
 | `utilities.getSlicesClippingPlanes()`, `utilities.isInAcquisitionPlane()`, `utilities.navigatePlanarViewportToPoint()` of the tools                | Not there              | Work    |
-| `utilities.getCurrentVolumeViewportSlice()` for a stack on a next viewport                                                                         | Not there              | Works   |
+| `utilities.getCurrentSliceData()`, the 6.0 name of `getCurrentVolumeViewportSlice()`, also for a stack on a next viewport                          | Not there              | Works   |
 | The appearance keys `sharpening` and `smoothing`                                                                                                   | Not on a next viewport | Work    |
 | Texture mode, `setTextureMode()`, `retryGpu()`, `RENDER_PLAN_CHANGED`                                                                              | Not there              | Work    |
 | Zoom and pan of a 3D viewport through `viewportProjection`, and a zoom of a planar viewport about a canvas point with `anchorCanvas`               | Not there              | Work    |
@@ -912,8 +912,8 @@ point of that slice.
   data. It has `getBounds`, `getDimensions`, `getSpacing`, `getDirection`,
   `worldToIndex` and `indexToWorld`. Its type declares `getBounds` optional,
   so with `strictNullChecks` the sample calls it with `?.`.
-- `utilities.getCurrentVolumeViewportSlice(viewport)` throws for an oblique
-  and for a rotated view.
+- `utilities.getCurrentSliceData(viewport)` throws for an oblique and for a
+  rotated view.
 - `cache.getImage(viewport.getCurrentImageId())` gives an image for a volume
   only in its acquisition orientation. On another plane the id is undefined
   and `cache.getImage(undefined)` throws, so check the id, as above.
@@ -1351,6 +1351,14 @@ once more, with the list of
   `rendering.planar.renderBackend` to `init`. `init(configuration)` starts
   from the default configuration and its argument, so a backend that was set
   before it is lost.
+- `rendering.strictZSpacingForVolumeViewport` is
+  `rendering.strictSliceSpacing`. `init` and `setConfiguration` still read
+  the 5.x key, but when both keys are given the new one wins, also when it
+  is `false`. `getConfiguration()` holds the new key, so a 5.x key next to a
+  spread of it changes nothing:
+  `setConfiguration({ ...config, rendering: { ...config.rendering, strictZSpacingForVolumeViewport: false } })`
+  keeps the slice spacing strict. Rename the key; the codemod does it in a
+  configuration that it sees reach `init` or `setConfiguration`.
 
 ## Changes that need a decision by a person
 

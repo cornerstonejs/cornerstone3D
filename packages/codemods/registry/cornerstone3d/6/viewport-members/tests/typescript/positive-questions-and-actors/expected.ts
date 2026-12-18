@@ -9,7 +9,7 @@ function describe(viewportId: string, imageId: string, canvasPoint: number[]) {
     bounds: viewport.getImageData()?.imageData.getBounds?.(),
     inPlane: utilities.isInAcquisitionPlane(viewport),
     planes: utilities.getSlicesClippingPlanes(viewport),
-    pixels: utilities.getCurrentVolumeViewportSlice(viewport).scalarData,
+    pixels: utilities.getCurrentSliceData(viewport).scalarData,
     display: utilities.getVtkDisplayCoords(viewport, canvasPoint),
     uids: viewport.getActors().map((entry) => entry.uid),
     volumes: viewport.getVolumeIds({ includeSegmentations: true }),

@@ -278,7 +278,7 @@ export function functionsOfTheGuide() {
     utilities.isInAcquisitionPlane(viewport),
     utilities.getSlicesClippingPlanes(planar),
     utilities.getSlicesClippingPlanes(viewport),
-    utilities.getCurrentVolumeViewportSlice(planar),
+    utilities.getCurrentSliceData(planar),
     utilities.getViewportModality(planar),
     utilities.getViewportModality(viewport),
     utilities.getViewportImageIds(planar),

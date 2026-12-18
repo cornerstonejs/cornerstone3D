@@ -25,6 +25,7 @@ import AnnotationMultiSlice from './AnnotationMultiSlice';
 import getViewportForAnnotation from './getViewportForAnnotation';
 import {
   annotationHydration,
+  getClosestSourceImageId,
   getClosestImageIdForStackViewport,
 } from './annotationHydration';
 // name spaces
@@ -116,6 +117,7 @@ export {
   AnnotationMultiSlice,
   contourSegmentation,
   annotationHydration,
+  getClosestSourceImageId,
   getClosestImageIdForStackViewport,
   pointInSurroundingSphereCallback,
   normalizeViewportPlane,

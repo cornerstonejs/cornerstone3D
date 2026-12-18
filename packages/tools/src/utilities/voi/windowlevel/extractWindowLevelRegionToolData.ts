@@ -36,8 +36,7 @@ function extractImageDataOfVolumeSlice(viewport: PlanarViewport) {
 }
 
 function extractImageDataVolume(viewport: PlanarViewport) {
-  const { scalarData, width, height } =
-    csUtils.getCurrentVolumeViewportSlice(viewport);
+  const { scalarData, width, height } = csUtils.getCurrentSliceData(viewport);
   const { min: minPixelValue, max: maxPixelValue } =
     csUtils.getMinMax(scalarData);
   return {

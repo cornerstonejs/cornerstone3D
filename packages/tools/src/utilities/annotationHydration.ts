@@ -67,14 +67,26 @@ function getReferencedImageId(
     return;
   }
 
-  return getClosestImageIdForStackViewport(
+  return getClosestSourceImageId(
     viewport as PlanarViewport,
     worldPos,
     viewPlaneNormal
   );
 }
 
-function getClosestImageIdForStackViewport(
+/**
+ * The image of a planar viewport whose plane is closest to a world point,
+ * measured along a plane normal from the position of each image. It needs
+ * only the positions of the images, not the direction and spacing of a
+ * volume as `utilities.getClosestImageId` of the core does, so it answers
+ * for images that do not form a regular volume too.
+ *
+ * @param viewport - the planar viewport whose images are searched
+ * @param worldPos - the world point
+ * @param viewPlaneNormal - the normal that the distance is measured along
+ * @returns the image id, or undefined when the viewport has no images
+ */
+function getClosestSourceImageId(
   viewport: PlanarViewport,
   worldPos: Types.Point3,
   viewPlaneNormal: Types.Point3
@@ -111,4 +123,15 @@ function calculateDistanceToImage(
 
   return Math.abs(dot);
 }
-export { annotationHydration, getClosestImageIdForStackViewport };
+
+/**
+ * @deprecated Use `utilities.getClosestSourceImageId`, the same function
+ * under its 6.0 name. 6.x keeps this 5.x name.
+ */
+const getClosestImageIdForStackViewport = getClosestSourceImageId;
+
+export {
+  annotationHydration,
+  getClosestSourceImageId,
+  getClosestImageIdForStackViewport,
+};

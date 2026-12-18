@@ -16,7 +16,7 @@ jest.mock('@cornerstonejs/core', () => {
     utilities: {
       ...actual.utilities,
       getClosestImageId: jest.fn(() => 'closest-image'),
-      getCurrentVolumeViewportSlice: jest.fn(() => {
+      getCurrentSliceData: jest.fn(() => {
         throw new Error('volume slice branch');
       }),
     },
@@ -382,7 +382,7 @@ describe('LivewireContourTool edit data', () => {
     expect(tool.setupBaseEditData([0, 0, 0], viewport.element, {})).toBe(false);
     expect(tool.isDrawing).toBeFalsy();
     expect(getImageData).not.toHaveBeenCalled();
-    expect(utilities.getCurrentVolumeViewportSlice).not.toHaveBeenCalled();
+    expect(utilities.getCurrentSliceData).not.toHaveBeenCalled();
   });
 
   it('does not add an annotation when the edit data cannot be set up', () => {

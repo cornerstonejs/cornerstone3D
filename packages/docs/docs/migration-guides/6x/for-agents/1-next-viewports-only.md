@@ -741,7 +741,7 @@ planar and a 3D viewport where the viewport answers it from what it mounted
 `isInAcquisitionPlane`, see
 [Viewport queries](./2-rendering-changes.md#viewport-queries)), and a function
 of `utilities` that takes the viewport otherwise, such as
-`utilities.getCurrentVolumeViewportSlice(viewport)`.
+`utilities.getCurrentSliceData(viewport)`.
 
 ### View state, framing and appearance
 

@@ -98,7 +98,7 @@ export function functionsWithANextPath() {
  */
 export function functionsOfThePlanarFamily() {
   return [
-    utilities.getClosestImageIdForStackViewport(planar, point, [0, 0, 1]),
+    utilities.getClosestSourceImageId(planar, point, [0, 0, 1]),
     utilities.math.polyline.getSubPixelSpacingAndXYDirections(planar, 1),
     utilities.planar.getPointsInLineOfSight(planar, point, {
       targetVolumeId: volumeId,

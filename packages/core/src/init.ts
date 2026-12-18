@@ -38,7 +38,7 @@ const defaultConfig: Cornerstone3DConfig = {
     preferSizeOverAccuracy: false,
     // Use new method by default for accurate full-width display
     useLegacyCameraFOV: false,
-    strictZSpacingForVolumeViewport: true,
+    strictSliceSpacing: true,
     sliceStepMeasure: 'l1',
     /**
      * The rendering engine mode to use.
@@ -150,7 +150,7 @@ function init(configuration = config): boolean {
 
   validateTextureMode(configuration.rendering?.planar?.textureMode);
   // merge configs
-  config = deepMerge(defaultConfig, configuration);
+  config = deepMerge(defaultConfig, normalizeConfiguration(configuration));
 
   // mobile safe
   if (config.isMobile) {
@@ -512,6 +512,32 @@ function resetInitialization(): void {
 }
 
 /**
+ * Gives a configuration with the 5.x key
+ * `rendering.strictZSpacingForVolumeViewport` under its 6.0 name
+ * `rendering.strictSliceSpacing`, for `init` to merge with the defaults and
+ * for `setConfiguration` to keep. When both keys are given, the new one
+ * wins, also when it is false; a key whose value is undefined is not given.
+ * The configuration that the caller passed is not changed.
+ */
+function normalizeConfiguration(
+  configuration: Cornerstone3DConfig
+): Cornerstone3DConfig {
+  const rendering = configuration?.rendering;
+
+  if (!rendering || !('strictZSpacingForVolumeViewport' in rendering)) {
+    return configuration;
+  }
+
+  const { strictZSpacingForVolumeViewport, ...renamed } = rendering;
+
+  if (renamed.strictSliceSpacing === undefined) {
+    renamed.strictSliceSpacing = strictZSpacingForVolumeViewport;
+  }
+
+  return { ...configuration, rendering: renamed };
+}
+
+/**
  * This function returns a copy of the config object. This is used to prevent the
  * config object from being modified by other parts of the program.
  * @returns A copy of the config object.
@@ -524,7 +550,7 @@ function getConfiguration(): Cornerstone3DConfig {
 
 function setConfiguration(c: Cornerstone3DConfig) {
   validateTextureMode(c.rendering?.planar?.textureMode);
-  config = c;
+  config = normalizeConfiguration(c);
   _updateRenderingPipelinesForAllViewports();
 }
 

@@ -224,7 +224,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
         csUtils.transformIndexToWorld(vtkImageData, [point[0], point[1], 0]);
       scalarData = viewportImageData.scalarData;
     } else if (isVolumeViewport) {
-      const sliceImageData = csUtils.getCurrentVolumeViewportSlice(
+      const sliceImageData = csUtils.getCurrentSliceData(
         viewport as PlanarViewport
       );
       const { sliceToIndexMatrix, indexToSliceMatrix } = sliceImageData;

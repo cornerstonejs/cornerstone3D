@@ -182,13 +182,13 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
     });
   });
 
-  describe('getCurrentVolumeViewportSlice(viewport).scalarData, in place of getCurrentSlicePixelData', () => {
+  describe('getCurrentSliceData(viewport).scalarData, in place of getCurrentSlicePixelData', () => {
     it('gives the pixels of the slice on display, the same for a stack and for a volume', async function () {
       const series = await createSeries();
       const { stack, volume } = await showBothModes(renderingEngine, series);
       const { columns, rows } = series.size;
       const [stackSlice, volumeSlice] = [stack, volume].map((viewport) =>
-        utilities.getCurrentVolumeViewportSlice(viewport)
+        utilities.getCurrentSliceData(viewport)
       );
       const expected = [];
 

@@ -50,13 +50,19 @@ interface Cornerstone3DConfig {
      */
     useLegacyCameraFOV?: boolean;
     /**
-     * flag to control whether to use fallback behavior for z-spacing calculation in
-     * volume viewports when the necessary metadata is missing. If enabled,
-     * we will fall back to using slice thickness or a default value of 1 to render
-     * the volume viewport when z-spacing cannot be calculated from images
-     * This can help improve the usability and robustness of the visualization
-     * in scenarios where the metadata is incomplete or missing, but
-     * it might be wrong assumption in certain scenarios.
+     * Whether the spacing between the images of a series comes only from
+     * their positions. True by default: when the positions give no spacing,
+     * as for a multiframe file without a position for each frame, the
+     * spacing stays as calculated (0 or NaN). Set it to false to fall back to
+     * the spacing between slices, the slice thickness, the pixel spacing
+     * (cubic voxels) or 1 mm, in that order. The fallback can be wrong for
+     * some data.
+     */
+    strictSliceSpacing?: boolean;
+    /**
+     * @deprecated Use `strictSliceSpacing`. `init` and `setConfiguration`
+     * read this 5.x name when `strictSliceSpacing` is not given. When both
+     * are given, `strictSliceSpacing` wins, also when it is false.
      */
     strictZSpacingForVolumeViewport?: boolean;
 

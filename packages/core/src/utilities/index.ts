@@ -34,6 +34,7 @@ import getTargetVolumeAndSpacingInNormalDir from './getTargetVolumeAndSpacingInN
 import getVolumeActorCorners from './getVolumeActorCorners';
 import indexWithinDimensions from './indexWithinDimensions';
 import indexAlmostWithinDimensions from './indexAlmostWithinDimensions';
+import getViewportsWithSameVolumes from './getViewportsWithSameVolumes';
 import getVolumeViewportsContainingSameVolumes from './getVolumeViewportsContainingSameVolumes';
 import getViewportsWithVolumeId from './getViewportsWithVolumeId';
 import transformWorldToIndex, {
@@ -52,6 +53,7 @@ import snapFocalPointToSlice from './snapFocalPointToSlice';
 import { isImageActor, actorIsA } from './actorCheck';
 import getViewportsWithImageURI from './getViewportsWithImageURI';
 import getClosestStackImageIndexForPoint from './getClosestStackImageIndexForPoint';
+import getCurrentSliceData from './getCurrentSliceData';
 import getCurrentVolumeViewportSlice from './getCurrentVolumeViewportSlice';
 import calculateViewportsSpatialRegistration from './calculateViewportsSpatialRegistration';
 import spatialRegistrationMetadataProvider from './spatialRegistrationMetadataProvider';
@@ -272,6 +274,7 @@ export {
   getVolumeActorCorners,
   indexWithinDimensions,
   indexAlmostWithinDimensions,
+  getViewportsWithSameVolumes,
   getVolumeViewportsContainingSameVolumes,
   getViewportsWithVolumeId,
   transformWorldToIndex,
@@ -289,6 +292,7 @@ export {
   actorIsA,
   getViewportsWithImageURI,
   getClosestStackImageIndexForPoint,
+  getCurrentSliceData,
   getCurrentVolumeViewportSlice,
   calculateViewportsSpatialRegistration,
   spatialRegistrationMetadataProvider,

@@ -11,6 +11,7 @@ import * as polySeg from './families/polyseg.ts';
 import * as renderModes from './families/render-modes.ts';
 import * as removedMembers from './families/removed-members.ts';
 import * as synchronizerNames from './families/synchronizer-names.ts';
+import * as viewportClassNames from './families/viewport-class-names.ts';
 import * as viewportMembers from './families/viewport-members.ts';
 
 /**
@@ -27,6 +28,7 @@ export default familiesCodemod([
   renderModes,
   removedMembers,
   viewportMembers,
+  viewportClassNames,
   synchronizerNames,
   dimensionGroups,
   geometry,

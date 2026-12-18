@@ -95,7 +95,7 @@ const UTILITY_CALLS: Record<
   getSlicesClippingPlanes: { name: 'getSlicesClippingPlanes', arity: 0 },
   getVtkDisplayCoords: { name: 'getVtkDisplayCoords', arity: 1 },
   getCurrentSlicePixelData: {
-    name: 'getCurrentVolumeViewportSlice',
+    name: 'getCurrentSliceData',
     arity: 0,
     suffix: '.scalarData',
   },

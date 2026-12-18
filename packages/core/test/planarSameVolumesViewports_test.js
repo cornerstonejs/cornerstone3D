@@ -17,7 +17,7 @@ function idsOf(viewports) {
   return viewports.map(({ id }) => id).sort();
 }
 
-describe('utilities.getVolumeViewportsContainingSameVolumes on direct next planar viewports -- ', () => {
+describe('utilities.getViewportsWithSameVolumes on direct next planar viewports -- ', () => {
   let renderingEngine;
 
   beforeEach(function () {
@@ -50,20 +50,21 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
 
     expect(axial.getCurrentMode()).toBe('volume');
     expect(stack.getCurrentMode()).toBe('stack');
+    expect(idsOf(utilities.getViewportsWithSameVolumes(axial))).toEqual([
+      'axial',
+      'copy',
+      'sagittal',
+    ]);
     expect(
-      idsOf(utilities.getVolumeViewportsContainingSameVolumes(axial))
+      idsOf(utilities.getViewportsWithSameVolumes(sagittal, renderingEngineId))
     ).toEqual(['axial', 'copy', 'sagittal']);
+    expect(idsOf(utilities.getViewportsWithSameVolumes(otherVolume))).toEqual([
+      'otherVolume',
+    ]);
+    // The 5.x name is a deprecated alias of the same function.
     expect(
-      idsOf(
-        utilities.getVolumeViewportsContainingSameVolumes(
-          sagittal,
-          renderingEngineId
-        )
-      )
-    ).toEqual(['axial', 'copy', 'sagittal']);
-    expect(
-      idsOf(utilities.getVolumeViewportsContainingSameVolumes(otherVolume))
-    ).toEqual(['otherVolume']);
+      idsOf(utilities.getVolumeViewportsContainingSameVolumes(sagittal))
+    ).toEqual(idsOf(utilities.getViewportsWithSameVolumes(sagittal)));
   });
 
   it('counts each volume as often as it is shown, so two display sets of one volume are not that volume and another', async function () {
@@ -107,11 +108,12 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
       series.volumeId,
     ]);
     expect(mixed.getActors().length).toBe(2);
-    expect(
-      idsOf(utilities.getVolumeViewportsContainingSameVolumes(twice))
-    ).toEqual(['twice', 'twiceToo']);
-    expect(
-      idsOf(utilities.getVolumeViewportsContainingSameVolumes(mixed))
-    ).toEqual(['mixed']);
+    expect(idsOf(utilities.getViewportsWithSameVolumes(twice))).toEqual([
+      'twice',
+      'twiceToo',
+    ]);
+    expect(idsOf(utilities.getViewportsWithSameVolumes(mixed))).toEqual([
+      'mixed',
+    ]);
   });
 });
