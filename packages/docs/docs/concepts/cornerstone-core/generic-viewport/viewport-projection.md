@@ -52,7 +52,7 @@ types:
 - `ViewportProjectionService`
 - `ViewportProjectionTypes.ts`
 - `ProjectionSnapshot`
-- `ProjectionFraming`
+- `ProjectionFraming`, the type of `snapshot.metrics`
 - `ProjectionScale`
 - `ProjectionPosition`
 - `ViewportProjectionAdapter`
@@ -115,13 +115,32 @@ interface ProjectionSnapshot {
     worldToCanvas?(point: Point3): Point2;
   };
 
-  framing: ProjectionFraming;
+  metrics: ProjectionFraming;
   rendererCamera?: ICamera;
 }
 ```
 
 If a viewport cannot provide a transform, it should omit that capability. Do
 not add placeholder transforms just to satisfy a universal shape.
+
+## Metrics And Framing
+
+The `metrics` of a snapshot measure the view on the canvas it is drawn on
+now. `metrics.canvasPan` is the pan in pixels of that canvas, at the zoom of
+the view. The framing that `viewport.getViewFraming()` gives is what another
+viewport can take: its `pan` is in canvas pixels at zoom 1, and its
+`worldPan` is in world units where the family has them. At zoom 2 one view
+has `canvasPan` `[80, -40]` and `pan` `[40, -20]`; on an image of 256 mm
+fitted to 512 pixels its `worldPan` is `[20, -10]` mm.
+
+```ts
+const metrics = viewportProjection.get(viewport)?.metrics;
+const framing = viewport.getViewFraming();
+
+metrics?.canvasPan; // pixels of this canvas, at the zoom of the view
+framing?.pan; // canvas pixels at zoom 1
+framing?.worldPan; // world units
+```
 
 ## Semantic Scale And Position
 
@@ -156,7 +175,7 @@ type ProjectionPosition =
   | { kind: 'focalPoint'; worldPoint: Point3 };
 ```
 
-Do not treat `framing.zoom`, `framing.scale`, or `framing.pan`
+Do not treat `metrics.zoom`, `metrics.scale`, or `metrics.canvasPan`
 as universal values. Use the tag first, then branch on the semantics your
 tool or synchronizer supports.
 
@@ -240,7 +259,7 @@ if (projection?.spaces.canvas && projection.spaces.world) {
 Check scale and position semantics before applying them:
 
 ```ts
-const scale = projection?.framing.scale;
+const scale = projection?.metrics.scale;
 
 if (scale?.kind === 'displayArea') {
   syncDisplayArea(scale.area);
@@ -300,7 +319,7 @@ native view state and let the caller decide whether to call `setViewState`.
 
 For a new viewport family:
 
-1. Define the family-specific snapshot and framing types.
+1. Define the family-specific snapshot, metrics and framing types.
 2. Implement `getSnapshot` from current semantic state and resolved geometry.
 3. Implement `getFraming` for the existing public framing shape.
 4. Implement `withFraming` as a pure translation back to semantic state.

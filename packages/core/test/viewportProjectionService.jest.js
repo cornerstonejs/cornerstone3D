@@ -19,7 +19,7 @@ function createAdapter(id, viewportTypes = ['testViewport']) {
     getSnapshot: jest.fn((request) => ({
       adapterId: id,
       kind: id,
-      framing: {
+      metrics: {
         requestedDisplaySetId: request.displaySetId,
       },
       spaces: {},
@@ -27,7 +27,7 @@ function createAdapter(id, viewportTypes = ['testViewport']) {
     })),
     getFraming: jest.fn((snapshot) => ({
       adapterId: snapshot.adapterId,
-      requestedDisplaySetId: snapshot.framing.requestedDisplaySetId,
+      requestedDisplaySetId: snapshot.metrics.requestedDisplaySetId,
     })),
     withFraming: jest.fn((_snapshot, framing) => ({
       adapterId: id,
@@ -238,12 +238,12 @@ describe('ViewportProjectionService', () => {
     expect(snapshot.kind).toBe('video');
     expect(snapshot.adapterId).toBe('video');
     expect(snapshot.frameOfReferenceUID).toBe('video-frame');
-    expect(snapshot.framing.position).toEqual({
+    expect(snapshot.metrics.position).toEqual({
       kind: 'mediaPoint',
       mediaPoint: [50, 25],
       canvasPoint: [100, 50],
     });
-    expect(snapshot.framing.scale).toEqual({
+    expect(snapshot.metrics.scale).toEqual({
       kind: 'nativePixel',
       pixelsPerCanvasPixel: 0.5,
     });
@@ -387,24 +387,24 @@ describe('ViewportProjectionService', () => {
     const centreWorld = resolvedView.canvasToWorld([100, 50]);
     const { effectiveRatio } = resolvedView.canvasTransform;
 
-    expect(snapshot.framing.position.kind).toBe('signalPoint');
+    expect(snapshot.metrics.position.kind).toBe('signalPoint');
     // The visible window is the first 1000 ms of a 2000 ms signal sampled at
     // 500 Hz, so the centre of the canvas sits at sample 500.
-    expect(snapshot.framing.position.sampleIndex).toBeCloseTo(500, 5);
-    expect(snapshot.framing.position.value).toBeCloseTo(centreWorld[1], 5);
-    expect(snapshot.framing.position.channelIndex).toBe(0);
-    expect(snapshot.framing.position.canvasPoint).toEqual([100, 50]);
-    expect(snapshot.framing.scale.kind).toBe('signal');
+    expect(snapshot.metrics.position.sampleIndex).toBeCloseTo(500, 5);
+    expect(snapshot.metrics.position.value).toBeCloseTo(centreWorld[1], 5);
+    expect(snapshot.metrics.position.channelIndex).toBe(0);
+    expect(snapshot.metrics.position.canvasPoint).toEqual([100, 50]);
+    expect(snapshot.metrics.scale.kind).toBe('signal');
 
     // One canvas pixel covers this many samples, and this many amplitude units.
     // Both follow from the geometry that the resolved view computed.
-    expect(snapshot.framing.scale.samplesPerCanvasPixel).toBeCloseTo(
+    expect(snapshot.metrics.scale.samplesPerCanvasPixel).toBeCloseTo(
       resolvedView.channelLayouts[0].endSample /
         resolvedView.metrics.ecgWidth /
         effectiveRatio,
       5
     );
-    expect(snapshot.framing.scale.valueUnitsPerCanvasPixel).toBeCloseTo(
+    expect(snapshot.metrics.scale.valueUnitsPerCanvasPixel).toBeCloseTo(
       1 / (resolvedView.metrics.channelScale * effectiveRatio),
       5
     );
@@ -461,12 +461,12 @@ describe('ViewportProjectionService', () => {
     expect(snapshot.kind).toBe('wsi');
     expect(snapshot.adapterId).toBe('wsi');
     expect(snapshot.frameOfReferenceUID).toBe('wsi-frame');
-    expect(snapshot.framing.position).toEqual({
+    expect(snapshot.metrics.position).toEqual({
       kind: 'anchor',
       worldPoint: [1, 2, 0],
       canvasPoint: [100, 50],
     });
-    expect(snapshot.framing.scale).toEqual({
+    expect(snapshot.metrics.scale).toEqual({
       kind: 'physical',
       mmPerCanvasPixel: 1,
     });
@@ -611,15 +611,19 @@ describe('ViewportProjectionService', () => {
       getSnapshot: jest.fn(({ viewport }) => ({
         adapterId: 'syncProjection',
         kind: 'syncProjection',
-        framing: { ...viewport.viewState },
+        metrics: {
+          canvasPan: [...viewport.viewState.pan],
+          rotation: viewport.viewState.rotation,
+          zoom: viewport.viewState.zoom,
+        },
         spaces: {},
         viewState: { ...viewport.viewState },
         viewportType: viewport.type,
       })),
       getFraming: jest.fn((snapshot) => ({
-        pan: [...snapshot.framing.pan],
-        rotation: snapshot.framing.rotation,
-        zoom: snapshot.framing.zoom,
+        pan: [...snapshot.metrics.canvasPan],
+        rotation: snapshot.metrics.rotation,
+        zoom: snapshot.metrics.zoom,
       })),
       withFraming: jest.fn((snapshot, framing) => ({
         ...snapshot.viewState,

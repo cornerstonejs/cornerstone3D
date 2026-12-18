@@ -173,7 +173,7 @@ function getPatchPixelSize(
   }
 
   const [sizeX, sizeY] = getCanvasPixelWorldSize(canvasToWorld);
-  const [scaleX, scaleY] = snapshot.framing.scaleVector;
+  const [scaleX, scaleY] = snapshot.metrics.scaleVector;
 
   return [(sizeX * scaleX) / panScale[0], (sizeY * scaleY) / panScale[1]];
 }
@@ -191,7 +191,7 @@ export function getPlanarProjectionFraming(
     (selector as PlanarViewFramingSelector | undefined) ?? DEFAULT_SELECTOR;
 
   if (planarSelector.rotation) {
-    target.rotation = snapshot.framing.rotation;
+    target.rotation = snapshot.metrics.rotation;
   }
 
   if (planarSelector.displayArea) {
@@ -232,11 +232,11 @@ export function getPlanarProjectionFraming(
   }
 
   if (planarSelector.flipHorizontal) {
-    target.flipHorizontal = snapshot.framing.flipHorizontal ?? false;
+    target.flipHorizontal = snapshot.metrics.flipHorizontal ?? false;
   }
 
   if (planarSelector.flipVertical) {
-    target.flipVertical = snapshot.framing.flipVertical ?? false;
+    target.flipVertical = snapshot.metrics.flipVertical ?? false;
   }
 
   return target;
@@ -354,10 +354,10 @@ export function withPlanarProjectionFraming(
     flipVertical = snapshot.viewState?.flipVertical ?? false,
   } = framing;
   const rotation = hasOwn(framing, 'rotation')
-    ? (framing.rotation ?? snapshot.framing.rotation)
+    ? (framing.rotation ?? snapshot.metrics.rotation)
     : getPlanarRotationAfterFlips(
         {
-          rotation: snapshot.framing.rotation,
+          rotation: snapshot.metrics.rotation,
           flipHorizontal: snapshot.viewState?.flipHorizontal,
           flipVertical: snapshot.viewState?.flipVertical,
         },
@@ -374,7 +374,7 @@ export function withPlanarProjectionFraming(
     : undefined;
   const changesScale = hasZoom || hasScale || Boolean(fitScale);
   const hasPan = Boolean(pan) || Boolean(worldPan);
-  const currentScale = snapshot.framing.scaleVector;
+  const currentScale = snapshot.metrics.scaleVector;
   const nextCamera: Partial<PlanarViewState> = {
     flipHorizontal,
     flipVertical,

@@ -91,7 +91,7 @@ function getZoomAgainstFit(
 
 /**
  * Builds the WSI projection snapshot for a viewport-like object. The zoom of
- * its framing is a factor against the fit, see `getZoomAgainstFit`.
+ * its metrics is a factor against the fit, see `getZoomAgainstFit`.
  */
 export function getWSIProjectionSnapshot(
   request: WSIProjectionRequest
@@ -120,7 +120,7 @@ export function getWSIProjectionSnapshot(
   const rendererCamera = resolvedView?.toICamera();
   const zoom = getZoomAgainstFit(resolvedView, viewState);
   const rotation = viewState.rotation ?? 0;
-  const rawPan = resolvedView?.pan ?? [0, 0];
+  const canvasPan = resolvedView?.pan ?? [0, 0];
   const frameOfReferenceUID =
     request.frameOfReferenceUID ??
     resolvedView?.getFrameOfReferenceUID() ??
@@ -133,14 +133,13 @@ export function getWSIProjectionSnapshot(
     canvasWidth,
     displaySetId: request.displaySetId,
     frameOfReferenceUID,
-    framing: {
+    metrics: {
+      canvasPan: clonePoint2(canvasPan),
       position: {
         kind: 'anchor',
         worldPoint,
         canvasPoint: clonePoint2(canvasPoint),
       },
-      pan: clonePoint2(rawPan),
-      rawPan: clonePoint2(rawPan),
       rotation,
       scale: getScale({ canvasHeight, rendererCamera, zoom: zoom ?? 1 }),
       zoom,

@@ -43,14 +43,14 @@ export function getECGProjectionFraming(
 ): ViewFraming {
   const target: ViewFraming = {};
   const ecgSelector = selector ?? DEFAULT_SELECTOR;
-  const zoom = snapshot.framing.zoom ?? 1;
+  const zoom = snapshot.metrics.zoom ?? 1;
 
   if (ecgSelector.zoom) {
     target.zoom = zoom;
   }
 
   if (ecgSelector.pan) {
-    const pan = snapshot.framing.rawPan;
+    const pan = snapshot.metrics.canvasPan;
 
     target.pan = [pan[0] / zoom, pan[1] / zoom];
   }
@@ -58,7 +58,7 @@ export function getECGProjectionFraming(
   const pixelSize = getPixelSize(snapshot.resolvedView?.worldToCanvasRatio);
 
   if (ecgSelector.worldPan && pixelSize) {
-    target.worldPan = toWorldPan(snapshot.framing.rawPan, pixelSize);
+    target.worldPan = toWorldPan(snapshot.metrics.canvasPan, pixelSize);
   }
 
   return target;
@@ -78,7 +78,7 @@ export function withECGProjectionFraming(
   const hasZoom = hasOwn(framing, 'zoom');
   const hasPan = hasOwn(framing, 'pan') || hasOwn(framing, 'worldPan');
   const nextZoom = Math.max(
-    framing.zoom ?? snapshot.framing.zoom ?? viewState.scale ?? 1,
+    framing.zoom ?? snapshot.metrics.zoom ?? viewState.scale ?? 1,
     0.001
   );
   let resolvedView = snapshot.resolvedView;

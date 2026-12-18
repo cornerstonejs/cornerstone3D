@@ -47,8 +47,7 @@ export type VideoProjectionViewport = {
 };
 
 export interface VideoProjectionFraming extends ProjectionFraming<never> {
-  /** The pan in canvas pixels on the screen, not divided by the zoom. */
-  rawPan: Point2;
+  canvasPan: Point2;
 }
 
 export interface VideoProjectionSnapshot

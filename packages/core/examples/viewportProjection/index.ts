@@ -235,7 +235,7 @@ function getCenterWorld(
  * Converts a projection snapshot into the compact text shown below a viewport.
  */
 function formatSnapshot(label: string, snapshot?: ProjectionSnapshot): string {
-  const presentation = snapshot?.framing;
+  const metrics = snapshot?.metrics;
 
   return [
     label,
@@ -244,9 +244,9 @@ function formatSnapshot(label: string, snapshot?: ProjectionSnapshot): string {
     `adapter: ${snapshot?.adapterId ?? 'none'}`,
     `viewportType: ${snapshot?.viewportType ?? 'n/a'}`,
     `spaces: ${formatSpaces(snapshot)}`,
-    `scale: ${formatScale(presentation?.scale)}`,
-    `position: ${formatPosition(presentation?.position)}`,
-    `rotation: ${formatNumber(presentation?.rotation)}`,
+    `scale: ${formatScale(metrics?.scale)}`,
+    `position: ${formatPosition(metrics?.position)}`,
+    `rotation: ${formatNumber(metrics?.rotation)}`,
     `rendererCamera: ${snapshot?.rendererCamera ? 'yes' : 'no'}`,
     `center canvas -> world: ${formatPoint(getCenterWorld(snapshot))}`,
   ].join('\n');

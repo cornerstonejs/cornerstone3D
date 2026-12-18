@@ -24,7 +24,7 @@ export function edges(viewport: unknown, framing: PlanarViewFraming, selector: V
   snapshot = projection.get(viewport);
 
   return [
-    snapshot.framing,
+    snapshot.metrics,
     withFraming(viewport, framing),
     viewportFraming.getViewportPresentation(viewport),
     local,
@@ -43,7 +43,7 @@ export function namespaces(viewport: unknown, camera: PlanarResolvedICamera) {
   return [
     framing,
     next,
-    snapshot.framing.zoom,
+    snapshot.metrics.zoom,
     planarProjection.deriveFraming,
     camera.framingScale,
   ];

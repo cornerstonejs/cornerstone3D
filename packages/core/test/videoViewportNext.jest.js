@@ -339,6 +339,48 @@ describe('Pan of the next video viewport', () => {
     expect(viewport.getPan()[0]).toBeCloseTo(16, 6);
     expect(viewport.getPan()[1]).toBeCloseTo(-8, 6);
   });
+
+  it('gives the pan in pixels of the canvas now in the metrics of its snapshot, and only the keys of a selector', () => {
+    viewport.setViewState({ rotation: 30 });
+    viewport.setViewFraming({ zoom: 2, pan: [8, -4] });
+
+    const { metrics } = viewportProjection.get(viewport);
+
+    expect(metrics.canvasPan[0]).toBeCloseTo(16, 6);
+    expect(metrics.canvasPan[1]).toBeCloseTo(-8, 6);
+    expect(metrics).not.toHaveProperty('pan');
+    expect(metrics).not.toHaveProperty('rawPan');
+    expect(viewport.getViewFraming({ zoom: true })).toEqual({
+      zoom: expect.closeTo(2, 6),
+    });
+    expect(viewport.getViewFraming({ flipHorizontal: true })).toEqual({});
+  });
+});
+
+describe('A framing copied between two next video viewports', () => {
+  it('keeps the frame on display of the viewport it is written to', async () => {
+    const left = await createViewport();
+    const right = await createViewport();
+
+    try {
+      left.viewport.setViewFraming({ zoom: 2, pan: [8, -4] });
+      right.video.currentTime = 2;
+      right.video.dispatchEvent(new Event('seeked'));
+
+      const frame = right.viewport.getFrameNumber();
+
+      right.viewport.setViewFraming(left.viewport.getViewFraming());
+
+      expect(right.viewport.getFrameNumber()).toBe(frame);
+      expect(right.video.currentTime).toBe(2);
+      expect(right.viewport.getViewFraming().zoom).toBeCloseTo(2, 6);
+    } finally {
+      [left, right].forEach(({ viewport, element }) => {
+        viewport.destroy();
+        element.remove();
+      });
+    }
+  });
 });
 
 describe('suppressEvents on the direct next video viewport', () => {

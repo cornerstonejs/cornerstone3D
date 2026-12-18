@@ -471,6 +471,23 @@ describe('Zoom and pan of the next ECG viewport in the projection service', () =
       6
     );
   });
+
+  it('gives the pan of the members in the metrics of its snapshot, and only the keys of a selector', async () => {
+    const viewport = await mountNext();
+
+    viewport.setViewFraming({ zoom: 2, pan: [12, -7] });
+
+    const { metrics } = viewportProjection.get(viewport);
+
+    expectClose(metrics.canvasPan, viewport.getPan(), 6);
+    expectClose(metrics.canvasPan, [24, -14], 6);
+    expect(metrics).not.toHaveProperty('pan');
+    expect(metrics).not.toHaveProperty('rawPan');
+    expect(viewport.getViewFraming({ zoom: true })).toEqual({
+      zoom: expect.closeTo(2, 6),
+    });
+    expect(viewport.getViewFraming({ rotation: true })).toEqual({});
+  });
 });
 
 describe('suppressEvents on the direct next ECG viewport', () => {

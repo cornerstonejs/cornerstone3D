@@ -364,8 +364,8 @@ describe('PlanarViewport view state', () => {
 
     expect(snapshot.kind).toBe('planar');
     expect(snapshot.adapterId).toBe('planar');
-    expect(snapshot.framing.scale.kind).toBe('fit');
-    expect(snapshot.framing.position.kind).toBe('anchor');
+    expect(snapshot.metrics.scale.kind).toBe('fit');
+    expect(snapshot.metrics.position.kind).toBe('anchor');
     expect(servicePresentation.zoom).toBeCloseTo(2, 5);
     expect(framing.zoom).toBeCloseTo(2, 5);
     expect(framing.pan[0]).toBeCloseTo(10, 5);
@@ -398,8 +398,8 @@ describe('PlanarViewport view state', () => {
       world: true,
     });
     expect(snapshot.frameOfReferenceUID).toBe('planar-test-frame');
-    expect(snapshot.framing.scale.kind).toBe('fitWidth');
-    expect(snapshot.framing.position).toEqual({
+    expect(snapshot.metrics.scale.kind).toBe('fitWidth');
+    expect(snapshot.metrics.position).toEqual({
       kind: 'anchor',
       worldPoint: [5, 4, 0],
       canvasPoint: [0.5, 0.5],
@@ -786,11 +786,11 @@ describe('PlanarViewport view state', () => {
       renderer: true,
       world: true,
     });
-    expect(snapshot.framing.position).toEqual({
+    expect(snapshot.metrics.position).toEqual({
       kind: 'focalPoint',
       worldPoint: [1, 2, 3],
     });
-    expect(snapshot.framing.scale).toEqual({
+    expect(snapshot.metrics.scale).toEqual({
       kind: 'physical',
       mmPerCanvasPixel: 1,
     });

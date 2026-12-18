@@ -1,9 +1,12 @@
 import { ViewportType } from '../../../enums';
 import type { ICamera, Point2, Point3 } from '../../../types';
+import type { ViewFraming } from '../../../types/IViewport';
 import type ViewportInputOptions from '../../../types/ViewportInputOptions';
 import type {
   ProjectionFraming,
+  ProjectionPosition,
   ProjectionRequest,
+  ProjectionScale,
   ProjectionSnapshot,
 } from '../ViewportProjectionTypes';
 import type {
@@ -85,14 +88,17 @@ export type Volume3DRenderTarget = Pick<Volume3DViewportRenderContext, 'vtk'>;
  * zoom against the fit and the same world point at the centre on a
  * viewport of another size.
  */
-export interface Volume3DProjectionFraming extends ProjectionFraming {
+export interface Volume3DProjectionFraming extends ViewFraming {
   camera: Volume3DCamera & ICamera;
-  /** The pan in canvas pixels on the screen, not divided by the zoom. */
-  rawPan?: Point2;
+  scale?: ProjectionScale;
+  position?: ProjectionPosition;
 }
 
 export interface Volume3DProjectionSnapshot
-  extends ProjectionSnapshot<Volume3DCamera, Volume3DProjectionFraming> {
+  extends ProjectionSnapshot<
+    Volume3DCamera,
+    ProjectionFraming & { camera: Volume3DCamera & ICamera }
+  > {
   canvasHeight: number;
   canvasWidth: number;
   fit?: Volume3DProjectionFit;

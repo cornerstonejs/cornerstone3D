@@ -103,13 +103,16 @@ export function getVolume3DProjectionFraming(
   snapshot: Volume3DProjectionSnapshot,
   selector?: Volume3DFramingSelector
 ): Volume3DProjectionFraming {
-  const { rawPan, zoom, camera, ...metrics } = snapshot.framing;
+  const { canvasPan, zoom, camera, ...metrics } = snapshot.metrics;
   const framing: Volume3DProjectionFraming = {
     ...metrics,
     camera: withoutDimensionGroup(
       cloneVolume3DCamera(camera)
     ) as Volume3DCamera & ICamera,
-    pan: rawPan && zoom ? [rawPan[0] / zoom, rawPan[1] / zoom] : undefined,
+    pan:
+      canvasPan && zoom
+        ? [canvasPan[0] / zoom, canvasPan[1] / zoom]
+        : undefined,
     zoom,
   };
 
@@ -152,7 +155,7 @@ export function withVolume3DProjectionFraming(
   options: ProjectionWriteOptions = {}
 ): Volume3DCamera {
   const patchedCamera = cloneVolume3DCamera({
-    ...snapshot.framing.camera,
+    ...snapshot.metrics.camera,
     ...getCameraPatch(framing),
   } as Volume3DCamera);
   const rotation =
@@ -164,7 +167,7 @@ export function withVolume3DProjectionFraming(
       ? patchedCamera
       : rollVolume3DCamera(
           patchedCamera,
-          rotation - (snapshot.framing.rotation ?? 0)
+          rotation - (snapshot.metrics.rotation ?? 0)
         );
   const zoom = hasOwn(framing, 'zoom') ? framing.zoom : undefined;
   const pan = hasOwn(framing, 'pan') ? framing.pan : undefined;

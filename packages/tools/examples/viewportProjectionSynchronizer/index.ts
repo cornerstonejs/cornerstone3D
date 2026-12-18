@@ -202,7 +202,7 @@ function updateProjectionInfo(): void {
 
     info.innerText = [
       `adapter: ${snapshot?.adapterId ?? 'none'}`,
-      `scale tag: ${formatScale(snapshot?.framing.scale)}`,
+      `scale tag: ${formatScale(snapshot?.metrics.scale)}`,
       `presentation zoom: ${formatNumber(presentation?.zoom)}`,
       `presentation pan: ${formatPoint(presentation?.pan)}`,
       `presentation rotation: ${formatNumber(presentation?.rotation)}`,

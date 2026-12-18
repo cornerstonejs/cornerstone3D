@@ -100,7 +100,7 @@ export function getVideoProjectionSnapshot(
   const canvasPoint = getCenterCanvasPoint(canvasWidth, canvasHeight);
   const mediaPoint = getCenterMediaPoint(resolvedView, canvasPoint, viewState);
   const zoom = resolvedView?.zoom ?? Math.max(viewState.scale ?? 1, 0.001);
-  const rawPan = resolvedView?.canvasPan ?? resolvedView?.pan ?? [0, 0];
+  const canvasPan = resolvedView?.canvasPan ?? resolvedView?.pan ?? [0, 0];
   const rendererCamera = resolvedView?.toICamera();
   const frameOfReferenceUID =
     request.frameOfReferenceUID ??
@@ -114,14 +114,13 @@ export function getVideoProjectionSnapshot(
     canvasWidth,
     displaySetId: request.displaySetId,
     frameOfReferenceUID,
-    framing: {
-      pan: clonePoint2(rawPan),
+    metrics: {
+      canvasPan: clonePoint2(canvasPan),
       position: {
         kind: 'mediaPoint',
         mediaPoint,
         canvasPoint,
       },
-      rawPan: clonePoint2(rawPan),
       rotation: resolvedView?.rotation ?? viewState.rotation ?? 0,
       scale: getScale(resolvedView, zoom),
       zoom,

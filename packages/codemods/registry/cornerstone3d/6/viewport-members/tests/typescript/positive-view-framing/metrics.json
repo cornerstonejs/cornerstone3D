@@ -22,7 +22,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "10",
-        "rule": "setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale)"
+        "rule": "setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale); a whole framing spread into the patch keeps its own zoom and pan, so pass only the keys that change"
       },
       "count": 1
     },
@@ -30,7 +30,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "11",
-        "rule": "setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale)"
+        "rule": "setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale); a whole framing spread into the patch keeps its own zoom and pan, so pass only the keys that change"
       },
       "count": 1
     },

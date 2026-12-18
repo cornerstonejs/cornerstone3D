@@ -103,7 +103,7 @@ export function getPlanarProjectionSnapshot(
   const displayArea = request.displayArea ?? viewState.displayArea;
   const scaleVector = resolvedView?.scale ?? clonePlanarScale(viewState.scale);
   const zoom = resolvedView?.zoom ?? getPlanarScaleZoom(viewState.scale);
-  const rawPan =
+  const canvasPan =
     resolvedView?.pan ??
     getPlanarProjectionFallbackPan(viewState, canvasWidth, canvasHeight);
   const rendererCamera = resolvedView?.toICamera();
@@ -120,13 +120,12 @@ export function getPlanarProjectionSnapshot(
     displaySetId: request.displaySetId,
     displayArea: cloneDisplayArea(displayArea),
     frameOfReferenceUID,
-    framing: {
+    metrics: {
+      canvasPan: clonePoint2(canvasPan),
       displayArea: cloneDisplayArea(displayArea),
       flipHorizontal: viewState.flipHorizontal === true,
       flipVertical: viewState.flipVertical === true,
-      pan: clonePoint2(rawPan),
       position: getProjectionPosition(viewState, rendererCamera),
-      rawPan: clonePoint2(rawPan),
       rotation:
         resolvedView?.rotation ?? normalizePlanarRotation(viewState.rotation),
       scale: getProjectionScale({
@@ -163,7 +162,7 @@ export function getPlanarProjectionSnapshot(
 export function getPlanarProjectionZoom(
   snapshot: PlanarProjectionSnapshot
 ): number {
-  return snapshot.framing.zoom ?? 1;
+  return snapshot.metrics.zoom ?? 1;
 }
 
 /**
@@ -172,14 +171,14 @@ export function getPlanarProjectionZoom(
 export function getPlanarProjectionScale(
   snapshot: PlanarProjectionSnapshot
 ): Point2 {
-  return clonePoint2(snapshot.framing.scaleVector);
+  return clonePoint2(snapshot.metrics.scaleVector);
 }
 
 /**
- * Reads raw canvas-space pan from a projection snapshot.
+ * Reads the pan in pixels of the canvas now from a projection snapshot.
  */
 export function getPlanarProjectionPan(
   snapshot: PlanarProjectionSnapshot
 ): Point2 {
-  return clonePoint2(snapshot.framing.rawPan);
+  return clonePoint2(snapshot.metrics.canvasPan);
 }

@@ -1438,6 +1438,52 @@ into a colormap whose type has an `opacity`, and each read of
   right.setViewFraming(left.getViewFraming({ zoom: true }));
   ```
 
+- **The values of a projection snapshot are its `metrics`.**
+  `viewportProjection.get(viewport).metrics` (`presentation` in 5.x) is the
+  view measured on the canvas it is drawn on now: zoom, rotation, flips,
+  the tagged scale and position, and `canvasPan`, the pan in pixels of that
+  canvas at the zoom of the view. `canvasPan` replaces `pan` and `rawPan`,
+  which held the same value. The framing that another viewport takes is
+  `viewport.getViewFraming()`: its `pan` is in canvas pixels at zoom 1, and
+  its `worldPan` in world units. At zoom 2 one view has `canvasPan`
+  `[80, -40]` and `pan` `[40, -20]`, and on an image of 256 mm fitted to
+  512 pixels `worldPan` `[20, -10]` mm. The codemod renames `presentation`
+  and its `pan` and `rawPan`. A projection adapter of the application makes
+  its snapshot with `metrics`.
+
+  ```ts
+  // Before
+  const { rawPan } = viewportProjection.get(viewport).presentation;
+
+  // After
+  const { canvasPan } = viewportProjection.get(viewport).metrics;
+  ```
+
+- **A whole framing restores a view; a patch of one key edits it.** A
+  planar framing read without a selector has `zoom`, `scale` and `fitScale`,
+  and both `pan` and `worldPan`, so that it restores a stretched view, a
+  display area and a view of another size exactly. In a patch `fitScale`
+  wins over `scale`, which wins over `zoom`, and `worldPan` wins over `pan`.
+  So `setViewFraming({ ...framing, zoom: 3 })` keeps the zoom of `framing`,
+  and `setViewFraming({ ...framing, pan: [0, 0] })` keeps its pan. The 5.x
+  presentation had neither `scale` nor `worldPan`, so the same spread
+  changed the zoom there. Pass the key alone, or leave out the keys that
+  win. A key given as `undefined` counts for `scale`, which is then
+  `[1, 1]`, but not for `fitScale` or `worldPan`. The codemod rewrites a pan
+  after a spread to `worldPan: undefined, pan` and reports a zoom after a
+  spread.
+
+  ```ts
+  // Before: stays at the zoom of framing
+  viewport.setViewFraming({ ...framing, zoom: 3 });
+
+  // After
+  viewport.setViewFraming({ zoom: 3 });
+  const { fitScale, scale, ...rest } = framing;
+  viewport.setViewFraming({ ...rest, zoom: 3 });
+  viewport.setViewFraming({ ...framing, worldPan: undefined, pan: [0, 0] });
+  ```
+
 - **A framing can be read and written while the element has no size.** While
   the element of a viewport is hidden (`display: none`), detached from the
   document (a pane that unmounts) or of zero width or height, every family

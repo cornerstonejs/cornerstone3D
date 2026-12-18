@@ -45,10 +45,10 @@ export type WSIProjectionViewport = {
 
 export interface WSIProjectionFraming extends ProjectionFraming<never> {
   /**
-   * The pan in canvas pixels on the screen, not divided by the zoom: where
-   * the centre of the slide shows, less the centre of the canvas.
+   * The pan in pixels of the canvas now: where the centre of the slide
+   * shows, less the centre of the canvas.
    */
-  rawPan: Point2;
+  canvasPan: Point2;
 }
 
 export interface WSIProjectionSnapshot

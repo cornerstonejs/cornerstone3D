@@ -76,7 +76,7 @@ function getScale(
 function getSignalPosition(
   worldPoint: Point3 | undefined,
   canvasPoint: Point2
-): ECGProjectionSnapshot['framing']['position'] | undefined {
+): ECGProjectionSnapshot['metrics']['position'] | undefined {
   if (!worldPoint) {
     return;
   }
@@ -120,7 +120,7 @@ export function getECGProjectionSnapshot(
   const canvasPoint = getCenterCanvasPoint(canvasWidth, canvasHeight);
   const signalPoint = resolvedView?.canvasToWorld(canvasPoint);
   const zoom = resolvedView?.zoom ?? Math.max(viewState.scale ?? 1, 0.001);
-  const rawPan = resolvedView?.pan ?? [0, 0];
+  const canvasPan = resolvedView?.pan ?? [0, 0];
   const rendererCamera = resolvedView?.toICamera();
   const frameOfReferenceUID =
     request.frameOfReferenceUID ??
@@ -134,10 +134,9 @@ export function getECGProjectionSnapshot(
     canvasWidth,
     displaySetId: request.displaySetId,
     frameOfReferenceUID,
-    framing: {
-      pan: clonePoint2(rawPan),
+    metrics: {
+      canvasPan: clonePoint2(canvasPan),
       position: getSignalPosition(signalPoint, canvasPoint),
-      rawPan: clonePoint2(rawPan),
       scale: getScale(resolvedView, zoom, canvasPoint),
       zoom,
     },

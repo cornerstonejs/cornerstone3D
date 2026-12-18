@@ -145,6 +145,22 @@ describe('The zoom of a direct next whole slide viewport in the projection servi
     expectClose(viewport.worldToCanvas(slideCentre), centre);
   });
 
+  it('gives the pan in pixels of the canvas now in the metrics of its snapshot, and only the keys of a selector', async () => {
+    const { viewport } = await track(mountNext(WSIViewport, 0.4));
+
+    present(viewport, { zoom: 3, pan: [10, -5] });
+
+    const { metrics } = viewportProjection.get(viewport);
+
+    expectClose(metrics.canvasPan, [30, -15]);
+    expect(metrics).not.toHaveProperty('pan');
+    expect(metrics).not.toHaveProperty('rawPan');
+    expect(viewport.getViewFraming({ zoom: true })).toEqual({
+      zoom: expect.closeTo(3, 6),
+    });
+    expect(viewport.getViewFraming({ flipVertical: true })).toEqual({});
+  });
+
   it('leaves getZoom and setZoom with the zoom level of the map', async () => {
     const { viewport, view } = await track(mountNext(WSIViewport, 0.4));
 

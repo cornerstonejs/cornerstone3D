@@ -56,7 +56,8 @@ export type PlanarProjectionViewport = {
 
 export interface PlanarProjectionFraming
   extends ProjectionFraming<PlanarDisplayArea> {
-  rawPan: Point2;
+  canvasPan: Point2;
+  /** The scale of each canvas axis against the fit. */
   scaleVector: Point2;
 }
 

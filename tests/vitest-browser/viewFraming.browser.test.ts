@@ -6,10 +6,17 @@ import {
   init,
   RenderingEngine,
   utilities,
+  viewportProjection,
   type PlanarViewport,
+  type Types,
   type VolumeViewport3D,
 } from '@cornerstonejs/core';
 import { createStudy } from '../../packages/tools/examples/viewportDisplay/createStudy';
+import {
+  createPlanarViewport,
+  renderAndWait,
+  type PlanarViewportContext,
+} from './harness';
 
 const { OrientationAxis, RenderBackends, ViewportType } = Enums;
 
@@ -17,15 +24,17 @@ type Pane = PlanarViewport | VolumeViewport3D;
 
 let engine: RenderingEngine | undefined;
 let study: ReturnType<typeof createStudy> | undefined;
+let ctx: PlanarViewportContext | undefined;
 const elements: HTMLDivElement[] = [];
 
 afterEach(() => {
   engine?.destroy();
   study?.dispose();
+  ctx?.cleanup();
   cache.purgeCache();
   displaySetRegistry.clear?.();
   elements.splice(0).forEach((element) => element.remove());
-  engine = study = undefined;
+  engine = study = ctx = undefined;
 });
 
 function addPane<T extends Pane>(
@@ -182,5 +191,237 @@ describe('A framing copied between two phases of one dynamic volume', () => {
       .viewUp.forEach((value, axis) =>
         expect(right.getViewState().viewUp[axis]).toBeCloseTo(value, 6)
       );
+  });
+});
+
+/** A planar pane of 512 by 512 pixels on a 256 by 256 image at 1 mm. */
+async function mountImage(): Promise<PlanarViewport> {
+  ctx = await createPlanarViewport({
+    width: 512,
+    height: 512,
+    stack: {
+      rows: 256,
+      columns: 256,
+      xSpacing: 1,
+      ySpacing: 1,
+      sliceCount: 3,
+    },
+  });
+
+  return ctx.viewport;
+}
+
+/** A second planar pane of the same image, of `width` by `height` pixels. */
+async function addImagePane(
+  width = 300,
+  height = 200
+): Promise<PlanarViewport> {
+  const element = document.createElement('div');
+
+  element.style.width = `${width}px`;
+  element.style.height = `${height}px`;
+  document.body.appendChild(element);
+  elements.push(element);
+  ctx.renderingEngine.enableElement({
+    viewportId: 'smallPane',
+    type: ViewportType.PLANAR,
+    element,
+    defaultOptions: { orientation: OrientationAxis.ACQUISITION },
+  });
+
+  const pane = ctx.renderingEngine.getViewport<PlanarViewport>('smallPane');
+
+  await pane.setDisplaySets({
+    displaySetId: ctx.displaySetId,
+    options: {
+      initialImageIdIndex: 0,
+      orientation: OrientationAxis.ACQUISITION,
+      renderBackend: RenderBackends.GPU,
+    },
+  });
+  await renderAndWait(element, pane);
+
+  return pane;
+}
+
+/** The world point at the centre of the canvas of a pane. */
+function centreOf(pane: PlanarViewport): Types.Point3 {
+  const { clientWidth, clientHeight } = pane.element;
+
+  return pane.canvasToWorld([clientWidth / 2, clientHeight / 2]);
+}
+
+function expectCloseTo(
+  actual: ArrayLike<number>,
+  expected: ArrayLike<number>,
+  tolerance: number
+) {
+  expect(actual.length).toBe(expected.length);
+  Array.from(actual).forEach((value, index) =>
+    expect(Math.abs(value - expected[index])).toBeLessThan(tolerance)
+  );
+}
+
+describe('A framing of a 256 by 256 image at 1 mm', () => {
+  test('copied from a 512 by 512 pane to a 300 by 200 pane keeps the world point at the centre', async () => {
+    const source = await mountImage();
+    const target = await addImagePane();
+
+    source.setViewFraming({ zoom: 2, pan: [40, -20] });
+    source.setViewState({ rotation: 30 });
+    target.setViewFraming(source.getViewFraming());
+
+    expectCloseTo(centreOf(target), centreOf(source), 0.01);
+    expect(target.getViewFraming().zoom).toBeCloseTo(2, 6);
+    expect(target.getViewFraming().rotation).toBeCloseTo(30, 6);
+  });
+
+  test('gives its pan in canvas pixels at zoom 1, in pixels of the canvas now and in millimetres', async () => {
+    const viewport = await mountImage();
+
+    viewport.setViewFraming({ zoom: 2, pan: [40, -20] });
+
+    const framing = viewport.getViewFraming();
+    const { metrics } = viewportProjection.get(viewport);
+
+    expectCloseTo(framing.pan, [40, -20], 1e-6);
+    expectCloseTo(metrics.canvasPan, [80, -40], 1e-6);
+    expectCloseTo(viewport.getPan(), [80, -40], 1e-6);
+    expectCloseTo(framing.worldPan, [20, -10], 1e-3);
+    expect(metrics).not.toHaveProperty('pan');
+    expect(metrics).not.toHaveProperty('rawPan');
+  });
+
+  test('restores a whole framing, and a spread keeps its zoom and pan where a patch of one key changes them', async () => {
+    const viewport = await mountImage();
+
+    viewport.setViewFraming({ zoom: 2, pan: [40, -20] });
+
+    const frame = viewport.getViewFraming();
+
+    // A whole framing has fitScale and scale, which win over zoom.
+    viewport.setViewFraming({ ...frame, zoom: 3 });
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(2, 6);
+
+    viewport.setViewFraming({ zoom: 3 });
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(3, 6);
+
+    viewport.setViewFraming(frame);
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(2, 6);
+    expectCloseTo(viewport.getViewFraming().pan, [40, -20], 1e-4);
+
+    // A whole framing has worldPan, which wins over pan.
+    viewport.setViewFraming({ ...frame, pan: [0, 0] });
+    expectCloseTo(viewport.getViewFraming().pan, [40, -20], 1e-4);
+
+    viewport.setViewFraming({ pan: [0, 0] });
+    expectCloseTo(viewport.getViewFraming().pan, [0, 0], 1e-4);
+
+    viewport.setViewFraming(frame);
+    viewport.setViewFraming({ ...frame, worldPan: undefined, pan: [0, 0] });
+    expectCloseTo(viewport.getViewFraming().pan, [0, 0], 1e-4);
+
+    // Without the keys that win, a spread takes its zoom. A scale given as
+    // undefined still counts, as the scale [1, 1].
+    const { fitScale, scale, ...rest } = frame;
+
+    viewport.setViewFraming({ ...rest, zoom: 3 });
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(3, 6);
+
+    viewport.setViewFraming({
+      ...frame,
+      fitScale: undefined,
+      scale: undefined,
+      zoom: 3,
+    });
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(1, 6);
+    expectCloseTo(fitScale, scale, 1e-6);
+  });
+
+  test('restores a stretched view, a display area and a zoom about a canvas point', async () => {
+    const viewport = await mountImage();
+    const probe: Types.Point2 = [100, 150];
+
+    viewport.setViewFraming({ scale: [2, 1], pan: [10, 5] });
+
+    const stretched = viewport.getViewFraming();
+    const stretchedPoint = viewport.canvasToWorld(probe);
+
+    expectCloseTo(stretched.scale, [2, 1], 1e-6);
+    viewport.resetViewState();
+    viewport.setViewFraming(stretched);
+    expectCloseTo(viewport.getViewFraming().scale, [2, 1], 1e-6);
+    expectCloseTo(viewport.canvasToWorld(probe), stretchedPoint, 1e-3);
+
+    viewport.resetViewState();
+    viewport.setViewState({
+      displayArea: {
+        imageArea: [0.5, 0.5],
+        imageCanvasPoint: { imagePoint: [0.25, 0.75], canvasPoint: [0.5, 0.5] },
+      },
+    });
+
+    const area = viewport.getViewFraming();
+    const areaPoint = viewport.canvasToWorld(probe);
+
+    viewport.resetViewState();
+    viewport.setViewFraming(area);
+    expect(viewport.getViewState().displayArea).toEqual(area.displayArea);
+    expectCloseTo(viewport.canvasToWorld(probe), areaPoint, 1e-3);
+
+    viewport.resetViewState();
+
+    const underAnchor = viewport.canvasToWorld(probe);
+
+    viewport.setViewFraming({ zoom: 2 }, { anchorCanvas: probe });
+    expectCloseTo(viewport.canvasToWorld(probe), underAnchor, 1e-3);
+
+    const anchored = viewport.getViewFraming();
+    const anchoredCorner = viewport.canvasToWorld([400, 300]);
+
+    viewport.resetViewState();
+    viewport.setViewFraming(anchored);
+    expectCloseTo(viewport.canvasToWorld([400, 300]), anchoredCorner, 1e-3);
+  });
+
+  test('written while the pane has no size, is shown when the pane gets another size', async () => {
+    const source = await mountImage();
+    const target = await addImagePane();
+
+    source.setViewFraming({ zoom: 2, pan: [40, -20] });
+    target.element.style.width = '0px';
+    target.setViewFraming(source.getViewFraming());
+    target.element.style.width = '400px';
+    target.element.style.height = '250px';
+    ctx.renderingEngine.resize(true, true);
+
+    expectCloseTo(centreOf(target), centreOf(source), 0.01);
+    expect(target.getViewFraming().zoom).toBeCloseTo(2, 6);
+  });
+
+  test('is calculated by withFraming without a change of the viewport', async () => {
+    const viewport = await mountImage();
+
+    viewport.setViewFraming({ zoom: 2, pan: [40, -20] });
+
+    const viewState = viewport.getViewState();
+    const framing = viewport.getViewFraming();
+    const next = viewportProjection.withFraming(viewport, { zoom: 4 });
+
+    expectCloseTo(next.scale as Types.Point2, [4, 4], 1e-6);
+    expect(viewport.getViewState()).toEqual(viewState);
+    expect(viewport.getViewFraming()).toEqual(framing);
+  });
+});
+
+describe('A viewport that shows nothing', () => {
+  test('reads and writes a framing without an error, and has no world pan', async () => {
+    ctx = await createPlanarViewport({ skipDisplaySets: true });
+
+    const { viewport } = ctx;
+
+    expect(() => viewport.getViewFraming()).not.toThrow();
+    expect(viewport.getViewFraming()?.worldPan).toBeUndefined();
+    expect(() => viewport.setViewFraming({ zoom: 2 })).not.toThrow();
   });
 });

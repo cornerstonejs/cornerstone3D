@@ -38,16 +38,16 @@ export function getWSIProjectionFraming(
   const wsiSelector = selector ?? DEFAULT_SELECTOR;
 
   if (wsiSelector.zoom) {
-    target.zoom = snapshot.framing.zoom;
+    target.zoom = snapshot.metrics.zoom;
   }
 
   if (wsiSelector.rotation) {
-    target.rotation = snapshot.framing.rotation;
+    target.rotation = snapshot.metrics.rotation;
   }
 
   if (wsiSelector.pan) {
-    const zoom = snapshot.framing.zoom ?? 1;
-    const pan = snapshot.framing.rawPan;
+    const zoom = snapshot.metrics.zoom ?? 1;
+    const pan = snapshot.metrics.canvasPan;
 
     target.pan = [pan[0] / zoom, pan[1] / zoom];
   }
@@ -55,7 +55,7 @@ export function getWSIProjectionFraming(
   const pixelSize = snapshot.resolvedView?.canvasPixelSize;
 
   if (wsiSelector.worldPan && pixelSize) {
-    target.worldPan = toWorldPan(snapshot.framing.rawPan, pixelSize);
+    target.worldPan = toWorldPan(snapshot.metrics.canvasPan, pixelSize);
   }
 
   return target;
@@ -78,7 +78,7 @@ export function withWSIProjectionFraming(
   const hasZoom = hasOwn(framing, 'zoom');
   const hasRotation = hasOwn(framing, 'rotation');
   const hasPan = hasOwn(framing, 'pan') || hasOwn(framing, 'worldPan');
-  const nextZoom = Math.max(framing.zoom ?? snapshot.framing.zoom ?? 1, 0.001);
+  const nextZoom = Math.max(framing.zoom ?? snapshot.metrics.zoom ?? 1, 0.001);
   let nextViewState: WSIViewState = {
     ...snapshot.viewState,
     centerIndex: snapshot.viewState.centerIndex
@@ -97,7 +97,7 @@ export function withWSIProjectionFraming(
     nextViewState = { ...resolvedView.state.viewState };
   }
 
-  const currentZoom = snapshot.framing.zoom ?? 1;
+  const currentZoom = snapshot.metrics.zoom ?? 1;
   const pixelSize = snapshot.resolvedView?.canvasPixelSize;
   const targetPan =
     hasPan &&

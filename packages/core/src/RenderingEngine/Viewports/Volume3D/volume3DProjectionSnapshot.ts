@@ -113,7 +113,7 @@ export function getVolume3DProjectionSnapshot(
     resolvedView?.getFrameOfReferenceUID() ??
     viewport.getFrameOfReferenceUID?.();
   const fit = request.fit ?? resolvedView?.fit;
-  const rawPan = fit
+  const canvasPan = fit
     ? getVolume3DProjectionPan(camera, fit, canvasHeight)
     : undefined;
   const zeroRotationView = getZeroRotationView(viewport, camera);
@@ -126,11 +126,10 @@ export function getVolume3DProjectionSnapshot(
     displaySetId: request.displaySetId,
     fit,
     frameOfReferenceUID,
-    framing: {
+    metrics: {
       camera: cloneVolume3DCamera(camera),
-      pan: rawPan,
+      canvasPan,
       position: getVolume3DProjectionPosition(camera),
-      rawPan,
       rotation: getVolume3DProjectionRotation(
         camera,
         zeroRotationView?.viewUp,

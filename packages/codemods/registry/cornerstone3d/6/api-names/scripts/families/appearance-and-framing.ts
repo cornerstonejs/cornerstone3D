@@ -245,7 +245,7 @@ const SNAPSHOT_CALLS = new Set([
   ...PROJECTION_NAMESPACES.map((namespace) => `${namespace}.getSnapshot`),
 ]);
 
-/** The core types of a projection snapshot, whose `presentation` is `framing`. */
+/** The core types of a projection snapshot, whose `presentation` is `metrics`. */
 const SNAPSHOT_TYPES = [
   'ProjectionSnapshot',
   'ProjectionSnapshotForKind',
@@ -362,7 +362,7 @@ const framing: Rules = {
       (type): MemberRule => ({
         receiver: { type },
         name: 'presentation',
-        to: 'framing',
+        to: 'metrics',
       })
     ),
     {
@@ -448,7 +448,7 @@ const FRAMING_MODULES: MovedModules = {
 
 /** The text of a projection adapter of the application, word for word in the guide. */
 const PROJECTION_ADAPTER =
-  'a projection adapter of the application: its methods are getFraming and withFraming, and the presentation of each snapshot it reads or makes is framing';
+  'a projection adapter of the application: its methods are getFraming and withFraming, and the presentation of each snapshot it reads or makes is metrics, with canvasPan in place of pan and rawPan';
 
 /** The names of the framing that a subpath of the core exports. */
 const FRAMING_SUBPATH_NAMES: SubpathNames = {
@@ -1266,27 +1266,81 @@ function reportProjectionAdapters(run: Run): void {
 }
 
 /**
- * Renames `presentation` to `framing` on the snapshot of
- * `viewportProjection.get` and of the `getSnapshot` of a projection
- * namespace: a member read and a destructured key, which
- * keeps its local name (`{ presentation }` becomes `{ framing: presentation }`).
+ * The keys of the presentation of a 5.x snapshot that are `canvasPan` in
+ * 6.0: both held the pan in pixels of the canvas.
  */
-function rewriteSnapshotFraming(run: Run): void {
-  const rename = (site: Node, keyNode: Node, text: string) => {
+const SNAPSHOT_PAN_KEYS = new Set(['pan', 'rawPan']);
+
+/** The review text of the metrics of a snapshot given to a function. */
+const METRICS_ARGUMENT_REVIEW =
+  'presentation: the metrics of a snapshot go to a function here, and their pan and rawPan are canvasPan in 6.0';
+
+/** Whether an expression is a projection snapshot, by its value or its type. */
+function isSnapshot(node: Node | null | undefined): boolean {
+  return (
+    isProjectionSnapshot(node) ||
+    SNAPSHOT_TYPES.some((type) => receiverEvidence(node, { type }) === 'proven')
+  );
+}
+
+/**
+ * Renames `presentation` to `metrics` on a projection snapshot: the snapshot
+ * of `viewportProjection.get` and of the `getSnapshot` of a projection
+ * namespace, and a name typed as a snapshot. A member read, a key in
+ * brackets and a destructured key, which keeps its local name
+ * (`{ presentation }` becomes `{ metrics: presentation }`). A `pan` or a
+ * `rawPan` read from the presentation, also through a local name that holds
+ * it, becomes `canvasPan`.
+ */
+function rewriteSnapshotMetrics(run: Run): void {
+  const rename = (
+    site: Node,
+    keyNode: Node,
+    text: string,
+    from: string,
+    to: string
+  ) => {
     run.handled.add(keyNode.range().start.index);
 
     if (!run.edits.add(keyNode.replace(text))) {
       report(
         run,
         'manual',
-        'presentation: another rewrite of the line overlaps it, its name in 6.0 is framing',
+        `${from}: another rewrite of the line overlaps it, its name in 6.0 is ${to}`,
         site
       );
 
       return;
     }
 
-    noteRewritten(run, 'presentation -> framing', site);
+    noteRewritten(run, `${from} -> ${to}`, site);
+  };
+
+  /**
+   * Renames the pan read from an expression whose value is the metrics, and
+   * reports the metrics given to a function, which reads them unseen.
+   */
+  const renamePan = (metrics: Node) => {
+    const read = metrics.parent();
+    const property = read?.field('property');
+
+    if (read?.kind() === 'arguments') {
+      report(run, 'review', METRICS_ARGUMENT_REVIEW, metrics);
+
+      return;
+    }
+
+    if (
+      read?.kind() !== 'member_expression' ||
+      read.field('object')?.id() !== metrics.id() ||
+      !property ||
+      !SNAPSHOT_PAN_KEYS.has(property.text()) ||
+      run.handled.has(property.range().start.index)
+    ) {
+      return;
+    }
+
+    rename(read, property, 'canvasPan', property.text(), 'canvasPan');
   };
 
   for (const member of run.rootNode.findAll({
@@ -1300,10 +1354,48 @@ function rewriteSnapshotFraming(run: Run): void {
     if (
       property &&
       !run.handled.has(property.range().start.index) &&
-      isProjectionSnapshot(member.field('object'))
+      isSnapshot(member.field('object'))
     ) {
-      rename(member, property, 'framing');
+      rename(member, property, 'metrics', 'presentation', 'metrics');
+      renamePan(member);
+
+      const holder = member.parent();
+      const name = holder?.field('name');
+
+      if (
+        holder?.kind() === 'variable_declarator' &&
+        holder.field('value')?.id() === member.id() &&
+        name?.kind() === 'identifier'
+      ) {
+        referencesOf(name).forEach(renamePan);
+      }
     }
+  }
+
+  for (const subscript of run.rootNode.findAll({
+    rule: { kind: 'subscript_expression' },
+  })) {
+    const index = subscript.field('index');
+
+    if (
+      index?.kind() !== 'string' ||
+      index.text().slice(1, -1) !== 'presentation' ||
+      run.handled.has(index.range().start.index) ||
+      !isSnapshot(subscript.field('object'))
+    ) {
+      continue;
+    }
+
+    const quote = index.text()[0];
+
+    rename(
+      subscript,
+      index,
+      `${quote}metrics${quote}`,
+      'presentation',
+      'metrics'
+    );
+    renamePan(subscript);
   }
 
   for (const pattern of run.rootNode.findAll({
@@ -1337,13 +1429,25 @@ function rewriteSnapshotFraming(run: Run): void {
         continue;
       }
 
+      const local =
+        entry.kind() === 'pair_pattern' ? entry.field('value') : keyNode;
+
       rename(
         entry,
         keyNode,
         keyNode.kind() === 'shorthand_property_identifier_pattern'
-          ? 'framing: presentation'
-          : 'framing'
+          ? 'metrics: presentation'
+          : 'metrics',
+        'presentation',
+        'metrics'
       );
+
+      if (
+        local?.kind() === 'identifier' ||
+        local?.kind() === 'shorthand_property_identifier_pattern'
+      ) {
+        referencesOf(local).forEach(renamePan);
+      }
     }
   }
 }
@@ -1519,12 +1623,93 @@ function keepPanAfterSpread(run: Run): void {
   }
 }
 
+/** The review text of a zoom after a spread that the step cannot keep. */
+const ZOOM_AFTER_SPREAD_REVIEW =
+  'a framing that getViewFraming gives has fitScale and scale, which setViewFraming takes in place of zoom: pass { zoom } alone, or leave fitScale and scale out of the spread';
+
+/** Whether an object literal gives a key a value other than `undefined`. */
+function setsKey(object: Node, key: string): boolean {
+  const found = entryOf(object, key);
+
+  return Boolean(
+    found &&
+      (found.entry.kind() !== 'pair' ||
+        found.entry.field('value')?.text() !== 'undefined')
+  );
+}
+
+/**
+ * Whether a spread spreads the rest of a destructured framing that left out
+ * `fitScale` and `scale`: `const { fitScale, scale, ...rest } = framing`.
+ */
+function spreadsRestWithoutScale(spread: Node): boolean {
+  const argument = spread.children().find((child) => child.isNamed());
+  const declaration =
+    argument?.kind() === 'identifier' ? declarationNodeOf(argument) : undefined;
+  const rest = declaration?.parent();
+  const pattern = rest?.parent();
+
+  return Boolean(
+    rest?.kind() === 'rest_pattern' &&
+      pattern?.kind() === 'object_pattern' &&
+      ['fitScale', 'scale'].every((key) =>
+        pattern
+          .children()
+          .some(
+            (entry) =>
+              staticKeyName(
+                entry.kind() === 'pair_pattern' ? entry.field('key') : entry
+              ) === key
+          )
+      )
+  );
+}
+
+/**
+ * Reports a framing patch that spreads another framing and sets `zoom` after
+ * it: `viewport.setViewFraming({ ...framing, zoom })`. A framing that
+ * `getViewFraming` gives has `fitScale` and `scale`, which a patch takes in
+ * place of `zoom`, so the zoom of the patch would do nothing. A `scale` set
+ * to `undefined` still counts as given, so no rewrite keeps the zoom. A patch
+ * that gives `fitScale` or `scale` a value, whose `zoom` comes before its
+ * last spread, or whose last spread is the rest of a framing without
+ * `fitScale` and `scale`, is not reported.
+ */
+function reportZoomAfterSpread(run: Run): void {
+  for (const place of FRAMING_PATCH_PLACES) {
+    for (const { object } of placeObjects(run, place)) {
+      const zoom = entryOf(object, 'zoom');
+      const spreads = object
+        .children()
+        .filter((child) => child.kind() === 'spread_element');
+      const lastSpread = spreads[spreads.length - 1];
+      const zoomStart = zoom?.entry.range().start.index;
+
+      if (
+        !zoom ||
+        !lastSpread ||
+        setsKey(object, 'fitScale') ||
+        setsKey(object, 'scale') ||
+        zoomStart < lastSpread.range().start.index ||
+        spreadsRestWithoutScale(lastSpread) ||
+        run.handled.has(zoomStart)
+      ) {
+        continue;
+      }
+
+      run.handled.add(zoomStart);
+      report(run, 'review', `zoom: ${ZOOM_AFTER_SPREAD_REVIEW}`, zoom.entry);
+    }
+  }
+}
+
 /**
  * The rewrites of the framing that no table entry says: the module of the
- * framing of the tools, the `presentation` of a projection snapshot, the
- * display area calls of a viewport and the pan of a patch that spreads a
- * framing. The names of the framing imported from a subpath of the core
- * and each projection adapter of the application are reported.
+ * framing of the tools, the `presentation` of a projection snapshot and its
+ * pan, the display area calls of a viewport and the pan of a patch that
+ * spreads a framing. The names of the framing imported from a subpath of the
+ * core, each projection adapter of the application and a zoom after a spread
+ * are reported.
  */
 /**
  * Some 5.x examples pass a viewport through a local function or let
@@ -1638,10 +1823,11 @@ function rewriteFraming(run: Run): void {
   const taken = rewriteModulePaths(run, FRAMING_MODULES, {});
 
   reportSubpathNames(run, taken, FRAMING_SUBPATH_NAMES);
-  rewriteSnapshotFraming(run);
+  rewriteSnapshotMetrics(run);
   reportProjectionAdapters(run);
   rewriteDisplayArea(run);
   keepPanAfterSpread(run);
+  reportZoomAfterSpread(run);
 }
 
 /**

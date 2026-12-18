@@ -34,13 +34,13 @@ export function copy(
   }) as PlanarViewFraming;
   const all: Types.ViewFraming = cs.viewportProjection.getFraming(source);
   const viewState = viewportProjection.withFraming(target, framing);
-  const zoom = viewportProjection.get(source)?.framing.zoom;
+  const zoom = viewportProjection.get(source)?.metrics.zoom;
   const current = viewportProjection.get(target);
-  const { framing: presentation } = current;
-  const rotation = current.framing.rotation;
+  const { metrics: presentation } = current;
+  const rotation = current.metrics.rotation;
   const pick: Types.ViewFramingSelector = { rotation: true };
   const threeD: Volume3DProjectionFraming = { zoom: 2 };
-  const base: ProjectionFraming = snapshot.framing;
+  const base: ProjectionFraming = snapshot.metrics;
 
   utilities.loadImageToCanvas({ canvas, imageId: 'x', viewFraming: all });
   applyViewportPresentation(target, getViewportPresentation(source, pick));

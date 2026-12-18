@@ -45,10 +45,10 @@ export function getVideoProjectionFraming(
 ): ViewFraming {
   const target: ViewFraming = {};
   const videoSelector = selector ?? DEFAULT_SELECTOR;
-  const zoom = snapshot.framing.zoom ?? 1;
+  const zoom = snapshot.metrics.zoom ?? 1;
 
   if (videoSelector.rotation) {
-    target.rotation = snapshot.framing.rotation ?? 0;
+    target.rotation = snapshot.metrics.rotation ?? 0;
   }
 
   if (videoSelector.zoom) {
@@ -56,14 +56,14 @@ export function getVideoProjectionFraming(
   }
 
   if (videoSelector.pan) {
-    const pan = snapshot.framing.rawPan;
+    const pan = snapshot.metrics.canvasPan;
 
     target.pan = [pan[0] / zoom, pan[1] / zoom];
   }
 
   if (videoSelector.worldPan && snapshot.transforms?.canvasToWorld) {
     target.worldPan = toWorldPan(
-      snapshot.framing.rawPan,
+      snapshot.metrics.canvasPan,
       getCanvasPixelWorldSize(snapshot.transforms.canvasToWorld)
     );
   }
@@ -108,7 +108,7 @@ export function withVideoProjectionFraming(
   const hasPan = hasOwn(framing, 'pan') || hasOwn(framing, 'worldPan');
   const hasRotation = hasOwn(framing, 'rotation');
   const nextZoom = Math.max(
-    framing.zoom ?? snapshot.framing.zoom ?? viewState.scale ?? 1,
+    framing.zoom ?? snapshot.metrics.zoom ?? viewState.scale ?? 1,
     0.001
   );
   let resolvedView =

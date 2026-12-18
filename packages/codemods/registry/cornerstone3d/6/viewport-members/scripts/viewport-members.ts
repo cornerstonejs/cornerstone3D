@@ -47,7 +47,7 @@ const RENAMED_METHOD_REVIEWS: Record<string, string> = {
   getViewPresentation:
     'getViewFraming: zoom and pan are against the fit, the framing has no slab thickness and no window (read them with getDisplaySetAppearance) and no aspect ratio (the stretch is its scale), and it is undefined while the viewport shows nothing',
   setViewPresentation:
-    'setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale)',
+    'setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale); a whole framing spread into the patch keeps its own zoom and pan, so pass only the keys that change',
 };
 
 /**

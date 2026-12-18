@@ -43,17 +43,24 @@ export type ProjectionPosition =
   | { kind: 'focalPoint'; worldPoint: Point3 };
 
 /**
- * Cross-viewport framing fields shared by projection adapters.
+ * The metrics of a projection snapshot: the view measured on the canvas it
+ * is drawn on now, with explicit units. They are not a framing to give to
+ * another viewport: `getFraming` gives that one, whose `pan` is in canvas
+ * pixels at zoom 1.
  *
- * Adapter-specific framings may extend this shape with compatibility
- * fields, but scale and position should remain tagged so their semantics stay
+ * Adapter-specific metrics may extend this shape with fields of the family,
+ * but scale and position should remain tagged so their semantics stay
  * explicit at call sites.
  */
 export interface ProjectionFraming<TDisplayArea = DisplayArea> {
   rotation?: number;
   displayArea?: TDisplayArea;
   zoom?: number;
-  pan?: Point2;
+  /**
+   * The pan in pixels of the canvas now, at the zoom of the view: where the
+   * centre of the fitted picture shows, less the centre of the canvas.
+   */
+  canvasPan?: Point2;
   /** The pan in world units, see `ViewFraming.worldPan`. */
   worldPan?: Point2;
   scale?: ProjectionScale;
@@ -84,12 +91,12 @@ export interface ProjectionTransforms {
 }
 
 /**
- * Resolved mapping from a viewport's semantic state to framing,
+ * Resolved mapping from a viewport's semantic state to metrics,
  * coordinate transforms, and optional renderer-camera output.
  */
 export interface ProjectionSnapshot<
   TViewState = unknown,
-  TProjectionFraming extends ProjectionFraming<unknown> = ProjectionFraming,
+  TMetrics extends ProjectionFraming<unknown> = ProjectionFraming,
 > {
   kind: string;
   adapterId: string;
@@ -98,7 +105,8 @@ export interface ProjectionSnapshot<
   frameOfReferenceUID?: string;
   spaces: ProjectionSpaces;
   transforms?: ProjectionTransforms;
-  framing: TProjectionFraming;
+  /** The view measured on the canvas now, see `ProjectionFraming`. */
+  metrics: TMetrics;
   rendererCamera?: ICamera<unknown>;
   viewState?: TViewState;
 }
@@ -146,7 +154,8 @@ export interface ViewportProjectionAdapter<
 
   /**
    * Convert a snapshot into the viewport family's public view-framing
-   * shape, honoring the selector when the framing supports one.
+   * shape. With a selector, give only the keys it names that the family
+   * supports.
    */
   getFraming(snapshot: TSnapshot, selector?: ViewFramingSelector): TFraming;
 

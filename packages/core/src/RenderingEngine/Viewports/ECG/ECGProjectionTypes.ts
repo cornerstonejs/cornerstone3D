@@ -39,7 +39,7 @@ export type ECGProjectionViewport = {
 };
 
 export interface ECGProjectionFraming extends ProjectionFraming<never> {
-  rawPan: Point2;
+  canvasPan: Point2;
 }
 
 export interface ECGProjectionSnapshot
