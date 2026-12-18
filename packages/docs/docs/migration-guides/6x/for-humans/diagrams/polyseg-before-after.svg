@@ -1,172 +1,145 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="700" height="446" viewBox="0 0 700 446" role="img" aria-labelledby="polyseg-title polyseg-desc">
-<title id="polyseg-title">PolySeg conversions: 5.x vs. 6.0</title>
-<desc id="polyseg-desc">Animated side-by-side race of PolySeg conversions on a body outline of 482 contours, warm medians. Before, 5.x with @icr/polyseg-wasm 0.4.0: contours to surface 2.44 s, surface to labelmap 3.67 s, contours to labelmap via mesh 5.78 s, contours filled in a worker 13.6 s. After, 6.0 with @cornerstonejs/polyseg-wasm: 37 ms (66.1× faster), 43 ms (84.8×), 77 ms (75.5×) and 43 ms (314.1×). WebAssembly memory after converting a 512³ volume to a surface: 1,229.75 MiB before, 16 MiB after. Moving 1 of 40 contours now gives the first updated cut in 3.2 ms instead of 56 ms (17.7×). Bars on both sides share one scale; the 6.0 bars are drawn at a minimum visible width.</desc>
+<title id="polyseg-title">PolySeg conversions: 5.x vs 6.0</title>
+<desc id="polyseg-desc">The animation shows 5.x first while 6.0 waits dimmed, pauses, then shows 6.0 while 5.x rests muted, and ends with both side by side. Step 1, 5.x with @icr/polyseg-wasm 0.4.0, on a body outline of 482 contours: contours to surface 2.44 s, surface to labelmap 3.67 s, contours to labelmap through a mesh 5.78 s, and contours filled in a worker 13.6 s. WebAssembly memory after converting a 512³ volume to a surface is 1,229.75 MiB. Multi-second stalls blocked interactive preview, and more than 1.2 GiB of WebAssembly memory risked running out of memory. Step 2, 6.0 with @cornerstonejs/polyseg-wasm: 37 ms (66.1× faster), 43 ms (84.8×), 77 ms (75.5×) and 43 ms (314.1×), with 16 MiB of WebAssembly memory. Moving 1 of 40 contours gives the updated cut in 3.2 ms instead of 56 ms (17.7×), so contour edits are interactive and 3D surfaces update live. Both sides share one scale, where a full track is 13.6 s or 1,229.75 MiB; the 6.0 bars are drawn at a 3 px minimum width so they stay visible.</desc>
 <style>
-.ps .pgr{transform-box:fill-box;transform-origin:0 50%}
-.ps .psp{transform-box:fill-box;transform-origin:50% 50%;animation:ps-spin .9s linear infinite}
-.ps .phd{opacity:0}
-.ps .pdy{animation:ps-fade 9s linear infinite}
-.ps .pl1{animation:ps-l1 9s linear infinite}.ps .pl2{animation:ps-l2 9s linear infinite}
-.ps .pl3{animation:ps-l3 9s linear infinite}.ps .pl4{animation:ps-l4 9s linear infinite}
-.ps .po1{animation:ps-o1 9s linear infinite}.ps .po2{animation:ps-o2 9s linear infinite}
-.ps .po3{animation:ps-o3 9s linear infinite}.ps .po4{animation:ps-o4 9s linear infinite}
-.ps .px1{animation:ps-x1 9s linear infinite}.ps .px2{animation:ps-x2 9s linear infinite}
-.ps .px3{animation:ps-x3 9s linear infinite}.ps .px4{animation:ps-x4 9s linear infinite}
-.ps .pr1{animation:ps-r1 9s linear infinite}.ps .pr2{animation:ps-r2 9s linear infinite}
-.ps .pr3{animation:ps-r3 9s linear infinite}.ps .prd{animation:ps-rd 9s linear infinite}
-.ps .pgl{animation:ps-gl 9s ease-out infinite}
-@keyframes ps-spin{to{transform:rotate(360deg)}}
-@keyframes ps-fade{0%,94%{opacity:1}99%,100%{opacity:0}}
-@keyframes ps-l1{0%{transform:scaleX(0)}12.2%,100%{transform:scaleX(1)}}
-@keyframes ps-l2{0%{transform:scaleX(0)}18.35%,100%{transform:scaleX(1)}}
-@keyframes ps-l3{0%{transform:scaleX(0)}28.9%,100%{transform:scaleX(1)}}
-@keyframes ps-l4{0%{transform:scaleX(0)}68%,100%{transform:scaleX(1)}}
-@keyframes ps-o1{0%,12.2%{opacity:0}12.9%,100%{opacity:1}}
-@keyframes ps-o2{0%,18.35%{opacity:0}19.05%,100%{opacity:1}}
-@keyframes ps-o3{0%,28.9%{opacity:0}29.6%,100%{opacity:1}}
-@keyframes ps-o4{0%,68%{opacity:0}68.7%,100%{opacity:1}}
-@keyframes ps-x1{0%,12.2%{opacity:1}12.5%,100%{opacity:0}}
-@keyframes ps-x2{0%,18.35%{opacity:1}18.65%,100%{opacity:0}}
-@keyframes ps-x3{0%,28.9%{opacity:1}29.2%,100%{opacity:0}}
-@keyframes ps-x4{0%,68%{opacity:1}68.3%,100%{opacity:0}}
-@keyframes ps-r1{0%,1.6%{opacity:0}2.2%,100%{opacity:1}}
-@keyframes ps-r2{0%,1.86%{opacity:0}2.46%,100%{opacity:1}}
-@keyframes ps-r3{0%,3.33%{opacity:0}3.93%,100%{opacity:1}}
-@keyframes ps-rd{0%,3.9%{opacity:0}4.6%,100%{opacity:1}}
-@keyframes ps-gl{0%,3.9%{stroke-opacity:0}4.6%{stroke-opacity:1}16%,100%{stroke-opacity:0}}
-@media (prefers-reduced-motion:reduce){.ps *{animation:none!important}.ps .phd{visibility:hidden}}
+text{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;fill:#edf4ff}
+.t{font-size:20px;font-weight:700}.h{font-size:16px;font-weight:700}.k{font-size:12.5px}.b{font-weight:700}.md{font-weight:500}.m{text-anchor:middle}.e{text-anchor:end}
+.s{fill:#9cb4d2}.co{fill:#f08060}.mi{fill:#4ee0bc}.hl{fill:#aefce8}
+.x{transform-box:fill-box;transform-origin:0 50%}
+.a{animation:12s ease-in-out infinite}
+.g5{animation-name:g5}.g6{animation-name:g6}.dy{animation-name:dy}.p1{animation-name:p1}.p2{animation-name:p2}.p3{animation-name:p3}
+.b1{animation-name:b1}.b2{animation-name:b2}.b3{animation-name:b3}.b4{animation-name:b4}.bm{animation-name:bm}
+.v1{animation-name:v1}.v2{animation-name:v2}.v3{animation-name:v3}.v4{animation-name:v4}.vm{animation-name:vm}.c5{animation-name:c5}
+.s1{animation-name:s1}.s2{animation-name:s2}.s3{animation-name:s3}.s4{animation-name:s4}.sm{animation-name:sm}
+.w1{animation-name:w1}.w2{animation-name:w2}.w3{animation-name:w3}.w4{animation-name:w4}.wm{animation-name:wm}.c6{animation-name:c6}
+/* 12 s. Act 1, 5.x: 3-34% while 6.0 is still at .2, hold still 34-46%. Act 2, 6.0: 48-77% while 5.x is still at .55. Act 3: both still at 1, 81-95%. Fade-reset 95-100%. */
+@keyframes g5{0%,46%{opacity:1}48%,78%{opacity:.55}81%,100%{opacity:1}}
+@keyframes g6{0%,48%{opacity:.2}56%,95%{opacity:1}100%{opacity:.2}}
+@keyframes dy{0%{opacity:0}1%,95%{opacity:1}99%,100%{opacity:0}}
+@keyframes p1{0%{opacity:0}3%,44%{opacity:1}46%,100%{opacity:0}}
+@keyframes p2{0%,46%{opacity:0}48%,77%{opacity:1}79%,100%{opacity:0}}
+@keyframes p3{0%,79%{opacity:0}81%,95%{opacity:1}99%,100%{opacity:0}}
+@keyframes b1{0%,3%{transform:scaleX(0)}8%,100%{transform:scaleX(1)}}
+@keyframes b2{0%,9%{transform:scaleX(0)}14%,100%{transform:scaleX(1)}}
+@keyframes b3{0%,15%{transform:scaleX(0)}20.5%,100%{transform:scaleX(1)}}
+@keyframes b4{0%,21.5%{transform:scaleX(0)}27.5%,100%{transform:scaleX(1)}}
+@keyframes bm{0%,28%{transform:scaleX(0)}31.5%,100%{transform:scaleX(1)}}
+@keyframes v1{0%,7.5%{opacity:0}9.5%,100%{opacity:1}}
+@keyframes v2{0%,13.5%{opacity:0}15.5%,100%{opacity:1}}
+@keyframes v3{0%,20%{opacity:0}22%,100%{opacity:1}}
+@keyframes v4{0%,27%{opacity:0}29%,100%{opacity:1}}
+@keyframes vm{0%,31%{opacity:0}33%,100%{opacity:1}}
+@keyframes c5{0%,31.5%{opacity:0}34%,100%{opacity:1}}
+@keyframes s1{0%,56%{transform:scaleX(0)}58.5%,100%{transform:scaleX(1)}}
+@keyframes s2{0%,59.5%{transform:scaleX(0)}62%,100%{transform:scaleX(1)}}
+@keyframes s3{0%,63%{transform:scaleX(0)}65.5%,100%{transform:scaleX(1)}}
+@keyframes s4{0%,66.5%{transform:scaleX(0)}69%,100%{transform:scaleX(1)}}
+@keyframes sm{0%,70%{transform:scaleX(0)}72%,100%{transform:scaleX(1)}}
+@keyframes w1{0%,57.5%{opacity:0}60%,100%{opacity:1}}
+@keyframes w2{0%,61%{opacity:0}63.5%,100%{opacity:1}}
+@keyframes w3{0%,64.5%{opacity:0}67%,100%{opacity:1}}
+@keyframes w4{0%,68%{opacity:0}70.5%,100%{opacity:1}}
+@keyframes wm{0%,71%{opacity:0}73.5%,100%{opacity:1}}
+@keyframes c6{0%,73%{opacity:0}76.5%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none !important}.g5,.g6{opacity:1 !important}.pill{display:none}}
 </style>
-<defs>
-<g id="ps-cm"><circle r="7" fill="#4ee0bc"/><path d="M-3.3 .1l2.2 2.3 4.3-4.8" fill="none" stroke="#0f1b2d" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g id="ps-cc"><circle r="6.5" fill="#2e1c22" stroke="#c95d44"/><path d="M-3.3 .1l2.2 2.3 4.3-4.8" fill="none" stroke="#f08060" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></g>
-</defs>
-<g class="ps" fill="#edf4ff" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
 <rect x="1" y="1" width="698" height="444" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
-<text x="350" y="33" text-anchor="middle" font-size="20" font-weight="700">PolySeg conversions: 5.x vs. 6.0</text>
-<text x="350" y="53" text-anchor="middle" font-size="13" fill="#9cb4d2">Body outline (482 contours) &amp; 512³ volume — warm medians</text>
-<text x="350" y="70" text-anchor="middle" font-size="12" fill="#9cb4d2">Same scale on both sides · full track = 13.6 s (time) or 1,229.75 MiB (memory)</text>
+<text x="24" y="36" class="t">PolySeg conversions: 5.x vs 6.0</text>
+<text x="24" y="57" class="s">Body outline (482 contours); memory row: one 512³ volume → surface</text>
+<text x="24" y="75" class="k s">Same scale on both sides: full track = 13.6 s or 1,229.75 MiB · 6.0 bars have a 3 px minimum</text>
+<g class="pill">
+<rect x="560" y="18" width="124" height="26" rx="13" fill="#16263d" stroke="#2b4566"/>
+<text x="622" y="35.5" class="m s a p1">Step 1 · <tspan class="b co">5.x</tspan></text>
+<text x="622" y="35.5" class="m s a p2" opacity="0">Step 2 · <tspan class="b mi">6.0</tspan></text>
+<text x="622" y="35.5" class="m s a p3" opacity="0">Step 3 · <tspan class="b" style="fill:#edf4ff">Compare</tspan></text>
+</g>
 
-<!-- Before · 5.x -->
-<rect x="16" y="82" width="326" height="352" rx="12" fill="#16263d" stroke="#c95d44" stroke-opacity=".55"/>
-<text x="30" y="106" font-size="16" font-weight="700"><tspan fill="#f08060">Before</tspan> · 5.x</text>
-<text x="30" y="123" font-size="12.5" fill="#9cb4d2">@icr/polyseg-wasm 0.4.0</text>
-<path d="M30 134.5H328" stroke="#2b4566"/>
-<g font-size="13" font-weight="500">
-<text x="50" y="156">Contours → Surface</text>
-<text x="50" y="192">Surface → Labelmap</text>
-<text x="50" y="228">Contours → Labelmap (mesh)</text>
-<text x="50" y="264">Contours fill (worker)</text>
+<g class="a g5">
+<rect x="16" y="86" width="326" height="350" rx="12" fill="#16263d" stroke="#2b4566"/>
+<text x="30" y="110" class="h"><tspan class="co">Before</tspan> · 5.x</text>
+<text x="30" y="128" class="k s">@icr/polyseg-wasm 0.4.0</text>
+<path d="M30 139.5H328" stroke="#2b4566"/>
+<g class="md">
+<text x="30" y="161">Contours → Surface</text>
+<text x="30" y="197">Surface → Labelmap</text>
+<text x="30" y="233">Contours → Labelmap (mesh)</text>
+<text x="30" y="269">Contours fill (worker)</text>
 </g>
 <g fill="#0f1b2d" stroke="#2b4566">
-<rect x="30" y="163" width="184" height="10" rx="3"/>
-<rect x="30" y="199" width="184" height="10" rx="3"/>
-<rect x="30" y="235" width="184" height="10" rx="3"/>
-<rect x="30" y="271" width="184" height="10" rx="3"/>
+<rect x="30" y="168" width="184" height="10" rx="3"/>
+<rect x="30" y="204" width="184" height="10" rx="3"/>
+<rect x="30" y="240" width="184" height="10" rx="3"/>
+<rect x="30" y="276" width="184" height="10" rx="3"/>
 </g>
-<rect x="24" y="292" width="310" height="44" rx="10" fill="#122039" stroke="#2b4566"/>
-<text x="38" y="310" font-size="13" font-weight="500">512³ WASM memory<tspan font-size="12" font-weight="400" fill="#9cb4d2"> · volume → surface</tspan></text>
-<rect x="38" y="317" width="176" height="10" rx="3" fill="#f08060"/>
-<text x="224" y="327" font-size="13" font-weight="700">1,229.75 MiB</text>
-<rect x="24" y="346" width="310" height="80" rx="10" fill="#2e1c22" stroke="#c95d44"/>
-<text x="38" y="364" font-size="13" font-weight="700" fill="#f08060">Before</text>
-<g font-size="13">
-<text x="38" y="382">Multi-second stalls blocked</text>
-<text x="38" y="399">interactive preview;</text>
-<text x="38" y="416"><tspan font-weight="700" fill="#f08060">&gt;1.2 GiB</tspan> WASM risked OOM</text>
-</g>
-
-<g class="pdy">
+<rect x="24" y="296" width="310" height="44" rx="10" fill="#122039" stroke="#2b4566"/>
+<text x="38" y="314" class="md">512³ WASM memory<tspan class="k s" style="font-weight:400"> · volume → surface</tspan></text>
+<rect x="38" y="321" width="176" height="10" rx="3" fill="#0f1b2d" stroke="#2b4566"/>
+<g class="a dy">
 <g fill="#f08060">
-<rect class="pgr pl1" x="30" y="163" width="33.01" height="10" rx="2"/>
-<rect class="pgr pl2" x="30" y="199" width="49.65" height="10" rx="2"/>
-<rect class="pgr pl3" x="30" y="235" width="78.2" height="10" rx="2"/>
-<rect class="pgr pl4" x="30" y="271" width="184" height="10" rx="2"/>
+<rect class="a x b1" x="30" y="168" width="33.01" height="10" rx="3"/>
+<rect class="a x b2" x="30" y="204" width="49.65" height="10" rx="3"/>
+<rect class="a x b3" x="30" y="240" width="78.2" height="10" rx="3"/>
+<rect class="a x b4" x="30" y="276" width="184" height="10" rx="3"/>
+<rect class="a x bm" x="38" y="321" width="176" height="10" rx="3"/>
 </g>
-<g fill="none" stroke="#f08060" stroke-width="2" stroke-dasharray="21 14" stroke-linecap="round">
-<g class="phd px1"><circle class="psp" cx="37" cy="151.5" r="5.5"/></g>
-<g class="phd px2"><circle class="psp" cx="37" cy="187.5" r="5.5"/></g>
-<g class="phd px3"><circle class="psp" cx="37" cy="223.5" r="5.5"/></g>
-<g class="phd px4"><circle class="psp" cx="37" cy="259.5" r="5.5"/><circle class="psp" cx="321" cy="101.5" r="5.5"/></g>
+<g class="b">
+<text x="224" y="177" class="a v1">2.44 s</text>
+<text x="224" y="213" class="a v2">3.67 s</text>
+<text x="224" y="249" class="a v3">5.78 s</text>
+<text x="224" y="285" class="a v4">13.6 s</text>
+<text x="224" y="331" class="a vm">1,229.75 MiB</text>
 </g>
-<g font-size="13" font-weight="700">
-<g class="po1"><use href="#ps-cc" x="37" y="151.5"/><text x="224" y="173">2.44 s</text></g>
-<g class="po2"><use href="#ps-cc" x="37" y="187.5"/><text x="224" y="209">3.67 s</text></g>
-<g class="po3"><use href="#ps-cc" x="37" y="223.5"/><text x="224" y="245">5.78 s</text></g>
-<g class="po4"><use href="#ps-cc" x="37" y="259.5"/><text x="224" y="281">13.6 s</text></g>
+<g class="a c5">
+<rect x="24" y="350" width="310" height="78" rx="10" fill="#2e1c22" stroke="#c95d44"/>
+<text x="38" y="368" class="b co">Before</text>
+<text x="38" y="386">Multi-second stalls blocked</text>
+<text x="38" y="403">interactive preview;</text>
+<text x="38" y="420"><tspan class="b co">&gt;1.2 GiB</tspan> WASM risked OOM</text>
 </g>
-<g font-size="12.5" font-weight="600" fill="#f08060" text-anchor="end">
-<text class="phd px4" x="309" y="106">Running…</text>
-<g class="po4"><text x="309" y="106">Done in 2.44–13.6 s</text><use href="#ps-cc" x="321" y="101.5"/></g>
 </g>
 </g>
 
-<!-- After · 6.0 -->
-<rect x="358" y="82" width="326" height="352" rx="12" fill="#16263d" stroke="#3cc6a9" stroke-opacity=".55"/>
-<text x="372" y="106" font-size="16" font-weight="700"><tspan fill="#4ee0bc">After</tspan> · 6.0</text>
-<text x="372" y="123" font-size="12.5" fill="#9cb4d2">@cornerstonejs/polyseg-wasm</text>
-<path d="M372 134.5H670" stroke="#2b4566"/>
-<g font-size="13" font-weight="500">
-<text x="392" y="156">Contours → Surface</text>
-<text x="392" y="192">Surface → Labelmap</text>
-<text x="392" y="228">Contours → Labelmap (mesh)</text>
-<text x="392" y="264">Contours fill (worker)</text>
+<g class="a g6">
+<rect x="358" y="86" width="326" height="350" rx="12" fill="#16263d" stroke="#2b4566"/>
+<text x="372" y="110" class="h"><tspan class="mi">After</tspan> · 6.0</text>
+<text x="372" y="128" class="k s">@cornerstonejs/polyseg-wasm</text>
+<path d="M372 139.5H670" stroke="#2b4566"/>
+<g class="md">
+<text x="372" y="161">Contours → Surface</text>
+<text x="372" y="197">Surface → Labelmap</text>
+<text x="372" y="233">Contours → Labelmap (mesh)</text>
+<text x="372" y="269">Contours fill (worker)</text>
 </g>
 <g fill="#0f1b2d" stroke="#2b4566">
-<rect x="372" y="163" width="184" height="10" rx="3"/>
-<rect x="372" y="199" width="184" height="10" rx="3"/>
-<rect x="372" y="235" width="184" height="10" rx="3"/>
-<rect x="372" y="271" width="184" height="10" rx="3"/>
+<rect x="372" y="168" width="184" height="10" rx="3"/>
+<rect x="372" y="204" width="184" height="10" rx="3"/>
+<rect x="372" y="240" width="184" height="10" rx="3"/>
+<rect x="372" y="276" width="184" height="10" rx="3"/>
 </g>
-<rect x="366" y="292" width="310" height="44" rx="10" fill="#122039" stroke="#2b4566"/>
-<text x="380" y="310" font-size="13" font-weight="500">512³ WASM memory<tspan font-size="12" font-weight="400" fill="#9cb4d2"> · volume → surface</tspan></text>
-<rect x="380" y="317" width="176" height="10" rx="3" fill="#0f1b2d" stroke="#2b4566"/>
-<rect x="380" y="317" width="3" height="10" rx="1" fill="#4ee0bc"/>
-<text x="566" y="327" font-size="13" font-weight="700">16 MiB</text>
-<rect x="366" y="346" width="310" height="80" rx="10" fill="#0e3438" stroke="#3cc6a9"/>
-<text x="380" y="364" font-size="13" font-weight="700" fill="#4ee0bc">Now</text>
-<rect x="526" y="351.5" width="136" height="17" rx="8.5" fill="#0f1b2d" stroke="#3cc6a9"/>
-<text x="594" y="364.3" text-anchor="middle" font-size="12" font-weight="700" fill="#aefce8">17.7× faster edits</text>
-<g font-size="13">
-<text x="380" y="382">Interactive contour edits</text>
-<text x="380" y="399">(<tspan font-weight="700" fill="#aefce8">3.2 ms</tspan> updated cut vs. 56 ms)</text>
-<text x="380" y="416">&amp; live 3D surfaces</text>
+<rect x="366" y="296" width="310" height="44" rx="10" fill="#122039" stroke="#2b4566"/>
+<text x="380" y="314" class="md">512³ WASM memory<tspan class="k s" style="font-weight:400"> · volume → surface</tspan></text>
+<rect x="380" y="321" width="176" height="10" rx="3" fill="#0f1b2d" stroke="#2b4566"/>
+<g class="a dy">
+<g fill="#4ee0bc">
+<rect class="a x s1" x="372" y="168" width="3" height="10" rx="1"/>
+<rect class="a x s2" x="372" y="204" width="3" height="10" rx="1"/>
+<rect class="a x s3" x="372" y="240" width="3" height="10" rx="1"/>
+<rect class="a x s4" x="372" y="276" width="3" height="10" rx="1"/>
+<rect class="a x sm" x="380" y="321" width="3" height="10" rx="1"/>
 </g>
-
-<g class="pdy">
-<g class="pr1">
-<rect x="372" y="163" width="184" height="10" rx="3" fill="#0f1b2d" stroke="#3cc6a9" stroke-opacity=".6"/>
-<rect x="372" y="163" width="3" height="10" rx="1" fill="#4ee0bc"/>
-<use href="#ps-cm" x="379" y="151.5"/>
-<text x="566" y="173" font-size="13" font-weight="700">37 ms</text>
-<rect x="616" y="159.5" width="54" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/>
-<text x="643" y="172.3" text-anchor="middle" font-size="12" font-weight="700" fill="#aefce8">66.1×</text>
+<g class="a w1"><text x="566" y="177" class="b">37 ms</text><rect x="612" y="164.5" width="58" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/><text x="641" y="177.3" class="k b m hl">66.1×</text></g>
+<g class="a w2"><text x="566" y="213" class="b">43 ms</text><rect x="612" y="200.5" width="58" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/><text x="641" y="213.3" class="k b m hl">84.8×</text></g>
+<g class="a w3"><text x="566" y="249" class="b">77 ms</text><rect x="612" y="236.5" width="58" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/><text x="641" y="249.3" class="k b m hl">75.5×</text></g>
+<g class="a w4"><text x="566" y="285" class="b">43 ms</text><rect x="612" y="272.5" width="58" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/><text x="641" y="285.3" class="k b m hl">314.1×</text></g>
+<text x="566" y="331" class="a wm b">16 MiB</text>
+<g class="a c6">
+<rect x="366" y="350" width="310" height="78" rx="10" fill="#0e3438" stroke="#3cc6a9"/>
+<text x="380" y="368" class="b mi">Now</text>
+<text x="662" y="368" class="k s e">1 of 40 contours moved</text>
+<text x="380" y="386">Interactive contour edits</text>
+<text x="380" y="403">(<tspan class="b hl">3.2 ms</tspan> updated cut vs. 56 ms · <tspan class="b hl">17.7×</tspan>)</text>
+<text x="380" y="420">&amp; live 3D surfaces</text>
 </g>
-<g class="pr2">
-<rect x="372" y="199" width="184" height="10" rx="3" fill="#0f1b2d" stroke="#3cc6a9" stroke-opacity=".6"/>
-<rect x="372" y="199" width="3" height="10" rx="1" fill="#4ee0bc"/>
-<use href="#ps-cm" x="379" y="187.5"/>
-<text x="566" y="209" font-size="13" font-weight="700">43 ms</text>
-<rect x="616" y="195.5" width="54" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/>
-<text x="643" y="208.3" text-anchor="middle" font-size="12" font-weight="700" fill="#aefce8">84.8×</text>
-</g>
-<g class="pr3">
-<rect x="372" y="235" width="184" height="10" rx="3" fill="#0f1b2d" stroke="#3cc6a9" stroke-opacity=".6"/>
-<rect x="372" y="235" width="3" height="10" rx="1" fill="#4ee0bc"/>
-<use href="#ps-cm" x="379" y="223.5"/>
-<text x="566" y="245" font-size="13" font-weight="700">77 ms</text>
-<rect x="616" y="231.5" width="54" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/>
-<text x="643" y="244.3" text-anchor="middle" font-size="12" font-weight="700" fill="#aefce8">75.5×</text>
-</g>
-<g class="pr2">
-<rect x="372" y="271" width="184" height="10" rx="3" fill="#0f1b2d" stroke="#3cc6a9" stroke-opacity=".6"/>
-<rect x="372" y="271" width="3" height="10" rx="1" fill="#4ee0bc"/>
-<use href="#ps-cm" x="379" y="259.5"/>
-<text x="566" y="281" font-size="13" font-weight="700">43 ms</text>
-<rect x="616" y="267.5" width="54" height="17" rx="8.5" fill="#0e3438" stroke="#3cc6a9"/>
-<text x="643" y="280.3" text-anchor="middle" font-size="12" font-weight="700" fill="#aefce8">314.1×</text>
-</g>
-<g class="prd"><text x="651" y="106" text-anchor="end" font-size="12.5" font-weight="600" fill="#4ee0bc">Done in 37–77 ms</text><use href="#ps-cm" x="663" y="101.5"/></g>
-<rect class="pgl" x="358" y="82" width="326" height="352" rx="12" fill="none" stroke="#aefce8" stroke-width="2" stroke-opacity="0"/>
 </g>
 </g>
 </svg>

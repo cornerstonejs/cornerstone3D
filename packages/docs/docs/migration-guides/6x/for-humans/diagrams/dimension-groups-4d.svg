@@ -1,134 +1,135 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="660" height="410" viewBox="0 0 660 410" role="img" aria-labelledby="dg4d-title dg4d-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="416" viewBox="0 0 680 416" role="img" aria-labelledby="dg4d-title dg4d-desc">
 <title id="dg4d-title">4D dimension groups: 5.x shared volume vs 6.0 per-viewport state</title>
-<desc id="dg4d-desc">Two viewports show group 10 of one 4D series, and the user steps Viewport B to group 20. In 5.x only volume viewports handled 4D series and the dimension group belonged to the shared volume, so Viewport A was forced to group 20 too and the two phases could not be compared side by side; every step re-uploaded the whole 3D texture, 60 slices or 240 KiB, so five changes uploaded 300 planes. In 6.0 each planar viewport keeps its own dimensionGroupNumber in its view state: Viewport A stays pinned on group 10 while Viewport B shows group 20, and each step uploads one 4 KiB slice as a 2D texture, 60 times less.</desc>
+<desc id="dg4d-desc">Two viewports show group 10 of one 4D series, and the user steps Viewport B to group 20. The animation explains 5.x first while 6.0 waits dimmed, pauses, then explains 6.0 while 5.x rests muted, and ends with both side by side. In 5.x only volume viewports handled 4D series and the dimension group belonged to the shared volume, so Viewport A was forced to group 20 too and the two phases could not be compared side by side; every step re-uploaded the whole 3D texture, 60 slices or 240 KiB, so five changes uploaded 300 planes. In 6.0 each planar viewport keeps its own dimension group: Viewport A stays pinned on group 10 while Viewport B shows group 20, and each step uploads one 4 KiB slice as a 2D texture, 60 times less.</desc>
 <style>
 text{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;fill:#edf4ff}
-.t{font-size:20px}.h{font-size:16px}.l{font-size:14px}.b{font-weight:700}.n{font-weight:400}.sb{font-weight:600}.m{text-anchor:middle}
-.s{fill:#9cb4d2}.co{fill:#f08060}.cl{fill:#f5a48c}.mi{fill:#4ee0bc}.cy{fill:#5acce6}.hl{fill:#aefce8}
-.a{animation-duration:8s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
-.in20{animation-name:in20}.out20{animation-name:out20}.in6{animation-name:in6}.out6{animation-name:out6}
-.in24{animation-name:in24}.out24{animation-name:out24}.in32{animation-name:in32}.out32{animation-name:out32}
-.in30{animation-name:in30}.in36{animation-name:in36}.in47{animation-name:in47}.in54{animation-name:in54}
-.fA{animation-name:fA}.fl{animation-name:fl}.fly{animation-name:fly}.jo{animation-name:jo}.lk{animation-name:lk}.lr{animation-name:lr}
-.cur{animation-name:cur}.rp{animation-name:rp}.h5A{animation-name:h5A}.c5A{animation-name:c5A}
-.h5B{animation-name:h5B}.c5B{animation-name:c5B}.h6B{animation-name:h6B}.c6B{animation-name:c6B}
-.bar5{animation-name:bar5;animation-timing-function:cubic-bezier(.2,.7,.3,1)}
-@keyframes in20{0%,20%{opacity:0}22.5%,94%{opacity:1}100%{opacity:0}}
-@keyframes out20{0%,20%{opacity:1}22.5%,94%{opacity:0}100%{opacity:1}}
-@keyframes in6{0%,19%{opacity:0}27%,94%{opacity:1}100%{opacity:0}}
-@keyframes out6{0%,19%{opacity:1}27%,94%{opacity:0}100%{opacity:1}}
-@keyframes in24{0%,25%{opacity:0}29%,94%{opacity:1}100%{opacity:0}}
-@keyframes out24{0%,25%{opacity:1}29%,94%{opacity:0}100%{opacity:1}}
-@keyframes in32{0%,32%{opacity:0}33.5%,94%{opacity:1}100%{opacity:0}}
-@keyframes out32{0%,32%{opacity:1}33.5%,94%{opacity:0}100%{opacity:1}}
-@keyframes in30{0%,30%{opacity:0}34%,94%{opacity:1}100%{opacity:0}}
-@keyframes in36{0%,36%{opacity:0}40%,94%{opacity:1}100%{opacity:0}}
-@keyframes in47{0%,46%{opacity:0}50%,94%{opacity:1}100%{opacity:0}}
-@keyframes in54{0%,54%{opacity:0}58%,94%{opacity:1}100%{opacity:0}}
-@keyframes fA{0%,32%{opacity:0}33.5%{opacity:1}36%{opacity:.3}38.5%,94%{opacity:1}100%{opacity:0}}
-@keyframes fl{0%,45%{opacity:0}47%{opacity:1}50%{opacity:.3}53%,94%{opacity:1}100%{opacity:0}}
-@keyframes fly{0%,41%{opacity:0;transform:translateY(-16px) scale(.7)}46%{opacity:1;transform:scale(1.12)}48%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
-@keyframes bar5{0%,46%{transform:scaleX(0)}56%,94%{transform:none}100%{transform:scaleX(0)}}
-@keyframes h5B{0%,20%{transform:scale(1.25)}22%,94%{transform:none}100%{transform:scale(1.25)}}
-@keyframes c5B{0%,20%{transform:scale(2)}22%,94%{transform:none}100%{transform:scale(2)}}
-@keyframes h5A{0%,32%{transform:scale(1.25)}33.5%,94%{transform:none}100%{transform:scale(1.25)}}
-@keyframes c5A{0%,32%{transform:scale(2)}33.5%,94%{transform:none}100%{transform:scale(2)}}
-@keyframes h6B{0%,19%{transform:scale(1.25)}27%,94%{transform:none}100%{transform:scale(1.25)}}
-@keyframes c6B{0%,19%{transform:scale(2)}27%,94%{transform:none}100%{transform:scale(2)}}
-@keyframes jo{0%,32%,38%,100%{transform:none}33%{transform:translateX(-4px)}34.5%{transform:translateX(4px)}36%{transform:translateX(-2px)}}
-@keyframes lk{0%,24%,29%,33%,100%{transform:none}26.5%,31%{transform:scale(1.35)}}
-@keyframes lr{0%,24%{opacity:0;transform:scale(.6)}25%{opacity:.9}32%,100%{opacity:0;transform:scale(2.4)}}
-@keyframes cur{0%,6%{opacity:0;transform:translate(30px,40px)}9%{opacity:1}15%,19%,28%{opacity:1;transform:none}17%{transform:scale(.82)}33%,100%{opacity:0;transform:translate(14px,20px)}}
-@keyframes rp{0%,16.5%{opacity:0;transform:scale(.3)}17.5%{opacity:.9}24%,100%{opacity:0;transform:scale(1.9)}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.t{font-size:19px;font-weight:700}.h{font-size:15px;font-weight:700}.l{font-size:14px}.b{font-weight:700}.n{font-weight:400}.sb{font-weight:600}.m{text-anchor:middle}
+.s{fill:#9cb4d2}.w{fill:#edf4ff}.co{fill:#f08060}.cl{fill:#f5a48c}.mi{fill:#4ee0bc}.cy{fill:#5acce6}.hl{fill:#aefce8}
+.a{animation:12s ease-in-out infinite}
+.st{animation-name:st}.od{animation-name:od}.nw{animation-name:nw}.p1{animation-name:p1}.p2{animation-name:p2}.p3{animation-name:p3}
+.c12{animation-name:c12}.o12{animation-name:o12}.i14{animation-name:i14}.l17{animation-name:l17}
+.c20{animation-name:c20}.o20{animation-name:o20}.i22{animation-name:i22}.w24{animation-name:w24}
+.g25{animation-name:g25}.b25{animation-name:b25}.f29{animation-name:f29}
+.c55{animation-name:c55}.o55{animation-name:o55}.i57{animation-name:i57}.o60{animation-name:o60}.i62{animation-name:i62}
+.k65{animation-name:k65}.g67{animation-name:g67}.f71{animation-name:f71}
+/* 12 s. Act 1, 5.x: 0-32% with 6.0 still at .2, hold to 44%. Act 2, 6.0: 46-74% with 5.x still at .55, hold to 78%. Act 3: both still 82-95%. Fade-reset 95-100%. */
+@keyframes st{0%{opacity:0}3%,95%{opacity:1}99%,100%{opacity:0}}
+@keyframes od{0%,44%{opacity:1}46%,78%{opacity:.55}82%,100%{opacity:1}}
+@keyframes nw{0%,46%{opacity:.2}54%,100%{opacity:1}}
+@keyframes p1{0%,44%{opacity:1}46%,100%{opacity:0}}
+@keyframes p2{0%,46%{opacity:0}48%,77%{opacity:1}79%,100%{opacity:0}}
+@keyframes p3{0%,79%{opacity:0}81%,100%{opacity:1}}
+@keyframes c12{0%,12%{opacity:1}16%,100%{opacity:0}}
+@keyframes o12{0%,12%{opacity:1}14%,100%{opacity:0}}
+@keyframes i14{0%,14%{opacity:0}17%,100%{opacity:1}}
+@keyframes l17{0%,17%{opacity:0}20%,100%{opacity:1}}
+@keyframes c20{0%,20%{opacity:1}24%,100%{opacity:0}}
+@keyframes o20{0%,20%{opacity:1}22%,100%{opacity:0}}
+@keyframes i22{0%,22%{opacity:0}25%,100%{opacity:1}}
+@keyframes w24{0%,24%{opacity:0}27%,100%{opacity:1}}
+@keyframes g25{0%,25%{opacity:0}28%,100%{opacity:1}}
+@keyframes b25{0%,25%{transform:scaleX(0)}30%,100%{transform:scaleX(1)}}
+@keyframes f29{0%,29%{opacity:0}32%,100%{opacity:1}}
+@keyframes c55{0%,55%{opacity:1}59%,100%{opacity:0}}
+@keyframes o55{0%,55%{opacity:1}57%,100%{opacity:0}}
+@keyframes i57{0%,57%{opacity:0}60%,100%{opacity:1}}
+@keyframes o60{0%,60%{opacity:1}62%,100%{opacity:0}}
+@keyframes i62{0%,62%{opacity:0}65%,100%{opacity:1}}
+@keyframes k65{0%,65%{opacity:0}68%,100%{opacity:1}}
+@keyframes g67{0%,67%{opacity:0}70%,100%{opacity:1}}
+@keyframes f71{0%,71%{opacity:0}74%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.pill,.was{display:none}}
 </style>
 <defs>
-<filter id="gw" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 <g id="ct">
-<rect width="128" height="88" rx="6" fill="#060b13" stroke="#2b4566" stroke-width="1.5"/>
-<ellipse cx="64" cy="46" rx="52" ry="35" fill="#4b5668" stroke="#6e7b8f" stroke-width="2"/>
-<ellipse cx="36" cy="44" rx="17" ry="24" fill="#0c131e"/>
-<ellipse cx="93" cy="46" rx="15" ry="21" fill="#0c131e"/>
-<circle cx="50" cy="67" r="5" fill="#c9d3e0"/>
-<circle cx="64" cy="72" r="7" fill="#e3e9f1"/>
+<rect width="132" height="88" rx="6" fill="#060b13" stroke="#2b4566" stroke-width="1.5"/>
+<ellipse cx="66" cy="46" rx="54" ry="35" fill="#4b5668" stroke="#6e7b8f" stroke-width="2"/>
+<ellipse cx="35" cy="44" rx="15" ry="24" fill="#0c131e"/>
+<ellipse cx="98" cy="46" rx="14" ry="21" fill="#0c131e"/>
+<circle cx="66" cy="73" r="6.5" fill="#e3e9f1"/>
+<circle cx="67" cy="40" r="16" fill="#8b97aa"/>
+<circle cx="67" cy="40" r="5.5" fill="#f3f7fc"/>
 </g>
-<g id="p10"><rect width="128" height="24" rx="12" fill="#1e3352" stroke="#3d5f88"/><text x="64" y="17" class="m b">Group 10</text></g>
-<g id="chip"><path d="M-4 14h4M-4 26h4M-4 38h4M-4 50h4M48 14h4M48 26h4M48 38h4M48 50h4" stroke="#3d5f88" stroke-width="2"/><rect width="48" height="68" rx="7" fill="#0f1b2d" stroke="#3d5f88" stroke-width="1.5"/><text x="24" y="60" class="m b s">GPU</text></g>
+<g id="g10"><rect width="132" height="24" rx="12" fill="#1e3352" stroke="#3d5f88"/><text x="66" y="16.5" class="m b">Group 10</text></g>
+<g id="chip"><path d="M-4 14h4M-4 26h4M-4 38h4M-4 50h4M44 14h4M44 26h4M44 38h4M44 50h4" stroke="#3d5f88" stroke-width="2"/><rect width="44" height="66" rx="7" fill="#0f1b2d" stroke="#3d5f88" stroke-width="1.5"/><text x="22" y="57" class="m b s">GPU</text></g>
 </defs>
-<rect x="1" y="1" width="658" height="408" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
-<text x="22" y="34" class="t b">4D dimension groups: shared vs per viewport</text>
-<text x="22" y="54" class="s">Both viewports show group 10 of one 4D series. The user steps Viewport B to group 20.</text>
+<rect x="1" y="1" width="678" height="414" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+<text x="22" y="37" class="t">4D dimension groups: shared vs per viewport</text>
+<text x="22" y="58" class="s">Both viewports show group 10 of one 4D series. The user steps Viewport B to group 20.</text>
+<g class="a st">
+<g class="pill">
+<rect x="540" y="18" width="124" height="26" rx="13" fill="#16263d" stroke="#2b4566"/>
+<text x="602" y="35.5" class="m s a p1" opacity="0">Step 1 · <tspan class="b co">5.x</tspan></text>
+<text x="602" y="35.5" class="m s a p2" opacity="0">Step 2 · <tspan class="b mi">6.0</tspan></text>
+<text x="602" y="35.5" class="m s a p3">Step 3 · <tspan class="b w">Compare</tspan></text>
+</g>
 
-<g>
-<rect x="14" y="66" width="308" height="328" rx="12" fill="#16263d" stroke="#2b4566"/>
-<text x="27" y="90" class="h b"><tspan class="co">5.x</tspan> · Shared volume</text>
-<text x="27" y="108" class="s">Volume viewports only · one shared group</text>
-<text x="27" y="130" class="sb">Viewport A</text>
-<text x="181" y="130" class="sb">Viewport B</text>
-<g class="a jo">
-<use href="#ct" x="27" y="137"/>
-<g transform="translate(97 175)"><circle r="16" fill="#8b97aa" class="a h5A"/><circle r="7" fill="#f3f7fc" class="a c5A"/></g>
-<rect x="27" y="137" width="128" height="88" rx="6" fill="none" stroke="#f08060" stroke-width="2.5" filter="url(#gw)" class="a fA"/>
-</g>
-<use href="#ct" x="181" y="137"/>
-<g transform="translate(251 175)"><circle r="16" fill="#8b97aa" class="a h5B"/><circle r="7" fill="#f3f7fc" class="a c5B"/></g>
-<rect x="181" y="137" width="128" height="88" rx="6" fill="none" stroke="#f08060" stroke-width="2.5" filter="url(#gw)" class="a in20"/>
-<g transform="translate(168 181)">
-<circle r="9" fill="none" stroke="#f08060" stroke-width="2" opacity="0" class="a lr"/>
-<g fill="none" stroke="#f08060" stroke-width="2.2" class="a lk"><rect x="-10" y="-4.5" width="12" height="9" rx="4.5"/><rect x="-2" y="-4.5" width="12" height="9" rx="4.5"/></g>
-</g>
-<use href="#p10" x="27" y="232" opacity="0" class="a out32"/>
-<g class="a in32"><rect x="27" y="232" width="128" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/><text x="91" y="249" class="m b co">Forced: Group 20</text></g>
-<use href="#p10" x="181" y="232" opacity="0" class="a out20"/>
-<g class="a in20"><rect x="181" y="232" width="128" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/><text x="245" y="249" class="m b co">Group 20</text></g>
-<g class="a in36"><path d="M35 266l8 14H27z" fill="#f08060"/><path d="M35 270.5v4.5" stroke="#2e1c22" stroke-width="1.8"/><circle cx="35" cy="277.3" r="1" fill="#2e1c22"/>
-<text x="48" y="279" class="b co">Cannot compare phases<tspan class="n s"> · A follows B</tspan></text></g>
-<rect x="27" y="290" width="282" height="92" rx="9" fill="#122036" stroke="#2b4566"/>
-<use href="#chip" x="39" y="302"/>
-<rect x="39" y="302" width="48" height="68" rx="7" fill="none" stroke="#f08060" stroke-width="2" filter="url(#gw)" class="a fl"/>
-<g transform="translate(63 328)"><g class="a fly">
+<g class="a od" transform="translate(16 70)">
+<rect width="316" height="332" rx="12" fill="#16263d" stroke="#2b4566"/>
+<rect x="13" y="13" width="38" height="21" rx="10.5" fill="#2e1c22" stroke="#c95d44"/>
+<text x="32" y="28.5" class="m b co">5.x</text>
+<text x="61" y="29" class="h">Shared volume</text>
+<text x="13" y="52" class="s">Volume viewports only · one shared group</text>
+<text x="13" y="72" class="sb">Viewport A</text>
+<text x="171" y="72" class="sb">Viewport B</text>
+<use href="#ct" x="13" y="79"/>
+<use href="#ct" x="171" y="79"/>
+<circle cx="80" cy="119" r="12" fill="#f3f7fc" opacity="0" class="a c20 was"/>
+<circle cx="238" cy="119" r="12" fill="#f3f7fc" opacity="0" class="a c12 was"/>
+<rect x="171" y="79" width="132" height="88" rx="6" fill="none" stroke="#f08060" stroke-width="2.5" class="a i14"/>
+<rect x="13" y="79" width="132" height="88" rx="6" fill="none" stroke="#f08060" stroke-width="2.5" class="a i22"/>
+<g fill="none" stroke="#f08060" stroke-width="2" class="a l17"><path d="M146 123h3M167 123h3"/><rect x="149" y="118.5" width="10.5" height="9" rx="4.5"/><rect x="156.5" y="118.5" width="10.5" height="9" rx="4.5"/></g>
+<use href="#g10" x="13" y="174" opacity="0" class="a o20 was"/>
+<g class="a i22"><rect x="13" y="174" width="132" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/><text x="79" y="190.5" class="m b co">Forced: Group 20</text></g>
+<use href="#g10" x="171" y="174" opacity="0" class="a o12 was"/>
+<g class="a i14"><rect x="171" y="174" width="132" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/><text x="237" y="190.5" class="m b co">Group 20</text></g>
+<g class="a w24"><path d="M21 206l8 14H13z" fill="#f08060"/><path d="M21 210.5v4.5" stroke="#2e1c22" stroke-width="1.8"/><circle cx="21" cy="217.3" r="1" fill="#2e1c22"/>
+<text x="36" y="218" class="b co">Cannot compare phases<tspan class="n s"> · A follows B</tspan></text></g>
+<rect x="13" y="230" width="290" height="90" rx="9" fill="#122036" stroke="#2b4566"/>
+<use href="#chip" x="26" y="242"/>
+<g transform="translate(48 266)" class="a g25">
 <path d="M-15-6h22v20h-22z" fill="#7b4237"/><path d="M7-6l9-7v20l-9 7z" fill="#5a3130"/><path d="M-15-6l9-7h22l-9 7z" fill="#b0654c"/>
 <path d="M-15-1h22M-15 4h22M-15 9h22M7-1l9-7M7 4l9-7M7 9l9-7" stroke="#f08060" stroke-width=".8"/>
 <path d="M-15-6h22v20h-22zM7-6l9-7v20l-9 7M-15-6l9-7h22" fill="none" stroke="#f5a48c" stroke-width="1.2" stroke-linejoin="round"/>
-</g></g>
-<text x="101" y="311" class="s">Per step: whole 3D texture</text>
-<text x="101" y="329" class="l b co a in47">60 slices · 240 KiB</text>
-<rect x="101" y="337" width="192" height="10" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
-<g transform="translate(101 337)"><rect width="192" height="10" rx="5" fill="#f08060" class="a bar5"/></g>
-<text x="101" y="366" class="cl a in54">5 changes: 300 planes</text>
-<g transform="translate(262 190)"><circle r="10" fill="none" stroke="#edf4ff" stroke-width="2" opacity="0" class="a rp"/><path d="M0 0v17l4.6-4.2 3.1 7 3-1.3-3.1-6.8h6.2z" fill="#edf4ff" stroke="#0f1b2d" stroke-width="1.3" stroke-linejoin="round" opacity="0" class="a cur"/></g>
+</g>
+<text x="86" y="252" class="s">Per step: whole 3D texture</text>
+<text x="86" y="272" class="l b co a g25">60 slices · 240 KiB</text>
+<rect x="86" y="280" width="204" height="10" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
+<g transform="translate(86 280)"><rect width="204" height="10" rx="5" fill="#f08060" class="a b25"/></g>
+<text x="86" y="308" class="cl a f29">5 changes: 300 planes</text>
 </g>
 
-<g transform="translate(324 0)">
-<rect x="14" y="66" width="308" height="328" rx="12" fill="#16263d" stroke="#2b4566"/>
-<text x="27" y="90" class="h b"><tspan class="mi">6.0</tspan> · Per-viewport state</text>
-<text x="27" y="108" class="s">Each planar viewport has its own group</text>
-<text x="27" y="130" class="sb">Viewport A</text>
-<text x="181" y="130" class="sb">Viewport B</text>
-<use href="#ct" x="27" y="137"/>
-<g transform="translate(97 175)"><circle r="20" fill="#8b97aa"/><circle r="14" fill="#f3f7fc"/></g>
-<rect x="27" y="137" width="128" height="88" rx="6" fill="none" stroke="#5acce6" stroke-width="2.5" filter="url(#gw)" class="a in24"/>
-<use href="#ct" x="181" y="137"/>
-<g transform="translate(251 175)"><circle r="16" fill="#8b97aa" class="a h6B"/><circle r="7" fill="#f3f7fc" class="a c6B"/></g>
-<rect x="181" y="137" width="128" height="88" rx="6" fill="none" stroke="#4ee0bc" stroke-width="2.5" filter="url(#gw)" class="a in6"/>
-<use href="#p10" x="27" y="232" opacity="0" class="a out24"/>
-<g class="a in24"><rect x="27" y="232" width="128" height="24" rx="12" fill="#0d2c3d" stroke="#5acce6"/><text x="91" y="249" class="m b cy">Pinned: Group 10</text></g>
-<use href="#p10" x="181" y="232" opacity="0" class="a out6"/>
-<g class="a in6"><rect x="181" y="232" width="128" height="24" rx="12" fill="#0e3438" stroke="#3cc6a9"/><text x="245" y="249" class="m b mi">Group 20</text></g>
-<g class="a in30"><circle cx="35" cy="274.5" r="7" fill="#4ee0bc"/><path d="M31.5 274.5l2.5 2.6 4.6-5" fill="none" stroke="#0e3438" stroke-width="1.9"/>
-<text x="48" y="279" class="b mi">Side-by-side comparison works</text></g>
-<rect x="27" y="290" width="282" height="92" rx="9" fill="#122036" stroke="#2b4566"/>
-<use href="#chip" x="39" y="302"/>
-<rect x="39" y="302" width="48" height="68" rx="7" fill="none" stroke="#4ee0bc" stroke-width="2" filter="url(#gw)" class="a fl"/>
-<g transform="translate(63 331)"><g class="a fly">
+<g class="a nw" transform="translate(348 70)">
+<rect width="316" height="332" rx="12" fill="#16263d" stroke="#2b4566"/>
+<rect x="13" y="13" width="38" height="21" rx="10.5" fill="#0e3438" stroke="#3cc6a9"/>
+<text x="32" y="28.5" class="m b mi">6.0</text>
+<text x="61" y="29" class="h">Per-viewport state</text>
+<text x="13" y="52" class="s">Each planar viewport has its own group</text>
+<text x="13" y="72" class="sb">Viewport A</text>
+<text x="171" y="72" class="sb">Viewport B</text>
+<use href="#ct" x="13" y="79"/>
+<circle cx="80" cy="119" r="12" fill="#f3f7fc"/>
+<use href="#ct" x="171" y="79"/>
+<circle cx="238" cy="119" r="12" fill="#f3f7fc" opacity="0" class="a c55 was"/>
+<rect x="171" y="79" width="132" height="88" rx="6" fill="none" stroke="#4ee0bc" stroke-width="2.5" class="a i57"/>
+<rect x="13" y="79" width="132" height="88" rx="6" fill="none" stroke="#5acce6" stroke-width="2.5" class="a i62"/>
+<use href="#g10" x="13" y="174" opacity="0" class="a o60 was"/>
+<g class="a i62"><rect x="13" y="174" width="132" height="24" rx="12" fill="#0d2c3d" stroke="#5acce6"/><text x="79" y="190.5" class="m b cy">Pinned: Group 10</text></g>
+<use href="#g10" x="171" y="174" opacity="0" class="a o55 was"/>
+<g class="a i57"><rect x="171" y="174" width="132" height="24" rx="12" fill="#0e3438" stroke="#3cc6a9"/><text x="237" y="190.5" class="m b mi">Group 20</text></g>
+<g class="a k65"><circle cx="21" cy="213" r="7" fill="#4ee0bc"/><path d="M17.5 213l2.5 2.6 4.6-5" fill="none" stroke="#0e3438" stroke-width="1.9"/>
+<text x="36" y="218" class="b mi">Side-by-side comparison works</text></g>
+<rect x="13" y="230" width="290" height="90" rx="9" fill="#122036" stroke="#2b4566"/>
+<use href="#chip" x="26" y="242"/>
+<g transform="translate(48 266)" class="a g67">
 <path d="M-15 3h22v3h-22zM7 3l9-7v3l-9 7z" fill="#2aa88c"/>
-<path d="M-15 3l9-7h22l-9 7z" fill="#4ee0bc" stroke="#aefce8" stroke-width="1.2" stroke-linejoin="round" filter="url(#gw)"/>
-</g></g>
-<text x="101" y="311" class="s">Per step: one 2D texture</text>
-<text x="101" y="329" class="l b mi a in47">1 slice · 4 KiB</text>
-<rect x="101" y="337" width="192" height="10" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
-<rect x="101" y="337" width="3.2" height="10" rx="1.6" fill="#4ee0bc" filter="url(#gw)" class="a in47"/>
-<text x="101" y="366" class="hl a in54">60× less GPU upload per step</text>
-<g transform="translate(262 190)"><circle r="10" fill="none" stroke="#edf4ff" stroke-width="2" opacity="0" class="a rp"/><path d="M0 0v17l4.6-4.2 3.1 7 3-1.3-3.1-6.8h6.2z" fill="#edf4ff" stroke="#0f1b2d" stroke-width="1.3" stroke-linejoin="round" opacity="0" class="a cur"/></g>
+<path d="M-15 3l9-7h22l-9 7z" fill="#4ee0bc" stroke="#aefce8" stroke-width="1.2" stroke-linejoin="round"/>
+</g>
+<text x="86" y="252" class="s">Per step: one 2D texture</text>
+<text x="86" y="272" class="l b mi a g67">1 slice · 4 KiB</text>
+<rect x="86" y="280" width="204" height="10" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
+<rect x="86" y="280" width="3.4" height="10" rx="1.5" fill="#4ee0bc" class="a g67"/>
+<text x="86" y="308" class="hl a f71">60× less GPU upload per step</text>
+</g>
 </g>
 </svg>

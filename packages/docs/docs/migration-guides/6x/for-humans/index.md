@@ -13,6 +13,15 @@ walk through each 6.0 decision one at a time.
 
 ## Two kinds of viewport for one purpose
 
+Reported by the community:
+[#1045](https://github.com/cornerstonejs/cornerstone3D/issues/1045),
+[#399](https://github.com/cornerstonejs/cornerstone3D/issues/399),
+[#453](https://github.com/cornerstonejs/cornerstone3D/issues/453),
+[#846](https://github.com/cornerstonejs/cornerstone3D/issues/846),
+[#2469](https://github.com/cornerstonejs/cornerstone3D/issues/2469),
+[#2530](https://github.com/cornerstonejs/cornerstone3D/issues/2530),
+[#510](https://github.com/cornerstonejs/cornerstone3D/issues/510).
+
 In 5.x, displaying 2D slices of a series was split across two incompatible
 viewport classes, each backed by a different GPU texture model:
 
@@ -20,7 +29,8 @@ viewport classes, each backed by a different GPU texture model:
   acquired image at a time. It stayed light on GPU memory, but could only show
   the acquisition plane—no axial, sagittal, coronal, or oblique reformats.
 - **Volume viewport (3D texture):** built a volume and uploaded the **entire
-  series** to the GPU as one giant 3D texture just to draw a single slice.
+  series** to the GPU as one giant 3D texture just to draw a single reformatted
+  slice (such as a sagittal view).
 - **Disruptive viewport conversion:** switching from an acquired stack to a
   reformat meant replacing the stack viewport with a volume viewport
   (`utilities.convertStackToVolumeViewport`), forcing application code holding
@@ -34,18 +44,18 @@ viewport classes, each backed by a different GPU texture model:
 
 ![Schematic comparing 5.x Stack (2D texture) and Volume (3D texture) viewports—which required replacing the viewport to switch planes—against 6.0's single Planar viewport, which renders both acquisition and reformats in place using 2D slice textures by default.](./diagrams/planes.svg)
 
-![Animated comparison of GPU memory: 5.x uploads the entire series as a 3D texture (335.6 MiB in a 10-viewport PET/CT layout) and hits GPU 3D texture limits, while 6.0 computes the active slice in CPU memory and uploads a 2D texture (29.9 MiB in the same layout) with no downsampling.](./diagrams/texture-3d-memory.svg)
-
-Reported by the community:
-[#1045](https://github.com/cornerstonejs/cornerstone3D/issues/1045),
-[#399](https://github.com/cornerstonejs/cornerstone3D/issues/399),
-[#453](https://github.com/cornerstonejs/cornerstone3D/issues/453),
-[#846](https://github.com/cornerstonejs/cornerstone3D/issues/846),
-[#2469](https://github.com/cornerstonejs/cornerstone3D/issues/2469),
-[#2530](https://github.com/cornerstonejs/cornerstone3D/issues/2530),
-[#510](https://github.com/cornerstonejs/cornerstone3D/issues/510).
+![Sequential animated comparison of GPU memory for a sagittal slice: first 5.x uploads the entire axial series as a 3D texture (335.6 MiB in a 10-viewport PET/CT layout) to display one sagittal plane; then 6.0 cuts only that sagittal slice with its WebAssembly reslicer and uploads a single 2D texture (29.9 MiB in the same layout) with no downsampling.](./diagrams/texture-3d-memory.svg)
 
 ## Phones and tablets
+
+Reported by the community:
+[#1133](https://github.com/cornerstonejs/cornerstone3D/issues/1133),
+[#2031](https://github.com/cornerstonejs/cornerstone3D/issues/2031),
+[#2242](https://github.com/cornerstonejs/cornerstone3D/issues/2242),
+[#2468](https://github.com/cornerstonejs/cornerstone3D/issues/2468),
+[#2089](https://github.com/cornerstonejs/cornerstone3D/issues/2089),
+[#2538](https://github.com/cornerstonejs/cornerstone3D/issues/2538),
+[#1466](https://github.com/cornerstonejs/cornerstone3D/issues/1466).
 
 Phones and tablets have tight GPU memory budgets, and mobile drivers frequently
 misreport what they support:
@@ -63,18 +73,14 @@ uploading a full-series 3D texture. 6.0 solves mobile and tablet rendering by
 drawing planar slices from 2D textures, handling float-texture filtering limits
 automatically, and falling back to 2D canvas when WebGL is unavailable.
 
-![Animated comparison of phones and tablets: in 5.x, uploading a full 3D texture hits Android 256-axis limits (gray canvas / context loss) or iOS GPU memory limits (tab killed); in 6.0, 2D slice textures render smoothly on iOS and Android.](./diagrams/mobile-gpu-limits.svg)
-
-Reported by the community:
-[#1133](https://github.com/cornerstonejs/cornerstone3D/issues/1133),
-[#2031](https://github.com/cornerstonejs/cornerstone3D/issues/2031),
-[#2242](https://github.com/cornerstonejs/cornerstone3D/issues/2242),
-[#2468](https://github.com/cornerstonejs/cornerstone3D/issues/2468),
-[#2089](https://github.com/cornerstonejs/cornerstone3D/issues/2089),
-[#2538](https://github.com/cornerstonejs/cornerstone3D/issues/2538),
-[#1466](https://github.com/cornerstonejs/cornerstone3D/issues/1466).
+![Sequential animated comparison of phones and tablets: first 5.x uploads a full 3D texture and hits Android 256-axis limits (gray canvas / context loss) or iOS GPU memory limits (tab killed); then 6.0 draws a single 2D slice texture cleanly on iOS and Android.](./diagrams/mobile-gpu-limits.svg)
 
 ## 4D and dimension groups
+
+Reported by the community:
+[#3074](https://github.com/cornerstonejs/cornerstone3D/issues/3074),
+[#452](https://github.com/cornerstonejs/cornerstone3D/issues/452),
+[#555](https://github.com/cornerstonejs/cornerstone3D/issues/555).
 
 In 5.x, only volume viewports handled 4D series, and the active dimension group
 belonged to the shared volume rather than each viewport:
@@ -88,14 +94,17 @@ belonged to the shared volume rather than each viewport:
 In 6.0, each viewport chooses its own dimension group independently and uploads
 only the single visible slice.
 
-![Animated comparison of 4D dimension groups: in 5.x, moving Viewport B from group 10 to 20 forces Viewport A to jump too and re-uploads all 60 slices (240 KiB); in 6.0, Viewport A stays on group 10 while Viewport B steps to group 20, uploading only 1 slice (4 KiB).](./diagrams/dimension-groups-4d.svg)
-
-Reported by the community:
-[#3074](https://github.com/cornerstonejs/cornerstone3D/issues/3074),
-[#452](https://github.com/cornerstonejs/cornerstone3D/issues/452),
-[#555](https://github.com/cornerstonejs/cornerstone3D/issues/555).
+![Sequential animated comparison of 4D dimension groups: first 5.x moves Viewport B from group 10 to 20, forcing Viewport A to jump too and re-uploading all 60 slices (240 KiB); then 6.0 keeps Viewport A pinned on group 10 while Viewport B steps to group 20, uploading only 1 slice (4 KiB).](./diagrams/dimension-groups-4d.svg)
 
 ## Fragmented rules for measurements and masks
+
+Reported by the community:
+[#569](https://github.com/cornerstonejs/cornerstone3D/issues/569),
+[#963](https://github.com/cornerstonejs/cornerstone3D/issues/963),
+[#1351](https://github.com/cornerstonejs/cornerstone3D/issues/1351),
+[#2003](https://github.com/cornerstonejs/cornerstone3D/issues/2003),
+[#2030](https://github.com/cornerstonejs/cornerstone3D/issues/2030),
+[#3119](https://github.com/cornerstonejs/cornerstone3D/issues/3119).
 
 In 5.x, annotations, labelmaps, contours, and surfaces each followed different
 visibility rules and incompatible APIs:
@@ -113,17 +122,15 @@ visibility rules and incompatible APIs:
   prior studies or multiple readers had no place to express display rules, and
   labelmap boundaries always rendered as jagged voxel staircases.
 
-![Animated comparison of measurement and mask rules: in 5.x, annotations follow mismatched stack vs. volume rules, labelmaps need manual per-viewport wiring, and contours depend on tool groups; in 6.0, one viewport scope and one object API route measurements by display set and segmentations by frame of reference automatically.](./diagrams/measurements-masks-split.svg)
-
-Reported by the community:
-[#569](https://github.com/cornerstonejs/cornerstone3D/issues/569),
-[#963](https://github.com/cornerstonejs/cornerstone3D/issues/963),
-[#1351](https://github.com/cornerstonejs/cornerstone3D/issues/1351),
-[#2003](https://github.com/cornerstonejs/cornerstone3D/issues/2003),
-[#2030](https://github.com/cornerstonejs/cornerstone3D/issues/2030),
-[#3119](https://github.com/cornerstonejs/cornerstone3D/issues/3119).
+![Sequential animated comparison of measurement and mask rules: first 5.x shows mismatched stack vs. volume rules, manual per-viewport wiring, and tool-group-bound contours; then 6.0 shows one viewport scope and one object API routing measurements by display set and segmentations by frame of reference automatically.](./diagrams/measurements-masks-split.svg)
 
 ## Slow segmentation conversions with PolySeg
+
+Reported by the community:
+[#2330](https://github.com/cornerstonejs/cornerstone3D/issues/2330),
+[#2577](https://github.com/cornerstonejs/cornerstone3D/issues/2577),
+[#2874](https://github.com/cornerstonejs/cornerstone3D/issues/2874),
+[#2078](https://github.com/cornerstonejs/cornerstone3D/issues/2078).
 
 Converting between contours, labelmaps, and surfaces in 5.x ran inside the
 external `@icr/polyseg-wasm` 0.4.0 package and was too slow and memory-heavy for
@@ -143,10 +150,4 @@ With ICR's approval, PolySeg now lives inside Cornerstone as
 cross-plane contour cuts and near-instant 3D surfaces practical during clinical
 review.
 
-![Side-by-side animated before-and-after PolySeg benchmark: 5.x (@icr/polyseg-wasm 0.4.0) stalls for 2.44 s to 13.6 s and uses 1,229.75 MiB WASM memory, blocking interactive preview; 6.0 (@cornerstonejs/polyseg-wasm) completes the same conversions in 37 to 77 ms (3.2 ms per contour edit cut) using 16 MiB WASM memory.](./diagrams/polyseg-before-after.svg)
-
-Reported by the community:
-[#2330](https://github.com/cornerstonejs/cornerstone3D/issues/2330),
-[#2577](https://github.com/cornerstonejs/cornerstone3D/issues/2577),
-[#2874](https://github.com/cornerstonejs/cornerstone3D/issues/2874),
-[#2078](https://github.com/cornerstonejs/cornerstone3D/issues/2078).
+![Sequential animated before-and-after PolySeg benchmark: first 5.x (@icr/polyseg-wasm 0.4.0) stalls for 2.44 s to 13.6 s and uses 1,229.75 MiB WASM memory; then 6.0 (@cornerstonejs/polyseg-wasm) completes the same conversions in 37 to 77 ms (3.2 ms per contour edit cut) using 16 MiB WASM memory.](./diagrams/polyseg-before-after.svg)
