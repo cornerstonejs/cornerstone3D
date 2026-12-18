@@ -7,6 +7,12 @@ also contains ICR's eight test fixtures. The original package identifies
 Mo Alsad as author and declares the MIT license. The repository history also
 credits Rodrigo Basilio. Individual source files retain their notices.
 
+ICR PolySeg-WASM was created by the ICR Imaging Informatics team at The
+Institute of Cancer Research, London, and published under the MIT license.
+The ICR team agreed to Cornerstone3D taking over its maintenance, and we
+thank them for creating PolySeg-WASM and making it available. Cornerstone3D
+has modified the native code since the import (see README.md).
+
 https://bitbucket.org/icrimaginginformatics/polyseg-wasm/src/0fdf4f40e089f57e5ff9927a099a58465891ea90/
 
 MIT License
@@ -75,6 +81,10 @@ For more information, please see:
 The 3D Slicer license below is a BSD style license, with extensions
 to cover contributions and other issues specific to 3D Slicer.
 
+
+All or portions of this licensed product (such portions are the "Software")
+have been obtained under license from The Brigham and Women's Hospital, Inc.
+and are subject to the following terms and conditions:
 
 3D Slicer Contribution and Software License Agreement ("Agreement")
 Version 1.0 (December 20, 2005)

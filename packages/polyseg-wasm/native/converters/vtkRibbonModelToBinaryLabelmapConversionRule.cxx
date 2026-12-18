@@ -16,8 +16,8 @@
   and was supported through the Applied Cancer Research Unit program of Cancer Care
   Ontario with funds provided by the Ontario Ministry of Health and Long-Term Care
 
+  Modified by the Cornerstone3D project; see its repository history for the changes.
 ==============================================================================*/
-
 // DicomRtImportExport includes
 #include "vtkRibbonModelToBinaryLabelmapConversionRule.h"
 

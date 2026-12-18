@@ -126,9 +126,18 @@ the release module. The tests compare the
 released ICR module. Review changes in geometry and masks before updating
 those fixtures.
 
-## Provenance
+## Provenance and acknowledgement
 
-Imported from [ICR PolySeg-WASM 0.4.0](https://bitbucket.org/icrimaginginformatics/polyseg-wasm/src/0fdf4f40e089f57e5ff9927a099a58465891ea90/).
+This package started as [ICR PolySeg-WASM 0.4.0](https://bitbucket.org/icrimaginginformatics/polyseg-wasm/src/0fdf4f40e089f57e5ff9927a099a58465891ea90/),
+created by the ICR Imaging Informatics team at The Institute of Cancer
+Research, London, and published under the MIT license as
+`@icr/polyseg-wasm`. The ICR team agreed to Cornerstone3D taking over its
+maintenance. Thank you to the ICR Imaging Informatics team for creating
+PolySeg-WASM, for releasing it as open source and for letting it continue
+here.
+
+Cornerstone3D 5.x installed `@icr/polyseg-wasm` from npm. From 6.0 this
+package contains the converters, and Cornerstone3D maintains them.
 The native code retains its original headers. The TypeScript loader and
 workspace build replace the original JavaScript wrapper and shell build.
 The imported converters include the [PerkLab PolySeg rules](https://github.com/PerkLab/PolySeg/tree/7186d8bba27b7aefc67abfa019898d8079be8b78).
