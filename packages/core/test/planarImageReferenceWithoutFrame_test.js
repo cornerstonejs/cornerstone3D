@@ -108,7 +108,7 @@ describe('A planar viewport given a reference that names an image and no frame o
   });
 
   BACKENDS.forEach((backend) => {
-    it(`in volume mode on the ${backend.name} takes none of them with any option, as the legacy volume viewport`, async function () {
+    it(`in volume mode on the ${backend.name} decides them by the image, as in stack mode, where the legacy volume viewport took none of them`, async function () {
       const series = await createSeries({ id: `noFrameVolume${backend.name}` });
       const other = await createSeries({
         id: `noFrameVolumeOther${backend.name}`,
@@ -120,13 +120,34 @@ describe('A planar viewport given a reference that names an image and no frame o
 
       await showVolume(volume, series, 3, backend.options);
 
-      for (const [name, viewRef] of Object.entries(
-        referencesWithoutFrame(series, other)
-      )) {
-        expect(answers(volume, viewRef))
-          .withContext(name)
-          .toEqual(allAnswers(false));
-      }
+      const references = referencesWithoutFrame(series, other);
+      const anotherSlice = {
+        none: false,
+        withNavigation: true,
+        withOrientation: false,
+        withNavigationAndOrientation: true,
+        asVolume: false,
+        asVolumeWithNavigation: true,
+      };
+
+      expect(answers(volume, references['the image on display'])).toEqual(
+        allAnswers(true)
+      );
+      expect(answers(volume, references['an image of another slice'])).toEqual(
+        anotherSlice
+      );
+      expect(
+        answers(volume, references['an image of another slice by its URI'])
+      ).toEqual(anotherSlice);
+      expect(answers(volume, references['an image of another series'])).toEqual(
+        allAnswers(false)
+      );
+
+      volume.setViewReference({
+        ...references['an image of another slice'],
+      });
+      await settle(volume);
+      expect(shownIndex(volume, series)).toBe(5);
     });
 
     it(`in volume mode on the ${backend.name} takes an image of its volume with its frame of reference and navigation, and goes there`, async function () {

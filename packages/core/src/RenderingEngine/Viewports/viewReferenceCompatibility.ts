@@ -17,9 +17,21 @@ import isEqual from '../../utilities/isEqual';
 
 export type ViewReferenceContext = {
   allowAnyImageReference?: boolean;
-  /** A stack can use the distances to its neighbours for nearby projections. */
+  /**
+   * Whether a point lies within the slice on display, for nearby
+   * projections: a planar view measures half the distance to the
+   * neighbouring slice on each side.
+   */
   isPointOnSlice?: (point: Point3) => boolean;
   cameraFocalPoint?: Point3;
+  /**
+   * A planar view, however it draws: it takes a reference of other data
+   * that names no image by its plane, and places a reference by the image,
+   * the plane restriction or the focal point that it names before its slice
+   * index. The slice index counts in the slices of the view only for a
+   * reference that nothing else places, and for a range of slices.
+   */
+  planar?: boolean;
   currentImageIdIndex?: number;
   /** Read the requested group without changing the volume or any pane. */
   getDimensionGroupImageIds?: (dimensionGroupNumber: number) => string[];
@@ -92,6 +104,7 @@ export function isViewReferenceViewableAsVolume(
       (!viewRef.planeRestriction ||
         isPlaneRestrictionViewable(viewRef.planeRestriction, viewRef, context, {
           withOrientation: true,
+          withNavigation: true,
         }))
   );
 }
@@ -164,28 +177,54 @@ function isReferenceViewableInContext(
     return false;
   }
 
+  if (isSliceIndexOfContext(viewRef, context)) {
+    return isSliceIndexCompatible(viewRef, context, options);
+  }
+
   return (
-    !isSliceIndexOfContext(viewRef, context) ||
-    isSliceIndexCompatible(viewRef, context, options)
+    !context.planar ||
+    viewRef.sliceIndex === undefined ||
+    !viewRef.cameraFocalPoint ||
+    Boolean(getReferencedImageURIs(viewRef).length) ||
+    Boolean(viewRef.planeRestriction) ||
+    isPointOfSliceViewable(viewRef.cameraFocalPoint, viewRef, context, options)
   );
 }
 
 /**
  * Whether the slice index of a reference counts in the slices of a context.
- * It does not across modes, where the reference names a volume and the
- * context shows none, or the other way round, as a stack and a volume of the
- * same display set: the slice index of a stack counts in its image ids, that
- * of a volume in the slices of its view, sorted by position. Such a reference
- * is checked by the image that it names and by its plane restriction. A
- * reference with neither keeps its slice index, the only place that it names.
+ *
+ * A planar view counts its slices in the order of its image ids where it
+ * draws the images, and along its view where it cuts them from their volume,
+ * so one image can have two slice indices. It places a reference by the
+ * image, the plane restriction or the focal point that it names, which are
+ * the same either way, and counts the slice index only of a reference that
+ * nothing else places, as `{ sliceIndex }`, and of a range of slices
+ * (`multiSliceReference`) without an image, whose focal point is only its
+ * first slice.
+ *
+ * Another view counts the slice index of a reference that counts the same
+ * way: one with a volume id along a view of a volume, one without in image
+ * ids. Across the two, the image and the plane restriction decide, and a
+ * reference with neither keeps its slice index.
  */
 function isSliceIndexOfContext(
   viewRef: ViewReference,
   context: ViewReferenceContext
 ): boolean {
+  const namesImage = getReferencedImageURIs(viewRef).length > 0;
+
+  if (context.planar) {
+    return (
+      !namesImage &&
+      (Boolean(viewRef.multiSliceReference) ||
+        (!viewRef.planeRestriction && !viewRef.cameraFocalPoint))
+    );
+  }
+
   return (
     Boolean(viewRef.volumeId) === Boolean(context.volumeId) ||
-    (!getReferencedImageURIs(viewRef).length && !viewRef.planeRestriction)
+    (!namesImage && !viewRef.planeRestriction)
   );
 }
 
@@ -207,7 +246,7 @@ function isOtherDataReferenceViewable(
 ): boolean {
   const isShown = getReferencedImageURIs(viewRef).length
     ? hasReferencedImage(viewRef, context)
-    : isPlaneOfVolumeContext(viewRef, context, options);
+    : isPlaneOfContext(viewRef, context, options);
 
   if (!isShown) {
     return false;
@@ -229,19 +268,18 @@ function isOtherDataReferenceViewable(
 
 /**
  * Whether a reference that names no image names a plane of a context that
- * shows a volume: it has a view plane normal or a plane restriction, and,
- * without orientation and navigation, its point (that of its plane
- * restriction, else its focal point) lies on the slice on display. A stack
- * shows only the planes of its images, so it takes such a reference only as a
- * volume (`asVolume`).
+ * shows a plane of its frame of reference (a planar view, or a view of a
+ * volume): it has a view plane normal or a plane restriction, and, without
+ * orientation and navigation, its point (that of its plane restriction, else
+ * its focal point) lies on the slice on display.
  */
-function isPlaneOfVolumeContext(
+function isPlaneOfContext(
   viewRef: ViewReference,
   context: ViewReferenceContext,
   options: ReferenceCompatibleOptions
 ): boolean {
   if (
-    !context.volumeId ||
+    !(context.planar || context.volumeId) ||
     (!viewRef.viewPlaneNormal && !viewRef.planeRestriction)
   ) {
     return false;
@@ -249,8 +287,20 @@ function isPlaneOfVolumeContext(
 
   const point = viewRef.planeRestriction?.point ?? viewRef.cameraFocalPoint;
 
-  if (!point || options.withOrientation || options.withNavigation) {
+  if (!point || options.withNavigation) {
     return true;
+  }
+
+  if (options.withOrientation) {
+    return (
+      !context.planar ||
+      isOnTurnedSlice(
+        point,
+        viewRef.viewPlaneNormal ??
+          getPlaneRestrictionNormal(viewRef.planeRestriction),
+        context
+      )
+    );
   }
 
   const { cameraFocalPoint, viewPlaneNormal } = context;
@@ -270,6 +320,29 @@ function isPlaneOfVolumeContext(
         )
       )
   );
+}
+
+/**
+ * The image id of a context that a reference names, by its image id or by
+ * its URI, or undefined when no context has that image.
+ */
+export function getReferencedImageIdOfContexts(
+  viewRef: ViewReference,
+  contexts: ViewReferenceContext[]
+): string | undefined {
+  const referencedImageURIs = getReferencedImageURIs(viewRef);
+
+  if (!referencedImageURIs.length) {
+    return;
+  }
+
+  for (const context of contexts) {
+    const sliceIndex = getImageIndexOfURIs(context, referencedImageURIs);
+
+    if (sliceIndex !== -1) {
+      return context.imageIds[sliceIndex];
+    }
+  }
 }
 
 /**
@@ -471,7 +544,15 @@ function isPlaneRestrictionViewable(
   }
 
   if (options.withOrientation) {
-    return true;
+    return (
+      !context.planar ||
+      Boolean(options.withNavigation) ||
+      isOnTurnedSlice(
+        planeRestriction.point,
+        getPlaneRestrictionNormal(planeRestriction) ?? viewRef.viewPlaneNormal,
+        context
+      )
+    );
   }
 
   const { cameraFocalPoint, viewPlaneNormal } = context;
@@ -506,8 +587,42 @@ function isPlaneRestrictionViewable(
     return false;
   }
 
+  return isPointOfSliceViewable(
+    planeRestriction.point,
+    viewRef,
+    context,
+    options
+  );
+}
+
+/**
+ * Whether a point of a reference lies on the slice on display of a context:
+ * on its plane, or with `asNearbyProjection` within the slice
+ * (`isPointOnSlice`) for a reference that names no image. With navigation
+ * the view goes to it. With orientation alone a planar view turns about its
+ * focal point to the plane of the reference (`isOnTurnedSlice`), and moves
+ * through no slice.
+ */
+function isPointOfSliceViewable(
+  point: Point3,
+  viewRef: ViewReference,
+  context: ViewReferenceContext,
+  options: ReferenceCompatibleOptions
+): boolean {
   if (options.withNavigation) {
     return true;
+  }
+
+  if (options.withOrientation) {
+    return (
+      !context.planar ||
+      isOnTurnedSlice(
+        point,
+        viewRef.viewPlaneNormal ??
+          getPlaneRestrictionNormal(viewRef.planeRestriction),
+        context
+      )
+    );
   }
 
   if (
@@ -516,16 +631,76 @@ function isPlaneRestrictionViewable(
     !viewRef.referencedImageId &&
     !viewRef.referencedImageURI
   ) {
-    return context.isPointOnSlice(planeRestriction.point);
+    return context.isPointOnSlice(point);
+  }
+
+  const { cameraFocalPoint, viewPlaneNormal } = context;
+
+  if (!cameraFocalPoint || !viewPlaneNormal) {
+    return false;
   }
 
   const pointVector = vec3.sub(
     vec3.create(),
-    planeRestriction.point as unknown as vec3,
+    point as unknown as vec3,
     cameraFocalPoint as unknown as vec3
   );
 
   return isEqual(0, vec3.dot(pointVector, viewPlaneNormal as unknown as vec3));
+}
+
+/**
+ * Whether a point lies on the slice that a planar view shows after it turns
+ * to a plane without moving through slices: the plane of that normal through
+ * its focal point. Without a normal some turn holds the point.
+ */
+export function isOnTurnedSlice(
+  point: Point3,
+  normal: Point3 | undefined,
+  context: Pick<ViewReferenceContext, 'cameraFocalPoint'>
+): boolean {
+  if (!normal) {
+    return true;
+  }
+
+  const { cameraFocalPoint } = context;
+
+  if (!cameraFocalPoint) {
+    return false;
+  }
+
+  return isEqual(
+    0,
+    vec3.dot(
+      vec3.sub(
+        vec3.create(),
+        point as unknown as vec3,
+        cameraFocalPoint as unknown as vec3
+      ),
+      normal as unknown as vec3
+    )
+  );
+}
+
+/** The normal of the plane of a plane restriction with two in-plane vectors. */
+function getPlaneRestrictionNormal(
+  planeRestriction: PlaneRestriction | undefined
+): Point3 | undefined {
+  const { inPlaneVector1, inPlaneVector2 } = planeRestriction ?? {};
+
+  if (!inPlaneVector1 || !inPlaneVector2) {
+    return;
+  }
+
+  const normal = vec3.cross(
+    vec3.create(),
+    inPlaneVector1 as unknown as vec3,
+    inPlaneVector2 as unknown as vec3
+  );
+
+  return vec3.length(normal) > 0
+    ? ([...vec3.normalize(normal, normal)] as Point3)
+    : undefined;
 }
 
 function isReferencedImageCompatible(
@@ -678,7 +853,9 @@ function isDimensionGroupCompatible(
  * slice of the view: with orientation and navigation such a reference is
  * viewable only by its point (its focal point or the point of its plane
  * restriction), where the view turns and goes, and `setViewReference`
- * moves nothing for one without a point.
+ * moves nothing for one without a point. With orientation alone a planar
+ * view does not take it: the slice index of another plane names no slice
+ * that a turn about the focal point shows.
  */
 function isSliceIndexCompatible(
   viewRef: ViewReference,
@@ -696,11 +873,14 @@ function isSliceIndexCompatible(
 
   if (
     options.withOrientation &&
-    options.withNavigation &&
     context.viewPlaneNormal &&
-    isOfOtherPlane(viewRef, context.viewPlaneNormal)
+    isOfOtherPlane(viewRef, context.viewPlaneNormal) &&
+    (options.withNavigation || context.planar)
   ) {
-    return Boolean(viewRef.cameraFocalPoint ?? viewRef.planeRestriction?.point);
+    return (
+      Boolean(options.withNavigation) &&
+      Boolean(viewRef.cameraFocalPoint ?? viewRef.planeRestriction?.point)
+    );
   }
 
   const { currentImageIdIndex } = context;

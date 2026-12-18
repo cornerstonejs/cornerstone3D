@@ -325,22 +325,24 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
   });
 
   it.each([
-    'frame of reference, plane and point',
-    'frame of reference and point',
-    'frame of reference only',
-    'point only',
+    ['frame of reference, plane and point', []],
+    ['frame of reference and point', [4]],
+    ['point only', [4]],
+    ['frame of reference only', [0, 2, 4]],
   ])(
-    'shows a reference with %s on no slice without asVolume or asNearbyProjection',
-    async (kind) => {
+    'shows a reference with %s on the slice of its point, on the slices %j, and with navigation on every slice, as a volume of the images does',
+    async (kind, slices) => {
       const { viewport, imageIds } = await mountStack();
       const reference = references(imageIds, createImageIds('other'))[kind];
 
       for (const index of [0, 2, 4]) {
         await viewport.setImageIdIndex(index);
-        expect(viewport.isReferenceViewable(reference)).toBe(false);
+        expect(viewport.isReferenceViewable(reference)).toBe(
+          slices.includes(index)
+        );
         expect(
           viewport.isReferenceViewable(reference, { withNavigation: true })
-        ).toBe(false);
+        ).toBe(true);
       }
     }
   );

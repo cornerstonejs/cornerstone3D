@@ -360,7 +360,16 @@ abstract class BaseTool {
       return (viewports[0] as PlanarViewport).getImageData();
     } else if (targetId.startsWith('volumeId:')) {
       const volumeId = csUtils.getVolumeId(targetId);
-      const viewports = csUtils.getViewportsWithVolumeId(volumeId);
+      // The image data of the volume comes from a viewport that draws from
+      // the volume; one that draws the same images as they are has the image
+      // data of the image on display.
+      const viewports = csUtils
+        .getViewportsWithVolumeId(volumeId)
+        .filter((pane) =>
+          (pane as PlanarViewport)
+            .getVolumeIds?.({ includeSegmentations: true })
+            ?.includes(volumeId)
+        );
 
       if (!viewports || !viewports.length) {
         return;

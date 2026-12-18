@@ -172,7 +172,7 @@ describe('The volume id of a display set: one default, given at registration or 
     jest.restoreAllMocks();
   });
 
-  it('shows a display set registered with a volumeId as a stack when the mount asks for nothing', async () => {
+  it('shows a display set registered with a volumeId as a stack when the mount asks for nothing, and has that volume', async () => {
     setRenderBackend('cpu');
     const full = createVolume(fullVolumeId, fullDimensions);
     const viewport = createPlanarViewport('stack-with-volume-id');
@@ -184,10 +184,11 @@ describe('The volume id of a display set: one default, given at registration or 
     await viewport.setDisplaySets({ displaySetId });
 
     expect(viewport.getCurrentMode()).toBe('stack');
-    expect(viewport.hasVolumeId(fullVolumeId)).toBe(false);
+    expect(viewport.hasVolumeId(fullVolumeId)).toBe(true);
+    expect(viewport.getVolumeIds()).toEqual([]);
   });
 
-  it('ignores the volumeId of the mount in stack mode', async () => {
+  it('draws the images in stack mode, and has the volume that the mount names', async () => {
     setRenderBackend('cpu');
     const full = createVolume(fullVolumeId, fullDimensions);
 
@@ -202,8 +203,9 @@ describe('The volume id of a display set: one default, given at registration or 
     });
 
     expect(viewport.getCurrentMode()).toBe('stack');
-    expect(viewport.hasVolumeId(reducedVolumeId)).toBe(false);
     expect(viewport.getImageIds()).toEqual(full.imageIds);
+    expect(viewport.hasVolumeId(reducedVolumeId)).toBe(true);
+    expect(viewport.hasVolumeId(fullVolumeId)).toBe(false);
   });
 
   it('gives the same default volume id to the planar viewport, the 3D viewport and the tools, which find one volume', async () => {

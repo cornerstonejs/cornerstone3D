@@ -928,7 +928,10 @@ function createVolumeBinding({
 // PlanarMountedData instance, and the real resolvePlanarViewportView/
 // getPlanar* functions (not stubs), so the controller tests exercise the same
 // geometry pipeline as the pure-function tests above.
-function createControllerHarness(bindingEntries) {
+function createControllerHarness(
+  bindingEntries,
+  { cachedVolumeIds = new Set() } = {}
+) {
   const bindings = new Map(bindingEntries);
   const mountedData = createMountedData(bindings);
   const renderContext = createRenderContext();
@@ -958,6 +961,17 @@ function createControllerHarness(bindingEntries) {
     getBindings: () => bindings.entries(),
     getCurrentBinding: () => mountedData.getCurrentBinding(),
     getDisplaySetAppearance: () => undefined,
+    // As the viewport: the volume that a binding draws, or the volume of the
+    // images of a stack while the cache holds it.
+    getMountedVolumeId: (displaySetId) => {
+      const binding = bindings.get(displaySetId);
+      const volumeId = binding?.data.volumeId;
+
+      return binding?.rendering.renderMode ===
+        PlanarRenderModeId.CANVAS_FRAME && !cachedVolumeIds.has(volumeId)
+        ? undefined
+        : volumeId;
+    },
     getRenderContext: () => renderContext,
     getResolvedView: (args = {}) => {
       const binding = mountedData.getCurrentBinding();
@@ -1239,47 +1253,58 @@ describe('PlanarViewReferenceController', () => {
   });
 
   describe('the same display set as a stack and as a volume', () => {
-    it('gives a stack context no volume id, so the slice index of a volume reference of its images is not read', () => {
-      const harness = createControllerHarness([
-        [
-          'ct',
-          createStackBinding({
-            displaySetId: 'ct',
-            imageIds: ['src:0', 'src:1', 'src:2'],
-            role: 'source',
-            volumeId: 'ct-images-volume',
-          }),
-        ],
-      ]);
+    it.each([
+      ['not in the cache', false],
+      ['in the cache', true],
+    ])(
+      'gives a stack context the volume of its images only while it is in the cache (%s), and reads the slice index of a volume reference of its images in neither case',
+      (_, cached) => {
+        const harness = createControllerHarness(
+          [
+            [
+              'ct',
+              createStackBinding({
+                displaySetId: 'ct',
+                imageIds: ['src:0', 'src:1', 'src:2'],
+                role: 'source',
+                volumeId: 'ct-images-volume',
+              }),
+            ],
+          ],
+          { cachedVolumeIds: new Set(cached ? ['ct-images-volume'] : []) }
+        );
 
-      harness.mountedData.promoteSourceDisplaySetId('ct');
+        harness.mountedData.promoteSourceDisplaySetId('ct');
 
-      const contexts = harness.controller.getReferenceViewContexts([]);
-      const volumeReference = {
-        FrameOfReferenceUID: 'for-1',
-        displaySetId: 'ct',
-        volumeId: 'ct-images-volume',
-        referencedImageId: 'src:0',
-        sliceIndex: 2,
-      };
+        const contexts = harness.controller.getReferenceViewContexts([]);
+        const volumeReference = {
+          FrameOfReferenceUID: 'for-1',
+          displaySetId: 'ct',
+          volumeId: 'ct-images-volume',
+          referencedImageId: 'src:0',
+          sliceIndex: 2,
+        };
 
-      expect(contexts[0].volumeId).toBeUndefined();
-      expect(contexts[0].volumeIds).toBeUndefined();
-      expect(isViewReferenceViewable(volumeReference, contexts)).toBe(true);
-      expect(
-        isViewReferenceViewable(
-          { ...volumeReference, referencedImageId: 'src:2', sliceIndex: 0 },
-          contexts
-        )
-      ).toBe(false);
-      expect(
-        isViewReferenceViewable(
-          { ...volumeReference, referencedImageId: 'src:2', sliceIndex: 0 },
-          contexts,
-          { withNavigation: true }
-        )
-      ).toBe(true);
-    });
+        expect(contexts[0].volumeId).toBe(
+          cached ? 'ct-images-volume' : undefined
+        );
+        expect(contexts[0].planar).toBe(true);
+        expect(isViewReferenceViewable(volumeReference, contexts)).toBe(true);
+        expect(
+          isViewReferenceViewable(
+            { ...volumeReference, referencedImageId: 'src:2', sliceIndex: 0 },
+            contexts
+          )
+        ).toBe(false);
+        expect(
+          isViewReferenceViewable(
+            { ...volumeReference, referencedImageId: 'src:2', sliceIndex: 0 },
+            contexts,
+            { withNavigation: true }
+          )
+        ).toBe(true);
+      }
+    );
   });
 
   describe('stack source + volume overlay bindings', () => {

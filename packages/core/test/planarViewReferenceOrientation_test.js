@@ -96,7 +96,11 @@ async function showSagittalAndAxial(renderingEngine, id) {
 
 /**
  * The legacy volume viewport of commit 58914567b, in the same scene, gave the
- * answers that the tests state.
+ * answers that the tests state, but with `withOrientation` alone: it compared
+ * the sagittal slice index of a reference with its own axial slice index, so
+ * it took the sagittal slice 4 on the axial slice 4. A planar viewport turns
+ * about its focal point with orientation alone, and moves through no slice:
+ * neither sagittal slice lies on the sagittal plane through its focal point.
  */
 describe('A view reference of another orientation of a volume on a direct next planar viewport -- ', () => {
   let renderingEngine;
@@ -130,7 +134,7 @@ describe('A view reference of another orientation of a volume on a direct next p
     expect(answers(axial, sagittalRef4)).toEqual({
       plain: false,
       withNavigation: false,
-      withOrientation: true,
+      withOrientation: false,
       withOrientationAndNavigation: true,
     });
   });
@@ -160,7 +164,7 @@ describe('A view reference of another orientation of a volume on a direct next p
     expect(answers(axialOther, sagittalRef4)).toEqual({
       plain: false,
       withNavigation: false,
-      withOrientation: true,
+      withOrientation: false,
       withOrientationAndNavigation: true,
     });
     expect(answers(axialOther, axialRef5)).toEqual({
@@ -177,7 +181,7 @@ describe('A view reference of another orientation of a volume on a direct next p
     });
   });
 
-  it('still checks the slice index of a reference of its own plane against its slices', async function () {
+  it('places a reference of its own plane by its plane restriction, and a bare slice index by the slices of the view', async function () {
     const { axial } = await showSagittalAndAxial(
       renderingEngine,
       'orientation-same-plane'
@@ -193,6 +197,19 @@ describe('A view reference of another orientation of a volume on a direct next p
     });
     expect(answers(axial, { ...axialRef5, sliceIndex: 16 })).toEqual({
       plain: false,
+      withNavigation: true,
+      withOrientation: false,
+      withOrientationAndNavigation: true,
+    });
+    expect(
+      answers(axial, {
+        FrameOfReferenceUID: axialRef5.FrameOfReferenceUID,
+        volumeId: axialRef5.volumeId,
+        viewPlaneNormal: axialRef5.viewPlaneNormal,
+        sliceIndex: 16,
+      })
+    ).toEqual({
+      plain: false,
       withNavigation: false,
       withOrientation: false,
       withOrientationAndNavigation: false,
@@ -204,12 +221,13 @@ describe('A view reference of another orientation of a volume on a direct next p
  * The option `asVolume` asks whether a stack could show a reference if it
  * showed its images as a volume. The legacy stack viewport of commit
  * 58914567b, in the same scene, gave the answers that the tests state, but
- * one: since ticket #98 a stack whose images form a regular grid takes with
- * `withOrientation` a reference that names no image and another plane of
- * the display set on display, because `setViewReference` turns it there by
- * a move to its volume. The legacy stack viewport did not read
- * `withOrientation`. A reference of a display set that the stack does not
- * show turns nothing, and is still taken only with `asVolume`.
+ * for `withOrientation`, which it did not read: a stack whose images form a
+ * regular grid takes with orientation and navigation a reference that names
+ * no image and another plane of its frame of reference, of its own display
+ * set or of other data, because `setViewReference` turns it there by a move
+ * to its volume, as a volume turns. With orientation alone it turns about
+ * its focal point and moves through no slice. A volume answers `asVolume` as
+ * the stack does.
  */
 describe('The option asVolume of a direct next planar viewport in stack mode -- ', () => {
   let renderingEngine;
@@ -252,7 +270,7 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
       plain: false,
       withNavigation: false,
       withOrientation: false,
-      withOrientationAndNavigation: false,
+      withOrientationAndNavigation: true,
     });
     expect(answersAsVolume(stack, sagittalRef16)).toEqual(all);
     expect(answersAsVolume(stack, sagittalRef4)).toEqual(all);
@@ -276,7 +294,7 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
     expect(stack.isReferenceViewable(sagittalRef16)).toBe(true);
   });
 
-  it('takes a reference of another plane that names no data with orientation, which it turns to by a move to its volume, and not without', async function () {
+  it('takes a reference of another plane that names no data with orientation and navigation, which it turns to by a move to its volume, and not without', async function () {
     const { series, sagittalRef16 } = await showSagittalAndAxial(
       renderingEngine,
       'as-volume-plane'
@@ -294,13 +312,13 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
     expect(answers(stack, frameOnly)).toEqual({
       plain: false,
       withNavigation: false,
-      withOrientation: true,
+      withOrientation: false,
       withOrientationAndNavigation: true,
     });
     expect(answers(stack, { ...frameOnly, sliceIndex: 3 })).toEqual({
       plain: false,
       withNavigation: false,
-      withOrientation: true,
+      withOrientation: false,
       withOrientationAndNavigation: true,
     });
     expect(answersAsVolume(stack, frameOnly)).toEqual({
@@ -342,7 +360,7 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
     });
   });
 
-  it('gives the answer without asVolume for a reference that names an image, and in volume mode', async function () {
+  it('gives the answer without asVolume for a reference that names an image, and the same answers in volume mode', async function () {
     const { series, axial, sagittalRef16 } = await showSagittalAndAxial(
       renderingEngine,
       'as-volume-same'
@@ -360,9 +378,9 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
       withOrientationAndNavigation: true,
     });
     expect(answersAsVolume(axial, sagittalRef16)).toEqual({
-      asVolume: false,
-      withNavigation: false,
-      withOrientation: false,
+      asVolume: true,
+      withNavigation: true,
+      withOrientation: true,
       withOrientationAndNavigation: true,
     });
   });

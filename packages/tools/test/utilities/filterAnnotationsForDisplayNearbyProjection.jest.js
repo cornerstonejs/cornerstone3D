@@ -114,7 +114,7 @@ describe('filterAnnotationsForDisplay on a stack with asNearbyProjection (row 26
     );
   }
 
-  it('draws the same annotations without the option and keeps a point annotation on the image nearest to it with the option', async () => {
+  it('draws a point annotation on the image that holds its point without the option, and on the image nearest to it with the option', async () => {
     const { viewport, imageIds } = await mountStack(1);
     const frame = viewport.getFrameOfReferenceUID();
     const annotations = [
@@ -127,7 +127,7 @@ describe('filterAnnotationsForDisplay on a stack with asNearbyProjection (row 26
       pointAnnotation('image-1', frame, 1, { referencedImageId: imageIds[1] }),
     ];
 
-    expect(kept(viewport, annotations, {})).toEqual(['image-1']);
+    expect(kept(viewport, annotations, {})).toEqual(['on-image', 'image-1']);
     expect(kept(viewport, annotations, { asNearbyProjection: true })).toEqual([
       'on-image',
       'within-0.3',

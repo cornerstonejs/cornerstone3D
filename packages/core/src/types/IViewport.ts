@@ -105,15 +105,19 @@ export interface ReferenceCompatibleOptions {
   withNavigation?: boolean;
 
   /**
-   * In stack mode, return true if this viewport could show the given
-   * view if it showed its display set as a volume.  Has no effect in volume
-   * mode.
+   * Return true if a volume of the data of this viewport could show the
+   * given view, in any plane and at any slice, also for images that form no
+   * regular grid: a reference that names no image is viewable when it names
+   * a volume or a frame of reference of the viewport.
    */
   asVolume?: boolean;
 
   /**
-   * In volume mode, return true if this viewport could show the given view
-   * if the camera was changed to a different viewNormal orientation.
+   * Return true if this viewport could show the given view after it turns to
+   * the plane of the reference. A planar viewport turns about its focal
+   * point, and with `withNavigation` also goes to another slice of that
+   * plane. It turns a volume and images that form a regular grid, however it
+   * draws them; images that form no regular grid stay in their plane.
    */
   withOrientation?: boolean;
 
@@ -128,7 +132,9 @@ export interface ReferenceCompatibleOptions {
    */
   imageURI?: string;
   /**
-   * As nearby projection
+   * Take a reference that a focal point places when the point lies within
+   * the slice on display, not only on its plane: on a planar viewport, half
+   * the distance to the neighbouring slice on each side.
    */
   asNearbyProjection?: boolean;
 
@@ -141,7 +147,8 @@ export interface ReferenceCompatibleOptions {
    * The world points of the annotation that the reference belongs to. A
    * viewport that shows a part of its world in several places, such as an ECG
    * trace layout with several columns, uses them to check that one place
-   * shows the whole annotation.
+   * shows the whole annotation. A planar viewport places a reference that
+   * names no image, slice, plane restriction or focal point by them.
    */
   points?: Point3[];
 }

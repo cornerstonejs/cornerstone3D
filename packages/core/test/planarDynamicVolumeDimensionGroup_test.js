@@ -415,7 +415,7 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     ).toBe(true);
   });
 
-  it('takes a reference of a dimension group that names only a frame of reference, a plane and a focal point on a stack as a nearby projection or a volume only', async function () {
+  it('takes a reference of a dimension group that names only a frame of reference, a plane and a focal point on a stack, on the slice of its point, as a static volume does', async function () {
     const viewport = createNextViewport(renderingEngine, 'dimensionGroupStack');
 
     cornerstone3D.displaySetRegistry.add('staticStack', {
@@ -435,10 +435,10 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
 
     expect(viewport.getCurrentMode()).toBe('stack');
     expect(viewRef.FrameOfReferenceUID).toBe(FRAME_OF_REFERENCE);
-    expect(viewport.isReferenceViewable(viewRef)).toBe(false);
+    expect(viewport.isReferenceViewable(viewRef)).toBe(true);
     expect(
       viewport.isReferenceViewable(viewRef, { withNavigation: true })
-    ).toBe(false);
+    ).toBe(true);
     expect(
       viewport.isReferenceViewable(viewRef, { asNearbyProjection: true })
     ).toBe(true);

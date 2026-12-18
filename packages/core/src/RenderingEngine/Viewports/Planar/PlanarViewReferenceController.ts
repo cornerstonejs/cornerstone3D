@@ -42,7 +42,6 @@ import {
   getPlanarViewReferenceId,
   hasNonFiniteViewReferenceGeometry,
   isPlanarPlaneViewable,
-  namesOnlyFrameOfReferencePlaneOrPoints,
 } from './planarViewReference';
 import { resolvePlanarViewportView } from './PlanarResolvedView';
 import type { PlanarDataBinding } from './PlanarMountedData';
@@ -81,6 +80,11 @@ export type PlanarViewReferenceHost = {
   getDisplaySetAppearance(
     displaySetId: string
   ): PlanarDisplaySetAppearance | undefined;
+  /**
+   * The volume of a mounted display set, however it is drawn
+   * (`PlanarViewport.hasVolumeId`), or undefined.
+   */
+  getMountedVolumeId(displaySetId: string): string | undefined;
   getRenderContext(): PlanarViewportRenderContext;
   getResolvedView(args?: {
     frameOfReferenceUID?: string;
@@ -403,20 +407,22 @@ class PlanarViewReferenceController {
   }
 
   /**
-   * The facts of a binding that a reference is checked against. A binding in
-   * an image render mode (a stack) shows no volume, so its context has no
-   * volume id, though its data keeps the id that its images would get as a
-   * volume: a reference of that volume is then checked across modes, by its
-   * image and its plane.
+   * The facts of a binding that a reference is checked against. Its volume is
+   * the volume of the display set, however it is drawn
+   * (`getMountedVolumeId`), so a reference of that volume is taken alike by
+   * a display set drawn from its images and by one cut from its volume. Only
+   * its slice index counts differently, in the order of the image ids or
+   * along the view of a volume, so a reference is placed by what it names
+   * before its slice index (`planar`).
    */
   private toViewReferenceContext(
     referenceContext: PlanarReferenceContext
   ): ViewReferenceContext {
     const view = this.resolveReferenceView(referenceContext);
     const resolvedView = view?.toICamera();
-    const volumeId = isImageRenderMode(referenceContext.rendering?.renderMode)
-      ? undefined
-      : referenceContext.data.volumeId;
+    const volumeId = this.host.getMountedVolumeId(
+      referenceContext.displaySetId
+    );
     const maxImageIdIndex = this.getReferenceMaxImageIdIndex(
       referenceContext,
       view
@@ -436,6 +442,7 @@ class PlanarViewReferenceController {
       ),
       numberOfSlices:
         typeof maxImageIdIndex === 'number' ? maxImageIdIndex + 1 : undefined,
+      planar: true,
       volumeId,
       volumeIds: volumeId ? [volumeId] : undefined,
       cameraFocalPoint: resolvedView?.focalPoint,
@@ -730,50 +737,6 @@ class PlanarViewReferenceController {
     );
   }
 
-  /**
-   * Whether `setViewReference` of a reference turns a source that is drawn
-   * from its images to another plane (`turnToViewReference` of the host): it
-   * resolves to the source, or to an overlay whose reference the source
-   * takes, it names no image, and its `viewPlaneNormal` is not the plane of
-   * the image on display (`asksForAnotherPlane`). Whether the images can
-   * move to their volume is not asked here. Changes nothing.
-   */
-  turnsTo(viewRef: ViewReference): boolean {
-    if (!viewRef || hasNonFiniteViewReferenceGeometry(viewRef)) {
-      return false;
-    }
-
-    const targetContext = this.resolveViewReferenceContext(viewRef);
-    const sourceContext = this.getCurrentPlanarReferenceContext();
-
-    if (
-      !targetContext ||
-      !sourceContext ||
-      !isImageRenderMode(sourceContext.rendering?.renderMode)
-    ) {
-      return false;
-    }
-
-    const reference =
-      sourceContext.displaySetId !== targetContext.displaySetId
-        ? this.getSourceReferenceForOverlay(viewRef, sourceContext)
-        : viewRef;
-
-    if (
-      reference.referencedImageId ||
-      reference.referencedImageURI ||
-      !this.isInFrameOfReference(reference, sourceContext)
-    ) {
-      return false;
-    }
-
-    return this.asksForAnotherPlane(
-      sourceContext,
-      reference,
-      this.getImageIdsForReferenceContext(sourceContext)
-    );
-  }
-
   private applyViewReferenceToCurrentBinding(viewRef: ViewReference): boolean {
     const referenceContext = this.getCurrentPlanarReferenceContext();
 
@@ -798,33 +761,35 @@ class PlanarViewReferenceController {
 
   /**
    * Moves a stack to the image of a reference: the image that it names, else
-   * its slice index, else the image nearest to its focal point. A reference
-   * that names an image that the stack does not hold moves nothing, as on the
-   * legacy stack viewport: it is not viewable on the stack, and its slice
-   * index and its focal point belong to the images of another series.
+   * the image nearest to its point (its focal point, else the point of its
+   * plane restriction), else its slice index. A reference that names an
+   * image that the stack does not hold moves nothing, as on the legacy stack
+   * viewport: it is not viewable on the stack, and its slice index and its
+   * focal point belong to the images of another series.
    *
    * A reference of a volume that names no image, as a sagittal slice gives,
    * counts its slice index in the slices of the view of that volume, so the
    * slice index is not read. Such a reference moves the stack only when the
-   * stack takes it with navigation (`isViewReferenceViewable`), as a volume
-   * that it shows as an overlay, and then to the image at its focal point.
-   * The legacy stack viewport went to the image at the slice index.
+   * stack takes it with navigation (`isViewReferenceViewable`), and then to
+   * the image at its point. The legacy stack viewport went to the image at
+   * the slice index.
    *
-   * A slice index counts only when the reference names no display set or the
-   * display set of the stack (as `isSliceIndexOfContext` reads it), and only
-   * for an image of the stack: a slice index of another display set, past
-   * the last image or between two images moves nothing. A reference of a
-   * display set that the viewport does not show, or one that names only a
-   * frame of reference, a plane or points
-   * (`namesOnlyFrameOfReferencePlaneOrPoints`), moves nothing either: the
-   * stack does not take it with navigation, so `setViewReference` and
+   * A slice index counts only for a reference with no point, and only when
+   * it names no display set or the display set of the stack, and only for an
+   * image of the stack: a slice index of another display set, past the last
+   * image or between two images moves nothing. A reference of other data, or
+   * one that names only a frame of reference, a plane or points, goes to the
+   * image nearest to its point, as a volume of the same images goes to its
+   * slice, so `setViewReference` and
    * `isReferenceViewable(ref, { withNavigation: true })` agree.
    *
    * A reference that names no image and has a `viewPlaneNormal` of another
    * plane than the image on display (`asksForAnotherPlane`) is of what only
    * a volume draws: the source moves to the volume of its images in place
    * and then goes to the reference (`turnToViewReference` of the host). It
-   * moves nothing when the images form no regular grid.
+   * moves nothing when the images form no regular grid, or when the
+   * reference is not viewable with orientation and navigation, as a slice
+   * index of the other plane with no point.
    * `isReferenceViewable` with `withOrientation` answers for that turn, and
    * agrees: it takes such a reference when the images form a regular grid.
    */
@@ -849,7 +814,12 @@ class PlanarViewReferenceController {
     }
 
     if (this.asksForAnotherPlane(referenceContext, viewRef, imageIds)) {
-      return this.host.turnToViewReference(viewRef);
+      return (
+        isViewReferenceViewable(viewRef, this.getReferenceViewContexts([]), {
+          withNavigation: true,
+          withOrientation: true,
+        }) && this.host.turnToViewReference(viewRef)
+      );
     }
 
     if (
@@ -861,15 +831,10 @@ class PlanarViewReferenceController {
       return false;
     }
 
-    if (
-      !viewRef.volumeId &&
-      viewRef.displaySetId &&
-      !this.getPlanarReferenceContextByDisplaySetId(viewRef.displaySetId)
-    ) {
-      return false;
-    }
+    const point = viewRef.cameraFocalPoint ?? viewRef.planeRestriction?.point;
 
     if (
+      !point &&
       typeof viewRef.sliceIndex === 'number' &&
       !viewRef.volumeId &&
       (!viewRef.displaySetId ||
@@ -887,15 +852,13 @@ class PlanarViewReferenceController {
       return true;
     }
 
-    if (namesOnlyFrameOfReferencePlaneOrPoints(viewRef)) {
-      return false;
-    }
-
-    const closestFrameIndex = this.findClosestFrameIndexOfFocalPoint(
-      referenceContext,
-      viewRef,
-      imageIds
-    );
+    const closestFrameIndex = point
+      ? this.findClosestFrameIndexOfFocalPoint(
+          referenceContext,
+          { ...viewRef, cameraFocalPoint: point },
+          imageIds
+        )
+      : undefined;
 
     if (typeof closestFrameIndex === 'number') {
       this.host.setImageIdIndex(closestFrameIndex);
@@ -908,8 +871,8 @@ class PlanarViewReferenceController {
   /**
    * Whether a reference names a view plane that is not the plane of the
    * image on display of a stack: its `viewPlaneNormal` is not parallel to the
-   * normal of that image. A reference of a volume that the viewport does not
-   * show, or of a display set that it does not show, asks for nothing here.
+   * normal of that image. A reference of other data of the frame of reference
+   * asks for that plane too, as a volume turns to it.
    */
   private asksForAnotherPlane(
     referenceContext: PlanarReferenceContext,
@@ -927,20 +890,6 @@ class PlanarViewReferenceController {
       !viewRef.viewPlaneNormal ||
       !imagePlane?.rowCosines ||
       !imagePlane.columnCosines
-    ) {
-      return false;
-    }
-
-    if (
-      viewRef.volumeId &&
-      !this.findPlanarReferenceContextByVolumeId(viewRef.volumeId)
-    ) {
-      return false;
-    }
-
-    if (
-      viewRef.displaySetId &&
-      !this.getPlanarReferenceContextByDisplaySetId(viewRef.displaySetId)
     ) {
       return false;
     }

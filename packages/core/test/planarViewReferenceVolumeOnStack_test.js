@@ -43,9 +43,10 @@ function shownIndex(viewport, series) {
 /**
  * A view reference of a volume that names no image, as a sagittal or a
  * coronal slice gives, counts its slice index in the slices of its view. A
- * stack shows only the planes of its images, so it takes such a reference
- * only as a volume (`asVolume`), and `setViewReference` moves it to no image
- * for it, as `isReferenceViewable` says.
+ * stack whose images form a regular grid takes such a reference with
+ * orientation and navigation, by its plane and its point, and
+ * `setViewReference` turns it there by a move to the volume of its images,
+ * as a viewport that draws that volume turns, so the two agree.
  */
 describe('A view reference of a volume that names no image, on a planar viewport in stack mode -- ', () => {
   let renderingEngine;
@@ -70,7 +71,7 @@ describe('A view reference of a volume that names no image, on a planar viewport
       OrientationAxis.SAGITTAL,
       OrientationAxis.CORONAL,
     ]) {
-      it(`moves nothing for the reference of a ${orientation} slice of a volume of its series, which it takes only as a volume, ${where}`, async function () {
+      it(`turns to the reference of a ${orientation} slice of a volume of its series, which it takes with orientation and navigation, ${where}`, async function () {
         const series = await createSeries({
           id: `volumeOnStack-${orientation}-${where}`,
         });
@@ -89,15 +90,32 @@ describe('A view reference of a volume that names no image, on a planar viewport
         expect(
           stack.isReferenceViewable(reference, { withNavigation: true })
         ).toBe(false);
+        expect(
+          stack.isReferenceViewable(reference, {
+            withNavigation: true,
+            withOrientation: true,
+          })
+        ).toBe(true);
         expect(stack.isReferenceViewable(reference, { asVolume: true })).toBe(
           true
         );
 
         stack.setViewReference(reference);
+        await waitFor(() => stack.isReferenceViewable(reference));
         await settle(stack);
 
-        expect(stack.getCurrentImageIdIndex()).toBe(STACK_INDEX);
-        expect(shownIndex(stack, series)).toBe(STACK_INDEX);
+        const shown = stack.getViewReference();
+
+        expect(
+          Math.abs(
+            shown.viewPlaneNormal.reduce(
+              (sum, value, axis) =>
+                sum + value * reference.viewPlaneNormal[axis],
+              0
+            )
+          )
+        ).toBeCloseTo(1, 5);
+        expect(stack.isReferenceViewable(reference)).toBe(true);
       });
     }
 

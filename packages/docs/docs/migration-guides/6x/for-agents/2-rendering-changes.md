@@ -1915,22 +1915,45 @@ remove();
   [The appearance event and the two getters](#the-appearance-event-and-the-two-getters).
 - **`suppressEvents` in the options of a planar viewport is honoured.** No
   call takes a `suppressEvents` argument.
+- **One rule answers `isReferenceViewable` on a planar viewport, however it
+  draws.** A planar viewport draws the images of a display set as they are,
+  or cuts its slices from their volume, and moves to the volume by itself
+  when it turns. The answer does not follow that choice, nor a change of
+  render backend or texture mode: the same display set on the same slice
+  gives the same answer. A reference is viewable when what it names is
+  mounted (its frame of reference, display set, volume or image) and it lies
+  in the plane, on the slice and in the dimension group on display;
+  `withNavigation` also takes another slice or dimension group of that
+  plane, `withOrientation` another plane. The legacy stack viewport and the
+  legacy volume viewport had two rule sets, and 6.0 betas up to beta.5 kept
+  both inside one viewport, so a pane flipped its answers after a turn to
+  another plane and back, with the same image on screen. The cases that
+  changed are in the bullets below.
 - **`isReferenceViewable` honours `asOverlay`,** so a labelmap image that is
-  not in the stack but lies on the geometry of the image on display shows.
-  With `asNearbyProjection` a reference by a focal point only shows in stack
-  mode when the point lies within half a slice of the image on display: half
-  the distance to the next image of the stack (see "The half slice of a
-  stack is half the distance to the next image" below).
-- **`isReferenceViewable` honours `asVolume` in stack mode,** which asks
-  whether the stack could show the reference as a volume. A reference that
-  names no image is viewable with it when it names a volume or a frame of
-  reference and is in the frame of reference of the stack, in any plane and
-  at any slice, as on the legacy stack viewport. A reference that names an
-  image by `referencedImageURI` alone is viewable so only when the stack has
-  that image. In stack mode `withOrientation` is not read: a reference of
-  another plane needs `asVolume`, as on the legacy stack viewport. In 5.x the
-  next planar viewport did not read `asVolume`. In volume mode it has no
-  effect.
+  not among the images of the viewport but lies on the geometry of the image
+  on display shows. With `asNearbyProjection` a reference by a focal point
+  shows when the point lies within half a slice of the slice on display:
+  half the distance to the next image in the plane of the images (see "The
+  half slice of a stack is half the distance to the next image" below), half
+  the spacing of the volume along the view in another plane.
+- **`isReferenceViewable` honours `asVolume`,** which asks whether a volume
+  of the data could show the reference, in any plane and at any slice, also
+  when the images form no regular grid. A reference that names no image is
+  viewable with it when it names a volume or a frame of reference and is in
+  the frame of reference of the viewport, as on the legacy stack viewport. A
+  reference that names an image by `referencedImageURI` alone is viewable so
+  only when the viewport has that image. The legacy volume viewport, and 6.0
+  betas where the viewport drew a volume, did not read it.
+- **`withOrientation` turns what can show another plane.** A volume, and
+  images that form a regular grid, which `setViewReference` turns to another
+  plane by a move to their volume. Images that form no regular grid stay in
+  their plane and do not read it. Alone it turns the view about its focal
+  point: a reference is viewable when it lies on the slice of its plane
+  through that point. With `withNavigation` it is viewable on any slice of
+  that plane, which `setViewReference` goes to. The legacy volume viewport
+  compared the slice index of a reference of another plane with its own
+  slice index there, so it took a sagittal slice 4 on an axial slice 4. 6.0
+  betas did not read it where the viewport drew the images.
 - **A view reference crosses between a stack and a volume of the same
   images.** A next view reference names its display set (`displaySetId`). A planar
   viewport of another display set that has the image that the reference
@@ -1942,23 +1965,29 @@ remove();
   not show, is not viewable. Without the option the answer is true when the
   viewport shows that image; the legacy volume viewport compared the slice
   index of the stack with its own there, and answered false.
-- **The slice index of a reference counts in the mode of the reference.** A
-  stack counts its slices in the order of its image ids, a volume in the
-  order of its view, sorted by position. A reference of the other mode, where
-  the reference names a `volumeId` and the viewport shows no volume or the
-  other way round, is checked by the image that it names and by its plane
-  restriction, not by its slice index. This is the case of one display set
-  shown as a stack in one viewport and as a volume in another, and of a
-  reference that names no display set, as the annotations of the legacy stack
-  viewport keep: `volume.isReferenceViewable(stack.getViewReference())` is
-  true when the volume shows the image of the stack, in whatever order the
-  stack holds its images. The legacy volume viewport, and an earlier build of
-  6.0, compared the slice index of the stack with the slice of the volume and
-  answered false when the two orders differ. A display set in stack mode
-  gives no `volumeId` to the check, though its data keeps the id that its
-  images would get as a volume. A reference that has only a slice index, as
-  `{ sliceIndex }`, is still checked by it. `setViewReference` on a volume
-  uses a slice index only with the `volumeId` of the volume, as before.
+- **The slice index of a reference counts the way the reference counts.**
+  Where the viewport draws the images, its slice index counts the image ids
+  in their order; where it cuts them from their volume, it counts the slices
+  of its view, sorted by position, and `getViewReference()` names the
+  volume. A reference that counts the other way (it names a `volumeId` and
+  the viewport draws the images, or the other way round) is checked by the
+  image that it names, by its plane restriction or by its focal point, not
+  by its slice index. This is the case of one display set drawn from its
+  images in one viewport and from its volume in another, and of a reference
+  that names no display set, as the annotations of the legacy stack viewport
+  keep: `volume.isReferenceViewable(stack.getViewReference())` is true when
+  the volume shows the image of the stack, in whatever order the stack holds
+  its images. The legacy volume viewport compared the slice index of the
+  stack with the slice of the volume and answered false when the two orders
+  differ. A reference that has only a slice index, as `{ sliceIndex }`, is
+  checked by it in the slices of the viewport, as `getCurrentImageIdIndex()`
+  of that viewport gives them; the same image can have another index where
+  the volume is drawn, when the image ids run against the view.
+  `setViewReference` on a volume uses a slice index only with the `volumeId`
+  of the volume, as before. `getViewReference({ sliceIndex })` of a viewport
+  that draws the images places the focal point and the plane restriction on
+  the image of that slice, as a volume does; before, they stayed on the
+  image on display while the reference named the other image.
 - **A reference of data that is no longer registered is taken by its image or
   its plane.** The check does not read the display set that a reference names
   in `displaySetRegistry`, nor its volume in the cache, so an application can
@@ -1966,13 +1995,16 @@ remove();
   references to it. A reference that names an image is viewable on a planar
   viewport that has that image, as on the legacy stack and volume viewports.
   A reference that names no image, as that of a sagittal slice, is viewable
-  by its plane on a viewport in volume mode of its frame of reference, and on
-  a 3D viewport: with navigation in that plane, without it on the slice of
-  its point, as the legacy volume viewports took it with navigation. A
-  viewport in stack mode takes such a reference only with `asVolume`. A
-  reference that names neither an image nor a plane, as
+  by its plane on a planar viewport of its frame of reference, however it
+  draws, and on a 3D viewport: with navigation in that plane, without it on
+  the slice of its point, as the legacy volume viewports took it with
+  navigation. The legacy stack viewport took such a reference only with
+  `asVolume`. A reference that names neither an image nor a plane, as
   `{ displaySetId, volumeId }`, is viewable only on a viewport that shows that
-  display set or that volume. An earlier build of
+  display set or that volume. A reference that names only a frame of
+  reference places nothing: it is viewable on any slice of a viewport of
+  that frame, as on the legacy volume viewport; the legacy stack viewport
+  took it only with `asVolume`. An earlier build of
   6.0 refused a reference of a display set that was not registered, or of a
   volume that was not in the cache, with every option, and a reference of
   another display set that names no image. `setViewReference` already moved
@@ -2002,10 +2034,11 @@ remove();
 - **A stack stays where it is for a reference of a volume that names no
   image.** A sagittal or coronal reconstruction can give a
   `volumeId`, no image, and a slice index that counts in the slices of that
-  view. In stack mode `setViewReference` moves nothing for it, as
-  `isReferenceViewable(viewRef, { withNavigation: true })` answers false: a
-  stack shows only the planes of its images and takes such a reference only
-  with `asVolume`. The legacy stack viewport went to the
+  view. Where the viewport draws the images, `setViewReference` moves
+  nothing for it unless the images can turn to that plane, as
+  `isReferenceViewable(viewRef, { withNavigation: true })` answers false: the
+  plane is another one, which takes `withOrientation`. The legacy stack
+  viewport went to the
   image of the stack at that slice index (a sagittal slice 16 put a stack of
   8 images on its last image). A stack that shows that volume as an overlay
   still goes to the image at the point of the reference. To show the
@@ -2027,43 +2060,53 @@ remove();
   stackViewport.setViewReference(viewRef);
   ```
 
-- **A stack decides a reference of one of its images by the image.** In
-  stack mode `isReferenceViewable(viewRef, { withNavigation: true })` is
-  true for a reference that names an image of the stack whatever plane it
-  names, as on the legacy stack viewport, because the stack shows each image
-  in its own plane. So a stack of images in several orientations takes a
-  reference of an image of another orientation, also with the
-  `viewPlaneNormal` or the `planeRestriction` of that image. In 5.x the next
-  planar viewport checked that plane against the plane on display and
-  answered false. A reference whose `referencedImageId` is the image on
+- **A view of the plane of the images decides a reference of one of its
+  images by the image.** There `isReferenceViewable(viewRef, { withNavigation:
+true })` is true for a reference that names an image of the viewport
+  whatever plane it names, as on the legacy stack viewport, because each
+  image shows in its own plane. So the images of a series in several
+  orientations take a reference of an image of another orientation, also
+  with the `viewPlaneNormal` or the `planeRestriction` of that image. In 5.x
+  the next planar viewport checked that plane against the plane on display
+  and answered false. A reference whose `referencedImageId` is the image on
   display is viewable with no options at all, whatever plane it names, as
-  on the legacy stack viewport.
-- **A stack takes a reference of a frame of reference, a plane or points
-  only as a volume or as a nearby projection.** A reference that names no
-  image, no volume, no display set, no slice index, no range and no plane
-  restriction, as a 3D point annotation or
+  on the legacy stack viewport, also where the viewport cuts that image from
+  its volume. A view in another plane, a reformat, shows no image of the
+  series: there an image of the viewport is viewable with orientation and
+  navigation, as the plane of the image is another one.
+- **A reference of a frame of reference, a plane or points is placed by its
+  point.** A reference that names no image, no slice index, no range and no
+  plane restriction, as a 3D point annotation or
   `{ FrameOfReferenceUID, viewPlaneNormal, cameraFocalPoint }`, is viewable
-  in stack mode only with `asVolume`, or with `asNearbyProjection` when its
-  point lies within half a slice of the image on display (the next bullet),
-  as on the legacy stack viewport of 5.18.3. `setViewReference` with such a reference
-  moves a stack nowhere, as on the legacy stack viewport, so the setter and
-  `isReferenceViewable(viewRef, { withNavigation: true })` agree. To move a
-  stack to a point, give the index of the nearest image:
+  on the slice that holds its focal point, with `asNearbyProjection` within
+  half a slice of it (the next bullet), and with navigation on every slice of
+  its plane. One without a focal point is placed by the points of its
+  annotation (the option `points`), each of which must lie there; one with
+  neither, as `{ FrameOfReferenceUID }` or `{ displaySetId }`, is viewable on
+  every slice. `setViewReference` goes to the image nearest to the point, as
+  a volume of the images goes to its slice, so the setter and
+  `isReferenceViewable(viewRef, { withNavigation: true })` agree.
 
   ```ts
-  // Before: the stack went to the image nearest to the point
-  stackViewport.setViewReference({ cameraFocalPoint: point });
+  const pointReference = {
+    FrameOfReferenceUID,
+    viewPlaneNormal,
+    cameraFocalPoint,
+  };
 
-  // After
-  const index = utilities.getClosestStackImageIndexForPoint(
-    point,
-    stackViewport
-  );
-  stackViewport.setViewReference({ sliceIndex: index });
+  viewport.isReferenceViewable(pointReference);
+  // Before, where the viewport drew the images: false on every slice, also
+  // with withNavigation, as the legacy stack viewport of 5.18.3. Where it
+  // drew the volume: true on every slice of the plane.
+  // After: true on the slice of the point, and with withNavigation on every
+  // slice of the plane.
+  viewport.setViewReference(pointReference);
+  // Before, where the viewport drew the images: no move. After: to the image
+  // nearest to the point.
   ```
 
-  `navigatePlanarViewportToPoint` of the tools does this for a stack, and
-  `ReferenceCursors` uses it; `jumpToFocalPoint` moves only a volume view.
+  The 5.x call `stackViewport.setViewReference({ cameraFocalPoint: point })`
+  goes to the image nearest to the point again.
 
 - **The half slice of a stack is half the distance to the next image.**
   With `asNearbyProjection` a stack takes a point that belongs to the image
@@ -2098,12 +2141,11 @@ remove();
   stack (`getImageData().spacing[2]`) stays 0.001 mm; other code reads it.
 
   What changes with it: `isReferenceViewable` and
-  `getReferenceViewableCheck()` with `asNearbyProjection` in stack mode, and
+  `getReferenceViewableCheck()` with `asNearbyProjection`, and
   `filterAnnotationsForDisplay(viewport, annotations, { asNearbyProjection:
-true })`. The tools draw their annotations without that option, so the
-  annotations that a stack draws do not change. `setViewReference` with a
-  reference of only a point moves a stack nowhere, as before. Volume mode is
-  unchanged.
+true })`, in the plane of the images whether the viewport draws them or cuts
+  them from their volume. In another plane the half slice is half the
+  spacing of the volume along the view.
 
 - **A stack takes a slice index only of its own display set.** In stack
   mode `setViewReference({ displaySetId: 'other', sliceIndex: 3 })` moves
@@ -2126,21 +2168,19 @@ true })`. The tools draw their annotations without that option, so the
   refs"; a planar viewport moves nothing and does not throw, except for a
   reference that names an image of the volume (next line). A
   `cameraFocalPoint` without a frame of reference still moves it.
-- **In volume mode a reference of an image needs a frame of reference to be
-  viewable.** A reference that names an image (`referencedImageId` or
-  `referencedImageURI`) and no `FrameOfReferenceUID` is not viewable in
-  volume mode with any option, as on the legacy volume viewport. Add the
-  frame of reference of the viewport to have it viewable. Only `asOverlay`,
-  which the legacy volume viewport did not read, still takes an image that
-  lies on the slice on display. In 5.x the next planar viewport took such a
-  reference with navigation. `setViewReference` with such a reference still
-  goes to the image when the volume has it, where the legacy volume viewport
-  threw "Incompatible view refs". In stack mode the image decides,
-  as on the legacy stack viewport. Without `withNavigation` a volume decides
-  a reference of an image by that image: it is viewable when the slice on
-  display shows it. The legacy volume viewport did not read the image there,
-  and answered true for any image of its frame of reference when the
-  reference had no `sliceIndex`.
+- **A reference of an image needs no frame of reference.** A reference that
+  names an image (`referencedImageId` or `referencedImageURI`) and no
+  `FrameOfReferenceUID` is decided by the image, which names its data
+  itself: it is viewable when the slice on display shows that image, and
+  with navigation when the viewport has it, also where the viewport cuts the
+  image from its volume. The legacy volume viewport, and 6.0 betas where the
+  viewport drew the volume, refused it with every option. `setViewReference`
+  with such a reference goes to the image when the viewport has it, where
+  the legacy volume viewport threw "Incompatible view refs". The legacy
+  volume viewport did not read the image of a reference with a frame of
+  reference either, and answered true for any image of its frame of
+  reference when the reference had no `sliceIndex`; a planar viewport shows
+  it on the slice of that image.
 - **A reference with a value that is not finite moves nothing.** A view
   reference whose `cameraFocalPoint`, `viewPlaneNormal`, `viewUp`, plane
   restriction or `sliceIndex` holds NaN or an infinity, as the centre of an
@@ -2969,16 +3009,46 @@ const volumeIds = [
 const volumeIds = viewport.getVolumeIds();
 ```
 
-`getVolumeIds()` gives each volume once, the source first, then the overlays
-in mount order. It leaves out the labelmap of a segmentation, an overlay
-whose descriptor has a `reference` of kind `'segmentation'` as the tools
-mount it, so a window level panel with a row for each volume gets no row for
-a hydrated SEG. `getVolumeIds({ includeSegmentations: true })` lists the
-labelmaps too. A source drawn from its images has no volume, so in stack mode
-the list holds only the volumes of the layers of other series over it, each
-cut out of its own volume (a PT over a CT drawn from its images). A labelmap that the tools draw
-as images beside a slice cut on the CPU is not a volume of the viewport, and
+`getVolumeIds()` gives each volume that the viewport draws from once, the
+source first, then the overlays in mount order. It leaves out the labelmap of
+a segmentation, an overlay whose descriptor has a `reference` of kind
+`'segmentation'` as the tools mount it, so a window level panel with a row for
+each volume gets no row for a hydrated SEG.
+`getVolumeIds({ includeSegmentations: true })` lists the labelmaps too. A
+source drawn from its images draws from no volume, so there the list holds
+only the volumes of the layers of other series over it, each cut out of its
+own volume (a PT over a CT drawn from its images). A labelmap that the tools
+draw as images beside a slice cut on the CPU is not drawn from a volume, and
 is in neither list.
+
+### The viewports of a volume
+
+```ts
+const viewports = utilities.getViewportsWithVolumeId(volumeId);
+const hasIt = viewport.hasVolumeId(volumeId);
+```
+
+`hasVolumeId(volumeId)` is true when a mounted display set, the source or an
+overlay, is that volume, however the viewport draws it: the volume that its
+slices are cut from, or the volume of its images that the cache holds under
+the id that the display set has as a volume (the `volumeId` of its mount,
+else of its registration, else `utilities.getDefaultVolumeId` of its images).
+`utilities.getViewportsWithVolumeId(volumeId)` lists those viewports, and
+`hasVolumeURI` and `utilities.getViewportsWithVolumeURI` answer the same way
+for a part of the id. A viewport of other data in the same frame of
+reference is not one of them, nor is one of the same images under another
+volume id, nor one whose images would only get the volume: nothing is made or
+loaded to answer. 6.0 betas answered false where the viewport drew the
+images, so a lookup of the volume of a CT missed the pane that showed the CT
+in the plane of its images. Code that needs the image data or the voxels of
+the volume itself checks what a viewport draws from:
+
+```ts
+const viewports = utilities.getViewportsWithVolumeId(volumeId);
+const drawing = viewports.filter((viewport) =>
+  (viewport as PlanarViewport).getVolumeIds().includes(volumeId)
+);
+```
 
 ### The display set of a volume
 

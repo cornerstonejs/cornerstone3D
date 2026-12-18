@@ -41,6 +41,7 @@ import type {
   IImageVolume,
   IStackInput,
   ImageActor,
+  Mat3,
   OrientationVectors,
   Point2,
   Point3,
@@ -81,16 +82,18 @@ import BaseViewport from '../BaseViewport';
 import { disableViewportWidgets } from '../viewportWidgets';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import type { ViewportWidget } from '../Volume3D/viewport3DTypes';
-import type {
-  StackImageHalfSlices,
-  ViewReferenceContext,
-} from '../viewReferenceCompatibility';
+import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import {
+  getReferencedImageIdOfContexts,
   getStackImageHalfSlices,
+  isOnTurnedSlice,
   isViewReferenceViewable,
   isViewReferenceViewableAsVolume,
   isPointNearImagePlane,
 } from '../viewReferenceCompatibility';
+import getSpacingInNormalDirection from '../../../utilities/getSpacingInNormalDirection';
+import toCacheVolumeId from '../../helpers/toCacheVolumeId';
+import { EPSILON } from '../../../constants';
 import {
   displaySetShapeError,
   labelmapDescriptor,
@@ -179,8 +182,7 @@ import {
   getPlanarImageReferenceForStack,
   getPlanarReferenceForViewableCheck,
   hasNonFiniteViewReferenceGeometry,
-  namesImageWithoutFrameOfReference,
-  namesOnlyFrameOfReferencePlaneOrPoints,
+  locatesOnlyByPoint,
 } from './planarViewReference';
 import { applyCanvasSharpeningSmoothing } from './planarCanvasSharpeningSmoothing';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses/createSharpeningSmoothingRenderPasses';
@@ -716,6 +718,8 @@ class PlanarViewport extends BaseViewport<
       getCurrentBinding: () => this.getCurrentBinding(),
       getDisplaySetAppearance: (displaySetId) =>
         this.getDisplaySetAppearance(displaySetId),
+      getMountedVolumeId: (displaySetId) =>
+        this.getMountedVolumeId(displaySetId),
       getRenderContext: () => this.renderContext,
       getResolvedView: (viewArgs) => this.getResolvedView(viewArgs),
       getViewState: () => this.viewState,
@@ -1799,11 +1803,12 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * The ids of the volumes that the viewport shows, each once: the volume of
-   * the source first, then those of the overlays in mount order. A display
-   * set drawn as images shows no volume, so in stack mode the list holds
-   * only the volumes of the overlays of other images, each cut out of its own
-   * volume (`drawsFromOwnVolume`).
+   * The ids of the volumes that the viewport draws from, each once: the
+   * volume of the source first, then those of the overlays in mount order. A
+   * display set drawn as images draws from no volume, so in stack mode the
+   * list holds only the volumes of the overlays of other images, each cut
+   * out of its own volume (`drawsFromOwnVolume`). Whether a mounted display
+   * set is a volume, however it is drawn, is `hasVolumeId`.
    *
    * The labelmap of a segmentation, an overlay whose descriptor has a
    * `reference` of kind `'segmentation'`, is left out: the list holds the
@@ -2960,44 +2965,78 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Returns whether any bound dataset shows the given volume id. A dataset
-   * in stack mode shows no volume, so it does not count for the id that its
-   * images would get as a volume.
+   * Returns whether a mounted display set, the source or an overlay, is the
+   * volume of this id (`getMountedVolumeId`), whether the viewport draws its
+   * images as they are or cuts its slices from the volume. A volume that the
+   * cache does not hold, which the images would only get, does not count,
+   * and neither does a volume of the same images under another id or of the
+   * same frame of reference.
    *
-   * @param volumeId - Volume id to compare against the bound datasets.
-   * @returns `true` when a source or overlay binding shows the volume id.
+   * @param volumeId - Volume id to compare against the mounted display sets.
+   * @returns `true` when a mounted display set is that volume.
    */
   hasVolumeId(volumeId: string): boolean {
-    const displaySetId = this.getDisplaySetIdForVolumeId(volumeId);
-
-    return (
-      displaySetId !== undefined &&
-      !isImageRenderMode(this.getBinding(displaySetId)?.rendering.renderMode)
-    );
-  }
-
-  /**
-   * Returns whether a volume on display has an id that contains the given URI
-   * fragment: the volume of the source or of any overlay, as the legacy volume
-   * viewport looked through all its volumes. A display set drawn as images
-   * shows no volume, so a viewport in stack mode or with no data has none.
-   *
-   * @param volumeURI - Volume URI substring to compare against the volume ids.
-   * @returns `true` when a volume on display has the given volume URI.
-   */
-  hasVolumeURI(volumeURI: string): boolean {
-    for (const binding of this.bindings.values()) {
-      const { volumeId } = binding.data as LoadedData<PlanarPayload>;
-
-      if (
-        volumeId?.includes(volumeURI) &&
-        !isImageRenderMode(binding.rendering.renderMode)
-      ) {
+    for (const displaySetId of this.bindings.keys()) {
+      if (this.getMountedVolumeId(displaySetId) === volumeId) {
         return true;
       }
     }
 
     return false;
+  }
+
+  /**
+   * Returns whether the volume of a mounted display set
+   * (`getMountedVolumeId`) has an id that contains the given URI fragment:
+   * the volume of the source or of any overlay, as the legacy volume viewport
+   * looked through all its volumes, however the viewport draws it. A viewport
+   * with no data has none.
+   *
+   * @param volumeURI - Volume URI substring to compare against the volume ids.
+   * @returns `true` when the volume of a mounted display set has the URI.
+   */
+  hasVolumeURI(volumeURI: string): boolean {
+    for (const displaySetId of this.bindings.keys()) {
+      if (this.getMountedVolumeId(displaySetId)?.includes(volumeURI)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * The volume of a mounted display set, however the viewport draws it: the
+   * volume that its slices are cut from, or, while its images are drawn as
+   * they are, the volume of those images that the cache holds under the id
+   * that the display set has as a volume (the `volumeId` of its mount, else
+   * of its registration, else the id of its images). A volume that the cache
+   * does not hold is one that the images would only get, and does not
+   * count: nothing is made or loaded to answer. Undefined for a display set
+   * that is not mounted.
+   */
+  private getMountedVolumeId(displaySetId: string): string | undefined {
+    const binding = this.getBinding(displaySetId);
+
+    if (!binding) {
+      return;
+    }
+
+    const { volumeId } = binding.data as LoadedData<PlanarPayload>;
+
+    if (isVolumeRenderMode(binding.rendering.renderMode)) {
+      return volumeId;
+    }
+
+    const requestedVolumeId =
+      this.mountedDisplaySets.get(displaySetId)?.requestedVolumeId;
+    const ownVolumeId = requestedVolumeId
+      ? toCacheVolumeId(requestedVolumeId)
+      : volumeId;
+
+    return ownVolumeId && cache.getVolume(ownVolumeId)
+      ? ownVolumeId
+      : undefined;
   }
 
   /**
@@ -3018,198 +3057,225 @@ class PlanarViewport extends BaseViewport<
   /**
    * A check that answers `isReferenceViewable` for many references against
    * the view as it is now, as on every viewport. It reads the reference
-   * contexts of the view, its mode and the image on display once, so that a
-   * filter of the annotations of a draw does not resolve the view and read
-   * the metadata of the image on display for each annotation. Make a new one
+   * contexts of the view and the image on display once, so that a filter of
+   * the annotations of a draw does not resolve the view and read the
+   * metadata of the image on display for each annotation. Make a new one
    * after the view changes.
    *
-   * `asOverlay` takes an image that is not in the stack but lies on the image
-   * shown as viewable.
+   * One rule answers, whether the viewport draws the images of a display set
+   * as they are or cuts its slices from their volume, and after a change of
+   * render backend or texture: the same content on the same slice gives the
+   * same answer. A reference is viewable when it names what the viewport
+   * has mounted, and lies in the plane, on the slice and in the dimension
+   * group on display. `withNavigation` also takes another slice or
+   * dimension group of that plane. `withOrientation` takes another plane,
+   * through the focal point of the view, as a turn about it shows it; with
+   * both, any slice of another plane.
    *
-   * A reference over a range of slices (`multiSliceReference`) is viewable on
-   * every slice of the range, in stack mode and in volume mode in the
-   * orientation of the images. Its plane restriction, which pins its first
-   * slice, is not asked then.
-   *
-   * In stack mode `asNearbyProjection` takes a reference by a focal point
-   * only as viewable when the point lies within half a slice of the image
-   * shown: on each side of its plane, half the distance to the image next to
-   * it in the stack on that side, or beyond the first or the last image half
-   * the distance to its one neighbour (`getStackImageHalfSlices`), so that a
-   * point belongs to the image of the stack nearest to it, as a slice of a
-   * volume. The legacy stack viewport of 5.x took a point only within
-   * 0.0005 mm of the image.
-   *
-   * In stack mode a reference that names only a frame of reference, a plane
-   * or points (no image, volume, display set, slice index, range or plane
-   * restriction; `namesOnlyFrameOfReferencePlaneOrPoints`), as a 3D point
-   * annotation, is viewable only with `asVolume` or, when its point lies
-   * within half a slice of the image shown, with `asNearbyProjection`, as on
-   * the legacy stack viewport of 5.18.3. It does not show on every image of
-   * the stack, also not with `withNavigation`.
-   *
-   * In stack mode `asVolume` takes a reference that names no image as
-   * viewable when it names a volume or a frame of reference and is in the
-   * frame of reference of the stack, whatever its plane and slice, as the
-   * legacy stack viewport does: the stack could show it as a volume. A
-   * reference that names an image by its URI only is taken so when the
-   * stack has that image. In volume mode `asVolume` has no effect.
-   *
-   * In stack mode `withOrientation` answers for what the pane can show by a
-   * turn: `setViewReference` of a reference that names no image and another
-   * plane of the display set on display turns a source drawn from its images
-   * to that plane, by a move to the volume of its images in place, when they
-   * form a regular grid. With `withOrientation` such a reference is
-   * viewable, so the question and `setViewReference` agree. A stack whose
-   * images form no regular grid does not turn, and answers as without
-   * `withOrientation`.
-   *
-   * In stack mode with `withNavigation` a reference that names an image of
-   * the stack is viewable whatever plane it names, as on the legacy stack
-   * viewport: the stack shows each image in its own plane, also in a stack
-   * of images in several orientations.
-   *
-   * In stack mode a reference that names the image on display by its image
-   * id is viewable with any options and whatever plane it names, as on the
-   * legacy stack viewport.
-   *
-   * In volume mode a reference that names an image and no frame of reference
-   * is not viewable with any option, as on the legacy volume viewport; only
-   * `asOverlay`, which that viewport did not read, still takes an image that
-   * lies on the slice on display.
-   *
-   * A reference with a point, a direction or a slice index that is not a
-   * finite number is not viewable with any option, in both modes, and
-   * `setViewReference` moves nothing for it.
+   * - What the reference names: its frame of reference, display set and
+   *   volume must be those of a mounted display set; the volume of a display
+   *   set counts however it is drawn (`hasVolumeId`). A reference of other
+   *   data is taken by the image that it names, which a mounted display set
+   *   must have, or else by its plane and point. An image needs no frame of
+   *   reference: it names its data itself.
+   * - The image on display, named by its image id, is viewable with any
+   *   options and whatever plane the reference names, unless the reference
+   *   names a dimension group, which must hold. `asOverlay` also takes
+   *   an image that lies on it. Another image of a mounted display set is
+   *   viewable with navigation in the plane of the images, where each image
+   *   shows in its own plane, as in a series of several orientations, and
+   *   with orientation and navigation in another plane.
+   * - A reference that places itself by its focal point alone
+   *   (`locatesOnlyByPoint`: no image, slice index, range or plane
+   *   restriction) is viewable on the slice that holds the point, with
+   *   `asNearbyProjection` within half a slice of it: half the distance to
+   *   the neighbouring image on each side of the image on display
+   *   (`getStackImageHalfSlices`), else half the spacing of the volume along
+   *   the view. With navigation it is viewable on every slice of its plane.
+   *   One with no focal point is placed by the points of its annotation
+   *   (`points`), each of which must lie there; one with neither, as
+   *   `{ displaySetId }`, is viewable on every slice.
+   * - A plane restriction holds its point as a focal point does. A reference
+   *   over a range of slices (`multiSliceReference`) is viewable on every
+   *   slice of the range; its plane restriction, which pins its first slice,
+   *   is not asked then.
+   * - A slice index counts in the slices of the view, as `getSliceIndex`
+   *   gives them, when the reference counts the same way: one with a volume
+   *   id along the view of a volume, one without in the order of the image
+   *   ids. Across the two, the image and the plane restriction of the
+   *   reference decide.
+   * - `withOrientation` turns only what can show another plane: a volume, or
+   *   images that form a regular grid, as `setViewReference` turns them. A
+   *   slice index of another plane is no slice of the view: only a point
+   *   places such a reference, with orientation and navigation.
+   *   `asVolume` asks whether the data would show the reference as a volume
+   *   of any plane, regular or not: it turns and moves, and a reference that
+   *   names no image is viewable when it names a volume or a frame of
+   *   reference of the viewport.
+   * - A reference with a point, a direction or a slice index that is not a
+   *   finite number is not viewable with any option, and `setViewReference`
+   *   moves nothing for it.
    *
    * @returns The check: for a view reference and options, `true` when the
    * reference can be viewed in the view of the moment the check was made.
    */
   getReferenceViewableCheck(): ReferenceViewableCheck {
-    const mode = this.getCurrentMode();
-    const isStack = mode === 'stack';
-    const currentImageId = isStack ? this.getCurrentImageId() : undefined;
-    let imageData: CPUIImageData | undefined;
-    let halfSlices: StackImageHalfSlices | undefined;
+    const currentImageId = this.getCurrentImageId();
     let sourceCanTurn: boolean | undefined;
-    const turnsTo = (
-      viewRef: ViewReference,
-      options: ReferenceCompatibleOptions
-    ): boolean => {
-      if (!isStack || !options.withOrientation) {
-        return false;
-      }
+    const canTurn = (): boolean =>
+      (sourceCanTurn ??= this.canSourceMoveToVolume());
+    let isNearSlice: ((point: Point3) => boolean) | undefined;
+    const isNearSliceOnDisplay = (point: Point3): boolean => {
+      isNearSlice ??= this.createNearSliceCheck(currentImageId);
 
-      sourceCanTurn ??= this.canSourceMoveToVolume();
-
-      return sourceCanTurn && this.viewReferences.turnsTo(viewRef);
+      return isNearSlice(point);
     };
-    const isNearImageOnDisplay = (point: Point3): boolean => {
-      imageData ??= this.getImageData() as CPUIImageData | undefined;
-
-      if (!imageData) {
-        return false;
-      }
-
-      halfSlices ??= getStackImageHalfSlices(
-        this.getImageIds(),
-        this.getCurrentImageIdIndex(),
-        imageData
-      );
-
-      return isPointNearImagePlane(point, imageData, halfSlices);
-    };
-
-    const references = this.getReferenceViewContexts();
-    const contexts = isStack
-      ? references.map((reference) => ({
-          ...reference,
-          isPointOnSlice: isNearImageOnDisplay,
-        }))
-      : references;
+    let camera: Pick<ICamera, 'focalPoint' | 'viewPlaneNormal'> | null;
+    const getCamera = () =>
+      (camera ??= this.getResolvedView()?.toICamera() ?? null);
+    const isOnSliceOnDisplay = (point: Point3): boolean =>
+      Boolean(getCamera()?.viewPlaneNormal) &&
+      isOnTurnedSlice(point, getCamera().viewPlaneNormal as Point3, {
+        cameraFocalPoint: getCamera().focalPoint as Point3,
+      });
+    const contexts = this.getReferenceViewContexts().map((reference) => ({
+      ...reference,
+      isPointOnSlice: isNearSliceOnDisplay,
+    }));
 
     return (viewRef, options = {}) => {
-      if (hasNonFiniteViewReferenceGeometry(viewRef)) {
+      if (!viewRef || hasNonFiniteViewReferenceGeometry(viewRef)) {
         return false;
       }
 
-      const reference = getPlanarReferenceForViewableCheck(viewRef);
-
+      // The phase of a reference that names one still counts.
       if (
-        isStack &&
-        viewRef?.referencedImageId &&
-        viewRef.referencedImageId === currentImageId
+        currentImageId &&
+        viewRef.referencedImageId === currentImageId &&
+        viewRef.dimensionGroupNumber === undefined
       ) {
         return true;
       }
 
-      if (
-        mode === 'volume' &&
-        !options.asOverlay &&
-        namesImageWithoutFrameOfReference(viewRef)
-      ) {
-        return false;
-      }
+      const checkOptions = {
+        ...options,
+        withOrientation: Boolean(
+          options.asVolume || (options.withOrientation && canTurn())
+        ),
+      };
+      const reference = currentImageId
+        ? getPlanarReferenceForViewableCheck(viewRef)
+        : withPlaneOfImage(
+            getPlanarReferenceForViewableCheck(viewRef),
+            contexts
+          );
 
-      if (isStack && namesOnlyFrameOfReferencePlaneOrPoints(viewRef)) {
-        if (options.asVolume) {
-          return isViewReferenceViewableAsVolume(reference, contexts);
+      if (locatesOnlyByPoint(viewRef)) {
+        if (!isViewReferenceViewable(reference, contexts, checkOptions)) {
+          return (
+            Boolean(options.asVolume) &&
+            isViewReferenceViewableAsVolume(reference, contexts)
+          );
         }
 
-        if (turnsTo(viewRef, options)) {
+        const points = viewRef.cameraFocalPoint
+          ? [viewRef.cameraFocalPoint]
+          : (options.points ?? []);
+
+        if (!points.length || options.withNavigation || options.asVolume) {
           return true;
         }
 
-        if (
-          !options.asNearbyProjection ||
-          !viewRef.cameraFocalPoint ||
-          !isViewReferenceViewable(reference, contexts, {})
-        ) {
-          return false;
+        if (checkOptions.withOrientation) {
+          return points.every((point) =>
+            isOnTurnedSlice(point, viewRef.viewPlaneNormal, {
+              cameraFocalPoint: getCamera()?.focalPoint as Point3,
+            })
+          );
         }
 
-        return isNearImageOnDisplay(viewRef.cameraFocalPoint);
+        return points.every(
+          options.asNearbyProjection ? isNearSliceOnDisplay : isOnSliceOnDisplay
+        );
       }
 
-      const checkOptions = isStack
-        ? { ...options, withOrientation: options.asVolume }
-        : options;
       const imageReference =
-        isStack && options.withNavigation
+        currentImageId && options.withNavigation
           ? getPlanarImageReferenceForStack(reference)
           : undefined;
-      const isViewable =
+
+      return (
         isViewReferenceViewable(reference, contexts, checkOptions) ||
         Boolean(
           imageReference &&
             isViewReferenceViewable(imageReference, contexts, checkOptions)
-        );
-
-      if (!isViewable && options.asVolume && isStack) {
-        return isViewReferenceViewableAsVolume(reference, contexts);
-      }
-
-      if (!isViewable && turnsTo(viewRef, options)) {
-        return true;
-      }
-
-      if (
-        !isViewable ||
-        !options.asNearbyProjection ||
-        !viewRef.cameraFocalPoint ||
-        viewRef.referencedImageId ||
-        viewRef.referencedImageURI ||
-        viewRef.planeRestriction ||
-        options.withNavigation ||
-        !isStack
-      ) {
-        return isViewable;
-      }
-
-      // A display set or frame identifies the source, not a slice. A
-      // contour without a named image still has to lie on the shown plane.
-      return isNearImageOnDisplay(viewRef.cameraFocalPoint);
+        ) ||
+        (Boolean(options.asVolume) &&
+          isViewReferenceViewableAsVolume(reference, contexts))
+      );
     };
+  }
+
+  /**
+   * Whether a point lies within the slice on display, for nearby
+   * projections. In the plane of the images it is within half the distance
+   * to the neighbouring image on each side of the image on display
+   * (`getStackImageHalfSlices`), by the image planes of the images, so the
+   * images drawn as they are and their volume give the same answer. In a
+   * plane across the images it is within half the spacing of the volume
+   * along the view.
+   */
+  private createNearSliceCheck(
+    currentImageId: string | undefined
+  ): (point: Point3) => boolean {
+    if (currentImageId) {
+      const imageIds = this.getImageIds();
+      // The image data of images drawn as they are is that of the image on
+      // display; that of a volume starts at its first slice.
+      const imagePlane = isImageRenderMode(
+        this.getCurrentBinding()?.rendering.renderMode
+      )
+        ? (this.getImageData() as CPUIImageData | undefined)
+        : getImagePlaneData(currentImageId);
+
+      if (!imagePlane) {
+        return () => false;
+      }
+
+      const halfSlices = getStackImageHalfSlices(
+        imageIds,
+        Math.max(0, imageIds.indexOf(currentImageId)),
+        imagePlane
+      );
+
+      return (point) => isPointNearImagePlane(point, imagePlane, halfSlices);
+    }
+
+    const view = this.getResolvedView()?.toICamera();
+    const volume = this.mountedData.getImageVolume();
+
+    if (!view?.focalPoint || !view.viewPlaneNormal || !volume) {
+      return () => false;
+    }
+
+    const halfSlice =
+      getSpacingInNormalDirection(
+        { direction: volume.direction, spacing: volume.spacing },
+        view.viewPlaneNormal as Point3
+      ) / 2;
+
+    return (point) =>
+      Math.abs(
+        vec3.dot(
+          vec3.sub(
+            vec3.create(),
+            point as unknown as vec3,
+            view.focalPoint as unknown as vec3
+          ),
+          view.viewPlaneNormal as unknown as vec3
+        )
+      ) <=
+      halfSlice + EPSILON;
   }
 
   /**
@@ -6213,6 +6279,71 @@ function getSourceFirstOrder(count: number, sourceIndex: number): number[] {
   return sourceIndex > 0
     ? [sourceIndex, ...order.filter((index) => index !== sourceIndex)]
     : order;
+}
+
+/**
+ * The plane of an image by its image plane metadata, as the image data of
+ * that image gives it: its position, its row, column and normal directions
+ * and its spacing, the slice thickness across. Undefined without a position
+ * or the directions.
+ */
+function getImagePlaneData(
+  imageId: string
+): Pick<CPUIImageData, 'direction' | 'origin' | 'spacing'> | undefined {
+  const plane = metaData.get(MetadataModules.IMAGE_PLANE, imageId);
+  const { imagePositionPatient, rowCosines, columnCosines } = plane ?? {};
+
+  if (
+    imagePositionPatient?.length !== 3 ||
+    rowCosines?.length !== 3 ||
+    columnCosines?.length !== 3
+  ) {
+    return;
+  }
+
+  const normal = vec3.cross(vec3.create(), rowCosines, columnCosines);
+
+  return {
+    origin: [...imagePositionPatient] as Point3,
+    direction: [...rowCosines, ...columnCosines, ...normal] as Mat3,
+    spacing: [
+      plane.columnPixelSpacing ?? 1,
+      plane.rowPixelSpacing ?? 1,
+      plane.sliceThickness ?? 1,
+    ] as Point3,
+  };
+}
+
+/**
+ * A reference that names an image and no plane, with the plane of that
+ * image, for a view across the images: an image lies in its own plane, so
+ * such a view shows it only after a turn.
+ */
+function withPlaneOfImage(
+  viewRef: ViewReference,
+  contexts: ViewReferenceContext[]
+): ViewReference {
+  if (viewRef.viewPlaneNormal || viewRef.planeRestriction) {
+    return viewRef;
+  }
+
+  const imageId =
+    getReferencedImageIdOfContexts(viewRef, contexts) ??
+    viewRef.referencedImageId;
+  const plane = imageId
+    ? metaData.get(MetadataModules.IMAGE_PLANE, imageId)
+    : undefined;
+
+  if (plane?.rowCosines?.length !== 3 || plane.columnCosines?.length !== 3) {
+    return viewRef;
+  }
+
+  return {
+    ...viewRef,
+    viewPlaneNormal: [
+      ...vec3.cross(vec3.create(), plane.rowCosines, plane.columnCosines),
+    ] as Point3,
+  };
 }
 
 export default PlanarViewport;

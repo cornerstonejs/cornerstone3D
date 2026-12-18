@@ -117,11 +117,13 @@ test('reports viewport view reference compatibility as JSON', async ({
 
   expect(result.referenceSliceIndex).toBe(2);
   expect(result.viewportSliceIndexBeforeApply).toBe(0);
+  // A reference that names only the frame of reference places nothing, so
+  // it is viewable on any slice of that frame, as on a volume.
   expect(result.checks).toEqual({
     badDisplaySetIdNavigation: true,
     badFrameOfReferenceNavigation: false,
     displaySetIdOnlyStrict: true,
-    forOnlyStrict: false,
+    forOnlyStrict: true,
     fullNavigation: true,
     fullStrict: false,
     imageNavigation: true,
@@ -217,14 +219,19 @@ async function getReferenceCompatibilityJson(
       };
       const viewportSliceIndexBeforeApply = viewport.getCurrentImageIdIndex();
       const checks = {
-        badDisplaySetIdNavigation: viewport.isReferenceViewable(badDisplaySetIdReference, {
-          withNavigation: true,
-        }),
+        badDisplaySetIdNavigation: viewport.isReferenceViewable(
+          badDisplaySetIdReference,
+          {
+            withNavigation: true,
+          }
+        ),
         badFrameOfReferenceNavigation: viewport.isReferenceViewable(
           badFrameOfReference,
           { withNavigation: true, withOrientation: true }
         ),
-        displaySetIdOnlyStrict: viewport.isReferenceViewable(displaySetIdReference),
+        displaySetIdOnlyStrict: viewport.isReferenceViewable(
+          displaySetIdReference
+        ),
         forOnlyStrict: viewport.isReferenceViewable(frameOfReferenceOnly),
         fullNavigation: viewport.isReferenceViewable(fullReference, {
           withNavigation: true,

@@ -16,6 +16,7 @@
  * on demand via `getPlanarResolvedICameraForReference`.
  */
 import { vec3 } from 'gl-matrix';
+import * as metaData from '../../../metaData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import { isVolumeRenderMode } from '../../helpers/renderBackendRegistry';
 import type {
@@ -249,8 +250,26 @@ export function getPlanarViewReference(args: {
     ...args,
     sliceIndex,
   })?.toICamera();
-  const cameraFocalPoint = toPoint3(targetCamera?.focalPoint);
   const viewPlaneNormal = toPoint3(targetCamera?.viewPlaneNormal);
+  const referencedImageId = getPlanarReferencedImageId(
+    rendering &&
+      isVolumeRenderMode(rendering.renderMode) &&
+      typeof sliceIndex === 'number'
+      ? { ...args, viewRefSpecifier: { ...viewRefSpecifier, sliceIndex } }
+      : args
+  );
+  // The camera of images drawn as they are is that of the image on display:
+  // the reference of another slice is placed on the plane of its image, as
+  // the camera of a volume moves to the slice.
+  const cameraFocalPoint =
+    isFrameRenderMode(rendering?.renderMode) &&
+    typeof viewRefSpecifier?.sliceIndex === 'number'
+      ? onPlaneOfImage(
+          toPoint3(targetCamera?.focalPoint),
+          viewPlaneNormal,
+          referencedImageId
+        )
+      : toPoint3(targetCamera?.focalPoint);
   const viewUp = toPoint3(targetCamera?.viewUp);
   const inPlaneVector2 =
     viewUp && viewPlaneNormal
@@ -283,13 +302,6 @@ export function getPlanarViewReference(args: {
           }
         : undefined,
   };
-  const referencedImageId = getPlanarReferencedImageId(
-    rendering &&
-      isVolumeRenderMode(rendering.renderMode) &&
-      typeof sliceIndex === 'number'
-      ? { ...args, viewRefSpecifier: { ...viewRefSpecifier, sliceIndex } }
-      : args
-  );
   const rangeEndReferencedImageId =
     typeof sliceIndex === 'number' &&
     typeof rangeEndSliceIndex === 'number' &&
@@ -434,13 +446,12 @@ export function getPlanarReferenceForViewableCheck(
 }
 
 /**
- * The reference that a stack checks with navigation for a reference that
- * names an image: that reference without its plane (`viewPlaneNormal` and
- * `planeRestriction`). The legacy stack viewport decided such a reference by
- * the image first, and a stack shows each of its images in the plane of that
- * image, so a stack of images in several orientations takes an image of
- * another orientation. Undefined for a reference that names no image or no
- * plane.
+ * The reference that a view of the plane of the images checks with
+ * navigation for a reference that names an image: that reference without its
+ * plane (`viewPlaneNormal` and `planeRestriction`). Each image shows in its
+ * own plane, so the images of a series in several orientations take an image
+ * of another orientation, as the legacy stack viewport did. Undefined for a
+ * reference that names no image or no plane.
  */
 export function getPlanarImageReferenceForStack(
   viewRef: ViewReference
@@ -462,42 +473,18 @@ export function getPlanarImageReferenceForStack(
 }
 
 /**
- * Whether a reference names an image, by its image id or its URI, and no
- * frame of reference. The legacy volume viewport took no reference without a
- * frame of reference: it was not viewable with any option, and
- * `setViewReference` threw "Incompatible view refs". The legacy stack
- * viewport decided such a reference by the image.
+ * Whether a reference places itself on a slice by its focal point alone, or
+ * not at all: it names no image (by its id or its URI), no slice index, no
+ * range of slices and no plane restriction. It may name a frame of
+ * reference, a display set, a volume and a plane, as a 3D point annotation
+ * or the reference of a cursor. Such a reference is viewable on the slice
+ * that holds its point, and with navigation on every slice of its plane.
  */
-export function namesImageWithoutFrameOfReference(
-  viewRef: ViewReference
-): boolean {
-  return Boolean(
-    viewRef &&
-      (viewRef.referencedImageId || viewRef.referencedImageURI) &&
-      !viewRef.FrameOfReferenceUID
-  );
-}
-
-/**
- * Whether a reference names nothing that a stack holds: no image (by its id
- * or its URI), no volume, no display set, no slice index, no range of slices
- * and no plane restriction, only a frame of reference, a plane or points, as
- * a 3D point annotation or the reference of a cursor. A stack shows the
- * planes of its images only, so in stack mode such a reference is viewable
- * only with `asVolume` (the stack could show it as a volume) or
- * `asNearbyProjection` (its point lies within half a slice of the image on
- * display), as on the legacy stack viewport of 5.18.3, and `setViewReference`
- * moves nothing for it.
- */
-export function namesOnlyFrameOfReferencePlaneOrPoints(
-  viewRef: ViewReference
-): boolean {
+export function locatesOnlyByPoint(viewRef: ViewReference): boolean {
   return Boolean(
     viewRef &&
       !viewRef.referencedImageId &&
       !viewRef.referencedImageURI &&
-      !viewRef.volumeId &&
-      !viewRef.displaySetId &&
       viewRef.sliceIndex === undefined &&
       !viewRef.multiSliceReference &&
       !viewRef.planeRestriction
@@ -619,6 +606,52 @@ export function isPlanarPlaneViewable(args: {
 /** Extracts the current slice index from any PlanarRendering variant. */
 function getCurrentSliceIndex(rendering: PlanarRendering): number {
   return rendering.currentImageIdIndex;
+}
+
+/** Whether a render mode draws the images as they are (the frame path). */
+function isFrameRenderMode(renderMode: string | undefined): boolean {
+  return (
+    renderMode === PlanarRenderModeId.CANVAS_FRAME ||
+    renderMode === PlanarRenderModeId.VTK_FRAME
+  );
+}
+
+/**
+ * A point moved along the view onto the plane of an image; the point itself
+ * when the image has no position.
+ */
+function onPlaneOfImage(
+  point: Point3 | undefined,
+  viewPlaneNormal: Point3 | undefined,
+  imageId: string | undefined
+): Point3 | undefined {
+  const position = imageId
+    ? (metaData.get('imagePlaneModule', imageId)?.imagePositionPatient as
+        | Point3
+        | undefined)
+    : undefined;
+
+  if (!point || !viewPlaneNormal || !position) {
+    return point;
+  }
+
+  const distance = vec3.dot(
+    vec3.subtract(
+      vec3.create(),
+      position as unknown as vec3,
+      point as unknown as vec3
+    ),
+    viewPlaneNormal as unknown as vec3
+  );
+
+  return toPoint3(
+    vec3.scaleAndAdd(
+      vec3.create(),
+      point as unknown as vec3,
+      viewPlaneNormal as unknown as vec3,
+      distance
+    ) as unknown as Point3
+  );
 }
 
 /** Extracts the imageId list from a PlanarPayload, preferring volume imageIds. */

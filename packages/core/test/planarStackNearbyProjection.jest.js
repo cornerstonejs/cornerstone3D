@@ -309,35 +309,40 @@ describe('asNearbyProjection on a stack takes a point within half the distance t
     ).toEqual([false, true, true]);
   });
 
-  it('leaves setViewReference as it was: a reference of only a point moves the stack to no image, also one within the half slice of another image', async () => {
+  it('moves the stack to the image nearest to a reference of only a point, which it takes with navigation, as a volume of the images goes to its slice', async () => {
     const imageIds = createImageIds([0, 1, 2, 3], 'move');
     const viewport = await showStack(imageIds, 1);
     const frameOfReferenceUID = viewport.getFrameOfReferenceUID();
-
-    viewport.setViewReference({ cameraFocalPoint: [3, 4, 2.4] });
-    viewport.setViewReference({
+    const pointReference = (z) => ({
       FrameOfReferenceUID: frameOfReferenceUID,
-      cameraFocalPoint: [3, 4, 2.4],
+      cameraFocalPoint: [3, 4, z],
       viewPlaneNormal: [0, 0, 1],
     });
 
-    expect(viewport.getCurrentImageIdIndex()).toBe(1);
     expect(
-      viewport.isReferenceViewable(
-        {
-          FrameOfReferenceUID: frameOfReferenceUID,
-          cameraFocalPoint: [3, 4, 1.4],
-          viewPlaneNormal: [0, 0, 1],
-        },
-        { asNearbyProjection: true }
-      )
-    ).toBe(true);
-    expect(
-      viewport.isReferenceViewable({
-        FrameOfReferenceUID: frameOfReferenceUID,
-        cameraFocalPoint: [3, 4, 1.4],
-        viewPlaneNormal: [0, 0, 1],
+      viewport.isReferenceViewable(pointReference(2.4), {
+        withNavigation: true,
       })
-    ).toBe(false);
+    ).toBe(true);
+
+    viewport.setViewReference(pointReference(2.4));
+
+    expect(viewport.getCurrentImageIdIndex()).toBe(2);
+
+    await viewport.setImageIdIndex(1);
+
+    viewport.setViewReference({ cameraFocalPoint: [3, 4, 2.4] });
+
+    expect(viewport.getCurrentImageIdIndex()).toBe(2);
+
+    await viewport.setImageIdIndex(1);
+
+    expect(
+      viewport.isReferenceViewable(pointReference(1.4), {
+        asNearbyProjection: true,
+      })
+    ).toBe(true);
+    expect(viewport.isReferenceViewable(pointReference(1.4))).toBe(false);
+    expect(viewport.isReferenceViewable(pointReference(1))).toBe(true);
   });
 });
