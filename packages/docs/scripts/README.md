@@ -14,7 +14,7 @@ These files are made available for easy access by LLMs and other tools that need
 
 After deployment, the markdown files can be accessed at URLs like:
 
-- `https://cornerstonejs.org/docs/llm/tutorials/basic-stack.md`
+- `https://cornerstonejs.org/docs/llm/tutorials/render-a-series.md`
 - `https://cornerstonejs.org/docs/llm/concepts/cornerstone-core/volumes.md`
 
 ### Implementation

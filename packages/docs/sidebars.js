@@ -90,8 +90,7 @@ module.exports = {
       },
       items: [
         'tutorials/intro',
-        'tutorials/basic-stack',
-        'tutorials/basic-volume',
+        'tutorials/render-a-series',
         'tutorials/basic-video',
         'tutorials/basic-manipulation-tool',
         'tutorials/basic-annotation-tool',

@@ -42,9 +42,21 @@ const migrationRedirects = [
   `${markdown}/diagrams/* ${markdown}/for-humans/diagrams/:splat 301`,
 ].join('\n');
 
+// The stack and volume tutorials became one tutorial that renders a series.
+const tutorials = '/docs/tutorials';
+const tutorialMarkdown = '/docs/llm/tutorials';
+const tutorialRedirects = ['basic-stack', 'basic-volume']
+  .flatMap((page) => [
+    `${tutorials}/${page} ${tutorials}/render-a-series/ 301`,
+    `${tutorialMarkdown}/${page}.md ${tutorialMarkdown}/render-a-series.md 301`,
+  ])
+  .join('\n');
+
 const redirectsContent = `# Netlify redirects
 # Migration guide links
 ${migrationRedirects}
+# Tutorials
+${tutorialRedirects}
 # Live examples
 ${exampleRedirects}
 # SPA rules for our docs
