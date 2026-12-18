@@ -1,0 +1,54 @@
+name: BrowserStack pilot
+on:
+  push:
+    branches: [mobile-smoke-pilot]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: mobile-smoke-pilot
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.0
+      - uses: actions/setup-node@v6.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare public NLST CT and aligned lung segmentation
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ctenv"
+          "$RUNNER_TEMP/ctenv/bin/pip" install -q pydicom==3.0.2 numpy==2.2.6
+          "$RUNNER_TEMP/ctenv/bin/python" scripts/ci/mobile/ct/prepare.py "$RUNNER_TEMP/ctinput" mobile-dist
+          echo "8d6d542a8a8485ed1705bd0691a518904f96f53c8c1b0cb175d7b1f0a364301f  mobile-dist/ct.bin" | sha256sum -c -
+          echo "3cc663ba86e51562fc4a762347aa8ffcbdb80a71732c921dc4c7d9fe7beb1a00  mobile-dist/mask.bin" | sha256sum -c -
+      - name: Bundle released 5.29.5 and viewport-display
+        run: |
+          export LEGACY_DIR="$PWD/legacy-mobile" CT_DIST="$PWD/mobile-dist"
+          mkdir -p "$LEGACY_DIR"
+          npm install --prefix "$LEGACY_DIR" --no-fund --no-audit --ignore-scripts --legacy-peer-deps @cornerstonejs/core@5.29.5 @cornerstonejs/tools@5.29.5 @cornerstonejs/metadata@5.29.5 @cornerstonejs/utils@5.29.5 @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3
+          node scripts/ci/mobile/ct/build.mjs
+          mkdir captures
+          cp scripts/ci/mobile/ct/SOURCES.md captures/
+      - name: Verify BrowserStack Local
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --proto '=https' --max-time 35 https://www.browserstack.com/browserstack-local/BrowserStackLocal-linux-x64.zip -o local.zip
+          echo "fc90913e38071de41a139abc7843817912ec866ce51972f552b3effa8aeb4ac7  local.zip" | sha256sum -c -
+          unzip -q local.zip BrowserStackLocal
+      - name: Time mobile rendering
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+        run: node scripts/ci/mobile/ct/devices.mjs
+      - name: Save CT viewport screenshots
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nlst-device-screenshots
+          path: captures/
+          retention-days: 3
