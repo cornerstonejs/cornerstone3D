@@ -4,6 +4,7 @@ import {
   type ViewportContentMode,
 } from '../../../internal/viewportContentMode';
 import { type CropPlane, updatePlanarCrop } from './planarCrop';
+import { drawCpuPropLines, isCpuDrawnProp } from './planarCpuPropLines';
 import { canvasFrameReady, watchCanvas } from '../../helpers/canvasRecovery';
 import type { VOILUTState } from '../../../types';
 import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
@@ -1648,8 +1649,11 @@ class PlanarViewport extends BaseViewport<
    * `getRenderer().removeActor(actor)`, each followed by `render()`. The
    * application keeps the prop: `getActors()` does not list it. Where the
    * slice is drawn on the GPU, the prop is drawn with it, in world
-   * coordinates, behind the slice where it stands behind it. The CPU path
-   * does not draw the renderer, so a prop does not show there.
+   * coordinates, behind the slice where it stands behind it. Where the slice
+   * is drawn on the CPU, only a prop made of lines (an actor of poly data
+   * with lines and no faces) is drawn, on the canvas of the viewport: in the
+   * colour, the opacity and the line width of its property, and not behind
+   * the slice. Any other prop does not show there.
    *
    * @returns The vtk.js renderer of the viewport.
    */
@@ -4020,6 +4024,7 @@ class PlanarViewport extends BaseViewport<
       canvasFrameReady(this.renderContext.cpu.context)
     ) {
       this.drewOutsideEngine = false;
+      this.drawRendererLinesOnCpuCanvas();
       this.applyCpuSharpeningSmoothing();
       this.setRendered();
       triggerEvent(this.element, Events.IMAGE_RENDERED, {
@@ -4057,11 +4062,52 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
+   * Draws on the CPU canvas, over the layers of the frame, the props of the
+   * vtk.js renderer that the CPU path draws: the props made of lines, such as
+   * the cut of a surface (`drawCpuPropLines`), at the camera that the slice
+   * was drawn with.
+   */
+  private drawRendererLinesOnCpuCanvas(): void {
+    const camera = this.renderContext.view.activeSourceICamera;
+    const viewProps = this.renderContext.vtk.renderer.getViewProps();
+
+    if (!viewProps.length || !camera?.focalPoint || !camera.viewPlaneNormal) {
+      return;
+    }
+
+    const ownActors = new Set<unknown>(
+      this.getActors().map(({ actor }) => actor)
+    );
+    const props = viewProps.filter((prop) => !ownActors.has(prop));
+
+    if (!props.length) {
+      return;
+    }
+
+    const { canvas, context } = this.renderContext.cpu;
+    const { width, height } = this.getCurrentCanvasDimensions();
+    const scaleX = width ? canvas.width / width : 1;
+    const scaleY = height ? canvas.height / height : 1;
+
+    drawCpuPropLines(
+      context,
+      props,
+      (point) => {
+        const [x, y] = this.worldToCanvas(point);
+
+        return [x * scaleX, y * scaleY];
+      },
+      { point: camera.focalPoint, normal: camera.viewPlaneNormal }
+    );
+  }
+
+  /**
    * Answers for the props that the application added to the vtk.js renderer
    * of the viewport, and for its widgets. On the GPU the clipping range of
    * the camera holds every visible prop, so a prop is not cut by the depth
-   * of the slice. The CPU path does not draw the renderer nor the widgets:
-   * the viewport warns once that they do not show, and draws on.
+   * of the slice. The CPU path draws the props made of lines
+   * (`drawRendererLinesOnCpuCanvas`), and not the other props nor the
+   * widgets: the viewport warns once that those do not show, and draws on.
    */
   private answerForRendererContent(): void {
     const { renderer } = this.renderContext.vtk;
@@ -4082,7 +4128,7 @@ class PlanarViewport extends BaseViewport<
     );
     const props = renderer
       .getViewProps()
-      .filter((prop) => !ownActors.has(prop)).length;
+      .filter((prop) => !ownActors.has(prop) && !isCpuDrawnProp(prop)).length;
     const widgets = this.getWidgets().filter((widget) =>
       widget.getEnabled?.()
     ).length;
@@ -4093,7 +4139,7 @@ class PlanarViewport extends BaseViewport<
 
     this.warnedOfHiddenRendererContent = true;
     log.warn(
-      `[PlanarViewport] Viewport ${this.id} draws its slice on the CPU, and the CPU path does not draw the vtk.js renderer: ${props} prop(s) added with getRenderer() and ${widgets} widget(s) added with addWidget() do not show. Draw the slice on the GPU to show them.`
+      `[PlanarViewport] Viewport ${this.id} draws its slice on the CPU, and the CPU path draws of the vtk.js renderer only the props made of lines: ${props} other prop(s) added with getRenderer() and ${widgets} widget(s) added with addWidget() do not show. Draw the slice on the GPU to show them.`
     );
   }
 

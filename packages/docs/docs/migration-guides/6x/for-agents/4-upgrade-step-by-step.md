@@ -994,8 +994,8 @@ is its geometry id.
 - On any planar viewport, the prop is drawn with the slice on the
   GPU and follows a zoom, a pan and a scroll. A prop behind the slice is
   hidden by it. The viewport does not clip a prop to its slab. The CPU path
-  does not draw the renderer: the prop does not show, and the viewport warns
-  once.
+  draws a prop made of lines, such as the cut of a surface, on its canvas;
+  any other prop does not show, and the viewport warns once.
 - A view that shows only props, as the stack viewport of the CPR example did,
   is a `VOLUME_3D` viewport: a planar viewport draws nothing without a
   display set.

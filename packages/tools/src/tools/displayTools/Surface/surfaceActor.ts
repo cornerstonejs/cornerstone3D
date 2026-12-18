@@ -36,20 +36,22 @@ export function setSurface(
 }
 
 /** A clipped strip of a filled mesh can be subpixel even at the widest
- * part of a sphere. Draw the physical lines of intersection instead. */
+ * part of a sphere. Draw the physical lines of intersection instead.
+ * Returns whether what the actor draws changed. */
 export function updateSurfacePlane(
   actor: vtkActor,
   origin: Types.Point3,
   normal: Types.Point3
-) {
+): boolean {
   const model = data.get(actor);
   const { surface, full } = model;
+  const wasVisible = actor.getVisibility();
   if (!full && (!origin || !normal)) {
     actor.setVisibility(false);
-    return;
+    return wasVisible;
   }
   actor.setVisibility(surface.visible);
-  if (!surface.visible) return;
+  if (!surface.visible) return wasVisible;
   const cut = full ? undefined : surfaceCut(surface, origin, normal);
   const points = cut?.points ?? surface.points;
   const cells = cut?.lines ?? surface.polys;
@@ -59,7 +61,7 @@ export function updateSurfacePlane(
     model.pointCount === points.length &&
     model.length === cells.length
   )
-    return;
+    return !wasVisible;
   const polyData = vtkPolyData.newInstance();
   polyData.getPoints().setData(cut?.points ?? Float32Array.from(points), 3);
   const connectivity = vtkCellArray.newInstance({
@@ -79,4 +81,5 @@ export function updateSurfacePlane(
     pointCount: points.length,
     length: cells.length,
   });
+  return true;
 }

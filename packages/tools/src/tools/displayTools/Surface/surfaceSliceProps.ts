@@ -1,4 +1,4 @@
-import { Enums } from '@cornerstonejs/core';
+import { Enums, utilities } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import {
@@ -6,6 +6,14 @@ import {
   setSurface,
   updateSurfacePlane,
 } from './surfaceActor';
+import { getSourceRenderPlanLayer } from '../../../utilities/viewport/getRenderPlanLayer';
+
+const log = utilities.logger.toolsLog.getLogger(
+  'tools',
+  'displayTools',
+  'Surface',
+  'surfaceSliceProps'
+);
 
 /**
  * The surfaces that a planar viewport shows, by representation UID, and the
@@ -13,11 +21,14 @@ import {
  */
 type SliceSurfaces = {
   actors: Map<string, vtkActor>;
-  onCameraModified: () => void;
+  onCameraModified: (evt: Event) => void;
 };
 
 /** The surfaces of each planar viewport. */
 const sliceSurfacesByViewport = new WeakMap<PlanarViewport, SliceSurfaces>();
+
+/** The viewports already told that they draw a whole surface as its cut. */
+const warnedOfFullSurfaceOnCpu = new WeakSet<PlanarViewport>();
 
 /**
  * Whether a surface goes on the viewport as a prop of its vtk.js renderer: a
@@ -36,20 +47,47 @@ function showsSurfacesAsSliceProps(
   );
 }
 
+/**
+ * Cuts the surfaces at the plane that the viewport draws, the plane of the
+ * focal point of its camera. The view reference of a turned view gives the
+ * centre of its nearest slice, which can lie a fraction of a slice behind the
+ * drawn plane, where the slice hides the lines.
+ *
+ * @returns Whether what one of the actors draws changed.
+ */
 function updatePlane(
   viewport: PlanarViewport,
   actors: Iterable<vtkActor>
-): void {
+): boolean {
+  const camera = viewport.getResolvedView?.()?.toICamera();
   const { cameraFocalPoint, viewPlaneNormal } =
-    viewport.getViewReference() ?? {};
+    camera?.focalPoint && camera.viewPlaneNormal
+      ? {
+          cameraFocalPoint: camera.focalPoint,
+          viewPlaneNormal: camera.viewPlaneNormal,
+        }
+      : (viewport.getViewReference() ?? {});
+  let changed = false;
   for (const actor of actors)
-    updateSurfacePlane(actor, cameraFocalPoint, viewPlaneNormal);
+    changed =
+      updateSurfacePlane(actor, cameraFocalPoint, viewPlaneNormal) || changed;
+  return changed;
+}
+
+/**
+ * Whether a planar viewport draws its slice on the CPU, which draws the lines
+ * of a surface prop and not its faces.
+ */
+function drawsOnCpu(viewport: PlanarViewport): boolean {
+  return getSourceRenderPlanLayer(viewport)?.draw === 'canvas';
 }
 
 /**
  * The surfaces of a planar viewport. The first call makes the entry and
- * listens to the camera of the viewport, so the clipping follows a scroll and
- * a change of orientation.
+ * listens to the camera of the viewport, so the cut follows a scroll and a
+ * change of orientation. A slice drawn on the CPU is drawn at once, before
+ * `CAMERA_MODIFIED`, so a cut that changes then is drawn by a new render;
+ * `NEW_IMAGE` comes before the draw of the new slice.
  */
 function getSliceSurfaces(viewport: PlanarViewport): SliceSurfaces {
   let sliceSurfaces = sliceSurfacesByViewport.get(viewport);
@@ -59,13 +97,18 @@ function getSliceSurfaces(viewport: PlanarViewport): SliceSurfaces {
   }
 
   const actors = new Map<string, vtkActor>();
-  const onCameraModified = () => {
+  const onCameraModified = (evt: Event) => {
     if (viewport.isDestroyed) {
       releaseSliceSurfaces(viewport, sliceSurfaces);
       return;
     }
 
-    updatePlane(viewport, actors.values());
+    if (
+      updatePlane(viewport, actors.values()) &&
+      evt.type === Enums.Events.CAMERA_MODIFIED
+    ) {
+      viewport.render();
+    }
   };
 
   sliceSurfaces = { actors, onCameraModified };
@@ -81,13 +124,18 @@ function getSliceSurfaces(viewport: PlanarViewport): SliceSurfaces {
  * Shows a surface of a segmentation on a planar viewport as a prop of its
  * vtk.js renderer (`getRenderer().addActor`), or updates the one that it
  * shows: its visibility, its colour, and its points and polys when their
- * number changed. In volume mode the prop is clipped to the slice on display,
- * and the clipping follows each change of the camera. The viewport does not
- * move: the legacy viewport reset its camera for a new surface.
+ * number changed. The prop draws the lines where the surface crosses the
+ * plane on display, and they follow each change of the camera; with
+ * `renderFullSurface` it draws the whole surface where the slice is drawn on
+ * the GPU, and its cut where the slice is drawn on the CPU, which draws lines
+ * only. The tools draw the surfaces again after a change of render backend.
+ * The viewport does not move: the legacy viewport reset its camera for a new
+ * surface.
  *
  * @param viewport - The planar viewport.
  * @param surface - The surface, with its colour and its visibility.
  * @param representationUID - The representation UID of the surface.
+ * @param renderFullSurface - Whether to draw the whole surface.
  */
 function addOrUpdateSurfaceSliceProp(
   viewport: PlanarViewport,
@@ -103,7 +151,17 @@ function addOrUpdateSurfaceSliceProp(
     actors.set(representationUID, actor);
     viewport.getRenderer().addActor(actor);
   }
-  setSurface(actor, surface, renderFullSurface);
+
+  const cpu = renderFullSurface && drawsOnCpu(viewport);
+
+  if (cpu && !warnedOfFullSurfaceOnCpu.has(viewport)) {
+    warnedOfFullSurfaceOnCpu.add(viewport);
+    log.warn(
+      `Viewport ${viewport.id} draws its slice on the CPU, which draws a surface as the lines where it crosses the slice: renderFullSurface draws the whole surface only where the slice is drawn on the GPU.`
+    );
+  }
+
+  setSurface(actor, surface, renderFullSurface && !cpu);
   updatePlane(viewport, [actor]);
   viewport.render();
 }

@@ -2721,13 +2721,17 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   surface of each segment is a prop of the renderer of the viewport. It
   draws the lines where the surface crosses the plane on display, 2 px
   wide, whether the viewport draws its images or cuts the slice from a
-  volume: an outline on a slice that cuts the surface, nothing on a slice
-  that does not. The main thread cuts the surface again at each change of
-  the camera, so the lines follow each scroll and change of orientation.
-  The style `renderFullSurface: true` draws the whole surface instead. With
-  the CPU backend a planar viewport has no renderer for the prop, and a
-  Surface representation does not show; a Contour representation of the
-  same segmentation does. Adding a surface does not move the view.
+  volume, on the GPU and on the CPU: an outline on a slice that cuts the
+  surface, nothing on a slice that does not. On both backends the lines are
+  pixels of the canvas of the viewport, so a copy of the canvas holds them.
+  The main thread cuts the surface again at each change of the camera, at
+  the plane that the viewport draws (the focal point of its camera), so the
+  lines follow each scroll and change of orientation, a turn to an oblique
+  plane too. A pane that draws on the CPU after its WebGL context is lost
+  keeps them. The style `renderFullSurface: true` draws the whole surface
+  instead where the slice is drawn on the GPU; where it is drawn on the CPU,
+  which draws lines only, it draws the cut, and the tools warn once for the
+  viewport. Adding a surface does not move the view.
   The legacy viewport reset its camera, which moved a volume to its centre
   slice. The colour of a segment follows a change, as in 3D.
   `getActors()` does not list the prop. `getSurfaceActorEntry` of
@@ -2773,12 +2777,20 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   `removeWidgets()` are on the planar viewport as on the 3D viewport. The
   orientation marker of `OrientationMarkerTool` shows on a planar viewport
   and turns with the orientation of the view, in both modes.
-- **Nothing of the renderer shows on the CPU.** A slice drawn on the CPU is
-  drawn on a 2D canvas, and the vtk.js renderer is not drawn: a prop and a
-  widget do not show. The viewport does not throw. It warns once, through
-  the logger `cs3d.core.RenderingEngine.PlanarViewport`, with the number of
-  props and widgets that do not show, and again after a later draw on the
-  GPU and a new switch to the CPU.
+- **On the CPU only the props made of lines show.** A slice drawn on the CPU
+  is drawn on a 2D canvas, and WebGL does not draw the vtk.js renderer. The
+  viewport draws on that canvas, over the slice and its layers, each prop of
+  the renderer that is made of lines: a vtk.js actor whose mapper gives poly
+  data with lines and no faces, such as the cut of a Surface
+  representation. A line is drawn in the colour, the opacity and the line
+  width (in pixels of the canvas) of the property of its actor, moved by the
+  matrix of the actor, and not where it stands behind the slice; colours
+  given to its points are not drawn. Any other prop (a mesh of faces, a
+  volume, an image) and a widget do not show. The viewport does not throw.
+  It warns once, through the logger
+  `cs3d.core.RenderingEngine.PlanarViewport`, with the number of those
+  props and of the widgets that do not show, and again after a later draw
+  on the GPU and a new switch to the CPU.
 - **A view that shows only a prop is a 3D viewport.** A planar viewport takes
   its camera from its display set and draws nothing without one. A view of
   vtk.js props alone, such as the output of `vtkImageCPRMapper`, is a
