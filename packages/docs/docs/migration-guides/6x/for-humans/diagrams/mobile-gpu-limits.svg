@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="430" viewBox="0 0 720 430" role="img" aria-labelledby="mobile-title mobile-desc">
+  <title id="mobile-title">Phones and tablets: a 5.x 3D texture vs a 6.0 2D slice texture</title>
+  <desc id="mobile-desc">Left, Cornerstone3D 5.x: MPR uploads the whole series as one 3D texture into tight mobile GPU memory. The GPU memory bar overflows and the phone screen turns gray with WebGL context lost or the tab killed. Android: some GPUs report a 2048+ 3D texture size but draw only 256 per axis, giving a gray canvas or a lost context. iOS: the tab exceeds GPU memory and Safari reloads it with no JavaScript event. Some mobile GPUs also cannot filter float textures linearly. Right, 6.0: the planar viewport computes the active slice in memory and draws one 2D texture, so GPU memory stays low and the CT slice scrolls smoothly. It uses nearest filtering when float linear filtering is missing, falls back to 2D Canvas without WebGL, and was verified on iPhone 16, iPad Pro, Pixel 9, Galaxy S24, Galaxy M32 and Pixel 6.</desc>
+  <style>
+    text{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+    .t{font-size:20px;font-weight:700;fill:#edf4ff}
+    .s,.m{fill:#9cb4d2}.s{font-size:13px}.m{font-size:12px}
+    .h{font-size:15px;font-weight:700;fill:#edf4ff}
+    .a{font-size:13px;font-weight:600;fill:#edf4ff}
+    .b{font-size:12px;fill:#9cb4d2}
+    .x{font-weight:700;fill:#f08060}.g{font-weight:700;fill:#4ee0bc}
+    .w{font-size:12px;fill:#edf4ff;text-anchor:middle}
+    .fb{transform-box:fill-box;transform-origin:50% 50%}
+    .fl{transform-box:fill-box;transform-origin:0 50%}
+    .mc,.ms{opacity:0}
+    .mc{animation:mc 7.5s cubic-bezier(.45,0,.3,1) infinite}
+    @keyframes mc{0%,6%{opacity:0;transform:none}10%{opacity:1;transform:none}28%{opacity:1;transform:translate(0,87px) scale(.3)}32%,100%{opacity:0;transform:translate(0,87px) scale(.3)}}
+    .ms{animation:ms 7.5s cubic-bezier(.45,0,.3,1) infinite}
+    @keyframes ms{0%,6%{opacity:0;transform:none}10%{opacity:1;transform:none}24%{opacity:1;transform:translate(0,85px) scale(.35)}28%,100%{opacity:0;transform:translate(0,85px) scale(.35)}}
+    .lf{fill:#f08060;transform:scaleX(1);animation:lf 7.5s infinite}
+    @keyframes lf{0%,20%{transform:scaleX(.06);fill:#9cb4d2}27%{transform:scaleX(.45);fill:#9cb4d2}34%,88%{transform:scaleX(1);fill:#f08060}96%,100%{transform:scaleX(.06);fill:#9cb4d2}}
+    .lb{animation:lb 7.5s infinite}
+    @keyframes lb{0%,33%,41%,100%{transform:none}35%{transform:translateX(-3px)}37%{transform:translateX(3px)}39%{transform:translateX(-2px)}}
+    .lt{stroke:#c95d44;animation:lt 7.5s infinite}
+    @keyframes lt{0%,30%{stroke:#2b4566}34%,88%{stroke:#c95d44}96%,100%{stroke:#2b4566}}
+    .lg{opacity:1;animation:lg 7.5s infinite}
+    @keyframes lg{0%,37%{opacity:0}39%{opacity:1}40.5%{opacity:.4}42%{opacity:1}43.5%{opacity:.6}45%,88%{opacity:1}94%,100%{opacity:0}}
+    .ll{opacity:0;animation:ll 7.5s infinite}
+    @keyframes ll{0%,35%{opacity:1}38%,94%{opacity:0}98%,100%{opacity:1}}
+    .sp{animation:sp 1s linear infinite}
+    @keyframes sp{to{transform:rotate(360deg)}}
+    .la{opacity:1;animation:la 7.5s infinite}
+    @keyframes la{0%,43%{opacity:0}47%,88%{opacity:1}92%,100%{opacity:0}}
+    .up{opacity:0;animation:up 7.5s infinite}
+    @keyframes up{0%,24%{opacity:1}28%,96%{opacity:0}100%{opacity:1}}
+    .le{opacity:1;animation:le 7.5s infinite}
+    @keyframes le{0%,31%{opacity:0}35%,88%{opacity:1}94%,100%{opacity:0}}
+    .rl{opacity:1;animation:rl 7.5s infinite}
+    @keyframes rl{0%,28%{opacity:0}32%,88%{opacity:1}94%,100%{opacity:0}}
+    .kl{fill:#2e1c22;stroke:#c95d44;animation:kl 7.5s infinite}
+    @keyframes kl{0%,44%{fill:#122036;stroke:#2b4566}48%,88%{fill:#2e1c22;stroke:#c95d44}94%,100%{fill:#122036;stroke:#2b4566}}
+    .kr{fill:#0e3438;stroke:#3cc6a9;animation:kr 7.5s infinite}
+    @keyframes kr{0%,32%{fill:#122036;stroke:#2b4566}36%,88%{fill:#0e3438;stroke:#3cc6a9}94%,100%{fill:#122036;stroke:#2b4566}}
+    .d2{animation-delay:-7.2s}.d3{animation-delay:-6.9s}
+    .cc{opacity:0;animation:cc 7.5s infinite}
+    @keyframes cc{0%,27%{opacity:1}33%,88%{opacity:0}94%,100%{opacity:1}}
+    .sc{opacity:0;animation:sc 7.5s infinite}
+    @keyframes sc{0%,26%{opacity:0;transform:none}27%{opacity:1;transform:none}34%{opacity:1;transform:translateY(124px)}35%,100%{opacity:0;transform:translateY(124px)}}
+    .rf{fill:#4ee0bc;transform:scaleX(.16);animation:rf 7.5s infinite}
+    @keyframes rf{0%,20%{transform:scaleX(.04)}30%,88%{transform:scaleX(.16)}96%,100%{transform:scaleX(.04)}}
+    .lu{animation:lu 3.75s ease-in-out infinite alternate}
+    @keyframes lu{from{transform:scale(.9,.8)}to{transform:scale(1.06,1.08)}}
+    .ht{animation:ht 3.75s ease-in-out infinite alternate}
+    @keyframes ht{from{transform:translate(-2px,2px) scale(.75)}to{transform:translate(1px,-1px) scale(1.1)}}
+    .rb{animation:rb 3.75s ease-in-out infinite alternate}
+    @keyframes rb{to{stroke-dashoffset:26}}
+    .th{animation:th 3.75s ease-in-out infinite alternate}
+    @keyframes th{to{transform:translateY(90px)}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
+  <defs>
+    <g id="ph">
+      <rect x="0" y="0" width="108" height="156" rx="18" fill="#0a1322" stroke="#3a5574" stroke-width="2"/>
+      <rect x="40" y="5" width="28" height="6" rx="3" fill="#1c2c42"/>
+      <rect x="36" y="147" width="36" height="3" rx="1.5" fill="#3a5574"/>
+    </g>
+    <g id="cube">
+      <path d="M250 130L278 146L250 162L222 146Z" fill="#f3a184"/>
+      <path d="M222 146L250 162V194L222 178Z" fill="#c95d44"/>
+      <path d="M278 146L250 162V194L278 178Z" fill="#a84a37"/>
+      <path d="M222 154L250 170L278 154M222 162L250 178L278 162M222 170L250 186L278 170" fill="none" stroke="#2e1c22" stroke-opacity=".5"/>
+    </g>
+    <g id="slice">
+      <path d="M574 162L602 178L630 162V166L602 182L574 166Z" fill="#3cc6a9" fill-opacity=".6"/>
+      <path d="M602 146L630 162L602 178L574 162Z" fill="#0e3438" stroke="#4ee0bc" stroke-width="1.5"/>
+      <ellipse cx="602" cy="162" rx="13" ry="7.5" fill="#5acce6" fill-opacity=".55"/>
+      <ellipse cx="596.5" cy="161.5" rx="3.5" ry="2.5" fill="#0e3438"/>
+      <ellipse cx="607.5" cy="161.5" rx="3.5" ry="2.5" fill="#0e3438"/>
+    </g>
+    <clipPath id="cr"><rect x="396" y="126" width="92" height="128" rx="8"/></clipPath>
+  </defs>
+
+  <rect x="1" y="1" width="718" height="428" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+  <text x="28" y="36" class="t">Phones and tablets: why 5.x broke and 6.0 works</text>
+  <text x="28" y="57" class="s">MPR on tight mobile GPU memory: a whole-series 3D texture vs one 2D slice texture</text>
+
+  <!-- 5.x panel -->
+  <rect x="16" y="70" width="336" height="346" rx="12" fill="#16263d" stroke="#2b4566"/>
+  <rect x="32" y="84" width="40" height="22" rx="11" fill="#2e1c22" stroke="#c95d44"/>
+  <text x="52" y="100" class="a x" text-anchor="middle">5.x</text>
+  <text x="82" y="100" class="h">Whole series as a 3D texture</text>
+
+  <use href="#ph" x="36" y="112"/>
+  <rect x="44" y="126" width="92" height="128" rx="8" fill="#070d18"/>
+  <text x="52" y="142" class="m">MPR</text>
+  <g class="ll">
+    <circle class="sp fb" cx="90" cy="184" r="9" fill="none" stroke="#9cb4d2" stroke-width="2" stroke-dasharray="22 35"/>
+    <text x="90" y="214" class="m" text-anchor="middle">Loading…</text>
+  </g>
+  <rect class="lg" x="44" y="126" width="92" height="128" rx="8" fill="#4a5568"/>
+  <g class="la">
+    <path d="M90 150L101 169H79Z" fill="#f08060"/>
+    <rect x="89" y="156" width="2" height="7" fill="#2e1c22"/>
+    <circle cx="90" cy="166" r="1.2" fill="#2e1c22"/>
+    <text x="90" y="189" class="w" font-weight="700">WebGL</text>
+    <text x="90" y="204" class="w" font-weight="700">context lost</text>
+    <text x="90" y="223" class="w">or tab killed</text>
+  </g>
+
+  <text x="250" y="124" class="m" text-anchor="middle">whole series</text>
+  <use href="#cube"/>
+  <g class="mc fb"><use href="#cube"/></g>
+  <path d="M250 200V220" stroke="#c95d44" stroke-width="2" stroke-dasharray="4 4"/>
+  <path d="M245 221L250 229L255 221Z" fill="#c95d44"/>
+  <text x="160" y="236" class="m">GPU memory</text>
+  <text x="340" y="236" class="m up" text-anchor="end">uploading…</text>
+  <text x="340" y="236" class="m x le" text-anchor="end">exceeded</text>
+  <path d="M146 249H159" stroke="#3a5574" stroke-width="2" stroke-dasharray="2 3"/>
+  <g class="lb">
+    <rect class="lt" x="160" y="242" width="180" height="14" rx="7" fill="#0b1626" stroke-width="1.5"/>
+    <rect class="lf fl" x="160" y="242" width="180" height="14" rx="7"/>
+  </g>
+
+  <rect class="kl" x="32" y="280" width="304" height="38" rx="8"/>
+  <text x="44" y="296" class="a"><tspan class="x">Android:</tspan> 256-axis limit → gray canvas</text>
+  <text x="44" y="311" class="b">GPU reports 2048+, draws only 256 per axis</text>
+  <rect class="kl d2" x="32" y="324" width="304" height="38" rx="8"/>
+  <text x="44" y="340" class="a"><tspan class="x">iOS:</tspan> GPU OOM → tab killed</text>
+  <text x="44" y="355" class="b">Safari reloads the tab, no JS event</text>
+  <rect class="kl d3" x="32" y="368" width="304" height="38" rx="8"/>
+  <text x="44" y="384" class="a"><tspan class="x">Float textures:</tspan> no linear filtering</text>
+  <text x="44" y="399" class="b">unsupported on some mobile GPUs</text>
+
+  <!-- 6.0 panel -->
+  <rect x="368" y="70" width="336" height="346" rx="12" fill="#16263d" stroke="#2b4566"/>
+  <rect x="384" y="84" width="40" height="22" rx="11" fill="#0e3438" stroke="#3cc6a9"/>
+  <text x="404" y="100" class="a g" text-anchor="middle">6.0</text>
+  <text x="434" y="100" class="h">Active slice as a 2D texture</text>
+
+  <use href="#ph" x="388" y="112"/>
+  <rect x="396" y="126" width="92" height="128" rx="8" fill="#04080f"/>
+  <g clip-path="url(#cr)">
+    <ellipse cx="442" cy="194" rx="38" ry="29" fill="#6f7c8e" stroke="#4f5c6e" stroke-width="3"/>
+    <ellipse class="rb" cx="442" cy="194" rx="33" ry="24" fill="none" stroke="#dde6f0" stroke-width="2.2" stroke-dasharray="5 8"/>
+    <g class="lu fb" fill="#0a111b">
+      <ellipse cx="426" cy="191" rx="12" ry="16"/>
+      <ellipse cx="458" cy="191" rx="12" ry="16"/>
+    </g>
+    <ellipse class="ht fb" cx="446" cy="199" rx="8" ry="8" fill="#9aa7b8"/>
+    <rect x="439" y="168" width="6" height="3" rx="1.5" fill="#dde6f0"/>
+    <circle cx="442" cy="214" r="5.5" fill="#e8eef6"/>
+    <rect x="440.5" y="218" width="3" height="5" fill="#e8eef6"/>
+    <rect x="482" y="134" width="2" height="112" fill="#1e2f45"/>
+    <rect class="th" x="481" y="134" width="4" height="22" rx="2" fill="#4ee0bc"/>
+    <rect class="cc" x="396" y="126" width="92" height="128" fill="#04080f"/>
+    <rect class="sc" x="396" y="126" width="92" height="2" fill="#aefce8"/>
+  </g>
+  <text x="404" y="142" class="m g">MPR</text>
+
+  <text x="602" y="124" class="m" text-anchor="middle">one slice</text>
+  <use href="#slice"/>
+  <g class="ms fb"><use href="#slice"/></g>
+  <path d="M602 200V220" stroke="#3cc6a9" stroke-width="2" stroke-dasharray="4 4"/>
+  <path d="M597 221L602 229L607 221Z" fill="#3cc6a9"/>
+  <text x="512" y="236" class="m">GPU memory</text>
+  <text x="692" y="236" class="m up" text-anchor="end">uploading…</text>
+  <text x="692" y="236" class="m g rl" text-anchor="end">low</text>
+  <path d="M498 249H511" stroke="#3a5574" stroke-width="2" stroke-dasharray="2 3"/>
+  <rect x="512" y="242" width="180" height="14" rx="7" fill="#0b1626" stroke="#3cc6a9" stroke-width="1.5"/>
+  <rect class="rf fl" x="512" y="242" width="180" height="14" rx="7"/>
+
+  <rect class="kr" x="384" y="280" width="304" height="38" rx="8"/>
+  <circle cx="403" cy="292" r="6.5" fill="#4ee0bc"/>
+  <path d="M399.8 292.2L402 294.4L406.2 290" fill="none" stroke="#0e3438" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="415" y="296" class="a" style="fill:#aefce8">2D slice texture · iOS &amp; Android</text>
+  <text x="396" y="311" class="b">slice computed in memory, no 3D texture</text>
+  <rect class="kr d2" x="384" y="324" width="304" height="38" rx="8"/>
+  <text x="396" y="340" class="a"><tspan class="g">Verified:</tspan> iPhone 16, iPad Pro, Pixel 9</text>
+  <text x="396" y="355" class="b">Galaxy S24, Galaxy M32, Pixel 6</text>
+  <rect class="kr d3" x="384" y="368" width="304" height="38" rx="8"/>
+  <text x="396" y="384" class="a"><tspan class="g">Float textures:</tspan> nearest if no linear</text>
+  <text x="396" y="399" class="b">no WebGL at all → 2D Canvas fallback</text>
+</svg>

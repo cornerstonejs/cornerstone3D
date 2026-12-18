@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420" role="img" aria-labelledby="tex3d-title tex3d-desc">
+<title id="tex3d-title">GPU memory: 5.x volume viewport vs 6.0 planar viewport</title>
+<desc id="tex3d-desc">To show one slice, the 5.x volume viewport uploads the whole series to the GPU as one 3D texture; a series over the GPU 3D texture size limit fails or is lossily downsampled. The 6.0 planar viewport keeps the series in system memory (RAM), computes only the slice on screen and uploads it as a 2D texture at full resolution. In a measured 10-viewport CT/PET/fusion layout, GPU image textures total 335.6 MiB in 5.x and 29.9 MiB in 6.0, where only the deep 400 mm PET MIP slab keeps a 3D texture.</desc>
+<style>
+text{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;fill:#edf4ff}
+.s{fill:#9cb4d2}.l{font-size:12px;font-weight:600;fill:#9cb4d2}.c{font-size:13px}.b{font-weight:700}
+.an{animation-duration:8s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
+.pk,.cp{opacity:0;animation-name:fly}.cp{animation-delay:1.92s}
+.gL{transform-origin:324px 230px;animation-name:gL}.gR{transform-origin:672px 230px;animation-name:gR}
+.b5{transform-origin:84px 357px;animation-name:b5;animation-timing-function:cubic-bezier(.2,.7,.3,1)}
+.b6{transform-origin:84px 387px;animation-name:b6;animation-timing-function:cubic-bezier(.2,.7,.3,1)}
+.tx{paint-order:stroke;stroke:#2e1c22;stroke-width:3px;stroke-linejoin:round}
+.rg{opacity:.7}
+.bm{animation-name:bm}.wn{animation-name:wn}.rg{animation-name:rg}
+.fT{animation-name:fT}.fH{animation-name:fH}.fS{animation-name:fS}.fL{animation-name:fL}.fK{animation-name:fK}.v6{animation-name:v6}.v5{animation-name:v5}
+@keyframes fly{0%{opacity:0;transform:none}1.5%{opacity:1}7%{opacity:1;transform:translate(124px,-10px) scale(1.4)}9%,100%{opacity:0;transform:translate(124px,-10px) scale(1.4)}}
+@keyframes s0{0%,13.25%{opacity:0;transform:translateY(-9px)}15.75%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes s1{0%,17.75%{opacity:0;transform:translateY(-9px)}20.25%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes s2{0%,22.25%{opacity:0;transform:translateY(-9px)}24.75%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes s3{0%,26.75%{opacity:0;transform:translateY(-9px)}29.25%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes s4{0%,31.25%{opacity:0;transform:translateY(-9px)}33.75%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes s5{0%,35.75%{opacity:0;transform:translateY(-9px)}38.25%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes s6{0%,40.25%{opacity:0;transform:translateY(-9px)}42.75%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes gL{0%,12%{transform:scaleY(0);fill:#9cb7db}42%,94%{transform:scaleY(1);fill:#f08060}100%{transform:scaleY(0);fill:#9cb7db}}
+@keyframes gR{0%,31%{transform:scaleY(0)}36%,94%{transform:scaleY(1)}100%{transform:scaleY(0)}}
+@keyframes bm{0%,5%{opacity:0;transform:translateY(-42px)}8%{opacity:1;transform:translateY(-42px)}22%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes wn{0%,44%{opacity:0}48%{opacity:1}54%{opacity:.5}60%{opacity:1}66%{opacity:.5}72%,94%{opacity:1}100%{opacity:0}}
+@keyframes rg{0%,44%{opacity:0}48%{opacity:.9}54%{opacity:.2}60%{opacity:.9}66%{opacity:.2}72%{opacity:.9}80%,94%{opacity:.7}100%{opacity:0}}
+@keyframes b5{0%,46%{transform:scaleX(0)}60%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes b6{0%,46%{transform:scaleX(0)}50%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes fT{0%,40%{opacity:0}44%,94%{opacity:1}100%{opacity:0}}
+@keyframes fH{0%,42%{opacity:0}46%,94%{opacity:1}100%{opacity:0}}
+@keyframes fS{0%,30%{opacity:0}33%,94%{opacity:1}100%{opacity:0}}
+@keyframes fL{0%,32%{opacity:0}36%,94%{opacity:1}100%{opacity:0}}
+@keyframes fK{0%,36%{opacity:0}40%,94%{opacity:1}100%{opacity:0}}
+@keyframes v6{0%,49%{opacity:0}53%,94%{opacity:1}100%{opacity:0}}
+@keyframes v5{0%,59%{opacity:0}62%,94%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion: reduce){*{animation: none !important}}
+</style>
+<defs>
+<filter id="gw" x="-40%" y="-80%" width="180%" height="260%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<path id="pl" d="M0 0h50l16-10H16z"/>
+<path id="sl" d="M0 0h70l22.4-14h-70z"/>
+<g id="sb" stroke="#c95d44" stroke-width=".8"><path d="M0 0h70v-10H0z" fill="#5a3130"/><path d="M70 0l22.4-14v-10L70-10z" fill="#43262a"/><path d="M0-10l22.4-14h70L70-10z" fill="#7b4237"/></g>
+<linearGradient id="g5" x1="0" x2="1"><stop offset="0" stop-color="#9cb7db"/><stop offset="1" stop-color="#f08060"/></linearGradient>
+<linearGradient id="g6" x1="0" x2="1"><stop offset="0" stop-color="#4ee0bc"/><stop offset="1" stop-color="#5acce6"/></linearGradient>
+</defs>
+<rect x="1" y="1" width="718" height="418" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+<text x="24" y="36" font-size="20" class="b">GPU memory: whole series vs one slice</text>
+<text x="24" y="56" class="c s">Both viewports show one slice on screen. They differ in what they upload to the GPU.</text>
+<rect x="20" y="68" width="332" height="234" rx="12" fill="#16263d" stroke="#2b4566"/>
+<text x="34" y="94" font-size="16" class="b"><tspan fill="#f08060">5.x</tspan> · Volume viewport</text>
+<text x="34" y="112" class="c b" style="fill:#f08060">Whole series on GPU</text>
+<rect x="32" y="122" width="92" height="116" rx="8" fill="#122036" stroke="#2b4566"/>
+<text x="42" y="136" class="l">System RAM</text>
+<g fill="#1e3352" stroke="#9cb7db">
+<use href="#pl" x="40" y="228"/>
+<use href="#pl" x="40" y="221"/>
+<use href="#pl" x="40" y="214"/>
+<use href="#pl" x="40" y="207"/>
+<use href="#pl" x="40" y="200"/>
+<use href="#pl" x="40" y="193"/>
+<use href="#pl" x="40" y="186"/>
+<use href="#pl" x="40" y="179"/>
+<use href="#pl" x="40" y="172"/>
+<use href="#pl" x="40" y="165"/>
+</g>
+<rect x="152" y="122" width="188" height="116" rx="8" fill="#2e1c22" stroke="#c95d44"/>
+<text x="162" y="136" class="l">GPU memory</text>
+<path d="M127 186H143" stroke="#f08060" stroke-width="3"/><path d="M142 180l8 6-8 6z" fill="#f08060"/>
+<path d="M164 230h70l22.4-14v-70h-70L164 160zM164 160h70l22.4-14M234 160v70" fill="none" stroke="#c95d44" stroke-dasharray="4 3"/>
+<use href="#sb" x="164" y="230" class="an" style="animation-name:s0"/>
+<use href="#sb" x="164" y="220" class="an" style="animation-name:s1"/>
+<use href="#sb" x="164" y="210" class="an" style="animation-name:s2"/>
+<use href="#sb" x="164" y="200" class="an" style="animation-name:s3"/>
+<use href="#sb" x="164" y="190" class="an" style="animation-name:s4"/>
+<use href="#sb" x="164" y="180" class="an" style="animation-name:s5"/>
+<use href="#sb" x="164" y="170" class="an" style="animation-name:s6"/>
+<text x="199" y="214" text-anchor="middle" class="l tx an fT" style="fill:#edf4ff">3D texture</text>
+<g class="an fH"><use href="#sl" x="164" y="190" fill="#edf4ff" fill-opacity=".85" stroke="#fff" stroke-width="1.5" filter="url(#gw)"/>
+<path d="M244 183H266" stroke="#edf4ff"/><circle cx="244" cy="183" r="2.2" fill="#edf4ff"/>
+<text x="270" y="178" class="c b">1 slice</text><text x="270" y="195" class="c b">shown</text></g>
+<rect x="320" y="134" width="8" height="96" rx="4" fill="#0f1b2d" stroke="#2b4566"/>
+<rect x="320" y="139.76" width="8" height="90.24" rx="4" fill="#f08060" class="an gL"/>
+<g transform="translate(40 214)"><use href="#pl" class="an pk" style="animation-delay:0.5s" fill="#f08060" fill-opacity=".6" stroke="#f08060"/></g>
+<g transform="translate(40 207)"><use href="#pl" class="an pk" style="animation-delay:0.86s" fill="#f08060" fill-opacity=".6" stroke="#f08060"/></g>
+<g transform="translate(40 200)"><use href="#pl" class="an pk" style="animation-delay:1.22s" fill="#f08060" fill-opacity=".6" stroke="#f08060"/></g>
+<g transform="translate(40 193)"><use href="#pl" class="an pk" style="animation-delay:1.58s" fill="#f08060" fill-opacity=".6" stroke="#f08060"/></g>
+<g transform="translate(40 186)"><use href="#pl" class="an pk" style="animation-delay:1.94s" fill="#f08060" fill-opacity=".6" stroke="#f08060"/></g>
+<g transform="translate(40 179)"><use href="#pl" class="an pk" style="animation-delay:2.3s" fill="#f08060" fill-opacity=".6" stroke="#f08060"/></g>
+<g transform="translate(40 172)"><use href="#pl" class="an pk" style="animation-delay:2.66s" fill="#f08060" fill-opacity=".6" stroke="#f08060"/></g>
+<rect x="152" y="122" width="188" height="116" rx="8" fill="none" stroke="#f08060" stroke-width="2.5" filter="url(#gw)" class="an rg"/>
+<text x="34" y="258" class="c">Uploads the entire series as one 3D texture</text>
+<g class="an wn"><path d="M41 265l7.5 13h-15z" fill="#f08060"/><path d="M41 270v4" stroke="#2e1c22" stroke-width="1.8"/><circle cx="41" cy="276" r="1" fill="#2e1c22"/>
+<text x="56" y="276" class="c b" style="fill:#f08060">Over the GPU 3D texture size limit:</text>
+<text x="56" y="292" class="c" style="fill:#f5a48c">fails, or forces lossy downsampling</text></g>
+<rect x="368" y="68" width="332" height="234" rx="12" fill="#16263d" stroke="#2b4566"/>
+<text x="382" y="94" font-size="16" class="b"><tspan fill="#4ee0bc">6.0</tspan> · Planar viewport</text>
+<text x="382" y="112" class="c b" style="fill:#4ee0bc">One slice on GPU</text>
+<rect x="380" y="122" width="92" height="116" rx="8" fill="#122036" stroke="#2b4566"/>
+<text x="390" y="136" class="l">System RAM</text>
+<g fill="#1e3352" stroke="#9cb7db">
+<use href="#pl" x="388" y="228"/>
+<use href="#pl" x="388" y="221"/>
+<use href="#pl" x="388" y="214"/>
+<use href="#pl" x="388" y="207"/>
+<use href="#pl" x="388" y="200"/>
+<use href="#pl" x="388" y="193"/>
+<use href="#pl" x="388" y="186"/>
+<use href="#pl" x="388" y="179"/>
+<use href="#pl" x="388" y="172"/>
+<use href="#pl" x="388" y="165"/>
+</g>
+<rect x="500" y="122" width="188" height="116" rx="8" fill="#0e3438" stroke="#3cc6a9"/>
+<text x="510" y="136" class="l">GPU memory</text>
+<path d="M476 186H492" stroke="#4ee0bc" stroke-width="2"/><path d="M491 182l7 4-7 4z" fill="#4ee0bc"/>
+<use href="#sl" x="512" y="190" fill="none" stroke="#3cc6a9" stroke-dasharray="4 3"/>
+<use href="#sl" x="512" y="190" class="an fS" fill="#4ee0bc" fill-opacity=".9" stroke="#aefce8" stroke-width="1.5" filter="url(#gw)"/>
+<text x="547" y="214" text-anchor="middle" class="l an fL" style="fill:#4ee0bc">2D texture</text>
+<g class="an fL">
+<path d="M592 183H614" stroke="#edf4ff"/><circle cx="592" cy="183" r="2.2" fill="#edf4ff"/>
+<text x="618" y="178" class="c b">1 slice</text><text x="618" y="195" class="c b">shown</text></g>
+<rect x="668" y="134" width="8" height="96" rx="4" fill="#0f1b2d" stroke="#2b4566"/>
+<rect x="668" y="221.96" width="8" height="8.04" rx="3" fill="#4ee0bc" class="an gR"/>
+<g transform="translate(388 200)"><path d="M-4 2H54l22.4-14H18.4z" fill="#4ee0bc" fill-opacity=".22" stroke="#4ee0bc" stroke-width="2" filter="url(#gw)" class="an bm"/>
+<use href="#pl" class="an cp" fill="#4ee0bc" fill-opacity=".9" stroke="#aefce8"/></g>
+<text x="382" y="258" class="c">Keeps the series in RAM, computes 1 slice</text>
+<g class="an fK"><circle cx="389" cy="271.5" r="7" fill="#4ee0bc"/><path d="M385.5 271.5l2.5 2.6 4.6-5" fill="none" stroke="#0e3438" stroke-width="1.9"/>
+<text x="404" y="276" class="c b" style="fill:#4ee0bc">Full resolution: no 3D texture cap,</text>
+<text x="404" y="292" class="c" style="fill:#aefce8">no lossy downsampling for MPR</text></g>
+<rect x="20" y="314" width="680" height="96" rx="12" fill="#16263d" stroke="#2b4566"/>
+<text x="36" y="336" class="c"><tspan class="b">GPU image textures</tspan><tspan class="s"> · measured 10-viewport CT/PET/fusion layout</tspan></text>
+<text x="36" y="362" font-size="14" class="b" style="fill:#f08060">5.x</text>
+<rect x="84" y="348" width="500" height="18" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
+<text x="36" y="392" font-size="14" class="b" style="fill:#4ee0bc">6.0</text>
+<rect x="84" y="378" width="500" height="18" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
+<rect x="84" y="348" width="500" height="18" rx="5" fill="url(#g5)" class="an b5"/>
+<rect x="84" y="378" width="44.55" height="18" rx="5" fill="url(#g6)" class="an b6"/>
+<text x="594" y="362" font-size="14" class="b an v5" style="fill:#f08060">335.6 MiB</text>
+<text x="138.55" y="392" class="an v6"><tspan font-size="14" class="b" style="fill:#4ee0bc">29.9 MiB</tspan><tspan dx="10" font-size="12" class="s">only the deep 400 mm PET MIP slab keeps a 3D texture</tspan></text>
+</svg>

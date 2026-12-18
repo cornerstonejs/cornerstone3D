@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="410" viewBox="0 0 660 410" role="img" aria-labelledby="dg4d-title dg4d-desc">
+<title id="dg4d-title">4D dimension groups: 5.x shared volume vs 6.0 per-viewport state</title>
+<desc id="dg4d-desc">Two viewports show group 10 of one 4D series, and the user steps Viewport B to group 20. In 5.x only volume viewports handled 4D series and the dimension group belonged to the shared volume, so Viewport A was forced to group 20 too and the two phases could not be compared side by side; every step re-uploaded the whole 3D texture, 60 slices or 240 KiB, so five changes uploaded 300 planes. In 6.0 each planar viewport keeps its own dimensionGroupNumber in its view state: Viewport A stays pinned on group 10 while Viewport B shows group 20, and each step uploads one 4 KiB slice as a 2D texture, 60 times less.</desc>
+<style>
+text{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;fill:#edf4ff}
+.t{font-size:20px}.h{font-size:16px}.l{font-size:14px}.b{font-weight:700}.n{font-weight:400}.sb{font-weight:600}.m{text-anchor:middle}
+.s{fill:#9cb4d2}.co{fill:#f08060}.cl{fill:#f5a48c}.mi{fill:#4ee0bc}.cy{fill:#5acce6}.hl{fill:#aefce8}
+.a{animation-duration:8s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
+.in20{animation-name:in20}.out20{animation-name:out20}.in6{animation-name:in6}.out6{animation-name:out6}
+.in24{animation-name:in24}.out24{animation-name:out24}.in32{animation-name:in32}.out32{animation-name:out32}
+.in30{animation-name:in30}.in36{animation-name:in36}.in47{animation-name:in47}.in54{animation-name:in54}
+.fA{animation-name:fA}.fl{animation-name:fl}.fly{animation-name:fly}.jo{animation-name:jo}.lk{animation-name:lk}.lr{animation-name:lr}
+.cur{animation-name:cur}.rp{animation-name:rp}.h5A{animation-name:h5A}.c5A{animation-name:c5A}
+.h5B{animation-name:h5B}.c5B{animation-name:c5B}.h6B{animation-name:h6B}.c6B{animation-name:c6B}
+.bar5{animation-name:bar5;animation-timing-function:cubic-bezier(.2,.7,.3,1)}
+@keyframes in20{0%,20%{opacity:0}22.5%,94%{opacity:1}100%{opacity:0}}
+@keyframes out20{0%,20%{opacity:1}22.5%,94%{opacity:0}100%{opacity:1}}
+@keyframes in6{0%,19%{opacity:0}27%,94%{opacity:1}100%{opacity:0}}
+@keyframes out6{0%,19%{opacity:1}27%,94%{opacity:0}100%{opacity:1}}
+@keyframes in24{0%,25%{opacity:0}29%,94%{opacity:1}100%{opacity:0}}
+@keyframes out24{0%,25%{opacity:1}29%,94%{opacity:0}100%{opacity:1}}
+@keyframes in32{0%,32%{opacity:0}33.5%,94%{opacity:1}100%{opacity:0}}
+@keyframes out32{0%,32%{opacity:1}33.5%,94%{opacity:0}100%{opacity:1}}
+@keyframes in30{0%,30%{opacity:0}34%,94%{opacity:1}100%{opacity:0}}
+@keyframes in36{0%,36%{opacity:0}40%,94%{opacity:1}100%{opacity:0}}
+@keyframes in47{0%,46%{opacity:0}50%,94%{opacity:1}100%{opacity:0}}
+@keyframes in54{0%,54%{opacity:0}58%,94%{opacity:1}100%{opacity:0}}
+@keyframes fA{0%,32%{opacity:0}33.5%{opacity:1}36%{opacity:.3}38.5%,94%{opacity:1}100%{opacity:0}}
+@keyframes fl{0%,45%{opacity:0}47%{opacity:1}50%{opacity:.3}53%,94%{opacity:1}100%{opacity:0}}
+@keyframes fly{0%,41%{opacity:0;transform:translateY(-16px) scale(.7)}46%{opacity:1;transform:scale(1.12)}48%,94%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes bar5{0%,46%{transform:scaleX(0)}56%,94%{transform:none}100%{transform:scaleX(0)}}
+@keyframes h5B{0%,20%{transform:scale(1.25)}22%,94%{transform:none}100%{transform:scale(1.25)}}
+@keyframes c5B{0%,20%{transform:scale(2)}22%,94%{transform:none}100%{transform:scale(2)}}
+@keyframes h5A{0%,32%{transform:scale(1.25)}33.5%,94%{transform:none}100%{transform:scale(1.25)}}
+@keyframes c5A{0%,32%{transform:scale(2)}33.5%,94%{transform:none}100%{transform:scale(2)}}
+@keyframes h6B{0%,19%{transform:scale(1.25)}27%,94%{transform:none}100%{transform:scale(1.25)}}
+@keyframes c6B{0%,19%{transform:scale(2)}27%,94%{transform:none}100%{transform:scale(2)}}
+@keyframes jo{0%,32%,38%,100%{transform:none}33%{transform:translateX(-4px)}34.5%{transform:translateX(4px)}36%{transform:translateX(-2px)}}
+@keyframes lk{0%,24%,29%,33%,100%{transform:none}26.5%,31%{transform:scale(1.35)}}
+@keyframes lr{0%,24%{opacity:0;transform:scale(.6)}25%{opacity:.9}32%,100%{opacity:0;transform:scale(2.4)}}
+@keyframes cur{0%,6%{opacity:0;transform:translate(30px,40px)}9%{opacity:1}15%,19%,28%{opacity:1;transform:none}17%{transform:scale(.82)}33%,100%{opacity:0;transform:translate(14px,20px)}}
+@keyframes rp{0%,16.5%{opacity:0;transform:scale(.3)}17.5%{opacity:.9}24%,100%{opacity:0;transform:scale(1.9)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<defs>
+<filter id="gw" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<g id="ct">
+<rect width="128" height="88" rx="6" fill="#060b13" stroke="#2b4566" stroke-width="1.5"/>
+<ellipse cx="64" cy="46" rx="52" ry="35" fill="#4b5668" stroke="#6e7b8f" stroke-width="2"/>
+<ellipse cx="36" cy="44" rx="17" ry="24" fill="#0c131e"/>
+<ellipse cx="93" cy="46" rx="15" ry="21" fill="#0c131e"/>
+<circle cx="50" cy="67" r="5" fill="#c9d3e0"/>
+<circle cx="64" cy="72" r="7" fill="#e3e9f1"/>
+</g>
+<g id="p10"><rect width="128" height="24" rx="12" fill="#1e3352" stroke="#3d5f88"/><text x="64" y="17" class="m b">Group 10</text></g>
+<g id="chip"><path d="M-4 14h4M-4 26h4M-4 38h4M-4 50h4M48 14h4M48 26h4M48 38h4M48 50h4" stroke="#3d5f88" stroke-width="2"/><rect width="48" height="68" rx="7" fill="#0f1b2d" stroke="#3d5f88" stroke-width="1.5"/><text x="24" y="60" class="m b s">GPU</text></g>
+</defs>
+<rect x="1" y="1" width="658" height="408" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+<text x="22" y="34" class="t b">4D dimension groups: shared vs per viewport</text>
+<text x="22" y="54" class="s">Both viewports show group 10 of one 4D series. The user steps Viewport B to group 20.</text>
+
+<g>
+<rect x="14" y="66" width="308" height="328" rx="12" fill="#16263d" stroke="#2b4566"/>
+<text x="27" y="90" class="h b"><tspan class="co">5.x</tspan> · Shared volume</text>
+<text x="27" y="108" class="s">Volume viewports only · one shared group</text>
+<text x="27" y="130" class="sb">Viewport A</text>
+<text x="181" y="130" class="sb">Viewport B</text>
+<g class="a jo">
+<use href="#ct" x="27" y="137"/>
+<g transform="translate(97 175)"><circle r="16" fill="#8b97aa" class="a h5A"/><circle r="7" fill="#f3f7fc" class="a c5A"/></g>
+<rect x="27" y="137" width="128" height="88" rx="6" fill="none" stroke="#f08060" stroke-width="2.5" filter="url(#gw)" class="a fA"/>
+</g>
+<use href="#ct" x="181" y="137"/>
+<g transform="translate(251 175)"><circle r="16" fill="#8b97aa" class="a h5B"/><circle r="7" fill="#f3f7fc" class="a c5B"/></g>
+<rect x="181" y="137" width="128" height="88" rx="6" fill="none" stroke="#f08060" stroke-width="2.5" filter="url(#gw)" class="a in20"/>
+<g transform="translate(168 181)">
+<circle r="9" fill="none" stroke="#f08060" stroke-width="2" opacity="0" class="a lr"/>
+<g fill="none" stroke="#f08060" stroke-width="2.2" class="a lk"><rect x="-10" y="-4.5" width="12" height="9" rx="4.5"/><rect x="-2" y="-4.5" width="12" height="9" rx="4.5"/></g>
+</g>
+<use href="#p10" x="27" y="232" opacity="0" class="a out32"/>
+<g class="a in32"><rect x="27" y="232" width="128" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/><text x="91" y="249" class="m b co">Forced: Group 20</text></g>
+<use href="#p10" x="181" y="232" opacity="0" class="a out20"/>
+<g class="a in20"><rect x="181" y="232" width="128" height="24" rx="12" fill="#2e1c22" stroke="#c95d44"/><text x="245" y="249" class="m b co">Group 20</text></g>
+<g class="a in36"><path d="M35 266l8 14H27z" fill="#f08060"/><path d="M35 270.5v4.5" stroke="#2e1c22" stroke-width="1.8"/><circle cx="35" cy="277.3" r="1" fill="#2e1c22"/>
+<text x="48" y="279" class="b co">Cannot compare phases<tspan class="n s"> · A follows B</tspan></text></g>
+<rect x="27" y="290" width="282" height="92" rx="9" fill="#122036" stroke="#2b4566"/>
+<use href="#chip" x="39" y="302"/>
+<rect x="39" y="302" width="48" height="68" rx="7" fill="none" stroke="#f08060" stroke-width="2" filter="url(#gw)" class="a fl"/>
+<g transform="translate(63 328)"><g class="a fly">
+<path d="M-15-6h22v20h-22z" fill="#7b4237"/><path d="M7-6l9-7v20l-9 7z" fill="#5a3130"/><path d="M-15-6l9-7h22l-9 7z" fill="#b0654c"/>
+<path d="M-15-1h22M-15 4h22M-15 9h22M7-1l9-7M7 4l9-7M7 9l9-7" stroke="#f08060" stroke-width=".8"/>
+<path d="M-15-6h22v20h-22zM7-6l9-7v20l-9 7M-15-6l9-7h22" fill="none" stroke="#f5a48c" stroke-width="1.2" stroke-linejoin="round"/>
+</g></g>
+<text x="101" y="311" class="s">Per step: whole 3D texture</text>
+<text x="101" y="329" class="l b co a in47">60 slices · 240 KiB</text>
+<rect x="101" y="337" width="192" height="10" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
+<g transform="translate(101 337)"><rect width="192" height="10" rx="5" fill="#f08060" class="a bar5"/></g>
+<text x="101" y="366" class="cl a in54">5 changes: 300 planes</text>
+<g transform="translate(262 190)"><circle r="10" fill="none" stroke="#edf4ff" stroke-width="2" opacity="0" class="a rp"/><path d="M0 0v17l4.6-4.2 3.1 7 3-1.3-3.1-6.8h6.2z" fill="#edf4ff" stroke="#0f1b2d" stroke-width="1.3" stroke-linejoin="round" opacity="0" class="a cur"/></g>
+</g>
+
+<g transform="translate(324 0)">
+<rect x="14" y="66" width="308" height="328" rx="12" fill="#16263d" stroke="#2b4566"/>
+<text x="27" y="90" class="h b"><tspan class="mi">6.0</tspan> · Per-viewport state</text>
+<text x="27" y="108" class="s">Each planar viewport has its own group</text>
+<text x="27" y="130" class="sb">Viewport A</text>
+<text x="181" y="130" class="sb">Viewport B</text>
+<use href="#ct" x="27" y="137"/>
+<g transform="translate(97 175)"><circle r="20" fill="#8b97aa"/><circle r="14" fill="#f3f7fc"/></g>
+<rect x="27" y="137" width="128" height="88" rx="6" fill="none" stroke="#5acce6" stroke-width="2.5" filter="url(#gw)" class="a in24"/>
+<use href="#ct" x="181" y="137"/>
+<g transform="translate(251 175)"><circle r="16" fill="#8b97aa" class="a h6B"/><circle r="7" fill="#f3f7fc" class="a c6B"/></g>
+<rect x="181" y="137" width="128" height="88" rx="6" fill="none" stroke="#4ee0bc" stroke-width="2.5" filter="url(#gw)" class="a in6"/>
+<use href="#p10" x="27" y="232" opacity="0" class="a out24"/>
+<g class="a in24"><rect x="27" y="232" width="128" height="24" rx="12" fill="#0d2c3d" stroke="#5acce6"/><text x="91" y="249" class="m b cy">Pinned: Group 10</text></g>
+<use href="#p10" x="181" y="232" opacity="0" class="a out6"/>
+<g class="a in6"><rect x="181" y="232" width="128" height="24" rx="12" fill="#0e3438" stroke="#3cc6a9"/><text x="245" y="249" class="m b mi">Group 20</text></g>
+<g class="a in30"><circle cx="35" cy="274.5" r="7" fill="#4ee0bc"/><path d="M31.5 274.5l2.5 2.6 4.6-5" fill="none" stroke="#0e3438" stroke-width="1.9"/>
+<text x="48" y="279" class="b mi">Side-by-side comparison works</text></g>
+<rect x="27" y="290" width="282" height="92" rx="9" fill="#122036" stroke="#2b4566"/>
+<use href="#chip" x="39" y="302"/>
+<rect x="39" y="302" width="48" height="68" rx="7" fill="none" stroke="#4ee0bc" stroke-width="2" filter="url(#gw)" class="a fl"/>
+<g transform="translate(63 331)"><g class="a fly">
+<path d="M-15 3h22v3h-22zM7 3l9-7v3l-9 7z" fill="#2aa88c"/>
+<path d="M-15 3l9-7h22l-9 7z" fill="#4ee0bc" stroke="#aefce8" stroke-width="1.2" stroke-linejoin="round" filter="url(#gw)"/>
+</g></g>
+<text x="101" y="311" class="s">Per step: one 2D texture</text>
+<text x="101" y="329" class="l b mi a in47">1 slice · 4 KiB</text>
+<rect x="101" y="337" width="192" height="10" rx="5" fill="#0f1b2d" stroke="#2b4566"/>
+<rect x="101" y="337" width="3.2" height="10" rx="1.6" fill="#4ee0bc" filter="url(#gw)" class="a in47"/>
+<text x="101" y="366" class="hl a in54">60× less GPU upload per step</text>
+<g transform="translate(262 190)"><circle r="10" fill="none" stroke="#edf4ff" stroke-width="2" opacity="0" class="a rp"/><path d="M0 0v17l4.6-4.2 3.1 7 3-1.3-3.1-6.8h6.2z" fill="#edf4ff" stroke="#0f1b2d" stroke-width="1.3" stroke-linejoin="round" opacity="0" class="a cur"/></g>
+</g>
+</svg>

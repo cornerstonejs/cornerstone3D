@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="444" viewBox="0 0 680 444" role="img" aria-labelledby="mm-title mm-desc">
+  <title id="mm-title">Measurements and masks: fragmented rules in 5.x, one viewport scope in 6.0</title>
+  <desc id="mm-desc">Two cards show the same CT, PET and CT + PET viewports, which share one frame of reference. In 5.x a Length drawn on the CT also appears on the PET, because a volume viewport shows every annotation in the frame of reference, while a stack viewport shows annotations only for its current image. A labelmap made on the CT stays on the CT until it is added by hand to each viewport id, labelmaps have separate stack and volume forms, contours draw only when a tool group has a contour tool, and annotations and segments use separate APIs for style, color and visibility. In 6.0 a finding is added once and each viewport's scope decides where it appears: the Length follows its display set, so it shows on the CT and the CT + PET but not on the PET; a segmentation (labelmap, contour or surface) follows its frame of reference, so it shows on all three viewports with or without a tool group; one object API sets color, visibility and locking for annotations and segmentations alike.</desc>
+  <defs>
+    <radialGradient id="hot">
+      <stop offset="0" stop-color="#fff0c0"/>
+      <stop offset=".35" stop-color="#ffa050"/>
+      <stop offset=".7" stop-color="#e07830" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#e07830" stop-opacity="0"/>
+    </radialGradient>
+    <g id="ct">
+      <rect width="94" height="78" rx="6" fill="#05090f" stroke="#2b4566"/>
+      <ellipse cx="47" cy="44" rx="37" ry="24" fill="#58636f" stroke="#909caa" stroke-width="1.5"/>
+      <ellipse cx="31" cy="41" rx="10" ry="13" fill="#0b1016"/>
+      <ellipse cx="63" cy="41" rx="10" ry="13" fill="#0b1016"/>
+      <circle cx="64" cy="37" r="3.5" fill="#8f9aa6"/>
+      <circle cx="47" cy="59" r="4.5" fill="#e6ebf0"/>
+    </g>
+    <g id="pet">
+      <rect width="94" height="78" rx="6" fill="#05090f" stroke="#2b4566"/>
+      <ellipse cx="47" cy="44" rx="37" ry="24" fill="#1d120b" stroke="#4a2a14"/>
+      <ellipse cx="47" cy="41" rx="6" ry="8" fill="#7a3a14" opacity=".55"/>
+      <circle cx="64" cy="37" r="11" fill="url(#hot)"/>
+    </g>
+    <g id="fu">
+      <use href="#ct"/>
+      <ellipse cx="47" cy="44" rx="37" ry="24" fill="#e07830" opacity=".12"/>
+      <ellipse cx="47" cy="41" rx="6" ry="8" fill="#e07830" opacity=".25"/>
+      <circle cx="64" cy="37" r="11" fill="url(#hot)" opacity=".85"/>
+    </g>
+    <g id="rl" fill="#ffe49a">
+      <path d="M55 44L72 30" stroke="#ffe49a" stroke-width="2"/>
+      <circle cx="55" cy="44" r="2.3"/>
+      <circle cx="72" cy="30" r="2.3"/>
+    </g>
+    <path id="mk" d="M55.5 37.5c-.5-5.5 3.5-9 8.5-9s9 3.5 8.5 9-4 8.5-9 8.5-7.5-3-8-8.5z" fill="#26d08a" fill-opacity=".45" stroke="#7af2b3" stroke-width="1.5"/>
+    <g id="plus" fill="none" stroke="#f08060" stroke-width="1.5">
+      <rect x="76.5" y="59.5" width="14" height="14" rx="3" stroke-dasharray="3 2"/>
+      <path d="M83.5 63v7M80 66.5h7"/>
+    </g>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; fill: #edf4ff; }
+    .t { font-size: 20px; font-weight: 700; }
+    .h { font-size: 15px; font-weight: 700; }
+    .l { font-size: 13px; font-weight: 600; }
+    .s { font-size: 12.5px; fill: #9cb4d2; }
+    .g { font-size: 12.5px; font-weight: 700; }
+    .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; fill: #aefce8; }
+    .c { text-anchor: middle; }
+    .o { fill: #f08060; }
+    .k { fill: #aefce8; }
+    .n { fill: #4ee0bc; }
+    .a { animation-duration: 8s; animation-iteration-count: infinite; animation-timing-function: ease-out; }
+    .dr, .lk { stroke-dasharray: 1; }
+    .dr { animation-name: dr; }
+    .lk { animation-name: lk; }
+    .r0 { animation-name: r0; }
+    .r1 { animation-name: r1; }
+    .p1 { animation-name: p1; }
+    .m0 { animation-name: m0; }
+    .m1 { animation-name: m1; }
+    .m2 { animation-name: m2; }
+    .b { animation-name: b; }
+    .g2 { animation-name: g2; }
+    .g3 { animation-name: g3; }
+    .q1 { animation-name: q1; }
+    .q2 { animation-name: q2; }
+    .q3 { animation-name: q3; }
+    .fb { transform-box: fill-box; transform-origin: center; }
+    .pu { animation: pu 1.4s ease-out infinite; }
+    @keyframes dr { 0%, 5% { stroke-dashoffset: 1; opacity: 1; } 13%, 96% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+    @keyframes lk { 0%, 15% { stroke-dashoffset: 1; opacity: 1; } 21%, 96% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+    @keyframes r0 { 0%, 11% { opacity: 0; } 14%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes r1 { 0%, 16% { opacity: 0; } 20%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes p1 { 0%, 20% { opacity: 0; } 24%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes m0 { 0%, 31% { opacity: 0; } 35%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes m1 { 0%, 38% { opacity: 0; } 42%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes m2 { 0%, 42% { opacity: 0; } 46%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes b { 0%, 45% { opacity: 0; } 49%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes g2 { 0%, 50% { opacity: 0; } 54%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes g3 { 0%, 55% { opacity: 0; } 59%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes q1 { 0%, 17% { opacity: 0; transform: scale(.5); } 20% { opacity: 1; } 31%, 100% { opacity: 0; transform: scale(1.8); } }
+    @keyframes q2 { 0%, 39% { opacity: 0; transform: scale(.5); } 42% { opacity: 1; } 53%, 100% { opacity: 0; transform: scale(1.8); } }
+    @keyframes q3 { 0%, 43% { opacity: 0; transform: scale(.5); } 46% { opacity: 1; } 57%, 100% { opacity: 0; transform: scale(1.8); } }
+    @keyframes pu { 0% { opacity: .9; transform: scale(.7); } 100% { opacity: 0; transform: scale(1.6); } }
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+    }
+  </style>
+
+  <rect x="1" y="1" width="678" height="442" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+  <text class="t c" x="340" y="31">Measurements and masks: 5.x rules vs 6.0 scope</text>
+  <text class="s c" x="340" y="50">CT, PET and CT + PET share one frame of reference</text>
+
+  <rect x="12" y="60" width="322" height="370" rx="12" fill="#16263d" stroke="#2b4566"/>
+  <rect x="346" y="60" width="322" height="370" rx="12" fill="#16263d" stroke="#2b4566"/>
+  <rect x="24" y="70" width="40" height="22" rx="11" fill="#2e1c22" stroke="#c95d44"/>
+  <text class="g c o" x="44" y="85.5">5.x</text>
+  <text class="h" x="74" y="86">Fragmented rules</text>
+  <rect x="358" y="70" width="40" height="22" rx="11" fill="#0e3438" stroke="#3cc6a9"/>
+  <text class="g c n" x="378" y="85.5">6.0</text>
+  <text class="h" x="408" y="86">Unified scope</text>
+
+  <!-- the same three viewports on both sides -->
+  <g id="cols" class="l c">
+    <text x="71" y="110">CT</text>
+    <text x="173" y="110">PET</text>
+    <text x="275" y="110">CT + PET</text>
+    <use href="#ct" x="24" y="116"/>
+    <use href="#pet" x="126" y="116"/>
+    <use href="#fu" x="228" y="116"/>
+  </g>
+  <use href="#cols" x="334"/>
+  <g id="rule" stroke="#2b4566"><path d="M24 230H322"/></g>
+  <use href="#rule" x="334"/>
+
+  <!-- 5.x: Length leaks to PET; labelmap stays on CT -->
+  <g transform="translate(24 116)">
+    <use class="a m0" href="#mk"/>
+    <path class="a dr" d="M55 44L72 30" pathLength="1" stroke="#ffe49a" stroke-width="2"/>
+    <g class="a r0" fill="#ffe49a"><circle cx="55" cy="44" r="2.3"/><circle cx="72" cy="30" r="2.3"/></g>
+  </g>
+  <path class="a lk" d="M90 113Q114 90 138 111" pathLength="1" fill="none" stroke="#f08060" stroke-width="2"/>
+  <path class="a p1" d="M140.5 114L133.6 113.4L137.6 107.6Z" fill="#f08060"/>
+  <g transform="translate(126 116)">
+    <use class="a r1" href="#rl"/>
+    <g class="a p1">
+      <circle class="pu fb" cx="63.5" cy="37" r="14" fill="none" stroke="#f08060" stroke-width="2" opacity=".7"/>
+      <rect x="2" y="4" width="90" height="18" rx="9" fill="#2e1c22" stroke="#c95d44"/>
+      <text class="g c o" x="47" y="17.4">Leaks to PET</text>
+    </g>
+    <use class="a m1" href="#plus"/>
+  </g>
+  <g transform="translate(228 116)">
+    <use class="a r1" href="#rl"/>
+    <use class="a m1" href="#plus"/>
+  </g>
+  <g class="a b">
+    <path d="M173 194v8M275 194v8" stroke="#c95d44" stroke-width="1.5"/>
+    <rect x="126" y="202" width="196" height="22" rx="11" fill="#2e1c22" stroke="#c95d44"/>
+    <path d="M144 208.5v9M139.5 213h9" stroke="#f08060" stroke-width="1.8"/>
+    <text class="g o" x="155" y="217.5">Manual add per viewport</text>
+  </g>
+
+  <!-- 5.x rules -->
+  <g class="a p1">
+    <path d="M26 252L38 240" stroke="#ffe49a" stroke-width="2"/>
+    <circle cx="26" cy="252" r="2" fill="#ffe49a"/><circle cx="38" cy="240" r="2" fill="#ffe49a"/>
+    <rect x="48" y="236" width="150" height="20" rx="10" fill="#2e1c22" stroke="#c95d44"/>
+    <text class="g o" x="57" y="250.5">Stack ≠ Volume rules</text>
+    <text class="s" x="48" y="272">Volume viewport: whole frame of reference</text>
+    <text class="s" x="48" y="288">Stack viewport: current image only</text>
+  </g>
+  <g class="a g2">
+    <path d="M25 310c0-4 3-7 7-7s7 3 7 7-3 7-7 7-7-3-7-7z" fill="#26d08a" fill-opacity=".45" stroke="#7af2b3" stroke-width="1.5"/>
+    <rect x="48" y="300" width="186" height="20" rx="10" fill="#2e1c22" stroke="#c95d44"/>
+    <text class="g o" x="57" y="314.5">Manual per-viewport wiring</text>
+    <text class="s" x="48" y="336">Separate stack and volume labelmaps</text>
+    <circle cx="32" cy="358" r="7" fill="none" stroke="#7af2b3" stroke-width="1.8"/>
+    <rect x="48" y="348" width="174" height="20" rx="10" fill="#2e1c22" stroke="#c95d44" stroke-dasharray="4 3"/>
+    <text class="g o" x="57" y="362.5">Contours need tool group</text>
+  </g>
+  <g class="a g3">
+    <path d="M24 388q8-8 16 0q-8 8-16 0z" fill="none" stroke="#9cb4d2" stroke-width="1.6"/>
+    <circle cx="32" cy="388" r="2.6" fill="#9cb4d2"/>
+    <rect x="48" y="378" width="106" height="20" rx="10" fill="#2e1c22" stroke="#c95d44"/>
+    <text class="g o" x="57" y="392.5">Separate APIs</text>
+    <text class="s" x="48" y="414">Annotation vs segment color and visibility</text>
+  </g>
+
+  <!-- 6.0: Length follows its display set; segmentation follows its frame of reference -->
+  <g transform="translate(358 116)">
+    <use class="a m0" href="#mk"/>
+    <path class="a dr" d="M55 44L72 30" pathLength="1" stroke="#ffe49a" stroke-width="2"/>
+    <g class="a r0" fill="#ffe49a"><circle cx="55" cy="44" r="2.3"/><circle cx="72" cy="30" r="2.3"/></g>
+  </g>
+  <g transform="translate(460 116)">
+    <use class="a m1" href="#mk"/>
+    <circle class="a q2 fb" cx="64" cy="37.5" r="13" fill="none" stroke="#aefce8" stroke-width="2" opacity="0"/>
+  </g>
+  <g transform="translate(562 116)">
+    <use class="a m2" href="#mk"/>
+    <use class="a r1" href="#rl"/>
+    <circle class="a q1 fb" cx="63.5" cy="37" r="13" fill="none" stroke="#ffe49a" stroke-width="2" opacity="0"/>
+    <circle class="a q3 fb" cx="64" cy="37.5" r="13" fill="none" stroke="#aefce8" stroke-width="2" opacity="0"/>
+  </g>
+  <g class="a b">
+    <path d="M405 194v8M507 194v8M609 194v8" stroke="#3cc6a9" stroke-width="1.5"/>
+    <rect x="388" y="202" width="240" height="22" rx="11" fill="#0e3438" stroke="#3cc6a9"/>
+    <path d="M400 213c0-3.5 2.6-6 6-6s6 2.5 6 6-2.6 6-6 6-6-2.5-6-6z" fill="#26d08a" fill-opacity=".55" stroke="#7af2b3" stroke-width="1.4"/>
+    <text class="g k" x="419" y="217.5">Added once, shown in all three</text>
+  </g>
+
+  <!-- 6.0 rules -->
+  <g class="a p1">
+    <path d="M360 252L372 240" stroke="#ffe49a" stroke-width="2"/>
+    <circle cx="360" cy="252" r="2" fill="#ffe49a"/><circle cx="372" cy="240" r="2" fill="#ffe49a"/>
+    <rect x="382" y="236" width="158" height="20" rx="10" fill="#0e3438" stroke="#3cc6a9"/>
+    <text class="m" x="391" y="250.5">displaySet: 'same'</text>
+    <text class="s" x="382" y="272">Length follows its display set:</text>
+    <text class="s" x="382" y="288">CT and CT + PET, not PET</text>
+  </g>
+  <g class="a g2">
+    <path d="M359 310c0-4 3-7 7-7s7 3 7 7-3 7-7 7-7-3-7-7z" fill="#26d08a" fill-opacity=".45" stroke="#7af2b3" stroke-width="1.5"/>
+    <rect x="382" y="300" width="172" height="20" rx="10" fill="#0e3438" stroke="#3cc6a9"/>
+    <text class="g k" x="391" y="314.5">Same frame of reference</text>
+    <text class="s" x="382" y="336">Labelmap · Contour · Surface: all three</text>
+    <circle cx="366" cy="358" r="7" fill="none" stroke="#7af2b3" stroke-width="1.8"/>
+    <rect x="382" y="348" width="150" height="20" rx="10" fill="#0e3438" stroke="#3cc6a9"/>
+    <text class="g k" x="391" y="362.5">No tool group needed</text>
+  </g>
+  <g class="a g3">
+    <path d="M358 388q8-8 16 0q-8 8-16 0z" fill="none" stroke="#5acce6" stroke-width="1.6"/>
+    <circle cx="366" cy="388" r="2.6" fill="#5acce6"/>
+    <rect x="382" y="378" width="116" height="20" rx="10" fill="#0e3438" stroke="#3cc6a9"/>
+    <text class="g k" x="391" y="392.5">One object API</text>
+    <text class="s" x="382" y="414">Color, visibility, locking for both</text>
+  </g>
+</svg>

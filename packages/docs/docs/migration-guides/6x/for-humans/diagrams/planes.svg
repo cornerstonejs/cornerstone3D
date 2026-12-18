@@ -1,32 +1,170 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 308" width="624" height="308" role="img" aria-labelledby="planes-title planes-desc">
-  <title id="planes-title">Two planes in one viewport</title>
-  <desc id="planes-desc">In 5.x an application replaced a stack viewport with a volume viewport to go from the acquisition plane to a reformat. In 6.0 one planar viewport shows both and keeps the point of interest.</desc>
-  <rect width="624" height="308" rx="18" fill="#101e33"/>
-  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#ecf5ff" font-size="22" font-weight="600">
-    <defs>
-      <g id="acquired" fill="none" stroke-linejoin="round">
-        <path d="M0 23 47 0 96 23V80L47 104 0 80Z M0 23 47 47 96 23 M47 47V104 M47 0V59 M0 80 47 58 96 80" stroke="#748eb0" stroke-width="2"/>
-        <path d="M0 51 47 29 96 51 47 75Z" fill="#267495" stroke="#78d9ff" stroke-width="3"/>
-        <circle cx="47.5" cy="52" r="6" fill="#fff"/>
-      </g>
-      <g id="side" fill="none" stroke-linejoin="round">
-        <path d="M0 23 47 0 96 23V80L47 104 0 80Z M0 23 47 47 96 23 M47 47V104 M47 0V59 M0 80 47 58 96 80" stroke="#748eb0" stroke-width="2"/>
-        <path d="M24 12 72 35V91L24 68Z" fill="#167669" stroke="#61dfca" stroke-width="3"/>
-        <circle cx="47.5" cy="52" r="6" fill="#fff"/>
-      </g>
-    </defs>
-    <text x="156" y="37">Acquisition</text>
-    <text x="459" y="37">Reformat</text>
-    <use href="#acquired" x="108" y="54"/>
-    <use href="#side" x="411" y="54"/>
-    <path d="M263 106H357M345 94 357 106 345 118" fill="none" stroke="#b2c8e7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="47" y="209" fill="#bed1e9">5.x</text>
-    <rect x="94" y="176" width="218" height="49" rx="9" fill="#263d5c"/>
-    <rect x="328" y="176" width="274" height="49" rx="9" fill="#263d5c"/>
-    <text x="203" y="209">Stack viewport</text>
-    <text x="465" y="209">Volume viewport</text>
-    <text x="47" y="272" fill="#83f3d4">6.0</text>
-    <rect x="94" y="239" width="508" height="49" rx="9" fill="#134e4e" stroke="#52cbb3" stroke-width="2"/>
-    <text x="348" y="272" fill="#c3ffed">One planar viewport</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420" role="img" aria-labelledby="planes-title planes-desc">
+  <title id="planes-title">Planar imaging: two viewports in 5.x, one in 6.0</title>
+  <desc id="planes-desc">In Cornerstone3D 5.x a Stack viewport draws acquired images one at a time with a 2D texture and shows only the acquisition plane, while a Volume viewport uploads the whole series as a 3D texture to show reformats (axial, sagittal, coronal, oblique). Moving from the acquisition plane to a reformat meant replacing the viewport object with convertStackToVolumeViewport, so code holding the old viewport had to rebind. In 6.0 one planar viewport shows the acquisition plane or any reformat in place, using 2D slice textures by default: the same viewport object, the same tools and the same display sets; only the plane changes. The animation switches the plane between acquisition and a sagittal reformat around a fixed point of interest.</desc>
+  <defs>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; fill: #edf4ff; }
+    .t { font-size: 20px; font-weight: 700; }
+    .h { font-size: 15px; font-weight: 700; }
+    .v { font-size: 14px; font-weight: 600; }
+    .l { font-size: 13px; }
+    .s { font-size: 12.5px; fill: #9cb4d2; }
+    .x { font-size: 12px; fill: #9cb4d2; }
+    .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; fill: #f08060; }
+    .c { text-anchor: middle; }
+    .b { font-weight: 700; }
+    .k { fill: #aefce8; }
+    .o { fill: #f08060; }
+    .n { fill: #4ee0bc; }
+    .wr { fill: #f08060; }
+    .rm { display: none; }
+    .pv { transform-box: view-box; transform-origin: 360px 176px; }
+    .fb { transform-box: fill-box; transform-origin: center; }
+    .a { animation-duration: 7s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+    .pa { animation-name: pa; }
+    .pb { animation-name: pb; }
+    .hA { animation-name: hA; }
+    .hB { animation-name: hB; }
+    .stk { animation-name: stk; }
+    .vol { animation-name: vol; }
+    .vr { animation-name: vs; }
+    .rep { animation-name: rep; }
+    .pop { animation-name: pop; }
+    .wr.a { animation-name: wr; }
+    .th { animation-name: th; }
+    .ring { transform-box: fill-box; transform-origin: center; animation: ring 3.5s ease-out infinite; }
+    @keyframes pa { 0%, 40% { opacity: 1; transform: scale(1); } 50%, 90% { opacity: 0; transform: scale(.84); } 100% { opacity: 1; transform: scale(1); } }
+    @keyframes pb { 0%, 40% { opacity: 0; transform: scale(.84); } 50%, 90% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(.84); } }
+    @keyframes hA { 0%, 40% { opacity: 1; } 50%, 90% { opacity: .45; } 100% { opacity: 1; } }
+    @keyframes hB { 0%, 40% { opacity: .45; } 50%, 90% { opacity: 1; } 100% { opacity: .45; } }
+    @keyframes stk { 0%, 40% { opacity: 1; transform: translate(0, 0); } 50%, 90% { opacity: .35; transform: translate(-5px, -4px); } 100% { opacity: 1; transform: translate(0, 0); } }
+    @keyframes vol { 0%, 40% { opacity: .4; } 50%, 90% { opacity: 1; } 100% { opacity: .4; } }
+    @keyframes vs { 0%, 40% { stroke: #2b4566; } 50%, 90% { stroke: #f08060; } 100% { stroke: #2b4566; } }
+    @keyframes rep { 0%, 38% { opacity: .28; } 43% { opacity: 1; } 46% { opacity: .45; } 50%, 88% { opacity: 1; } 96%, 100% { opacity: .28; } }
+    @keyframes pop { 0%, 44%, 58%, 100% { transform: scale(1); } 51% { transform: scale(1.14); } }
+    @keyframes wr { 0%, 40% { fill: #9cb4d2; } 50%, 90% { fill: #f08060; } 100% { fill: #9cb4d2; } }
+    @keyframes th { 0%, 40% { transform: translateY(0); fill: #5acce6; stroke: #5acce6; } 50%, 90% { transform: translateY(28px); fill: #4ee0bc; stroke: #4ee0bc; } 100% { transform: translateY(0); fill: #5acce6; stroke: #5acce6; } }
+    @keyframes ring { 0% { opacity: .7; transform: scale(.6); } 100% { opacity: 0; transform: scale(1.7); } }
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; }
+      .th { display: none; }
+      .rm { display: inline; }
+    }
+  </style>
+
+  <rect x="1" y="1" width="718" height="418" rx="16" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+  <text class="t c" x="360" y="37">Planar imaging: two viewports in 5.x, one in 6.0</text>
+
+  <!-- 5.x: two separate viewports -->
+  <rect x="16" y="54" width="250" height="350" rx="12" fill="#16263d" stroke="#2b4566"/>
+  <rect x="26" y="64" width="36" height="20" rx="10" fill="#2e1c22" stroke="#c95d44"/>
+  <text class="x b c o" x="44" y="78">5.x</text>
+  <text class="h" x="70" y="78">Two separate viewports</text>
+
+  <g class="stk a">
+    <rect x="26" y="94" width="230" height="88" rx="10" fill="#1a2c45" stroke="#8ea8c9" stroke-width="1.5"/>
+    <text class="v" x="40" y="118">Stack viewport</text>
+    <rect x="40" y="128" width="76" height="20" rx="10" fill="#1f3350" stroke="#8ea8c9"/>
+    <text class="x c" x="78" y="142" style="fill:#d6e4f5">2D texture</text>
+    <text class="x" x="124" y="142">one image at a time</text>
+    <rect x="40" y="157" width="10" height="10" rx="2" fill="#5acce6"/>
+    <text class="s" x="56" y="166">acquisition plane only</text>
   </g>
+
+  <g class="rep a">
+    <path d="M141 184V206M141 226V243" stroke="#f08060" stroke-width="2" stroke-dasharray="4 3"/>
+    <path d="M135.5 242L141 249L146.5 242Z" fill="#f08060"/>
+    <text class="x b o" x="152" y="199">replace viewport</text>
+    <rect x="32" y="206" width="218" height="20" rx="6" fill="#2e1c22" stroke="#c95d44"/>
+    <text class="m c" x="141" y="220">convertStackToVolumeViewport</text>
+  </g>
+
+  <g class="vol a">
+    <rect class="vr a" x="26" y="250" width="230" height="88" rx="10" fill="#1a2c45" stroke="#f08060" stroke-width="1.5"/>
+    <text class="v" x="40" y="274">Volume viewport</text>
+    <g class="pop fb a">
+      <rect x="40" y="284" width="80" height="20" rx="10" fill="#2e1c22" stroke="#c95d44"/>
+      <text class="x c o" x="80" y="298">3D texture</text>
+    </g>
+    <text class="x" x="128" y="298">whole series</text>
+    <rect x="40" y="313" width="10" height="10" rx="2" fill="#4ee0bc"/>
+    <text class="s" x="56" y="322">reformats</text>
+  </g>
+
+  <path class="wr a" d="M33 351L40 364H26Z"/>
+  <path d="M33 355.5V359.5M33 361.4V361.6" stroke="#0f1b2d" stroke-width="1.6" stroke-linecap="round"/>
+  <text class="s wr a" x="46" y="362">Code holding the old viewport</text>
+  <text class="s wr a" x="46" y="380">object must rebind</text>
+
+  <!-- shared plane view -->
+  <rect x="278" y="54" width="164" height="350" rx="12" fill="#16263d" stroke="#2b4566"/>
+  <text class="h c" x="360" y="78">Plane shown</text>
+  <g fill="none" stroke-linejoin="round">
+    <path d="M288 244L336 208H432M336 208V108" stroke="#8ea8c9" stroke-opacity=".45" stroke-dasharray="3 3"/>
+    <path d="M288 231.5H384L432 195.5M288 219H384L432 183M288 206.5H384L432 170.5M288 181.5H384L432 145.5M288 169H384L432 133M288 156.5H384L432 120.5" stroke="#8ea8c9" stroke-opacity=".26"/>
+    <g class="pa pv a">
+      <polygon points="288,194 384,194 432,158 336,158" stroke="#5acce6" stroke-width="3" opacity=".55" filter="url(#glow)"/>
+      <polygon points="288,194 384,194 432,158 336,158" fill="#5acce6" fill-opacity=".26" stroke="#5acce6" stroke-width="1.6"/>
+    </g>
+    <g class="pb pv a">
+      <polygon points="336,244 384,208 384,108 336,144" stroke="#4ee0bc" stroke-width="3" opacity=".55" filter="url(#glow)"/>
+      <polygon points="336,244 384,208 384,108 336,144" fill="#4ee0bc" fill-opacity=".26" stroke="#4ee0bc" stroke-width="1.6"/>
+    </g>
+    <path class="rm" d="M336 194L384 158" stroke="#edf4ff" stroke-opacity=".7" stroke-width="1.2"/>
+    <path d="M288 244H384V144H288ZM288 144L336 108H432L384 144M384 244L432 208V108" stroke="#8ea8c9" stroke-width="1.5"/>
+  </g>
+  <circle class="ring" cx="360" cy="176" r="8" fill="none" stroke="#edf4ff" stroke-width="1.5" opacity=".5"/>
+  <circle cx="360" cy="176" r="4.5" fill="#edf4ff" stroke="#0f1b2d" stroke-width="1.5"/>
+
+  <g class="hA a">
+    <rect x="294" y="269" width="12" height="12" rx="3" fill="#5acce6"/>
+    <text class="l" x="312" y="280">Acquisition</text>
+  </g>
+  <g class="hB a">
+    <rect x="294" y="293" width="12" height="12" rx="3" fill="#4ee0bc"/>
+    <text class="l" x="312" y="304">Reformat (Sagittal)</text>
+  </g>
+  <circle cx="300" cy="332" r="6" fill="none" stroke="#edf4ff" stroke-opacity=".5" stroke-width="1.2"/>
+  <circle cx="300" cy="332" r="3.2" fill="#edf4ff"/>
+  <text class="s" x="312" y="336">point of interest</text>
+  <text class="x c" x="360" y="380">same series in both</text>
+
+  <!-- 6.0: one planar viewport -->
+  <rect x="454" y="54" width="250" height="350" rx="12" fill="#16263d" stroke="#2b4566"/>
+  <rect x="464" y="64" width="36" height="20" rx="10" fill="#0e3438" stroke="#3cc6a9"/>
+  <text class="x b c n" x="482" y="78">6.0</text>
+  <text class="h" x="508" y="78">One planar viewport</text>
+
+  <rect x="464" y="94" width="230" height="288" rx="10" fill="none" stroke="#3cc6a9" stroke-width="4" opacity=".22" filter="url(#glow)"/>
+  <rect x="464" y="94" width="230" height="288" rx="10" fill="#0e3438" stroke="#3cc6a9" stroke-width="1.5"/>
+  <text class="v" x="478" y="118">Planar viewport</text>
+  <rect x="478" y="128" width="120" height="20" rx="10" fill="#0b2a2e" stroke="#3cc6a9"/>
+  <text class="x c k" x="538" y="142">2D slice textures</text>
+  <text class="x" x="606" y="142">by default</text>
+
+  <text class="x" x="478" y="172">Plane, switched in place</text>
+  <rect x="478" y="180" width="202" height="60" rx="10" fill="#0a2629" stroke="#1f5f58"/>
+  <rect class="th a" x="482" y="184" width="194" height="24" rx="7" fill="#5acce6" fill-opacity=".16" stroke="#5acce6" stroke-opacity=".8"/>
+  <rect class="rm" x="482" y="184" width="194" height="24" rx="7" fill="#5acce6" fill-opacity=".14" stroke="#5acce6" stroke-opacity=".8"/>
+  <rect class="rm" x="482" y="212" width="194" height="24" rx="7" fill="#4ee0bc" fill-opacity=".14" stroke="#4ee0bc" stroke-opacity=".8"/>
+  <g class="hA a">
+    <rect x="494" y="190" width="12" height="12" rx="3" fill="#5acce6"/>
+    <text class="l" x="514" y="201">Acquisition</text>
+  </g>
+  <g class="hB a">
+    <rect x="494" y="218" width="12" height="12" rx="3" fill="#4ee0bc"/>
+    <text class="l" x="514" y="229">Reformat (Sagittal)</text>
+  </g>
+  <text class="x" x="478" y="262">Any reformat: axial, sagittal,</text>
+  <text class="x" x="478" y="278">coronal or oblique</text>
+
+  <path d="M478 294H680" stroke="#1f5f58"/>
+  <path d="M479 312.5l3.5 3.5 7-7.5M479 334.5l3.5 3.5 7-7.5M479 356.5l3.5 3.5 7-7.5" fill="none" stroke="#4ee0bc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="s k" x="498" y="318">same viewport object</text>
+  <text class="s k" x="498" y="340">same tools</text>
+  <text class="s k" x="498" y="362">same display sets</text>
 </svg>

@@ -1,95 +1,152 @@
 ---
 id: index
 title: For humans
-summary: What held Cornerstone back before 6.0, with a link from each limit to the page that explains the decision 6.0 made about it.
+summary: The structural limits in Cornerstone 5.x—viewport split, 3D textures, mobile GPUs, 4D locking, fragmented finding rules, and slow PolySeg conversions—that 6.0 was built to remove.
 ---
 
 # What held Cornerstone back before 6.0
 
-Cornerstone 6.0 breaks the 5.x API on purpose. Each break answers a limit
-that viewers met in 5.x and earlier. This page names those limits. The pages
-after it take one decision at a time and explain why it was made.
+Cornerstone 6.0 breaks the 5.x API on purpose. Every breaking change answers a
+real limit that clinical viewers and the Cornerstone community ran into in 5.x
+and earlier. Start here to see those limits side by side; the pages that follow
+walk through each 6.0 decision one at a time.
 
-## Two kinds of viewport
+## Two kinds of viewport for one purpose
 
-A 5.x viewer chose between a **stack viewport**, which showed the acquired
-images one at a time, and a **volume viewport**, which showed a plane cut
-through a volume. They loaded data differently: a stack viewport took a list
-of image ids, a volume viewport a volume built from them. To show another
-plane in a stack viewport, the application converted it into a volume
-viewport (`utilities.convertStackToVolumeViewport`), and the code that held
-the old viewport had to find the new one.
+In 5.x, displaying 2D slices of a series was split across two incompatible
+viewport classes, each backed by a different GPU texture model:
 
-See [Display sets](./1-display-sets.md) and
-[Planar viewport](./2-planar-viewport.md).
+- **Stack viewport (2D texture):** loaded a list of image ids and drew one
+  acquired image at a time. It stayed light on GPU memory, but could only show
+  the acquisition plane—no axial, sagittal, coronal, or oblique reformats.
+- **Volume viewport (3D texture):** built a volume and uploaded the **entire
+  series** to the GPU as one giant 3D texture just to draw a single slice.
+- **Disruptive viewport conversion:** switching from an acquired stack to a
+  reformat meant replacing the stack viewport with a volume viewport
+  (`utilities.convertStackToVolumeViewport`), forcing application code holding
+  the old viewport to find and rebind the new one.
+- **GPU memory exhaustion and 3D texture size caps:** keeping full series as 3D
+  textures consumed huge GPU memory—in a measured 10-viewport CT/PET/fusion
+  layout, 5.x image textures took **335.6 MiB** (vs. **29.9 MiB** in 6.0). Any
+  series larger than the GPU's 3D texture limit could not render in MPR at full
+  resolution: 5.x either failed or fell back to lossy downsampling that altered
+  the pixels on screen.
 
-## Measurements and masks split by viewport kind
+![Schematic comparing 5.x Stack (2D texture) and Volume (3D texture) viewports—which required replacing the viewport to switch planes—against 6.0's single Planar viewport, which renders both acquisition and reformats in place using 2D slice textures by default.](./diagrams/planes.svg)
 
-Whether a measurement appeared depended on the kind of viewport. A stack
-viewport showed the annotations of the image on screen. A volume viewport
-showed any annotation of the same frame of reference that lay in its slice.
+![Animated comparison of GPU memory: 5.x uploads the entire series as a 3D texture (335.6 MiB in a 10-viewport PET/CT layout) and hits GPU 3D texture limits, while 6.0 computes the active slice in CPU memory and uploads a 2D texture (29.9 MiB in the same layout) with no downsampling.](./diagrams/texture-3d-memory.svg)
 
-Masks had a stack form, a list of label images, and a volume form, with
-helpers to convert between the two (`convertStackToVolumeLabelmap`,
-`convertVolumeToStackLabelmap`). To show a mask, the application added it to
-each viewport with `addSegmentationRepresentations(viewportId, …)`, and set
-the color and visibility of a segment per viewport id. Annotations had other
-functions for the same jobs. Nothing in a viewport said which findings it
-should show, so a layout that compares a current and a prior study, or two
-readers, had no place to state that rule. On screen, the boundary of a
-labelmap showed the steps of its voxels.
-
-See [Viewport scope](./5-scope.md),
-[One API for annotations and segmentations](./6-annotations-and-segmentations.md),
-[Measurements and statistics](./7-measurements.md) and
-[Smooth edges](./8-smooth-edges.md).
-
-## Memory and the size of a 3D texture
-
-To show one slice, a volume viewport uploaded the whole series to the GPU as
-one 3D texture. In a measured layout of ten viewports with CT, PET and fusion,
-the image textures took **335.6 MiB**. A series larger than the 3D texture
-size of the GPU could not be shown in MPR as acquired: 5.x could only fit it
-with lossy downsampling, which changes the pixels the reader sees.
-
-See [Planar viewport](./2-planar-viewport.md) and
-[Dimension groups and memory](./3-dimension-groups.md).
+Reported by the community:
+[#1045](https://github.com/cornerstonejs/cornerstone3D/issues/1045),
+[#399](https://github.com/cornerstonejs/cornerstone3D/issues/399),
+[#453](https://github.com/cornerstonejs/cornerstone3D/issues/453),
+[#846](https://github.com/cornerstonejs/cornerstone3D/issues/846),
+[#2469](https://github.com/cornerstonejs/cornerstone3D/issues/2469),
+[#2530](https://github.com/cornerstonejs/cornerstone3D/issues/2530),
+[#510](https://github.com/cornerstonejs/cornerstone3D/issues/510).
 
 ## Phones and tablets
 
-Phones and tablets have less GPU memory, and some report limits they do not
-keep. Some Android devices report a 3D texture size of 2048 or more but draw
-only 256 values per axis, so a volume can turn into a gray image or the page
-can lose its WebGL context. iOS stops a tab that runs out of GPU memory, without
-an event. 5.x could detect these failures and downsample volumes, but MPR
-still needed a 3D texture of the whole series.
+Phones and tablets have tight GPU memory budgets, and mobile drivers frequently
+misreport what they support:
 
-See [Planar viewport](./2-planar-viewport.md).
+- Some Android GPUs advertise 3D texture sizes of 2048 or more yet only render
+  256 values per axis, turning volumes into a blank gray canvas or triggering
+  WebGL context loss.
+- iOS silently kills or reloads a browser tab that runs out of GPU memory,
+  without firing any JavaScript event.
+- Missing linear filtering for floating-point textures caused blank, dark, or
+  inconsistent images across iOS and Android devices.
+
+Even with failure detection and downsampling in 5.x, MPR still depended on
+uploading a full-series 3D texture. 6.0 solves mobile and tablet rendering by
+drawing planar slices from 2D textures, handling float-texture filtering limits
+automatically, and falling back to 2D canvas when WebGL is unavailable.
+
+![Animated comparison of phones and tablets: in 5.x, uploading a full 3D texture hits Android 256-axis limits (gray canvas / context loss) or iOS GPU memory limits (tab killed); in 6.0, 2D slice textures render smoothly on iOS and Android.](./diagrams/mobile-gpu-limits.svg)
+
+Reported by the community:
+[#1133](https://github.com/cornerstonejs/cornerstone3D/issues/1133),
+[#2031](https://github.com/cornerstonejs/cornerstone3D/issues/2031),
+[#2242](https://github.com/cornerstonejs/cornerstone3D/issues/2242),
+[#2468](https://github.com/cornerstonejs/cornerstone3D/issues/2468),
+[#2089](https://github.com/cornerstonejs/cornerstone3D/issues/2089),
+[#2538](https://github.com/cornerstonejs/cornerstone3D/issues/2538),
+[#1466](https://github.com/cornerstonejs/cornerstone3D/issues/1466).
 
 ## 4D and dimension groups
 
-Only volume viewports handled 4D series, and the dimension group belonged to
-the volume. Changing it in one viewport changed every viewport of that volume,
-so two viewports could not compare two dimension groups of one series. Each
-change also rewrote the whole 3D texture: in a measured 4D viewport, five
-changes uploaded 300 planes to show one slice.
+In 5.x, only volume viewports handled 4D series, and the active dimension group
+belonged to the shared volume rather than each viewport:
 
-See [Dimension groups and memory](./3-dimension-groups.md).
+- Stepping one viewport to another time point or phase moved every other
+  viewport displaying that volume, making side-by-side comparison impossible.
+- Every dimension group change rewrote the entire 3D texture on the GPU: in a
+  measured 4D viewport, five steps uploaded **300 planes** (**240 KiB** per
+  change) just to update one **4 KiB** slice.
 
-## The camera
+In 6.0, each viewport chooses its own dimension group independently and uploads
+only the single visible slice.
 
-Navigation went through a 3D camera: position, focal point, view up,
-parallel scale. For a 2D image many cameras give the same picture. Beside the
-camera, a view reference described the slice and a view presentation the
-zoom and pan: three overlapping ways to read and set one view.
+![Animated comparison of 4D dimension groups: in 5.x, moving Viewport B from group 10 to 20 forces Viewport A to jump too and re-uploads all 60 slices (240 KiB); in 6.0, Viewport A stays on group 10 while Viewport B steps to group 20, uploading only 1 slice (4 KiB).](./diagrams/dimension-groups-4d.svg)
 
-See [Camera and view state](./4-view-state.md).
+Reported by the community:
+[#3074](https://github.com/cornerstonejs/cornerstone3D/issues/3074),
+[#452](https://github.com/cornerstonejs/cornerstone3D/issues/452),
+[#555](https://github.com/cornerstonejs/cornerstone3D/issues/555).
 
-## PolySeg
+## Fragmented rules for measurements and masks
 
-Conversions between contours, labelmaps and surfaces ran in ICR's PolySeg
-package, `@icr/polyseg-wasm` 0.4.0, a WebAssembly build kept outside
-Cornerstone. In a recorded comparison on an Apple M4 Max, turning one body
-outline into a surface took **2.4 seconds**.
+In 5.x, annotations, labelmaps, contours, and surfaces each followed different
+visibility rules and incompatible APIs:
 
-See [PolySeg optimizations](./9-polyseg.md).
+- **Viewport-dependent visibility:** stack viewports showed annotations only for
+  the image on screen, whereas volume viewports showed every annotation in the
+  frame of reference—even across different series.
+- **Two mask formats and manual wiring:** labelmaps split into separate stack
+  and volume forms that required explicit conversion, and every segmentation had
+  to be added manually to each viewport id.
+- **Separate APIs and tool-bound contours:** annotations and segments used
+  different functions for color, visibility, and locking; contours did not draw
+  at all unless a tool group attached a contour tool.
+- **No viewport scope and stepped boundaries:** workflows comparing current vs.
+  prior studies or multiple readers had no place to express display rules, and
+  labelmap boundaries always rendered as jagged voxel staircases.
+
+![Animated comparison of measurement and mask rules: in 5.x, annotations follow mismatched stack vs. volume rules, labelmaps need manual per-viewport wiring, and contours depend on tool groups; in 6.0, one viewport scope and one object API route measurements by display set and segmentations by frame of reference automatically.](./diagrams/measurements-masks-split.svg)
+
+Reported by the community:
+[#569](https://github.com/cornerstonejs/cornerstone3D/issues/569),
+[#963](https://github.com/cornerstonejs/cornerstone3D/issues/963),
+[#1351](https://github.com/cornerstonejs/cornerstone3D/issues/1351),
+[#2003](https://github.com/cornerstonejs/cornerstone3D/issues/2003),
+[#2030](https://github.com/cornerstonejs/cornerstone3D/issues/2030),
+[#3119](https://github.com/cornerstonejs/cornerstone3D/issues/3119).
+
+## Slow segmentation conversions with PolySeg
+
+Converting between contours, labelmaps, and surfaces in 5.x ran inside the
+external `@icr/polyseg-wasm` 0.4.0 package and was too slow and memory-heavy for
+interactive reading:
+
+- Turning one 482-contour body outline into a surface took **2.44 s**; turning
+  it into a labelmap took **5.78 s** via mesh or **13.6 s** filled in the
+  worker.
+- Converting a 512³ labelmap volume to a surface left **1,229.75 MiB** of
+  WebAssembly memory allocated, causing out-of-memory failures on multi-segment
+  studies.
+
+With ICR's approval, PolySeg now lives inside Cornerstone as
+`@cornerstonejs/polyseg-wasm`. The same body-outline conversions now finish in
+**37–77 ms**, an updated cross-plane contour cut drops from **56 ms** to
+**3.2 ms**, and 512³ WebAssembly memory drops to **16 MiB**—making live
+cross-plane contour cuts and near-instant 3D surfaces practical during clinical
+review.
+
+![Side-by-side animated before-and-after PolySeg benchmark: 5.x (@icr/polyseg-wasm 0.4.0) stalls for 2.44 s to 13.6 s and uses 1,229.75 MiB WASM memory, blocking interactive preview; 6.0 (@cornerstonejs/polyseg-wasm) completes the same conversions in 37 to 77 ms (3.2 ms per contour edit cut) using 16 MiB WASM memory.](./diagrams/polyseg-before-after.svg)
+
+Reported by the community:
+[#2330](https://github.com/cornerstonejs/cornerstone3D/issues/2330),
+[#2577](https://github.com/cornerstonejs/cornerstone3D/issues/2577),
+[#2874](https://github.com/cornerstonejs/cornerstone3D/issues/2874),
+[#2078](https://github.com/cornerstonejs/cornerstone3D/issues/2078).
