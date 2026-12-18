@@ -21,6 +21,7 @@ button { font-size: 15px; padding: 8px 14px; margin: 4px 8px 4px 0; border-radiu
 button.rc-secondary { background: #fff; color: #2f5fb3; }
 button:disabled { opacity: 0.5; cursor: default; }
 .rc-small { font-size: 13px; color: #555f69; }
+.rc-note, #rc-summary { overflow-wrap: anywhere; }
 .rc-status { font-size: 14px; padding: 6px 0; color: #33393f; min-height: 20px; }
 .rc-grid { display: grid; gap: 4px; grid-template-columns: repeat(var(--rc-columns), minmax(0, 1fr)); grid-template-rows: repeat(var(--rc-rows), minmax(0, 1fr)); height: calc(100vh - 150px); min-height: 360px; }
 .rc-pane { position: relative; background: #000; min-height: 0; min-width: 0; overflow: hidden; }

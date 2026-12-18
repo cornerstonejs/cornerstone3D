@@ -268,6 +268,47 @@ export function describeDevice(info: DeviceInfo): string {
   return `${model}${browser}, ${gpu}, ${info.screen.width}x${info.screen.height} at ${info.screen.devicePixelRatio}x`;
 }
 
+const UNKNOWN_BROWSER = 'an unknown browser';
+
+/**
+ * A short tag of the device for a file name, such as `macos-chrome-147`,
+ * `iphone-safari-18` or, where Chromium names the phone, `pixel-7-chrome-131`.
+ */
+export function deviceTag(info?: DeviceInfo): string {
+  if (!info) {
+    return 'unknown-device';
+  }
+
+  const model = info.userAgentData?.model;
+  const browser = describeBrowser(info.userAgent);
+  const words = [
+    typeof model === 'string' && model ? model : systemOf(info),
+    browser === UNKNOWN_BROWSER ? 'browser' : browser.replace(' on iOS', ''),
+  ].join(' ');
+
+  return words
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40);
+}
+
+/** The system from the user agent string; an iPad asks for desktop pages. */
+function systemOf(info: DeviceInfo): string {
+  const systems: Array<[RegExp, string]> = [
+    [/iPhone/, 'iphone'],
+    [/iPad/, 'ipad'],
+    [/Android/, 'android'],
+    [/CrOS/, 'chromeos'],
+    [/Windows/, 'windows'],
+    [/Macintosh/, info.touchPoints > 1 ? 'ipad' : 'macos'],
+    [/Linux/, 'linux'],
+  ];
+  const system = systems.find(([pattern]) => pattern.test(info.userAgent));
+
+  return system ? system[1] : 'device';
+}
+
 /** The browser and its major version from the user agent string. */
 export function describeBrowser(userAgent: string): string {
   const patterns: Array<[RegExp, string]> = [
@@ -287,5 +328,5 @@ export function describeBrowser(userAgent: string): string {
     }
   }
 
-  return 'an unknown browser';
+  return UNKNOWN_BROWSER;
 }

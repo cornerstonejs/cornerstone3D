@@ -10,6 +10,7 @@ import {
   describeDevice,
   prefersLightRun,
 } from './deviceInfo';
+import { clearPictures } from './pictures';
 import type { RunState } from './protocol';
 import {
   clearRun,
@@ -27,12 +28,14 @@ import {
 import type { Report } from './report';
 import {
   buildReport,
-  downloadReport,
   isResult,
   issueUrl,
   mailtoUrl,
   optionWords,
   planWords,
+  readReportFile,
+  reportZip,
+  saveFile,
   scenarioLine,
   summaryText,
 } from './report';
@@ -186,7 +189,11 @@ export async function runCheckPage(): Promise<void> {
   reportText.style.whiteSpace = 'pre-wrap';
   const downloadButton = element('button', {
     id: 'rc-download',
-    textContent: 'Download the report',
+    textContent: 'Download the report (zip)',
+  });
+  const downloadNote = element('p', {
+    id: 'rc-download-note',
+    className: 'rc-small rc-note',
   });
   const copyButton = element('button', {
     className: 'rc-secondary',
@@ -206,7 +213,7 @@ export async function runCheckPage(): Promise<void> {
     element('p', {
       className: 'rc-small',
       textContent:
-        'The report is a JSON file with the facts above, the result and timings of each test, and small pictures of the panes (public test data only). It holds the name of your GPU and your browser, which can tell devices apart. Nothing is sent by this page: download the file and attach it to an email or an issue. The links below fill in the summary; the file has to be attached by hand.',
+        'The report is one zip file: a summary to read, the facts above with the result and timings of each test, and a picture of every pane as drawn and as expected (public test data only). It holds the name of your GPU and your browser, which can tell devices apart. Nothing is sent by this page: download the zip and attach it to an email or a GitHub issue. The links below fill in the summary; the zip has to be attached by hand.',
     }),
     downloadButton,
     copyButton,
@@ -214,12 +221,13 @@ export async function runCheckPage(): Promise<void> {
     mailLink,
     element('span', { textContent: ' | ' }),
     issueLink,
+    downloadNote,
     reportText
   );
   const compareInput = element('input', {
     type: 'file',
     multiple: true,
-    accept: '.json,application/json',
+    accept: '.zip,application/zip,.json,application/json',
   });
   const compareOutput = element('div', { className: 'rc-compare' });
   const compareBox = element(
@@ -229,7 +237,7 @@ export async function runCheckPage(): Promise<void> {
     element('p', {
       className: 'rc-small',
       textContent:
-        'Open two or more reports to see them side by side, for example the report of a user next to the report of a machine that renders.',
+        'Open two or more reports (their zip files, or the JSON files of older reports) to see them side by side, for example the report of a user next to the report of a machine that renders.',
     }),
     compareInput,
     compareOutput
@@ -301,6 +309,8 @@ export async function runCheckPage(): Promise<void> {
         options: optionsChosen(),
         picked: [],
       };
+      // Only the current run can be downloaded: earlier pictures go.
+      void clearPictures(run.runId);
     }
 
     run.options = optionsChosen();
@@ -358,7 +368,9 @@ export async function runCheckPage(): Promise<void> {
       );
     }
 
+    void clearPictures();
     run = undefined;
+    downloadNote.replaceChildren();
     refresh();
   };
 
@@ -368,11 +380,47 @@ export async function runCheckPage(): Promise<void> {
       : undefined;
   }
 
-  downloadButton.onclick = () => {
+  let makingZip = false;
+  let zipUrl: string | undefined;
+
+  downloadButton.onclick = async () => {
     const report = currentReport();
 
-    if (report) {
-      downloadReport(report);
+    if (!report || makingZip) {
+      return;
+    }
+
+    makingZip = true;
+    downloadButton.disabled = true;
+    downloadNote.textContent = 'Making the zip...';
+
+    try {
+      const zip = await reportZip(report);
+      const megabytes = (zip.blob.size / 1e6).toFixed(1);
+      const missing = zip.missing ? `, ${zip.missing} missing` : '';
+
+      if (zipUrl) {
+        URL.revokeObjectURL(zipUrl);
+      }
+
+      zipUrl = saveFile(zip.blob, zip.name);
+      // A browser that blocks the download still lets the user click this.
+      const link = element('a', {
+        href: zipUrl,
+        download: zip.name,
+        textContent: zip.name,
+      });
+
+      downloadNote.replaceChildren(
+        'Saved ',
+        link,
+        ` (${megabytes} MB, ${zip.pictures} pictures${missing}). Attach this zip to your email or issue. If it is not in your downloads, click its name.`
+      );
+    } catch (error) {
+      downloadNote.textContent = `The zip could not be made: ${(error as Error)?.message ?? error}`;
+    } finally {
+      makingZip = false;
+      refresh();
     }
   };
   copyButton.onclick = async () => {
@@ -456,9 +504,8 @@ export async function runCheckPage(): Promise<void> {
 
     const hasResults = !!report?.scenarios.some(isResult);
 
-    [downloadButton, copyButton].forEach((button) => {
-      button.disabled = !hasResults;
-    });
+    downloadButton.disabled = !hasResults || makingZip;
+    copyButton.disabled = !hasResults;
 
     if (report && hasResults) {
       reportText.textContent = summaryText(report);
@@ -537,21 +584,27 @@ async function showComparison(
   output: HTMLElement
 ): Promise<void> {
   const reports: Report[] = [];
+  const leftOut: string[] = [];
 
   for (const file of Array.from(input.files ?? [])) {
-    try {
-      const parsed = JSON.parse(await file.text());
+    const report = await readReportFile(file);
 
-      if (parsed?.kind === 'cornerstone-rendering-check') {
-        reports.push(parsed);
-      }
-    } catch {
-      // A file that is not a report is left out.
+    if (report) {
+      reports.push(report);
+    } else {
+      leftOut.push(file.name);
     }
   }
 
+  const leftOutNote = element('p', {
+    className: 'rc-small rc-note',
+    textContent: leftOut.length
+      ? `Left out, no rendering check report found in: ${leftOut.join(', ')}.`
+      : '',
+  });
+
   if (!reports.length) {
-    output.textContent = 'None of these files is a rendering check report.';
+    output.replaceChildren(leftOutNote);
     return;
   }
 
@@ -693,5 +746,5 @@ async function showComparison(
     })
   );
 
-  output.replaceChildren(table);
+  output.replaceChildren(table, leftOutNote);
 }

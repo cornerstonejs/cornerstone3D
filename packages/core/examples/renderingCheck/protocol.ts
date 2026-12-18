@@ -108,7 +108,7 @@ export function emptyResult(
   url = ''
 ): ScenarioResult {
   return {
-    schema: 1,
+    schema: 2,
     runId,
     scenarioId,
     title,

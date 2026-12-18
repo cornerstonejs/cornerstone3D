@@ -47,7 +47,12 @@ export const WEAK_CORRELATION = 0.6;
 const MIN_LABELMAP_DICE = 0.5;
 /** A pixel with this much colour (max minus min channel) shows a label. */
 const LABEL_CHROMA = 24;
+/** The long edge of a pane's pictures in the report, in pixels. */
 const THUMBNAIL_EDGE = 200;
+/** PNG keeps every grey level that the pane showed. */
+const PICTURE_TYPE = 'image/png';
+/** The quality of a lossy picture type (JPEG, WebP); PNG ignores it. */
+const PICTURE_QUALITY = 0.75;
 
 type Sampler = {
   /** Continuous voxel index of a world point. */
@@ -238,7 +243,7 @@ function readCanvas(canvas: HTMLCanvasElement): {
   };
 }
 
-/** A JPEG of a canvas, at most THUMBNAIL_EDGE pixels on its long edge. */
+/** A picture of a canvas, at most THUMBNAIL_EDGE pixels on its long edge. */
 function thumbnailOf(source: HTMLCanvasElement, smooth = true): string {
   const scale = Math.min(
     1,
@@ -251,7 +256,7 @@ function thumbnailOf(source: HTMLCanvasElement, smooth = true): string {
   context.imageSmoothingEnabled = smooth;
   context.drawImage(source, 0, 0, canvas.width, canvas.height);
 
-  return canvas.toDataURL('image/jpeg', 0.75);
+  return canvas.toDataURL(PICTURE_TYPE, PICTURE_QUALITY);
 }
 
 /** Statistics of the whole canvas that need no reference. */
@@ -295,7 +300,7 @@ const round = (value: number | undefined, digits = 3) =>
  * Checks the picture of one pane against the picture computed on the CPU.
  *
  * @param reference - the pane, its layers and their looks
- * @param withThumbnails - adds a JPEG of the pane and of the reference
+ * @param withThumbnails - adds a picture of the pane and of the reference
  */
 export function checkPicture(
   reference: PaneReference,
@@ -598,7 +603,7 @@ function anyLabelAlongRay(
   return false;
 }
 
-/** A JPEG of the expected picture at the size of the pane's thumbnail. */
+/** The expected picture at the size of the pane's thumbnail. */
 function expectedThumbnail(
   probes: Probe[],
   columns: number,

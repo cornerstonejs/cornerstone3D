@@ -29,6 +29,7 @@ import {
 } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import type { PaneReference, ReferenceLayer } from './pictureCheck';
 import { checkPicture } from './pictureCheck';
+import { storePictures } from './pictures';
 import {
   emptyResult,
   getActive,
@@ -399,9 +400,11 @@ export async function runScenarioPage(
   document.removeEventListener('visibilitychange', onVisibility);
   clearInterval(heartbeat);
 
-  if (!saveResult(result)) {
-    // A full storage (thumbnails of many panes) keeps the result without them.
-    saveResult(withoutThumbnails(result));
+  const stored = await storePictures(result);
+
+  if (!saveResult(stored)) {
+    // Pictures that stayed in the result (no IndexedDB) can fill the storage.
+    saveResult(withoutThumbnails(stored));
   }
 
   setActive(undefined);

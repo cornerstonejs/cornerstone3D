@@ -1,8 +1,8 @@
 /**
  * The rendering check: a page that a user opens to find out whether
- * Cornerstone3D draws on their device, and sends back as a report. It needs
- * no server: the tests run in a second tab of this same page, and the
- * results come back through the storage of the browser.
+ * Cornerstone3D draws on their device; its report, one zip file, is what the
+ * user sends back. It needs no server: the tests run in a second tab of this
+ * same page, and the results come back through the storage of the browser.
  *
  * - `renderingCheck.html`: the check page, with the list of tests.
  * - `renderingCheck.html?scenario=ctMpr&run=...`: one test, run in its tab.

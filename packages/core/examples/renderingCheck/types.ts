@@ -1,6 +1,8 @@
 /**
  * The records of the rendering check. A report is JSON of these types; the
- * `schema` numbers let a later page read an older report.
+ * `schema` numbers let a later page read an older report. Schema 1 kept the
+ * pictures in the report as JPEG data URLs; schema 2 names PNG files of the
+ * report's zip.
  */
 
 /** How a scenario ended, decided by the page. */
@@ -57,10 +59,17 @@ export type PictureCheck = {
   /** The share of probe points outside the data that show the background. */
   backgroundMatch?: number;
   verdict: 'match' | 'weak' | 'mismatch' | 'blank' | 'flat' | 'noCanvas';
-  /** A short JPEG of the pane, as a data URL. */
+  /**
+   * A small PNG of the pane as drawn, as a data URL. Only in the test tab,
+   * or in a stored result where the browser refused IndexedDB.
+   */
   thumbnail?: string;
-  /** The picture computed on the CPU, as a data URL. */
+  /** The picture computed on the CPU, likewise. */
   expected?: string;
+  /** The PNG of the pane as drawn: its path in the report's zip. */
+  drawnFile?: string;
+  /** The PNG of the picture computed on the CPU: its path in the zip. */
+  expectedFile?: string;
   ms: number;
 };
 
@@ -105,7 +114,7 @@ export type PaneFidelity = {
 };
 
 export type ScenarioResult = {
-  schema: 1;
+  schema: 2;
   runId: string;
   scenarioId: string;
   title: string;
