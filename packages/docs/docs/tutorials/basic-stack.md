@@ -188,7 +188,7 @@ Learn more about:
 - [rendering engine](../concepts/cornerstone-core/renderingEngine.md)
 - [viewport](../concepts/cornerstone-core/viewports.md)
 
-For advanced usage of a planar viewport that shows a stack, please visit the <a href="https://www.cornerstonejs.org/live-examples/stackapi" target="_blank">Stack API</a> example page.
+For advanced usage of a planar viewport on its acquisition plane, please visit the <a href="/live-examples/stackAPI.html" target="_blank">Source image controls</a> example page.
 
 :::note Tip
 

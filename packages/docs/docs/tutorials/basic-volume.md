@@ -266,7 +266,7 @@ Learn more about:
 - [rendering engine](../concepts/cornerstone-core/renderingEngine.md)
 - [viewport](../concepts/cornerstone-core/viewports.md)
 
-For advanced usage of a planar viewport that shows a volume, please visit the <a href="/live-examples/volumeAPI.html" target="_blank">Volume API</a> example page.
+For advanced usage of a planar viewport that shows a reformat, please visit the <a href="/live-examples/volumeAPI.html" target="_blank">Reconstructed slice controls</a> example page.
 
 :::note Tip
 
