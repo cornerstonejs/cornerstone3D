@@ -1,11 +1,22 @@
-# On demand and advisory. A maintainer starts it for a reviewed PR revision
-# with a PR comment or from the Actions tab. Both run on the default branch,
-# so the mobile-smoke-pilot environment, which holds the BrowserStack
-# secrets, must allow that branch.
+# On demand and advisory. A user with write access starts it on a pull
+# request from this repository in one of four ways:
+# - adds the label `run mobile smoke` or `run mobile all` (the run removes it);
+# - submits a review whose body is `/run mobile smoke` or `/run mobile all`;
+# - posts that command as a comment, once this file is on the default branch;
+# - runs it from the Actions tab of the default branch.
+# A label or a review runs this file from the pull request itself, with the
+# ref refs/pull/<number>/merge. A comment or a manual run uses the default
+# branch. The device job takes the BrowserStack secrets from the
+# mobile-smoke-pilot environment, whose deployment branch rules must allow
+# these refs. A pull request from a fork never starts a run.
 name: Physical mobile rendering
 run-name: >-
-  Physical mobile rendering · PR #${{ github.event.issue.number || inputs.pr }} · ${{ github.actor }}
+  Physical mobile rendering · PR #${{ github.event.pull_request.number || github.event.issue.number || inputs.pr }} · ${{ github.actor }}
 on:
+  pull_request:
+    types: [labeled]
+  pull_request_review:
+    types: [submitted]
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -25,13 +36,47 @@ permissions:
 # No job here uses the cache, so none gets access to it.
 cache-mode: none
 jobs:
+  # A label starts one run. Removing it lets the next addition start another.
+  unlabel:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.label.name == 'run mobile smoke' || github.event.label.name == 'run mobile all')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Remove the label from the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: ${{ github.event.label.name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          name=$(jq -rn --arg label "$LABEL" '$label | @uri')
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels/${name}" --silent ||
+            echo '::notice::The label was already removed.'
+
+  # Every other label, review and comment skips the whole run here.
   revision:
     if: >-
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      (github.event_name != 'issue_comment' ||
-        (github.event.issue.pull_request && github.event.issue.state == 'open' &&
-         github.event.comment.user.type == 'User' &&
-         (github.event.comment.body == '/run mobile smoke' || github.event.comment.body == '/run mobile all')))
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.state == 'open' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.sender.type == 'User' &&
+        (github.event.label.name == 'run mobile smoke' || github.event.label.name == 'run mobile all')) ||
+      (github.event_name == 'pull_request_review' &&
+        github.event.pull_request.state == 'open' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.review.user.type == 'User' &&
+        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.review.author_association) &&
+        (github.event.review.body == '/run mobile smoke' || github.event.review.body == '/run mobile all')) ||
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+        (github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'issue_comment' &&
+            github.event.issue.pull_request && github.event.issue.state == 'open' &&
+            github.event.comment.user.type == 'User' &&
+            (github.event.comment.body == '/run mobile smoke' || github.event.comment.body == '/run mobile all'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -101,8 +146,10 @@ jobs:
       capture: ${{ steps.capture.outcome }}
     name: Devices at ${{ needs.revision.outputs.sha }}
     steps:
-      # The device runner comes only from the trusted default branch.
-      # Never check out the candidate here. Never install its dependencies.
+      # The device runner comes from the commit of this workflow file: the
+      # default branch for a comment, the pull request for a label or a
+      # review. Serve the candidate's build as static files. Never install
+      # dependencies here.
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           persist-credentials: false
@@ -145,9 +192,9 @@ jobs:
           retention-days: 3
           overwrite: true
 
-  # `/run mobile all` also runs Safari on iPhone and iPad simulators and
-  # Chrome on an Android emulator. Hosted runners draw these through emulated
-  # GPUs, so they are advisory: a failure shows on the job, not on the run.
+  # The `all` suite also runs Safari on iPhone and iPad simulators and Chrome
+  # on an Android emulator. They do not draw with a phone's GPU, so they are
+  # advisory: a failure shows on the job, not on the run.
   simulators:
     needs: [revision, build]
     if: needs.revision.outputs.suite == 'extended'

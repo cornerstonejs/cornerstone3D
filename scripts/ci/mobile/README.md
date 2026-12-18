@@ -80,51 +80,73 @@ runs only when a maintainer requests it. It builds the candidate, the 5.29.5
 baseline and the probe in a job without secrets. Its device job runs them on
 real phones on BrowserStack and uses the `mobile-smoke-pilot` environment,
 which holds `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY`. Keep them
-in that environment only. With required reviewers on the environment, each
-device job waits for approval. Verify the [Local binary](https://www.browserstack.com/docs/local-testing/binary-params)
+in that environment only. The environment's deployment branch rules must
+allow `refs/pull/*/merge` for label and review requests, and the default
+branch for comment and manual requests. The labels `run mobile smoke` and
+`run mobile all` must exist in the repository. With required reviewers on the
+environment, each device job waits for approval. Verify the [Local binary](https://www.browserstack.com/docs/local-testing/binary-params)
 checksum against the approved binary before changing its pinned digest.
 The tunnel permits only the HTTP test server on `bs-local.com:39625`.
 Keep `--force-local` off because it overrides the `--only` restriction.
 
-`/run mobile all` also runs Safari on iPhone 16 and iPad Pro 11-inch (M5)
-simulators and Chrome on an Android 36 emulator. Hosted runners draw these
-through emulated GPUs, so these jobs are advisory: a failure shows on the
-job but does not fail the run. The simulators use the newest installed iOS
-runtime unless `CS3D_IOS_VERSION` names one (for example `26-2`). The
-Android emulator draws WebGL with SwiftShader. Verify its renderer before
-accepting results.
+The `all` suite also runs Safari on iPhone 16 and iPad Pro 11-inch (M5)
+simulators and Chrome on an Android 36 emulator. They do not draw with a
+phone's GPU, so these jobs are advisory: a failure shows on the job but
+does not fail the run. The simulators use the newest installed iOS runtime
+unless `CS3D_IOS_VERSION` names one (for example `26-2`). The Android
+emulator draws WebGL with SwiftShader. Verify its renderer before accepting
+results.
 
 ## Request a device run
 
-Once the workflow and its scripts are on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment),
-a user with repository write access can post one command
-as a new comment on the PR’s **Conversation** tab. Put it alone in the
-comment. Edits and inline review comments do not start runs.
+A user with repository write access requests a run on a pull request from
+this repository. There are two suites:
 
-- `/run mobile smoke` runs the probe, automatic rendering, the synthetic
-  checks and the 5.29.5 baseline on iPhone 16, Pixel 9 and Galaxy S24.
-- `/run mobile all` runs the same plus explicit 2D, 3D and Canvas rendering
-  on those phones and on iPad Pro, Galaxy M32 and Pixel 6, and the
-  simulators and the emulator.
+- `smoke` runs the probe, automatic rendering, the synthetic checks and
+  the 5.29.5 baseline on iPhone 16, Pixel 9 and Galaxy S24.
+- `all` runs the same plus explicit 2D, 3D and Canvas rendering on those
+  phones and on iPad Pro, Galaxy M32 and Pixel 6, and the simulators and
+  the emulator.
 
-Both comments request the latest PR head when the revision job reads it.
-A push between the comment and that lookup can therefore change which
-commit the job builds. For a specific reviewed revision, use **Run workflow**
-on the default branch with the PR number and full SHA. The manual phone
-run refuses a SHA that no longer matches the PR head.
+Request one in any of these ways:
+
+- **Label:** add the label `run mobile smoke` or `run mobile all` to the
+  pull request. The run removes the label when it starts, so adding it
+  again requests another run. Users with triage access can add labels too,
+  so the run checks write access.
+- **Review:** submit a review, for example with **Comment**, whose body is
+  only `/run mobile smoke` or `/run mobile all`. The author must be an
+  owner, member or collaborator of the repository and have write access.
+- **Comment:** post the same command alone as a new comment on the PR's
+  **Conversation** tab. GitHub runs comment workflows only from the
+  [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment),
+  so this works once the workflow is there. Edits and inline review
+  comments do not start runs.
+- **Run workflow** on the default branch, with the PR number and the full
+  SHA of its head. It refuses a SHA that no longer matches the PR head.
+
+A label and a review [run the workflow file of the pull request](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request),
+so they work from any branch of this repository, and they test the head
+that the pull request had when the label or the review was added. A later
+push does not change what that run tests. A comment requests the latest PR
+head when the revision job reads it, so a push between the comment and
+that lookup changes which commit the job builds. GitHub gives no secrets to
+a pull request from a fork, and the workflow skips such requests. GitHub
+starts no run for a label while the pull request has a merge conflict.
 
 Open **Actions → Physical mobile rendering** and find the PR number.
 If the device job waits for approval, check the pinned commit in its name
-first. The job verifies the commenter's access and the open PR head again
-before it uses the devices. If the head changed, review the new commit and
-post a new command.
+first. The job verifies the requester's access and the open PR again
+before it uses the devices.
 
 The PR builds in a separate job without device credentials. No job of the
 workflow can use the Actions cache (`cache-mode: none`), so the PR's code
-cannot write cache entries that other workflows restore. The trusted
-device job serves static assets and uses one session at a time. A last
-job checks the frames against the expected pictures and writes a table of
-the results to the run's summary. Keep these [trust boundaries](https://docs.github.com/en/actions/reference/security/secure-use)
+cannot write cache entries that other workflows restore. The device job
+installs nothing and serves the build as static files, one session at a
+time. Its runner comes from the commit of the workflow file: the default
+branch for a comment, the pull request itself for a label or a review. A
+last job checks the frames against the expected pictures and writes a table
+of the results to the run's summary. Keep these [trust boundaries](https://docs.github.com/en/actions/reference/security/secure-use)
 when changing the workflow.
 
 Confirm the actual GPU in each report before closing a hardware-specific

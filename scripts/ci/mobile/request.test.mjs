@@ -137,3 +137,124 @@ test('a schedule is not a device request', () => {
     /Unexpected mobile workflow event/
   );
 });
+
+const repository = { full_name: 'cornerstonejs/cornerstone3D' };
+function pullRequest(change = {}) {
+  return {
+    number: 42,
+    state: 'open',
+    head: { sha, repo: repository },
+    ...change,
+  };
+}
+function label(name = 'run mobile smoke', change = {}) {
+  return {
+    name: 'pull_request',
+    event: {
+      action: 'labeled',
+      label: { name },
+      sender: { login: 'maintainer', type: 'User' },
+      pull_request: pullRequest(),
+      repository,
+      ...change,
+    },
+  };
+}
+function review(body = '/run mobile smoke', change = {}) {
+  return {
+    name: 'pull_request_review',
+    event: {
+      action: 'submitted',
+      review: {
+        body,
+        author_association: 'MEMBER',
+        user: { login: 'maintainer', type: 'User' },
+      },
+      pull_request: pullRequest(),
+      repository,
+      ...change,
+    },
+  };
+}
+
+test('a label or a review from a maintainer runs the suite it names on the head it saw', () => {
+  for (const [request, suite] of [
+    [label(), 'phones'],
+    [label('run mobile all'), 'extended'],
+    [review(), 'phones'],
+    [review('/run mobile all'), 'extended'],
+  ]) {
+    // A push after the request does not change which commit the run tests.
+    assert.deepEqual(resolveRequest(request, github({ head: newer })), {
+      sha,
+      suite,
+    });
+  }
+  for (const association of ['OWNER', 'COLLABORATOR']) {
+    const request = review();
+    request.event.review.author_association = association;
+    assert.equal(resolveRequest(request, github()).sha, sha);
+  }
+});
+
+test('other labels, label removal, bots and other reviews start nothing before reading GitHub', () => {
+  for (const request of [
+    label('Tablet/Mobile'),
+    label('run mobile'),
+    label('run mobile smoke', { action: 'unlabeled' }),
+    label('run mobile smoke', { sender: { login: 'bot', type: 'Bot' } }),
+    review('/run mobile smoke\nplease'),
+    review('LGTM'),
+    review('/run mobile smoke', { action: 'edited' }),
+    review('/run mobile smoke', { action: 'dismissed' }),
+  ]) {
+    assert.throws(() => resolveRequest(request, assert.fail), /mobile/);
+  }
+  for (const association of ['CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'NONE']) {
+    const request = review();
+    request.event.review.author_association = association;
+    assert.throws(() => resolveRequest(request, assert.fail), /maintainer/);
+  }
+  const bot = review();
+  bot.event.review.user = { login: 'bot', type: 'Bot' };
+  assert.throws(() => resolveRequest(bot, assert.fail), /maintainer/);
+});
+
+test('a pull request from a fork or a closed one never reaches the devices', () => {
+  const fork = {
+    head: { sha, repo: { full_name: 'someone/cornerstone3D' } },
+  };
+  for (const make of [label, review]) {
+    const request = make();
+    request.event.pull_request = pullRequest(fork);
+    assert.throws(() => resolveRequest(request, assert.fail), /from forks/);
+    request.event.pull_request = pullRequest({ head: { sha } });
+    assert.throws(() => resolveRequest(request, assert.fail), /from forks/);
+    request.event.pull_request = pullRequest({ state: 'closed' });
+    assert.throws(() => resolveRequest(request, assert.fail), /open pull/);
+  }
+});
+
+test('a label or a review needs write access, checked again before the devices', () => {
+  for (const make of [label, review]) {
+    for (const pinned of [undefined, sha]) {
+      for (const permission of ['read', 'none']) {
+        assert.throws(
+          () => resolveRequest({ ...make(), pinned }, github({ permission })),
+          /write access/
+        );
+      }
+    }
+    // A rerun tests the same commit, which the event names.
+    const rerun = { ...make(), attempt: '2', pinned: sha };
+    assert.equal(resolveRequest(rerun, github({ head: newer })).sha, sha);
+    assert.throws(
+      () => resolveRequest(rerun, github({ state: 'closed' })),
+      /PR closed/
+    );
+    assert.throws(
+      () => resolveRequest({ ...rerun, pinned: newer }, github()),
+      /request changed/
+    );
+  }
+});
