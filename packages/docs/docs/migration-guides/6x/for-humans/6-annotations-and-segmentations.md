@@ -141,10 +141,11 @@ segmentation.setDefaultStyle('Contour', { fillAlpha: 0.2 });
 mask.display.setStyle({ renderOnePointAsCrosshairs: true }, 'Contour');
 ```
 
-As in 5.x, a contour drawn with the spline or livewire contour tool needs
-that tool registered with `addTool`, or it is drawn nowhere and
-`view.inspect()` says `reason: 'tool'`. Imported RTSTRUCT contours need
-nothing.
+Two things stay as in 5.x. A contour drawn with the spline or livewire
+contour tool needs that tool registered with `addTool`, or it is drawn
+nowhere and `view.inspect()` says `reason: 'tool'`. Imported RTSTRUCT
+contours need nothing. And a contour shows on its own slice only, also in
+a thick slab or a MIP view, where a labelmap follows the slab.
 
 ## Active editing, listing, and previews
 

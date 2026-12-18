@@ -657,6 +657,12 @@ const [layer] = viewport.getRenderPlan();
   count slices. No member counts the slab steps; the detail of
   `SCROLL_OUT_OF_BOUNDS` does (see
   [Scroll and its event](#scroll-and-its-event)).
+- **A labelmap follows the slab, a contour stays on its slice.** In a thick
+  slab or a MIP view a labelmap shows across the slab thickness. A contour of
+  a segmentation shows on its own slice only, at the centre of the slab: it
+  is kept within half a slice spacing of the centre plane, whatever the slab
+  thickness. Both as in 5.x. To see the structures of every slice of a slab,
+  show the segmentation as a labelmap in that viewport.
 - **A slab is set for each display set.** `slabThickness` and `blendMode` are
   keys of the appearance of one display set. The legacy `setSlabThickness`
   set all actors. A change of `slabThickness` fires

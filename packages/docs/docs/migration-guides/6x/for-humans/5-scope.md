@@ -125,6 +125,9 @@ it on demand).
 segmentation.addSegmentations([{ segmentationId: 'organs', representation }]);
 ```
 
+In a thick slab or a MIP view a labelmap shows across the slab, while
+contours show only on their own slice, as in 5.x.
+
 Set application defaults per viewport type at startup, or override a single
 viewport:
 

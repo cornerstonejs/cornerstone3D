@@ -538,7 +538,9 @@ Register `SplineContourSegmentationTool` and
 `addToolInstance` for a name of yours, before you restore contours drawn
 with them. Imported RTSTRUCT contours, cuts and contours converted from a
 labelmap or a surface use `PlanarFreehandContourSegmentationTool`, which
-Cornerstone registers itself.
+Cornerstone registers itself. A contour shows on its own slice only, also
+in a thick slab or a MIP view, while a labelmap follows the slab, as in
+5.x.
 
 ```ts
 // At startup, before any viewport. Each type without a value draws 'source'.
