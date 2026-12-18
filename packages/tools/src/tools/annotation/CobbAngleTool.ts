@@ -8,6 +8,7 @@ import type { Types } from '@cornerstonejs/core';
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -969,6 +970,7 @@ class CobbAngleTool extends AnnotationTool {
         mid2,
       });
 
+    const finishPass = startStatsPass(annotation);
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
 
@@ -995,6 +997,7 @@ class CobbAngleTool extends AnnotationTool {
         },
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

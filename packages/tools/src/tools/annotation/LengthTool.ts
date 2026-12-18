@@ -13,6 +13,7 @@ import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedU
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -720,6 +721,7 @@ class LengthTool extends AnnotationTool {
   _calculateCachedStats(annotation, renderingEngine, enabledElement) {
     const data = annotation.data;
     const { element } = enabledElement.viewport;
+    const finishPass = startStatsPass(annotation);
 
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
@@ -760,6 +762,7 @@ class LengthTool extends AnnotationTool {
         statsArray: [namedLength],
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

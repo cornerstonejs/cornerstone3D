@@ -12,6 +12,7 @@ import {
 } from '../../utilities/getCalibratedUnits';
 import throttle from '../../utilities/throttle';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -909,6 +910,7 @@ class EllipticalROITool extends AnnotationTool {
     }
     const data = annotation.data;
     const { element } = viewport;
+    const finishPass = startStatsPass(annotation);
 
     const { points } = data.handles;
 
@@ -1072,6 +1074,7 @@ class EllipticalROITool extends AnnotationTool {
         };
       }
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

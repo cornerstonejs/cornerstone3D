@@ -27,6 +27,7 @@ import type {
   Statistics,
 } from '../../types';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import type {
   ContourAnnotation,
   PlanarFreehandROIAnnotation,
@@ -668,6 +669,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     const { data } = annotation;
     const { cachedStats } = data;
     const { polyline: points, closed } = data.contour;
+    const finishPass = startStatsPass(annotation);
 
     const targetIds = Object.keys(cachedStats);
 
@@ -734,6 +736,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         this.updateOpenCachedStats(statsArgs);
       }
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

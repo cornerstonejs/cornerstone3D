@@ -12,9 +12,22 @@ import PlanarFreehandROITool from '../src/tools/annotation/PlanarFreehandROITool
 import SplineROITool from '../src/tools/annotation/SplineROITool';
 import CircleROIStartEndThresholdTool from '../src/tools/segmentation/CircleROIStartEndThresholdTool';
 import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
+import LengthTool from '../src/tools/annotation/LengthTool';
+import HeightTool from '../src/tools/annotation/HeightTool';
+import AngleTool from '../src/tools/annotation/AngleTool';
+import BidirectionalTool from '../src/tools/annotation/BidirectionalTool';
 import AnnotationTool from '../src/tools/base/AnnotationTool';
 import BaseTool from '../src/tools/base/BaseTool';
 import measurementTargetFilters from '../src/tools/base/measurementTargetFilters';
+import {
+  addAnnotation,
+  removeAllAnnotations,
+} from '../src/stateManagement/annotation/annotationState';
+import {
+  isOutdated,
+  markMeasured,
+  startStatsPass,
+} from '../src/stateManagement/annotation/resultFreshness';
 
 // Lets renderAnnotation run its stats gate without a rendering engine, and
 // stop before the SVG drawing.
@@ -507,5 +520,199 @@ describe('measurement target regressions', () => {
 
       expect(tool.getTargetVolume(createFusionViewport())).toBeNull();
     });
+  });
+});
+
+describe('a Length on a target that cannot be measured again', () => {
+  const image = {
+    hasPixelSpacing: true,
+    spacing: [1, 1, 1],
+    dimensions: [100, 100, 1],
+    imageData: { worldToIndex: (point) => [...point] },
+  };
+  const triangle = (scale) => [
+    [0, 0, 0],
+    [3 * scale, 4 * scale, 0],
+  ];
+
+  /** Runs one calculation pass with images for the given targets only. */
+  function measure(tool, line, available) {
+    tool.getTargetImageData = (targetId) =>
+      available.includes(targetId) ? image : undefined;
+    tool._calculateCachedStats(line, undefined, {
+      viewport: { element: document.createElement('div') },
+    });
+  }
+
+  function addLength(annotationUID, cachedStats, extra = {}) {
+    const line = {
+      annotationUID,
+      metadata: { toolName: 'Length', FrameOfReferenceUID: 'frame' },
+      data: { handles: { points: triangle(1) }, cachedStats },
+      ...extra,
+    };
+    addAnnotation(line);
+    return line;
+  }
+
+  afterEach(() => removeAllAnnotations());
+
+  it('drops the result of older handles instead of keeping it', () => {
+    const tool = new LengthTool();
+    const line = addLength('stale-length', {
+      'imageId:a': { length: null, unit: null },
+      'imageId:b': { length: null, unit: null },
+    });
+    measure(tool, line, ['imageId:a', 'imageId:b']);
+    expect(line.data.cachedStats['imageId:b'].length).toBe(5);
+
+    // The endpoints change while target B is not on display.
+    line.data.handles.points = triangle(2);
+    line.invalidated = true;
+    measure(tool, line, ['imageId:a']);
+
+    expect(line.data.cachedStats['imageId:a'].length).toBe(10);
+    expect(Object.keys(line.data.cachedStats)).toEqual(['imageId:a']);
+    expect(line.invalidated).toBe(false);
+
+    // A pass that cannot see B again does not bring the old value back.
+    measure(tool, line, ['imageId:a']);
+    expect(Object.keys(line.data.cachedStats)).toEqual(['imageId:a']);
+  });
+
+  it('keeps an imported result while its handles are unchanged', () => {
+    const tool = new LengthTool();
+    // The report importer marks the annotation for recalculation.
+    const line = addLength(
+      'reported-length',
+      { 'imageId:report': { length: 5, unit: 'mm' } },
+      { invalidated: true }
+    );
+    // A pane that shows another image seeds and measures its own target.
+    line.data.cachedStats['volumeId:ct'] = { length: null, unit: null };
+    measure(tool, line, ['volumeId:ct']);
+
+    expect(line.data.cachedStats['imageId:report']).toEqual({
+      length: 5,
+      unit: 'mm',
+    });
+    expect(line.data.cachedStats['volumeId:ct'].length).toBe(5);
+
+    line.data.handles.points = triangle(2);
+    line.invalidated = true;
+    measure(tool, line, ['volumeId:ct']);
+
+    expect(line.data.cachedStats).not.toHaveProperty(['imageId:report']);
+    expect(line.data.cachedStats['volumeId:ct'].length).toBe(10);
+  });
+
+  it('keeps a result of the same handles after a change of the label', () => {
+    const tool = new LengthTool();
+    const line = addLength('labelled-length', {
+      'imageId:a': { length: null, unit: null },
+      'imageId:b': { length: null, unit: null },
+    });
+    measure(tool, line, ['imageId:a', 'imageId:b']);
+    const kept = line.data.cachedStats['imageId:b'];
+
+    line.data.label = 'Lesion 1';
+    line.invalidated = true;
+    measure(tool, line, ['imageId:a']);
+
+    expect(line.data.cachedStats['imageId:b']).toBe(kept);
+  });
+
+  it.each([
+    ['Height', HeightTool, 'height', 2],
+    ['Angle', AngleTool, 'angle', 3],
+    ['Bidirectional', BidirectionalTool, 'length', 4],
+  ])(
+    'drops an outdated %s result on a target that is not available',
+    (_name, ToolClass, field, count) => {
+      const tool = new ToolClass();
+      const points = () =>
+        Array.from({ length: count }, (_, i) => [i * 3, (i % 2) * 4, 0]);
+      const record = {
+        annotationUID: 'outdated-' + field + count,
+        metadata: { toolName: ToolClass.toolName, FrameOfReferenceUID: 'f' },
+        data: {
+          handles: { points: points() },
+          cachedStats: { 'imageId:a': {}, 'imageId:b': {} },
+        },
+      };
+      addAnnotation(record);
+      measure(tool, record, ['imageId:a', 'imageId:b']);
+      expect(record.data.cachedStats['imageId:b'][field]).toEqual(
+        expect.any(Number)
+      );
+
+      record.data.handles.points[0] = [1, 1, 0];
+      record.invalidated = true;
+      measure(tool, record, ['imageId:a']);
+
+      expect(Object.keys(record.data.cachedStats)).toEqual(['imageId:a']);
+    }
+  );
+});
+
+describe('the pass that recalculates stored results', () => {
+  const record = (cachedStats) => ({
+    data: { handles: { points: [[0, 0, 0]] }, cachedStats },
+  });
+
+  it('marks what it writes as measured with the current handles', () => {
+    const annotation = record({ 'imageId:a': {} });
+    const finish = startStatsPass(annotation);
+    const written = { value: 1 };
+    annotation.data.cachedStats['imageId:a'] = written;
+    finish();
+
+    expect(isOutdated(annotation, written)).toBe(false);
+    annotation.data.handles.points = [[1, 0, 0]];
+    expect(isOutdated(annotation, written)).toBe(true);
+  });
+
+  it('removes only an untouched target result of other handles', () => {
+    const annotation = record({});
+    const outdated = { value: 1 };
+    const unknown = { value: 2 };
+    const toolData = { value: 3 };
+    markMeasured(annotation, outdated);
+    Object.assign(annotation.data.cachedStats, {
+      'volumeId:a?sliceIndex=1&viewPlaneNormal=0,0,1': outdated,
+      'imageId:b': unknown,
+      statistics: toolData,
+    });
+    markMeasured(annotation, toolData);
+    annotation.data.handles.points = [[2, 0, 0]];
+
+    const finish = startStatsPass(annotation);
+    finish();
+
+    expect(annotation.data.cachedStats).toEqual({
+      'imageId:b': unknown,
+      statistics: toolData,
+    });
+    expect(isOutdated(annotation, unknown)).toBeUndefined();
+  });
+
+  it('records the handles a result arrives with', () => {
+    const report = { length: 5, unit: 'mm' };
+    const line = {
+      annotationUID: 'arrives-with-result',
+      metadata: { toolName: 'Length', FrameOfReferenceUID: 'frame' },
+      data: {
+        handles: { points: [[0, 0, 0]] },
+        cachedStats: { 'imageId:report': report },
+      },
+    };
+    addAnnotation(line);
+    try {
+      expect(isOutdated(line, report)).toBe(false);
+      line.data.handles.points = [[0, 1, 0]];
+      expect(isOutdated(line, report)).toBe(true);
+    } finally {
+      removeAllAnnotations();
+    }
   });
 });

@@ -9,6 +9,7 @@ import { vec3 } from 'gl-matrix';
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import throttle from '../../utilities/throttle';
 import { addAnnotation, getAnnotations } from '../../stateManagement';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -792,6 +793,7 @@ class RectangleROITool extends AnnotationTool {
 
     const worldHandles = data.handles.points;
     const { cachedStats } = data;
+    const finishPass = startStatsPass(annotation);
 
     // On an actual change (invalidation) drop every cached target so stale
     // volumes are removed and the (fixed frame of reference) key set is
@@ -953,6 +955,8 @@ class RectangleROITool extends AnnotationTool {
         };
       }
     }
+
+    finishPass();
 
     // Aggregate every resolved measurement target so deletion under
     // preventHandleOutsideImage is deterministic across fusion actor order.

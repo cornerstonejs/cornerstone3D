@@ -6,6 +6,7 @@ import type { Types } from '@cornerstonejs/core';
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -724,6 +725,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
       return;
     }
 
+    const finishPass = startStatsPass(annotation);
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
 
@@ -789,6 +791,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
         isUnitless,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

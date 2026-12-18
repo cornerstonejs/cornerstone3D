@@ -29,6 +29,7 @@ import type { LivewireContourAnnotation } from '../../types/ToolSpecificAnnotati
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 import { triggerContourAnnotationCompleted } from '../../stateManagement/annotation/helpers/completeContour';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 
 import {
   isLivewirePixel,
@@ -1099,6 +1100,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { viewport } = enabledElement;
     const { cachedStats } = data;
     const { polyline: points } = data.contour;
+    const finishPass = startStatsPass(annotation);
     const targetIds = Object.keys(cachedStats);
 
     for (let i = 0; i < targetIds.length; i++) {
@@ -1123,6 +1125,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
         areaUnit: calibrate.areaUnit,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

@@ -13,6 +13,7 @@ import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../base';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -588,6 +589,7 @@ class ProbeTool extends AnnotationTool {
 
     const worldPos = data.handles.points[0];
     const { cachedStats } = data;
+    const finishPass = startStatsPass(annotation);
 
     const targetIds = Object.keys(cachedStats);
 
@@ -693,6 +695,7 @@ class ProbeTool extends AnnotationTool {
         };
       }
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

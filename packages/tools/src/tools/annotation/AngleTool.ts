@@ -8,6 +8,7 @@ import type { Types } from '@cornerstonejs/core';
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import * as lineSegment from '../../utilities/math/line';
 import angleBetweenLines from '../../utilities/math/angle/angleBetweenLines';
@@ -827,6 +828,7 @@ class AngleTool extends AnnotationTool {
     const worldPos1 = data.handles.points[0];
     const worldPos2 = data.handles.points[1];
     const worldPos3 = data.handles.points[2];
+    const finishPass = startStatsPass(annotation);
 
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
@@ -851,6 +853,7 @@ class AngleTool extends AnnotationTool {
         angle: isNaN(angle) ? 'Incomplete Angle' : angle,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

@@ -14,6 +14,7 @@ import {
   addAnnotation,
   removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import {
   drawHandles as drawHandlesSvg,
   drawPolyline as drawPolylineSvg,
@@ -1334,6 +1335,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const { viewport } = enabledElement;
     const { cachedStats } = data;
     const { polyline: points } = data.contour;
+    const finishPass = startStatsPass(annotation);
     const targetIds = Object.keys(cachedStats);
 
     for (let i = 0; i < targetIds.length; i++) {
@@ -1361,6 +1363,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
         areaUnit: calibrate.areaUnit,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

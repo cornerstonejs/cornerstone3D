@@ -13,6 +13,7 @@ import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedU
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -1191,6 +1192,7 @@ class BidirectionalTool extends AnnotationTool {
     const worldPos2 = data.handles.points[1];
     const worldPos3 = data.handles.points[2];
     const worldPos4 = data.handles.points[3];
+    const finishPass = startStatsPass(annotation);
 
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
@@ -1260,6 +1262,7 @@ class BidirectionalTool extends AnnotationTool {
         ],
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;
