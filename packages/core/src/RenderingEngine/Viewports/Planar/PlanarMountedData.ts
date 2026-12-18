@@ -166,8 +166,10 @@ class PlanarMountedData {
   }
 
   /**
-   * The display set whose data has this volume id: the source when its data
-   * has it, else the first such display set in mount order.
+   * The display set whose data has this volume id, or whose volume
+   * (`getMountedVolumeId`, as `getVolumeIds` names it) is that volume: the
+   * source when it is one of them, else the first such display set in mount
+   * order.
    */
   findDisplaySetIdByVolumeId(volumeId: string): string | undefined {
     let firstDisplaySetId: string | undefined;
@@ -177,7 +179,10 @@ class PlanarMountedData {
         binding.data as LoadedData<PlanarPayload> | undefined
       )?.volumeId;
 
-      if (bindingVolumeId !== volumeId) {
+      if (
+        bindingVolumeId !== volumeId &&
+        this.host.getMountedVolumeId(displaySetId) !== volumeId
+      ) {
         continue;
       }
 

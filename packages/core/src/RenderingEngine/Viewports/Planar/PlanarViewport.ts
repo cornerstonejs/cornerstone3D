@@ -5729,8 +5729,10 @@ class PlanarViewport extends BaseViewport<
    * as an event names it. A display set drawn from its images is found by
    * the id that its images have as a volume (of its registration, else the
    * default id of its images), whether the cache holds that volume or not,
-   * and not by another `volumeId` of its mount. When two mounted display
-   * sets share the volume: the source when it is
+   * and by the volume that `getVolumeIds()` names for it: the `volumeId` of
+   * its mount while the cache holds that volume. So `getImageData(volumeId)`
+   * and `getVOILUTState(volumeId)` answer for every id of `getVolumeIds()`.
+   * When two mounted display sets share the volume: the source when it is
    * one of them, else the first in mount order, the order in which
    * `getVolumeIds()` meets them. Undefined for a volume that no display set
    * has.

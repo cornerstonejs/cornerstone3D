@@ -3201,6 +3201,11 @@ const displaySetId = viewport.getDisplaySetIdForVolumeId(volumeId);
 A planar and a 3D viewport have it. When two mounted display sets share the
 volume, the answer is the source when it is one of them, else the first in
 mount order. To address a specific layer, keep its ID from `getDisplaySets()`.
+A display set drawn from its images is found by the id that its images have
+as a volume, and by every id that `getVolumeIds()` names for it, as the
+`volumeId` of its mount once the cache holds that volume, so the VOI
+synchronizer, the colorbar and `getImageData(volumeId)` find it by that id.
+6.0 betas found it only by the id of its images.
 
 ### The range of the values
 

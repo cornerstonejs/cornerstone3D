@@ -507,6 +507,55 @@ describe('One rule for the references and the volume of a planar viewport, howev
     );
   });
 
+  it('finds a display set drawn from its images by the volume of its mount, which getVolumeIds names, once the cache holds it', async () => {
+    const imageIds = setUp();
+    const mounted = volumeLoader.createAndCacheVolumeFromImagesSync(
+      'mounted-volume',
+      imageIds
+    );
+    const images = createViewport('images');
+
+    await images.setDisplaySets({
+      displaySetId: DISPLAY_SET_ID,
+      options: { volumeId: mounted.volumeId, initialImageIdIndex: ON_DISPLAY },
+    });
+
+    expect(images.getCurrentMode()).toBe('stack');
+    expect(images.getVolumeIds()).toEqual([mounted.volumeId]);
+    expect(images.getDisplaySetIdForVolumeId(mounted.volumeId)).toBe(
+      DISPLAY_SET_ID
+    );
+    // The image data and the window of that display set, by that volume id.
+    expect(images.getImageData(mounted.volumeId)?.origin).toEqual(
+      images.getImageData()?.origin
+    );
+    expect(images.getVOILUTState(mounted.volumeId)).toEqual(
+      images.getVOILUTState()
+    );
+    // Still by the id that its images have as a volume, cached or not.
+    expect(
+      images.getDisplaySetIdForVolumeId(utilities.getDefaultVolumeId(imageIds))
+    ).toBe(DISPLAY_SET_ID);
+    expect(images.getDisplaySetIdForVolumeId('other-volume')).toBeUndefined();
+  });
+
+  it('does not find a display set drawn from its images by a volume of its mount that the cache does not hold', async () => {
+    setUp();
+    const images = createViewport('images');
+
+    await images.setDisplaySets({
+      displaySetId: DISPLAY_SET_ID,
+      options: { volumeId: 'not-cached-volume' },
+    });
+
+    expect(images.getCurrentMode()).toBe('stack');
+    expect(images.getVolumeIds()).toEqual([]);
+    expect(
+      images.getDisplaySetIdForVolumeId('not-cached-volume')
+    ).toBeUndefined();
+    expect(images.getImageData('not-cached-volume')).toBeUndefined();
+  });
+
   it('keeps an unrelated series of the same frame of reference out of the lookups, and takes its references by plane and point only', async () => {
     const imageIds = setUp();
     const other = createLocalVolume('other-series', {
