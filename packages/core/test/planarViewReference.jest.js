@@ -1288,6 +1288,14 @@ describe('PlanarViewReferenceController', () => {
         expect(contexts[0].volumeId).toBe(
           cached ? 'ct-images-volume' : undefined
         );
+        // getVolumeId names it as the context does; nothing cuts from it.
+        expect(harness.controller.getVolumeId()).toBe(
+          cached ? 'ct-images-volume' : undefined
+        );
+        expect(
+          harness.controller.getVolumeId({ volumeId: 'ct-images-volume' })
+        ).toBe(cached ? 'ct-images-volume' : undefined);
+        expect(harness.controller.getDrawnVolumeId()).toBeUndefined();
         expect(contexts[0].planar).toBe(true);
         expect(isViewReferenceViewable(volumeReference, contexts)).toBe(true);
         expect(
@@ -1348,10 +1356,16 @@ describe('PlanarViewReferenceController', () => {
       expect(viewRef.referencedImageId).toBe(volume.imageIds[2]);
     });
 
-    it('getVolumeId falls back to the active binding volumeId when unspecified, and is undefined for a stack source', () => {
-      const { harness } = createHarness();
+    it('getVolumeId gives the volume of the active binding when unspecified, which a stack source without a volume in the cache does not have, and a volume of any binding by its id', () => {
+      const { harness, volume } = createHarness();
 
       expect(harness.controller.getVolumeId()).toBeUndefined();
+      expect(
+        harness.controller.getVolumeId({ volumeId: volume.volumeId })
+      ).toBe(volume.volumeId);
+      expect(
+        harness.controller.getVolumeId({ volumeId: 'another-volume' })
+      ).toBeUndefined();
     });
 
     it('keeps the stack source for a reference of the volume overlay by volumeId, whose slice index counts in the overlay', () => {

@@ -412,6 +412,9 @@ describe('One rule for the references and the volume of a planar viewport, howev
 
     expect(images.hasVolumeId(volumeId)).toBe(false);
     expect(images.hasVolumeURI(volumeId.split(':')[1])).toBe(false);
+    expect(images.getVolumeId()).toBeUndefined();
+    expect(images.getVolumeId({ volumeId })).toBeUndefined();
+    expect(images.getVolumeIds()).toEqual([]);
     expect(utilities.getViewportsWithVolumeId(volumeId)).toEqual([]);
     expect(images.isReferenceViewable({ volumeId })).toBe(false);
     expect(cache.getVolume(volumeId)).toBeUndefined();
@@ -434,9 +437,40 @@ describe('One rule for the references and the volume of a planar viewport, howev
         .map(({ id }) => id)
         .sort()
     ).toEqual(['images', 'volume']);
-    // What it draws from is still the images.
-    expect(images.getVolumeIds()).toEqual([]);
+    // It names the volume as hasVolumeId does, and still draws the images.
+    expect(images.getVolumeId()).toBe(volumeId);
+    expect(images.getVolumeId({ volumeId })).toBe(volumeId);
+    expect(images.getVolumeIds()).toEqual([volumeId]);
+    expect(images.getCurrentMode()).toBe('stack');
     expect(volume.getVolumeIds()).toEqual([volumeId]);
+  });
+
+  it('names the same volume through a turn to another plane and back, and makes no volume to answer', async () => {
+    const { images, volumeId } = await mountBothWays();
+    const volumesBefore = cache.getVolumes().length;
+
+    expect(images.getCurrentMode()).toBe('stack');
+    expect(images.getVolumeId()).toBe(volumeId);
+    expect(images.getVolumeIds()).toEqual([volumeId]);
+    expect(cache.getVolumes()).toHaveLength(volumesBefore);
+
+    images.setViewState({ orientation: Enums.OrientationAxis.SAGITTAL });
+    expect(images.getVolumeId()).toBe(volumeId);
+
+    for (let i = 0; i < 50 && images.getCurrentMode() !== 'volume'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    expect(images.getCurrentMode()).toBe('volume');
+    expect(images.getVolumeId()).toBe(volumeId);
+
+    images.setViewState({ orientation: Enums.OrientationAxis.ACQUISITION });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(images.getVolumeId()).toBe(volumeId);
+    expect(images.getVolumeIds()).toEqual([volumeId]);
+    expect(images.hasVolumeId(volumeId)).toBe(true);
+    expect(cache.getVolumes()).toHaveLength(volumesBefore);
   });
 
   it('takes the volume id that the registration names, and no volume of the same images under another id', async () => {
@@ -462,6 +496,11 @@ describe('One rule for the references and the volume of a planar viewport, howev
     expect(images.getCurrentMode()).toBe('stack');
     expect(images.hasVolumeId(registered.volumeId)).toBe(true);
     expect(images.hasVolumeId(sameImages.volumeId)).toBe(false);
+    expect(images.getVolumeId()).toBe(registered.volumeId);
+    expect(images.getVolumeIds()).toEqual([registered.volumeId]);
+    expect(
+      images.getVolumeId({ volumeId: sameImages.volumeId })
+    ).toBeUndefined();
     expect(utilities.getViewportsWithVolumeId(sameImages.volumeId)).toEqual([]);
     expect(images.isReferenceViewable({ volumeId: sameImages.volumeId })).toBe(
       false
@@ -537,6 +576,11 @@ describe('One rule for the references and the volume of a planar viewport, howev
     expect(fusion.getCurrentMode(pt.volumeId)).toBe('volume');
     expect(fusion.hasVolumeId(pt.volumeId)).toBe(true);
     expect(ctOnly.hasVolumeId(pt.volumeId)).toBe(false);
+    // The CT has no volume in the cache, so only the PT is named.
+    expect(fusion.getVolumeId()).toBeUndefined();
+    expect(fusion.getVolumeId({ volumeId: pt.volumeId })).toBe(pt.volumeId);
+    expect(fusion.getVolumeIds()).toEqual([pt.volumeId]);
+    expect(ctOnly.getVolumeIds()).toEqual([]);
     expect(
       utilities.getViewportsWithVolumeId(pt.volumeId).map(({ id }) => id)
     ).toEqual(['fusion']);

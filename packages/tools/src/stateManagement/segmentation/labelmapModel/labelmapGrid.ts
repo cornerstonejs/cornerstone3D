@@ -10,6 +10,7 @@ import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { mat4, vec3 } from 'gl-matrix';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
+import { drawsFromVolume } from '../../../internal/viewportDrawing';
 import { getCurrentLabelmapImageIdsForViewport } from '../getCurrentLabelmapImageIdForViewport';
 import {
   getOrCreateDynamicLabelmapVolume,
@@ -162,8 +163,9 @@ export function resolveLabelmapGrid(
       return volumeGrid(volume, viewport);
     // Elsewhere the grid puts a frame off the plane of its image. Only the
     // frame of the image on display has a known place, and a current image
-    // of another volume is only a nearest reference.
-    if (needsVolume || (viewport as PlanarViewport)?.getVolumeId?.()) return;
+    // of another volume is only a nearest reference. Ask how the pane draws:
+    // `getVolumeId()` also names the volume of images drawn as they are.
+    if (needsVolume || drawsFromVolume(viewport)) return;
     const imageId = (viewport as PlanarViewport)?.getCurrentImageId?.();
     const matches = imageId
       ? getLabelmapImageIdsForReferencedImageId(frames, imageId)
@@ -188,7 +190,7 @@ export function resolveLabelmapGrid(
     }
     // A current image ID on a reconstruction is only a nearest reference.
     // Without a matching grid a frame edit could be written invisibly.
-    if ((viewport as PlanarViewport)?.getVolumeId?.()) return;
+    if (drawsFromVolume(viewport)) return;
   }
   if (!needsVolume && (imageId || video)) {
     const matches = video

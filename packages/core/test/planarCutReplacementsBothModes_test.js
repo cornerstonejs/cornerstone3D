@@ -125,7 +125,7 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
       expect(empty.hasVolumeId(series.volumeId)).toBe(false);
     });
 
-    it('claim no volume in stack mode, also not the id that the images would get as a volume', async function () {
+    it('claim no volume in stack mode while the cache holds none under the id of the images, and not a volume of the same images under another id', async function () {
       const series = await createSeries();
       const { stack } = await showBothModes(renderingEngine, series);
       const idOfTheImages = cache.generateVolumeId(series.imageIds);

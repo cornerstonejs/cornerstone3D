@@ -708,6 +708,8 @@ class PlanarViewport extends BaseViewport<
       getBinding: (displaySetId) => this.getBinding(displaySetId),
       getFirstBinding: () => this.getFirstBinding(),
       getBindings: () => this.bindings.entries(),
+      getMountedVolumeId: (displaySetId) =>
+        this.getMountedVolumeId(displaySetId),
       removeDisplaySet: (displaySetId) =>
         this.removeDisplaySetBinding(displaySetId),
       promoteFirstDisplaySetToSource: () =>
@@ -1793,12 +1795,15 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Returns the current volume id when the active dataset is volume-backed.
-   * With a `volumeId` in the specifier it is that volume id when a dataset of
-   * the viewport shows that volume, and undefined otherwise, as the legacy
-   * volume viewport. In stack mode it is undefined: no volume is mounted.
+   * The id of the volume of the source, by the rule of `hasVolumeId`: the
+   * volume that its slices are cut from, or, while its images are drawn as
+   * they are, the volume of those images that the cache holds. Undefined
+   * when the cache holds no volume of the images; nothing is made or loaded
+   * to answer. With a `volumeId` in the specifier it is that id when a
+   * mounted display set is that volume (`hasVolumeId`), and undefined
+   * otherwise, as the legacy volume viewport.
    *
-   * @returns The volume id for the active dataset, if one exists.
+   * @returns The volume id of the source, if the cache holds one.
    */
   getVolumeId(
     viewRefSpecifier: ViewReferenceSpecifier = {}
@@ -1807,19 +1812,21 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * The ids of the volumes that the viewport draws from, each once: the
-   * volume of the source first, then those of the overlays in mount order. A
-   * display set drawn as images draws from no volume, so in stack mode the
-   * list holds only the volumes of the overlays of other images, each cut
-   * out of its own volume (`drawsFromOwnVolume`). Whether a mounted display
-   * set is a volume, however it is drawn, is `hasVolumeId`.
+   * The ids of the volumes of the mounted display sets, each once, by the
+   * rule of `hasVolumeId`: the volume of the source first, then those of the
+   * overlays in mount order. A display set cut from its volume has that
+   * volume; a display set whose images are drawn as they are has the volume
+   * of its images once the cache holds it, so a CT drawn from its images
+   * lists the CT volume that another viewport loaded. Nothing is made or
+   * loaded to answer.
    *
    * The labelmap of a segmentation, an overlay whose descriptor has a
    * `reference` of kind `'segmentation'`, is left out: the list holds the
    * image volumes, such as the CT and the PT of a fusion. Pass
    * `{ includeSegmentations: true }` to have the labelmaps too. A labelmap
-   * that the tools draw as images, as beside a slice cut on the CPU, shows no
-   * volume and is in neither list.
+   * that the tools draw as images (`addImages`), as beside a slice cut on
+   * the CPU, is a display set of one image with no volume in the cache, and
+   * is in neither list.
    *
    * @param options - `includeSegmentations`: list the labelmap volumes too.
    * @returns The volume ids, the source first.
@@ -1928,7 +1935,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     // Render mode not yet resolved; fall back to bound-data inspection.
-    return this.getVolumeId() ? 'volume' : 'stack';
+    return this.viewReferences.getDrawnVolumeId() ? 'volume' : 'stack';
   }
 
   /**
@@ -5685,9 +5692,11 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * The id of the mounted display set whose data is the volume of this id,
-   * as an event or `getVolumeIds()` names it. In stack mode a display set
-   * keeps the volume id that it has as a volume, so the answer is the same.
-   * When two mounted display sets share the volume: the source when it is
+   * as an event names it. A display set drawn from its images is found by
+   * the id that its images have as a volume (of its registration, else the
+   * default id of its images), whether the cache holds that volume or not,
+   * and not by another `volumeId` of its mount. When two mounted display
+   * sets share the volume: the source when it is
    * one of them, else the first in mount order, the order in which
    * `getVolumeIds()` meets them. Undefined for a volume that no display set
    * has.

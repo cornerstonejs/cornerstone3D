@@ -108,14 +108,44 @@ class PlanarViewReferenceController {
   constructor(private readonly host: PlanarViewReferenceHost) {}
 
   /**
-   * The volume id of the binding that shows the volume of
-   * `viewRefSpecifier.volumeId`, and undefined when no binding shows it, as
-   * the legacy volume viewport. Without a volume id, that of the current
-   * binding. A binding in an image render mode (a stack) shows no volume,
-   * so it gives undefined, though its data keeps the id that its images
-   * would get as a volume.
+   * The volume of a mounted display set, however it is drawn
+   * (`getMountedVolumeId`, as `hasVolumeId` answers):
+   * `viewRefSpecifier.volumeId` when a mounted display set is that volume,
+   * else undefined, as the legacy volume viewport; without a volume id, the
+   * volume of the current display set. A display set drawn from its images
+   * has the volume of its images once the cache holds it; nothing is made or
+   * loaded to answer.
    */
   getVolumeId(
+    viewRefSpecifier: ViewReferenceSpecifier = {}
+  ): string | undefined {
+    const { volumeId } = viewRefSpecifier;
+
+    if (volumeId) {
+      for (const [displaySetId] of this.host.getBindings()) {
+        if (this.host.getMountedVolumeId(displaySetId) === volumeId) {
+          return volumeId;
+        }
+      }
+
+      return;
+    }
+
+    const referenceContext = this.getCurrentPlanarReferenceContext();
+
+    return referenceContext
+      ? this.host.getMountedVolumeId(referenceContext.displaySetId)
+      : undefined;
+  }
+
+  /**
+   * The volume that the display set of `getVolumeId` is cut from: undefined
+   * while its images are drawn as they are, though its data keeps the id
+   * that the images have as a volume. Images show every image of every
+   * dimension group and no volume, so a reference selects no dimension
+   * group there.
+   */
+  getDrawnVolumeId(
     viewRefSpecifier: ViewReferenceSpecifier = {}
   ): string | undefined {
     const referenceContext = viewRefSpecifier.volumeId
@@ -247,7 +277,7 @@ class PlanarViewReferenceController {
    */
   private selectDimensionGroup(viewRef: ViewReference): void {
     const { dimensionGroupNumber, FrameOfReferenceUID } = viewRef;
-    const volumeId = this.getVolumeId({ volumeId: viewRef.volumeId });
+    const volumeId = this.getDrawnVolumeId({ volumeId: viewRef.volumeId });
     const volume = volumeId
       ? (cache.getVolume(volumeId) as IDynamicImageVolume | undefined)
       : undefined;

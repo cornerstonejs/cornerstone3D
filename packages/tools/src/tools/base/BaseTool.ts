@@ -16,6 +16,7 @@ import {
   TOUCH_TAP_TOLERANCE_MS,
 } from '../../utilities/touch/constants';
 import { released } from '../../display/lifetime';
+import { drawsVolume } from '../../internal/viewportDrawing';
 import {
   applyViewportFraming,
   getViewportFraming,
@@ -365,11 +366,7 @@ abstract class BaseTool {
       // data of the image on display.
       const viewports = csUtils
         .getViewportsWithVolumeId(volumeId)
-        .filter((pane) =>
-          (pane as PlanarViewport)
-            .getVolumeIds?.({ includeSegmentations: true })
-            ?.includes(volumeId)
-        );
+        .filter((pane) => drawsVolume(pane, volumeId));
 
       if (!viewports || !viewports.length) {
         return;

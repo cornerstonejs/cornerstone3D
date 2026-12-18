@@ -1,4 +1,5 @@
 import { getRenderingEngines } from '../RenderingEngine/getRenderingEngine';
+import { readContentMode } from '../internal/viewportContentMode';
 import type { IRenderingEngine } from '../types';
 import getViewportsWithVolumeId from './getViewportsWithVolumeId';
 
@@ -7,22 +8,26 @@ type RenderingEngineAndViewportIds = {
   viewportIds: Array<string>;
 };
 
-/** A viewport that lists the volumes that it draws from: planar or 3D. */
+/** A viewport that finds the display set of a volume: planar or 3D. */
 type VolumeDrawingViewport = {
-  getVolumeIds?(options?: { includeSegmentations?: boolean }): string[];
+  getDisplaySetIdForVolumeId?(volumeId: string): string | undefined;
 };
 
 /**
  * Whether a viewport draws from the volume itself, as a texture or as slices
- * cut from it, so that the voxels that arrive change its picture. A viewport
- * that draws the images of the same display set as they are loads each image
- * itself.
+ * cut from it, so that the voxels that arrive change its picture: the display
+ * set of the volume is not drawn from its images. A viewport that draws the
+ * images of the same display set as they are loads each image itself, though
+ * it has the volume (`hasVolumeId`, `getVolumeIds`) once the cache holds it.
  */
 function drawsFromVolume(viewport: unknown, volumeId: string): boolean {
-  return Boolean(
-    (viewport as VolumeDrawingViewport)
-      .getVolumeIds?.({ includeSegmentations: true })
-      ?.includes(volumeId)
+  const displaySetId = (
+    viewport as VolumeDrawingViewport
+  ).getDisplaySetIdForVolumeId?.(volumeId);
+
+  return (
+    displaySetId !== undefined &&
+    readContentMode(viewport, displaySetId) !== 'stack'
   );
 }
 

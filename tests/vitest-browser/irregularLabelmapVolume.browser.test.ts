@@ -196,6 +196,39 @@ test.each([
   16000
 );
 
+test('a brush on the 3 mm image of a pane that draws the images and names their cached reconstruction stores the 3 mm frame', async () => {
+  await series(LONGER_RUN, async (imageIds) => {
+    const { viewport: v } = ctx;
+    const { reconstruction, mask, labels } = labelmapVolume(imageIds);
+    const image = LONGER_RUN.indexOf(3);
+    displaySetRegistry.add('ct', {
+      imageIds,
+      volumeId: reconstruction.volumeId,
+    });
+    await v.setDisplaySets({
+      displaySetId: 'ct',
+      options: {
+        orientation: Core.OrientationAxis.ACQUISITION,
+        initialImageIdIndex: image,
+      },
+    });
+    await showMask({ volumeId: mask.volumeId });
+    setBrush();
+    const point: Types.Point3 = [32, 32, 3];
+    await centre(point, image);
+    // The cache holds the volume of the images, so the pane names it, and
+    // it still draws the images: the stroke follows the picture.
+    expect(v.getVolumeId()).toBe(reconstruction.volumeId);
+    expect(v.getVolumeIds()).toEqual([reconstruction.volumeId]);
+    expect(v.getCurrentMode()).toBe('stack');
+    expect(v.getCurrentImageId()).toBe(imageIds[image]);
+    paint();
+    await expect
+      .poll(labels)
+      .toEqual(imageIds.map((_, i) => Number(i === image)));
+  });
+}, 16000);
+
 test('a sphere reaches the same frames as on a labelmap given as images', async () => {
   await series(LONGER_RUN, async (imageIds) => {
     const { viewport: v } = ctx;

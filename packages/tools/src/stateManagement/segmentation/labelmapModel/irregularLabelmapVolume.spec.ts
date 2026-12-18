@@ -87,14 +87,21 @@ function labelmapVolumeOf(depths: number[]) {
   };
 }
 
-/** A pane that draws the series from its images: its world is the patient's. */
-function acquisitionPane(imageId: string) {
+/**
+ * A pane that draws the series from its images: its world is the patient's.
+ * With `volumeId` the cache holds the volume of its images, which the pane
+ * then names (`getVolumeId`), though it still draws the images.
+ */
+function acquisitionPane(imageId: string, volumeId?: string) {
   return {
     id: 'acquisition',
     getFrameOfReferenceUID: () => FRAME,
     getCurrentImageId: () => imageId,
-    getVolumeId: () => undefined,
-    getVolumeIds: () => [],
+    getCurrentMode: () => 'stack',
+    getVolumeId: () => volumeId,
+    getVolumeIds: () => (volumeId ? [volumeId] : []),
+    getDisplaySetIdForVolumeId: (id: string) =>
+      id === volumeId ? 'acquisition' : undefined,
     getViewReference: () => ({ viewPlaneNormal: [0, 0, 1] }),
   } as unknown as Types.IViewport;
 }
@@ -105,8 +112,11 @@ function volumePane(volumeId: string) {
     id: 'reformat',
     getFrameOfReferenceUID: () => FRAME,
     getCurrentImageId: () => undefined,
+    getCurrentMode: () => 'volume',
     getVolumeId: () => volumeId,
     getVolumeIds: () => [volumeId],
+    getDisplaySetIdForVolumeId: (id: string) =>
+      id === volumeId ? 'reformat' : undefined,
     getViewReference: () => ({ viewPlaneNormal: [1, 0, 0] }),
   } as unknown as Types.IViewport;
 }
@@ -161,6 +171,22 @@ describe('a labelmap volume over images that are not one regular grid', () => {
       paint(grid, [1, 1, 3]);
       expect(labelledSources(mask)).toEqual([sourceId(3)]);
       expect(labelAt(grid, [1, 1, 3])).toBe(1);
+    }
+  );
+
+  it.each([
+    ['the specification', SPEC_DEPTHS],
+    ['a longer run after the gap', LONG_DEPTHS],
+  ])(
+    'in %s, a pane that draws the images and names their cached reconstruction still changes the frame of the image on display',
+    (_, depths) => {
+      const { mask, reconstruction, segmentation, layer } =
+        labelmapVolumeOf(depths);
+      const pane = acquisitionPane(sourceId(3), reconstruction.volumeId);
+      const grid = resolveLabelmapGrid(segmentation, layer, pane);
+      expect(grid?.volume).not.toBe(mask);
+      paint(grid, [1, 1, 3]);
+      expect(labelledSources(mask)).toEqual([sourceId(3)]);
     }
   );
 

@@ -1844,7 +1844,8 @@ remove();
   (`referencedId`). The event fires when the
   labelmap is added or removed, and when a layer has no image on the new
   slice. `getVolumeIds()` lists no volume for it, with or without
-  `includeSegmentations`: a stack draws its labelmap as images. Behind it,
+  `includeSegmentations`: each labelmap image is a display set of its own,
+  with no volume in the cache. Behind it,
   `viewport.addImages([{ displaySetId, imageId }])` with the id of a display
   set that the viewport shows replaces the image of that display set and
   fires nothing; a new id fires the event once, as before.
@@ -3060,17 +3061,22 @@ const volumeIds = [
 const volumeIds = viewport.getVolumeIds();
 ```
 
-`getVolumeIds()` gives each volume that the viewport draws from once, the
-source first, then the overlays in mount order. It leaves out the labelmap of
-a segmentation, an overlay whose descriptor has a `reference` of kind
-`'segmentation'` as the tools mount it, so a window level panel with a row for
-each volume gets no row for a hydrated SEG.
+`getVolumeIds()` gives the volume of each mounted display set once, the source
+first, then the overlays in mount order, by the rule of `hasVolumeId` below:
+the volume that a display set is cut from, or the volume of the images that a
+viewport draws as they are, once the cache holds it. It leaves out the
+labelmap of a segmentation, an overlay whose descriptor has a `reference` of
+kind `'segmentation'` as the tools mount it, so a window level panel with a
+row for each volume gets no row for a hydrated SEG.
 `getVolumeIds({ includeSegmentations: true })` lists the labelmaps too. A
-source drawn from its images draws from no volume, so there the list holds
-only the volumes of the layers of other series over it, each cut out of its
-own volume (a PT over a CT drawn from its images). A labelmap that the tools
-draw as images beside a slice cut on the CPU is not drawn from a volume, and
-is in neither list.
+labelmap that the tools draw as images beside a slice cut on the CPU is a
+display set of one image with no volume in the cache, and is in neither list.
+`getVolumeId()` gives the volume of the source by the same rule.
+
+A viewport that draws a CT from its images lists the CT volume once another
+viewport or the application has made it, and nothing before: nothing is made
+or loaded to answer. 6.0 betas listed no volume for a display set drawn from its images,
+and `getVolumeId()` was undefined there.
 
 ### The viewports of a volume
 
@@ -3091,14 +3097,14 @@ reference is not one of them, nor is one of the same images under another
 volume id, nor one whose images would only get the volume: nothing is made or
 loaded to answer. 6.0 betas answered false where the viewport drew the
 images, so a lookup of the volume of a CT missed the pane that showed the CT
-in the plane of its images. Code that needs the image data or the voxels of
-the volume itself checks what a viewport draws from:
+in the plane of its images. `getVolumeIds()` and `getVolumeId()` answer by
+the same rule. Code that needs the voxels or the image data of the volume
+itself reads the volume of the cache; `getImageData()` of a viewport that
+draws the images gives the image on display:
 
 ```ts
-const viewports = utilities.getViewportsWithVolumeId(volumeId);
-const drawing = viewports.filter((viewport) =>
-  (viewport as PlanarViewport).getVolumeIds().includes(volumeId)
-);
+const volume = cache.getVolume(volumeId);
+const { imageData, voxelManager } = volume;
 ```
 
 ### The display set of a volume

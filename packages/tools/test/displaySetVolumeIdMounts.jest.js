@@ -185,7 +185,9 @@ describe('The volume id of a display set: one default, given at registration or 
 
     expect(viewport.getCurrentMode()).toBe('stack');
     expect(viewport.hasVolumeId(fullVolumeId)).toBe(true);
-    expect(viewport.getVolumeIds()).toEqual([]);
+    // It names the volume that it has, though it draws the images.
+    expect(viewport.getVolumeId()).toBe(fullVolumeId);
+    expect(viewport.getVolumeIds()).toEqual([fullVolumeId]);
   });
 
   it('draws the images in stack mode, and has the volume that the mount names', async () => {

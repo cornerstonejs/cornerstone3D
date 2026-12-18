@@ -355,7 +355,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
       );
     });
 
-    it('give no volume for a source drawn from its images, and the volume of an overlay of another series over it', async function () {
+    it('give no volume for a source drawn from its images while the cache holds none of them, and the volume of an overlay of another series over it', async function () {
       const ct = await createSeries({ id: 'idsStackCT' });
       const pt = await createSeries({ id: 'idsStackPT' });
       const viewport = createNextViewport(renderingEngine, 'idsStack');

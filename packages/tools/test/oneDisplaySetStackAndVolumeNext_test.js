@@ -124,7 +124,10 @@ describe('One display set as a stack and as a volume on two direct next planar v
         },
       },
     ]);
-    expect(stack.getVolumeIds()).toEqual([]);
+    // The stack draws the images and names their volume, which the other
+    // viewport loaded under the id of the registration, as hasVolumeId does.
+    expect(stack.getVolumeIds()).toEqual([series.volumeId]);
+    expect(stack.getVolumeId()).toBe(series.volumeId);
     expect(volume.getVolumeIds()).toEqual([series.volumeId]);
     expect(stack.getCurrentImageId()).toBe(series.imageIds[2]);
     expect(volume.getCurrentImageId()).toBe(series.imageIds[5]);

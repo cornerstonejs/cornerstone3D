@@ -36,15 +36,31 @@ function createBinding({
   };
 }
 
-function createMountedData(entries) {
+/**
+ * Mounted data over bindings, with the volume of a display set as the planar
+ * viewport gives it (`getMountedVolumeId`): the volume that it is cut from,
+ * or, for one drawn as images, the volume of its images when `cachedVolumeIds`
+ * holds it.
+ */
+function createMountedData(entries, cachedVolumeIds = []) {
   const bindings = new Map(
     entries.map((binding) => [binding.data.id, binding])
   );
+  const cached = new Set(cachedVolumeIds);
 
   return new PlanarMountedData({
     getBinding: (displaySetId) => bindings.get(displaySetId),
     getFirstBinding: () => bindings.values().next().value,
     getBindings: () => bindings.entries(),
+    getMountedVolumeId: (displaySetId) => {
+      const binding = bindings.get(displaySetId);
+      const volumeId = binding?.data.volumeId;
+      const drawnAsImages =
+        binding?.rendering.renderMode === PlanarRenderModeId.VTK_FRAME ||
+        binding?.rendering.renderMode === PlanarRenderModeId.CANVAS_FRAME;
+
+      return !drawnAsImages || cached.has(volumeId) ? volumeId : undefined;
+    },
     removeDisplaySet: (displaySetId) => bindings.delete(displaySetId),
   });
 }
@@ -112,22 +128,31 @@ describe('The volume ids of the display sets of a planar viewport -- ', () => {
     expect(mountedData.getVolumeIds(false)).toEqual(['volume:labelmap']);
   });
 
-  it('gives no volume for display sets drawn as images', () => {
-    const mountedData = createMountedData([
+  it('gives the volume of display sets drawn as images only when the cache holds it', () => {
+    const drawnAsImages = () => [
+      createBinding({
+        displaySetId: 'pt',
+        volumeId: 'volume:pt',
+        renderMode: PlanarRenderModeId.CANVAS_FRAME,
+      }),
       createBinding({
         displaySetId: 'ct',
         role: 'source',
         volumeId: 'volume:ct',
         renderMode: PlanarRenderModeId.VTK_FRAME,
       }),
-      createBinding({
-        displaySetId: 'pt',
-        volumeId: 'volume:pt',
-        renderMode: PlanarRenderModeId.CANVAS_FRAME,
-      }),
-    ]);
+    ];
 
-    expect(mountedData.getVolumeIds(true)).toEqual([]);
+    expect(createMountedData(drawnAsImages()).getVolumeIds(true)).toEqual([]);
+    expect(
+      createMountedData(drawnAsImages(), ['volume:ct']).getVolumeIds(true)
+    ).toEqual(['volume:ct']);
+    expect(
+      createMountedData(drawnAsImages(), [
+        'volume:pt',
+        'volume:ct',
+      ]).getVolumeIds(true)
+    ).toEqual(['volume:ct', 'volume:pt']);
   });
 });
 

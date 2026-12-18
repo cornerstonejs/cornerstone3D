@@ -3,10 +3,10 @@ import {
   ImageVolume,
   metaData,
   utilities,
-  type PlanarViewport,
   type Types,
 } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
+import { getDrawnVolumeIds } from '../../../internal/viewportDrawing';
 import { forEachLabelmapImageReference } from './labelmapImageIdMapping';
 
 // An explicitly reconstructed series can have a missing or displaced slice.
@@ -59,13 +59,14 @@ const sameGrids = new WeakMap<
 >();
 
 /** Whether a pane draws a volume of `sources`, in order, on the grid of
- * `volume`. Its slice k then shows the image of frame k of `volume`. */
+ * `volume`. Its slice k then shows the image of frame k of `volume`. A pane
+ * that draws the images as they are does not, though it has their volume. */
 export function drawsSameGrid(
   volume: Types.IImageVolume,
   sources: string[],
   viewport?: Types.IViewport
 ): boolean {
-  const ids = (viewport as PlanarViewport)?.getVolumeIds?.();
+  const ids = getDrawnVolumeIds(viewport);
   if (!ids?.length) return false;
   let matches = sameGrids.get(volume);
   for (const id of ids) {
@@ -99,7 +100,7 @@ export function reconstructionForViewport(
   viewport: Types.IViewport,
   cached?: Types.IImageVolume
 ): Types.IImageVolume | undefined {
-  const ids = (viewport as PlanarViewport)?.getVolumeIds?.();
+  const ids = getDrawnVolumeIds(viewport);
   if (!ids?.length || !layer.imageIds?.length) return;
   const checked = projections.get(cached);
   let byReference: Map<string, string>;

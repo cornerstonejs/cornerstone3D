@@ -26,6 +26,11 @@ export type PlanarMountedDataHost = {
   getBinding(displaySetId: string): PlanarDataBinding | undefined;
   getFirstBinding(): PlanarDataBinding | undefined;
   getBindings(): Iterable<[string, PlanarDataBinding]>;
+  /**
+   * The volume of a mounted display set, however it is drawn
+   * (`PlanarViewport.hasVolumeId`), or undefined.
+   */
+  getMountedVolumeId(displaySetId: string): string | undefined;
   removeDisplaySet(displaySetId: string): void;
   promoteFirstDisplaySetToSource(): string | undefined;
 };
@@ -187,37 +192,39 @@ class PlanarMountedData {
   }
 
   /**
-   * The ids of the volumes that the display sets draw, each once: the
-   * source first, then in mount order. A display set drawn as images (stack
-   * mode) draws no volume. The labelmap overlay of a segmentation is left
-   * out unless `includeSegmentations` is true.
+   * The ids of the volumes of the mounted display sets, each once: the
+   * source first, then in mount order. The volume of a display set is the
+   * one of `getMountedVolumeId`, however it is drawn, so a display set drawn
+   * as images has one once the cache holds the volume of its images. The
+   * labelmap overlay of a segmentation is left out unless
+   * `includeSegmentations` is true.
    */
   getVolumeIds(includeSegmentations: boolean): string[] {
-    const bindings = Array.from(
-      this.host.getBindings(),
-      ([, binding]) => binding
-    );
+    const bindings = Array.from(this.host.getBindings());
     const volumeIds = new Set<string>();
 
-    for (const binding of [
-      ...bindings.filter(({ role }) => role === 'source'),
-      ...bindings.filter(({ role }) => role !== 'source'),
+    for (const [displaySetId, binding] of [
+      ...bindings.filter(([, { role }]) => role === 'source'),
+      ...bindings.filter(([, { role }]) => role !== 'source'),
     ]) {
-      const data = binding.data as LoadedData<PlanarPayload> | undefined;
+      const volumeId = this.host.getMountedVolumeId(displaySetId);
       const options = {
         renderMode: binding.rendering.renderMode,
         role: binding.role,
       };
 
       if (
-        !data?.volumeId ||
-        isImageRenderMode(options.renderMode) ||
-        (!includeSegmentations && isSegmentationOverlayData(data, options))
+        !volumeId ||
+        (!includeSegmentations &&
+          isSegmentationOverlayData(
+            binding.data as LoadedData<PlanarPayload>,
+            options
+          ))
       ) {
         continue;
       }
 
-      volumeIds.add(data.volumeId);
+      volumeIds.add(volumeId);
     }
 
     return Array.from(volumeIds);

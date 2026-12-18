@@ -5,9 +5,11 @@
  * Core keeps the answer out of its declarations and exports: every viewport
  * has it at run time as the member `getCurrentMode`, which this module reads.
  *
- * Only rendering, reading pixels, navigation and cine timing ask it. What a
+ * Only rendering, reading pixels, navigation and cine timing ask it, and the
+ * labelmap model, to find the frame whose picture a pane draws. What a
  * viewport shows is `viewport.getDisplaySets()`, its family `viewport.type`,
- * its plane `viewport.getViewReference()`; no brush, selection or export
+ * its plane `viewport.getViewReference()` and its volumes
+ * `viewport.getVolumeIds()`, however it draws them; no selection or export
  * decision reads this module.
  *
  * - `stack`: a planar display set drawn from its images
@@ -63,6 +65,44 @@ export function drawsFromVolume(
   const drawing = getViewportDrawing(viewport, displaySetId);
 
   return drawing === 'volume' || drawing === 'volume3d';
+}
+
+/**
+ * Whether a viewport draws from a volume itself, as slices cut from it or as
+ * a texture, so that its pixels are the voxels of the volume: the display set
+ * of that volume (`getDisplaySetIdForVolumeId`) is not drawn from its images.
+ * `getVolumeId()` and `getVolumeIds()` also name the volume of images drawn
+ * as they are, once the cache holds it.
+ *
+ * @param viewport - The viewport.
+ * @param volumeId - The volume id.
+ * @returns Whether the viewport draws from that volume.
+ */
+export function drawsVolume(viewport: unknown, volumeId: string): boolean {
+  const displaySetId = (
+    viewport as
+      | { getDisplaySetIdForVolumeId?: (id: string) => string | undefined }
+      | undefined
+  )?.getDisplaySetIdForVolumeId?.(volumeId);
+
+  return (
+    displaySetId !== undefined &&
+    getViewportDrawing(viewport, displaySetId) !== 'stack'
+  );
+}
+
+/**
+ * The volumes of `getVolumeIds()` that a viewport draws from
+ * (`drawsVolume`), the source first; the labelmaps of segmentations are left
+ * out.
+ */
+export function getDrawnVolumeIds(viewport: unknown): string[] {
+  const volumeIds =
+    (
+      viewport as { getVolumeIds?: () => string[] } | undefined
+    )?.getVolumeIds?.() ?? [];
+
+  return volumeIds.filter((volumeId) => drawsVolume(viewport, volumeId));
 }
 
 /**

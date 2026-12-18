@@ -791,7 +791,11 @@ test.each([
           anchorCanvas: [0.5, 0.5],
         });
         await renderAndWait(other, native);
-        expect(native.getVolumeId()).toBeUndefined();
+        // It names the reconstruction that the cache holds under the id of
+        // its registration, as hasVolumeId does, and still draws the images,
+        // so the brush writes the frame of the image on display.
+        expect(native.getVolumeId()).toBe(source.volumeId);
+        expect(native.getCurrentMode()).toBe('stack');
         expect(native.getCurrentImageId()).toBe(imageIds[2]);
         mouseClick(other, [128, 128], {
           button: Enums.MouseBindings.Secondary,
