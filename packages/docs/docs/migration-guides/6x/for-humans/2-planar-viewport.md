@@ -101,6 +101,45 @@ downsampling.
 - **When 3D textures still run:** deep slabs, labelmaps under slabs, reformatted
   color volumes, explicit `setTextureMode('3d')`, and 3D viewports.
 
+## Rendering fallbacks
+
+By default, a planar viewport keeps drawing when the GPU is missing or lost. 3D
+viewports still need WebGL2.
+
+### Without WebGL
+
+In 5.x, without WebGL a volume viewport could not draw at all, and a stack
+viewport drew only its image: no reformats, no fusion, no segmentation. On
+high-density screens, annotations on that stack were also stored at the wrong
+position.
+
+In 6.0, a planar viewport draws on a 2D canvas when the browser has no WebGL2.
+It draws the acquisition plane and every reformat (axial, sagittal, coronal, or
+oblique), slabs, fusion, and labelmaps with their outlines, smooth edges, and
+overlaps. The canvas shows the same picture as WebGL, and tools place points
+correctly on high-density screens.
+
+### When the GPU context is lost
+
+Browsers take WebGL away from a page when GPU memory runs out, the graphics
+driver resets, or too many WebGL contexts are open. In 5.x, Cornerstone only
+reported the loss: the application had to handle it, and getting the GPU back
+meant reloading the page.
+
+In 6.0, the viewer recovers without a reload:
+
+- **The context comes back:** Cornerstone drops the GPU objects of the lost
+  context and draws again.
+- **It stays lost for two seconds** while the page is visible: planar viewports
+  draw on the canvas until it returns, then go back to WebGL.
+- **A 3D texture fails to allocate,** or the context is lost while it
+  allocates (for example for a deep slab): that volume is sampled on the CPU
+  instead.
+
+`viewport.getRenderPlan()` gives the reason for a layer drawn on the canvas
+(`noWebGL` or `contextLost`), and `retryGpu()` (experimental) asks for the GPU
+again, for example after other tabs freed GPU memory.
+
 ## Solved for phones and tablets
 
 Mobile failures in 5.x came almost entirely from requiring full-series 3D
@@ -109,8 +148,9 @@ render only 256 per axis, and iOS terminates tabs on GPU out-of-memory without
 warning.
 
 6.0 solves rendering on phones and tablets by drawing planar views and MPR from
-2D slice textures, handling float-texture filtering limits automatically, and
-falling back to a 2D canvas when WebGL is unavailable.
+2D slice textures and handling float-texture filtering limits automatically.
+When WebGL is missing or lost, planar views keep drawing on a 2D canvas (see
+[Rendering fallbacks](#rendering-fallbacks)).
 
 The suite tests mobile rendering continuously across:
 

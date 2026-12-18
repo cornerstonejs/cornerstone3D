@@ -87,7 +87,10 @@ Reported by the community:
 [#2468](https://github.com/cornerstonejs/cornerstone3D/issues/2468),
 [#2089](https://github.com/cornerstonejs/cornerstone3D/issues/2089),
 [#2538](https://github.com/cornerstonejs/cornerstone3D/issues/2538),
-[#1466](https://github.com/cornerstonejs/cornerstone3D/issues/1466).
+[#1466](https://github.com/cornerstonejs/cornerstone3D/issues/1466),
+[#510](https://github.com/cornerstonejs/cornerstone3D/issues/510),
+[#554](https://github.com/cornerstonejs/cornerstone3D/issues/554),
+[#3221](https://github.com/cornerstonejs/cornerstone3D/issues/3221).
 
 Phones and tablets have tight GPU memory budgets, and mobile drivers frequently
 misreport what they support:
@@ -100,10 +103,18 @@ misreport what they support:
 - Missing linear filtering for floating-point textures caused blank, dark, or
   inconsistent images across iOS and Android devices.
 
+On any device, 5.x had little to fall back on when WebGL failed:
+
+- Without WebGL, a volume viewport could not draw, and a stack viewport drew
+  only its image: no reformats, no fusion, no masks.
+- A lost WebGL context was only reported, and drawing on the GPU again took a
+  page reload.
+
 Even with failure detection and downsampling in 5.x, MPR still depended on
 uploading a full-series 3D texture. 6.0 solves mobile and tablet rendering by
-drawing planar slices from 2D textures, handling float-texture filtering limits
-automatically, and falling back to 2D canvas when WebGL is unavailable.
+drawing planar slices from 2D textures and handling float-texture filtering
+limits automatically. When WebGL is missing or lost, planar viewports draw on a
+2D canvas, and a context that comes back is used again without a reload.
 
 <BeforeAfter
 title="Mobile and tablet GPU limits"
