@@ -1,93 +1,70 @@
 ---
 id: dimension-groups
 title: Dimension groups and memory
-summary: Each viewport shows its own dimension group of a 4D series, without a texture of the whole volume.
+summary: Each viewport selects its own dimension group of a 4D series independently, uploading only the visible slice.
 ---
 
 # Dimension groups and memory
 
-A 4D series is split into dimension groups: by time, or by another tag
-such as the b-value, the echo or the cardiac trigger time. Each dimension
-group is one volume of the series, numbered from 1.
+A 4D series splits into 1-based **dimension groups**—by time point, b-value,
+echo, or cardiac trigger time. Each group is one 3D volume of the series.
 
-## In 5.x the dimension group belonged to the volume
+## Independent dimension groups per viewport
 
-In 5.x a 4D series was a dynamic volume, and a viewport showed it as a
-volume: a stack viewport had no dimension groups. The dimension group was a
-property of the volume, shared by every viewport that showed it. Asking one
-viewport for another dimension group wrote it to the volume, so every
-viewport of the volume moved.
+In 5.x, only volume viewports handled 4D data, and the active dimension group
+belonged to the shared volume. Changing it in one viewport moved every other
+viewport showing that volume, so side-by-side phase comparison was impossible.
 
 ```ts title="5.x"
-// Asking the right viewport for dimension group 20 moved the left one too
+// Changing the right viewport also moved the left one
 right.setViewReference({
   ...right.getViewReference(),
   dimensionGroupNumber: 20,
 });
 ```
 
-So two viewports of one volume could not show two dimension groups side by
-side, or hold one still while the other played.
-
-## Each viewport shows its own dimension group
-
-In 6.0 the dimension group is part of the view state of each viewport. A
-planar viewport shows the dynamic volume in the acquisition plane and in
-any reformat, and a 3D viewport shows it too.
+In 6.0, `dimensionGroupNumber` belongs to each viewport's view state—on both
+planar viewports (acquisition and reformats) and 3D viewports.
 
 ```ts
-// The left viewport shows dimension group 10, the right one 20
+// Compare two phases of the same 4D series side by side
 left.setViewState({ dimensionGroupNumber: 10 });
 right.setViewState({ dimensionGroupNumber: 20 });
 ```
 
-The volume does not change, and neither do the other viewports. A number
-that is not a dimension group of the series throws a `RangeError`. A
-viewport that has no dimension group of its own follows the volume
-(`volume.dimensionGroupNumber`), as every viewport did in 5.x, so a shared
-playback still moves it.
+Changing one viewport leaves the shared volume and all sibling viewports alone
+(out-of-range group numbers throw a `RangeError`). A viewport with no group of
+its own still follows `volume.dimensionGroupNumber`, so synchronized cine
+playback works without extra wiring.
 
 ```ts
-// Follow the dimension group of the volume again
+// Follow the shared volume's dimension group again
 right.setViewState({ dimensionGroupNumber: undefined });
 ```
 
-`resetViewState()` does the same, unless it gets
-`{ resetDimensionGroup: false }`.
-[Compare two dimension groups of a cardiac cine, row by row](pathname:///live-examples/dynamicCineComparison.html).
-The agent guide has the
-[events and view references of a dimension group](../for-agents/2-rendering-changes.md#the-dimension-group-of-a-dynamic-volume).
+`resetViewState()` also returns the viewport to the volume's group unless called
+with `{ resetDimensionGroup: false }`.
 
 ## Memory: no texture of the whole volume
 
-A 5.x volume viewport held the dimension group on display on the GPU as a
-3D texture of the whole volume. A change of dimension group refilled that
-texture: every slice of the volume was uploaded again, for every change.
+In 5.x, every dimension group change re-uploaded the entire 3D texture to the
+GPU. In 6.0, a planar viewport slices the requested dimension group in CPU
+memory and uploads only the **one visible slice** as a 2D texture. (A slab deep
+enough to need a 3D texture is the only exception: a viewport pinned to its own
+dimension group allocates a 3D texture for that group.)
 
-A planar viewport computes the slice on screen from the voxels of its
-dimension group in memory, as the [planar viewport](./2-planar-viewport.md)
-page explains. A change of dimension group uploads that one slice, and two
-viewports on two dimension groups need no 3D texture at all. A slab deep
-enough for a 3D texture is the exception: a viewport with a dimension group
-of its own then has a 3D texture of its own, one dimension group in size.
-
-Two controlled examples measured the WebGL image textures of 5.29.8 volume
-viewports and 6.0 planar viewports in the default `'auto'` texture mode,
-on the same synthetic data, in Chrome with SwiftShader on macOS:
+Two controlled benchmarks compared 5.29.8 volume viewports against 6.0 planar
+viewports (`'auto'` mode) on identical synthetic data in Chrome:
 
 ![A ten-viewport PET/CT layout holds 335.6 MiB of image textures in 5.x and 29.9 MiB in 6.0. In one 4D viewport, each change of dimension group uploads 240 KiB in 5.x and 4 KiB in 6.0.](./diagrams/memory.svg)
 
-- **Ten viewports of PET/CT.** A CT of 512 × 512 × 311 and a PET of
-  144 × 144 × 311, shown axial, sagittal and coronal as CT, PET and fusion,
-  plus one coronal PET maximum intensity projection through a 400 mm slab.
-  In 5.x the viewports shared one full CT texture and one full PET texture:
-  **335.6 MiB**. In 6.0 only the projection kept a full PET texture, and the
-  other viewports used 2D textures: **29.9 MiB** in total.
-- **One 4D viewport.** Twenty dimension groups of 64 × 64 × 60 samples of
-  8 bits, with the slice held still while the dimension group changes. In
-  5.x each change uploaded the 60 slices of a 240 KiB texture. In 6.0 each
-  change uploaded one slice of **4 KiB**.
+- **Ten-viewport PET/CT layout** (CT 512 × 512 × 311, PET 144 × 144 × 311 across
+  axial, sagittal, coronal, fusion, plus one 400 mm coronal PET MIP): GPU image
+  textures dropped from **335.6 MiB** in 5.x to **29.9 MiB** in 6.0—only the
+  deep PET MIP kept a 3D texture.
+- **Single 4D viewport** (20 groups of 64 × 64 × 60 8-bit voxels, stepping
+  groups on a fixed slice): GPU upload per step dropped from **240 KiB** (all 60
+  slices) to **4 KiB** (one slice).
 
-The first example measures the storage held, the second the data uploaded.
-Neither counts decoded images, canvases or other browser memory; see
-[what the memory examples measure](../for-agents/2-rendering-changes.md#what-the-memory-examples-measure).
+The first figure measures GPU texture memory held; the second measures GPU
+upload per step (excluding decoded CPU frames and browser overhead).

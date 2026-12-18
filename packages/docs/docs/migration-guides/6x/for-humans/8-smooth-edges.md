@@ -1,58 +1,45 @@
 ---
 id: smooth-edges
 title: Smooth edges
-summary: Draw the boundary of a labelmap as a smooth curve on a slice. The stored labels, the measured volume and the export stay the same.
+summary: Draw a labelmap's boundary as a smooth curve on 2D slices without altering stored voxels, volume, or exports.
 ---
 
 # Smooth edges
 
-A labelmap stores one label per voxel. Drawn on a slice, its boundary is a
-staircase of voxel edges. In 6.0 a viewport can draw that boundary as a
-smooth curve instead. It changes the picture, not the data.
+Because a labelmap stores one label per voxel, its boundary normally renders as
+a staircase of voxel edges. In 6.0 you can render that boundary as a smooth
+curve instead—changing only the display, never the underlying data.
 
-![On the left the labeled cells are drawn with a stepped edge, the default. On the right the same cells are drawn with a smooth edge and the fill follows it. A dashed line marks the stored labels, the same in both.](./diagrams/outline.svg)
+![On the left the labeled cells are drawn with a stepped edge, the default. On the right the same cells are drawn with a smooth edge and the fill follows it. A dashed line marks the stored labels, identical in both.](./diagrams/outline.svg)
 
-## A display choice, off by default
+## Opt in at any display level
 
-`smoothEdges` is a field of the labelmap style. It is off unless you turn
-it on, so a viewport shows the voxels as they are stored. Turn it on as
-wide or as narrow as you need:
+`smoothEdges` is a labelmap style field, off by default so viewports show raw
+stored voxels until requested. Turn it on globally, per viewport, or per
+segmentation:
 
 ```ts
-// Smooth every labelmap in every viewport
+// Smooth every labelmap app-wide
 segmentation.setDefaultStyle('Labelmap', { smoothEdges: true });
 
 // Smooth every labelmap in this viewport
 view.setDefaultStyle('Labelmap', { smoothEdges: true });
 
-// Smooth one segmentation in every viewport
+// Smooth one segmentation everywhere
 mask.display.setStyle({ smoothEdges: true });
 ```
 
-`mask.display.forViewport(viewport)` makes the same choice for one
-segmentation in one viewport. A segment has no choice of its own: the
-whole labelmap is smooth or not, so neighboring segments share one
-boundary. A segment style with `smoothEdges` throws.
+Use `mask.display.forViewport(viewport).setStyle({ smoothEdges: true })` to
+enable it for one segmentation in one viewport. `smoothEdges` cannot be set on a
+single segment (setting it there throws), ensuring neighboring segments always
+meet along a shared boundary without gaps.
 
-## What changes and what does not
+## Display only, slices only
 
-The viewport draws the fill and the outline of the labelmap along the
-same smooth boundary. A single voxel and a line one voxel wide stay
-visible, and neighboring segments meet without a gap. The GPU and the CPU
-draw the same boundary.
-
-The stored labels do not change, so neither do the measured volume, the
-statistics or the exported mask. The brush and the eraser work on the
-stored voxels as before. Turning smoothing on or off adds no undo step.
-
-## Slices only
-
-Smoothing applies where a viewport draws the labelmap as a 2D slice, on
-the GPU or on the CPU. A labelmap cut from a 3D texture keeps its stepped
-edges. On the GPU that happens while the viewport shows a slab, such as a
-maximum intensity projection: the labelmap is projected through the same
-slab, from a 3D texture.
-
-[Try “Smooth axial mask”](pathname:///live-examples/labelmapSegmentationTools.html):
-paint a stroke, turn smoothing on, then widen the axial slab and watch the
-readout say how the mask is drawn.
+- **Data stays untouched:** stored labels, volume/statistics calculations,
+  exports, and brush/eraser editing operate on the original voxels, and toggling
+  `smoothEdges` adds no undo step.
+- **Consistent across backends:** fill and outline follow the same smooth curve
+  on both GPU and CPU rendering, and single-voxel structures stay visible.
+- **2D slice rendering only:** smoothing runs wherever a labelmap is rendered as
+  a 2D slice; thick slabs projected from a 3D texture keep stepped voxel edges.

@@ -1,53 +1,47 @@
 ---
 id: annotations-and-segmentations
 title: One API for annotations and segmentations
-summary: Get an annotation, a segmentation or a segment as an object, and change its display everywhere or in one viewport with the same calls.
+summary: Work with annotations, segmentations, and segments through one consistent object API—everywhere or in a single viewport.
 ---
 
 # One API for annotations and segmentations
 
-## Why one API
+In 5.x, annotations and segments had completely separate APIs: annotation
+visibility and styles applied globally by UID, while segment color and
+visibility required a `viewportId`, `segmentationId`, and `segmentIndex`, and
+contour segmentations depended on a tool group just to draw.
 
-In 5.x an annotation and a segment did the same jobs through different
-functions. The style, eye and lock of an annotation took its UID and
-applied in every viewport. The color and eye of a segment took a viewport
-ID, a segmentation ID and a segment index, and its lock took no viewport.
-A contour segmentation was half segmentation and half annotation: its
-contours were annotations, drawn by the contour tool of the viewport's
-tool group.
+In 6.0, every finding is a live object with the same calls for styling,
+visibility, and locking—globally or per viewport.
 
-In 6.0 every finding is an object with the same calls. Get it once,
-change its display everywhere or in one viewport, and lock it. A contour
-segmentation is displayed like any other segmentation.
-
-## Get the finding as an object
+## Get a finding object
 
 ```ts
-// An annotation, by its UID
+// Get an annotation by its UID
 annotation.get(lengthUID);
 
-// A segmentation, by its ID, and its segment 1
+// Get a segmentation by its id, and segment 1 inside it
 segmentation.get('organs');
 mask.segment(1);
 ```
 
-On this page `length` is that annotation, `mask` the segmentation and
-`kidney` its segment 1. A missing finding gives `undefined`. The object
-also reads its finding, such as `length.toolName`, `length.label`,
-`kidney.segmentUID` or `mask.activeSegmentIndex`, and its values, see
-[Measurements and statistics](./7-measurements.md). These fields are
-read-only. The state and segmentation functions still change the stored
-data, with their checks and Undo.
+Below, `length` is that annotation, `mask` is the segmentation, and `kidney` is
+segment 1 (`undefined` if missing). Each object also exposes read-only fields
+(`length.toolName`, `length.label`, `kidney.segmentUID`,
+`mask.activeSegmentIndex`) while stored mutations continue to go through the
+state functions with undo support.
 
-## The same calls for both
+## Same calls for annotations and segments
 
 ```ts title="5.x"
-// An annotation: by its UID, the same in every viewport
-annotation.config.style.setAnnotationStyles(lengthUID, { color: 'yellow' });
+// Annotations: global by UID
+annotation.config.style.setAnnotationStyles(lengthUID, {
+  color: 'yellow',
+});
 annotation.visibility.setAnnotationVisibility(lengthUID, false);
 annotation.locking.setAnnotationLocked(lengthUID, true);
 
-// A segment: by viewport, segmentation and segment index
+// Segments: separate color, visibility, and locking APIs
 segmentation.config.color.setSegmentIndexColor(
   viewportId,
   'organs',
@@ -64,7 +58,7 @@ segmentation.segmentLocking.setSegmentIndexLocked('organs', 1, true);
 ```
 
 ```ts
-// Color
+// Set color everywhere
 length.display.setStyle({ color: 'yellow' });
 kidney.display.setStyle({ color: 'yellow' });
 
@@ -72,155 +66,111 @@ kidney.display.setStyle({ color: 'yellow' });
 length.display.setVisible(false);
 kidney.display.setVisible(false);
 
-// Lock against edits
+// Lock against edits (unlock() lifts the lock)
 length.lock();
 kidney.lock();
 ```
 
-The segmentation has the same calls: `mask.display.setVisible(false)`
-hides all its segments, and `mask.lock()` protects them all. `unlock()`
-lifts a lock.
+`mask.display.setVisible(false)` and `mask.lock()` apply to all segments of a
+segmentation at once.
 
-## In one viewport
+## Override in one viewport
 
-The `display.forViewport(viewport)` of a finding gives the same calls for
-one viewport. In 5.x an annotation had no eye per viewport, and the color
-and eye of a segment needed the viewport ID.
+Every finding supports `display.forViewport(viewport)` for per-viewport style
+and visibility—including annotations, which had no per-viewport eye in 5.x.
 
 ```ts
-// Hide the kidney on the PET viewport only
+// Hide the kidney only in the PET viewport
 kidney.display.forViewport(petViewport).setVisible(false);
 
-// The color the reader sees there, for a legend
+// Read the effective color drawn there (for example, in a legend)
 kidney.display.forViewport(petViewport).getColor();
 
-// Follow the shared eye again
+// Follow the shared visibility eye again
 kidney.display.forViewport(petViewport).resetVisibility();
 ```
 
-A closed eye hides a finding. It stays in the list of the viewport and
-remains the edit target if it was one. The eye never shows a finding that
-does not belong in the viewport by its [scope](./5-scope.md).
+Hiding a finding keeps it eligible and preserves it as the edit target, and an
+open eye never overrides a viewport's scope.
 
-## Defaults of a kind
+## Default styles by kind
 
-A default styles every finding of a kind, in the whole application or in
-one viewport. `view` is the display of one viewport,
-`context.forViewport(viewport)`.
+Set shared defaults app-wide or per viewport (`view` is
+`context.forViewport(viewport)`). Per-finding styles always win over defaults.
 
 ```ts
-// Every Length, in every viewport
+// Default style for all Length annotations
 annotation.setDefaultStyle('Length', { color: 'gold' });
 
-// Every labelmap, in every viewport
+// Default style for all labelmaps app-wide
 segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.3 });
 
-// Every labelmap in this viewport
+// Default labelmap style in this viewport only
 view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
 ```
 
-A style set on one finding wins over these defaults. The full order is in
-the [agent guide](../for-agents/6-display-layer.md#set-defaults-save-a-layout-and-reset-a-pane).
+## Contour segmentations behave like any segmentation
 
-## Contour segmentations are segmentations
-
-In 5.x the contours of a segmentation were drawn by the contour tool of
-the viewport's tool group, which Cornerstone added there in passive mode.
-A viewport in no tool group drew no contours, and disabling that tool hid
-them, while labelmaps and surfaces still drew.
-
-In 6.0 a contour segmentation draws like a labelmap or a surface: in
-every planar viewport its scope admits, with or without a tool group. Its
-eye hides it. A tool group adds only editing. Cornerstone still adds the
-freehand contour tool in passive mode to the tool group of a viewport that
-shows contours, so that they can be selected and edited there.
+A segmentation drawn as contours now behaves **exactly** like a labelmap or a
+surface: it draws in every viewport its scope allows, **with or without a tool
+group**, and its appearance comes **only from the display styles**. Tool groups
+are only needed for interactive editing.
 
 ```ts
-// Draw this segmentation as contours in this viewport
+// Render this segmentation as contours in this viewport
 mask.display.forViewport(viewport).setRepresentation('Contour');
 
-// Hide its contours in this viewport
+// Hide it in this viewport
 mask.display.forViewport(viewport).setVisible(false);
 ```
 
-A viewport draws one representation of a segmentation at a time. For a
-filled mask with an outline, keep the labelmap and turn on its outline.
+Each viewport renders one representation of a segmentation at a time (for a
+filled mask with a border, keep `'Labelmap'` with outline rendering enabled).
 
-## The viewport object
+## Active editing, listing, and previews
 
-The display of one viewport replaces the 5.x functions that took a
-viewport ID.
-
-```ts title="5.x"
-segmentation.activeSegmentation.setActiveSegmentation(viewportId, 'organs');
-segmentation.state.getSegmentationRepresentations(viewportId);
-```
+The viewport display controller replaces the 5.x functions that took a
+`viewportId`:
 
 ```ts
-// The segmentation this viewport edits
+// Choose which segmentation this viewport edits
 view.configure({ activeSegmentationId: 'organs' });
 
-// The rows of this viewport's segmentation panel
+// List segmentations for this viewport's panel
 view.list('segmentation');
 
-// Why one finding is or is not drawn here
+// Inspect why one segmentation is or is not shown here
 view.inspect({ segmentationId: 'lesions' });
 ```
 
-A row of `list` and the answer of `inspect` say whether the finding
-belongs in the viewport (`eligible`), whether it is shown (`visible`),
-whether it would be drawn on the current slice (`wouldDraw`), and why not
-(`reason`), for example `hidden` or `scope`.
-
-## The viewport chooses, the segmentation keeps the index
-
-A viewport chooses the segmentation it edits. One that has not chosen yet
-selects its only eligible segmentation by itself. With several, the
-application chooses. The segmentation keeps its active segment index, so
-every viewport that edits `organs` paints the same segment.
+A viewport with only one eligible segmentation activates it automatically; the
+segmentation itself owns `activeSegmentIndex` so every viewport editing
+`organs` paints the same segment:
 
 ```ts
-// Paint segment 2 in every viewport that edits organs
+// Paint segment 2 across every viewport editing organs
 segmentation.segmentIndex.setActiveSegmentIndex('organs', 2);
 ```
 
-Closing an eye never moves the brush to another segmentation. Painting a
-hidden segmentation is refused until its eye opens.
-
-## A preview belongs to the segmentation
-
-In 5.x the brush tool held the preview, and accepting it needed the
-element where the reader painted.
-
-```ts title="5.x"
-brush.acceptPreview(element);
-brush.rejectPreview(element);
-```
-
-In 6.0 the preview belongs to the segmentation and its dimension group,
-whether a brush or an algorithm made it. Every viewport that edits that
-segmentation at that dimension group reaches it, also after the viewport
-where it was painted has closed.
+Previews now belong to the segmentation and its dimension group rather than the
+brush tool element, so any viewport editing that segmentation can accept or
+reject them—even if the original viewport closed:
 
 ```ts
-// Accept or reject the preview of the segmentation this viewport edits
+// Accept or reject the active segmentation preview
 segmentation.getPreview(viewport)?.accept();
 segmentation.getPreview(viewport)?.reject();
 
-// Undo reopens the preview; after Accept it also restores the old pixels
+// Undo reopens a preview or restores accepted pixels
 utilities.HistoryMemo.DefaultHistoryMemo.undo();
 ```
 
-After Undo, call `getPreview` again: an old handle stays closed.
-[Try Reject, Undo and Accept](pathname:///live-examples/viewportDisplay.html).
+Call `getPreview` again after `undo()` because the previous handle closes.
 
-## Shortcuts belong to the application
-
-In 5.x the Length tool bound Z and Y to undo and redo by itself. In 6.0 no
-tool binds a key. Turn on the default set, or keep your own shortcut
-manager.
+Finally, tools no longer bind keyboard shortcuts on their own; opt in once if
+you want Cornerstone's defaults:
 
 ```ts
-// Undo, redo, accept (Enter), cancel (Escape), remove the last point
+// Bind default undo, redo, accept, cancel, and remove-point
 hotkeys.bind(viewerElement);
 ```
