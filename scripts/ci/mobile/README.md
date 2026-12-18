@@ -93,7 +93,9 @@ The job verifies the commenter's access and the open PR head again after
 approval. If the head changed, review the new commit and post a new
 command.
 
-The PR builds in a separate job without device credentials. The trusted
+The PR builds in a separate job without device credentials. No job of the
+workflow can use the Actions cache (`cache-mode: none`), so the PR's code
+cannot write cache entries that other workflows restore. The trusted
 device job serves static assets and uses one session at a time. A third
 job decodes and checks the frames. Keep these [trust boundaries](https://docs.github.com/en/actions/reference/security/secure-use)
 when changing the workflow.

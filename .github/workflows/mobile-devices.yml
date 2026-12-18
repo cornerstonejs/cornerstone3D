@@ -20,6 +20,10 @@ on:
     - cron: '35 4 * * 1'
 permissions:
   contents: read
+# The build job runs a pull request's code. Dispatch and schedule runs could
+# write the default branch's cache, which the release workflow restores.
+# No job here uses the cache, so none gets access to it.
+cache-mode: none
 jobs:
   revision:
     if: >-
