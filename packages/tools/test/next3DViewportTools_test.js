@@ -4,6 +4,7 @@ import * as testUtils from '../../../utils/test/testUtils';
 import addOrUpdateSurfaceToElement from '../src/tools/displayTools/Surface/addOrUpdateSurfaceToElement';
 import removeSurfaceFromElement from '../src/tools/displayTools/Surface/removeSurfaceFromElement';
 import { createSeries } from '../../core/test/utils/planarSeriesBothModes';
+import { drawsFromVolume } from '../src/internal/viewportDrawing';
 
 const { utilities, Enums, volumeLoader, geometryLoader, cache } = cornerstone3D;
 const { ViewportType, OrientationAxis, GeometryType } = Enums;
@@ -406,7 +407,7 @@ describe('Tools on a direct next 3D viewport -- ', () => {
     });
 
     expect(next.isOrientationChangeable).toBeUndefined();
-    expect(utilities.viewportIsInVolumeMode(next)).toBe(true);
+    expect(drawsFromVolume(next)).toBe(true);
     expect(() =>
       toolGroup.setToolEnabled(OrientationControllerTool.toolName)
     ).not.toThrow();

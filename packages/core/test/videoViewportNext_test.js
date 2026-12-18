@@ -9,6 +9,7 @@ import {
   waitFor,
 } from '../../../utils/test/testUtilsVideo';
 import { readStoredPicture } from './utils/storedPicture';
+import { readContentMode } from '../src/internal/viewportContentMode';
 import * as legacyVideoFrame6 from './groundTruth/legacyVideo_frame_6.png';
 
 const { Enums, utilities } = cornerstone3D;
@@ -660,7 +661,7 @@ describe('Direct next video viewport -- ', () => {
     expect(data.every((value, index) => value === data[index % 4])).toBe(true);
   });
 
-  it('says video as its content mode, the mode that getViewportContentMode gives for the legacy video viewport, and empty with nothing mounted', function () {
+  it('says video as its content mode, the mode that getViewportContentMode gave for the legacy video viewport, and empty with nothing mounted', function () {
     testUtils.createViewports(renderingEngine, {
       width: WIDTH,
       height: HEIGHT,
@@ -671,7 +672,7 @@ describe('Direct next video viewport -- ', () => {
     });
 
     expect(next.getCurrentMode()).toBe('video');
-    expect(utilities.getViewportContentMode(next)).toBe(LEGACY_CONTENT_MODE);
+    expect(readContentMode(next)).toBe(LEGACY_CONTENT_MODE);
     expect(utilities.isInAcquisitionPlane(next)).toBe(true);
     expect(utilities.isInAcquisitionPlane(next)).toBe(
       LEGACY_IS_IN_ACQUISITION_PLANE

@@ -2,6 +2,7 @@ import { utilities as csUtils } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import getViewportICamera from '../../getViewportICamera';
+import { getViewportDrawing } from '../../../internal/viewportDrawing';
 
 const { getEffectiveSpacingAlongDirection } = csUtils;
 
@@ -31,7 +32,7 @@ const getSubPixelSpacingAndXYDirections = (
   // getImageData, so it uses the image-direction path; a volume-mode viewport
   // keeps the camera-relative path and reads the camera through the
   // getViewportICamera bridge (it has no getCamera).
-  const isImageSlice = csUtils.viewportIsInStackMode(viewport);
+  const isImageSlice = getViewportDrawing(viewport) === 'stack';
 
   if (isImageSlice) {
     // Check XY directions

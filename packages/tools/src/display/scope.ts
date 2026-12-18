@@ -10,6 +10,7 @@ import type { Annotation } from '../types/AnnotationTypes';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import { labelmapReferenceGroups } from '../stateManagement/segmentation/labelmapModel/labelmapFrames';
 import { scopeFor, whereFor } from './settings';
+import { hasNoDisplaySet } from '../internal/viewportDrawing';
 import { reportScopeError, scopeResolver } from './scopeRules';
 import type {
   DisplayDecision,
@@ -81,7 +82,7 @@ export function scopeContext(viewport: Viewport): ScopeContext {
   // A geometry-only 3D pane acquires its frame from the first requested
   // surface. The empty pane's local placeholder is not an image frame.
   const frame =
-    viewport.type === 'volume3d' && viewport.getCurrentMode?.() === 'empty'
+    viewport.type === 'volume3d' && hasNoDisplaySet(viewport)
       ? undefined
       : (viewport.getFrameOfReferenceUID?.() ?? reference.FrameOfReferenceUID);
   const sets = viewport.getDisplaySets?.({ includeSegmentations: false }) ?? [];

@@ -4,7 +4,7 @@ import { viewportProjection } from '../src/RenderingEngine/Viewports/viewportPro
 import { Events, MetadataModules } from '../src/enums';
 import * as metaData from '../src/metaData';
 import { isInAcquisitionPlane } from '../src/utilities/isInAcquisitionPlane';
-import { getViewportContentMode } from '../src/utilities/viewportCapabilities';
+import { readContentMode } from '../src/internal/viewportContentMode';
 import {
   COLUMNS,
   FRAME_OF_REFERENCE_UID,
@@ -66,7 +66,7 @@ const LEGACY_SET_PAN_CENTER = [883.78369140625, -2135.99169921875];
  */
 const LEGACY_ROTATION_AT_MOUNT = 0;
 
-/** What `getViewportContentMode` gave for the legacy whole slide viewport. */
+/** What the content mode of the legacy whole slide viewport was. */
 const LEGACY_CONTENT_MODE = 'wholeSlide';
 
 /**
@@ -391,7 +391,7 @@ describe('Events of the direct next whole slide viewport', () => {
 });
 
 describe('Small members of the direct next whole slide viewport', () => {
-  it('says wholeSlide as its content mode, the mode that getViewportContentMode gives for the legacy viewport, and empty with nothing mounted', async () => {
+  it('says wholeSlide as its content mode, the mode of the legacy viewport, and empty with nothing mounted', async () => {
     const next = await track(mountNext(WSIViewport, 0.4));
     const empty = new WSIViewport({
       id: 'wsiEmpty',
@@ -400,7 +400,7 @@ describe('Small members of the direct next whole slide viewport', () => {
     });
 
     expect(next.viewport.getCurrentMode()).toBe('wholeSlide');
-    expect(getViewportContentMode(next.viewport)).toBe(LEGACY_CONTENT_MODE);
+    expect(readContentMode(next.viewport)).toBe(LEGACY_CONTENT_MODE);
     expect(isInAcquisitionPlane(next.viewport)).toBe(true);
     expect(empty.getCurrentMode()).toBe('empty');
   });

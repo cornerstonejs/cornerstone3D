@@ -7,6 +7,7 @@ import {
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { getViewportPlane } from './spatial';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 
 const { RENDERING_DEFAULTS } = CONSTANTS;
 
@@ -39,7 +40,7 @@ export function getSlabIntensityPickContext(
   viewport: Types.IViewport
 ): { mode: SlabIntensityPickMode; slabThicknessMm: number } | null {
   try {
-    if (viewport.getCurrentMode?.() !== 'volume') {
+    if (getViewportDrawing(viewport) !== 'volume') {
       return null;
     }
   } catch {

@@ -517,39 +517,37 @@ class ProbeTool extends AnnotationTool {
       } else if (annotation.invalidated) {
         this._calculateCachedStats(annotation, renderingEngine, enabledElement);
 
-        // If the invalidated data is as a result of volumeViewport manipulation
-        // of the tools, we need to invalidate the related stackViewports data if
-        // they are not at the referencedImageId, so that
-        // when scrolling to the related slice in which the tool were manipulated
-        // we re-render the correct tool position. This is due to stackViewport
-        // which doesn't have the full volume at each time, and we are only working
-        // on one slice at a time.
-        if (csUtils.getViewportContentMode(viewport) === 'volume') {
-          const { referencedImageId } = annotation.metadata;
+        // An edit makes stale the statistics that a pane of the same images
+        // computed for the image of the annotation while it showed it: drop
+        // them where a pane holds that image but shows another, so that it
+        // computes them again when it shows it. The statistics of this pane
+        // stay, however it draws.
+        const { referencedImageId } = annotation.metadata;
+        const ownTargetIds = this.getMeasurementTargets(viewport, data);
 
-          // invalidate all the relevant stack-like viewports if they are not
-          // at the referencedImageId (skip if metadata/referencedImageId missing)
-          if (referencedImageId) {
-            for (const targetId in data.cachedStats) {
-              if (targetId.startsWith('imageId')) {
-                const referencedImageURI =
-                  csUtils.imageIdToURI(referencedImageId);
-                const viewports = csUtils
-                  .getViewportsWithImageURI(referencedImageURI)
-                  .filter((vp) => vp.renderingEngineId === renderingEngine.id);
+        if (referencedImageId) {
+          for (const targetId in data.cachedStats) {
+            if (
+              targetId.startsWith('imageId') &&
+              !ownTargetIds.includes(targetId)
+            ) {
+              const referencedImageURI =
+                csUtils.imageIdToURI(referencedImageId);
+              const viewports = csUtils
+                .getViewportsWithImageURI(referencedImageURI)
+                .filter((vp) => vp.renderingEngineId === renderingEngine.id);
 
-                const invalidatedStack = viewports.find((vp) => {
-                  const currentImageId = vp.getCurrentImageId();
-                  if (!currentImageId) return false;
-                  // The stack viewport that contains the imageId but is not
-                  // showing it currently
-                  const currentImageURI = csUtils.imageIdToURI(currentImageId);
-                  return currentImageURI !== referencedImageURI;
-                });
+              const invalidatedStack = viewports.find((vp) => {
+                const currentImageId = vp.getCurrentImageId();
+                if (!currentImageId) return false;
+                // The stack viewport that contains the imageId but is not
+                // showing it currently
+                const currentImageURI = csUtils.imageIdToURI(currentImageId);
+                return currentImageURI !== referencedImageURI;
+              });
 
-                if (invalidatedStack) {
-                  delete data.cachedStats[targetId];
-                }
+              if (invalidatedStack) {
+                delete data.cachedStats[targetId];
               }
             }
           }

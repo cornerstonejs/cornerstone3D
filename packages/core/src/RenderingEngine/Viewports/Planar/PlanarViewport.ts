@@ -1,3 +1,8 @@
+import {
+  CONTENT_MODE_MEMBER,
+  readContentMode,
+  type ViewportContentMode,
+} from '../../../internal/viewportContentMode';
 import { type CropPlane, updatePlanarCrop } from './planarCrop';
 import { canvasFrameReady, watchCanvas } from '../../helpers/canvasRecovery';
 import type { VOILUTState } from '../../../types';
@@ -51,7 +56,6 @@ import type {
   VOIRange,
   ViewReference,
   ViewReferenceSpecifier,
-  ViewportContentMode,
 } from '../../../types';
 import { isImageActor } from '../../../utilities/actorCheck';
 import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
@@ -1862,7 +1866,7 @@ class PlanarViewport extends BaseViewport<
    * @returns Whether the view is in the acquisition plane.
    */
   isInAcquisitionPlane(): boolean {
-    const mode = this.getCurrentMode();
+    const mode = readContentMode(this);
 
     if (mode !== 'volume') {
       return mode === 'stack';
@@ -1891,26 +1895,19 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Content-true classification of the bound source data for a planar viewport.
+   * How the viewport draws a display set, for the library itself
+   * (`readContentMode` of `internal/viewportContentMode`; `getCurrentMode` at
+   * run time, in no declaration): `stack` while it is drawn from its images,
+   * `volume` while it is cut from its volume, by the render mode of its
+   * binding, and `empty` when the viewport does not show it. The source
+   * when no display set is given. The render plan does not say this: a
+   * volume in the plane of its images reads `reslice: 'none'` as its images
+   * do. The tools read it to cut a labelmap the way the source is drawn, and
+   * for the timing of a cine.
    *
-   * A `PLANAR` viewport renders both image-id stacks and volume slices, so
-   * its content mode is derived from the active source binding's render mode
-   * (and, as a fallback, from whether a source volume id is bound) rather than
-   * from the viewport type. Returns `empty` when no source data is mounted.
-   *
-   * With a display set id it classifies that display set: `stack` while it
-   * is drawn from its images, `volume` while it is drawn from its volume, and
-   * `empty` when the viewport does not show it. The render plan does not say
-   * this: a volume in the plane of its images reads `reslice: 'none'` as its
-   * images do.
-   *
-   * Internal: the tools read it to choose how to draw on a layer. The public
-   * report of how a layer is drawn is `getRenderPlan()`.
-   *
-   * @internal
    * @param displaySetId - The display set; the source when not given.
    */
-  getCurrentMode(displaySetId?: string): ViewportContentMode {
+  [CONTENT_MODE_MEMBER](displaySetId?: string): ViewportContentMode {
     const binding =
       displaySetId === undefined
         ? this.getSourceBinding()
@@ -3329,7 +3326,7 @@ class PlanarViewport extends BaseViewport<
         : undefined;
 
     if (
-      this.getCurrentMode() === 'stack' &&
+      readContentMode(this) === 'stack' &&
       imageLoads?.failedImageIdIndex === clampedImageIdIndex
     ) {
       imageLoads.lastRequestedImageIdIndex = undefined;
@@ -5034,7 +5031,7 @@ class PlanarViewport extends BaseViewport<
     // layout-selector MPR restoring the prior stack slice via setViewReference),
     // which would decouple the scrollbar/scroll index from the rendered slice.
     // Falls back to the stored scalar when no resolved view is available.
-    if (this.getCurrentMode() === 'volume') {
+    if (readContentMode(this) === 'volume') {
       const resolvedImageIdIndex =
         this.getResolvedView()?.state?.currentImageIdIndex;
       if (typeof resolvedImageIdIndex === 'number') {
@@ -5043,7 +5040,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (
-      this.getCurrentMode() === 'stack' &&
+      readContentMode(this) === 'stack' &&
       this.viewState.slice?.kind === 'stackIndex'
     ) {
       return this.viewState.slice.imageIdIndex;

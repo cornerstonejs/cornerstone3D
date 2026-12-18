@@ -1,11 +1,10 @@
+import {
+  CONTENT_MODE_MEMBER,
+  type ViewportContentMode,
+} from '../../internal/viewportContentMode';
 import type * as EventTypes from '../../types/EventTypes';
 import type ICamera from '../../types/ICamera';
-import type {
-  IViewport,
-  Point2,
-  Point3,
-  ViewportContentMode,
-} from '../../types';
+import type { IViewport, Point2, Point3 } from '../../types';
 import Events from '../../enums/Events';
 import ViewportStatus from '../../enums/ViewportStatus';
 import triggerEvent from '../../utilities/triggerEvent';
@@ -727,20 +726,13 @@ abstract class BaseViewport<
   }
 
   /**
-   * Content-true classification of the currently bound source data.
-   *
-   * The duck-typing capability guards (`viewportSupportsImageSlices`,
-   * `viewportSupportsVolumeId`, ...) report which methods a viewport exposes,
-   * not what it is showing, so a single viewport reports support for
-   * both stack and volume operations regardless of its bound content. This
-   * method answers the content question instead, derived from the mounted
-   * source binding. The base implementation only distinguishes "has bound data"
-   * from "empty"; concrete viewport families override it to report `stack`,
-   * `volume`, `volume3d`, etc. See {@link ViewportContentMode}.
-   *
-   * @internal
+   * The content mode of the viewport, for the library itself
+   * (`readContentMode` of `internal/viewportContentMode`): `getCurrentMode`
+   * at run time, and in no declaration, because an application says what a
+   * viewport shows and the library decides how it draws it. The base
+   * distinguishes only data from no data; each family says more.
    */
-  getCurrentMode(): ViewportContentMode {
+  [CONTENT_MODE_MEMBER](): ViewportContentMode {
     return this.getSourceBinding() ? 'unknown' : 'empty';
   }
 

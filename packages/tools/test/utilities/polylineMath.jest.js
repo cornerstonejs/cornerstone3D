@@ -661,8 +661,8 @@ describe('projectTo2D', () => {
 });
 
 describe('getSubPixelSpacingAndXYDirections', () => {
-  // `getViewportContentMode` is duck-typed: it checks for method presence,
-  // and the mode comes from `getCurrentMode`. So plain
+  // How the viewport draws comes from its `getCurrentMode`, read where the
+  // member is present. So plain
   // stub objects work without needing to mock `@cornerstonejs/core` for this
   // function specifically.
 

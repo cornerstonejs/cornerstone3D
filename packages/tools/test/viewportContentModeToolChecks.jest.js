@@ -101,6 +101,37 @@ function makePlanar(mode, extra = {}) {
   return makeViewport('planar', mode, extra);
 }
 
+/** The image ids of the axial images of the stand-ins, one per millimetre. */
+const AXIAL_IMAGE_IDS = ['image-0', 'image-1', 'image-2'];
+
+/** The image plane of an axial image of the stand-ins at its index in z. */
+function axialPlane(imageId) {
+  const index = AXIAL_IMAGE_IDS.indexOf(imageId);
+
+  return index < 0
+    ? undefined
+    : {
+        rowCosines: [1, 0, 0],
+        columnCosines: [0, 1, 0],
+        imagePositionPatient: [0, 0, index],
+      };
+}
+
+/**
+ * A stand-in of a planar viewport that shows the axial images, drawn as they
+ * are (`stack`) or cut from their volume (`volume`), in the plane of the
+ * images or across them.
+ */
+function makeAxialPlanar(mode, { acrossImages = false, ...extra } = {}) {
+  return makePlanar(mode, {
+    getDisplaySets: () => [{ displaySetId: 'axial' }],
+    getImageIds: () => AXIAL_IMAGE_IDS,
+    getCurrentImageIdIndex: () => 0,
+    isInAcquisitionPlane: () => !acrossImages,
+    ...extra,
+  });
+}
+
 const sagittalCamera = {
   focalPoint: [0, 0, 0],
   position: [-10, 0, 0],
@@ -119,10 +150,24 @@ describe('normalizeViewportPlane', () => {
     [0, 3],
   ];
 
-  it('keeps the acquisition mapping for a planar viewport in stack mode', () => {
-    expect(normalizeViewportPlane(makePlanar('stack'), bounds).type).toBe(
-      'acquistion'
-    );
+  it('maps the plane of the images to the acquisition, whether the viewport draws them or cuts them from their volume', () => {
+    for (const mode of ['stack', 'volume']) {
+      const viewport = makePlanar(mode, {
+        getViewReference: () => ({ viewPlaneNormal: [0, 0, -1] }),
+        getImageData: () => ({ direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] }),
+      });
+
+      expect(normalizeViewportPlane(viewport, bounds).type).toBe('acquistion');
+    }
+  });
+
+  it('maps by the axes of the volume, so a series acquired sagittally is in its own plane', () => {
+    const viewport = makePlanar('volume', {
+      getViewReference: () => ({ viewPlaneNormal: [1, 0, 0] }),
+      getImageData: () => ({ direction: [0, 1, 0, 0, 0, -1, 1, 0, 0] }),
+    });
+
+    expect(normalizeViewportPlane(viewport, bounds).type).toBe('acquistion');
   });
 
   it('maps a sagittal planar viewport in volume mode like the legacy viewport', () => {
@@ -136,62 +181,52 @@ describe('normalizeViewportPlane', () => {
 });
 
 describe('annotationHydration', () => {
-  it('uses the closest volume image on a planar viewport in volume mode', () => {
-    cache.getVolume.mockReturnValue({ volumeId: 'ct' });
-    const viewport = makePlanar('volume', {
-      getViewReference: () => ({
-        viewPlaneNormal: [1, 0, 0],
-        FrameOfReferenceUID: 'for',
-      }),
-      getViewReferenceId: () => VOLUME_TARGET_ID,
-    });
-
-    const annotation = annotationHydration(viewport, 'Length', [
-      [0, 0, 0],
-      [1, 0, 0],
-    ]);
-
-    expect(cache.getVolume).toHaveBeenCalledWith(
-      'cornerstoneStreamingImageVolume:ct'
-    );
-    expect(annotation.metadata.referencedImageId).toBe('closest-image');
-  });
-
-  it('uses the closest stack image on a planar viewport in stack mode', () => {
+  it('uses the image closest to the point, the same where the viewport draws its images and where it cuts them from their volume', () => {
     const getMetaData = jest
       .spyOn(metaData, 'get')
-      .mockImplementation((_type, imageId) => ({
-        imagePositionPatient: imageId === 'image-1' ? [0, 0, 5] : [0, 0, 0],
-      }));
-    const viewport = makePlanar('stack', {
-      getViewReference: () => ({
-        viewPlaneNormal: [0, 0, 1],
-        FrameOfReferenceUID: 'for',
-      }),
-      getImageIds: () => ['image-0', 'image-1'],
-    });
+      .mockImplementation((_type, imageId) => axialPlane(imageId));
 
-    const annotation = annotationHydration(viewport, 'Length', [[0, 0, 5]]);
+    for (const mode of ['stack', 'volume']) {
+      const viewport = makeAxialPlanar(mode, {
+        getViewReference: () => ({
+          viewPlaneNormal: [0, 0, 1],
+          FrameOfReferenceUID: 'for',
+        }),
+      });
 
-    expect(annotation.metadata.referencedImageId).toBe('image-1');
+      const annotation = annotationHydration(viewport, 'Length', [[0, 0, 2]]);
+
+      expect(annotation.metadata.referencedImageId).toBe('image-2');
+    }
     getMetaData.mockRestore();
   });
 
-  it('still throws for a viewport that is neither stack nor volume', () => {
+  it('references no image in a plane across the images', () => {
+    const viewport = makeAxialPlanar('volume', {
+      acrossImages: true,
+      getViewReference: () => ({ viewPlaneNormal: [1, 0, 0] }),
+    });
+
+    const annotation = annotationHydration(viewport, 'Length', [[0, 0, 2]]);
+
+    expect(annotation.metadata.referencedImageId).toBeUndefined();
+  });
+
+  it('still throws for a viewport that is no planar viewport with data', () => {
     const viewport = makeViewport('video', 'video', {
       getViewReference: () => ({ viewPlaneNormal: [0, 0, 1] }),
     });
 
     expect(() => annotationHydration(viewport, 'Length', [[0, 0, 0]])).toThrow(
-      'viewport must show a stack or a volume'
+      'viewport must be a planar viewport that shows a display set'
     );
   });
 });
 
 describe('moveAnnotationToViewPlane', () => {
-  it('updates the referenced image of a planar viewport in stack mode', () => {
+  it('takes the image of the slice on display, however the viewport draws it', () => {
     const viewport = makePlanar('stack', {
-      getViewReference: () => ({}),
+      getViewReference: () => ({ referencedImageId: 'image-2' }),
       getResolvedView: () => ({
         toICamera: () => ({
           focalPoint: [0, 0, 2],
@@ -211,25 +246,29 @@ describe('moveAnnotationToViewPlane', () => {
     expect(Array.from(annotation.data.handles.points[0])).toEqual([0, 0, 2]);
   });
 
-  it('leaves the referenced image of a volume viewport alone', () => {
-    const viewport = makePlanar('volume', {
-      getViewReference: () => ({}),
-      getResolvedView: () => ({
-        toICamera: () => ({
-          focalPoint: [0, 0, 2],
-          viewPlaneNormal: [0, 0, 1],
+  it('takes the image of the slice on display of a volume too, and no image in a plane across the images', () => {
+    for (const [referencedImageId, expected] of [
+      ['image-2', 'image-2'],
+      [undefined, undefined],
+    ]) {
+      const viewport = makePlanar('volume', {
+        getViewReference: () => ({ referencedImageId }),
+        getResolvedView: () => ({
+          toICamera: () => ({
+            focalPoint: [0, 0, 2],
+            viewPlaneNormal: [0, 0, 1],
+          }),
         }),
-      }),
-      getCurrentImageId: () => 'image-2',
-    });
-    const annotation = {
-      metadata: { referencedImageId: 'image-0' },
-      data: { handles: { points: [[0, 0, 0]] } },
-    };
+      });
+      const annotation = {
+        metadata: { referencedImageId: 'image-0' },
+        data: { handles: { points: [[0, 0, 0]] } },
+      };
 
-    moveAnnotationToViewPlane(annotation, viewport);
+      moveAnnotationToViewPlane(annotation, viewport);
 
-    expect(annotation.metadata.referencedImageId).toBe('image-0');
+      expect(annotation.metadata.referencedImageId).toBe(expected);
+    }
   });
 });
 
@@ -297,25 +336,39 @@ describe('AnnotationDisplayTool.getReferencedImageId', () => {
     }
   }
 
-  it('gives the closest image, not the volume id text, on a planar viewport in volume mode', () => {
+  it('gives the image closest to the point on a planar viewport, the same where it draws its images and where it cuts them from their volume, not the volume id text', () => {
     const tool = new TestDisplayTool();
     tool.getTargetId = () => VOLUME_TARGET_ID;
-    cache.getVolume.mockReturnValue({ volumeId: 'ct' });
-    const viewport = makePlanar('volume');
+    const getMetaData = jest
+      .spyOn(metaData, 'get')
+      .mockImplementation((_type, imageId) => axialPlane(imageId));
 
-    expect(tool.getReferencedImageId(viewport, [0, 0, 0], [1, 0, 0])).toBe(
-      'closest-image'
-    );
+    for (const mode of ['stack', 'volume']) {
+      expect(
+        tool.getReferencedImageId(makeAxialPlanar(mode), [0, 0, 1], [0, 0, 1])
+      ).toBe('image-1');
+    }
+    getMetaData.mockRestore();
   });
 
-  it('gives the image of the target id on a planar viewport in stack mode', () => {
+  it('gives no image in a plane across the images, and the image of the target id on a video', () => {
     const tool = new TestDisplayTool();
-    tool.getTargetId = () => 'imageId:wadors:image-4';
+    tool.getTargetId = () => 'videoId:wadors:video-4';
 
     expect(
-      tool.getReferencedImageId(makePlanar('stack'), [0, 0, 0], [0, 0, 1])
-    ).toBe('wadors:image-4');
-    expect(utilities.getClosestImageId).not.toHaveBeenCalled();
+      tool.getReferencedImageId(
+        makeAxialPlanar('volume', { acrossImages: true }),
+        [0, 0, 1],
+        [1, 0, 0]
+      )
+    ).toBeUndefined();
+    expect(
+      tool.getReferencedImageId(
+        makeViewport('video', 'video'),
+        [0, 0, 0],
+        [0, 0, 1]
+      )
+    ).toBe('wadors:video-4');
   });
 });
 
@@ -383,7 +436,7 @@ describe('MIPJumpToClickTool', () => {
 describe('RectangleROIThresholdTool new annotation', () => {
   function draw(tool) {
     tool.getTargetId = () => 'imageId:wadors:image-7';
-    const viewport = makePlanar('stack', {
+    const viewport = makeAxialPlanar('stack', {
       getViewReference: () => ({
         displaySetId: 'series',
         dimensionGroupNumber: 10,
@@ -404,15 +457,19 @@ describe('RectangleROIThresholdTool new annotation', () => {
     });
   }
 
-  it('uses the image of the target id on a planar viewport in stack mode', () => {
+  it('uses the image at the point on a planar viewport in stack mode', () => {
     addAnnotation.mockReturnValueOnce('roi-uid');
+    const getMetaData = jest
+      .spyOn(metaData, 'get')
+      .mockImplementation((_type, imageId) => axialPlane(imageId));
     const annotation = draw(new RectangleROIThresholdTool());
+    getMetaData.mockRestore();
     expect(annotation.metadata).toMatchObject({
       displaySetId: 'series',
       dimensionGroupNumber: 10,
     });
     expect(annotation.metadata).not.toHaveProperty('enabledElement');
-    expect(annotation.metadata.referencedImageId).toBe('wadors:image-7');
+    expect(annotation.metadata.referencedImageId).toBe('image-0');
     expect(annotation.metadata.volumeId).toBeUndefined();
   });
 
@@ -441,8 +498,9 @@ describe('UltrasoundDirectionalTool new annotation', () => {
       });
   }
 
-  it('accepts a planar viewport in stack mode and an ECG viewport', () => {
-    expect(addOn(makePlanar('stack'))).not.toThrow();
+  it('accepts a planar viewport in the plane of its images, however it draws them, and an ECG viewport', () => {
+    expect(addOn(makeAxialPlanar('stack'))).not.toThrow();
+    expect(addOn(makeAxialPlanar('volume'))).not.toThrow();
     expect(
       addOn(
         makeViewport('ecg', 'ecg', {
@@ -453,8 +511,7 @@ describe('UltrasoundDirectionalTool new annotation', () => {
     ).not.toThrow();
   });
 
-  it('accepts a planar viewport in stack mode and an ECG viewport without data, and rejects a planar viewport in volume mode', () => {
-    expect(addOn(makePlanar('stack'))).not.toThrow();
+  it('accepts an ECG viewport without data, and rejects a planar viewport in a plane across its images', () => {
     expect(
       addOn(
         makeViewport('ecg', 'empty', {
@@ -463,15 +520,17 @@ describe('UltrasoundDirectionalTool new annotation', () => {
         })
       )
     ).not.toThrow();
-    expect(addOn(makePlanar('volume'))).toThrow(
-      'UltrasoundDirectionalTool can only be used on a StackViewport or ECGViewport'
+    expect(addOn(makeAxialPlanar('volume', { acrossImages: true }))).toThrow(
+      'UltrasoundDirectionalTool can only be used on a planar viewport in the plane of its images or on an ECGViewport'
     );
   });
 });
 
 describe('VolumeCroppingControlTool drag', () => {
-  it('ignores a drag on a 3D viewport', () => {
-    const viewport = makeViewport('volume3d', 'volume3d');
+  it('ignores a drag on a 3D viewport that renders a volume', () => {
+    const viewport = makeViewport('volume3d', 'volume3d', {
+      getVolumeIds: () => ['ct'],
+    });
     const tool = new VolumeCroppingControlTool();
     tool._getAnnotations = jest.fn(() => []);
     getEnabledElement.mockReturnValue({ viewport });

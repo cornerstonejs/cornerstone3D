@@ -286,7 +286,7 @@ const STORED_CAMERA =
 /** The reports of a member read without a call, by member. */
 const MEMBER_READS: Record<string, string> = {
   getAllVolumeIds:
-    'a viewport has no getAllVolumeIds in 6.0, so a test of it is always false: test viewport.getVolumeIds, which a planar viewport has in stack mode too (it gives [] there), or utilities.viewportIsInVolumeMode(viewport)',
+    'a viewport has no getAllVolumeIds in 6.0, so a test of it is always false: test viewport.getVolumeIds, which a planar viewport has in stack mode too (it gives [] there), or viewport.type for the family of a viewport',
 };
 
 /**

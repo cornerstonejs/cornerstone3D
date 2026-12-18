@@ -7,7 +7,7 @@ import {
   type SliceViewInfo,
 } from './getVolumeSliceViewInfo';
 import { transformCanvasToIJK } from './transformCanvasToIJK';
-import { getViewportContentMode } from './viewportCapabilities';
+import { readContentMode } from '../internal/viewportContentMode';
 
 /**
  * The slice view info of a planar viewport. A viewport that shows a stack
@@ -15,7 +15,7 @@ import { getViewportContentMode } from './viewportCapabilities';
  * the info comes from its resolved view.
  */
 function getSliceViewInfo(viewport: PlanarViewport): SliceViewInfo {
-  if (getViewportContentMode(viewport) === 'stack') {
+  if (readContentMode(viewport) === 'stack') {
     return getStackSliceViewInfo(viewport);
   }
 
@@ -40,7 +40,7 @@ function getSliceScalarData(
 ): PixelDataTypedArray {
   const viewportImageData = viewport.getImageData();
 
-  if (getViewportContentMode(viewport) === 'stack') {
+  if (readContentMode(viewport) === 'stack') {
     return viewportImageData.scalarData;
   }
 

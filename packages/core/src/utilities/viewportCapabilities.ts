@@ -1,9 +1,4 @@
-import type {
-  ActorEntry,
-  IViewport,
-  ViewportContentMode,
-  VOIRange,
-} from '../types';
+import type { ActorEntry, IViewport, VOIRange } from '../types';
 
 /**
  * A viewport that shows the images of a list of image ids: a planar, video,
@@ -159,51 +154,4 @@ export function viewportSupportsWaveform(
     viewportHasMethod(viewport, 'getWaveformData') &&
     viewportHasMethod(viewport, 'getImageData')
   );
-}
-
-/**
- * Returns the content-true mode of the viewport's bound source data.
- *
- * Every viewport answers for itself through `getCurrentMode`. A viewport
- * without it gives `undefined`; its `type` gives no mode.
- *
- * Unlike the capability guards above (which test method presence), this reports
- * what the viewport is actually showing. A planar viewport cannot
- * answer that through `viewportSupportsImageSlices` /
- * `viewportSupportsVolumeId` alone, since it supports both regardless of
- * content. See {@link ViewportContentMode}. Internal, as
- * `IViewport.getCurrentMode` is: the public report of how a planar viewport
- * draws is `PlanarViewport.getRenderPlan()`.
- *
- * @internal
- */
-export function getViewportContentMode(
-  viewport: unknown
-): ViewportContentMode | undefined {
-  if (viewportHasMethod(viewport, 'getCurrentMode')) {
-    return (viewport as IViewport).getCurrentMode();
-  }
-
-  return undefined;
-}
-
-/**
- * Returns `true` when the viewport is currently rendering volume-backed content
- * (a volume slice or a 3D volume). Content-true; see {@link getViewportContentMode}.
- *
- * @internal
- */
-export function viewportIsInVolumeMode(viewport: unknown): boolean {
-  const mode = getViewportContentMode(viewport);
-  return mode === 'volume' || mode === 'volume3d';
-}
-
-/**
- * Returns `true` when the viewport is currently rendering image-id stack
- * content. Content-true; see {@link getViewportContentMode}.
- *
- * @internal
- */
-export function viewportIsInStackMode(viewport: unknown): boolean {
-  return getViewportContentMode(viewport) === 'stack';
 }

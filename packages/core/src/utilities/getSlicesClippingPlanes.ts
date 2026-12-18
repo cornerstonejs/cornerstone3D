@@ -8,7 +8,7 @@ import {
   getVolumeSlicesClippingPlanes,
   type SliceClippingPlanes,
 } from './getVolumeSlicesClippingPlanes';
-import { getViewportContentMode } from './viewportCapabilities';
+import { readContentMode } from '../internal/viewportContentMode';
 
 /** The members that give the slices of a viewport, where it has them. */
 type SliceViewport = {
@@ -75,7 +75,9 @@ function getStackSlicesClippingPlanes(
 function getSlicesClippingPlanes(viewport: IViewport): SliceClippingPlanes[] {
   const sliceViewport = viewport as SliceViewport;
 
-  const contentMode = getViewportContentMode(viewport);
+  // The slices of images drawn as they are are the images; those of a
+  // volume are the slices of its view.
+  const contentMode = readContentMode(viewport);
 
   if (contentMode === 'stack') {
     return getStackSlicesClippingPlanes(sliceViewport.getImageIds?.() ?? []);

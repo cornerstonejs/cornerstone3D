@@ -127,7 +127,7 @@ describe('editing the plane of a stored measurement', () => {
 });
 
 describe('moveAnnotationToViewPlane on a direct next planar viewport', () => {
-  it('moves the points onto the plane of the view', () => {
+  it('moves the points onto the plane of the view, and references no image where the view names none', () => {
     const viewport = makeNextPlanar('volume');
     const annotation = {
       metadata: { referencedImageId: 'image-0' },
@@ -137,12 +137,17 @@ describe('moveAnnotationToViewPlane on a direct next planar viewport', () => {
     moveAnnotationToViewPlane(annotation, viewport);
 
     expect(Array.from(annotation.data.handles.points[0])).toEqual([1, 2, 2]);
-    expect(annotation.metadata.referencedImageId).toBe('image-0');
+    expect(annotation.metadata.referencedImageId).toBeUndefined();
   });
 
-  it('updates the referenced image in stack mode', () => {
+  it('updates the referenced image to the image on display, however the viewport draws it', () => {
     const viewport = makeNextPlanar('stack', {
-      getCurrentImageId: () => 'image-2',
+      getViewReference: () => ({
+        referencedImageId: 'image-2',
+        cameraFocalPoint: [0, 0, 2],
+        viewPlaneNormal: [0, 0, 1],
+        viewUp: [0, -1, 0],
+      }),
     });
     const annotation = {
       metadata: { referencedImageId: 'image-0' },
@@ -200,11 +205,15 @@ describe('AnnotationMultiSlice.setViewportFrameRange', () => {
     });
   });
 
-  it('asks the content mode of the viewport for a video, not its type', () => {
-    const video = { getCurrentMode: () => 'video', setViewState: jest.fn() };
+  it('knows a video viewport by its type, and sets no frame range on one with nothing mounted', () => {
+    const video = {
+      type: Enums.ViewportType.VIDEO,
+      getDisplaySets: () => [{ displaySetId: 'video' }],
+      setViewState: jest.fn(),
+    };
     const emptyVideo = {
       type: Enums.ViewportType.VIDEO,
-      getCurrentMode: () => 'empty',
+      getDisplaySets: () => [],
       setViewState: jest.fn(),
     };
     const range = { sliceIndex: 4, multiSliceReference: { sliceIndex: 9 } };

@@ -1,9 +1,9 @@
 import type { RenderPlanLayer, Types } from '@cornerstonejs/core';
+import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 type RenderPlanViewport = Types.IViewport & {
   getRenderPlan?: () => RenderPlanLayer[];
   getSourceDisplaySetId?: () => string | undefined;
-  getCurrentMode?: (displaySetId?: string) => Types.ViewportContentMode;
 };
 
 /**
@@ -49,34 +49,29 @@ function getSourceRenderPlanLayer(
 
 /**
  * Whether a planar viewport draws the layer of a render plan from the volume
- * of its display set (`getCurrentMode(displaySetId)` is `'volume'`), not from
- * its images. The plan does not say it: a volume in the plane of its images
- * reads `reslice: 'none'` as its images do. False for no layer.
+ * of its display set (`getViewportDrawing`), not from its images. The plan
+ * does not say it: a volume in the plane of its images reads
+ * `reslice: 'none'` as its images do. False for no layer.
  */
 function isVolumeLayer(
   viewport: Types.IViewport,
   layer: RenderPlanLayer | undefined
 ): boolean {
   return (
-    !!layer &&
-    (viewport as RenderPlanViewport).getCurrentMode?.(layer.displaySetId) ===
-      'volume'
+    !!layer && getViewportDrawing(viewport, layer.displaySetId) === 'volume'
   );
 }
 
 /**
  * Whether a planar viewport draws the layer of a render plan from the images
- * of its display set (`getCurrentMode(displaySetId)` is `'stack'`). False for
- * no layer.
+ * of its display set (`getViewportDrawing`). False for no layer.
  */
 function isImageLayer(
   viewport: Types.IViewport,
   layer: RenderPlanLayer | undefined
 ): boolean {
   return (
-    !!layer &&
-    (viewport as RenderPlanViewport).getCurrentMode?.(layer.displaySetId) ===
-      'stack'
+    !!layer && getViewportDrawing(viewport, layer.displaySetId) === 'stack'
   );
 }
 

@@ -1,13 +1,14 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import { cache, utilities as csUtils } from '@cornerstonejs/core';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { getViewportDrawing } from '../../../internal/viewportDrawing';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'utilities.voi.windowlevel.extractWindowLevelRegionToolData'
 );
 
 function extractWindowLevelRegionToolData(viewport: Types.IViewport) {
-  const contentMode = csUtils.getViewportContentMode(viewport);
+  const contentMode = getViewportDrawing(viewport);
 
   if (contentMode === 'volume') {
     return extractImageDataOfVolumeSlice(viewport as PlanarViewport);

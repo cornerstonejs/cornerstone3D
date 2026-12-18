@@ -189,9 +189,6 @@ import {
   viewportSupportsVolumeId,
   viewportSupportsVolumeURI,
   viewportSupportsDisplaySetAppearance,
-  getViewportContentMode,
-  viewportIsInVolumeMode,
-  viewportIsInStackMode,
 } from './viewportCapabilities';
 import getVtkDisplayCoords from './getVtkDisplayCoords';
 import { getNormalizedAspectRatio } from './getNormalizedAspectRatio';
@@ -368,9 +365,6 @@ export {
   viewportSupportsVolumeId,
   viewportSupportsVolumeURI,
   viewportSupportsDisplaySetAppearance,
-  getViewportContentMode,
-  viewportIsInVolumeMode,
-  viewportIsInStackMode,
   getVtkDisplayCoords,
   getNormalizedAspectRatio,
   getWasmBasePath,

@@ -37,17 +37,34 @@ export default function normalizeViewportPlane(
   viewport: Types.IViewport,
   boundsIJK: Types.BoundsIJK
 ) {
-  if (!utilities.viewportIsInVolumeMode(viewport)) {
-    // This is the case for acquisition plane, which includes all non-volume viewports:
+  const { viewPlaneNormal } = getViewportICamera(viewport);
+  if (!viewPlaneNormal) {
+    // A viewport with no plane shows its images as they were acquired.
     return { ...acquisitionMapping, boundsIJKPrime: boundsIJK };
   }
-
-  const { viewPlaneNormal } = getViewportICamera(viewport);
+  // The axes of the image data of the viewport: those of the image on
+  // display where it draws its images as they are, those of the volume where
+  // it cuts them from it. The view normal along the slice axis is the plane
+  // of the images either way.
+  const direction = (
+    viewport as { getImageData?: () => { direction?: ArrayLike<number> } }
+  ).getImageData?.()?.direction;
+  const isAlongAxis = (axis: number) =>
+    direction
+      ? isEqual(
+          Math.abs(
+            viewPlaneNormal[0] * direction[axis * 3] +
+              viewPlaneNormal[1] * direction[axis * 3 + 1] +
+              viewPlaneNormal[2] * direction[axis * 3 + 2]
+          ),
+          1
+        )
+      : isEqual(Math.abs(viewPlaneNormal[axis]), 1);
   // This doesn't really handle non-coplanar views, but it sort of works even for those, so leave it for now.
   const mapping =
-    (isEqual(Math.abs(viewPlaneNormal[0]), 1) && jkMapping) ||
-    (isEqual(Math.abs(viewPlaneNormal[1]), 1) && ikMapping) ||
-    (isEqual(Math.abs(viewPlaneNormal[2]), 1) && acquisitionMapping);
+    (isAlongAxis(0) && jkMapping) ||
+    (isAlongAxis(1) && ikMapping) ||
+    (isAlongAxis(2) && acquisitionMapping);
   if (!mapping) {
     // Non-orthogonal to acquisition plane isn't handled, but doesn't prevent
     // options from working, so return an error indicator.

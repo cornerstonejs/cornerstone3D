@@ -47,6 +47,7 @@ import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
 import type { AnnotationModifiedEventDetail } from '../../types/EventTypes';
 import { throttle } from '../../utilities';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.annotation.LivewireContourTool'
@@ -180,8 +181,8 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
   ): boolean {
     const enabledElement = getEnabledElement(element);
     const viewport = enabledElement.viewport as PlanarViewport;
-    const isVolumeViewport =
-      csUtils.getViewportContentMode(viewport) === 'volume';
+    // The pixels of a slice cut from a volume come from the volume.
+    const isVolumeViewport = getViewportDrawing(viewport) === 'volume';
 
     if (
       isVolumeViewport &&

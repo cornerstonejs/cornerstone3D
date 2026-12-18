@@ -13,6 +13,7 @@ import {
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { ownGroup, playing, stopClip } from './playClip';
 import Events from './events';
+import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 const appearanceTools = new Set(['Pan', 'Zoom', 'WindowLevel']);
 
@@ -42,7 +43,7 @@ function upstream(viewport: Types.IViewport) {
 function follows(pane: Types.IViewport, volume: Types.IDynamicImageVolume) {
   if (
     ownGroup(pane, volume) !== undefined ||
-    pane.getCurrentMode?.() === 'stack'
+    getViewportDrawing(pane) === 'stack'
   )
     return false;
   const volumes =

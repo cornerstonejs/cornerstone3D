@@ -1,6 +1,5 @@
 import type { Annotation } from '../types';
-import { utilities, type Types } from '@cornerstonejs/core';
-import type { PlanarViewport } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 import * as vec3 from 'gl-matrix/vec3';
 import {
   canMoveAnnotation,
@@ -45,12 +44,10 @@ export function moveAnnotationToViewPlane(
   for (const point of handles)
     vec3.scaleAndAdd(point, point, viewPlaneNormal, -distance);
   const { metadata } = annotation;
-  if (utilities.viewportIsInStackMode(viewport)) {
-    metadata.referencedImageId = (
-      viewport as PlanarViewport
-    ).getCurrentImageId();
-    metadata.referencedImageURI = undefined;
-  }
+  // The image of the slice on display, however the viewport draws it; none
+  // in a plane across the images.
+  metadata.referencedImageId = reference?.referencedImageId;
+  metadata.referencedImageURI = undefined;
   if (reference?.sliceIndex !== undefined)
     metadata.sliceIndex = reference.sliceIndex;
   moveRestriction(annotation, reference, points[0]);

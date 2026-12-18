@@ -178,8 +178,8 @@ call explains how the renderer samples and draws each layer. Use it for
 diagnostics. Remove `instanceof StackViewport` or `ViewportType.STACK`
 branches that do the same work on a planar viewport. Use `viewport.type`
 to distinguish a planar viewport from a 3D, video, whole-slide or ECG
-viewport. The [API map](./3-api-map.md#how-a-pane-draws-is-hidden) covers
-the internal methods.
+viewport. The [API map](./3-api-map.md#how-a-pane-draws-is-hidden) lists
+the readers of the mode that 6.0 took out of the API.
 
 Omit the orientation or choose `ACQUISITION` to start on the acquired
 images. Choose a named plane or view vectors for a reconstruction.

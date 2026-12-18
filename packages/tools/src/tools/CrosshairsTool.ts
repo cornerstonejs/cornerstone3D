@@ -68,6 +68,7 @@ import type {
 import { isAnnotationLocked } from '../stateManagement/annotation/annotationLocking';
 import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.CrosshairsTool'
@@ -375,7 +376,7 @@ class CrosshairsTool extends AnnotationTool {
 
       if (
         typeof viewport?.ensureVolume !== 'function' ||
-        viewport.getCurrentMode() !== 'stack'
+        getViewportDrawing(viewport) !== 'stack'
       ) {
         return;
       }
@@ -2722,7 +2723,7 @@ class CrosshairsTool extends AnnotationTool {
     viewport: Types.IViewport,
     matrix: mat4
   ): boolean {
-    if (viewport.getCurrentMode() !== 'volume') {
+    if (getViewportDrawing(viewport) !== 'volume') {
       return false;
     }
 

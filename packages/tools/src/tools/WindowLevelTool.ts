@@ -2,6 +2,7 @@ import { BaseTool } from './base';
 import { getEnabledElement, cache, utilities } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { EventTypes } from '../types';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 
 // Todo: should move to configuration
 const DEFAULT_MULTIPLIER = 4;
@@ -300,7 +301,7 @@ export default WindowLevelTool;
 function getVolumeIdOnDisplay(viewport: Types.IViewport): string | undefined {
   if (
     !utilities.viewportSupportsDisplaySetAppearance(viewport) ||
-    utilities.getViewportContentMode(viewport) !== 'volume'
+    getViewportDrawing(viewport) !== 'volume'
   ) {
     return;
   }

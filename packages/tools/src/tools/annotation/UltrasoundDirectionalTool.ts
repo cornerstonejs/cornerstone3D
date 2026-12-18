@@ -10,7 +10,11 @@ import {
   units,
 } from '../../stateManagement/annotation/measurementValues';
 import { ChangeTypes, Events } from '../../enums';
-import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
+import {
+  Enums as CoreEnums,
+  getEnabledElement,
+  utilities as csUtils,
+} from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../base';
@@ -151,12 +155,15 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     const { viewport } = enabledElement;
 
     if (
-      !csUtils.viewportIsInStackMode(viewport) &&
+      !(
+        viewport.type === CoreEnums.ViewportType.PLANAR &&
+        csUtils.isInAcquisitionPlane(viewport)
+      ) &&
       typeof (viewport as { getWaveformData?: unknown }).getWaveformData !==
         'function'
     ) {
       throw new Error(
-        'UltrasoundDirectionalTool can only be used on a StackViewport or ECGViewport'
+        'UltrasoundDirectionalTool can only be used on a planar viewport in the plane of its images or on an ECGViewport'
       );
     }
 

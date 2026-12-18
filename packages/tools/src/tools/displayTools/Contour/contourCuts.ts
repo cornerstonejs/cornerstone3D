@@ -28,6 +28,7 @@ import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type { SegmentationContourCutsCompletedEventDetail } from '../../../types/EventTypes';
 import { Events } from '../../../enums';
 import { triggerAnnotationRender } from '../../../utilities/triggerAnnotationRender';
+import { getViewportDrawing } from '../../../internal/viewportDrawing';
 
 const cs3dLogger = utilities.logger.toolsLog.getLogger(
   'tools',
@@ -1067,7 +1068,7 @@ function getPlaneCutKey(segmentationId: string, planeKey: string): string {
  * a zoom keep it. Undefined while the viewport shows nothing that has slices.
  */
 function getPlaneKey(viewport: Types.IViewport): string | undefined {
-  const mode = utilities.getViewportContentMode(viewport);
+  const mode = getViewportDrawing(viewport);
   const sliceViewport = viewport as Types.IViewport & {
     getVolumeId?: () => string | undefined;
     getImageIds?: () => string[];

@@ -1,4 +1,5 @@
 import { Enums, type Types } from '@cornerstonejs/core';
+import { getViewportDrawing } from '../../../internal/viewportDrawing';
 export type ViewportLabelmapRenderMode = 'image' | 'volume' | 'unsupported';
 
 export default function getViewportLabelmapRenderMode(
@@ -10,7 +11,8 @@ export default function getViewportLabelmapRenderMode(
     getVolumeId?: () => string | undefined;
     type?: string;
   };
-  const contentMode = viewport.getCurrentMode?.();
+  // A labelmap is cut the way the source is drawn.
+  const contentMode = getViewportDrawing(viewport);
 
   if (contentMode === 'volume') {
     return 'volume';

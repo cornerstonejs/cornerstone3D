@@ -7,7 +7,7 @@ import {
   getPlanarVolumeScrollSteps,
 } from '../RenderingEngine/Viewports/viewportScroll';
 import getEnabledElement from '../getEnabledElement';
-import { getViewportContentMode } from './viewportCapabilities';
+import { readContentMode } from '../internal/viewportContentMode';
 /**
  * It uses the imageIndex in the Options to scroll to the slice that is intended.
  * It works in stack mode and in volume mode. In volume mode, the imageIndex
@@ -64,7 +64,7 @@ function _getImageSliceData(
   viewport: IViewport,
   volumeId?: string
 ): ImageSliceData {
-  const mode = getViewportContentMode(viewport);
+  const mode = readContentMode(viewport);
 
   if (mode === 'stack' || mode === 'volume') {
     const planarViewport = viewport as PlanarViewport;

@@ -47,7 +47,6 @@ jest.mock('@cornerstonejs/core', () => ({
     },
     uuidv4: () => 'temporary-cut',
     getImageDimensionGroup: () => undefined,
-    getViewportContentMode: (viewport) => viewport.mode,
   },
 }));
 
@@ -115,12 +114,12 @@ function addSegmentation(segmentationId, normalsBySegment) {
   });
 }
 
-/** A planar viewport in volume mode with this view plane normal. */
+/** A planar viewport that cuts its slices from a volume, in this plane. */
 function addViewport(id, viewPlaneNormal, volumeId = 'volume') {
   const viewport = {
     id,
     type: 'planar',
-    mode: 'volume',
+    getCurrentMode: () => 'volume',
     element: { addEventListener: jest.fn(), removeEventListener: jest.fn() },
     getVolumeId: () => volumeId,
     getViewReference: () => ({ viewPlaneNormal }),

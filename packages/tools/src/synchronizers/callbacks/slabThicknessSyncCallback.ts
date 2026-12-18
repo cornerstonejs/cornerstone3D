@@ -1,5 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 import { getRenderingEngine, utilities } from '@cornerstonejs/core';
+import { drawsFromVolume } from '../../internal/viewportDrawing';
 
 /**
  * The slab thickness of the appearance of a display set of a next viewport.
@@ -59,7 +60,7 @@ export default function slabThicknessSyncCallback(
   )?.getViewport(sourceViewport.viewportId);
 
   if (
-    !utilities.viewportIsInVolumeMode(sViewport) ||
+    !drawsFromVolume(sViewport) ||
     !utilities.viewportSupportsDisplaySetAppearance(sViewport) ||
     !utilities.viewportSupportsDisplaySetAppearance(tViewport)
   ) {

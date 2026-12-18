@@ -1,5 +1,6 @@
 import { cache, Enums as CoreEnums, utilities } from '@cornerstonejs/core';
 import { released } from './lifetime';
+import { hasNoDisplaySet } from '../internal/viewportDrawing';
 import { resolveLabelmapForSegment } from '../stateManagement/segmentation/labelmapModel/normalizeLabelmapSegmentationData';
 import { hasAmbiguousLabelmapFrame } from '../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { getAddOns } from '../config';
@@ -150,7 +151,7 @@ export function selectInitialSegmentation(viewport: Types.IViewport) {
   if (
     released(viewport) ||
     !needsInitialSelection(viewport) ||
-    viewport.getCurrentMode?.() === 'empty'
+    hasNoDisplaySet(viewport)
   )
     return false;
   let context: Evaluation;

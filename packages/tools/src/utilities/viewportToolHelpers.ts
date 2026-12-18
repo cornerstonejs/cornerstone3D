@@ -1,6 +1,7 @@
-import { utilities as csUtils, type Types } from '@cornerstonejs/core';
-import type { PlanarViewport } from '@cornerstonejs/core';
+import { Enums, utilities as csUtils, type Types } from '@cornerstonejs/core';
 import { getViewportFraming } from './viewportFraming';
+import { getImageIdAtPoint } from '../internal/imageAtPoint';
+import { hasNoDisplaySet } from '../internal/viewportDrawing';
 
 /**
  * The full depth in mm that a viewport's slab shows, or undefined when the
@@ -19,9 +20,10 @@ export function getViewSlabDepthOfViewport(
 /**
  * Navigates a viewport to a focal point via its view reference.
  * Native PLANAR has no setCamera; navigating by view reference snaps to the
- * nearest slice along the view-plane normal. A planar viewport in stack mode
- * takes no reference that names only a point, so it does not move: use
- * `navigatePlanarViewportToPoint` for a viewport that can show a stack.
+ * nearest slice along the view-plane normal. Where a planar viewport draws
+ * its images as they are, it goes to the image nearest to the point when one
+ * lies within a slice of it; `navigatePlanarViewportToPoint` goes to the
+ * nearest image wherever the point lies.
  */
 export function jumpToFocalPoint(
   viewport: Types.IViewport,
@@ -31,19 +33,18 @@ export function jumpToFocalPoint(
 }
 
 /**
- * Navigates a planar viewport so its displayed slice passes
- * through (or as close as possible to) the given world point, handling both
- * content modes:
+ * Navigates a planar viewport so its displayed slice passes through (or as
+ * close as possible to) the given world point, the same way whether it draws
+ * its images as they are or cuts its slices from their volume:
  *
- * - volume-backed slices navigate by `cameraFocalPoint` (exact plane through
- *   the point, pan untouched);
- * - image stacks ignore `cameraFocalPoint` in their view-reference handling,
- *   so the closest image index to the point is resolved from the per-image
- *   plane metadata and navigated by `sliceIndex`.
+ * - in the plane of the images it goes to the image whose plane is closest
+ *   to the point (`getImageIdAtPoint`), by the image that it names;
+ * - in another plane it goes to the slice through the point
+ *   (`cameraFocalPoint`), with the pan untouched.
  *
  * Only the distance of the point along the view counts, so a point beside the
  * data goes to the slice of its plane. A point before the first or past the
- * last slice goes to the first or the last slice, in both modes.
+ * last slice goes to the first or the last slice.
  *
  * Returns true when a navigation was issued. A viewport with nothing mounted
  * gives false.
@@ -52,42 +53,30 @@ export function navigatePlanarViewportToPoint(
   viewport: Types.IViewport,
   worldPoint: Types.Point3
 ): boolean {
-  if (typeof viewport.setViewReference !== 'function') {
+  if (
+    typeof viewport.setViewReference !== 'function' ||
+    hasNoDisplaySet(viewport)
+  ) {
     return false;
   }
 
-  const contentMode = viewport.getCurrentMode?.();
+  if (
+    viewport.type === Enums.ViewportType.PLANAR &&
+    csUtils.isInAcquisitionPlane(viewport)
+  ) {
+    let referencedImageId: string | undefined;
 
-  if (contentMode === 'empty') {
-    return false;
-  }
-
-  if (contentMode === 'stack') {
-    const stackViewport = viewport as unknown as PlanarViewport;
-    if (
-      typeof stackViewport.getImageIds !== 'function' ||
-      typeof stackViewport.getCurrentImageIdIndex !== 'function'
-    ) {
-      return false;
-    }
-
-    let imageIndex: number | null = null;
     try {
-      imageIndex = csUtils.getClosestStackImageIndexForPoint(
-        worldPoint,
-        stackViewport
-      );
+      referencedImageId = getImageIdAtPoint(viewport, worldPoint);
     } catch {
       return false;
     }
 
-    if (imageIndex === null || imageIndex < 0) {
+    if (!referencedImageId) {
       return false;
     }
 
-    viewport.setViewReference({
-      sliceIndex: imageIndex,
-    } as Types.ViewReference);
+    viewport.setViewReference({ referencedImageId } as Types.ViewReference);
     return true;
   }
 

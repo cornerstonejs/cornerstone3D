@@ -750,19 +750,22 @@ class CircleROITool extends AnnotationTool {
           renderingEngine,
           enabledElement
         );
-        // If the invalidated data is as a result of volumeViewport manipulation
-        // of the tools, we need to invalidate the related viewports data, so that
-        // when scrolling to the related slice in which the tool were manipulated
-        // we re-render the correct tool position. This is due to stackViewport
-        // which doesn't have the full volume at each time, and we are only working
-        // on one slice at a time.
-        if (csUtils.getViewportContentMode(viewport) === 'volume') {
-          const { referencedImageId } = annotation.metadata;
+        // An edit makes stale the statistics that a pane of the same images
+        // computed for the image of the annotation while it showed it: drop
+        // them where a pane holds that image but shows another, so that it
+        // computes them again when it shows it. The statistics of this pane
+        // stay, however it draws.
+        const { referencedImageId } = annotation.metadata;
+        const ownTargetIds = this.getMeasurementTargets(viewport, data);
 
+        if (referencedImageId) {
           // invalidate all the relevant stackViewports if they are not
           // at the referencedImageId
           for (const targetId in data.cachedStats) {
-            if (targetId.startsWith('imageId')) {
+            if (
+              targetId.startsWith('imageId') &&
+              !ownTargetIds.includes(targetId)
+            ) {
               const referencedImageURI =
                 csUtils.imageIdToURI(referencedImageId);
               const viewports = csUtils

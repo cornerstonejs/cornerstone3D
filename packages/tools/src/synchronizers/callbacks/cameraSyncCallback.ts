@@ -19,6 +19,7 @@ import {
   setInStep,
   viewportKey,
 } from './synchronizerGroup';
+import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 /**
  * The framing that a viewport of another family than planar takes from its
@@ -190,7 +191,9 @@ function getSliceTowards(
   camera: Types.ICamera,
   point: Types.Point3
 ): PlanarViewState['slice'] | undefined {
-  if (viewport.getCurrentMode() === 'stack') {
+  // The slice of the view state is an image index where the images are
+  // drawn as they are, a point where they are cut from their volume.
+  if (getViewportDrawing(viewport) === 'stack') {
     const imageIdIndex = utilities.getClosestStackImageIndexForPoint(
       point,
       viewport

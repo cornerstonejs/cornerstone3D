@@ -1,7 +1,8 @@
-import { utilities, getEnabledElement, cache } from '@cornerstonejs/core';
+import { Enums, utilities, getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import BaseTool from './BaseTool';
+import { getImageIdAtPoint } from '../../internal/imageAtPoint';
 import { getAnnotations } from '../../stateManagement/annotation/annotationState';
 import type {
   Annotation,
@@ -181,31 +182,25 @@ abstract class AnnotationDisplayTool extends BaseTool {
     return annotation;
   }
 
+  /**
+   * The image that an annotation at a world point references. On a planar
+   * viewport it is the image whose plane is closest to the point while the
+   * view is in the plane of its images (`getImageIdAtPoint`), the same
+   * whether the viewport draws them as they are or cuts them from their
+   * volume, and none in a plane across them. Another viewport gives the
+   * image of its measurement target.
+   */
   protected getReferencedImageId(
     viewport: Types.IViewport,
     worldPos: Types.Point3,
-    viewPlaneNormal: Types.Point3,
-    viewUp?: Types.Point3
-  ): string {
-    const targetId = this.getTargetId(viewport);
-
-    let referencedImageId = targetId.split(/^[a-zA-Z]+:/)[1];
-
-    if (utilities.viewportIsInVolumeMode(viewport)) {
-      const volumeId = utilities.getVolumeId(targetId);
-      const imageVolume = utilities.getViewportVolume(
-        viewport,
-        cache.getVolume(volumeId)
-      );
-
-      referencedImageId = utilities.getClosestImageId(
-        imageVolume,
-        worldPos,
-        viewPlaneNormal
-      );
+    _viewPlaneNormal?: Types.Point3,
+    _viewUp?: Types.Point3
+  ): string | undefined {
+    if (viewport.type === Enums.ViewportType.PLANAR) {
+      return getImageIdAtPoint(viewport, worldPos);
     }
 
-    return referencedImageId;
+    return this.getTargetId(viewport)?.split(/^[a-zA-Z]+:/)[1];
   }
 
   /**

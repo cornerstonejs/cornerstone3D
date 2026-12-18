@@ -34,12 +34,6 @@ jest.mock('@cornerstonejs/core', () => {
       isOpposite: jest.fn((v1, v2) =>
         v1.every((value, index) => Math.abs(value + v2[index]) < 1e-5)
       ),
-      getViewportContentMode: jest.fn((viewport) =>
-        viewport?.getCurrentMode?.()
-      ),
-      viewportIsInVolumeMode: jest.fn((viewport) =>
-        ['volume', 'volume3d'].includes(viewport?.getCurrentMode?.())
-      ),
       viewportSupportsDisplaySetAppearance: jest.fn(
         (viewport) =>
           typeof viewport?.getSourceDisplaySetId === 'function' &&

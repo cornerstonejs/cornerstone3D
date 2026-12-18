@@ -387,14 +387,12 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
   }
 
   /**
-   * The volume that a viewport in volume mode shows: the volume of
-   * `getVolumeId`.
+   * The volume that a viewport draws from: the volume of `getVolumeId`,
+   * which a viewport that draws its images as they are does not have.
    */
   private _getViewportVolume(viewport: Types.IViewport) {
     const volumeViewport = viewport as PlanarViewport;
-    const volumeId = csUtils.viewportIsInVolumeMode(viewport)
-      ? volumeViewport.getVolumeId?.()
-      : undefined;
+    const volumeId = volumeViewport.getVolumeId?.();
 
     if (!volumeId) {
       throw new Error('Viewport does not show a volume');

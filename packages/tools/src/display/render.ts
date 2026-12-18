@@ -25,6 +25,7 @@ import {
 } from './evaluation';
 import { observe, notifySurfaceRemoved } from './mounted';
 import { scopeContext } from './scope';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 import {
   explicitRepresentation,
   eyesOpen,
@@ -94,7 +95,7 @@ export function bindDisplay(element: HTMLDivElement) {
     pending: new Set<() => void>(),
     reconcile() {
       const next = new Map<Entry, SegmentationRepresentation>();
-      const mode = viewport.getCurrentMode?.();
+      const mode = getViewportDrawing(viewport);
       const ready =
         mode !== 'empty' &&
         (!viewport.getDisplaySets || viewport.getDisplaySets().length);

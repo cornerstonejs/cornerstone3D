@@ -10,6 +10,10 @@ import { restore, snapshot } from '../display/settings';
 import { mountOf } from '../display/mounted';
 import { vec3 } from 'gl-matrix';
 import { applyViewportFraming, getViewportZoomPan } from './viewportFraming';
+import {
+  getViewportDrawing,
+  hasNoDisplaySet,
+} from '../internal/viewportDrawing';
 
 /**
  * The world distance between two canvas points one pixel apart along the
@@ -66,7 +70,7 @@ function followSource(source: PlanarViewport, loupe: PlanarViewport) {
     restore(loupe, snapshot(source));
   }
   function copyGroup() {
-    if (loupe.getCurrentMode() !== 'volume') return;
+    if (getViewportDrawing(loupe) !== 'volume') return;
     const { dimensionGroupNumber } = source.getViewState();
     loupe.setViewState({ dimensionGroupNumber });
     loupe.render();
@@ -116,7 +120,7 @@ export async function mountLoupeSource(
   );
 
   if (!active()) return false;
-  if (sourceViewport.getCurrentMode() === 'volume') {
+  if (getViewportDrawing(sourceViewport) === 'volume') {
     await loupeViewport.ensureVolume();
   }
 
@@ -146,7 +150,7 @@ export function syncLoupeWithSource(
 ): void {
   if (
     !sourceViewport.getSourceDisplaySetId() ||
-    loupeViewport.getCurrentMode() === 'empty'
+    hasNoDisplaySet(loupeViewport)
   ) {
     return;
   }

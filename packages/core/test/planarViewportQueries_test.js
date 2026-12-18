@@ -9,6 +9,7 @@ import {
   showVolume,
   waitFor,
 } from './utils/planarSeriesBothModes';
+import { readContentMode } from '../src/internal/viewportContentMode';
 
 const { Enums, utilities, cache, geometryLoader, displaySetRegistry } =
   cornerstone3D;
@@ -503,8 +504,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
       await viewport.setDisplaySets({ displaySetId: 'viewportQueriesSurface' });
 
       expect(viewport.getCurrentMode()).toBe('geometry3d');
-      expect(utilities.getViewportContentMode(viewport)).toBe('geometry3d');
-      expect(utilities.viewportIsInVolumeMode(viewport)).toBe(false);
+      expect(readContentMode(viewport)).toBe('geometry3d');
       expect(viewport.getScalarRange()).toBeUndefined();
 
       registerVolume('mode3D', series);

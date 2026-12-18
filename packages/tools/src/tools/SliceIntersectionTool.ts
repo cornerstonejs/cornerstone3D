@@ -49,6 +49,7 @@ import type {
   ToolHandle,
   ToolProps,
 } from '../types';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 
 const { ViewportType } = Enums;
 const { RENDERING_DEFAULTS } = CONSTANTS;
@@ -1805,7 +1806,7 @@ class SliceIntersectionTool extends AnnotationTool {
     }
 
     try {
-      return viewport.getCurrentMode?.() === 'volume';
+      return getViewportDrawing(viewport) === 'volume';
     } catch {
       return false;
     }

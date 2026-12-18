@@ -481,46 +481,6 @@ export interface ViewFramingSelector {
 }
 
 /**
- * The content a viewport is currently rendering.
- *
- * A planar viewport's content shape (stack vs volume) is decided by the data
- * it is bound to, not by its viewport type. The duck-typing capability guards
- * (`viewportSupportsImageSlices`, `viewportSupportsVolumeId`, ...) only report
- * which methods a viewport exposes, so a single `PlanarViewport` reports
- * support for both stack and volume operations regardless of what it is
- * actually showing.
- *
- * `getCurrentMode()` answers the content question that the capability guards
- * cannot: it reflects the currently bound source data.
- *
- * - `stack`      — image-id stack content (image render path)
- * - `volume`     — volume-backed slice content (volume slice render path)
- * - `volume3d`   — 3D volume rendering
- * - `geometry3d` — a 3D viewport whose source is a surface, with no volume
- * - `video`      — video frames
- * - `wholeSlide` — whole-slide tiles
- * - `ecg`        — ECG waveform
- * - `empty`      — no source data is bound yet
- * - `unknown`    — a viewport family that does not classify its content
- *
- * It is internal: an application says what a viewport shows and where, and
- * the library decides how it draws it. The public report of how each layer
- * of a planar viewport is drawn is `PlanarViewport.getRenderPlan()`.
- *
- * @internal
- */
-type ViewportContentMode =
-  | 'stack'
-  | 'volume'
-  | 'volume3d'
-  | 'geometry3d'
-  | 'video'
-  | 'wholeSlide'
-  | 'ecg'
-  | 'empty'
-  | 'unknown';
-
-/**
  * The interface of a viewport: the public members that every viewport family
  * has (planar, 3D, video, whole slide and ECG), which are those of the base
  * class `BaseViewport`.
@@ -617,13 +577,6 @@ interface IViewport<
     displaySetId?: string,
     keys?: ReadonlyArray<keyof TAppearance & string>
   ): void;
-  /**
-   * What the viewport shows now. See {@link ViewportContentMode}.
-   *
-   * @internal
-   */
-  getCurrentMode(): ViewportContentMode;
-
   /** Merges a patch into the view state and draws again. */
   setViewState(viewStatePatch: Partial<TViewState>): void;
   /** The view state. */
@@ -776,7 +729,6 @@ interface ViewportInput {
 
 export type {
   IViewport,
-  ViewportContentMode,
   RenderingEngineResizeOptions,
   ViewportInput,
   PublicViewportInput,

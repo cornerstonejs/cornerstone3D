@@ -2662,11 +2662,14 @@ and segmentations from a different series use their own geometry.
   reports how each layer is drawn. `viewport.getCurrentMode()`,
   `utilities.getViewportContentMode()`, `utilities.viewportIsInStackMode()`,
   `utilities.viewportIsInVolumeMode()` and `Types.ViewportContentMode` are
-  internal.
+  gone from the API.
 
-They stay members and functions of the library, marked `@internal`, because
-the tools of Cornerstone call them; they are not in the API reference, and
-an application does not call them. See
+The declarations and the exports of the packages have none of them, so
+TypeScript refuses a call of any of them. Test `viewport.type` for the
+family of a viewport and read `viewport.getDisplaySets()` for what it
+shows. The tools of Cornerstone read how a pane draws in their own code, for
+drawing, reading pixels, navigation and the timing of cine only; no brush,
+selection or export decision reads it. See
 [How a pane draws is hidden](./3-api-map.md#how-a-pane-draws-is-hidden) in
 the map.
 

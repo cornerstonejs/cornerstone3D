@@ -1,3 +1,7 @@
+import {
+  CONTENT_MODE_MEMBER,
+  type ViewportContentMode,
+} from '../../../internal/viewportContentMode';
 import { watchCanvas } from '../../helpers/canvasRecovery';
 import { readVOILUTState } from '../../helpers/planarImageRendering';
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
@@ -16,7 +20,6 @@ import type {
   ResetCameraOptions,
   ViewReference,
   ViewReferenceSpecifier,
-  ViewportContentMode,
 } from '../../../types';
 import { isImageActor } from '../../../utilities/actorCheck';
 import isEqual from '../../../utilities/isEqual';
@@ -278,13 +281,11 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   /**
-   * Content mode of the 3D family (GENVIEW-FAMILY-5): `volume3d` for a
-   * mounted volume, `geometry3d` when the source is a surface, `empty` with
-   * no source.
-   *
-   * @internal
+   * The content mode of the 3D family, for the library itself: `volume3d`
+   * for a mounted volume, `geometry3d` when the source is a surface, `empty`
+   * with no source.
    */
-  getCurrentMode(): ViewportContentMode {
+  [CONTENT_MODE_MEMBER](): ViewportContentMode {
     const binding = this.getSourceBinding();
 
     if (!binding) {

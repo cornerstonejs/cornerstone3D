@@ -1,3 +1,7 @@
+import {
+  CONTENT_MODE_MEMBER,
+  type ViewportContentMode,
+} from '../../../internal/viewportContentMode';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import type { BindingRole, LoadedData } from '../ViewportArchitectureTypes';
 import BaseViewport from '../BaseViewport';
@@ -19,7 +23,6 @@ import type {
   ReferenceViewableCheck,
   ViewReference,
   ViewReferenceSpecifier,
-  ViewportContentMode,
 } from '../../../types';
 import { DefaultECGDataProvider } from './DefaultECGDataProvider';
 import { createECGRenderPathResolver } from './ECGRenderPathResolver';
@@ -401,12 +404,10 @@ class ECGViewport extends BaseViewport<
   }
 
   /**
-   * Reports the content-true classification of the viewport's bound data.
-   * Returns 'ecg' when a waveform is mounted, 'empty' otherwise.
-   *
-   * @internal
+   * The content mode of the ECG family, for the library itself: `ecg` when a
+   * waveform is mounted, `empty` otherwise.
    */
-  getCurrentMode(): ViewportContentMode {
+  [CONTENT_MODE_MEMBER](): ViewportContentMode {
     return this.getWaveformData() ? 'ecg' : 'empty';
   }
 

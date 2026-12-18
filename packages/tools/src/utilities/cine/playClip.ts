@@ -9,6 +9,10 @@ import type { Types } from '@cornerstonejs/core';
 import CINE_EVENTS from './events';
 import { addToolState, getToolState } from './state';
 import type { CINETypes } from '../../types';
+import {
+  drawsFromVolume,
+  getViewportDrawing,
+} from '../../internal/viewportDrawing';
 
 const cs3dLogger = csUtils.logger.toolsLog.getLogger('utilities.cine.playClip');
 
@@ -313,7 +317,7 @@ function dynamicVolumeOf(
     getVolumeId?: () => string;
   }
 ): Types.IDynamicImageVolume | undefined {
-  if (!csUtils.viewportIsInVolumeMode(viewport)) return;
+  if (!drawsFromVolume(viewport)) return;
   for (const id of viewport.getVolumeIds?.() ?? [viewport.getVolumeId?.()]) {
     const volume = id && cache.getVolume(id);
     if (volume?.isDynamicVolume?.()) return volume as Types.IDynamicImageVolume;
@@ -378,7 +382,7 @@ function _createSliceCinePlayContext(
       // stacks. Only stack-mode viewports report 'stack' here (volume,
       // video, ecg, wsi return other modes), so this intentionally disables
       // frame-time-vector playback for every non-stack viewport family.
-      return viewport.getCurrentMode() === 'stack';
+      return getViewportDrawing(viewport) === 'stack';
     },
     waitForRenderedCount: 0,
     scroll(delta: number): void {

@@ -28,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "4",
-        "rule": "getAllVolumeIds read: a viewport has no getAllVolumeIds in 6.0, so a test of it is always false: test viewport.getVolumeIds, which a planar viewport has in stack mode too (it gives [] there), or utilities.viewportIsInVolumeMode(viewport)"
+        "rule": "getAllVolumeIds read: a viewport has no getAllVolumeIds in 6.0, so a test of it is always false: test viewport.getVolumeIds, which a planar viewport has in stack mode too (it gives [] there), or viewport.type for the family of a viewport"
       },
       "count": 1
     }

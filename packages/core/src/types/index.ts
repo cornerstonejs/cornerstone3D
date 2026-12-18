@@ -28,7 +28,6 @@ import type {
   ViewportInput,
   RenderingEngineResizeOptions,
 } from './IViewport';
-import type { ViewportContentMode } from './IViewport';
 import type {
   VolumeActor,
   Actor,
@@ -251,7 +250,6 @@ export type {
   IRegisterImageLoader,
   IStreamingVolumeProperties,
   IViewport,
-  ViewportContentMode,
   ViewReference,
   ViewFraming,
   ViewFramingSelector,

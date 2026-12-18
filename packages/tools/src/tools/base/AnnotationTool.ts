@@ -1,11 +1,12 @@
 import {
   cache,
   displaySetRegistry,
+  Enums,
   getEnabledElement,
   metaData,
   utilities as csUtils,
 } from '@cornerstonejs/core';
-import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 
 import { vec2 } from 'gl-matrix';
 import type { HydrateOptions } from '../../types/AnnotationTypes';
@@ -25,6 +26,7 @@ import {
 import { pendingAnnotationEdit } from '../../stateManagement/annotation/annotationEdit';
 
 import AnnotationDisplayTool from './AnnotationDisplayTool';
+import { getImageIdAtPoint } from '../../internal/imageAtPoint';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import { editableFinding } from '../../display/gesture';
 import type {
@@ -857,13 +859,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     const instance = options.toolInstance ?? new ToolClass();
     const referencedImageId =
       options.referencedImageId ??
-      AnnotationTool.getImageIdOfPoint(
-        instance,
-        viewport,
-        points[0],
-        normal,
-        up
-      );
+      AnnotationTool.getImageIdOfPoint(viewport, points[0]);
     const reference = viewport.getViewReference({ points });
     const sourceIds =
       options.referencedImageId &&
@@ -907,40 +903,21 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   }
 
   /**
-   * The image that an annotation hydrated at a world point references: the
-   * image of the stack whose plane is closest to the point, or the image of
-   * the volume closest to it, as on 5.x. It is not the image on display when
-   * the point is on another slice: `getViewReference({ points })` keeps the
-   * image on display and takes only its plane restriction from the points. A
-   * viewport that shows neither a stack nor a volume gives the image of its
-   * view reference.
+   * The image that an annotation hydrated at a world point references: on a
+   * planar viewport the image whose plane is closest to the point while the
+   * view is in the plane of its images (`getImageIdAtPoint`), however it
+   * draws them, as on 5.x, and none in a plane across them. It is not the
+   * image on display when the point is on another slice:
+   * `getViewReference({ points })` keeps the image on display and takes only
+   * its plane restriction from the points. Another viewport gives the image
+   * of its view reference.
    */
   private static getImageIdOfPoint(
-    instance: AnnotationTool,
     viewport: Types.IViewport,
-    point: Types.Point3,
-    viewPlaneNormal: Types.Point3,
-    viewUp: Types.Point3
+    point: Types.Point3
   ): string | undefined {
-    if (csUtils.viewportIsInVolumeMode(viewport) && viewPlaneNormal) {
-      return instance.getReferencedImageId(
-        viewport,
-        point,
-        viewPlaneNormal,
-        viewUp
-      );
-    }
-
-    if (csUtils.viewportIsInStackMode(viewport)) {
-      const stackViewport = viewport as PlanarViewport;
-      const closestImageIndex = csUtils.getClosestStackImageIndexForPoint(
-        point,
-        stackViewport
-      );
-
-      if (closestImageIndex !== null) {
-        return stackViewport.getImageIds()[closestImageIndex];
-      }
+    if (viewport.type === Enums.ViewportType.PLANAR) {
+      return getImageIdAtPoint(viewport, point);
     }
 
     return viewport.getViewReference({ points: [point] })?.referencedImageId;

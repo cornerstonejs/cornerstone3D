@@ -10,9 +10,6 @@ jest.mock('@cornerstonejs/core', () => {
       spatialRegistrationMetadataProvider: {
         get: jest.fn(),
       },
-      viewportIsInVolumeMode: jest.requireActual(
-        '../../core/src/utilities/viewportCapabilities'
-      ).viewportIsInVolumeMode,
     },
   };
 });

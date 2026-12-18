@@ -1,5 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import { utilities, cache, metaData } from '@cornerstonejs/core';
+import { Enums, utilities, metaData } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
 import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import { vec3 } from 'gl-matrix';
@@ -43,58 +43,35 @@ function annotationHydration(
   return annotation;
 }
 
+/**
+ * The image that an annotation hydrated at a world point references: the
+ * image of a planar viewport whose plane is closest to the point while the
+ * view is in the plane of its images, whether it draws them as they are or
+ * cuts them from their volume, and none in a plane across them.
+ */
 function getReferencedImageId(
   viewport: Types.IViewport,
   worldPos: Types.Point3,
   viewPlaneNormal: Types.Point3
-): string {
-  let referencedImageId;
-
-  if (utilities.viewportIsInStackMode(viewport)) {
-    referencedImageId = getClosestImageIdForStackViewport(
-      viewport as PlanarViewport,
-      worldPos,
-      viewPlaneNormal
-    );
-  } else if (utilities.viewportIsInVolumeMode(viewport)) {
-    const targetId = getTargetId(viewport);
-    const volumeId = utilities.getVolumeId(targetId);
-    const imageVolume = cache.getVolume(volumeId);
-
-    referencedImageId = utilities.getClosestImageId(
-      imageVolume,
-      worldPos,
-      viewPlaneNormal
-    );
-  } else {
+): string | undefined {
+  if (
+    viewport.type !== Enums.ViewportType.PLANAR ||
+    !viewport.getDisplaySets().length
+  ) {
     throw new Error(
-      'getReferencedImageId: viewport must show a stack or a volume'
+      'getReferencedImageId: viewport must be a planar viewport that shows a display set'
     );
   }
 
-  return referencedImageId;
-}
-
-function getTargetId(viewport: Types.IViewport): string | undefined {
-  const targetId = viewport.getViewReferenceId?.();
-  if (targetId) {
-    return targetId;
-  }
-  if (utilities.viewportIsInVolumeMode(viewport)) {
-    return `volumeId:${getTargetVolumeId(viewport as Types.IViewport)}`;
-  }
-  throw new Error('getTargetId: viewport must have a getTargetId method');
-}
-
-function getTargetVolumeId(viewport: Types.IViewport): string | undefined {
-  const actorEntries = (viewport as PlanarViewport).getActors();
-
-  if (!actorEntries) {
+  if (!utilities.isInAcquisitionPlane(viewport)) {
     return;
   }
-  return actorEntries.find(
-    (actorEntry) => actorEntry.actor.getClassName() === 'vtkVolume'
-  )?.uid;
+
+  return getClosestImageIdForStackViewport(
+    viewport as PlanarViewport,
+    worldPos,
+    viewPlaneNormal
+  );
 }
 
 function getClosestImageIdForStackViewport(

@@ -6,6 +6,7 @@ import {
 } from '@cornerstonejs/core';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
 import type { LabelmapRenderPlanMountResult } from './types';
+import { getViewportDrawing } from '../../../../internal/viewportDrawing';
 
 type PlanarVolumeViewport = PlanarViewport;
 
@@ -29,7 +30,7 @@ async function addLabelmapToPlanarVolumeViewport(args: {
 }): Promise<LabelmapRenderPlanMountResult> {
   const { blendMode, labelmapLayers, segmentationId, viewport, visibility } =
     args;
-  if (viewport.getCurrentMode() !== 'volume') {
+  if (getViewportDrawing(viewport) !== 'volume') {
     return;
   }
 

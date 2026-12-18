@@ -1226,7 +1226,10 @@ class VolumeCroppingControlTool extends AnnotationTool {
     const { element } = eventDetail;
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
-    if (cornerstoneUtilities.getViewportContentMode(viewport) === 'volume3d') {
+    if (
+      viewport.type === Enums.ViewportType.VOLUME_3D &&
+      (viewport as { getVolumeIds?: () => string[] }).getVolumeIds?.().length
+    ) {
       return;
     }
     const annotations = this._getAnnotations(

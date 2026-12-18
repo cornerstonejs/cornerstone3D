@@ -3,6 +3,10 @@ import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { getRenderingEngine, metaData, utilities } from '@cornerstonejs/core';
 import type { Synchronizer } from '../../store';
 import areViewportsCoplanar from './areViewportsCoplanar';
+import {
+  drawsFromVolume,
+  hasNoDisplaySet,
+} from '../../internal/viewportDrawing';
 
 /**
  * The spatial registration from the source viewport to the target viewport:
@@ -44,8 +48,8 @@ export default async function imageSliceSyncCallback(
     options?.disabled ||
     source.isDestroyed ||
     target.isDestroyed ||
-    source.getCurrentMode?.() === 'empty' ||
-    target.getCurrentMode?.() === 'empty'
+    hasNoDisplaySet(source) ||
+    hasNoDisplaySet(target)
   )
     return;
 
@@ -88,7 +92,7 @@ function acquiredPosition(id?: string): Types.Point3 | undefined {
 function nearestSlice(target: PlanarViewport, point: Types.Point3) {
   const basis = target.getResolvedView?.()?.getSliceBasis?.();
   const volumeId = target.getVolumeId?.();
-  if (basis && volumeId && utilities.viewportIsInVolumeMode(target)) {
+  if (basis && volumeId && drawsFromVolume(target)) {
     const { viewPlaneNormal, viewUp } = basis;
     return utilities
       .getVolumeSliceGrid({
@@ -119,9 +123,7 @@ function nearestSlice(target: PlanarViewport, point: Types.Point3) {
   }
   // A legacy adapter without a slice basis can expose volume image IDs
   // in reverse scroll order. The resolved grid already uses scroll order.
-  return nearest !== undefined &&
-    !basis &&
-    utilities.viewportIsInVolumeMode(target)
+  return nearest !== undefined && !basis && drawsFromVolume(target)
     ? ids.length - 1 - nearest
     : nearest;
 }

@@ -1,10 +1,7 @@
 import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import PlanarMountedData from '../src/RenderingEngine/Viewports/Planar/PlanarMountedData';
 import { isInAcquisitionPlane } from '../src/utilities/isInAcquisitionPlane';
-import {
-  viewportIsInStackMode,
-  viewportIsInVolumeMode,
-} from '../src/utilities/viewportCapabilities';
+import { readContentMode } from '../src/internal/viewportContentMode';
 
 /**
  * A binding of a planar viewport: a display set with a volume id, drawn in a
@@ -281,10 +278,9 @@ describe('utilities.isInAcquisitionPlane, by the content of a viewport -- ', () 
 });
 
 describe('The content mode geometry3d -- ', () => {
-  it('is neither a volume mode nor a stack mode', () => {
+  it('is the content of a 3D viewport whose source is a surface, neither a volume nor images', () => {
     const viewport = { getCurrentMode: () => 'geometry3d' };
 
-    expect(viewportIsInVolumeMode(viewport)).toBe(false);
-    expect(viewportIsInStackMode(viewport)).toBe(false);
+    expect(readContentMode(viewport)).toBe('geometry3d');
   });
 });

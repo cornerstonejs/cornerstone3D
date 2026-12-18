@@ -1,5 +1,5 @@
 import type { IViewport } from '../types';
-import { getViewportContentMode } from './viewportCapabilities';
+import { readContentMode } from '../internal/viewportContentMode';
 
 /** The member that answers for the acquisition plane, where a viewport has it. */
 type AcquisitionPlaneViewport = {
@@ -27,7 +27,7 @@ function isInAcquisitionPlane(viewport: IViewport): boolean {
     return planeViewport.isInAcquisitionPlane();
   }
 
-  const contentMode = getViewportContentMode(viewport);
+  const contentMode = readContentMode(viewport);
 
   return contentMode === 'video' || contentMode === 'wholeSlide';
 }

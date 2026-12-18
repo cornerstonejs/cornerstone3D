@@ -6,6 +6,7 @@ import {
   imageLoadPoolManager,
 } from '@cornerstonejs/core';
 import { getToolState } from './state';
+import { drawsFromVolume } from '../../internal/viewportDrawing';
 
 export const requestType = Enums.RequestType.Prefetch;
 export const priority = 0;
@@ -59,7 +60,7 @@ export function getStackData(element) {
 
   if (
     !utilities.viewportSupportsImageSlices(viewport) ||
-    utilities.viewportIsInVolumeMode(viewport)
+    drawsFromVolume(viewport)
   ) {
     // we shouldn't throw error here, since the viewport might have
     // changed from stack to volume during prefetch

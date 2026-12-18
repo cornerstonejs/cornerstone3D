@@ -138,9 +138,9 @@ states the contract, and this specification repeats it:
   rotation fires `CAMERA_MODIFIED`. A tool that listens to that event sees every
   change that moves a world point on the canvas.
 - **GENVIEW-API-6** The developer asks a viewport what it shows with
-  `getCurrentMode()`. The answer names the content, for example `stack`,
-  `volume`, `ecg` or `empty`. The developer does not need an `instanceof` test,
-  and the developer does not need a test of the method list.
+  `getDisplaySets()`, and which family it is with `viewport.type`. How a planar
+  viewport draws is hidden; `getRenderPlan()` reports it for diagnostics. The
+  developer does not need an `instanceof` test.
 - **GENVIEW-API-7** Removed in 6.0: it said that a legacy viewport type
   resolved to a legacy adapter, and 6.0 has neither.
 - **GENVIEW-API-8** A viewport type, for example `ViewportType.ECG`, carries the
@@ -244,9 +244,11 @@ For example `Planar/PlanarViewport.ts`.
 - **GENVIEW-FAMILY-4** The family class holds no drawing code. A call to
   `CanvasRenderingContext2D`, to a VTK mapper or to a DOM media element belongs
   to a render path.
-- **GENVIEW-FAMILY-5** The family class overrides `getCurrentMode()` and returns
-  the content mode of that family. The base answer `'unknown'` is a defect of
-  the family, and not a valid answer.
+- **GENVIEW-FAMILY-5** The family class overrides the private content mode
+  member (`getCurrentMode` at run time, named through `CONTENT_MODE_MEMBER` of
+  `internal/viewportContentMode`, in no declaration) and returns the content
+  mode of that family. The base answer `'unknown'` is a defect of the family,
+  and not a valid answer.
 - **GENVIEW-FAMILY-6** The family class exposes the semantic API of the family:
   `getZoom()`, `setZoom()`, `getPan()`, `setPan()`, `getRotation()`,
   `getViewState()` and `resetViewState()`. The family class does not expose

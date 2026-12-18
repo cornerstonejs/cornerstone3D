@@ -1,7 +1,6 @@
 import { BaseTool } from './base';
-import { getEnabledElement } from '@cornerstonejs/core';
+import { Enums, getEnabledElement } from '@cornerstonejs/core';
 import type { PlanarViewport } from '@cornerstonejs/core';
-import { utilities } from '@cornerstonejs/core';
 import { getPointInLineOfSightWithCriteria } from '../utilities/planar';
 import type { PublicToolProps, ToolProps } from '../types';
 import { getToolGroupForViewport } from '../store/ToolGroupManager';
@@ -97,17 +96,14 @@ class MIPJumpToClickTool extends BaseTool {
     viewports.forEach((viewport) => {
       // Todo: current limitation is that we cannot jump in viewports
       // that don't belong to the renderingEngine of the source clicked viewport
-      const showsVolume =
-        utilities.getViewportContentMode(viewport) === 'volume';
-
       if (
-        showsVolume &&
+        viewport.type === Enums.ViewportType.PLANAR &&
         navigatePlanarViewportToPoint(viewport, brightestPoint)
       ) {
         viewport.render();
       } else {
         cs3dLogger.warn(
-          'Cannot jump to specified world coordinates for a viewport that is not a VolumeViewport'
+          'Cannot jump to specified world coordinates for a viewport that is not a planar viewport with data'
         );
       }
     });

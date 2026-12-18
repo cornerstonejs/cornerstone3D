@@ -9,8 +9,6 @@
 const EPSILON = 1e-3;
 
 jest.mock('@cornerstonejs/core', () => {
-  const getViewportContentMode = jest.fn();
-
   return {
     CONSTANTS: { EPSILON: 1e-3 },
     metaData: { get: jest.fn() },
@@ -18,9 +16,6 @@ jest.mock('@cornerstonejs/core', () => {
       // Minimal re-implementation of the real isEqual (numbers only), see
       // packages/utils/src/utilities/math/isEqual.ts.
       isEqual: (v1, v2, tolerance = 1e-5) => Math.abs(v1 - v2) <= tolerance,
-      getViewportContentMode,
-      viewportIsInStackMode: (viewport) =>
-        getViewportContentMode(viewport) === 'stack',
       getTargetVolumeAndSpacingInNormalDir: jest.fn(),
       transformWorldToIndex: (imageData, point) => point,
     },
@@ -364,7 +359,6 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
   });
 
   it('native volume-mode viewport: uses getViewportICamera bridge + geometric filter', () => {
-    csUtils.getViewportContentMode.mockReturnValue('volume');
     csUtils.getTargetVolumeAndSpacingInNormalDir.mockReturnValue({
       spacingInNormalDirection: 2,
     });
@@ -375,7 +369,7 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
       points: [[0, 0, 0.2]],
     });
     // A next viewport, or a legacy adapter, in volume mode.
-    const viewport = nextViewportApi();
+    const viewport = { ...nextViewportApi(), getCurrentMode: () => 'volume' };
 
     const result = filterAnnotationsForDisplay(viewport, [inSlice]);
 
@@ -387,10 +381,10 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
     const isReferenceViewable = jest.fn(() => true);
     const viewport = {
       type: 'planar',
+      getCurrentMode: () => 'stack',
       getCurrentImageId: jest.fn(() => 'stack://image1'),
       isReferenceViewable,
     };
-    csUtils.getViewportContentMode.mockReturnValue('stack');
     const annotation = makeAnnotation({ isVisible: false });
 
     const result = filterAnnotationsForDisplay(viewport, [annotation]);
@@ -405,10 +399,10 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
     const viewport = {
       ...nextViewportApi(),
       type: 'planar',
+      getCurrentMode: () => 'stack',
       getCurrentImageId,
       getReferenceViewableCheck: () => isReferenceViewable,
     };
-    csUtils.getViewportContentMode.mockReturnValue('stack');
     const annotation = makeAnnotation();
 
     const result = filterAnnotationsForDisplay(viewport, [annotation]);
@@ -421,7 +415,6 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
   it('generic viewport: always keeps canvas annotations without calling isReferenceViewable', () => {
     const isReferenceViewable = jest.fn(() => false);
     const viewport = { isReferenceViewable };
-    csUtils.getViewportContentMode.mockReturnValue(undefined);
     const annotation = makeAnnotation({ isCanvasAnnotation: true });
 
     const result = filterAnnotationsForDisplay(viewport, [annotation]);
@@ -433,7 +426,6 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
   it('generic viewport: falls through to isReferenceViewable with the given filterOptions', () => {
     const isReferenceViewable = jest.fn(() => false);
     const viewport = { getReferenceViewableCheck: () => isReferenceViewable };
-    csUtils.getViewportContentMode.mockReturnValue(undefined);
     const annotation = makeAnnotation();
 
     const result = filterAnnotationsForDisplay(viewport, [annotation], {
@@ -450,13 +442,15 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
 describe('utilities/planar/filterAnnotationsForDisplay with handle points', () => {
   it('gives the handle points of the annotation to isReferenceViewable', () => {
     const isReferenceViewable = jest.fn(() => true);
-    const viewport = { getReferenceViewableCheck: () => isReferenceViewable };
+    const viewport = {
+      getCurrentMode: () => 'ecg',
+      getReferenceViewableCheck: () => isReferenceViewable,
+    };
     const points = [
       [500, 10, 1],
       [2000, 20, 1],
     ];
     const filterOptions = { withNavigation: true };
-    csUtils.getViewportContentMode.mockReturnValue('ecg');
     const annotation = makeAnnotation({ points });
 
     filterAnnotationsForDisplay(viewport, [annotation], filterOptions);
@@ -472,8 +466,10 @@ describe('utilities/planar/filterAnnotationsForDisplay with handle points', () =
   it('makes one reference viewable check of the viewport for all the annotations, and none for hidden or canvas annotations only', () => {
     const isReferenceViewable = jest.fn(() => true);
     const getReferenceViewableCheck = jest.fn(() => isReferenceViewable);
-    const viewport = { getReferenceViewableCheck };
-    csUtils.getViewportContentMode.mockReturnValue('stack');
+    const viewport = {
+      getCurrentMode: () => 'stack',
+      getReferenceViewableCheck,
+    };
 
     filterAnnotationsForDisplay(viewport, [
       makeAnnotation({ isVisible: false }),

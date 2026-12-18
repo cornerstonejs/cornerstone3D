@@ -1,5 +1,6 @@
-import { utilities } from '@cornerstonejs/core';
+import { Enums } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
+import { hasNoDisplaySet } from '../internal/viewportDrawing';
 import {
   canMoveAnnotation,
   moveRestriction,
@@ -136,7 +137,10 @@ export default class AnnotationMultiSlice {
       specifier.multiSliceReference.sliceIndex + 1,
     ];
 
-    if (utilities.getViewportContentMode(viewport) === 'video') {
+    if (
+      viewport.type === Enums.ViewportType.VIDEO &&
+      !hasNoDisplaySet(viewport)
+    ) {
       viewport.setViewState({ frameRange });
     }
   }

@@ -69,6 +69,7 @@ import type {
 } from '../types/EventTypes';
 import { distanceToPoint } from '../utilities/math/point';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { hasNoDisplaySet } from '../internal/viewportDrawing';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.AdvancedMagnifyTool'
@@ -1940,7 +1941,7 @@ class AdvancedMagnifyViewport {
     const magnifyViewport = this._enabledElement
       .viewport as unknown as PlanarViewport;
 
-    if (magnifyViewport.getCurrentMode() === 'empty') {
+    if (hasNoDisplaySet(magnifyViewport)) {
       return;
     }
 

@@ -1,10 +1,7 @@
 import type { ScrollOptions, IViewport } from '../types';
 import scrollViewport from '../RenderingEngine/Viewports/viewportScroll';
 import getEnabledElement from '../getEnabledElement';
-import {
-  getViewportContentMode,
-  viewportIsInStackMode,
-} from './viewportCapabilities';
+import { readContentMode } from '../internal/viewportContentMode';
 
 /**
  * A viewport that scrolls through the images of a list of image ids: a
@@ -54,13 +51,13 @@ export default function scroll(
   }
 
   if (
-    viewportIsInStackMode(viewport) &&
+    readContentMode(viewport) === 'stack' &&
     (viewport as ImageScrollViewport).getImageIds().length === 0
   ) {
     throw new Error('Scroll::Stack Viewport has no images');
   }
 
-  if (getViewportContentMode(viewport) === 'ecg') {
+  if (readContentMode(viewport) === 'ecg') {
     (viewport as ImageScrollViewport).scroll(options.delta);
     return Promise.resolve(undefined);
   }

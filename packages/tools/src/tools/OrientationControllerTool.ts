@@ -15,6 +15,7 @@ import * as ToolsEnums from '../enums';
 import { vec3, mat4, quat } from 'gl-matrix';
 import { vtkOrientationControllerWidget } from '../utilities/vtkjs/OrientationControllerWidget';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { drawsFromVolume } from '../internal/viewportDrawing';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.OrientationControllerTool'
@@ -117,13 +118,12 @@ const ANIMATE_RESET_CAMERA_OPTIONS = {
 } as const;
 
 /**
- * Whether the orientation of a viewport can change: a 3D viewport, and a
- * viewport that shows a volume.
+ * Whether the controller turns a viewport: a 3D viewport, and a planar
+ * viewport that draws a volume, into whose renderer it adds its actors.
  */
 function canChangeOrientation(viewport: Types.IViewport): boolean {
   return (
-    viewport.type === Enums.ViewportType.VOLUME_3D ||
-    cornerstoneUtilities.viewportIsInVolumeMode(viewport)
+    viewport.type === Enums.ViewportType.VOLUME_3D || drawsFromVolume(viewport)
   );
 }
 

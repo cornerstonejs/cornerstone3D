@@ -16,7 +16,7 @@ import {
   getGridSliceIndex,
   getSliceGrid,
 } from '../../utilities/volumeSliceGrid';
-import { getViewportContentMode } from '../../utilities/viewportCapabilities';
+import { readContentMode } from '../../internal/viewportContentMode';
 import type PlanarViewport from './Planar/PlanarViewport';
 import { getPlanarVolumeSliceRange } from './Planar/planarSliceBasis';
 import { resolveSlabThickness } from './Planar/planarVolumeSliceBlendMode';
@@ -85,7 +85,7 @@ export function getPlanarVolumeScrollSteps(
   viewport: PlanarViewport,
   { volumeId, scrollSlabs }: Pick<ScrollOptions, 'volumeId' | 'scrollSlabs'>
 ): PlanarVolumeScrollSteps | undefined {
-  if ((!scrollSlabs && !volumeId) || viewport.getCurrentMode() !== 'volume') {
+  if ((!scrollSlabs && !volumeId) || readContentMode(viewport) !== 'volume') {
     return;
   }
 
@@ -258,7 +258,7 @@ function scrollPlanar(
     result,
     outOfBounds: () => ({
       volumeId:
-        viewport.getCurrentMode() === 'volume'
+        readContentMode(viewport) === 'volume'
           ? (options.volumeId ?? viewport.getVolumeId())
           : undefined,
       imageId: viewport.getCurrentImageId(),
@@ -274,7 +274,7 @@ function scrollPlanar(
  * seconds is one frame.
  */
 function framesPerScrollStep(viewport: IViewport): number {
-  if (getViewportContentMode(viewport) !== 'video') {
+  if (readContentMode(viewport) !== 'video') {
     return 1;
   }
 
@@ -437,7 +437,7 @@ export default function scrollViewport(
   viewport: IViewport,
   options: ScrollOptions
 ): Promise<string | undefined> {
-  const mode = getViewportContentMode(viewport);
+  const mode = readContentMode(viewport);
   // A pane can be enabled before the user chooses its first image.
   if (mode === 'empty') {
     return Promise.resolve(undefined);

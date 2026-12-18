@@ -1,3 +1,7 @@
+import {
+  CONTENT_MODE_MEMBER,
+  type ViewportContentMode,
+} from '../../../internal/viewportContentMode';
 import { ViewportType } from '../../../enums';
 import type {
   CPUIImageData,
@@ -5,7 +9,6 @@ import type {
   Point3,
   ViewReference,
   ViewReferenceSpecifier,
-  ViewportContentMode,
 } from '../../../types';
 import type {
   WSIMapLike,
@@ -397,13 +400,10 @@ export default class WSIViewport extends BaseViewport<
   }
 
   /**
-   * The content mode of the whole slide family: `wholeSlide` once a slide is
-   * mounted, `empty` before. `utilities.getViewportContentMode` gives
-   * `wholeSlide` for the legacy whole slide viewport too.
-   *
-   * @internal
+   * The content mode of the whole slide family, for the library itself:
+   * `wholeSlide` once a slide is mounted, `empty` before.
    */
-  getCurrentMode(): ViewportContentMode {
+  [CONTENT_MODE_MEMBER](): ViewportContentMode {
     return this.getSourceBinding() ? 'wholeSlide' : 'empty';
   }
 

@@ -1,8 +1,9 @@
-import { cache, metaData, utilities, type Types } from '@cornerstonejs/core';
+import { cache, metaData, type Types } from '@cornerstonejs/core';
 import { SegmentationRepresentations } from '../../../enums';
 import { getSegmentation } from '../getSegmentation';
 import { getLabelmaps } from '../labelmapModel';
 import { cutsLabelmapOfOtherImages } from './labelmapImageMapperSupport';
+import { drawsFromVolume } from '../../../internal/viewportDrawing';
 
 /**
  * The source (referenced) imageIds a labelmap layer applies to.
@@ -165,10 +166,11 @@ function stackViewportReferencesImages(
  *   FrameOfReferenceUID is compatible - even one derived from a series the
  *   viewport does not display (data-overlay and cross-series painting
  *   workflows rely on this). Only a differing frame of reference suppresses.
- *   A viewport counts as a volume viewport when it shows a volume
- *   (`utilities.viewportIsInVolumeMode`): a planar viewport in volume mode, or
- *   a 3D viewport with a mounted volume. A planar viewport that shows a stack
- *   takes the stack rule.
+ *   A viewport counts as a volume viewport when it draws a volume
+ *   (`drawsFromVolume`): a planar viewport that cuts its source from its
+ *   volume, or a 3D viewport with a mounted volume. A planar viewport that
+ *   draws its source from its images takes the stack rule: how it draws
+ *   decides how it can mount the labelmap.
  *
  * Returns `true` whenever compatibility cannot be determined (unknown
  * segmentation, no source images or frame of reference derivable yet, viewport
@@ -196,7 +198,7 @@ export function isSegmentationOverlayCompatible(
 
   const layers = getLabelmaps(segmentation);
 
-  if (utilities.viewportIsInVolumeMode(viewport)) {
+  if (drawsFromVolume(viewport)) {
     return viewportSharesFrameOfReference(viewport, layers);
   }
 

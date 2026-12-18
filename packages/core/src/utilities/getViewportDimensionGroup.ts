@@ -5,6 +5,7 @@ import {
 } from '../RenderingEngine/Viewports/volumeDimensionGroup';
 import splitImageIdsBy4DTags from './splitImageIdsBy4DTags';
 import imageIdToURI from './imageIdToURI';
+import { readContentMode } from '../internal/viewportContentMode';
 
 const indices = new WeakMap<string[], Map<string, number>>();
 
@@ -60,7 +61,7 @@ export function getViewportDimensionGroup(
   if (!volume) return viewport?.getViewReference?.()?.dimensionGroupNumber;
   if (!volume.isDynamicVolume?.()) return;
   const state = viewport?.getViewState?.() as { dimensionGroupNumber?: number };
-  if (viewport?.getCurrentMode?.() === 'stack') {
+  if (readContentMode(viewport) === 'stack') {
     const reference = viewport.getViewReference();
     if (
       reference?.dimensionGroupNumber &&

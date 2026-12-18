@@ -12,6 +12,7 @@ import {
 import { onSlice } from './filterAnnotationsWithinSlice';
 import getViewportICamera from '../getViewportICamera';
 import type { Annotation, Annotations } from '../../types';
+import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 /**
  * Given the viewport and the annotations, it filters the annotations array and only
@@ -43,7 +44,7 @@ export default function filterAnnotationsForDisplay(
   // still use the collection and source checks before the viewport check.
   if (
     annotations.length &&
-    csUtils.getViewportContentMode(viewport) === 'volume' &&
+    getViewportDrawing(viewport) === 'volume' &&
     annotations.every(
       (item) => item.metadata && item.data && !hasSliceRange(item)
     )
@@ -83,7 +84,7 @@ export function filterByPosition(
   // never matches the MPR volume's currentImageIdIndex, so the index check rejects it -- but the
   // world-space slice proximity still holds, so the geometric path renders it
   // across to MPR exactly as legacy did. (ohifohifnextapi-23b)
-  if (csUtils.getViewportContentMode(viewport) === 'volume') {
+  if (getViewportDrawing(viewport) === 'volume') {
     const annotationsWithinSlice = new Set(
       volumeSlice(
         viewport,
