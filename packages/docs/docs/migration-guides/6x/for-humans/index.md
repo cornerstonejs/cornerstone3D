@@ -36,11 +36,13 @@ each viewport with `addSegmentationRepresentations(viewportId, …)`, and set
 the color and visibility of a segment per viewport id. Annotations had other
 functions for the same jobs. Nothing in a viewport said which findings it
 should show, so a layout that compares a current and a prior study, or two
-readers, had no place to state that rule.
+readers, had no place to state that rule. On screen, the boundary of a
+labelmap showed the steps of its voxels.
 
 See [Viewport scope](./5-scope.md),
-[One API for annotations and segmentations](./6-annotations-and-segmentations.md)
-and [Measurements and statistics](./7-measurements.md).
+[One API for annotations and segmentations](./6-annotations-and-segmentations.md),
+[Measurements and statistics](./7-measurements.md) and
+[Smooth edges](./8-smooth-edges.md).
 
 ## Memory and the size of a 3D texture
 
@@ -73,3 +75,21 @@ change also rewrote the whole 3D texture: in a measured 4D viewport, five
 changes uploaded 300 planes to show one slice.
 
 See [Dimension groups and memory](./3-dimension-groups.md).
+
+## The camera
+
+Navigation went through a 3D camera: position, focal point, view up,
+parallel scale. For a 2D image many cameras give the same picture. Beside the
+camera, a view reference described the slice and a view presentation the
+zoom and pan: three overlapping ways to read and set one view.
+
+See [Camera and view state](./4-view-state.md).
+
+## PolySeg
+
+Conversions between contours, labelmaps and surfaces ran in ICR's PolySeg
+package, `@icr/polyseg-wasm` 0.4.0, a WebAssembly build kept outside
+Cornerstone. In a recorded comparison on an Apple M4 Max, turning one body
+outline into a surface took **2.4 seconds**.
+
+See [PolySeg optimizations](./9-polyseg.md).

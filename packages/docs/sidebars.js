@@ -337,9 +337,12 @@ module.exports = {
                 'migration-guides/6x/for-humans/display-sets',
                 'migration-guides/6x/for-humans/planar-viewport',
                 'migration-guides/6x/for-humans/dimension-groups',
+                'migration-guides/6x/for-humans/view-state',
                 'migration-guides/6x/for-humans/scope',
                 'migration-guides/6x/for-humans/annotations-and-segmentations',
                 'migration-guides/6x/for-humans/measurements',
+                'migration-guides/6x/for-humans/smooth-edges',
+                'migration-guides/6x/for-humans/polyseg',
               ],
             },
             {

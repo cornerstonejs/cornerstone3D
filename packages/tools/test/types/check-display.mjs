@@ -39,6 +39,9 @@ const humanInputs = {
   'for-humans/3-dimension-groups.md': `
     declare const left: Pane, right: Pane;
   `,
+  'for-humans/4-view-state.md': `
+    declare const viewport: Pane, left: Pane, right: Pane;
+  `,
   'for-humans/5-scope.md': `
     import { display, init, segmentation, type Types } from '@cornerstonejs/tools';
     declare module '@cornerstonejs/tools' {
@@ -85,6 +88,23 @@ const humanInputs = {
     declare const view: Types.ViewportDisplay;
     declare const viewport: Pane;
     declare const FrameOfReferenceUID: string;
+  `,
+  'for-humans/8-smooth-edges.md': `
+    import {
+      segmentation,
+      type LiveSegmentation,
+      type Types,
+    } from '@cornerstonejs/tools';
+    declare const viewport: Pane;
+    declare const view: Types.ViewportDisplay;
+    declare const mask: LiveSegmentation;
+  `,
+  'for-humans/9-polyseg.md': `
+    import type { Types } from '@cornerstonejs/core';
+    import type { LiveSegmentation } from '@cornerstonejs/tools';
+    declare const viewport: Pane;
+    declare const threeDViewport: Types.IViewport;
+    declare const mask: LiveSegmentation;
   `,
 };
 const agentGuides = [

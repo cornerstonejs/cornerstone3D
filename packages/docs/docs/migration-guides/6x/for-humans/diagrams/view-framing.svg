@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 324" width="624" height="324" role="img" aria-labelledby="view-framing-title view-framing-desc">
-  <title id="view-framing-title">Copying the framing to a pane of another size</title>
-  <desc id="view-framing-desc">A 512 by 512 pane on phase 10 and a 300 by 200 pane on phase 20 show the same lesion at the center after Copy framing. The wider pane shows more of the body on each side, and each pane keeps its own phase.</desc>
+  <title id="view-framing-title">Copying the framing to a viewport of another size</title>
+  <desc id="view-framing-desc">A 512 by 512 viewport on dimension group 10 and a 300 by 200 viewport on dimension group 20 show the same lesion at the center after Copy framing. The wider viewport shows more of the body on each side, and each viewport keeps its own dimension group.</desc>
   <rect width="624" height="324" rx="18" fill="#101e33"/>
   <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#ecf5ff" font-size="22" font-weight="600">
     <defs>
@@ -46,9 +46,9 @@
     </g>
     <text x="304" y="152" font-size="20">Copy framing</text>
     <path d="M240 170H364M352 158 364 170 352 182" fill="none" stroke="#b2c8e7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="64" y="281" width="120" height="30" rx="9" fill="#263d5c"/>
-    <rect x="432" y="281" width="120" height="30" rx="9" fill="#134e4e" stroke="#52cbb3" stroke-width="2"/>
-    <text x="124" y="303" font-size="20">Phase 10</text>
-    <text x="492" y="303" font-size="20" fill="#c3ffed">Phase 20</text>
+    <rect x="22" y="281" width="204" height="30" rx="9" fill="#263d5c"/>
+    <rect x="390" y="281" width="204" height="30" rx="9" fill="#134e4e" stroke="#52cbb3" stroke-width="2"/>
+    <text x="124" y="303" font-size="20">Dimension group 10</text>
+    <text x="492" y="303" font-size="20" fill="#c3ffed">Dimension group 20</text>
   </g>
 </svg>
