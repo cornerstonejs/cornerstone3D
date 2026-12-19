@@ -3,6 +3,7 @@
  * page, and Cornerstone's own ledger of GPU memory before the draws and now.
  */
 import {
+  cornerstoneStarted,
   ledger,
   ledgerBeforeDraws,
   ledgersWithDraws,
@@ -136,6 +137,21 @@ export async function checkMemory(
       {
         // A volume still in the cache may keep its texture.
         name: 'Cornerstone GPU ledger now, every engine destroyed',
+        value: `${megabytes(now.totalBytes)} (${byKind(now.byKind)})`,
+      },
+      { name: 'Cornerstone image cache now', value: megabytes(now.cacheBytes) }
+    );
+  } else if (cornerstoneStarted()) {
+    // The page reloaded after the first draws: their ledger went with it.
+    const now = ledger();
+
+    rows.push(
+      {
+        name: 'Cornerstone GPU ledger before the draws',
+        value: 'not measured after the reload',
+      },
+      {
+        name: 'Cornerstone GPU ledger now',
         value: `${megabytes(now.totalBytes)} (${byKind(now.byKind)})`,
       },
       { name: 'Cornerstone image cache now', value: megabytes(now.cacheBytes) }

@@ -95,6 +95,9 @@ export function setCpuAsked(value: boolean): void {
 
 let initPromise: Promise<number> | undefined;
 
+/** Whether a check of this page load has started Cornerstone. */
+export const cornerstoneStarted = (): boolean => initPromise !== undefined;
+
 /** Starts Cornerstone once; resolves the time `init` took. */
 export function ensureCornerstone(): Promise<number> {
   initPromise ??= (async () => {
