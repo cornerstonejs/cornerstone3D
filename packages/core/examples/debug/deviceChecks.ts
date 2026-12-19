@@ -83,9 +83,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     {
       name: 'Client hints',
       ok: !!navigatorExtras.userAgentData,
-      value: navigatorExtras.userAgentData
-        ? 'available'
-        : 'not available in this browser',
+      value: navigatorExtras.userAgentData ? 'available' : 'not supported',
     },
   ];
 
@@ -101,7 +99,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       },
       {
         name: 'Model',
-        value: (hints?.model as string) || 'not given',
+        value: (hints?.model as string) || 'not reported',
       },
       {
         name: 'Architecture',
@@ -123,8 +121,8 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     {
       name: 'Device memory',
       value: navigatorExtras.deviceMemory
-        ? `${navigatorExtras.deviceMemory} GB (as the browser rounds it)`
-        : 'not shown by this browser',
+        ? `${navigatorExtras.deviceMemory} GB (browser rounded)`
+        : 'not reported',
     },
     { name: 'Automated browser', value: yesNo(navigator.webdriver) }
   );
@@ -175,21 +173,21 @@ export async function checkScreen(): Promise<CheckOutcome> {
       value: `${screen.availWidth} x ${screen.availHeight}`,
     },
     { name: 'Window', value: `${innerWidth} x ${innerHeight}` },
-    { name: 'Device pixel ratio', value: devicePixelRatio },
+    { name: 'Pixel ratio', value: devicePixelRatio },
     {
-      name: 'Screen in device pixels',
+      name: 'Physical pixels',
       value: `${Math.round(screen.width * devicePixelRatio)} x ${Math.round(screen.height * devicePixelRatio)}`,
     },
-    { name: 'Colour depth', value: `${screen.colorDepth} bits` },
+    { name: 'Color depth', value: `${screen.colorDepth} bits` },
     { name: 'Orientation', value: screen.orientation?.type ?? 'unknown' },
-    { name: 'Colour gamut', value: gamut ?? 'unknown' },
+    { name: 'Color gamut', value: gamut ?? 'unknown' },
     {
-      name: 'High dynamic range',
+      name: 'HDR',
       ok: matches('(dynamic-range: high)'),
       value: yesNo(matches('(dynamic-range: high)')),
     },
     {
-      name: 'High dynamic range video',
+      name: 'HDR video',
       ok: matches('(video-dynamic-range: high)'),
       value: yesNo(matches('(video-dynamic-range: high)')),
     },
@@ -198,22 +196,22 @@ export async function checkScreen(): Promise<CheckOutcome> {
     { name: 'Any pointer', value: anyPointer || 'unknown' },
     { name: 'Hover', value: yesNo(matches('(hover: hover)')) },
     {
-      name: 'Reduced motion asked',
+      name: 'Reduced motion',
       value: yesNo(matches('(prefers-reduced-motion: reduce)')),
     },
     {
-      name: 'More contrast asked',
+      name: 'More contrast',
       value: yesNo(matches('(prefers-contrast: more)')),
     },
     {
-      name: 'Forced colours',
+      name: 'Forced colors',
       value: yesNo(matches('(forced-colors: active)')),
     },
   ];
 
   return {
     status: 'passed',
-    summary: `${screen.width} x ${screen.height} at ${devicePixelRatio}x, ${gamut ?? 'unknown gamut'}, ${navigator.maxTouchPoints ?? 0} touch points`,
+    summary: `${screen.width}x${screen.height} @${devicePixelRatio}x, ${gamut ?? 'unknown gamut'}, ${navigator.maxTouchPoints ?? 0} touch`,
     rows,
     facts: {
       screen: `${screen.width}x${screen.height}`,
@@ -231,7 +229,7 @@ export async function checkNetworkAndStorage(): Promise<CheckOutcome> {
   const persisted = await settle(navigator.storage?.persisted?.(), 2000);
   const rows: Row[] = connection
     ? [
-        { name: 'Connection type', value: connection.type ?? 'not shown' },
+        { name: 'Connection type', value: connection.type ?? 'not reported' },
         {
           name: 'Effective type',
           value: connection.effectiveType ?? 'unknown',
@@ -241,29 +239,29 @@ export async function checkNetworkAndStorage(): Promise<CheckOutcome> {
           value:
             connection.downlink === undefined
               ? 'unknown'
-              : `${connection.downlink} Mbit/s (rounded by the browser)`,
+              : `${connection.downlink} Mbit/s (rounded)`,
         },
         {
           name: 'Round trip',
           value:
             connection.rtt === undefined ? 'unknown' : `${connection.rtt} ms`,
         },
-        { name: 'Save data asked', value: yesNo(connection.saveData) },
+        { name: 'Save-Data', value: yesNo(connection.saveData) },
       ]
-    : [{ name: 'Network information', value: 'not shown by this browser' }];
+    : [{ name: 'Network information', value: 'not supported' }];
 
   rows.push(
     { name: 'Online', value: yesNo(navigator.onLine) },
     { name: 'Storage quota', value: megabytes(estimate?.quota) },
-    { name: 'Storage used by this site', value: megabytes(estimate?.usage) },
+    { name: 'Storage used', value: megabytes(estimate?.usage) },
     {
-      name: 'Storage persists',
+      name: 'Persistent storage',
       value:
         persisted === undefined
           ? 'unknown'
           : persisted
             ? 'yes'
-            : 'no (the browser may clear it)',
+            : 'no (may be cleared)',
     }
   );
 
@@ -314,19 +312,19 @@ export async function checkIsolationAndPage(): Promise<CheckOutcome> {
     },
     { name: 'Visibility', value: document.visibilityState },
     {
-      name: 'Page lifecycle events (freeze, resume)',
+      name: 'Lifecycle events (freeze/resume)',
       value: yesNo('onfreeze' in document),
     },
     {
-      name: 'The browser discarded this tab before',
+      name: 'Tab previously discarded',
       value: yesNo(documentExtras.wasDiscarded),
     },
-    { name: 'How this page opened', value: navigation?.type ?? 'unknown' },
+    { name: 'Navigation type', value: navigation?.type ?? 'unknown' },
   ];
   const warnings = window.crossOriginIsolated
     ? []
     : [
-        'The page is not cross-origin isolated: no SharedArrayBuffer, so multi-threaded decoding and the page memory measurement are off.',
+        'Page is not cross-origin isolated. SharedArrayBuffer, multi-threaded decoding, and page memory measurement are disabled.',
       ];
 
   return {
@@ -344,9 +342,7 @@ export async function checkWasm(): Promise<CheckOutcome> {
     return {
       status: 'failed',
       summary: 'no WebAssembly',
-      warnings: [
-        'WebAssembly is missing: the codecs and the reslicer cannot run.',
-      ],
+      warnings: ['WebAssembly unavailable; codecs and reslicer cannot run.'],
     };
   }
 
@@ -356,7 +352,7 @@ export async function checkWasm(): Promise<CheckOutcome> {
     return {
       name: feature.name,
       ok,
-      value: `${ok ? 'yes' : 'no'}${feature.use ? `; for ${feature.use}` : ''}`,
+      value: `${ok ? 'yes' : 'no'}${feature.use ? ` (${feature.use})` : ''}`,
     };
   });
   let sharedMemory = false;
@@ -371,9 +367,9 @@ export async function checkWasm(): Promise<CheckOutcome> {
 
   rows.push(
     {
-      name: 'Shared memory can be created',
+      name: 'Shared memory',
       ok: sharedMemory,
-      value: sharedMemory ? 'yes' : 'no (needs cross-origin isolation)',
+      value: sharedMemory ? 'yes' : 'no (needs isolation)',
     },
     {
       name: 'Streaming compile',
@@ -392,13 +388,11 @@ export async function checkWasm(): Promise<CheckOutcome> {
 
   return {
     status: simd ? 'passed' : 'warning',
-    summary: `${supported} of ${rows.length} features; SIMD ${yesNo(simd)}`,
+    summary: `${supported}/${rows.length} features; SIMD ${yesNo(simd)}`,
     rows,
     warnings: simd
       ? []
-      : [
-          'WebAssembly SIMD is missing: the volume reslicer and the codecs take their slower paths.',
-        ],
+      : ['WebAssembly SIMD unavailable; reslicer and codecs use slower paths.'],
     facts: { simd, sharedMemory },
   };
 }
@@ -420,7 +414,7 @@ function workerAnswer(
       worker = new Worker(url, options);
       worker.onmessage = (event) => resolve(event.data);
       worker.onerror = (event) =>
-        reject(new Error(event.message || 'the worker failed to start'));
+        reject(new Error(event.message || 'worker failed to start'));
       worker.postMessage(message);
     }),
     ms,
@@ -516,23 +510,23 @@ export async function checkWorkers(): Promise<CheckOutcome> {
 
   rows.push(
     {
-      name: 'OffscreenCanvas 2D in a worker',
+      name: 'Worker OffscreenCanvas 2D',
       ok: offscreen.twoD?.[0] === 255 && offscreen.twoD?.[1] === 0,
       value: offscreen.twoD
-        ? `drew and read back rgba(${offscreen.twoD.join(', ')})`
+        ? `ok: rgba(${offscreen.twoD.join(', ')})`
         : (offscreen.twoDError ?? 'not available'),
     },
     {
-      name: 'WebGL2 in a worker',
+      name: 'Worker WebGL2',
       ok: offscreen.webgl2?.[1] === 255,
       value: offscreen.webgl2
-        ? `cleared and read back rgba(${offscreen.webgl2.join(', ')})`
-        : (offscreen.webglError ?? 'no WebGL2 context in a worker'),
+        ? `ok: rgba(${offscreen.webgl2.join(', ')})`
+        : (offscreen.webglError ?? 'no WebGL2 in worker'),
     }
   );
 
   if (window.crossOriginIsolated) {
-    await tryRow('SharedArrayBuffer shared with a worker', async () => {
+    await tryRow('SharedArrayBuffer in worker', async () => {
       const shared = new SharedArrayBuffer(4);
       await workerAnswer(
         'self.onmessage = (event) => { Atomics.store(new Int32Array(event.data), 0, 7); self.postMessage(1); };',
@@ -544,7 +538,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
         throw new Error(`read ${value}`);
       }
 
-      return 'the worker wrote, the page read';
+      return 'ok (worker wrote, page read)';
     });
   }
 
@@ -573,7 +567,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
       receiver.close();
     }
   });
-  await tryRow('structuredClone with a transfer', async () => {
+  await tryRow('structuredClone transfer', async () => {
     const buffer = new ArrayBuffer(16);
     const copy = structuredClone(
       { map: new Map([[1, new Float32Array([1.5])]]), buffer },
@@ -581,10 +575,10 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     );
 
     if (buffer.byteLength !== 0 || copy.buffer.byteLength !== 16) {
-      throw new Error('the buffer did not move');
+      throw new Error('buffer did not transfer');
     }
 
-    return 'cloned, buffer moved';
+    return 'ok';
   });
 
   const failed = rows.filter((row) => row.ok === false);
@@ -595,11 +589,11 @@ export async function checkWorkers(): Promise<CheckOutcome> {
   return {
     status: workersFailed ? 'failed' : failed.length ? 'warning' : 'passed',
     summary: failed.length
-      ? `${failed.length} of ${rows.length} failed: ${failed.map((row) => row.name).join(', ')}`
-      : `${rows.length} of ${rows.length} work`,
+      ? `${failed.length}/${rows.length} failed: ${failed.map((row) => row.name).join(', ')}`
+      : `${rows.length}/${rows.length} ok`,
     rows,
     warnings: workersFailed
-      ? ['Workers do not start: Cornerstone decodes images in workers.']
+      ? ['Workers failed to start; Cornerstone decodes images in workers.']
       : [],
     facts: { offscreenRenderer: offscreen.renderer },
   };
@@ -622,7 +616,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       value: present ? 'yes' : `no${whyNot}`,
     });
 
-  await tryRow('createImageBitmap from a PNG', async () => {
+  await tryRow('createImageBitmap (PNG)', async () => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 2;
     const context = canvas.getContext('2d');
@@ -646,7 +640,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       throw new Error(`read rgba(${Array.from(pixel).join(', ')})`);
     }
 
-    return 'decoded and drawn';
+    return 'ok';
   });
 
   for (const format of ['gzip', 'deflate', 'deflate-raw'] as const) {
@@ -666,10 +660,10 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       ).text();
 
       if (back !== text) {
-        throw new Error('the text came back changed');
+        throw new Error('round-trip mismatch');
       }
 
-      return `${text.length} bytes to ${compressed.byteLength} and back`;
+      return `${text.length} B -> ${compressed.byteLength} B -> ok`;
     });
   }
 
@@ -738,14 +732,14 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       });
 
       if ((value as Uint16Array)?.[2] !== 3) {
-        throw new Error('read back something else');
+        throw new Error('readback mismatch');
       }
     } finally {
       database.close();
       indexedDB.deleteDatabase(name);
     }
 
-    return 'wrote and read a typed array';
+    return 'ok';
   });
   await tryRow('localStorage', async () => {
     const key = 'cs3dDebug:probe';
@@ -754,10 +748,10 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
     localStorage.removeItem(key);
 
     if (back !== 'x') {
-      throw new Error('read back something else');
+      throw new Error('readback mismatch');
     }
 
-    return 'writes and reads';
+    return 'ok';
   });
 
   let offscreenMain = 'no';
@@ -774,7 +768,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
   }
 
   rows.push({
-    name: 'OffscreenCanvas on the page',
+    name: 'OffscreenCanvas (main thread)',
     ok: offscreenMain !== 'no',
     value: offscreenMain,
   });
@@ -783,18 +777,15 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
     (PerformanceObserver as unknown as { supportedEntryTypes?: string[] })
       .supportedEntryTypes ?? [];
 
+  has('Long animation frames', entryTypes.includes('long-animation-frame'));
+  has('Long tasks', entryTypes.includes('longtask'));
   has(
-    'Long animation frame timing',
-    entryTypes.includes('long-animation-frame')
-  );
-  has('Long task timing', entryTypes.includes('longtask'));
-  has(
-    'Page memory measurement',
+    'Page memory API',
     typeof (
       performance as unknown as { measureUserAgentSpecificMemory?: unknown }
     ).measureUserAgentSpecificMemory === 'function',
     // Chromium hides it on a page that is not isolated.
-    window.crossOriginIsolated ? '' : ' (needs a cross-origin isolated page)'
+    window.crossOriginIsolated ? '' : ' (needs isolation)'
   );
   has('requestIdleCallback', typeof window.requestIdleCallback === 'function');
   has(
@@ -819,11 +810,9 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
 
   return {
     status: failed.length ? 'warning' : 'passed',
-    summary: `${rows.filter((row) => row.ok).length} of ${rows.length} available`,
+    summary: `${rows.filter((row) => row.ok).length}/${rows.length} available`,
     rows,
-    warnings: failed.map(
-      (row) => `${row.name} does not work here: ${row.value}.`
-    ),
+    warnings: failed.map((row) => `${row.name} failed: ${row.value}.`),
   };
 }
 
@@ -834,8 +823,8 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
   if (!gpu) {
     return {
       status: 'skipped',
-      summary: 'not available in this browser',
-      rows: [{ name: 'WebGPU', ok: false, value: 'not available' }],
+      summary: 'not supported',
+      rows: [{ name: 'WebGPU', ok: false, value: 'not supported' }],
     };
   }
 
@@ -858,7 +847,7 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
   if (!adapter) {
     return {
       status: 'skipped',
-      summary: 'the browser gave no adapter',
+      summary: 'no adapter',
       rows: [{ name: 'WebGPU adapter', ok: false, value: 'none' }],
     };
   }
@@ -898,14 +887,14 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
   const rows: Row[] = [
     { name: 'WebGPU', ok: true, value: 'available' },
     { name: 'Adapter', value: name },
-    { name: 'Fallback (software) adapter', value: yesNo(fallback) },
+    { name: 'Software adapter', value: yesNo(fallback) },
     { name: 'Device', ok: device === 'created', value: device },
     {
-      name: 'Preferred canvas format',
+      name: 'Canvas format',
       value: gpu.getPreferredCanvasFormat?.() ?? 'unknown',
     },
     {
-      name: 'WGSL language features',
+      name: 'WGSL features',
       value: gpu.wgslLanguageFeatures
         ? [...gpu.wgslLanguageFeatures].sort().join(', ') || 'none'
         : 'unknown',

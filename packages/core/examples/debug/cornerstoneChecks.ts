@@ -433,15 +433,15 @@ let ledgerAtStart: ReturnType<typeof ledger> | undefined;
 const ledgerWithDraws = new Map<string, ReturnType<typeof ledger>>();
 /** The draws of each engine, as the report names them. */
 const ENGINE_LABELS: Record<string, string> = {
-  planar: 'the planar viewports',
-  reformat: 'the oblique planes',
-  mip: 'the MIPs',
-  labelmap: 'the labelmap',
-  fusion: 'the fusion',
-  volume3d: 'the 3D viewport',
-  surface: 'the surface',
-  contextLoss: 'the context loss check',
-  speed: 'the timed steps',
+  planar: 'planar viewports',
+  reformat: 'oblique planes',
+  mip: 'MIPs',
+  labelmap: 'labelmap',
+  fusion: 'fusion',
+  volume3d: '3D viewport',
+  surface: 'surface',
+  contextLoss: 'context loss',
+  speed: 'draw benchmarks',
 };
 
 export function ledgerBeforeDraws() {
@@ -466,13 +466,13 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
   let why: string;
 
   if (asked !== 'auto') {
-    why = `the configuration pins '${asked}'${cpuAsked ? ' (?cpu=1)' : ''}`;
+    why = `pinned '${asked}'${cpuAsked ? ' (?cpu=1)' : ''}`;
   } else if (!capabilities.webgl) {
-    why = "'auto' chose the CPU: no WebGL2 context";
+    why = 'auto -> CPU (no WebGL2)';
   } else if (blocked) {
-    why = "'auto' chose the CPU while WebGL waits after a crash";
+    why = 'auto -> CPU (WebGL blocked after crash)';
   } else {
-    why = `'auto' chose the GPU: WebGL2 works${capabilities.softwareRasterizer ? ', on a software rasterizer' : ''}`;
+    why = `auto -> GPU${capabilities.softwareRasterizer ? ' (software)' : ''}`;
   }
 
   ledgerAtStart = ledger();
@@ -489,24 +489,24 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
   ];
   const settings = getActiveGpuSettings() as unknown as Record<string, unknown>;
   const rows: Row[] = [
-    { name: 'Cornerstone version', value: version },
-    { name: 'init time', value: milliseconds(initMs) },
-    { name: 'Render backend asked', value: String(asked) },
+    { name: 'Version', value: version },
+    { name: 'Init time', value: milliseconds(initMs) },
+    { name: 'Backend requested', value: String(asked) },
     {
-      name: 'Render backend used',
+      name: 'Backend used',
       ok: effective === 'gpu' || cpuAsked,
-      value: `${effective}: ${why}`,
+      value: `${effective} (${why})`,
     },
     {
       name: 'Texture mode',
       value: String((planar as { textureMode?: string }).textureMode ?? 'auto'),
     },
     {
-      name: 'Rendering engine mode',
+      name: 'Engine mode',
       value: String(configuration.rendering?.renderingEngineMode ?? 'default'),
     },
     {
-      name: 'WebGL2 (Cornerstone probe)',
+      name: 'WebGL2 probe',
       ok: capabilities.webgl,
       value: String(capabilities.webgl),
     },
@@ -519,11 +519,11 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
     { name: 'Max texture size', value: capabilities.maxTextureSize },
     { name: 'Max 3D texture size', value: capabilities.max3DTextureSize },
     {
-      name: 'Canvas copy without readback',
+      name: 'Fast canvas copy',
       value: String(capabilities.webglCanvasCopy),
     },
     {
-      name: 'Float textures drawable',
+      name: 'Drawable float textures',
       value: String(canRenderFloatTextures()),
     },
     ...formats.map(([name, value]) => ({
@@ -538,7 +538,7 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
         ? `${megabytes(status.limitBytes)} (${status.source}${status.hard ? ', hard' : ''})`
         : 'none',
     },
-    { name: 'WebGL blocked after a crash', value: String(blocked) },
+    { name: 'WebGL crash block', value: String(blocked) },
     {
       name: 'GPU settings',
       value: Object.entries(settings ?? {})
@@ -550,26 +550,26 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
 
   if (stored) {
     rows.push({
-      name: 'Stored capability record',
-      value: `probe ${stored.probeVersion}, ${stored.probeMs ? milliseconds(stored.probeMs) : 'time unknown'}; edge ${stored.edge?.reliable?.value ?? 'not yet found'}${stored.edge?.failed ? `, ${stored.edge.failed.value} failed` : ''}`,
+      name: 'Cached capabilities',
+      value: `v${stored.probeVersion}, ${stored.probeMs ? milliseconds(stored.probeMs) : 'unknown ms'}; edge ${stored.edge?.reliable?.value ?? 'none'}${stored.edge?.failed ? `, failed ${stored.edge.failed.value}` : ''}`,
     });
   }
 
   const warnings: string[] = [];
 
   if (!cpuAsked && effective !== 'gpu') {
-    warnings.push(`Cornerstone draws on the CPU here: ${why}.`);
+    warnings.push(`Cornerstone uses CPU rendering: ${why}.`);
   }
 
   if (capabilities.webgl && !capabilities.norm16 && !capabilities.halfFloat) {
     warnings.push(
-      'Neither norm16 nor half float textures work: 16-bit data goes to the GPU as 32-bit floats (twice the memory).'
+      'Neither norm16 nor half-float textures work; 16-bit data uses 32-bit floats (2x memory).'
     );
   }
 
   return {
     status: warnings.length ? 'warning' : 'passed',
-    summary: `${version}; ${effective} (${why.replace(/^'auto' chose the \w+: /, '')})`,
+    summary: `${version}; ${why}`,
     rows,
     warnings,
     facts: {
@@ -592,8 +592,8 @@ export async function checkSelfTest(): Promise<CheckOutcome> {
     name: `${testCase.dataType} as ${testCase.textureFormat} (${testCase.filter})`,
     ok: testCase.passed,
     value: testCase.passed
-      ? `right, largest error ${testCase.maxError}`
-      : `${testCase.pixelsOff} of ${testCase.pixelsChecked} pixels off, largest error ${testCase.maxError}${testCase.note ? `; ${testCase.note}` : ''}`,
+      ? `ok (max err ${testCase.maxError})`
+      : `${testCase.pixelsOff}/${testCase.pixelsChecked} px off, max err ${testCase.maxError}${testCase.note ? `; ${testCase.note}` : ''}`,
   }));
 
   rows.push(
@@ -601,11 +601,11 @@ export async function checkSelfTest(): Promise<CheckOutcome> {
       name: 'Screen copy',
       ok: result.screenCopy?.passed,
       value: result.screenCopy
-        ? `${result.screenCopy.method}, ${result.screenCopy.passed ? 'right' : 'wrong'}`
+        ? `${result.screenCopy.method}, ${result.screenCopy.passed ? 'ok' : 'fail'}`
         : 'no 2D canvas',
     },
     {
-      name: 'norm16 hidden after a failed probe',
+      name: 'norm16 hidden on probe fail',
       value: String(result.norm16Hidden),
     },
     { name: 'Time', value: milliseconds(result.durationMs) }
@@ -626,7 +626,7 @@ export async function checkSelfTest(): Promise<CheckOutcome> {
     warnings: result.passed
       ? []
       : [
-          `Cornerstone's draw self-test failed${failed.length ? ` for ${failed.map((testCase) => `${testCase.dataType} (${testCase.textureFormat})`).join(', ')}` : ''}${result.error ? `: ${result.error}` : ''}.`,
+          `Cornerstone draw self-test failed${failed.length ? ` (${failed.map((testCase) => `${testCase.dataType} ${testCase.textureFormat}`).join(', ')})` : ''}${result.error ? `: ${result.error}` : ''}.`,
         ],
     facts: { passed: result.passed },
   };
@@ -657,7 +657,7 @@ function pictureRow(name: string, pane: Pane, check: PictureCheck): Row {
   return {
     name,
     ok: check.verdict === 'match',
-    value: `${checkWords(check)}; ${planOf(pane.viewport)}${pane.firstRenderMs !== undefined ? `; first draw ${milliseconds(pane.firstRenderMs)}` : '; no draw'}`,
+    value: `${checkWords(check)}; ${planOf(pane.viewport)}${pane.firstRenderMs !== undefined ? `; draw ${milliseconds(pane.firstRenderMs)}` : '; no draw'}`,
   };
 }
 
@@ -682,14 +682,14 @@ function outcomeOf(
   return {
     status: failed.length ? 'failed' : 'passed',
     summary: failed.length
-      ? `${failed.length} of ${judged.length} wrong: ${failed.map((row) => row.name).join(', ')}`
+      ? `${failed.length}/${judged.length} failed: ${failed.map((row) => row.name).join(', ')}`
       : (summary ??
         judged
           .map((row) => `${row.name}: ${shortWords(row.value)}`)
           .join('; ')),
     rows,
     warnings: failed.map(
-      (row) => `${what}: ${row.name} is wrong (${row.value}).`
+      (row) => `${what}: ${row.name} failed (${row.value}).`
     ),
     facts,
   };
@@ -700,7 +700,7 @@ export async function checkPlanarDraw(
   context: CheckContext
 ): Promise<CheckOutcome> {
   return withEngine('planar', async (engine) => {
-    const elements = makePanes(context.stage, ['Chosen backend', 'CPU']);
+    const elements = makePanes(context.stage, ['Chosen', 'CPU']);
     const [chosen, cpu] = await mountPlanar(engine, elements, [
       { label: 'chosen', displaySets: [CT_SET], looks: { [CT_SET]: CT_LOOK } },
       {
@@ -720,16 +720,16 @@ export async function checkPlanarDraw(
     const cpuCheck = checkPicture(reference(cpu.viewport, [ctLayer()]), false);
     const same = parity(chosen.viewport.getCanvas(), cpu.viewport.getCanvas());
     const rows: Row[] = [
-      pictureRow(`Axial on ${backendOf(chosen.viewport)}`, chosen, chosenCheck),
-      pictureRow('Axial on the CPU', cpu, cpuCheck),
+      pictureRow(`Axial (${backendOf(chosen.viewport)})`, chosen, chosenCheck),
+      pictureRow('Axial (CPU)', cpu, cpuCheck),
       {
-        name: 'The two panes alike',
+        name: 'Backend vs CPU parity',
         ok: same.correlation >= 0.95,
-        value: `correlation ${same.correlation}, mean difference ${same.meanDifference} of 255, ${Math.round(same.farShare * 100)}% of pixels more than 16 apart`,
+        value: `corr ${same.correlation}, mean diff ${same.meanDifference}/255, ${Math.round(same.farShare * 100)}% >16 apart`,
       },
     ];
 
-    return outcomeOf(rows, 'A planar viewport', {
+    return outcomeOf(rows, 'Planar viewport', {
       backend: backendOf(chosen.viewport),
       parity: same,
     });
@@ -803,14 +803,14 @@ export async function checkReformat(
     const rows = panes.map((pane, index) =>
       pictureRow(
         index
-          ? 'Oblique 25 degrees on the CPU'
-          : `Oblique 25 degrees on ${backendOf(pane.viewport)}`,
+          ? 'Oblique 25° (CPU)'
+          : `Oblique 25° (${backendOf(pane.viewport)})`,
         pane,
         checkPicture(reference(pane.viewport, [ctLayer()]), false)
       )
     );
 
-    return outcomeOf(rows, 'An oblique plane');
+    return outcomeOf(rows, 'Oblique reformat');
   });
 }
 
@@ -866,7 +866,7 @@ export async function checkSlabMip(
 
     const rows = panes.map((pane, index) =>
       pictureRow(
-        index ? 'MIP on the CPU' : `MIP on ${backendOf(pane.viewport)}`,
+        index ? 'MIP (CPU)' : `MIP (${backendOf(pane.viewport)})`,
         pane,
         checkPicture(
           reference(pane.viewport, [ctLayer()], {
@@ -877,7 +877,7 @@ export async function checkSlabMip(
       )
     );
 
-    return outcomeOf(rows, 'A maximum intensity projection');
+    return outcomeOf(rows, 'MIP');
   });
 }
 
@@ -994,7 +994,7 @@ export async function checkLabelmap(
           pictureRow('Fill and outline', pane, filled),
           pictureRow('Smooth edges', pane, smooth),
         ],
-        'A labelmap'
+        'Labelmap'
       );
     })
   );
@@ -1026,7 +1026,7 @@ export async function checkFusion(
       false
     );
 
-    return outcomeOf([pictureRow('Colour over grey', pane, check)], 'A fusion');
+    return outcomeOf([pictureRow('Color over gray', pane, check)], 'Fusion');
   });
 }
 
@@ -1098,7 +1098,7 @@ export async function checkVolume3d(
   context: CheckContext
 ): Promise<CheckOutcome> {
   if (!getRenderingCapabilities().webgl) {
-    return { status: 'skipped', summary: '3D viewports need WebGL2' };
+    return { status: 'skipped', summary: 'needs WebGL2' };
   }
 
   return withEngine('volume3d', async (engine) => {
@@ -1110,26 +1110,24 @@ export async function checkVolume3d(
     return {
       status: drew && picture ? 'passed' : 'failed',
       summary: drew
-        ? `${picture ? 'drew a picture' : 'drew a blank'} in ${milliseconds(ms)}`
-        : 'did not draw',
+        ? `${picture ? 'rendered' : 'blank'} in ${milliseconds(ms)}`
+        : 'did not render',
       rows: [
         {
-          name: 'Drew',
+          name: 'Rendered',
           ok: drew,
           value: drew ? milliseconds(ms) : 'no render event',
         },
         {
-          name: 'A picture, not a blank',
+          name: 'Non-blank',
           ok: picture,
-          value: `grey ${statistics.mean} +/- ${statistics.std}`,
+          value: `mean ${statistics.mean} +/- ${statistics.std}`,
         },
       ],
       warnings:
         drew && picture
           ? []
-          : [
-              'A 3D viewport does not draw here: volume rendering is not available.',
-            ],
+          : ['3D viewport failed to draw; volume rendering unavailable.'],
     };
   });
 }
@@ -1144,7 +1142,7 @@ export async function checkSurface(
   if (!getRenderingCapabilities().webgl) {
     return {
       status: 'skipped',
-      summary: 'surfaces draw in 3D viewports, which need WebGL2',
+      summary: 'needs WebGL2',
     };
   }
 
@@ -1156,7 +1154,7 @@ export async function checkSurface(
       const started = performance.now();
       const mask = segmentation.get(SEGMENTATION_ID);
 
-      context.progress('PolySeg: labelmap to surface');
+      context.progress('PolySeg: converting');
       mask.display
         .forViewport(viewport as unknown as PlanarViewport)
         .setRepresentation(toolsEnums.SegmentationRepresentations.Surface);
@@ -1184,10 +1182,10 @@ export async function checkSurface(
             {
               name: 'PolySeg conversion',
               ok: false,
-              value: 'no surface was made',
+              value: 'no surface created',
             },
           ],
-          warnings: ['PolySeg did not turn a labelmap into a surface here.'],
+          warnings: ['PolySeg failed to convert labelmap to surface.'],
         };
       }
 
@@ -1221,22 +1219,22 @@ export async function checkSurface(
 
       return {
         status: shows ? 'passed' : 'failed',
-        summary: `PolySeg ${milliseconds(converted)}; ${shows ? 'surface shows' : 'surface does not show'}`,
+        summary: `PolySeg ${milliseconds(converted)}; ${shows ? 'visible' : 'not visible'}`,
         rows: [
           {
-            name: 'PolySeg labelmap to surface',
+            name: 'PolySeg conversion',
             ok: true,
             value: `${ids.size} surfaces, ${points} points, ${milliseconds(converted)}`,
           },
           {
-            name: 'The surface shows in the 3D viewport',
+            name: 'Visible in 3D',
             ok: shows,
-            value: `${Math.round(share * 100)}% of the pane changed; drawn ${milliseconds(drawn)} after the start`,
+            value: `${Math.round(share * 100)}% pixels changed; drawn at ${milliseconds(drawn)}`,
           },
         ],
         warnings: shows
           ? []
-          : ['A surface made by PolySeg does not show in a 3D viewport here.'],
+          : ['PolySeg surface did not appear in 3D viewport.'],
         facts: { polySegMs: converted },
       };
     })
@@ -1252,7 +1250,7 @@ export async function checkCornerstoneContextLoss(
   context: CheckContext
 ): Promise<CheckOutcome> {
   if (cpuAsked || !getRenderingCapabilities().webgl) {
-    return { status: 'skipped', summary: 'no GPU drawing to lose' };
+    return { status: 'skipped', summary: 'no GPU context' };
   }
 
   await ensureVolumes();
@@ -1260,9 +1258,7 @@ export async function checkCornerstoneContextLoss(
   const since = performance.now();
 
   return withEngine('contextLoss', async (engine) => {
-    const elements = makePanes(context.stage, [
-      'Before, during and after the loss',
-    ]);
+    const elements = makePanes(context.stage, ['Context loss']);
     const [pane] = await mountPlanar(engine, elements, [
       { label: 'loss', displaySets: [CT_SET], looks: { [CT_SET]: CT_LOOK } },
     ]);
@@ -1278,7 +1274,7 @@ export async function checkCornerstoneContextLoss(
     if (!extensions.length) {
       return {
         status: 'skipped',
-        summary: 'the engine made no WebGL context to lose',
+        summary: 'no WebGL context found',
         rows,
       };
     }
@@ -1291,7 +1287,7 @@ export async function checkCornerstoneContextLoss(
       rows.push({
         name: 'Lost',
         ok: true,
-        value: `${extensions.length} contexts, event after ${milliseconds(performance.now() - lostAt)}`,
+        value: `${extensions.length} contexts, ${milliseconds(performance.now() - lostAt)}`,
       });
 
       // While the GPU is gone a render must not throw; 'auto' draws on the CPU.
@@ -1299,7 +1295,7 @@ export async function checkCornerstoneContextLoss(
       await sleep(600);
       rows.push({
         name: 'While lost',
-        value: `draws with ${planOf(pane.viewport)}`,
+        value: `plan: ${planOf(pane.viewport)}`,
       });
 
       const restoredEvent = waitForEvent(Events.WEBGL_CONTEXT_RESTORED, 8000);
@@ -1323,12 +1319,12 @@ export async function checkCornerstoneContextLoss(
         {
           name: 'Restored',
           ok: true,
-          value: `event after ${milliseconds(performance.now() - restoredAt)}`,
+          value: milliseconds(performance.now() - restoredAt),
         },
         {
-          name: 'Redrew by itself',
+          name: 'Auto-redraw',
           ok: byItself,
-          value: byItself ? 'yes' : 'no: it drew only when asked',
+          value: byItself ? 'yes' : 'no (needed manual render)',
         },
         pictureRow('After', pane, after)
       );
@@ -1341,13 +1337,13 @@ export async function checkCornerstoneContextLoss(
     }
 
     const after = rows.find((row) => row.name === 'After');
-    const byItself = rows.find((row) => row.name === 'Redrew by itself');
+    const byItself = rows.find((row) => row.name === 'Auto-redraw');
 
     return outcomeOf(
       rows,
-      'After a lost WebGL context',
+      'Context loss',
       {},
-      `lost and restored; redrew ${byItself?.ok ? 'by itself' : 'when asked'}; after: ${after ? shortWords(after.value) : 'not drawn'}`
+      `restored; auto-redraw ${byItself?.ok ? 'yes' : 'no'}; after: ${after ? shortWords(after.value) : 'none'}`
     );
   });
 }
@@ -1459,9 +1455,7 @@ export function scenarioCheck(scenarioId: string) {
       return {
         status: 'failed',
         summary: `no result after ${milliseconds(performance.now() - started)}`,
-        warnings: [
-          `The rendering check's "${scenario.title}" did not finish in its time.`,
-        ],
+        warnings: [`Scenario "${scenario.title}" timed out.`],
       };
     }
 
@@ -1493,7 +1487,7 @@ export function scenarioCheck(scenarioId: string) {
           .join(', '),
       },
       {
-        name: 'One step (median)',
+        name: 'Step median',
         value:
           [
             interactions.scroll && `scroll ${interactions.scroll.medianMs} ms`,
@@ -1530,7 +1524,7 @@ export function scenarioCheck(scenarioId: string) {
     if (result.wasHidden) {
       rows.push({
         name: 'Note',
-        value: 'the tab was hidden for a while: its times do not count',
+        value: 'tab was hidden; timings unreliable',
       });
     }
 
@@ -1549,7 +1543,7 @@ export function scenarioCheck(scenarioId: string) {
         status === 'passed'
           ? []
           : [
-              `The rendering check's "${scenario.title}": ${result.status}${result.reason ? `; ${result.reason}` : ''}`,
+              `Scenario "${scenario.title}": ${result.status}${result.reason ? ` (${result.reason})` : ''}`,
             ],
       facts: { scenarioId: scenario.id, status: result.status },
     };
@@ -1598,7 +1592,7 @@ export async function checkDrawSpeed(
 
       const stats = timeStats(times);
 
-      return `median ${milliseconds(stats.median)}, 95th ${milliseconds(stats.p95)}, slowest ${milliseconds(stats.max)}${missed ? `, ${missed} without a render` : ''}`;
+      return `median ${milliseconds(stats.median)}, p95 ${milliseconds(stats.p95)}, max ${milliseconds(stats.max)}${missed ? `, ${missed} missed` : ''}`;
     };
 
     for (const [index, pane] of panes.entries()) {
@@ -1606,7 +1600,7 @@ export async function checkDrawSpeed(
 
       context.progress(`scroll on ${name}`);
       rows.push({
-        name: `Scroll, ${name} (30 steps)`,
+        name: `Scroll ${name} (30 steps)`,
         value: await steps(pane, 30, (step) =>
           pane.viewport.scroll(step < 15 ? 1 : -1)
         ),
@@ -1624,7 +1618,7 @@ export async function checkDrawSpeed(
 
       context.progress(`MIP turn on ${name}`);
       rows.push({
-        name: `MIP turn, ${name} (12 steps of 15 degrees)`,
+        name: `MIP turn ${name} (12 x 15°)`,
         value: await steps(pane, 12, () => turn(pane.viewport, 15)),
       });
     }
@@ -1702,19 +1696,19 @@ export async function checkReslicer(): Promise<CheckOutcome> {
 
   return {
     status: 'passed',
-    summary: `${milliseconds(vector.perMegapixel)} a megapixel wide, ${milliseconds(scalar.perMegapixel)} narrow (${ratio.toFixed(1)}x)`,
+    summary: `${milliseconds(vector.perMegapixel)}/MP wide, ${milliseconds(scalar.perMegapixel)}/MP narrow (${ratio.toFixed(1)}x)`,
     rows: [
       {
-        name: 'Oblique plane 256 x 256 (vector path where SIMD works)',
-        value: `${milliseconds(vector.median)} a plane, ${milliseconds(vector.perMegapixel)} a megapixel`,
+        name: 'Oblique 256 x 256 (SIMD vector)',
+        value: `${milliseconds(vector.median)}/plane, ${milliseconds(vector.perMegapixel)}/MP`,
       },
       {
-        name: 'Oblique plane 112 x 256 (scalar path)',
-        value: `${milliseconds(scalar.median)} a plane, ${milliseconds(scalar.perMegapixel)} a megapixel`,
+        name: 'Oblique 112 x 256 (scalar)',
+        value: `${milliseconds(scalar.median)}/plane, ${milliseconds(scalar.perMegapixel)}/MP`,
       },
       {
-        name: 'Scalar time over vector time, a pixel',
-        value: `${ratio.toFixed(2)}x${ratio < 1.2 ? ' (no gain: the vector path is not used here, or the scalar path is as fast)' : ''}`,
+        name: 'Scalar / vector ratio',
+        value: `${ratio.toFixed(2)}x${ratio < 1.2 ? ' (no speedup)' : ''}`,
       },
     ],
   };

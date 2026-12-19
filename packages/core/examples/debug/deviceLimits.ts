@@ -43,29 +43,28 @@ export function deviceLimitOutcome(
   const seriesWords = !scenario
     ? 'a large series'
     : scenario.series.length > 1
-      ? `${scenario.series.length} series of about ${voxelMemoryOf(scenario)} MB of decoded images in all`
-      : `a series of about ${voxelMemoryOf(scenario)} MB of decoded images`;
+      ? `${scenario.series.length} series (~${voxelMemoryOf(scenario)} MB decoded)`
+      : `a series (~${voxelMemoryOf(scenario)} MB decoded)`;
   const browser = record.results['device.browser']?.facts ?? {};
   const progress = mark
-    ? `${markWords(mark)}, ${duration(mark.heartbeatAt - mark.startedAt)} after the test started`
+    ? `${markWords(mark)} (${duration(mark.heartbeatAt - mark.startedAt)} elapsed)`
     : undefined;
   const rows: Row[] = [
     {
       name: 'What happened',
-      value:
-        'the browser stopped the tab and loaded the page again while this test ran',
+      value: 'browser stopped and reloaded tab during test',
     },
     ...(scenario
       ? [
           {
             name: 'Series',
-            value: `${scenario.series.map((key) => SERIES[key].label).join('; ')}: about ${voxelMemoryOf(scenario)} MB in memory, ${downloadOf(scenario)} MB to download`,
+            value: `${scenario.series.map((key) => SERIES[key].label).join('; ')} (~${voxelMemoryOf(scenario)} MB memory, ${downloadOf(scenario)} MB download)`,
           },
         ]
       : []),
     {
-      name: 'How far it got',
-      value: progress ?? 'not saved before the stop',
+      name: 'Progress',
+      value: progress ?? 'not saved before reload',
     },
     ...(mark
       ? [{ name: 'GPU ledger', value: megabytes(mark.gpuLedgerBytes) }]
@@ -76,25 +75,25 @@ export function deviceLimitOutcome(
       value:
         browser.deviceMemoryGB !== undefined
           ? `${browser.deviceMemoryGB} GB`
-          : 'not shown by this browser',
+          : 'not reported',
     },
     { name: 'CPU cores', value: String(browser.cores ?? 'unknown') },
   ];
   const held =
     mark?.cacheBytes !== undefined
-      ? `while the page held ${megabytes(mark.cacheBytes)} of ${seriesWords}${mark.detail ? ` (${mark.detail})` : ''}`
-      : `while the page loaded ${seriesWords}, before the test saved how far it got`;
+      ? `holding ${megabytes(mark.cacheBytes)} of ${seriesWords}${mark.detail ? ` (${mark.detail})` : ''}`
+      : `loading ${seriesWords}, before progress was saved`;
 
   return {
     status: 'limit',
-    summary: `the browser stopped the tab: ${mark ? markWords(mark) : 'before the test saved how far it got'}`,
+    summary: `tab stopped: ${mark ? markWords(mark) : 'before progress saved'}`,
     rows,
     warnings: [
-      `The browser stopped the tab during "${check.title}" ${held}: on this device that is most likely above the memory the browser allows a tab. A limit of the device, not a Cornerstone failure.`,
+      `Browser stopped the tab during "${check.title}" (${held}). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
     ],
     notes: mark
       ? [
-          'The test writes how far it got every second, so the load may have gone up to a second further.',
+          'Progress saves every 1 s, so loading may have gone up to 1 s further.',
         ]
       : [],
   };

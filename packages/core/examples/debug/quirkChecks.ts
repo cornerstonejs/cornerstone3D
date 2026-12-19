@@ -81,41 +81,32 @@ const SIZE = 64;
  * from the position instead.
  */
 const LAYOUTS: Array<[string, string]> = [
-  [
-    'A',
-    'position and texture coordinate interleaved, stride 20, coordinate at byte 12, buffer of exactly 120 bytes (the vtk.js layout)',
-  ],
-  ['B', 'as A, with 256 bytes of padding after the data'],
-  ['C', 'position and texture coordinate in two buffers, each from byte 0'],
-  [
-    'D',
-    'position only, buffer of exactly 120 bytes; the shader computes the texture coordinate',
-  ],
-  [
-    'E',
-    'texture coordinate first (byte 0), position at byte 8, stride 20, exactly 120 bytes',
-  ],
+  ['A', 'interleaved pos+uv, stride 20, uv @12, 120 B (vtk.js)'],
+  ['B', 'A + 256 B padding'],
+  ['C', 'separate pos and uv buffers (@0)'],
+  ['D', 'pos only (120 B), uv from shader'],
+  ['E', 'interleaved uv+pos, uv @0, pos @8, stride 20, 120 B'],
 ];
 
 /** The words of the verdict that the device runner's verifier uses too. */
 export function vertexVerdict(ok: Record<string, boolean>): string {
   const layouts = LAYOUTS.map(
-    ([name]) => `${name} ${ok[name] ? 'right' : 'wrong'}`
+    ([name]) => `${name} ${ok[name] ? 'ok' : 'fail'}`
   ).join(', ');
 
   if (ok.A) {
-    return `${layouts}: this device reads every vertex`;
+    return `${layouts}: reads all vertices`;
   }
 
   if (ok.B) {
-    return `${layouts}: the device drops the last vertex; padding is enough`;
+    return `${layouts}: drops last vertex; padding fixes it`;
   }
 
   if (ok.D) {
-    return `${layouts}: padding is not enough; the backup fix is needed (texture coordinate from the position)`;
+    return `${layouts}: padding not enough; needs uv from position`;
   }
 
-  return `${layouts}: a fault that neither padding nor the position avoids`;
+  return `${layouts}: fails even with padding or shader uv`;
 }
 
 /**
@@ -275,8 +266,8 @@ void main() { uv = position.xy * 0.5 + 0.5; gl_Position = vec4(position, 1.0); }
         name: `${name}: ${layout}`,
         ok: ok[name],
         value: ok[name]
-          ? 'right'
-          : `${wrong} of ${SIZE * SIZE} pixels wrong (${upperLeft} above the diagonal)`,
+          ? 'ok'
+          : `${wrong}/${SIZE * SIZE} px wrong (${upperLeft} above diagonal)`,
       });
       gl.bindVertexArray(null);
       gl.deleteVertexArray(vao);
@@ -292,17 +283,17 @@ void main() { uv = position.xy * 0.5 + 0.5; gl_Position = vec4(position, 1.0); }
     return {
       status: ok.A ? 'passed' : ok.B ? 'warning' : 'failed',
       summary: ok.A
-        ? 'reads every vertex'
+        ? 'reads all vertices'
         : ok.B
-          ? 'drops the last vertex; padding is enough'
-          : 'drops the last vertex; padding is not enough',
+          ? 'drops last vertex; padding fixes it'
+          : 'drops last vertex; padding not enough',
       rows,
       warnings: ok.A
         ? []
         : [
             ok.B
-              ? 'This GPU reads the last vertex of an interleaved vertex buffer as zeros (the Galaxy S24 fault). Padding the buffer avoids it, and Cornerstone pads its buffers.'
-              : `This GPU reads the last vertex of an interleaved vertex buffer as zeros, and padding does not avoid it: ${verdict}.`,
+              ? 'GPU drops the last vertex of interleaved buffers (Galaxy S24 bug). Padding avoids it; Cornerstone pads its buffers.'
+              : `GPU drops the last vertex of interleaved buffers and padding does not fix it: ${verdict}.`,
           ],
       facts: { verdict, layouts: ok },
     };
@@ -359,13 +350,13 @@ void main() {
     const productRight = product === 16777215;
     const rows: Row[] = [
       {
-        name: 'highp float, smallest step that changes 1.0',
+        name: 'highp smallest step at 1.0',
         ok: highBits >= 23,
-        value: `2^-${highBits} (${highBits + 1} bits of precision)`,
+        value: `2^-${highBits} (${highBits + 1} bits)`,
       },
       {
-        name: 'mediump float, the same',
-        value: `2^-${mediumBits} (${mediumBits + 1} bits${mediumBits < 23 ? ': mediump is computed at lower precision' : ''})`,
+        name: 'mediump smallest step at 1.0',
+        value: `2^-${mediumBits} (${mediumBits + 1} bits${mediumBits < 23 ? ', lower precision' : ''})`,
       },
       {
         name: 'highp 4095 x 4097 = 16777215',
@@ -382,7 +373,7 @@ void main() {
       warnings: fine
         ? []
         : [
-            `The fragment shader computes highp floats with ${highBits + 1} bits, not 24: 16-bit data and coordinates lose precision.`,
+            `Fragment highp uses ${highBits + 1} bits (expected 24); 16-bit data and coordinates lose precision.`,
           ],
     };
   });
@@ -412,15 +403,15 @@ void main() {
 
     rows.push(
       {
-        name: '0 / 0 in a shader',
-        value: Number.isNaN(nan) ? 'NaN' : `${nan} (GLSL may skip NaN)`,
+        name: 'Shader 0 / 0',
+        value: Number.isNaN(nan) ? 'NaN' : `${nan} (NaN not supported)`,
       },
       {
-        name: '1 / 0 in a shader',
+        name: 'Shader 1 / 0',
         value: inf === Infinity ? '+Infinity' : String(inf),
       },
-      { name: 'isnan of it', value: words[2] ? 'true' : 'false' },
-      { name: 'isinf of it', value: words[3] ? 'true' : 'false' }
+      { name: 'isnan(0/0)', value: words[2] ? 'true' : 'false' },
+      { name: 'isinf(1/0)', value: words[3] ? 'true' : 'false' }
     );
 
     // Values stored in float textures and read back exactly.
@@ -479,7 +470,7 @@ void main() { result = floatBitsToUint(texelFetch(source, ivec2(gl_FragCoord.xy)
 
     rows.push(
       {
-        name: 'R32F texture keeps NaN and infinities',
+        name: 'R32F NaN and infinities',
         ok:
           Number.isNaN(fromFloat[0]) &&
           fromFloat[1] === Infinity &&
@@ -487,19 +478,19 @@ void main() { result = floatBitsToUint(texelFetch(source, ivec2(gl_FragCoord.xy)
         value: fromFloat.slice(0, 3).join(', '),
       },
       {
-        name: 'R32F texture keeps a denormal (1e-40)',
+        name: 'R32F denormal (1e-40)',
         value:
-          fromFloat[3] === 0 ? 'no: flushed to 0' : `yes (${fromFloat[3]})`,
+          fromFloat[3] === 0 ? 'no (flushed to 0)' : `yes (${fromFloat[3]})`,
       },
       {
-        name: 'R16F texture keeps half subnormals',
+        name: 'R16F half subnormals',
         value:
           fromHalf[0] === 2 ** -24 && fromHalf[1] === 1023 * 2 ** -24
             ? 'yes'
-            : `no: ${fromHalf[0]}, ${fromHalf[1]}`,
+            : `no (${fromHalf[0]}, ${fromHalf[1]})`,
       },
       {
-        name: 'R16F texture keeps infinity and NaN',
+        name: 'R16F infinity and NaN',
         ok: fromHalf[2] === Infinity && Number.isNaN(fromHalf[3]),
         value: `${fromHalf[2]}, ${fromHalf[3]}`,
       }
@@ -535,7 +526,7 @@ void main() { color = vec4(zero / zero, 1.0 / zero, -1.0 / zero, 1.0); }`
         const pixel = new Float32Array(4);
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, pixel);
         rows.push({
-          name: 'NaN and infinities written to an RGBA32F target',
+          name: 'RGBA32F target NaN/inf',
           value: Array.from(pixel.slice(0, 3)).join(', '),
         });
       } finally {
@@ -552,12 +543,12 @@ void main() { color = vec4(zero / zero, 1.0 / zero, -1.0 / zero, 1.0); }`
 
     return {
       status: storedRight ? 'passed' : 'warning',
-      summary: `shader 0/0 ${Number.isNaN(nan) ? 'NaN' : String(nan)}; textures keep NaN ${storedRight ? 'yes' : 'no'}`,
+      summary: `0/0 ${Number.isNaN(nan) ? 'NaN' : String(nan)}; textures keep NaN ${storedRight ? 'yes' : 'no'}`,
       rows,
       warnings: storedRight
         ? []
         : [
-            'Float textures change NaN or infinite values: float data with such values draws differently here.',
+            'Float textures alter NaN or infinite values; affected float data may render differently.',
           ],
     };
   });
@@ -600,20 +591,18 @@ void main() { result = uvec4(floatBitsToUint(gl_FragCoord.x), floatBitsToUint(gl
 
     return {
       status: wrong ? 'failed' : 'passed',
-      summary: wrong
-        ? `${wrong} of ${width} pixels off`
-        : `exact across ${width} pixels`,
+      summary: wrong ? `${wrong}/${width} px off` : `exact across ${width} px`,
       rows: [
         {
-          name: `gl_FragCoord.x across ${width} pixels`,
+          name: `gl_FragCoord.x (${width} px)`,
           ok: !wrong,
-          value: wrong ? `${wrong} wrong; ${first}` : 'every centre exact',
+          value: wrong ? `${wrong} wrong; ${first}` : 'exact',
         },
-        { name: 'gl_FragCoord.y of the first row', ok: y === 0.5, value: y },
+        { name: 'gl_FragCoord.y (row 0)', ok: y === 0.5, value: y },
       ],
       warnings: wrong
         ? [
-            `gl_FragCoord loses precision across a ${width}-pixel target: shaders that read it place pixels wrong on large canvases.`,
+            `gl_FragCoord loses precision across ${width} px; large canvases may misplace pixels.`,
           ]
         : [],
     };
@@ -666,19 +655,17 @@ void main() {
 
     return {
       status: wrong ? 'warning' : 'passed',
-      summary: wrong ? `${wrong} of ${kept} pixels wrong` : 'right',
+      summary: wrong ? `${wrong}/${kept} px wrong` : 'ok',
       rows: [
         {
-          name: 'dFdx and dFdy next to discarded pixels',
+          name: 'dFdx/dFdy after discard',
           ok: !wrong,
-          value: wrong
-            ? `${wrong} of ${kept} drawn pixels have a wrong derivative`
-            : `right in all ${kept} drawn pixels`,
+          value: wrong ? `${wrong}/${kept} px wrong` : `ok (${kept} drawn px)`,
         },
       ],
       warnings: wrong
         ? [
-            'Derivatives after a discard are wrong here: a shader that discards before dFdx or dFdy (for example smoothed edges) draws seams.',
+            'Derivatives after discard fail; shaders using dFdx/dFdy after discard (e.g. smooth edges) may draw seams.',
           ]
         : [],
     };
@@ -828,7 +815,7 @@ void main() { result = texelFetch(source, ivec2(gl_FragCoord.xy), 0); }`,
         rows.push({
           name: test.name,
           ok: !wrong,
-          value: wrong ? `${wrong} values wrong` : 'right',
+          value: wrong ? `${wrong} values wrong` : 'ok',
         });
       } catch (error) {
         rows.push({ name: test.name, ok: false, value: errorText(error) });
@@ -842,12 +829,12 @@ void main() { result = texelFetch(source, ivec2(gl_FragCoord.xy), 0); }`,
     return {
       status: failed.length ? 'failed' : 'passed',
       summary: failed.length
-        ? `${failed.length} of ${rows.length} wrong`
-        : `${rows.length} cases right`,
+        ? `${failed.length}/${rows.length} failed`
+        : `${rows.length} cases ok`,
       rows,
       warnings: failed.length
         ? [
-            `Uploads of rows with odd widths go wrong (${failed.map((row) => row.name).join('; ')}): images of such widths draw sheared.`,
+            `Odd-width row uploads failed (${failed.map((row) => row.name).join('; ')}); odd-width images may draw sheared.`,
           ]
         : [],
     };
@@ -898,7 +885,7 @@ void main() { result = floatBitsToUint(texelFetch(source, ivec2(gl_FragCoord.xy)
     );
 
     rows.push({
-      name: 'R32F keeps large values exactly',
+      name: 'R32F large values',
       ok: exact,
       value: exact ? values.join(', ') : back.join(', '),
     });
@@ -953,20 +940,20 @@ void main() {
     const bits = maxError > 0 ? Math.floor(Math.log2(span / maxError) - 1) : 23;
 
     rows.push({
-      name: `LINEAR weight precision (${floatLinear ? 'R32F' : 'R16F'}, ${steps} fractions)`,
+      name: `LINEAR weight bits (${floatLinear ? 'R32F' : 'R16F'}, ${steps} steps)`,
       ok: bits >= 8,
-      value: `about ${bits} bits; largest error ${maxError.toPrecision(3)} between 0 and ${span}`,
+      value: `~${bits} bits (max err ${maxError.toPrecision(3)} over 0..${span})`,
     });
 
     return {
       status: exact && bits >= 8 ? 'passed' : 'warning',
-      summary: `large values ${exact ? 'exact' : 'changed'}; filter weights about ${bits} bits`,
+      summary: `large values ${exact ? 'exact' : 'changed'}; filter ~${bits} bits`,
       rows,
       warnings:
         bits >= 8
           ? []
           : [
-              `Linear filtering here has about ${bits} bits of weight: interpolated images show steps.`,
+              `Linear filtering uses ~${bits} weight bits; interpolated images may show banding.`,
             ],
       facts: { filterBits: bits },
     };
@@ -1000,7 +987,7 @@ async function lossAndRestore(
   const lose = gl.getExtension('WEBGL_lose_context');
 
   if (!lose) {
-    return { status: 'skipped', summary: 'WEBGL_lose_context is missing' };
+    return { status: 'skipped', summary: 'WEBGL_lose_context unavailable' };
   }
 
   const drawGreen = () => {
@@ -1028,9 +1015,7 @@ async function lossAndRestore(
       ms,
       type
     );
-  const rows: Row[] = [
-    { name: 'Draws before', ok: drawGreen(), value: 'cleared to green' },
-  ];
+  const rows: Row[] = [{ name: 'Draws before', ok: drawGreen(), value: 'ok' }];
   const started = performance.now();
 
   try {
@@ -1040,7 +1025,7 @@ async function lossAndRestore(
     rows.push({
       name: 'Lost',
       ok: gl.isContextLost(),
-      value: `event after ${Math.round(performance.now() - started)} ms`,
+      value: `${Math.round(performance.now() - started)} ms`,
     });
     await sleep(300);
 
@@ -1051,7 +1036,7 @@ async function lossAndRestore(
     rows.push({
       name: 'Restored',
       ok: !gl.isContextLost(),
-      value: `event after ${Math.round(performance.now() - restoredAt)} ms`,
+      value: `${Math.round(performance.now() - restoredAt)} ms`,
     });
 
     // A restored context has lost every object: make a program again.
@@ -1063,7 +1048,7 @@ async function lossAndRestore(
     rows.push({
       name: 'Draws after',
       ok: drawGreen(),
-      value: 'cleared to green',
+      value: 'ok',
     });
   } catch (error) {
     rows.push({
@@ -1079,11 +1064,11 @@ async function lossAndRestore(
     status: failed.length ? 'failed' : 'passed',
     summary: failed.length
       ? `failed at: ${failed.map((row) => row.name).join(', ')}`
-      : 'lost, restored and drew again',
+      : 'lost, restored, redrew',
     rows,
     warnings: failed.length
       ? [
-          'A WebGL context that is lost does not come back here: after a GPU reset the page must be reloaded.',
+          'Lost WebGL contexts do not restore; a GPU reset requires reloading the page.',
         ]
       : [],
   };

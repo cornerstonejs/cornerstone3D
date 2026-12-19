@@ -329,7 +329,7 @@ export function decodeCheck(group: string) {
     } catch (error) {
       return {
         status: 'skipped',
-        summary: `the reference image did not load: ${failure(error).text}`,
+        summary: `reference failed to load: ${failure(error).text}`,
         rows: [{ name: REFERENCE.name, value: failure(error).text }],
       };
     }
@@ -363,7 +363,7 @@ export function decodeCheck(group: string) {
         rows.push({
           name: `${syntax.name} (${syntax.uid})`,
           ok: network ? undefined : false,
-          value: network ? `could not download: ${text}` : `failed: ${text}`,
+          value: network ? `download failed: ${text}` : `failed: ${text}`,
         });
 
         if (!network) {
@@ -375,19 +375,19 @@ export function decodeCheck(group: string) {
 
       const result = compare(decoded.pixels, expected.pixels);
       const hash = await sha256(decoded.pixels);
-      const times = `${decoded.decodeMs !== undefined ? `decode ${milliseconds(decoded.decodeMs)}, ` : ''}with download ${milliseconds(decoded.wallMs)}`;
+      const times = `${decoded.decodeMs !== undefined ? `decode ${milliseconds(decoded.decodeMs)}, ` : ''}total ${milliseconds(decoded.wallMs)}`;
       let ok: boolean;
       let value: string;
 
       if (result.exact) {
         ok = true;
-        value = 'same values as the uncompressed image';
+        value = 'exact match';
       } else if (syntax.lossless) {
         ok = false;
-        value = `${result.differ} of ${expected.pixels.length} values differ (largest ${result.maxError})`;
+        value = `${result.differ}/${expected.pixels.length} px differ (max ${result.maxError})`;
       } else {
         ok = result.correlation >= 0.98;
-        value = `lossy: correlation ${result.correlation.toFixed(4)} with the uncompressed image`;
+        value = `lossy (corr ${result.correlation.toFixed(4)})`;
       }
 
       if (!ok) {
@@ -406,13 +406,13 @@ export function decodeCheck(group: string) {
     return {
       status: failures.length ? 'failed' : downloaded ? 'passed' : 'skipped',
       summary: failures.length
-        ? `${failures.length} wrong: ${failures.join(', ')}`
+        ? `${failures.length} failed: ${failures.join(', ')}`
         : downloaded
-          ? `${judged} of ${SYNTAX_GROUPS[group].length} decoded right`
+          ? `${judged}/${SYNTAX_GROUPS[group].length} ok`
           : 'nothing downloaded',
       rows,
       warnings: failures.map(
-        (name) => `${name} images decode wrong or fail to decode here.`
+        (name) => `${name} failed to decode or mismatched.`
       ),
     };
   };
@@ -432,12 +432,12 @@ export async function checkReferenceImage(): Promise<CheckOutcome> {
 
     return {
       status: 'passed',
-      summary: `${decoded.pixels.length} values, ${minimum} to ${maximum}`,
+      summary: `${decoded.pixels.length} px, ${minimum}..${maximum}`,
       rows: [
         {
           name: `${REFERENCE.name} (${REFERENCE.uid})`,
           ok: true,
-          value: `${decoded.pixels.length} values from ${minimum} to ${maximum}; with download ${milliseconds(decoded.wallMs)}; ${REFERENCE.kilobytes} KB`,
+          value: `${decoded.pixels.length} px (${minimum}..${maximum}); total ${milliseconds(decoded.wallMs)}; ${REFERENCE.kilobytes} KB`,
         },
         { name: 'Source', value: `${TEST_IMAGES}${REFERENCE.file}` },
       ],
@@ -445,7 +445,7 @@ export async function checkReferenceImage(): Promise<CheckOutcome> {
   } catch (error) {
     return {
       status: 'skipped',
-      summary: `could not download: ${failure(error).text}`,
+      summary: `download failed: ${failure(error).text}`,
       rows: [{ name: 'Reference image', value: failure(error).text }],
     };
   }
@@ -496,7 +496,7 @@ export async function checkDecodeSpeed(
 
       rows.push({
         name: syntax.name,
-        value: `${decodeStats ? `decode ${milliseconds(decodeStats.median)}` : 'decode time not given'}, from the call ${milliseconds(wallStats.median)} (median of 5); ${((0.262144 / per) * 1000).toFixed(1)} megapixels a second`,
+        value: `${decodeStats ? `decode ${milliseconds(decodeStats.median)}` : 'no decode time'}, total ${milliseconds(wallStats.median)} (median of 5); ${((0.262144 / per) * 1000).toFixed(1)} MP/s`,
       });
     } catch (error) {
       rows.push({
@@ -516,7 +516,7 @@ export async function checkDecodeSpeed(
           (row) =>
             `${picks.find((syntax) => syntax.name === row.name)?.short ?? row.name} ${String(row.value).split(',')[0].replace('decode ', '')}`
         )
-        .join(', ') || 'not measured: no image was downloaded',
+        .join(', ') || 'not measured (no downloads)',
     rows,
   };
 }

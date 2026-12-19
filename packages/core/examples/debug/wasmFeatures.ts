@@ -34,7 +34,7 @@ export type WasmFeature = {
 export const WASM_FEATURES: WasmFeature[] = [
   {
     name: 'SIMD (128-bit)',
-    use: 'the volume reslicer and the codecs',
+    use: 'volume reslicer and codecs',
     bytes: [
       ...HEADER,
       ...resultType(0x7b),
@@ -54,7 +54,7 @@ export const WASM_FEATURES: WasmFeature[] = [
   },
   {
     name: 'Threads (shared memory and atomics)',
-    use: 'multi-threaded codecs, where the page is cross-origin isolated',
+    use: 'multi-threaded codecs, needs isolation',
     bytes: [
       ...HEADER,
       ...VOID_TYPE,

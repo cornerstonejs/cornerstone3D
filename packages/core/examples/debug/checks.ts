@@ -100,7 +100,7 @@ export const CHECKS: Check[] = [
   {
     id: 'device.browser',
     group: DEVICE,
-    title: 'Browser and system',
+    title: 'Browser and OS',
     estimateMs: 500,
     timeoutMs: 5000,
     run: checkBrowser,
@@ -108,7 +108,7 @@ export const CHECKS: Check[] = [
   {
     id: 'device.screen',
     group: DEVICE,
-    title: 'Screen, colour and input',
+    title: 'Screen and input',
     estimateMs: 100,
     timeoutMs: 3000,
     run: checkScreen,
@@ -124,7 +124,7 @@ export const CHECKS: Check[] = [
   {
     id: 'device.isolation',
     group: DEVICE,
-    title: 'Isolation, shared memory and page state',
+    title: 'Isolation, shared memory, page state',
     estimateMs: 50,
     timeoutMs: 3000,
     run: checkIsolationAndPage,
@@ -132,7 +132,7 @@ export const CHECKS: Check[] = [
   {
     id: 'js.wasm',
     group: JS,
-    title: 'WebAssembly features, validated',
+    title: 'WebAssembly features',
     estimateMs: 100,
     timeoutMs: 4000,
     run: checkWasm,
@@ -140,7 +140,7 @@ export const CHECKS: Check[] = [
   {
     id: 'js.workers',
     group: JS,
-    title: 'Workers and canvases in workers, tried',
+    title: 'Workers and OffscreenCanvas',
     estimateMs: 1500,
     timeoutMs: 15000,
     run: checkWorkers,
@@ -148,7 +148,7 @@ export const CHECKS: Check[] = [
   {
     id: 'js.apis',
     group: JS,
-    title: 'Browser APIs, tried',
+    title: 'Browser APIs',
     estimateMs: 1000,
     timeoutMs: 12000,
     run: checkBrowserApis,
@@ -156,7 +156,7 @@ export const CHECKS: Check[] = [
   {
     id: 'webgl.contexts',
     group: WEBGL,
-    title: 'WebGL contexts and the GPU',
+    title: 'WebGL and GPU',
     estimateMs: 400,
     timeoutMs: 8000,
     run: checkWebGlContexts,
@@ -164,7 +164,7 @@ export const CHECKS: Check[] = [
   {
     id: 'webgl.limits',
     group: WEBGL,
-    title: 'Every WebGL2 limit',
+    title: 'WebGL2 limits',
     estimateMs: 150,
     timeoutMs: 5000,
     run: checkWebGlLimits,
@@ -172,7 +172,7 @@ export const CHECKS: Check[] = [
   {
     id: 'webgl.precision',
     group: WEBGL,
-    title: 'Shader precision formats',
+    title: 'Shader precision',
     estimateMs: 100,
     timeoutMs: 4000,
     run: checkShaderPrecision,
@@ -180,7 +180,7 @@ export const CHECKS: Check[] = [
   {
     id: 'webgl.extensions',
     group: WEBGL,
-    title: 'Every extension, loaded or not',
+    title: 'WebGL extensions',
     estimateMs: 300,
     timeoutMs: 6000,
     run: checkExtensions,
@@ -188,7 +188,7 @@ export const CHECKS: Check[] = [
   {
     id: 'textures.2d',
     group: TEXTURES,
-    title: '2D textures, drawn and read back',
+    title: '2D texture formats',
     estimateMs: 1500,
     timeoutMs: 12000,
     run: checkTextures2d,
@@ -196,7 +196,7 @@ export const CHECKS: Check[] = [
   {
     id: 'textures.3d',
     group: TEXTURES,
-    title: '3D textures, drawn and read back',
+    title: '3D texture formats',
     estimateMs: 1000,
     timeoutMs: 12000,
     run: checkTextures3d,
@@ -204,7 +204,7 @@ export const CHECKS: Check[] = [
   {
     id: 'textures.targets',
     group: TEXTURES,
-    title: 'Render targets, drawn into and read back',
+    title: 'Render targets',
     estimateMs: 800,
     timeoutMs: 10000,
     run: checkRenderTargets,
@@ -212,7 +212,7 @@ export const CHECKS: Check[] = [
   {
     id: 'quirks.lastVertex',
     group: QUIRKS,
-    title: 'Last vertex of a vertex buffer (the Galaxy S24 fault)',
+    title: 'Last vertex fetch (Galaxy S24 bug)',
     estimateMs: 300,
     timeoutMs: 6000,
     run: checkLastVertex,
@@ -220,7 +220,7 @@ export const CHECKS: Check[] = [
   {
     id: 'quirks.shaderMath',
     group: QUIRKS,
-    title: 'Float precision a shader computes with',
+    title: 'Shader float precision',
     estimateMs: 200,
     timeoutMs: 5000,
     run: checkShaderMath,
@@ -228,7 +228,7 @@ export const CHECKS: Check[] = [
   {
     id: 'quirks.nanInf',
     group: QUIRKS,
-    title: 'NaN, infinity and tiny floats',
+    title: 'NaN, infinity, tiny floats',
     estimateMs: 300,
     timeoutMs: 5000,
     run: checkNanInf,
@@ -236,7 +236,7 @@ export const CHECKS: Check[] = [
   {
     id: 'quirks.fragCoord',
     group: QUIRKS,
-    title: 'gl_FragCoord precision across a wide target',
+    title: 'gl_FragCoord precision',
     estimateMs: 300,
     timeoutMs: 6000,
     run: checkFragCoord,
@@ -252,7 +252,7 @@ export const CHECKS: Check[] = [
   {
     id: 'quirks.unpack',
     group: QUIRKS,
-    title: 'Uploads of rows with odd widths',
+    title: 'Odd-width row uploads',
     estimateMs: 300,
     timeoutMs: 6000,
     run: checkUnpackAlignment,
@@ -260,7 +260,7 @@ export const CHECKS: Check[] = [
   {
     id: 'quirks.floatTextures',
     group: QUIRKS,
-    title: 'Large float values and linear filter precision',
+    title: 'Float range and linear filtering',
     estimateMs: 300,
     timeoutMs: 6000,
     run: checkFloatTextures,
@@ -268,7 +268,7 @@ export const CHECKS: Check[] = [
   {
     id: 'webgpu',
     group: WEBGPU,
-    title: 'WebGPU adapter, features and limits',
+    title: 'WebGPU',
     estimateMs: 1500,
     timeoutMs: 15000,
     run: checkWebGpu,
@@ -276,7 +276,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.init',
     group: CORNERSTONE,
-    title: 'init() and what it chose',
+    title: 'Cornerstone init',
     estimateMs: 2500,
     timeoutMs: 25000,
     run: checkCornerstoneInit,
@@ -292,7 +292,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.planar',
     group: CORNERSTONE,
-    title: 'Planar viewport: chosen backend and CPU against the reference',
+    title: 'Planar viewport',
     estimateMs: 4000,
     timeoutMs: 25000,
     run: checkPlanarDraw,
@@ -316,7 +316,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.labelmap',
     group: CORNERSTONE,
-    title: 'Labelmap with outlines and smooth edges',
+    title: 'Labelmap',
     estimateMs: 4000,
     timeoutMs: 25000,
     run: checkLabelmap,
@@ -324,7 +324,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.fusion',
     group: CORNERSTONE,
-    title: 'Fusion of a colour layer over a grey one',
+    title: 'Fusion',
     estimateMs: 2500,
     timeoutMs: 20000,
     run: checkFusion,
@@ -340,7 +340,7 @@ export const CHECKS: Check[] = [
   {
     id: 'bench.draw',
     group: BENCHMARKS,
-    title: 'Scroll and MIP turn, frame times',
+    title: 'Scroll and MIP speed',
     estimateMs: 5000,
     timeoutMs: 40000,
     run: checkDrawSpeed,
@@ -348,7 +348,7 @@ export const CHECKS: Check[] = [
   {
     id: 'bench.reslice',
     group: BENCHMARKS,
-    title: 'Volume reslicer, vector and scalar',
+    title: 'Volume reslicer speed',
     estimateMs: 1500,
     timeoutMs: 15000,
     run: checkReslicer,
@@ -364,7 +364,7 @@ export const CHECKS: Check[] = [
   {
     id: 'decode.reference',
     group: DECODING,
-    title: 'Uncompressed reference image',
+    title: 'Uncompressed reference',
     estimateMs: 2000,
     timeoutMs: 25000,
     run: checkReferenceImage,
@@ -444,7 +444,7 @@ export const CHECKS: Check[] = [
   {
     id: 'textures.size3d',
     group: TEXTURES,
-    title: '3D texture sizes, allocated up to a cap',
+    title: '3D texture size limit',
     estimateMs: 5000,
     timeoutMs: 40000,
     run: (context) => checkVolumeTextureSizes(context),
@@ -452,7 +452,7 @@ export const CHECKS: Check[] = [
   {
     id: 'quirks.contextLoss',
     group: QUIRKS,
-    title: 'Context loss and restore (plain WebGL)',
+    title: 'WebGL context loss',
     estimateMs: 1500,
     timeoutMs: 12000,
     run: checkRawContextLoss,
@@ -460,7 +460,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.contextLoss',
     group: CORNERSTONE,
-    title: 'Context loss: Cornerstone redraws',
+    title: 'Cornerstone context loss',
     estimateMs: 4000,
     timeoutMs: 30000,
     run: checkCornerstoneContextLoss,
@@ -468,7 +468,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.scenario.wholeBodyCtMpr',
     group: CORNERSTONE,
-    title: 'Rendering check: MPR of a whole-body CT (49 MB)',
+    title: 'Whole-body CT MPR (49 MB)',
     estimateMs: 30000,
     timeoutMs: 180000,
     run: scenarioCheck('wholeBodyCtMpr'),
@@ -476,7 +476,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.scenario.wholeBodyPetMpr',
     group: CORNERSTONE,
-    title: 'Rendering check: MPR of a whole-body PET (3.6 MB)',
+    title: 'Whole-body PET MPR (3.6 MB)',
     estimateMs: 10000,
     timeoutMs: 90000,
     run: scenarioCheck('wholeBodyPetMpr'),
@@ -484,7 +484,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.scenario.wholeBodyPetMip',
     group: CORNERSTONE,
-    title: 'Rendering check: whole-body PET planes and MIP (3.6 MB)',
+    title: 'Whole-body PET MPR + MIP (3.6 MB)',
     estimateMs: 10000,
     timeoutMs: 90000,
     run: scenarioCheck('wholeBodyPetMip'),
@@ -492,7 +492,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.scenario.wholeBodyFusionMpr',
     group: CORNERSTONE,
-    title: 'Rendering check: fusion MPR of the whole-body PET/CT (53 MB)',
+    title: 'Whole-body PET/CT fusion (53 MB)',
     estimateMs: 30000,
     timeoutMs: 180000,
     run: scenarioCheck('wholeBodyFusionMpr'),
@@ -500,8 +500,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.scenario.tmtv',
     group: CORNERSTONE,
-    title:
-      'Rendering check: whole-body TMTV layout, 10 panes with a PET labelmap (53 MB)',
+    title: 'Whole-body TMTV, 10 panes (53 MB)',
     estimateMs: 45000,
     timeoutMs: 300000,
     notOnPhones: true,
@@ -511,7 +510,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.surface',
     group: CORNERSTONE,
-    title: 'Surface from a labelmap (PolySeg) in 3D',
+    title: 'PolySeg 3D surface',
     estimateMs: 15000,
     timeoutMs: 90000,
     run: checkSurface,
@@ -519,8 +518,7 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.scenario.thinCtMpr',
     group: CORNERSTONE,
-    title:
-      'Rendering check: MPR of a full-body CT, 1,232 slices (about 650 MB in memory, heavy)',
+    title: 'Full-body CT MPR, 1,232 slices (~650 MB, heavy)',
     estimateMs: 120000,
     timeoutMs: 900000,
     heavy: true,
@@ -530,7 +528,7 @@ export const CHECKS: Check[] = [
   {
     id: 'memory',
     group: MEMORY,
-    title: 'Memory: heap, page and GPU ledger',
+    title: 'Memory and GPU ledger',
     estimateMs: 2000,
     timeoutMs: 20000,
     always: true,

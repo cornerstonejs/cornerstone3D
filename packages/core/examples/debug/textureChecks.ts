@@ -67,7 +67,7 @@ const R16_SNORM_EXT = 0x8f98;
 const FORMATS: FormatSpec[] = [
   {
     name: 'R8',
-    use: 'labelmaps and 8-bit images',
+    use: 'labelmaps, 8-bit',
     internalFormat: (gl) => gl.R8,
     format: (gl) => gl.RED,
     type: (gl) => gl.UNSIGNED_BYTE,
@@ -79,7 +79,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'RG8',
-    use: 'two-channel data',
+    use: '2-channel',
     internalFormat: (gl) => gl.RG8,
     format: (gl) => gl.RG,
     type: (gl) => gl.UNSIGNED_BYTE,
@@ -90,7 +90,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'RGBA8',
-    use: 'colour images and canvases',
+    use: 'color images',
     internalFormat: (gl) => gl.RGBA8,
     format: (gl) => gl.RGBA,
     type: (gl) => gl.UNSIGNED_BYTE,
@@ -102,7 +102,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'R16_SNORM (norm16)',
-    use: 'signed 16-bit data such as CT',
+    use: 'signed 16-bit (CT)',
     internalFormat: () => R16_SNORM_EXT,
     format: (gl) => gl.RED,
     type: (gl) => gl.SHORT,
@@ -115,7 +115,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'R16 (norm16)',
-    use: 'unsigned 16-bit data such as MR',
+    use: 'unsigned 16-bit (MR)',
     internalFormat: () => R16_EXT,
     format: (gl) => gl.RED,
     type: (gl) => gl.UNSIGNED_SHORT,
@@ -128,7 +128,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'RGBA16 (norm16)',
-    use: '16-bit colour data',
+    use: '16-bit color',
     internalFormat: () => RGBA16_EXT,
     format: (gl) => gl.RGBA,
     type: (gl) => gl.UNSIGNED_SHORT,
@@ -140,7 +140,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'R16F (half float data)',
-    use: '16-bit data where norm16 is missing',
+    use: '16-bit fallback',
     internalFormat: (gl) => gl.R16F,
     format: (gl) => gl.RED,
     type: (gl) => gl.HALF_FLOAT,
@@ -152,7 +152,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'R16F (float data)',
-    use: 'the same, filled from 32-bit floats',
+    use: '16-bit from float32',
     internalFormat: (gl) => gl.R16F,
     format: (gl) => gl.RED,
     type: (gl) => gl.FLOAT,
@@ -163,7 +163,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'R32F',
-    use: 'float data such as PET (SUV) and scaled images',
+    use: 'float (PET/scaled)',
     internalFormat: (gl) => gl.R32F,
     format: (gl) => gl.RED,
     type: (gl) => gl.FLOAT,
@@ -176,7 +176,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'RG32F',
-    use: 'two-channel float data',
+    use: '2-channel float',
     internalFormat: (gl) => gl.RG32F,
     format: (gl) => gl.RG,
     type: (gl) => gl.FLOAT,
@@ -188,7 +188,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'RGBA32F',
-    use: 'colour float data and lookup tables',
+    use: 'color float, LUTs',
     internalFormat: (gl) => gl.RGBA32F,
     format: (gl) => gl.RGBA,
     type: (gl) => gl.FLOAT,
@@ -200,7 +200,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'R16I',
-    use: 'signed 16-bit integers read exactly',
+    use: 'exact signed 16-bit',
     internalFormat: (gl) => gl.R16I,
     format: (gl) => gl.RED_INTEGER,
     type: (gl) => gl.SHORT,
@@ -213,7 +213,7 @@ const FORMATS: FormatSpec[] = [
   },
   {
     name: 'R16UI',
-    use: 'unsigned 16-bit integers read exactly',
+    use: 'exact unsigned 16-bit',
     internalFormat: (gl) => gl.R16UI,
     format: (gl) => gl.RED_INTEGER,
     type: (gl) => gl.UNSIGNED_SHORT,
@@ -471,7 +471,7 @@ function tryExact(gl: Gl, spec: FormatSpec, three: boolean): Tried {
       : {
           ok: true,
           value: maxError
-            ? `right (largest error ${maxError.toExponential(1)})`
+            ? `ok (max err ${maxError.toExponential(1)})`
             : 'exact',
           maxError,
         };
@@ -548,22 +548,22 @@ void main() {
       return unfiltered
         ? {
             ok: true,
-            value: `not filterable without ${spec.linearNeeds}, as the GPU says`,
+            value: `not filterable (needs ${spec.linearNeeds})`,
           }
         : {
             ok: right,
             value: right
-              ? `filters although ${spec.linearNeeds} is missing`
-              : `gives ${got.map((value) => value.toPrecision(5)).join(', ')} without ${spec.linearNeeds}`,
+              ? `filters without ${spec.linearNeeds}`
+              : `got ${got.map((value) => value.toPrecision(5)).join(', ')} without ${spec.linearNeeds}`,
           };
     }
 
     return right
-      ? { ok: true, value: `right (middle ${got[1].toPrecision(6)})` }
+      ? { ok: true, value: `ok (mid ${got[1].toPrecision(6)})` }
       : {
           ok: false,
           value: unfiltered
-            ? 'returns 0: the texture is incomplete, so LINEAR is refused'
+            ? 'returned 0 (incomplete; LINEAR refused)'
             : `wrong: ${got.map((value) => value.toPrecision(5)).join(', ')} for ${expected.map((value) => value.toPrecision(5)).join(', ')}`,
         };
   } catch (error) {
@@ -621,7 +621,7 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
     });
 
     if (gl.isContextLost()) {
-      failures.push('the context was lost');
+      failures.push('context lost');
       break;
     }
   }
@@ -631,12 +631,12 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
   return {
     status: failures.length ? 'failed' : 'passed',
     summary: failures.length
-      ? `${failures.length} of ${tried} wrong: ${failures.join(', ')}`
-      : `${tried} formats drawn right`,
+      ? `${failures.length}/${tried} failed: ${failures.join(', ')}`
+      : `${tried} formats ok`,
     rows,
     warnings: failures.map(
       (name) =>
-        `The GPU draws ${three ? '3D' : '2D'} textures of ${name} wrong: data of that kind is drawn wrong or not at all.`
+        `${three ? '3D' : '2D'} texture ${name} failed; data using this format may render wrong.`
     ),
     facts: { failures },
   };
@@ -783,7 +783,7 @@ void main() { color = ${glsl}; }`
     if (error !== gl.NO_ERROR) {
       return {
         ok: false,
-        value: `read back failed: ${glErrorName(gl, error)}`,
+        value: `readback failed: ${glErrorName(gl, error)}`,
       };
     }
 
@@ -800,9 +800,7 @@ void main() { color = ${glsl}; }`
 
     return {
       ok: right,
-      value: right
-        ? `drawn and read back (${got})`
-        : `read ${got}, not ${expected}`,
+      value: right ? `ok (${got})` : `read ${got}, not ${expected}`,
     };
   } catch (error) {
     return { ok: false, value: errorText(error) };
@@ -867,7 +865,7 @@ void main() { color = vec4(1.5); }`
     gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.FLOAT, pixel);
 
     return pixel[0] === 3
-      ? { ok: true, value: 'blends (1.5 + 1.5 = 3)' }
+      ? { ok: true, value: 'ok (1.5 + 1.5 = 3)' }
       : { ok: false, value: `read ${pixel[0]}, not 3` };
   } catch (error) {
     return { ok: false, value: errorText(error) };
@@ -956,23 +954,23 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
   if (floatTargets) {
     const half = tryFloatBlend(gl, gl.RGBA16F);
     rows.push({
-      name: 'Blending into RGBA16F',
+      name: 'RGBA16F blend',
       ok: half.ok,
       value: half.value,
     });
 
     const full = tryFloatBlend(gl, gl.RGBA32F);
     rows.push({
-      name: 'Blending into RGBA32F',
+      name: 'RGBA32F blend',
       ok: extensions.has('EXT_float_blend') ? full.ok : undefined,
       value: extensions.has('EXT_float_blend')
         ? full.value
-        : `${full.value} (EXT_float_blend is missing, so a refusal is right)`,
+        : `${full.value} (no EXT_float_blend; expected)`,
     });
 
     const translucency = tryTranslucencyTargets(gl);
     rows.push({
-      name: 'Translucency pass targets (RGBA16F, R16F, DEPTH32F)',
+      name: 'Translucency MRT (RGBA16F, R16F, DEPTH32F)',
       ok: translucency.ok,
       value: translucency.value,
     });
@@ -980,7 +978,7 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
     rows.push({
       name: 'Float render targets',
       ok: false,
-      value: 'EXT_color_buffer_float is missing',
+      value: 'EXT_color_buffer_float missing',
     });
   }
 
@@ -990,11 +988,11 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
     status: failed.length ? 'failed' : 'passed',
     summary: failed.length
       ? `${failed.length} failed: ${failed.map((row) => row.name).join(', ')}`
-      : `${rows.filter((row) => row.ok).length} targets work`,
+      : `${rows.filter((row) => row.ok).length} targets ok`,
     rows,
     warnings: failed.length
       ? [
-          `Render targets that fail: ${failed.map((row) => `${row.name} (${row.value})`).join('; ')}.`,
+          `Failed render targets: ${failed.map((row) => `${row.name} (${row.value})`).join('; ')}.`,
         ]
       : [],
   };
@@ -1086,7 +1084,7 @@ function tryVolume(
       return {
         ok: false,
         value: gl.isContextLost()
-          ? 'the context was lost'
+          ? 'context lost'
           : `failed: ${glErrorName(gl, error)}`,
       };
     }
@@ -1095,8 +1093,8 @@ function tryVolume(
     const expected = type === gl.HALF_FLOAT ? 1234 : 201 / 255;
 
     return Math.abs(value - expected) < 1e-3
-      ? { ok: true, value: 'allocated, written, drawn back' }
-      : { ok: false, value: `drew back ${value}, not ${expected}` };
+      ? { ok: true, value: 'ok' }
+      : { ok: false, value: `read ${value}, not ${expected}` };
   } catch (error) {
     return { ok: false, value: errorText(error) };
   } finally {
@@ -1136,8 +1134,8 @@ void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
   const target = createUintTarget(gl, 1, 1);
 
   for (const [name, size] of [
-    [`R8, depth ${max3d} (the limit)`, [1, 1, max3d]],
-    [`R8, width ${max3d} (the limit)`, [max3d, 1, 1]],
+    [`R8 depth ${max3d} (limit)`, [1, 1, max3d]],
+    [`R8 width ${max3d} (limit)`, [max3d, 1, 1]],
   ] as Array<[string, [number, number, number]]>) {
     context?.progress(name);
     const tried = tryVolume(
@@ -1170,13 +1168,13 @@ void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
     if (bytes > cap) {
       rows.push({
         name: label,
-        value: `not tried: above the cap of ${megabytes(cap)}`,
+        value: `skipped (above ${megabytes(cap)} cap)`,
       });
       continue;
     }
 
     if (size[2] > max3d) {
-      rows.push({ name: label, value: `not tried: deeper than ${max3d}` });
+      rows.push({ name: label, value: `skipped (deeper than ${max3d})` });
       continue;
     }
 
@@ -1186,7 +1184,7 @@ void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
     }
 
     if (stoppedAt) {
-      rows.push({ name: label, value: `not tried after ${stoppedAt} failed` });
+      rows.push({ name: label, value: `skipped (after ${stoppedAt} failed)` });
       continue;
     }
 
@@ -1224,19 +1222,19 @@ void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
 
   if (edgeFailed) {
     warnings.push(
-      `A 3D texture at MAX_3D_TEXTURE_SIZE (${max3d}) fails although the GPU promises it.`
+      `3D texture failed at reported MAX_3D_TEXTURE_SIZE (${max3d}).`
     );
   }
 
   if (stoppedAt) {
     warnings.push(
-      `A 3D texture of ${stoppedAt} failed; the largest that worked was ${megabytes(largest)}.`
+      `3D texture failed at ${stoppedAt} (max worked: ${megabytes(largest)}).`
     );
   }
 
   return {
     status: edgeFailed ? 'failed' : stoppedAt ? 'warning' : 'passed',
-    summary: `largest ${megabytes(largest)} (cap ${megabytes(cap)}), edge ${max3d}${edgeFailed ? ' fails' : ' works'}`,
+    summary: `max ${megabytes(largest)} (cap ${megabytes(cap)}), edge ${max3d} ${edgeFailed ? 'fail' : 'ok'}`,
     rows,
     warnings,
     facts: { largestBytes: largest, capBytes: cap },
@@ -1263,7 +1261,7 @@ export async function checkUploadSpeed(): Promise<CheckOutcome> {
   const rows: Row[] = [];
   const formats: Array<[string, number, number, ArrayBufferView]> = [
     [
-      'R16F (half floats)',
+      'R16F',
       gl.R16F,
       gl.HALF_FLOAT,
       new Uint16Array(size * size * slab).fill(floatToHalf(1000)),
@@ -1272,7 +1270,7 @@ export async function checkUploadSpeed(): Promise<CheckOutcome> {
 
   if (norm16) {
     formats.push([
-      'R16_SNORM (norm16, as Cornerstone uploads a CT)',
+      'R16_SNORM (norm16)',
       R16_SNORM_EXT,
       gl.SHORT,
       new Int16Array(size * size * slab).fill(1000),
@@ -1344,7 +1342,7 @@ void main() { result = floatBitsToUint(texelFetch(source, ivec3(511, 511, ${slic
     const bytes = size * size * slices * 2;
 
     rows.push({
-      name: `3D texture, ${name}`,
+      name: `3D ${name}`,
       value: `${megabytes(bytes)} in ${Math.round(ms)} ms: ${Math.round(bytes / 1e6 / (ms / 1000))} MB/s`,
     });
     gl.deleteTexture(texture);
@@ -1393,7 +1391,7 @@ void main() { result = floatBitsToUint(texelFetch(source, ivec3(511, 511, ${slic
   const bytes = size * size * 2 * 32;
 
   rows.push({
-    name: '2D texture, R16F slice by slice',
+    name: '2D R16F (per slice)',
     value: `${megabytes(bytes)} in ${Math.round(ms)} ms: ${Math.round(bytes / 1e6 / (ms / 1000))} MB/s`,
   });
 

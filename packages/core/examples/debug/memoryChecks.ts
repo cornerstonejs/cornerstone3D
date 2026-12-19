@@ -65,16 +65,12 @@ export async function checkMemory(
 
   rows.push(
     {
-      name: 'JavaScript heap used',
-      value: heap
-        ? megabytes(heap.usedJSHeapSize)
-        : 'not shown by this browser',
+      name: 'JS heap used',
+      value: heap ? megabytes(heap.usedJSHeapSize) : 'not reported',
     },
     {
-      name: 'JavaScript heap limit',
-      value: heap
-        ? megabytes(heap.jsHeapSizeLimit)
-        : 'not shown by this browser',
+      name: 'JS heap limit',
+      value: heap ? megabytes(heap.jsHeapSizeLimit) : 'not reported',
     },
     {
       name: 'Device memory',
@@ -82,20 +78,20 @@ export async function checkMemory(
         (navigator as Navigator & { deviceMemory?: number }).deviceMemory !==
         undefined
           ? `${(navigator as Navigator & { deviceMemory?: number }).deviceMemory} GB`
-          : 'not shown by this browser',
+          : 'not reported',
     }
   );
 
   // Chromium hides the measurement on a page that is not isolated.
   if (!window.crossOriginIsolated) {
     rows.push({
-      name: 'Memory of the whole page',
-      value: 'needs a cross-origin isolated page',
+      name: 'Page memory',
+      value: 'needs isolation',
     });
   } else if (typeof perf.measureUserAgentSpecificMemory !== 'function') {
     rows.push({
-      name: 'Memory of the whole page',
-      value: 'not available in this browser',
+      name: 'Page memory',
+      value: 'not supported',
     });
   } else {
     startPageMemoryMeasurement();
@@ -106,13 +102,13 @@ export async function checkMemory(
     );
 
     rows.push({
-      name: 'Memory of the whole page',
+      name: 'Page memory',
       value:
         measured instanceof Error
           ? errorText(measured)
           : measured
-            ? `${megabytes(measured.bytes)}${measured.breakdown ? ` in ${measured.breakdown.length} parts` : ''}`
-            : 'no answer during the run (it waits for a garbage collection)',
+            ? `${megabytes(measured.bytes)}${measured.breakdown ? ` (${measured.breakdown.length} parts)` : ''}`
+            : 'timed out waiting for GC',
     });
   }
 
@@ -122,13 +118,13 @@ export async function checkMemory(
     const now = ledger();
 
     rows.push({
-      name: 'Cornerstone GPU ledger before the draws',
+      name: 'GPU ledger (start)',
       value: `${megabytes(before.totalBytes)} (${byKind(before.byKind)})`,
     });
 
     for (const [check, withDraws] of ledgersWithDraws()) {
       rows.push({
-        name: `GPU ledger with ${check}`,
+        name: `GPU ledger (${check})`,
         value: `${megabytes(withDraws.totalBytes)} (${byKind(withDraws.byKind)}); image cache ${megabytes(withDraws.cacheBytes)}`,
       });
     }
@@ -136,10 +132,10 @@ export async function checkMemory(
     rows.push(
       {
         // A volume still in the cache may keep its texture.
-        name: 'Cornerstone GPU ledger now, every engine destroyed',
+        name: 'GPU ledger (end, engines destroyed)',
         value: `${megabytes(now.totalBytes)} (${byKind(now.byKind)})`,
       },
-      { name: 'Cornerstone image cache now', value: megabytes(now.cacheBytes) }
+      { name: 'Image cache (end)', value: megabytes(now.cacheBytes) }
     );
   } else if (cornerstoneStarted()) {
     // The page reloaded after the first draws: their ledger went with it.
@@ -147,19 +143,19 @@ export async function checkMemory(
 
     rows.push(
       {
-        name: 'Cornerstone GPU ledger before the draws',
-        value: 'not measured after the reload',
+        name: 'GPU ledger (start)',
+        value: 'unavailable after reload',
       },
       {
-        name: 'Cornerstone GPU ledger now',
+        name: 'GPU ledger (end)',
         value: `${megabytes(now.totalBytes)} (${byKind(now.byKind)})`,
       },
-      { name: 'Cornerstone image cache now', value: megabytes(now.cacheBytes) }
+      { name: 'Image cache (end)', value: megabytes(now.cacheBytes) }
     );
   } else {
     rows.push({
-      name: 'Cornerstone GPU ledger',
-      value: 'Cornerstone did not start',
+      name: 'GPU ledger',
+      value: 'Cornerstone not started',
     });
   }
 
@@ -167,7 +163,7 @@ export async function checkMemory(
     status: 'passed',
     summary: heap
       ? `heap ${megabytes(heap.usedJSHeapSize)} of ${megabytes(heap.jsHeapSizeLimit)}`
-      : 'heap not shown',
+      : 'heap not reported',
     rows,
   };
 }

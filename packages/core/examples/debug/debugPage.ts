@@ -141,8 +141,8 @@ class ScreenKeeper {
     ).wakeLock;
 
     if (!wakeLock) {
-      this.status = 'no, keep it on yourself';
-      this.detail = 'no: this browser cannot keep the screen on';
+      this.status = 'no (keep screen on)';
+      this.detail = 'no (not supported)';
     } else {
       try {
         this.sentinel = await withTimeout(
@@ -153,8 +153,8 @@ class ScreenKeeper {
         this.status = 'yes';
         this.detail = 'yes';
       } catch (error) {
-        this.status = 'no, keep it on yourself';
-        this.detail = `no: the browser refused (${errorText(error)})`;
+        this.status = 'no (keep screen on)';
+        this.detail = `no (refused: ${errorText(error)})`;
       }
     }
 
@@ -174,7 +174,7 @@ function keepWakeLock(record: RunRecord, keeper: ScreenKeeper): void {
 
   record.wakeLockAfterReloads ??= [];
   record.wakeLockAfterReloads[record.reloads - 1] =
-    `${keeper.detail}, asked ${keeper.inTap ? 'in a tap' : 'without a tap'}`;
+    `${keeper.detail} (${keeper.inTap ? 'from tap' : 'no tap'})`;
 }
 
 type View = {
@@ -262,8 +262,7 @@ async function waitUntilVisible(view: View): Promise<void> {
     return;
   }
 
-  view.now.textContent =
-    'Paused: the page is hidden. Bring it back to the front to go on.';
+  view.now.textContent = 'Paused: tab hidden. Return to this tab to continue.';
 
   await new Promise<void>((resolve) => {
     const onChange = () => {
@@ -351,11 +350,9 @@ async function runChecks(
   const showBanner = (current?: Check) => {
     view.now.textContent = [
       current ? `Now: ${current.title}.` : '',
-      `${duration(record.spentMs)} of about ${duration(budget)}.`,
-      `Screen kept on: ${keeper.status}.`,
-      storageWorks
-        ? ''
-        : 'This browser does not keep results: a reload starts again.',
+      `${duration(record.spentMs)} / ~${duration(budget)}.`,
+      `Keep screen on: ${keeper.status}.`,
+      storageWorks ? '' : 'Storage unavailable: reloading restarts the run.',
     ]
       .filter(Boolean)
       .join(' ');
@@ -378,7 +375,7 @@ async function runChecks(
       result = {
         id: check.id,
         status: 'skipped',
-        summary: 'heavy test: tick it before the start to run it',
+        summary: 'heavy test unchecked',
         ms: 0,
       };
     } else {
@@ -390,7 +387,7 @@ async function runChecks(
         result = {
           id: check.id,
           status: 'skipped',
-          summary: `time: needs about ${duration(check.estimateMs)}, ${duration(Math.max(0, left))} left`,
+          summary: `out of time (needs ~${duration(check.estimateMs)}, ${duration(Math.max(0, left))} left)`,
           ms: 0,
         };
       }
@@ -439,7 +436,7 @@ function showReport(record: RunRecord, view: View): string {
 
   view.report.value = markdown;
   view.reportBox.hidden = false;
-  view.reportNote.textContent = `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}. ${markdown.length.toLocaleString()} characters${markdown.length > GITHUB_LIMIT ? ': too long for one GitHub issue, so attach the file instead' : ''}.`;
+  view.reportNote.textContent = `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} device limit` : ''}. ${markdown.length.toLocaleString()} chars${markdown.length > GITHUB_LIMIT ? ' (over GitHub limit; attach the file)' : ''}.`;
   view.zipButton.hidden = !CHECKS.some(
     (check) =>
       check.id.startsWith('cs.scenario.') &&
@@ -457,7 +454,7 @@ function showReport(record: RunRecord, view: View): string {
 export async function runDebugPage(): Promise<void> {
   setTitleAndDescription(
     'Cornerstone3D device check',
-    'In about four minutes, without asking anything, this page checks what the browser and its GPU can do for Cornerstone3D (WebGL, texture formats really drawn and read back, driver faults, draws against a CPU reference, decoding, speed and memory) and ends with a Markdown report for a GitHub issue.'
+    'Checks WebGL, textures, driver bugs, rendering, decoding, speed, and memory for Cornerstone3D. Runs with no prompts and builds a Markdown report for GitHub.'
   );
 
   const params = new URLSearchParams(location.search);
@@ -478,13 +475,12 @@ export async function runDebugPage(): Promise<void> {
   const start = element('button', {
     id: 'dbg-start',
     className: 'dbg-start',
-    textContent:
-      'Start: leave this page open for about 4 minutes. On a phone, keep the screen on and unlocked.',
+    textContent: 'Start check (~4 min). Keep page open and screen unlocked.',
   });
   const again = element('button', {
     id: 'dbg-again',
     className: 'dbg-secondary',
-    textContent: 'Start again',
+    textContent: 'Run again',
   });
   const banner = element('p', { id: 'dbg-banner', className: 'dbg-banner' });
   const resumeNote = element('p', {
@@ -495,7 +491,7 @@ export async function runDebugPage(): Promise<void> {
   const resume = element('button', {
     id: 'dbg-continue',
     className: 'dbg-start',
-    textContent: 'Tap to keep the screen on and continue',
+    textContent: 'Tap to continue (keeps screen on)',
     hidden: true,
   });
   const list = element('table', { className: 'dbg-list', id: 'dbg-list' });
@@ -562,7 +558,7 @@ export async function runDebugPage(): Promise<void> {
   const zipButton = element('button', {
     id: 'dbg-zip',
     className: 'dbg-secondary',
-    textContent: 'Pictures of the rendering check (zip)',
+    textContent: 'Download images (.zip)',
     hidden: true,
   });
   const reportNote = element('p', {
@@ -580,7 +576,7 @@ export async function runDebugPage(): Promise<void> {
     element('p', {
       className: 'dbg-small',
       textContent:
-        'Paste it into a GitHub issue, or attach the file. It names your browser and GPU, which can tell devices apart; it holds nothing else about you.',
+        'Paste into a GitHub issue or attach the file. Includes browser and GPU info only; no personal data.',
     }),
     element(
       'div',
@@ -610,17 +606,17 @@ export async function runDebugPage(): Promise<void> {
     { className: 'dbg-box' },
     element('p', {
       textContent:
-        'What it collects: the browser and system (and the phone model, where the browser names it), the GPU and its limits, the screen, CPU cores, memory class, connection type and storage quota, and the results and times of the checks. No IP address, no location, nothing personal. Nothing leaves this page until you copy, download or share the report.',
+        'Collects: browser, OS, phone model (if reported), GPU limits, screen, CPU cores, memory, network, storage quota, and check results and times. No IP, location, or personal data. Stays local until you copy, download, or share it.',
     }),
     element('p', {
       textContent:
-        'What it downloads: about 5 MB of the image loader\u2019s test images from GitHub (raw.githubusercontent.com), and a whole-body PET/CT of about 53 MB from the examples\u2019 server (d14fa38qiwhyfd.cloudfront.net) for the rendering check, which its scenes load again: up to about 160 MB where the browser does not keep it in its cache. The heavy test adds about 200 MB.',
+        'Downloads: ~5 MB of test images (raw.githubusercontent.com) and a ~53 MB whole-body PET/CT (d14fa38qiwhyfd.cloudfront.net; up to ~160 MB if uncached). The heavy test adds ~200 MB.',
     }),
     element(
       'label',
       { className: 'dbg-option' },
       heavy,
-      ' Also run the heavy test: a full-body CT of 1,232 slices (about 200 MB download, about 650 MB in memory). It adds about 10 seconds on a desktop, and up to about 2 minutes on a phone on a slow connection.'
+      ' Include heavy test: 1,232-slice full-body CT (~200 MB download, ~650 MB memory; adds ~10 s on desktop, up to ~2 min on a slow phone).'
     ),
     start
   );
@@ -699,7 +695,7 @@ export async function runDebugPage(): Promise<void> {
     await runChecks(record, view, keeper);
     showReport(record, view);
     heavy.disabled = false;
-    banner.textContent = `Done in ${duration(record.spentMs)} of checks. The report is below.`;
+    banner.textContent = `Done in ${duration(record.spentMs)}. Report below.`;
     reportBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -733,7 +729,7 @@ export async function runDebugPage(): Promise<void> {
 
       actionNote.textContent = copied
         ? 'Copied.'
-        : 'Selected: copy it with the keyboard or the menu.';
+        : 'Selected. Copy using your keyboard or menu.';
     }
   };
   download.onclick = () => {
@@ -750,7 +746,7 @@ export async function runDebugPage(): Promise<void> {
     actionNote.replaceChildren(
       'Saved ',
       element('a', { href: url, download: name, textContent: name }),
-      '. If it is not in your downloads, click its name.'
+      '. Click the name if download did not start.'
     );
   };
   share.onclick = async () => {
@@ -785,7 +781,7 @@ export async function runDebugPage(): Promise<void> {
     }
 
     zipButton.disabled = true;
-    actionNote.textContent = 'Making the zip...';
+    actionNote.textContent = 'Building zip...';
 
     try {
       const picked = checksOf(record.options)
@@ -809,10 +805,10 @@ export async function runDebugPage(): Promise<void> {
       actionNote.replaceChildren(
         'Saved ',
         element('a', { href: url, download: zip.name, textContent: zip.name }),
-        ` (${(zip.blob.size / 1e6).toFixed(1)} MB, ${zip.pictures} pictures).`
+        ` (${(zip.blob.size / 1e6).toFixed(1)} MB, ${zip.pictures} images).`
       );
     } catch (error) {
-      actionNote.textContent = `The zip could not be made: ${errorText(error)}`;
+      actionNote.textContent = `Zip failed: ${errorText(error)}`;
     } finally {
       zipButton.disabled = false;
     }
@@ -843,10 +839,10 @@ export async function runDebugPage(): Promise<void> {
         : {
             id: current.id,
             status: 'failed',
-            summary: 'the page reloaded while this check ran',
+            summary: 'page reloaded during check',
             ms,
             warnings: [
-              `The page reloaded while "${stopped?.title ?? current.id}" ran: the browser may have stopped the tab, for example when it ran out of memory.`,
+              `Page reloaded during "${stopped?.title ?? current.id}" (likely browser tab crash or memory limit).`,
             ],
           };
       record.interrupted.push(current.id);
@@ -861,14 +857,14 @@ export async function runDebugPage(): Promise<void> {
     intro.hidden = true;
     resumeNote.hidden = false;
     resumeNote.textContent = !stopped
-      ? 'The page reloaded during the run.'
+      ? 'Page reloaded during run.'
       : stopped.deviceLimitOnStop
-        ? `The page reloaded while "${stopped.title}" was running: the browser most likely stopped the tab at its memory limit. The report shows it under device limits.`
-        : `The page reloaded while "${stopped.title}" was running, so that check counts as failed.`;
+        ? `Page reloaded during "${stopped.title}" (likely memory limit). Recorded under device limits.`
+        : `Page reloaded during "${stopped.title}". Marked as failed.`;
 
     if (params.get('auto') === '1') {
       // Nobody to tap: go on, though Safari then lets the screen go off.
-      resumeNote.textContent += ' The run goes on with the next check.';
+      resumeNote.textContent += ' Continuing with next check.';
       await sleep(1500);
       await begin(false, false);
       return;
@@ -891,7 +887,7 @@ export async function runDebugPage(): Promise<void> {
     heavy.checked = record.options.heavy;
     showReport(record, view);
     intro.hidden = true;
-    banner.textContent = `The report of the run of ${new Date(record.startedAt).toLocaleString()}.`;
+    banner.textContent = `Report from ${new Date(record.startedAt).toLocaleString()}.`;
     document.body.dataset.debugCheck = 'done';
     return;
   }

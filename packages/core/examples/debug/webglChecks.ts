@@ -43,13 +43,13 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
 
     return {
       status: 'failed',
-      summary: 'no WebGL2: Cornerstone draws on the CPU',
+      summary: 'no WebGL2 (CPU fallback)',
       rows: [
         { name: 'WebGL2', ok: false, value: 'not available' },
         { name: 'WebGL 1', ok: webgl1, value: yesNo(webgl1) },
       ],
       warnings: [
-        'WebGL2 is not available: Cornerstone draws every viewport on the CPU, and 3D viewports do not draw.',
+        'WebGL2 unavailable. Planar viewports use CPU; 3D viewports disabled.',
       ],
       facts: { webgl2: false },
     };
@@ -73,12 +73,12 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
     {
       name: 'GPU (unmasked)',
       ok: !!names.unmasked,
-      value: names.unmasked ?? 'hidden by this browser',
+      value: names.unmasked ?? 'hidden',
     },
     {
       name: 'Software rasterizer',
       ok: !software,
-      value: software ? 'yes: drawing is slow' : 'no',
+      value: software ? 'yes (slow)' : 'no',
     },
     {
       name: 'Context attributes',
@@ -95,7 +95,7 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
     const strict = document
       .createElement('canvas')
       .getContext('webgl2', { failIfMajorPerformanceCaveat: true });
-    caveat = strict ? 'no' : 'yes: the browser says this GPU is slow';
+    caveat = strict ? 'no' : 'yes (slow GPU)';
     strict?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch (error) {
     caveat = errorText(error);
@@ -116,8 +116,8 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
       const fastNames = gpuNames(fast.gl);
       highPerformance =
         fastNames.unmasked && fastNames.unmasked !== names.unmasked
-          ? `another GPU: ${fastNames.unmasked}`
-          : 'the same GPU';
+          ? `other GPU: ${fastNames.unmasked}`
+          : 'same GPU';
       releaseGl(fast.gl);
     }
   } catch (error) {
@@ -141,7 +141,7 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
     wideColour = 'no';
   }
 
-  rows.push({ name: 'Display P3 drawing buffer', value: wideColour });
+  rows.push({ name: 'Display P3 buffer', value: wideColour });
 
   let webgl1 = 'no';
 
@@ -161,7 +161,7 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
 
   const warnings = software
     ? [
-        `WebGL runs on a software rasterizer (${names.unmasked ?? names.renderer}): Cornerstone draws, but slowly.`,
+        `WebGL uses software rendering (${names.unmasked ?? names.renderer}); drawing will be slow.`,
       ]
     : [];
 
@@ -287,13 +287,13 @@ export async function checkWebGlLimits(): Promise<CheckOutcome> {
 
   if (texture3d && texture3d < 2048) {
     warnings.push(
-      `3D textures hold at most ${texture3d} slices a side: a larger volume is drawn reduced or from 2D textures.`
+      `Max 3D texture is ${texture3d} px/side; larger volumes scale down or use 2D textures.`
     );
   }
 
   if (texture && texture < 8192) {
     warnings.push(
-      `2D textures hold at most ${texture} pixels a side: large images are drawn reduced.`
+      `Max 2D texture is ${texture} px/side; larger images scale down.`
     );
   }
 
@@ -308,7 +308,7 @@ export async function checkWebGlLimits(): Promise<CheckOutcome> {
 
   return {
     status: warnings.length ? 'warning' : 'passed',
-    summary: `texture ${texture}, 3D texture ${texture3d}, layers ${byName.MAX_ARRAY_TEXTURE_LAYERS}, samples ${byName.MAX_SAMPLES}`,
+    summary: `2D ${texture}, 3D ${texture3d}, layers ${byName.MAX_ARRAY_TEXTURE_LAYERS}, samples ${byName.MAX_SAMPLES}`,
     rows: [
       { name: 'MAX_TEXTURE_SIZE', value: byName.MAX_TEXTURE_SIZE },
       { name: 'MAX_3D_TEXTURE_SIZE', value: byName.MAX_3D_TEXTURE_SIZE },
@@ -376,7 +376,7 @@ export async function checkShaderPrecision(): Promise<CheckOutcome> {
     summary: `fragment highp ${fragmentHigh} bits`,
     tables: [
       {
-        title: 'Shader precision (as the driver reports it)',
+        title: 'Reported shader precision',
         header: ['Type', 'Range', 'Precision bits'],
         rows,
       },
@@ -385,7 +385,7 @@ export async function checkShaderPrecision(): Promise<CheckOutcome> {
       fragmentHigh >= 23
         ? []
         : [
-            `The fragment shader's highp float has ${fragmentHigh} bits: 16-bit data loses precision.`,
+            `Fragment highp float has ${fragmentHigh} bits; 16-bit data will lose precision.`,
           ],
     facts: { fragmentHighPrecision: fragmentHigh },
   };
@@ -453,13 +453,13 @@ export async function checkExtensions(): Promise<CheckOutcome> {
     value: loaded.has(name)
       ? 'loaded'
       : webgl2.some((entry) => entry.name === name)
-        ? 'named but did not load'
+        ? 'listed but failed to load'
         : 'not available',
   }));
   const namedNotLoaded = webgl2.filter((entry) => !entry.loaded);
   const tables: Table[] = [
     {
-      title: `WebGL2 extensions (${webgl2.length} named, ${loaded.size} loaded)`,
+      title: `WebGL2 extensions (${loaded.size}/${webgl2.length} loaded)`,
       header: ['Extension', 'Loaded'],
       rows: webgl2.map((entry) => [entry.name, entry.loaded ? '✓' : '✗']),
       fold: true,
@@ -468,7 +468,7 @@ export async function checkExtensions(): Promise<CheckOutcome> {
 
   if (webgl1.length) {
     tables.push({
-      title: `WebGL 1 extensions (${webgl1.length} named, ${webgl1.filter((entry) => entry.loaded).length} loaded)`,
+      title: `WebGL 1 extensions (${webgl1.filter((entry) => entry.loaded).length}/${webgl1.length} loaded)`,
       header: ['Extension', 'Loaded'],
       rows: webgl1.map((entry) => [entry.name, entry.loaded ? '✓' : '✗']),
       fold: true,
@@ -477,13 +477,13 @@ export async function checkExtensions(): Promise<CheckOutcome> {
 
   const warnings = namedNotLoaded.length
     ? [
-        `${namedNotLoaded.length} WebGL2 extensions are named but do not load: ${namedNotLoaded.map((entry) => entry.name).join(', ')}.`,
+        `${namedNotLoaded.length} WebGL2 extensions listed but failed to load: ${namedNotLoaded.map((entry) => entry.name).join(', ')}.`,
       ]
     : [];
 
   return {
     status: namedNotLoaded.length ? 'warning' : 'passed',
-    summary: `${loaded.size} of ${webgl2.length} WebGL2 extensions load`,
+    summary: `${loaded.size}/${webgl2.length} WebGL2 extensions`,
     rows,
     tables,
     warnings,
