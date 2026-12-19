@@ -497,22 +497,37 @@ test.describe('GPU memory limits and failures', () => {
 
     await expect(popup).toBeVisible({ timeout: 20_000 });
 
-    /** One failure, however many contexts of the pool report the loss. */
-    await page.waitForTimeout(1000);
-    expect(
-      await page.evaluate(
+    /**
+     * One failure, however many contexts of the pool report the loss. The
+     * context can still come back, so no reload is needed yet.
+     */
+    const failure = {
+      kind: 'contextLost',
+      failedBytes: totalBytes,
+      limitBytes: 2 * GIGABYTE,
+      limitSource: 'start',
+      suggestedBytes: 128 * MEGABYTE,
+    };
+    const failures = () =>
+      page.evaluate(
         () => (window as unknown as TestWindow).gpuMemoryTest.failures
-      )
-    ).toEqual([
-      {
-        kind: 'contextLost',
-        failedBytes: totalBytes,
-        limitBytes: 2 * GIGABYTE,
-        limitSource: 'start',
-        suggestedBytes: 128 * MEGABYTE,
-        mustReload: true,
-      },
+      );
+
+    await page.waitForTimeout(1000);
+    expect(await failures()).toEqual([{ ...failure, mustReload: false }]);
+
+    /**
+     * A context lost with `loseContext()` comes back only through
+     * `restoreContext()`. Two seconds after the canvas fallback starts the
+     * same failure is reported again: the page must reload.
+     */
+    await expect.poll(failures, { timeout: 20_000 }).toEqual([
+      { ...failure, mustReload: false },
+      { ...failure, mustReload: true },
     ]);
+    await expect(
+      page.getByRole('button', { name: 'Reload', exact: true })
+    ).toBeVisible();
 
     await page
       .getByRole('button', { name: 'Reload with 128 MB', exact: true })

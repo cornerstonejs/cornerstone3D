@@ -214,7 +214,10 @@ approach appears, as long as the user requirements stay satisfied.
   kind (`contextLost`, `crash`, `outOfMemory`), the page total and the
   texture, the limit in force and its source, the successes and the failures
   at or above the bucket of the failure, the largest load that worked, the
-  suggested limit, `canCalibrate`, `mustReload` (a lost context),
+  suggested limit, `canCalibrate`, `mustReload` (a lost context that did
+  not come back: false when the failure fires, and the failure fires again
+  with true when the context is still lost two seconds after WebGL became
+  available again),
   `noGpuSizeWorks` (a failure at 128 MB or below), the end of a wait for
   WebGL, the rendering engine and context of a lost context, and the
   history. The suggested limit is:

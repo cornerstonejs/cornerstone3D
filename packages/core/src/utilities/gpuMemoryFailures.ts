@@ -32,6 +32,23 @@ export const ONE_OFF_MIN_SUCCESSES = 2;
 /** The last failure that the application has not acknowledged. */
 let unacknowledged: GpuMemoryFailureEventDetail | undefined;
 
+/** The context that a failure names, as its detail gives it. */
+type FailureContext = { renderingEngineId?: string; contextIndex?: number };
+
+/**
+ * The context losses reported as failures whose context has not come back,
+ * by rendering engine and context, until it comes back, its window goes, or
+ * the failure is reported again with `mustReload`.
+ */
+const lossesAwaitingRestore = new Map<
+  string,
+  { failure: GpuMemoryFailure; context: FailureContext }
+>();
+
+function contextKey(renderingEngineId: string, contextIndex = 0): string {
+  return JSON.stringify([renderingEngineId, contextIndex]);
+}
+
 /** The size of a bucket key in GB: `Infinity` for the bucket above the last. */
 function gbOfKey(key: string): number {
   return Number(key);
@@ -156,10 +173,15 @@ function suggestedLimitFor(
   };
 }
 
-/** The detail of `GPU_MEMORY_FAILURE` for a failure that the record holds. */
+/**
+ * The detail of `GPU_MEMORY_FAILURE` for a failure that the record holds.
+ * `mustReload` is true only for a lost context that did not come back
+ * (`reportLostContextNotRestored`).
+ */
 function failureDetail(
   failure: GpuMemoryFailure,
-  context: { renderingEngineId?: string; contextIndex?: number } = {}
+  context: FailureContext = {},
+  mustReload = false
 ): GpuMemoryFailureEventDetail {
   const history = getGpuMemoryHistory();
   const counts = countsAtOrAbove(history, failure.failedBytes);
@@ -177,7 +199,7 @@ function failureDetail(
     }),
     suggestedBytes,
     canCalibrate: canRunGpuMemoryCalibration(),
-    mustReload: failure.kind === 'contextLost',
+    mustReload,
     noGpuSizeWorks: failure.failedBytes <= GPU_MEMORY_MIN_BYTES,
     ...(block && { webglBlockedUntil: block.until }),
     ...context,
@@ -228,14 +250,70 @@ export function reportGpuMemoryFailure({
     noteGpuMemoryFailure();
   }
 
-  unacknowledged = failureDetail(failure, {
+  const context = {
     ...(renderingEngineId !== undefined && { renderingEngineId }),
     ...(contextIndex !== undefined && { contextIndex }),
-  });
+  };
+
+  // The lost context can still come back by itself or through retryGpu().
+  if (kind === 'contextLost' && renderingEngineId !== undefined) {
+    lossesAwaitingRestore.set(contextKey(renderingEngineId, contextIndex), {
+      failure,
+      context,
+    });
+  }
+
+  unacknowledged = failureDetail(failure, context);
   log.warn(
     `a GPU memory failure (${kind}) at ${failedBytes} bytes of the page; the suggested limit is ${unacknowledged.suggestedBytes} bytes`
   );
   triggerEvent(eventTarget, Events.GPU_MEMORY_FAILURE, unacknowledged);
+}
+
+/**
+ * Reports a context loss again, with `mustReload: true`, when its context did
+ * not come back: `attachWebGLContextEvents` calls this when the context is
+ * still lost `WEBGL_CONTEXT_RESTORE_WAIT_MS` after its canvas fallback
+ * started or a wait for WebGL ended, with WebGL available to the site the
+ * whole time. `GPU_MEMORY_FAILURE` fires with the same failure, and
+ * `getLastGpuMemoryFailure` returns it until it is acknowledged; the record
+ * does not count it again. A loss that was not reported as a failure, or
+ * that was reported again already, reports nothing.
+ *
+ * @param renderingEngineId - the rendering engine of the context
+ * @param contextIndex - the context in the engine
+ * @internal
+ */
+export function reportLostContextNotRestored(
+  renderingEngineId: string,
+  contextIndex = 0
+): void {
+  const key = contextKey(renderingEngineId, contextIndex);
+  const loss = lossesAwaitingRestore.get(key);
+
+  if (!loss) {
+    return;
+  }
+
+  lossesAwaitingRestore.delete(key);
+  unacknowledged = failureDetail(loss.failure, loss.context, true);
+  log.warn(
+    `the WebGL context ${contextIndex} of ${renderingEngineId} did not come back after a GPU memory failure; the page must reload to draw with WebGL there again`
+  );
+  triggerEvent(eventTarget, Events.GPU_MEMORY_FAILURE, unacknowledged);
+}
+
+/**
+ * Forgets the context loss of a context that came back, or whose window went,
+ * so it is not reported again.
+ *
+ * @internal
+ */
+export function forgetLostContext(
+  renderingEngineId: string,
+  contextIndex = 0
+): void {
+  lossesAwaitingRestore.delete(contextKey(renderingEngineId, contextIndex));
 }
 
 /**

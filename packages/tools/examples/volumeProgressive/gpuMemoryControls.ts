@@ -359,6 +359,14 @@ export function attachGpuMemoryFailurePopup(log: (text: string) => void): void {
         ? 'This size worked several times before, so the suggestion keeps the limit.'
         : `Suggested limit: ${formatBytes(detail.suggestedBytes)}.`
     );
+
+    if (detail.kind === 'contextLost') {
+      lines.push(
+        detail.mustReload
+          ? 'The context did not come back.'
+          : 'The views draw with WebGL again when the browser gives the context back.'
+      );
+    }
     message.textContent = lines.join('\n');
 
     actions.replaceChildren();
@@ -405,8 +413,9 @@ export function attachGpuMemoryFailurePopup(log: (text: string) => void): void {
     }
 
     /**
-     * A page that lost its context must reload to draw again. When no wait
-     * starts (outside Chromium, a first failure), this is the way back.
+     * A lost context that did not come back needs a reload to draw with
+     * WebGL again. The failure is reported again with mustReload when the
+     * context is still lost two seconds after WebGL became available.
      */
     if (detail.mustReload) {
       button('Reload', () => window.location.reload());

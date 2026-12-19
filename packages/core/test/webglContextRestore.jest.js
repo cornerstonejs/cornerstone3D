@@ -1,4 +1,11 @@
-import { describe, it, expect, jest, afterEach } from '@jest/globals';
+import {
+  describe,
+  it,
+  expect,
+  jest,
+  afterEach,
+  beforeEach,
+} from '@jest/globals';
 import vtkStreamingOpenGLTexture from '../src/RenderingEngine/vtkClasses/vtkStreamingOpenGLTexture';
 import {
   attachWebGLContextEvents,
@@ -13,6 +20,15 @@ import TiledRenderingEngine from '../src/RenderingEngine/TiledRenderingEngine';
 import eventTarget from '../src/eventTarget';
 import Events from '../src/enums/Events';
 import ViewportType from '../src/enums/ViewportType';
+import {
+  acknowledgeGpuMemoryFailure,
+  reportGpuMemoryFailure,
+} from '../src/utilities/gpuMemoryFailures';
+import {
+  endWebGLBlock,
+  resetWebGLAvailability,
+  startWebGLBlock,
+} from '../src/utilities/webglAvailability';
 
 const VOLUME_ID = 'webglContextRestore:volume';
 
@@ -311,6 +327,92 @@ describe('attachWebGLContextEvents', () => {
     expect(isWebGLContextLost(fakeOffscreen({ getContext: () => null }))).toBe(
       false
     );
+  });
+});
+
+describe('a lost context that does not come back', () => {
+  let detach;
+  let failures;
+  const onFailure = (event) => failures.push(event.detail);
+  const reloads = () => failures.map(({ mustReload }) => mustReload);
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    window.localStorage.clear();
+    resetWebGLAvailability();
+    failures = [];
+    eventTarget.addEventListener(Events.GPU_MEMORY_FAILURE, onFailure);
+  });
+
+  afterEach(() => {
+    detach?.();
+    eventTarget.removeEventListener(Events.GPU_MEMORY_FAILURE, onFailure);
+    acknowledgeGpuMemoryFailure();
+    resetWebGLAvailability();
+    window.localStorage.clear();
+    jest.useRealTimers();
+  });
+
+  /**
+   * Loses the context of a window that cannot ask for it back (no
+   * `requestContextRestore`, as outside iOS), and reports the loss as a GPU
+   * memory failure, as the allocation tracker does for a large upload.
+   */
+  function lose() {
+    const canvas = document.createElement('canvas');
+    const openGLRenderWindow = fakeOpenGLRenderWindow({ canvas });
+    detach = attachWebGLContextEvents(
+      fakeOffscreen(openGLRenderWindow),
+      'engine-1',
+      2
+    );
+    openGLRenderWindow.gl.isContextLost.mockReturnValue(true);
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    reportGpuMemoryFailure({
+      kind: 'contextLost',
+      failedBytes: 2 * 1024 ** 3,
+      renderingEngineId: 'engine-1',
+      contextIndex: 2,
+    });
+
+    return { canvas, openGLRenderWindow };
+  }
+
+  it('reports the failure of its loss again with mustReload, a restore wait after its canvas fallback started', () => {
+    lose();
+    expect(reloads()).toEqual([false]);
+    // The canvas fallback starts.
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS - 1);
+    expect(reloads()).toEqual([false]);
+    jest.advanceTimersByTime(1);
+    expect(reloads()).toEqual([false, true]);
+    expect(failures[1]).toMatchObject({
+      at: failures[0].at,
+      renderingEngineId: 'engine-1',
+      contextIndex: 2,
+    });
+    jest.advanceTimersByTime(10 * WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(failures).toHaveLength(2);
+  });
+
+  it('reports nothing again for a context that comes back while it is checked', () => {
+    const { canvas, openGLRenderWindow } = lose();
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    openGLRenderWindow.gl.isContextLost.mockReturnValue(false);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    jest.advanceTimersByTime(10 * WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(reloads()).toEqual([false]);
+  });
+
+  it('checks only once a wait for WebGL ends, as the browser restores no context before', () => {
+    lose();
+    startWebGLBlock(Date.now() + 60_000, 'cooldown');
+    jest.advanceTimersByTime(30_000);
+    expect(reloads()).toEqual([false]);
+    endWebGLBlock('cooldown');
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(reloads()).toEqual([false, true]);
   });
 });
 

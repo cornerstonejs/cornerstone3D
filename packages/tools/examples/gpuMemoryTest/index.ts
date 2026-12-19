@@ -980,8 +980,13 @@ async function finishContextLoss(): Promise<void> {
   loadCt().catch(() => undefined);
 
   await waitFor(() => failures.length > 0, 60_000);
+  /**
+   * A context lost with `loseContext()` comes back only through
+   * `restoreContext()`, so the failure is reported again with `mustReload`.
+   */
+  if (failures.length) await waitFor(() => failures.length > 1, 15_000);
 
-  const [failure] = failures;
+  const [failure, again] = failures;
 
   if (!failure) {
     setResult(
@@ -999,14 +1004,16 @@ async function finishContextLoss(): Promise<void> {
 
   const ok =
     failure.kind === 'contextLost' &&
-    failure.mustReload &&
+    !failure.mustReload &&
+    again?.mustReload === true &&
+    again.at === failure.at &&
     failure.suggestedBytes >= 128 * MEGABYTE &&
-    failures.length === 1;
+    failures.length === 2;
 
   setResult(
     'contextLoss',
     ok ? 'pass' : 'fail',
-    `${failures.length} failure(s): ${failure.kind} at ${formatBytes(failure.failedBytes)}, ${formatBytes(failure.suggestedBytes)} suggested, reload ${failure.mustReload ? 'required' : 'not required'}`
+    `${failures.length} report(s): ${failure.kind} at ${formatBytes(failure.failedBytes)}, ${formatBytes(failure.suggestedBytes)} suggested, reload ${again?.mustReload ? 'required once the context did not come back' : 'not required'}`
   );
   guidePopup('Step 4 done. Press "Reload", not "Reload with …".', 'Reload');
 }
@@ -1072,12 +1079,12 @@ function guidePopup(text: string, press?: string): void {
 function guideAfterRealFailure(
   failure: Types.EventTypes.GpuMemoryFailureEventDetail
 ): void {
-  if (failure.mustReload && isWebGLBlocked()) {
-    guidePopup(
-      'Step 6 done. Press nothing: the page reloads after the countdown. Then run step 7.'
-    );
-  } else if (failure.mustReload) {
+  if (failure.mustReload) {
     guidePopup('Step 6 done. Press "Reload", then run step 7.', 'Reload');
+  } else if (failure.kind === 'contextLost') {
+    guidePopup(
+      'Step 6 done. Press nothing: the views draw again when the context comes back, or the popup offers "Reload" once WebGL is available. Then run step 7.'
+    );
   } else {
     guidePopup('Step 6 done. Press "Dismiss", then run step 7.', 'Dismiss');
   }

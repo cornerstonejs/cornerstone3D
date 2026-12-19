@@ -7,10 +7,17 @@ import { coreLog } from '../../utilities/logger';
 import volumeTextureStore from '../../cache/volumeTextureStore';
 import { recheckCanvasCopy } from './copyWebGLCanvasToCanvas';
 import { clearLostContext, recordLostContext } from '../../init';
+import { isWebGLBlocked } from '../../utilities/webglAvailability';
+import {
+  forgetLostContext,
+  reportLostContextNotRestored,
+} from '../../utilities/gpuMemoryFailures';
 
 /**
  * Wait for recovery while the document is visible. Afterwards automatic
- * planar viewports on this engine use Canvas until WebGL is restored.
+ * planar viewports on this engine use Canvas until WebGL is restored. A
+ * context that is still lost this long after that, while WebGL is available
+ * to the site, did not come back.
  */
 export const WEBGL_CONTEXT_RESTORE_WAIT_MS = 2000;
 
@@ -127,6 +134,15 @@ export function releaseLostContextResources(
  * that draw through this context. A late restore clears the temporary
  * fallback once all affected contexts in this engine are back.
  *
+ * A context that does not come back: the browser can give it back while
+ * WebGL is available to the site, that is while no wait for WebGL runs
+ * (`isWebGLBlocked`). A context whose WebGL handle still says it is lost
+ * `WEBGL_CONTEXT_RESTORE_WAIT_MS` after the canvas fallback started, or
+ * after a wait for WebGL ended, with WebGL available the whole time, did not
+ * come back: a GPU memory failure that its loss reported is reported again
+ * with `mustReload: true` (`reportLostContextNotRestored`). A restore after
+ * that still rebuilds and draws.
+ *
  * @returns a function that removes the listeners
  */
 export function attachWebGLContextEvents(
@@ -145,13 +161,18 @@ export function attachWebGLContextEvents(
   const owner = canvas.ownerDocument ?? globalThis.document;
   let state: 'ready' | 'lost' | 'fallback' | 'restoring' = 'ready';
   let requested = false;
+  // This loss was found not to come back.
+  let unrestored = false;
   const hidden = () => owner?.visibilityState === 'hidden';
   let restoreTimer: ReturnType<typeof setTimeout> | undefined;
   let requestTimer: ReturnType<typeof setTimeout> | undefined;
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
   const stopRestoreTimer = () => {
     clearTimeout(requestTimer);
     clearTimeout(restoreTimer);
+    clearTimeout(checkTimer);
     restoreTimer = undefined;
+    checkTimer = undefined;
   };
 
   const waitForRestore = () => {
@@ -168,6 +189,26 @@ export function attachWebGLContextEvents(
       if (hidden()) return;
       state = 'fallback';
       recordLostContext(renderingEngineId, retry);
+      checkRecovery();
+    }, WEBGL_CONTEXT_RESTORE_WAIT_MS);
+  };
+
+  // The restore clock pauses while the page is hidden, as the wait above,
+  // and while a wait for WebGL runs, when the browser gives no context back.
+  const checkRecovery = () => {
+    const waiting = () =>
+      state === 'fallback' &&
+      !unrestored &&
+      !hidden() &&
+      !isWebGLBlocked() &&
+      !renderWindow.isDeleted();
+    if (!waiting() || checkTimer !== undefined) return;
+    checkTimer = setTimeout(() => {
+      checkTimer = undefined;
+      // A window without a live GL handle makes a new one at its next draw.
+      if (!waiting() || !renderWindow.getContext?.()?.isContextLost?.()) return;
+      unrestored = true;
+      reportLostContextNotRestored(renderingEngineId, contextIndex);
     }, WEBGL_CONTEXT_RESTORE_WAIT_MS);
   };
 
@@ -175,6 +216,7 @@ export function attachWebGLContextEvents(
     if (state === 'lost' || state === 'fallback') return;
     state = 'lost';
     requested = false;
+    unrestored = false;
     waitForRestore();
     log.warn(
       `CornerstoneRender: WebGL context lost (renderingEngine=${renderingEngineId}, context=${contextIndex})`
@@ -200,6 +242,7 @@ export function attachWebGLContextEvents(
     recheckCanvasCopy(canvas);
     state = 'ready';
     clearLostContext(renderingEngineId, retry);
+    forgetLostContext(renderingEngineId, contextIndex);
     triggerEvent(eventTarget, Events.WEBGL_CONTEXT_RESTORED, {
       renderingEngineId,
       contextIndex,
@@ -218,22 +261,37 @@ export function attachWebGLContextEvents(
       // A window without a live GL handle can recreate it on the next draw.
       state = 'ready';
       clearLostContext(renderingEngineId, retry);
+      forgetLostContext(renderingEngineId, contextIndex);
     }
   }
 
   const onVisibilityChange = () => {
     if (hidden()) stopRestoreTimer();
     else if (state === 'restoring') onRestored();
+    else if (state === 'fallback') checkRecovery();
     else waitForRestore();
   };
+  const onAvailabilityChanged = (event: Event) => {
+    if (!(event as CustomEvent<{ blocked: boolean }>).detail?.blocked)
+      checkRecovery();
+  };
   owner?.addEventListener('visibilitychange', onVisibilityChange);
+  eventTarget.addEventListener(
+    Events.WEBGL_AVAILABILITY_CHANGED,
+    onAvailabilityChanged
+  );
   canvas.addEventListener('webglcontextlost', onLost);
   canvas.addEventListener('webglcontextrestored', onRestored);
 
   return () => {
     stopRestoreTimer();
     owner?.removeEventListener('visibilitychange', onVisibilityChange);
+    eventTarget.removeEventListener(
+      Events.WEBGL_AVAILABILITY_CHANGED,
+      onAvailabilityChanged
+    );
     clearLostContext(renderingEngineId, retry);
+    forgetLostContext(renderingEngineId, contextIndex);
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
   };

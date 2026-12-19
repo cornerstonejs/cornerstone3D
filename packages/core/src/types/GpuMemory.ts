@@ -22,8 +22,9 @@ type WebGLBlockReason = 'chrome' | 'cooldown' | 'calibration';
  * How a GPU memory failure showed. All of them happen during a large
  * allocation:
  *
- * - `contextLost`: the WebGL context was lost. The page must reload once
- *   WebGL is available again.
+ * - `contextLost`: the WebGL context was lost. Cornerstone3D draws with it
+ *   again when the browser gives it back. A context that does not come back
+ *   reports the failure again with `mustReload`.
  * - `crash`: the tab stopped during the allocation, and the next start found
  *   its pending record.
  * - `outOfMemory`: `getError()` reported `OUT_OF_MEMORY`, and the context
@@ -176,7 +177,17 @@ type GpuMemoryFailureEventDetail = GpuMemoryFailure & {
   /** The limit to offer the user. Cornerstone3D does not apply it. */
   suggestedBytes: number;
   canCalibrate: boolean;
-  /** True when the page must reload once WebGL is available again. */
+  /**
+   * True when the page must reload to draw with WebGL again: a lost context
+   * did not come back. False when a failure is reported, while the context
+   * can still come back by itself or through `retryGpu()`. A lost context
+   * did not come back when it is still lost two seconds after WebGL became
+   * available to the site again, with no wait for WebGL in between: two
+   * seconds after automatic planar views moved to the CPU, which they do two
+   * seconds after the loss, or two seconds after a wait for WebGL ended.
+   * `GPU_MEMORY_FAILURE` then fires again for the same failure with this
+   * true.
+   */
   mustReload: boolean;
   noGpuSizeWorks: boolean;
   webglBlockedUntil?: number;

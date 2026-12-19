@@ -3335,6 +3335,17 @@ allows the engine to draw with WebGL again. Other engines remain independent.
 An explicit CPU preference still applies. Use `retryGpu()` to request a
 fresh attempt after correcting a device or memory problem.
 
+A context lost during a large upload fires `GPU_MEMORY_FAILURE` with
+`mustReload: false`, because the context can still come back by itself or
+through `retryGpu()`. A context that is still lost two seconds after the
+planar layers switched to Canvas (which they do two seconds after the
+loss), or two seconds after a wait for WebGL ended, with WebGL available
+the whole time, did not come back: the same failure fires again with
+`mustReload: true`, and
+`getLastGpuMemoryFailure()` returns it. Reload the page then to draw with
+WebGL there again. In 5.x every lost context reported `mustReload: true`,
+since a restored context did not draw.
+
 Read `getGpuMemoryStatus()` from `@cornerstonejs/core` for a status display.
 `webglBlocked`, `webglBlockReason` and `webglBlockedUntil` describe a
 temporary block. Use `whenWebGLAvailable()` to wait for the next retry.

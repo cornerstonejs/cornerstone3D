@@ -112,9 +112,11 @@ Related documents:
   blocks WebGL for the site, and, in a browser that does not block, for two
   minutes after a second failure within two minutes. The images on screen
   stay, and loading goes on. When the wait ends, every tab learns it and its
-  views draw again. A page that lost its context must reload to draw: the
-  viewer states that (`mustReload`), and the application reloads the page
-  then. The viewer never reloads a page.
+  views draw again. A page whose lost context comes back draws with it
+  again. A page whose lost context does not come back must reload to draw
+  with WebGL: the viewer states that (`mustReload`) once WebGL is available
+  and the context stayed lost, and the application reloads the page then.
+  The viewer never reloads a page.
 - **GPULIM-U-18** While WebGL waits, a page keeps GPU rendering. It does not
   switch to CPU rendering by itself. A wait has an end: when the device still
   has no WebGL after it, the page uses CPU rendering, as a page that starts
