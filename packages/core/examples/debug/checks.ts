@@ -502,6 +502,7 @@ export const CHECKS: Check[] = [
     estimateMs: 45000,
     timeoutMs: 300000,
     notOnPhones: true,
+    deviceLimitOnStop: true,
     run: scenarioCheck('tmtv'),
   },
   {
@@ -520,6 +521,7 @@ export const CHECKS: Check[] = [
     estimateMs: 120000,
     timeoutMs: 900000,
     heavy: true,
+    deviceLimitOnStop: true,
     run: scenarioCheck('thinCtMpr'),
   },
   {

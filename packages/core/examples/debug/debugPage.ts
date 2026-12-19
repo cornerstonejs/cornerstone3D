@@ -3,8 +3,8 @@
  * nothing; a live list shows each check; the end is a Markdown report to
  * copy, download or share. Every result is stored as it comes, so a reload
  * of the tab (a phone out of memory) names the check that was running, a
- * limit of the device during the heavy test, and after a tap goes on with
- * the next one.
+ * limit of the device during a test of a large series (the heavy test,
+ * TMTV), and after a tap goes on with the next one.
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
 import {
@@ -24,7 +24,7 @@ import {
   checksOf,
 } from './checks';
 import { setCpuAsked, setScenarioRunId } from './cornerstoneChecks';
-import { stoppedHeavyOutcome } from './deviceLimits';
+import { deviceLimitOutcome } from './deviceLimits';
 import { releaseProbeGl } from './gl';
 import { buildMarkdown, counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
@@ -830,10 +830,11 @@ export async function runDebugPage(): Promise<void> {
         stopped?.timeoutMs ?? 0
       );
 
-      // A stop during the heavy test is most likely the browser's memory
-      // limit; during any other check it is a failure.
-      record.results[current.id] = stopped?.heavy
-        ? { id: current.id, ms, ...stoppedHeavyOutcome(stopped, record) }
+      // A stop during a check of a large series (the heavy test, TMTV) is
+      // most likely the browser's memory limit; during any other check it is
+      // a failure.
+      record.results[current.id] = stopped?.deviceLimitOnStop
+        ? { id: current.id, ms, ...deviceLimitOutcome(stopped, record) }
         : {
             id: current.id,
             status: 'failed',
@@ -856,7 +857,7 @@ export async function runDebugPage(): Promise<void> {
     resumeNote.hidden = false;
     resumeNote.textContent = !stopped
       ? 'The page reloaded during the run.'
-      : stopped.heavy
+      : stopped.deviceLimitOnStop
         ? `The page reloaded while "${stopped.title}" was running: the browser most likely stopped the tab at its memory limit. The report shows it under device limits.`
         : `The page reloaded while "${stopped.title}" was running, so that check counts as failed.`;
 

@@ -5,8 +5,8 @@
 
 /**
  * How a check ended. A check that waits or runs has no result yet. `limit`:
- * the browser stopped the tab during a heavy test, a limit of the device
- * rather than a failure.
+ * the browser stopped the tab during a check that holds a large series, a
+ * limit of the device rather than a failure.
  */
 export type CheckStatus = 'passed' | 'warning' | 'failed' | 'skipped' | 'limit';
 
@@ -79,6 +79,11 @@ export type Check = {
   heavy?: boolean;
   /** Neither run nor listed on a phone. */
   notOnPhones?: boolean;
+  /**
+   * Holds a large series: a stop of the tab during it is reported as a limit
+   * of the device, not as a failure.
+   */
+  deviceLimitOnStop?: boolean;
   /** Runs even when the time is up, as the last word of the report. */
   always?: boolean;
   run: (context: CheckContext) => Promise<CheckOutcome>;

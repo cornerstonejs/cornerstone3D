@@ -1,10 +1,10 @@
 /**
- * A heavy test that the browser stopped. A phone's browser ends a tab that
- * takes more memory than it allows and loads the page again; during the
- * heavy test, which holds a large series of decoded images, that is most
- * likely what happened. The report then shows a limit of the device, with
- * how far the load got as the test's frame last marked it, rather than a
- * failure of Cornerstone.
+ * A test of a large series that the browser stopped. A phone's browser ends
+ * a tab that takes more memory than it allows and loads the page again;
+ * during a test that holds a large series of decoded images (the heavy test,
+ * TMTV), that is most likely what happened. The report then shows a limit
+ * of the device, with how far the load got as the test's frame last marked
+ * it, rather than a failure of Cornerstone.
  */
 import { getActive, setActive } from '../renderingCheck/protocol';
 import {
@@ -19,11 +19,11 @@ import type { Check, CheckOutcome, Row, RunRecord } from './types';
 import { megabytes } from './util';
 
 /**
- * The outcome of a heavy check whose tab the browser stopped, with the mark
- * of its scenario. The mark survives the stop; it is removed once read, as
- * the frame that wrote it is gone.
+ * The outcome of a check of a large series whose tab the browser stopped,
+ * with the mark of its scenario. The mark survives the stop; it is removed
+ * once read, as the frame that wrote it is gone.
  */
-export function stoppedHeavyOutcome(
+export function deviceLimitOutcome(
   check: Check,
   record: RunRecord
 ): CheckOutcome {
@@ -40,9 +40,11 @@ export function stoppedHeavyOutcome(
     setActive(undefined);
   }
 
-  const seriesWords = scenario
-    ? `a series of about ${voxelMemoryOf(scenario)} MB of decoded images`
-    : 'a large series';
+  const seriesWords = !scenario
+    ? 'a large series'
+    : scenario.series.length > 1
+      ? `${scenario.series.length} series of about ${voxelMemoryOf(scenario)} MB of decoded images in all`
+      : `a series of about ${voxelMemoryOf(scenario)} MB of decoded images`;
   const browser = record.results['device.browser']?.facts ?? {};
   const progress = mark
     ? `${markWords(mark)}, ${duration(mark.heartbeatAt - mark.startedAt)} after the test started`
@@ -57,7 +59,7 @@ export function stoppedHeavyOutcome(
       ? [
           {
             name: 'Series',
-            value: `${scenario.series.map((key) => SERIES[key].label).join(', ')}: about ${voxelMemoryOf(scenario)} MB in memory, ${downloadOf(scenario)} MB to download`,
+            value: `${scenario.series.map((key) => SERIES[key].label).join('; ')}: about ${voxelMemoryOf(scenario)} MB in memory, ${downloadOf(scenario)} MB to download`,
           },
         ]
       : []),
