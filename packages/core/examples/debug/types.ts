@@ -1,0 +1,103 @@
+/**
+ * The records of the debug page. A run is stored as JSON after every check,
+ * so a reload of the tab loses at most the check that was running.
+ */
+
+/** How a check ended. A check that waits or runs has no result yet. */
+export type CheckStatus = 'passed' | 'warning' | 'failed' | 'skipped';
+
+/** What the live list shows for a check. */
+export type ListStatus = CheckStatus | 'waiting' | 'running';
+
+/**
+ * One line of a table in the report: a flag, whether it holds (true, false,
+ * or nothing to judge), and its value.
+ */
+export type Row = {
+  name: string;
+  ok?: boolean;
+  value?: string | number | boolean;
+};
+
+/** A table of the report. Long tables fold away in the Markdown. */
+export type Table = {
+  title: string;
+  /** The column names; the default is flag, ✓/✗, value. */
+  header?: string[];
+  rows: Row[] | Array<Array<string | number>>;
+  /** Shown folded in the Markdown, for long lists such as extensions. */
+  fold?: boolean;
+};
+
+export type CheckResult = {
+  id: string;
+  status: CheckStatus;
+  /** A few words for the live list. */
+  summary: string;
+  /** The time the check took. */
+  ms: number;
+  rows?: Row[];
+  tables?: Table[];
+  /** What a reader must see first: each goes to the report's summary. */
+  warnings?: string[];
+  notes?: string[];
+  /** The tab was hidden during the check: its times do not count. */
+  wasHidden?: boolean;
+  /** Raw values that the report reads, such as the GPU name. */
+  facts?: Record<string, unknown>;
+};
+
+/** What a check gets while it runs. */
+export type CheckContext = {
+  options: RunOptions;
+  /** Results of earlier checks of this run, by id. */
+  results: Record<string, CheckResult>;
+  /** Shows a word of progress in the live list. */
+  progress: (text: string) => void;
+  /** The time left for this check before it is stopped, in ms. */
+  timeLeft: () => number;
+  /** The element where a check may show what it draws. */
+  stage: HTMLElement;
+};
+
+/** What a check returns; the runner adds the id and the time. */
+export type CheckOutcome = Omit<CheckResult, 'id' | 'ms'>;
+
+export type Check = {
+  id: string;
+  group: string;
+  title: string;
+  /** About how long the check takes on a mid-range phone, in ms. */
+  estimateMs: number;
+  /** The check is stopped after this, in ms. */
+  timeoutMs: number;
+  /** Runs only when the heavy tests are ticked. */
+  heavy?: boolean;
+  /** Runs even when the time is up, as the last word of the report. */
+  always?: boolean;
+  run: (context: CheckContext) => Promise<CheckOutcome>;
+};
+
+export type RunOptions = {
+  /** The heavy tests (the 2,464-slice CT) were ticked. */
+  heavy: boolean;
+};
+
+export type RunRecord = {
+  kind: 'cornerstone-debug-run';
+  schema: 1;
+  runId: string;
+  startedAt: string;
+  options: RunOptions;
+  results: Record<string, CheckResult>;
+  /** The check that runs now, written before it starts. */
+  current?: { id: string; startedAt: string };
+  /** The time spent in checks, for the time budget. */
+  spentMs: number;
+  /** Reloads of the page during the run. */
+  reloads: number;
+  /** The checks that stopped because the page reloaded. */
+  interrupted: string[];
+  wakeLock?: string;
+  finishedAt?: string;
+};

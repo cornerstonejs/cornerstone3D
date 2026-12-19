@@ -1,0 +1,492 @@
+/**
+ * The facts of WebGL: the contexts, the GPU name, every limit, the shader
+ * precisions and every extension, each one asked for with `getExtension`
+ * and marked loaded or not.
+ */
+import type { Gl } from './gl';
+import { createGl, probeGl, releaseGl } from './gl';
+import type { CheckOutcome, Row, Table } from './types';
+import { errorText, yesNo } from './util';
+
+const SOFTWARE_RENDERER =
+  /swiftshader|llvmpipe|softpipe|software|microsoft basic render/i;
+
+type Names = { vendor?: string; renderer?: string; unmasked?: string };
+
+function gpuNames(gl: Gl | WebGLRenderingContext): Names {
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+
+  return {
+    vendor: gl.getParameter(gl.VENDOR),
+    renderer: gl.getParameter(gl.RENDERER),
+    unmasked: debug
+      ? `${gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)} (${gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)})`
+      : undefined,
+  };
+}
+
+/** The contexts this browser gives and the GPU behind them. */
+export async function checkWebGlContexts(): Promise<CheckOutcome> {
+  const rows: Row[] = [];
+  const probe = createGl(4, 4);
+
+  if (!probe) {
+    let webgl1 = false;
+
+    try {
+      const gl = document.createElement('canvas').getContext('webgl');
+      webgl1 = !!gl;
+      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch {
+      webgl1 = false;
+    }
+
+    return {
+      status: 'failed',
+      summary: 'no WebGL2: Cornerstone draws on the CPU',
+      rows: [
+        { name: 'WebGL2', ok: false, value: 'not available' },
+        { name: 'WebGL 1', ok: webgl1, value: yesNo(webgl1) },
+      ],
+      warnings: [
+        'WebGL2 is not available: Cornerstone draws every viewport on the CPU, and 3D viewports do not draw.',
+      ],
+      facts: { webgl2: false },
+    };
+  }
+
+  const { gl } = probe;
+  const names = gpuNames(gl);
+  const attributes = gl.getContextAttributes();
+  const software = SOFTWARE_RENDERER.test(
+    `${names.unmasked ?? ''} ${names.renderer ?? ''}`
+  );
+
+  rows.push(
+    { name: 'WebGL2', ok: true, value: gl.getParameter(gl.VERSION) },
+    {
+      name: 'Shading language',
+      value: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+    },
+    { name: 'Vendor', value: names.vendor },
+    { name: 'Renderer', value: names.renderer },
+    {
+      name: 'GPU (unmasked)',
+      ok: !!names.unmasked,
+      value: names.unmasked ?? 'hidden by this browser',
+    },
+    {
+      name: 'Software rasterizer',
+      ok: !software,
+      value: software ? 'yes: drawing is slow' : 'no',
+    },
+    {
+      name: 'Context attributes',
+      value: Object.entries(attributes ?? {})
+        .map(([key, value]) => `${key} ${value}`)
+        .join(', '),
+    }
+  );
+
+  // A browser that gives no context with this flag would draw in software.
+  let caveat: string;
+
+  try {
+    const strict = document
+      .createElement('canvas')
+      .getContext('webgl2', { failIfMajorPerformanceCaveat: true });
+    caveat = strict ? 'no' : 'yes: the browser says this GPU is slow';
+    strict?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch (error) {
+    caveat = errorText(error);
+  }
+
+  rows.push({
+    name: 'Major performance caveat',
+    ok: caveat === 'no',
+    value: caveat,
+  });
+
+  let highPerformance = 'not tried';
+
+  try {
+    const fast = createGl(4, 4, { powerPreference: 'high-performance' });
+
+    if (fast) {
+      const fastNames = gpuNames(fast.gl);
+      highPerformance =
+        fastNames.unmasked && fastNames.unmasked !== names.unmasked
+          ? `another GPU: ${fastNames.unmasked}`
+          : 'the same GPU';
+      releaseGl(fast.gl);
+    }
+  } catch (error) {
+    highPerformance = errorText(error);
+  }
+
+  rows.push({ name: 'High-performance context', value: highPerformance });
+
+  let wideColour = 'no';
+
+  try {
+    const colourGl = gl as Gl & { drawingBufferColorSpace?: string };
+
+    if ('drawingBufferColorSpace' in colourGl) {
+      colourGl.drawingBufferColorSpace = 'display-p3';
+      wideColour =
+        colourGl.drawingBufferColorSpace === 'display-p3' ? 'yes' : 'no';
+      colourGl.drawingBufferColorSpace = 'srgb';
+    }
+  } catch {
+    wideColour = 'no';
+  }
+
+  rows.push({ name: 'Display P3 drawing buffer', value: wideColour });
+
+  let webgl1 = 'no';
+
+  try {
+    const gl1 = document.createElement('canvas').getContext('webgl');
+
+    if (gl1) {
+      webgl1 = gl1.getParameter(gl1.VERSION);
+      gl1.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch (error) {
+    webgl1 = errorText(error);
+  }
+
+  rows.push({ name: 'WebGL 1', ok: webgl1 !== 'no', value: webgl1 });
+  releaseGl(gl);
+
+  const warnings = software
+    ? [
+        `WebGL runs on a software rasterizer (${names.unmasked ?? names.renderer}): Cornerstone draws, but slowly.`,
+      ]
+    : [];
+
+  return {
+    status: software ? 'warning' : 'passed',
+    summary: names.unmasked ?? names.renderer ?? 'WebGL2',
+    rows,
+    warnings,
+    facts: {
+      webgl2: true,
+      renderer: names.renderer,
+      unmasked: names.unmasked,
+      software,
+    },
+  };
+}
+
+/** Every limit of a WebGL2 context. */
+const LIMITS = [
+  'MAX_TEXTURE_SIZE',
+  'MAX_3D_TEXTURE_SIZE',
+  'MAX_ARRAY_TEXTURE_LAYERS',
+  'MAX_CUBE_MAP_TEXTURE_SIZE',
+  'MAX_RENDERBUFFER_SIZE',
+  'MAX_VIEWPORT_DIMS',
+  'MAX_TEXTURE_IMAGE_UNITS',
+  'MAX_VERTEX_TEXTURE_IMAGE_UNITS',
+  'MAX_COMBINED_TEXTURE_IMAGE_UNITS',
+  'MAX_VERTEX_ATTRIBS',
+  'MAX_VERTEX_UNIFORM_VECTORS',
+  'MAX_FRAGMENT_UNIFORM_VECTORS',
+  'MAX_VARYING_VECTORS',
+  'MAX_VERTEX_UNIFORM_COMPONENTS',
+  'MAX_FRAGMENT_UNIFORM_COMPONENTS',
+  'MAX_VERTEX_OUTPUT_COMPONENTS',
+  'MAX_FRAGMENT_INPUT_COMPONENTS',
+  'MAX_VARYING_COMPONENTS',
+  'MAX_UNIFORM_BUFFER_BINDINGS',
+  'MAX_UNIFORM_BLOCK_SIZE',
+  'MAX_VERTEX_UNIFORM_BLOCKS',
+  'MAX_FRAGMENT_UNIFORM_BLOCKS',
+  'MAX_COMBINED_UNIFORM_BLOCKS',
+  'MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS',
+  'MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS',
+  'UNIFORM_BUFFER_OFFSET_ALIGNMENT',
+  'MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS',
+  'MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS',
+  'MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS',
+  'MAX_SAMPLES',
+  'MAX_DRAW_BUFFERS',
+  'MAX_COLOR_ATTACHMENTS',
+  'MAX_ELEMENTS_INDICES',
+  'MAX_ELEMENTS_VERTICES',
+  'MAX_ELEMENT_INDEX',
+  'MAX_SERVER_WAIT_TIMEOUT',
+  'MAX_TEXTURE_LOD_BIAS',
+  'MIN_PROGRAM_TEXEL_OFFSET',
+  'MAX_PROGRAM_TEXEL_OFFSET',
+  'ALIASED_LINE_WIDTH_RANGE',
+  'ALIASED_POINT_SIZE_RANGE',
+  'SUBPIXEL_BITS',
+  'SAMPLES',
+  'RED_BITS',
+  'GREEN_BITS',
+  'BLUE_BITS',
+  'ALPHA_BITS',
+  'DEPTH_BITS',
+  'STENCIL_BITS',
+  'IMPLEMENTATION_COLOR_READ_FORMAT',
+  'IMPLEMENTATION_COLOR_READ_TYPE',
+] as const;
+
+function format(value: unknown): string {
+  if (value === null || value === undefined) {
+    return 'unknown';
+  }
+
+  if (ArrayBuffer.isView(value)) {
+    return Array.from(value as unknown as ArrayLike<number>).join(' x ');
+  }
+
+  return String(value);
+}
+
+/** Every limit of WebGL2, and the anisotropy and wait limits of extensions. */
+export async function checkWebGlLimits(): Promise<CheckOutcome> {
+  const probe = probeGl();
+
+  if (!probe) {
+    return { status: 'skipped', summary: 'no WebGL2' };
+  }
+
+  const { gl } = probe;
+  const values: Array<[string, string]> = LIMITS.map((name) => {
+    const pname = (gl as unknown as Record<string, number>)[name];
+
+    try {
+      return [name, format(gl.getParameter(pname))];
+    } catch (error) {
+      return [name, errorText(error)];
+    }
+  });
+  const anisotropic =
+    gl.getExtension('EXT_texture_filter_anisotropic') ??
+    gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+
+  if (anisotropic) {
+    values.push([
+      'MAX_TEXTURE_MAX_ANISOTROPY_EXT',
+      format(gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)),
+    ]);
+  }
+
+  values.push([
+    'MAX_CLIENT_WAIT_TIMEOUT_WEBGL',
+    format(gl.getParameter(gl.MAX_CLIENT_WAIT_TIMEOUT_WEBGL)),
+  ]);
+
+  const byName = Object.fromEntries(values);
+  const texture = Number(byName.MAX_TEXTURE_SIZE);
+  const texture3d = Number(byName.MAX_3D_TEXTURE_SIZE);
+  const warnings: string[] = [];
+
+  if (texture3d && texture3d < 2048) {
+    warnings.push(
+      `3D textures hold at most ${texture3d} slices a side: a larger volume is drawn reduced or from 2D textures.`
+    );
+  }
+
+  if (texture && texture < 8192) {
+    warnings.push(
+      `2D textures hold at most ${texture} pixels a side: large images are drawn reduced.`
+    );
+  }
+
+  const tables: Table[] = [
+    {
+      title: `WebGL2 limits (${values.length})`,
+      header: ['Limit', 'Value'],
+      rows: values.map(([name, value]) => [name, value]),
+      fold: true,
+    },
+  ];
+
+  return {
+    status: warnings.length ? 'warning' : 'passed',
+    summary: `texture ${texture}, 3D texture ${texture3d}, layers ${byName.MAX_ARRAY_TEXTURE_LAYERS}, samples ${byName.MAX_SAMPLES}`,
+    rows: [
+      { name: 'MAX_TEXTURE_SIZE', value: byName.MAX_TEXTURE_SIZE },
+      { name: 'MAX_3D_TEXTURE_SIZE', value: byName.MAX_3D_TEXTURE_SIZE },
+      {
+        name: 'MAX_ARRAY_TEXTURE_LAYERS',
+        value: byName.MAX_ARRAY_TEXTURE_LAYERS,
+      },
+      { name: 'MAX_RENDERBUFFER_SIZE', value: byName.MAX_RENDERBUFFER_SIZE },
+      { name: 'MAX_VIEWPORT_DIMS', value: byName.MAX_VIEWPORT_DIMS },
+      {
+        name: 'MAX_TEXTURE_IMAGE_UNITS',
+        value: byName.MAX_TEXTURE_IMAGE_UNITS,
+      },
+    ],
+    tables,
+    warnings,
+    facts: {
+      maxTextureSize: texture,
+      max3DTextureSize: texture3d,
+      limits: byName,
+    },
+  };
+}
+
+/** The range and precision of each shader float and int type. */
+export async function checkShaderPrecision(): Promise<CheckOutcome> {
+  const probe = probeGl();
+
+  if (!probe) {
+    return { status: 'skipped', summary: 'no WebGL2' };
+  }
+
+  const { gl } = probe;
+  const rows: Array<Array<string | number>> = [];
+  let fragmentHigh = 0;
+
+  for (const [shaderName, shader] of [
+    ['vertex', gl.VERTEX_SHADER],
+    ['fragment', gl.FRAGMENT_SHADER],
+  ] as const) {
+    for (const [typeName, type] of [
+      ['high float', gl.HIGH_FLOAT],
+      ['medium float', gl.MEDIUM_FLOAT],
+      ['low float', gl.LOW_FLOAT],
+      ['high int', gl.HIGH_INT],
+      ['medium int', gl.MEDIUM_INT],
+      ['low int', gl.LOW_INT],
+    ] as const) {
+      const value = gl.getShaderPrecisionFormat(shader, type);
+
+      if (shader === gl.FRAGMENT_SHADER && type === gl.HIGH_FLOAT) {
+        fragmentHigh = value?.precision ?? 0;
+      }
+
+      rows.push([
+        `${shaderName} ${typeName}`,
+        value ? `2^-${value.rangeMin} to 2^${value.rangeMax}` : 'unknown',
+        value?.precision ?? 'unknown',
+      ]);
+    }
+  }
+
+  return {
+    status: fragmentHigh >= 23 ? 'passed' : 'warning',
+    summary: `fragment highp ${fragmentHigh} bits`,
+    tables: [
+      {
+        title: 'Shader precision (as the driver reports it)',
+        header: ['Type', 'Range', 'Precision bits'],
+        rows,
+      },
+    ],
+    warnings:
+      fragmentHigh >= 23
+        ? []
+        : [
+            `The fragment shader's highp float has ${fragmentHigh} bits: 16-bit data loses precision.`,
+          ],
+    facts: { fragmentHighPrecision: fragmentHigh },
+  };
+}
+
+/** The extensions Cornerstone or vtk.js reads, named first in the report. */
+const NOTABLE_EXTENSIONS = [
+  'EXT_color_buffer_float',
+  'EXT_color_buffer_half_float',
+  'EXT_float_blend',
+  'EXT_texture_norm16',
+  'OES_texture_float_linear',
+  'EXT_texture_filter_anisotropic',
+  'WEBGL_debug_renderer_info',
+  'WEBGL_lose_context',
+  'EXT_disjoint_timer_query_webgl2',
+  'KHR_parallel_shader_compile',
+];
+
+function extensionRows(gl: Gl | WebGLRenderingContext) {
+  const supported = gl.getSupportedExtensions() ?? [];
+
+  return supported.sort().map((name) => {
+    let loaded = false;
+
+    try {
+      loaded = gl.getExtension(name) !== null;
+    } catch {
+      loaded = false;
+    }
+
+    return { name, loaded };
+  });
+}
+
+/** Every extension, asked for: the list says what loads, not what is named. */
+export async function checkExtensions(): Promise<CheckOutcome> {
+  const probe = probeGl();
+
+  if (!probe) {
+    return { status: 'skipped', summary: 'no WebGL2' };
+  }
+
+  const webgl2 = extensionRows(probe.gl);
+
+  let webgl1: Array<{ name: string; loaded: boolean }> = [];
+
+  try {
+    const gl1 = document.createElement('canvas').getContext('webgl');
+
+    if (gl1) {
+      webgl1 = extensionRows(gl1);
+      gl1.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    webgl1 = [];
+  }
+
+  const loaded = new Set(
+    webgl2.filter((entry) => entry.loaded).map((entry) => entry.name)
+  );
+  const rows: Row[] = NOTABLE_EXTENSIONS.map((name) => ({
+    name,
+    ok: loaded.has(name),
+    value: loaded.has(name)
+      ? 'loaded'
+      : webgl2.some((entry) => entry.name === name)
+        ? 'named but did not load'
+        : 'not available',
+  }));
+  const namedNotLoaded = webgl2.filter((entry) => !entry.loaded);
+  const tables: Table[] = [
+    {
+      title: `WebGL2 extensions (${webgl2.length} named, ${loaded.size} loaded)`,
+      header: ['Extension', 'Loaded'],
+      rows: webgl2.map((entry) => [entry.name, entry.loaded ? '✓' : '✗']),
+      fold: true,
+    },
+  ];
+
+  if (webgl1.length) {
+    tables.push({
+      title: `WebGL 1 extensions (${webgl1.length} named, ${webgl1.filter((entry) => entry.loaded).length} loaded)`,
+      header: ['Extension', 'Loaded'],
+      rows: webgl1.map((entry) => [entry.name, entry.loaded ? '✓' : '✗']),
+      fold: true,
+    });
+  }
+
+  const warnings = namedNotLoaded.length
+    ? [
+        `${namedNotLoaded.length} WebGL2 extensions are named but do not load: ${namedNotLoaded.map((entry) => entry.name).join(', ')}.`,
+      ]
+    : [];
+
+  return {
+    status: namedNotLoaded.length ? 'warning' : 'passed',
+    summary: `${loaded.size} of ${webgl2.length} WebGL2 extensions load`,
+    rows,
+    tables,
+    warnings,
+    facts: { extensions: [...loaded] },
+  };
+}
