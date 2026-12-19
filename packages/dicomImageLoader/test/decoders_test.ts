@@ -28,6 +28,18 @@ const transferSyntaxes = {
   '1.2.840.10008.1.2.2': 'BigEndianExplicitTransferSyntax',
 
   '1.2.840.10008.1.2.4.57': 'JPEGProcess14TransferSyntax',
+  // .70 was pending once: exactly one sample was wrong, the last, decoding as
+  // -1024 instead of -3024, because jpeg-lossless-decoder-js 2.1.2 read the
+  // 0xFF introducing EOI as entropy coded data whenever the final Huffman
+  // code ended on a byte boundary - which is what DCMTK writes for a frame
+  // ending in a run of one value. The fix reaches this repository under a
+  // different name rather than through a version bump: the original package,
+  // rii-mango/jpeg-lossless-decoder-js, last published 2.1.2 in April 2024,
+  // and npm still gives that version as latest. The fix lives in the fork
+  // cornerstonejs/JPEGLosslessDecoderJS, published as
+  // @cornerstonejs/jpeg-lossless-decoder-js, which is what
+  // packages/dicomImageLoader now depends on. Upgrading the unscoped package
+  // would find nothing; the dependency had to be swapped.
   '1.2.840.10008.1.2.4.70': 'JPEGProcess14SV1TransferSyntax',
   '1.2.840.10008.1.2.4.80': 'JPEGLSLosslessTransferSyntax',
 
@@ -37,39 +49,11 @@ const transferSyntaxes = {
 
   '1.2.840.10008.1.2.1.98':
     'EncapsulatedUncompressedExplicitVRLittleEndianTransferSyntax',
+  // The whole data set is deflated; the Part 10 reader of the metadata
+  // package inflates it before the frame reaches the decoder.
+  '1.2.840.10008.1.2.1.99': 'DeflatedExplicitVRLittleEndianTransferSyntax',
   '1.2.840.10008.1.2.8.1': 'DeflatedImageFrameCompressionTransferSyntax',
   '1.2.840.10008.1.2.4.110': 'JPEGXLLosslessTransferSyntax',
-};
-
-/**
- * Syntaxes with a fixture but a pre-existing failure, reported as pending so
- * they stay visible rather than being quietly dropped from the list. It is not
- * related to the syntaxes added alongside this suite being enabled.
- *
- * 1.2.840.10008.1.2.4.70 used to sit here: exactly one sample was wrong, the
- * last, decoding as -1024 instead of -3024, because jpeg-lossless-decoder-js
- * 2.1.2 read the 0xFF introducing EOI as entropy coded data whenever the final
- * Huffman code ended on a byte boundary - which is what DCMTK writes for a
- * frame ending in a run of one value.
- *
- * The fix reaches this repository under a different name rather than through a
- * version bump, which is the part worth knowing. The original package,
- * rii-mango/jpeg-lossless-decoder-js, last published 2.1.2 in April 2024, and
- * npm still gives that version as latest. The fix lives in the fork
- * cornerstonejs/JPEGLosslessDecoderJS, published as
- * @cornerstonejs/jpeg-lossless-decoder-js, which is what
- * packages/dicomImageLoader now depends on. Upgrading the unscoped package
- * would find nothing; the dependency had to be swapped.
- */
-const pendingTransferSyntaxes = {
-  '1.2.840.10008.1.2.1.99': [
-    'DeflatedExplicitVRLittleEndianTransferSyntax',
-    // The whole data set is deflated, and dataSetCacheManager inflates it via
-    // parseDicomWithInflater - but the naturalized path hands the raw
-    // ArrayBuffer to addDicomPart10Instance, which cannot parse it, so nothing
-    // reaches NATURALIZED. Passes through the legacy metadata provider.
-    'addDicomPart10Instance does not inflate a deflated data set',
-  ],
 };
 
 /**
@@ -209,14 +193,6 @@ describe('Test lossless TransferSyntaxes decoding', function () {
             `expected ${uncompressedSamples[firstDifference]}`
         );
       }
-    });
-  });
-
-  Object.keys(pendingTransferSyntaxes).forEach((transferSyntaxUid) => {
-    const [name, reason] = pendingTransferSyntaxes[transferSyntaxUid];
-
-    it(`should properly decode ${name}`, function () {
-      pending(reason);
     });
   });
 });
