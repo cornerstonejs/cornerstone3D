@@ -32,6 +32,8 @@ button.dbg-start { display: block; width: 100%; max-width: 640px; font-size: 18p
 .dbg-pane { position: relative; width: min(220px, calc(50vw - 28px)); aspect-ratio: 1; background: #000; overflow: hidden; }
 .dbg-pane-label { position: absolute; top: 4px; left: 6px; color: #fff; font-size: 12px; text-shadow: 0 0 3px #000; pointer-events: none; }
 .dbg-frame { width: 100%; height: min(380px, 42vh); border: 1px solid #d5dbe1; border-radius: 4px; }
+.dbg-frame-box { overflow: hidden; border: 1px solid #d5dbe1; border-radius: 4px; }
+.dbg-frame.dbg-frame-tab { border: none; border-radius: 0; transform-origin: 0 0; }
 .dbg-stage-box { position: sticky; bottom: 0; z-index: 2; background: #fff; box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.12); }
 .dbg-stage:empty { display: none; }
 .dbg-now { margin: 0 0 6px; font-size: 14px; color: #123f8c; overflow-wrap: anywhere; }

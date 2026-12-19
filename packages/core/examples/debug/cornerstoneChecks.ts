@@ -2,8 +2,8 @@
  * Cornerstone itself: what `init()` found and chose, the draw self-test, and
  * real draws of synthetic data, each checked against the picture computed on
  * the CPU from the same voxels (the rendering check's picture check). The
- * rendering check's light scenarios run in a frame of this page, so their
- * memory goes when the frame goes.
+ * rendering check's scenarios run in a frame of this page, so their memory
+ * goes when the frame goes.
  */
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
@@ -1367,6 +1367,40 @@ export function markWords(mark: ActiveScenario): string {
     .join(', ');
 }
 
+/**
+ * The window in which CI runs the check page's tests. A layout of several
+ * rows (TMTV) runs in a frame of this size, shown scaled down: in the
+ * panel's frame its panes are too small for the picture check of a
+ * whole-body CT, whose verdicts then change with a few pixels of width.
+ */
+const TAB_WIDTH = 1280;
+const TAB_HEIGHT = 800;
+
+/** Shows the frame at the size of that window, in a box of its scaled size. */
+function showInTabSize(frame: HTMLIFrameElement, stage: HTMLElement): void {
+  const box = document.createElement('div');
+
+  frame.classList.add('dbg-frame-tab');
+  frame.style.width = `${TAB_WIDTH}px`;
+  frame.style.height = `${TAB_HEIGHT}px`;
+  box.className = 'dbg-frame-box';
+  box.append(frame);
+  // In the stage first: an empty stage is not shown, so it has no width.
+  stage.replaceChildren(box);
+
+  // Kept in view at the bottom of the screen, as Safari pauses a frame out
+  // of view: no taller than most of the window.
+  const scale = Math.min(
+    1,
+    stage.clientWidth / TAB_WIDTH,
+    (innerHeight * 0.6) / TAB_HEIGHT
+  );
+
+  frame.style.transform = `scale(${scale})`;
+  box.style.width = `${Math.floor(TAB_WIDTH * scale)}px`;
+  box.style.height = `${Math.floor(TAB_HEIGHT * scale)}px`;
+}
+
 /** The run under which the rendering check's scenarios store results. */
 let scenarioRunId: string | undefined;
 
@@ -1399,7 +1433,11 @@ export function scenarioCheck(scenarioId: string) {
       texture3d: false,
       returnToList: false,
     });
-    context.stage.replaceChildren(frame);
+    if (scenario.rows > 1) {
+      showInTabSize(frame, context.stage);
+    } else {
+      context.stage.replaceChildren(frame);
+    }
 
     const started = performance.now();
     let result = loadResult(runId, scenario.id);

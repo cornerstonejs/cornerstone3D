@@ -293,9 +293,9 @@ function mprRow(
 }
 
 /**
- * The scenarios, from light to heavy: the download grows, and so do the
- * number of panes and layers. The thin-slice CT is the heaviest by far and
- * comes last.
+ * The tests of the check page, from light to heavy: the download grows, and
+ * so do the number of panes and layers. The thin-slice CT is the heaviest by
+ * far and comes last.
  */
 export const SCENARIOS: ScenarioSpec[] = [
   {
@@ -497,9 +497,95 @@ export const SCENARIOS: ScenarioSpec[] = [
   },
 ];
 
+/**
+ * The scenes of the device check (`/debug`) on the whole-body PET/CT of the
+ * TMTV test, which the check page does not list: the CT, the PET and their
+ * fusion in three planes, and the PET with a MIP.
+ */
+export const DEVICE_CHECK_SCENARIOS: ScenarioSpec[] = [
+  {
+    id: 'wholeBodyCtMpr',
+    title: 'MPR of a whole-body CT',
+    proves:
+      'Axial, sagittal and coronal planes of a whole-body CT of 311 slices draw, scroll and turn to oblique planes.',
+    series: ['wholeBodyCt'],
+    rows: 1,
+    columns: 3,
+    panes: mprRow('wb_ct', 'CT', ct('wholeBodyCt'), 1),
+    scrollPane: 'wb_ct_axial',
+    reformatPane: 'wb_ct_sagittal',
+    timeoutMs: 180000,
+  },
+  {
+    id: 'wholeBodyPetMpr',
+    title: 'MPR of a whole-body PET',
+    proves:
+      'Axial, sagittal and coronal planes of a whole-body PET of 311 slices draw, scroll and turn to oblique planes.',
+    series: ['wholeBodyPt'],
+    rows: 1,
+    columns: 3,
+    panes: mprRow('wb_pt', 'PET', pet('wholeBodyPt'), 1),
+    scrollPane: 'wb_pt_axial',
+    reformatPane: 'wb_pt_sagittal',
+    timeoutMs: 180000,
+  },
+  {
+    id: 'wholeBodyPetMip',
+    title: 'Whole-body PET planes and MIP',
+    proves:
+      'A whole-body PET draws in three planes, and a maximum intensity projection of the whole volume draws and turns.',
+    series: ['wholeBodyPt'],
+    rows: 1,
+    columns: 4,
+    panes: [
+      ...mprRow('wb_ptmip', 'PET', pet('wholeBodyPt'), 1),
+      {
+        id: 'wb_ptmip_mip',
+        label: 'PET MIP',
+        orientation: 'coronal',
+        layers: pet('wholeBodyPt'),
+        mip: true,
+        row: 1,
+        column: 4,
+      },
+    ],
+    scrollPane: 'wb_ptmip_axial',
+    reformatPane: 'wb_ptmip_sagittal',
+    rotatePane: 'wb_ptmip_mip',
+    timeoutMs: 180000,
+  },
+  {
+    id: 'wholeBodyFusionMpr',
+    title: 'Fusion MPR of a whole-body PET/CT',
+    proves:
+      'The whole-body PET drawn in colour over its CT draws in three planes, scrolls and turns to oblique planes.',
+    series: ['wholeBodyCt', 'wholeBodyPt'],
+    rows: 1,
+    columns: 3,
+    panes: mprRow(
+      'wb_fusion',
+      'Fusion',
+      fusion('wholeBodyCt', 'wholeBodyPt'),
+      1
+    ),
+    scrollPane: 'wb_fusion_axial',
+    reformatPane: 'wb_fusion_sagittal',
+    timeoutMs: 180000,
+  },
+];
+
+/**
+ * Every scenario: the check page's, then the device check's own. A report
+ * numbers its tests, and the folders of their pictures, in this order.
+ */
+export const ALL_SCENARIOS: ScenarioSpec[] = [
+  ...SCENARIOS,
+  ...DEVICE_CHECK_SCENARIOS,
+];
+
 /** The scenario of an id, or undefined. */
 export function getScenario(id: string): ScenarioSpec | undefined {
-  return SCENARIOS.find((scenario) => scenario.id === id);
+  return ALL_SCENARIOS.find((scenario) => scenario.id === id);
 }
 
 /** The download of a scenario in MB: each series once, and its SEG. */

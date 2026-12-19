@@ -602,7 +602,7 @@ export async function runDebugPage(): Promise<void> {
     }),
     element('p', {
       textContent:
-        'What it downloads: about 5 MB of the image loader\u2019s test images from GitHub (raw.githubusercontent.com), and about 24 MB of public test series from the examples\u2019 server (d14fa38qiwhyfd.cloudfront.net) for the rendering check. The heavy test adds about 200 MB.',
+        'What it downloads: about 5 MB of the image loader\u2019s test images from GitHub (raw.githubusercontent.com), and a whole-body PET/CT of about 53 MB from the examples\u2019 server (d14fa38qiwhyfd.cloudfront.net) for the rendering check, which its scenes load again: up to about 160 MB where the browser does not keep it in its cache. The heavy test adds about 200 MB.',
     }),
     element(
       'label',

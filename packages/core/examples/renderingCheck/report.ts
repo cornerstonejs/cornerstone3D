@@ -15,7 +15,7 @@ import {
 } from './pictures';
 import type { RunOptions, RunState } from './protocol';
 import { loadResult } from './protocol';
-import { CHECK_VERSION, SCENARIOS } from './scenarios';
+import { ALL_SCENARIOS, CHECK_VERSION } from './scenarios';
 import type { PaneResult, PictureCheck, ScenarioResult } from './types';
 import { isZip, readZipFile, writeZip } from './zip';
 
@@ -86,7 +86,7 @@ export function buildReport(run: RunState): Report {
     page: location.origin + location.pathname,
     options: run.options,
     device: run.device,
-    scenarios: SCENARIOS.filter(({ id }) => run.picked.includes(id)).map(
+    scenarios: ALL_SCENARIOS.filter(({ id }) => run.picked.includes(id)).map(
       ({ id, title }) =>
         loadResult(run.runId, id) ?? {
           scenarioId: id,
@@ -358,7 +358,8 @@ function testLines(
   entry: ScenarioResult | NotRun,
   options: RunOptions
 ): string[] {
-  const number = SCENARIOS.findIndex(({ id }) => id === entry.scenarioId) + 1;
+  const number =
+    ALL_SCENARIOS.findIndex(({ id }) => id === entry.scenarioId) + 1;
   const lines = [`${number}. ${entry.title}: ${entry.status}`];
   const add = (text: string) => lines.push(`   ${text}`);
 

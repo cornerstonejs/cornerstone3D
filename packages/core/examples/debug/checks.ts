@@ -1,10 +1,12 @@
 /**
  * Every check of the debug page, in the order it runs: from what cannot
  * harm the page (reading facts) to what can (large GPU allocations, a lost
- * context, downloads of real series). PolySeg comes last: its first use
- * loads and compiles a large module, which takes long on a phone. A check
- * whose estimate no longer fits in the time left is skipped and says so;
- * the memory check always runs. The estimates are for a mid-range phone.
+ * context, downloads of real series). PolySeg comes late: its first use
+ * loads and compiles a large module, which takes long on a phone. The
+ * full-body CT comes after it, so that a tab the browser stops there leaves
+ * every other result in. A check whose estimate no longer fits in the time
+ * left is skipped and says so; the memory check always runs, last. The
+ * estimates are for a mid-range phone.
  */
 import {
   checkCornerstoneContextLoss,
@@ -461,20 +463,53 @@ export const CHECKS: Check[] = [
     run: checkCornerstoneContextLoss,
   },
   {
-    id: 'cs.scenario.petMip',
+    id: 'cs.scenario.wholeBodyCtMpr',
     group: CORNERSTONE,
-    title: 'Rendering check: PET planes and MIP (1.6 MB)',
-    estimateMs: 15000,
-    timeoutMs: 90000,
-    run: scenarioCheck('petMip'),
+    title: 'Rendering check: MPR of a whole-body CT (49 MB)',
+    estimateMs: 30000,
+    timeoutMs: 180000,
+    run: scenarioCheck('wholeBodyCtMpr'),
   },
   {
-    id: 'cs.scenario.ctMpr',
+    id: 'cs.scenario.wholeBodyPetMpr',
     group: CORNERSTONE,
-    title: 'Rendering check: MPR of a CT (22 MB)',
-    estimateMs: 25000,
-    timeoutMs: 120000,
-    run: scenarioCheck('ctMpr'),
+    title: 'Rendering check: MPR of a whole-body PET (3.6 MB)',
+    estimateMs: 10000,
+    timeoutMs: 90000,
+    run: scenarioCheck('wholeBodyPetMpr'),
+  },
+  {
+    id: 'cs.scenario.wholeBodyPetMip',
+    group: CORNERSTONE,
+    title: 'Rendering check: whole-body PET planes and MIP (3.6 MB)',
+    estimateMs: 10000,
+    timeoutMs: 90000,
+    run: scenarioCheck('wholeBodyPetMip'),
+  },
+  {
+    id: 'cs.scenario.wholeBodyFusionMpr',
+    group: CORNERSTONE,
+    title: 'Rendering check: fusion MPR of the whole-body PET/CT (53 MB)',
+    estimateMs: 30000,
+    timeoutMs: 180000,
+    run: scenarioCheck('wholeBodyFusionMpr'),
+  },
+  {
+    id: 'cs.scenario.tmtv',
+    group: CORNERSTONE,
+    title:
+      'Rendering check: whole-body TMTV layout, 10 panes with a PET labelmap (53 MB)',
+    estimateMs: 45000,
+    timeoutMs: 300000,
+    run: scenarioCheck('tmtv'),
+  },
+  {
+    id: 'cs.surface',
+    group: CORNERSTONE,
+    title: 'Surface from a labelmap (PolySeg) in 3D',
+    estimateMs: 15000,
+    timeoutMs: 90000,
+    run: checkSurface,
   },
   {
     id: 'cs.scenario.thinCtMpr',
@@ -485,14 +520,6 @@ export const CHECKS: Check[] = [
     timeoutMs: 900000,
     heavy: true,
     run: scenarioCheck('thinCtMpr'),
-  },
-  {
-    id: 'cs.surface',
-    group: CORNERSTONE,
-    title: 'Surface from a labelmap (PolySeg) in 3D',
-    estimateMs: 15000,
-    timeoutMs: 90000,
-    run: checkSurface,
   },
   {
     id: 'memory',

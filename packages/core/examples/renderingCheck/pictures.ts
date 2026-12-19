@@ -6,7 +6,7 @@
  * fill it for exactly the tests whose pictures matter most. Where IndexedDB
  * is refused, the pictures stay in the result as data URLs.
  */
-import { SCENARIOS } from './scenarios';
+import { ALL_SCENARIOS } from './scenarios';
 import type { PictureCheck, ScenarioResult } from './types';
 
 /** The folder of the pictures in the zip. */
@@ -18,7 +18,7 @@ const OPEN_LIMIT_MS = 5000;
 
 /** The folder of a test's pictures, numbered in the order of the tests. */
 export function pictureFolder(scenarioId: string): string {
-  const number = SCENARIOS.findIndex(({ id }) => id === scenarioId) + 1;
+  const number = ALL_SCENARIOS.findIndex(({ id }) => id === scenarioId) + 1;
 
   return `${PICTURE_FOLDER}/${number}-${scenarioId}`;
 }
