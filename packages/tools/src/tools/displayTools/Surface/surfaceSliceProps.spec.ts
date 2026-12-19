@@ -1,12 +1,122 @@
-import { Enums, utilities } from '@cornerstonejs/core';
+import { cache, Enums, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkSphereSource from '@kitware/vtk.js/Filters/Sources/SphereSource';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
+import { vec3 } from 'gl-matrix';
 import {
   addOrUpdateSurfaceSliceProp,
   removeSurfaceSliceProps,
 } from './surfaceSliceProps';
+
+/** The view normal of an axial view turned by 15° about the y axis. */
+const TURNED: Types.Point3 = [
+  Math.sin(Math.PI / 12),
+  0,
+  Math.cos(Math.PI / 12),
+];
+/** A direction in the plane of the turned view. */
+const ACROSS: Types.Point3 = [
+  Math.cos(Math.PI / 12),
+  0,
+  -Math.sin(Math.PI / 12),
+];
+
+/** A CT-like volume around the origin, as core's slice planes read it. */
+function createVolume() {
+  const geometry = {
+    dimensions: [40, 40, 30] as Types.Point3,
+    spacing: [0.977, 0.977, 3.27] as Types.Point3,
+    origin: [-19.5, -19.5, -48.3] as Types.Point3,
+    direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+  };
+  const imageData = vtkImageData.newInstance();
+  imageData.setDimensions(geometry.dimensions);
+  imageData.setSpacing(geometry.spacing);
+  imageData.setOrigin(geometry.origin);
+  imageData.setDirection(geometry.direction);
+
+  return { ...geometry, imageData };
+}
+
+/**
+ * A planar viewport that cuts the slices of the volume of `createVolume`
+ * along `normal`, with the camera at `focalPoint`, drawn on the GPU.
+ */
+function createVolumeViewport(normal: Types.Point3, focalPoint: Types.Point3) {
+  const renderer = vtkRenderer.newInstance();
+  const viewport = {
+    id: 'slice-props-volume',
+    type: 'planar',
+    element: document.createElement('div'),
+    isDestroyed: false,
+    focalPoint,
+    render: jest.fn(),
+    getRenderer: () => renderer,
+    getCurrentMode: () => 'volume',
+    getVolumeId: () => 'ct-volume',
+    getResolvedView: () => ({
+      toICamera: () => ({
+        focalPoint: viewport.focalPoint,
+        position: alongNormal(viewport.focalPoint, normal, 100),
+        viewPlaneNormal: normal,
+      }),
+    }),
+    getViewReference: () => ({
+      cameraFocalPoint: viewport.focalPoint,
+      viewPlaneNormal: normal,
+    }),
+    getSourceDisplaySetId: () => 'ct',
+    getRenderPlan: () => [
+      { displaySetId: 'ct', role: 'source', draw: 'webgl' },
+    ],
+  };
+
+  return viewport;
+}
+
+/** A point moved by `distance` along `normal`. */
+function alongNormal(
+  point: ArrayLike<number>,
+  normal: Types.Point3,
+  distance: number
+): Types.Point3 {
+  return [0, 1, 2].map(
+    (axis) => point[axis] + normal[axis] * distance
+  ) as Types.Point3;
+}
+
+/**
+ * The slice of a viewport nearest its focal point, by core's slice planes:
+ * its centre, midway between its two planes, and the step to the next slice.
+ */
+function sliceOn(viewport: ReturnType<typeof createVolumeViewport>) {
+  const { focalPoint, viewPlaneNormal } = viewport
+    .getResolvedView()
+    .toICamera();
+  const slices = utilities
+    .getSlicesClippingPlanes(viewport as never)
+    .map(({ planes: [{ origin }, { origin: other }] }) => {
+      const point = vec3.lerp(vec3.create(), origin, other, 0.5);
+      return { point, offset: vec3.dot(viewPlaneNormal, point) };
+    });
+  const drawn = vec3.dot(viewPlaneNormal, focalPoint);
+  const away = ({ offset }) => Math.abs(offset - drawn);
+  const centre = slices.reduce((a, b) => (away(b) < away(a) ? b : a));
+
+  return { centre, step: Math.abs(slices[1].offset - slices[0].offset) };
+}
+
+/** The depth along `normal` of each point of the lines that the prop draws. */
+function depthsOf(actor: vtkActor, normal: Types.Point3): number[] {
+  const points = actor.getMapper().getInputData().getPoints().getData();
+  const depths = [];
+  for (let i = 0; i < points.length; i += 3)
+    depths.push(vec3.dot(normal, [points[i], points[i + 1], points[i + 2]]));
+
+  return depths;
+}
 
 /** A closed sphere of radius 8 mm around the origin. */
 function createSphere(): Types.ISurface {
@@ -120,7 +230,7 @@ describe('the props of a surface on a planar viewport', () => {
     expect(viewport.render).not.toHaveBeenCalled();
   });
 
-  it('cuts at the plane that the viewport draws, the focal point of its camera, and not at the centre of the nearest slice that the view reference of a turned view gives', () => {
+  it('cuts at the plane that the viewport draws, the focal point of its camera, in a viewport without slices', () => {
     viewport = createViewport('webgl');
     Object.assign(viewport, {
       getResolvedView: () => ({
@@ -139,6 +249,60 @@ describe('the props of a surface on a planar viewport', () => {
 
     expect(heightsOf(propOf(viewport)).length).toBeGreaterThan(0);
     heightsOf(propOf(viewport)).forEach((z) => expect(z).toBeCloseTo(2.4, 4));
+  });
+
+  it('cuts a turned view at the centre of the slice on display, nearest the drawn plane in world coordinates, and draws the lines on the drawn plane', () => {
+    jest.spyOn(cache, 'getVolume').mockReturnValue(createVolume() as never);
+    const turned = createVolumeViewport(TURNED, [0, 0, 0]);
+    viewport = turned as never;
+    const { centre, step } = sliceOn(turned);
+    // A turn about a point between two slices draws 0.3 of a step past one.
+    turned.focalPoint = alongNormal(centre.point, TURNED, 0.3 * step);
+    addOrUpdateSurfaceSliceProp(
+      turned as never,
+      createSphere(),
+      'seg-Surface-1'
+    );
+
+    const actor = propOf(turned as never);
+    const depths = depthsOf(actor, TURNED);
+    const drawn = vec3.dot(turned.focalPoint, TURNED);
+    const shift = vec3.dot(actor.getPosition(), TURNED);
+    expect(depths.length).toBeGreaterThan(0);
+    depths.forEach((depth) => {
+      // Core's planes are float32: their centre is known to 1e-4 mm.
+      expect(depth).toBeCloseTo(centre.offset, 4);
+      // Moved onto the drawn plane, and 1 µm toward the camera.
+      expect(depth + shift).toBeCloseTo(drawn + 0.001, 4);
+    });
+  });
+
+  it('keeps the cut of the slice on display when a turned view pans', () => {
+    jest.spyOn(cache, 'getVolume').mockReturnValue(createVolume() as never);
+    const turned = createVolumeViewport(TURNED, [0, 0, 0]);
+    viewport = turned as never;
+    turned.focalPoint = alongNormal(sliceOn(turned).centre.point, TURNED, 0);
+    addOrUpdateSurfaceSliceProp(
+      turned as never,
+      createSphere(),
+      'seg-Surface-1'
+    );
+    const lines = propOf(turned as never)
+      .getMapper()
+      .getInputData();
+    turned.render.mockClear();
+
+    // The planes of core's slices move by float rounding with a pan.
+    turned.focalPoint = alongNormal(turned.focalPoint, ACROSS, 7.3);
+    turned.focalPoint[1] -= 4.1;
+    turned.element.dispatchEvent(new Event(Enums.Events.CAMERA_MODIFIED));
+
+    expect(
+      propOf(turned as never)
+        .getMapper()
+        .getInputData()
+    ).toBe(lines);
+    expect(turned.render).not.toHaveBeenCalled();
   });
 
   it('draws the cut of a surface with renderFullSurface where the slice is drawn on the CPU, and says so once', () => {

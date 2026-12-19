@@ -21,6 +21,20 @@ export function surfaceCut(
   origin: Types.Point3,
   normal: Types.Point3
 ): Cut {
+  const offset =
+    normal[0] * origin[0] + normal[1] * origin[1] + normal[2] * origin[2];
+
+  return surfaceCutAtOffset(surface, normal, offset);
+}
+
+/** The cut of a surface by the plane of `normal` at `offset` along it. The
+ * key holds the exact offset: a plane through vertices of the surface cuts
+ * them by the last bits of its offset. */
+export function surfaceCutAtOffset(
+  surface: Types.ISurface,
+  normal: Types.Point3,
+  offset: number
+): Cut {
   const { points, polys } = surface;
   let cache = cuts.get(points);
   if (
@@ -37,9 +51,7 @@ export function surfaceCut(
     };
     cuts.set(points, cache);
   }
-  const offset =
-    normal[0] * origin[0] + normal[1] * origin[1] + normal[2] * origin[2];
-  const key = normal.join(',') + ',' + offset.toFixed(6);
+  const key = normal.join(',') + ',' + offset;
   let cut = cache.planes.get(key);
   if (!cut) {
     cut = cutSurfaceWithParallelPlanes(

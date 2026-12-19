@@ -361,8 +361,35 @@ function chainSegments(
   };
 }
 
+/**
+ * The plane at which a surface is cut for a slice: midway between the two
+ * clipping planes of the slice (`utilities.getSlicesClippingPlanes` of the
+ * core), with the unit normal of the first. A slice given by one plane is cut
+ * at that plane. The cut lines of a surface and its contour annotations both
+ * take this plane for the slice on display, so the two ways draw the same
+ * lines, also where the plane meets vertices of the surface.
+ *
+ * @param {Array} planes - The planes of the slice, `{ normal, origin }`.
+ * @returns {{ normal: number[], offset: number }} The unit normal, and the
+ * offset of the plane along it.
+ */
+function getSliceCutPlane(planes) {
+  const [{ normal, origin: a }, { origin: b } = planes[0]] = planes;
+  const length = Math.hypot(normal[0], normal[1], normal[2]);
+  const unit = [normal[0] / length, normal[1] / length, normal[2] / length];
+
+  return {
+    normal: unit,
+    offset:
+      unit[0] * (a[0] + b[0]) * 0.5 +
+      unit[1] * (a[1] + b[1]) * 0.5 +
+      unit[2] * (a[2] + b[2]) * 0.5,
+  };
+}
+
 export {
   cutSurfaceWithParallelPlanes,
   firstOffsetAbove,
   getPointIdsByPosition,
+  getSliceCutPlane,
 };

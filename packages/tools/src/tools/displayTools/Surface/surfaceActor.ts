@@ -3,7 +3,7 @@ import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
 import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
-import { surfaceCut } from './surfaceCut';
+import { surfaceCutAtOffset } from './surfaceCut';
 
 type ActorData = {
   surface: Types.ISurface;
@@ -35,24 +35,37 @@ export function setSurface(
   actor.getProperty().setColor(r / 255, g / 255, b / 255);
 }
 
+/** Where the lines of a surface are cut: the plane of the unit `normal` at
+ * `offset` along it. */
+export type SurfaceCutPlane = { normal: Types.Point3; offset: number };
+
 /** A clipped strip of a filled mesh can be subpixel even at the widest
- * part of a sphere. Draw the physical lines of intersection instead.
+ * part of a sphere. Draw the physical lines of intersection instead, cut at
+ * `plane` and moved by `position`, onto the plane that the viewport draws.
  * Returns whether what the actor draws changed. */
 export function updateSurfacePlane(
   actor: vtkActor,
-  origin: Types.Point3,
-  normal: Types.Point3
+  plane: SurfaceCutPlane | undefined,
+  position: Types.Point3 = [0, 0, 0]
 ): boolean {
   const model = data.get(actor);
   const { surface, full } = model;
   const wasVisible = actor.getVisibility();
-  if (!full && (!origin || !normal)) {
+  if (!full && !plane) {
     actor.setVisibility(false);
     return wasVisible;
   }
   actor.setVisibility(surface.visible);
   if (!surface.visible) return wasVisible;
-  const cut = full ? undefined : surfaceCut(surface, origin, normal);
+  const cut = full
+    ? undefined
+    : surfaceCutAtOffset(surface, plane.normal, plane.offset);
+  const [x, y, z] = cut ? position : [0, 0, 0];
+  const [oldX, oldY, oldZ] = actor.getPosition();
+  // A pan of a turned view moves the drawn plane by float rounding only.
+  const moved =
+    Math.abs(x - oldX) + Math.abs(y - oldY) + Math.abs(z - oldZ) > 1e-6;
+  if (moved) actor.setPosition(x, y, z);
   const points = cut?.points ?? surface.points;
   const cells = cut?.lines ?? surface.polys;
   if (
@@ -61,7 +74,7 @@ export function updateSurfacePlane(
     model.pointCount === points.length &&
     model.length === cells.length
   )
-    return !wasVisible;
+    return !wasVisible || moved;
   const polyData = vtkPolyData.newInstance();
   polyData.getPoints().setData(cut?.points ?? Float32Array.from(points), 3);
   const connectivity = vtkCellArray.newInstance({
@@ -69,11 +82,6 @@ export function updateSurfacePlane(
   });
   if (cut) polyData.setLines(connectivity);
   else polyData.setPolys(connectivity);
-  // A tiny shift toward the camera prevents z fighting with the source image.
-  // The viewport uses parallel projection. The polyline remains on its plane.
-  if (cut)
-    actor.setPosition(normal[0] * 0.001, normal[1] * 0.001, normal[2] * 0.001);
-  else actor.setPosition(0, 0, 0);
   actor.getMapper().setInputData(polyData);
   Object.assign(model, {
     points,

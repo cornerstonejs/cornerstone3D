@@ -196,6 +196,33 @@ it('chains cuts through repeated vertices in polygon fans with strict plane ties
   });
 });
 
+it('cuts each slice midway between its two clipping planes', async () => {
+  const surface = {
+    id: 'tetrahedron',
+    segmentIndex: 2,
+    points: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]),
+    polys: [3, 0, 1, 2, 3, 0, 1, 3, 3, 0, 2, 3, 3, 1, 2, 3],
+  };
+  // The two planes of a slice, as core's getSlicesClippingPlanes gives them.
+  const planes = [
+    { normal: [0, 0, 1], origin: [0, 0, 0.25] },
+    { normal: [0, 0, -1], origin: [0, 0, 0.75] },
+  ];
+  const receive = jest.fn();
+  await worker.cutSurfacesIntoPlanes(
+    { planesInfo: [{ sliceIndex: 4, planes }], surfacesInfo: [surface] },
+    () => {},
+    receive
+  );
+  const { points, numberOfCells } =
+    receive.mock.calls[0][0].polyDataResults.get(2);
+  expect(numberOfCells).toBe(1);
+  // At z = 0.5 on the three edges to the apex, not at the first plane.
+  expect(points).toEqual(
+    new Float32Array([0.5, 0, 0.5, 0, 0, 0.5, 0, 0.5, 0.5])
+  );
+});
+
 it('cuts a shared mesh once per view without mixing overlapping slice numbers', async () => {
   const surface = {
     id: 'pyramid',

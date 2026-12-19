@@ -14,8 +14,8 @@ type SliceClippingPlanes = ReturnType<
 /**
  * The slice of a viewport whose slab holds a point: the point lies on or
  * between the two clipping planes of the slice, to `CONSTANTS.EPSILON`. The
- * worker cuts a surface with the first plane of each slice, so the contour of
- * a slice lies on that plane.
+ * worker cuts a surface midway between the two planes of each slice, so the
+ * contour of a slice lies inside its slab.
  *
  * @param slicesClippingPlanes - The planes of each slice of the viewport, by
  * `utilities.getSlicesClippingPlanes`.
@@ -41,6 +41,8 @@ function getSliceOfPoint(
  * The points of a contour moved along the normal of its slice onto the plane
  * of the slice, midway between its two clipping planes. The view reference of
  * a slice holds points on that plane, where a stack viewport looks for them.
+ * A cut of the worker already lies there, but a contour of other cuts may lie
+ * anywhere in the slab.
  *
  * @param slice - The slice of the contour, by `getSliceOfPoint`.
  * @param polyline - The points of the contour.

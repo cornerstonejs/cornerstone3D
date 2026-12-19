@@ -2723,6 +2723,18 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   boundaries). Each contour of the result of
   `clipAndCacheSurfacesForViewport` has the `sliceIndex` of its slice. The
   points of a contour are the same, in another order.
+- **Contour and Surface cut a slice at the same plane.** Both cut midway
+  between the two clipping planes of the slice that
+  `getSlicesClippingPlanes` gives, so the two representations of a surface
+  draw the same lines on a slice, also where that plane meets vertices of
+  the surface. On an oblique view the planes of core can move by
+  micrometres with a pan, and the two then agree to that. Before, Contour
+  cut each slice 0.05 mm behind its centre, at its first clipping plane, and
+  Surface cut the plane on display: on the slices of a large body surface
+  some small loops differed. The cuts of a contour set on another plane
+  (the sagittal pane of an RTSTRUCT) move by those 0.05 mm too; on the
+  sample contours of the examples a few points moved by up to about one
+  pixel of a 512 pixel pane.
 - **A slice whose cut does not form regions shows its lines.** The Contour
   representation of a surface, a labelmap or a contour set on another plane
   builds the closed loops of the cut of each slice into regions with their
@@ -2745,10 +2757,14 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   volume, on the GPU and on the CPU: an outline on a slice that cuts the
   surface, nothing on a slice that does not. On both backends the lines are
   pixels of the canvas of the viewport, so a copy of the canvas holds them.
-  The main thread cuts the surface again at each change of the camera, at
-  the plane that the viewport draws (the focal point of its camera), so the
-  lines follow each scroll and change of orientation, a turn to an oblique
-  plane too. A pane that draws on the CPU after its WebGL context is lost
+  The main thread cuts the surface again when the slice or the plane
+  changes, at the centre of the slice on display (the slice whose centre
+  lies nearest the plane that the viewport draws, in world coordinates),
+  and draws the lines on the plane that the viewport draws (the focal point
+  of its camera). A view turned to an oblique plane can draw a fraction of
+  a slice from that centre. So the lines follow each scroll and change of
+  orientation, a turn to an oblique plane too, and a pan or a zoom keeps the
+  cut. A pane that draws on the CPU after its WebGL context is lost
   keeps them. The style `renderFullSurface: true` draws the whole surface
   instead where the slice is drawn on the GPU; where it is drawn on the CPU,
   which draws lines only, it draws the cut, and the tools warn once for the

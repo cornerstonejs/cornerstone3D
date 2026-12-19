@@ -1,12 +1,15 @@
 import { Enums, utilities } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
+import { vec3 } from 'gl-matrix';
 import {
   createSurfaceActor,
   setSurface,
   updateSurfacePlane,
+  type SurfaceCutPlane,
 } from './surfaceActor';
 import { getSourceRenderPlanLayer } from '../../../utilities/viewport/getRenderPlanLayer';
+import { getSliceCutPlane } from '../../../utilities/math/polyline/cutSurfaceWithParallelPlanes';
 
 const log = utilities.logger.toolsLog.getLogger(
   'tools',
@@ -15,13 +18,25 @@ const log = utilities.logger.toolsLog.getLogger(
   'surfaceSliceProps'
 );
 
+/** A slice whose normal is this close to the view's is a slice of the view. */
+const PARALLEL = 1 - 1e-6;
+
 /**
- * The surfaces that a planar viewport shows, by representation UID, and the
- * listener that keeps them at the slice on display.
+ * The planes of the slices of a turned view move by float rounding when the
+ * camera pans, by micrometres. A plane of the same slice within this, in mm,
+ * keeps the cut, so a pan does not cut again.
+ */
+const SAME_PLANE = 1e-3;
+
+/**
+ * The surfaces that a planar viewport shows, by representation UID, the
+ * listener that keeps them at the slice on display, and the last cut plane
+ * with its slice.
  */
 type SliceSurfaces = {
   actors: Map<string, vtkActor>;
   onCameraModified: (evt: Event) => void;
+  cut?: { plane: SurfaceCutPlane; sliceIndex: number };
 };
 
 /** The surfaces of each planar viewport. */
@@ -48,15 +63,56 @@ function showsSurfacesAsSliceProps(
 }
 
 /**
- * Cuts the surfaces at the plane that the viewport draws, the plane of the
- * focal point of its camera. The view reference of a turned view gives the
- * centre of its nearest slice, which can lie a fraction of a slice behind the
- * drawn plane, where the slice hides the lines.
+ * The plane at which a viewport cuts its surfaces: the centre of the slice
+ * that it shows, the slice whose centre lies nearest the plane that it
+ * draws, in world coordinates. The contour way cuts that slice at the same
+ * plane (`getSliceCutPlane`), so the two ways show the same lines. A
+ * viewport without slices cuts the plane that it draws.
+ */
+function slicePlaneOf(
+  viewport: PlanarViewport,
+  sliceSurfaces: SliceSurfaces,
+  focalPoint: Types.Point3,
+  viewNormal: Types.Point3
+): SurfaceCutPlane {
+  let nearest: { plane: SurfaceCutPlane; sliceIndex: number } | undefined;
+  let distance = Infinity;
+  for (const { sliceIndex, planes } of utilities.getSlicesClippingPlanes(
+    viewport
+  )) {
+    const plane = getSliceCutPlane(planes) as SurfaceCutPlane;
+    if (Math.abs(vec3.dot(plane.normal, viewNormal)) < PARALLEL) continue;
+    const away = Math.abs(vec3.dot(plane.normal, focalPoint) - plane.offset);
+    if (away < distance) {
+      nearest = { plane, sliceIndex };
+      distance = away;
+    }
+  }
+  if (!nearest)
+    return { normal: viewNormal, offset: vec3.dot(viewNormal, focalPoint) };
+  const kept = sliceSurfaces.cut;
+  if (
+    kept?.sliceIndex === nearest.sliceIndex &&
+    vec3.dot(kept.plane.normal, nearest.plane.normal) > PARALLEL &&
+    Math.abs(kept.plane.offset - nearest.plane.offset) < SAME_PLANE
+  )
+    return kept.plane;
+  sliceSurfaces.cut = nearest;
+  return nearest.plane;
+}
+
+/**
+ * Cuts the surfaces at the centre of the slice on display, and moves the
+ * lines onto the plane that the viewport draws, the plane of the focal point
+ * of its camera. A view turned to an oblique plane can draw a fraction of a
+ * slice from that centre, where the slice would hide lines left at the
+ * centre.
  *
  * @returns Whether what one of the actors draws changed.
  */
 function updatePlane(
   viewport: PlanarViewport,
+  sliceSurfaces: SliceSurfaces,
   actors: Iterable<vtkActor>
 ): boolean {
   const camera = viewport.getResolvedView?.()?.toICamera();
@@ -67,10 +123,24 @@ function updatePlane(
           viewPlaneNormal: camera.viewPlaneNormal,
         }
       : (viewport.getViewReference() ?? {});
+  let plane: SurfaceCutPlane | undefined;
+  let position: Types.Point3 | undefined;
+  if (cameraFocalPoint && viewPlaneNormal) {
+    const length = vec3.length(viewPlaneNormal);
+    const viewNormal = [0, 1, 2].map(
+      (axis) => viewPlaneNormal[axis] / length
+    ) as Types.Point3;
+    plane = slicePlaneOf(viewport, sliceSurfaces, cameraFocalPoint, viewNormal);
+    const shift = vec3.dot(plane.normal, cameraFocalPoint) - plane.offset;
+    // A tiny shift toward the camera prevents z fighting with the source
+    // image. The viewport uses parallel projection.
+    position = [0, 1, 2].map(
+      (axis) => plane.normal[axis] * shift + viewNormal[axis] * 0.001
+    ) as Types.Point3;
+  }
   let changed = false;
   for (const actor of actors)
-    changed =
-      updateSurfacePlane(actor, cameraFocalPoint, viewPlaneNormal) || changed;
+    changed = updateSurfacePlane(actor, plane, position) || changed;
   return changed;
 }
 
@@ -104,7 +174,7 @@ function getSliceSurfaces(viewport: PlanarViewport): SliceSurfaces {
     }
 
     if (
-      updatePlane(viewport, actors.values()) &&
+      updatePlane(viewport, sliceSurfaces, actors.values()) &&
       evt.type === Enums.Events.CAMERA_MODIFIED
     ) {
       viewport.render();
@@ -143,7 +213,8 @@ function addOrUpdateSurfaceSliceProp(
   representationUID: string,
   renderFullSurface = false
 ): void {
-  const { actors } = getSliceSurfaces(viewport);
+  const sliceSurfaces = getSliceSurfaces(viewport);
+  const { actors } = sliceSurfaces;
   let actor = actors.get(representationUID);
 
   if (!actor) {
@@ -162,7 +233,7 @@ function addOrUpdateSurfaceSliceProp(
   }
 
   setSurface(actor, surface, renderFullSurface && !cpu);
-  updatePlane(viewport, [actor]);
+  updatePlane(viewport, sliceSurfaces, [actor]);
   viewport.render();
 }
 

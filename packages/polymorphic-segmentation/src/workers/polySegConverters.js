@@ -2,6 +2,7 @@ import {
   cutSurfaceWithParallelPlanes,
   firstOffsetAbove,
   getPointIdsByPosition,
+  getSliceCutPlane,
 } from '@cornerstonejs/tools/utilities/math/polyline/cutSurfaceWithParallelPlanes';
 import { expose, transfer } from 'comlink';
 import { labelArray } from './labelArray';
@@ -299,7 +300,9 @@ const polySegConverters = {
     return aabbs;
   },
   /**
-   * Cuts the surfaces with the first plane of each slice. The planes of one
+   * Cuts the surfaces at the centre of each slice, midway between its two
+   * clipping planes (`getSliceCutPlane`), where the cut lines of a surface
+   * cut the slice on display. The planes of one
    * normal are cut in one pass over the triangles of each surface
    * (`cutSurfaceWithParallelPlanes`), so the cost grows with the number of
    * triangles and not with the number of planes times the triangles.
@@ -424,9 +427,10 @@ const polySegConverters = {
 };
 
 /**
- * The first plane of each slice, in groups of one normal: the offset of each
- * plane along the normal, in ascending order, and the slice of each offset.
- * The slices of a volume share one normal; the images of a stack may not.
+ * The cut plane of each slice (`getSliceCutPlane`), in groups of one normal:
+ * the offset of each plane along the normal, in ascending order, and the
+ * slice of each offset. The slices of a volume share one normal; the images
+ * of a stack may not.
  *
  * @param {Array} planesInfo - The planes of each slice.
  * @returns {Array} The groups `{ normal, offsets, sliceIndices }`.
@@ -435,18 +439,13 @@ function groupPlanesByNormal(planesInfo) {
   const groups = new Map();
 
   for (const { sliceIndex, planes } of planesInfo) {
-    const { origin, normal } = planes[0];
-    const length = Math.hypot(normal[0], normal[1], normal[2]);
-    const unit = [normal[0] / length, normal[1] / length, normal[2] / length];
+    const { normal: unit, offset } = getSliceCutPlane(planes);
     const key = unit.map((value) => Math.round(value * 1e6)).join(',');
 
     if (!groups.has(key)) {
       groups.set(key, { normal: unit, planes: [] });
     }
-    groups.get(key).planes.push({
-      sliceIndex,
-      offset: unit[0] * origin[0] + unit[1] * origin[1] + unit[2] * origin[2],
-    });
+    groups.get(key).planes.push({ sliceIndex, offset });
   }
 
   return [...groups.values()].map(({ normal, planes }) => {
