@@ -87,6 +87,10 @@ jobs:
         # alias is the pull request number, so a new push to the same pull
         # request replaces the previous preview instead of adding one.
         #
+        # --functions deploys the site's functions with the preview. Their
+        # stores are site-wide, so a preview's /api/debug-submit keeps its
+        # submissions with those of cornerstonejs.org.
+        #
         # The netlify-cli version is pinned. Without a pin this step runs
         # whatever the registry serves at that moment, with NETLIFY_AUTH_TOKEN
         # in its environment.
@@ -96,6 +100,7 @@ jobs:
             --no-build \
             --filter docs \
             --dir="$GITHUB_WORKSPACE/packages/docs/build" \
+            --functions="$GITHUB_WORKSPACE/packages/docs/netlify/functions" \
             --alias="pr-${PR_NUMBER}" \
             --json) || {
             echo "::warning::The Netlify deploy command failed. The preview is absent for this run."
