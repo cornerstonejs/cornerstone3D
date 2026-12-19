@@ -7,18 +7,30 @@
 export const WADO_RS_ROOT = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
 
 /** The version of the scenarios: a report records it, so two reports compare. */
-export const CHECK_VERSION = 1;
+export const CHECK_VERSION = 2;
 
-export type SeriesKey = 'ct' | 'pt' | 'wholeBodyCt' | 'wholeBodyPt' | 'thinCt';
+export type SeriesKey =
+  | 'ct'
+  | 'pt'
+  | 'wholeBodyCt'
+  | 'wholeBodyPt'
+  | 'thinCt'
+  | 'thinCtEverySecond';
 
 export type SeriesSpec = {
   label: string;
   StudyInstanceUID: string;
   SeriesInstanceUID: string;
   modality: 'CT' | 'PT';
+  /** The slices that the scenario loads. */
   slices: number;
   rows: number;
   columns: number;
+  /**
+   * Loads every n-th slice of the series by position, which keeps the
+   * spacing even over the same length; all of them when absent.
+   */
+  sliceStep?: number;
   /** What a user downloads, in MB, measured on 18 Dec 2026. */
   downloadMB: number;
 };
@@ -27,6 +39,10 @@ const PET_CT_STUDY =
   '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463';
 const WHOLE_BODY_STUDY =
   '1.3.6.1.4.1.14519.5.2.1.7009.2403.871108593056125491804754960339';
+const THIN_CT_STUDY =
+  '1.3.6.1.4.1.14519.5.2.1.99.1071.24993177073256607564948872275593';
+const THIN_CT_SERIES =
+  '1.3.6.1.4.1.14519.5.2.1.99.1071.13277129293167305892649949655853';
 
 export const SERIES: Record<SeriesKey, SeriesSpec> = {
   ct: {
@@ -75,15 +91,27 @@ export const SERIES: Record<SeriesKey, SeriesSpec> = {
   },
   thinCt: {
     label: 'Thin-slice CT, 2464 slices of 512 x 512 (0.3 mm apart)',
-    StudyInstanceUID:
-      '1.3.6.1.4.1.14519.5.2.1.99.1071.24993177073256607564948872275593',
-    SeriesInstanceUID:
-      '1.3.6.1.4.1.14519.5.2.1.99.1071.13277129293167305892649949655853',
+    StudyInstanceUID: THIN_CT_STUDY,
+    SeriesInstanceUID: THIN_CT_SERIES,
     modality: 'CT',
     slices: 2464,
     rows: 512,
     columns: 512,
     downloadMB: 396,
+  },
+  // Half of the memory of the whole series, which Safari on an iPhone did
+  // not hold.
+  thinCtEverySecond: {
+    label:
+      'Full-body CT, 1,232 slices of 512 x 512 (every second slice of the thin-slice CT, 0.6 mm apart)',
+    StudyInstanceUID: THIN_CT_STUDY,
+    SeriesInstanceUID: THIN_CT_SERIES,
+    modality: 'CT',
+    slices: 1232,
+    rows: 512,
+    columns: 512,
+    sliceStep: 2,
+    downloadMB: 199,
   },
 };
 
@@ -439,13 +467,13 @@ export const SCENARIOS: ScenarioSpec[] = [
   },
   {
     id: 'thinCtMpr',
-    title: 'MPR of a 2464-slice CT',
+    title: 'MPR of a full-body CT, 1,232 slices',
     proves:
-      'A CT with more slices than a 3D texture holds draws in three planes, scrolls and turns to oblique planes.',
-    series: ['thinCt'],
+      'A full-body CT of 1,232 slices, about 650 MB in memory, draws in three planes, scrolls and turns to oblique planes.',
+    series: ['thinCtEverySecond'],
     rows: 1,
     columns: 3,
-    panes: mprRow('thin', 'Thin CT', ct('thinCt'), 1),
+    panes: mprRow('thin', 'Thin CT', ct('thinCtEverySecond'), 1),
     scrollPane: 'thin_axial',
     reformatPane: 'thin_sagittal',
     heavy: true,

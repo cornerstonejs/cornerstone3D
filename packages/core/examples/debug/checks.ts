@@ -479,7 +479,8 @@ export const CHECKS: Check[] = [
   {
     id: 'cs.scenario.thinCtMpr',
     group: CORNERSTONE,
-    title: 'Rendering check: MPR of a 2,464-slice CT (396 MB, heavy)',
+    title:
+      'Rendering check: MPR of a full-body CT, 1,232 slices (about 650 MB in memory, heavy)',
     estimateMs: 120000,
     timeoutMs: 900000,
     heavy: true,

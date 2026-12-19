@@ -602,13 +602,13 @@ export async function runDebugPage(): Promise<void> {
     }),
     element('p', {
       textContent:
-        'What it downloads: about 5 MB of the image loader\u2019s test images from GitHub (raw.githubusercontent.com), and about 24 MB of public test series from the examples\u2019 server (d14fa38qiwhyfd.cloudfront.net) for the rendering check. The heavy test adds 396 MB.',
+        'What it downloads: about 5 MB of the image loader\u2019s test images from GitHub (raw.githubusercontent.com), and about 24 MB of public test series from the examples\u2019 server (d14fa38qiwhyfd.cloudfront.net) for the rendering check. The heavy test adds about 200 MB.',
     }),
     element(
       'label',
       { className: 'dbg-option' },
       heavy,
-      ' Also run the heavy test: a CT of 2,464 slices (396 MB download, about 1.3 GB of memory; best on a desktop on Wi-Fi). It adds several minutes.'
+      ' Also run the heavy test: a full-body CT of 1,232 slices (about 200 MB download, about 650 MB in memory; best on a desktop on Wi-Fi). It adds several minutes.'
     ),
     start
   );

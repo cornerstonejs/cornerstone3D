@@ -83,7 +83,7 @@ export type Check = {
 };
 
 export type RunOptions = {
-  /** The heavy tests (the 2,464-slice CT) were ticked. */
+  /** The heavy tests (the full-body CT of 1,232 slices) were ticked. */
   heavy: boolean;
 };
 

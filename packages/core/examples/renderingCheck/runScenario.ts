@@ -218,6 +218,16 @@ function referenceLayer(
   };
 }
 
+/**
+ * Every n-th image of a series in the order of position along its normal,
+ * so the slices stay evenly spaced whatever the instance numbers say.
+ */
+function everyNthByPosition(imageIds: string[], step: number): string[] {
+  const { sortedImageIds } = utilities.sortImageIdsAndGetSpacing(imageIds);
+
+  return sortedImageIds.filter((_, index) => index % step === 0);
+}
+
 /** The diagonal of a volume in mm: a slab that thick covers all of it. */
 function diagonalOf(series: SeriesKey): number {
   const volume = cache.getVolume(volumeIdOf(series));
@@ -581,14 +591,15 @@ async function runLayout(
 
   for (const key of spec.series) {
     const series = SERIES[key];
+    const all = await createImageIdsAndCacheMetaData({
+      StudyInstanceUID: series.StudyInstanceUID,
+      SeriesInstanceUID: series.SeriesInstanceUID,
+      wadoRsRoot: WADO_RS_ROOT,
+    });
 
     imageIds.set(
       key,
-      await createImageIdsAndCacheMetaData({
-        StudyInstanceUID: series.StudyInstanceUID,
-        SeriesInstanceUID: series.SeriesInstanceUID,
-        wadoRsRoot: WADO_RS_ROOT,
-      })
+      series.sliceStep ? everyNthByPosition(all, series.sliceStep) : all
     );
   }
 
