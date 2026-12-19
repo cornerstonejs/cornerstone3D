@@ -49,36 +49,48 @@ const RISKY = new RegExp(
 const escapePlain = (text: string) =>
   text.replace(/\\/g, '\\\\').replace(/</g, '&lt;');
 
-/** Text with every value that could turn into a link put in a code span. */
-export function safe(value: unknown): string {
+/** Plain text of a table cell: backslashes, tags and pipes escaped. */
+const escapeCell = (text: string) =>
+  text.replace(/\\/g, '\\\\').replace(/</g, '&lt;').replace(/\|/g, '\\|');
+
+/**
+ * Text with every value that could turn into a link put in a code span. In a
+ * table cell, pipes are escaped; a value with a pipe stays plain text there,
+ * since a code span keeps its backslashes as written.
+ */
+export function safe(value: unknown, inTable = false): string {
   const text = String(value ?? '')
     .replace(/\s+/g, ' ')
     .trim();
+  const plain = inTable ? escapeCell : escapePlain;
+  const span = (inner: string, asCode: string) =>
+    inTable && inner.includes('|') ? plain(inner) : asCode;
 
   // Code spans already in the text stay as they are.
   return text
     .split(/(`+[^`]*`+)/)
     .map((part, index) => {
       if (index % 2) {
-        return part;
+        return span(part.replace(/^`+ ?| ?`+$/g, ''), part);
       }
 
       let out = '';
       let last = 0;
 
       for (const match of part.matchAll(RISKY)) {
-        out += escapePlain(part.slice(last, match.index)) + code(match[0]);
+        out +=
+          plain(part.slice(last, match.index)) + span(match[0], code(match[0]));
         last = (match.index ?? 0) + match[0].length;
       }
 
-      return out + escapePlain(part.slice(last));
+      return out + plain(part.slice(last));
     })
     .join('');
 }
 
 /** A cell of a table: one line, safe, pipes escaped. */
 function cell(value: unknown): string {
-  return safe(value).replace(/\|/g, '\\|');
+  return safe(value, true);
 }
 
 /** Text cut to a length, before it is made safe, so no code span is cut. */
