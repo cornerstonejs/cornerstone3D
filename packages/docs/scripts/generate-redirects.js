@@ -52,6 +52,12 @@ const tutorialRedirects = ['basic-stack', 'basic-volume']
   ])
   .join('\n');
 
+// A short address of the rendering check, easy to dictate to someone testing
+// a phone. Netlify passes the query string on, so `/check?scenario=ctMpr&cpu=1`
+// opens that test drawn on the CPU. A 302, so that browsers do not keep the
+// target for good and the address can point elsewhere later.
+const shortRedirects = '/check /live-examples/renderingCheck.html 302';
+
 const redirectsContent = `# Netlify redirects
 # Migration guide links
 ${migrationRedirects}
@@ -59,6 +65,8 @@ ${migrationRedirects}
 ${tutorialRedirects}
 # Live examples
 ${exampleRedirects}
+# Short addresses
+${shortRedirects}
 # SPA rules for our docs
 /coverage    /coverage/index.html    200
 /coverage/*  /coverage/:splat  200
