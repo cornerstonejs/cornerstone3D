@@ -87,7 +87,11 @@ const STATUS_TEXT: Record<ListStatus, string> = {
 
 type WakeLockSentinel = { release: () => Promise<void>; released?: boolean };
 
-/** Keeps the screen on while the run lasts, where the browser allows it. */
+/**
+ * Keeps the screen on while the run lasts, where the browser allows it.
+ * Safari grants it only when asked in a tap (or again in a page where a tap
+ * got it), so a page that reloads must ask in a tap again.
+ */
 class ScreenKeeper {
   private sentinel?: WakeLockSentinel;
   private wanted = false;
@@ -95,6 +99,8 @@ class ScreenKeeper {
   status = 'not asked';
   /** The whole answer of the browser, for the report. */
   detail = 'not asked';
+  /** This page asked in a tap. */
+  inTap = false;
   onChange?: () => void;
 
   constructor() {
@@ -106,8 +112,10 @@ class ScreenKeeper {
     });
   }
 
-  async start(): Promise<void> {
+  /** Asks at once: in a tap, call it before anything is awaited. */
+  async start(inTap: boolean): Promise<void> {
     this.wanted = true;
+    this.inTap = inTap;
     await this.request();
   }
 
@@ -144,6 +152,21 @@ class ScreenKeeper {
 
     this.onChange?.();
   }
+}
+
+/**
+ * Keeps the browser's answer to keeping the screen on. A reload is a new page
+ * that asks again, so the answer of each page load is kept.
+ */
+function keepWakeLock(record: RunRecord, keeper: ScreenKeeper): void {
+  if (!record.reloads) {
+    record.wakeLock = keeper.detail;
+    return;
+  }
+
+  record.wakeLockAfterReloads ??= [];
+  record.wakeLockAfterReloads[record.reloads - 1] =
+    `${keeper.detail}, asked ${keeper.inTap ? 'in a tap' : 'without a tap'}`;
 }
 
 type View = {
@@ -331,7 +354,7 @@ async function runChecks(
   };
 
   keeper.onChange = () => {
-    record.wakeLock = keeper.detail;
+    keepWakeLock(record, keeper);
     showBanner();
   };
   document.body.dataset.debugCheck = 'running';
@@ -454,6 +477,12 @@ export async function runDebugPage(): Promise<void> {
     className: 'dbg-resume',
     hidden: true,
   });
+  const resume = element('button', {
+    id: 'dbg-continue',
+    className: 'dbg-start',
+    textContent: 'Tap to keep the screen on and continue',
+    hidden: true,
+  });
   const list = element('table', { className: 'dbg-list', id: 'dbg-list' });
   const rows: View['rows'] = new Map();
 
@@ -488,11 +517,13 @@ export async function runDebugPage(): Promise<void> {
   const now = element('p', { id: 'dbg-now', className: 'dbg-now' });
   // Kept in view at the bottom of the screen while the checks run, with what
   // they draw: Safari pauses the drawing of a frame that is scrolled out of
-  // view, which would stall a scenario.
+  // view, which would stall a scenario. After a reload it holds the button
+  // that goes on, wherever the browser put the scroll position.
   const stageBox = element(
     'section',
     { className: 'dbg-box dbg-stage-box', hidden: true },
     now,
+    resume,
     stage
   );
   const report = element('textarea', {
@@ -622,7 +653,8 @@ export async function runDebugPage(): Promise<void> {
     record = undefined;
   };
 
-  const begin = async (fresh: boolean) => {
+  /** Starts or goes on with the run; `inTap` when a tap called it. */
+  const begin = async (fresh: boolean, inTap: boolean) => {
     if (fresh || !record) {
       forget();
       record = newRecord({ heavy: heavy.checked });
@@ -639,8 +671,9 @@ export async function runDebugPage(): Promise<void> {
     render(record);
     saveRecord(record);
     startPageMemoryMeasurement();
-    await keeper.start();
-    record.wakeLock = keeper.detail;
+    // Before any await, so that a tap still counts when the browser asks.
+    await keeper.start(inTap);
+    keepWakeLock(record, keeper);
     await runChecks(record, view, keeper);
     showReport(record, view);
     heavy.disabled = false;
@@ -648,13 +681,14 @@ export async function runDebugPage(): Promise<void> {
     reportBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  start.onclick = () => void begin(true);
+  start.onclick = () => void begin(true, true);
   again.onclick = () => {
     forget();
     render(undefined);
     reportBox.hidden = true;
     intro.hidden = false;
     resumeNote.hidden = true;
+    resume.hidden = true;
     banner.textContent = '';
   };
   copy.onclick = async () => {
@@ -765,35 +799,58 @@ export async function runDebugPage(): Promise<void> {
 
   if (record && !record.finishedAt) {
     // The page reloaded during the run: the check that ran is the cause.
-    if (record.current && !record.results[record.current.id]) {
-      const check = checkById(record.current.id);
+    const current =
+      record.current && !record.results[record.current.id]
+        ? record.current
+        : undefined;
+    const stopped = current && checkById(current.id);
+
+    if (current) {
       const ms = Math.min(
-        Date.now() - Date.parse(record.current.startedAt),
-        check?.timeoutMs ?? 0
+        Date.now() - Date.parse(current.startedAt),
+        stopped?.timeoutMs ?? 0
       );
 
-      record.results[record.current.id] = {
-        id: record.current.id,
+      record.results[current.id] = {
+        id: current.id,
         status: 'failed',
         summary: 'the page reloaded while this check ran',
         ms,
         warnings: [
-          `The page reloaded while "${check?.title ?? record.current.id}" ran: the browser may have stopped the tab, for example when it ran out of memory.`,
+          `The page reloaded while "${stopped?.title ?? current.id}" ran: the browser may have stopped the tab, for example when it ran out of memory.`,
         ],
       };
-      record.interrupted.push(record.current.id);
+      record.interrupted.push(current.id);
       record.spentMs += ms;
       delete record.current;
     }
 
     record.reloads++;
     saveRecord(record);
+    intro.hidden = true;
     resumeNote.hidden = false;
-    resumeNote.textContent = record.interrupted.length
-      ? `The page reloaded while "${checkById(record.interrupted[record.interrupted.length - 1])?.title}" was running, so that check counts as failed. The run goes on with the next check.`
-      : 'The page reloaded during the run. It goes on with the next check.';
-    await sleep(1500);
-    await begin(false);
+    resumeNote.textContent = stopped
+      ? `The page reloaded while "${stopped.title}" was running, so that check counts as failed.`
+      : 'The page reloaded during the run.';
+
+    if (params.get('auto') === '1') {
+      // Nobody to tap: go on, though Safari then lets the screen go off.
+      resumeNote.textContent += ' The run goes on with the next check.';
+      await sleep(1500);
+      await begin(false, false);
+      return;
+    }
+
+    // A reload is a new page, which Safari lets keep the screen on only when
+    // it asks in a tap: one tap asks again and goes on with the run.
+    now.textContent = resumeNote.textContent;
+    stageBox.hidden = false;
+    resume.hidden = false;
+    resume.onclick = () => {
+      resume.hidden = true;
+      void begin(false, true);
+    };
+    document.body.dataset.debugCheck = 'paused';
     return;
   }
 
@@ -808,6 +865,6 @@ export async function runDebugPage(): Promise<void> {
 
   if (params.get('auto') === '1') {
     heavy.checked = params.get('heavy') === '1';
-    await begin(true);
+    await begin(true, false);
   }
 }

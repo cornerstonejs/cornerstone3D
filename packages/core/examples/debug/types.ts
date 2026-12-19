@@ -98,6 +98,9 @@ export type RunRecord = {
   reloads: number;
   /** The checks that stopped because the page reloaded. */
   interrupted: string[];
+  /** The browser's answer to keeping the screen on, before any reload. */
   wakeLock?: string;
+  /** Its answer after each reload, in order: a reload is a new page. */
+  wakeLockAfterReloads?: string[];
   finishedAt?: string;
 };

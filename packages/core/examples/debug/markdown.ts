@@ -114,6 +114,26 @@ export function deviceLine(results: Record<string, CheckResult>): string {
     .join('; ');
 }
 
+/**
+ * Whether the screen was kept on, as the browser answered each page load: a
+ * reload is a new page, which asks again.
+ */
+function wakeLockWords(record: RunRecord): string {
+  const first = record.wakeLock ?? 'not asked';
+  const after = (record.wakeLockAfterReloads ?? []).map(
+    (answer) => answer ?? 'not asked'
+  );
+
+  if (after.length === 1) {
+    return `before the reload: ${first}; after the reload: ${after[0]}`;
+  }
+
+  return [
+    after.length ? `before the first reload: ${first}` : first,
+    ...after.map((answer, index) => `after reload ${index + 1}: ${answer}`),
+  ].join('; ');
+}
+
 export function counts(results: CheckResult[]) {
   return {
     passed: results.filter((result) => result.status === 'passed').length,
@@ -142,7 +162,7 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
     `| Device | ${cell(deviceLine(record.results))} |`,
     `| Run | ${cell(record.runId)}; ${duration(spent)} of checks${record.finishedAt ? '' : '; not finished'}${record.reloads ? `; the page reloaded ${record.reloads} times` : ''} |`,
     `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped, of ${CHECKS.length} checks |`,
-    `| Options | heavy test ${record.options.heavy ? 'on' : 'off'}${new URLSearchParams(page.split('?')[1] ?? '').get('cpu') === '1' ? '; CPU backend forced (?cpu=1)' : ''}; screen kept on: ${cell(record.wakeLock ?? 'not asked')} |`,
+    `| Options | heavy test ${record.options.heavy ? 'on' : 'off'}${new URLSearchParams(page.split('?')[1] ?? '').get('cpu') === '1' ? '; CPU backend forced (?cpu=1)' : ''}; screen kept on: ${cell(wakeLockWords(record))} |`,
     '',
     'No IP address, location or personal data is collected. The device facts above come from the browser.',
     '',
