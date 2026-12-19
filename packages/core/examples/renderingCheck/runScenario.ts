@@ -309,6 +309,7 @@ export async function runScenarioPage(
   const started = performance.now();
   const startedAt = Date.now();
   let stage = 'start';
+  let stageDetail = '';
   let running = true;
   const mark = () =>
     running &&
@@ -319,9 +320,14 @@ export async function runScenarioPage(
       heartbeatAt: Date.now(),
       visible: !document.hidden,
       stage: `${attempt}:${stage}`,
+      detail: stageDetail,
+      cacheBytes: cache.getCacheSize(),
+      gpuLedgerBytes: getGpuMemoryTotal(),
     });
   const setStage = (name: string, detail = '') => {
     layout.status.textContent = `${spec.title}: ${name}${detail ? ` (${detail})` : ''}`;
+    // The next heartbeat writes it, so a tab that stops says how far it got.
+    stageDetail = detail;
 
     if (name === stage) {
       return;

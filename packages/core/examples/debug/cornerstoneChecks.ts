@@ -38,6 +38,7 @@ import type {
   ReferenceLayer,
 } from '../renderingCheck/pictureCheck';
 import { checkPicture } from '../renderingCheck/pictureCheck';
+import type { ActiveScenario } from '../renderingCheck/protocol';
 import { getActive, loadResult } from '../renderingCheck/protocol';
 import { planWords } from '../renderingCheck/report';
 import { getScenario } from '../renderingCheck/scenarios';
@@ -1348,6 +1349,21 @@ export async function checkCornerstoneContextLoss(
   });
 }
 
+/**
+ * How far a scenario got, from the mark that its frame writes every second:
+ * the stage, its detail ("812 of 1232 images") and the image cache.
+ */
+export function markWords(mark: ActiveScenario): string {
+  return [
+    mark.stage.replace(/^\d+:/, ''),
+    mark.detail,
+    mark.cacheBytes !== undefined &&
+      `image cache ${megabytes(mark.cacheBytes)}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /** The run under which the rendering check's scenarios store results. */
 let scenarioRunId: string | undefined;
 
@@ -1392,7 +1408,7 @@ export function scenarioCheck(scenarioId: string) {
       const active = getActive();
 
       if (active?.scenarioId === scenario.id && active.runId === runId) {
-        context.progress(active.stage.replace(/^\d+:/, ''));
+        context.progress(markWords(active));
       }
     }
 

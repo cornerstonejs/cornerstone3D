@@ -3,8 +3,12 @@
  * so a reload of the tab loses at most the check that was running.
  */
 
-/** How a check ended. A check that waits or runs has no result yet. */
-export type CheckStatus = 'passed' | 'warning' | 'failed' | 'skipped';
+/**
+ * How a check ended. A check that waits or runs has no result yet. `limit`:
+ * the browser stopped the tab during a heavy test, a limit of the device
+ * rather than a failure.
+ */
+export type CheckStatus = 'passed' | 'warning' | 'failed' | 'skipped' | 'limit';
 
 /** What the live list shows for a check. */
 export type ListStatus = CheckStatus | 'waiting' | 'running';

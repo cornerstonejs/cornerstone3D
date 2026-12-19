@@ -2,8 +2,9 @@
  * The debug page: one button starts about two minutes of checks that ask
  * nothing; a live list shows each check; the end is a Markdown report to
  * copy, download or share. Every result is stored as it comes, so a reload
- * of the tab (a phone out of memory) names the check that was running and
- * goes on with the next one.
+ * of the tab (a phone out of memory) names the check that was running, a
+ * limit of the device during the heavy test, and after a tap goes on with
+ * the next one.
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
 import { collectDeviceInfo, deviceTag } from '../renderingCheck/deviceInfo';
@@ -18,6 +19,7 @@ import {
   checkById,
 } from './checks';
 import { setCpuAsked, setScenarioRunId } from './cornerstoneChecks';
+import { stoppedHeavyOutcome } from './deviceLimits';
 import { releaseProbeGl } from './gl';
 import { buildMarkdown, counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
@@ -83,6 +85,7 @@ const STATUS_TEXT: Record<ListStatus, string> = {
   warning: 'Warning',
   failed: 'Failed',
   skipped: 'Skipped',
+  limit: 'Device limit',
 };
 
 type WakeLockSentinel = { release: () => Promise<void>; released?: boolean };
@@ -431,7 +434,7 @@ function showReport(record: RunRecord, view: View): string {
 
   view.report.value = markdown;
   view.reportBox.hidden = false;
-  view.reportNote.textContent = `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped. ${markdown.length.toLocaleString()} characters${markdown.length > GITHUB_LIMIT ? ': too long for one GitHub issue, so attach the file instead' : ''}.`;
+  view.reportNote.textContent = `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}. ${markdown.length.toLocaleString()} characters${markdown.length > GITHUB_LIMIT ? ': too long for one GitHub issue, so attach the file instead' : ''}.`;
   view.zipButton.hidden = !CHECKS.some(
     (check) =>
       check.id.startsWith('cs.scenario.') &&
@@ -811,15 +814,19 @@ export async function runDebugPage(): Promise<void> {
         stopped?.timeoutMs ?? 0
       );
 
-      record.results[current.id] = {
-        id: current.id,
-        status: 'failed',
-        summary: 'the page reloaded while this check ran',
-        ms,
-        warnings: [
-          `The page reloaded while "${stopped?.title ?? current.id}" ran: the browser may have stopped the tab, for example when it ran out of memory.`,
-        ],
-      };
+      // A stop during the heavy test is most likely the browser's memory
+      // limit; during any other check it is a failure.
+      record.results[current.id] = stopped?.heavy
+        ? { id: current.id, ms, ...stoppedHeavyOutcome(stopped, record) }
+        : {
+            id: current.id,
+            status: 'failed',
+            summary: 'the page reloaded while this check ran',
+            ms,
+            warnings: [
+              `The page reloaded while "${stopped?.title ?? current.id}" ran: the browser may have stopped the tab, for example when it ran out of memory.`,
+            ],
+          };
       record.interrupted.push(current.id);
       record.spentMs += ms;
       delete record.current;
@@ -827,11 +834,15 @@ export async function runDebugPage(): Promise<void> {
 
     record.reloads++;
     saveRecord(record);
+    // The list shows the stopped check's result while the page waits.
+    render(record);
     intro.hidden = true;
     resumeNote.hidden = false;
-    resumeNote.textContent = stopped
-      ? `The page reloaded while "${stopped.title}" was running, so that check counts as failed.`
-      : 'The page reloaded during the run.';
+    resumeNote.textContent = !stopped
+      ? 'The page reloaded during the run.'
+      : stopped.heavy
+        ? `The page reloaded while "${stopped.title}" was running: the browser most likely stopped the tab at its memory limit. The report shows it under device limits.`
+        : `The page reloaded while "${stopped.title}" was running, so that check counts as failed.`;
 
     if (params.get('auto') === '1') {
       // Nobody to tap: go on, though Safari then lets the screen go off.

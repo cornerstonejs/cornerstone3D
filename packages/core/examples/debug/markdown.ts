@@ -83,6 +83,7 @@ const STATUS_MARK: Record<string, string> = {
   warning: '⚠ ',
   failed: '✗ ',
   skipped: '',
+  limit: '⚠ ',
 };
 
 const STATUS_WORD: Record<string, string> = {
@@ -90,6 +91,7 @@ const STATUS_WORD: Record<string, string> = {
   warning: 'warning',
   failed: 'failed',
   skipped: 'skipped',
+  limit: 'device limit',
 };
 
 /** The device in one line, from the facts the checks kept. */
@@ -140,6 +142,7 @@ export function counts(results: CheckResult[]) {
     warning: results.filter((result) => result.status === 'warning').length,
     failed: results.filter((result) => result.status === 'failed').length,
     skipped: results.filter((result) => result.status === 'skipped').length,
+    limit: results.filter((result) => result.status === 'limit').length,
   };
 }
 
@@ -161,7 +164,7 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
     `| Cornerstone3D | ${cell(version)} |`,
     `| Device | ${cell(deviceLine(record.results))} |`,
     `| Run | ${cell(record.runId)}; ${duration(spent)} of checks${record.finishedAt ? '' : '; not finished'}${record.reloads ? `; the page reloaded ${record.reloads} times` : ''} |`,
-    `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped, of ${CHECKS.length} checks |`,
+    `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}, of ${CHECKS.length} checks |`,
     `| Options | heavy test ${record.options.heavy ? 'on' : 'off'}${new URLSearchParams(page.split('?')[1] ?? '').get('cpu') === '1' ? '; CPU backend forced (?cpu=1)' : ''}; screen kept on: ${cell(wakeLockWords(record))} |`,
     '',
     'No IP address, location or personal data is collected. The device facts above come from the browser.',
@@ -171,13 +174,14 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
   ];
   const failed = results.filter((result) => result.status === 'failed');
   const warned = results.filter((result) => result.status === 'warning');
+  const limited = results.filter((result) => result.status === 'limit');
   const skipped = results.filter((result) => result.status === 'skipped');
   const warningLines = (result: CheckResult, symbol: string) =>
     result.warnings?.length
       ? result.warnings.map((warning) => `- ${symbol} ${cell(warning)}`)
       : [`- ${symbol} ${cell(titleOf(result.id))}: ${cell(result.summary)}`];
 
-  if (!failed.length && !warned.length) {
+  if (!failed.length && !warned.length && !limited.length) {
     lines.push('Every check that ran passed.', '');
   }
 
@@ -199,6 +203,16 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
     );
   }
 
+  // A stop during the heavy test: what the device allows, not a failure.
+  if (limited.length) {
+    lines.push(
+      '**Device limits**',
+      '',
+      ...limited.flatMap((result) => warningLines(result, '⚠')),
+      ''
+    );
+  }
+
   if (skipped.length) {
     lines.push(
       '**Skipped**',
@@ -210,9 +224,12 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
     );
   }
 
+  // The column of device limits only in a report that has one.
+  const limitColumn = limited.length > 0;
+
   lines.push(
-    '| Group | Passed | Warnings | Failed | Skipped | Time |',
-    '|---|---:|---:|---:|---:|---:|'
+    `| Group | Passed | Warnings | Failed | Skipped |${limitColumn ? ' Device limits |' : ''} Time |`,
+    `|---|---:|---:|---:|---:|${limitColumn ? '---:|' : ''}---:|`
   );
 
   for (const group of GROUPS) {
@@ -222,7 +239,7 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
     const groupCounts = counts(inGroup);
 
     lines.push(
-      `| ${group} | ${groupCounts.passed} | ${groupCounts.warning} | ${groupCounts.failed} | ${groupCounts.skipped} | ${duration(inGroup.reduce((sum, result) => sum + result.ms, 0))} |`
+      `| ${group} | ${groupCounts.passed} | ${groupCounts.warning} | ${groupCounts.failed} | ${groupCounts.skipped} |${limitColumn ? ` ${groupCounts.limit} |` : ''} ${duration(inGroup.reduce((sum, result) => sum + result.ms, 0))} |`
     );
   }
 

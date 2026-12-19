@@ -5,11 +5,12 @@
  * - The result of a scenario is stored, so it survives a reload of either
  *   page and reaches the check page through the `storage` event even where
  *   `BroadcastChannel` is missing.
- * - Progress goes over the channel only; losing it loses nothing.
- * - A scenario marks itself active before it starts and clears the mark when
- *   it stores its result. A page that finds its own mark at load was reloaded
- *   in the middle of its run: the tab stopped, which is how iOS ends a tab
- *   that runs out of memory.
+ * - Progress messages go over the channel; losing one loses nothing.
+ * - A scenario marks itself active before it starts, writes the mark again
+ *   every second with how far it got, and clears the mark when it stores its
+ *   result. A page that finds its own mark at load was reloaded in the middle
+ *   of its run: the tab stopped, which is how iOS ends a tab that runs out of
+ *   memory, and the mark says how far the run got.
  */
 import type { DeviceInfo } from './deviceInfo';
 import type { ScenarioResult, UserAnswer } from './types';
@@ -47,6 +48,12 @@ export type ActiveScenario = {
   heartbeatAt: number;
   visible: boolean;
   stage: string;
+  /** How far the stage got, as the scenario shows it ("812 of 1232 images"). */
+  detail?: string;
+  /** Cornerstone's image cache at the mark, in bytes. */
+  cacheBytes?: number;
+  /** Cornerstone's ledger of GPU memory at the mark, in bytes. */
+  gpuLedgerBytes?: number;
 };
 
 export type Message =

@@ -27,6 +27,7 @@ button.dbg-start { display: block; width: 100%; max-width: 640px; font-size: 18p
 .dbg-chip.dbg-failed { background: #fde0e0; color: #8a1010; }
 .dbg-chip.dbg-running { background: #dde9ff; color: #123f8c; }
 .dbg-chip.dbg-skipped { background: #eceff2; color: #5b646d; }
+.dbg-chip.dbg-limit { background: #ffe4cc; color: #7a3500; }
 .dbg-stage { display: flex; flex-wrap: wrap; gap: 6px; min-height: 40px; }
 .dbg-pane { position: relative; width: min(220px, calc(50vw - 28px)); aspect-ratio: 1; background: #000; overflow: hidden; }
 .dbg-pane-label { position: absolute; top: 4px; left: 6px; color: #fff; font-size: 12px; text-shadow: 0 0 3px #000; pointer-events: none; }
