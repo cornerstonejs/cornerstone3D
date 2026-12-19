@@ -105,6 +105,40 @@ export type PaneResult = {
   passed: boolean;
 };
 
+/** One place of a DICOM SEG, read back after the import and the drawing. */
+export type SegPlaceResult = {
+  label: string;
+  /** The segment that the file gives at the place; 0 for none. */
+  segment: number;
+  world: number[];
+  /** The segment in the labelmap that the import made, at the place. */
+  imported?: number;
+  /** The colour the pane drew at the place, RGB. */
+  drawn?: number[];
+  /** The pane drew a label there: the drawn colour is not a grey. */
+  labelDrawn?: boolean;
+  passed: boolean;
+};
+
+/** The places of a DICOM SEG on its CT slices, checked on the axial pane. */
+export type SegPlacesCheck = {
+  passed: boolean;
+  /** Places where the import and the drawing agree with the file. */
+  right: number;
+  total: number;
+  slices: Array<{
+    through: string;
+    z: number;
+    /** How far the pane's plane was from the slice, in mm. */
+    offMm?: number;
+    places: SegPlaceResult[];
+  }>;
+  /** The import: frames, segments and time. */
+  frames?: number;
+  segments?: number;
+  importMs?: number;
+};
+
 export type PaneFidelity = {
   shownState?: string;
   lossy?: boolean;
@@ -153,5 +187,7 @@ export type ScenarioResult = {
   };
   errors: string[];
   selfTest?: Record<string, unknown>;
+  /** The places of a DICOM SEG, for a test that loads one. */
+  segPlaces?: SegPlacesCheck;
   answer?: UserAnswer;
 };

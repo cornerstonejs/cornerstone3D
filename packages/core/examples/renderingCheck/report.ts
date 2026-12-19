@@ -151,6 +151,12 @@ export function scenarioLine(entry: ScenarioResult | NotRun): string {
 
     parts.push(planWords(entry));
 
+    if (entry.segPlaces) {
+      parts.push(
+        `SEG places ${entry.segPlaces.right} of ${entry.segPlaces.total} right`
+      );
+    }
+
     // A reduced picture can match the expected one; the viewport knows.
     const settled = (pane: (typeof entry.panes)[number]) =>
       pane.fidelityAtEnd ?? pane.fidelity;
@@ -325,6 +331,28 @@ function gpuLines(device?: DeviceInfo, facts?: CornerstoneFacts): string[] {
   return lines;
 }
 
+/** The DICOM SEG of a test: its import, and its places that are wrong. */
+function segPlacesLines(entry: ScenarioResult): string[] {
+  const seg = entry.segPlaces;
+
+  if (!seg) {
+    return [];
+  }
+
+  return [
+    `DICOM SEG: ${seg.frames} frames, ${seg.segments} segments, read in ${seconds(seg.importMs)}`,
+    `SEG places: ${seg.right} of ${seg.total} right (the segment that the file gives is in the import, and the pane draws a label exactly where the file has one)`,
+    ...seg.slices.flatMap((slice) =>
+      slice.places
+        .filter((place) => !place.passed)
+        .map(
+          (place) =>
+            `- ${place.label} (segment ${place.segment}) on the ${slice.through} slice: imported ${place.imported ?? 'nothing'}, ${place.labelDrawn ? 'a label drawn' : 'no label drawn'}${(slice.offMm ?? 0) > 1 ? `; the pane was ${slice.offMm} mm from the slice` : ''}`
+        )
+    ),
+  ];
+}
+
 /** The lines of one test in the summary file. */
 function testLines(
   entry: ScenarioResult | NotRun,
@@ -375,6 +403,7 @@ function testLines(
     add(`Render paths: ${planWords(entry)}`);
     add('Panes, with how well each matches its expected picture:');
     entry.panes.forEach((pane) => add(`- ${paneWords(pane)}`));
+    segPlacesLines(entry).forEach(add);
     add(
       pictures
         ? `Pictures: ${pictures} files in ${pictureFolder(entry.scenarioId)}/`

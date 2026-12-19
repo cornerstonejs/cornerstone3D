@@ -251,8 +251,12 @@ export async function runCheckPage(): Promise<void> {
       type: 'checkbox',
       checked: run
         ? run.picked.includes(scenario.id)
-        : !(light && scenario.heavy),
+        : !(scenario.optIn || (light && scenario.heavy)),
     });
+    const notes = [
+      scenario.heavy && 'heavy',
+      scenario.optIn && 'runs only when ticked',
+    ].filter(Boolean);
     const status = element('td');
     const resultCell = element('td', { className: 'rc-result' });
     const single = element('button', {
@@ -283,7 +287,7 @@ export async function runCheckPage(): Promise<void> {
           textContent: scenario.selfTest
             ? 'none'
             : `${downloadOf(scenario)} MB, about ${voxelMemoryOf(scenario)} MB in memory${
-                scenario.heavy ? ' (heavy)' : ''
+                notes.length ? ` (${notes.join(', ')})` : ''
               }`,
         }),
         status,

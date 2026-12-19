@@ -30,6 +30,7 @@ import {
 import type { PaneReference, ReferenceLayer } from './pictureCheck';
 import { checkPicture } from './pictureCheck';
 import { storePictures } from './pictures';
+import { checkSegPlaces, loadDicomSeg } from './segCheck';
 import {
   emptyResult,
   getActive,
@@ -76,6 +77,8 @@ const volumeIdOf = (series: SeriesKey) =>
   `cornerstoneStreamingImageVolume:renderingCheck_${series}`;
 const displaySetIdOf = (series: SeriesKey) => `renderingCheck:${series}`;
 const SEGMENTATION_ID = 'renderingCheck:labelmap';
+/** The volume over the labelmap images that a DICOM SEG import makes. */
+const DICOM_SEG_VOLUME_ID = 'renderingCheck:dicomSegLabelmap';
 const SCROLL_STEPS = 30;
 const REFORMAT_STEPS = 12;
 const REFORMAT_DEGREES = 5;
@@ -726,6 +729,30 @@ async function runLayout(
     timings.labelmapMs = round(performance.now() - time);
   }
 
+  // Read after the CT loaded, so that its frames are not decoded while the
+  // CT's are and the import does not count as drawing time.
+  if (spec.dicomSeg) {
+    setStage('DICOM SEG');
+    time = performance.now();
+    const seg = await loadDicomSeg(
+      spec.dicomSeg,
+      imageIds.get(spec.dicomSeg.series),
+      SEGMENTATION_ID,
+      DICOM_SEG_VOLUME_ID
+    );
+
+    timings.dicomSegMs = round(performance.now() - time);
+    result.segPlaces = {
+      passed: false,
+      right: 0,
+      total: 0,
+      slices: [],
+      frames: seg.frames,
+      segments: seg.segments,
+      importMs: timings.dicomSegMs,
+    };
+  }
+
   setStage('settle');
   renderingEngine.render();
   // A pane with nothing new to draw sends no render, so the wait is short.
@@ -770,8 +797,23 @@ async function runLayout(
   result.panes = [...paneResults.values()];
   result.memory = { afterLoad: memoryOf() };
 
-  const longFrames = watchLongFrames();
   const byId = (id?: string) => panes.find((pane) => pane.spec.id === id);
+
+  // On the axial pane, which the scroll then starts from where it was.
+  if (spec.dicomSeg) {
+    setStage('SEG places');
+    const axial = panes.find((pane) => pane.spec.orientation === 'axial');
+    const places = await checkSegPlaces(
+      axial.viewport,
+      spec.dicomSeg,
+      cache.getVolume(DICOM_SEG_VOLUME_ID),
+      () => drawAndWait(axial.viewport)
+    );
+
+    result.segPlaces = { ...result.segPlaces, ...places };
+  }
+
+  const longFrames = watchLongFrames();
   const scrollPane = byId(spec.scrollPane);
 
   if (scrollPane) {
@@ -883,16 +925,28 @@ function quickLook(viewport: PlanarViewport): boolean {
 
 function referenceOf(pane: LivePane, spec: ScenarioSpec): PaneReference {
   const { layers, mip } = pane.spec;
+  const labelmapId = spec.dicomSeg ? DICOM_SEG_VOLUME_ID : SEGMENTATION_ID;
 
   return {
     viewport: pane.viewport,
     layers: layers.map(({ series, look }) => referenceLayer(series, look)),
     mipSlabThickness: mip ? diagonalOf(layers[0].series) : undefined,
-    labelmap: spec.labelmap ? cache.getVolume(SEGMENTATION_ID) : undefined,
+    labelmap:
+      spec.labelmap || spec.dicomSeg ? cache.getVolume(labelmapId) : undefined,
     background: layers.every((layer) => layer.look === 'pet')
       ? [1, 1, 1]
       : [0, 0, 0],
   };
+}
+
+/** Draws a pane and waits until its picture is on the canvas. */
+async function drawAndWait(viewport: PlanarViewport): Promise<void> {
+  const rendered = waitForRender(viewport.element, RENDER_WAIT_MS);
+
+  viewport.render();
+  await rendered;
+  await nextFrame();
+  await nextFrame();
 }
 
 /** Times steps of one pane: each from the call to the next render. */
@@ -1040,10 +1094,18 @@ async function fillPetThreshold(series: SeriesKey): Promise<void> {
   );
 }
 
-/** Sets the status of a scenario from the checks of its panes and its events. */
+/**
+ * Sets the status of a scenario from the checks of its panes, the places of
+ * its DICOM SEG and its events.
+ */
 function decideStatus(result: ScenarioResult): void {
-  const { panes, events } = result;
+  const { panes, events, segPlaces } = result;
   const failing = panes.filter((pane) => !pane.passed);
+  const wrongPlaces = segPlaces?.slices.flatMap((slice) =>
+    slice.places
+      .filter((place) => !place.passed)
+      .map((place) => `${place.label} on the ${slice.through} slice`)
+  );
   const describe = (pane: PaneResult) => {
     const check =
       pane.obliqueCheck && pane.obliqueCheck.verdict !== 'match'
@@ -1063,6 +1125,7 @@ function decideStatus(result: ScenarioResult): void {
     result.reason = 'No pane was created.';
   } else if (
     !failing.length &&
+    !wrongPlaces?.length &&
     !events.contextLost &&
     !events.renderPathErrors.length
   ) {
@@ -1076,6 +1139,8 @@ function decideStatus(result: ScenarioResult): void {
   const problems = [
     failing.length &&
       `${failing.length} of ${panes.length} panes did not match the expected picture: ${failing.map(describe).join('; ')}.`,
+    wrongPlaces?.length &&
+      `At ${wrongPlaces.length} of ${segPlaces.total} places the import or the drawing of the DICOM SEG differs from the file: ${wrongPlaces.join('; ')}.`,
     events.contextLost &&
       `The WebGL context was lost ${events.contextLost} times.`,
     events.renderPathErrors.length &&

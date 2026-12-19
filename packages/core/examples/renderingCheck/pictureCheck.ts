@@ -227,7 +227,7 @@ function pearson(a: number[], b: number[]): number | undefined {
 }
 
 /** Copies a canvas into a 2D canvas, so that both canvas kinds read alike. */
-function readCanvas(canvas: HTMLCanvasElement): {
+export function readCanvas(canvas: HTMLCanvasElement): {
   copy: HTMLCanvasElement;
   pixels: Uint8ClampedArray;
 } {

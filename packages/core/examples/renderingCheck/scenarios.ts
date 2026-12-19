@@ -87,6 +87,111 @@ export const SERIES: Record<SeriesKey, SeriesSpec> = {
   },
 };
 
+/** A place of a DICOM SEG: a point in patient coordinates and its segment. */
+export type SegPlace = {
+  /** The segment's label in the file, or `background`. */
+  label: string;
+  /** The segment number at the point; 0 where no segment is. */
+  segment: number;
+  world: [number, number, number];
+};
+
+/** A DICOM SEG on the public server and the places that check it. */
+export type DicomSegSpec = {
+  /** The series whose slices the SEG labels. */
+  series: SeriesKey;
+  StudyInstanceUID: string;
+  SeriesInstanceUID: string;
+  SOPInstanceUID: string;
+  /** What a user downloads, in MB (gzip), measured on 18 Dec 2026. */
+  downloadMB: number;
+  /** CT slices with the places whose segment the file gives. */
+  slices: Array<{ through: string; z: number; places: SegPlace[] }>;
+};
+
+/**
+ * The DICOM SEG of the thin-slice CT: TotalSegmentator's 108 segments as a
+ * label map SEG, one frame of 512 x 512 for each CT slice, RLE.
+ *
+ * The places come from the file alone, decoded with pydicom rather than
+ * Cornerstone, and placed with the frame's own position, orientation and
+ * pixel spacing. The slices are the middle frames of the heart, the spleen
+ * and the urinary bladder. On each slice, a place is the pixel of a segment
+ * farthest from that segment's edge, for the four segments where it is
+ * farthest (at least 8 pixels, about 8 mm), and one place is the pixel
+ * without a segment that is farthest from any segment. They pair left and
+ * right, and front and back, so that a flip, a wrong slice or a wrong
+ * segment number of the import shows.
+ */
+export const THIN_CT_SEG: DicomSegSpec = {
+  series: 'thinCt',
+  StudyInstanceUID: SERIES.thinCt.StudyInstanceUID,
+  SeriesInstanceUID:
+    '1.2.826.0.1.3680043.10.511.3.87031968437079874720771706917838569',
+  SOPInstanceUID:
+    '1.2.826.0.1.3680043.10.511.3.68659616802955876214814031790775290',
+  downloadMB: 3.4,
+  slices: [
+    {
+      through: 'heart',
+      z: 434.5,
+      places: [
+        {
+          label: 'lung_upper_lobe_left',
+          segment: 10,
+          world: [102.69, 29.57, 434.5],
+        },
+        {
+          label: 'lung_middle_lobe_right',
+          segment: 13,
+          world: [-75.07, -6.79, 434.5],
+        },
+        { label: 'heart', segment: 44, world: [59.26, -33.05, 434.5] },
+        {
+          label: 'lung_lower_lobe_right',
+          segment: 14,
+          world: [-56.89, 102.29, 434.5],
+        },
+        { label: 'background', segment: 0, world: [-171.02, -4.77, 434.5] },
+      ],
+    },
+    {
+      through: 'spleen',
+      z: 296.8,
+      places: [
+        { label: 'liver', segment: 5, world: [-73.05, -63.35, 296.8] },
+        { label: 'spleen', segment: 1, world: [135.01, 60.88, 296.8] },
+        { label: 'stomach', segment: 6, world: [101.68, -69.41, 296.8] },
+        {
+          label: 'autochthon_right',
+          segment: 80,
+          world: [-5.38, 132.59, 296.8],
+        },
+        { label: 'background', segment: 0, world: [57.24, -11.84, 296.8] },
+      ],
+    },
+    {
+      through: 'urinary bladder',
+      z: -34.1,
+      places: [
+        {
+          label: 'gluteus_maximus_left',
+          segment: 73,
+          world: [158.24, 99.26, -34.1],
+        },
+        { label: 'hip_left', segment: 70, world: [111.78, 33.61, -34.1] },
+        {
+          label: 'gluteus_maximus_right',
+          segment: 74,
+          world: [-46.79, 127.54, -34.1],
+        },
+        { label: 'femur_right', segment: 69, world: [-69.01, 43.71, -34.1] },
+        { label: 'background', segment: 0, world: [29.97, 18.46, -34.1] },
+      ],
+    },
+  ],
+};
+
 /** How a layer looks: a CT window, a PET in grey, or a PET over a CT. */
 export type Look = 'ct' | 'pet' | 'petOverCt';
 
@@ -115,6 +220,8 @@ export type ScenarioSpec = {
   panes: PaneSpec[];
   /** A synthetic labelmap on the grid of this series. */
   labelmap?: { series: SeriesKey; kind: 'ellipsoid' | 'petThreshold' };
+  /** A DICOM SEG read with Cornerstone's adapters, checked at its places. */
+  dicomSeg?: DicomSegSpec;
   /** The pane that the scripted scroll moves through. */
   scrollPane?: string;
   /** The pane that the scripted reformat turns to oblique planes. */
@@ -123,6 +230,8 @@ export type ScenarioSpec = {
   rotatePane?: string;
   /** Too heavy for a phone on mobile data: unticked there by default. */
   heavy?: boolean;
+  /** Unticked everywhere: it runs only when the user ticks it or names it. */
+  optIn?: boolean;
   /** The time after which the scenario counts as failed, in ms. */
   timeoutMs: number;
   /** Runs the draw self-test of the library instead of a layout. */
@@ -342,6 +451,22 @@ export const SCENARIOS: ScenarioSpec[] = [
     heavy: true,
     timeoutMs: 900000,
   },
+  {
+    id: 'thinCtSeg',
+    title: 'DICOM SEG on the 2464-slice CT',
+    proves:
+      "A DICOM SEG of 108 segments, read by Cornerstone's adapters, draws over the CT in three planes, and on three CT slices each segment is where the file puts it.",
+    series: ['thinCt'],
+    rows: 1,
+    columns: 3,
+    panes: mprRow('seg_thin', 'Thin CT and SEG', ct('thinCt'), 1),
+    dicomSeg: THIN_CT_SEG,
+    scrollPane: 'seg_thin_axial',
+    reformatPane: 'seg_thin_sagittal',
+    heavy: true,
+    optIn: true,
+    timeoutMs: 1200000,
+  },
 ];
 
 /** The scenario of an id, or undefined. */
@@ -349,25 +474,28 @@ export function getScenario(id: string): ScenarioSpec | undefined {
   return SCENARIOS.find((scenario) => scenario.id === id);
 }
 
-/** The download of a scenario in MB: each series once. */
+/** The download of a scenario in MB: each series once, and its SEG. */
 export function downloadOf(scenario: ScenarioSpec): number {
   return scenario.series.reduce(
     (total, key) => total + SERIES[key].downloadMB,
-    0
+    scenario.dicomSeg?.downloadMB ?? 0
   );
 }
 
 /**
  * The memory of the voxels of a scenario in MB, at 2 bytes a voxel for a CT
- * and 4 for a PET (scaled to SUV).
+ * and 4 for a PET (scaled to SUV), and 1 for the labelmap of a SEG.
  */
 export function voxelMemoryOf(scenario: ScenarioSpec): number {
+  const voxels = (key: SeriesKey) =>
+    SERIES[key].slices * SERIES[key].rows * SERIES[key].columns;
+  const seg = scenario.dicomSeg ? voxels(scenario.dicomSeg.series) : 0;
+
   return Math.round(
-    scenario.series.reduce((total, key) => {
-      const { slices, rows, columns, modality } = SERIES[key];
-      return (
-        total + (slices * rows * columns * (modality === 'PT' ? 4 : 2)) / 1e6
-      );
-    }, 0)
+    scenario.series.reduce(
+      (total, key) =>
+        total + (voxels(key) * (SERIES[key].modality === 'PT' ? 4 : 2)) / 1e6,
+      seg / 1e6
+    )
   );
 }

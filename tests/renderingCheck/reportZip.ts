@@ -35,6 +35,8 @@ export type ScenarioEntry = {
   timings?: { firstPictureMs?: number; loadedMs?: number };
   events?: { contextLost: number };
   errors?: string[];
+  /** The places of a DICOM SEG, for the test that loads one. */
+  segPlaces?: { right: number; total: number };
   answer?: { saw: string };
 };
 
@@ -397,6 +399,14 @@ export function checkReportZip(zip: Buffer, order: string[]): CheckedZip {
         block,
         `Context lost ${entry.events?.contextLost} times`,
         `${label} context loss`
+      );
+    }
+
+    if (entry.segPlaces) {
+      expectLine(
+        block,
+        `SEG places: ${entry.segPlaces.right} of ${entry.segPlaces.total} right`,
+        `${label} DICOM SEG places`
       );
     }
 
