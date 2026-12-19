@@ -25,11 +25,13 @@ import { releaseProbeGl } from './gl';
 import { buildMarkdown, counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
 import { pageErrors, restorePageErrors, setErrorCheck } from './pageErrors';
+import { submitRun } from './submit';
 import type {
   Check,
   CheckContext,
   CheckResult,
   ListStatus,
+  PictureSet,
   RunOptions,
   RunRecord,
 } from './types';
@@ -194,7 +196,39 @@ type View = {
   reportHelp: HTMLElement;
   reportNote: HTMLElement;
   zipButton: HTMLButtonElement;
+  /** The device name, Submit and what it sends; until the run is sent. */
+  submitBox: HTMLElement;
+  submitButton: HTMLButtonElement;
+  submitNote: HTMLElement;
+  /** The submission ID, once the run is sent. */
+  sentBox: HTMLElement;
+  sentId: HTMLElement;
+  sentNote: HTMLElement;
 };
+
+/** What a submission left out of the pictures, in a few words. */
+const PICTURES_LEFT_OUT: Partial<Record<PictureSet, string>> = {
+  'not-passed':
+    'Pictures sent only of the scenes that did not pass: all were too large.',
+  'none:too-large': 'Pictures left out: too large to send.',
+  'none:zip-failed': 'Pictures left out: the zip could not be built.',
+};
+
+/** Shows Submit, or the ID of the submission once the run is sent. */
+function showSubmission(view: View, record: RunRecord): void {
+  const sent = record.submission;
+
+  view.submitBox.hidden = !!sent;
+  view.sentBox.hidden = !sent;
+  view.submitButton.disabled = false;
+  view.submitButton.textContent = 'Submit results';
+  view.submitNote.textContent = '';
+
+  if (sent) {
+    view.sentId.textContent = sent.id;
+    view.sentNote.textContent = PICTURES_LEFT_OUT[sent.pictures] ?? '';
+  }
+}
 
 function setRow(
   view: View,
@@ -446,6 +480,7 @@ function showReport(record: RunRecord, view: View): boolean {
       record.results[check.id] &&
       record.results[check.id].status !== 'skipped'
   );
+  showSubmission(view, record);
   (window as unknown as { cs3dDebug?: unknown }).cs3dDebug = {
     record,
     markdown,
@@ -548,6 +583,7 @@ export async function runDebugPage(): Promise<void> {
   });
   const copy = element('button', {
     id: 'dbg-copy',
+    className: 'dbg-secondary',
     textContent: 'Copy report',
   });
   const zipButton = element('button', {
@@ -569,11 +605,82 @@ export async function runDebugPage(): Promise<void> {
     textContent:
       'Paste into a GitHub issue. Includes browser and GPU info only; no personal data.',
   });
+  // Submit is the way to send a run; the report and pictures stay a tap away.
+  const deviceName = element('input', {
+    id: 'dbg-device-name',
+    type: 'text',
+    maxLength: 100,
+    placeholder: 'e.g. OnePlus 15, iPhone 15 Pro',
+    autocomplete: 'off',
+    spellcheck: false,
+  });
+  const submitButton = element('button', {
+    id: 'dbg-submit',
+    className: 'dbg-primary',
+    textContent: 'Submit results',
+  });
+  const submitNote = element('p', {
+    className: 'dbg-small',
+    id: 'dbg-submit-note',
+  });
+  const submitBox = element(
+    'div',
+    { className: 'dbg-submit', id: 'dbg-submit-box' },
+    element(
+      'label',
+      { className: 'dbg-name' },
+      'Device name (optional)',
+      deviceName
+    ),
+    submitButton,
+    element('p', {
+      className: 'dbg-small',
+      textContent:
+        'Sends this report (check results and device facts such as model, browser and GPU) and pictures of our public test scans, not yours. Nothing personal is recorded: no photos, files, location, contacts or IP address.',
+    }),
+    submitNote
+  );
+  const sentId = element('strong', {
+    className: 'dbg-id',
+    id: 'dbg-submission-id',
+  });
+  const copyId = element('button', {
+    id: 'dbg-copy-id',
+    className: 'dbg-secondary',
+    textContent: 'Copy ID',
+  });
+  const copyIdNote = element('span', {
+    className: 'dbg-small',
+    id: 'dbg-copy-id-note',
+  });
+  const sentNote = element('p', {
+    className: 'dbg-small',
+    id: 'dbg-sent-note',
+  });
+  const sentBox = element(
+    'div',
+    { className: 'dbg-submit', id: 'dbg-sent', hidden: true },
+    element(
+      'p',
+      { className: 'dbg-sent' },
+      element('span', {}, 'Sent. Submission ID: ', sentId),
+      copyId,
+      copyIdNote
+    ),
+    element('p', {
+      className: 'dbg-small',
+      textContent:
+        'Give this ID to the Cornerstone team, for example in a GitHub issue.',
+    }),
+    sentNote
+  );
   const reportBox = element(
     'section',
     { className: 'dbg-box', id: 'dbg-report', hidden: true },
     element('h2', { textContent: 'Report' }),
     reportNote,
+    submitBox,
+    sentBox,
     reportHelp,
     element('div', { className: 'dbg-buttons' }, copy, zipButton, again),
     actionNote,
@@ -589,13 +696,19 @@ export async function runDebugPage(): Promise<void> {
     reportHelp,
     reportNote,
     zipButton,
+    submitBox,
+    submitButton,
+    submitNote,
+    sentBox,
+    sentId,
+    sentNote,
   };
   const intro = element(
     'section',
     { className: 'dbg-box' },
     element('p', {
       textContent:
-        'Collects: browser, OS, phone model (if reported), GPU and its limits, screen, CPU cores, memory, battery, network, storage quota, errors the page saw, and check results and times. No IP, location, or personal data. Stays local until you copy the report or download the images.',
+        'Collects: browser, OS, phone model (if reported), GPU and its limits, screen, CPU cores, memory, battery, network, storage quota, errors the page saw, and check results and times. No IP, location, or personal data. Stays local until you submit, copy the report or download the images.',
     }),
     element('p', {
       textContent:
@@ -727,6 +840,100 @@ export async function runDebugPage(): Promise<void> {
         : 'Selected. Copy using your keyboard or menu.';
     }
   };
+  /** The pictures zip of the given scenes of a run. */
+  const picturesZip = async (
+    run: RunRecord,
+    picked: string[],
+    forSubmission = false
+  ) => {
+    const device = await collectDeviceInfo();
+
+    // A submission says nothing personal is recorded: not the language either.
+    if (forSubmission) {
+      delete device.language;
+    }
+
+    return reportZip(
+      buildReport({
+        runId: run.runId,
+        createdAt: run.startedAt,
+        options: { cpu, auto: true },
+        picked,
+        device,
+      })
+    );
+  };
+
+  submitButton.onclick = async () => {
+    const run = record;
+
+    if (!run?.finishedAt || run.submission) {
+      return;
+    }
+
+    submitButton.disabled = true;
+    submitButton.textContent = 'Sending...';
+    again.disabled = true;
+    submitNote.className = 'dbg-small';
+    submitNote.textContent = '';
+
+    const outcome = await submitRun({
+      record: run,
+      markdown: buildMarkdown(run),
+      deviceName: deviceName.value,
+      zipOf: async (scenes) => (await picturesZip(run, scenes, true)).blob,
+    });
+
+    again.disabled = false;
+
+    if (outcome.ok) {
+      run.submission = {
+        id: outcome.id,
+        sentAt: new Date().toISOString(),
+        pictures: outcome.pictures,
+      };
+      saveRecord(run);
+      copyIdNote.textContent = '';
+    }
+
+    // A run started meanwhile has its own report.
+    if (record !== run) {
+      return;
+    }
+
+    showSubmission(view, run);
+
+    if ('reason' in outcome) {
+      submitNote.className = 'dbg-small dbg-error';
+      submitNote.textContent = `Not sent: ${outcome.reason}. Try again, or copy the report into a GitHub issue.`;
+    }
+  };
+  copyId.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(sentId.textContent ?? '');
+      copyIdNote.textContent = 'Copied.';
+    } catch {
+      // Without the clipboard: select the ID for the person to copy.
+      const selection = getSelection();
+      const range = document.createRange();
+
+      range.selectNodeContents(sentId);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+
+      let copied = false;
+
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+
+      copyIdNote.textContent = copied
+        ? 'Copied.'
+        : 'Selected. Copy using your keyboard or menu.';
+    }
+  };
   zipButton.onclick = async () => {
     if (!record) {
       return;
@@ -743,15 +950,7 @@ export async function runDebugPage(): Promise<void> {
             record.results[check.id]?.status !== 'skipped'
         )
         .map((check) => check.id.replace('cs.scenario.', ''));
-      const zip = await reportZip(
-        buildReport({
-          runId: record.runId,
-          createdAt: record.startedAt,
-          options: { cpu, auto: true },
-          picked,
-          device: await collectDeviceInfo(),
-        })
-      );
+      const zip = await picturesZip(record, picked);
       const url = saveFile(zip.blob, zip.name);
 
       actionNote.replaceChildren(

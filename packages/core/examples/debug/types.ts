@@ -126,7 +126,20 @@ export type RunRecord = {
   /** The errors, warnings and lost contexts the page saw, by check. */
   errors?: PageError[];
   finishedAt?: string;
+  /** The run as sent to the Cornerstone team: one submission a run. */
+  submission?: { id: string; sentAt: string; pictures: PictureSet };
 };
+
+/**
+ * Which pictures a submission holds: every scene that ran, only those that
+ * did not pass (all of them were too large to send), or none.
+ */
+export type PictureSet =
+  | 'all'
+  | 'not-passed'
+  | 'none:too-large'
+  | 'none:no-scenes'
+  | 'none:zip-failed';
 
 /**
  * An error the page saw during a check: a `console.error` or

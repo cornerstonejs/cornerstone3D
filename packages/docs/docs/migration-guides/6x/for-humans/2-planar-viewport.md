@@ -179,7 +179,8 @@ one zip file to attach to a GitHub issue.
 For a fuller look at a device, open [/debug](pathname:///debug) and leave it
 open for about four minutes: without asking anything, it checks WebGL, texture
 formats, decoding and speed, and ends with a Markdown report to paste into an
-issue.
+issue. **Submit results** sends the run to the Cornerstone team and shows a
+submission ID to name in the issue.
 
 ```ts
 // Inspect how each layer is sampled and drawn here

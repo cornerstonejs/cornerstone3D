@@ -14,8 +14,17 @@ body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; ma
 button { font-size: 15px; padding: 8px 14px; margin: 4px 8px 4px 0; border-radius: 5px; border: 1px solid #2f5fb3; background: #2f5fb3; color: #fff; cursor: pointer; }
 button.dbg-secondary { background: #fff; color: #2f5fb3; }
 button:disabled { opacity: 0.5; cursor: default; }
-button.dbg-start { display: block; width: 100%; max-width: 640px; font-size: 18px; font-weight: 600; padding: 16px 18px; margin: 10px 0; line-height: 1.35; text-align: left; }
-button.dbg-start[hidden] { display: none; }
+button.dbg-start, button.dbg-primary { display: block; width: 100%; max-width: 640px; font-size: 18px; font-weight: 600; padding: 16px 18px; margin: 10px 0; line-height: 1.35; text-align: left; }
+button.dbg-start[hidden], button.dbg-primary[hidden] { display: none; }
+.dbg-submit { margin: 4px 0 12px; max-width: 640px; }
+.dbg-submit p { margin: 6px 0; }
+.dbg-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
+.dbg-name input { flex: 1 1 220px; font-size: 16px; padding: 7px 9px; border: 1px solid #b8c2cc; border-radius: 5px; min-width: 0; }
+.dbg-sent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 17px; font-weight: 600; color: #0b5d1e; }
+.dbg-sent button { margin: 0; }
+.dbg-sent .dbg-small { font-weight: normal; }
+.dbg-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 19px; letter-spacing: 0.04em; -webkit-user-select: all; user-select: all; }
+.dbg-error { color: #8a1010; }
 .dbg-banner { font-size: 14px; color: #123f8c; min-height: 20px; overflow-wrap: anywhere; }
 .dbg-resume { font-size: 14px; color: #6b4e00; background: #fff6d6; border-radius: 5px; padding: 6px 10px; }
 .dbg-list { width: 100%; border-collapse: collapse; font-size: 14px; }
