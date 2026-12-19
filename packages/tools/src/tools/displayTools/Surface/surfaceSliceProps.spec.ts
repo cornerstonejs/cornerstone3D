@@ -9,6 +9,7 @@ import {
   addOrUpdateSurfaceSliceProp,
   removeSurfaceSliceProps,
 } from './surfaceSliceProps';
+import { surfaceCut } from './surfaceCut';
 
 /** The view normal of an axial view turned by 15° about the y axis. */
 const TURNED: Types.Point3 = [
@@ -275,6 +276,28 @@ describe('the props of a surface on a planar viewport', () => {
       // Moved onto the drawn plane, and 1 µm toward the camera.
       expect(depth + shift).toBeCloseTo(drawn + 0.001, 4);
     });
+  });
+
+  it('shares its cut with the intersection tool, which cuts the plane of the view reference', () => {
+    jest.spyOn(cache, 'getVolume').mockReturnValue(createVolume() as never);
+    const axial = createVolumeViewport([0, 0, 1], [0, 0, 0]);
+    viewport = axial as never;
+    // The centre of core's float32 planes lies micrometres from the view's.
+    axial.focalPoint = alongNormal(
+      sliceOn(axial).centre.point,
+      [0, 0, 1],
+      2e-6
+    );
+    const sphere = createSphere();
+    addOrUpdateSurfaceSliceProp(axial as never, sphere, 'seg-Surface-1');
+    const lines = propOf(axial as never)
+      .getMapper()
+      .getInputData();
+    const { cameraFocalPoint, viewPlaneNormal } = axial.getViewReference();
+
+    expect(surfaceCut(sphere, cameraFocalPoint, viewPlaneNormal).points).toBe(
+      lines.getPoints().getData()
+    );
   });
 
   it('keeps the cut of the slice on display when a turned view pans', () => {
