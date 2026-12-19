@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/labelmap-interpolation",
-  "version": "6.0.0-beta.14",
+  "version": "6.0.0-beta.15",
   "description": "Labelmap Interpolation utility for Cornerstone3D",
   "files": [
     "dist"
@@ -57,12 +57,12 @@
     "itk-wasm": "1.0.0-b.165"
   },
   "devDependencies": {
-    "@cornerstonejs/core": "6.0.0-beta.14",
-    "@cornerstonejs/tools": "6.0.0-beta.14"
+    "@cornerstonejs/core": "6.0.0-beta.15",
+    "@cornerstonejs/tools": "6.0.0-beta.15"
   },
   "peerDependencies": {
-    "@cornerstonejs/core": "6.0.0-beta.14",
-    "@cornerstonejs/tools": "6.0.0-beta.14",
+    "@cornerstonejs/core": "6.0.0-beta.15",
+    "@cornerstonejs/tools": "6.0.0-beta.15",
     "@kitware/vtk.js": "38.2.20"
   }
 }
