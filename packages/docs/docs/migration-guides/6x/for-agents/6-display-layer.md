@@ -622,7 +622,10 @@ setting of the viewport too.
 A layout restored on a 3D pane is a choice for that pane: a
 `'Labelmap'` or `'Contour'` in its default or its masks' choices throws,
 as `configure()` does. `snapshot('effective')` of a 3D pane leaves out a
-shared choice that it skips, so the pane restores its own layout.
+shared choice that it skips, so the pane restores its own layout. Migrate
+a layout saved before 6.0 before you restore it on a 3D pane, as
+[Restore an older layout on a 3D viewport](./7-display-migration.md#restore-an-older-layout-on-a-3d-viewport)
+shows.
 
 ### Editing overlapping masks
 

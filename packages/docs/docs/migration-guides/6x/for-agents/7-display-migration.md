@@ -417,6 +417,56 @@ An unrelated reading keeps its Undo and Redo. Use `item.display.forViewport(view
 hide a drawing in one pane. Never use unload as a fallback for a refused
 user edit.
 
+### Restore an older layout on a 3D viewport
+
+A layout saved before 6.0 can give a 3D viewport `'Labelmap'` or
+`'Contour'`, as its own default or as a mask's choice. A 3D viewport shows
+segmentations only as surfaces, so `restore()` throws for that layout and
+keeps the viewport as it was. Migrate the layout before you restore it:
+choose `'Surface'` where the PolySeg add-on is registered to convert, or
+drop the choice. Then tell the user about each segmentation that the
+viewport still cannot show: `inspect()` and `list()` give it
+`reason: 'representation'`. A planar viewport takes the layout as it is.
+
+```ts
+import { Enums as CoreEnums } from '@cornerstonejs/core';
+
+function restoreOlderLayout(
+  viewport: Types.IViewport,
+  layout: ToolTypes.DisplaySnapshot,
+  canConvert: boolean
+) {
+  const view = context.forViewport(viewport);
+  if (viewport.type !== CoreEnums.ViewportType.VOLUME_3D) {
+    return view.restore(layout) ? [] : false;
+  }
+  // Without the add-on, drop the choice: the next one in order applies.
+  const surface = canConvert ? 'Surface' : undefined;
+  const ownDefault = layout.defaultRepresentation;
+  const migrated: ToolTypes.DisplaySnapshot = {
+    ...layout,
+    defaultRepresentation:
+      ownDefault === 'Labelmap' || ownDefault === 'Contour'
+        ? surface
+        : ownDefault,
+    overrides: layout.overrides?.map((entry) =>
+      entry.representation === 'Labelmap' || entry.representation === 'Contour'
+        ? { ...entry, representation: surface }
+        : entry
+    ),
+  };
+  if (!view.restore(migrated)) return false;
+  const rows = view.list('segmentation');
+  const notShown = rows.filter(({ reason }) => reason === 'representation');
+  return notShown.map(({ target }) => target.segmentationId);
+}
+```
+
+`restoreOlderLayout` returns the segmentations to tell the user about, or
+`false` when `restore()` refused the layout for another reason. Without
+the migration `restore()` keeps throwing, so a layout from an unknown
+source fails where you can see it.
+
 ## Convert a contour with holes
 
 In 5.x a hole could be a child annotation. Import the old family together
