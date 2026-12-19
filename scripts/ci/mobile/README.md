@@ -28,7 +28,9 @@ Both are advisory: the verifier reports them and never fails a run on them.
 
 From the repository root, install the workspace dependencies with the
 pinned pnpm version. Use a virtual environment for Python. The 5.29.5
-baseline is optional: without `LEGACY_DIR` the build skips it.
+baseline is optional: without `LEGACY_DIR` the build skips it. Install it
+as the workflow does, in a folder with no `node_modules` above it: a parent
+`node_modules` can supply a package that the workflow's install lacks.
 
 ```sh
 python3 -m venv /tmp/cs3d-ct
@@ -38,7 +40,7 @@ npm install --prefix /tmp/cs3d-5 --ignore-scripts --legacy-peer-deps \
   @cornerstonejs/core@5.29.5 @cornerstonejs/tools@5.29.5 \
   @cornerstonejs/metadata@5.29.5 @cornerstonejs/utils@5.29.5 \
   @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3 \
-  @dcmjs-org/core@1.1.1 @dcmjs-org/legacy@1.1.1
+  @dcmjs-org/core@1.1.1 @dcmjs-org/legacy@1.1.1 events@3.3.0
 LEGACY_DIR=/tmp/cs3d-5 node scripts/ci/mobile/build.mjs
 node --test scripts/ci/mobile/*.test.mjs
 pnpm exec playwright install chromium --only-shell
