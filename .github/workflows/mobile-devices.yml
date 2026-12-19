@@ -112,12 +112,22 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Bundle the browser checks, released 5.29.5 and the two verified public inputs
+      - name: Bundle the browser checks and the two verified public inputs
         run: |
           python3 -m venv "$RUNNER_TEMP/ctenv"
           "$RUNNER_TEMP/ctenv/bin/pip" install -q pydicom==3.0.2 numpy==2.2.6
           "$RUNNER_TEMP/ctenv/bin/python" scripts/ci/mobile/ct/prepare.py "$RUNNER_TEMP/ct" mobile-dist
-          # The baseline: the CT page built again from released 5.29.5.
+          node scripts/ci/mobile/build.mjs
+          cp scripts/ci/mobile/ct/SOURCES.md mobile-dist/
+      # The baseline is advisory, so it must not stop the 6.0 run: when
+      # released 5.29.5 does not install or build, the phones run the 6.0
+      # pages without it. It is built aside and moved into the bundle only
+      # whole, because the device server refuses a partial baseline.
+      - name: Bundle released 5.29.5 as the baseline
+        id: baseline
+        continue-on-error: true
+        run: |
+          # The CT page built again from released 5.29.5.
           export LEGACY_DIR="$RUNNER_TEMP/cs5"
           # --legacy-peer-deps installs no peer dependency, so each one that a
           # bundled module imports is named here: metadata 5.29.5 imports dcmjs.
@@ -125,8 +135,17 @@ jobs:
             @cornerstonejs/core@5.29.5 @cornerstonejs/tools@5.29.5 @cornerstonejs/metadata@5.29.5 \
             @cornerstonejs/utils@5.29.5 @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3 \
             @dcmjs-org/core@1.1.1 @dcmjs-org/legacy@1.1.1
-          node scripts/ci/mobile/build.mjs
-          cp scripts/ci/mobile/ct/SOURCES.md mobile-dist/
+          node scripts/ci/mobile/build.mjs "$RUNNER_TEMP/baseline" --baseline
+          mv "$RUNNER_TEMP/baseline/v5" mobile-dist/v5
+      - name: Report the baseline as unavailable
+        if: steps.baseline.outcome == 'failure'
+        run: |
+          echo '::warning title=5.29.5 baseline unavailable::Released 5.29.5 did not install or build. The phones run the 6.0 pages without it. The step "Bundle released 5.29.5 as the baseline" shows why.'
+          {
+            echo '### 5.29.5 baseline unavailable'
+            echo
+            echo 'Released 5.29.5 did not install or build, so the phones run the 6.0 pages without the baseline. The step "Bundle released 5.29.5 as the baseline" of the build job shows why.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: static-study

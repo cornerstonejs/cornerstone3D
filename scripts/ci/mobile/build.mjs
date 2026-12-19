@@ -2,50 +2,57 @@ import { build } from 'vite';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('.', import.meta.url));
-const outDir = resolve(process.argv[2] || 'mobile-dist');
+const args = process.argv.slice(2);
+// `--baseline` builds the 5.29.5 page alone, so that the workflow can build it
+// in a step of its own whose failure does not stop the 6.0 run.
+const baselineOnly = args.includes('--baseline');
+const outDir = resolve(args.find((a) => !a.startsWith('--')) || 'mobile-dist');
 const packages = ['core', 'tools', 'metadata', 'utils'];
-await build({
-  root,
-  configFile: false,
-  publicDir: false,
-  plugins: [
-    {
-      name: 'register-browser-tests',
-      enforce: 'post',
-      transform(code, id) {
-        if (id.endsWith('.browser.test.ts'))
-          return { code, moduleSideEffects: true };
+const legacy = process.env.LEGACY_DIR;
+if (baselineOnly && !legacy) throw Error('--baseline needs LEGACY_DIR');
+if (!baselineOnly) {
+  await build({
+    root,
+    configFile: false,
+    publicDir: false,
+    plugins: [
+      {
+        name: 'register-browser-tests',
+        enforce: 'post',
+        transform(code, id) {
+          if (id.endsWith('.browser.test.ts'))
+            return { code, moduleSideEffects: true };
+        },
       },
-    },
-  ],
-  resolve: {
-    alias: [
-      { find: /^vitest$/, replacement: resolve(root, 'suite.js') },
-      ...packages.map((p) => ({
-        find: '@cornerstonejs/' + p,
-        replacement: resolve('packages', p, 'src'),
-      })),
     ],
-  },
-  define: { LEGACY: 'false', 'process.env.NODE_ENV': '"production"' },
-  worker: { format: 'es' },
-  build: {
-    outDir,
-    emptyOutDir: false,
-    target: ['safari17', 'chrome115'],
-    rolldownOptions: {
-      input: [
-        resolve(root, 'index.html'),
-        resolve(root, 'ct/index.html'),
-        resolve(root, 'probe/index.html'),
+    resolve: {
+      alias: [
+        { find: /^vitest$/, replacement: resolve(root, 'suite.js') },
+        ...packages.map((p) => ({
+          find: '@cornerstonejs/' + p,
+          replacement: resolve('packages', p, 'src'),
+        })),
       ],
     },
-  },
-});
+    define: { LEGACY: 'false', 'process.env.NODE_ENV': '"production"' },
+    worker: { format: 'es' },
+    build: {
+      outDir,
+      emptyOutDir: false,
+      target: ['safari17', 'chrome115'],
+      rolldownOptions: {
+        input: [
+          resolve(root, 'index.html'),
+          resolve(root, 'ct/index.html'),
+          resolve(root, 'probe/index.html'),
+        ],
+      },
+    },
+  });
+}
 
 // The baseline: the same CT page built from released 5.29.5, which the
 // workflow installs from npm into LEGACY_DIR. Served under /v5/.
-const legacy = process.env.LEGACY_DIR;
 if (legacy) {
   const modules = resolve(legacy, 'node_modules');
   await build({

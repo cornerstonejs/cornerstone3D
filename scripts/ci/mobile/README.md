@@ -37,7 +37,8 @@ python3 -m venv /tmp/cs3d-ct
 npm install --prefix /tmp/cs3d-5 --ignore-scripts --legacy-peer-deps \
   @cornerstonejs/core@5.29.5 @cornerstonejs/tools@5.29.5 \
   @cornerstonejs/metadata@5.29.5 @cornerstonejs/utils@5.29.5 \
-  @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3
+  @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3 \
+  @dcmjs-org/core@1.1.1 @dcmjs-org/legacy@1.1.1
 LEGACY_DIR=/tmp/cs3d-5 node scripts/ci/mobile/build.mjs
 node --test scripts/ci/mobile/*.test.mjs
 pnpm exec playwright install chromium --only-shell
@@ -77,7 +78,10 @@ checks relevant PRs in Chromium with phone and tablet layouts.
 
 [Physical mobile rendering](../../../.github/workflows/mobile-devices.yml)
 runs only when a maintainer requests it. It builds the candidate, the 5.29.5
-baseline and the probe in a job without secrets. Its device job runs them on
+baseline and the probe in a job without secrets. The baseline has a step of
+its own (`build.mjs <dir> --baseline`): when released 5.29.5 does not install
+or build, the run reports the baseline as unavailable and the phones run the
+6.0 pages without it. Its device job runs them on
 real phones on BrowserStack and uses the `mobile-smoke-pilot` environment,
 which holds `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY`. Keep them
 in that environment only. The environment's deployment branch rules must
