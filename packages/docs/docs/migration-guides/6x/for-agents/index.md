@@ -146,7 +146,9 @@ application supports.
   Reimport both. Verify the record count, the hole and its area.
 - **Devices** — Check mouse and keyboard on desktop. On supported phones,
   check pinch, scroll, brush and redraw after a background and resume.
-  Distinguish physical devices from emulators in the report.
+  Distinguish physical devices from emulators in the report. Open `/debug`
+  of the docs site on each device and attach its Markdown report: WebGL
+  limits, texture formats, decoding, draws against a CPU reference, speed.
 
 Report the package versions, commands, source roots, edits, unresolved
 decisions, tests and any differences from the 5.x baseline. Say what you

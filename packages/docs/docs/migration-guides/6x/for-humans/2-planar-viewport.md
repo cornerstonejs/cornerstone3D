@@ -172,6 +172,11 @@ To check your own device, open the
 few rendering tests on the device, checks each picture by itself, and gives you
 one zip file to attach to a GitHub issue.
 
+For a fuller look at a device, open [/debug](pathname:///debug) and leave it
+open for about two minutes: without asking anything, it checks WebGL, texture
+formats, decoding and speed, and ends with a Markdown report to paste into an
+issue.
+
 ```ts
 // Inspect how each layer is sampled and drawn here
 viewport.getRenderPlan();
