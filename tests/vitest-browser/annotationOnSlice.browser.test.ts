@@ -30,8 +30,8 @@ const { filterAnnotationsForDisplay } = cornerstoneTools.utilities.planar;
  * the images or cuts the slice from their volume, on the GPU and on the CPU:
  * the slice reaches half the distance to the next slice on each side. A
  * Probe shows in any orientation when its point lies there, and a shape with
- * a plane on each slice that the depths of its points reach, when its plane
- * is parallel to the slice.
+ * a plane, as a label of one point, on each slice that the depths of its
+ * points reach, when its plane is parallel to the slice.
  */
 
 const FRAME = 'VITEST_FAKE_FRAME_OF_REFERENCE';
@@ -75,6 +75,16 @@ afterEach(() => {
   }
   setRenderBackend(RenderBackends.Auto);
 });
+
+/** The tools of the annotations: a tool decides where its one point shows. */
+function registerTools() {
+  const tools = [cornerstoneTools.ProbeTool, cornerstoneTools.LabelTool];
+
+  tools.forEach((Tool) => cornerstoneTools.addTool(Tool));
+  cleanups.push(() =>
+    tools.forEach((Tool) => cornerstoneTools.removeTool(Tool))
+  );
+}
 
 function registerDisplaySet() {
   init();
@@ -193,6 +203,9 @@ function createAnnotations(imageIds: string[]) {
       { contour: { closed: true, polyline: tilted } }
     ),
     probe('probe', [20.3, 30.2, 2.4]),
+    annotation('label', { toolName: 'Label', viewPlaneNormal: [0, 0, 1] }, [
+      [20.3, 30.2, 2.4],
+    ]),
     probe('probe-halfway', [20, 30, 2.5]),
     annotation(
       'other-frame',
@@ -241,6 +254,7 @@ function slicesOf(shown: Record<string, string[]>, name: string): number[] {
 
 describe('An annotation shows on the slices of its place, however a planar viewport draws them', () => {
   test('the images and their volume, on the GPU and on the CPU, keep the same annotations on each slice', async () => {
+    registerTools();
     const { imageIds, displaySetId, renderingEngine } = registerDisplaySet();
     const annotations = createAnnotations(imageIds);
     const tables: Record<string, Record<string, string[]>> = {};
@@ -272,12 +286,14 @@ describe('An annotation shows on the slices of its place, however a planar viewp
     expect(slicesOf(images, 'length-2')).toEqual([2]);
     expect(slicesOf(images, 'tilted-contour')).toEqual([1, 2, 3]);
     expect(slicesOf(images, 'probe')).toEqual([2]);
+    expect(slicesOf(images, 'label')).toEqual([2]);
     expect(slicesOf(images, 'probe-halfway')).toHaveLength(1);
     expect(slicesOf(images, 'other-frame')).toEqual([]);
     expect(slicesOf(images, 'nan-probe')).toEqual([]);
   });
 
-  test('a Probe shows in the axial, sagittal and coronal views on the slice through its point, and a Length only in its own plane', async () => {
+  test('a Probe shows in the axial, sagittal and coronal views on the slice through its point, and a Length and a label of one point only in their own plane', async () => {
+    registerTools();
     const { imageIds, displaySetId, renderingEngine } = registerDisplaySet();
     const annotations = createAnnotations(imageIds);
     const panes: Array<Pane & { slice: number }> = [
@@ -316,6 +332,10 @@ describe('An annotation shows on the slices of its place, however a planar viewp
         [pane.slice],
       ]);
       expect([pane.name, slicesOf(shown, 'length-2')]).toEqual([
+        pane.name,
+        pane.axis === 2 ? [2] : [],
+      ]);
+      expect([pane.name, slicesOf(shown, 'label')]).toEqual([
         pane.name,
         pane.axis === 2 ? [2] : [],
       ]);

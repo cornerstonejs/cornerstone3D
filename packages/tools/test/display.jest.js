@@ -1,4 +1,13 @@
-import { segmentation, context } from '../src';
+import {
+  segmentation,
+  context,
+  addTool,
+  removeTool,
+  ProbeTool,
+  KeyImageTool,
+  LabelTool,
+  ETDRSGridTool,
+} from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
 import { unload } from '../src/stateManagement/unload';
 import { batch } from '../src/stateManagement/batch';
@@ -968,31 +977,68 @@ it('builds one position check per panel refresh and agrees with individual inspe
   );
 });
 
-it('reports a one-point annotation off the slice of a turned view as on another slice', () => {
+it('reports a Probe, or a tool built on it, off the slice of a turned view as on another slice, and any other annotation of one point as on another plane', () => {
+  class CustomProbeTool extends ProbeTool {
+    static toolName = 'CustomProbe';
+  }
+  const tools = [
+    ProbeTool,
+    CustomProbeTool,
+    KeyImageTool,
+    LabelTool,
+    ETDRSGridTool,
+  ];
+  tools.forEach(addTool);
   const reference = first.getViewReference();
   reference.viewPlaneNormal = [1, 0, 0];
   try {
-    const probe = measure('probe', {
-      toolName: 'Probe',
-      viewPlaneNormal: [0, 0, 1],
-      sliceIndex: 9,
-    });
-    probe.data.handles.points = [[0, 0, 0]];
+    const onePoint = (id, toolName) => {
+      const record = measure(id, {
+        toolName,
+        viewPlaneNormal: [0, 0, 1],
+        sliceIndex: 9,
+      });
+      record.data.handles.points = [[0, 0, 0]];
+      return record;
+    };
     const line = measure('line', {
       viewPlaneNormal: [0, 0, 1],
       sliceIndex: 9,
     });
-    annotation.state.addAnnotations([probe, line]);
-    expect(left.inspect({ annotationUID: 'probe' })).toMatchObject({
-      wouldDraw: false,
-      position: 'otherSlice',
-    });
-    expect(left.inspect({ annotationUID: 'line' })).toMatchObject({
-      wouldDraw: false,
-      position: 'otherPlane',
-    });
+    annotation.state.addAnnotations([
+      onePoint('probe', 'Probe'),
+      onePoint('custom-probe', 'CustomProbe'),
+      onePoint('key-image', 'KeyImage'),
+      onePoint('label', 'Label'),
+      onePoint('etdrs-grid', 'ETDRSGrid'),
+      onePoint('unregistered', 'NotRegistered'),
+      line,
+    ]);
+    const inspectEach = (ids) =>
+      Object.fromEntries(
+        ids.map((annotationUID) => {
+          const { wouldDraw, position } = left.inspect({ annotationUID });
+          return [annotationUID, { wouldDraw, position }];
+        })
+      );
+    const each = (ids, position) =>
+      Object.fromEntries(ids.map((id) => [id, { wouldDraw: false, position }]));
+    const anyOrientation = ['probe', 'custom-probe'];
+    const ownPlane = [
+      'key-image',
+      'label',
+      'etdrs-grid',
+      'unregistered',
+      'line',
+    ];
+
+    expect(inspectEach(anyOrientation)).toEqual(
+      each(anyOrientation, 'otherSlice')
+    );
+    expect(inspectEach(ownPlane)).toEqual(each(ownPlane, 'otherPlane'));
   } finally {
     delete reference.viewPlaneNormal;
+    tools.forEach(removeTool);
   }
 });
 

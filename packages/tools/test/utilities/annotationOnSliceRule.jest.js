@@ -10,24 +10,65 @@ import {
 } from '@cornerstonejs/core';
 import { readSliceBand } from '@cornerstonejs/core/utilities/sliceBand';
 import { getSliceStepAlongNormal } from '@cornerstonejs/core/utilities/volumeSliceGrid';
-import { describe, it, expect, afterEach, beforeAll } from '@jest/globals';
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  afterEach,
+  beforeAll,
+} from '@jest/globals';
 import { createPlanarViewportOnStandInEngine } from '../../../core/test/utils/planarViewportOnStandInEngine';
 import {
   fakeImageLoader,
   fakeMetaDataProvider,
 } from '../../../../utils/test/testUtilsImageLoader';
 import filterAnnotationsForDisplay from '../../src/utilities/planar/filterAnnotationsForDisplay';
+import { addTool, removeTool } from '../../src/store/addTool';
+import { state } from '../../src/store/state';
+import * as ToolGroupManager from '../../src/store/ToolGroupManager';
+import ProbeTool from '../../src/tools/annotation/ProbeTool';
+import DragProbeTool from '../../src/tools/annotation/DragProbeTool';
+import KeyImageTool from '../../src/tools/annotation/KeyImageTool';
+import LabelTool from '../../src/tools/annotation/LabelTool';
+import ETDRSGridTool from '../../src/tools/annotation/ETDRSGridTool';
 
 /**
  * When an annotation shows on the slice on display of a planar viewport, by
  * one geometric test, as in 3D Slicer, whether the viewport draws the images
  * or cuts the slice from their volume. The slice reaches half the distance to
  * the next slice on each side, without its upper edge along the view plane
- * normal. A Probe shows in any orientation when its point lies there; a shape
- * with a plane shows on each slice that the depths of its points reach, when
+ * normal. A Probe, a drag probe or another tool built on the Probe shows in
+ * any orientation when its point lies there; a shape with a plane, also of
+ * one point, shows on each slice that the depths of its points reach, when
  * its plane is parallel to the slice; points without a plane all lie there.
  */
 const FRAME = 'on-slice-frame';
+
+/** A tool that an application builds on the Probe. */
+class CustomProbeTool extends ProbeTool {
+  static toolName = 'CustomProbe';
+}
+
+/**
+ * A prompt built on the Probe that one viewport keeps for itself, as the
+ * include and exclude markers of `@cornerstonejs/ai`.
+ */
+class PromptMarkerTool extends ProbeTool {
+  static toolName = 'PromptMarker';
+  static annotationKind = 'toolState';
+  static viewportLocal = true;
+}
+
+const TOOLS = [
+  ProbeTool,
+  DragProbeTool,
+  CustomProbeTool,
+  PromptMarkerTool,
+  KeyImageTool,
+  LabelTool,
+  ETDRSGridTool,
+];
 const AXIAL = [1, 0, 0, 0, 1, 0];
 const { OrientationAxis } = Enums;
 
@@ -182,6 +223,18 @@ describe('an annotation shows on the slices of its place, whatever draws them', 
   beforeAll(() => {
     window.devicePixelRatio = 1;
     init({});
+    TOOLS.forEach(addTool);
+    // A tool instance registers a class built on its parent under its name.
+    ToolGroupManager.createToolGroup('on-slice-tools').addToolInstance(
+      'ProbeInstance',
+      ProbeTool.toolName
+    );
+  });
+
+  afterAll(() => {
+    ToolGroupManager.destroyToolGroup('on-slice-tools');
+    removeTool(state.tools.ProbeInstance.toolClass);
+    TOOLS.forEach(removeTool);
   });
 
   afterEach(() => {
@@ -349,10 +402,34 @@ describe('an annotation shows on the slices of its place, whatever draws them', 
     }
   });
 
-  it('shows a Probe in the axial, sagittal and coronal views on the slice through its point, and a shape only in its own plane', async () => {
+  it('shows the Probe, the drag probe and a tool built on the Probe in the axial, sagittal and coronal views on the slice through their point, and any other annotation of one point only in its own plane', async () => {
     const point = [5.3, 7.2, 3.4];
+    const onePoint = (name, toolName, data) =>
+      annotation(name, { toolName, viewPlaneNormal: [0, 0, 1] }, [point], data);
+    const anyOrientation = [
+      'probe',
+      'drag-probe',
+      'custom-probe',
+      'probe-instance',
+    ];
+    const ownPlane = [
+      'prompt-marker',
+      'key-image',
+      'label',
+      'etdrs-grid',
+      'unregistered',
+      'axial-length',
+    ];
     const annotations = [
       probe('probe', point),
+      onePoint('drag-probe', 'DragProbe'),
+      onePoint('custom-probe', 'CustomProbe'),
+      onePoint('probe-instance', 'ProbeInstance'),
+      onePoint('prompt-marker', 'PromptMarker'),
+      onePoint('key-image', 'KeyImage', { isPoint: true }),
+      onePoint('label', 'Label', { label: 'Lesion' }),
+      onePoint('etdrs-grid', 'ETDRSGrid'),
+      onePoint('unregistered', 'NotRegistered'),
       annotation('axial-length', { viewPlaneNormal: [0, 0, 1] }, [
         [4, 4, 3],
         [12, 4, 3],
@@ -377,11 +454,18 @@ describe('an annotation shows on the slices of its place, whatever draws them', 
 
     for (const [label, { viewport }, axis, slice] of views) {
       const shown = await keptOnEachSlice(viewport, annotations, axis);
+      const slicesOfEach = (names) =>
+        Object.fromEntries(names.map((name) => [name, slicesOf(shown, name)]));
 
-      expect([label, slicesOf(shown, 'probe')]).toEqual([label, [slice]]);
-      expect([label, slicesOf(shown, 'axial-length')]).toEqual([
+      expect([label, slicesOfEach(anyOrientation)]).toEqual([
         label,
-        axis === 2 ? [3] : [],
+        Object.fromEntries(anyOrientation.map((name) => [name, [slice]])),
+      ]);
+      expect([label, slicesOfEach(ownPlane)]).toEqual([
+        label,
+        Object.fromEntries(
+          ownPlane.map((name) => [name, axis === 2 ? [3] : []])
+        ),
       ]);
     }
   });

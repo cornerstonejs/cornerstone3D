@@ -24,16 +24,17 @@ import type { Annotation, Annotations } from '../../types';
  * planar viewport decides it by one geometric test, the same whether it
  * draws the images or cuts the slice from their volume
  * (`isAnnotationOnSlice`, as in 3D Slicer): the slice reaches half the
- * distance to the next slice on each side, a Probe or another annotation of
- * one point shows in any orientation when its point lies there, and a shape
- * with a plane shows on each slice that the depths of its points reach,
- * when its plane is parallel to the slice. Its reference decides for the
- * others: an annotation on the canvas shows; one with a range of slices (a
- * `multiSliceReference`, which `AnnotationMultiSlice` sets) shows on the
- * slices of its range; one that no point places shows by what its reference
- * names. On a slice that its place cannot tell from other images of the
- * viewport (images without a position, the frames of a cine at one
- * position), an annotation that names an image shows on that image only.
+ * distance to the next slice on each side, a Probe, a drag probe or another
+ * tool built on the Probe shows in any orientation when its point lies
+ * there, and a shape with a plane, also of one point, shows on each slice
+ * that the depths of its points reach, when its plane is parallel to the
+ * slice. Its reference decides for the others: an annotation on the canvas
+ * shows; one with a range of slices (a `multiSliceReference`, which
+ * `AnnotationMultiSlice` sets) shows on the slices of its range; one that
+ * no point places shows by what its reference names. On a slice that its
+ * place cannot tell from other images of the viewport (images without a
+ * position, the frames of a cine at one position), an annotation that
+ * names an image shows on that image only.
  *
  * With `withNavigation`, `withOrientation` or `asVolume` the options ask
  * whether the viewport could show an annotation after it moves or turns,

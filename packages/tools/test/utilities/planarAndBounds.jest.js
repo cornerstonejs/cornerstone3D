@@ -41,6 +41,8 @@ import { metaData, utilities as csUtils } from '@cornerstonejs/core';
 import getViewportICamera from '../../src/utilities/getViewportICamera';
 
 import filterAnnotationsWithinSlice from '../../src/utilities/planar/filterAnnotationsWithinSlice';
+import { markAnyOrientation } from '../../src/internal/anyOrientation';
+import { addTool, removeTool } from '../../src/store/addTool';
 import { filterAnnotationsWithinSamePlane } from '../../src/utilities/planar/filterAnnotationsWithinPlane';
 import filterAnnotationsForDisplay from '../../src/utilities/planar/filterAnnotationsForDisplay';
 import getWorldWidthAndHeightFromCorners from '../../src/utilities/planar/getWorldWidthAndHeightFromCorners';
@@ -59,6 +61,7 @@ import extend2DBoundingBoxInViewAxis from '../../src/utilities/boundingBox/exten
 import snapIndexBounds from '../../src/utilities/boundingBox/snapIndexBounds';
 
 function makeAnnotation({
+  toolName,
   viewPlaneNormal,
   referencedImageId,
   FrameOfReferenceUID,
@@ -71,6 +74,7 @@ function makeAnnotation({
   return {
     isVisible,
     metadata: {
+      toolName,
       viewPlaneNormal,
       referencedImageId,
       FrameOfReferenceUID,
@@ -163,23 +167,41 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     expect(result).toEqual([]);
   });
 
-  it('keeps an annotation of one point, as a Probe, in any orientation when its point is within the slice', () => {
-    const annotation = makeAnnotation({
-      viewPlaneNormal: [1, 0, 0],
-      points: [[0, 0, 0.5]],
-    });
-    const beyond = makeAnnotation({
-      viewPlaneNormal: [1, 0, 0],
-      points: [[0, 0, 1]],
-    });
+  it('keeps one point of a tool built on the Probe in any orientation when its point is within the slice, and one point of another tool only in its own plane', () => {
+    // A stand-in for the Probe, whose module this mock of core cannot load.
+    class Probe {
+      static toolName = 'Probe';
+    }
+    markAnyOrientation(Probe);
+    addTool(Probe);
 
-    const result = filterAnnotationsWithinSlice(
-      [annotation, beyond],
-      camera,
-      spacingInNormalDirection
-    );
+    try {
+      const annotation = makeAnnotation({
+        toolName: 'Probe',
+        viewPlaneNormal: [1, 0, 0],
+        points: [[0, 0, 0.5]],
+      });
+      const beyond = makeAnnotation({
+        toolName: 'Probe',
+        viewPlaneNormal: [1, 0, 0],
+        points: [[0, 0, 1]],
+      });
+      const label = makeAnnotation({
+        toolName: 'Label',
+        viewPlaneNormal: [1, 0, 0],
+        points: [[0, 0, 0.5]],
+      });
 
-    expect(result).toEqual([annotation]);
+      const result = filterAnnotationsWithinSlice(
+        [annotation, beyond, label],
+        camera,
+        spacingInNormalDirection
+      );
+
+      expect(result).toEqual([annotation]);
+    } finally {
+      removeTool(Probe);
+    }
   });
 
   it('keeps a shape on each slice that the depths of its points reach, and a point halfway between two slices on one of them', () => {

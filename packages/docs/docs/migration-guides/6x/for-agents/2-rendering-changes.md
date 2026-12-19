@@ -2430,18 +2430,23 @@ the plane of the slice, along the view plane normal, lies on the slice when
 `-h <= d < h`, so a point halfway between two slices lies on one of them:
 the one further along the normal.
 
-- **One point, as a Probe:** the annotation shows in any orientation when
-  its point lies on the slice, so a Probe shows on the axial, the sagittal
-  and the coronal slice through its point. This is decided from the data:
-  every annotation whose handles are one point, which the Probe, drag
-  probe, key image, label and ETDRS grid tools make, and a contour while it
-  has its first point only.
-- **A shape with a plane:** the `viewPlaneNormal` that it stores, else the
-  normal of its `planeRestriction`, else the normal of the image that it
-  names. The plane must be parallel to the slice (the cosine of the angle at
-  least 0.999), and the depths of all its points (its handles, else the
-  polyline of its contour) must reach the slice: a contour that tilts across
-  several slices shows on each of them.
+- **The Probe and the drag probe:** the annotation, one point, shows in any
+  orientation when its point lies on the slice, so a Probe shows on the
+  axial, the sagittal and the coronal slice through its point. So does one
+  point of a tool built on `ProbeTool`, as a tool instance of the Probe
+  (`toolGroup.addToolInstance(toolName, 'Probe')`). The tool class
+  registered for the `toolName` of the annotation decides: an annotation
+  whose tool is not registered keeps to its plane, and so does a prompt
+  built on the Probe that one viewport keeps for itself (`viewportLocal`
+  tool state, as the include and exclude markers of `@cornerstonejs/ai`).
+- **A shape with a plane**, also of one point, as a key image with its
+  point, a label, an ETDRS grid or a contour while it has its first point
+  only. The plane is the `viewPlaneNormal` that it stores, else the normal
+  of its `planeRestriction`, else the normal of the image that it names. It
+  must be parallel to the slice (the cosine of the angle at least 0.999),
+  and the depths of all its points (its handles, else the polyline of its
+  contour) must reach the slice: a contour that tilts across several slices
+  shows on each of them.
 - **Points without a plane**, as a 3D annotation of several points: every
   point lies on the slice.
 - **Never:** an annotation of another frame of reference, or with a point,
@@ -2468,9 +2473,10 @@ check; there an annotation that no point places shows when its plane is
 parallel, as before.
 
 ```ts
-// Images 1 mm apart. A Probe at z = 10.3, a Length on the image at z = 10.
-filterAnnotationsForDisplay(viewport, [probe, length]);
-// On the image at z = 10: both. On the image at z = 11: neither.
+// Images 1 mm apart. A Probe and a Label at z = 10.3, a Length on the image
+// at z = 10.
+filterAnnotationsForDisplay(viewport, [probe, label, length]);
+// On the image at z = 10: all three. On the image at z = 11: none.
 // On the sagittal slice through the Probe: the Probe only.
 ```
 

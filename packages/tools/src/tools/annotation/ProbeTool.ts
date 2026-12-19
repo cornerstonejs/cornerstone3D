@@ -54,6 +54,7 @@ import type { ProbeAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
+import { markAnyOrientation } from '../../internal/anyOrientation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -731,6 +732,10 @@ class ProbeTool extends AnnotationTool {
     return cachedStats;
   }
 }
+
+// A Probe shows on the slice through its point in any orientation, and so do
+// the drag probe and the other tools built on it.
+markAnyOrientation(ProbeTool);
 
 const volumeIndices = new WeakMap<string[], Map<string, number>>();
 

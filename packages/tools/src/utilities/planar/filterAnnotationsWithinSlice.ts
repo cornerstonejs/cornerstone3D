@@ -9,6 +9,7 @@ import {
 import { vec3 } from 'gl-matrix';
 import { CONSTANTS, metaData, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import { isAnyOrientationTool } from '../../internal/anyOrientation';
 import type { Annotations, Annotation } from '../../types';
 
 const { EPSILON } = CONSTANTS;
@@ -80,12 +81,17 @@ function getAnnotationPoints(annotation: Annotation): Types.Point3[] {
 }
 
 /**
- * Whether an annotation shows in any orientation of the view: data of one
- * point, as a Probe, has no plane of its own, so it is on every slice that
- * passes through its point.
+ * Whether an annotation shows in any orientation of the view: one point of a
+ * Probe, a drag probe or another tool built on the Probe, whose registered
+ * tool class says so. That point has no plane of its own, so it is on every
+ * slice that passes through it. Any other annotation of one point is placed
+ * as a shape is: in its own plane, when it has one.
  */
 export function showsInAnyOrientation(annotation: Annotation): boolean {
-  return getAnnotationPoints(annotation).length === 1;
+  return (
+    getAnnotationPoints(annotation).length === 1 &&
+    isAnyOrientationTool(annotation.metadata?.toolName)
+  );
 }
 
 /**
@@ -107,8 +113,9 @@ export function isPlacedByPoints(annotation: Annotation): boolean {
  * finite numbers, can be on it. The points are those of its data, else the
  * point of its plane restriction.
  *
- * - Data of one point, as a Probe: the point lies within the band, in any
- *   orientation of the view.
+ * - A Probe, a drag probe or another tool built on the Probe, with data of
+ *   one point (`showsInAnyOrientation`): the point lies within the band, in
+ *   any orientation of the view.
  * - A shape with a plane, the view plane normal that it stores, else the
  *   normal of its plane restriction, else the normal of its image: the plane
  *   is parallel to the slice, and the depths of its points along the normal

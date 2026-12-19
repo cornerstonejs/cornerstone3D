@@ -254,8 +254,8 @@ function inspectEntries(
       continue;
     }
     const there = annotation.metadata?.viewPlaneNormal;
-    // A one-point annotation, as a Probe, has no plane of its own: off the
-    // slice it is on another slice, in any orientation.
+    // A Probe, or another tool built on it, shows in any orientation: off the
+    // slice its point is on another slice.
     const otherPlane =
       here &&
       there &&
