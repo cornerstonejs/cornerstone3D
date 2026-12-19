@@ -46,6 +46,7 @@
     "@docusaurus/preset-classic": "3.6.3",
     "@docusaurus/theme-mermaid": "3.6.3",
     "@mdx-js/react": "3.0.1",
+    "@netlify/blobs": "11.1.12",
     "@svgr/webpack": "8.1.0",
     "clsx": "1.1.1",
     "cross-env": "7.0.3",
