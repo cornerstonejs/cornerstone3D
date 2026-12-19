@@ -555,6 +555,21 @@ type DisplaySetsChangedEvent = CustomEventType<DisplaySetsChangedEventDetail>;
 /** GPU_MEMORY_FAILURE event type */
 type GpuMemoryFailureEvent = CustomEventType<GpuMemoryFailureEventDetail>;
 
+/**
+ * The detail of WEBGL_CONTEXT_RESTORE_TIMEOUT: the GPU memory failure whose
+ * lost context did not come back, so the page must reload.
+ *
+ * @experimental It may change in a future release.
+ */
+type WebGLContextRestoreTimeoutEventDetail = GpuMemoryFailureEventDetail & {
+  kind: 'contextLost';
+  mustReload: true;
+};
+
+/** WEBGL_CONTEXT_RESTORE_TIMEOUT event type */
+type WebGLContextRestoreTimeoutEvent =
+  CustomEventType<WebGLContextRestoreTimeoutEventDetail>;
+
 /** GPU_MEMORY_LIMIT_CHANGED event type */
 type GpuMemoryLimitChangedEvent =
   CustomEventType<GpuMemoryLimitChangedEventDetail>;
@@ -622,6 +637,8 @@ export type {
   CameraResetEventDetail,
   GpuMemoryFailureEvent,
   GpuMemoryFailureEventDetail,
+  WebGLContextRestoreTimeoutEvent,
+  WebGLContextRestoreTimeoutEventDetail,
   GpuMemoryLimitChangedEvent,
   GpuMemoryLimitChangedEventDetail,
   GpuMemoryCalibratedEvent,

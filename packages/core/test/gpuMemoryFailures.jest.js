@@ -81,18 +81,50 @@ function mockWebGL() {
 
 /** The details of `GPU_MEMORY_FAILURE` while `run` runs. */
 function failuresDuring(run) {
-  const details = [];
-  const listener = (event) => details.push(event.detail);
+  return eventsDuring(run)
+    .filter(({ type }) => type === Events.GPU_MEMORY_FAILURE)
+    .map(({ detail }) => detail);
+}
 
-  eventTarget.addEventListener(Events.GPU_MEMORY_FAILURE, listener);
+/**
+ * The `GPU_MEMORY_FAILURE` and `WEBGL_CONTEXT_RESTORE_TIMEOUT` events while
+ * `run` runs, in order, each with what `getLastGpuMemoryFailure` returned to
+ * its listener.
+ */
+function eventsDuring(run) {
+  const events = [];
+  const types = [
+    Events.GPU_MEMORY_FAILURE,
+    Events.WEBGL_CONTEXT_RESTORE_TIMEOUT,
+  ];
+  const listener = (event) =>
+    events.push({
+      type: event.type,
+      detail: event.detail,
+      last: getLastGpuMemoryFailure(),
+    });
+
+  types.forEach((type) => eventTarget.addEventListener(type, listener));
 
   try {
     run();
   } finally {
-    eventTarget.removeEventListener(Events.GPU_MEMORY_FAILURE, listener);
+    types.forEach((type) => eventTarget.removeEventListener(type, listener));
   }
 
-  return details;
+  return events;
+}
+
+/** Reports the loss of a context of an engine, as the allocation tracker does. */
+function loseContext(contextIndex, failedBytes = GIGABYTE) {
+  reportGpuMemoryFailure({
+    kind: 'contextLost',
+    failedBytes,
+    renderingEngineId: 'engine',
+    contextIndex,
+  });
+
+  return getLastGpuMemoryFailure();
 }
 
 /** A fake context whose `getError` gives these errors, then `NO_ERROR`. */
@@ -130,6 +162,12 @@ afterEach(() => {
 });
 
 describe('GPU_MEMORY_FAILURE after a context loss', () => {
+  afterEach(() => {
+    [0, 1, 2].forEach((contextIndex) =>
+      forgetLostContext('engine', contextIndex)
+    );
+  });
+
   it('states the failure, the engine and context, and that the context can still come back', () => {
     noteTextureAllocation({
       textureBytes: GIGABYTE,
@@ -166,31 +204,33 @@ describe('GPU_MEMORY_FAILURE after a context loss', () => {
     );
   });
 
-  it('reports the failure again with mustReload once its context did not come back', () => {
-    reportGpuMemoryFailure({
-      kind: 'contextLost',
-      failedBytes: 3 * GIGABYTE,
-      renderingEngineId: 'engine',
-      contextIndex: 2,
-    });
-    const first = getLastGpuMemoryFailure();
-    const failuresBefore = getStoredRenderingCapabilities().history.buckets;
+  it('fires once as a failure, then once as a restore timeout with mustReload, even after an acknowledgment', () => {
+    const [{ detail: first }] = eventsDuring(() =>
+      loseContext(2, 3 * GIGABYTE)
+    );
+    const bucketsBefore = getStoredRenderingCapabilities().history.buckets;
     acknowledgeGpuMemoryFailure();
 
     // Another context of the engine, or one of another engine, says nothing.
     expect(
-      failuresDuring(() => {
+      eventsDuring(() => {
         reportLostContextNotRestored('engine', 0);
         reportLostContextNotRestored('other', 2);
       })
     ).toEqual([]);
 
-    const again = failuresDuring(() =>
+    const events = eventsDuring(() =>
       reportLostContextNotRestored('engine', 2)
     );
 
-    expect(again).toHaveLength(1);
-    expect(again[0]).toMatchObject({
+    expect(first.mustReload).toBe(false);
+    expect(events.map(({ type }) => type)).toEqual([
+      Events.WEBGL_CONTEXT_RESTORE_TIMEOUT,
+    ]);
+
+    const [{ detail, last }] = events;
+
+    expect(detail).toMatchObject({
       kind: 'contextLost',
       at: first.at,
       failedBytes: 3 * GIGABYTE,
@@ -198,31 +238,74 @@ describe('GPU_MEMORY_FAILURE after a context loss', () => {
       renderingEngineId: 'engine',
       contextIndex: 2,
     });
-    // A listener that comes late finds it, and the record counts it once.
-    expect(getLastGpuMemoryFailure()).toBe(again[0]);
+    // Its listener and a listener that comes late both find the advice.
+    expect(last).toBe(detail);
+    expect(getLastGpuMemoryFailure()).toBe(detail);
+    // The record counts the failure once.
     expect(getStoredRenderingCapabilities().history.buckets).toEqual(
-      failuresBefore
+      bucketsBefore
     );
     // Once only.
     expect(
-      failuresDuring(() => reportLostContextNotRestored('engine', 2))
+      eventsDuring(() => reportLostContextNotRestored('engine', 2))
     ).toEqual([]);
   });
 
-  it('does not report the failure again for a context that came back', () => {
-    reportGpuMemoryFailure({
-      kind: 'contextLost',
-      failedBytes: GIGABYTE,
-      renderingEngineId: 'engine',
-      contextIndex: 0,
-    });
+  it('does not time out the restore of a context that came back', () => {
+    loseContext(0);
     forgetLostContext('engine', 0);
 
     expect(
-      failuresDuring(() => reportLostContextNotRestored('engine', 0))
+      eventsDuring(() => reportLostContextNotRestored('engine', 0))
     ).toEqual([]);
     expect(getLastGpuMemoryFailure().mustReload).toBe(false);
   });
+
+  it('takes the advice to reload back when its context comes back or goes', () => {
+    // The first report is still waiting: it is the last failure again.
+    const first = loseContext(0);
+
+    reportLostContextNotRestored('engine', 0);
+    expect(getLastGpuMemoryFailure()).toMatchObject({ mustReload: true });
+    forgetLostContext('engine', 0);
+    expect(getLastGpuMemoryFailure()).toBe(first);
+
+    // The first report was acknowledged: nothing waits.
+    loseContext(1);
+    acknowledgeGpuMemoryFailure();
+    reportLostContextNotRestored('engine', 1);
+    expect(getLastGpuMemoryFailure()).toMatchObject({ mustReload: true });
+    forgetLostContext('engine', 1);
+    expect(getLastGpuMemoryFailure()).toBeUndefined();
+
+    // A later failure replaced the advice, and stays.
+    loseContext(2);
+    reportLostContextNotRestored('engine', 2);
+    reportGpuMemoryFailure({ kind: 'outOfMemory', failedBytes: GIGABYTE });
+    const later = getLastGpuMemoryFailure();
+    forgetLostContext('engine', 2);
+    expect(getLastGpuMemoryFailure()).toBe(later);
+  });
+
+  it.each([[[0, 1]], [[1, 0]]])(
+    'takes back the advice of each of two contexts that come back in the order %j',
+    ([comesBack, staysLost]) => {
+      loseContext(0);
+      const second = loseContext(1);
+
+      reportLostContextNotRestored('engine', 0);
+      reportLostContextNotRestored('engine', 1);
+
+      // The advice of the context that is still lost shows.
+      forgetLostContext('engine', comesBack);
+      expect(getLastGpuMemoryFailure()).toMatchObject({
+        contextIndex: staysLost,
+        mustReload: true,
+      });
+      forgetLostContext('engine', staysLost);
+      expect(getLastGpuMemoryFailure()).toBe(second);
+    }
+  );
 
   it('keeps the failure for a late listener until it is acknowledged', () => {
     reportGpuMemoryFailure({ kind: 'contextLost', failedBytes: GIGABYTE });

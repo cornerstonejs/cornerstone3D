@@ -329,6 +329,23 @@ enum Events {
   WEBGL_CONTEXT_RESTORED = 'CORNERSTONE_WEBGL_CONTEXT_RESTORED',
 
   /**
+   * Triggers on the eventTarget, at most once for each GPU memory failure,
+   * when a WebGL context whose loss `GPU_MEMORY_FAILURE` reported did not
+   * come back: it is still lost after ten seconds in which the page was
+   * visible and WebGL was available to the site, counted from the switch of
+   * automatic planar views to Canvas (two seconds after the loss) or from the
+   * end of a wait for WebGL. The page must reload to draw with WebGL there
+   * again. The detail is that failure with `mustReload: true`
+   * (`WebGLContextRestoreTimeoutEventDetail`), and `getLastGpuMemoryFailure()`
+   * returns it. A context that comes back later still draws, and
+   * WEBGL_CONTEXT_RESTORED fires: an application then withdraws its offer to
+   * reload.
+   *
+   * @experimental It may change in a future release.
+   */
+  WEBGL_CONTEXT_RESTORE_TIMEOUT = 'CORNERSTONE_WEBGL_CONTEXT_RESTORE_TIMEOUT',
+
+  /**
    * Triggers on the eventTarget when a large GPU allocation fails: a context
    * loss, a tab that stopped (found at the next start), or `OUT_OF_MEMORY`.
    * The detail holds the failure, the record and a suggested limit, which

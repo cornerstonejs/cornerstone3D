@@ -3335,16 +3335,60 @@ allows the engine to draw with WebGL again. Other engines remain independent.
 An explicit CPU preference still applies. Use `retryGpu()` to request a
 fresh attempt after correcting a device or memory problem.
 
-A context lost during a large upload fires `GPU_MEMORY_FAILURE` with
+A context lost during a large upload fires `GPU_MEMORY_FAILURE` once, with
 `mustReload: false`, because the context can still come back by itself or
-through `retryGpu()`. A context that is still lost two seconds after the
-planar layers switched to Canvas (which they do two seconds after the
-loss), or two seconds after a wait for WebGL ended, with WebGL available
-the whole time, did not come back: the same failure fires again with
-`mustReload: true`, and
-`getLastGpuMemoryFailure()` returns it. Reload the page then to draw with
-WebGL there again. In 5.x every lost context reported `mustReload: true`,
-since a restored context did not draw.
+through `retryGpu()`. When it does not come back,
+`WEBGL_CONTEXT_RESTORE_TIMEOUT` fires once for that failure: the context is
+still lost after ten seconds in which the page was visible and WebGL was
+available to the site, counted from the switch of the planar layers to
+Canvas (two seconds after the loss, so twelve seconds at the earliest) or
+from the end of a wait for WebGL. A hidden page or a new wait starts the
+ten seconds again. Its detail is the same failure (`at`, engine, context)
+with `mustReload: true`, and `getLastGpuMemoryFailure()` returns it, also
+when the application acknowledged the first report. Offer a reload then. A
+context that comes back later still draws and fires
+`WEBGL_CONTEXT_RESTORED`; `getLastGpuMemoryFailure()` then stops returning
+the advice. Take the offer back when the restored event names the same
+`renderingEngineId` and `contextIndex`:
+
+```ts
+let reloadAdvice:
+  | Types.EventTypes.WebGLContextRestoreTimeoutEventDetail
+  | undefined;
+
+eventTarget.addEventListener(
+  Enums.Events.GPU_MEMORY_FAILURE,
+  (evt: Types.EventTypes.GpuMemoryFailureEvent) => {
+    showFailure(evt.detail); // mustReload is false
+  }
+);
+eventTarget.addEventListener(
+  Enums.Events.WEBGL_CONTEXT_RESTORE_TIMEOUT,
+  (evt: Types.EventTypes.WebGLContextRestoreTimeoutEvent) => {
+    reloadAdvice = evt.detail; // the same failure, with mustReload: true
+    offerReload();
+  }
+);
+eventTarget.addEventListener(
+  Enums.Events.WEBGL_CONTEXT_RESTORED,
+  (evt: CustomEvent<{ renderingEngineId: string; contextIndex: number }>) => {
+    const { renderingEngineId, contextIndex } = evt.detail;
+    const sameContext =
+      reloadAdvice?.renderingEngineId === renderingEngineId &&
+      (reloadAdvice.contextIndex ?? 0) === contextIndex;
+
+    if (sameContext) {
+      reloadAdvice = undefined;
+      withdrawReload();
+    }
+  }
+);
+```
+
+An application that counts `GPU_MEMORY_FAILURE` sees one event for each
+failure. In 5.x every lost context reported `mustReload: true` in
+`GPU_MEMORY_FAILURE`, since a restored context did not draw, and 5.x has no
+`WEBGL_CONTEXT_RESTORE_TIMEOUT`.
 
 Read `getGpuMemoryStatus()` from `@cornerstonejs/core` for a status display.
 `webglBlocked`, `webglBlockReason` and `webglBlockedUntil` describe a

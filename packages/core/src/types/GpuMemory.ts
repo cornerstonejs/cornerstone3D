@@ -24,7 +24,7 @@ type WebGLBlockReason = 'chrome' | 'cooldown' | 'calibration';
  *
  * - `contextLost`: the WebGL context was lost. Cornerstone3D draws with it
  *   again when the browser gives it back. A context that does not come back
- *   reports the failure again with `mustReload`.
+ *   fires `WEBGL_CONTEXT_RESTORE_TIMEOUT` for the failure.
  * - `crash`: the tab stopped during the allocation, and the next start found
  *   its pending record.
  * - `outOfMemory`: `getError()` reported `OUT_OF_MEMORY`, and the context
@@ -179,14 +179,13 @@ type GpuMemoryFailureEventDetail = GpuMemoryFailure & {
   canCalibrate: boolean;
   /**
    * True when the page must reload to draw with WebGL again: a lost context
-   * did not come back. False when a failure is reported, while the context
-   * can still come back by itself or through `retryGpu()`. A lost context
-   * did not come back when it is still lost two seconds after WebGL became
-   * available to the site again, with no wait for WebGL in between: two
-   * seconds after automatic planar views moved to the CPU, which they do two
-   * seconds after the loss, or two seconds after a wait for WebGL ended.
-   * `GPU_MEMORY_FAILURE` then fires again for the same failure with this
-   * true.
+   * did not come back. Always false in `GPU_MEMORY_FAILURE`, since a lost
+   * context can still come back by itself or through `retryGpu()`. True in
+   * `WEBGL_CONTEXT_RESTORE_TIMEOUT`, which fires for the same failure when
+   * its context is still lost after ten seconds in which the page was
+   * visible and WebGL was available to the site, counted from the switch of
+   * automatic planar views to the CPU (two seconds after the loss) or from
+   * the end of a wait for WebGL.
    */
   mustReload: boolean;
   noGpuSizeWorks: boolean;

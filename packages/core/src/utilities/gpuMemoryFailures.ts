@@ -4,6 +4,7 @@ import type {
   GpuMemoryFailureKind,
   GpuMemoryHistory,
 } from '../types/GpuMemory';
+import type { WebGLContextRestoreTimeoutEventDetail } from '../types/EventTypes';
 import Events from '../enums/Events';
 import eventTarget from '../eventTarget';
 import triggerEvent from './triggerEvent';
@@ -38,11 +39,25 @@ type FailureContext = { renderingEngineId?: string; contextIndex?: number };
 /**
  * The context losses reported as failures whose context has not come back,
  * by rendering engine and context, until it comes back, its window goes, or
- * the failure is reported again with `mustReload`.
+ * its restore times out.
  */
 const lossesAwaitingRestore = new Map<
   string,
   { failure: GpuMemoryFailure; context: FailureContext }
+>();
+
+/**
+ * The advice to reload of each context whose restore timed out, by rendering
+ * engine and context, with what `getLastGpuMemoryFailure` returned before the
+ * advice. A context that comes back or whose window goes takes its advice
+ * back, so a listener that subscribes later is not told to reload.
+ */
+const reloadAdvice = new Map<
+  string,
+  {
+    advice: WebGLContextRestoreTimeoutEventDetail;
+    replaced?: GpuMemoryFailureEventDetail;
+  }
 >();
 
 function contextKey(renderingEngineId: string, contextIndex = 0): string {
@@ -175,13 +190,12 @@ function suggestedLimitFor(
 
 /**
  * The detail of `GPU_MEMORY_FAILURE` for a failure that the record holds.
- * `mustReload` is true only for a lost context that did not come back
+ * `mustReload` is false: only `WEBGL_CONTEXT_RESTORE_TIMEOUT` sets it
  * (`reportLostContextNotRestored`).
  */
 function failureDetail(
   failure: GpuMemoryFailure,
-  context: FailureContext = {},
-  mustReload = false
+  context: FailureContext = {}
 ): GpuMemoryFailureEventDetail {
   const history = getGpuMemoryHistory();
   const counts = countsAtOrAbove(history, failure.failedBytes);
@@ -199,7 +213,7 @@ function failureDetail(
     }),
     suggestedBytes,
     canCalibrate: canRunGpuMemoryCalibration(),
-    mustReload,
+    mustReload: false,
     noGpuSizeWorks: failure.failedBytes <= GPU_MEMORY_MIN_BYTES,
     ...(block && { webglBlockedUntil: block.until }),
     ...context,
@@ -271,14 +285,16 @@ export function reportGpuMemoryFailure({
 }
 
 /**
- * Reports a context loss again, with `mustReload: true`, when its context did
- * not come back: `attachWebGLContextEvents` calls this when the context is
- * still lost `WEBGL_CONTEXT_RESTORE_WAIT_MS` after its canvas fallback
- * started or a wait for WebGL ended, with WebGL available to the site the
- * whole time. `GPU_MEMORY_FAILURE` fires with the same failure, and
- * `getLastGpuMemoryFailure` returns it until it is acknowledged; the record
- * does not count it again. A loss that was not reported as a failure, or
- * that was reported again already, reports nothing.
+ * Fires `WEBGL_CONTEXT_RESTORE_TIMEOUT` for the failure of a lost context that
+ * did not come back: `attachWebGLContextEvents` calls this when the context is
+ * still lost after `WEBGL_RELOAD_GRACE_MS` of visible page time with WebGL
+ * available to the site, counted from the start of its canvas fallback or
+ * the end of a wait for WebGL. The detail is the failure as it was reported
+ * (its `at`, engine and context), with a fresh history and suggestion and
+ * `mustReload: true`. `getLastGpuMemoryFailure` returns it before the event
+ * fires, also when the first report was acknowledged; the record does not
+ * count the failure again. A loss that was not reported as a failure, or
+ * whose restore timed out already, fires nothing.
  *
  * @param renderingEngineId - the rendering engine of the context
  * @param contextIndex - the context in the engine
@@ -296,16 +312,27 @@ export function reportLostContextNotRestored(
   }
 
   lossesAwaitingRestore.delete(key);
-  unacknowledged = failureDetail(loss.failure, loss.context, true);
+
+  const advice: WebGLContextRestoreTimeoutEventDetail = {
+    ...failureDetail(loss.failure, loss.context),
+    kind: 'contextLost',
+    mustReload: true,
+  };
+
+  reloadAdvice.set(key, { advice, replaced: unacknowledged });
+  unacknowledged = advice;
   log.warn(
     `the WebGL context ${contextIndex} of ${renderingEngineId} did not come back after a GPU memory failure; the page must reload to draw with WebGL there again`
   );
-  triggerEvent(eventTarget, Events.GPU_MEMORY_FAILURE, unacknowledged);
+  triggerEvent(eventTarget, Events.WEBGL_CONTEXT_RESTORE_TIMEOUT, advice);
 }
 
 /**
  * Forgets the context loss of a context that came back, or whose window went,
- * so it is not reported again.
+ * so its restore does not time out. When its restore timed out already, the
+ * advice to reload is taken back: `getLastGpuMemoryFailure` returns what it
+ * returned before the advice, unless a later failure or an acknowledgment
+ * replaced the advice.
  *
  * @internal
  */
@@ -313,7 +340,26 @@ export function forgetLostContext(
   renderingEngineId: string,
   contextIndex = 0
 ): void {
-  lossesAwaitingRestore.delete(contextKey(renderingEngineId, contextIndex));
+  const key = contextKey(renderingEngineId, contextIndex);
+  const pending = reloadAdvice.get(key);
+
+  lossesAwaitingRestore.delete(key);
+  reloadAdvice.delete(key);
+
+  if (!pending) {
+    return;
+  }
+
+  if (unacknowledged === pending.advice) {
+    unacknowledged = pending.replaced;
+  }
+
+  // An advice of another context that replaced this one falls back further.
+  reloadAdvice.forEach((other) => {
+    if (other.replaced === pending.advice) {
+      other.replaced = pending.replaced;
+    }
+  });
 }
 
 /**
@@ -337,7 +383,11 @@ export function suggestGpuMemoryLimit(): number {
  * The last GPU memory failure of this page that the application has not
  * acknowledged, for a listener that subscribes after the event fired. A crash
  * that the start of the page found counts, so an application can show it
- * once it is ready. `undefined` when there is none.
+ * once it is ready. After `WEBGL_CONTEXT_RESTORE_TIMEOUT` it is the detail of
+ * that event, with `mustReload: true`, until it is acknowledged, a later
+ * failure replaces it, or its context comes back or its rendering engine
+ * goes; it then returns what it returned before. `undefined` when there is
+ * none.
  *
  * @experimental It may change in a future release.
  */

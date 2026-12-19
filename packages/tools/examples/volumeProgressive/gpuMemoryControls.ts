@@ -224,10 +224,12 @@ const FAILURE_TEXT: Record<Types.GpuMemoryFailureKind, string> = {
  * (`getLastGpuMemoryFailure`), for example a crash that the start found.
  *
  * It offers the suggested limit and one step lower, CPU rendering when no GPU
- * size works, and the calibration run when it may start. While WebGL is
- * blocked it counts down, and when the failed page must reload, it reloads
- * once the block ends. A page that did not fail shows a note while another
- * tab blocks WebGL.
+ * size works, and the calibration run when it may start. When the lost
+ * context does not come back (`WEBGL_CONTEXT_RESTORE_TIMEOUT`) it offers
+ * Reload, and takes the offer back if that context comes back after all
+ * (`WEBGL_CONTEXT_RESTORED`). While WebGL is blocked it counts down, and when
+ * the failed page must reload, it reloads once the block ends. A page that
+ * did not fail shows a note while another tab blocks WebGL.
  */
 export function attachGpuMemoryFailurePopup(log: (text: string) => void): void {
   const modal = document.createElement('div');
@@ -414,8 +416,8 @@ export function attachGpuMemoryFailurePopup(log: (text: string) => void): void {
 
     /**
      * A lost context that did not come back needs a reload to draw with
-     * WebGL again. The failure is reported again with mustReload when the
-     * context is still lost two seconds after WebGL became available.
+     * WebGL again: WEBGL_CONTEXT_RESTORE_TIMEOUT gives the failure with
+     * mustReload, at the earliest twelve seconds after the loss.
      */
     if (detail.mustReload) {
       button('Reload', () => window.location.reload());
@@ -440,6 +442,34 @@ export function attachGpuMemoryFailurePopup(log: (text: string) => void): void {
       `Failure (${detail.kind}) at ${formatBytes(detail.failedBytes)}, suggested ${formatBytes(detail.suggestedBytes)}`
     );
     show(detail);
+  });
+
+  eventTarget.addEventListener(
+    Events.WEBGL_CONTEXT_RESTORE_TIMEOUT,
+    (event) => {
+      const { detail } =
+        event as CustomEvent<Types.EventTypes.WebGLContextRestoreTimeoutEventDetail>;
+
+      log(
+        `WebGL context ${detail.contextIndex} of ${detail.renderingEngineId} did not come back: the page must reload`
+      );
+      show(detail);
+    }
+  );
+
+  /** A context that comes back after the advice draws again: no reload. */
+  eventTarget.addEventListener(Events.WEBGL_CONTEXT_RESTORED, (event) => {
+    const { renderingEngineId, contextIndex } = (
+      event as CustomEvent<{ renderingEngineId: string; contextIndex: number }>
+    ).detail;
+    const sameContext =
+      shown?.renderingEngineId === renderingEngineId &&
+      (shown.contextIndex ?? 0) === contextIndex;
+
+    if (shown?.mustReload && sameContext) {
+      log(`WebGL context ${contextIndex} came back, so no reload is needed`);
+      show({ ...shown, mustReload: false });
+    }
   });
 
   eventTarget.addEventListener(Events.WEBGL_AVAILABILITY_CHANGED, (event) => {

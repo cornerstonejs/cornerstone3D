@@ -12,6 +12,7 @@ import {
   isWebGLContextLost,
   releaseLostContextResources,
   WEBGL_CONTEXT_RESTORE_WAIT_MS,
+  WEBGL_RELOAD_GRACE_MS,
 } from '../src/RenderingEngine/helpers/attachWebGLContextEvents';
 import volumeTextureStore from '../src/cache/volumeTextureStore';
 import WebGLContextPool from '../src/RenderingEngine/WebGLContextPool';
@@ -22,6 +23,7 @@ import Events from '../src/enums/Events';
 import ViewportType from '../src/enums/ViewportType';
 import {
   acknowledgeGpuMemoryFailure,
+  getLastGpuMemoryFailure,
   reportGpuMemoryFailure,
 } from '../src/utilities/gpuMemoryFailures';
 import {
@@ -333,20 +335,44 @@ describe('attachWebGLContextEvents', () => {
 describe('a lost context that does not come back', () => {
   let detach;
   let failures;
+  let timeouts;
+  let restores;
+  let visibility;
   const onFailure = (event) => failures.push(event.detail);
-  const reloads = () => failures.map(({ mustReload }) => mustReload);
+  const onTimeout = (event) => timeouts.push(event.detail);
+  const onRestored = (event) => restores.push(event.detail);
+  const setVisibility = (state) => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
 
   beforeEach(() => {
     jest.useFakeTimers();
     window.localStorage.clear();
     resetWebGLAvailability();
     failures = [];
+    timeouts = [];
+    restores = [];
+    visibility = jest
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('visible');
     eventTarget.addEventListener(Events.GPU_MEMORY_FAILURE, onFailure);
+    eventTarget.addEventListener(
+      Events.WEBGL_CONTEXT_RESTORE_TIMEOUT,
+      onTimeout
+    );
+    eventTarget.addEventListener(Events.WEBGL_CONTEXT_RESTORED, onRestored);
   });
 
   afterEach(() => {
     detach?.();
     eventTarget.removeEventListener(Events.GPU_MEMORY_FAILURE, onFailure);
+    eventTarget.removeEventListener(
+      Events.WEBGL_CONTEXT_RESTORE_TIMEOUT,
+      onTimeout
+    );
+    eventTarget.removeEventListener(Events.WEBGL_CONTEXT_RESTORED, onRestored);
+    visibility.mockRestore();
     acknowledgeGpuMemoryFailure();
     resetWebGLAvailability();
     window.localStorage.clear();
@@ -358,13 +384,14 @@ describe('a lost context that does not come back', () => {
    * `requestContextRestore`, as outside iOS), and reports the loss as a GPU
    * memory failure, as the allocation tracker does for a large upload.
    */
-  function lose() {
+  function lose(onContextRestored = undefined) {
     const canvas = document.createElement('canvas');
     const openGLRenderWindow = fakeOpenGLRenderWindow({ canvas });
     detach = attachWebGLContextEvents(
       fakeOffscreen(openGLRenderWindow),
       'engine-1',
-      2
+      2,
+      onContextRestored
     );
     openGLRenderWindow.gl.isContextLost.mockReturnValue(true);
     canvas.dispatchEvent(new Event('webglcontextlost'));
@@ -375,44 +402,112 @@ describe('a lost context that does not come back', () => {
       contextIndex: 2,
     });
 
-    return { canvas, openGLRenderWindow };
+    return {
+      restore: () => {
+        openGLRenderWindow.gl.isContextLost.mockReturnValue(false);
+        canvas.dispatchEvent(new Event('webglcontextrestored'));
+      },
+    };
   }
 
-  it('reports the failure of its loss again with mustReload, a restore wait after its canvas fallback started', () => {
-    lose();
-    expect(reloads()).toEqual([false]);
-    // The canvas fallback starts.
+  /** Runs the restore wait, after which the canvas fallback starts. */
+  const startFallback = () =>
     jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
-    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS - 1);
-    expect(reloads()).toEqual([false]);
+
+  it('times out ten seconds after its canvas fallback started, twelve after the loss, once', () => {
+    lose();
+    startFallback();
+    jest.advanceTimersByTime(WEBGL_RELOAD_GRACE_MS - 1);
+    expect(timeouts).toEqual([]);
     jest.advanceTimersByTime(1);
-    expect(reloads()).toEqual([false, true]);
-    expect(failures[1]).toMatchObject({
+    expect(WEBGL_CONTEXT_RESTORE_WAIT_MS + WEBGL_RELOAD_GRACE_MS).toBe(12_000);
+    expect(timeouts).toHaveLength(1);
+    expect(timeouts[0]).toMatchObject({
+      kind: 'contextLost',
       at: failures[0].at,
+      mustReload: true,
       renderingEngineId: 'engine-1',
       contextIndex: 2,
     });
-    jest.advanceTimersByTime(10 * WEBGL_CONTEXT_RESTORE_WAIT_MS);
-    expect(failures).toHaveLength(2);
+    jest.advanceTimersByTime(10 * WEBGL_RELOAD_GRACE_MS);
+    expect(timeouts).toHaveLength(1);
+    // The failure itself fired once, and never says to reload.
+    expect(failures.map(({ mustReload }) => mustReload)).toEqual([false]);
   });
 
-  it('reports nothing again for a context that comes back while it is checked', () => {
-    const { canvas, openGLRenderWindow } = lose();
-    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
-    openGLRenderWindow.gl.isContextLost.mockReturnValue(false);
-    canvas.dispatchEvent(new Event('webglcontextrestored'));
-    jest.advanceTimersByTime(10 * WEBGL_CONTEXT_RESTORE_WAIT_MS);
-    expect(reloads()).toEqual([false]);
+  it('does not time out for a context that comes back a moment before the deadline', () => {
+    const { restore } = lose();
+    startFallback();
+    jest.advanceTimersByTime(WEBGL_RELOAD_GRACE_MS - 1);
+    restore();
+    jest.advanceTimersByTime(10 * WEBGL_RELOAD_GRACE_MS);
+    expect(timeouts).toEqual([]);
+    expect(restores).toHaveLength(1);
+    expect(getLastGpuMemoryFailure()).toMatchObject({ mustReload: false });
+  });
+
+  it('draws a context that comes back after the deadline, and takes the advice to reload back', () => {
+    const onContextRestored = jest.fn();
+    const { restore } = lose(onContextRestored);
+    startFallback();
+    jest.advanceTimersByTime(WEBGL_RELOAD_GRACE_MS);
+    expect(timeouts).toHaveLength(1);
+    expect(getLastGpuMemoryFailure()).toBe(timeouts[0]);
+    restore();
+    expect(restores).toEqual([
+      { renderingEngineId: 'engine-1', contextIndex: 2 },
+    ]);
+    expect(onContextRestored).toHaveBeenCalledTimes(1);
+    // The failure was not acknowledged, so it waits again without the advice.
+    expect(getLastGpuMemoryFailure()).toBe(failures[0]);
+  });
+
+  it('takes the advice to reload back when the engine of the context goes', () => {
+    lose();
+    startFallback();
+    jest.advanceTimersByTime(WEBGL_RELOAD_GRACE_MS);
+    expect(getLastGpuMemoryFailure()).toBe(timeouts[0]);
+    detach();
+    expect(getLastGpuMemoryFailure()).toBe(failures[0]);
+  });
+
+  it('starts the grace again in full after a short wait for WebGL inside it', () => {
+    lose();
+    startFallback();
+    jest.advanceTimersByTime(3000);
+    startWebGLBlock(Date.now() + 60_000, 'cooldown');
+    jest.advanceTimersByTime(1000);
+    endWebGLBlock('cooldown');
+    jest.advanceTimersByTime(WEBGL_RELOAD_GRACE_MS - 1);
+    expect(timeouts).toEqual([]);
+    jest.advanceTimersByTime(1);
+    expect(timeouts).toHaveLength(1);
+  });
+
+  it('starts the grace again in full when the page shows again after it was hidden', () => {
+    lose();
+    startFallback();
+    jest.advanceTimersByTime(5000);
+    setVisibility('hidden');
+    jest.advanceTimersByTime(60_000);
+    expect(timeouts).toEqual([]);
+    setVisibility('visible');
+    jest.advanceTimersByTime(WEBGL_RELOAD_GRACE_MS - 1);
+    expect(timeouts).toEqual([]);
+    jest.advanceTimersByTime(1);
+    expect(timeouts).toHaveLength(1);
   });
 
   it('checks only once a wait for WebGL ends, as the browser restores no context before', () => {
     lose();
     startWebGLBlock(Date.now() + 60_000, 'cooldown');
     jest.advanceTimersByTime(30_000);
-    expect(reloads()).toEqual([false]);
+    expect(timeouts).toEqual([]);
     endWebGLBlock('cooldown');
-    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
-    expect(reloads()).toEqual([false, true]);
+    jest.advanceTimersByTime(WEBGL_RELOAD_GRACE_MS - 1);
+    expect(timeouts).toEqual([]);
+    jest.advanceTimersByTime(1);
+    expect(timeouts).toHaveLength(1);
   });
 });
 

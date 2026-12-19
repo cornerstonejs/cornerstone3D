@@ -969,11 +969,19 @@ async function finishContextLoss(): Promise<void> {
   );
 
   const failures: Types.EventTypes.GpuMemoryFailureEventDetail[] = [];
+  const timeouts: Types.EventTypes.WebGLContextRestoreTimeoutEventDetail[] = [];
 
   eventTarget.addEventListener(Events.GPU_MEMORY_FAILURE, (event) =>
     failures.push(
       (event as CustomEvent<Types.EventTypes.GpuMemoryFailureEventDetail>)
         .detail
+    )
+  );
+  eventTarget.addEventListener(Events.WEBGL_CONTEXT_RESTORE_TIMEOUT, (event) =>
+    timeouts.push(
+      (
+        event as CustomEvent<Types.EventTypes.WebGLContextRestoreTimeoutEventDetail>
+      ).detail
     )
   );
   armContextLoss();
@@ -982,11 +990,13 @@ async function finishContextLoss(): Promise<void> {
   await waitFor(() => failures.length > 0, 60_000);
   /**
    * A context lost with `loseContext()` comes back only through
-   * `restoreContext()`, so the failure is reported again with `mustReload`.
+   * `restoreContext()`, so its restore times out, at the earliest twelve
+   * seconds after the loss.
    */
-  if (failures.length) await waitFor(() => failures.length > 1, 15_000);
+  if (failures.length) await waitFor(() => timeouts.length > 0, 20_000);
 
-  const [failure, again] = failures;
+  const [failure] = failures;
+  const [again] = timeouts;
 
   if (!failure) {
     setResult(
@@ -1008,12 +1018,13 @@ async function finishContextLoss(): Promise<void> {
     again?.mustReload === true &&
     again.at === failure.at &&
     failure.suggestedBytes >= 128 * MEGABYTE &&
-    failures.length === 2;
+    failures.length === 1 &&
+    timeouts.length === 1;
 
   setResult(
     'contextLoss',
     ok ? 'pass' : 'fail',
-    `${failures.length} report(s): ${failure.kind} at ${formatBytes(failure.failedBytes)}, ${formatBytes(failure.suggestedBytes)} suggested, reload ${again?.mustReload ? 'required once the context did not come back' : 'not required'}`
+    `${failures.length} failure(s), ${timeouts.length} restore timeout(s): ${failure.kind} at ${formatBytes(failure.failedBytes)}, ${formatBytes(failure.suggestedBytes)} suggested, reload ${again?.mustReload ? 'required once the context did not come back' : 'not required'}`
   );
   guidePopup('Step 4 done. Press "Reload", not "Reload with …".', 'Reload');
 }

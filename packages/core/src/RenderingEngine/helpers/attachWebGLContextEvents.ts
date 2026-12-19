@@ -15,11 +15,18 @@ import {
 
 /**
  * Wait for recovery while the document is visible. Afterwards automatic
- * planar viewports on this engine use Canvas until WebGL is restored. A
- * context that is still lost this long after that, while WebGL is available
- * to the site, did not come back.
+ * planar viewports on this engine use Canvas until WebGL is restored.
  */
 export const WEBGL_CONTEXT_RESTORE_WAIT_MS = 2000;
+
+/**
+ * How long a lost context stays lost in the canvas fallback, with the page
+ * visible and WebGL available to the site the whole time, before the page is
+ * told to reload (`WEBGL_CONTEXT_RESTORE_TIMEOUT`). Planar views keep drawing
+ * meanwhile, and a reload can lose unsaved work, so the wait is generous: the
+ * earliest advice comes twelve seconds after the loss.
+ */
+export const WEBGL_RELOAD_GRACE_MS = 10_000;
 
 const log = coreLog.getLogger('RenderingEngine', 'attachWebGLContextEvents');
 
@@ -137,11 +144,13 @@ export function releaseLostContextResources(
  * A context that does not come back: the browser can give it back while
  * WebGL is available to the site, that is while no wait for WebGL runs
  * (`isWebGLBlocked`). A context whose WebGL handle still says it is lost
- * `WEBGL_CONTEXT_RESTORE_WAIT_MS` after the canvas fallback started, or
- * after a wait for WebGL ended, with WebGL available the whole time, did not
- * come back: a GPU memory failure that its loss reported is reported again
- * with `mustReload: true` (`reportLostContextNotRestored`). A restore after
- * that still rebuilds and draws.
+ * after `WEBGL_RELOAD_GRACE_MS` in the canvas fallback, all of it with the
+ * page visible and WebGL available, did not come back: a GPU memory failure
+ * that its loss reported fires `WEBGL_CONTEXT_RESTORE_TIMEOUT`
+ * (`reportLostContextNotRestored`). The time counts from the start of the
+ * fallback, and again in full after the page was hidden or after a wait for
+ * WebGL. A restore after that still rebuilds and draws, and takes the advice
+ * to reload back.
  *
  * @returns a function that removes the listeners
  */
@@ -193,8 +202,9 @@ export function attachWebGLContextEvents(
     }, WEBGL_CONTEXT_RESTORE_WAIT_MS);
   };
 
-  // The restore clock pauses while the page is hidden, as the wait above,
-  // and while a wait for WebGL runs, when the browser gives no context back.
+  // The grace runs only while the page is visible and no wait for WebGL runs,
+  // when the browser can give the context back; after either it starts again
+  // in full.
   const checkRecovery = () => {
     const waiting = () =>
       state === 'fallback' &&
@@ -209,7 +219,7 @@ export function attachWebGLContextEvents(
       if (!waiting() || !renderWindow.getContext?.()?.isContextLost?.()) return;
       unrestored = true;
       reportLostContextNotRestored(renderingEngineId, contextIndex);
-    }, WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    }, WEBGL_RELOAD_GRACE_MS);
   };
 
   const onLost = () => {
@@ -272,8 +282,13 @@ export function attachWebGLContextEvents(
     else waitForRestore();
   };
   const onAvailabilityChanged = (event: Event) => {
-    if (!(event as CustomEvent<{ blocked: boolean }>).detail?.blocked)
+    if (!(event as CustomEvent<{ blocked: boolean }>).detail?.blocked) {
       checkRecovery();
+      return;
+    }
+    // A short wait could otherwise start and end inside the running grace.
+    clearTimeout(checkTimer);
+    checkTimer = undefined;
   };
   owner?.addEventListener('visibilitychange', onVisibilityChange);
   eventTarget.addEventListener(
