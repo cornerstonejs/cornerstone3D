@@ -452,8 +452,50 @@ export function ledgersWithDraws() {
   return ledgerWithDraws;
 }
 
+/**
+ * Cornerstone's own probe of its texture formats (a 3D texture sampled with
+ * `texture()` into an RGBA8 target) against the page's 3D format check: a
+ * format one finds working and the other not points at a fault of one probe,
+ * which the rows of both name.
+ */
+function compareWithPageProbes(
+  capabilities: ReturnType<typeof getRenderingCapabilities>,
+  results: CheckContext['results']
+): Row | undefined {
+  const verdicts = results['textures.3d']?.facts?.verdicts as
+    | Record<string, string>
+    | undefined;
+
+  if (!verdicts) {
+    return undefined;
+  }
+
+  const pairs: Array<[string, boolean, string]> = [
+    ['R16_SNORM', capabilities.norm16, 'norm16'],
+    ['R16', capabilities.unorm16, 'unorm16'],
+    ['R16F (half)', capabilities.halfFloat, 'halfFloat'],
+    ['R32F', capabilities.float, 'float'],
+  ];
+  const differ = pairs
+    .filter(([name]) => verdicts[name])
+    .filter(([name, works]) => works !== verdicts[name].startsWith('passed'))
+    .map(
+      ([name, works, flag]) =>
+        `${name}: Cornerstone's probe ${works ? 'finds it working' : 'does not use it'} (${flag}), the page's ${verdicts[name]}`
+    );
+
+  return {
+    name: "Cornerstone's probe vs the page's 3D formats",
+    ok: differ.length ? undefined : true,
+    warn: differ.length > 0 || undefined,
+    value: differ.length ? differ.join('; ') : 'agree',
+  };
+}
+
 /** What `init()` found and chose, and why. */
-export async function checkCornerstoneInit(): Promise<CheckOutcome> {
+export async function checkCornerstoneInit(
+  context?: CheckContext
+): Promise<CheckOutcome> {
   const initMs = await ensureCornerstone();
   const capabilities = getRenderingCapabilities();
   const asked = getRenderBackend();
@@ -548,6 +590,15 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
     },
   ];
 
+  const compared =
+    context && capabilities.webgl
+      ? compareWithPageProbes(capabilities, context.results)
+      : undefined;
+
+  if (compared) {
+    rows.push(compared);
+  }
+
   if (stored) {
     rows.push({
       name: 'Cached capabilities',
@@ -567,11 +618,18 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
     );
   }
 
+  if (compared?.warn) {
+    warnings.push(
+      "Cornerstone's own texture probe and the page's 3D format check disagree; one of the two probes is at fault, and their rows say how each read."
+    );
+  }
+
   return {
     status: warnings.length ? 'warning' : 'passed',
     summary: `${version}; ${why}`,
     rows,
     warnings,
+    evidence: compared?.warn ? [String(compared.value)] : undefined,
     facts: {
       version,
       asked,

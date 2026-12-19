@@ -336,6 +336,8 @@ export function decodeCheck(group: string) {
 
     const rows: Row[] = [];
     const failures: string[] = [];
+    // What went wrong with each failure: an error, or how the values differ.
+    const reasons: string[] = [];
     let downloaded = 0;
 
     for (const syntax of SYNTAX_GROUPS[group]) {
@@ -368,6 +370,7 @@ export function decodeCheck(group: string) {
 
         if (!network) {
           failures.push(syntax.name);
+          reasons.push(`${syntax.name} does not decode: ${text}`);
         }
 
         continue;
@@ -392,6 +395,11 @@ export function decodeCheck(group: string) {
 
       if (!ok) {
         failures.push(syntax.name);
+        reasons.push(
+          syntax.lossless
+            ? `${syntax.name} decodes with ${result.differ} of ${expected.pixels.length} values unlike the uncompressed image (largest difference ${result.maxError})`
+            : `${syntax.name} decodes with a correlation of ${result.correlation.toFixed(4)} to the uncompressed image, under 0.98`
+        );
       }
 
       rows.push({
@@ -411,9 +419,10 @@ export function decodeCheck(group: string) {
           ? `${judged}/${SYNTAX_GROUPS[group].length} ok`
           : 'nothing downloaded',
       rows,
-      warnings: failures.map(
-        (name) => `${name} failed to decode or mismatched.`
-      ),
+      warnings: reasons.map((reason) => `${reason}.`),
+      evidence: rows
+        .filter((row) => row.ok === false)
+        .map((row) => `${row.name}: ${row.value}`),
     };
   };
 }

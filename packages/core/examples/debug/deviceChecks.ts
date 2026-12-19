@@ -279,6 +279,27 @@ export async function checkNetworkAndStorage(): Promise<CheckOutcome> {
   };
 }
 
+/**
+ * The isolation headers the server sent with this page, read with a HEAD
+ * request to the page's own address: they say why a page is not isolated.
+ */
+async function isolationHeaders() {
+  try {
+    const response = await withTimeout(
+      fetch(location.href, { method: 'HEAD', cache: 'no-store' }),
+      3000,
+      'the HEAD request'
+    );
+
+    return {
+      opener: response.headers.get('cross-origin-opener-policy') ?? 'none',
+      embedder: response.headers.get('cross-origin-embedder-policy') ?? 'none',
+    };
+  } catch (error) {
+    return { error: errorText(error) };
+  }
+}
+
 /** Cross-origin isolation, shared memory and the state of the page. */
 export async function checkIsolationAndPage(): Promise<CheckOutcome> {
   const navigation = performance.getEntriesByType?.('navigation')?.[0] as
@@ -298,6 +319,7 @@ export async function checkIsolationAndPage(): Promise<CheckOutcome> {
     wasDiscarded?: boolean;
     prerendering?: boolean;
   };
+  const headers = await isolationHeaders();
   const rows: Row[] = [
     {
       name: 'Cross-origin isolated',
@@ -320,11 +342,29 @@ export async function checkIsolationAndPage(): Promise<CheckOutcome> {
       value: yesNo(documentExtras.wasDiscarded),
     },
     { name: 'Navigation type', value: navigation?.type ?? 'unknown' },
+    {
+      name: 'Cross-Origin-Opener-Policy sent',
+      value: 'error' in headers ? `not read: ${headers.error}` : headers.opener,
+    },
+    {
+      name: 'Cross-Origin-Embedder-Policy sent',
+      value:
+        'error' in headers ? `not read: ${headers.error}` : headers.embedder,
+    },
   ];
+  // Isolation needs both headers: name the one that is missing.
+  const cause =
+    'error' in headers
+      ? `the headers could not be read (${headers.error})`
+      : headers.opener !== 'same-origin'
+        ? `the server sent Cross-Origin-Opener-Policy ${headers.opener}, not same-origin`
+        : !/require-corp|credentialless/.test(headers.embedder)
+          ? `the server sent Cross-Origin-Embedder-Policy ${headers.embedder}, not require-corp`
+          : 'the headers are right, so the browser or a frame around the page keeps it from isolation';
   const warnings = window.crossOriginIsolated
     ? []
     : [
-        'Page is not cross-origin isolated. SharedArrayBuffer, multi-threaded decoding, and page memory measurement are disabled.',
+        `Page is not cross-origin isolated: ${cause}. SharedArrayBuffer, multi-threaded decoding, and page memory measurement are disabled.`,
       ];
 
   return {

@@ -91,6 +91,10 @@ export function deviceLimitOutcome(
     warnings: [
       `Browser stopped the tab during "${check.title}" (${held}). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
     ],
+    evidence: [
+      `progress: ${progress ?? 'not saved before reload'}`,
+      ...(mark ? [`GPU ledger ${megabytes(mark.gpuLedgerBytes)}`] : []),
+    ],
     notes: mark
       ? [
           'Progress saves every 1 s, so loading may have gone up to 1 s further.',

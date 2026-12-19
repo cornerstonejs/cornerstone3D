@@ -23,8 +23,12 @@ function cell(value: unknown): string {
     .trim();
 }
 
-function mark(ok?: boolean): string {
-  return ok === undefined ? '' : MARK[String(ok) as 'true' | 'false'];
+function mark(row: Row): string {
+  if (row.warn) {
+    return '⚠';
+  }
+
+  return row.ok === undefined ? '' : MARK[String(row.ok) as 'true' | 'false'];
 }
 
 export function duration(ms: number): string {
@@ -44,7 +48,7 @@ function rowsTable(rows: Row[]): string[] {
     '| Flag | | Value |',
     '|---|:-:|---|',
     ...rows.map(
-      (row) => `| ${cell(row.name)} | ${mark(row.ok)} | ${cell(row.value)} |`
+      (row) => `| ${cell(row.name)} | ${mark(row)} | ${cell(row.value)} |`
     ),
   ];
 }

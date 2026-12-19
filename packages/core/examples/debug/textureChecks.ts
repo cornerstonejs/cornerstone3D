@@ -1,22 +1,35 @@
 /**
  * The texture formats Cornerstone uses, really tried: each is created,
- * filled with a known pattern, drawn with `texelFetch`, read back as exact
- * bits and compared. Linear filtering is tried between two texels, and each
- * render target is drawn into and read back. The 3D size test allocates real
- * textures up to a memory cap, which is lower on a phone.
+ * filled with a known pattern, read back through a framebuffer without
+ * sampling, sampled with `texelFetch` and `texture()` into an integer target
+ * and with `texture()` into an RGBA8 target (as Cornerstone's own probe
+ * reads), and compared bit for bit. Linear filtering is tried between two
+ * texels, and each render target is drawn into and read back. The 3D size
+ * test allocates real textures up to a memory cap, which is lower on a phone.
  */
-import type { Gl, Target } from './gl';
+import type { Gl, ReadbackPaths, Target } from './gl';
 import {
+  PACK_WORD,
+  cachedProgram,
   clearErrors,
+  createTarget,
   createUintTarget,
   deleteTarget,
   drawFullScreen,
   floatToHalf,
   fullScreenProgram,
   glErrorName,
+  glStatusName,
+  list,
   probeGl,
+  readPackedWords,
   readWords,
+  readbackPaths,
+  readbackRows,
+  resetProbeState,
   roundToHalf,
+  short,
+  stateRow,
   wordToFloat,
 } from './gl';
 import type { CheckOutcome, Row } from './types';
@@ -290,42 +303,19 @@ function tolerance(decode: Decode, expected = 0): number {
   }
 }
 
-function samplerType(spec: FormatSpec, three: boolean): string {
-  const prefix = { float: '', int: 'i', uint: 'u' }[spec.kind];
-
-  return `${prefix}sampler${three ? '3D' : '2D'}`;
-}
-
-function fetchShader(spec: FormatSpec, three: boolean, rows: number): string {
-  const texel = three
-    ? `texelFetch(source, ivec3(p.x, p.y % ${rows}, p.y / ${rows}), 0)`
-    : 'texelFetch(source, p, 0)';
-  const toWords =
-    spec.kind === 'float'
-      ? `floatBitsToUint(${texel})`
-      : spec.kind === 'int'
-        ? `uvec4(${texel})`
-        : texel;
-
-  return `#version 300 es
-precision highp float;
-precision highp int;
-uniform highp ${samplerType(spec, three)} source;
-out uvec4 result;
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  result = ${toWords};
-}`;
-}
-
-/** A texture of the given size filled with the values, NEAREST, clamped. */
+/**
+ * A texture of the given size filled with the values, clamped, with a
+ * filter: immutable (`texStorage`, then `texSubImage`), or mutable with
+ * `texImage` as Cornerstone's own probe uploads.
+ */
 function makeTexture(
   gl: Gl,
   spec: FormatSpec,
   three: boolean,
   size: [number, number, number],
   values: number[],
-  filter: number
+  filter: number,
+  mutable = false
 ): WebGLTexture {
   const target = three ? gl.TEXTURE_3D : gl.TEXTURE_2D;
   const texture = gl.createTexture();
@@ -334,7 +324,32 @@ function makeTexture(
   gl.bindTexture(target, texture);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
-  if (three) {
+  if (mutable && three) {
+    gl.texImage3D(
+      target,
+      0,
+      spec.internalFormat(gl),
+      width,
+      height,
+      depth,
+      0,
+      spec.format(gl),
+      spec.type(gl),
+      uploadArray(spec, gl, values)
+    );
+  } else if (mutable) {
+    gl.texImage2D(
+      target,
+      0,
+      spec.internalFormat(gl),
+      width,
+      height,
+      0,
+      spec.format(gl),
+      spec.type(gl),
+      uploadArray(spec, gl, values)
+    );
+  } else if (three) {
     gl.texStorage3D(target, 1, spec.internalFormat(gl), width, height, depth);
     gl.texSubImage3D(
       target,
@@ -364,6 +379,8 @@ function makeTexture(
     );
   }
 
+  // The default again, so the next probe finds the state it expects.
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, filter);
   gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, filter);
   gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -384,13 +401,322 @@ function wordValue(kind: Kind, word: number): number {
 
 type Tried = { ok: boolean; value: string; maxError?: number };
 
-/** Draws every texel of a texture and compares it with what it must be. */
-function tryExact(gl: Gl, spec: FormatSpec, three: boolean): Tried {
+function samplerType(spec: FormatSpec, three: boolean): string {
+  const prefix = { float: '', int: 'i', uint: 'u' }[spec.kind];
+
+  return `${prefix}sampler${three ? '3D' : '2D'}`;
+}
+
+/** How a probe reads the texture: by index, NEAREST, or LINEAR between two texels. */
+type Sampling = 'fetch' | 'nearest' | 'linear';
+/**
+ * Where it writes what it read: words in an RGBA32UI target, or one word a
+ * pixel packed into the bytes of an RGBA8 target, as Cornerstone's own probe
+ * reads back (a colour output, no integer target).
+ */
+type Output = 'uint' | 'rgba8';
+
+/** The texels along x, and the slices of a 3D texture along z. */
+type Size = [number, number, number];
+
+function samplingShader(
+  spec: FormatSpec,
+  three: boolean,
+  sampling: Sampling,
+  output: Output,
+  [width, , depth]: Size
+): string {
+  const channels =
+    output === 'rgba8' && sampling !== 'linear' ? spec.channels : 1;
+  const at = (t: string) => {
+    if (sampling === 'fetch') {
+      return three
+        ? `texelFetch(source, ivec3(${t}, 0, p.y), 0)`
+        : `texelFetch(source, ivec2(${t}, 0), 0)`;
+    }
+
+    if (sampling === 'nearest') {
+      const x = `(float(${t}) + 0.5) / ${width}.0`;
+
+      return three
+        ? `texture(source, vec3(${x}, 0.5, (float(p.y) + 0.5) / ${depth}.0))`
+        : `texture(source, vec2(${x}, 0.5))`;
+    }
+
+    // A quarter, half and three quarters of the way between the two texels.
+    const w = `0.25 + 0.5 * float(${t} + 1) / 4.0`;
+
+    return three
+      ? `texture(source, vec3(0.5, 0.5, ${w}))`
+      : `texture(source, vec2(${w}, 0.5))`;
+  };
+  const toWords = (texel: string) =>
+    spec.kind === 'float'
+      ? `floatBitsToUint(${texel})`
+      : spec.kind === 'int'
+        ? `uvec4(${texel})`
+        : texel;
+  const body =
+    output === 'uint'
+      ? `result = ${toWords(at('p.x'))};`
+      : `uvec4 words = ${toWords(at(`p.x / ${channels}`))};
+  color = packWord(words[p.x % ${channels}]);`;
+
+  return `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp ${samplerType(spec, three)} source;
+${output === 'uint' ? 'out highp uvec4 result;' : `out highp vec4 color;\n${PACK_WORD}`}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ${body}
+}`;
+}
+
+/**
+ * Samples a texture bound to unit 0 and returns, for each sample, the words
+ * of its channels: `[sample][channel]`.
+ */
+function sampleWords(
+  gl: Gl,
+  spec: FormatSpec,
+  three: boolean,
+  sampling: Sampling,
+  output: Output,
+  size: Size
+): number[][] {
+  const [width, , depth] = size;
+  const samples = sampling === 'linear' ? 3 : width;
+  const rows = sampling === 'linear' ? 1 : three ? depth : 1;
+  const channels =
+    output === 'rgba8' && sampling !== 'linear' ? spec.channels : 1;
+  let target: Target | undefined;
+
+  try {
+    const program = cachedProgram(
+      gl,
+      samplingShader(spec, three, sampling, output, size)
+    );
+    target =
+      output === 'uint'
+        ? createUintTarget(gl, samples, rows)
+        : createTarget(gl, gl.RGBA8, samples * channels, rows);
+    gl.useProgram(program);
+    gl.uniform1i(gl.getUniformLocation(program, 'source'), 0);
+    drawFullScreen(gl);
+
+    const words =
+      output === 'uint' ? readWords(gl, target) : readPackedWords(gl, target);
+    const error = gl.getError();
+
+    if (error !== gl.NO_ERROR) {
+      throw new Error(`GL error ${glErrorName(gl, error)} at the draw`);
+    }
+
+    return Array.from({ length: samples * rows }, (_, index) =>
+      output === 'uint'
+        ? Array.from(words.subarray(index * 4, index * 4 + spec.channels))
+        : Array.from(
+            words.subarray(index * channels, index * channels + channels)
+          )
+    );
+  } finally {
+    deleteTarget(gl, target);
+  }
+}
+
+/** A step of a probe: whether it read right, and what it read. */
+type Step = { ok?: boolean; detail: string; mismatch?: string };
+
+/** Compares read values with what they must be; names the first mismatches. */
+function compare(
+  got: number[],
+  expected: number[],
+  allowed: (index: number) => number
+): Step {
+  const wrong: number[] = [];
+
+  got.forEach((value, index) => {
+    if (!(Math.abs(value - expected[index]) <= allowed(index))) {
+      if (!(Number.isNaN(value) && Number.isNaN(expected[index]))) {
+        wrong.push(index);
+      }
+    }
+  });
+
+  if (!wrong.length) {
+    return { ok: true, detail: 'right' };
+  }
+
+  const first = wrong.slice(0, 3);
+  const mismatch = `read ${list(first.map((i) => got[i]))} for ${list(first.map((i) => expected[i]))}`;
+
+  return {
+    ok: false,
+    detail: `${wrong.length}/${got.length} wrong: ${mismatch}`,
+    mismatch,
+  };
+}
+
+/** Runs a step, turning a thrown error into a step that failed with its message. */
+function attempt(run: () => Step): Step {
+  try {
+    return run();
+  } catch (error) {
+    return { ok: false, detail: errorText(error), mismatch: errorText(error) };
+  }
+}
+
+/** Whether a format can be a render target here, so it can be read back unsampled. */
+function renderable(spec: FormatSpec, extensions: Set<string>): boolean {
+  switch (spec.decode) {
+    case 'snorm16':
+      return false;
+    case 'unorm16':
+      return extensions.has(NORM16);
+    case 'half':
+    case 'halfFromFloat':
+      return (
+        extensions.has('EXT_color_buffer_float') ||
+        extensions.has('EXT_color_buffer_half_float')
+      );
+    case 'float':
+      return extensions.has('EXT_color_buffer_float');
+    default:
+      return true;
+  }
+}
+
+/**
+ * Reads the texture's own values through a framebuffer, with no sampling: a
+ * wrong value here is a fault of the upload; a right one with wrong samples
+ * is a fault of sampling.
+ */
+function readStored(
+  gl: Gl,
+  spec: FormatSpec,
+  texture: WebGLTexture,
+  three: boolean,
+  [width, , depth]: Size,
+  values: number[],
+  extensions: Set<string>
+): Step {
+  if (!renderable(spec, extensions)) {
+    return { detail: 'not read (not renderable)' };
+  }
+
+  const framebuffer = gl.createFramebuffer();
+  const got: number[] = [];
+  const expected: number[] = [];
+  let lossy = false;
+
+  clearErrors(gl);
+
+  try {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+
+    for (let slice = 0; slice < (three ? depth : 1); slice++) {
+      if (three) {
+        gl.framebufferTextureLayer(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          texture,
+          0,
+          slice
+        );
+      } else {
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          texture,
+          0
+        );
+      }
+
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+
+      if (status !== gl.FRAMEBUFFER_COMPLETE) {
+        return { detail: `not read: framebuffer ${glStatusName(gl, status)}` };
+      }
+
+      let pixels: ArrayLike<number> & ArrayBufferView;
+
+      if (spec.kind !== 'float') {
+        pixels =
+          spec.kind === 'int'
+            ? new Int32Array(width * 4)
+            : new Uint32Array(width * 4);
+        gl.readPixels(
+          0,
+          0,
+          width,
+          1,
+          gl.RGBA_INTEGER,
+          spec.kind === 'int' ? gl.INT : gl.UNSIGNED_INT,
+          pixels
+        );
+      } else if (spec.decode === 'unorm8') {
+        pixels = new Uint8Array(width * 4);
+        gl.readPixels(0, 0, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      } else if (spec.decode === 'unorm16') {
+        pixels = new Uint16Array(width * 4);
+        gl.readPixels(0, 0, width, 1, gl.RGBA, gl.UNSIGNED_SHORT, pixels);
+
+        if (gl.getError() !== gl.NO_ERROR) {
+          // Not every browser reads 16 bits a channel: 8 bits tell less.
+          lossy = true;
+          pixels = new Uint8Array(width * 4);
+          gl.readPixels(0, 0, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        }
+      } else {
+        pixels = new Float32Array(width * 4);
+        gl.readPixels(0, 0, width, 1, gl.RGBA, gl.FLOAT, pixels);
+      }
+
+      const error = gl.getError();
+
+      if (error !== gl.NO_ERROR) {
+        return { detail: `not read: ${glErrorName(gl, error)}` };
+      }
+
+      for (let texel = 0; texel < width; texel++) {
+        for (let channel = 0; channel < spec.channels; channel++) {
+          const stored =
+            values[(slice * width + texel) * spec.channels + channel];
+
+          got.push(pixels[texel * 4 + channel]);
+          expected.push(
+            spec.decode === 'unorm8' || spec.kind !== 'float'
+              ? stored
+              : spec.decode === 'unorm16'
+                ? lossy
+                  ? Math.round(stored / 257)
+                  : stored
+                : expectedValue(spec.decode, stored)
+          );
+        }
+      }
+    }
+
+    const step = compare(got, expected, (index) =>
+      lossy ? 1 : tolerance(spec.decode, expected[index])
+    );
+
+    return lossy ? { ...step, detail: `${step.detail} (8-bit read)` } : step;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(framebuffer);
+  }
+}
+
+/** The values of a texture of `values` laid out as `size`, with a second slice in 3D. */
+function patternOf(spec: FormatSpec, three: boolean): number[] {
   const texels = spec.values.length / spec.channels;
+
   // A 3D texture holds the values in slice 0 and reversed in slice 1, so a
   // GPU that reads the wrong slice is caught.
-  const depth = three ? 2 : 1;
-  const values = three
+  return three
     ? [
         ...spec.values,
         ...Array.from({ length: texels }, (_, texel) =>
@@ -401,99 +727,280 @@ function tryExact(gl: Gl, spec: FormatSpec, three: boolean): Tried {
         ).flat(),
       ]
     : spec.values;
+}
+
+/** What each sampled word must be, and what it may be off by. */
+function sampledStep(
+  spec: FormatSpec,
+  values: number[],
+  read: number[][]
+): Step {
+  const got = read.flat().map((word) => wordValue(spec.kind, word));
+  const expected = values.map((value) => expectedValue(spec.decode, value));
+
+  return compare(got, expected, (index) =>
+    tolerance(spec.decode, expected[index])
+  );
+}
+
+type FormatTrial = {
+  steps: Array<[string, Step]>;
+  status: 'passed' | 'warning' | 'failed';
+  /** The kind of fault, to group formats in the summary. */
+  cause?: string;
+  /** The numbers of the step that names the fault. */
+  evidence?: string;
+};
+
+/**
+ * One format, read every way: the texture's own values through a
+ * framebuffer, `texelFetch` and `texture()` into the RGBA32UI target, and
+ * `texture()` into an RGBA8 target (Cornerstone's way). A format fails only
+ * when independent ways agree that it reads wrong; when they disagree, the
+ * page cannot tell and warns.
+ */
+function tryFormat(
+  gl: Gl,
+  spec: FormatSpec,
+  three: boolean,
+  extensions: Set<string>,
+  paths: ReadbackPaths
+): FormatTrial {
+  const values = patternOf(spec, three);
+  const size: Size = [spec.values.length / spec.channels, 1, three ? 2 : 1];
+  const steps: Array<[string, Step]> = [];
   let texture: WebGLTexture | undefined;
-  let target: Target | undefined;
-  let program: WebGLProgram | undefined;
 
   clearErrors(gl);
 
   try {
-    texture = makeTexture(
-      gl,
-      spec,
-      three,
-      [texels, 1, depth],
-      values,
-      gl.NEAREST
-    );
+    texture = makeTexture(gl, spec, three, size, values, gl.NEAREST);
     const uploadError = gl.getError();
+
+    steps.push([
+      'upload',
+      uploadError === gl.NO_ERROR
+        ? { ok: true, detail: 'ok' }
+        : {
+            ok: false,
+            detail: `refused: ${glErrorName(gl, uploadError)}`,
+            mismatch: `upload refused: ${glErrorName(gl, uploadError)}`,
+          },
+    ]);
 
     if (uploadError !== gl.NO_ERROR) {
       return {
-        ok: false,
-        value: `upload refused: ${glErrorName(gl, uploadError)}`,
+        steps,
+        status: 'failed',
+        cause: 'upload refused',
+        evidence: `${glErrorName(gl, uploadError)}`,
       };
     }
 
-    program = fullScreenProgram(gl, fetchShader(spec, three, 1));
-    target = createUintTarget(gl, texels, depth);
-    gl.useProgram(program);
-    gl.uniform1i(gl.getUniformLocation(program, 'source'), 0);
-    drawFullScreen(gl);
+    const made = texture;
 
-    const words = readWords(gl, target);
-    let maxError = 0;
-    let wrong = 0;
-    let firstWrong = '';
+    steps.push([
+      'stored',
+      attempt(() =>
+        readStored(gl, spec, made, three, size, values, extensions)
+      ),
+    ]);
 
-    for (let slice = 0; slice < depth; slice++) {
-      for (let texel = 0; texel < texels; texel++) {
-        for (let channel = 0; channel < spec.channels; channel++) {
-          const stored =
-            values[(slice * texels + texel) * spec.channels + channel];
-          const expected = expectedValue(spec.decode, stored);
-          const got = wordValue(
-            spec.kind,
-            words[(slice * texels + texel) * 4 + channel]
+    for (const [name, sampling, output] of [
+      ['texelFetch', 'fetch', 'uint'],
+      ['texture()', 'nearest', 'uint'],
+      ['via RGBA8', 'nearest', 'rgba8'],
+    ] as const) {
+      gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, made);
+      steps.push([
+        name,
+        attempt(() =>
+          sampledStep(
+            spec,
+            values,
+            sampleWords(gl, spec, three, sampling, output, size)
+          )
+        ),
+      ]);
+    }
+
+    // The same values uploaded as Cornerstone's own probe uploads them.
+    steps.push([
+      'texImage via RGBA8',
+      attempt(() => {
+        const mutable = makeTexture(
+          gl,
+          spec,
+          three,
+          size,
+          values,
+          gl.NEAREST,
+          true
+        );
+
+        try {
+          const error = gl.getError();
+
+          if (error !== gl.NO_ERROR) {
+            return {
+              ok: false,
+              detail: `refused: ${glErrorName(gl, error)}`,
+              mismatch: `texImage upload refused: ${glErrorName(gl, error)}`,
+            };
+          }
+
+          return sampledStep(
+            spec,
+            values,
+            sampleWords(gl, spec, three, 'nearest', 'rgba8', size)
           );
-          const error = Math.abs(got - expected);
-
-          if (!(error <= tolerance(spec.decode, expected))) {
-            wrong++;
-            firstWrong ||= `${stored} read as ${got}, not ${expected}`;
-          }
-
-          if (Number.isFinite(error)) {
-            maxError = Math.max(maxError, error);
-          }
+        } finally {
+          gl.deleteTexture(mutable);
         }
-      }
-    }
-
-    const drawError = gl.getError();
-
-    if (drawError !== gl.NO_ERROR) {
-      return { ok: false, value: `draw failed: ${glErrorName(gl, drawError)}` };
-    }
-
-    return wrong
-      ? { ok: false, value: `${wrong} values wrong; ${firstWrong}`, maxError }
-      : {
-          ok: true,
-          value: maxError
-            ? `ok (max err ${maxError.toExponential(1)})`
-            : 'exact',
-          maxError,
-        };
+      }),
+    ]);
   } catch (error) {
-    return { ok: false, value: errorText(error) };
+    steps.push(['upload', { ok: false, detail: errorText(error) }]);
+
+    return {
+      steps,
+      status: 'failed',
+      cause: 'probe threw',
+      evidence: errorText(error),
+    };
   } finally {
-    deleteTarget(gl, target);
     gl.deleteTexture(texture);
-    gl.deleteProgram(program);
   }
+
+  if (!spec.noLinear) {
+    steps.push(...tryLinear(gl, spec, three, extensions));
+  }
+
+  return judge(steps, paths);
+}
+
+/** The verdict of a format from its steps; see `tryFormat`. */
+function judge(
+  steps: Array<[string, Step]>,
+  paths: ReadbackPaths
+): FormatTrial {
+  const step = (name: string) => steps.find(([named]) => named === name)?.[1];
+  const stored = step('stored');
+  // A path that misread known words cannot judge a format.
+  const uintPath = (name: string) => (paths.uint.ok ? step(name) : undefined);
+  const packedPath = (name: string) =>
+    paths.rgba8.ok ? step(name) : undefined;
+  const known = (entry?: Step): entry is Step => entry?.ok !== undefined;
+  const storage = [
+    uintPath('texelFetch'),
+    uintPath('texture()'),
+    packedPath('via RGBA8'),
+  ].filter(known);
+  const image = packedPath('texImage via RGBA8');
+  const values = [...storage, image].filter(known);
+  const linear = [uintPath('LINEAR'), packedPath('LINEAR via RGBA8')].filter(
+    (entry): entry is Step => entry?.ok !== undefined
+  );
+  const firstWrong = (entries: Step[]) =>
+    entries.find((entry) => entry.ok === false)?.mismatch;
+
+  if (!values.length) {
+    return {
+      steps,
+      status: 'warning',
+      cause: 'no readback path works',
+    };
+  }
+
+  if (values.every((entry) => entry.ok === false)) {
+    return {
+      steps,
+      status: 'failed',
+      cause:
+        stored?.ok === true
+          ? 'sampling wrong, stored values right'
+          : stored?.ok === false
+            ? 'upload stores wrong values'
+            : 'every read wrong',
+      evidence:
+        stored?.ok === false ? `stored ${stored.mismatch}` : firstWrong(values),
+    };
+  }
+
+  // One way of uploading reads wrong, the other right.
+  if (known(image) && storage.length && storage.every((entry) => !entry.ok)) {
+    return {
+      steps,
+      status: 'warning',
+      cause: 'texStorage upload reads wrong, texImage right',
+      evidence: firstWrong(storage),
+    };
+  }
+
+  if (known(image) && !image.ok && storage.every((entry) => entry.ok)) {
+    return {
+      steps,
+      status: 'warning',
+      cause: 'texImage upload reads wrong, texStorage right',
+      evidence: image.mismatch,
+    };
+  }
+
+  if (values.some((entry) => entry.ok === false)) {
+    return {
+      steps,
+      status: 'warning',
+      cause: packedPath('via RGBA8')?.ok
+        ? "RGBA32UI reads wrong, RGBA8 (Cornerstone's way) right"
+        : 'reads disagree, cannot tell',
+      evidence: firstWrong(values),
+    };
+  }
+
+  if (stored?.ok === false) {
+    return {
+      steps,
+      status: 'warning',
+      cause: 'framebuffer read wrong, sampling right',
+      evidence: `stored ${stored.mismatch}`,
+    };
+  }
+
+  if (linear.length && linear.every((entry) => entry.ok === false)) {
+    return {
+      steps,
+      status: 'failed',
+      cause: 'LINEAR wrong',
+      evidence: firstWrong(linear),
+    };
+  }
+
+  if (linear.some((entry) => entry.ok === false)) {
+    return {
+      steps,
+      status: 'warning',
+      cause: packedPath('LINEAR via RGBA8')?.ok
+        ? "LINEAR via RGBA32UI wrong, via RGBA8 (Cornerstone's way) right"
+        : 'LINEAR reads disagree, cannot tell',
+      evidence: firstWrong(linear),
+    };
+  }
+
+  return { steps, status: 'passed' };
 }
 
 /**
  * Samples between two texels with LINEAR filtering: at a quarter, the middle
- * and three quarters of the way. Integer formats are not filterable.
+ * and three quarters of the way, through both readback paths. Integer
+ * formats are not filterable. Without the extension that makes LINEAR legal
+ * for a format, a texture is incomplete and reads 0, which is right.
  */
 function tryLinear(
   gl: Gl,
   spec: FormatSpec,
   three: boolean,
   extensions: Set<string>
-): Tried {
+): Array<[string, Step]> {
   const legal = !spec.linearNeeds || extensions.has(spec.linearNeeds);
   // Two texels with the first channel set; along x in 2D and along z in 3D,
   // since a reformat interpolates between slices.
@@ -505,73 +1012,65 @@ function tryLinear(
     value,
     ...new Array(spec.channels - 1).fill(0),
   ]);
-  const size: [number, number, number] = three ? [1, 1, 2] : [2, 1, 1];
-  const coordinate = three
-    ? 'vec3(0.5, 0.5, 0.25 + 0.5 * (float(p.x) + 1.0) / 4.0)'
-    : 'vec2(0.25 + 0.5 * (float(p.x) + 1.0) / 4.0, 0.5)';
+  const size: Size = three ? [1, 1, 2] : [2, 1, 1];
+  const a = expectedValue(spec.decode, low);
+  const b = expectedValue(spec.decode, high);
+  const expected = [0.25, 0.5, 0.75].map((t) => a + (b - a) * t);
+  const allowed = Math.abs(b - a) * 0.01 + 1e-6;
   let texture: WebGLTexture | undefined;
-  let target: Target | undefined;
-  let program: WebGLProgram | undefined;
 
   clearErrors(gl);
 
   try {
     texture = makeTexture(gl, spec, three, size, pair, gl.LINEAR);
-    program = fullScreenProgram(
-      gl,
-      `#version 300 es
-precision highp float;
-uniform highp ${samplerType(spec, three)} source;
-out uvec4 result;
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  result = floatBitsToUint(texture(source, ${coordinate}));
-}`
-    );
-    target = createUintTarget(gl, 3, 1);
-    gl.useProgram(program);
-    gl.uniform1i(gl.getUniformLocation(program, 'source'), 0);
-    drawFullScreen(gl);
 
-    const words = readWords(gl, target);
-    const a = expectedValue(spec.decode, low);
-    const b = expectedValue(spec.decode, high);
-    const got = [0, 1, 2].map((index) => wordToFloat(words[index * 4]));
-    const expected = [0.25, 0.5, 0.75].map((t) => a + (b - a) * t);
-    const allowed = Math.abs(b - a) * 0.01 + 1e-6;
-    const right = got.every(
-      (value, index) => Math.abs(value - expected[index]) <= allowed
-    );
-    const unfiltered = got.every((value) => value === 0);
+    return [
+      ['LINEAR', 'uint'],
+      ['LINEAR via RGBA8', 'rgba8'],
+    ].map(([name, output]) => {
+      gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, texture);
 
-    if (!legal) {
-      return unfiltered
-        ? {
-            ok: true,
-            value: `not filterable (needs ${spec.linearNeeds})`,
+      return [
+        name,
+        attempt(() => {
+          const got = sampleWords(
+            gl,
+            spec,
+            three,
+            'linear',
+            output as Output,
+            size
+          ).map((words) => wordToFloat(words[0]));
+          const step = compare(got, expected, () => allowed);
+
+          if (!legal) {
+            return {
+              detail: got.every((value) => value === 0)
+                ? `not filterable (needs ${spec.linearNeeds}), read 0`
+                : step.ok
+                  ? `filters without ${spec.linearNeeds}`
+                  : `${step.detail} without ${spec.linearNeeds}`,
+            };
           }
-        : {
-            ok: right,
-            value: right
-              ? `filters without ${spec.linearNeeds}`
-              : `got ${got.map((value) => value.toPrecision(5)).join(', ')} without ${spec.linearNeeds}`,
-          };
-    }
 
-    return right
-      ? { ok: true, value: `ok (mid ${got[1].toPrecision(6)})` }
-      : {
-          ok: false,
-          value: unfiltered
-            ? 'returned 0 (incomplete; LINEAR refused)'
-            : `wrong: ${got.map((value) => value.toPrecision(5)).join(', ')} for ${expected.map((value) => value.toPrecision(5)).join(', ')}`,
-        };
+          if (got.every((value) => value === 0)) {
+            return {
+              ok: false,
+              detail: 'read 0: LINEAR refused, the texture is incomplete',
+              mismatch: `read 0 for ${list(expected)}: LINEAR refused`,
+            };
+          }
+
+          return step.ok
+            ? { ok: true, detail: `right (mid ${short(got[1])})` }
+            : step;
+        }),
+      ] as [string, Step];
+    });
   } catch (error) {
-    return { ok: false, value: errorText(error) };
+    return [['LINEAR', { ok: false, detail: errorText(error) }]];
   } finally {
-    deleteTarget(gl, target);
     gl.deleteTexture(texture);
-    gl.deleteProgram(program);
   }
 }
 
@@ -583,6 +1082,15 @@ function loadedExtensions(gl: Gl): Set<string> {
   );
 }
 
+/** A format's name without the words in brackets that only explain it. */
+const shortName = (spec: FormatSpec) =>
+  spec.name.replace(' (norm16)', '').replace(' float data)', ')');
+
+/** The steps of a format in one cell: `texelFetch right; LINEAR 3/3 wrong: ...`. */
+function stepWords(steps: Array<[string, Step]>): string {
+  return steps.map(([name, step]) => `${name} ${step.detail}`).join('; ');
+}
+
 /** One check of every format in 2D or in 3D. */
 async function checkFormats(three: boolean): Promise<CheckOutcome> {
   const probe = probeGl();
@@ -592,9 +1100,12 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
   }
 
   const { gl } = probe;
+  const left = resetProbeState(gl);
+  const paths = readbackPaths(gl);
   const extensions = loadedExtensions(gl);
-  const rows: Row[] = [];
-  const failures: string[] = [];
+  const rows: Row[] = [stateRow(left), ...readbackRows(paths)];
+  const trials: Array<[FormatSpec, FormatTrial]> = [];
+  let lost = '';
 
   for (const spec of FORMATS.filter((format) => !three || format.in3d)) {
     const label = `${spec.name}: ${spec.use}`;
@@ -604,41 +1115,101 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
       continue;
     }
 
-    const exact = tryExact(gl, spec, three);
-    const linear = spec.noLinear
-      ? undefined
-      : tryLinear(gl, spec, three, extensions);
-    const ok = exact.ok && (linear?.ok ?? true);
+    const trial = tryFormat(gl, spec, three, extensions, paths);
 
-    if (!ok) {
-      failures.push(spec.name);
-    }
-
+    trials.push([spec, trial]);
     rows.push({
       name: label,
-      ok,
-      value: `values ${exact.value}${linear ? `; linear ${linear.value}` : ''}`,
+      ok: trial.status === 'warning' ? undefined : trial.status === 'passed',
+      warn: trial.status === 'warning' || undefined,
+      value: stepWords(trial.steps),
     });
 
     if (gl.isContextLost()) {
-      failures.push('context lost');
+      lost = spec.name;
       break;
     }
   }
 
-  const tried = rows.filter((row) => row.ok !== undefined).length;
+  const failed = trials.filter(([, trial]) => trial.status === 'failed');
+  const warned = trials.filter(([, trial]) => trial.status === 'warning');
+  const dimension = three ? '3D' : '2D';
+  // Formats with one cause share a line: the first one's numbers stand for all.
+  const byCause = new Map<string, Array<[FormatSpec, FormatTrial]>>();
+
+  for (const entry of [...failed, ...warned]) {
+    const key = `${entry[1].status}: ${entry[1].cause}`;
+    byCause.set(key, [...(byCause.get(key) ?? []), entry]);
+  }
+
+  // Names first, then the numbers, so a line cut short keeps them.
+  const evidence = [...byCause.values()].map((entries) => {
+    const [spec, trial] = entries[0];
+    const names = entries.map(([format]) => shortName(format));
+    const numbers = trial.evidence
+      ? `; ${names.length > 1 ? `${shortName(spec)}: ` : ''}${trial.evidence}`
+      : '';
+
+    return `${names.join(', ')}: ${trial.cause}${numbers}`;
+  });
+  const tried = trials.length;
+
+  if (lost) {
+    evidence.push(`the WebGL context was lost during ${lost}`);
+  }
+
+  // Reported once, in the 2D check: every probe leans on these paths.
+  const brokenPaths = [
+    paths.uint.ok ? '' : `RGBA32UI ${paths.uint.detail}`,
+    paths.rgba8.ok ? '' : `RGBA8 ${paths.rgba8.detail}`,
+    !paths.float || paths.float.ok ? '' : `RGBA32F ${paths.float.detail}`,
+  ].filter(Boolean);
 
   return {
-    status: failures.length ? 'failed' : 'passed',
-    summary: failures.length
-      ? `${failures.length}/${tried} failed: ${failures.join(', ')}`
-      : `${tried} formats ok`,
+    status:
+      failed.length || lost
+        ? 'failed'
+        : warned.length || (brokenPaths.length && !three)
+          ? 'warning'
+          : 'passed',
+    summary: lost
+      ? `context lost during ${lost}`
+      : failed.length
+        ? `${failed.length}/${tried} failed: ${failed.map(([spec]) => spec.name).join(', ')}`
+        : warned.length
+          ? `${warned.length}/${tried} unclear: ${warned.map(([spec]) => spec.name).join(', ')}`
+          : `${tried} formats ok`,
     rows,
-    warnings: failures.map(
-      (name) =>
-        `${three ? '3D' : '2D'} texture ${name} failed; data using this format may render wrong.`
-    ),
-    facts: { failures },
+    warnings: [
+      ...(failed.length
+        ? [
+            `${dimension} formats that read wrong every way, so Cornerstone draws them wrong: ${failed.map(([spec]) => spec.name).join(', ')}.`,
+          ]
+        : []),
+      ...(warned.length
+        ? [
+            `${dimension} formats the page cannot judge: ${warned.map(([spec]) => spec.name).join(', ')}.`,
+          ]
+        : []),
+      ...(brokenPaths.length && !three
+        ? [
+            `A readback path misreads known words (${brokenPaths.join('; ')}); the probes judge by the paths that read right.`,
+          ]
+        : []),
+    ],
+    evidence,
+    facts: {
+      failures: failed.map(([spec]) => spec.name),
+      unclear: warned.map(([spec]) => spec.name),
+      // Each format's verdict and cause, for the comparison with Cornerstone.
+      verdicts: Object.fromEntries(
+        trials.map(([spec, trial]) => [
+          shortName(spec),
+          trial.cause ? `${trial.status}: ${trial.cause}` : trial.status,
+        ])
+      ),
+      integerOutputWithoutHighp: paths.uintDefault.detail,
+    },
   };
 }
 
@@ -707,13 +1278,46 @@ const TARGETS: TargetSpec[] = [
 
 /** The value a target kind is drawn with, and what reads back. */
 const TARGET_VALUE = {
-  fixed: { glsl: 'vec4(0.25, 0.5, 0.75, 1.0)', expected: 0.25 },
-  float: { glsl: 'vec4(1234.5, -2.0, 0.5, 1.0)', expected: 1234.5 },
-  int: { glsl: 'ivec4(-1234, 2, 3, 1)', expected: -1234 },
-  uint: { glsl: 'uvec4(54321u, 2u, 3u, 1u)', expected: 54321 },
+  fixed: { glsl: 'vec4(0.25, 0.5, 0.75, 1.0)', clear: [0.25, 0.5, 0.75, 1] },
+  float: { glsl: 'vec4(1234.5, -2.0, 0.5, 1.0)', clear: [1234.5, -2, 0.5, 1] },
+  int: { glsl: 'ivec4(-1234, 2, 3, 1)', clear: [-1234, 2, 3, 1] },
+  uint: { glsl: 'uvec4(54321u, 2u, 3u, 1u)', clear: [54321, 2, 3, 1] },
 };
 
-/** Draws one value into a 4 x 4 texture of the format and reads it back. */
+/** The first channel of a pixel of the bound target, or the GL error. */
+function readTargetPixel(gl: Gl, kind: TargetSpec['kind']): number | string {
+  let got: number;
+
+  if (kind === 'int') {
+    const pixel = new Int32Array(4);
+    gl.readPixels(1, 1, 1, 1, gl.RGBA_INTEGER, gl.INT, pixel);
+    got = pixel[0];
+  } else if (kind === 'uint') {
+    const pixel = new Uint32Array(4);
+    gl.readPixels(1, 1, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, pixel);
+    got = pixel[0];
+  } else if (kind === 'float') {
+    const pixel = new Float32Array(4);
+    gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.FLOAT, pixel);
+    got = pixel[0];
+  } else {
+    const pixel = new Uint8Array(4);
+    gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    got = pixel[0] / 255;
+  }
+
+  const error = gl.getError();
+
+  return error === gl.NO_ERROR
+    ? got
+    : `read refused: ${glErrorName(gl, error)}`;
+}
+
+/**
+ * Draws one value into a 4 x 4 texture of the format and reads it back. When
+ * the value comes back wrong, the target is cleared to the same value and
+ * read again: a right clear points at the draw, a wrong one at the read.
+ */
 function tryTarget(gl: Gl, spec: TargetSpec): Tried {
   const texture = gl.createTexture();
   const framebuffer = gl.createFramebuffer();
@@ -724,6 +1328,16 @@ function tryTarget(gl: Gl, spec: TargetSpec): Tried {
   try {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texStorage2D(gl.TEXTURE_2D, 1, spec.internalFormat(gl), 4, 4);
+
+    const allocated = gl.getError();
+
+    if (allocated !== gl.NO_ERROR) {
+      return {
+        ok: false,
+        value: `allocation refused: ${glErrorName(gl, allocated)}`,
+      };
+    }
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(
       gl.FRAMEBUFFER,
@@ -738,11 +1352,12 @@ function tryTarget(gl: Gl, spec: TargetSpec): Tried {
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
       return {
         ok: false,
-        value: `not renderable (status 0x${status.toString(16)})`,
+        value: `not renderable: framebuffer ${glStatusName(gl, status)}`,
       };
     }
 
-    const { glsl, expected } = TARGET_VALUE[spec.kind];
+    const { glsl, clear } = TARGET_VALUE[spec.kind];
+    const expected = clear[0];
     const output =
       spec.kind === 'int' ? 'ivec4' : spec.kind === 'uint' ? 'uvec4' : 'vec4';
 
@@ -758,33 +1373,19 @@ void main() { color = ${glsl}; }`
     gl.useProgram(program);
     drawFullScreen(gl);
 
-    let got: number;
+    const drawError = gl.getError();
 
-    if (spec.kind === 'int') {
-      const pixel = new Int32Array(4);
-      gl.readPixels(1, 1, 1, 1, gl.RGBA_INTEGER, gl.INT, pixel);
-      got = pixel[0];
-    } else if (spec.kind === 'uint') {
-      const pixel = new Uint32Array(4);
-      gl.readPixels(1, 1, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, pixel);
-      got = pixel[0];
-    } else if (spec.kind === 'float') {
-      const pixel = new Float32Array(4);
-      gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.FLOAT, pixel);
-      got = pixel[0];
-    } else {
-      const pixel = new Uint8Array(4);
-      gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      got = pixel[0] / 255;
-    }
-
-    const error = gl.getError();
-
-    if (error !== gl.NO_ERROR) {
+    if (drawError !== gl.NO_ERROR) {
       return {
         ok: false,
-        value: `readback failed: ${glErrorName(gl, error)}`,
+        value: `draw failed: ${glErrorName(gl, drawError)}`,
       };
+    }
+
+    const got = readTargetPixel(gl, spec.kind);
+
+    if (typeof got === 'string') {
+      return { ok: false, value: got };
     }
 
     // R11F_G11F_B10F keeps 6 bits of mantissa; 8-bit targets 1/255.
@@ -796,11 +1397,24 @@ void main() { color = ${glsl}; }`
           : spec.name.includes('16F')
             ? 0.5
             : 0;
-    const right = Math.abs(got - expected) <= allowed;
+
+    if (Math.abs(got - expected) <= allowed) {
+      return { ok: true, value: `ok (${short(got)})` };
+    }
+
+    if (spec.kind === 'int') {
+      gl.clearBufferiv(gl.COLOR, 0, clear);
+    } else if (spec.kind === 'uint') {
+      gl.clearBufferuiv(gl.COLOR, 0, clear);
+    } else {
+      gl.clearBufferfv(gl.COLOR, 0, clear);
+    }
+
+    const cleared = readTargetPixel(gl, spec.kind);
 
     return {
-      ok: right,
-      value: right ? `ok (${got})` : `read ${got}, not ${expected}`,
+      ok: false,
+      value: `drew ${short(expected)}, read ${short(got)}; cleared to it, read ${typeof cleared === 'string' ? cleared : short(cleared)}`,
     };
   } catch (error) {
     return { ok: false, value: errorText(error) };
@@ -832,15 +1446,20 @@ function tryFloatBlend(gl: Gl, internalFormat: number): Tried {
       0
     );
 
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-      return { ok: false, value: 'not renderable' };
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      return {
+        ok: false,
+        value: `not renderable: framebuffer ${glStatusName(gl, status)}`,
+      };
     }
 
     program = fullScreenProgram(
       gl,
       `#version 300 es
 precision highp float;
-out vec4 color;
+out highp vec4 color;
 void main() { color = vec4(1.5); }`
     );
     gl.viewport(0, 0, 4, 4);
@@ -920,7 +1539,7 @@ function tryTranslucencyTargets(gl: Gl): Tried {
 
     return status === gl.FRAMEBUFFER_COMPLETE
       ? { ok: true, value: 'complete' }
-      : { ok: false, value: `incomplete (status 0x${status.toString(16)})` };
+      : { ok: false, value: `framebuffer ${glStatusName(gl, status)}` };
   } catch (error) {
     return { ok: false, value: errorText(error) };
   } finally {
@@ -939,6 +1558,7 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
   }
 
   const { gl } = probe;
+  const left = resetProbeState(gl);
   const extensions = loadedExtensions(gl);
   const rows: Row[] = TARGETS.map((spec) => {
     if (spec.needs && !extensions.has(spec.needs)) {
@@ -984,6 +1604,8 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
 
   const failed = rows.filter((row) => row.ok === false);
 
+  rows.unshift(stateRow(left));
+
   return {
     status: failed.length ? 'failed' : 'passed',
     summary: failed.length
@@ -992,9 +1614,10 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
     rows,
     warnings: failed.length
       ? [
-          `Failed render targets: ${failed.map((row) => `${row.name} (${row.value})`).join('; ')}.`,
+          `Render targets that do not take or keep a drawn value: ${failed.map((row) => row.name).join(', ')}.`,
         ]
       : [],
+    evidence: failed.map((row) => `${row.name}: ${row.value}`),
   };
 }
 
@@ -1018,8 +1641,9 @@ function volumeCapBytes(): number {
 
 /**
  * Allocates a 3D texture, writes its last slice and draws one value of it
- * back. A driver can accept the allocation and fail later, so the draw is
- * what counts.
+ * back, saying which step failed: the allocation, the upload, the draw or
+ * the value. A driver can accept the allocation and fail later, so the draw
+ * is what counts.
  */
 function tryVolume(
   gl: Gl,
@@ -1028,10 +1652,17 @@ function tryVolume(
   type: number,
   size: [number, number, number],
   program: WebGLProgram,
-  target: Target
+  target: Target,
+  readWord: () => number
 ): Tried {
   const [width, height, depth] = size;
   const texture = gl.createTexture();
+  const failedAt = (step: string, error: number) => ({
+    ok: false,
+    value: gl.isContextLost()
+      ? `context lost at the ${step}`
+      : `${step} failed: ${glErrorName(gl, error)}`,
+  });
 
   clearErrors(gl);
 
@@ -1041,7 +1672,7 @@ function tryVolume(
     const allocated = gl.getError();
 
     if (allocated !== gl.NO_ERROR) {
-      return { ok: false, value: `refused: ${glErrorName(gl, allocated)}` };
+      return failedAt('allocation', allocated);
     }
 
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -1065,6 +1696,14 @@ function tryVolume(
       type,
       slice
     );
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+
+    const uploaded = gl.getError();
+
+    if (uploaded !== gl.NO_ERROR) {
+      return failedAt('upload', uploaded);
+    }
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.viewport(0, 0, 1, 1);
     gl.useProgram(program);
@@ -1077,16 +1716,11 @@ function tryVolume(
     );
     drawFullScreen(gl);
 
-    const word = readWords(gl, target)[0];
-    const error = gl.getError();
+    const word = readWord();
+    const drawn = gl.getError();
 
-    if (error !== gl.NO_ERROR || gl.isContextLost()) {
-      return {
-        ok: false,
-        value: gl.isContextLost()
-          ? 'context lost'
-          : `failed: ${glErrorName(gl, error)}`,
-      };
+    if (drawn !== gl.NO_ERROR || gl.isContextLost()) {
+      return failedAt('draw', drawn);
     }
 
     const value = wordToFloat(word);
@@ -1094,7 +1728,7 @@ function tryVolume(
 
     return Math.abs(value - expected) < 1e-3
       ? { ok: true, value: 'ok' }
-      : { ok: false, value: `read ${value}, not ${expected}` };
+      : { ok: false, value: `read ${short(value)}, not ${short(expected)}` };
   } catch (error) {
     return { ok: false, value: errorText(error) };
   } finally {
@@ -1104,8 +1738,9 @@ function tryVolume(
 }
 
 /**
- * Real 3D textures: the edge that MAX_3D_TEXTURE_SIZE promises, then 2-byte
- * volumes of growing size up to a cap (see `volumeCapBytes`),
+ * Real 3D textures: two of 4 x 4 x 4 first, which tell whether the probe
+ * itself reads right here, then the edge that MAX_3D_TEXTURE_SIZE promises,
+ * then 2-byte volumes of growing size up to a cap (see `volumeCapBytes`),
  * stopping at the first that fails.
  */
 export async function checkVolumeTextureSizes(context?: {
@@ -1119,39 +1754,76 @@ export async function checkVolumeTextureSizes(context?: {
   }
 
   const { gl } = probe;
+  const left = resetProbeState(gl);
+  const paths = readbackPaths(gl);
   const max3d = gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) as number;
   const cap = volumeCapBytes();
-  const rows: Row[] = [];
+  // The integer target where it reads known words right, else RGBA8 bytes.
+  const uint = paths.uint.ok || !paths.rgba8.ok;
+  const rows: Row[] = [
+    stateRow(left),
+    {
+      name: 'Read through',
+      value: uint ? 'RGBA32UI target' : 'RGBA8 bytes (RGBA32UI misreads)',
+    },
+  ];
   const program = fullScreenProgram(
     gl,
     `#version 300 es
 precision highp float;
+precision highp int;
 uniform highp sampler3D source;
-uniform ivec3 at;
-out uvec4 result;
-void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
+uniform highp ivec3 at;
+${
+  uint
+    ? 'out highp uvec4 result;'
+    : `out highp vec4 color;
+${PACK_WORD}`
+}
+void main() {
+  ${uint ? 'result = floatBitsToUint(texelFetch(source, at, 0));' : 'color = packWord(floatBitsToUint(texelFetch(source, at, 0).r));'}
+}`
   );
-  const target = createUintTarget(gl, 1, 1);
+  const target = uint
+    ? createUintTarget(gl, 1, 1)
+    : createTarget(gl, gl.RGBA8, 1, 1);
+  const readWord = () =>
+    uint ? readWords(gl, target)[0] : readPackedWords(gl, target)[0];
+  const r8 = [gl.R8, gl.RED, gl.UNSIGNED_BYTE] as const;
+  const r16f = [gl.R16F, gl.RED, gl.HALF_FLOAT] as const;
+  const controls: Array<[string, readonly [number, number, number]]> = [
+    ['Control: R8 4 x 4 x 4', r8],
+    ['Control: R16F 4 x 4 x 4', r16f],
+  ];
+
+  for (const [name, [internalFormat, format, type]] of controls) {
+    const tried = tryVolume(
+      gl,
+      internalFormat,
+      format,
+      type,
+      [4, 4, 4],
+      program,
+      target,
+      readWord
+    );
+    rows.push({ name, ok: tried.ok, value: tried.value });
+  }
+
+  const controlFailed = rows.find((row) => row.ok === false);
 
   for (const [name, size] of [
     [`R8 depth ${max3d} (limit)`, [1, 1, max3d]],
     [`R8 width ${max3d} (limit)`, [max3d, 1, 1]],
   ] as Array<[string, [number, number, number]]>) {
     context?.progress(name);
-    const tried = tryVolume(
-      gl,
-      gl.R8,
-      gl.RED,
-      gl.UNSIGNED_BYTE,
-      size,
-      program,
-      target
-    );
+    const tried = tryVolume(gl, ...r8, size, program, target, readWord);
     rows.push({ name, ok: tried.ok, value: tried.value });
   }
 
   let largest = 0;
   let stoppedAt = '';
+  let stoppedWhy = '';
   const steps: Array<[number, number, number]> = [
     [256, 256, 256],
     [512, 512, 128],
@@ -1189,21 +1861,14 @@ void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
     }
 
     context?.progress(label);
-    const tried = tryVolume(
-      gl,
-      gl.R16F,
-      gl.RED,
-      gl.HALF_FLOAT,
-      size,
-      program,
-      target
-    );
+    const tried = tryVolume(gl, ...r16f, size, program, target, readWord);
     rows.push({ name: label, ok: tried.ok, value: tried.value });
 
     if (tried.ok) {
       largest = bytes;
     } else {
       stoppedAt = megabytes(bytes);
+      stoppedWhy = `${label}: ${tried.value}`;
     }
 
     // Lets the page breathe between large allocations.
@@ -1217,19 +1882,40 @@ void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
   deleteTarget(gl, target);
   gl.deleteProgram(program);
 
-  const edgeFailed = rows.slice(0, 2).some((row) => row.ok === false);
+  const edgeRows = rows.filter((row) => row.name.includes('(limit)'));
+  const edgeFailed = edgeRows.find((row) => row.ok === false);
   const warnings: string[] = [];
+  const evidence: string[] = [];
+
+  if (controlFailed) {
+    // Even a small texture reads wrong: a failure is not about the size.
+    return {
+      status: 'warning',
+      summary: `a 4x4x4 texture reads wrong: ${controlFailed.value}`,
+      rows,
+      warnings: [
+        `3D texture sizes: even a 4 x 4 x 4 texture reads wrong here (${controlFailed.name.replace('Control: ', '')}: ${controlFailed.value}), so a failure is not about size and the page cannot judge the sizes; the format checks say more.`,
+      ],
+      evidence: rows
+        .filter((row) => row.ok === false)
+        .slice(0, 3)
+        .map((row) => `${row.name}: ${row.value}`),
+      facts: { largestBytes: largest, capBytes: cap },
+    };
+  }
 
   if (edgeFailed) {
     warnings.push(
-      `3D texture failed at reported MAX_3D_TEXTURE_SIZE (${max3d}).`
+      `A 3D texture at MAX_3D_TEXTURE_SIZE (${max3d}) fails although the GPU promises it; the 4 x 4 x 4 controls read right.`
     );
+    evidence.push(`${edgeFailed.name}: ${edgeFailed.value}`);
   }
 
   if (stoppedAt) {
     warnings.push(
-      `3D texture failed at ${stoppedAt} (max worked: ${megabytes(largest)}).`
+      `3D texture of ${stoppedAt} failed (largest that worked: ${megabytes(largest)}).`
     );
+    evidence.push(stoppedWhy);
   }
 
   return {
@@ -1237,6 +1923,7 @@ void main() { result = floatBitsToUint(texelFetch(source, at, 0)); }`
     summary: `max ${megabytes(largest)} (cap ${megabytes(cap)}), edge ${max3d} ${edgeFailed ? 'fail' : 'ok'}`,
     rows,
     warnings,
+    evidence,
     facts: { largestBytes: largest, capBytes: cap },
   };
 }
@@ -1254,6 +1941,7 @@ export async function checkUploadSpeed(): Promise<CheckOutcome> {
   }
 
   const { gl } = probe;
+  resetProbeState(gl);
   const norm16 = !!gl.getExtension(NORM16);
   const size = 512;
   const slices = 64;
@@ -1281,8 +1969,9 @@ export async function checkUploadSpeed(): Promise<CheckOutcome> {
     gl,
     `#version 300 es
 precision highp float;
+precision highp int;
 uniform highp sampler3D source;
-out uvec4 result;
+out highp uvec4 result;
 void main() { result = floatBitsToUint(texelFetch(source, ivec3(511, 511, ${slices - 1}), 0)); }`
   );
   const target = createUintTarget(gl, 1, 1);
@@ -1398,6 +2087,7 @@ void main() { result = floatBitsToUint(texelFetch(source, ivec3(511, 511, ${slic
   gl.deleteTexture(texture);
   deleteTarget(gl, target);
   gl.deleteProgram(program);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
 
   return {
     status: 'passed',

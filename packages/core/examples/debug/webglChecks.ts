@@ -25,12 +25,33 @@ function gpuNames(gl: Gl | WebGLRenderingContext): Names {
   };
 }
 
+/** Why the browser refuses a WebGL2 context, in its own words. */
+function webgl2Refusal(): string {
+  const canvas = document.createElement('canvas');
+  let message = '';
+
+  canvas.addEventListener('webglcontextcreationerror', (event) => {
+    message = (event as WebGLContextEvent).statusMessage;
+  });
+
+  try {
+    const gl = canvas.getContext('webgl2');
+
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch (error) {
+    message = errorText(error);
+  }
+
+  return message || 'the browser gave no reason';
+}
+
 /** The contexts this browser gives and the GPU behind them. */
 export async function checkWebGlContexts(): Promise<CheckOutcome> {
   const rows: Row[] = [];
   const probe = createGl(4, 4);
 
   if (!probe) {
+    const refusal = webgl2Refusal();
     let webgl1 = false;
 
     try {
@@ -45,11 +66,11 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
       status: 'failed',
       summary: 'no WebGL2 (CPU fallback)',
       rows: [
-        { name: 'WebGL2', ok: false, value: 'not available' },
+        { name: 'WebGL2', ok: false, value: `not available: ${refusal}` },
         { name: 'WebGL 1', ok: webgl1, value: yesNo(webgl1) },
       ],
       warnings: [
-        'WebGL2 unavailable. Planar viewports use CPU; 3D viewports disabled.',
+        `WebGL2 unavailable (${refusal}). Planar viewports use CPU; 3D viewports disabled.`,
       ],
       facts: { webgl2: false },
     };

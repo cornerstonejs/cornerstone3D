@@ -15,11 +15,13 @@ export type ListStatus = CheckStatus | 'waiting' | 'running';
 
 /**
  * One line of a table in the report: a flag, whether it holds (true, false,
- * or nothing to judge), and its value.
+ * or nothing to judge), and its value. `warn` marks a line the page cannot
+ * judge, for example where two ways of reading disagree.
  */
 export type Row = {
   name: string;
   ok?: boolean;
+  warn?: boolean;
   value?: string | number | boolean;
 };
 
@@ -44,6 +46,12 @@ export type CheckResult = {
   tables?: Table[];
   /** What a reader must see first: each goes to the report's summary. */
   warnings?: string[];
+  /**
+   * What exactly went wrong, a few short lines for the top of the report:
+   * the step that failed, the values expected and read, the GL error, the
+   * framebuffer status, a shader log or an error message.
+   */
+  evidence?: string[];
   notes?: string[];
   /** The tab was hidden during the check: its times do not count. */
   wasHidden?: boolean;
