@@ -167,8 +167,8 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
     `| Cornerstone3D | ${cell(version)} |`,
     `| Device | ${cell(deviceLine(record.results))} |`,
     `| Run | ${cell(record.runId)}; ${duration(spent)}${record.finishedAt ? '' : '; incomplete'}${record.reloads ? `; ${record.reloads} reload${record.reloads === 1 ? '' : 's'}` : ''} |`,
-    `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} device limit` : ''} (${checks.length} total) |`,
-    `| Options | heavy ${record.options.heavy ? 'on' : 'off'}${leftOut.length ? `; omitted on phone: ${cell(leftOut.map((check) => check.title).join(', '))}` : ''}${new URLSearchParams(page.split('?')[1] ?? '').get('cpu') === '1' ? '; CPU forced (?cpu=1)' : ''}; keep screen on: ${cell(wakeLockWords(record))} |`,
+    `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''} (${checks.length} total) |`,
+    `| Options | heavy test ${record.options.heavy ? 'on' : 'off'}${leftOut.length ? `; omitted on phone: ${cell(leftOut.map((check) => check.title).join(', '))}` : ''}${new URLSearchParams(page.split('?')[1] ?? '').get('cpu') === '1' ? '; CPU forced (?cpu=1)' : ''}; screen kept on: ${cell(wakeLockWords(record))} |`,
     '',
     'No IP, location, or personal data collected. Values come from the browser.',
     '',
@@ -185,7 +185,7 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
       : [`- ${symbol} ${cell(titleOf(result.id))}: ${cell(result.summary)}`];
 
   if (!failed.length && !warned.length && !limited.length) {
-    lines.push('All checks passed.', '');
+    lines.push('All checks that ran passed.', '');
   }
 
   if (failed.length) {

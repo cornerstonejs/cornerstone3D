@@ -551,7 +551,7 @@ export async function checkCornerstoneInit(): Promise<CheckOutcome> {
   if (stored) {
     rows.push({
       name: 'Cached capabilities',
-      value: `v${stored.probeVersion}, ${stored.probeMs ? milliseconds(stored.probeMs) : 'unknown ms'}; edge ${stored.edge?.reliable?.value ?? 'none'}${stored.edge?.failed ? `, failed ${stored.edge.failed.value}` : ''}`,
+      value: `v${stored.probeVersion}, ${stored.probeMs ? milliseconds(stored.probeMs) : 'time unknown'}; edge ${stored.edge?.reliable?.value ?? 'none'}${stored.edge?.failed ? `, failed ${stored.edge.failed.value}` : ''}`,
     });
   }
 

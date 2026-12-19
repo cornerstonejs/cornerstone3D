@@ -141,7 +141,7 @@ class ScreenKeeper {
     ).wakeLock;
 
     if (!wakeLock) {
-      this.status = 'no (keep screen on)';
+      this.status = 'no: keep it on yourself';
       this.detail = 'no (not supported)';
     } else {
       try {
@@ -153,7 +153,7 @@ class ScreenKeeper {
         this.status = 'yes';
         this.detail = 'yes';
       } catch (error) {
-        this.status = 'no (keep screen on)';
+        this.status = 'no: keep it on yourself';
         this.detail = `no (refused: ${errorText(error)})`;
       }
     }
@@ -351,7 +351,7 @@ async function runChecks(
     view.now.textContent = [
       current ? `Now: ${current.title}.` : '',
       `${duration(record.spentMs)} / ~${duration(budget)}.`,
-      `Keep screen on: ${keeper.status}.`,
+      `Screen kept on: ${keeper.status}.`,
       storageWorks ? '' : 'Storage unavailable: reloading restarts the run.',
     ]
       .filter(Boolean)
@@ -436,7 +436,7 @@ function showReport(record: RunRecord, view: View): string {
 
   view.report.value = markdown;
   view.reportBox.hidden = false;
-  view.reportNote.textContent = `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} device limit` : ''}. ${markdown.length.toLocaleString()} chars${markdown.length > GITHUB_LIMIT ? ' (over GitHub limit; attach the file)' : ''}.`;
+  view.reportNote.textContent = `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}. ${markdown.length.toLocaleString()} chars${markdown.length > GITHUB_LIMIT ? ' (over GitHub limit; attach the file)' : ''}.`;
   view.zipButton.hidden = !CHECKS.some(
     (check) =>
       check.id.startsWith('cs.scenario.') &&
