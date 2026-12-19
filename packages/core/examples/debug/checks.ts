@@ -64,10 +64,13 @@ import {
   checkWebGlLimits,
 } from './webglChecks';
 
-/** The time of a default run, in ms: about two minutes. */
+/** The time of a run without the heavy test, in ms: about two minutes. */
 export const BUDGET_MS = 120000;
-/** The time the heavy tests add when they are ticked. */
-export const HEAVY_BUDGET_MS = 900000;
+/**
+ * The time the heavy test adds when it is ticked: its estimate, so that it
+ * runs whenever the checks before it kept to their time.
+ */
+export const HEAVY_BUDGET_MS = 120000;
 
 export const GROUPS = [
   'Device and browser',

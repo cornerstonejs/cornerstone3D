@@ -1,5 +1,5 @@
 /**
- * The debug page: one button starts about two minutes of checks that ask
+ * The debug page: one button starts about four minutes of checks that ask
  * nothing; a live list shows each check; the end is a Markdown report to
  * copy, download or share. Every result is stored as it comes, so a reload
  * of the tab (a phone out of memory) names the check that was running, a
@@ -457,7 +457,7 @@ function showReport(record: RunRecord, view: View): string {
 export async function runDebugPage(): Promise<void> {
   setTitleAndDescription(
     'Cornerstone3D device check',
-    'In about two minutes, without asking anything, this page checks what the browser and its GPU can do for Cornerstone3D (WebGL, texture formats really drawn and read back, driver faults, draws against a CPU reference, decoding, speed and memory) and ends with a Markdown report for a GitHub issue.'
+    'In about four minutes, without asking anything, this page checks what the browser and its GPU can do for Cornerstone3D (WebGL, texture formats really drawn and read back, driver faults, draws against a CPU reference, decoding, speed and memory) and ends with a Markdown report for a GitHub issue.'
   );
 
   const params = new URLSearchParams(location.search);
@@ -469,12 +469,17 @@ export async function runDebugPage(): Promise<void> {
   setCpuAsked(cpu);
 
   const keeper = new ScreenKeeper();
-  const heavy = element('input', { type: 'checkbox', id: 'dbg-heavy' });
+  // Ticked by default; `?heavy=0` leaves the heavy test out.
+  const heavy = element('input', {
+    type: 'checkbox',
+    id: 'dbg-heavy',
+    checked: params.get('heavy') !== '0',
+  });
   const start = element('button', {
     id: 'dbg-start',
     className: 'dbg-start',
     textContent:
-      'Start: leave this page open for about 2 minutes. On a phone, keep the screen on and unlocked.',
+      'Start: leave this page open for about 4 minutes. On a phone, keep the screen on and unlocked.',
   });
   const again = element('button', {
     id: 'dbg-again',
@@ -615,7 +620,7 @@ export async function runDebugPage(): Promise<void> {
       'label',
       { className: 'dbg-option' },
       heavy,
-      ' Also run the heavy test: a full-body CT of 1,232 slices (about 200 MB download, about 650 MB in memory; best on a desktop on Wi-Fi). It adds several minutes.'
+      ' Also run the heavy test: a full-body CT of 1,232 slices (about 200 MB download, about 650 MB in memory). It adds about 10 seconds on a desktop, and up to about 2 minutes on a phone on a slow connection.'
     ),
     start
   );
@@ -892,7 +897,7 @@ export async function runDebugPage(): Promise<void> {
   }
 
   if (params.get('auto') === '1') {
-    heavy.checked = params.get('heavy') === '1';
+    heavy.checked = params.get('heavy') !== '0';
     await begin(true, false);
   }
 }
