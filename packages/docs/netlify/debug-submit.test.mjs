@@ -13,10 +13,11 @@
  * to the Response.
  */
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import { getStore } from '@netlify/blobs';
 import { BlobsServer } from '@netlify/blobs/server';
@@ -551,7 +552,7 @@ describe('a refused request', () => {
   }
 });
 
-test('the module exports the route, the method and the rate limit', async () => {
+test('the module exports the route, the method, the rate limit and its package', async () => {
   const { config } = await import('./functions/debug-submit.mts');
 
   assert.deepEqual(config, {
@@ -562,5 +563,18 @@ test('the module exports the route, the method and the rate limit', async () => 
       windowSize: 60,
       aggregateBy: ['ip', 'domain'],
     },
+    includedFiles: ['../../../../node_modules/@netlify/blobs/**'],
   });
+
+  // The deploy ships @netlify/blobs only through this path, relative to the
+  // functions folder: it must lead to the package the workspace installed.
+  const functions = fileURLToPath(new URL('./functions/', import.meta.url));
+  const included = join(
+    functions,
+    config.includedFiles[0].replace('/**', ''),
+    'package.json'
+  );
+  const { name } = JSON.parse(await readFile(included, 'utf8'));
+
+  assert.equal(name, '@netlify/blobs');
 });

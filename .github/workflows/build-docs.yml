@@ -1,6 +1,5 @@
 name: Build and Deploy Docs
 
-
 on:
   push:
     branches: [main]
@@ -138,7 +137,9 @@ jobs:
           #
           # --functions deploys the site's functions (packages/docs/netlify/functions,
           # such as /api/debug-submit, which keeps the device check's submissions).
-          # netlify-cli bundles each one with what it imports from the node_modules
+          # netlify-cli packs each one with what it imports from inside
+          # packages/docs (--filter docs makes that the base) and the files its
+          # config names, such as packages hoisted to the root node_modules
           # installed above. Absolute, for the same reason as --dir.
           #
           # The version is pinned. Unpinned, this step runs whatever the registry

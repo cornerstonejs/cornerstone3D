@@ -44,6 +44,10 @@ export const config = {
   path: '/api/debug-submit',
   method: 'POST',
   rateLimit: { windowLimit: 5, windowSize: 60, aggregateBy: ['ip', 'domain'] },
+  // The docs deploy packs functions with packages/docs as their base and
+  // follows imports only inside it, while the workspace keeps @netlify/blobs
+  // in the root node_modules: named here, relative to this folder, it ships.
+  includedFiles: ['../../../../node_modules/@netlify/blobs/**'],
 };
 
 /** The part of Netlify's context this function reads: the deploy that ran it. */
