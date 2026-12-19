@@ -602,8 +602,7 @@ export async function runDebugPage(): Promise<void> {
   });
   const reportHelp = element('p', {
     className: 'dbg-small',
-    textContent:
-      'Paste into a GitHub issue. Includes browser and GPU info only; no personal data.',
+    textContent: 'Paste into a GitHub issue. No personal data.',
   });
   // Submit is the way to send a run; the report and pictures stay a tap away.
   const deviceName = element('input', {
