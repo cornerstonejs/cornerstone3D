@@ -317,15 +317,19 @@ export default async function debugSubmit(
             PICTURE_SETS[pictureSet] ?? (pictures ? 'sent' : 'left out'),
         },
       });
-      // Written first and only if new: an ID taken already gets another.
-      const { modified } = await store.set(`${id}/report.json`, json, {
-        metadata: metadataOf(record.results, receivedAt, deviceName),
-        onlyIfNew: true,
+      // An ID taken already gets another. The read skips the edge cache, so
+      // it sees a submission written a moment ago.
+      const taken = await store.getMetadata(`${id}/report.json`, {
+        consistency: 'strong',
       });
 
-      if (!modified) {
+      if (taken) {
         continue;
       }
+
+      await store.set(`${id}/report.json`, json, {
+        metadata: metadataOf(record.results, receivedAt, deviceName),
+      });
 
       try {
         await store.set(`${id}/report.md`, report);
