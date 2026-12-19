@@ -41,6 +41,12 @@ export interface WSIClientLike {
 
 export interface WSIMapViewLike {
   getCenter(): [number, number];
+  /**
+   * The resolution that the view allows nearest to a resolution, as the
+   * OpenLayers view gives it: towards a larger resolution for a direction of
+   * 1. `View.fit` snaps its resolution with it.
+   */
+  getConstrainedResolution?(resolution: number, direction?: number): number;
   getExtent?(): number[];
   getProjection(): {
     getExtent(): number[];
@@ -198,7 +204,8 @@ export function getWSIImageDataMetadata(args: {
   ] as Point3;
   const xSpacing = width / columns;
   const ySpacing = height / rows;
-  // Some slides have a depth of 0, which makes indexToWorld not invertible.
+  // A single-plane slide may omit depth or report zero. Its coordinate
+  // transform still needs an invertible third axis for panning and drawing.
   const zSpacing = depth || 1;
   const xVoxels = columns;
   const yVoxels = rows;

@@ -6,101 +6,139 @@ summary: Pluggable functions that retrieve and prepare 3D volumes for rendering,
 
 # Volume Loaders
 
-Similar to the [`Image Loaders`](./imageLoader.md), a volume loader takes a `volumeId` and other information
-that is required to load a volume and returns a `Promise` that resolves into a `Volume`.
-This `Volume` can be a constructed from a set of 2D images (e.g., `imageIds`) or
-can be from one 3D array object (such as `NIFTI` format).
+A volume loader builds a volume from image IDs or a source such as a NIfTI
+file. The part of the volume ID before the first colon selects the loader.
+Give each volume a unique ID because Cornerstone reuses a cached volume
+when the ID matches.
 
-We have added [`cornerstoneStreamingImageVolumeLoader`](/docs/concepts/streaming-image-volume/streaming) library to support streaming
-of the 2D images (`imageIds`) into a 3D volume and it is the default volume loader for streaming volumes.
+## Load a series
+
+For a 3D series, pass the images in the series. For a dynamic series,
+pass the complete list of images across all phases and select the
+dynamic loader. At startup, Cornerstone registers the dynamic scheme.
+The 3D example uses the default fallback loader. If your application
+replaces the fallback, register the 3D scheme explicitly.
+
+```ts
+import { volumeLoader } from '@cornerstonejs/core';
+
+async function openSeries(
+  seriesId: string,
+  imageIds: string[],
+  dynamic = false
+) {
+  const scheme = dynamic
+    ? 'cornerstoneStreamingDynamicImageVolume'
+    : 'cornerstoneStreamingImageVolume';
+  const volume = await volumeLoader.createAndCacheVolume(
+    `${scheme}:${seriesId}`,
+    { imageIds }
+  );
+  volume.load();
+  return volume;
+}
+```
+
+Supply the image metadata before creating the volume. The loader uses it to
+sort the frames, set the spacing and place the grid in world coordinates.
+The promise resolves when the volume is available. Its `load()` method
+starts streaming frames. Each decoded frame updates the relevant slices.
+
+The dynamic loader splits the images into dimension groups. A planar or
+3D viewport can select a group independently. See
+[the dimension group of a dynamic volume](../../migration-guides/6x/for-agents/2-rendering-changes.md#the-dimension-group-of-a-dynamic-volume).
 
 ## Register Volume Loaders
 
-You can use [`registerVolumeLoader`](/docs/api/core/namespaces/volumeloader/functions/registervolumeloader) to define a volume loader which should be called on a particular `scheme`.
-Below you can see a simplified code for our `cornerstoneStreamingImageVolumeLoader` in which:
+Use [`registerVolumeLoader`](/docs/api/core/namespaces/volumeLoader/functions/registerVolumeLoader)
+when your application needs a custom scheme. Keep the `volumeLoader`
+import from the first example. You can pass either built-in function
+directly under strict TypeScript settings.
 
-1. Based on a set of imageIds, we compute volume metadata such as: spacing, origin, direction, etc.
-2. Instantiate a new [`StreamingImageVolume`](/docs/api/core/classes/streamingimagevolume/)
-   - `StreamingImageVolume` implements methods for loading (`.load`)
-   - It implements load via using `imageLoadPoolManager`
-   - Each loaded frame (imageId) is put at the correct slice in the 3D volume
+```ts
+import {
+  cornerstoneStreamingImageVolumeLoader,
+  cornerstoneStreamingDynamicImageVolumeLoader,
+} from '@cornerstonejs/core';
 
-3. Return a `Volume Load Object` which has a promise that resolves to the `Volume`.
-
-```js
-function cornerstoneStreamingImageVolumeLoader(
-  volumeId: string,
-  options: {
-    imageIds: Array<string>,
-  }
-) {
-  // Compute Volume metadata based on imageIds
-  const volumeMetadata = makeVolumeMetadata(imageIds);
-  const streamingImageVolume = new StreamingImageVolume(
-    // ImageVolume properties
-    {
-      volumeId,
-      metadata: volumeMetadata,
-      dimensions,
-      spacing,
-      origin,
-      direction,
-      scalarData,
-      sizeInBytes,
-    },
-    // Streaming properties
-    {
-      imageIds: sortedImageIds,
-      loadStatus: {
-        loaded: false,
-        loading: false,
-        cachedFrames: [],
-        callbacks: [],
-      },
-    }
-  );
-
-  return {
-    promise: Promise.resolve(streamingImageVolume),
-    cancel: () => {
-      streamingImageVolume.cancelLoading();
-    },
-  };
-}
-
-registerVolumeLoader(
-  'cornerstoneStreamingImageVolume',
+volumeLoader.registerVolumeLoader(
+  'study3d',
   cornerstoneStreamingImageVolumeLoader
 );
-
-// Used for any volume that its scheme is not provided
-registerUnknownVolumeLoader(cornerstoneStreamingImageVolumeLoader);
+volumeLoader.registerVolumeLoader(
+  'study4d',
+  cornerstoneStreamingDynamicImageVolumeLoader
+);
 ```
 
-As seen above, since the `cornerstoneStreamingImageVolumeLoader` is registered with the scheme `cornerstoneStreamingImageVolume`,
-we can load a volume with the scheme `cornerstoneStreamingImageVolume` by passing the `volumeId` as shown below:
+After registration, a volume ID such as `study4d:perfusion` selects the
+dynamic loader. Pass the complete list of image IDs to the display set.
+The first viewport can request a dimension group before the volume enters
+the cache. Cornerstone recognizes the registered built-in function even
+under a different scheme. A wrapper around the function has its own
+identity. The `cornerstoneStreamingDynamicImageVolume:` scheme still
+requests a dynamic mount when you supply a wrapper there. For a wrapper
+under a custom name, cache the dynamic volume before mounting it if you
+need the phase information on first display.
 
-```js
-const volumeId = 'cornerstoneStreamingImageVolume:myVolumeId';
-
-const volume = await volumeLoader.createAndCacheVolume(volumeId, {
-  imageIds: imageIds,
-});
-```
+Both built-in functions require image IDs. A custom loader returns an
+object with a `promise` that resolves to the volume and can provide
+`cancelFn` and `decache` callbacks.
 
 ## Default unknown volume loader
 
-By default if no `volumeLoader` is found for the scheme, the `unknownVolumeLoader` is used. `cornerstoneStreamingImageVolumeLoader`
-is the default unknown volume loader.
+If the volume ID has no scheme or the scheme has no registered loader,
+Cornerstone calls the fallback loader. The default is
+`cornerstoneStreamingImageVolumeLoader`. Applications can replace it with
+`volumeLoader.registerUnknownVolumeLoader`. Prefer an explicit dynamic
+scheme when the application opens both 3D and 4D data.
 
-:::info
-Even if you don't provide the scheme, the `cornerstoneStreamingImageVolumeLoader` will be used by default.
+The fallback is shared across viewports. If a test or application changes
+it temporarily, keep the previous function and restore it afterward.
+TypeScript infers a type that covers custom and built-in loaders.
 
-So the following code will work as well:
-
-```js
-const volumeId = 'myVolumeId';
-const volume = await volumeLoader.createAndCacheVolume(volumeId, {
-  imageIds: imageIds,
-});
+```ts
+const previous = volumeLoader.registerUnknownVolumeLoader(
+  cornerstoneStreamingImageVolumeLoader
+);
+// Open data that needs this fallback.
+if (previous) volumeLoader.registerUnknownVolumeLoader(previous);
 ```
+
+### Store or call a previous fallback
+
+In 5.x, applications often stored the previous loader in a
+`Types.VolumeLoaderFn` variable or property. That type permits a call with
+only a volume ID. The previous loader in 6.0 can be a built-in streaming
+loader, which also requires image IDs. Under strict TypeScript settings,
+use the registration function's return type for both forms of storage.
+
+```ts
+type Fallback = ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>;
+const saved: Fallback = previous;
+const viewer: { fallback: Fallback } = { fallback: saved };
+```
+
+If your loader delegates to the previous one, validate the IDs before
+calling it. Pass through any other options your application supplies.
+
+```ts
+import type { Types } from '@cornerstonejs/core';
+
+const delegate: Types.VolumeLoaderFn = (id, options) => {
+  const { fallback } = viewer;
+  const imageIds = options?.imageIds;
+  if (
+    !fallback ||
+    !Array.isArray(imageIds) ||
+    !imageIds.length ||
+    !imageIds.every((item) => typeof item === 'string' && item.length > 0)
+  ) {
+    throw new Error('Delegation requires a fallback and image IDs');
+  }
+  return fallback(id, { ...options, imageIds });
+};
+```
+
+An application that knows its own loader can still call that function
+directly with the options it accepts.

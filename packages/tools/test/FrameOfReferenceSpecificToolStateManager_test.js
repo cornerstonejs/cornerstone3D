@@ -3,9 +3,8 @@ import {
   setupTestEnvironment,
 } from '../../../utils/test/testUtils';
 import * as csTools from '../src/index';
-import * as cornerstone3D from '@cornerstonejs/core';
 
-const annotationManager = csTools.annotation.state.getAnnotationManager();
+const state = csTools.annotation.state;
 
 const FrameOfReferenceUID = 'MY_FRAME_OF_REFERENCE_UID';
 
@@ -17,9 +16,9 @@ const annotationUID1 = 'annotation_001';
 
 function addAndReturnToolName0Annotation() {
   const annotation = {
+    annotationUID: annotationUID0,
     metadata: {
       viewPlaneNormal: [0, 0, 1],
-      annotationUID: annotationUID0,
       FrameOfReferenceUID,
       toolName: TOOLNAME_0,
     },
@@ -33,16 +32,16 @@ function addAndReturnToolName0Annotation() {
     },
   };
 
-  annotationManager.addAnnotation(annotation, FrameOfReferenceUID);
+  state.addAnnotation(annotation);
 
   return annotation;
 }
 
 function addAndReturnToolName1Annotation() {
   const annotation = {
+    annotationUID: annotationUID1,
     metadata: {
       viewPlaneNormal: [0, 0, 1],
-      annotationUID: annotationUID1,
       FrameOfReferenceUID,
       toolName: TOOLNAME_1,
     },
@@ -56,186 +55,83 @@ function addAndReturnToolName1Annotation() {
     },
   };
 
-  annotationManager.addAnnotation(annotation, FrameOfReferenceUID);
+  state.addAnnotation(annotation);
 
   return annotation;
 }
 
-describe('FrameOfReferenceSpecificAnnotationManager:', () => {
-  afterEach(function () {
-    cleanupTestEnvironment();
+describe('annotation state by frame of reference', () => {
+  afterEach(() => cleanupTestEnvironment());
+  beforeEach(() => setupTestEnvironment());
+
+  it('deletes the stored annotation by UID', () => {
+    const a = addAndReturnToolName0Annotation();
+    expect(state.removeAnnotation(a.annotationUID)).toBe(true);
+    expect(state.getAnnotation(annotationUID0)).toBeUndefined();
   });
 
-  beforeEach(() => {
-    // Reset the annotationManager
-    setupTestEnvironment();
-  });
-
-  it('should correctly add annotations and delete it', () => {
-    const annotation = addAndReturnToolName0Annotation();
-
-    annotationManager.removeAnnotation(annotation.annotationUID);
-
-    const undefinedAnnotation = annotationManager.getAnnotation(annotationUID0);
-
-    expect(undefinedAnnotation).toBeUndefined();
-  });
-  it('should correctly add annotations and get it by its UID using different levels of efficient filtering', () => {
-    const annotation = addAndReturnToolName0Annotation();
-    const { metadata, annotationUID } = annotation;
-    const { FrameOfReferenceUID, toolName } = metadata;
-
-    const annotationFoundByAnnotationUID =
-      annotationManager.getAnnotation(annotationUID);
-
-    const annotationFoundByAnnotationUIDAndFoR =
-      annotationManager.getAnnotation(annotationUID);
-
-    const annotationFoundByToolAllFilters =
-      annotationManager.getAnnotation(annotationUID);
-
-    expect(annotation).toEqual(annotationFoundByAnnotationUID);
-    expect(annotation).toEqual(annotationFoundByAnnotationUIDAndFoR);
-    expect(annotation).toEqual(annotationFoundByToolAllFilters);
-  });
-  it('should get various parts of the annotations hierarchy', () => {
-    const annotation = addAndReturnToolName0Annotation();
-    const { metadata, annotationUID } = annotation;
-    const { FrameOfReferenceUID, toolName } = metadata;
-
-    const toolSpecificAnnotationsForFrameOfReference =
-      annotationManager.saveAnnotations(FrameOfReferenceUID, toolName);
-
-    const frameOfReferenceSpecificAnnotations =
-      annotationManager.saveAnnotations(FrameOfReferenceUID);
-
-    const annotations = annotationManager.saveAnnotations();
-
-    expect(toolSpecificAnnotationsForFrameOfReference[0].annotationUID).toEqual(
-      annotationUID
-    );
-    expect(frameOfReferenceSpecificAnnotations[toolName]).toBeDefined();
-    expect(annotations[FrameOfReferenceUID]).toBeDefined();
-  });
-
-  it('should restore various parts of the annotations to the annotationManager', () => {
-    const annotation_0 = addAndReturnToolName0Annotation();
-    const annotation_1 = addAndReturnToolName1Annotation();
-    const metadata_0 = annotation_0.metadata;
-    const metadata_1 = annotation_1.metadata;
-
-    // Make copy of annotations
-    const annotations = annotationManager.saveAnnotations();
-
-    // Reset annotations.
-    annotationManager.restoreAnnotations({});
-
-    const toolName1toolSpecificAnnotations =
-      annotations[FrameOfReferenceUID][metadata_1.toolName];
-
-    const frameOfReferenceSpecificAnnotations =
-      annotations[FrameOfReferenceUID];
-
-    // Restore tool only specific annotations for annotations 1 only.
-    annotationManager.restoreAnnotations(
-      toolName1toolSpecificAnnotations,
-      FrameOfReferenceUID,
-      metadata_1.toolName
-    );
-
-    const annotationsOfTool1 = annotationManager.saveAnnotations();
-
+  it('finds the same object by UID, frame and tool', () => {
+    const a = addAndReturnToolName0Annotation();
+    expect(state.getAnnotation(annotationUID0)).toBe(a);
+    expect(state.getAnnotations({ FrameOfReferenceUID })[0]).toBe(a);
     expect(
-      annotationsOfTool1[FrameOfReferenceUID][metadata_1.toolName]
-    ).toBeDefined();
-    expect(
-      annotationsOfTool1[FrameOfReferenceUID][metadata_0.toolName]
-    ).toBeUndefined();
-
-    // Reset annotations.
-    annotationManager.restoreAnnotations({});
-
-    // Restore annotations for FrameOfReference
-    annotationManager.restoreAnnotations(
-      frameOfReferenceSpecificAnnotations,
-      FrameOfReferenceUID
-    );
-
-    const frameOfReferenceAnnotations = annotationManager.saveAnnotations();
-
-    expect(frameOfReferenceAnnotations[FrameOfReferenceUID]).toBeDefined();
-    expect(
-      frameOfReferenceAnnotations[FrameOfReferenceUID][metadata_1.toolName]
-    ).toBeDefined();
-    expect(
-      frameOfReferenceAnnotations[FrameOfReferenceUID][metadata_0.toolName]
-    ).toBeDefined();
-
-    annotationManager.restoreAnnotations({});
-
-    // Restore entire annotations
-    annotationManager.restoreAnnotations(annotations);
-
-    const newlySavedAnnotations = annotationManager.saveAnnotations();
-
-    expect(newlySavedAnnotations[FrameOfReferenceUID]).toBeDefined();
-    expect(
-      newlySavedAnnotations[FrameOfReferenceUID][metadata_1.toolName]
-    ).toBeDefined();
-    expect(
-      newlySavedAnnotations[FrameOfReferenceUID][metadata_0.toolName]
-    ).toBeDefined();
+      state.getAnnotations({ FrameOfReferenceUID, toolName: TOOLNAME_0 })[0]
+    ).toBe(a);
   });
 
-  it('Should remove annotations by UID using different levels of efficient filtering', () => {
-    const annotation = addAndReturnToolName0Annotation();
-    const { metadata, annotationUID } = annotation;
-    const { FrameOfReferenceUID, toolName } = metadata;
-
-    let undefinedAnnotation;
-
-    const annotationsSnapshot = annotationManager.saveAnnotations();
-
-    // Remove annotation by UID, and check it was removed.
-    annotationManager.removeAnnotation(annotationUID);
-    undefinedAnnotation = annotationManager.getAnnotation(annotationUID);
-    expect(undefinedAnnotation).toBeUndefined();
-
-    // Restore annotations
-    annotationManager.restoreAnnotations(annotationsSnapshot);
-
-    // Remove annotation by UID and FrameOfReferenceUID, and check it was removed.
-    annotationManager.removeAnnotation(annotationUID);
-    undefinedAnnotation = annotationManager.getAnnotation(annotationUID);
-    expect(undefinedAnnotation).toBeUndefined();
-
-    // Restore annotations
-    annotationManager.restoreAnnotations(annotationsSnapshot);
-
-    // Remove annotation by UID, FrameOfReferenceUID and toolName, and check it was removed.
-    annotationManager.removeAnnotation(annotationUID);
-    undefinedAnnotation = annotationManager.getAnnotation(annotationUID);
-    expect(undefinedAnnotation).toBeUndefined();
-  });
-
-  it('Should not throw when removeAnnotations is called with a non-existent tool name', () => {
-    // Add an annotation with a specific tool name
+  it('can save one tool, one frame or all measurements', () => {
     addAndReturnToolName0Annotation();
+    addAndReturnToolName1Annotation();
+    expect(
+      state
+        .save({ FrameOfReferenceUID, toolName: TOOLNAME_0 })
+        .records.map((a) => a.annotationUID)
+    ).toEqual([annotationUID0]);
+    expect(state.save({ FrameOfReferenceUID }).records.length).toBe(2);
+    expect(state.save().records.length).toBe(2);
+  });
 
-    // Try to remove annotations for a tool that doesn't exist
-    // This should not throw an error
-    expect(() => {
-      annotationManager.removeAnnotations(
-        FrameOfReferenceUID,
-        'NonExistentToolName'
+  it('can restore one tool, one frame or all measurements', () => {
+    addAndReturnToolName0Annotation();
+    addAndReturnToolName1Annotation();
+    for (const query of [
+      { FrameOfReferenceUID, toolName: TOOLNAME_0 },
+      { FrameOfReferenceUID },
+      {},
+    ]) {
+      const snapshot = state.save(query);
+      expect(state.removeAnnotations(query)).toBe(true);
+      expect(state.getAnnotations(query).length).toBe(0);
+      expect(state.restore(snapshot)).toBe(true);
+      expect(state.getAnnotations({ FrameOfReferenceUID }).length).toBe(2);
+    }
+  });
+
+  it('can remove by UID after each restore without changing a sibling', () => {
+    addAndReturnToolName0Annotation();
+    addAndReturnToolName1Annotation();
+    const snapshot = state.save();
+    for (const query of [
+      {},
+      { FrameOfReferenceUID },
+      { FrameOfReferenceUID, toolName: TOOLNAME_0 },
+    ]) {
+      state.removeAnnotation(
+        state
+          .getAnnotations(query)
+          .find((a) => a.annotationUID === annotationUID0).annotationUID
       );
-    }).not.toThrow();
+      expect(state.getAnnotation(annotationUID0)).toBeUndefined();
+      expect(state.getAnnotation(annotationUID1)).toBeDefined();
+      expect(state.restore(snapshot)).toBe(true);
+    }
+  });
 
-    // The existing annotation should still be there
-    const annotations = annotationManager.getAnnotations(
-      FrameOfReferenceUID,
-      TOOLNAME_0
-    );
-    expect(annotations.length).toBe(1);
+  it('keeps existing annotations when removing an unknown tool', () => {
+    addAndReturnToolName0Annotation();
+    expect(
+      state.removeAnnotations({ toolName: 'missing', FrameOfReferenceUID })
+    ).toBe(false);
+    expect(state.getAnnotations({ FrameOfReferenceUID }).length).toBe(1);
   });
 });

@@ -1,3 +1,4 @@
+import type EngineViewport from '../EngineViewport';
 import {
   getEnabledElementByIds,
   getEnabledElementByViewportId,
@@ -140,9 +141,7 @@ const interactiveProfile: LodProfile = {
   steps: INTERACTIVE_FULL_STEPS,
 };
 
-function isLegacyVolume3DViewport(viewport: IViewport | undefined): boolean {
-  // Only the classic VolumeViewport3D class (`type === volume3d`), not
-  // VOLUME_3D_NEXT / GenericViewport remaps.
+function isVolume3DViewport(viewport: IViewport | undefined): boolean {
   return viewport?.type === ViewportType.VOLUME_3D;
 }
 
@@ -154,7 +153,7 @@ function resolveViewport(
     ? getEnabledElementByIds(viewportId, renderingEngineId)
     : getEnabledElementByViewportId(viewportId);
   const viewport = enabledElement?.viewport;
-  return isLegacyVolume3DViewport(viewport) ? viewport : undefined;
+  return isVolume3DViewport(viewport) ? viewport : undefined;
 }
 
 /** `rendering.volumeRendering.interactiveTargetFps`, clamped to 1–60. */
@@ -180,13 +179,14 @@ function syncTargetFps(entry: Volume3DTargetFpsEntry) {
 }
 
 function nativePixelsOf(viewport: IViewport): number {
-  return Math.max(1, (viewport.sWidth || 1) * (viewport.sHeight || 1));
+  const { sWidth, sHeight } = viewport as EngineViewport;
+  return Math.max(1, (sWidth || 1) * (sHeight || 1));
 }
 
 function ensureEntry(
   viewport: IViewport | undefined
 ): Volume3DTargetFpsEntry | undefined {
-  if (!isLegacyVolume3DViewport(viewport)) {
+  if (!isVolume3DViewport(viewport)) {
     return undefined;
   }
   const existing = entries.get(viewport);
@@ -439,9 +439,9 @@ function resolvePhase(entry: Volume3DTargetFpsEntry): Volume3DTargetFpsPhase {
 }
 
 /**
- * Override the Target FPS of one legacy Volume3D viewport. Clamps to 1–60.
+ * Override the Target FPS of one Volume3D viewport. Clamps to 1–60.
  * Pass `undefined` to follow `rendering.volumeRendering.interactiveTargetFps`
- * again. Returns false when the viewport is not a legacy Volume3D viewport.
+ * again. Returns false when the viewport is not a Volume3D viewport.
  * Pass `renderingEngineId` when more than one engine uses the same viewport id.
  */
 export function setVolume3DTargetFps(
@@ -475,7 +475,7 @@ export function getVolume3DTargetFps(
 }
 
 /**
- * Turn Target FPS on (the default) or off for a legacy Volume3D viewport.
+ * Turn Target FPS on (the default) or off for a Volume3D viewport.
  *
  * - On: interactive LOD is steered toward the Target FPS (ContextPool engine
  *   only; the Tiled engine uses the fixed factor).
@@ -518,7 +518,7 @@ export function getVolume3DTargetFpsEnabled(
 }
 
 /**
- * Begin interactive LOD for a legacy Volume3D viewport. Returns true when
+ * Begin interactive LOD for a Volume3D viewport. Returns true when
  * interaction quality was armed.
  *
  * With Target FPS off (or on the Tiled engine), `sampleDistanceFactor`

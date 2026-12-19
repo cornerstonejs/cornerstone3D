@@ -1,9 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import { hotkeys } from '@cornerstonejs/tools';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -11,12 +12,12 @@ import {
   setTitleAndDescription,
   addDropdownToToolbar,
   addSliderToToolbar,
-  setCtTransferFunctionForVolumeActor,
   getLocalUrl,
   addButtonToToolbar,
   addManipulationBindings,
   labelmapTools,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 // This is for debugging purposes
@@ -40,6 +41,7 @@ const { segmentation: segmentationUtils } = cstUtils;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'labelmapSegmentationDynamicThreshold:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 
@@ -51,6 +53,7 @@ setTitleAndDescription(
 
 const size = '512px';
 const content = document.getElementById('content');
+hotkeys.bind(content);
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
@@ -215,7 +218,7 @@ async function addSegmentationsToState() {
     voxelRepresentation: Enums.VoxelManagerEnum.RLE,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -236,13 +239,23 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(BrushTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools
@@ -296,7 +309,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -305,7 +318,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -314,7 +327,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -333,19 +346,21 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    [viewportId1, viewportId2, viewportId3]
-  );
-
-  const seg = [{ segmentationId }];
-  // Add the segmentation representation to the toolgroup
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: seg,
-    [viewportId2]: seg,
-    [viewportId3]: seg,
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
   });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
+    })
+  );
 
   // Render the image
   renderingEngine.render();

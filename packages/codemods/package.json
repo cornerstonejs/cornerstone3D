@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/codemods",
-  "version": "5.29.8",
+  "version": "6.0.0-beta.15",
   "description": "Codemod registry packages for Cornerstone3D migrations",
   "keywords": [
     "cornerstone3d",
@@ -12,6 +12,13 @@
   },
   "repository": "https://github.com/cornerstonejs/cornerstone3D",
   "sideEffects": false,
+  "bin": {
+    "cornerstone-migrate": "scripts/run-registry.mjs"
+  },
+  "dependencies": {
+    "codemod": "1.18.7",
+    "diff": "8.0.4"
+  },
   "scripts": {
     "build": "node -e \"console.log('codemods package does not require a build step')\"",
     "build:esm": "pnpm run build",
@@ -20,9 +27,10 @@
     "clean": "shx rm -rf dist",
     "clean:deep": "pnpm run clean && shx rm -rf node_modules",
     "dev": "pnpm run test",
-    "test": "npx codemod jssg test -l tsx registry/cornerstone3d/5/generic-viewport/scripts/rendering-engine-viewport-accessors.ts registry/cornerstone3d/5/generic-viewport/tests",
-    "validate": "pnpm run validate:registry && pnpm run test",
+    "test": "node --test test/runner.test.mjs && node scripts/test-registry-packages.mjs",
+    "validate": "pnpm run validate:registry && pnpm run validate:api-map && pnpm run test",
     "validate:registry": "node scripts/validate-registry-packages.mjs",
+    "validate:api-map": "node scripts/check-api-map.mjs",
     "lint": "oxlint ."
   },
   "contributors": [
@@ -35,5 +43,13 @@
   "funding": {
     "type": "individual",
     "url": "https://ohif.org/donate"
-  }
+  },
+  "files": [
+    "scripts/run-registry.mjs",
+    "scripts/codemod-cli.mjs",
+    "registry/cornerstone3d/6/workflow.yaml",
+    "registry/cornerstone3d/6/*/workflow.yaml",
+    "registry/cornerstone3d/6/*/codemod.yaml",
+    "registry/cornerstone3d/6/*/scripts/**/*.ts"
+  ]
 }

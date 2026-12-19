@@ -1,18 +1,22 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
+  StreamingImageVolume,
   Enums,
   volumeLoader,
   imageLoadPoolManager,
   CONSTANTS,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setCtTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 // This is for debugging purposes
 console.warn(
@@ -29,6 +33,8 @@ const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`; // VolumeId with loa
 // Define a unique id for the volume
 const ptVolumeName = 'PT_VOLUME_ID';
 const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
+const ctDisplaySetId = 'volumePriorityLoading:ct';
+const ptDisplaySetId = 'volumePriorityLoading:pt';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -117,10 +123,10 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create a stack viewport
-  const viewportId = 'CT_SAGITTAL_STACK';
+  const viewportId = 'CT_SAGITTAL';
   const viewportInput = {
     viewportId,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -131,9 +137,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IVolumeViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a volume in memory
   const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
@@ -146,16 +150,30 @@ async function run() {
   });
 
   // Set the volume on the viewport
-  viewport.setVolumes([
-    { volumeId: ctVolumeId, callback: setCtTransferFunctionForVolumeActor },
-    {
-      volumeId: ptVolumeId,
-      callback: setPetColorMapTransferFunctionForVolumeActor,
-    },
-  ]);
+  displaySetRegistry.add(ctDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
+  });
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds: ptImageIds,
+    volumeId: ptVolumeId,
+  });
 
-  const ctRequests = ctVolume.getImageLoadRequests();
-  const ptRequests = ptVolume.getImageLoadRequests();
+  await viewport.setDisplaySets(
+    { displaySetId: ctDisplaySetId },
+    { displaySetId: ptDisplaySetId }
+  );
+  viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(ptDisplaySetId, petColorMapPresentation());
+
+  if (
+    !(ctVolume instanceof StreamingImageVolume) ||
+    !(ptVolume instanceof StreamingImageVolume)
+  ) {
+    throw new Error('Priority loading needs two streaming image volumes.');
+  }
+  const ctRequests = ctVolume.getImageLoadRequests(5);
+  const ptRequests = ptVolume.getImageLoadRequests(5);
 
   // Alternate requests between volumes. This is a basic example, you could:
   // - Take more care to load equal regions of space between fused volumes, where dimensions are different.

@@ -43,15 +43,25 @@ describe('getViewCropPlanes', () => {
   });
 });
 
+// Both mappers expose the OpenGL extension at runtime. The VTK
+// declarations omit it on vtkVolumeMapper and return object on vtkMapper.
+type ShaderMapper = {
+  setViewSpecificProperties(properties: object): boolean;
+  getViewSpecificProperties(): {
+    OpenGL: { ShaderReplacements: { originalValue: string }[] };
+  };
+};
+
 describe('setCropClippingPlanes', () => {
   it('keeps the slab planes, inverts the crop planes, and restores the mapper', () => {
     const mapper = vtkVolumeMapper.newInstance();
     const actor = vtkVolume.newInstance();
     actor.setMapper(mapper);
+    const shaders = mapper as ShaderMapper & typeof mapper;
     const slab = [vtkPlane.newInstance(), vtkPlane.newInstance()];
     slab.forEach((p) => mapper.addClippingPlane(p));
     const foreign = { shaderType: 'Fragment', originalValue: 'x' };
-    mapper.setViewSpecificProperties({
+    shaders.setViewSpecificProperties({
       OpenGL: { ShaderReplacements: [foreign] },
     });
     const { inPlane } = getViewCropPlanes(box, [0, 0, 1]);
@@ -62,7 +72,7 @@ describe('setCropClippingPlanes', () => {
     expect(planes.slice(0, 2)).toEqual(slab);
     expect(planes[3].getOrigin()).toEqual([1, 0, 0]);
     const [kept, ...replacements] =
-      mapper.getViewSpecificProperties().OpenGL.ShaderReplacements;
+      shaders.getViewSpecificProperties().OpenGL.ShaderReplacements;
     expect(kept).toBe(foreign);
     expect(replacements.length).toBe(3);
     // Each anchor must exist in the installed vtk.js shader template.
@@ -73,7 +83,7 @@ describe('setCropClippingPlanes', () => {
     setCropClippingPlanes(actor, null, { keepCount: 2 });
     expect(mapper.getClippingPlanes()).toEqual(slab);
     expect(
-      mapper.getViewSpecificProperties().OpenGL.ShaderReplacements
+      shaders.getViewSpecificProperties().OpenGL.ShaderReplacements
     ).toEqual([foreign]);
   });
 
@@ -81,10 +91,11 @@ describe('setCropClippingPlanes', () => {
     const mapper = vtkMapper.newInstance();
     const actor = vtkActor.newInstance();
     actor.setMapper(mapper);
+    const shaders = mapper as ShaderMapper & typeof mapper;
 
     setCropClippingPlanes(actor, box, { invert: true });
     const replacements =
-      mapper.getViewSpecificProperties().OpenGL.ShaderReplacements;
+      shaders.getViewSpecificProperties().OpenGL.ShaderReplacements;
     replacements.forEach(({ originalValue }) =>
       expect(vtkPolyDataFS).toContain(originalValue)
     );
@@ -93,7 +104,7 @@ describe('setCropClippingPlanes', () => {
     setCropClippingPlanes(actor, box, { invert: true });
     expect(mapper.getClippingPlanes()[0].getNormal()).toEqual([1, 0, 0]);
     // In place: the shader replacements stay the same object (no rebuild).
-    expect(mapper.getViewSpecificProperties().OpenGL.ShaderReplacements).toBe(
+    expect(shaders.getViewSpecificProperties().OpenGL.ShaderReplacements).toBe(
       replacements
     );
   });

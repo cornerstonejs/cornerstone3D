@@ -22,6 +22,8 @@ import { setWasmBasePathFromConfig } from './shared/wasmBasePath';
 import getMinMax from './shared/getMinMax';
 import getPixelDataTypeFromMinMax, {
   validatePixelDataType,
+  pixelArrayTypes,
+  targetView,
 } from './shared/getPixelDataTypeFromMinMax';
 import {
   getScalingMode,
@@ -32,14 +34,6 @@ import isColorImage from './shared/isColorImage';
 const imageUtils = {
   bilinear,
   replicate,
-};
-
-const typedArrayConstructors = {
-  Uint8Array,
-  Uint16Array,
-  Int16Array,
-  Float32Array,
-  Uint32Array,
 };
 
 export function postProcessDecodedPixels(
@@ -63,252 +57,97 @@ export function postProcessDecodedPixels(
     }
   }
 
-  // Cache the pixelData reference quickly incase we want to set a targetBuffer _and_ scale.
-  let pixelDataArray = imageFrame.pixelData;
-  imageFrame.pixelDataLength = imageFrame.pixelData.length;
-  const { min: minBeforeScale, max: maxBeforeScale } = getMinMax(
-    imageFrame.pixelData
-  );
+  const { targetBuffer, preScale } = options;
+  const params = preScale?.scalingParameters;
+  if (preScale?.enabled) _validateScalingParameters(params);
+  const fractional = preScale?.enabled && hasNonIntegerScaling(params);
+  const scale =
+    preScale?.enabled &&
+    !(fractional && options.allowFloatRendering === false) &&
+    getScalingMode(params) !== 'NONE';
 
-  const canRenderFloat =
-    typeof options.allowFloatRendering !== 'undefined'
-      ? options.allowFloatRendering
-      : true;
-
-  // Sometimes the type is specified before the DICOM header data has been
-  // read.  This is fine except for color data, where the wrong type gets
-  // specified.  Don't use the target buffer in that case.
-  let invalidType =
-    isColorImage(imageFrame.photometricInterpretation) &&
-    options.targetBuffer?.offset === undefined;
-
-  const willScale = options.preScale?.enabled;
-
-  const hasFloatRescale =
-    willScale && hasNonIntegerScaling(options.preScale.scalingParameters);
-
-  const disableScale =
-    !options.preScale.enabled || (!canRenderFloat && hasFloatRescale);
-
-  const type = options.targetBuffer?.type;
-
-  // if there is a type, we need to check whether the min and max AFTER scale
-  // are actually within the range of the type. If not, we need to convert the
-  // pixel data to the correct type.
-  if (type && options.preScale.enabled && !disableScale) {
-    const scalingParameters = options.preScale.scalingParameters;
-    const scaledValues = _calculateScaledMinMax(
-      minBeforeScale,
-      maxBeforeScale,
-      scalingParameters
-    );
-    // Non-integer scaling into an integer target truncates. Scaled min/max can
-    // look integer (e.g. [0, 1]) so validatePixelDataType alone isn't enough.
-    // See #2706.
-    const isFloatTarget = typedArrayConstructors[type] === Float32Array;
-    invalidType =
-      (hasFloatRescale && !isFloatTarget) ||
-      !validatePixelDataType(
-        scaledValues.min,
-        scaledValues.max,
-        typedArrayConstructors[type]
-      );
+  if (
+    targetBuffer?.rows &&
+    (targetBuffer.rows !== imageFrame.rows ||
+      targetBuffer.columns !== imageFrame.columns)
+  ) {
+    scaleImageFrame(imageFrame, targetBuffer, imageFrame.pixelData.constructor);
   }
-
-  if (type && !invalidType) {
-    pixelDataArray = _handleTargetBuffer(
-      options,
-      imageFrame,
-      typedArrayConstructors,
-      pixelDataArray
+  const source = imageFrame.pixelData;
+  imageFrame.pixelDataLength = source.length;
+  const { min, max } = getMinMax(source);
+  const bounds = Float64Array.of(min, max);
+  if (scale) applyModalityLUT(bounds, params);
+  const lower = Math.min(bounds[0], bounds[1]);
+  const upper = Math.max(bounds[0], bounds[1]);
+  const requested = pixelArrayTypes[targetBuffer?.type];
+  if (targetBuffer?.type && !requested) {
+    throw new Error(
+      `target array ${targetBuffer.type} is not supported, or doesn't exist.`
     );
-  } else if (options.preScale.enabled && !disableScale) {
-    pixelDataArray = _handlePreScaleSetup(
-      options,
-      minBeforeScale,
-      maxBeforeScale,
-      imageFrame,
-      hasFloatRescale
+  }
+  // Both scaled extrema may be integral even when interior samples are
+  // fractional. A wider compatible target is safe, a narrower one is not.
+  const needsFloat =
+    (scale && fractional) ||
+    source instanceof Float32Array ||
+    source instanceof Float64Array;
+  const compatible =
+    requested &&
+    !(
+      isColorImage(imageFrame.photometricInterpretation) &&
+      targetBuffer.offset === undefined
+    ) &&
+    (!needsFloat || requested === Float32Array || requested === Float64Array) &&
+    validatePixelDataType(lower, upper, requested);
+  const Type = needsFloat
+    ? source instanceof Float64Array
+      ? Float64Array
+      : Float32Array
+    : getPixelDataTypeFromMinMax(lower, upper);
+  // A streaming volume requests a type wide enough for *any* future frame.
+  // Its cache holds each frame separately. Keep a measured CT frame compact
+  // when that loses no values, without changing caller-owned buffers.
+  const compactFrame =
+    compatible &&
+    requested === Float32Array &&
+    options.additionalDetails?.volumeId &&
+    targetBuffer.arrayBuffer == null &&
+    targetBuffer.length == null &&
+    targetBuffer.offset == null &&
+    imageFrame.bitsAllocated === 16 &&
+    params?.modality === 'CT' &&
+    scale &&
+    !needsFloat &&
+    validatePixelDataType(lower, upper, Int16Array);
+  const pixels = compatible
+    ? targetView(
+        targetBuffer,
+        compactFrame ? Int16Array : requested,
+        source.length
+      )
+    : new Type(source.length);
+  if (scale) {
+    // A negative slope can map large unsigned stored inputs to small signed
+    // results. Read from the original buffer until after the transformation.
+    applyModalityLUT(
+      pixels,
+      params,
+      source.buffer === pixels.buffer ? source.slice() : source
     );
+    imageFrame.preScale = { ...preScale, scaled: true };
   } else {
-    pixelDataArray = _getDefaultPixelDataArray(
-      minBeforeScale,
-      maxBeforeScale,
-      imageFrame
-    );
+    pixels.set(source);
   }
 
-  let minAfterScale = minBeforeScale;
-  let maxAfterScale = maxBeforeScale;
-
-  if (options.preScale.enabled && !disableScale) {
-    const scalingParameters = options.preScale.scalingParameters;
-    _validateScalingParameters(scalingParameters);
-
-    const isRequiredScaling = _isRequiredScaling(scalingParameters);
-
-    if (isRequiredScaling) {
-      applyModalityLUT(pixelDataArray, scalingParameters);
-      imageFrame.preScale = {
-        ...options.preScale,
-        scaled: true,
-      };
-
-      const scaledValues = _calculateScaledMinMax(
-        minBeforeScale,
-        maxBeforeScale,
-        scalingParameters
-      );
-      minAfterScale = scaledValues.min;
-      maxAfterScale = scaledValues.max;
-    }
-  } else if (disableScale) {
-    // Do not set imageFrame.preScale when scaling is disabled (e.g. identity slope/intercept).
-    minAfterScale = minBeforeScale;
-    maxAfterScale = maxBeforeScale;
-  }
-
-  imageFrame.pixelData = pixelDataArray;
-  imageFrame.smallestPixelValue = minAfterScale;
-  imageFrame.largestPixelValue = maxAfterScale;
+  imageFrame.pixelData = pixels;
+  imageFrame.smallestPixelValue = lower === 0 ? 0 : lower;
+  imageFrame.largestPixelValue = upper === 0 ? 0 : upper;
 
   const end = new Date().getTime();
   imageFrame.decodeTimeInMS = end - start;
 
   return imageFrame;
-}
-
-function _isRequiredScaling(scalingParameters) {
-  const { rescaleSlope, rescaleIntercept, modality, doseGridScaling, suvbw } =
-    scalingParameters;
-
-  const hasRescaleValues =
-    typeof rescaleSlope === 'number' && typeof rescaleIntercept === 'number';
-  const isRTDOSEWithScaling =
-    modality === 'RTDOSE' && typeof doseGridScaling === 'number';
-  const isPTWithSUV = modality === 'PT' && typeof suvbw === 'number';
-
-  return hasRescaleValues || isRTDOSEWithScaling || isPTWithSUV;
-}
-
-function _handleTargetBuffer(
-  options,
-  imageFrame,
-  typedArrayConstructors,
-  pixelDataArray
-) {
-  const {
-    arrayBuffer,
-    type,
-    offset: rawOffset = 0,
-    length: rawLength,
-    rows,
-  } = options.targetBuffer;
-
-  const TypedArrayConstructor = typedArrayConstructors[type];
-
-  if (!TypedArrayConstructor) {
-    throw new Error(`target array ${type} is not supported, or doesn't exist.`);
-  }
-
-  if (rows && rows != imageFrame.rows) {
-    scaleImageFrame(imageFrame, options.targetBuffer, TypedArrayConstructor);
-  }
-  const imageFrameLength = imageFrame.pixelDataLength;
-
-  const offset = rawOffset;
-  const length =
-    rawLength !== null && rawLength !== undefined
-      ? rawLength
-      : imageFrameLength - offset;
-
-  const imageFramePixelData = imageFrame.pixelData;
-
-  if (length !== imageFramePixelData.length) {
-    throw new Error(
-      `target array for image does not have the same length (${length}) as the decoded image length (${imageFramePixelData.length}).`
-    );
-  }
-
-  // TypedArray.Set is api level and ~50x faster than copying elements even for
-  // Arrays of different types, which aren't simply memcpy ops.
-  const typedArray = arrayBuffer
-    ? new TypedArrayConstructor(arrayBuffer, offset, length)
-    : new TypedArrayConstructor(length);
-
-  typedArray.set(imageFramePixelData, 0);
-
-  // If need to scale, need to scale correct array.
-  pixelDataArray = typedArray;
-  return pixelDataArray;
-}
-
-function _handlePreScaleSetup(
-  options,
-  minBeforeScale,
-  maxBeforeScale,
-  imageFrame,
-  hasFloatRescale
-) {
-  const scalingParameters = options.preScale.scalingParameters;
-  _validateScalingParameters(scalingParameters);
-
-  // Force Float32Array for non-integer scaling; scaled min/max can look integer
-  // (e.g. [0, 1]) and mislead getPixelDataTypeFromMinMax. See #2706.
-  if (hasFloatRescale) {
-    const typedArray = new Float32Array(imageFrame.pixelData.length);
-    typedArray.set(imageFrame.pixelData, 0);
-    return typedArray;
-  }
-
-  const scaledValues = _calculateScaledMinMax(
-    minBeforeScale,
-    maxBeforeScale,
-    scalingParameters
-  );
-
-  return _getDefaultPixelDataArray(
-    scaledValues.min,
-    scaledValues.max,
-    imageFrame
-  );
-}
-
-function _getDefaultPixelDataArray(min, max, imageFrame) {
-  const TypedArrayConstructor = getPixelDataTypeFromMinMax(min, max);
-  // @ts-ignore
-  const typedArray = new TypedArrayConstructor(imageFrame.pixelData.length);
-  typedArray.set(imageFrame.pixelData, 0);
-
-  return typedArray;
-}
-
-function _calculateScaledMinMax(minValue, maxValue, scalingParameters) {
-  const { rescaleSlope, rescaleIntercept, doseGridScaling, suvbw } =
-    scalingParameters;
-
-  switch (getScalingMode(scalingParameters)) {
-    case 'PT_SUV':
-      return {
-        min: suvbw * (minValue * rescaleSlope + rescaleIntercept),
-        max: suvbw * (maxValue * rescaleSlope + rescaleIntercept),
-      };
-    case 'RTDOSE':
-      return {
-        min: minValue * doseGridScaling,
-        max: maxValue * doseGridScaling,
-      };
-    case 'RESCALE':
-      return {
-        min: rescaleSlope * minValue + rescaleIntercept,
-        max: rescaleSlope * maxValue + rescaleIntercept,
-      };
-    default:
-      return {
-        min: minValue,
-        max: maxValue,
-      };
-  }
 }
 
 function _validateScalingParameters(scalingParameters) {

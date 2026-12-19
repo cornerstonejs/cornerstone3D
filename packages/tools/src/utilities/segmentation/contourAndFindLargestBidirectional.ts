@@ -1,47 +1,49 @@
-import { generateContourSetsFromLabelmap } from '../contours';
+import type { Types } from '@cornerstonejs/core';
+import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
+import {
+  getLabelValueForSegment,
+  resolveLabelmapForSegment,
+} from '../../stateManagement/segmentation/labelmapModel';
+import { generateContourLayers } from '../contours/generateContourSetsFromLabelmap';
 import findLargestBidirectional from './findLargestBidirectional';
-import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
+import { createIsInSegmentMetadata } from './isLineInSegment';
 
-/**
- * Generates a contour object over the segment, and then uses the contouring to
- * find the largest bidirectional object that can be applied within the acquisition
- * plane that is within the segment index, or the contained segment indices.
- *
- * @param segmentation.segments - a list of segments to apply the contour to.
- * @param segmentation.segments.containedSegmentIndices - a set of segment indexes equivalent to the primary segment
- * @param segmentation.segments.label - the label for the segment
- * @param segmentation.segments.color - the color to use for the segment label
- */
-export default async function contourAndFindLargestBidirectional(segmentation) {
-  const contours = await generateContourSetsFromLabelmap({
-    segmentations: segmentation,
+/** Measure a segment in the displayed phase. With no index, use the first
+ * non-empty segment in the segmentation's own order. */
+export default async function contourAndFindLargestBidirectional(
+  segmentation: Segmentation,
+  {
+    viewport,
+    segmentIndex,
+  }: { viewport?: Types.IViewport; segmentIndex?: number } = {}
+) {
+  const [layer] = await generateContourLayers({
+    segmentation,
+    viewport,
+    segmentIndices: segmentIndex === undefined ? undefined : [segmentIndex],
+  });
+  if (!layer) return;
+
+  const { set, volume, pixels } = layer;
+  const index = set.segmentIndex;
+  const segment = segmentation.segments[index] as Segment & {
+    containedSegmentIndices?: Set<number>;
+  };
+  const stored = (id: number) => getLabelValueForSegment(segmentation, id);
+  const source = resolveLabelmapForSegment(segmentation, index);
+  const contained = Array.from(segment.containedSegmentIndices ?? [])
+    .filter((id) => resolveLabelmapForSegment(segmentation, id) === source)
+    .map(stored);
+  const inside = createIsInSegmentMetadata({
+    dimensions: volume.dimensions,
+    imageData: volume.imageData,
+    voxelManager: pixels as Types.IVoxelManager<number>,
+    segmentIndex: stored(index),
+    containedSegmentIndices: new Set(contained),
   });
 
-  if (!contours?.length || !contours[0].sliceContours.length) {
-    return;
-  }
-
-  const {
-    segments = [
-      null,
-      { label: 'Unspecified', color: null, containedSegmentIndices: null },
-    ],
-  } = segmentation;
-
-  const vol = getOrCreateSegmentationVolume(segmentation.segmentationId);
-
-  if (!vol) {
-    return;
-  }
-
-  const segmentIndex = segments.findIndex((it) => !!it);
-  if (segmentIndex === -1) {
-    return;
-  }
-  segments[segmentIndex].segmentIndex = segmentIndex;
-  return findLargestBidirectional(
-    contours[0],
-    vol.volumeId,
-    segments[segmentIndex]
-  );
+  return findLargestBidirectional(set, inside, {
+    ...segment,
+    segmentIndex: index,
+  });
 }

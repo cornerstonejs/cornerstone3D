@@ -1,63 +1,38 @@
-import type { ContourSegmentationAnnotation } from '../../../types';
-import { getAnnotation } from '../../annotation/annotationState';
-import { getSegmentation } from '../getSegmentation';
-import { extractSegmentPolylines } from './extractSegmentPolylines';
-import findIslands from '../../../utilities/contours/findIslands';
-import { removeCompleteContourAnnotation } from './removeCompleteContourAnnotation';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import {
+  contours,
+  editable,
+  removeContours,
+  type ContourEditOptions,
+} from './contourEdits';
+import {
+  contourPlane,
+  ring,
+} from '../../../utilities/contourSegmentation/contourPlanes';
+import getSignedArea from '../../../utilities/math/polyline/getSignedArea';
 
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'stateManagement.segmentation.utilities.removeContourIslands'
-);
-
-/**
- * Removes contour islands from a segmentation segment by detecting and deleting small isolated contours.
- * Islands are contours that are smaller than the specified threshold and are not connected to larger contours.
- * This helps clean up segmentations by removing noise and small artifacts.
- *
- * @param segmentationId - The unique identifier of the segmentation
- * @param segmentIndex - The index of the segment within the segmentation
- * @param options - Configuration options for island detection
- * @param options.threshold - The minimum size threshold for contours (default: 3)
- */
+/** Remove closed islands smaller than threshold square centimetres. */
 export default function removeContourIslands(
   segmentationId: string,
   segmentIndex: number,
-  options: { threshold: number } = { threshold: 3 }
+  options: ContourEditOptions & { threshold?: number } = {}
 ) {
-  const segmentation = getSegmentation(segmentationId);
-  if (!segmentation) {
-    cs3dLogger.warn(`Invalid segmentation given ${segmentationId}`);
-    return;
-  }
-  if (!segmentation.representationData.Contour) {
-    cs3dLogger.warn(
-      `No contour representation found for segmentation ${segmentationId}`
+  const target = { segmentationId, segmentIndex };
+  if (!editable(target, options.viewport)) return false;
+  const minimum = (options.threshold ?? 3) * 100;
+  const islands = contours(target, options.viewport).filter((annotation) => {
+    const { polyline, closed } = annotation.data.contour;
+    if (!closed) return false;
+    const plane = contourPlane(annotation);
+    return (
+      plane &&
+      Math.abs(getSignedArea(ring(polyline.map(plane.project)))) -
+        (annotation.data.contour.holes ?? []).reduce(
+          (area, h) =>
+            area + Math.abs(getSignedArea(h.polyline.map(plane.project))),
+          0
+        ) <
+        minimum
     );
-    return;
-  }
-
-  const polylinesCanvasMap = extractSegmentPolylines(
-    segmentationId,
-    segmentIndex
-  );
-  if (!polylinesCanvasMap) {
-    cs3dLogger.warn(
-      `Error extracting contour data from segment ${segmentIndex} in segmentation ${segmentationId}`
-    );
-    return;
-  }
-
-  const keys = Array.from(polylinesCanvasMap?.keys());
-  const polylines = keys.map((key) => polylinesCanvasMap.get(key));
-
-  const islands = findIslands(polylines, options.threshold);
-  if (islands?.length > 0) {
-    islands.forEach((index) => {
-      const annotation = getAnnotation(
-        keys[index]
-      ) as ContourSegmentationAnnotation;
-      removeCompleteContourAnnotation(annotation);
-    });
-  }
+  });
+  return removeContours(target, islands, options);
 }

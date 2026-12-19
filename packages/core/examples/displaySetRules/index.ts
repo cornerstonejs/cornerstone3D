@@ -4,7 +4,10 @@ import {
   imageLoader,
   metaData,
   utilities,
+  type PlanarViewport,
   type Types,
+  type VideoViewport,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import dicomImageLoader from '@cornerstonejs/dicom-image-loader';
 import {
@@ -25,14 +28,15 @@ import {
   initDemo,
   setTitleAndDescription,
   createImageIdsAndCacheMetaData,
+  demoDicomWebRoot,
   splitDisplaySetsFromImageIds,
-  setCtTransferFunctionForVolumeActor,
   getLocalUrl,
   addManipulationBindings,
   applyCustomizationUpdate,
   hasUpdateCommand,
 } from '../../../../utils/demo/helpers';
 import { convertMultiframeImageIds } from '../../../../utils/demo/helpers/convertMultiframeImageIds';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
 // This is for debugging purposes
 console.warn(
@@ -52,8 +56,7 @@ const renderingEngineId = 'displaySetRulesRenderingEngine';
  */
 const toolGroupId2d = 'displaySetRulesTools2d';
 const toolGroupId3d = 'displaySetRulesTools3d';
-const wadoRsRoot =
-  getLocalUrl() || 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
+const wadoRsRoot = getLocalUrl() || demoDicomWebRoot;
 
 /**
  * The local DICOMweb back end. `?useLocal=true` (or `useLocal=<port>`, plus
@@ -88,15 +91,15 @@ function isVolumeCapable(displaySet: IDisplaySet): boolean {
 
 /** The 2x2 MPR + 3D layout, as [label, viewport type, orientation] slots. */
 const MPR_3D_SLOTS: [string, Enums.ViewportType, Enums.OrientationAxis?][] = [
-  ['Axial', ViewportType.ORTHOGRAPHIC, OrientationAxis.AXIAL],
-  ['Sagittal', ViewportType.ORTHOGRAPHIC, OrientationAxis.SAGITTAL],
-  ['Coronal', ViewportType.ORTHOGRAPHIC, OrientationAxis.CORONAL],
+  ['Axial', ViewportType.PLANAR, OrientationAxis.AXIAL],
+  ['Sagittal', ViewportType.PLANAR, OrientationAxis.SAGITTAL],
+  ['Coronal', ViewportType.PLANAR, OrientationAxis.CORONAL],
   ['3D', ViewportType.VOLUME_3D, undefined],
 ];
 
 const HINT_TO_VIEWPORT_TYPE: Record<string, Enums.ViewportType> = {
-  stack: ViewportType.STACK,
-  volume: ViewportType.ORTHOGRAPHIC,
+  stack: ViewportType.PLANAR,
+  volume: ViewportType.PLANAR,
   volume3d: ViewportType.VOLUME_3D,
   video: ViewportType.VIDEO,
   ecg: ViewportType.ECG,
@@ -144,7 +147,7 @@ const SOURCE_SERIES: SourceSeries[] = [
     // having here: the standard `singleImageModality` rule gives each view its
     // own display set, and the mammo rules below also name the view.
     // Local-only data.
-    label: 'MG — screening mammogram, 4 views in one series (local)',
+    label: 'MG — screening mammogram, 4 views (requires local DICOMweb)',
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.1239.1759.598888059044635576254843278173',
     SeriesInstanceUID:
@@ -665,6 +668,9 @@ seriesSelect.onchange = () => {
   void loadSeries();
 };
 sourceRow.appendChild(labelled('Series', seriesSelect));
+const localHint = document.createElement('small');
+localHint.textContent = `The MG sample requires a DICOMweb server at ${LOCAL_ROOT}. You can also upload your own files.`;
+sourceRow.appendChild(localHint);
 
 /** True when the file carries the DICOM Part 10 marker, `DICM` at byte 128. */
 async function hasPart10Preamble(file: File): Promise<boolean> {
@@ -1192,7 +1198,7 @@ function initialImageIndex(count: number): number {
 
 function registerDisplaySetData(displaySet: IDisplaySet, layout: string) {
   const imageIds = [...displaySet.imageIds];
-  const provider = utilities.genericViewportDisplaySetMetadataProvider;
+  const provider = displaySetRegistry;
   const { displaySetId } = displaySet;
 
   if (
@@ -1216,16 +1222,14 @@ function registerDisplaySetData(displaySet: IDisplaySet, layout: string) {
 
   switch (layout) {
     case 'video':
-      provider.add(displaySetId, { kind: 'video', sourceDataId: imageIds[0] });
+      provider.add(displaySetId, { imageId: imageIds[0] });
       break;
     case 'ecg':
-      provider.add(displaySetId, { kind: 'ecg', sourceDataId: imageIds[0] });
+      provider.add(displaySetId, { imageId: imageIds[0] });
       break;
     default:
       provider.add(displaySetId, {
         imageIds,
-        kind: 'planar',
-        initialImageIdIndex: initialImageIndex(imageIds.length),
       });
   }
 }
@@ -1260,7 +1264,7 @@ function addFrameControls(
     const button = document.createElement('button');
     button.textContent = label;
     button.onclick = () => {
-      const viewport = renderingEngine.getViewport(viewportId);
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
       if (!viewport) {
         return;
       }
@@ -1288,15 +1292,13 @@ function addFrameControls(
    * set, so the readout reports what is actually mounted — if a rule produced
    * four imageIds and only one reached the viewport, this is where that shows.
    *
-   * Driven by IMAGE_RENDERED rather than STACK_NEW_IMAGE because it should
+   * Driven by IMAGE_RENDERED rather than NEW_IMAGE because it should
    * track what the viewport is *showing*. A stack whose index advances but
    * whose image never renders is exactly the case worth seeing as a stuck
    * readout, and a readout fed by the index would hide it.
    */
   const refresh = () => {
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IStackViewport;
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
     const count = viewport?.getImageIds?.().length ?? 0;
     const index = viewport?.getCurrentImageIdIndex?.() ?? 0;
 
@@ -1365,22 +1367,28 @@ async function mountViewport(
     );
   }
 
-  const viewport = renderingEngine.getViewport(viewportId);
-  const options =
-    viewportType === ViewportType.ORTHOGRAPHIC
-      ? { callback: setCtTransferFunctionForVolumeActor }
-      : undefined;
+  const viewport = renderingEngine.getViewport<Types.IViewport>(viewportId);
 
   await viewport.setDisplaySets({
     displaySetId: displaySet.displaySetId,
-    options,
+    options:
+      viewportType !== ViewportType.PLANAR || orientation
+        ? undefined
+        : {
+            initialImageIdIndex: initialImageIndex(displaySet.imageIds.length),
+          },
   });
 
+  if (viewportType === ViewportType.PLANAR && orientation) {
+    viewport.setDisplaySetAppearance(displaySet.displaySetId, ctPresentation());
+  }
   if (viewportType === ViewportType.VOLUME_3D) {
-    (viewport as Types.IVolumeViewport).setProperties({ preset: 'CT-Bone' });
+    viewport.setDisplaySetAppearance(displaySet.displaySetId, {
+      preset: 'CT-Bone',
+    });
   }
   if (viewportType === ViewportType.VIDEO) {
-    (viewport as Types.IVideoViewport).play();
+    renderingEngine.getViewport<VideoViewport>(viewportId).play();
   }
 
   viewport.render();
@@ -1515,7 +1523,7 @@ async function buildCell(displaySet: IDisplaySet, index: number) {
       const element = viewportElement(320);
       body.appendChild(element);
       const viewportId = `dsr-${index}-0`;
-      const viewportType = HINT_TO_VIEWPORT_TYPE[layout] ?? ViewportType.STACK;
+      const viewportType = HINT_TO_VIEWPORT_TYPE[layout] ?? ViewportType.PLANAR;
       await mountViewport(
         displaySet,
         element,
@@ -1524,7 +1532,7 @@ async function buildCell(displaySet: IDisplaySet, index: number) {
         layout === 'volume' ? OrientationAxis.AXIAL : undefined
       );
 
-      if (viewportType === ViewportType.STACK) {
+      if (viewportType === ViewportType.PLANAR && layout !== 'volume') {
         addFrameControls(body, element, viewportId);
       }
     }
@@ -1559,8 +1567,7 @@ function disableViewport(viewportId: string) {
   renderingEngine.disableElement(viewportId);
 }
 
-/** Tears down every viewport and rebuilds one cell per display set. */
-async function renderGrid() {
+function clearGrid() {
   for (const viewportId of activeViewportIds) {
     if (renderingEngine.getViewport(viewportId)) {
       disableViewport(viewportId);
@@ -1568,6 +1575,11 @@ async function renderGrid() {
   }
   activeViewportIds = [];
   gridPanel.replaceChildren();
+}
+
+/** Rebuild one cell per display set after a successful split. */
+async function renderGrid() {
+  clearGrid();
 
   const header = document.createElement('h4');
   header.textContent = `Display sets (${displaySets.length})`;
@@ -1576,8 +1588,7 @@ async function renderGrid() {
 
   if (!displaySets.length) {
     const empty = document.createElement('div');
-    empty.textContent =
-      'No display sets — every rule that could claim these instances is off.';
+    empty.textContent = 'No display sets matched the enabled rules.';
     gridPanel.appendChild(empty);
     return;
   }
@@ -1610,40 +1621,40 @@ async function resplit() {
 }
 
 async function loadSeries() {
-  setStatus(`Loading ${currentSeries.label}…`);
+  const series = currentSeries;
+  setStatus(`Loading ${series.label}…`);
   layoutBySplitKey.clear();
-
-  const root = currentSeries.wadoRsRoot ?? wadoRsRoot;
-
-  if (currentSeries.imageIds) {
-    // Uploaded: loaded when it was added, so there is nothing to fetch.
-    seriesImageIds = currentSeries.imageIds;
-    await resplit();
-    setStatus(
-      `${currentSeries.label}: ${displaySets.length} display set(s) from ${seriesImageIds.length} imageId(s).`
-    );
-    return;
-  }
+  const root = series.wadoRsRoot ?? wadoRsRoot;
 
   try {
-    seriesImageIds = await createImageIdsAndCacheMetaData({
-      StudyInstanceUID: currentSeries.StudyInstanceUID,
-      SeriesInstanceUID: currentSeries.SeriesInstanceUID,
-      wadoRsRoot: root,
-    });
+    const imageIds =
+      series.imageIds ??
+      (await createImageIdsAndCacheMetaData({
+        StudyInstanceUID: series.StudyInstanceUID,
+        SeriesInstanceUID: series.SeriesInstanceUID,
+        wadoRsRoot: root,
+      }));
+    if (series !== currentSeries) {
+      return;
+    }
+    seriesImageIds = imageIds;
   } catch (error) {
-    // A series may be hosted somewhere this browser cannot reach — the local
-    // back end most obviously. Say which root failed rather than leaving the
-    // example on the previous series' display sets with no explanation.
+    if (series !== currentSeries) {
+      return;
+    }
     seriesImageIds = [];
     displaySets = [];
-    await renderGrid();
+    clearGrid();
     setStatus(
-      `Could not load ${currentSeries.label} from ${root}: ${
+      `Could not load ${series.label} from ${root}: ${
         error instanceof Error ? error.message : error
       }`,
       true
     );
+    const retry = document.createElement('button');
+    retry.textContent = 'Retry';
+    retry.onclick = () => void loadSeries();
+    statusLine.append(' ', retry);
     return;
   }
 

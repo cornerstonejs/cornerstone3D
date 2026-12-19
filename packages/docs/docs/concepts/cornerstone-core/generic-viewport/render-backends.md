@@ -1,16 +1,16 @@
 ---
 id: render-backends
 title: Render Backends
-summary: How planar Generic Viewports select a render backend, and how extensions register additional backends with registerRenderBackend
+summary: How planar viewports select a render backend, and how extensions register additional backends with registerRenderBackend
 ---
 
 # Render Backends
 
-A render backend is the named rendering implementation a planar Generic
-Viewport mounts data through. Cornerstone ships two concrete backends, `'gpu'`
+A render backend is the named rendering implementation a planar
+viewport mounts data through. Cornerstone ships two concrete backends, `'gpu'`
 (VTK/WebGL) and `'cpu'`, plus the `'auto'` preference that resolves to one of
-them from the capability detection performed at `init()` (WebGL availability,
-texture-format probes, and the deprecated `useCPURendering` flag).
+them from the capability detection performed at `init()` (WebGL availability
+and texture-format probes): `'cpu'` on a device without WebGL.
 
 Backends are addressed by plain wire strings. The `Enums.RenderBackends`
 constants object maps readable names to those strings (`RenderBackends.GPU ===
@@ -30,7 +30,7 @@ The backend used for a mounted dataset is resolved with this precedence:
    GPU otherwise.
 
 `setRenderBackend(backend, reason?)` live-switches all mounted viewports in
-place — viewport ids, mounted data, cameras, presentation state, and tool
+place — viewport ids, mounted data, cameras, the appearance of each display set, and tool
 annotations are preserved; only the render paths are rebuilt. It emits
 `RENDER_BACKEND_CHANGED` on the eventTarget. Cornerstone never switches
 backends on its own: applications listening to degradation events
@@ -39,6 +39,25 @@ after prompting the user.
 
 `getRenderBackend()` returns the configured preference;
 `getEffectiveRenderBackend()` returns the resolved concrete backend.
+
+### WebGL Contexts With The CPU Backend
+
+A planar viewport that draws on the CPU needs no WebGL context. A rendering
+engine made, or a planar viewport mounted, while the backend resolves to
+`'cpu'` makes none: the engine makes its context when a viewport draws
+through WebGL, a 3D viewport at its mount, or a planar viewport when the GPU
+draws one of its display sets (`setRenderBackend('gpu')` or `'auto'`, a
+display set pinned with `renderBackend: 'gpu'`, the restore of a lost
+context). The viewport keeps its `getRenderer()`. `init()` opens one WebGL
+context, which it releases at once, to find out whether the device has
+WebGL, which `'auto'` and the render plan read. With `'auto'` or `'gpu'`, an
+engine has its context from its first planar viewport, also when that
+viewport pins its display sets to the CPU.
+
+`OrientationMarkerTool` and `OrientationControllerTool` draw their marker
+with WebGL, so they show none on a planar viewport that draws on the CPU,
+and make no context for it. Each adds its marker when the viewport draws
+through WebGL, and takes it off when the viewport draws on the CPU again.
 
 ## Registering A Custom Backend
 
@@ -69,12 +88,12 @@ registerRenderBackend({
   name: 'WEBGPU',
   backend: 'myOrg:webgpu',
   renderModes: {
-    image: {
-      id: 'myOrg:webgpuImage',
-      createDefinition: () => new WebGPUImageSlicePath(),
+    frame: {
+      id: 'myOrg:webgpuFrame',
+      createDefinition: () => new WebGPUFramePath(),
     },
-    volume: {
-      id: 'myOrg:webgpuVolume',
+    gpuVolume: {
+      id: 'myOrg:webgpuVolumeSlice',
       createDefinition: () => new WebGPUVolumeSlicePath(),
     },
   },
@@ -87,15 +106,26 @@ The definition carries the semantic wiring the viewport needs today:
 
 - `backend` — the wire id, e.g. `'myOrg:webgpu'`. Prefix custom ids with an
   organization namespace; `'auto'` is reserved.
-- `renderModes` — the render mode the backend resolves to per dataset kind,
+- `renderModes` — the render mode of each code path, one slot each,
   co-locating each mode's wire `id` with the `createDefinition` factory for
   the planar render path definition that implements it (see
-  [Render Paths](./render-paths.md) for what a path implements). The factory
-  is called once per viewport (each planar viewport owns its render path
-  resolver), so it must return a fresh definition instance on every call.
-  `image` is required and its id must differ from `volume`'s; omit `volume`
-  when the backend cannot render volume-backed datasets, in which case
-  selecting it for such a dataset fails with a descriptive error.
+  [Render Paths](./render-paths.md) for what a path implements). The slots
+  name code paths: `frame` (a stack, whose acquired frame is the image) is
+  required; `cpu` (a slice of a volume read on the CPU and drawn as a 2D
+  image) and `gpuVolume` (a slice or a slab cut on the GPU from a 3D texture
+  of the volume) are optional. The render plan says what a layer does in its
+  own words: a layer of the `frame` slot reads `reslice: 'none'`, of the
+  `gpuVolume` slot `reslice: 'texture3d'`, and of the `cpu` slot `'none'`,
+  `'gather'` or `'resample'` by the plane of the view. With both,
+  slice first picks `cpu` for a plain slice and for a slab within
+  `rendering.planar.cpuSlab` (10 mm by default), and `gpuVolume` for a
+  thicker slab; with
+  one, a volume-backed dataset always takes it; with neither, selecting the
+  backend for such a dataset fails with a descriptive error. Each slot needs
+  its own id. The factory is called once per viewport (each planar viewport
+  owns its render path resolver), so it must return a fresh definition
+  instance on every call. A layer drawn by a mode of the backend reads that
+  backend in `backend` of its render plan entry.
 - `surface` — which existing composited canvas the backend's render modes draw
   to, `'vtk'` (default) or `'cpu'`. Custom backends cannot yet register their
   own surface; this is one of the planned extension points noted above.

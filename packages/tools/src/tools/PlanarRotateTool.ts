@@ -1,14 +1,14 @@
 import type { Types } from '@cornerstonejs/core';
-import { BaseVolumeViewport, getEnabledElement } from '@cornerstonejs/core';
-import { mat4, vec3 } from 'gl-matrix';
+import { getEnabledElement } from '@cornerstonejs/core';
+import { vec3 } from 'gl-matrix';
 import { BaseTool } from './base';
 import angleBetweenLines from '../utilities/math/angle/angleBetweenLines';
 import type { PublicToolProps, ToolProps, EventTypes } from '../types';
 import getViewportICamera from '../utilities/getViewportICamera';
 import {
-  applyViewportPresentation,
-  getViewportPresentation,
-} from '../utilities/viewportPresentation';
+  applyViewportFraming,
+  getViewportFraming,
+} from '../utilities/viewportFraming';
 
 /**
  * The PlanarRotateTool is a tool that allows the user to rotate
@@ -90,29 +90,21 @@ class PlanarRotateTool extends BaseTool {
       return;
     }
 
-    if (viewport instanceof BaseVolumeViewport) {
-      const rotAngle = (((angle + 360) % 360) * Math.PI) / 180;
-      const rotMat = mat4.identity(new Float32Array(16));
-      mat4.rotate(rotMat, rotMat, rotAngle, viewPlaneNormal);
-      const rotatedViewUp = vec3.transformMat4(vec3.create(), viewUp, rotMat);
-      viewport.setCamera({ viewUp: rotatedViewUp as Types.Point3 });
-    } else {
-      const presentation = getViewportPresentation(viewport) as
-        | { rotation?: number }
-        | undefined;
+    const framing = getViewportFraming(viewport) as
+      | { rotation?: number }
+      | undefined;
 
-      if (!presentation) {
-        return;
-      }
+    if (!framing) {
+      return;
+    }
 
-      const { rotation = 0 } = presentation;
-      const didApply = applyViewportPresentation(viewport, {
-        rotation: (rotation + angle + 360) % 360,
-      });
+    const { rotation = 0 } = framing;
+    const didApply = applyViewportFraming(viewport, {
+      rotation: (rotation + angle + 360) % 360,
+    });
 
-      if (!didApply) {
-        return;
-      }
+    if (!didApply) {
+      return;
     }
 
     viewport.render();

@@ -2,18 +2,19 @@ import { vec3 } from 'gl-matrix';
 import * as planar from './planar';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
-import type { IStackViewport, Point3 } from '../types';
+import type { Point3 } from '../types';
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
 
 /**
  * Given a point in 3D space and a viewport it returns the index of the closest imageId, it assumes that stack images are sorted according to their sliceLocation
  * @param point - [A, B, C] coordinates of the point in 3D space
- * @param viewport - The StackViewport to search for the closest imageId
+ * @param viewport - The planar viewport in stack mode to search for the closest imageId
  *
  * @returns The imageId index of the closest imageId or null if no imageId is found
  */
 export default function getClosestStackImageIndexForPoint(
   point: Point3,
-  viewport: IStackViewport
+  viewport: PlanarViewport
 ): number | null {
   const minimalDistance = calculateMinimalDistanceForStackViewport(
     point,
@@ -25,7 +26,7 @@ export default function getClosestStackImageIndexForPoint(
 //assumes that imageIds are sorted by slice location
 export function calculateMinimalDistanceForStackViewport(
   point: Point3,
-  viewport: IStackViewport
+  viewport: Pick<PlanarViewport, 'getImageIds' | 'getCurrentImageIdIndex'>
 ): { distance: number; index: number } | null {
   const imageIds = viewport.getImageIds();
   const currentImageIdIndex = viewport.getCurrentImageIdIndex();

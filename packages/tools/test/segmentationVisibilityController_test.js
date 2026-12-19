@@ -1,34 +1,12 @@
-import * as cornerstone3D from '@cornerstonejs/core';
+import { context as csContext } from '../src';
+import { Enums, eventTarget, volumeLoader } from '@cornerstonejs/core';
 import * as testUtils from '../../../utils/test/testUtils';
-import * as csTools3d from '../src/index';
-
-import * as volumeURI_100_100_10_1_1_1_0_SEG_activeInactive from './groundTruth/volumeURI_100_100_10_1_1_1_0_SEG_activeInactive.png';
+import { display, segmentation, Enums as toolsEnums } from '../src/index';
 
 const {
-  cache,
-  RenderingEngine,
-  metaData,
-  volumeLoader,
-  Enums,
-  setVolumesForViewports,
-  eventTarget,
-} = cornerstone3D;
-
-const { registerVolumeLoader, createAndCacheVolume } = volumeLoader;
-const { ViewportType } = Enums;
-
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-  RectangleScissorsTool,
-} = csTools3d;
-
-const { Events } = csToolsEnums;
-
-const { addSegmentationRepresentations, addSegmentations } = segmentation.state;
-
-const { fakeVolumeLoader, fakeMetaDataProvider, compareImages } = testUtils;
+  Events,
+  SegmentationRepresentations: { Labelmap },
+} = toolsEnums;
 
 const renderingEngineId =
   'renderingEngineId-segmentationVisibilityController_test';
@@ -37,156 +15,114 @@ const toolGroupId = 'toolGroupId-segmentationVisibilityController_test';
 const viewportId1 = 'AXIAL';
 
 describe('Segmentation Controller:', () => {
-  let testEnv;
   let renderingEngine;
-  let segToolGroup;
+  let viewport;
 
-  beforeEach(function () {
-    testEnv = testUtils.setupTestEnvironment({
-      renderingEngineId: renderingEngineId,
+  beforeEach(async () => {
+    ({ renderingEngine } = testUtils.setupTestEnvironment({
+      renderingEngineId,
       toolGroupIds: [toolGroupId],
-      tools: [RectangleScissorsTool],
-      toolActivations: {
-        [RectangleScissorsTool.toolName]: {
-          bindings: [{ mouseButton: 1 }],
-        },
-      },
       viewportIds: [viewportId1],
-    });
-
-    renderingEngine = testEnv.renderingEngine;
-    segToolGroup = testEnv.toolGroups[toolGroupId];
-  });
-
-  afterEach(function () {
-    testUtils.cleanupTestEnvironment({
-      renderingEngineId: renderingEngineId,
-      toolGroupIds: [toolGroupId],
-      cleanupDOMElements: true,
-    });
-  });
-
-  xit('should be able to load two segmentations on the toolGroup', function (done) {
-    const element = testUtils.createViewports(renderingEngine, {
-      viewportType: ViewportType.ORTHOGRAPHIC,
+    }));
+    testUtils.createViewports(renderingEngine, {
+      viewportType: Enums.ViewportType.PLANAR,
       orientation: Enums.OrientationAxis.AXIAL,
       viewportId: viewportId1,
     });
-
-    const volumeId = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      id: 'volumeURI',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-    });
-
-    const seg1VolumeID = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      id: 'volumeURIExact',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-      startRow: 20,
-      startColumn: 20,
-      startSlice: 3,
-      endRow: 60,
-      endColumn: 60,
-      endSlice: 6,
-    });
-
-    const seg2VolumeID = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      id: 'seg2VolumeID',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-      startRow: 35,
-      startColumn: 20,
-      startSlice: 2,
-      endRow: 80,
-      endColumn: 60,
-      endSlice: 7,
-    });
-
-    const vp1 = renderingEngine.getViewport(viewportId1);
-
-    const compareImageCallback = () => {
-      const canvas1 = vp1.getCanvas();
-      const image1 = canvas1.toDataURL('image/png');
-
-      compareImages(
-        image1,
-        volumeURI_100_100_10_1_1_1_0_SEG_activeInactive,
-        'volumeURI_100_100_10_1_1_1_0_SEG_activeInactive'
-      ).then(done, done.fail);
-    };
-
-    eventTarget.addEventListener(
-      Events.SEGMENTATION_RENDERED,
-      compareImageCallback
-    );
-
-    try {
-      createAndCacheVolume(seg1VolumeID, { imageIds: [] }).then(() => {
-        createAndCacheVolume(seg2VolumeID, { imageIds: [] }).then(() => {
-          createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-            setVolumesForViewports(
-              renderingEngine,
-              [{ volumeId: volumeId }],
-              [viewportId1]
-            ).then(() => {
-              vp1.render();
-
-              // add two volumes on the segmentation
-              addSegmentations([
-                {
-                  segmentationId: seg1VolumeID,
-                  representation: {
-                    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                    data: {
-                      volumeId: seg1VolumeID,
-                    },
-                  },
-                },
-                {
-                  segmentationId: seg2VolumeID,
-                  representation: {
-                    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                    data: {
-                      volumeId: seg2VolumeID,
-                    },
-                  },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: seg1VolumeID,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-                {
-                  segmentationId: seg2VolumeID,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-            });
-          });
-        });
-      });
-    } catch (e) {
-      done.fail(e);
-    }
+    viewport = renderingEngine.getViewport(viewportId1);
+    const volume = await loadVolume('source');
+    await testUtils.setVolumesOnNextViewport(viewport, [volume.volumeId]);
   });
 
-  // Commented out test can be similarly updated if needed
+  afterEach(() => {
+    testUtils.cleanupTestEnvironment({
+      renderingEngineId,
+      toolGroupIds: [toolGroupId],
+    });
+  });
+
+  function loadVolume(id, exactRegion = {}) {
+    const volumeId = testUtils.encodeVolumeIdInfo({
+      loader: 'fakeVolumeLoader',
+      id,
+      rows: 100,
+      columns: 100,
+      slices: 10,
+      xSpacing: 1,
+      ySpacing: 1,
+      zSpacing: 1,
+      exactRegion,
+    });
+    return volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+  }
+
+  function nextRender() {
+    return new Promise((resolve) =>
+      eventTarget.addEventListenerOnce(Events.SEGMENTATION_RENDERED, resolve)
+    );
+  }
+
+  function pixel(x, y) {
+    const canvas = viewport.getCanvas();
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const context = copy.getContext('2d');
+    context.drawImage(canvas, 0, 0);
+    const scale = canvas.width / canvas.clientWidth;
+    const [cx, cy] = viewport.worldToCanvas([x, y, 4]);
+    return context.getImageData(
+      Math.round(cx * scale),
+      Math.round(cy * scale),
+      1,
+      1
+    ).data;
+  }
+
+  it('shows both labelmaps, then only the active one when the viewport hides inactive segmentations', async () => {
+    const region = {
+      startColumn: 20,
+      endColumn: 60,
+      startSlice: 2,
+      endSlice: 8,
+    };
+    const a = await loadVolume('a', { ...region, startRow: 20, endRow: 60 });
+    const b = await loadVolume('b', { ...region, startRow: 35, endRow: 80 });
+    const view = csContext.forViewport(viewport);
+    const rendered = nextRender();
+    segmentation.addSegmentations(
+      [a, b].map(({ volumeId }) => ({
+        segmentationId: volumeId,
+        representation: { type: Labelmap, data: { volumeId } },
+      }))
+    );
+    expect(view.activeSegmentationId).toBeUndefined();
+    view.configure({ activeSegmentationId: b.volumeId });
+    segmentation
+      .get(a.volumeId)
+      .segment(1)
+      .display.forViewport(viewport)
+      .setStyle({ color: [255, 0, 0, 255] });
+    segmentation
+      .get(b.volumeId)
+      .segment(1)
+      .display.forViewport(viewport)
+      .setStyle({ color: [0, 255, 0, 255] });
+    await rendered;
+    expect(
+      view.list('segmentation').map((item) => item.target.segmentationId)
+    ).toEqual([a.volumeId, b.volumeId]);
+    expect(view.activeSegmentationId).toBe(b.volumeId);
+    const red = pixel(25, 26);
+    const green = pixel(25, 70);
+    expect(red[0] - red[1]).toBeGreaterThan(50);
+    expect(green[1] - green[0]).toBeGreaterThan(50);
+
+    const changed = nextRender();
+    view.configure({ renderInactiveSegmentations: false });
+    await changed;
+    const hidden = pixel(25, 26);
+    expect(hidden[0]).toBe(hidden[1]);
+    expect(pixel(25, 70)).toEqual(green);
+  });
 });

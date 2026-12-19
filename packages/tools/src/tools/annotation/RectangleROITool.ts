@@ -1,22 +1,25 @@
-import { AnnotationTool, measurementTargetFilters } from '../base';
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
 import {
-  getEnabledElement,
-  VolumeViewport,
-  utilities as csUtils,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+  areaValues,
+  intensityValues,
+  present,
+} from '../../stateManagement/annotation/measurementValues';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
+import { AnnotationTool, measurementTargetFilters } from '../base';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement';
+import { addAnnotation, getAnnotations } from '../../stateManagement';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -27,14 +30,14 @@ import {
 } from '../../drawingSvg';
 import { state } from '../../store/state';
 import { ChangeTypes, Events } from '../../enums';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import * as rectangle from '../../utilities/math/rectangle';
 import {
   resetElementCursor,
   hideElementCursor,
 } from '../../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
 import type {
   EventTypes,
@@ -48,7 +51,6 @@ import type {
 import type { RectangleROIAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
-import { viewportSupportsImageSlices } from '../../utilities/viewportCapabilities';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
 import { BasicStatsCalculator } from '../../utilities/math/basic';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
@@ -106,10 +108,21 @@ const { createRectangleShape } = csUtils.voxelSlab;
 class RectangleROITool extends AnnotationTool {
   static toolName = 'RectangleROI';
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const area = areaValues(stats);
+    if (!area) return;
+    const values: ToolMeasurements['RectangleROI'] = present({
+      ...area,
+      ...intensityValues(stats),
+    });
+    return values;
+  }
+
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -192,26 +205,27 @@ class RectangleROITool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 3,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -271,14 +285,14 @@ class RectangleROITool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
@@ -286,7 +300,7 @@ class RectangleROITool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -312,14 +326,14 @@ class RectangleROITool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
@@ -327,7 +341,7 @@ class RectangleROITool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -336,7 +350,7 @@ class RectangleROITool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
     const { data } = annotation;
 
@@ -351,23 +365,17 @@ class RectangleROITool extends AnnotationTool {
 
     resetElementCursor(element);
 
-    this.doneEditMemo();
-
     this.editData = null;
     this.isDrawing = false;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
+    this.doneEditMemo();
   };
 
   _dragCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -378,13 +386,13 @@ class RectangleROITool extends AnnotationTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       newAnnotation,
     } = this.editData;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     const { data } = annotation;
 
     if (movingTextBox) {
@@ -483,7 +491,7 @@ class RectangleROITool extends AnnotationTool {
 
     const enabledElement = getEnabledElement(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (annotation.invalidated) {
       triggerAnnotationModified(
@@ -494,31 +502,6 @@ class RectangleROITool extends AnnotationTool {
     }
   };
 
-  cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateDraw(element);
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
-  };
   /**
    * Add event handlers for the modify event loop, and prevent default event prapogation.
    */
@@ -597,7 +580,7 @@ class RectangleROITool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -617,6 +600,7 @@ class RectangleROITool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -675,34 +659,35 @@ class RectangleROITool extends AnnotationTool {
           enabledElement
         );
 
-        // If the invalidated data is as a result of volumeViewport manipulation
-        // of the tools, we need to invalidate the related stackViewports data if
-        // they are not at the referencedImageId, so that
-        // when scrolling to the related slice in which the tool were manipulated
-        // we re-render the correct tool position. This is due to stackViewport
-        // which doesn't have the full volume at each time, and we are only working
-        // on one slice at a time.
-        if (viewport instanceof VolumeViewport) {
-          const { referencedImageId } = annotation.metadata;
+        // An edit makes stale the statistics that a pane of the same images
+        // computed for the image of the annotation while it showed it: drop
+        // them where a pane holds that image but shows another, so that it
+        // computes them again when it shows it. The statistics of this pane
+        // stay, however it draws.
+        const { referencedImageId } = annotation.metadata;
+        const ownTargetIds = this.getMeasurementTargets(viewport, data);
 
+        if (referencedImageId) {
           // invalidate all the relevant stackViewports if they are not
           // at the referencedImageId
           for (const targetId in data.cachedStats) {
-            if (targetId.startsWith('imageId')) {
-              const viewports = renderingEngine
-                .getViewports()
-                .filter(viewportSupportsImageSlices);
+            if (
+              targetId.startsWith('imageId') &&
+              !ownTargetIds.includes(targetId)
+            ) {
+              const referencedImageURI =
+                csUtils.imageIdToURI(referencedImageId);
+              const viewports = csUtils
+                .getViewportsWithImageURI(referencedImageURI)
+                .filter((vp) => vp.renderingEngineId === renderingEngine.id);
 
               const invalidatedStack = viewports.find((vp) => {
                 // The stack viewport that contains the imageId but is not
                 // showing it currently
-                const referencedImageURI =
-                  csUtils.imageIdToURI(referencedImageId);
-                const hasImageURI = vp.hasImageURI(referencedImageURI);
                 const currentImageURI = csUtils.imageIdToURI(
                   vp.getCurrentImageId()
                 );
-                return hasImageURI && currentImageURI !== referencedImageURI;
+                return currentImageURI !== referencedImageURI;
               });
 
               if (invalidatedStack) {
@@ -720,10 +705,6 @@ class RectangleROITool extends AnnotationTool {
       }
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&
@@ -834,6 +815,7 @@ class RectangleROITool extends AnnotationTool {
 
     const worldHandles = data.handles.points;
     const { cachedStats } = data;
+    const finishPass = startStatsPass(annotation);
 
     // On an actual change (invalidation) drop every cached target so stale
     // volumes are removed and the (fixed frame of reference) key set is
@@ -996,6 +978,8 @@ class RectangleROITool extends AnnotationTool {
       }
     }
 
+    finishPass();
+
     // Aggregate every resolved measurement target so deletion under
     // preventHandleOutsideImage is deterministic across fusion actor order.
     this.isHandleOutsideImage = isHandleOutsideAnyTarget;
@@ -1018,36 +1002,13 @@ class RectangleROITool extends AnnotationTool {
   };
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     points: Types.Point3[],
-    options?: {
-      annotationUID?: string;
-      toolInstance?: RectangleROITool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    }
-  ): RectangleROIAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      instance,
-      viewport,
-    } = this.hydrateBase<RectangleROITool>(
-      RectangleROITool,
-      enabledElement,
-      points,
-      options
-    );
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
-
+    options?: HydrateOptions<RectangleROITool>
+  ): RectangleROIAnnotation | undefined => {
+    const base = this.hydrateBase(RectangleROITool, pane, points, options);
+    if (!base) return;
+    const { metadata, viewport, placement } = base;
     const annotation = {
       annotationUID: options?.annotationUID || csUtils.uuidv4(),
       data: {
@@ -1063,18 +1024,11 @@ class RectangleROITool extends AnnotationTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata,
     };
-
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as RectangleROIAnnotation;
   };
 }
 

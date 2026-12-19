@@ -1,12 +1,8 @@
 import { BaseTool } from './base';
-import {
-  getEnabledElement,
-  VolumeViewport,
-  cache,
-  utilities,
-} from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import { getEnabledElement, cache, utilities } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { EventTypes } from '../types';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 
 // Todo: should move to configuration
 const DEFAULT_MULTIPLIER = 4;
@@ -39,12 +35,7 @@ class WindowLevelTool extends BaseTool {
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
-    let volumeId,
-      lower,
-      upper,
-      modality,
-      newRange,
-      viewportsContainingVolumeUID;
+    let modality, newRange;
     let isPreScaled = false;
 
     const properties = getViewportVOIProperties(viewport);
@@ -53,29 +44,15 @@ class WindowLevelTool extends BaseTool {
       throw new Error('Viewport is not a valid type');
     }
 
-    if (viewport instanceof VolumeViewport) {
-      volumeId = viewport.getVolumeId();
-
-      viewportsContainingVolumeUID =
-        utilities.getViewportsWithVolumeId(volumeId);
-      ({ lower, upper } = properties.voiRange);
-      if (!cache.getVolume(volumeId)) {
-        throw new Error('Volume not found ' + volumeId);
-      }
-    } else if (properties.voiRange) {
-      ({ lower, upper } = properties.voiRange);
-    } else {
-      throw new Error('Viewport is not a valid type');
-    }
+    const { lower, upper } = properties.voiRange;
 
     // Resolve modality + pre-scaled state through the single family-aware
-    // descriptor instead of re-deriving them inline. The native ("next")
-    // viewport exposes neither the StackViewport `.modality`/`.preScale` surface
-    // nor the VolumeViewport `.setVolumes` API; the descriptor reads each family
+    // descriptor instead of re-deriving them inline. A viewport has no
+    // `.modality` or `.preScale` of its own; the descriptor reads each family
     // from its own source of truth so a prescaled PT viewport still takes the
     // gentle fixed-width PT path (5/clientHeight) instead of the aggressive
-    // dynamic-range multiplier. `volumeId` is undefined for the stack/next
-    // branch, where the descriptor falls back to the bound default actor.
+    // dynamic-range multiplier.
+    const volumeId = getVolumeIdOnDisplay(viewport);
     const descriptor = utilities.getScalingDescriptor(viewport, volumeId);
     modality = descriptor?.modality;
     isPreScaled = !!descriptor?.isPreScaled;
@@ -102,7 +79,7 @@ class WindowLevelTool extends BaseTool {
         volumeId,
         lower,
         upper,
-        voiLutFunction: properties.VOILUTFunction,
+        voiLutFunction: properties.voiLUTFunction,
       });
     }
 
@@ -116,15 +93,6 @@ class WindowLevelTool extends BaseTool {
     });
 
     viewport.render();
-
-    if (viewport instanceof VolumeViewport) {
-      viewportsContainingVolumeUID.forEach((vp) => {
-        if (viewport !== vp) {
-          vp.render();
-        }
-      });
-      return;
-    }
   }
 
   getPTScaledNewRange({
@@ -198,25 +166,27 @@ class WindowLevelTool extends BaseTool {
       const { voxelManager } = viewport.getImageData();
 
       const middleSlicePixelData = voxelManager.getMiddleSliceData();
-      const calculatedDynamicRange: [number, number] =
-        middleSlicePixelData.reduce(
-          (acc, pixel) => {
-            return [Math.min(acc[0], pixel), Math.max(acc[1], pixel)];
-          },
-          [Infinity, -Infinity]
-        );
+      let minimum = Infinity;
+      let maximum = -Infinity;
+      for (const value of middleSlicePixelData) {
+        minimum = Math.min(minimum, value);
+        maximum = Math.max(maximum, value);
+      }
 
       const BitsStored = imageVolume?.metadata?.BitsStored;
       const metadataDynamicRange = BitsStored ? 2 ** BitsStored : Infinity;
-      const calculatedRange =
-        calculatedDynamicRange[1] - calculatedDynamicRange[0];
+      const calculatedRange = maximum - minimum;
       // Burned in Pixels often use pixel values above the BitsStored.
       // This results in a multiplier which is way higher than what you would
       // want in practice. Thus we take the min between the metadata dynamic
       // range upper value and actual middle slice dynamic range.
       imageDynamicRange = !Number.isFinite(calculatedRange)
         ? metadataDynamicRange
-        : Math.min(calculatedRange, metadataDynamicRange);
+        : imageVolume?.metadata?.Modality === PT
+          ? // PET counts after rescale can be orders of magnitude larger
+            // than the stored integer range. SUV uses its own drag scale.
+            calculatedRange
+          : Math.min(calculatedRange, metadataDynamicRange);
     } else {
       imageDynamicRange = this._getImageDynamicRangeFromViewport(viewport);
     }
@@ -321,49 +291,55 @@ class WindowLevelTool extends BaseTool {
 WindowLevelTool.toolName = 'WindowLevel';
 export default WindowLevelTool;
 
-type ViewportVOIProperties = {
-  voiRange?: Types.VOIRange;
-  VOILUTFunction?: unknown;
-};
-
-type ViewportWithLegacyVOIProperties = {
-  getProperties?: () => ViewportVOIProperties;
-  setProperties?: (props: ViewportVOIProperties) => void;
-};
-
-type ViewportWithDataPresentation = {
-  getSourceDataId?: () => string | undefined;
-  getDisplaySetPresentation?: (
-    dataId: string
-  ) => ViewportVOIProperties | undefined;
-  setDisplaySetPresentation?: (
-    dataId: string,
-    props: Partial<ViewportVOIProperties>
-  ) => void;
-  getDefaultVOIRange?: (dataId?: string) => Types.VOIRange | undefined;
-};
-
-function getViewportVOIProperties(viewport): ViewportVOIProperties | undefined {
-  const legacyViewport = viewport as ViewportWithLegacyVOIProperties;
-
-  if (typeof legacyViewport.getProperties === 'function') {
-    return legacyViewport.getProperties();
+/**
+ * The volume on display of a planar viewport in volume mode, which the drag
+ * takes its multiplier from (the range of the middle slice of the volume),
+ * as the 5.x tool read `getVolumeId()` of a legacy volume viewport.
+ * Undefined in stack mode and for the other families: their multiplier
+ * comes from the range of their image data, as on 5.x.
+ */
+function getVolumeIdOnDisplay(viewport: Types.IViewport): string | undefined {
+  if (
+    !utilities.viewportSupportsDisplaySetAppearance(viewport) ||
+    getViewportDrawing(viewport) !== 'volume'
+  ) {
+    return;
   }
 
-  const target = getDataPresentationTarget(viewport);
+  return (viewport as PlanarViewport).getVolumeId();
+}
+
+type ViewportVOIProperties = {
+  voiRange?: Types.VOIRange;
+  voiLUTFunction?: unknown;
+};
+
+type ViewportWithAppearance = {
+  getSourceDisplaySetId?: () => string | undefined;
+  getEffectiveDisplaySetAppearance?: (
+    displaySetId: string
+  ) => ViewportVOIProperties | undefined;
+  setDisplaySetAppearance?: (
+    displaySetId: string,
+    props: Partial<ViewportVOIProperties>
+  ) => void;
+};
+
+/**
+ * The window that the tool starts from: the one on display, the default
+ * window of the image included.
+ */
+function getViewportVOIProperties(viewport): ViewportVOIProperties | undefined {
+  const target = getAppearanceTarget(viewport);
 
   if (!target) {
     return;
   }
 
-  const dataPresentation = target.viewport.getDisplaySetPresentation?.(
-    target.dataId
-  );
-  const defaultVOIRange = target.viewport.getDefaultVOIRange?.(target.dataId);
-
   return {
-    ...(dataPresentation || {}),
-    voiRange: dataPresentation?.voiRange ?? defaultVOIRange,
+    ...(target.viewport.getEffectiveDisplaySetAppearance?.(
+      target.displaySetId
+    ) ?? {}),
   };
 }
 
@@ -371,41 +347,34 @@ function setViewportVOIProperties(
   viewport,
   props: ViewportVOIProperties
 ): void {
-  const legacyViewport = viewport as ViewportWithLegacyVOIProperties;
-
-  if (typeof legacyViewport.setProperties === 'function') {
-    legacyViewport.setProperties(props);
-    return;
-  }
-
-  const target = getDataPresentationTarget(viewport);
+  const target = getAppearanceTarget(viewport);
 
   if (!target) {
     return;
   }
 
-  target.viewport.setDisplaySetPresentation?.(target.dataId, props);
+  target.viewport.setDisplaySetAppearance?.(target.displaySetId, props);
 }
 
-function getDataPresentationTarget(viewport):
+function getAppearanceTarget(viewport):
   | {
-      viewport: ViewportWithDataPresentation;
-      dataId: string;
+      viewport: ViewportWithAppearance;
+      displaySetId: string;
     }
   | undefined {
-  const genericViewport = viewport as ViewportWithDataPresentation;
-  const dataId = genericViewport.getSourceDataId?.();
+  const appearanceViewport = viewport as ViewportWithAppearance;
+  const displaySetId = appearanceViewport.getSourceDisplaySetId?.();
 
   if (
-    !dataId ||
-    typeof genericViewport.getDisplaySetPresentation !== 'function' ||
-    typeof genericViewport.setDisplaySetPresentation !== 'function'
+    !displaySetId ||
+    typeof appearanceViewport.getEffectiveDisplaySetAppearance !== 'function' ||
+    typeof appearanceViewport.setDisplaySetAppearance !== 'function'
   ) {
     return;
   }
 
   return {
-    viewport: genericViewport,
-    dataId,
+    viewport: appearanceViewport,
+    displaySetId,
   };
 }

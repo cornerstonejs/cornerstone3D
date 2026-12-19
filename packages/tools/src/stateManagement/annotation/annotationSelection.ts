@@ -1,7 +1,8 @@
+import { outsideBatch } from '../batchScope';
 import { eventTarget, triggerEvent } from '@cornerstonejs/core';
 import { Events } from '../../enums';
 import type { AnnotationSelectionChangeEventDetail } from '../../types/EventTypes';
-import { getAnnotation } from './annotationState';
+import { getAnnotation } from './annotationIndex';
 
 /*
  * Constants
@@ -49,6 +50,7 @@ function selectAnnotation(
   annotationUID: string,
   preserveSelected = false
 ): void {
+  outsideBatch();
   const detail = makeEventDetail();
   if (!preserveSelected) {
     clearSelectionSet(selectedAnnotationUIDs, detail);
@@ -70,24 +72,14 @@ function selectAnnotation(
   publish(detail, selectedAnnotationUIDs);
 }
 
-/**
- * Deselect one or all annotations.
- *
- * @param annotationUID - If an annotation is provided that instance will be removed from
- * the internal selection set. If none is given, ALL selections will be cleared.
- */
-function deselectAnnotation(annotationUID?: string): void {
+/** Deselect one annotation or a group with a single selection event.
+ * Omitting the target clears the selection. */
+function deselectAnnotation(target?: string | readonly string[]): void {
+  outsideBatch();
   const detail = makeEventDetail();
-  if (annotationUID) {
-    if (selectedAnnotationUIDs.delete(annotationUID)) {
-      detail.removed.push(annotationUID);
-      const annotation = getAnnotation(annotationUID);
-      annotation.isSelected = false;
-    }
-  } else {
-    clearSelectionSet(selectedAnnotationUIDs, detail);
-  }
-
+  const ids =
+    typeof target === 'string' ? [target] : (target ?? selectedAnnotationUIDs);
+  clearSelectionSet(ids, detail);
   publish(detail, selectedAnnotationUIDs);
 }
 
@@ -142,19 +134,15 @@ function makeEventDetail(): AnnotationSelectionChangeEventDetail {
 }
 
 function clearSelectionSet(
-  selectionSet: Set<string>,
+  ids: Iterable<string>,
   detail: AnnotationSelectionChangeEventDetail
 ): void {
-  selectionSet.forEach((value) => {
-    if (selectionSet.delete(value)) {
-      detail.removed.push(value);
-      const annotation = getAnnotation(value);
-
-      if (annotation) {
-        annotation.isSelected = false;
-      }
-    }
-  });
+  for (const id of ids) {
+    if (!selectedAnnotationUIDs.delete(id)) continue;
+    detail.removed.push(id);
+    const annotation = getAnnotation(id);
+    if (annotation) annotation.isSelected = false;
+  }
 }
 
 function publish(

@@ -1,21 +1,23 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setPetTransferFunctionForVolumeActor,
-  setCtTransferFunctionForVolumeActor,
   addDropdownToToolbar,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 const {
@@ -44,7 +46,7 @@ const { ViewportType, BlendModes } = Enums;
 const { createCameraPositionSynchronizer, createVOISynchronizer } =
   synchronizers;
 
-let renderingEngine;
+let renderingEngine: RenderingEngine;
 const wadoRsRoot = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
 const StudyInstanceUID =
   '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463';
@@ -54,6 +56,15 @@ const ctVolumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`; // VolumeId with loader id + volume id
 const ptVolumeName = 'PT_VOLUME_ID';
 const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
+const ctDisplaySetId = 'PET_CT_CT_DISPLAY_SET_ID';
+const ptDisplaySetId = 'PET_CT_PT_DISPLAY_SET_ID';
+
+/**
+ * The blend mode of the MIP slab that the square handles of the crosshairs
+ * set on the CT and the PT. The crosshairs set the slab thickness and not the
+ * blend mode, so the example sets it on the display sets of the slices.
+ */
+const slabBlendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
 const ctToolGroupId = 'CT_TOOLGROUP_ID';
 const ptToolGroupId = 'PT_TOOLGROUP_ID';
 const fusionToolGroupId = 'FUSION_TOOLGROUP_ID';
@@ -164,7 +175,7 @@ const resizeObserver = new ResizeObserver(() => {
   renderingEngine = getRenderingEngine(renderingEngineId);
 
   if (renderingEngine) {
-    renderingEngine.resize(true, false);
+    renderingEngine.resize(true);
   }
 });
 
@@ -497,6 +508,13 @@ function setUpToolGroups() {
   mipToolGroup.addViewport(viewportIds.PETMIP.CORONAL, renderingEngineId);
 }
 
+/**
+ * Puts the panes of each orientation in a camera position synchronizer and
+ * the panes of each volume in a VOI synchronizer, after the viewports are
+ * enabled and before they show their display sets: a pane that joins its
+ * camera position group at its mount takes the parallel scale and the world
+ * point at the centre of the group.
+ */
 function setUpSynchronizers() {
   axialCameraPositionSynchronizer = createCameraPositionSynchronizer(
     axialCameraSynchronizerId
@@ -616,7 +634,7 @@ async function setUpDisplay() {
   const viewportInputArray = [
     {
       viewportId: viewportIds.CT.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -624,7 +642,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.CT.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -632,7 +650,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.CT.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -640,7 +658,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.PT.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -649,7 +667,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.PT.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -658,7 +676,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.PT.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -667,7 +685,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.FUSION.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -675,7 +693,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.FUSION.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -683,7 +701,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.FUSION.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -691,7 +709,7 @@ async function setUpDisplay() {
     },
     {
       viewportId: viewportIds.PETMIP.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element_mip,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -701,44 +719,43 @@ async function setUpDisplay() {
   ];
 
   renderingEngine.setViewports(viewportInputArray);
+  setUpToolGroups();
+  setUpSynchronizers();
 
   // Set the volumes to load
   ptVolume.load();
   ctVolume.load();
 
-  // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
+  // Set the display sets on the viewports
+  await showDisplaySets(
     [
       {
-        volumeId: ctVolumeId,
-        callback: setCtTransferFunctionForVolumeActor,
+        displaySetId: ctDisplaySetId,
+        presentation: { ...ctPresentation(), blendMode: slabBlendMode },
       },
     ],
     [viewportIds.CT.AXIAL, viewportIds.CT.SAGITTAL, viewportIds.CT.CORONAL]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: ptVolumeId,
-        callback: setPetTransferFunctionForVolumeActor,
+        displaySetId: ptDisplaySetId,
+        presentation: { ...petPresentation(), blendMode: slabBlendMode },
       },
     ],
     [viewportIds.PT.AXIAL, viewportIds.PT.SAGITTAL, viewportIds.PT.CORONAL]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: ctVolumeId,
-        callback: setCtTransferFunctionForVolumeActor,
+        displaySetId: ctDisplaySetId,
+        presentation: { ...ctPresentation(), blendMode: slabBlendMode },
       },
       {
-        volumeId: ptVolumeId,
-        callback: setPetColorMapTransferFunctionForVolumeActor,
+        displaySetId: ptDisplaySetId,
+        presentation: petColorMapPresentation(),
       },
     ],
     [
@@ -758,14 +775,15 @@ async function setUpDisplay() {
       ptVolumeDimensions[2] * ptVolumeDimensions[2]
   );
 
-  setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: ptVolumeId,
-        callback: setPetTransferFunctionForVolumeActor,
-        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-        slabThickness,
+        displaySetId: ptDisplaySetId,
+        presentation: {
+          ...petPresentation(),
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          slabThickness,
+        },
       },
     ],
     [viewportIds.PETMIP.CORONAL]
@@ -790,7 +808,7 @@ addButtonToToolbar({
       },
     };
     const volume3dToolGroup = mipToolGroup;
-    toggleVolume(viewportInput);
+    await toggleVolume(viewportInput);
     setupVolume3dSynchronizer(viewportInput);
     setUpVolume3dToolGroup(volume3dToolGroup);
 
@@ -798,30 +816,25 @@ addButtonToToolbar({
   },
 });
 
-function toggleVolume(viewportInput) {
+/**
+ * Shows the PET in the MIP place as a volume rendering of its maximum
+ * intensity. A 3D viewport draws the whole volume, so it takes no slab.
+ */
+async function toggleVolume(viewportInput) {
   renderingEngine.enableElement(viewportInput);
 
-  const viewport = <Types.IVolumeViewport>(
-    renderingEngine.getViewport(viewportIds.PETMIP.CORONAL)
+  await showDisplaySets(
+    [
+      {
+        displaySetId: ptDisplaySetId,
+        presentation: {
+          ...petPresentation(),
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        },
+      },
+    ],
+    [viewportIds.PETMIP.CORONAL]
   );
-
-  const ptVolumeDimensions = ptVolume.dimensions;
-
-  // Only make the MIP as large as it needs to be.
-  const slabThickness = Math.sqrt(
-    ptVolumeDimensions[0] * ptVolumeDimensions[0] +
-      ptVolumeDimensions[1] * ptVolumeDimensions[1] +
-      ptVolumeDimensions[2] * ptVolumeDimensions[2]
-  );
-
-  viewport.setVolumes([
-    {
-      volumeId: ptVolumeId,
-      callback: setPetTransferFunctionForVolumeActor,
-      slabThickness: slabThickness,
-      blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-    },
-  ]);
 }
 function setupVolume3dSynchronizer(viewportInput) {
   ptVoiSynchronizer.addTarget({
@@ -849,30 +862,38 @@ function setUpVolume3dToolGroup(toolGroup) {
   });
   toolGroup.addViewport(viewportIds.PETMIP.CORONAL, renderingEngineId);
 }
-function initializeCameraSync(renderingEngine) {
+function initializeCameraSync(renderingEngine: RenderingEngine) {
   // The fusion scene is the target as it is scaled to both volumes.
   // TODO -> We should have a more generic way to do this,
   // So that when all data is added we can synchronize zoom/position before interaction.
 
-  const axialCtViewport = renderingEngine.getViewport(viewportIds.CT.AXIAL);
-  const sagittalCtViewport = renderingEngine.getViewport(
+  const axialCtViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds.CT.AXIAL
+  );
+  const sagittalCtViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds.CT.SAGITTAL
   );
-  const coronalCtViewport = renderingEngine.getViewport(viewportIds.CT.CORONAL);
+  const coronalCtViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds.CT.CORONAL
+  );
 
-  const axialPtViewport = renderingEngine.getViewport(viewportIds.PT.AXIAL);
-  const sagittalPtViewport = renderingEngine.getViewport(
+  const axialPtViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds.PT.AXIAL
+  );
+  const sagittalPtViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds.PT.SAGITTAL
   );
-  const coronalPtViewport = renderingEngine.getViewport(viewportIds.PT.CORONAL);
+  const coronalPtViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds.PT.CORONAL
+  );
 
-  const axialFusionViewport = renderingEngine.getViewport(
+  const axialFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds.FUSION.AXIAL
   );
-  const sagittalFusionViewport = renderingEngine.getViewport(
+  const sagittalFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds.FUSION.SAGITTAL
   );
-  const coronalFusionViewport = renderingEngine.getViewport(
+  const coronalFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds.FUSION.CORONAL
   );
 
@@ -888,13 +909,50 @@ function initializeCameraSync(renderingEngine) {
   renderingEngine.render();
 }
 
-function initCameraSynchronization(sViewport, tViewport) {
-  // Initialise the sync as they viewports will have
-  // Different initial zoom levels for viewports of different sizes.
+/**
+ * Puts the target viewport at the position of the source viewport along the
+ * normal: the target volume takes the point at the centre of the source and
+ * draws its slice nearest to it, as the camera position synchronizer moves
+ * the panes of its group, so a target of coarse slices does not move the
+ * panes of fine slices to the centre of its own slice. The synchronizer gives
+ * the panes of its group one parallel scale and one world point at the
+ * centre of the canvas, also to a pane that joins the group at its mount, and
+ * moves no pane along its normal for a zoom, a pan or a resize; the slice
+ * that a pane opens on is the application's to choose.
+ */
+function initCameraSynchronization(
+  sViewport: PlanarViewport,
+  tViewport: PlanarViewport
+) {
+  const point = sViewport.getResolvedView()?.toICamera().focalPoint;
 
-  const camera = sViewport.getCamera();
+  if (point) {
+    tViewport.setViewState({
+      slice: { kind: 'volumePoint', sliceWorldPoint: point },
+    });
+  }
+}
 
-  tViewport.setCamera(camera);
+/**
+ * Shows display sets in each of the viewports, the first as the source, and
+ * sets the presentation of each.
+ */
+async function showDisplaySets(
+  entries: Array<{ displaySetId: string; presentation: object }>,
+  targetViewportIds: string[]
+) {
+  await Promise.all(
+    targetViewportIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<Types.IViewport>(viewportId);
+
+      await viewport.setDisplaySets(
+        ...entries.map(({ displaySetId }) => ({ displaySetId }))
+      );
+      entries.forEach(({ displaySetId, presentation }) => {
+        viewport.setDisplaySetAppearance(displaySetId, presentation);
+      });
+    })
+  );
 }
 
 /**
@@ -920,12 +978,17 @@ async function run() {
     imageIds: ptImageIds,
   });
 
+  displaySetRegistry.add(ctDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
+  });
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds: ptImageIds,
+    volumeId: ptVolumeId,
+  });
+
   // Display needs to be set up first so that we have viewport to reference for tools and synchronizers.
   await setUpDisplay();
-
-  // Tools and synchronizers can be set up in any order.
-  setUpToolGroups();
-  setUpSynchronizers();
 }
 
 run();

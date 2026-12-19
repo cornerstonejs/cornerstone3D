@@ -94,6 +94,21 @@ describe('RectangleROIStartEndThresholdTool projection points', () => {
     expect(getSliceCoordinates(annotation)).toEqual([10, 12, 14, 16, 18, 20]);
   });
 
+  it('bounds multiple selections with three coordinate pairs on the target grid', () => {
+    const box = (first, last) => ({
+      data: { handles: { points: [first, last] } },
+    });
+    const bounds = getBoundsIJKFromRectangleAnnotations(
+      [box([10, 4, 12], [13, 15, 12]), box([3, 10, 24], [12, 21, 24])],
+      { ...imageVolume, dimensions: [30, 30, imageIds.length] }
+    );
+    expect(bounds).toEqual([
+      [3, 13],
+      [4, 21],
+      [6, 12],
+    ]);
+  });
+
   it('includes the end slice in the threshold bounds', () => {
     // rectangleROIThresholdVolumeByRange (TMTV) thresholds inside these bounds.
     const annotation = createAnnotation(10, 20);

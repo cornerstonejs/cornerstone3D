@@ -8,79 +8,30 @@ summary: Feature that prevents modification of specified segments, protecting co
 
 ![](../../../assets/segment-locking.png)
 
-You can lock specific segments in a segmentation to prevent them from being modified by any tools.
+Use the same commands for measurements, segmentations and segments.
+A lock button changes the user lock. It affects every pane and participates
+in undo. Use `setReadOnly` for a restriction controlled by the application.
 
-For example, consider the following image with an overlaid labelmap:
+```ts
+import { context, segmentation, setReadOnly } from '@cornerstonejs/tools';
 
-- Left image: shows `segment index 1`
-- Middle image: shows the result when `segment index 2` is drawn on top of `segment index 1`
-- Right image: shows the result when `segment index 1` is locked and `segment index 2` is drawn on top of `segment index 1`
+const target = { segmentationId, segmentIndex };
+const view = context.forViewport(viewport);
+const segment = segmentation.get(segmentationId)?.segment(segmentIndex);
+segment?.lock();
+console.log(view.inspect(target)?.locked);
+segment?.unlock();
 
-As shown in the locked scenario (right image), when segment index 1 is locked, it cannot be modified by new drawings.
-
-![segment-locking-example]
-
-## API
-
-The locking API has been updated in version 2.x to provide clearer method names and functionality:
-
-```js
-import { segmentation } from '@cornerstonejs/tools';
-
-// Lock/unlock a segment index in a segmentation
-segmentation.locking.setSegmentIndexLocked(
-  segmentationId,
-  segmentIndex,
-  locked
-);
-
-// Get all locked segment indices for a segmentation
-const lockedIndices =
-  segmentation.locking.getLockedSegmentIndices(segmentationId);
-
-// Check if a segment index is locked
-const isLocked = segmentation.locking.isSegmentIndexLocked(
-  segmentationId,
-  segmentIndex
-);
+setReadOnly({ segmentationId }, true);
+const result = view.check('paint', target);
+if (!result.allowed) console.log(result.reason); // readOnly
+setReadOnly({ segmentationId }, false);
 ```
 
-### Example Usage
-
-```js
-// Lock segment 1 in a segmentation
-segmentation.locking.setSegmentIndexLocked('segmentation1', 1, true);
-
-// Check if segment 1 is locked
-const isLocked = segmentation.locking.isSegmentIndexLocked('segmentation1', 1);
-console.log(`Segment 1 is ${isLocked ? 'locked' : 'unlocked'}`);
-
-// Get all locked segments
-const lockedIndices =
-  segmentation.locking.getLockedSegmentIndices('segmentation1');
-console.log('Locked segment indices:', lockedIndices);
-
-// Unlock segment 1
-segmentation.locking.setSegmentIndexLocked('segmentation1', 1, false);
-```
-
-### Key Changes in Version 2.x
-
-1. Renamed `getLockedSegments` to `getLockedSegmentIndices` for clarity
-2. The locked state is now stored in the segment data structure:
-
-```js
-{
-  segments: {
-    [segmentIndex]: {
-      locked: boolean,
-      // other segment properties...
-    }
-  }
-}
-```
-
-Note that the locking state applies to the segmentation as a whole, not to specific representations or viewports. If a segment is locked, it will be locked across all viewports and representations.
+A protected segmentation protects its segments and their contours.
+Removing a read-only restriction keeps the user's own locks. To prevent
+gestures only in one pane, use `view.configure({ editing: false })`.
+See [editing and undo](../../../migration-guides/6x/for-agents/6-display-layer.md#keep-editing-simple).
 
 ## Locked segments stop the brush
 
@@ -130,7 +81,7 @@ const labelmapId = segmentation.helpers.moveSegmentToPrivateLabelmap(
 ```
 
 - The function moves the voxels and the binding of the segment to a new layer,
-  and returns the id of that layer.
+  and returns the ID of that layer. A refused move returns `undefined`.
 - If the segment is already the only segment on its layer, the segment stays on
   that layer.
 - With `recordHistory: true`, the move is one undo step. Undo puts the segment

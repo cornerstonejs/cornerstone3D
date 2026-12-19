@@ -6,7 +6,6 @@ export {
 } from './normalizeLabelmapSegmentationData';
 export type { LabelmapSegmentationWithState } from './normalizeLabelmapSegmentationData';
 export {
-  getConstructorNameForLabelmap,
   getLabelmap,
   getLabelmapDataById,
   getLabelmapForImageId,
@@ -23,11 +22,12 @@ export { hasMultipleLabelmapImagesPerReferencedImageId } from './labelmapImageId
 export {
   getReferencedImageIdToCurrentImageIdMap,
   syncLegacyLabelmapData,
-} from './labelmapLegacyAdapter';
+} from './labelmapPrimaryLayerFields';
 export {
   getLabelmapForSegment,
   getLabelToSegmentIndex,
   getLabelValueForSegment,
+  bindingForEdit,
   getSegmentBinding,
   getSegmentIndexForLabelValue,
   getSegmentsOnLabelmap,

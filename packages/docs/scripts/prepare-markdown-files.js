@@ -50,6 +50,17 @@ async function prepareMarkdownFiles() {
   // Create the base output directory
   createDirectoryIfNotExists(outputDir);
 
+  // Raw guides use relative links to their diagrams. The rendered site
+  // bundles these separately, so keep the originals beside the Markdown.
+  const diagrams = await glob('migration-guides/**/diagrams/*.svg', {
+    cwd: baseDocsDir,
+  });
+  for (const relativePath of diagrams) {
+    const target = path.join(outputDir, relativePath);
+    createDirectoryIfNotExists(path.dirname(target));
+    fs.copyFileSync(path.join(baseDocsDir, relativePath), target);
+  }
+
   // Find all markdown files in the docs directory
   const markdownFiles = await glob(`${baseDocsDir}/**/*.md`, {
     ignore: [`${baseDocsDir}/api/**/*.md`, `${baseDocsDir}/assets/**/*.md`],

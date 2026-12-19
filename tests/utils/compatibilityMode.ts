@@ -1,15 +1,74 @@
 import { expect, type Page } from '@playwright/test';
 
-function shouldForceGenericViewport(): boolean {
-  return process.env.PLAYWRIGHT_FORCE_COMPAT === 'true';
-}
-
 function shouldForceCpuRendering(): boolean {
   return process.env.PLAYWRIGHT_FORCE_CPU_RENDERING === 'true';
 }
 
 export function isCompatibilityMode(): boolean {
-  return shouldForceGenericViewport() || shouldForceCpuRendering();
+  return shouldForceCpuRendering();
+}
+
+const pagesWatchedForErrors = new WeakSet<Page>();
+
+/**
+ * Under `--cpu`, makes the running test fail on every uncaught error of the
+ * page. An error of the CPU path can leave a picture without a layer and
+ * nothing else, so a page error is a failure of its own. A page is watched
+ * once, however often an example is visited on it.
+ */
+export function failOnPageErrors(page: Page, title?: string): void {
+  if (!isCompatibilityMode() || pagesWatchedForErrors.has(page)) {
+    return;
+  }
+
+  pagesWatchedForErrors.add(page);
+  page.on('pageerror', (error) => {
+    expect
+      .soft(
+        `${error.name}: ${error.message}`,
+        `${title ?? 'example'} should run without a page error under --cpu`
+      )
+      .toBeUndefined();
+  });
+}
+
+/**
+ * Under `--cpu`, checks that every layer of the render plan of every planar
+ * viewport of the page draws on the CPU. The runtime check proves the pin of
+ * the backend; this proves that each layer took it. A viewport without a
+ * render plan (3D, video) is not planar and is not checked.
+ */
+export async function expectPlanarLayersDrawOnCpu(
+  page: Page,
+  title?: string
+): Promise<void> {
+  if (!isCompatibilityMode()) {
+    return;
+  }
+
+  const layersNotOnCpu = await page.evaluate(() => {
+    const { cornerstone } = window;
+    const viewports = (cornerstone?.getRenderingEngines?.() ?? []).flatMap(
+      (renderingEngine) => renderingEngine.getViewports()
+    );
+
+    return viewports.flatMap((viewport) =>
+      (viewport instanceof cornerstone.PlanarViewport
+        ? viewport.getRenderPlan()
+        : []
+      )
+        .filter((layer) => layer.draw !== 'canvas')
+        .map(
+          (layer) =>
+            `${viewport.id}/${layer.displaySetId}: ${layer.draw} (${layer.reason})`
+        )
+    );
+  });
+
+  expect(
+    layersNotOnCpu,
+    `${title ?? 'example'} should draw every planar layer on the CPU`
+  ).toEqual([]);
 }
 
 export async function validateCompatibilityRuntime(
@@ -22,34 +81,22 @@ export async function validateCompatibilityRuntime(
 
   const runtime = await page.evaluate(() => {
     const searchParams = new URLSearchParams(window.location.search);
-    const cornerstone = (window as typeof window & {
-      cornerstone?: {
-        getShouldUseCPURendering?: () => boolean;
-        getUseGenericViewport?: () => boolean;
-        getEffectiveRenderBackend?: () => string;
-      };
-    }).cornerstone;
+    const cornerstone = (
+      window as typeof window & {
+        cornerstone?: {
+          getRenderBackend?: () => string;
+          getEffectiveRenderBackend?: () => string;
+        };
+      }
+    ).cornerstone;
 
     return {
       url: window.location.href,
-      typeParam: searchParams.get('type'),
       cpuParam: searchParams.get('cpu'),
-      useGenericViewport: cornerstone?.getUseGenericViewport?.(),
-      useCPURendering: cornerstone?.getShouldUseCPURendering?.(),
+      renderBackend: cornerstone?.getRenderBackend?.(),
       effectiveRenderBackend: cornerstone?.getEffectiveRenderBackend?.(),
     };
   });
-
-  if (shouldForceGenericViewport()) {
-    expect(
-      runtime.typeParam,
-      `${title ?? 'example'} should be opened with ?type=next`
-    ).toBe('next');
-    expect(
-      runtime.useGenericViewport,
-      `${title ?? 'example'} should enable GenericViewport compatibility`
-    ).toBe(true);
-  }
 
   if (shouldForceCpuRendering()) {
     expect(
@@ -57,9 +104,9 @@ export async function validateCompatibilityRuntime(
       `${title ?? 'example'} should be opened with ?cpu=1`
     ).toBe('1');
     expect(
-      runtime.useCPURendering,
-      `${title ?? 'example'} should enable CPU rendering`
-    ).toBe(true);
+      runtime.renderBackend,
+      `${title ?? 'example'} should pin the cpu render backend`
+    ).toBe('cpu');
     expect(
       runtime.effectiveRenderBackend,
       `${title ?? 'example'} should resolve the cpu render backend`

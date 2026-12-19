@@ -12,7 +12,6 @@ import eventTarget from '../src/eventTarget';
 import Events from '../src/enums/Events';
 import ImageQualityStatus from '../src/enums/ImageQualityStatus';
 import VoxelReductions from '../src/enums/VoxelReductions';
-import VoxelStatistics from '../src/enums/VoxelStatistics';
 import ViewportType from '../src/enums/ViewportType';
 import {
   attachFidelityIndicator,
@@ -21,14 +20,12 @@ import {
   isLabelmapActorEntry,
   maybeAttachFidelityIndicator,
 } from '../src/RenderingEngine/helpers/fidelityIndicator';
-import BaseVolumeViewport from '../src/RenderingEngine/BaseVolumeViewport';
-import VolumeViewport3DNext from '../src/RenderingEngine/GenericViewport/Volume3D/viewport3D';
-import GenericViewport from '../src/RenderingEngine/GenericViewport/GenericViewport';
-import { fidelityLinesFromVolumeActors } from '../src/RenderingEngine/helpers/fidelityIndicator/collectFidelityLines';
+import VolumeViewport3DNext from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import BaseViewport from '../src/RenderingEngine/Viewports/BaseViewport';
+import { fidelityLinesFromBindings } from '../src/RenderingEngine/helpers/fidelityIndicator/collectFidelityLines';
 
 function viewportStub({
   type,
-  requestedType,
   getActors = true,
   canReport = true,
   lines = [],
@@ -42,7 +39,6 @@ function viewportStub({
   return {
     id: 'vp-1',
     type,
-    requestedType,
     element,
     getActors: getActors ? () => [] : undefined,
     canReportFidelity: () => canReport,
@@ -61,19 +57,18 @@ describe('fidelityIndicator attach gates', () => {
     it('accepts viewports that declare canReportFidelity (volume and stack)', () => {
       expect(
         canReportFidelity(
-          viewportStub({ type: ViewportType.ORTHOGRAPHIC, canReport: true })
+          viewportStub({ type: ViewportType.PLANAR, canReport: true })
         )
       ).toBe(true);
       expect(
         canReportFidelity(
-          viewportStub({ type: ViewportType.STACK, canReport: true })
+          viewportStub({ type: ViewportType.PLANAR, canReport: true })
         )
       ).toBe(true);
       expect(
         canReportFidelity(
           viewportStub({
-            type: ViewportType.PLANAR_NEXT,
-            requestedType: ViewportType.STACK,
+            type: ViewportType.PLANAR,
             canReport: true,
           })
         )
@@ -83,7 +78,7 @@ describe('fidelityIndicator attach gates', () => {
     it('rejects viewports that cannot report fidelity', () => {
       expect(
         canReportFidelity(
-          viewportStub({ type: ViewportType.STACK, canReport: false })
+          viewportStub({ type: ViewportType.PLANAR, canReport: false })
         )
       ).toBe(false);
       expect(
@@ -143,110 +138,6 @@ describe('fidelityIndicator attach gates', () => {
     });
   });
 
-  describe('fidelityLinesFromVolumeActors statistic', () => {
-    const voxelGrid = {
-      dimensions: [4, 4, 4],
-      spacing: [1, 1, 1],
-      origin: [0, 0, 0],
-      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-    };
-
-    afterEach(() => {
-      jest.restoreAllMocks();
-    });
-
-    it('uses the bound texture statistic over volume.reductionStatistic', () => {
-      const getGridQuality = jest.fn(() => ({
-        grid: voxelGrid,
-        status: ImageQualityStatus.FULL_RESOLUTION,
-        lowest: ImageQualityStatus.FULL_RESOLUTION,
-        highest: ImageQualityStatus.FULL_RESOLUTION,
-        missing: 0,
-        voxels: 64,
-        exact: true,
-        source: 'directLoad',
-        reduction: VoxelReductions.None,
-        deliveries: 1,
-      }));
-
-      jest.spyOn(cache, 'getVolume').mockReturnValue({
-        voxelGrid,
-        reductionStatistic: VoxelStatistics.Average,
-        getGridQuality,
-      });
-
-      const viewport = {
-        type: ViewportType.ORTHOGRAPHIC,
-        getActors: () => [
-          {
-            uid: 'vol',
-            referencedId: 'vol',
-            actor: {
-              getMapper: () => ({
-                getScalarTexture: () => ({
-                  getGrid: () => voxelGrid,
-                  getStatistic: () => VoxelStatistics.ForegroundMajority,
-                }),
-              }),
-            },
-          },
-        ],
-      };
-
-      fidelityLinesFromVolumeActors(viewport);
-
-      expect(getGridQuality).toHaveBeenCalledWith(
-        voxelGrid,
-        VoxelStatistics.ForegroundMajority
-      );
-    });
-
-    it('falls back to volume.reductionStatistic when the texture has no statistic', () => {
-      const getGridQuality = jest.fn(() => ({
-        grid: voxelGrid,
-        status: ImageQualityStatus.FULL_RESOLUTION,
-        lowest: ImageQualityStatus.FULL_RESOLUTION,
-        highest: ImageQualityStatus.FULL_RESOLUTION,
-        missing: 0,
-        voxels: 64,
-        exact: true,
-        source: 'directLoad',
-        reduction: VoxelReductions.None,
-        deliveries: 1,
-      }));
-
-      jest.spyOn(cache, 'getVolume').mockReturnValue({
-        voxelGrid,
-        reductionStatistic: VoxelStatistics.Average,
-        getGridQuality,
-      });
-
-      const viewport = {
-        type: ViewportType.ORTHOGRAPHIC,
-        getActors: () => [
-          {
-            uid: 'vol',
-            referencedId: 'vol',
-            actor: {
-              getMapper: () => ({
-                getScalarTexture: () => ({
-                  getGrid: () => voxelGrid,
-                }),
-              }),
-            },
-          },
-        ],
-      };
-
-      fidelityLinesFromVolumeActors(viewport);
-
-      expect(getGridQuality).toHaveBeenCalledWith(
-        voxelGrid,
-        VoxelStatistics.Average
-      );
-    });
-  });
-
   describe('dangerouslyDisableFidelityIndicator', () => {
     beforeEach(() => {
       setConfiguration({
@@ -256,7 +147,7 @@ describe('fidelityIndicator attach gates', () => {
     });
 
     it('does not attach DOM when the product indicator is disabled', () => {
-      const viewport = viewportStub({ type: ViewportType.ORTHOGRAPHIC });
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
 
       maybeAttachFidelityIndicator(viewport);
 
@@ -276,7 +167,7 @@ describe('fidelityIndicator attach gates', () => {
     });
 
     it('mounts on the outer element so tooltips are not inside overflow:hidden', () => {
-      const viewport = viewportStub({ type: ViewportType.ORTHOGRAPHIC });
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
 
       maybeAttachFidelityIndicator(viewport);
 
@@ -290,8 +181,30 @@ describe('fidelityIndicator attach gates', () => {
       expect(viewport.element.querySelector('.fi-root')).toBeNull();
     });
 
+    it('does not focus the viewport or start a draw from its fidelity label', () => {
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
+      maybeAttachFidelityIndicator(viewport);
+      const root = viewport.element.querySelector('.fi-root');
+      const draw = jest.fn();
+      viewport.element.addEventListener('mousedown', draw);
+      const press = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+      });
+      root.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+      expect(draw).not.toHaveBeenCalled();
+      const wheel = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+      });
+      root.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(false);
+      detachFidelityIndicator(viewport);
+    });
+
     it('restores inline position after detach', () => {
-      const viewport = viewportStub({ type: ViewportType.ORTHOGRAPHIC });
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
       expect(viewport.element.style.position).toBe('');
 
       maybeAttachFidelityIndicator(viewport);
@@ -311,7 +224,7 @@ describe('fidelityIndicator attach gates', () => {
     });
 
     it('leaves a single .fi-root when attach follows the engine default', () => {
-      const viewport = viewportStub({ type: ViewportType.ORTHOGRAPHIC });
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
 
       maybeAttachFidelityIndicator(viewport);
       const cleanup = attachFidelityIndicator(viewport);
@@ -367,12 +280,16 @@ describe('fidelityIndicator attach gates', () => {
     });
 
     function attach() {
-      const viewport = viewportStub({ type: ViewportType.ORTHOGRAPHIC });
-      const records = new Map();
-      viewport.getActors = () => [{ uid: 'vol', actor: {} }];
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
       viewport.getFidelityLines = () =>
-        fidelityLinesFromVolumeActors(viewport, records);
-      viewport._fidelityRecords = records;
+        fidelityLinesFromBindings(undefined, [
+          {
+            record: getGridQuality(voxelGrid),
+            fullGrid: voxelGrid,
+            sampleDistanceIdle: 1,
+            qualityPending: loadStatus.loading,
+          },
+        ]);
       maybeAttachFidelityIndicator(viewport);
       jest.advanceTimersByTime(20);
       return viewport;
@@ -383,8 +300,7 @@ describe('fidelityIndicator attach gates', () => {
       jest.advanceTimersByTime(20);
     }
 
-    function invalidate(viewport) {
-      viewport._fidelityRecords.delete('vol');
+    function invalidate() {
       eventTarget.dispatchEvent(
         new CustomEvent(Events.IMAGE_VOLUME_MODIFIED, {
           detail: { volumeId: 'vol' },
@@ -396,7 +312,7 @@ describe('fidelityIndicator attach gates', () => {
       missing = missingVoxels;
       lowest = quality;
       loadStatus.loading = missingVoxels > 0;
-      invalidate(viewport);
+      invalidate();
       render(viewport);
     }
 
@@ -454,7 +370,7 @@ describe('fidelityIndicator attach gates', () => {
       });
 
       for (let i = 0; i < 2; i++) {
-        invalidate(viewport);
+        invalidate();
         viewport.element.dispatchEvent(
           new CustomEvent(Events.VIEWPORT_FIDELITY_CHANGED)
         );
@@ -464,187 +380,6 @@ describe('fidelityIndicator attach gates', () => {
       expect(writes).toEqual([]);
       expect(label.textContent).toBe('Transient Low Fidelity');
       detachFidelityIndicator(viewport);
-    });
-
-    it('reads the quality record again only when the volume data changes', () => {
-      const viewport = attach();
-      render(viewport);
-      render(viewport);
-      expect(getGridQuality).toHaveBeenCalledTimes(1);
-
-      invalidate(viewport);
-      render(viewport);
-      expect(getGridQuality).toHaveBeenCalledTimes(2);
-
-      detachFidelityIndicator(viewport);
-    });
-  });
-
-  describe('BaseVolumeViewport record listeners', () => {
-    afterEach(() => {
-      jest.restoreAllMocks();
-    });
-
-    function volumeViewport(element) {
-      // The prototype without the constructor, which needs WebGL. The public
-      // getFidelityLines() adds the listeners.
-      return Object.assign(Object.create(BaseVolumeViewport.prototype), {
-        id: 'vp-1',
-        element,
-        isDisabled: false,
-        getActors: () => [],
-        _fidelityRecords: new Map(),
-      });
-    }
-
-    function disable(element) {
-      eventTarget.dispatchEvent(
-        new CustomEvent(Events.ELEMENT_DISABLED, {
-          detail: { element, viewportId: 'vp-1' },
-        })
-      );
-    }
-
-    it('removes its global listeners on ELEMENT_DISABLED and never adds them again', () => {
-      const add = jest.spyOn(eventTarget, 'addEventListener');
-      const remove = jest.spyOn(eventTarget, 'removeEventListener');
-      const element = document.createElement('div');
-      const viewport = volumeViewport(element);
-
-      viewport.getFidelityLines();
-      const added = add.mock.calls.map(([type, fn]) => [type, fn]);
-      // IMAGE_VOLUME_MODIFIED, IMAGE_VOLUME_LOADING_COMPLETED, ELEMENT_DISABLED.
-      expect(added).toHaveLength(3);
-
-      // Same viewport id, other element (another rendering engine).
-      disable(document.createElement('div'));
-      expect(remove).not.toHaveBeenCalled();
-
-      // `_reset` fires the event and leaves `isDisabled` false.
-      disable(element);
-      expect(remove.mock.calls.map(([type, fn]) => [type, fn])).toEqual(added);
-
-      add.mockClear();
-      viewport.getFidelityLines();
-      expect(add).not.toHaveBeenCalled();
-    });
-
-    // The API must do this: an application indicator gets the change of a
-    // completed load also when no render follows it.
-    it('fires VIEWPORT_FIDELITY_CHANGED on a volume event with no render', () => {
-      const voxelGrid = {
-        dimensions: [8, 8, 8],
-        spacing: [1, 1, 1],
-        origin: [0, 0, 0],
-        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-      };
-      let missing = 10;
-      const loadStatus = { loading: true };
-      jest.spyOn(cache, 'getVolume').mockReturnValue({
-        voxelGrid,
-        loadStatus,
-        getGridQuality: () => ({
-          grid: voxelGrid,
-          status: ImageQualityStatus.FULL_RESOLUTION,
-          lowest: missing
-            ? ImageQualityStatus.LOSSY
-            : ImageQualityStatus.FULL_RESOLUTION,
-          highest: ImageQualityStatus.FULL_RESOLUTION,
-          missing,
-          voxels: 512,
-          exact: true,
-          source: 'directLoad',
-          reduction: VoxelReductions.None,
-          deliveries: 1,
-        }),
-      });
-      const element = document.createElement('div');
-      const viewport = Object.assign(volumeViewport(element), {
-        renderingEngineId: 're-1',
-        getActors: () => [{ uid: 'vol', actor: {} }],
-        getCamera: () => undefined,
-      });
-      const states = [];
-      element.addEventListener(Events.VIEWPORT_FIDELITY_CHANGED, (evt) =>
-        states.push(evt.detail.state.shownState)
-      );
-
-      viewport.notifyFidelityStateChanged();
-      expect(states).toEqual(['loading']);
-
-      missing = 0;
-      loadStatus.loading = false;
-      eventTarget.dispatchEvent(
-        new CustomEvent(Events.IMAGE_VOLUME_LOADING_COMPLETED, {
-          detail: { volumeId: 'vol' },
-        })
-      );
-
-      expect(states).toEqual(['loading', 'done']);
-      disable(element);
-    });
-
-    // The API must do this: a burst of image arrivals reads the record once
-    // for each animation frame, and the last state still reaches the consumer.
-    it('coalesces a burst of IMAGE_VOLUME_MODIFIED into one notification', () => {
-      jest.useFakeTimers();
-      const element = document.createElement('div');
-
-      try {
-        const voxelGrid = {
-          dimensions: [8, 8, 8],
-          spacing: [1, 1, 1],
-          origin: [0, 0, 0],
-          direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-        };
-        let missing = 50;
-        const loadStatus = { loading: true };
-        const getGridQuality = jest.fn(() => ({
-          grid: voxelGrid,
-          status: ImageQualityStatus.FULL_RESOLUTION,
-          lowest: ImageQualityStatus.FULL_RESOLUTION,
-          highest: ImageQualityStatus.FULL_RESOLUTION,
-          missing,
-          voxels: 512,
-          exact: true,
-          source: 'directLoad',
-          reduction: VoxelReductions.None,
-          deliveries: 1,
-        }));
-        jest
-          .spyOn(cache, 'getVolume')
-          .mockReturnValue({ voxelGrid, loadStatus, getGridQuality });
-        const viewport = Object.assign(volumeViewport(element), {
-          renderingEngineId: 're-1',
-          getActors: () => [{ uid: 'vol', actor: {} }],
-          getCamera: () => undefined,
-        });
-        const states = [];
-        element.addEventListener(Events.VIEWPORT_FIDELITY_CHANGED, (evt) =>
-          states.push(evt.detail.state.shownState)
-        );
-
-        viewport.notifyFidelityStateChanged();
-        getGridQuality.mockClear();
-
-        while (missing > 0) {
-          missing--;
-          loadStatus.loading = missing > 0;
-          eventTarget.dispatchEvent(
-            new CustomEvent(Events.IMAGE_VOLUME_MODIFIED, {
-              detail: { volumeId: 'vol' },
-            })
-          );
-        }
-        expect(getGridQuality).not.toHaveBeenCalled();
-
-        jest.advanceTimersByTime(20);
-        expect(getGridQuality).toHaveBeenCalledTimes(1);
-        expect(states.at(-1)).toBe('done');
-      } finally {
-        disable(element);
-        jest.useRealTimers();
-      }
     });
   });
 
@@ -679,10 +414,10 @@ describe('fidelityIndicator attach gates', () => {
       getFrameOfReferenceUID: () => '1.2.3',
     };
 
-    class FidelityTestViewport extends GenericViewport {
+    class FidelityTestViewport extends BaseViewport {
       constructor(element, ...renderings) {
         super({ id: 'gvp-1', element });
-        this.type = ViewportType.PLANAR_NEXT;
+        this.type = ViewportType.PLANAR;
         this.renderingEngineId = 're-1';
         this.viewState = {};
         this.renderContext = { viewportId: 'gvp-1', type: 'planar' };
@@ -696,7 +431,7 @@ describe('fidelityIndicator attach gates', () => {
                 rendering: renderings.shift(),
                 removeData: () => {},
                 applyViewState: () => {},
-                updateDataPresentation: () => {},
+                updateAppearance: () => {},
                 getFrameOfReferenceUID: () => '1.2.3',
               }),
             }),
@@ -723,7 +458,7 @@ describe('fidelityIndicator attach gates', () => {
         return viewState;
       }
 
-      notifyDataPresentationModified() {}
+      notifyAppearanceModified() {}
     }
 
     beforeEach(() => {
@@ -746,7 +481,7 @@ describe('fidelityIndicator attach gates', () => {
 
     it('attaches at enable and shows a lossy view that mounts later', async () => {
       const rendering = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(
           { ...fullGrid, spacing: [2, 2, 1] },
           VoxelReductions.Decimation
@@ -765,7 +500,7 @@ describe('fidelityIndicator attach gates', () => {
       expect(root).not.toBeNull();
       expect(root.dataset.state).toBeUndefined();
 
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
       render(viewport);
 
       expect(root.dataset.state).toBe('lossy');
@@ -774,7 +509,7 @@ describe('fidelityIndicator attach gates', () => {
 
     it('refreshes a stale record before it reads the fidelity', async () => {
       const rendering = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(fullGrid, VoxelReductions.None),
         fullGrid,
         sampleDistanceLod: 1,
@@ -792,21 +527,21 @@ describe('fidelityIndicator attach gates', () => {
         document.createElement('div'),
         rendering
       );
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
 
       expect(viewport.getFidelityState().lossy).toBe(true);
     });
 
     it('ignores a segmentation overlay that the render path excludes', async () => {
       const source = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(fullGrid, VoxelReductions.None),
         fullGrid,
         sampleDistanceLod: 1,
       };
       // A decimated labelmap: lossy if it counted.
       const labelmap = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(
           { ...fullGrid, spacing: [2, 2, 2] },
           VoxelReductions.Decimation
@@ -821,9 +556,9 @@ describe('fidelityIndicator attach gates', () => {
         labelmap
       );
 
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
       await viewport.addDisplaySet('seg-1', {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         role: 'overlay',
       });
 
@@ -834,7 +569,7 @@ describe('fidelityIndicator attach gates', () => {
 
     it('reports a reduced to full texture upgrade once, then shows nothing', async () => {
       const rendering = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         // A box average of 4 mm under 2 mm pixels.
         voxelQuality: quality({ ...fullGrid, spacing: [4, 4, 1] }),
         fullGrid,
@@ -850,7 +585,7 @@ describe('fidelityIndicator attach gates', () => {
         (evt) => events.push(evt.detail.state)
       );
       maybeAttachFidelityIndicator(viewport);
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
       const root = viewport.element.querySelector('.fi-root');
 
       render(viewport);
@@ -870,7 +605,7 @@ describe('fidelityIndicator attach gates', () => {
     });
   });
 
-  describe('VOLUME_3D_NEXT viewport', () => {
+  describe('VOLUME_3D viewport', () => {
     it('reports fidelity and uses the 3D display spacing on every axis', () => {
       const full = {
         dimensions: [64, 64, 64],

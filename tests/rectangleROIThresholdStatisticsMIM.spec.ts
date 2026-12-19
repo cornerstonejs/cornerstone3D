@@ -3,12 +3,18 @@ import {
   visitExample,
   simulateClicksOnElement,
   getVisibleViewportCanvas,
+  waitForViewportsRendered,
 } from './utils/index';
 
 test.beforeEach(async ({ page }) => {
   await visitExample(page, 'rectangleROIStartEndThresholdWithSegmentation');
+  // visitExample gives up on the PET after 15 s and goes on. On a busy runner
+  // slices still arrive later, and the statistics would leave them out.
+  await waitForViewportsRendered(page, { timeout: 60000 });
 });
 
+// The UI numbers slices from one. jumpToSlice takes a zero-based index,
+// and the threshold includes both endpoints.
 const testCases = [
   {
     name: 'Slice 1-5 Threshold 0.41% Statistics',
@@ -135,11 +141,31 @@ testCases.forEach(
       // Goto end slice
       await jumpToSlice(endSlice);
 
+      const statisticsBeforeEndSlice = await page.evaluateHandle(
+        () =>
+          window.cornerstoneTools.annotation.state.getAllAnnotations()[0]?.data
+            .cachedStats.statistics
+      );
+
       // Set end slice
       await page.getByRole('button', { name: 'Set End Slice' }).click();
 
-      // Pause 150 ms to account for 100 ms debounce
-      await page.waitForTimeout(150);
+      await page.waitForFunction(
+        (statisticsBefore) => {
+          const [annotation] =
+            window.cornerstoneTools.annotation.state.getAllAnnotations();
+          const statistics = annotation?.data.cachedStats.statistics;
+
+          return (
+            annotation?.invalidated === false &&
+            !!statistics &&
+            !Array.isArray(statistics) &&
+            statistics !== statisticsBefore
+          );
+        },
+        statisticsBeforeEndSlice,
+        { timeout: 10000 }
+      );
 
       // Run threshold over ROI
       await page.getByRole('button', { name: 'Run Segmentation' }).click();

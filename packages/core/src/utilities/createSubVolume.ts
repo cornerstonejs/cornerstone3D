@@ -1,4 +1,5 @@
 import transformWorldToIndex from './transformWorldToIndex';
+import { getViewportVolume } from './getViewportDimensionGroup';
 import transformIndexToWorld from './transformIndexToWorld';
 import uuidv4 from './uuidv4';
 import { createLocalVolume } from '../loaders/volumeLoader';
@@ -7,6 +8,7 @@ import type {
   AABB3,
   PixelDataTypedArray,
   PixelDataTypedArrayString,
+  IViewport,
   Point3,
 } from '../types';
 
@@ -17,12 +19,17 @@ function createSubVolume(
   referencedVolumeId: string,
   boundsIJK: AABB3,
   options: {
+    viewport?: IViewport;
     targetBuffer?: {
       type: PixelDataTypedArrayString;
     };
   } = {}
 ) {
-  const referencedVolume = cache.getVolume(referencedVolumeId);
+  const source = cache.getVolume(referencedVolumeId);
+  const referencedVolume =
+    source && options.viewport
+      ? getViewportVolume(options.viewport, source)
+      : source;
 
   if (!referencedVolume) {
     throw new Error(
@@ -109,8 +116,6 @@ function createSubVolume(
   }
 
   subVolume.voxelManager.setCompleteScalarDataArray(subVolumeData);
-
-  // cache.putVolumeSync(subVolume.volumeId, subVolume);
 
   return subVolume;
 }

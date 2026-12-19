@@ -1,0 +1,44 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "48",
+        "rule": "Types.ViewportContentMode: Types.ViewportContentMode is internal in 6.0, as viewport.getCurrentMode() is: type what the application shows with Types.RenderPlanLayer or its own values"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "48",
+        "rule": "getCurrentMode: getCurrentMode() is internal in 6.0: the library decides whether a pane draws the images or their volume, and the picture is the same; delete a test that chose a path by it, read viewport.getRenderPlan() where the application shows how a pane draws, viewport.type for the family of a viewport and viewport.getDisplaySets() for what it shows"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "50",
+        "rule": "utilities.getViewportContentMode: utilities.getViewportContentMode is internal in 6.0, as viewport.getCurrentMode() is: the library decides whether a pane draws the images or their volume; read viewport.getRenderPlan() where the application shows how a pane draws, and viewport.type for the family of a viewport"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "56",
+        "rule": "utilities.viewportIsInStackMode: utilities.viewportIsInStackMode is internal in 6.0, as viewport.getCurrentMode() is: the library decides whether a pane draws the images or their volume; read viewport.getRenderPlan() where the application shows how a pane draws, and viewport.type for the family of a viewport"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "57",
+        "rule": "utilities.viewportIsInVolumeMode: utilities.viewportIsInVolumeMode is internal in 6.0, as viewport.getCurrentMode() is: the library decides whether a pane draws the images or their volume; read viewport.getRenderPlan() where the application shows how a pane draws, and viewport.type for the family of a viewport"
+      },
+      "count": 1
+    }
+  ]
+}

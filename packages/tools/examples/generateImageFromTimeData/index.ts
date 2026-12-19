@@ -1,9 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -32,8 +33,8 @@ console.warn(
 );
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
-const viewportId1 = 'CT_SAGITTAL_STACK';
-const viewportId2 = 'COMPUTED_STACK';
+const viewportId1 = 'SOURCE_4D';
+const viewportId2 = 'COMPUTED';
 let dimensionGroups;
 
 const orientations = [
@@ -108,10 +109,8 @@ addDropdownToToolbar({
     if (!renderingEngine) {
       return;
     }
-    // Get the volume viewport
-    const viewport = <Types.IVolumeViewport>(
-      renderingEngine.getViewport(viewportId1)
-    );
+    // Get the source viewport
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
     viewport.setOrientation(<Enums.OrientationAxis>selectedValue);
     viewport.render();
   },
@@ -162,9 +161,11 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 const computedVolumeName = 'PT_VOLUME_ID';
 const computedVolumeId = `cornerstoneStreamingImageVolume:${computedVolumeName}`; // VolumeId with loader id + volume id
 const toolGroupId = 'MY_TOOLGROUP_ID';
+const displaySetId = 'generateImageFromTimeData:pt';
+const computedDisplaySetId = 'generateImageFromTimeData:computed';
 let renderingEngine;
-let viewport;
-let viewport2;
+let viewport: PlanarViewport;
+let viewport2: PlanarViewport;
 let computedVolume;
 
 async function createVolumeFromTimeData(dataInTime) {
@@ -184,11 +185,9 @@ async function createVolumeFromTimeData(dataInTime) {
   imageData.modified();
 
   // Set computed volume to second viewport
-  viewport2.setVolumes([
-    {
-      volumeId: computedVolumeId,
-    },
-  ]);
+  await viewport2.setDisplaySets({
+    displaySetId: computedDisplaySetId,
+  });
 
   viewport2.render();
 }
@@ -203,7 +202,6 @@ async function run() {
   cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(ZoomTool);
-  // Define tool groups to add the segmentation display tool to
   const toolGroup =
     cornerstoneTools.ToolGroupManager.createToolGroup(toolGroupId);
   toolGroup.addTool(PanTool.toolName);
@@ -244,7 +242,7 @@ async function run() {
   // Create a viewport
   const viewportInput1 = {
     viewportId: viewportId1,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: element1,
     defaultOptions: {
       orientation: Enums.OrientationAxis.ACQUISITION,
@@ -253,7 +251,7 @@ async function run() {
   };
   const viewportInput2 = {
     viewportId: viewportId2,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     element: element2,
     defaultOptions: {
       orientation: Enums.OrientationAxis.ACQUISITION,
@@ -266,9 +264,9 @@ async function run() {
   // Add viewport to toolGroup
   toolGroup.addViewport(viewportId1, renderingEngineId);
 
-  // Get the stack viewport that was created
-  viewport = <Types.IVolumeViewport>renderingEngine.getViewport(viewportId1);
-  viewport2 = <Types.IVolumeViewport>renderingEngine.getViewport(viewportId2);
+  // Get the viewports that were created
+  viewport = renderingEngine.getViewport(viewportId1);
+  viewport2 = renderingEngine.getViewport(viewportId2);
 
   // Define a volume in memory
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -287,7 +285,16 @@ async function run() {
   addDimensionGroupSlider(volume);
 
   // Set the volume on the viewport
-  viewport.setVolumes([{ volumeId }]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+  displaySetRegistry.add(computedDisplaySetId, {
+    imageIds: computedVolume.imageIds,
+    volumeId: computedVolumeId,
+  });
+
+  await viewport.setDisplaySets({ displaySetId });
 
   // Render the image
   viewport.render();

@@ -1,18 +1,16 @@
 import {
+  getToolAnnotations,
+  getToolCandidates,
+} from '../stateManagement/annotation/toolAnnotations';
+import {
   getEnabledElement,
-  StackViewport,
-  VolumeViewport,
   utilities,
   getEnabledElementByIds,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../stateManagement/annotation/annotationState';
-import { isAnnotationVisible } from '../stateManagement/annotation/annotationVisibility';
+import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import { drawLine } from '../drawingSvg';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import getViewportICamera from '../utilities/getViewportICamera';
 import type {
   EventTypes,
@@ -24,7 +22,7 @@ import type {
 } from '../types';
 import type { ReferenceCursor } from '../types/ToolSpecificAnnotationTypes';
 
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../types/AnnotationStyle';
 import { vec3 } from 'gl-matrix';
 import AnnotationDisplayTool from './base/AnnotationDisplayTool';
@@ -34,7 +32,7 @@ import {
   resetElementCursor,
 } from '../cursors/elementCursor';
 import { getToolGroup } from '../store/ToolGroupManager';
-import { jumpToFocalPoint } from '../utilities/genericViewportToolHelpers';
+import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -53,6 +51,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * Only uses Active and Disabled state
  */
 class ReferenceCursors extends AnnotationDisplayTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   isDrawing = false;
   isHandleOutsideImage = false;
@@ -61,6 +60,8 @@ class ReferenceCursors extends AnnotationDisplayTool {
   _currentCanvasPosition: null | Types.Point2 = null;
   //need to keep track if this was enabled when tool was enabled because we need to know if we should reset cursors
   _disableCursorEnabled = false;
+  /** The cursor position that each viewport element was last moved to. */
+  private _syncedCursorPositions = new WeakMap<HTMLDivElement, Types.Point3>();
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -199,7 +200,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
       },
     };
 
-    const annotations = getAnnotations(this.getToolName(), element);
+    const annotations = getToolAnnotations(this.getToolName(), element);
 
     if (annotations.length > 0) {
       return null;
@@ -210,17 +211,17 @@ class ReferenceCursors extends AnnotationDisplayTool {
       return;
     }
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       false
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   getActiveAnnotation(element: HTMLDivElement): null | Annotation {
-    const annotations = getAnnotations(this.getToolName(), element);
+    const annotations = getToolAnnotations(this.getToolName(), element);
     if (!annotations.length) {
       return null;
     }
@@ -245,7 +246,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
     annotation.data.handles.points = [[...worldPos]];
     annotation.invalidated = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       false
@@ -254,7 +255,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
     if (!enabledElement) {
       return;
     }
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   }
 
   //checks if we need to update the annotation position due to camera changes
@@ -271,9 +272,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
     }
 
     const enabledElement = getEnabledElement(element);
-    const viewport = enabledElement.viewport as
-      | Types.IVolumeViewport
-      | Types.IStackViewport;
+    const viewport = enabledElement.viewport as Types.IViewport;
 
     //only react to changes for element with cursor, otherwise would cause infinite loop
     if (element !== this._elementWithCursor) {
@@ -359,7 +358,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
 
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -378,6 +377,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -414,10 +414,6 @@ class ReferenceCursors extends AnnotationDisplayTool {
       if (!viewport.getRenderingEngine()) {
         cs3dLogger.warn('Rendering Engine has been destroyed');
         return renderStatus;
-      }
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
       }
 
       const crosshairUIDs = {
@@ -467,6 +463,14 @@ class ReferenceCursors extends AnnotationDisplayTool {
     return renderStatus;
   };
 
+  /**
+   * Moves the slice of a viewport that does not have the cursor to the cursor,
+   * along the normal of its view, through its view reference. The viewport
+   * snaps to its nearest slice and clamps to its data, so the slice can stay
+   * away from the cursor; and a navigation renders the viewport, which renders
+   * its annotations and calls this again. So a viewport is moved once for each
+   * position of the cursor, and the render of the navigation is the only one.
+   */
   updateViewportImage(viewport: Types.IViewport): void {
     const currentMousePosition = this._currentCursorWorldPosition;
 
@@ -474,93 +478,42 @@ class ReferenceCursors extends AnnotationDisplayTool {
       return;
     }
 
-    if (viewport instanceof StackViewport) {
-      const closestIndex = utilities.getClosestStackImageIndexForPoint(
-        currentMousePosition,
-        viewport
-      );
-
-      if (closestIndex === null) {
-        return;
-      }
-      if (closestIndex !== viewport.getCurrentImageIdIndex()) {
-        viewport.setImageIdIndex(closestIndex);
-      }
-    } else if (viewport instanceof VolumeViewport) {
-      const { focalPoint, viewPlaneNormal } = getViewportICamera(viewport);
-      if (!focalPoint || !viewPlaneNormal) {
-        return;
-      }
-      const plane = utilities.planar.planeEquation(viewPlaneNormal, focalPoint);
-      const currentDistance = utilities.planar.planeDistanceToPoint(
-        plane,
-        currentMousePosition,
-        true
-      );
-
-      if (Math.abs(currentDistance) < 0.5) {
-        return;
-      }
-      const normalizedViewPlane = vec3.normalize(
-        vec3.create(),
-        vec3.fromValues(...viewPlaneNormal)
-      );
-      const scaledPlaneNormal = vec3.scale(
-        vec3.create(),
-        normalizedViewPlane,
-        currentDistance
-      );
-      const newFocalPoint = vec3.add(
-        vec3.create(),
-        vec3.fromValues(...focalPoint),
-        scaledPlaneNormal
-      ) as Types.Point3;
-      //TODO: make check if new focal point is within bounds of volume
-      const isInBounds = true;
-      if (isInBounds) {
-        viewport.setCamera({ focalPoint: newFocalPoint });
-        const renderingEngine = viewport.getRenderingEngine();
-        if (renderingEngine) {
-          renderingEngine.renderViewport(viewport.id);
-        }
-      }
-    } else if (utilities.isGenericViewport(viewport)) {
-      // Native PLANAR_NEXT (stack or volume mode) is neither StackViewport nor
-      // VolumeViewport. Move the rendering plane to the cursor along the view-plane
-      // normal via the view reference (snaps to the nearest slice); it has no setCamera.
-      const { focalPoint, viewPlaneNormal } = getViewportICamera(viewport);
-      if (!focalPoint || !viewPlaneNormal) {
-        return;
-      }
-      const plane = utilities.planar.planeEquation(viewPlaneNormal, focalPoint);
-      const currentDistance = utilities.planar.planeDistanceToPoint(
-        plane,
-        currentMousePosition,
-        true
-      );
-      if (Math.abs(currentDistance) < 0.5) {
-        return;
-      }
-      const normalizedViewPlane = vec3.normalize(
-        vec3.create(),
-        vec3.fromValues(...viewPlaneNormal)
-      );
-      const scaledPlaneNormal = vec3.scale(
-        vec3.create(),
-        normalizedViewPlane,
-        currentDistance
-      );
-      const newFocalPoint = vec3.add(
-        vec3.create(),
-        vec3.fromValues(...focalPoint),
-        scaledPlaneNormal
-      ) as Types.Point3;
-      jumpToFocalPoint(viewport, newFocalPoint);
-      const renderingEngine = viewport.getRenderingEngine();
-      if (renderingEngine) {
-        renderingEngine.renderViewport(viewport.id);
-      }
+    if (
+      this._syncedCursorPositions.get(viewport.element) === currentMousePosition
+    ) {
+      return;
     }
+
+    const { focalPoint, viewPlaneNormal } = getViewportICamera(viewport);
+    if (!focalPoint || !viewPlaneNormal) {
+      return;
+    }
+    const plane = utilities.planar.planeEquation(viewPlaneNormal, focalPoint);
+    const currentDistance = utilities.planar.planeDistanceToPoint(
+      plane,
+      currentMousePosition,
+      true
+    );
+    if (Math.abs(currentDistance) < 0.5) {
+      return;
+    }
+    const normalizedViewPlane = vec3.normalize(
+      vec3.create(),
+      vec3.fromValues(...viewPlaneNormal)
+    );
+    const scaledPlaneNormal = vec3.scale(
+      vec3.create(),
+      normalizedViewPlane,
+      currentDistance
+    );
+    const newFocalPoint = vec3.add(
+      vec3.create(),
+      vec3.fromValues(...focalPoint),
+      scaledPlaneNormal
+    ) as Types.Point3;
+
+    this._syncedCursorPositions.set(viewport.element, currentMousePosition);
+    navigatePlanarViewportToPoint(viewport, newFocalPoint);
   }
 }
 

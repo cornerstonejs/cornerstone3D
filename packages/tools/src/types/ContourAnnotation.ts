@@ -1,5 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
-import type { Annotation } from './AnnotationTypes';
+import type { Annotation, ContourHole } from './AnnotationTypes';
 
 /**
  * Polyline winding direction
@@ -21,6 +21,7 @@ export type ContourAnnotationData = {
     contour: {
       polyline: Types.Point3[];
       closed: boolean;
+      holes?: ContourHole[];
       windingDirection?: ContourWindingDirection;
       pointsManager?: Types.IPointsManager<Types.Point3>;
     };

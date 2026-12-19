@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   createExampleUrl,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
   getVisibleViewportCanvas,
 } from '../utils/index';
 
@@ -20,6 +20,7 @@ type CornerstoneWindow = typeof window & {
     eventTarget?: EventTarget;
   };
   __backendEvents?: unknown[];
+  __cpuFrames?: number[];
 };
 
 async function navigateToExample(page: Page) {
@@ -40,7 +41,7 @@ async function navigateToExample(page: Page) {
 
 function getViewportState(page: Page) {
   return page.evaluate(
-    ({ engineId, viewportId, dataId }) => {
+    ({ engineId, viewportId, displaySetId }) => {
       const win = window as CornerstoneWindow;
       const engine = win.cornerstone?.getRenderingEngine?.(engineId);
       const viewport = engine?.getViewport?.(viewportId);
@@ -49,11 +50,11 @@ function getViewportState(page: Page) {
         imageIdIndex: viewport?.getCurrentImageIdIndex?.(),
         zoom: viewport?.getZoom?.(),
         pan: viewport?.getPan?.(),
-        voiRange: viewport?.getDisplaySetPresentation?.(dataId)?.voiRange,
-        renderMode: viewport?.getDisplaySetRenderMode?.(dataId),
+        voiRange: viewport?.getDisplaySetAppearance?.(displaySetId)?.voiRange,
+        renderMode: viewport?.getDisplaySetRenderMode?.(displaySetId),
       };
     },
-    { engineId: ENGINE_ID, viewportId: VIEWPORT_ID, dataId: DATA_ID }
+    { engineId: ENGINE_ID, viewportId: VIEWPORT_ID, displaySetId: DATA_ID }
   );
 }
 
@@ -74,27 +75,50 @@ test.describe('Render backend live switch', () => {
   test('switches a live viewport GPU -> CPU -> GPU preserving state', async ({
     page,
   }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: ENGINE_ID,
         viewportId: VIEWPORT_ID,
         constructorName: 'PlanarViewport',
-        type: 'planarNext',
-        renderModesByDataId: { [DATA_ID]: 'vtkImage' },
+        type: 'planar',
+        renderModesByDisplaySetId: { [DATA_ID]: 'vtkFrame' },
       },
     ]);
 
-    // Put the viewport into a non-default state: slice 1, custom VOI,
-    // random zoom/pan.
+    // The requested index can change while the image is still loading.
+    // Observe the finished CPU frames before comparing visible output.
+    await page.evaluate(
+      ({ engineId, viewportId, displaySetId }) => {
+        const win = window as CornerstoneWindow;
+        const viewport = win.cornerstone
+          ?.getRenderingEngine?.(engineId)
+          ?.getViewport?.(viewportId);
+        if (!viewport) throw new Error('Missing viewport');
+        win.__cpuFrames = [];
+        viewport.element.addEventListener('CORNERSTONE_IMAGE_RENDERED', () => {
+          if (
+            viewport.getDisplaySetRenderMode(displaySetId) === 'canvasFrame'
+          ) {
+            win.__cpuFrames?.push(viewport.getCurrentImageIdIndex());
+          }
+        });
+      },
+      { engineId: ENGINE_ID, viewportId: VIEWPORT_ID, displaySetId: DATA_ID }
+    );
+    const lastCpuFrame = () =>
+      page.evaluate(() => (window as CornerstoneWindow).__cpuFrames?.at(-1));
+
     await page.getByRole('button', { name: 'Next Image' }).click();
+    await expect
+      .poll(async () => (await getViewportState(page)).imageIdIndex)
+      .toBe(1);
     await page.getByRole('button', { name: 'Set VOI Range' }).click();
     await page
       .getByRole('button', { name: 'Apply Random Zoom And Pan' })
       .click();
-    await page.waitForTimeout(500);
 
     const before = await getViewportState(page);
-    expect(before.renderMode).toBe('vtkImage');
+    expect(before.renderMode).toBe('vtkFrame');
     expect(before.imageIdIndex).toBe(1);
 
     // Live-switch to the CPU backend; no page reload, same viewport instance.
@@ -104,7 +128,7 @@ test.describe('Render backend live switch', () => {
       .poll(async () => (await getViewportState(page)).renderMode, {
         timeout: 15000,
       })
-      .toBe('cpuImage');
+      .toBe('canvasFrame');
 
     const afterCpu = await getViewportState(page);
     expect(afterCpu.imageIdIndex).toBe(before.imageIdIndex);
@@ -116,6 +140,7 @@ test.describe('Render backend live switch', () => {
     // The CPU path must actually render and stay interactive: a next-image
     // click changes the visible canvas.
     const canvas = getVisibleViewportCanvas(page);
+    await expect.poll(lastCpuFrame, { timeout: 15000 }).toBe(1);
     const cpuShotBefore = await canvas.screenshot();
 
     await page.getByRole('button', { name: 'Next Image' }).click();
@@ -124,8 +149,11 @@ test.describe('Render backend live switch', () => {
       .poll(async () => (await getViewportState(page)).imageIdIndex)
       .toBe(2);
 
-    const cpuShotAfter = await canvas.screenshot();
-    expect(cpuShotBefore.equals(cpuShotAfter)).toBe(false);
+    await expect.poll(lastCpuFrame, { timeout: 15000 }).toBe(2);
+    // WebKit may present the canvas to the compositor after IMAGE_RENDERED.
+    await expect
+      .poll(async () => cpuShotBefore.equals(await canvas.screenshot()))
+      .toBe(false);
 
     // And back to the GPU: the switch is reversible at runtime.
     await setRenderBackend(page, 'gpu');
@@ -134,7 +162,7 @@ test.describe('Render backend live switch', () => {
       .poll(async () => (await getViewportState(page)).renderMode, {
         timeout: 15000,
       })
-      .toBe('vtkImage');
+      .toBe('vtkFrame');
 
     const afterGpu = await getViewportState(page);
     expect(afterGpu.imageIdIndex).toBe(2);

@@ -1,9 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  cache,
-  getEnabledElementByViewportId,
-  utilities,
-} from '@cornerstonejs/core';
+import type { Types, VolumeViewport3D } from '@cornerstonejs/core';
+import { cache, displaySetRegistry, utilities } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 import { computeSurfaceFromLabelmapSegmentation } from './surfaceComputationStrategies';
@@ -14,11 +10,7 @@ const {
     segmentation: { getUniqueSegmentIndices },
   },
   segmentation: {
-    state: {
-      getViewportIdsWithSegmentation,
-      getSegmentation,
-      getSegmentationRepresentation,
-    },
+    state: { getViewportsWithSegmentation, getSegmentation },
     triggerSegmentationEvents: { triggerSegmentationModified },
   },
   Enums: { SegmentationRepresentations },
@@ -69,125 +61,97 @@ export function updateSurfaceData(segmentationId: string): Promise<void> {
   return update.promise;
 }
 
-async function updateSurfaceDataOnce(segmentationId: string) {
-  const surfacesObj =
-    await computeSurfaceFromLabelmapSegmentation(segmentationId);
-
-  if (!surfacesObj) {
-    return;
-  }
-
-  const segmentation = getSegmentation(segmentationId);
-  const indices = getUniqueSegmentIndices(segmentationId);
-
-  if (!indices.length) {
-    // means all segments were removed so we need to empty out
-    // the geometry data
-    const geometryIds = segmentation.representationData.Surface.geometryIds;
-    geometryIds.forEach((geometryId) => {
-      const geometry = cache.getGeometry(geometryId);
-      const surface = geometry.data as Types.ISurface;
-      surface.points = [];
-      surface.polys = [];
-    });
-
-    triggerSegmentationModified(segmentationId);
-
-    return;
-  }
-
-  const viewportIds = getViewportIdsWithSegmentation(segmentationId);
-
-  // if new surfaceObj does not have the same segment indices as the previous one,
-  // and some were deleted, we need to remove the geometries for the deleted segments
-  viewportIds.forEach((viewportId) => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    const viewport = enabledElement.viewport;
+/** Remove every instance, including panes with the same ID in different engines. */
+function removeSurface(geometryId: string, viewports: Types.IViewport[]): void {
+  for (const viewport of viewports) {
     if (viewport.type !== 'volume3d') {
-      return;
+      continue;
     }
+    const actors = (viewport as VolumeViewport3D).getActors();
+    if (actors.some((actor) => actor.referencedId === geometryId)) {
+      viewport.removeDisplaySet(geometryId);
+      viewport.render();
+    }
+  }
+  displaySetRegistry.remove(geometryId);
+  if (cache.getGeometry(geometryId)) {
+    cache.removeGeometryLoadObject(geometryId);
+  }
+}
 
-    const actorEntries = (viewport as Types.IVolumeViewport).getActors();
+/**
+ * One pass of `updateSurfaceData`: converts the segments of the labelmap,
+ * takes the surfaces of the segments that it no longer has away, and gives
+ * the others their new points and polys. A segment that the labelmap lost
+ * while the pass converted gets no geometry again, and a new segment without
+ * voxels gets none: an empty surface is not cached. The geometry id of a new
+ * segment goes into the geometry map once its surface is cached, so a surface
+ * that fails to be cached leaves no id of a missing geometry. The pass waits
+ * for the surfaces that it caches before it fires SEGMENTATION_MODIFIED.
+ */
+async function updateSurfaceDataOnce(segmentationId: string) {
+  const current = cornerstoneTools.utilities.captureRevision({
+    segmentationId,
+  });
+  const surfaces = await computeSurfaceFromLabelmapSegmentation(segmentationId);
+  if (!surfaces || !current()) {
+    return;
+  }
 
-    const segmentIndicesAsSurface = actorEntries
-      .map((actor) => (actor.representationUID as string)?.split('-').pop())
-      .filter((segment) => segment && Number(segment))
-      .map(Number);
-
-    segmentIndicesAsSurface.forEach((segmentIndex) => {
-      if (!indices.includes(segmentIndex)) {
-        const filteredSurfaceActors = actorEntries.filter(
-          (actor) =>
-            actor.representationUID &&
-            actor.representationUID ===
-              `${segmentationId}-${SegmentationRepresentations.Surface}-${segmentIndex}`
-        );
-
-        const removingUIDs = filteredSurfaceActors.map((actor) => actor.uid);
-        viewport.removeActors(removingUIDs);
-        viewport.render();
-
-        // remove the geometry from the cache
-        const geometryId = `segmentation_${segmentationId}_surface_${segmentIndex}`;
-        cache.removeGeometryLoadObject(geometryId);
-      }
-    });
+  const previous =
+    getSegmentation(segmentationId)?.representationData.Surface?.geometryIds;
+  if (!previous) {
+    return;
+  }
+  const indices = new Set(getUniqueSegmentIndices(segmentationId));
+  const occupied = surfaces.filter(
+    ({ data, segmentIndex }) => indices.has(segmentIndex) && data.points?.length
+  );
+  const newSurfaces = occupied.filter(({ segmentIndex }) => {
+    const id = previous.get(segmentIndex);
+    return !id || !cache.getGeometry(id);
   });
 
-  const promises = surfacesObj.map(({ data, segmentIndex }) => {
-    const geometryId = `segmentation_${segmentationId}_surface_${segmentIndex}`;
+  // A geometry belongs to the segmentation. Convert each new segment once,
+  // regardless of how many views currently show it.
+  const created = newSurfaces.length
+    ? await createAndCacheSurfacesFromRaw(
+        segmentationId,
+        newSurfaces,
+        {
+          segmentationId,
+          viewport: getViewportsWithSegmentation(segmentationId)[0],
+          isCurrent: current,
+        },
+        SegmentationRepresentations.Labelmap
+      )
+    : undefined;
+  const geometryIds =
+    getSegmentation(segmentationId)?.representationData.Surface?.geometryIds;
+  if (!current() || !geometryIds) {
+    created?.geometryIds.forEach((id) => removeSurface(id, []));
+    return;
+  }
 
-    const geometry = cache.getGeometry(geometryId) as Types.IGeometry;
-
-    if (!geometry) {
-      // means it is a new segment getting added while we were
-      // listening to the segmentation data modified event
-
-      return viewportIds.map((viewportId) => {
-        const surfaceRepresentation = getSegmentationRepresentation(
-          viewportId,
-          {
-            segmentationId,
-            type: SegmentationRepresentations.Surface,
-          }
-        );
-
-        if (!surfaceRepresentation) {
-          return;
-        }
-
-        return [surfaceRepresentation].map((surfaceRepresentation) => {
-          segmentation.representationData.Surface.geometryIds.set(
-            segmentIndex,
-            geometryId
-          );
-
-          const enabledElement = getEnabledElementByViewportId(viewportId);
-
-          return createAndCacheSurfacesFromRaw(
-            segmentationId,
-            [{ segmentIndex, data }],
-            {
-              segmentationId: surfaceRepresentation.segmentationId,
-              viewport: enabledElement.viewport,
-            }
-          );
-        });
-      });
-    } else if (indices.includes(segmentIndex)) {
-      // if the geometry already exists and the segmentIndex is
-      // still present, update the geometry data
-      const surface = geometry.data as Types.ISurface;
+  const viewports = getViewportsWithSegmentation(segmentationId);
+  for (const [index, id] of geometryIds) {
+    if (!indices.has(index)) {
+      geometryIds.delete(index);
+      removeSurface(id, viewports);
+    }
+  }
+  for (const { segmentIndex, data } of occupied) {
+    const newId = created?.geometryIds.get(segmentIndex);
+    if (newId) {
+      geometryIds.set(segmentIndex, newId);
+      continue;
+    }
+    const id = geometryIds.get(segmentIndex);
+    const surface = id && (cache.getGeometry(id)?.data as Types.ISurface);
+    if (surface) {
       surface.points = data.points;
       surface.polys = data.polys;
-    } else {
-      const surface = geometry.data as Types.ISurface;
-      surface.points = [];
-      surface.polys = [];
     }
-  });
-
-  await Promise.all(promises);
-
+  }
   triggerSegmentationModified(segmentationId);
 }

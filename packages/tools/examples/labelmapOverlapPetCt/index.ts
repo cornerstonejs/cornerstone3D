@@ -1,10 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   Enums,
   RenderingEngine,
   imageLoader,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   addBrushSizeSlider,
@@ -13,9 +13,11 @@ import {
   createImageIdsAndCacheMetaData,
   initDemo,
   setTitleAndDescription,
-  setCtTransferFunctionForVolumeActor,
-  setPetTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   getConfig as getToolsConfig,
@@ -46,6 +48,8 @@ const segmentationId = 'PET_CT_OVERLAP_SEGMENTATION';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const ctVolumeId = `${volumeLoaderScheme}:CT_VOLUME`;
 const ptVolumeId = `${volumeLoaderScheme}:PT_VOLUME`;
+const ctDisplaySetId = 'labelmapOverlapPetCt:ct';
+const ptDisplaySetId = 'labelmapOverlapPetCt:pt';
 
 const wadoRsRoot = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
 const StudyInstanceUID =
@@ -217,6 +221,15 @@ addToggleButtonToToolbar({
 async function run() {
   await initDemo({
     tools: {
+      // These are the built-in defaults. An app can omit them or set them once at startup.
+      // Cornerstone also checks the frame of reference automatically.
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
       segmentation: {
         overwriteMode: 'all',
       },
@@ -291,6 +304,8 @@ async function run() {
   // Create segmentation from CT image IDs
   const labelmapImages = imageLoader.createAndCacheDerivedImages(ctImageIds);
 
+  // The CT and PET views share the frame of reference, so all six match the
+  // scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -302,14 +317,12 @@ async function run() {
           referencedImageIds: ctImageIds,
         },
       },
-      config: {
-        label: 'PET-CT Segmentation',
-        segmentOrder: [1, 2, 3],
-        segments: {
-          1: { label: 'Segment 1' },
-          2: { label: 'Segment 2' },
-          3: { label: 'Segment 3' },
-        },
+      label: 'PET-CT Segmentation',
+      segmentOrder: [1, 2, 3],
+      segments: {
+        1: { label: 'Segment 1' },
+        2: { label: 'Segment 2' },
+        3: { label: 'Segment 3' },
       },
     },
   ]);
@@ -321,13 +334,13 @@ async function run() {
   renderingEngine.setViewports([
     {
       viewportId: viewportIds.CT_AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: ctAxialEl,
       defaultOptions: { orientation: Enums.OrientationAxis.AXIAL, background },
     },
     {
       viewportId: viewportIds.CT_SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: ctSagittalEl,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -336,7 +349,7 @@ async function run() {
     },
     {
       viewportId: viewportIds.CT_CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: ctCoronalEl,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -345,13 +358,13 @@ async function run() {
     },
     {
       viewportId: viewportIds.PT_AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: ptAxialEl,
       defaultOptions: { orientation: Enums.OrientationAxis.AXIAL, background },
     },
     {
       viewportId: viewportIds.PT_SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: ptSagittalEl,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -360,7 +373,7 @@ async function run() {
     },
     {
       viewportId: viewportIds.PT_CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: ptCoronalEl,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -380,10 +393,20 @@ async function run() {
     viewportIds.CT_SAGITTAL,
     viewportIds.CT_CORONAL,
   ];
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId: ctVolumeId, callback: setCtTransferFunctionForVolumeActor }],
-    ctViewportIds
+  displaySetRegistry.add(ctDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
+  });
+
+  await Promise.all(
+    ctViewportIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId: ctDisplaySetId,
+      });
+      viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+    })
   );
 
   // PET row: PET volume only
@@ -392,31 +415,24 @@ async function run() {
     viewportIds.PT_SAGITTAL,
     viewportIds.PT_CORONAL,
   ];
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId: ptVolumeId, callback: setPetTransferFunctionForVolumeActor }],
-    ptViewportIds
-  );
-
-  // Add segmentation to all viewports (CT and PET)
-  const allViewportIds = [...ctViewportIds, ...ptViewportIds];
-  const segRepMap: Record<string, any[]> = {};
-  allViewportIds.forEach((vpId) => {
-    segRepMap[vpId] = [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ];
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds: ptImageIds,
+    volumeId: ptVolumeId,
   });
 
-  await segmentation.addLabelmapRepresentationToViewportMap(segRepMap);
+  await Promise.all(
+    ptViewportIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  segmentation.config.style.setStyle(
-    { type: csToolsEnums.SegmentationRepresentations.Labelmap },
+      await viewport.setDisplaySets({
+        displaySetId: ptDisplaySetId,
+      });
+      viewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
+    })
+  );
+
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,

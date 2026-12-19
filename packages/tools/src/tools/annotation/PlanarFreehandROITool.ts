@@ -1,18 +1,26 @@
+import { findContourBoundary } from '../../utilities/contours/region';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
 import {
-  CONSTANTS,
-  getEnabledElement,
-  VolumeViewport,
-  utilities as csUtils,
-  metaData,
-} from '@cornerstonejs/core';
+  areaValues,
+  finite,
+  intensityValues,
+  present,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 
+import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
+import * as math from '../../utilities/math';
 import { polyline } from '../../utilities/math';
-import { filterAnnotationsForDisplay } from '../../utilities/planar';
 import throttle from '../../utilities/throttle';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import registerDrawLoop from './planarFreehandROITool/drawLoop';
 import registerEditLoopCommon from './planarFreehandROITool/editLoopCommon';
 import registerClosedContourEditLoop from './planarFreehandROITool/closedContourEditLoop';
@@ -22,7 +30,6 @@ import registerRenderMethods from './planarFreehandROITool/renderMethods';
 import type {
   EventTypes,
   ToolHandle,
-  Annotation,
   Annotations,
   AnnotationStyle,
   PublicToolProps,
@@ -32,6 +39,7 @@ import type {
   Statistics,
 } from '../../types';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import type {
   ContourAnnotation,
   PlanarFreehandROIAnnotation,
@@ -48,9 +56,6 @@ import sampleAreaAnnotationVoxels from '../../utilities/sampleAreaAnnotationVoxe
 const { createPolylineShape } = csUtils.voxelSlab;
 
 const { pointCanProjectOnLine } = polyline;
-const { EPSILON } = CONSTANTS;
-
-const PARALLEL_THRESHOLD = 1 - EPSILON;
 
 /**
  * PlanarFreehandROITool lets you draw annotations that define an arbitrarily drawn region.
@@ -117,6 +122,25 @@ const PARALLEL_THRESHOLD = 1 - EPSILON;
 class PlanarFreehandROITool extends ContourSegmentationBaseTool {
   static toolName = 'PlanarFreehandROI';
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const area = areaValues(stats);
+    const length = finite(stats.length);
+    const unit = text(stats.unit);
+    let values: ToolMeasurements['PlanarFreehandROI'];
+    if (area) {
+      values = present({
+        ...area,
+        perimeter: finite(stats.perimeter),
+        unit,
+        ...intensityValues(stats),
+      });
+    } else if (length !== undefined && unit !== undefined) {
+      values = { length, unit };
+    }
+    return values;
+  }
+
   _throttledCalculateCachedStats: Function;
   private commonData?: PlanarFreehandROICommonData;
   isDrawing = false;
@@ -126,24 +150,27 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
   protected activateDraw: (
     evt: EventTypes.InteractionEventType,
     annotation: PlanarFreehandROIAnnotation,
-    viewportIdsToRender: string[]
+    viewportsToRender: Types.IViewport[]
   ) => void;
   private activateClosedContourEdit: (
     evt: EventTypes.InteractionEventType,
     annotation: PlanarFreehandROIAnnotation,
-    viewportIdsToRender: string[]
+    viewportsToRender: Types.IViewport[]
   ) => void;
   private activateOpenContourEdit: (
     evt: EventTypes.InteractionEventType,
     annotation: PlanarFreehandROIAnnotation,
-    viewportIdsToRender: string[]
+    viewportsToRender: Types.IViewport[]
   ) => void;
   private activateOpenContourEndEdit: (
     evt: EventTypes.InteractionEventType,
     annotation: PlanarFreehandROIAnnotation,
-    viewportIdsToRender: string[],
+    viewportsToRender: Types.IViewport[],
     handle: ToolHandle | null
   ) => void;
+  private deactivateDraw: (element: HTMLDivElement) => void;
+  private deactivateClosedContourEdit: (element: HTMLDivElement) => void;
+  private deactivateOpenContourEdit: (element: HTMLDivElement) => void;
   private cancelDrawing: (element: HTMLDivElement) => void;
   private cancelClosedContourEdit: (element: HTMLDivElement) => void;
   private cancelOpenContourEdit: (element: HTMLDivElement) => void;
@@ -152,7 +179,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     enabledElement: Types.IEnabledElement,
     svgDrawingHelper: SVGDrawingHelper,
     annotation: PlanarFreehandROIAnnotation
-  ) => void;
+  ) => boolean;
   private renderContourBeingDrawn: (
     enabledElement: Types.IEnabledElement,
     svgDrawingHelper: SVGDrawingHelper,
@@ -173,7 +200,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     enabledElement: Types.IEnabledElement,
     svgDrawingHelper: SVGDrawingHelper,
     annotation: PlanarFreehandROIAnnotation
-  ) => void;
+  ) => boolean;
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -293,16 +320,20 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
 
     this.addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
-    this.activateDraw(evt, annotation, viewportIdsToRender);
+    this.activateDraw(evt, annotation, viewportsToRender);
+    if (!this.isDrawing) {
+      this.discardAnnotation(annotation);
+      return null;
+    }
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -324,17 +355,12 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
-    this.activateOpenContourEndEdit(
-      evt,
-      annotation,
-      viewportIdsToRender,
-      handle
-    );
+    this.activateOpenContourEndEdit(evt, annotation, viewportsToRender, handle);
   };
 
   /**
@@ -347,15 +373,15 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     if (annotation.data.contour.closed) {
-      this.activateClosedContourEdit(evt, annotation, viewportIdsToRender);
+      this.activateClosedContourEdit(evt, annotation, viewportsToRender);
     } else {
-      this.activateOpenContourEdit(evt, annotation, viewportIdsToRender);
+      this.activateOpenContourEdit(evt, annotation, viewportsToRender);
     }
 
     evt.preventDefault();
@@ -378,6 +404,15 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     canvasCoords: Types.Point2,
     proximity: number
   ): boolean => {
+    if (annotation.data.contour?.holes?.length) {
+      return !!findContourBoundary(
+        annotation,
+        getEnabledElement(element).viewport,
+        canvasCoords,
+        proximity
+      );
+    }
+
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
@@ -411,7 +446,18 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     return pointCanProjectOnLine(canvasCoords, pStart, pEnd, proximity);
   };
 
-  public cancel = (element: HTMLDivElement): void => {
+  protected interruptEdit(element: HTMLDivElement) {
+    if (this.isEditingOpen) this.deactivateOpenContourEdit(element);
+    if (this.isEditingClosed) this.deactivateClosedContourEdit(element);
+    if (!this.isEditingClosed && !this.isEditingOpen)
+      this.deactivateDraw(element);
+    this.isEditingOpen = this.isEditingClosed = this.isDrawing = false;
+    this.editData = null;
+    this.commonData = undefined;
+  }
+
+  public cancel = (element: HTMLDivElement) => {
+    const uid = this.commonData?.annotation.annotationUID;
     const isDrawing = this.isDrawing;
     const isEditingOpen = this.isEditingOpen;
     const isEditingClosed = this.isEditingClosed;
@@ -422,13 +468,15 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       this.cancelOpenContourEdit(element);
     } else if (isEditingClosed) {
       this.cancelClosedContourEdit(element);
-    }
+    } else return;
+    return uid;
   };
 
   /**
-   * @override We need to override this method as the tool doesn't always have
-   * `handles`, which means `filterAnnotationsForDisplay` fails inside
-   * `filterAnnotationsWithinSlice`.
+   * @override The annotations of the base filter: those that the viewport
+   * shows (`filterAnnotationsForDisplay`), and of a contour segmentation only
+   * those of a segmentation with a contour representation on the viewport,
+   * in stack and in volume mode. An empty array when none is kept.
    */
   public filterInteractableAnnotationsForElement(
     element: HTMLDivElement,
@@ -438,145 +486,9 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       return [];
     }
 
-    const baseFilteredAnnotations =
-      super.filterInteractableAnnotationsForElement(element, annotations);
-    if (!baseFilteredAnnotations?.length) {
-      return [];
-    }
-
-    const enabledElement = getEnabledElement(element);
-    const { viewport } = enabledElement;
-
-    let annotationsToDisplay;
-
-    if (viewport instanceof VolumeViewport) {
-      const camera = viewport.getCamera();
-
-      const { spacingInNormalDirection } =
-        csUtils.getTargetVolumeAndSpacingInNormalDir(viewport, camera);
-
-      // Get data with same normal and within the same slice
-      annotationsToDisplay = this.filterAnnotationsWithinSlice(
-        baseFilteredAnnotations,
-        camera,
-        spacingInNormalDirection
-      );
-    } else {
-      // Use the default `filterAnnotationsForDisplay` utility, as the stack
-      // path doesn't require handles.
-      annotationsToDisplay = filterAnnotationsForDisplay(viewport, annotations);
-    }
-
-    return annotationsToDisplay;
-  }
-
-  /**
-   * Altered version of the `utilities.planar.filterAnnotationsWithinSlice`,
-   * which uses the polyline position rather than the handle. As the polyline is
-   * always present.
-   */
-  private filterAnnotationsWithinSlice(
-    annotations: Annotations,
-    camera: Types.ICamera,
-    spacingInNormalDirection: number
-  ): Annotations {
-    const { viewPlaneNormal } = camera;
-
-    const annotationsWithParallelNormals = annotations.filter(
-      (td: Annotation) => {
-        let annotationViewPlaneNormal = td.metadata.viewPlaneNormal;
-
-        if (
-          !td.metadata.referencedImageId &&
-          !annotationViewPlaneNormal &&
-          td.metadata.FrameOfReferenceUID
-        ) {
-          for (const point of td.data.contour.polyline) {
-            const vector = vec3.sub(vec3.create(), point, camera.focalPoint);
-            const dotProduct = vec3.dot(vector, camera.viewPlaneNormal);
-            if (!csUtils.isEqual(dotProduct, 0)) {
-              return false;
-            }
-          }
-          td.metadata.viewPlaneNormal = camera.viewPlaneNormal;
-          td.metadata.cameraFocalPoint = camera.focalPoint;
-          return true;
-        }
-
-        if (!annotationViewPlaneNormal) {
-          // This code is run to set the annotation view plane normal
-          // for historical data which was saved without the normal.
-          const { referencedImageId } = td.metadata;
-          const { imageOrientationPatient } = metaData.get(
-            'imagePlaneModule',
-            referencedImageId
-          );
-          const rowCosineVec = vec3.fromValues(
-            imageOrientationPatient[0],
-            imageOrientationPatient[1],
-            imageOrientationPatient[2]
-          );
-
-          const colCosineVec = vec3.fromValues(
-            imageOrientationPatient[3],
-            imageOrientationPatient[4],
-            imageOrientationPatient[5]
-          );
-
-          annotationViewPlaneNormal = vec3.create() as Types.Point3;
-
-          vec3.cross(annotationViewPlaneNormal, rowCosineVec, colCosineVec);
-          td.metadata.viewPlaneNormal = annotationViewPlaneNormal;
-        }
-
-        const isParallel =
-          Math.abs(vec3.dot(viewPlaneNormal, annotationViewPlaneNormal)) >
-          PARALLEL_THRESHOLD;
-
-        return annotationViewPlaneNormal && isParallel;
-      }
-    ) as PlanarFreehandROIAnnotation[];
-
-    // No in plane annotations.
-    if (!annotationsWithParallelNormals.length) {
-      return [];
-    }
-
-    // Annotation should be within the slice, which means that it should be between
-    // camera's focalPoint +/- spacingInNormalDirection.
-
-    const halfSpacingInNormalDirection = spacingInNormalDirection / 2;
-    const { focalPoint } = camera;
-
-    const annotationsWithinSlice = [];
-
-    for (const annotation of annotationsWithParallelNormals) {
-      const data = annotation.data;
-      const point = data.contour.polyline[0];
-
-      if (!annotation.isVisible) {
-        continue;
-      }
-
-      // A = point
-      // B = focal point
-      // P = normal
-
-      // B-A dot P  => Distance in the view direction.
-      // this should be less than half the slice distance.
-
-      const dir = vec3.create();
-
-      vec3.sub(dir, focalPoint, point);
-
-      const dot = vec3.dot(dir, viewPlaneNormal);
-
-      if (Math.abs(dot) < halfSpacingInNormalDirection) {
-        annotationsWithinSlice.push(annotation);
-      }
-    }
-
-    return annotationsWithinSlice;
+    return (
+      super.filterInteractableAnnotationsForElement(element, annotations) ?? []
+    );
   }
 
   protected isContourSegmentationTool(): boolean {
@@ -631,21 +543,26 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     const isDrawing = this.isDrawing;
     const isEditingOpen = this.isEditingOpen;
     const isEditingClosed = this.isEditingClosed;
+    const crosshairs = this.drawsOnePointAsCrosshairs(
+      annotation,
+      renderContext.annotationStyle
+    );
 
     if (!(isDrawing || isEditingOpen || isEditingClosed)) {
       // No annotations are currently being modified, so we can just use the
       // render contour method to render all of them
-      if (
-        this.configuration.displayOnePointAsCrosshairs &&
-        annotation.data.contour.polyline.length === 1
-      ) {
-        this.renderPointContourWithMarker(
+      if (crosshairs) {
+        renderStatus = this.renderPointContourWithMarker(
           enabledElement,
           svgDrawingHelper,
           annotation
         );
       } else {
-        this.renderContour(enabledElement, svgDrawingHelper, annotation);
+        renderStatus = this.renderContour(
+          enabledElement,
+          svgDrawingHelper,
+          annotation
+        );
       }
     } else {
       // The active annotation will need special rendering treatment. Render all
@@ -677,27 +594,27 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
             `Unknown ${this.getToolName()} annotation rendering state`
           );
         }
+
+        renderStatus = true;
       } else {
-        if (
-          this.configuration.displayOnePointAsCrosshairs &&
-          annotation.data.contour.polyline.length === 1
-        ) {
-          this.renderPointContourWithMarker(
+        if (crosshairs) {
+          renderStatus = this.renderPointContourWithMarker(
             enabledElement,
             svgDrawingHelper,
             annotation
           );
         } else {
-          this.renderContour(enabledElement, svgDrawingHelper, annotation);
+          renderStatus = this.renderContour(
+            enabledElement,
+            svgDrawingHelper,
+            annotation
+          );
         }
       }
-
-      // Todo: return boolean flag for each rendering route in the planar tool.
-      renderStatus = true;
     }
 
     if (!this.configuration.calculateStats) {
-      return;
+      return renderStatus;
     }
 
     this._calculateStatsIfActive(
@@ -707,10 +624,27 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       renderingEngine,
       enabledElement
     );
-
-    this._renderStats(annotation, viewport, enabledElement, svgDrawingHelper);
+    // A segmentation shows no statistics text, as a labelmap shows none.
+    if (!this.isSegmentationContour(annotation))
+      this._renderStats(annotation, viewport, enabledElement, svgDrawingHelper);
 
     return renderStatus;
+  }
+
+  /**
+   * Whether a contour of one point draws as a circle with a cross. The
+   * Contour style decides for a contour of a segmentation, the configuration
+   * of the tool for any other contour.
+   */
+  private drawsOnePointAsCrosshairs(
+    annotation: PlanarFreehandROIAnnotation,
+    annotationStyle: AnnotationRenderContext['annotationStyle']
+  ): boolean {
+    if (annotation.data.contour.polyline.length !== 1) return false;
+    const style = annotationStyle as { renderOnePointAsCrosshairs?: boolean };
+    return this.isSegmentationContour(annotation)
+      ? !!style.renderOnePointAsCrosshairs
+      : !!this.configuration.displayOnePointAsCrosshairs;
   }
 
   _calculateStatsIfActive(
@@ -782,6 +716,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     const { data } = annotation;
     const { cachedStats } = data;
     const { polyline: points, closed } = data.contour;
+    const finishPass = startStatsPass(annotation);
 
     const targetIds = Object.keys(cachedStats);
 
@@ -814,7 +749,12 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       );
       // An open contour has no area, so it needs only the calibration.
       const { calibrate: calibratedScale, area } = closed
-        ? this.getCalibratedContourArea(viewport, image, points)
+        ? this.getCalibratedContourArea(
+            viewport,
+            image,
+            points,
+            data.contour.holes
+          )
         : { calibrate: this.getContourCalibration(image, points), area: null };
 
       const statsArgs = {
@@ -843,6 +783,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         this.updateOpenCachedStats(statsArgs);
       }
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;
@@ -876,11 +817,22 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
 
     const indexPoints = points.map((point) => imageData.worldToIndex(point));
 
-    const perimeter = PlanarFreehandROITool.calculateLengthInIndex(
-      calibratedScale,
-      indexPoints,
-      closed
-    );
+    const perimeter =
+      PlanarFreehandROITool.calculateLengthInIndex(
+        calibratedScale,
+        indexPoints,
+        true
+      ) +
+      (annotation.data?.contour?.holes ?? []).reduce(
+        (sum, hole) =>
+          sum +
+          PlanarFreehandROITool.calculateLengthInIndex(
+            calibratedScale,
+            hole.polyline.map((p) => imageData.worldToIndex(p)),
+            true
+          ),
+        0
+      );
 
     // Rule M of #2889: a voxel belongs to this annotation when its centre is
     // within (T + T_v) / 2 of the annotation plane along the normal, and its
@@ -974,7 +926,10 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
           volume,
           planePoint,
           viewPlaneNormal,
-          polyline: points as Types.Point3[],
+          polyline: [
+            points,
+            ...(annotation.data?.contour?.holes ?? []).map((h) => h.polyline),
+          ],
         }),
       // Fewer than three points is not a region, and the shape rejects it.
       minimumPoints: 3,

@@ -1,8 +1,6 @@
 import {
   getEnabledElementByIds,
   getEnabledElement,
-  VolumeViewport,
-  BaseVolumeViewport,
   utilities,
 } from '@cornerstonejs/core';
 import { BaseTool } from './base';
@@ -52,11 +50,6 @@ class StackScrollTool extends BaseTool {
     const { debounceIfNotLoaded, invert, loop } = this.configuration;
     const deltaPointY = deltaPoints.canvas[1];
 
-    let volumeId;
-    if (viewport instanceof VolumeViewport) {
-      volumeId = viewport.getVolumeId();
-    }
-
     const pixelsPerImage = this._getPixelPerImage(viewport);
     const deltaY = deltaPointY + this.deltaY;
 
@@ -69,7 +62,6 @@ class StackScrollTool extends BaseTool {
 
       utilities.scroll(viewport, {
         delta: invert ? -imageIdIndexOffset : imageIdIndexOffset,
-        volumeId,
         debounceLoading: debounceIfNotLoaded,
         loop: loop,
       });
@@ -94,17 +86,18 @@ class StackScrollTool extends BaseTool {
       delta,
       debounceLoading: this.configuration.debounceIfNotLoaded,
       loop: this.configuration.loop,
-      volumeId:
-        viewport instanceof BaseVolumeViewport
-          ? viewport.getVolumeId()
-          : undefined,
       scrollSlabs: this.configuration.scrollSlabs,
     });
   }
 
+  /**
+   * The length of a drag, in canvas pixels, that scrolls one step. A viewport
+   * that has no `getNumberOfSlices`, as a next ECG viewport, counts as one
+   * slice.
+   */
   _getPixelPerImage(viewport) {
     const { element } = viewport;
-    const numberOfSlices = viewport.getNumberOfSlices();
+    const numberOfSlices = viewport.getNumberOfSlices?.() ?? 1;
 
     // The Math.max here makes it easier to mouseDrag-scroll small or really large image stacks
     return Math.max(2, element.offsetHeight / Math.max(numberOfSlices, 8));

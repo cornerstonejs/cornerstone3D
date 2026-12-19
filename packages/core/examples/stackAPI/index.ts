@@ -1,8 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -19,6 +20,7 @@ console.warn(
 );
 
 const { ViewportType, Events } = Enums;
+const displaySetId = 'stackAPI:ct';
 
 // ======== Constants ======= //
 const renderingEngineId = 'myRenderingEngine';
@@ -26,8 +28,8 @@ const viewportId = 'CT_STACK';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Viewport API',
-  'Demonstrates how to interact with a Stack viewport.'
+  'Source image controls',
+  'Scroll through the series, set the window, flip, rotate, invert, pan, zoom and reset.'
 );
 
 const content = document.getElementById('content');
@@ -55,16 +57,17 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
   const renderingEngine = getRenderingEngine(renderingEngineId);
 
   // Get the stack viewport
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IStackViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   if (!viewport) {
     return;
   }
 
-  const { flipHorizontal, flipVertical } = viewport.getCamera();
-  const { rotation } = viewport.getViewPresentation();
+  const {
+    rotation = 0,
+    flipHorizontal = false,
+    flipVertical = false,
+  } = viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -78,12 +81,12 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IStackViewport;
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Set a range to highlight bones
-    viewport.setProperties({ voiRange: { upper: 2500, lower: -1500 } });
+    viewport.setDisplaySetAppearance(displaySetId, {
+      voiRange: { upper: 2500, lower: -1500 },
+    });
 
     viewport.render();
   },
@@ -96,9 +99,7 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IStackViewport;
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Get the current index of the image displayed
     const currentImageIdIndex = viewport.getCurrentImageIdIndex();
@@ -121,9 +122,7 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IStackViewport;
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Get the current index of the image displayed
     const currentImageIdIndex = viewport.getCurrentImageIdIndex();
@@ -145,12 +144,10 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IStackViewport;
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { flipHorizontal } = viewport.getCamera();
-    viewport.setCamera({ flipHorizontal: !flipHorizontal });
+    const { flipHorizontal = false } = viewport.getViewState();
+    viewport.setViewState({ flipHorizontal: !flipHorizontal });
 
     viewport.render();
   },
@@ -163,11 +160,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { flipVertical } = viewport.getCamera();
+    const { flipVertical = false } = viewport.getViewState();
 
-    viewport.setCamera({ flipVertical: !flipVertical });
+    viewport.setViewState({ flipVertical: !flipVertical });
 
     viewport.render();
   },
@@ -180,12 +177,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     const rotation = Math.random() * 360;
 
-    viewport.setViewPresentation({ rotation });
-
+    viewport.setViewFraming({ rotation });
     viewport.render();
   },
 });
@@ -197,10 +193,9 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setViewPresentation({ rotation: 150 });
-
+    viewport.setViewFraming({ rotation: 150 });
     viewport.render();
   },
 });
@@ -212,11 +207,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { rotation } = viewport.getViewPresentation();
-    viewport.setViewPresentation({ rotation: rotation + 30 });
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
+    viewport.setViewFraming({ rotation: rotation + 30 });
     viewport.render();
   },
 });
@@ -228,10 +223,13 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { invert } = viewport.getProperties();
-    viewport.setProperties({ invert: !invert });
+    const invert =
+      viewport.getDisplaySetAppearance(displaySetId)?.invert ??
+      viewport.getDefaultInvert(displaySetId) ??
+      false;
+    viewport.setDisplaySetAppearance(displaySetId, { invert: !invert });
 
     viewport.render();
   },
@@ -244,27 +242,17 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IStackViewport;
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Reset the camera so that we can set some pan and zoom relative to the
     // defaults for this demo. Note that changes could be relative instead.
-    viewport.resetCamera();
+    viewport.resetViewState();
 
-    // Get the current camera properties
-    const camera = viewport.getCamera();
+    const framing = cameraHelpers.getRandomZoomAndPanFraming(viewport, 50);
 
-    const { parallelScale, position, focalPoint } =
-      cameraHelpers.getRandomlyTranslatedAndZoomedCameraProperties(camera, 50);
-
-    const newCamera = {
-      parallelScale,
-      position: position as Types.Point3,
-      focalPoint: focalPoint as Types.Point3,
-    };
-
-    viewport.setCamera(newCamera);
+    if (framing) {
+      viewport.setViewFraming(framing);
+    }
     viewport.render();
   },
 });
@@ -276,9 +264,11 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
     // Get the stack viewport
-    const viewport = renderingEngine.getViewport(viewportId);
+    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setProperties({ colormap: { name: 'hsv' } });
+    viewport.setDisplaySetAppearance(displaySetId, {
+      colormap: { name: 'hsv' },
+    });
     viewport.render();
   },
 });
@@ -286,19 +276,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the stack viewport
-    const viewport = renderingEngine.getViewport(
-      viewportId
-    ) as Types.IStackViewport;
-
-    // Resets the viewport's camera
-    viewport.resetCamera();
-    // Resets the viewport's properties
-    viewport.resetProperties();
-
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });
@@ -326,7 +308,7 @@ async function run() {
 
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: [0.2, 0, 0.2] as Types.Point3,
@@ -336,18 +318,23 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
 
   // Get the stack viewport that was created
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IStackViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a stack containing a few images
   const stack = [imageIds[0], imageIds[1], imageIds[2]];
 
   // Set the stack on the viewport
-  await viewport.setStack(stack);
+  displaySetRegistry.add(displaySetId, {
+    imageIds: stack,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the VOI of the stack
-  viewport.setProperties({ voiRange: ctVoiRange });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: ctVoiRange });
 
   // Render the image
   viewport.render();

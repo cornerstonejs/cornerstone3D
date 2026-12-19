@@ -1,7 +1,7 @@
 ---
 id: viewport-fidelity
 title: Viewport fidelity
-summary: How the user learns that a viewport shows a lossy image - replicated, sub-resolution or lossy data, a decimation, a box average under magnification, a sample distance larger than at full quality, or a display issue such as an unknown VOI LUT function - and the events and queries that report it
+summary: How the user learns that a viewport shows a lossy image - replicated, sub-resolution or lossy data, a decimation, a box average under magnification, or a sample distance larger than at full quality - and the events and queries that report it
 ---
 
 # Viewport fidelity
@@ -12,7 +12,7 @@ The indicator exists so that the user does not read a lossy image as a
 lossless image. Only a viewport that shows a lossy image shows the indicator.
 
 The user requirements apply to every viewport type. Today the code implements
-them for the stack viewports and the volume viewports only. A different
+them for a viewport that shows a stack or a volume only. A different
 viewport type obeys the user requirements when it can show a lossy image. The
 stack implementation reads the per-image summary `ImageQualityStatus`. It does
 not use `compareVoxelQuality()`.
@@ -39,8 +39,8 @@ Related documents:
 - The fidelity state component: [cornerstone3D#2902](https://github.com/cornerstonejs/cornerstone3D/issues/2902).
 - The quality record and the comparison function:
   [Composite voxel manager](../../concepts/cornerstone-core/compositeVoxelManager.md).
-- The placement of fidelity code in a generic viewport:
-  [Generic Viewport code design](./generic-viewport-code-design.md), group
+- The placement of fidelity code in a viewport:
+  [Viewport code design](./generic-viewport-code-design.md), group
   GENVIEW-FIDELITY.
 
 ## Description
@@ -61,8 +61,6 @@ displayed image lossy:
   pixel.
 - The render samples the data more coarsely than at full quality. The sample
   distance is larger than at full quality, during an interaction or after it.
-- A display issue: the viewport cannot show the data as its metadata
-  specifies. FIDELITY-STATE-13 gives the examples.
 
 While the load continues, data that has not arrived does not make the image
 lossy when the viewport shows no other data in its place. An ordinary load
@@ -146,20 +144,6 @@ states map to the states of this specification: transiently lossy is
   pixels than half of the source slice count (`p ≥ 2S`). After more zoom,
   sagittal and coronal show `lossy`.
 
-- **FIDELITY-STATE-13** A display issue makes the image lossy, and the
-  viewport shows `lossy` with the `Low Fidelity` label. Waiting does not fix a
-  display issue. The hover details list each display issue of the view, also
-  when a different cause also makes the image lossy. These are display issues:
-  - The VOI LUT function of the metadata is not a known function. The viewport
-    then uses `LINEAR`, so the window is not the window that the metadata
-    specifies.
-  - The rows or the columns of the decoded image do not agree with the rows or
-    the columns of the DICOM metadata.
-  - Another case where the viewport cannot apply the metadata, so the image does
-    not show as the metadata specifies.
-
-  This serves FIDELITY-USER-1.
-
 - **FIDELITY-UI-2** The indicator sits in the top-right corner of the viewport.
   The user does not need to hover over the viewport, and the viewport does not
   need to be the active viewport. The indicator has the same form in every
@@ -181,13 +165,13 @@ states map to the states of this specification: transiently lossy is
 - **FIDELITY-STATE-1** The viewport reports its fidelity in one of five states.
   This serves FIDELITY-USER-1.
 
-| State     | What it means                                                                                                                                                           | Expected to improve |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `loading` | The viewport shows replicated, sub-resolution or lossy data that a later delivery replaces.                                                                             | Yes                 |
-| `lod`     | An interaction samples the data more coarsely than when no interaction runs.                                                                                            | When it stops       |
-| `lossy`   | A standing reduction: the data is reduced, decimated or lossy, or sampled coarsely, and this is the final quality. A display issue (FIDELITY-STATE-13) is also `lossy`. | No                  |
-| `done`    | The viewport shows a lossless image.                                                                                                                                    | Not applicable      |
-| `hidden`  | The viewport shows no image data yet.                                                                                                                                   | Not applicable      |
+| State     | What it means                                                                                                      | Expected to improve |
+| --------- | ------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| `loading` | The viewport shows replicated, sub-resolution or lossy data that a later delivery replaces.                        | Yes                 |
+| `lod`     | An interaction samples the data more coarsely than when no interaction runs.                                       | When it stops       |
+| `lossy`   | A standing reduction: the data is reduced, decimated or lossy, or sampled coarsely, and this is the final quality. | No                  |
+| `done`    | The viewport shows a lossless image.                                                                               | Not applicable      |
+| `hidden`  | The viewport shows no image data yet.                                                                              | Not applicable      |
 
 - **FIDELITY-STATE-5** Each viewport reports its own fidelity. Two viewports
   that show one volume can report a different state at one time.
@@ -201,12 +185,12 @@ states map to the states of this specification: transiently lossy is
   `fidelityDetailsTextOf()` adds "Other data is still loading." for a state
   that is not transient when a line with data is `loading`. VF owns the user
   rule of the mixed view.
-- **FIDELITY-STATE-8** A stack viewport reports the fidelity of the image that
+- **FIDELITY-STATE-8** A viewport that draws its images reports the fidelity of the image that
   it shows now, and not the worst image of the stack.
   `ProgressiveRetrieveImages` sets `IImage.imageQualityPending` while the same
   request or a later stage still replaces the image, and clears it when no
   stage follows. A pending `SUBRESOLUTION` or `LOSSY` image is `loading`.
-  The generic stack render paths read `imageQualityPending` of the image that
+  The stack render paths read `imageQualityPending` of the image that
   they draw, and draw again when `IMAGE_LOADED` gives a better stage of that
   image.
 - **FIDELITY-STATE-9** A viewport reports the fidelity of its source data. The
@@ -218,9 +202,9 @@ states map to the states of this specification: transiently lossy is
   adds nothing. Over a reduced source image, the source already reports the
   reduction, and the labelmap adds nothing.
 - **FIDELITY-STATE-10** A drawn grid that is coarser than the full volume, and
-  that has no record, gives `lossy`. The indicator does not hide it. Only a
-  legacy volume viewport makes such a line. A generic render path always sets
-  a record with its grid.
+  that has no record, gives `lossy`. The indicator does not hide it. No
+  render path of 6.0 makes such a line: each one sets a record with its grid.
+  The rule holds for a custom render path that sets none.
 - **FIDELITY-STATE-11** A volume line states `qualityPending` while the load of
   its volume continues (`loadStatus.loading`), and `reductionCause` from the
   strategy that chose the bound grid. Lossy deliveries with `qualityPending`
@@ -254,7 +238,7 @@ states map to the states of this specification: transiently lossy is
   `utilities.voxelGrid.compareVoxelQuality(record, requirement)`. The
   requirement of a viewport holds `displaySpacing` on each index axis of the
   record grid. FIDELITY-STATE-5 and FIDELITY-STATE-6 depend on that function.
-  `displaySpacingForGrid()` supplies the display spacing. A legacy viewport
+  `displaySpacingForGrid()` supplies the display spacing. A viewport
   calls it through `displaySpacingOfViewport()`:
   - An axis in the view plane gets the world size of one display pixel.
   - In a slice view, the axis normal to the view plane gets the slice spacing
@@ -270,17 +254,14 @@ states map to the states of this specification: transiently lossy is
     normal.
   - No axis gets a value finer than the source spacing on that axis, because a
     view is lossy only against the full stored data.
-  - The pixel size is the world size of one device pixel. A legacy viewport
-    reads it from `parallelScale` and the canvas height in device pixels. A
-    generic viewport reads it from the resolved view with `canvasToWorld()`,
-    and divides by `devicePixelRatio`.
+  - The pixel size is the world size of one device pixel. A viewport reads
+    it from the resolved view with `canvasToWorld()`, and divides by
+    `devicePixelRatio`.
 - **FIDELITY-RECORD-3** The render that drew the frame composes the record,
   because only the render knows which texture it bound. A reader gets the
   record of the bound grid with `imageVolume.getGridQuality(grid, statistic)`,
   and the record of the full volume with `imageVolume.getVoxelQuality()`. A
-  generic path takes `statistic` from the binding it drew. A legacy path takes
-  it from the bound streaming texture when present, otherwise from
-  `volume.reductionStatistic`.
+  render path takes `statistic` from the binding it drew.
 - **FIDELITY-RECORD-4** `utilities.voxelGrid.isAliasingReduction(reduction)`
   decides whether a reduction is a decimation for FIDELITY-STATE-6.
 - **FIDELITY-RECORD-5** A stack image keeps its per-image summary,
@@ -295,25 +276,12 @@ states map to the states of this specification: transiently lossy is
   `sampleDistanceMultiplier` of the configuration. An idle ratio above 1 is a
   standing reduction (`lossy`, cause `performanceTarget`, not transient).
   The part of the current ratio above the idle ratio is `lod`: for example
-  the Target FPS reduction of a legacy 3D viewport during a drag, or
   `rotateSampleDistanceFactor` of `TrackballRotateTool` and
-  `VolumeCroppingTool` when Target FPS is off. A line that states no idle ratio
+  `VolumeCroppingTool` during an interaction. A line that states no idle ratio
   counts its whole ratio as standing, so it promises no recovery: a ratio
   above 1 gives `lossy`, also during an interaction. A custom render path
   reports the idle ratio in `RenderingFidelity.sampleDistanceIdle`. A slice view
-  samples no ray, so a slice line has ratios of 1 on the legacy and the
-  generic paths.
-- **FIDELITY-RECORD-8** A display issue (FIDELITY-STATE-13) is a
-  `FidelityIssue`, with a `code` and a clinician-facing `message`. A fidelity
-  line holds the issues of its data in `issues`, and any issue makes the line
-  `lossy` (`dataKindOf()` gives `reduced`). The sources of the issues:
-  - A stack image: `fidelityIssuesOfImage()` gives the issues that the loader
-    set on `IImage.fidelityIssues`, and the issues that core detects.
-  - A volume: `fidelityIssuesOfVolume()` reads the metadata of the volume.
-  - A generic render path sets `fidelityIssues` on its rendering when it sets
-    the image or refreshes the fidelity.
-  - Core detects an unknown VOI LUT function with `voiLUTFunctionIssueOf()`
-    (code `unknownVOILUTFunction`). No value is not an issue.
+  samples no ray, so a slice line has ratios of 1.
 - **FIDELITY-RECORD-7** `record.lowest` decides whether delivered data is lossy.
   A value below `ImageQualityStatus.FULL_RESOLUTION` is replicated,
   sub-resolution or lossy data. While the load continues (FIDELITY-STATE-11),
@@ -333,7 +301,7 @@ states map to the states of this specification: transiently lossy is
 | `Events.IMAGE_VOLUME_LOADING_COMPLETED`       | `eventTarget` | The load of a volume completed. A `loading` state becomes `done` or `lossy`, which FIDELITY-STATE-3 needs.            |
 | `Events.IMAGE_LOADED`                         | `eventTarget` | One image arrived. The event can fire more than once for one image during a progressive load.                         |
 | `Events.IMAGE_RETRIEVAL_STAGE`                | `eventTarget` | A progressive retrieval stage completed. The detail holds no fidelity field.                                          |
-| `Events.STACK_NEW_IMAGE`                      | element       | A stack viewport shows a different image. Read the per-image summary for FIDELITY-STATE-8.                            |
+| `Events.NEW_IMAGE`                            | element       | A planar viewport shows a different image. Read the per-image summary for FIDELITY-STATE-8.                           |
 | `Events.ELEMENT_DISABLED`                     | `eventTarget` | The viewport is gone. Remove the listeners of the consumer.                                                           |
 | `imageVolume.getGridQuality(grid, statistic)` | query         | The record of the grid that the render bound.                                                                         |
 | `utilities.voxelGrid.compareVoxelQuality()`   | query         | The verdict of one viewport for one record.                                                                           |
@@ -370,13 +338,13 @@ states map to the states of this specification: transiently lossy is
   - The rendering engines call it after a draw in the engine loop.
   - `PlanarViewport.render()` calls it when a render path drew the frame
     itself and marked it with `markRendered()`. The CPU paths do that.
-  - A volume viewport also calls it on `IMAGE_VOLUME_MODIFIED` and
+  - A viewport that cuts the slice from the volume of the images also calls it on `IMAGE_VOLUME_MODIFIED` and
     `IMAGE_VOLUME_LOADING_COMPLETED`, because no render can follow such an
     event. The call for `IMAGE_VOLUME_MODIFIED` runs at most once for each
     animation frame, after the last event of that frame, because a streaming
-    load fires the event once for each image. A generic render path requests
+    load fires the event once for each image. A render path requests
     a render on each volume event.
-  - The `Viewport` class and the `GenericViewport` class use one shared
+  - The `Viewport` class and the `BaseViewport` class use one shared
     helper, `helpers/fidelityIndicator/notifyFidelityStateChanged.ts`. The
     helper obeys `suppressEvents`.
   - A viewport whose `canReportFidelity()` is false returns at once. It
@@ -402,13 +370,8 @@ states map to the states of this specification: transiently lossy is
     `done` or `hidden`.
   - A spatial reduction takes `cause` from the strategy that chose the grid
     (`IVolumeRenderStrategy.reductionCause`, `reductionCauseOf()`):
-    `memoryBudget` when the memory limit of the GPU settings reduces the
-    volume at least as much as the edge limit does, and `deviceTextureLimit`
-    when the edge limit reduces it more. Under `auto`, the memory limit is the
-    share of the volume (see
-    [GPU device limits](./gpu-device-limits/implementation.md), GPULIM-I-4).
-    An application can thus offer a larger memory limit when the cause is
-    `memoryBudget`. A reduction
+    `deviceTextureLimit` when the edge limit of the GPU settings alone reduces
+    the volume, `memoryBudget` when only the texture memory does. A reduction
     that no strategy explains gives no cause. `lod` and an idle sample distance multiplier give
     `performanceTarget`.
   - `shownState` and `lossy` come from every volume of the viewport. The other
@@ -416,9 +379,6 @@ states map to the states of this specification: transiently lossy is
     Thus `cause` agrees with `lossy` when the viewport shows several volumes.
   - `done` is the state of every lossless view. The built-in indicator shows
     nothing for `done` (FIDELITY-UI-4).
-  - `issues` holds each display issue of each data set in the view, once for
-    each message (FIDELITY-STATE-13). `cause` is `displayIssue` when no other
-    cause applies. `issues` is part of the change key of FIDELITY-EVENT-4.
 
 ### The built-in indicator (FIDELITY-UI)
 
@@ -429,7 +389,7 @@ states map to the states of this specification: transiently lossy is
   with `detachFidelityIndicator()`. An application can call
   `attachFidelityIndicator(viewport)` itself, and that call returns the cleanup
   function. The indicator attaches only when `canReportFidelity()` is true. A
-  generic family that can show lossy data returns true before it mounts data.
+  viewport family that can show lossy data returns true before it mounts data.
   The indicator then stays `hidden` until the viewport draws such data.
 - **FIDELITY-UI-9** The indicator of FIDELITY-UI-2 is a DOM element in the
   top-right corner of the viewport element. `fidelityLabelOf()` takes the
@@ -447,9 +407,7 @@ states map to the states of this specification: transiently lossy is
   by `fidelityDetailsTextOf()` from the absolute `ViewportFidelityState`: why
   the image is degraded (the cause), how much (percentage arrived, reduction
   `x/2, y/2, z/4`), and whether waiting should improve the image. The text of
-  the cause `missingFrames` is `Missing frame(s)`. The details give the
-  `message` of each display issue (FIDELITY-RECORD-8) before the text of the
-  cause. The copy avoids GPU, texture and retrieval jargon. The
+  the cause `missingFrames` is `Missing frame(s)`. The copy avoids GPU, texture and retrieval jargon. The
   debug badge (`fidelityIndicatorDebug`) keeps a separate developer dump.
 - **FIDELITY-UI-6** A consumer reads the derived state with
   `viewport.getFidelityState()` (FIDELITY-EVENT-5), and observes changes with
@@ -480,7 +438,7 @@ states map to the states of this specification: transiently lossy is
   text badge in the top-left corner, for a developer. The badge is not for a
   clinician.
 - **FIDELITY-CONF-3** The configuration of the fidelity is global
-  configuration. It is not view state, and it is not data presentation,
+  configuration. It is not view state, and it is not the appearance of a display set,
   because it moves no world point and it changes the look of no data.
 - **FIDELITY-CONF-4** The documentation of `dangerouslyDisableFidelityIndicator`
   states the consequence. The user then sees lossy pixels with no disclosure,
@@ -506,34 +464,6 @@ recovery mark, and VF-VIS-1d requires that the recovered state is
 re-revealable on demand.
 
 The OHIF indicator follows VF.
-
-### Some display issues are not detected yet
-
-FIDELITY-STATE-13 lists the rows and the columns of the decoded image as a
-display issue. The code does not detect that issue yet. A loader can report
-the issue on `IImage.fidelityIssues` when it adds the check.
-
-Core detects only a VOI LUT function that is not a known function. Each
-viewport draws the known functions (`LINEAR`, `LINEAR_EXACT` and `SIGMOID`):
-the stack and volume viewports, the CPU viewports, and the generic viewport
-when it shows a slice of a volume, for example in MPR. Thus a known function
-gives no display issue.
-
-A volume gets its issues from the metadata of the volume, which comes from the
-first image. An issue of a different image of the volume does not show. The
-default window of a volume comes from the middle image. If only the middle
-image has an unknown VOI LUT function, the window uses `LINEAR`, and no issue
-shows.
-
-When an application sets a VOI LUT function on a stack viewport, the issue of
-the metadata still shows, because the image still does not show as its
-metadata specifies. The message says what the metadata gives and what the
-default display uses, so the message stays true after the change.
-
-### VF has no display issues yet
-
-The OHIF specification (VF) does not list display issues. This specification
-adds FIDELITY-STATE-13 first. VF must add the same user requirement.
 
 ## Past defects
 

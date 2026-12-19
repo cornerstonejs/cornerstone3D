@@ -90,8 +90,7 @@ module.exports = {
       },
       items: [
         'tutorials/intro',
-        'tutorials/basic-stack',
-        'tutorials/basic-volume',
+        'tutorials/render-a-series',
         'tutorials/basic-video',
         'tutorials/basic-manipulation-tool',
         'tutorials/basic-annotation-tool',
@@ -148,7 +147,7 @@ module.exports = {
             'concepts/cornerstone-core/viewports',
             {
               type: 'category',
-              label: 'Generic Viewport',
+              label: 'Viewport Architecture',
               collapsed: true,
               link: {
                 type: 'doc',
@@ -320,6 +319,47 @@ module.exports = {
       },
       collapsed: true,
       items: [
+        {
+          type: 'category',
+          label: '5.x → 6.0',
+          collapsed: false,
+          link: {
+            type: 'doc',
+            id: 'migration-guides/6x/index',
+          },
+          items: [
+            {
+              type: 'category',
+              label: 'For humans',
+              link: { type: 'doc', id: 'migration-guides/6x/for-humans/index' },
+              items: [
+                'migration-guides/6x/for-humans/display-sets',
+                'migration-guides/6x/for-humans/planar-viewport',
+                'migration-guides/6x/for-humans/dimension-groups',
+                'migration-guides/6x/for-humans/view-state',
+                'migration-guides/6x/for-humans/scope',
+                'migration-guides/6x/for-humans/annotations-and-segmentations',
+                'migration-guides/6x/for-humans/measurements',
+                'migration-guides/6x/for-humans/smooth-edges',
+                'migration-guides/6x/for-humans/polyseg',
+              ],
+            },
+            {
+              type: 'category',
+              label: 'For agents',
+              link: { type: 'doc', id: 'migration-guides/6x/for-agents/index' },
+              items: [
+                'migration-guides/6x/for-agents/upgrade-step-by-step',
+                'migration-guides/6x/for-agents/api-map',
+                'migration-guides/6x/for-agents/next-viewports-only',
+                'migration-guides/6x/for-agents/rendering-changes',
+                'migration-guides/6x/for-agents/viewport-display',
+                'migration-guides/6x/for-agents/two-viewport-example',
+                'migration-guides/6x/for-agents/display-migration',
+              ],
+            },
+          ],
+        },
         {
           type: 'category',
           label: '4.x -> 5.x',

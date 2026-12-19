@@ -1,3 +1,4 @@
+import { createVoxelReplay } from '../../../../utilities/segmentation/voxelReplay';
 import { getSegmentation } from '../../../../stateManagement/segmentation/getSegmentation';
 import { triggerSegmentationDataModified } from '../../../../stateManagement/segmentation/triggerSegmentationEvents';
 import {
@@ -37,6 +38,7 @@ function eraseCrossLayerOverwrites(
     operationData.labelmapEditTransaction,
     {
       viewport: operationData.viewport,
+      preferVolume: 'volumeId' in operationData && !!operationData.volumeId,
       referenceImageData: operationData.segmentationImageData,
       isInObject: operationData.isInObject,
       isInObjectBoundsIJK: operationData.isInObjectBoundsIJK,
@@ -45,17 +47,19 @@ function eraseCrossLayerOverwrites(
       // restores the other layers too - these writes bypass the memo's own
       // history voxel manager (they target other layers' voxel managers).
       crossLayerEraseCallback: memo
-        ? ({ voxelManager, labelValue, indices }) => {
+        ? ({ voxelManager, labelValue, indices, segmentIndex }) => {
+            const replay = createVoxelReplay();
             (memo.postSteps ||= []).push({
+              segmentIndex,
               undo: () => {
                 for (const index of indices) {
-                  voxelManager.setAtIndex(index, labelValue);
+                  replay(voxelManager, index, labelValue, 0, true);
                 }
                 triggerSegmentationDataModified(operationData.segmentationId);
               },
               redo: () => {
                 for (const index of indices) {
-                  voxelManager.setAtIndex(index, 0);
+                  replay(voxelManager, index, labelValue, 0, false);
                 }
                 triggerSegmentationDataModified(operationData.segmentationId);
               },

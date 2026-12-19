@@ -1,10 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   cache,
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -13,9 +13,11 @@ import {
   addButtonToToolbar,
   addSliderToToolbar,
   addDropdownToToolbar,
-  setCtTransferFunctionForVolumeActor,
-  setPetColorMapTransferFunctionForVolumeActor,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import perfusionColorMap from './preset';
 
@@ -51,6 +53,8 @@ const volumeId = ptVolumeId;
 
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
+const ctDisplaySetId = 'rectangleROIThreshold:ct';
+const ptDisplaySetId = 'rectangleROIThreshold:pt';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -157,6 +161,8 @@ addButtonToToolbar({
         { volume: ptVolume, lower: ptLowerThreshold, upper: ptUpperThreshold },
       ],
       {
+        segmentationId,
+        recordHistory: true,
         numSlicesToProject,
         overwrite,
         overlapType,
@@ -233,7 +239,7 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -254,8 +260,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -263,7 +280,6 @@ async function run() {
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(RectangleROIThresholdTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools
@@ -341,7 +357,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -350,7 +366,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -359,7 +375,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -379,42 +395,30 @@ async function run() {
   ctVolume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    [viewportId1, viewportId2, viewportId3]
-  );
-
-  await setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId: ctVolumeId,
-        callback: setCtTransferFunctionForVolumeActor,
-      },
-      {
-        volumeId: ptVolumeId,
-        callback: ({ volumeActor }) =>
-          setPetColorMapTransferFunctionForVolumeActor({
-            volumeActor,
-            preset: perfusionColorMap,
-          }),
-      },
-    ],
-    [viewportId1, viewportId2, viewportId3]
-  );
-
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
+  displaySetRegistry.add(ctDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
   });
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds: ptImageIds,
+    volumeId: ptVolumeId,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets(
+        { displaySetId: ctDisplaySetId },
+        { displaySetId: ptDisplaySetId }
+      );
+      viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+      viewport.setDisplaySetAppearance(
+        ptDisplaySetId,
+        petColorMapPresentation(perfusionColorMap)
+      );
+    })
+  );
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);

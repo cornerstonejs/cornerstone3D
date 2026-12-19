@@ -29,8 +29,14 @@ const MODALITY = Tags.resolveHexFromKeyword('Modality');
  * dicom-web server to fetch it from.
  *
  * @param {object} options
+ * @param {string} options.StudyInstanceUID
+ * @param {string} options.SeriesInstanceUID
+ * @param {string} [options.SOPInstanceUID]
+ * @param {string} options.wadoRsRoot
+ * @param {InstanceType<typeof api.DICOMwebClient>} [options.client]
+ * @param {boolean} [options.convertMultiframe=true]
  * @param {boolean} [options.useLegacyWadoRs=false] - When true, store instances only in the legacy wadors metaDataManager; when false, use the typed metadata framework (@cornerstonejs/metadata)
- * @returns {string[]} An array of imageIds for instances in the study.
+ * @returns {Promise<string[]>} An array of imageIds for instances in the study.
  */
 
 export default async function createImageIdsAndCacheMetaData({

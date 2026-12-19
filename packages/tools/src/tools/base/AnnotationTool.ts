@@ -1,18 +1,34 @@
 import {
-  BaseVolumeViewport,
   cache,
+  displaySetRegistry,
+  Enums,
   getEnabledElement,
   metaData,
   utilities as csUtils,
-  StackViewport,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { vec2 } from 'gl-matrix';
+import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
+import { resolveViewport, uniqueViewport } from '../../display/mounted';
+import { beginDrawing, endDrawing } from '../../display/drawing';
+import { removeRecords } from '../../stateManagement/annotation/removeRecords';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
+import { resetElementCursor } from '../../cursors/elementCursor';
+import { released } from '../../display/lifetime';
+import { check } from '../../display/evaluation';
+import {
+  annotationEntry,
+  guard,
+  rejectChange,
+} from '../../stateManagement/records';
+import { pendingAnnotationEdit } from '../../stateManagement/annotation/annotationEdit';
 
 import AnnotationDisplayTool from './AnnotationDisplayTool';
+import { getImageIdAtPoint } from '../../internal/imageAtPoint';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
+import { editableFinding } from '../../display/gesture';
 import type {
   Annotation,
   Annotations,
@@ -21,36 +37,26 @@ import type {
   InteractionTypes,
   ToolProps,
   PublicToolProps,
-  ContourSegmentationAnnotation,
-  ContourAnnotationData,
+  AnnotationRenderContext,
 } from '../../types';
 import {
   addAnnotation,
-  removeAnnotation,
   getAnnotation,
+  removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
-import type {
-  AnnotationStyle,
-  StyleSpecifier,
-} from '../../types/AnnotationStyle';
-import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
+import type { StyleSpecifier } from '../../types/AnnotationStyle';
+import {
+  triggerAnnotationCompleted,
+  triggerAnnotationModified,
+} from '../../stateManagement/annotation/helpers/state';
 import { state } from '../../store/state';
 import { Events } from '../../enums';
 import { drawLinkedTextBox } from '../../drawingSvg';
 import { getTextBoxCoordsCanvas } from '../../utilities/drawing';
 import type { SVGDrawingHelper } from '../../types';
-import ChangeTypes from '../../enums/ChangeTypes';
-import { setAnnotationSelected } from '../../stateManagement/annotation/annotationSelection';
-import { addContourSegmentationAnnotation } from '../../utilities/contourSegmentation';
-import { safeStructuredClone } from '../../utilities/safeStructuredClone';
 import getViewportICamera from '../../utilities/getViewportICamera';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'tools.base.AnnotationTool'
-);
-
 const { DefaultHistoryMemo } = csUtils.HistoryMemo;
+const log = csUtils.logger.toolsLog.getLogger('tools.base.AnnotationTool');
 
 /**
  * Abstract class for tools which create and display annotations on the
@@ -63,6 +69,19 @@ const { DefaultHistoryMemo } = csUtils.HistoryMemo;
  * abstract methods.
  */
 abstract class AnnotationTool extends AnnotationDisplayTool {
+  /** Check before the tool sets state or takes ownership of pointer events. */
+  public canStartAnnotation(element: HTMLDivElement): boolean {
+    if (
+      (this.constructor as typeof AnnotationTool).annotationKind === 'toolState'
+    )
+      return true;
+    const viewport = getEnabledElement(element)?.viewport;
+    if (!viewport) return false;
+    const result = check(viewport, 'create');
+    return 'reason' in result
+      ? rejectChange(result.reason, undefined, viewport)
+      : true;
+  }
   protected eventDispatchDetail: {
     viewportId: string;
     renderingEngineId: string;
@@ -71,7 +90,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   isHandleOutsideImage: boolean;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender?: string[];
+    viewportsToRender?: Types.IViewport[];
     newAnnotation?: boolean;
     handleIndex?: number;
     movingTextBox?: boolean;
@@ -89,7 +108,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   ): T {
     // MPR based annotations are cross-FOR by default, while stack annotations
     // remain per-frame. Resolve the normal volume-specific reference first so
-    // legacy VolumeViewport can populate referencedImageId, then remove only
+    // a volume view can populate referencedImageId, then remove only
     // the volume restriction that would prevent the annotation from applying
     // to other volumes in the same frame of reference.
     const metadata = viewport.getViewReference();
@@ -111,8 +130,9 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
       viewport,
       ...annotationBaseData
     );
-    addAnnotation(annotation, viewport.element);
+    if (!addAnnotation(annotation, { viewport })) return;
     triggerAnnotationModified(annotation, viewport.element);
+    return annotation;
   }
 
   static toolName;
@@ -151,11 +171,80 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     interactionType: InteractionTypes
   ): Annotation | null;
 
-  /**
-   * @abstract cancel Used to cancel the ongoing tool drawing and manipulation
-   *
-   */
-  abstract cancel(element: HTMLDivElement);
+  protected _deactivateDraw?: (element: HTMLDivElement) => void;
+
+  /** Even a two-point measurement can span two clicks. The first click
+   * owns Undo until completion, including the interval between presses. */
+  protected beginAnnotation(element: HTMLDivElement, record: Annotation) {
+    beginDrawing(this, element, record);
+  }
+
+  protected discardAnnotation(record: Annotation) {
+    endDrawing(record);
+    this.memo = null;
+    if (getAnnotation(record.annotationUID) === record) removeRecords([record]);
+  }
+
+  /** The tool has released its listeners. Do not publish a rejected drawing
+   * or create an undo step for an annotation that never finished. */
+  protected finishAnnotation(
+    element: HTMLDivElement,
+    record: Annotation,
+    creating = false,
+    discard = false
+  ) {
+    endDrawing(record);
+    if (
+      !discard &&
+      !(
+        this.isHandleOutsideImage &&
+        this.configuration.preventHandleOutsideImage
+      )
+    )
+      return true;
+    this.editData = null;
+    this.isDrawing = false;
+    if (creating) this.discardAnnotation(record);
+    else
+      removeAnnotation(record.annotationUID, {
+        recordHistory: true,
+        viewport: getEnabledElement(element)?.viewport,
+      });
+    return false;
+  }
+
+  /** End a drag. The legacy cancelActiveManipulations helper keeps simple
+   * measurements at the last pointer position. Escape discards the drawing. */
+  cancel(
+    element: HTMLDivElement,
+    { keepAnnotation = false } = {}
+  ): string | void {
+    if (!this.editData) return;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
+    this.isDrawing = false;
+    this._deactivateDraw?.(element);
+    this._deactivateModify(element);
+    resetElementCursor(element);
+    this.editData = null;
+    annotation.highlighted = false;
+    if (annotation.data.handles)
+      annotation.data.handles.activeHandleIndex = null;
+    if (newAnnotation && keepAnnotation) {
+      this.createMemo(element, annotation, { newAnnotation: true });
+      if (!this.memo) {
+        this.discardAnnotation(annotation);
+      } else if (this.finishAnnotation(element, annotation, true)) {
+        this.doneEditMemo();
+        triggerAnnotationCompleted(annotation);
+      }
+    } else if (newAnnotation) {
+      this.discardAnnotation(annotation);
+    } else {
+      this.doneEditMemo();
+    }
+    if (viewportsToRender) triggerAnnotationRender(viewportsToRender);
+    return annotation.annotationUID;
+  }
 
   /**
    * handleSelectedCallback Custom callback for when a handle is selected.
@@ -314,11 +403,11 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     let annotationsNeedToBeRedrawn = false;
 
     for (const annotation of filteredAnnotations) {
-      // Do not do anything if the annotation is locked or hidden.
-      if (
-        isAnnotationLocked(annotation.annotationUID) ||
-        !isAnnotationVisible(annotation.annotationUID)
-      ) {
+      if (!editableFinding(element, annotation)) {
+        if (annotation.highlighted) {
+          annotation.highlighted = false;
+          annotationsNeedToBeRedrawn = true;
+        }
         continue;
       }
 
@@ -423,71 +512,10 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   }
 
   /**
-   * It returns the style for the text box
-   * @param styleSpecifier - An object containing the specifications such as viewportId,
-   * toolGroupId, toolName and annotationUID which are used to get the style if the level of specificity is
-   * met (hierarchy is checked from most specific to least specific which is
-   * annotationLevel -> viewportLevel -> toolGroupLevel -> default.
-   * @param annotation - The annotation for the tool that is
-   * currently active.
-   * @returns An object of the style settings for the text box.
-   */
-  public getLinkedTextBoxStyle(
-    specifications: StyleSpecifier,
-    annotation?: Annotation
-  ): Record<string, unknown> {
-    // Todo: this function can be used to set different styles for different toolMode
-    // for the textBox.
-
-    return {
-      visibility: this.getStyle(
-        'textBoxVisibility',
-        specifications,
-        annotation
-      ),
-      fontFamily: this.getStyle(
-        'textBoxFontFamily',
-        specifications,
-        annotation
-      ),
-      fontSize: this.getStyle('textBoxFontSize', specifications, annotation),
-      color: this.getStyle('textBoxColor', specifications, annotation),
-      shadow: this.getStyle('textBoxShadow', specifications, annotation),
-      background: this.getStyle(
-        'textBoxBackground',
-        specifications,
-        annotation
-      ),
-      lineWidth: this.getStyle(
-        'textBoxLinkLineWidth',
-        specifications,
-        annotation
-      ),
-      lineDash: this.getStyle(
-        'textBoxLinkLineDash',
-        specifications,
-        annotation
-      ),
-      textBoxBorderRadius: this.getStyle(
-        'textBoxBorderRadius',
-        specifications,
-        annotation
-      ),
-      textBoxMargin: this.getStyle('textBoxMargin', specifications, annotation),
-      textBoxLinkLineColor: this.getStyle(
-        'textBoxLinkLineColor',
-        specifications,
-        annotation
-      ),
-    };
-  }
-
-  /**
    * Renders a linked text box for an annotation using shared visibility, placement,
    * and worldBoundingBox logic. Call from renderAnnotation when the tool uses a
    * linked text box (e.g. Length, RectangleROI). The caller must supply textLines
-   * and canvasCoordinates; when text box visibility is off, this method resets
-   * data.handles.textBox and returns false.
+   * and canvasCoordinates. Hidden text retains its user-defined position.
    *
    * @param options.enabledElement - Cornerstone enabled element
    * @param options.svgDrawingHelper - SVG drawing helper
@@ -497,7 +525,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
    * @param options.canvasCoordinates - Canvas anchor points for the link line (and for placement when placementPoints omitted)
    * @param options.textBoxUID - Optional UID for the text box SVG group (default '1')
    * @param options.placementPoints - Optional; when provided, used for getTextBoxCoordsCanvas only (e.g. circle ROI uses corners for placement, center for link)
-   * @returns true if the text box was drawn, false if visibility was off (textBox was reset)
+   * @returns true if the text box was drawn, false if visibility was off
    */
   protected renderLinkedTextBoxAnnotation(options: {
     enabledElement: Types.IEnabledElement;
@@ -524,19 +552,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     const { annotationUID, data } = annotation;
 
     const styleOptions = this.getLinkedTextBoxStyle(styleSpecifier, annotation);
-    if (!styleOptions.visibility) {
-      data.handles.textBox = {
-        hasMoved: false,
-        worldPosition: <Types.Point3>[0, 0, 0],
-        worldBoundingBox: {
-          topLeft: <Types.Point3>[0, 0, 0],
-          topRight: <Types.Point3>[0, 0, 0],
-          bottomLeft: <Types.Point3>[0, 0, 0],
-          bottomRight: <Types.Point3>[0, 0, 0],
-        },
-      };
-      return false;
-    }
+    if (!styleOptions.visibility) return false;
 
     if (!data.handles.textBox) {
       data.handles.textBox = {
@@ -596,14 +612,14 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
    * @returns
    */
   public static isSuvScaled(
-    viewport: Types.IStackViewport | Types.IVolumeViewport,
+    viewport: Types.IViewport,
     targetId: string,
     imageId?: string
   ): boolean {
     const volumeId = csUtils.getVolumeId(targetId);
     const volume = cache.getVolume(volumeId);
 
-    // Planar GenericViewports can also use cached volume targets. Prefer the
+    // Planar viewports can also use cached volume targets. Prefer the
     // target volume's scaling whenever one exists, regardless of the viewport
     // class, so a secondary PT binding in a fused viewport reports SUV units.
     if (volume) {
@@ -634,19 +650,43 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
    * target.
    *
    * @param viewport - the viewport to resolve the target on
-   * @returns the targetId and its cached volume, or `null` when a configured
-   *   filter selects no target on this viewport (eg a PT only filter on a CT
-   *   viewport) or the volume is no longer cached
+   * @param annotation - when recalculating stored statistics, require the
+   * same measurement, source and phase even if display scope is broader.
    */
   protected getTargetVolume(
-    viewport: Types.IViewport
+    viewport: Types.IViewport,
+    annotation?: Annotation
   ): { targetId: string; imageVolume: Types.IImageVolume } | null {
+    if (!viewport || viewport.isDestroyed) return null;
+    if (annotation && getAnnotation(annotation.annotationUID) !== annotation)
+      return null;
     const targetId = this.getTargetId(viewport);
     const imageVolume = targetId
       ? cache.getVolume(csUtils.getVolumeId(targetId))
       : undefined;
-
-    return imageVolume ? { targetId, imageVolume } : null;
+    if (!imageVolume) return null;
+    if (annotation) {
+      const { volumeId, displaySetId, dimensionGroupNumber } =
+        annotation.metadata;
+      const reference = viewport.getViewReference({
+        volumeId: imageVolume.volumeId,
+      });
+      if (
+        displaySetId
+          ? displaySetId !== reference.displaySetId
+          : volumeId && volumeId !== imageVolume.volumeId
+      )
+        return null;
+      if (
+        dimensionGroupNumber != null &&
+        dimensionGroupNumber !== reference.dimensionGroupNumber
+      )
+        return null;
+    }
+    return {
+      targetId,
+      imageVolume: csUtils.getViewportVolume(viewport, imageVolume),
+    };
   }
 
   /**
@@ -656,12 +696,12 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   protected getAnnotationStyle(context: {
     annotation: Annotation;
     styleSpecifier: StyleSpecifier;
-  }) {
+  }): AnnotationRenderContext['annotationStyle'] {
     const { annotation, styleSpecifier } = context;
     const getStyle = (property) =>
       this.getStyle(property, styleSpecifier, annotation);
     const { annotationUID } = annotation;
-    const visibility = isAnnotationVisible(annotationUID);
+    const visibility = true; // Visibility has already been resolved for this viewport.
     const locked = isAnnotationLocked(annotationUID);
 
     const lineWidth = getStyle('lineWidth') as string;
@@ -685,7 +725,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
       textbox: textboxStyle,
       markerSize,
       angleArcLineDash,
-    } as AnnotationStyle;
+    };
   }
 
   /**
@@ -730,147 +770,62 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     }
   }
 
-  /**
-   * Creates an annotation state copy to allow storing the current state of
-   * an annotation. Contour and other special keys are handled by safeStructuredClone.
-   * Spline is omitted (non-cloneable refs).
-   *
-   * @param annotation - the annotation to create a clone of
-   * @param deleting - a flag to indicate that this object is about to be deleted (deleting true),
-   *       or was just created (deleting false), or neither (deleting undefined).
-   * @returns state information for the given annotation.
-   */
-  protected static createAnnotationState(
-    annotation: Annotation,
-    deleting?: boolean
-  ) {
-    const { data, annotationUID } = annotation;
-
-    return {
-      annotationUID,
-      data: safeStructuredClone(data),
-      deleting,
-    };
-  }
-
-  /**
-   * Creates an annotation memo storing the current data state on the given
-   * annotation object.  This will store/recover handles data, text box and contour
-   * data, and if the options are set for deletion, will apply that correctly.
-   *
-   * @param element - that the annotation is shown on.
-   * @param annotation - to store a memo for the current state.
-   * @param options - whether the annotation is being created (newAnnotation) or
-   *       is in the process of being deleted (`deleting`)
-   *       * Note the naming on deleting is to indicate the deletion is in progress,
-   *         as the createAnnotationMemo needs to be called BEFORE the annotation
-   *         is actually deleted.
-   *       * deleting with a value of false is the same as newAnnotation=true,
-   *         as it is simply the opposite direction.  Use undefined for both
-   *         newAnnotation and deleting for non-create/delete operations.
-   * @returns Memo containing the annotation data.
-   */
+  /** Capture the initial state without adding a history entry. Push the
+   * result only if commitMemo succeeds after the final change. A tool can
+   * use createMemo and doneEditMemo to handle both steps. For deletion use
+   * removeAnnotation(uid, { recordHistory: true }). */
   public static createAnnotationMemo(
     element: HTMLDivElement | null | undefined,
     annotation: Annotation,
-    options?: { newAnnotation?: boolean; deleting?: boolean }
+    { newAnnotation = false }: { newAnnotation?: boolean } = {}
+  ): Types.Memo | undefined {
+    return AnnotationTool.prepareEdit(element, annotation, newAnnotation);
+  }
+
+  private static prepareEdit(
+    element: HTMLDivElement | undefined,
+    annotation: Annotation,
+    newAnnotation: boolean,
+    interrupt?: () => void
   ) {
-    if (!annotation) {
-      return;
+    const entry = annotation && annotationEntry(annotation.annotationUID);
+    if (!entry || entry.data() !== annotation || !guard(entry, true)) return;
+    const viewport = element && getEnabledElement(element)?.viewport;
+    if (viewport) {
+      const result = check(viewport, 'edit', entry.target);
+      if ('reason' in result) {
+        rejectChange(result.reason, entry.target, viewport);
+        return;
+      }
     }
-    const { newAnnotation, deleting = newAnnotation ? false : undefined } =
-      options || {};
-    const { annotationUID } = annotation;
-    const state = AnnotationTool.createAnnotationState(annotation, deleting);
-
-    const annotationMemo = {
-      restoreMemo: () => {
-        const newState = AnnotationTool.createAnnotationState(
-          annotation,
-          deleting
-        );
-        const { viewport } = getEnabledElement(element) || {};
-        viewport?.setViewReference(annotation.metadata);
-        if (state.deleting === true) {
-          // Handle un deletion - note the state of deleting is internally
-          // true/false/undefined to mean delete/re-create as these are opposite actions.
-          state.deleting = false;
-          Object.assign(annotation.data, state.data);
-          if (annotation.data.contour) {
-            const annotationData =
-              annotation.data as ContourAnnotationData['data'];
-
-            annotationData.contour.polyline = (
-              state.data.contour as ContourAnnotationData['data']['contour']
-            ).pointsManager.points;
-
-            delete (
-              state.data.contour as ContourAnnotationData['data']['contour']
-            ).pointsManager;
-
-            // @ts-expect-error
-            if (annotationData.segmentation) {
-              addContourSegmentationAnnotation(
-                annotation as ContourSegmentationAnnotation
-              );
-            }
-          }
-          state.data = newState.data;
-          addAnnotation(annotation, element);
-          setAnnotationSelected(annotation.annotationUID, true);
-          viewport?.render();
-          return;
-        }
-        if (state.deleting === false) {
-          // Handle deletion (undo of creation)
-          state.deleting = true;
-          // Use the current state as the restore state.
-          state.data = newState.data;
-          setAnnotationSelected(annotation.annotationUID);
-          removeAnnotation(annotation.annotationUID);
-          viewport?.render();
-          return;
-        }
-        const currentAnnotation = getAnnotation(annotationUID);
-        if (!currentAnnotation) {
-          cs3dLogger.warn('No current annotation');
-          return;
-        }
-        Object.assign(currentAnnotation.data, state.data);
-        if (currentAnnotation.data.contour) {
-          (
-            currentAnnotation.data
-              .contour as ContourAnnotationData['data']['contour']
-          ).polyline = (
-            state.data.contour as ContourAnnotationData['data']['contour']
-          ).pointsManager.points;
-        }
-        state.data = newState.data;
-        currentAnnotation.invalidated = true;
-        if (element) {
-          triggerAnnotationModified(
-            currentAnnotation,
-            element,
-            ChangeTypes.History
-          );
-        }
-      },
-      id: annotationUID,
-      operationType: 'annotation',
-    };
-    DefaultHistoryMemo.push(annotationMemo);
-    return annotationMemo;
+    return pendingAnnotationEdit(entry, viewport, newAnnotation, interrupt);
   }
 
   /**
    * Creates a memo on the given annotation.
    */
-  protected createMemo(element, annotation, options?) {
-    this.memo ||= AnnotationTool.createAnnotationMemo(
+  protected createMemo(
+    element: HTMLDivElement,
+    annotation: Annotation,
+    options?: { newAnnotation?: boolean; interrupt?: () => void }
+  ) {
+    if (this.memo) return true;
+    const interrupt = () => {
+      this.memo = null;
+      if (options?.interrupt) options.interrupt();
+      else this.interruptEdit(element);
+    };
+    this.memo = AnnotationTool.prepareEdit(
       element,
       annotation,
-      options
+      !!options?.newAnnotation,
+      interrupt
     );
+    return !!this.memo;
+  }
+
+  protected interruptEdit(element: HTMLDivElement) {
+    this.cancel(element);
   }
 
   protected startGroupRecording() {
@@ -884,88 +839,88 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
 
   protected static hydrateBase<T extends AnnotationTool>(
     ToolClass: new () => T,
-    enabledElement: Types.IEnabledElement,
+    pane: ViewportSelector | string,
     points: Types.Point3[],
-    options: {
-      annotationUID?: string;
-      toolInstance?: T;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    } = {}
+    options: HydrateOptions<T> = {}
   ) {
-    if (!enabledElement) {
-      return null;
+    const viewport =
+      typeof pane === 'string' ? uniqueViewport(pane) : resolveViewport(pane);
+    // Two rendering engines can each have a viewport with the same id.
+    if (!viewport && typeof pane === 'string') {
+      log.warn(
+        `hydrate: no single enabled viewport has the id "${pane}". ` +
+          'Pass the viewport, or { viewportId, renderingEngineId }.'
+      );
     }
-
-    const { viewport } = enabledElement;
-    const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
-
+    if (!viewport || released(viewport) || !points.length) return;
     const camera = getViewportICamera(viewport);
-    const viewPlaneNormal = options.viewplaneNormal ?? camera.viewPlaneNormal;
-    const viewUp = options.viewUp ?? camera.viewUp;
-
-    // Create or use provided tool instance
-    const instance = options.toolInstance || new ToolClass();
-
-    let referencedImageId;
-    let finalViewPlaneNormal = viewPlaneNormal;
-    let finalViewUp = viewUp;
-
-    if (options.referencedImageId) {
-      // If the provided referencedImageId is not the same as the one calculated
-      // by the camera positions, only set the referencedImageId. The scenario
-      // here is that only a referencedImageId is given in the options, which
-      // does not match the current camera position, so the user is wanting to
-      // apply the annotation to a specific image.
-      referencedImageId = options.referencedImageId;
-      finalViewPlaneNormal = undefined;
-      finalViewUp = undefined;
-    } else {
-      // Only calculate the referenced image ID if not provided in options
-      if (viewport instanceof StackViewport) {
-        const closestImageIndex = csUtils.getClosestStackImageIndexForPoint(
-          points[0],
-          viewport
-        );
-
-        if (closestImageIndex !== undefined) {
-          referencedImageId = viewport.getImageIds()[closestImageIndex];
-        }
-      } else if (viewport instanceof BaseVolumeViewport) {
-        referencedImageId = instance.getReferencedImageId(
-          viewport,
-          points[0],
-          viewPlaneNormal,
-          viewUp
-        );
-      } else if (csUtils.isGenericViewport(viewport)) {
-        // Native ("next") viewports are neither StackViewport nor
-        // BaseVolumeViewport; resolve the referenced image from the viewport's
-        // own view reference, which handles both stack and volume planar modes.
-        // Cast structurally: the param type excludes generic viewports, so the
-        // type guard narrows it to `never` here.
-        const genericViewport = viewport as unknown as {
-          getViewReference?: (specifier?: {
-            points?: Types.Point3[];
-          }) => { referencedImageId?: string } | undefined;
-        };
-        referencedImageId = genericViewport.getViewReference?.({
-          points: [points[0]],
-        })?.referencedImageId;
-      } else {
-        throw new Error('Unsupported viewport type');
-      }
-    }
-
-    return {
-      FrameOfReferenceUID,
+    const normal = options.viewPlaneNormal ?? camera.viewPlaneNormal;
+    const up = options.viewUp ?? camera.viewUp;
+    const instance = options.toolInstance ?? new ToolClass();
+    const referencedImageId =
+      options.referencedImageId ??
+      AnnotationTool.getImageIdOfPoint(viewport, points[0]);
+    const reference = viewport.getViewReference({ points });
+    const sourceIds =
+      options.referencedImageId &&
+      displaySetRegistry.findIds(referencedImageId);
+    const own =
+      !sourceIds?.length || sourceIds.includes(reference?.displaySetId);
+    const displaySetId =
+      options.displaySetId ?? (own ? reference?.displaySetId : sourceIds[0]);
+    // The closest image can be on a different slice. Do not copy the slice
+    // index or focal point of the image on screen into its measurement.
+    const metadata = {
+      toolName: instance.getToolName(),
+      FrameOfReferenceUID:
+        reference?.FrameOfReferenceUID ?? viewport.getFrameOfReferenceUID(),
       referencedImageId,
-      viewPlaneNormal: finalViewPlaneNormal,
-      viewUp: finalViewUp,
+      displaySetId,
+      dimensionGroupNumber:
+        options.dimensionGroupNumber ??
+        (options.referencedImageId
+          ? csUtils.getImageDimensionGroup(
+              displaySetRegistry.get(displaySetId)?.imageIds,
+              referencedImageId
+            )
+          : undefined) ??
+        (own ? reference?.dimensionGroupNumber : undefined),
+      viewPlaneNormal: options.referencedImageId
+        ? options.viewPlaneNormal
+        : normal,
+      viewUp: options.referencedImageId ? options.viewUp : up,
+      ...(options.referencedImageId || !reference?.planeRestriction
+        ? {}
+        : { planeRestriction: reference.planeRestriction }),
+    };
+    const { collectionId, recordHistory, readOnly } = options;
+    return {
+      metadata,
       instance,
       viewport,
+      placement: { viewport, collectionId, recordHistory, readOnly },
     };
+  }
+
+  /**
+   * The image that an annotation hydrated at a world point references: on a
+   * planar viewport the image whose plane is closest to the point while the
+   * view is in the plane of its images (`getImageIdAtPoint`), however it
+   * draws them, as on 5.x, and none in a plane across them. It is not the
+   * image on display when the point is on another slice:
+   * `getViewReference({ points })` keeps the image on display and takes only
+   * its plane restriction from the points. Another viewport gives the image
+   * of its view reference.
+   */
+  private static getImageIdOfPoint(
+    viewport: Types.IViewport,
+    point: Types.Point3
+  ): string | undefined {
+    if (viewport.type === Enums.ViewportType.PLANAR) {
+      return getImageIdAtPoint(viewport, point);
+    }
+
+    return viewport.getViewReference({ points: [point] })?.referencedImageId;
   }
 }
 

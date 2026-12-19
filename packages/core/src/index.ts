@@ -34,13 +34,6 @@ export {
   isReduced,
   formatReductionFactor,
 } from './RenderingEngine/helpers/fidelityIndicator';
-import VolumeViewport from './RenderingEngine/VolumeViewport';
-import VolumeViewport3D from './RenderingEngine/VolumeViewport3D';
-import BaseVolumeViewport from './RenderingEngine/BaseVolumeViewport';
-import StackViewport from './RenderingEngine/StackViewport';
-import VideoViewport from './RenderingEngine/VideoViewport';
-import WSIViewport from './RenderingEngine/WSIViewport';
-import ECGViewport from './RenderingEngine/ECGViewport';
 import {
   defaultRenderPathResolver,
   DefaultRenderPathResolver,
@@ -48,11 +41,11 @@ import {
   viewportHasFrameOfReferenceUID,
   viewportHasPan,
   viewportHasZoom,
-  GenericViewport,
+  BaseViewport,
   ViewportProjectionService,
   viewportProjection,
-} from './RenderingEngine/GenericViewport';
-import ECGGenericViewport, {
+} from './RenderingEngine/Viewports';
+import ECGViewport, {
   createDefaultECGRenderPaths,
   createECGRenderPathResolver,
   DefaultECGDataProvider,
@@ -73,41 +66,41 @@ import ECGGenericViewport, {
   type ECGTraceLayoutRegistry,
   type ECGTraceRegion,
   type ECGProperties,
-} from './RenderingEngine/GenericViewport/ECG';
-import VideoGenericViewport, {
+} from './RenderingEngine/Viewports/ECG';
+import VideoViewport, {
   createDefaultVideoRenderPaths,
   createVideoRenderPathResolver,
   DefaultVideoDataProvider,
   videoProjection,
-} from './RenderingEngine/GenericViewport/Video';
+} from './RenderingEngine/Viewports/Video';
 import PlanarViewport, {
   createDefaultPlanarRenderPaths,
   createPlanarRenderPathResolver,
   DefaultPlanarDataProvider,
   planarProjection,
-} from './RenderingEngine/GenericViewport/Planar';
-import GenericVolumeViewport3D, {
+} from './RenderingEngine/Viewports/Planar';
+import VolumeViewport3D, {
   createDefaultVolume3DRenderPaths,
   createVolume3DRenderPathResolver,
   DefaultVolume3DDataProvider,
   volume3DProjection,
-} from './RenderingEngine/GenericViewport/Volume3D';
-import WSIGenericViewport, {
+} from './RenderingEngine/Viewports/Volume3D';
+import WSIViewport, {
   createDefaultWSIRenderPaths,
   createWSIRenderPathResolver,
   DefaultWSIDataProvider,
   wsiProjection,
-} from './RenderingEngine/GenericViewport/WSI';
+} from './RenderingEngine/Viewports/WSI';
 export type {
   BuiltInViewportProjectionByKind,
   BuiltInViewportProjectionByType,
   BuiltInViewportProjectionKind,
   BuiltInViewportProjectionType,
-  ProjectionPresentationForKind,
-  ProjectionPresentationForViewport,
-  ProjectionPresentationForViewportType,
+  ProjectionFramingForKind,
+  ProjectionFramingForViewport,
+  ProjectionFramingForViewportType,
   ProjectionPosition,
-  ProjectionPresentation,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionScale,
   ProjectionSnapshotForKind,
@@ -122,45 +115,61 @@ export type {
   ProjectionWriteOptions,
   ViewportDataReference,
   ViewportProjectionAdapter,
-} from './RenderingEngine/GenericViewport';
+  PlanarDisplaySetAppearance,
+  Volume3DDisplaySetAppearance,
+  VideoDisplaySetAppearance,
+  WSIDisplaySetAppearance,
+  ECGDisplaySetAppearance,
+} from './RenderingEngine/Viewports';
+export type { DisplaySetDescriptor } from './types/DisplaySetDescriptor';
 export type {
-  ECGProjectionPresentation,
+  ECGMountOptions,
+  ECGProjectionMetrics,
   ECGProjectionRequest,
   ECGProjectionSnapshot,
   ECGViewState,
   ECGClinicalSweepSpeed,
   ECGClinicalSensitivity,
-} from './RenderingEngine/GenericViewport/ECG';
+} from './RenderingEngine/Viewports/ECG';
 export type {
-  VideoProjectionPresentation,
+  VideoMountOptions,
+  VideoProjectionMetrics,
   VideoProjectionRequest,
   VideoProjectionSnapshot,
   VideoViewState,
-} from './RenderingEngine/GenericViewport/Video';
+} from './RenderingEngine/Viewports/Video';
 export type {
   PlanarResolvedICamera,
   PlanarSliceBasis,
   PlanarDisplayArea,
-  PlanarProjectionPresentation,
+  PlanarMountOptions,
+  PlanarProjectionMetrics,
   PlanarProjectionRequest,
   PlanarProjectionSnapshot,
-  PlanarViewPresentation,
-  PlanarViewPresentationSelector,
+  PlanarViewFraming,
+  PlanarViewFramingSelector,
   PlanarViewState,
-} from './RenderingEngine/GenericViewport/Planar';
+  RenderPlanChangedEventDetail,
+  RenderPlanDraw,
+  RenderPlanLayer,
+  RenderPlanReason,
+  RenderPlanReslice,
+} from './RenderingEngine/Viewports/Planar';
 export type {
-  WSIProjectionPresentation,
+  WSIMountOptions,
+  WSIProjectionMetrics,
   WSIProjectionRequest,
   WSIProjectionSnapshot,
   WSIViewState,
-} from './RenderingEngine/GenericViewport/WSI';
+} from './RenderingEngine/Viewports/WSI';
 export type {
   Volume3DCamera,
-  Volume3DProjectionPresentation,
+  Volume3DMountOptions,
+  Volume3DProjectionFraming,
+  Volume3DProjectionMetrics,
   Volume3DProjectionRequest,
   Volume3DProjectionSnapshot,
-} from './RenderingEngine/GenericViewport/Volume3D';
-import Viewport from './RenderingEngine/Viewport';
+} from './RenderingEngine/Viewports/Volume3D';
 import eventTarget from './eventTarget';
 import { version } from './version';
 
@@ -228,16 +237,15 @@ import getEnabledElement, {
   getEnabledElements,
 } from './getEnabledElement';
 import * as metaData from './metaData';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import {
   init,
-  getShouldUseCPURendering,
-  getUseGenericViewport,
   isCornerstoneInitialized,
-  setUseCPURendering,
   setPreferSizeOverAccuracy,
-  resetUseCPURendering,
   getRenderBackend,
   setRenderBackend,
+  setTextureMode,
+  retryGpu,
   getEffectiveRenderBackend,
   getConfiguration,
   setConfiguration,
@@ -316,10 +324,7 @@ import type {
   RetrieveOptions,
   RetrieveStage,
   ImageLoadListener,
-  // eslint-disable-next-line import/no-duplicates
 } from './types';
-// eslint-disable-next-line import/no-duplicates
-import { ActorRenderMode } from './types';
 import * as utilities from './utilities';
 import { registerImageLoader } from './loaders/imageLoader'; // since it is used by CSWIL right now
 
@@ -330,8 +335,6 @@ import { cornerstoneStreamingDynamicImageVolumeLoader } from './loaders/cornerst
 import { cornerstoneMeshLoader } from './loaders/cornerstoneMeshLoader';
 
 import {
-  setVolumesForViewports,
-  addVolumesToViewports,
   addImageSlicesToViewports,
   getProjectionScaleMatrix,
 } from './RenderingEngine/helpers';
@@ -379,45 +382,6 @@ export type { RegisterVoxelStatisticOptions } from './utilities/voxelGrid/voxelS
 
 export * from './loaders/decimatedVolumeLoader';
 
-const renderingEngineExportsV2 = {
-  GenericViewport,
-  DefaultRenderPathResolver,
-  defaultRenderPathResolver,
-  ECGGenericViewport,
-  createDefaultECGRenderPaths,
-  createECGRenderPathResolver,
-  DefaultECGDataProvider,
-  ecgProjection,
-  registerECGTraceLayout,
-  getECGTraceLayout,
-  getECGTraceLayoutNames,
-  resolveDefaultECGTraceLayout,
-  ECG_CLINICAL_SWEEP_SPEEDS,
-  ECG_CLINICAL_SENSITIVITIES,
-  VideoGenericViewport,
-  createDefaultVideoRenderPaths,
-  createVideoRenderPathResolver,
-  DefaultVideoDataProvider,
-  videoProjection,
-  PlanarViewport,
-  createDefaultPlanarRenderPaths,
-  createPlanarRenderPathResolver,
-  DefaultPlanarDataProvider,
-  planarProjection,
-  VolumeViewport3D: GenericVolumeViewport3D,
-  createDefaultVolume3DRenderPaths,
-  createVolume3DRenderPathResolver,
-  DefaultVolume3DDataProvider,
-  volume3DProjection,
-  WSIGenericViewport,
-  createDefaultWSIRenderPaths,
-  createWSIRenderPathResolver,
-  DefaultWSIDataProvider,
-  wsiProjection,
-};
-
-const LegacyVolumeViewport3D = VolumeViewport3D;
-
 // Add new types here so that they can be imported singly as required.
 export type {
   Types,
@@ -456,18 +420,9 @@ export {
   //
   Settings,
   // Rendering Engine
-  BaseVolumeViewport,
-  VolumeViewport,
-  LegacyVolumeViewport3D,
   VolumeViewport3D,
-  GenericVolumeViewport3D,
-  Viewport,
-  StackViewport,
-  VideoViewport,
-  WSIViewport,
   ECGViewport,
-  ECGGenericViewport,
-  GenericViewport,
+  BaseViewport,
   ViewportProjectionService,
   viewportProjection,
   viewportHasCanvasWorldTransform,
@@ -514,10 +469,9 @@ export {
   volumeLoader,
   //
   metaData,
+  displaySetRegistry,
   //
   utilities,
-  setVolumesForViewports,
-  addVolumesToViewports,
   addImageSlicesToViewports,
   DefaultRenderPathResolver,
   defaultRenderPathResolver,
@@ -531,7 +485,7 @@ export {
   resolveDefaultECGTraceLayout,
   ECG_CLINICAL_SWEEP_SPEEDS,
   ECG_CLINICAL_SENSITIVITIES,
-  VideoGenericViewport,
+  VideoViewport,
   createDefaultVideoRenderPaths,
   createVideoRenderPathResolver,
   DefaultVideoDataProvider,
@@ -545,12 +499,11 @@ export {
   createVolume3DRenderPathResolver,
   DefaultVolume3DDataProvider,
   volume3DProjection,
-  WSIGenericViewport,
+  WSIViewport,
   createDefaultWSIRenderPaths,
   createWSIRenderPathResolver,
   DefaultWSIDataProvider,
   wsiProjection,
-  renderingEngineExportsV2,
   getProjectionScaleMatrix,
   registerViewportType,
   isRegisteredViewportType,
@@ -562,29 +515,24 @@ export {
   imageLoadPoolManager as requestPoolManager,
   imageRetrievalPoolManager,
   imageLoadPoolManager,
-  // CPU Rendering
-  getShouldUseCPURendering,
-  setUseCPURendering,
   setPreferSizeOverAccuracy,
-  resetUseCPURendering,
   // Render backend (gpu | cpu | auto) + capability detection
   RenderBackends,
   getRenderBackend,
   setRenderBackend,
+  setTextureMode,
+  retryGpu,
   getEffectiveRenderBackend,
   getRenderingCapabilities,
   detectRenderingCapabilities,
   getStoredRenderingCapabilities,
   retestRenderingCapabilities,
   resetRenderingCapabilities,
-  // GenericViewport
-  getUseGenericViewport,
   // Geometry Loader
   geometryLoader,
   cornerstoneMeshLoader,
   ProgressiveRetrieveImages,
   decimatedVolumeLoader,
-  ActorRenderMode,
   cornerstoneStreamingImageVolumeLoader,
   cornerstoneStreamingDynamicImageVolumeLoader,
   StreamingDynamicImageVolume,

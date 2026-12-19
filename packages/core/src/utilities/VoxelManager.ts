@@ -1,6 +1,15 @@
 import cache from '../cache/cache';
+import {
+  fitsCompactFrame,
+  markFrameRangeDirty,
+  onVolumePromotion,
+  promoteVolumeToFloat,
+  refreshFrameRange,
+  widenFrame,
+} from '../cache/compactFrame';
 import { InterpolationType } from '../enums';
-import { mat3, vec3 } from 'gl-matrix';
+import { vec3 } from 'gl-matrix';
+import { getWorldToIndexTransform } from '../internal/gridTransform';
 import type {
   BoundsIJK,
   Mat3,
@@ -32,7 +41,6 @@ const log = coreLog.getLogger('utilities', 'VoxelManager');
 export const DEFAULT_RLE_SIZE = 5 * 1024;
 const worldToIndexDeltaScratch = [0, 0, 0] as vec3;
 const worldToIndexResultScratch = [0, 0, 0] as vec3;
-const worldToIndexTransformCache = new WeakMap<object, mat3>();
 
 type VoxelVolumeGeometry = {
   origin: Point3;
@@ -66,6 +74,44 @@ type SliceScaling = {
  * a subclass of this class.
  */
 export default class VoxelManager<T> implements IVoxelManager<T> {
+  private static readonly renderOverlays = new WeakMap<
+    object,
+    { overlay: object; native: object }
+  >();
+
+  /**
+   * @internal Rendering reads a temporary view. Analysis, editing, workers
+   * and export continue to read the unmodified cache. A late disposer cannot
+   * remove a replacement overlay.
+   */
+  static setRenderOverlay<T>(
+    source: IVoxelManager<T>,
+    overlay: IVoxelManager<T>,
+    native: IVoxelManager<T> = overlay
+  ) {
+    VoxelManager.renderOverlays.set(source, { overlay, native });
+    return () => {
+      if (VoxelManager.renderOverlays.get(source)?.overlay === overlay) {
+        VoxelManager.renderOverlays.delete(source);
+      }
+    };
+  }
+
+  /** @internal Only for consumers that draw pixels. */
+  static forRender<T extends object>(source: T, fixedFormat = false): T {
+    const projection = VoxelManager.renderOverlays.get(source);
+    if (!projection) return source;
+    const rendered = projection.overlay as IVoxelManager<number>;
+    // A live texture allocation cannot change its scalar type mid-upload.
+    if (
+      fixedFormat &&
+      rendered.getConstructor?.() !==
+        (source as IVoxelManager<number>).getConstructor?.()
+    )
+      return projection.native as T;
+    return projection.overlay as T;
+  }
+
   public modifiedSlices = new Set<number>();
   private boundsIJK = [
     [Infinity, -Infinity],
@@ -134,6 +180,21 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * copy, or nothing when it does not hold them together. Read only.
    */
   _getSliceView?: (sliceIndex: number) => PixelDataTypedArray | undefined;
+
+  /** @internal Only the writable backing array of a one-to-one image slice.
+   * A scaled or expanded slice view cannot be used for a bulk edit. */
+  _getWritableSlice?: (sliceIndex: number) => PixelDataTypedArray | undefined;
+  /**
+   * A reader of the voxels of one k slice, for a caller that reads many
+   * voxels of that slice: what holds the slice is found once, here, and each
+   * call of the reader gives the value that `getAtIJK(i, j, sliceIndex)`
+   * gives. The voxel manager of an image volume finds the image of the slice
+   * and its scaling once, and gives null for a slice that has no image, whose
+   * every voxel reads null.
+   */
+  _getSliceReader?: (
+    sliceIndex: number
+  ) => ((i: number, j: number) => T) | null;
 
   /**
    * Gets the ID of the voxel manager
@@ -745,40 +806,17 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     bounds[2][1] = Math.max(point[2], bounds[2][1]);
   }
 
-  private static getWorldToIndexTransform(
-    volumeGeometry: VoxelVolumeGeometry
-  ): mat3 {
-    const cachedTransform = worldToIndexTransformCache.get(
-      volumeGeometry as object
-    );
-
-    if (cachedTransform) {
-      return cachedTransform;
-    }
-
-    const direction = volumeGeometry.direction;
-    const spacing = volumeGeometry.spacing;
-    const transform = mat3.fromValues(
-      direction[0] / spacing[0],
-      direction[3] / spacing[1],
-      direction[6] / spacing[2],
-      direction[1] / spacing[0],
-      direction[4] / spacing[1],
-      direction[7] / spacing[2],
-      direction[2] / spacing[0],
-      direction[5] / spacing[1],
-      direction[8] / spacing[2]
-    );
-
-    worldToIndexTransformCache.set(volumeGeometry as object, transform);
-
-    return transform;
-  }
-
+  /** @throws RangeError when the volume grid has no finite inverse. */
   public static worldToIndexContinuous(
     volumeGeometry: VoxelVolumeGeometry,
     worldPos: Point3
   ): Point3 {
+    const transform = getWorldToIndexTransform(volumeGeometry);
+    if (!transform) {
+      throw new RangeError(
+        'Cannot convert world coordinates on a singular volume grid'
+      );
+    }
     const origin = volumeGeometry.origin;
     worldToIndexDeltaScratch[0] = worldPos[0] - origin[0];
     worldToIndexDeltaScratch[1] = worldPos[1] - origin[1];
@@ -786,7 +824,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     const continuousIndex = vec3.transformMat3(
       worldToIndexResultScratch,
       worldToIndexDeltaScratch,
-      VoxelManager.getWorldToIndexTransform(volumeGeometry)
+      transform
     );
 
     return [continuousIndex[0], continuousIndex[1], continuousIndex[2]];
@@ -803,6 +841,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       return NaN;
     }
 
+    const transform = getWorldToIndexTransform(volume);
+    if (!transform) {
+      return NaN;
+    }
     const origin = volume.origin;
     worldToIndexDeltaScratch[0] = worldX - origin[0];
     worldToIndexDeltaScratch[1] = worldY - origin[1];
@@ -810,7 +852,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     const continuousIndex = vec3.transformMat3(
       worldToIndexResultScratch,
       worldToIndexDeltaScratch,
-      VoxelManager.getWorldToIndexTransform(volume)
+      transform
     );
 
     return VoxelManager.sampleAtContinuousCoordinates(
@@ -1134,8 +1176,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * gives the caller an array of its own, and it keeps the cached image
    * unchanged.
    *
-   * `getConstructor` answers from `dataType` before the first image arrives,
-   * so a derivation that runs before the load allocates the right type.
+   * `getConstructor` answers from `dataType`, before and after the images
+   * arrive: an image that a stack loaded holds the smallest array for its own
+   * values, so the array of one image is not the type of the volume. Without
+   * `dataType` it answers with the array of the first image.
    *
    * @param dimensions - The dimensions of the image volume.
    * @param imageIds - The array of image IDs.
@@ -1159,6 +1203,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
   }): IVolumeVoxelManager<number> | IVolumeVoxelManager<RGB> {
     const [width, height, depth] = dimensions;
     const pixelsPerSlice = width * height;
+    let floatVolume = dataType === 'Float32Array' && numberOfComponents === 1;
     // Typed as the class, because `setCompleteScalarDataArray` reads the
     // private `scalarData` of a slice voxel manager.
     const sliceVoxelManagers = new Array<
@@ -1178,6 +1223,9 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     // been resolved, and `null` that the image matches the volume exactly.
     const sliceScalings = new Array<SliceScaling | null | undefined>(depth);
     const scalingsBySize = new Map<string, SliceScaling>();
+    const sliceScaledViews = new Array<
+      { source: PixelDataTypedArray; view: PixelDataTypedArray } | undefined
+    >(depth);
 
     /**
      * The lookup that takes a column and a row of this volume to a column and a
@@ -1218,6 +1266,31 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       scalingsBySize.set(key, scaling);
 
       return scaling;
+    };
+
+    /**
+     * The values of an image of another size on the grid of one slice of this
+     * volume, in the array type of the image: the value that a read of each
+     * voxel through the scaling gives, in one pass over the slice.
+     */
+    const scaleSlice = (
+      scalarData: PixelDataTypedArray,
+      scaling: SliceScaling
+    ): PixelDataTypedArray => {
+      const slice = new (scalarData.constructor as new (
+        length: number
+      ) => PixelDataTypedArray)(pixelsPerSlice);
+
+      for (let j = 0; j < height; j++) {
+        const sourceRow = scaling.rows[j];
+        const targetRow = j * width;
+
+        for (let i = 0; i < width; i++) {
+          slice[targetRow + i] = scalarData[sourceRow + scaling.columns[i]];
+        }
+      }
+
+      return slice;
     };
 
     /** The index in the image that holds the value of an index of a slice. */
@@ -1356,25 +1429,35 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       );
 
       const currentValue = imageVoxelManager.getAtIndex(pixelIndex);
-      const isChanged = !isEqual(v, currentValue);
-
-      if (!isChanged) {
-        return isChanged;
+      if (floatVolume) {
+        v = Math.fround(v);
+        if (v === currentValue) {
+          return false;
+        }
+        const pixels = imageVoxelManager.scalarData;
+        if (pixels && !fitsCompactFrame(pixels, v)) {
+          widenFrame(
+            imageIds[sliceIndex],
+            imageVoxelManager as IVoxelManager<number>,
+            pixels
+          );
+        }
+        markFrameRangeDirty(imageVoxelManager);
+      } else if (isEqual(v, currentValue)) {
+        return false;
       }
       imageVoxelManager.setAtIndex(pixelIndex, v as number);
+      sliceScaledViews[sliceIndex] = undefined;
 
       return true;
     }
 
     const _getConstructor = () => {
-      const imageVoxelManager = resolveSliceVoxelManager(0);
-
-      if (imageVoxelManager) {
-        return imageVoxelManager.getConstructor();
+      if (dataType) {
+        return getConstructorFromType(dataType, false);
       }
 
-      // No image has arrived yet; use the type from the metadata.
-      return dataType ? getConstructorFromType(dataType, false) : null;
+      return resolveSliceVoxelManager(0)?.getConstructor() ?? null;
     };
 
     const voxelManager = new VoxelManager<number | RGB>(dimensions, {
@@ -1385,9 +1468,17 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       _id: id || 'createImageVolumeVoxelManager',
     });
 
+    if (!floatVolume && numberOfComponents === 1 && dataType) {
+      onVolumePromotion(voxelManager, () => {
+        dataType = 'Float32Array';
+        floatVolume = true;
+      });
+    }
+
     voxelManager.invalidateCache = () => {
       sliceVoxelManagers.fill(undefined);
       sliceScalings.fill(undefined);
+      sliceScaledViews.fill(undefined);
       lastSliceIndex = -1;
       lastSliceVoxelManager = null;
     };
@@ -1409,6 +1500,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
       sliceVoxelManagers[sliceIndex] = undefined;
       sliceScalings[sliceIndex] = undefined;
+      sliceScaledViews[sliceIndex] = undefined;
 
       if (lastSliceIndex === sliceIndex) {
         lastSliceIndex = -1;
@@ -1454,35 +1546,67 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
       // The image holds a different number of voxels from the slice of this
       // volume, so scale it rather than copy it.
-      const slice = new (scalarData.constructor as new (
-        length: number
-      ) => PixelDataTypedArray)(pixelsPerSlice);
-
-      for (let j = 0; j < height; j++) {
-        const sourceRow = scaling.rows[j];
-        const targetRow = j * width;
-
-        for (let i = 0; i < width; i++) {
-          slice[targetRow + i] = scalarData[sourceRow + scaling.columns[i]];
-        }
-      }
-
-      return slice;
+      return scaleSlice(scalarData as PixelDataTypedArray, scaling);
     };
 
-    // The scalar data of the cached image of one k slice, with no copy. A
-    // caller must not write to it. It gives nothing when the image has not
-    // arrived, when the image needs scaling to the slice, or when a voxel holds
-    // more than one value, and the caller then takes `_getSliceData`.
+    voxelManager._getWritableSlice = (k) => {
+      if (numberOfComponents !== 1) return;
+      const slice = resolveSliceVoxelManager(k);
+      if (!slice || sliceScalings[k]) return;
+      return slice.getWritableScalarData?.();
+    };
+
+    // The scalar data of the cached image of one k slice, with no copy, or
+    // for an image of another size (a sub-resolution decode) its scaled copy
+    // (`scaleSlice`), made at the first read and kept until the image of the
+    // slice changes or a voxel of it is set. A caller must not write to it. It
+    // gives nothing when the image has not arrived, when the image keeps no
+    // array, or when a voxel holds more than one value, and the caller then
+    // takes `_getSliceData`.
     voxelManager._getSliceView = (sliceIndex: number) => {
       if (numberOfComponents !== 1) {
         return undefined;
       }
 
-      const scalarData = resolveSliceVoxelManager(sliceIndex)?.scalarData;
+      const scalarData = resolveSliceVoxelManager(sliceIndex)?.scalarData as
+        | PixelDataTypedArray
+        | undefined;
+      const scaling = sliceScalings[sliceIndex];
 
-      // The resolution states the scaling of the slice, so read it after.
-      return sliceScalings[sliceIndex] ? undefined : scalarData;
+      if (!scaling || !scalarData) {
+        return scalarData;
+      }
+
+      const kept = sliceScaledViews[sliceIndex];
+
+      if (kept?.source === scalarData) {
+        return kept.view;
+      }
+
+      const view = scaleSlice(scalarData, scaling);
+
+      sliceScaledViews[sliceIndex] = { source: scalarData, view };
+
+      return view;
+    };
+
+    voxelManager._getSliceReader = (sliceIndex: number) => {
+      const imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
+
+      if (!imageVoxelManager) {
+        return null;
+      }
+
+      const scaling = sliceScalings[sliceIndex];
+
+      if (!scaling) {
+        return (i: number, j: number) => imageVoxelManager._get(j * width + i);
+      }
+
+      const { rows, columns } = scaling;
+
+      return (i: number, j: number) =>
+        imageVoxelManager._get(rows[j] + columns[i]);
     };
 
     voxelManager.getMiddleSliceData = () => {
@@ -1495,8 +1619,8 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
     voxelManager.clear = () => {
       for (const imageId of imageIds) {
-        const image = cache.getImage(imageId);
-        image.voxelManager.clear();
+        // An image can be evicted before its parent volume is destroyed.
+        cache.getImage(imageId)?.voxelManager?.clear();
       }
     };
 
@@ -1513,8 +1637,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
           continue;
         }
 
-        // min and max pixel value is correct, //todo this is not true
-        // for dynamically changing data such as labelmaps in segmentation
+        refreshFrameRange(image);
         if (image.minPixelValue < minValue) {
           minValue = image.minPixelValue;
         }
@@ -1554,15 +1677,16 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         return new Uint8Array(0);
       }
 
-      const dataLength = voxelManager.getScalarDataLength();
-      const scalarData = new ScalarDataConstructor(dataLength);
-
-      const sliceSize = dimensions[0] * dimensions[1] * numberOfComponents;
+      // A later slice may arrive before slice zero. Allocate the full
+      // grid on the first available frame, even if the first slice is absent.
+      const sliceSize = pixelsPerSlice * numberOfComponents;
+      let scalarData: PixelDataTypedArray;
 
       for (let sliceIndex = 0; sliceIndex < dimensions[2]; sliceIndex++) {
         const imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
 
         if (imageVoxelManager) {
+          scalarData ??= new ScalarDataConstructor(sliceSize * depth);
           const sliceStart = sliceIndex * sliceSize;
           // `getSliceData` scales an image that holds a different number of
           // voxels from the slice, and it copies an image that matches.
@@ -1583,16 +1707,13 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         }
       }
 
-      return scalarData;
+      return scalarData ?? new ScalarDataConstructor(0);
     };
 
     voxelManager.setCompleteScalarDataArray = (scalarData) => {
       const sliceSize = dimensions[0] * dimensions[1] * numberOfComponents;
       const SliceDataConstructor = voxelManager._getConstructor();
-
-      // Track min/max values across all slices
-      let minValue = Infinity;
-      let maxValue = -Infinity;
+      let scratch: PixelDataTypedArray;
 
       for (let sliceIndex = 0; sliceIndex < dimensions[2]; sliceIndex++) {
         const imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
@@ -1600,14 +1721,44 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         if (imageVoxelManager && SliceDataConstructor) {
           const sliceStart = sliceIndex * sliceSize;
           const sliceEnd = sliceStart + sliceSize;
-          // @ts-ignore
-          const sliceData = new SliceDataConstructor(sliceSize);
-          // @ts-ignore
-          sliceData.set(scalarData.subarray(sliceStart, sliceEnd));
+          // Read a matching typed slice directly. For other ArrayLike inputs
+          // convert into volume precision before choosing the frame storage.
+          let sliceData: PixelDataTypedArray;
+          if (
+            scalarData instanceof SliceDataConstructor &&
+            sliceEnd <= scalarData.length
+          ) {
+            sliceData = scalarData.subarray(sliceStart, sliceEnd);
+          } else {
+            scratch ??= new SliceDataConstructor(sliceSize);
+            const n = Math.max(
+              0,
+              Math.min(sliceSize, scalarData.length - sliceStart)
+            );
+            for (let i = 0; i < n; i++) scratch[i] = scalarData[sliceStart + i];
+            if (n < sliceSize) scratch.fill(0, n);
+            sliceData = scratch;
+          }
 
-          // Instead of directly assigning scalarData, use TypedArray's set method
-          // previously here we were using imageVoxelManager.scalarData = sliceData
-          // which had some weird side effects
+          let minValue = Infinity;
+          let maxValue = -Infinity;
+          const pixels = imageVoxelManager.scalarData;
+          let compact =
+            floatVolume && pixels && !(pixels instanceof Float32Array);
+          for (let i = 0; i < sliceData.length; i++) {
+            const value = sliceData[i];
+            minValue = Math.min(minValue, value);
+            maxValue = Math.max(maxValue, value);
+            if (compact && !fitsCompactFrame(pixels, value)) {
+              widenFrame(
+                imageIds[sliceIndex],
+                imageVoxelManager as IVoxelManager<number>,
+                pixels
+              );
+              compact = false;
+            }
+          }
+          sliceScaledViews[sliceIndex] = undefined;
           if (
             imageVoxelManager.scalarData &&
             imageVoxelManager.scalarData.length >= sliceSize
@@ -1622,13 +1773,6 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
             for (let i = 0; i < sliceSize; i++) {
               voxelManager.setAtIndex(sliceStart + i, sliceData[i]);
             }
-          }
-
-          // Update min/max values for this slice
-          for (let i = 0; i < sliceData.length; i++) {
-            const value = sliceData[i];
-            minValue = Math.min(minValue, value);
-            maxValue = Math.max(maxValue, value);
           }
 
           // Update the image's min/max pixel values
@@ -1724,34 +1868,26 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * The result is an `IVoxelManager` and not an `IVolumeVoxelManager`. This
    * factory installs `getRange`, `getCompleteScalarDataArray`,
    * `setCompleteScalarDataArray` and `invalidateCache`; each one acts on the
-   * active dimension group only.
+   * active dimension group only. `dataType` is the array type of every
+   * dimension group, as in `createImageVolumeVoxelManager`.
    */
   public static createScalarDynamicVolumeVoxelManager({
     imageIdGroups,
     dimensions,
     dimensionGroupNumber = 1,
-    timePoint = 0,
     numberOfComponents = 1,
     id,
+    dataType,
   }: {
     imageIdGroups: string[][];
     dimensions: Point3;
     dimensionGroupNumber?: number;
-    timePoint?: number;
     numberOfComponents?: number;
     id?: string;
+    dataType?: PixelDataTypedArrayString;
   }): IVoxelManager<number> | IVoxelManager<RGB> {
     // Convert to zero-based index for internal use
-    let activeDimensionGroup = 0;
-
-    if (dimensionGroupNumber !== undefined) {
-      activeDimensionGroup = dimensionGroupNumber - 1;
-    } else if (timePoint !== undefined) {
-      log.warn(
-        'Warning: timePoint parameter is deprecated. Please use dimensionGroupNumber instead. timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      activeDimensionGroup = timePoint;
-    }
+    let activeDimensionGroup = dimensionGroupNumber - 1;
 
     if (!numberOfComponents) {
       const firstImage = cache.getImage(imageIdGroups[0][0]);
@@ -1779,6 +1915,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         imageIds,
         numberOfComponents,
         id,
+        dataType,
       });
     });
 
@@ -1790,6 +1927,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       numberOfComponents,
       _id: id || 'createScalarDynamicVolumeVoxelManager',
     }) as IVoxelManager<number> | IVoxelManager<RGB>;
+
+    onVolumePromotion(voxelManager, () => {
+      voxelGroups.forEach(promoteVolumeToFloat);
+    });
 
     voxelManager.getScalarDataLength = () => {
       return voxelGroups[activeDimensionGroup].getScalarDataLength();
@@ -1807,6 +1948,22 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       return voxelGroups[activeDimensionGroup].getMiddleSliceData();
     };
 
+    (voxelManager as VoxelManager<number | RGB>)._getSliceView = (
+      sliceIndex: number
+    ) => {
+      return (
+        voxelGroups[activeDimensionGroup] as VoxelManager<number | RGB>
+      )._getSliceView?.(sliceIndex);
+    };
+
+    (voxelManager as VoxelManager<number | RGB>)._getSliceReader = (
+      sliceIndex: number
+    ) => {
+      return (
+        voxelGroups[activeDimensionGroup] as VoxelManager<number | RGB>
+      )._getSliceReader?.(sliceIndex);
+    };
+
     // Each group remembers a slice that had no image, so an arrival must reach
     // every group and not only the active one.
     voxelManager.invalidateSlice = (sliceIndex: number) => {
@@ -1814,18 +1971,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     };
 
     // @ts-ignore
-    voxelManager.setTimePoint = (newTimePoint: number) => {
-      log.warn(
-        'Warning: setTimePoint is deprecated. Please use setDimensionGroupNumber instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      // @ts-ignore
-      voxelManager.setDimensionGroupNumber(newTimePoint + 1);
-    };
-
-    // @ts-ignore
     voxelManager.setDimensionGroupNumber = (
       newDimensionGroupNumber: number
     ) => {
+      if (!voxelGroups[newDimensionGroupNumber - 1]) return;
       activeDimensionGroup = newDimensionGroupNumber - 1;
       // @ts-ignore
       voxelManager._get = (index) =>
@@ -1836,45 +1985,30 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     };
 
     // @ts-ignore
-    voxelManager.getAtIndexAndTimePoint = (index: number, tp: number) => {
-      log.warn(
-        'Warning: getAtIndexAndTimePoint is deprecated. Please use getAtIndexAndDimensionGroup instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      // @ts-ignore
-      return voxelManager.getAtIndexAndDimensionGroup(index, tp + 1);
-    };
-
-    // @ts-ignore
     voxelManager.getAtIndexAndDimensionGroup = (
       index: number,
       dimensionGroupNumber: number
     ) => {
-      return voxelGroups[dimensionGroupNumber - 1]._get(index);
-    };
-
-    // @ts-ignore
-    voxelManager.getTimePointScalarData = (tp: number) => {
-      log.warn(
-        'Warning: getTimePointScalarData is deprecated. Please use getDimensionGroupScalarData instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      // @ts-ignore
-      return voxelManager.getDimensionGroupScalarData(tp + 1);
+      return voxelGroups[dimensionGroupNumber - 1]?._get(index);
     };
 
     // @ts-ignore
     voxelManager.getDimensionGroupScalarData = (
       dimensionGroupNumber: number
     ) => {
-      return voxelGroups[dimensionGroupNumber - 1].getCompleteScalarDataArray();
+      return voxelGroups[
+        dimensionGroupNumber - 1
+      ]?.getCompleteScalarDataArray();
     };
 
-    // @ts-ignore
-    voxelManager.getCurrentTimePointScalarData = () => {
-      log.warn(
-        'Warning: getCurrentTimePointScalarData is deprecated. Please use getCurrentDimensionGroupScalarData instead.'
-      );
-      // @ts-ignore
-      return voxelManager.getCurrentDimensionGroupScalarData();
+    (
+      voxelManager as unknown as {
+        getDimensionGroupVoxelManager: (
+          dimensionGroupNumber: number
+        ) => IVoxelManager<number> | IVoxelManager<RGB> | undefined;
+      }
+    ).getDimensionGroupVoxelManager = (dimensionGroupNumber: number) => {
+      return voxelGroups[dimensionGroupNumber - 1];
     };
 
     // @ts-ignore
@@ -1896,14 +2030,6 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
     voxelManager.invalidateCache = () => {
       voxelGroups[activeDimensionGroup].invalidateCache?.();
-    };
-
-    // @ts-ignore
-    voxelManager.getCurrentTimePoint = () => {
-      log.warn(
-        'Warning: getCurrentTimePoint is deprecated. Please use getCurrentDimensionGroupNumber instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      return activeDimensionGroup;
     };
 
     // @ts-ignore
@@ -1969,14 +2095,16 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     id?: string;
   }): IVoxelManager<number> {
     const voxels = new VoxelManager<number>(dimensions, {
-      _get: (index) => scalarData[index],
+      _get: (index) => voxels.scalarData[index],
       _set: (index, v) => {
-        const isChanged = scalarData[index] !== v;
-        scalarData[index] = v;
+        const isChanged = voxels.scalarData[index] !== v;
+        voxels.scalarData[index] = v;
         return isChanged;
       },
       _getConstructor: () =>
-        scalarData.constructor as new (length: number) => PixelDataTypedArray,
+        voxels.scalarData.constructor as new (
+          length: number
+        ) => PixelDataTypedArray,
       _id: id || '_createNumberVolumeVoxelManager',
     });
     voxels.scalarData = scalarData;

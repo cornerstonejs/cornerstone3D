@@ -1,3 +1,4 @@
+import { context, setReadOnly } from '@cornerstonejs/tools';
 // State-based tests pinning the undo/redo history contract exposed through
 // `@cornerstonejs/core`'s `utilities.HistoryMemo.DefaultHistoryMemo` singleton
 // and the `HISTORY_UNDO`/`HISTORY_REDO` events `@cornerstonejs/tools` fires
@@ -99,7 +100,7 @@ interface ContourHistoryContext extends ToolsContext {
  * incantation in packages/tools/examples/genericStackLabelmapSegmentation
  * (and mirrored by the Playwright spec
  * tests/genericViewport/genericStackLabelmapSegmentation.spec.ts): a stack
- * PLANAR_NEXT viewport, one derived Uint8Array labelmap image per stack
+ * PLANAR viewport, one derived Uint8Array labelmap image per stack
  * imageId, a single Labelmap segmentation registered and attached to the
  * viewport, and BrushTool active with a small (world-mm) radius so several
  * disjoint strokes fit inside the 64x64mm synthetic slice without
@@ -130,10 +131,9 @@ async function setupLabelmapHistoryTest(): Promise<LabelmapHistoryContext> {
       },
     },
   ]);
-
-  await segmentation.addSegmentationRepresentations(ctx.viewportId, [
-    { segmentationId, type: SegmentationRepresentations.Labelmap },
-  ]);
+  context
+    .forViewport(ctx.viewport)
+    .configure({ activeSegmentationId: segmentationId });
 
   // Default BrushTool brushSize is a 25mm WORLD-space radius (see
   // circularCursor.ts composition) -- far too large for the 64x64mm
@@ -166,17 +166,10 @@ async function setupContourHistoryTest(): Promise<ContourHistoryContext> {
       },
     },
   ]);
+  context
+    .forViewport(ctx.viewport)
+    .configure({ activeSegmentationId: segmentationId });
 
-  await segmentation.addSegmentationRepresentations(ctx.viewportId, [
-    {
-      segmentationId,
-      type: SegmentationRepresentations.Contour,
-    },
-  ]);
-  segmentation.activeSegmentation.setActiveSegmentation(
-    ctx.viewportId,
-    segmentationId
-  );
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   await renderAndWait(ctx.element, ctx.viewport);
@@ -477,53 +470,51 @@ describe('undoRedoHistory', () => {
 
     // `getUniqueSegmentIndices` (packages/tools/src/utilities/segmentation/
     // getUniqueSegmentIndices.ts, exposed publicly as
-    // `cornerstoneTools.utilities.segmentation.getUniqueSegmentIndices`) is
-    // METADATA-driven for Labelmap segmentations: it returns
-    // `Object.keys(segmentation.segments)`, a dict of segment entries created
-    // by `setActiveSegmentIndex` (see stateManagement/segmentation/
-    // segmentIndex.ts), never by an actual voxel scan and never pruned by
-    // undo. This is a divergence from the plan's expectation ("[1] after
-    // undo, [1,2] after redo") -- undoing away segment 2's only voxels does
-    // NOT remove 2 from this list, because nothing deletes the
-    // `segments[2]` metadata entry the earlier `setActiveSegmentIndex(id, 2)`
-    // call created. Kept as its own `test.fails` (not folded into the
-    // byte-exact voxel test above, which passes cleanly) so the genuine
-    // engine behavior is documented without weakening either assertion.
-    test.fails(
-      'getUniqueSegmentIndices reflects actual voxel presence after undo (observed: does not)',
-      async () => {
-        const ctx = await setupLabelmapHistoryTest();
-        active = ctx;
-        const { segmentationId } = ctx;
+    // `cornerstoneTools.utilities.segmentation.getUniqueSegmentIndices`)
+    // reads the voxels of a Labelmap segmentation (open issue 90): undoing
+    // away segment 2's only voxels removes 2 from the answer, and the redo
+    // gives it back.
+    test('getUniqueSegmentIndices reflects actual voxel presence after undo and redo', async () => {
+      const ctx = await setupLabelmapHistoryTest();
+      active = ctx;
+      const { segmentationId } = ctx;
 
-        await paintAt(ctx, [10, 10]);
-        segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 2);
-        await paintAt(ctx, [50, 50]);
+      await paintAt(ctx, [10, 10]);
+      segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 2);
+      await paintAt(ctx, [50, 50]);
 
-        const indicesAfterPaint =
-          cornerstoneTools.utilities.segmentation.getUniqueSegmentIndices(
-            segmentationId
-          );
-        expect(indicesAfterPaint).toEqual([1, 2]);
-
-        const undone = waitForToolsEvent(
-          eventTarget,
-          ToolsEvents.SEGMENTATION_DATA_MODIFIED
+      const indicesAfterPaint =
+        cornerstoneTools.utilities.segmentation.getUniqueSegmentIndices(
+          segmentationId
         );
-        DefaultHistoryMemo.undo();
-        await undone;
+      expect(indicesAfterPaint).toEqual([1, 2]);
 
-        // Expected (per plan 11): segment 2's voxels are gone, so the unique
-        // segment list should shrink back to [1]. Observed: it stays [1, 2]
-        // because getUniqueSegmentIndices never scans voxel data -- see
-        // comment above.
-        const indicesAfterUndo =
-          cornerstoneTools.utilities.segmentation.getUniqueSegmentIndices(
-            segmentationId
-          );
-        expect(indicesAfterUndo).toEqual([1]);
-      }
-    );
+      const undone = waitForToolsEvent(
+        eventTarget,
+        ToolsEvents.SEGMENTATION_DATA_MODIFIED
+      );
+      DefaultHistoryMemo.undo();
+      await undone;
+
+      const indicesAfterUndo =
+        cornerstoneTools.utilities.segmentation.getUniqueSegmentIndices(
+          segmentationId
+        );
+      expect(indicesAfterUndo).toEqual([1]);
+
+      const redone = waitForToolsEvent(
+        eventTarget,
+        ToolsEvents.SEGMENTATION_DATA_MODIFIED
+      );
+      DefaultHistoryMemo.redo();
+      await redone;
+
+      const indicesAfterRedo =
+        cornerstoneTools.utilities.segmentation.getUniqueSegmentIndices(
+          segmentationId
+        );
+      expect(indicesAfterRedo).toEqual([1, 2]);
+    });
 
     test('HISTORY_UNDO/HISTORY_REDO fire on the core eventTarget with the expected payload', async () => {
       const ctx = await setupLabelmapHistoryTest();
@@ -700,10 +691,9 @@ describe('undoRedoHistory', () => {
       mouseDrag(element, p1, p2);
       await rendered;
 
-      const drawnAnnotations = annotation.state.getAnnotations(
-        LengthTool.toolName,
-        element
-      );
+      const drawnAnnotations = annotation.state.getAnnotations({
+        toolName: LengthTool.toolName,
+      });
       expect(drawnAnnotations.length).toBe(1);
 
       const annotationUID = drawnAnnotations[0].annotationUID;
@@ -718,13 +708,15 @@ describe('undoRedoHistory', () => {
       DefaultHistoryMemo.undo();
 
       const afterUndo =
-        annotation.state.getAnnotations(LengthTool.toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: LengthTool.toolName }) ??
+        [];
       expect(afterUndo.length).toBe(0);
 
       DefaultHistoryMemo.redo();
 
       const afterRedo =
-        annotation.state.getAnnotations(LengthTool.toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: LengthTool.toolName }) ??
+        [];
       expect(afterRedo.length).toBe(1);
       expect(afterRedo[0].annotationUID).toBe(annotationUID);
 
@@ -749,9 +741,12 @@ describe('undoRedoHistory', () => {
       ]);
 
       const firstAnnotations =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(firstAnnotations.length).toBe(1);
       const firstAnnotationUID = firstAnnotations[0].annotationUID;
+      const firstShape = structuredClone(
+        firstAnnotations[0].data.contour.polyline
+      );
 
       await drawContour(ctx, [
         [180, 160],
@@ -762,24 +757,40 @@ describe('undoRedoHistory', () => {
       ]);
 
       const mergedAnnotations =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(mergedAnnotations.length).toBe(1);
       const mergedAnnotationUID = mergedAnnotations[0].annotationUID;
-      expect(mergedAnnotationUID).not.toBe(firstAnnotationUID);
+      // A stroke that changes one region into one region keeps its owner.
+      expect(mergedAnnotationUID).toBe(firstAnnotationUID);
+      const mergedShape = structuredClone(
+        mergedAnnotations[0].data.contour.polyline
+      );
+      expect(mergedShape).not.toEqual(firstShape);
 
-      DefaultHistoryMemo.undo();
+      const segment = { segmentationId: ctx.segmentationId, segmentIndex: 1 };
+      setReadOnly(segment, true);
+      expect(DefaultHistoryMemo.undo()).toBe(false);
+      expect(annotation.state.getAnnotation(mergedAnnotationUID)).toBeDefined();
+      expect(mergedAnnotations[0].data.contour.polyline).toEqual(mergedShape);
+      setReadOnly(segment, false);
+      expect(DefaultHistoryMemo.undo()).toBe(true);
 
       const afterUndo =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(afterUndo.length).toBe(1);
       expect(afterUndo[0].annotationUID).toBe(firstAnnotationUID);
+      expect(afterUndo[0].data.contour.polyline).toEqual(firstShape);
 
-      DefaultHistoryMemo.redo();
+      setReadOnly(segment, true);
+      expect(DefaultHistoryMemo.redo()).toBe(false);
+      setReadOnly(segment, false);
+      expect(DefaultHistoryMemo.redo()).toBe(true);
 
       const afterRedo =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(afterRedo.length).toBe(1);
       expect(afterRedo[0].annotationUID).toBe(mergedAnnotationUID);
+      expect(afterRedo[0].data.contour.polyline).toEqual(mergedShape);
     });
   });
 });

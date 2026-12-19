@@ -38,7 +38,7 @@ function createFirstStageLayout({
     },
     container: toolBarEl,
     onSelectedValueChange: (value) => {
-      numDimensionGroups = value as number;
+      numDimensionGroups = Number(value);
     },
   });
 

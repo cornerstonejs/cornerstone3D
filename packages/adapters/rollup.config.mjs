@@ -65,7 +65,11 @@ export default [
         lib: ['ES2022', 'dom'],
         target: 'ES2022',
         module: 'esnext',
-        moduleResolution: 'node',
+        // Resolve packages through their "exports", as the tsc builds of the
+        // other packages do (tsconfig.base.json). With 'node' the .d.ts files
+        // name @cornerstonejs/*/dist/esm paths that applications cannot import,
+        // and scripts/check-dist-esm-declarations.js fails the build.
+        moduleResolution: 'bundler',
         sourceMap: false,
         exclude: ['node_modules', 'dist', 'examples/', 'old-examples'],
       }),

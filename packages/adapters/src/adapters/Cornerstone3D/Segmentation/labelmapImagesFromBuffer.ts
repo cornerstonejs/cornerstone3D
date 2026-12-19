@@ -887,15 +887,6 @@ async function createLabelmapsFromSegImageIds(
   };
 }
 
-const throttledTriggerLoadProgressEvent = cstUtils.throttle(
-  (percentComplete) => {
-    triggerEvent(eventTarget, Events.SEGMENTATION_LOAD_PROGRESS, {
-      percentComplete,
-    });
-  },
-  200
-);
-
 export function insertPixelDataPlanar({
   segmentsOnFrame,
   labelMapImages,
@@ -935,6 +926,16 @@ export function insertPixelDataPlanar({
       ? Math.min(groupsLenFromMetadata, decodedFrameCount)
       : groupsLenFromMetadata;
 
+  // Only ten chunks can report progress. A global throttle can conflate
+  // two concurrent reads or deliver a previously completed read's event.
+  const reportProgress = (completed: number) => {
+    triggerEvent(eventTarget, Events.SEGMENTATION_LOAD_PROGRESS, {
+      SOPInstanceUID: multiframe.SOPInstanceUID,
+      percentComplete: groupsLen
+        ? Math.round(100 * Math.min(completed / groupsLen, 1))
+        : 100,
+    });
+  };
   let overlapping = false;
   // Below, we chunk the processing of the frames to avoid blocking the main thread
   // if the segmentation is large. We also use a promise to allow the caller to
@@ -1114,10 +1115,8 @@ export function insertPixelDataPlanar({
         segmentsPixelIndices.set(segmentIndex, segmentIndexObject);
       }
 
-      const percentComplete = Math.round((firstIndex / groupsLen) * 100);
-      throttledTriggerLoadProgressEvent(percentComplete);
-
-      if (firstIndex < groupsLen) {
+      reportProgress(firstIndex + imagesPerChunk);
+      if (firstIndex + imagesPerChunk < groupsLen) {
         setTimeout(() => processChunk(firstIndex + imagesPerChunk), 0);
       } else {
         // resolve the Promise when all images have been processed
@@ -1249,9 +1248,8 @@ export function insertPixelDataPlanar({
           }
         }
       }
-      const percentComplete = Math.round((firstIndex / groupsLen) * 100);
-      throttledTriggerLoadProgressEvent(percentComplete);
-      if (firstIndex < groupsLen) {
+      reportProgress(firstIndex + imagesPerChunk);
+      if (firstIndex + imagesPerChunk < groupsLen) {
         setTimeout(() => processLabelmapChunk(firstIndex + imagesPerChunk), 0);
       } else {
         resolve({

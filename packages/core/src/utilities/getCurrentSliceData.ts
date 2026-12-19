@@ -1,0 +1,127 @@
+import { glMatrix, vec3 } from 'gl-matrix';
+import type { PixelDataTypedArray } from '../types';
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
+import { getStackSliceViewInfo } from './getStackSliceViewInfo';
+import {
+  getVolumeSliceViewInfo,
+  type SliceViewInfo,
+} from './getVolumeSliceViewInfo';
+import { transformCanvasToIJK } from './transformCanvasToIJK';
+import { readContentMode } from '../internal/viewportContentMode';
+
+/**
+ * The slice view info of a planar viewport. A viewport that shows a stack
+ * gets the info of its image on display. For a viewport that shows a volume
+ * the info comes from its resolved view.
+ */
+function getSliceViewInfo(viewport: PlanarViewport): SliceViewInfo {
+  if (readContentMode(viewport) === 'stack') {
+    return getStackSliceViewInfo(viewport);
+  }
+
+  return getVolumeSliceViewInfo(
+    viewport,
+    viewport.getResolvedView().toICamera().viewPlaneNormal,
+    viewport.getSliceIndex()
+  );
+}
+
+/**
+ * The pixels of the slice on display, in the order of the image data. For a
+ * stack they are the pixel data of the image itself, not a copy. For a
+ * volume they are a copy of the slice that the slice to index matrix names,
+ * along the slice plane. This is not `sliceIndex` of the slice view info,
+ * which counts along the view direction and is the mirror of that slice when
+ * the view looks against the axis of the volume.
+ */
+function getSliceScalarData(
+  viewport: PlanarViewport,
+  { slicePlane, sliceToIndexMatrix }: SliceViewInfo
+): PixelDataTypedArray {
+  const viewportImageData = viewport.getImageData();
+
+  if (readContentMode(viewport) === 'stack') {
+    return viewportImageData.scalarData;
+  }
+
+  const { voxelManager, dimensions } = viewportImageData;
+
+  return voxelManager.getSliceData({
+    sliceIndex: Math.min(
+      Math.max(0, Math.round(sliceToIndexMatrix[12 + slicePlane])),
+      dimensions[slicePlane] - 1
+    ),
+    slicePlane,
+  });
+}
+
+/**
+ * Get the image data for the current slice rendered on the viewport. The image
+ * data returned is the full slice and not only the region that is visible on
+ * the viewport. It does not work for oblique views.
+ *
+ * It answers for a viewport that shows a volume and for one that shows a
+ * stack, where the slice is the image on display. The pixels are in the
+ * order of the image data. A slice pixel `[x, y, 0]` times
+ * `sliceToIndexMatrix` is its index in the image data of the viewport, as
+ * long as the view is not flipped and not rotated: the matrices follow the
+ * view, the pixels do not.
+ *
+ * @param viewport - A viewport that shows a volume or a stack
+ * @returns Slice image data and  matrices to convert from volume
+ *   to slice and vice-versa
+ */
+function getCurrentSliceData(viewport: PlanarViewport) {
+  const { width: canvasWidth, height: canvasHeight } = viewport.getCanvas();
+
+  const sliceViewInfo = getSliceViewInfo(viewport);
+  const { sliceToIndexMatrix, indexToSliceMatrix } = sliceViewInfo;
+  // Get three points from the canvas to help us identify the orientation of
+  // the slice. Using canvas width/height to get point far away for each other
+  // because points such as (0,0), (1,0) and (0,1) may be converted to the same
+  // ijk index when the image is zoomed in.
+  const ijkOriginPoint = transformCanvasToIJK(viewport, [0, 0]);
+  const ijkRowPoint = transformCanvasToIJK(viewport, [canvasWidth - 1, 0]);
+  const ijkColPoint = transformCanvasToIJK(viewport, [0, canvasHeight - 1]);
+
+  // Subtract the points to get the row and column vectors in index space
+  const ijkRowVec = vec3.sub(vec3.create(), ijkRowPoint, ijkOriginPoint);
+  const ijkColVec = vec3.sub(vec3.create(), ijkColPoint, ijkOriginPoint);
+  const ijkSliceVec = vec3.cross(vec3.create(), ijkRowVec, ijkColVec);
+
+  vec3.normalize(ijkRowVec, ijkRowVec);
+  vec3.normalize(ijkColVec, ijkColVec);
+  vec3.normalize(ijkSliceVec, ijkSliceVec);
+
+  // Any unit vector parallel to IJK have one component equal to 1 and
+  // the other two components equal to 0. If two of them are parallel
+  // the third one is also parallel
+  const maxIJKRowVec = Math.max(
+    Math.abs(ijkRowVec[0]),
+    Math.abs(ijkRowVec[1]),
+    Math.abs(ijkRowVec[2])
+  );
+  const maxIJKColVec = Math.max(
+    Math.abs(ijkColVec[0]),
+    Math.abs(ijkColVec[1]),
+    Math.abs(ijkColVec[2])
+  );
+
+  // Using glMatrix.equals() because the number may be not exactly equal to
+  // 1 due to rounding issues
+  if (!glMatrix.equals(1, maxIJKRowVec) || !glMatrix.equals(1, maxIJKColVec)) {
+    throw new Error(
+      'getCurrentSliceData is not available for rotate/oblique viewports'
+    );
+  }
+
+  return {
+    width: sliceViewInfo.width,
+    height: sliceViewInfo.height,
+    scalarData: getSliceScalarData(viewport, sliceViewInfo),
+    sliceToIndexMatrix,
+    indexToSliceMatrix,
+  };
+}
+
+export { getCurrentSliceData as default, getCurrentSliceData };

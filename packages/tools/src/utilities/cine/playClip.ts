@@ -1,30 +1,31 @@
-import { glMatrix, vec3 } from 'gl-matrix';
 import {
   utilities as csUtils,
   getEnabledElement,
-  StackViewport,
-  VideoViewport,
-  VolumeViewport,
   cache,
-  BaseVolumeViewport,
   Enums,
 } from '@cornerstonejs/core';
 
 import type { Types } from '@cornerstonejs/core';
 import CINE_EVENTS from './events';
-import { addToolState, getToolState, getToolStateByViewportId } from './state';
+import { addToolState, getToolState } from './state';
 import type { CINETypes } from '../../types';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import {
+  drawsFromVolume,
+  getViewportDrawing,
+} from '../../internal/viewportDrawing';
 
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.cine.playClip'
-);
+const cs3dLogger = csUtils.logger.toolsLog.getLogger('utilities.cine.playClip');
 
 const { ViewportStatus } = Enums;
 const { triggerEvent } = csUtils;
 
 const debounced = true;
-const dynamicVolumesPlayingMap = new Map();
+// Only unpinned panes share a playback clock. Keep the volume object so a
+// replacement with the same ID cannot inherit a running clock.
+export const playing = new Map<
+  CINETypes.ToolData,
+  { viewport: Types.IViewport; sharedVolume?: Types.IDynamicImageVolume }
+>();
 
 type StopClipOptions = {
   stopDynamicCine: boolean;
@@ -57,26 +58,20 @@ function playClip(
     );
   }
 
-  if (!playClipOptions) {
-    playClipOptions = {};
-  }
-
-  // 4D Cine is enabled by default
-  playClipOptions.dynamicCineEnabled =
-    playClipOptions.dynamicCineEnabled ?? true;
-
+  playClipOptions ??= {};
   const { viewport } = enabledElement;
-
-  const playClipContext = _createCinePlayContext(viewport, playClipOptions);
+  const dynamicEnabled = playClipOptions.dynamicCineEnabled ?? true;
+  const volume = dynamicEnabled ? dynamicVolumeOf(viewport) : undefined;
+  const independent = !!volume && ownGroup(viewport, volume) !== undefined;
+  const sharedVolume = independent ? undefined : volume;
+  const playClipContext = volume
+    ? _createDynamicVolumeViewportCinePlayContext(viewport, volume)
+    : _createSliceCinePlayContext(
+        viewport,
+        playClipOptions.waitForRendered ?? 30
+      );
   let playClipData = getToolState(element);
-
-  const isDynamicCinePlaying = playClipOptions.dynamicCineEnabled;
-
-  // If user is trying to play CINE for a 4D volume it first needs
-  // to stop CINE that has may be playing for any other viewport.
-  if (isDynamicCinePlaying) {
-    _stopDynamicVolumeCine(element);
-  }
+  if (sharedVolume) stopVolume(sharedVolume);
 
   if (!playClipData) {
     playClipData = {
@@ -93,16 +88,11 @@ function playClip(
     };
     addToolState(element, playClipData);
   } else {
-    // Make sure the specified clip is not running before any property update.
-    // If a 3D CINE was playing it passes isDynamicCinePlaying as FALSE to
-    // prevent stopping a 4D CINE in case it is playing on another viewport.
-    _stopClip(element, {
-      stopDynamicCine: !isDynamicCinePlaying,
-      viewportId: viewport.id,
-    });
+    _stopClipWithData(playClipData);
   }
 
-  playClipData.dynamicCineEnabled = playClipOptions.dynamicCineEnabled;
+  playClipData.dynamicCineEnabled = dynamicEnabled;
+  playing.set(playClipData, { viewport, sharedVolume });
 
   // If a framesPerSecond is specified and is valid, update the playClipData now
   if (
@@ -137,6 +127,17 @@ function playClip(
 
   // This function encapsulates the frame rendering logic...
   const playClipAction = () => {
+    // Changing data, replacing a viewport, or moving between a local and
+    // shared clock ends this clip. A stale timer never changes the new data.
+    if (
+      getEnabledElement(element)?.viewport !== viewport ||
+      (volume &&
+        (dynamicVolumeOf(viewport) !== volume ||
+          independent !== (ownGroup(viewport, volume) !== undefined)))
+    ) {
+      _stopClipWithData(playClipData);
+      return;
+    }
     const { numScrollSteps, currentStepIndex } = playClipContext;
     let newStepIndex = currentStepIndex + (playClipData.reverse ? -1 : 1);
     const outOfRange = newStepIndex < 0 || newStepIndex >= numScrollSteps;
@@ -148,13 +149,7 @@ function playClip(
 
         newStepIndex = Math.max(0, Math.min(numScrollSteps - 1, newStepIndex));
       } else if (!playClipData.loop) {
-        // If a 3D CINE was playing it passes isDynamicCinePlaying as FALSE to
-        // prevent stopping a 4D CINE in case it is playing on another viewport.
-        _stopClip(element, {
-          stopDynamicCine: !isDynamicCinePlaying,
-          viewportId: viewport.id,
-        });
-
+        _stopClipWithData(playClipData);
         triggerEvent(element, CINE_EVENTS.CLIP_STOPPED, { element });
         return;
       } else {
@@ -174,16 +169,6 @@ function playClip(
       }
     }
   };
-
-  if (isDynamicCinePlaying) {
-    const volume = _getVolumeFromViewport(
-      viewport as Types.IBaseVolumeViewport
-    );
-
-    if (volume) {
-      dynamicVolumesPlayingMap.set(volume.volumeId, element);
-    }
-  }
 
   if (playClipContext.play) {
     playClipData.framesPerSecond = playClipContext.play(
@@ -232,65 +217,26 @@ function stopClip(
   element: HTMLDivElement,
   options = {} as StopClipOptions
 ): void {
-  _stopClip(element, {
-    stopDynamicCine: true,
-    ...options,
-  });
-}
-
-function _stopClip(
-  element: HTMLDivElement,
-  options: StopClipOptions = { stopDynamicCine: true, viewportId: undefined }
-) {
-  const { stopDynamicCine, viewportId } = options;
-  const enabledElement = getEnabledElement(element);
-
-  let toolState;
-  const viewport = enabledElement?.viewport;
-  if (!enabledElement) {
-    if (viewportId) {
-      toolState = getToolStateByViewportId(viewportId);
-    } else {
-      return;
-    }
-  } else {
-    const { viewport } = enabledElement;
-    toolState = getToolState(viewport.element);
+  let data = getToolState(element);
+  // Older callers can stop a disabled viewport by ID alone if unambiguous.
+  if (!data && options.viewportId && !element) {
+    const matches = [...playing].filter(
+      ([, clip]) => clip.viewport.id === options.viewportId
+    );
+    if (matches.length === 1) data = matches[0][0];
   }
-
-  if (toolState) {
-    _stopClipWithData(toolState);
-  }
-
-  if (viewport instanceof VideoViewport) {
-    (viewport as Types.IVideoViewport).pause();
-  } else if (stopDynamicCine && viewport instanceof BaseVolumeViewport) {
-    _stopDynamicVolumeCine(element);
+  if (data) _stopClipWithData(data);
+  const viewport = element && getEnabledElement(element)?.viewport;
+  if (viewport && options.stopDynamicCine !== false) {
+    const volume = dynamicVolumeOf(viewport);
+    if (volume && ownGroup(viewport, volume) === undefined) stopVolume(volume);
   }
 }
 
-/**
- * [private] Stops any CINE playing for the dynamic volume loaded on this viewport
- * @param element - HTML Element
- */
-function _stopDynamicVolumeCine(element: HTMLDivElement) {
-  const { viewport } = getEnabledElement(element);
-  if (viewport instanceof VolumeViewport) {
-    const volume = _getVolumeFromViewport(viewport);
-    if (volume?.isDynamicVolume()) {
-      const dynamicCineElement = dynamicVolumesPlayingMap.get(volume.volumeId);
-
-      dynamicVolumesPlayingMap.delete(volume.volumeId);
-
-      if (dynamicCineElement && dynamicCineElement !== element) {
-        stopClip(<HTMLDivElement>dynamicCineElement);
-      }
-    }
+function stopVolume(volume: Types.IDynamicImageVolume) {
+  for (const [data, clip] of playing) {
+    if (clip.sharedVolume === volume) _stopClipWithData(data);
   }
-
-  // If the current viewport has a 4D volume loaded it may be playing
-  // if it is also loaded on another viewport and user has started CINE
-  // for that one. This guarantees the other viewport will also be stopped.
 }
 
 /**
@@ -351,6 +297,7 @@ function _getPlayClipTimeouts(vector: number[], speed: number) {
  * @param playClipData - The data from playClip that needs to be stopped.
  */
 function _stopClipWithData(playClipData) {
+  playing.delete(playClipData);
   const id = playClipData.intervalId;
 
   if (typeof id !== 'undefined') {
@@ -363,157 +310,31 @@ function _stopClipWithData(playClipData) {
   }
 }
 
-function _getVolumeFromViewport(
-  viewport: Types.IBaseVolumeViewport
-): Types.IImageVolume {
-  if (!(viewport instanceof VolumeViewport)) {
-    return undefined;
+/** The first dynamic source or overlay, including PET over a static CT. */
+function dynamicVolumeOf(
+  viewport: Types.IViewport & {
+    getVolumeIds?: () => string[];
+    getVolumeId?: () => string;
   }
-
-  const volumeIds = viewport.getAllVolumeIds();
-
-  if (!volumeIds?.length) {
-    return undefined;
+): Types.IDynamicImageVolume | undefined {
+  if (!drawsFromVolume(viewport)) return;
+  for (const id of viewport.getVolumeIds?.() ?? [viewport.getVolumeId?.()]) {
+    const volume = id && cache.getVolume(id);
+    if (volume?.isDynamicVolume?.()) return volume as Types.IDynamicImageVolume;
   }
-
-  const dynamicVolumeId = volumeIds.find((volumeId) =>
-    cache.getVolume(volumeId)?.isDynamicVolume()
-  );
-
-  const volumeId = dynamicVolumeId ?? volumeIds[0];
-
-  return cache.getVolume(volumeId);
 }
 
-function _createStackViewportCinePlayContext(
-  viewport: StackViewport,
-  waitForRendered: number
-): CINETypes.CinePlayContext {
-  const imageIds = viewport.getImageIds();
-
-  return {
-    get numScrollSteps(): number {
-      return imageIds.length;
-    },
-    get currentStepIndex(): number {
-      return viewport.getTargetImageIdIndex();
-    },
-    get frameTimeVectorEnabled(): boolean {
-      // It is always in acquired orientation
-      return true;
-    },
-    waitForRenderedCount: 0,
-    scroll(delta: number): void {
-      if (
-        this.waitForRenderedCount <= waitForRendered &&
-        viewport.viewportStatus !== ViewportStatus.RENDERED
-      ) {
-        this.waitForRenderedCount++;
-        return;
-      }
-      this.waitForRenderedCount = 0;
-      csUtils.scroll(viewport, { delta, debounceLoading: debounced });
-    },
-  };
-}
-
-function _createVideoViewportCinePlayContext(
-  viewport: VideoViewport,
-  waitForRendered: number
-): CINETypes.CinePlayContext {
-  return {
-    get numScrollSteps(): number {
-      return viewport.getNumberOfSlices();
-    },
-    get currentStepIndex(): number {
-      return viewport.getSliceIndex();
-    },
-    get frameTimeVectorEnabled(): boolean {
-      // It is always in acquired orientation
-      return true;
-    },
-    waitForRenderedCount: 0,
-    scroll(delta: number): void {
-      if (
-        this.waitForRenderedCount <= waitForRendered &&
-        viewport.viewportStatus !== ViewportStatus.RENDERED
-      ) {
-        this.waitForRenderedCount++;
-        return;
-      }
-      this.waitForRenderedCount = 0;
-      csUtils.scroll(viewport, { delta, debounceLoading: debounced });
-    },
-    play(fps?: number): number {
-      if (fps) {
-        // This is a bit of a kludge to correspond to playback rates
-        // for other viewports
-        viewport.setPlaybackRate(fps / 24);
-      }
-      viewport.play();
-      return viewport.getFrameRate();
-    },
-  };
-}
-
-function _createVolumeViewportCinePlayContext(
-  viewport: VolumeViewport,
-  volume: Types.IImageVolume
-): CINETypes.CinePlayContext {
-  const { volumeId } = volume;
-  const cachedScrollInfo = {
-    viewPlaneNormal: vec3.create(),
-    scrollInfo: null,
-  };
-
-  const getScrollInfo = () => {
-    const camera = viewport.getCamera();
-    const updateCache =
-      !cachedScrollInfo.scrollInfo ||
-      !vec3.equals(camera.viewPlaneNormal, cachedScrollInfo.viewPlaneNormal);
-
-    // Number of steps would change only after rotating the volume so it
-    // caches the result and recomputes only when necessary. Until it is
-    // rotated the current frame is updated locally
-    if (updateCache) {
-      const scrollInfo = csUtils.getVolumeViewportScrollInfo(
-        viewport,
-        volumeId
-      );
-
-      cachedScrollInfo.viewPlaneNormal = camera.viewPlaneNormal;
-      cachedScrollInfo.scrollInfo = scrollInfo;
-    }
-
-    return cachedScrollInfo.scrollInfo;
-  };
-
-  return {
-    get numScrollSteps(): number {
-      return getScrollInfo().numScrollSteps;
-    },
-    get currentStepIndex(): number {
-      return getScrollInfo().currentStepIndex;
-    },
-    get frameTimeVectorEnabled(): boolean {
-      const camera = viewport.getCamera();
-      const volumeViewPlaneNormal = volume.direction
-        .slice(6, 9)
-        .map((x) => -x) as Types.Point3;
-      const dot = vec3.dot(volumeViewPlaneNormal, camera.viewPlaneNormal);
-
-      // Check if the volume is in acquired orientation
-      // it may be flipped or rotated in plane
-      return glMatrix.equals(dot, 1);
-    },
-    scroll(delta: number): void {
-      getScrollInfo().currentStepIndex += delta;
-      csUtils.scroll(viewport, { delta });
-    },
-  };
+export function ownGroup(
+  viewport: Types.IViewport,
+  volume: Types.IDynamicImageVolume
+) {
+  const n = (viewport.getViewState?.() as { dimensionGroupNumber?: number })
+    ?.dimensionGroupNumber;
+  if (Number.isInteger(n) && n >= 1 && n <= volume.numDimensionGroups) return n;
 }
 
 function _createDynamicVolumeViewportCinePlayContext(
+  viewport: Types.IViewport,
   volume: Types.IDynamicImageVolume
 ): CINETypes.CinePlayContext {
   return {
@@ -522,43 +343,46 @@ function _createDynamicVolumeViewportCinePlayContext(
     },
     get currentStepIndex(): number {
       // Convert 1-based dimensionGroupNumber to 0-based index for consistency
-      return volume.dimensionGroupNumber - 1;
+      return (ownGroup(viewport, volume) ?? volume.dimensionGroupNumber) - 1;
     },
     get frameTimeVectorEnabled(): boolean {
       // Looping though time does not uses frameTimeVector
       return false;
     },
     scroll(delta: number): void {
-      volume.scroll(delta);
+      const current = ownGroup(viewport, volume);
+      if (current === undefined) volume.scroll(delta);
+      else viewport.setViewState({ dimensionGroupNumber: current + delta });
     },
   };
 }
 
 /**
- * Cine play context for direct GenericViewport ("next") viewports, which are not
- * instances of StackViewport/VolumeViewport/VideoViewport. Both stack-mode and
- * volume-mode generic viewports advance through frames/slices via the semantic
+ * Cine play context for every viewport, unless the clip plays the dimension
+ * groups of a dynamic volume. Both stack-mode and
+ * volume-mode viewports advance through frames/slices via the semantic
  * getNumberOfSlices/getSliceIndex API and csUtils.scroll. Frame-time-vector
  * playback applies only in stack mode (acquired multi-frame); volume reformat
- * cine uses a fixed frame rate.
+ * cine uses a fixed frame rate. A viewport that has no `getNumberOfSlices`,
+ * as a next ECG viewport, has one step, so a clip on it scrolls nothing.
  */
-function _createGenericViewportCinePlayContext(
+function _createSliceCinePlayContext(
   viewport,
   waitForRendered: number
 ): CINETypes.CinePlayContext {
   return {
     get numScrollSteps(): number {
-      return viewport.getNumberOfSlices();
+      return viewport.getNumberOfSlices?.() ?? 1;
     },
     get currentStepIndex(): number {
       return viewport.getSliceIndex();
     },
     get frameTimeVectorEnabled(): boolean {
       // Frame-time-vector timing applies only to acquired multi-frame image-id
-      // stacks. Only stack-mode generic viewports report 'stack' here (volume,
+      // stacks. Only stack-mode viewports report 'stack' here (volume,
       // video, ecg, wsi return other modes), so this intentionally disables
-      // frame-time-vector playback for every non-stack generic family.
-      return viewport.getCurrentMode() === 'stack';
+      // frame-time-vector playback for every non-stack viewport family.
+      return getViewportDrawing(viewport) === 'stack';
     },
     waitForRenderedCount: 0,
     scroll(delta: number): void {
@@ -575,48 +399,6 @@ function _createGenericViewportCinePlayContext(
       csUtils.scroll(viewport, { delta, debounceLoading: debounced });
     },
   };
-}
-
-function _createCinePlayContext(
-  viewport,
-  playClipOptions: CINETypes.PlayClipOptions
-): CINETypes.CinePlayContext {
-  if (viewport instanceof StackViewport) {
-    return _createStackViewportCinePlayContext(
-      viewport,
-      playClipOptions.waitForRendered ?? 30
-    );
-  }
-
-  if (viewport instanceof VolumeViewport) {
-    const volume = _getVolumeFromViewport(viewport);
-
-    if (playClipOptions.dynamicCineEnabled && volume?.isDynamicVolume()) {
-      return _createDynamicVolumeViewportCinePlayContext(
-        <Types.IDynamicImageVolume>volume
-      );
-    }
-
-    return _createVolumeViewportCinePlayContext(viewport, volume);
-  }
-
-  if (viewport instanceof VideoViewport) {
-    return _createVideoViewportCinePlayContext(
-      viewport,
-      playClipOptions.waitForRendered ?? 30
-    );
-  }
-
-  // Direct GenericViewport ("next") viewports report none of the legacy instanceof
-  // types; route them by capability (stack/volume both scroll via getNumberOfSlices).
-  if (csUtils.isGenericViewport(viewport)) {
-    return _createGenericViewportCinePlayContext(
-      viewport,
-      playClipOptions.waitForRendered ?? 30
-    );
-  }
-
-  throw new Error('Unknown viewport type');
 }
 
 export { playClip, stopClip };

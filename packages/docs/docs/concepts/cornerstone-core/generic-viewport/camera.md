@@ -1,12 +1,12 @@
 ---
 id: camera
 title: Camera Model
-summary: Comprehensive ownership model for view state, presentation, references, resolved views, and legacy camera compatibility
+summary: Comprehensive ownership model for view state, framing, appearance, references, resolved views, and what replaces the legacy camera
 ---
 
 # Camera Model
 
-Generic viewports use `viewState`, not VTK-style camera fields, as the clean source
+The viewports use `viewState`, not VTK-style camera fields, as the clean source
 of truth.
 
 The model is:
@@ -23,34 +23,24 @@ computed snapshot for the current canvas, data, and state. Renderer projections
 are commands sent to VTK, CPU canvas, DOM, OpenLayers, or another runtime.
 Runtime engine state is private to that renderer.
 
-Clean Next viewport instances do not expose `getViewPresentation()` or
-`setViewPresentation()`. Presentation is a projection-service concern:
+The framing of a view (pan, zoom, rotation, flips and display area against
+the fit) is read and written with `viewport.getViewFraming()` and
+`viewport.setViewFraming()`:
 
 ```ts
-import { viewportProjection } from '@cornerstonejs/core';
-
-const presentation = viewportProjection.getPresentation(viewport, {
-  selector: {
-    pan: true,
-    zoom: true,
-    rotation: true,
-  },
+const framing = viewport.getViewFraming({
+  pan: true,
+  zoom: true,
+  rotation: true,
 });
 
-const nextViewState = viewportProjection.withPresentation(viewport, {
-  zoom: 2,
-  pan: [20, -10],
-});
-
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
+viewport.setViewFraming({ zoom: 2, pan: [20, -10] });
 ```
 
-`viewportProjection.withPresentation()` is pure. It translates the presentation
-patch into the viewport family's native `ViewState`, but it does not mutate the
-viewport and it does not render. `setViewState()` and `updateViewState()` remain
-the clean Next paths for arbitrary view-state changes; `resetViewState()` is the
+They call the projection service. `viewportProjection.withFraming()` is
+pure. It translates the framing patch into the viewport family's native
+`ViewState`, but it does not mutate the viewport and it does not render. `setViewState()` and `updateViewState()` remain
+the paths for arbitrary view-state changes; `resetViewState()` is the
 clean reset helper.
 
 For cross-viewport tooling and synchronizers, use the Viewport Projection
@@ -60,7 +50,7 @@ and optional renderer-camera output. See
 [Viewport Projection](./viewport-projection.md).
 
 > **Naming note.** "Viewport Projection" uses _projection_ in the mathematical
-> sense — projecting semantic viewport state onto presentation, transforms, and
+> sense — projecting semantic viewport state onto framing, transforms, and
 > renderer output. It is distinct from VTK's parallel-vs-perspective projection
 > (`parallelProjection`), which is a renderer-matrix setting carried on the
 > resolved `ICamera`. The two concepts coexist in the same code paths but
@@ -68,13 +58,13 @@ and optional renderer-camera output. See
 
 ## Contract Matrix
 
-| Concept            | Owns                                                                                                                 | Does Not Own                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `ViewState`        | Mutable viewport-local navigation and layout source of truth.                                                        | Cross-viewport persistence by itself.                     |
-| `ViewPresentation` | Persistable look state: pan, zoom or scale, rotation, flips, and display area.                                       | Data identity, slice identity, VOI, opacity, or colormap. |
-| `ViewReference`    | Persistable spatial pointer: frame of reference, data id, volume id, image id, slice locator, and plane restriction. | Pan, zoom, rotation, flips, VOI, opacity, or colormap.    |
-| `ResolvedView`     | Ephemeral world/canvas transforms, resolved presentation, and renderer geometry.                                     | Durable state or persistence.                             |
-| `DataPresentation` | Per-binding appearance such as VOI, opacity, colormap, interpolation, and visibility.                                | Viewport navigation.                                      |
+| Concept                | Owns                                                                                                                 | Does Not Own                                              |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `ViewState`            | Mutable viewport-local navigation and layout source of truth.                                                        | Cross-viewport persistence by itself.                     |
+| `ViewFraming`          | Persistable look state: pan, zoom or scale, rotation, flips, and display area.                                       | Data identity, slice identity, VOI, opacity, or colormap. |
+| `ViewReference`        | Persistable spatial pointer: frame of reference, data id, volume id, image id, slice locator, and plane restriction. | Pan, zoom, rotation, flips, VOI, opacity, or colormap.    |
+| `ResolvedView`         | Ephemeral world/canvas transforms, resolved framing, and renderer geometry.                                          | Durable state or persistence.                             |
+| `DisplaySetAppearance` | Per-binding appearance such as VOI, opacity, colormap, interpolation, and visibility.                                | Viewport navigation.                                      |
 
 ## Planar View State
 
@@ -109,7 +99,7 @@ stores a `volumePoint` slice locator. Crosshairs and navigation tools should use
 
 Planar render code derives VTK-compatible fields from the resolved view. This
 includes the focal point, position, parallel scale, view plane normal, view up,
-presentation scale, and slice metadata needed by CPU and VTK paths.
+framing scale, and slice metadata needed by CPU and VTK paths.
 
 Those fields are renderer projection data. They are not copied back into
 `PlanarViewState` as durable truth.
@@ -158,17 +148,9 @@ output through `viewportProjection`.
 
 ## Camera Patch Migration
 
-Legacy code often wrote durable camera fields:
-
-```ts
-viewport.setCamera({
-  focalPoint,
-  position,
-  parallelScale,
-});
-```
-
-For direct Next viewports, prefer native state or projection writes:
+Code written for the legacy viewports of 5.x often wrote durable camera
+fields with `setCamera({ focalPoint, position, parallelScale })`. A 6.0
+viewport has no `setCamera`. Write native state or framing patches:
 
 ```ts
 viewport.updateViewState((viewState) => ({
@@ -178,13 +160,7 @@ viewport.updateViewState((viewState) => ({
 ```
 
 ```ts
-const nextViewState = viewportProjection.withPresentation(viewport, {
-  zoom: 2,
-});
-
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
+viewport.setViewFraming({ zoom: 2 });
 ```
 
 Use `ViewReference` for spatial navigation across slices or datasets:
@@ -196,34 +172,19 @@ targetViewport.setViewReference(reference);
 targetViewport.render();
 ```
 
-Use `setCamera()` only on legacy compatibility adapters. Position-only camera
-patches are not a stable Next-state operation because Next view state stores
-semantic anchors, slice locators, and scale, not durable renderer position.
+A position-only camera patch has no twin: view state stores semantic
+anchors, slice locators, and scale, not durable renderer position.
 
-## Legacy Compatibility
+## The Legacy Camera
 
-Legacy adapters are the temporary migration boundary for `ICamera`. They exist
-to keep older applications running while code moves to direct Next viewports,
-and they should not be treated as the long-term Next API surface. Plan for these
-compatibility camera methods to be removed in a later breaking release.
+5.x ran the legacy camera API (`getCamera`, `setCamera`, `resetCamera`,
+`getViewPresentation`, `setViewPresentation`) on these viewports through
+compatibility adapters. 6.0 removed the adapters and that API. Viewports expose
+`getViewState()`, `setViewState()`, `updateViewState()`, `resetViewState()`,
+`getViewFraming()`, `setViewFraming()` and `getResolvedView()`.
 
-Clean Generic viewports expose `getViewState()`, `setViewState()`,
-`updateViewState()`, `resetViewState()`, and `getResolvedView()`. Legacy
-adapters expose `getCamera()`, `setCamera()`, `resetCamera()`,
-`getViewPresentation()`, and
-`setViewPresentation()` for old APIs and legacy camera events.
-
-For planar adapters:
-
-- `getCamera()` derives an `ICamera` from `getResolvedView()`.
-- `parallelScale` maps to semantic scale using the current resolved fit scale.
-- In-plane focal-point deltas map to pan and anchor state.
-- Normal-direction focal-point deltas map to volume `sliceWorldPoint`
-  navigation.
-- `position` may disambiguate legacy movement but is not stored.
-- Position-only planar patches are unsupported and should not mutate clean
-  state.
-
-Tools that still need an `ICamera`-compatible shape should use the bridge
-utility that derives that shape from `getResolvedView()` first and falls back to
-legacy `getCamera()` only when needed.
+Code that needs an `ICamera`-compatible shape reads
+`viewport.getResolvedView()?.toICamera()`. It is for reading only: a write goes
+through the view state or `viewportProjection`. The
+[6.0 migration guide](../../../migration-guides/6x/for-agents/3-api-map.md) gives the call
+that replaces each legacy camera member.

@@ -1,3 +1,4 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
@@ -5,6 +6,7 @@ import {
   cache,
   metaData,
   utilities as csUtils,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -55,10 +57,11 @@ const SERIES_INSTANCE_UID =
 const renderingEngineId = 'clickSegmentRenderingEngine';
 const viewportId = 'ONE_CLICK_PT';
 const segmentationId = 'ONE_CLICK_SEGMENT_PT';
+const displaySetId = 'clickSegment:pt';
 const toolGroupId = 'ONE_CLICK_SEGMENT_TOOL_GROUP';
 
 let toolGroup;
-let viewport;
+let viewport: PlanarViewport;
 let renderingEngine;
 
 setTitleAndDescription(
@@ -182,6 +185,7 @@ async function addSegmentationToState(imageIds: string[]) {
   const segImages =
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
+  // The view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -196,7 +200,19 @@ async function addSegmentationToState(imageIds: string[]) {
 }
 
 async function run() {
-  await initDemo({});
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   cornerstoneTools.addTool(ClickSegmentTool);
   cornerstoneTools.addTool(WindowLevelTool);
@@ -223,7 +239,7 @@ async function run() {
   renderingEngine.setViewports([
     {
       viewportId,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element,
     },
   ]);
@@ -232,30 +248,7 @@ async function run() {
 
   // Esc cancels a long-running fill; Ctrl/Cmd+Z undoes the last click or
   // expand/shrink step, Ctrl/Cmd+Shift+Z (or Ctrl+Y) redoes it.
-  document.addEventListener('keydown', (evt) => {
-    if (evt.key === 'Escape') {
-      const toolInstance = toolGroup?.getToolInstance?.(clickToolName) as {
-        cancelActiveOperation?: () => boolean;
-      } | null;
-      if (toolInstance?.cancelActiveOperation?.() === true) {
-        evt.preventDefault();
-        console.info('[clickSegment] cancel requested (Esc)');
-      }
-      return;
-    }
-    const isModifier = evt.ctrlKey || evt.metaKey;
-    if (isModifier && evt.key.toLowerCase() === 'z') {
-      evt.preventDefault();
-      if (evt.shiftKey) {
-        DefaultHistoryMemo.redo();
-      } else {
-        DefaultHistoryMemo.undo();
-      }
-    } else if (isModifier && evt.key.toLowerCase() === 'y') {
-      evt.preventDefault();
-      DefaultHistoryMemo.redo();
-    }
-  });
+  cornerstoneTools.hotkeys.bind(content);
 
   const toolbar = document.getElementById('demo-toolbar');
   appendCursorLegend(toolbar);
@@ -351,25 +344,19 @@ async function run() {
     0,
     Math.min(Math.floor(sortedImageIds.length / 2), sortedImageIds.length - 1)
   );
-  await viewport.setStack(sortedImageIds, mid);
+  displaySetRegistry.add(displaySetId, {
+    imageIds: sortedImageIds,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: mid },
+  });
   cornerstoneTools.utilities.stackContextPrefetch.enable(element);
 
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-  segmentation.activeSegmentation.setActiveSegmentation(
-    viewportId,
-    segmentationId
-  );
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
-  element.addEventListener(
-    csCoreEvents.STACK_NEW_IMAGE,
-    updateStackStatusLabel
-  );
+  element.addEventListener(csCoreEvents.NEW_IMAGE, updateStackStatusLabel);
 
   renderingEngine.render();
   updateStackStatusLabel();

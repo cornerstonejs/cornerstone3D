@@ -19,7 +19,8 @@ export default function createCameraPositionSynchronizer(
   const cameraPositionSynchronizer = createSynchronizer(
     synchronizerName,
     CAMERA_MODIFIED,
-    cameraSyncCallback as ISynchronizerEventHandler
+    cameraSyncCallback as ISynchronizerEventHandler,
+    { synchronizesPosition: true }
   );
 
   return cameraPositionSynchronizer;

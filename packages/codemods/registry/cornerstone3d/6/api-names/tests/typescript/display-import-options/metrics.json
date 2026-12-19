@@ -1,0 +1,44 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "locked: stored fields are read-only and assignment throws in strict mode. Use lock() or unlock() on the live segment, or setReadOnly for application policy"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "2",
+        "rule": "annotation.visibility.setAnnotationVisibility: after import use annotation.get(uid)?.display.setVisible(visible). Before import pass { visible } in the annotation options. Choose shared or per-viewport visibility explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "isVisible: stored fields are read-only and assignment throws in strict mode. Choose item.display.setVisible(value) or item.display.forViewport(viewport).setVisible(value). Pass visible on import for new items"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "isLocked: stored fields are read-only and assignment throws in strict mode. Use lock() or unlock() on the live annotation, or setReadOnly for application policy"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "locked: stored fields are read-only and assignment throws in strict mode. Use lock() or unlock() on the live segment, or setReadOnly for application policy"
+      },
+      "count": 1
+    }
+  ]
+}

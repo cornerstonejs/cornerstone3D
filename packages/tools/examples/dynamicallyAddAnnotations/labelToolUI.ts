@@ -1,4 +1,5 @@
 import { getEnabledElementByViewportId, utilities } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import type { Point2 } from '@cornerstonejs/core/types';
 import { LabelTool } from '@cornerstonejs/tools';
 import { typeToIdMap, typeToStartIdMap, typeToEndIdMap } from './constants';
@@ -36,8 +37,8 @@ function createFormElement(): HTMLFormElement {
       <label style="margin-left: 52px; margin-right: 21px;">Text:</label>
       <input style="width:100px" type="text" id="${coordType}-text" placeholder="My Annotation" value="">
       <br>
-      <button style="margin-left: 52px;" type="button" id="${coordType}-stack">Add Stack</button>
-      <button type="button" id="${coordType}-volume">Add Volume</button>
+      <button style="margin-left: 52px;" type="button" id="${coordType}-acquisition">Add to acquisition view</button>
+      <button type="button" id="${coordType}-axial">Add to axial view</button>
       <br><br>
     `;
   });
@@ -56,7 +57,7 @@ function addButtonListeners(form: HTMLFormElement): void {
       const enabledElement = getEnabledElementByViewportId(
         typeToIdMap[viewportType]
       );
-      const viewport = enabledElement.viewport;
+      const viewport = enabledElement.viewport as PlanarViewport;
       const coords = getCoordinates(form, type);
       const textInput = form.querySelector(`#${type}-text`) as HTMLInputElement;
       const text = textInput ? textInput.value : '';
@@ -67,7 +68,7 @@ function addButtonListeners(form: HTMLFormElement): void {
           ? utilities.imageToWorldCoords(currentImageId, coords)
           : viewport.canvasToWorld(coords);
 
-      LabelTool.hydrate(viewport.id, position, text);
+      LabelTool.hydrate(viewport, position, text);
     });
   });
 }

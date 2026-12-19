@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import { mat4, vec2, vec3 } from 'gl-matrix';
 import {
   getEnabledElement,
@@ -8,7 +9,7 @@ import {
   CONSTANTS,
   Enums,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 import { AnnotationTool } from './base';
 import { getToolGroup } from '../store/ToolGroupManager';
@@ -16,7 +17,6 @@ import { state } from '../store/state';
 import { Events } from '../enums';
 import {
   addAnnotation,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 import {
@@ -27,9 +27,9 @@ import {
   resetElementCursor,
   hideElementCursor,
 } from '../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
-import { navigatePlanarViewportToPoint } from '../utilities/genericViewportToolHelpers';
+import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
 import * as lineSegment from '../utilities/math/line';
 import {
   getViewportPlane,
@@ -49,6 +49,7 @@ import type {
   ToolHandle,
   ToolProps,
 } from '../types';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 
 const { ViewportType } = Enums;
 const { RENDERING_DEFAULTS } = CONSTANTS;
@@ -253,7 +254,7 @@ type EditData = {
    */
   memberStartPlanePoints?: Map<string, Types.Point3>;
   /**
-   * Each member's presentation scale at drag start, re-asserted after every
+   * Each member's framing scale at drag start, re-asserted after every
    * orientation write so fit-based scaling does not pulse the zoom while
    * rotating.
    */
@@ -262,7 +263,7 @@ type EditData = {
 
 /**
  * SliceIntersectionTool ("Slice Intersections") renders and manipulates
- * slice plane intersection lines on Generic (PLANAR_NEXT) viewports.
+ * slice plane intersection lines on planar (PLANAR) viewports.
  *
  * The tool thinks in PLANES, not viewports: viewports showing the same plane
  * family over the same frame of reference (e.g. CT axial + PT axial + a 2D
@@ -280,6 +281,7 @@ type EditData = {
  * world point, has no shared "center", and does not render in 3D viewports.
  */
 class SliceIntersectionTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   /** User-facing label for this tool. */
   static toolLabel = 'Slice Intersections';
@@ -429,7 +431,7 @@ class SliceIntersectionTool extends AnnotationTool {
         return;
       }
 
-      const annotations = getAnnotations(
+      const annotations = getToolAnnotations(
         this.getToolName(),
         enabledElement.viewport.element
       );
@@ -472,7 +474,11 @@ class SliceIntersectionTool extends AnnotationTool {
     }
 
     if (viewportIdsToRender.size) {
-      triggerAnnotationRenderForViewportIds([...viewportIdsToRender]);
+      triggerAnnotationRender(
+        this._getViewportsInfo().filter(({ viewportId }) =>
+          viewportIdsToRender.has(viewportId)
+        )
+      );
     }
   };
 
@@ -884,7 +890,7 @@ class SliceIntersectionTool extends AnnotationTool {
   /**
    * Slab thickness rendering: two dashed lines at +/- slabThickness / 2
    * relative to the leader slice plane. The slab thickness itself is read
-   * from the viewport display-set presentation and never stored on this
+   * from the viewport display-set appearance and never stored on this
    * tool.
    */
   private _appendSlabGeometry(
@@ -986,7 +992,7 @@ class SliceIntersectionTool extends AnnotationTool {
   ): { minOffset: number; maxOffset: number; spacing: number } | null {
     let imageData;
     try {
-      imageData = (sourceViewport as Types.IVolumeViewport).getImageData?.();
+      imageData = (sourceViewport as PlanarViewport).getImageData?.();
     } catch {
       return null;
     }
@@ -1680,7 +1686,7 @@ class SliceIntersectionTool extends AnnotationTool {
       );
       const newViewUp = vec3.transformMat4(vec3.create(), viewUp, rotation);
 
-      (member as Types.IGenericViewport).setViewReference({
+      member.setViewReference({
         viewPlaneNormal: [
           newViewPlaneNormal[0],
           newViewPlaneNormal[1],
@@ -1702,7 +1708,7 @@ class SliceIntersectionTool extends AnnotationTool {
   /**
    * Dragging a slab handle sets the slab thickness (twice the distance of
    * the cursor from the leader slice plane) on every volume-backed member of
-   * the plane group, through the display-set presentation API. No slab state
+   * the plane group, through the display-set appearance API. No slab state
    * is stored on the tool.
    */
   private _applySlabThickness(
@@ -1744,7 +1750,7 @@ class SliceIntersectionTool extends AnnotationTool {
 
   /**
    * Writes the slab thickness of one volume-backed member through its
-   * display-set presentation. Returns true when a change was applied.
+   * display-set appearance. Returns true when a change was applied.
    */
   private _setViewportSlabThickness(
     viewport: Types.IViewport,
@@ -1754,8 +1760,8 @@ class SliceIntersectionTool extends AnnotationTool {
       return false;
     }
 
-    const dataId = this._getSourceDataId(viewport);
-    if (!dataId) {
+    const displaySetId = this._getSourceDisplaySetId(viewport);
+    if (!displaySetId) {
       return false;
     }
 
@@ -1769,7 +1775,7 @@ class SliceIntersectionTool extends AnnotationTool {
       blendMode = Enums.BlendModes.COMPOSITE;
     }
 
-    (viewport as Types.IGenericViewport).setDisplaySetPresentation(dataId, {
+    (viewport as Types.IViewport).setDisplaySetAppearance(displaySetId, {
       slabThickness,
       blendMode,
     });
@@ -1779,17 +1785,14 @@ class SliceIntersectionTool extends AnnotationTool {
   }
 
   /**
-   * Narrows to the direct Generic planar ("next") viewport surface. Legacy
+   * Narrows to the planar viewport surface. Legacy
    * viewports and legacy compatibility adapters never match: the tool is
    * native-next only.
    */
   private _isPlanarViewport(
     viewport: Types.IViewport
-  ): viewport is Types.IGenericViewport {
-    return (
-      viewport?.type === ViewportType.PLANAR_NEXT &&
-      csUtils.isGenericViewport(viewport)
-    );
+  ): viewport is Types.IViewport {
+    return viewport?.type === ViewportType.PLANAR;
   }
 
   /**
@@ -1803,35 +1806,35 @@ class SliceIntersectionTool extends AnnotationTool {
     }
 
     try {
-      return viewport.getCurrentMode?.() === 'volume';
+      return getViewportDrawing(viewport) === 'volume';
     } catch {
       return false;
     }
   }
 
-  private _getSourceDataId(viewport: Types.IViewport): string | undefined {
-    if (!csUtils.viewportSupportsDisplaySetPresentation(viewport)) {
+  private _getSourceDisplaySetId(
+    viewport: Types.IViewport
+  ): string | undefined {
+    if (!csUtils.viewportSupportsDisplaySetAppearance(viewport)) {
       return undefined;
     }
-    return viewport.getSourceDataId();
+    return viewport.getSourceDisplaySetId();
   }
 
   /**
-   * Reads the viewport slab thickness from its display-set presentation;
+   * Reads the viewport slab thickness from its display-set appearance;
    * defaults to the minimum slab thickness.
    */
   private _getSourceSlabThickness(viewport: Types.IViewport): number {
-    const dataId = this._getSourceDataId(viewport);
-    if (!dataId) {
+    const displaySetId = this._getSourceDisplaySetId(viewport);
+    if (!displaySetId) {
       return RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS;
     }
 
-    const presentation = (
-      viewport as Types.IGenericViewport
-    ).getDisplaySetPresentation(dataId) as
-      | { slabThickness?: number }
-      | undefined;
-    const slabThickness = presentation?.slabThickness;
+    const appearance = (viewport as Types.IViewport).getDisplaySetAppearance(
+      displaySetId
+    ) as { slabThickness?: number } | undefined;
+    const slabThickness = appearance?.slabThickness;
 
     return Number.isFinite(slabThickness) && slabThickness > 0
       ? slabThickness
@@ -2055,12 +2058,7 @@ class SliceIntersectionTool extends AnnotationTool {
   }
 
   private _renderToolViewports(): void {
-    const viewportIds = this._getViewportsInfo().map(
-      ({ viewportId }) => viewportId
-    );
-    if (viewportIds.length) {
-      triggerAnnotationRenderForViewportIds(viewportIds);
-    }
+    triggerAnnotationRender(this._getViewportsInfo());
   }
 
   /**
@@ -2076,7 +2074,7 @@ class SliceIntersectionTool extends AnnotationTool {
       return null;
     }
 
-    const annotations = getAnnotations(this.getToolName(), element);
+    const annotations = getToolAnnotations(this.getToolName(), element);
     const existing = annotations?.find(
       (annotation) =>
         (annotation as SliceIntersectionAnnotation).data.viewportId ===

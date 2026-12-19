@@ -1,3 +1,5 @@
+import { check } from '../../display/evaluation';
+import { rejectChange } from '../../stateManagement/records';
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { distanceToPoint } from '../../utilities/math/point';
@@ -21,26 +23,19 @@ import ContourBaseTool from './ContourBaseTool';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import InterpolationManager from '../../utilities/segmentation/InterpolationManager/InterpolationManager';
 
-import {
-  addContourSegmentationAnnotation,
-  removeContourSegmentationAnnotation,
-} from '../../utilities/contourSegmentation';
-import { triggerAnnotationRenderForToolGroupIds } from '../../utilities/triggerAnnotationRenderForToolGroupIds';
-import { getToolGroupForViewport } from '../../store/ToolGroupManager';
-import { getSegmentationRepresentations } from '../../stateManagement/segmentation/getSegmentationRepresentation';
+import { triggerAnnotationRender } from '../../utilities/triggerAnnotationRender';
+import { getSegmentationRepresentation } from '../../stateManagement/segmentation/getSegmentationRepresentation';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
-import { getViewportIdsWithSegmentation } from '../../stateManagement/segmentation/getViewportIdsWithSegmentation';
+import { getViewportsWithSegmentation } from '../../stateManagement/segmentation/getViewportIdsWithSegmentation';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
-import { getLockedSegmentIndices } from '../../stateManagement/segmentation/segmentLocking';
 import { getSVGStyleForSegment } from '../../utilities/segmentation/getSVGStyleForSegment';
-import { defaultSegmentationStateManager } from '../../stateManagement/segmentation/SegmentationStateManager';
+import { drawsAsOutline } from '../../display/projectedContours';
+
 /**
  * A base contour segmentation class responsible for rendering, registering
  * and unregister contour segmentation annotations.
  */
 abstract class ContourSegmentationBaseTool extends ContourBaseTool {
-  static PreviewSegmentIndex = 255;
-
   /**
    * Where and when a touch gesture was committed on TOUCH_END, used to
    * recognize and drop the trailing TOUCH_TAP echo. See
@@ -131,6 +126,40 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
   }
 
   /**
+   * Whether the annotation is a contour of a segmentation that this tool
+   * draws. Such a contour takes its look from the display styles of its
+   * segmentation only, as a labelmap does. The configuration of the tool
+   * keeps the shape of the outline and what the tool draws while it edits.
+   */
+  protected isSegmentationContour(annotation: Annotation): boolean {
+    return (
+      this.isContourSegmentationTool() &&
+      !!(annotation as ContourSegmentationAnnotation).data?.segmentation
+    );
+  }
+
+  public canStartAnnotation(element: HTMLDivElement): boolean {
+    if (!this.isContourSegmentationTool())
+      return super.canStartAnnotation(element);
+    const viewport = getEnabledElement(element)?.viewport;
+    if (!viewport) return false;
+    const segmentationId = getActiveSegmentation(viewport)?.segmentationId;
+    const segmentIndex =
+      segmentationId && getActiveSegmentIndex(segmentationId);
+    if (!segmentIndex) return rejectChange('noTarget', undefined, viewport);
+    const target = { segmentationId, segmentIndex };
+    const action =
+      (this.constructor as typeof ContourSegmentationBaseTool)
+        .annotationKind === 'toolState'
+        ? 'paint'
+        : 'addContour';
+    const result = check(viewport, action, target);
+    return 'reason' in result
+      ? rejectChange(result.reason, target, viewport)
+      : true;
+  }
+
+  /**
    * Creates a contour segmentation annotation
    */
   protected createAnnotation(
@@ -152,7 +181,7 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
       return contourAnnotation;
     }
 
-    const activeSeg = getActiveSegmentation(viewport.id);
+    const activeSeg = getActiveSegmentation(viewport);
 
     if (!activeSeg) {
       throw new Error(
@@ -178,34 +207,6 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
         },
       }
     );
-  }
-
-  protected addAnnotation(
-    annotation: Annotation,
-    element: HTMLDivElement
-  ): string {
-    const annotationUID = super.addAnnotation(annotation, element);
-    if (this.isContourSegmentationTool()) {
-      const contourSegAnnotation = annotation as ContourSegmentationAnnotation;
-
-      addContourSegmentationAnnotation(contourSegAnnotation);
-    }
-
-    return annotationUID;
-  }
-
-  /**
-   * Unregister the segmentation when the annotation is canceled
-   * @param annotation - Contour segmentation annotation
-   */
-  protected cancelAnnotation(annotation: Annotation): void {
-    if (this.isContourSegmentationTool()) {
-      removeContourSegmentationAnnotation(
-        annotation as ContourSegmentationAnnotation
-      );
-    }
-
-    super.cancelAnnotation(annotation);
   }
 
   /**
@@ -246,20 +247,9 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
       )).data.segmentation;
       triggerSegmentationDataModified(segmentationId);
 
-      // check which other viewport is rendering the same segmentationId
-      // and trigger the event for them to be able to render the segmentation
-      // annotation as well
-
-      const viewportIds = getViewportIdsWithSegmentation(segmentationId);
-
-      const toolGroupIds = viewportIds
-        .map((viewportId) => {
-          const toolGroup = getToolGroupForViewport(viewportId);
-          return toolGroup?.id;
-        })
-        .filter((toolGroupId): toolGroupId is string => toolGroupId != null);
-
-      triggerAnnotationRenderForToolGroupIds(toolGroupIds);
+      // Every viewport that shows the segmentation draws the changed contour,
+      // whether or not it belongs to a tool group.
+      triggerAnnotationRender(getViewportsWithSegmentation(segmentationId));
     }
 
     return renderResult;
@@ -287,6 +277,7 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
 
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
+    const representedSegmentations = new Map<string, boolean>();
 
     return baseFilteredAnnotations.filter((annotation) => {
       const segmentationId = (annotation as ContourSegmentationAnnotation)?.data
@@ -298,13 +289,17 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
         return true;
       }
 
-      return !!defaultSegmentationStateManager.getSegmentationRepresentation(
-        viewport.id,
-        {
+      if (!representedSegmentations.has(segmentationId)) {
+        representedSegmentations.set(
           segmentationId,
-          type: SegmentationRepresentations.Contour,
-        }
-      );
+          !!getSegmentationRepresentation(viewport, {
+            segmentationId,
+            type: SegmentationRepresentations.Contour,
+          })
+        );
+      }
+
+      return representedSegmentations.get(segmentationId);
     });
   }
 
@@ -318,57 +313,36 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
   }): Record<string, unknown> {
     const annotation = context.annotation as ContourSegmentationAnnotation;
     const { segmentationId, segmentIndex } = annotation.data.segmentation;
-    const { viewportId } = context.styleSpecifier;
-    const segmentationRepresentations = getSegmentationRepresentations(
-      viewportId,
-      { segmentationId }
-    );
-
-    if (!segmentationRepresentations?.length) {
-      // return defaults if no segmentation representation is found
-      return {};
-    }
-
-    let segmentationRepresentation;
-    if (segmentationRepresentations.length > 1) {
-      // set the segmentation representation based on the viewport
-      // representations if available
-      segmentationRepresentation = segmentationRepresentations.find(
-        (rep) =>
-          rep.segmentationId === segmentationId &&
-          rep.type === SegmentationRepresentations.Contour
-      );
-    } else {
-      segmentationRepresentation = segmentationRepresentations[0];
-    }
-
+    const { viewportId, viewport } = context.styleSpecifier;
     const { autoGenerated } = annotation;
-    const segmentsLocked = getLockedSegmentIndices(segmentationId);
-    const annotationLocked = segmentsLocked.includes(segmentIndex as never);
-
-    // Todo: we should really get styles every time we render, since it is getting
-    // the style for the visibility and that goes through the segment indices
-    // calculation which is expensive. We should cache the styles and only update
-    // them if the segmentation representation modified event is triggered.
-    const { color, fillColor, lineWidth, fillOpacity, lineDash, visibility } =
-      getSVGStyleForSegment({
-        segmentationId,
-        segmentIndex,
-        viewportId,
-        autoGenerated,
-      });
-
-    return {
+    const {
       color,
       fillColor,
       lineWidth,
       fillOpacity,
       lineDash,
+      renderOnePointAsCrosshairs,
+      visibility,
+    } = getSVGStyleForSegment({
+      segmentationId,
+      segmentIndex,
+      viewportId,
+      viewport,
+      autoGenerated,
+    });
+
+    return {
+      color,
+      fillColor,
+      lineWidth,
+      // The lines of a cut that do not form regions have no inside to fill.
+      fillOpacity: drawsAsOutline(annotation) ? 0 : fillOpacity,
+      lineDash,
+      renderOnePointAsCrosshairs,
       textbox: {
         color,
       },
       visibility,
-      locked: annotationLocked,
     };
   }
 }

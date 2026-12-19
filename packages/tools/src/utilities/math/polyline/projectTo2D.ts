@@ -1,4 +1,4 @@
-import { utilities } from '@cornerstonejs/core';
+import { getRandomSampleFromArray } from '@cornerstonejs/core/utilities/getRandomSampleFromArray';
 import type { Types } from '@cornerstonejs/core';
 
 const epsilon = 1e-6;
@@ -16,7 +16,7 @@ export function projectTo2D(polyline: Types.Point3[]) {
   // Use the first three points, two is enough but three is more robust
   let sharedDimensionIndex;
 
-  const testPoints = utilities.getRandomSampleFromArray(polyline, 50);
+  const testPoints = getRandomSampleFromArray(polyline, 50);
 
   for (let i = 0; i < 3; i++) {
     if (

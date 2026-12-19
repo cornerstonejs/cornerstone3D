@@ -17,8 +17,7 @@
  * So we mock only `getEnabledElement` below, keeping every other real
  * `@cornerstonejs/core` export (this is safe/fast - confirmed empirically
  * that importing the real package in jsdom works fine for the pure-math
- * helpers used elsewhere in this file, e.g. `utilities.isEqual` and the
- * `StackViewport` class reference used for `instanceof` checks).
+ * helpers used elsewhere in this file, e.g. `utilities.isEqual`).
  */
 jest.mock('@cornerstonejs/core', () => {
   const actual = jest.requireActual('@cornerstonejs/core');
@@ -29,7 +28,7 @@ jest.mock('@cornerstonejs/core', () => {
 });
 
 import { describe, it, expect } from '@jest/globals';
-import { StackViewport, getEnabledElement } from '@cornerstonejs/core';
+import { getEnabledElement } from '@cornerstonejs/core';
 
 import containsPoint from '../../src/utilities/math/polyline/containsPoint';
 import containsPoints from '../../src/utilities/math/polyline/containsPoints';
@@ -214,6 +213,24 @@ describe('isClosed', () => {
 });
 
 describe('getAABB', () => {
+  it('reads a packed 3D mesh within its typed array view', () => {
+    const mesh = new Float32Array([99, 0, -7, 1, -3, 2, 5, 3, 0, -5, -99]);
+    expect(getAABB(mesh.subarray(1, 10), { numDimensions: 3 })).toEqual({
+      minX: -3,
+      maxX: 3,
+      minY: -7,
+      maxY: 2,
+      minZ: -5,
+      maxZ: 5,
+    });
+  });
+
+  it('rejects a partially packed point', () => {
+    expect(() => getAABB([1, 2, 3, 4], { numDimensions: 3 })).toThrow(
+      RangeError
+    );
+  });
+
   it('computes the bounding box of a 2D polyline', () => {
     expect(getAABB(square)).toEqual({ minX: 0, maxX: 10, minY: 0, maxY: 10 });
   });
@@ -644,23 +661,24 @@ describe('projectTo2D', () => {
 });
 
 describe('getSubPixelSpacingAndXYDirections', () => {
-  // `isGenericViewport`/`getViewportContentMode` are duck-typed (they only
-  // check for method presence), and `StackViewport` is only used for an
-  // `instanceof` check - so plain stub objects work without needing to
-  // mock `@cornerstonejs/core` for this function specifically.
+  // How the viewport draws comes from its `getCurrentMode`, read where the
+  // member is present. So plain
+  // stub objects work without needing to mock `@cornerstonejs/core` for this
+  // function specifically.
 
   it('reads spacing/direction straight off the image data for a stack (image-slice) viewport', () => {
-    const viewport = Object.create(StackViewport.prototype);
-    viewport.getImageData = () => ({
-      // direction is a 9-element row-major 3x3 matrix: rows are iVector,
-      // jVector, kVector.
-      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-      spacing: [0.5, 0.25],
-    });
+    const viewport = {
+      getCurrentMode: () => 'stack',
+      getImageData: () => ({
+        // direction is a 9-element row-major 3x3 matrix: rows are iVector,
+        // jVector, kVector.
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        spacing: [0.5, 0.25],
+      }),
+    };
 
     const result = getSubPixelSpacingAndXYDirections(viewport, 10);
 
-    expect(viewport instanceof StackViewport).toBe(true);
     expect(result.xDir).toEqual([1, 0, 0]);
     expect(result.yDir).toEqual([0, 1, 0]);
     // subPixelResolution divides the native spacing: 0.5/10 and 0.25/10.
@@ -672,13 +690,20 @@ describe('getSubPixelSpacingAndXYDirections', () => {
     // Identity direction matrix (i=x, j=y, k=z), spacing [1,1,2] (mm per
     // voxel along i,j,k). Axial view: normal along +k, up along -y.
     const viewport = {
+      setDisplaySets: () => undefined,
+      setDisplaySetAppearance: () => undefined,
+      setViewState: () => undefined,
+      getCurrentMode: () => 'volume',
       getImageData: () => ({
         direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
         spacing: [1, 1, 2],
       }),
-      getCamera: () => ({
-        viewPlaneNormal: [0, 0, 1],
-        viewUp: [0, -1, 0],
+      getViewReference: () => ({}),
+      getResolvedView: () => ({
+        toICamera: () => ({
+          viewPlaneNormal: [0, 0, 1],
+          viewUp: [0, -1, 0],
+        }),
       }),
     };
 

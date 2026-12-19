@@ -2,9 +2,10 @@ import {
   Enums,
   RenderingEngine,
   imageLoader,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   createImageIdsAndCacheMetaData,
@@ -23,7 +24,7 @@ const { ViewportType, OrientationAxis } = Enums;
 
 const { segmentation } = cornerstoneTools;
 const { segmentation: segmentationUtils } = cornerstoneTools.utilities;
-const currentViewportType = ViewportType.STACK;
+const currentViewportMode = 'stack' as 'stack' | 'volume';
 
 setTitleAndDescription(
   'Segment Assistant',
@@ -45,7 +46,7 @@ addToggleButtonToToolbar({
   onClick: () => {
     const currentToolConfiguration = toolGroup.getToolConfiguration(
       LabelmapSlicePropagationTool.toolName
-    );
+    ) as { enabled?: boolean };
     toolGroup.setToolConfiguration(LabelmapSlicePropagationTool.toolName, {
       ...currentToolConfiguration,
       enabled: !currentToolConfiguration.enabled,
@@ -57,9 +58,11 @@ addToggleButtonToToolbar({
 const toolGroupId = 'DEFAULT_TOOLGROUP_ID';
 const renderingEngineId = 'myRenderingEngine';
 const volumeId = 'volumeId';
+const stackDisplaySetId = 'autoSegmentAI:stack';
+const volumeDisplaySetId = 'autoSegmentAI:volume';
 
-let renderingEngine;
-let viewport;
+let renderingEngine: RenderingEngine;
+let viewport: PlanarViewport;
 let activeViewport;
 
 // Add the base tools we need
@@ -145,24 +148,35 @@ const segmentationId = 'segmentationId';
 addSegmentIndexDropdown(segmentationId);
 
 async function updateViewport() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   if (renderingEngine) {
     // renderingEngine.destroy();
-    segmentation.removeAllSegmentationRepresentations();
     segmentation.removeAllSegmentations();
   }
 
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportInput = {
+  const viewportInput: Parameters<RenderingEngine['enableElement']>[0] = {
     viewportId,
     element: viewportContainer,
-    type: currentViewportType,
+    type: ViewportType.PLANAR,
     defaultOptions: {},
   };
 
-  if (currentViewportType === ViewportType.ORTHOGRAPHIC) {
+  if (currentViewportMode === 'volume') {
     viewportInput.defaultOptions.orientation = OrientationAxis.SAGITTAL;
   }
 
@@ -171,9 +185,12 @@ async function updateViewport() {
 
   const imageIds = await createAndLoadData();
 
-  if (currentViewportType === ViewportType.STACK) {
-    viewport = renderingEngine.getViewport(viewportId);
-    await viewport.setStack(imageIds.reverse().slice(50, 190));
+  if (currentViewportMode === 'stack') {
+    displaySetRegistry.add(stackDisplaySetId, {
+      imageIds: imageIds.reverse().slice(50, 190),
+    });
+    viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+    await viewport.setDisplaySets({ displaySetId: stackDisplaySetId });
 
     cornerstoneTools.utilities.stackContextPrefetch.enable(viewportContainer);
     viewport.render();
@@ -183,17 +200,23 @@ async function updateViewport() {
       imageIds,
     });
     volume.load();
-    await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId]);
-    viewport = renderingEngine.getViewport(viewportId);
+    displaySetRegistry.add(volumeDisplaySetId, {
+      imageIds,
+      volumeId,
+    });
+    viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+    await viewport.setDisplaySets({
+      displaySetId: volumeDisplaySetId,
+    });
     viewport.render();
   }
 
-  // Add a segmentation that will contains the contour annotations
   const segmentationImages =
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
   const segmentationImageIds = segmentationImages.map((image) => image.imageId);
 
+  // The view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -205,13 +228,9 @@ async function updateViewport() {
       },
     },
   ]);
-
-  const segMap = {
-    [viewport.id]: [{ segmentationId }],
-  };
-
-  // Create a segmentation representation associated to the toolGroupId
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
+  // The viewport makes its only segmentation the active one, so the brush
+  // paints into it. With several, choose one with
+  // context.forViewport(viewport).configure({ activeSegmentationId }).
 
   activeViewport = viewport;
 }

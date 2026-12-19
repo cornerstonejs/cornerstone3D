@@ -1,7 +1,7 @@
-// Round-trip and fixed-point invariant tests for PlanarViewport (GenericViewport
+// Round-trip and fixed-point invariant tests for PlanarViewport (BaseViewport
 // architecture). These assert geometric/API contracts that must hold
 // regardless of which render path is active. Default renderMode is
-// 'vtkImage' with the harness's default 5-slice fake stack, per the plan.
+// 'vtkFrame' with the harness's default 5-slice fake stack, per the plan.
 //
 // See plans/vitest-browser-state-tests/02-roundtrip-invariants.md.
 
@@ -20,7 +20,8 @@ import {
   type PlanarViewportContext,
 } from './harness';
 
-const { InterpolationType, OrientationAxis, RenderBackend, ViewportType } = Enums;
+const { InterpolationType, OrientationAxis, RenderBackends, ViewportType } =
+  Enums;
 
 // Per shared-context rule 6: canvas-px comparisons use ~1e-2 epsilon (we use
 // 0.5px, matching the plan's explicit "within 0.5 canvas px" wording for the
@@ -305,7 +306,7 @@ describe('planarInvariants: view reference round trip (same viewport)', () => {
     await renderAndWait(element, viewport);
 
     // Read getPlanarViewReferenceId (Planar/planarViewReference.ts): for the
-    // default vtkImage (image-path) render mode it returns
+    // default vtkFrame (image-path) render mode it returns
     // `imageId:${referencedImageId}`, which is a pure function of the current
     // slice's imageId, so it both encodes the slice and is stable when the
     // state does not change.
@@ -349,10 +350,10 @@ describe('planarInvariants: cross-viewport reference (same frame of reference)',
 
     renderingEngineB.enableElement({
       viewportId: viewportIdB,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: elementB,
       defaultOptions: {
-        orientation: OrientationAxis.AXIAL,
+        orientation: OrientationAxis.ACQUISITION,
       },
     });
 
@@ -361,8 +362,8 @@ describe('planarInvariants: cross-viewport reference (same frame of reference)',
     await viewportB.setDisplaySets({
       displaySetId: a.displaySetId,
       options: {
-        orientation: OrientationAxis.AXIAL,
-        renderBackend: RenderBackend.GPU,
+        orientation: OrientationAxis.ACQUISITION,
+        renderBackend: RenderBackends.GPU,
       },
     });
     await renderAndWait(elementB, viewportB);
@@ -372,7 +373,7 @@ describe('planarInvariants: cross-viewport reference (same frame of reference)',
 
     const refA = a.viewport.getViewReference();
 
-    // Read isPlanarReferenceViewable / isPlanarPlaneViewable
+    // Read isPlanarPlaneViewable
     // (Planar/planarViewReference.ts): a resolved planar view reference always
     // carries a `planeRestriction` populated from the CURRENT camera focal
     // point, so without `withNavigation: true` the check answers "is this
@@ -417,79 +418,62 @@ describe('planarInvariants: scroll clamping at stack bounds', () => {
 });
 
 describe('planarInvariants: presentation round trip', () => {
-  test('setDisplaySetPresentation round-trips interpolationType and voiRange', async () => {
+  test('setDisplaySetAppearance round-trips interpolationType and voiRange', async () => {
     const ctx = track(await createPlanarViewport());
     const { viewport, element, displaySetId } = ctx;
 
-    const defaultsBeforeMutation = viewport.getDisplaySetPresentation(
-      displaySetId
-    );
+    const defaultsBeforeMutation =
+      viewport.getDisplaySetAppearance(displaySetId);
 
     // Defaults captured right after mount: only the load-time `visible: true`
     // default is stored; interpolationType/voiRange overrides are unset
-    // until explicitly requested (see GenericViewport.setDefaultDataPresentation
+    // until explicitly requested (see BaseViewport.setDefaultAppearance
     // call in PlanarViewport.ts around line 441).
     expect(defaultsBeforeMutation?.interpolationType).toBeUndefined();
     expect(defaultsBeforeMutation?.voiRange).toBeUndefined();
 
     const nextVoiRange = { upper: 300, lower: -100 };
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       interpolationType: InterpolationType.NEAREST,
       voiRange: nextVoiRange,
     });
     await renderAndWait(element, viewport);
 
-    const mutated = viewport.getDisplaySetPresentation(displaySetId);
+    const mutated = viewport.getDisplaySetAppearance(displaySetId);
     expect(mutated?.interpolationType).toBe(InterpolationType.NEAREST);
     expect(mutated?.voiRange).toEqual(nextVoiRange);
 
-    viewport.resetDisplaySetPresentation(displaySetId);
+    viewport.resetDisplaySetAppearance(displaySetId);
     await renderAndWait(element, viewport);
 
-    const afterReset = viewport.getDisplaySetPresentation(displaySetId);
+    const afterReset = viewport.getDisplaySetAppearance(displaySetId);
     expect(afterReset?.interpolationType).toBe(
       defaultsBeforeMutation?.interpolationType
     );
     expect(afterReset?.voiRange).toEqual(defaultsBeforeMutation?.voiRange);
   });
 
-  // Divergence found while implementing the above test: resetDisplaySetPresentation
-  // (Planar/PlanarViewport.ts:1511) replaces the ENTIRE stored presentation
-  // object with `{}` rather than restoring the pre-mutation snapshot. The
-  // interpolationType/voiRange fields do return to their (undefined) default,
-  // which is what the test above verifies, but any other field captured in
-  // the pre-mutation snapshot -- notably `visible: true`, set once at mount
-  // time via setDefaultDataPresentation -- is dropped too, so
-  // getDisplaySetPresentation(displaySetId) does NOT deep-equal the
-  // pre-mutation snapshot as a whole. Observed: defaultsBeforeMutation is
-  // `{ visible: true }`; afterReset is `{}`. The method's own doc comment
-  // frames this as intentional ("the next viewport intentionally has no
-  // get/set Properties"), but it is still a real behavioral divergence from
-  // a literal "reset restores defaults" contract, so it is kept here as a
-  // documented test.fails rather than silently dropped or narrowed away.
-  test.fails(
-    'resetDisplaySetPresentation does not restore the full pre-mutation presentation snapshot (visible flag is lost)',
-    async () => {
-      const ctx = track(await createPlanarViewport());
-      const { viewport, element, displaySetId } = ctx;
+  test('resetDisplaySetAppearance clears the overrides to {}; the mount stores none', async () => {
+    const ctx = track(await createPlanarViewport());
+    const { viewport, element, displaySetId } = ctx;
 
-      const defaultsBeforeMutation = viewport.getDisplaySetPresentation(
-        displaySetId
-      );
+    expect(viewport.getDisplaySetAppearance(displaySetId)).toStrictEqual({});
+    expect(
+      viewport.getEffectiveDisplaySetAppearance(displaySetId)?.visible
+    ).toBe(true);
 
-      viewport.setDisplaySetPresentation(displaySetId, {
-        interpolationType: InterpolationType.NEAREST,
-        voiRange: { upper: 300, lower: -100 },
-      });
-      await renderAndWait(element, viewport);
+    viewport.setDisplaySetAppearance(displaySetId, {
+      interpolationType: InterpolationType.NEAREST,
+      voiRange: { upper: 300, lower: -100 },
+      visible: false,
+    });
+    await renderAndWait(element, viewport);
 
-      viewport.resetDisplaySetPresentation(displaySetId);
-      await renderAndWait(element, viewport);
+    viewport.resetDisplaySetAppearance(displaySetId);
+    await renderAndWait(element, viewport);
 
-      const afterReset = viewport.getDisplaySetPresentation(displaySetId);
-      expect(afterReset).toEqual(defaultsBeforeMutation);
-    }
-  );
+    expect(viewport.getDisplaySetAppearance(displaySetId)).toStrictEqual({});
+  });
 });
 
 describe('planarInvariants: view state round trip', () => {

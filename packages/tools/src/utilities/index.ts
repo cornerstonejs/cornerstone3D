@@ -15,7 +15,6 @@ import {
   getCalibratedProbeUnitsAndValue,
   getCalibratedAspect,
 } from './getCalibratedUnits';
-import triggerAnnotationRenderForViewportIds from './triggerAnnotationRenderForViewportIds';
 import triggerAnnotationRenderForToolGroupIds from './triggerAnnotationRenderForToolGroupIds';
 import triggerAnnotationRender from './triggerAnnotationRender';
 
@@ -26,6 +25,7 @@ import AnnotationMultiSlice from './AnnotationMultiSlice';
 import getViewportForAnnotation from './getViewportForAnnotation';
 import {
   annotationHydration,
+  getClosestSourceImageId,
   getClosestImageIdForStackViewport,
 } from './annotationHydration';
 // name spaces
@@ -65,8 +65,9 @@ import getOrCreateImageVolume from './segmentation/getOrCreateImageVolume';
 import * as usFanExtraction from '../tools/annotation/UltrasoundPleuraBLineTool/utils/fanExtraction';
 import {
   jumpToFocalPoint,
+  navigatePlanarViewportToPoint,
   getViewSlabDepthOfViewport,
-} from './genericViewportToolHelpers';
+} from './viewportToolHelpers';
 import pickIntensityPointInSlab, {
   getSlabIntensityPickContext,
 } from './pickIntensityPointInSlab';
@@ -94,7 +95,6 @@ export {
   getPixelValueUnitsImageId,
   segmentation,
   contours,
-  triggerAnnotationRenderForViewportIds,
   triggerAnnotationRenderForToolGroupIds,
   triggerAnnotationRender,
   getSphereBoundsInfo,
@@ -117,6 +117,7 @@ export {
   AnnotationMultiSlice,
   contourSegmentation,
   annotationHydration,
+  getClosestSourceImageId,
   getClosestImageIdForStackViewport,
   pointInSurroundingSphereCallback,
   normalizeViewportPlane,
@@ -128,7 +129,9 @@ export {
   safeStructuredClone,
   getOrCreateImageVolume,
   jumpToFocalPoint,
+  navigatePlanarViewportToPoint,
   getViewSlabDepthOfViewport,
   pickIntensityPointInSlab,
   getSlabIntensityPickContext,
 };
+export { captureRevision } from './captureRevision';

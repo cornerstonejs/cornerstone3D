@@ -1,15 +1,17 @@
 jest.mock('@cornerstonejs/core', () => {
-  class BaseVolumeViewport {}
-  class StackViewport {}
-
   return {
     Enums: {
       Events: {
         ELEMENT_DISABLED: 'CORNERSTONE_ELEMENT_DISABLED',
       },
+      ViewportType: {
+        PLANAR: 'planar',
+        VOLUME_3D: 'volume3d',
+      },
     },
     eventTarget: new EventTarget(),
     getRenderingEngine: jest.fn(),
+    getRenderingEngines: jest.fn(),
     getEnabledElement: jest.fn(),
     getEnabledElementByViewportId: jest.fn(),
     utilities: {
@@ -24,26 +26,34 @@ jest.mock('@cornerstonejs/core', () => {
           })),
         },
       },
-      isGenericViewport: jest.fn(() => false),
+      clonePoint3: jest.fn((point) => (point ? [...point] : undefined)),
+      clip: jest.fn((value, low, high) => Math.min(Math.max(value, low), high)),
+      isEqual: jest.fn((v1, v2) =>
+        v1.every((value, index) => Math.abs(value - v2[index]) < 1e-5)
+      ),
+      isOpposite: jest.fn((v1, v2) =>
+        v1.every((value, index) => Math.abs(value + v2[index]) < 1e-5)
+      ),
+      viewportSupportsDisplaySetAppearance: jest.fn(
+        (viewport) =>
+          typeof viewport?.getSourceDisplaySetId === 'function' &&
+          typeof viewport?.getDefaultVOIRange === 'function'
+      ),
     },
     viewportProjection: {
-      getPresentation: jest.fn(() => undefined),
-      withPresentation: jest.fn(() => undefined),
+      getFraming: jest.fn(() => undefined),
+      withFraming: jest.fn(() => undefined),
     },
-    BaseVolumeViewport,
-    StackViewport,
   };
 });
 
 import {
   getRenderingEngine,
+  getRenderingEngines,
   getEnabledElement,
   getEnabledElementByViewportId,
-  utilities,
   eventTarget,
   viewportProjection,
-  BaseVolumeViewport,
-  StackViewport,
 } from '@cornerstonejs/core';
 
 import Synchronizer from '../src/store/SynchronizerManager/Synchronizer';
@@ -60,7 +70,8 @@ import { state } from '../src/store/state';
 import cameraSyncCallback from '../src/synchronizers/callbacks/cameraSyncCallback';
 import voiSyncCallback from '../src/synchronizers/callbacks/voiSyncCallback';
 import slabThicknessSyncCallback from '../src/synchronizers/callbacks/slabThicknessSyncCallback';
-import presentationViewSyncCallback from '../src/synchronizers/callbacks/presentationViewSyncCallback';
+import viewFramingSyncCallback from '../src/synchronizers/callbacks/viewFramingSyncCallback';
+import zoomPanSyncCallback from '../src/synchronizers/callbacks/zoomPanSyncCallback';
 import areViewportsCoplanar from '../src/synchronizers/callbacks/areViewportsCoplanar';
 
 /**
@@ -80,6 +91,7 @@ function createWorld() {
     if (!engine) {
       const viewportMap = new Map();
       engine = {
+        id: renderingEngineId,
         __viewportMap: viewportMap,
         getViewport: jest.fn((id) => viewportMap.get(id)),
       };
@@ -92,6 +104,7 @@ function createWorld() {
   }
 
   getRenderingEngine.mockImplementation((id) => engines.get(id));
+  getRenderingEngines.mockImplementation(() => [...engines.values()]);
   getEnabledElement.mockImplementation((el) => elementToViewportInfo.get(el));
 
   return { addViewport };
@@ -162,6 +175,50 @@ describe('Synchronizer', () => {
     );
   });
 
+  it.each(['keep', 'remove', 'disable'])(
+    'keeps only the latest source position while a target loads (%s)',
+    async (action) => {
+      const left = world.addViewport('a', 'pane');
+      const right = world.addViewport('b', 'pane');
+      const send = (view, detail) =>
+        view.element.dispatchEvent(new CustomEvent('slice', { detail }));
+      let finish;
+      const loading = new Promise((resolve) => {
+        finish = resolve;
+      });
+      const callback = jest.fn().mockImplementationOnce(() => {
+        send(right, 'echo');
+        return loading;
+      });
+      const sync = new Synchronizer('scroll', 'slice', callback, {
+        synchronizesPosition: true,
+      });
+      sync.add(left);
+      sync.add(right);
+      try {
+        send(left, 1);
+        send(left, 2);
+        send(left, 3);
+        send(right, 'echo');
+        expect(callback).toHaveBeenCalledTimes(1);
+        if (action === 'remove') {
+          sync.remove(left);
+          sync.add(left);
+        } else if (action === 'disable') {
+          sync.setEnabled(false);
+          sync.setEnabled(true);
+        }
+        finish();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(callback.mock.calls.map((call) => call[3].detail)).toEqual(
+          action === 'keep' ? [1, 3] : [1]
+        );
+      } finally {
+        sync.destroy();
+      }
+    }
+  );
+
   it('does not fire while disabled and resumes firing once re-enabled', () => {
     const callback = jest.fn();
     const sync = new Synchronizer('sync-b', 'my-event', callback);
@@ -186,6 +243,28 @@ describe('Synchronizer', () => {
     const source = world.addViewport('re1', 'vp-source');
     sync.addSource(source);
     expect(sync.isDisabled()).toBe(false);
+  });
+
+  it('removes the right listener when engine and pane names contain a colon', () => {
+    const callback = jest.fn();
+    const sync = new Synchronizer('panes', 'change', callback);
+    const left = world.addViewport('engine', 'read:left');
+    const right = world.addViewport('engine:read', 'left');
+    sync.addSource(left);
+    sync.addSource(right);
+    sync.addTarget({ renderingEngineId: 'engine', viewportId: 'frame' });
+    sync.removeSource(left);
+    try {
+      left.element.dispatchEvent(new CustomEvent('change'));
+      right.element.dispatchEvent(new CustomEvent('change'));
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(callback.mock.calls[0][1]).toMatchObject({
+        renderingEngineId: 'engine:read',
+        viewportId: 'left',
+      });
+    } finally {
+      sync.destroy();
+    }
   });
 
   it('does not add a duplicate source listener and does not double-fire', () => {
@@ -349,6 +428,74 @@ describe('Synchronizer', () => {
     expect(callback).not.toHaveBeenCalled();
   });
 
+  describe('with the eventTarget event source and two rendering engines that have a viewport with the same id', () => {
+    let callback;
+    let sync;
+
+    beforeEach(() => {
+      callback = jest.fn();
+      sync = new Synchronizer('sync-h3', 'my-event', callback, {
+        eventSource: 'eventTarget',
+      });
+      world.addViewport('re1', 'vp');
+      world.addViewport('re2', 'vp');
+      world.addViewport('re1', 'vp-other');
+      getEnabledElementByViewportId.mockImplementation((viewportId) => ({
+        renderingEngineId: 're1',
+        viewportId,
+      }));
+    });
+
+    afterEach(() => {
+      sync.destroy();
+    });
+
+    it('takes the source from the rendering engine id of the event', () => {
+      sync.add({ renderingEngineId: 're1', viewportId: 'vp' });
+      sync.add({ renderingEngineId: 're2', viewportId: 'vp' });
+
+      eventTarget.dispatchEvent(
+        new CustomEvent('my-event', {
+          detail: { viewportId: 'vp', renderingEngineId: 're2' },
+        })
+      );
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(callback.mock.calls[0][1]).toEqual({
+        renderingEngineId: 're2',
+        viewportId: 'vp',
+      });
+      expect(callback.mock.calls[0][2]).toEqual({
+        renderingEngineId: 're1',
+        viewportId: 'vp',
+      });
+    });
+
+    it('ignores an event of a viewport that is not a source, though a source of another rendering engine has its id', () => {
+      sync.addSource({ renderingEngineId: 're1', viewportId: 'vp' });
+      sync.addTarget({ renderingEngineId: 're1', viewportId: 'vp-other' });
+
+      eventTarget.dispatchEvent(
+        new CustomEvent('my-event', {
+          detail: { viewportId: 'vp', renderingEngineId: 're2' },
+        })
+      );
+
+      expect(callback).not.toHaveBeenCalled();
+    });
+
+    it('ignores an event that gives the viewport id alone', () => {
+      sync.add({ renderingEngineId: 're1', viewportId: 'vp' });
+      sync.add({ renderingEngineId: 're2', viewportId: 'vp' });
+
+      eventTarget.dispatchEvent(
+        new CustomEvent('my-event', { detail: { viewportId: 'vp' } })
+      );
+
+      expect(callback).not.toHaveBeenCalled();
+    });
+  });
+
   it('listens for auxiliary events in addition to the main event', () => {
     const callback = jest.fn();
     const sync = new Synchronizer('sync-i', 'main-event', callback, {
@@ -369,6 +516,23 @@ describe('Synchronizer', () => {
     expect(sync.getOptions('vp1')).toBeUndefined();
     sync.setOptions('vp1', { foo: 'bar' });
     expect(sync.getOptions('vp1')).toEqual({ foo: 'bar' });
+  });
+
+  it('keeps the options of one viewport id apart for each rendering engine, and gives the options set without one to every rendering engine', () => {
+    const sync = new Synchronizer('sync-j2', 'my-event', jest.fn());
+
+    sync.setOptions('vp1', { foo: 'all' });
+    sync.setOptions('vp1', { foo: 're2' }, 're2');
+
+    expect(sync.getOptions('vp1')).toEqual({ foo: 'all' });
+    expect(sync.getOptions('vp1', 're1')).toEqual({ foo: 'all' });
+    expect(sync.getOptions('vp1', 're2')).toEqual({ foo: 're2' });
+
+    sync.setOptions('vp1', { foo: 're1' }, 're1');
+
+    expect(sync.getOptions('vp1', 're1')).toEqual({ foo: 're1' });
+    expect(sync.getOptions('vp1', 're2')).toEqual({ foo: 're2' });
+    expect(sync.getOptions('vp1')).toEqual({ foo: 'all' });
   });
 
   it('does not fire while there are no target viewports at all', () => {
@@ -482,25 +646,6 @@ describe('SynchronizerManager', () => {
 describe('cameraSyncCallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    utilities.isGenericViewport.mockReturnValue(false);
-  });
-
-  it('copies the camera onto a legacy (non-Generic) target and renders it', () => {
-    const camera = { position: [0, 0, 1] };
-    const targetViewport = { setCamera: jest.fn(), render: jest.fn() };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => targetViewport),
-    });
-
-    cameraSyncCallback(
-      {},
-      { renderingEngineId: 're1', viewportId: 'source' },
-      { renderingEngineId: 're1', viewportId: 'target' },
-      { detail: { camera } }
-    );
-
-    expect(targetViewport.setCamera).toHaveBeenCalledWith(camera);
-    expect(targetViewport.render).toHaveBeenCalledTimes(1);
   });
 
   it('throws when there is no rendering engine for the target', () => {
@@ -517,19 +662,20 @@ describe('cameraSyncCallback', () => {
   });
 
   it('copies the view reference and zoom/pan presentation for Generic viewports', () => {
-    utilities.isGenericViewport.mockReturnValue(true);
-
     const sourceViewReference = { FrameOfReferenceUID: 'FOR1' };
     const zoomPanPresentation = { zoom: 2, pan: [1, 1] };
+    const zoomPanViewState = { zoom: 2, pan: [1, 1], resolved: true };
     const sourceViewport = {
       getViewReference: jest.fn(() => sourceViewReference),
-      getViewPresentation: jest.fn(() => zoomPanPresentation),
     };
     const targetViewport = {
       setViewReference: jest.fn(),
-      setViewPresentation: jest.fn(),
+      setViewState: jest.fn(),
       render: jest.fn(),
     };
+
+    viewportProjection.getFraming.mockReturnValueOnce(zoomPanPresentation);
+    viewportProjection.withFraming.mockReturnValueOnce(zoomPanViewState);
 
     getRenderingEngine.mockImplementation((id) =>
       id === 're-source'
@@ -547,15 +693,40 @@ describe('cameraSyncCallback', () => {
     expect(targetViewport.setViewReference).toHaveBeenCalledWith(
       sourceViewReference
     );
-    expect(targetViewport.setViewPresentation).toHaveBeenCalledWith(
-      zoomPanPresentation
+    expect(viewportProjection.getFraming).toHaveBeenCalledWith(sourceViewport, {
+      selector: { pan: true, zoom: true },
+    });
+    expect(viewportProjection.withFraming).toHaveBeenCalledWith(
+      targetViewport,
+      zoomPanPresentation,
+      undefined,
+      undefined
     );
+    expect(targetViewport.setViewState).toHaveBeenCalledWith(zoomPanViewState);
     expect(targetViewport.render).toHaveBeenCalledTimes(1);
   });
 
-  it('bails out for Generic viewports when the source viewport cannot be resolved', () => {
-    utilities.isGenericViewport.mockReturnValue(true);
+  it('bails out when the target viewport cannot be resolved', () => {
+    const sourceViewport = { getViewReference: jest.fn(() => ({})) };
 
+    getRenderingEngine.mockImplementation((id) =>
+      id === 're-source'
+        ? { getViewport: jest.fn(() => sourceViewport) }
+        : { getViewport: jest.fn(() => undefined) }
+    );
+
+    expect(() =>
+      cameraSyncCallback(
+        {},
+        { renderingEngineId: 're-source', viewportId: 'source' },
+        { renderingEngineId: 're-target', viewportId: 'target' },
+        { detail: { camera: {} } }
+      )
+    ).not.toThrow();
+    expect(sourceViewport.getViewReference).not.toHaveBeenCalled();
+  });
+
+  it('bails out for Generic viewports when the source viewport cannot be resolved', () => {
     const targetViewport = { setViewReference: jest.fn(), render: jest.fn() };
     getRenderingEngine.mockImplementation((id) =>
       id === 're-target'
@@ -573,237 +744,607 @@ describe('cameraSyncCallback', () => {
     expect(targetViewport.setViewReference).not.toHaveBeenCalled();
     expect(targetViewport.render).not.toHaveBeenCalled();
   });
+
+  const SQRT_HALF = Math.sqrt(0.5);
+  const UNTURNED = { rotation: 0, flipHorizontal: false, flipVertical: false };
+  const SOURCE = { renderingEngineId: 're', viewportId: 'source' };
+  const TARGET = { renderingEngineId: 're', viewportId: 'target' };
+  const GROUP = { renderingEngineId: 're', viewportId: 'group' };
+
+  /**
+   * A stand-in of a planar viewport that shows a volume: its camera, its
+   * frame of reference, the rotation and the flips of its framing, its scale
+   * against the fit, and its slices, whose centres lie `first + index *
+   * step` along its normal. `setViewState` and `setViewReference` record
+   * what they are given.
+   */
+  function makePlanarViewport({
+    camera,
+    framing = UNTURNED,
+    frameOfReferenceUID = 'FOR1',
+    mode = 'volume',
+    scale = [1, 1],
+    slices = { first: 0, step: 1, count: 10, index: 0 },
+  }) {
+    const centreOf = (index) =>
+      camera.viewPlaneNormal.map(
+        (component) => component * (slices.first + index * slices.step)
+      );
+
+    return {
+      type: 'planar',
+      framing,
+      getResolvedView: jest.fn(() => ({ toICamera: () => camera })),
+      getFrameOfReferenceUID: jest.fn(() => frameOfReferenceUID),
+      getCurrentMode: jest.fn(() => mode),
+      canRenderOrientation: jest.fn(() => mode !== 'stack'),
+      getScale: jest.fn(() => scale),
+      getNumberOfSlices: jest.fn(() => slices.count),
+      getSliceIndex: jest.fn(() => slices.index),
+      getViewReference: jest.fn(({ sliceIndex } = {}) => ({
+        cameraFocalPoint: centreOf(sliceIndex ?? slices.index),
+      })),
+      setViewState: jest.fn(),
+      setViewReference: jest.fn(),
+      render: jest.fn(),
+    };
+  }
+
+  /** A camera of a planar view along a normal. */
+  function makeCamera({
+    focalPoint = [0, 0, 0],
+    viewPlaneNormal = [0, 0, 1],
+    viewUp = [0, -1, 0],
+    parallelScale = 100,
+  } = {}) {
+    return { focalPoint, viewPlaneNormal, viewUp, parallelScale };
+  }
+
+  /**
+   * A synchronizer whose targets are the panes given, in that order, and the
+   * rendering engine that holds the stand-ins by viewport id.
+   */
+  function makeGroup(viewports, targets = [SOURCE, TARGET]) {
+    viewportProjection.getFraming.mockImplementation(
+      (viewport, { selector }) => (selector.rotation ? viewport.framing : {})
+    );
+    getRenderingEngine.mockImplementation(() => ({
+      getViewport: jest.fn((viewportId) => viewports[viewportId]),
+    }));
+
+    return { getTargetViewports: () => targets };
+  }
+
+  afterEach(() => {
+    viewportProjection.getFraming.mockImplementation(() => undefined);
+    viewportProjection.withFraming.mockImplementation(() => undefined);
+  });
+
+  it('gives a planar target of the same view the rotation, the parallel scale and the centre of the source, in one write of its view state', () => {
+    const camera = makeCamera({
+      focalPoint: [10, 20, 5],
+      viewPlaneNormal: [0, 0, -1],
+      viewUp: [-SQRT_HALF, -SQRT_HALF, 0],
+    });
+    const source = makePlanarViewport({
+      camera,
+      framing: { ...UNTURNED, rotation: 45 },
+    });
+    const target = makePlanarViewport({
+      camera: makeCamera({
+        focalPoint: [0, 0, 5],
+        viewPlaneNormal: [0, 0, -1],
+        parallelScale: 150,
+      }),
+    });
+    const synchronizer = makeGroup({ source, target });
+
+    cameraSyncCallback(synchronizer, SOURCE, TARGET, {
+      detail: {
+        camera,
+        previousCamera: makeCamera({ focalPoint: [10, 20, 5] }),
+      },
+    });
+
+    expect(target.setViewReference).not.toHaveBeenCalled();
+    expect(target.setViewState).toHaveBeenCalledTimes(1);
+    expect(target.setViewState).toHaveBeenCalledWith({
+      anchorWorld: [10, 20, 5],
+      anchorCanvas: [0.5, 0.5],
+      scale: [1.5, 1.5],
+      scaleMode: 'fit',
+      displayArea: undefined,
+      rotation: 45,
+      flipHorizontal: false,
+      flipVertical: false,
+    });
+  });
+
+  it('gives a planar target the flips and the rotation of a flipped source', () => {
+    const camera = makeCamera({ viewUp: [0.5, -Math.sqrt(0.75), 0] });
+    const source = makePlanarViewport({
+      camera,
+      framing: { ...UNTURNED, rotation: 30, flipHorizontal: true },
+    });
+    const target = makePlanarViewport({
+      camera: makeCamera({ viewPlaneNormal: [0, 0, -1] }),
+    });
+    const synchronizer = makeGroup({ source, target });
+
+    cameraSyncCallback(synchronizer, SOURCE, TARGET, {
+      detail: { camera, previousCamera: makeCamera() },
+    });
+
+    expect(target.setViewState).toHaveBeenCalledWith({
+      rotation: 30,
+      flipHorizontal: true,
+      flipVertical: false,
+    });
+  });
+
+  it('does not write a planar target that has the view up, the scale and the centre of the source', () => {
+    const camera = makeCamera({
+      viewPlaneNormal: [0, 0, -1],
+      viewUp: [-SQRT_HALF, -SQRT_HALF, 0],
+    });
+    const source = makePlanarViewport({
+      camera,
+      framing: { ...UNTURNED, rotation: 45 },
+    });
+    const target = makePlanarViewport({ camera: { ...camera } });
+    const synchronizer = makeGroup({ source, target });
+
+    cameraSyncCallback(synchronizer, SOURCE, TARGET, {
+      detail: { camera, previousCamera: makeCamera({ parallelScale: 90 }) },
+    });
+
+    expect(target.setViewState).not.toHaveBeenCalled();
+    expect(target.setViewReference).not.toHaveBeenCalled();
+  });
+
+  it('keeps the slice of a target when the source zooms, and gives it the parallel scale of the source', () => {
+    const camera = makeCamera({ focalPoint: [0, 0, 7.4], parallelScale: 80 });
+    const source = makePlanarViewport({ camera });
+    const target = makePlanarViewport({
+      camera: makeCamera({ focalPoint: [0, 0, 3], parallelScale: 120 }),
+      slices: { first: 0, step: 1, count: 10, index: 3 },
+    });
+    const synchronizer = makeGroup({ source, target });
+
+    cameraSyncCallback(synchronizer, SOURCE, TARGET, {
+      detail: {
+        camera,
+        previousCamera: makeCamera({ focalPoint: [0, 0, 7.4] }),
+      },
+    });
+
+    expect(target.setViewState).toHaveBeenCalledWith({
+      anchorWorld: [0, 0, 3],
+      anchorCanvas: [0.5, 0.5],
+      scale: [1.5, 1.5],
+      scaleMode: 'fit',
+      displayArea: undefined,
+    });
+  });
+
+  it('moves a target to the point of a source that scrolls when the target is not on its slice nearest to it, and does not write a target that is', () => {
+    const scroll = (from, to, index) => {
+      const camera = makeCamera({ focalPoint: [0, 0, to] });
+      const source = makePlanarViewport({ camera });
+      const target = makePlanarViewport({
+        camera: makeCamera({ focalPoint: [0, 0, index] }),
+        slices: { first: 0, step: 1, count: 10, index },
+      });
+      const synchronizer = makeGroup({ source, target });
+
+      cameraSyncCallback(synchronizer, SOURCE, TARGET, {
+        detail: {
+          camera,
+          previousCamera: makeCamera({ focalPoint: [0, 0, from] }),
+        },
+      });
+
+      return target.setViewState.mock.calls;
+    };
+
+    expect(scroll(6.4, 7.4, 3)).toEqual([
+      [{ slice: { kind: 'volumePoint', sliceWorldPoint: [0, 0, 7.4] } }],
+    ]);
+    expect(scroll(6.4, 7.4, 7)).toEqual([]);
+    expect(scroll(6.5, 7.5, 7)).toEqual([]);
+    expect(scroll(20, 30, 9)).toEqual([]);
+  });
+
+  it('gives the source the scale, the centre and the view up of the first pane of the group in step at a camera event that changes no camera, and moves no slice and writes no target', () => {
+    const groupCamera = makeCamera({
+      focalPoint: [4, 5, 6.2],
+      parallelScale: 50,
+    });
+    const sourceCamera = makeCamera({
+      focalPoint: [0, 0, 2],
+      parallelScale: 100,
+    });
+    const group = makePlanarViewport({
+      camera: groupCamera,
+      slices: { first: 0, step: 1, count: 10, index: 6 },
+    });
+    const source = makePlanarViewport({
+      camera: sourceCamera,
+      slices: { first: 0, step: 1, count: 10, index: 2 },
+    });
+    const target = makePlanarViewport({
+      camera: { ...groupCamera },
+      slices: { first: 0, step: 1, count: 10, index: 6 },
+    });
+    const synchronizer = makeGroup({ group, source, target }, [
+      GROUP,
+      SOURCE,
+      TARGET,
+    ]);
+
+    cameraSyncCallback(synchronizer, GROUP, TARGET, {
+      detail: { camera: groupCamera, previousCamera: makeCamera() },
+    });
+
+    const mount = {
+      detail: { camera: sourceCamera, previousCamera: { ...sourceCamera } },
+    };
+
+    cameraSyncCallback(synchronizer, SOURCE, TARGET, mount);
+    cameraSyncCallback(synchronizer, SOURCE, GROUP, mount);
+
+    expect(target.setViewState).not.toHaveBeenCalled();
+    expect(group.setViewState).not.toHaveBeenCalled();
+    expect(source.setViewState).toHaveBeenCalledTimes(1);
+    expect(source.setViewState).toHaveBeenCalledWith({
+      anchorWorld: [4, 5, 2],
+      anchorCanvas: [0.5, 0.5],
+      scale: [2, 2],
+      scaleMode: 'fit',
+      displayArea: undefined,
+    });
+  });
+
+  it('gives a pane that joins a group of one placed pane, which no event put in step, the scale and the centre of that pane at its mount, and lets it drive a group of several placed panes none of which is in step', () => {
+    const placedCamera = makeCamera({
+      focalPoint: [4, 5, 6.2],
+      parallelScale: 50,
+    });
+    const sourceCamera = makeCamera({
+      focalPoint: [0, 0, 2],
+      parallelScale: 100,
+    });
+    const mount = {
+      detail: { camera: sourceCamera, previousCamera: { ...sourceCamera } },
+    };
+    const placed = makePlanarViewport({
+      camera: placedCamera,
+      slices: { first: 0, step: 1, count: 10, index: 6 },
+    });
+    const source = makePlanarViewport({
+      camera: sourceCamera,
+      slices: { first: 0, step: 1, count: 10, index: 2 },
+    });
+
+    cameraSyncCallback(
+      makeGroup({ group: placed, source }, [GROUP, SOURCE]),
+      SOURCE,
+      GROUP,
+      mount
+    );
+
+    expect(placed.setViewState).not.toHaveBeenCalled();
+    expect(source.setViewState).toHaveBeenCalledTimes(1);
+    expect(source.setViewState).toHaveBeenCalledWith({
+      anchorWorld: [4, 5, 2],
+      anchorCanvas: [0.5, 0.5],
+      scale: [2, 2],
+      scaleMode: 'fit',
+      displayArea: undefined,
+    });
+
+    const placedPanes = [placedCamera, makeCamera({ parallelScale: 70 })].map(
+      (camera) =>
+        makePlanarViewport({
+          camera,
+          slices: { first: 0, step: 1, count: 10, index: 6 },
+        })
+    );
+    const driver = makePlanarViewport({
+      camera: sourceCamera,
+      slices: { first: 0, step: 1, count: 10, index: 2 },
+    });
+    const synchronizer = makeGroup(
+      { group: placedPanes[0], target: placedPanes[1], source: driver },
+      [GROUP, TARGET, SOURCE]
+    );
+
+    const driverMount = {
+      detail: { camera: sourceCamera, previousCamera: { ...sourceCamera } },
+    };
+
+    cameraSyncCallback(synchronizer, SOURCE, GROUP, driverMount);
+    cameraSyncCallback(synchronizer, SOURCE, TARGET, driverMount);
+
+    expect(driver.setViewState).not.toHaveBeenCalled();
+    placedPanes.forEach((pane) =>
+      expect(pane.setViewState).toHaveBeenCalledTimes(1)
+    );
+  });
+
+  it('turns a target of another plane through a view reference of the plane and the point of the source, and gives a target that cannot render that plane nothing', () => {
+    const camera = makeCamera({
+      focalPoint: [1, 2, 3],
+      viewPlaneNormal: [0, 0, -1],
+    });
+    const source = makePlanarViewport({ camera });
+    const otherPlane = makeCamera({
+      viewPlaneNormal: [1, 0, 0],
+      viewUp: [0, 0, 1],
+    });
+    const volume = makePlanarViewport({ camera: otherPlane });
+    const stack = makePlanarViewport({ camera: otherPlane, mode: 'stack' });
+
+    [volume, stack].forEach((target) => {
+      const synchronizer = makeGroup({ source, target });
+
+      cameraSyncCallback(synchronizer, SOURCE, TARGET, {
+        detail: { camera, previousCamera: makeCamera() },
+      });
+    });
+
+    expect(volume.setViewReference).toHaveBeenCalledWith({
+      FrameOfReferenceUID: 'FOR1',
+      viewPlaneNormal: [0, 0, -1],
+      viewUp: [0, -1, 0],
+      cameraFocalPoint: [1, 2, 3],
+    });
+    expect(stack.setViewReference).not.toHaveBeenCalled();
+    expect(stack.setViewState).not.toHaveBeenCalled();
+  });
 });
 
 describe('voiSyncCallback', () => {
-  function makeVolumeViewport(overrides) {
-    return Object.assign(
-      Object.create(BaseVolumeViewport.prototype),
-      overrides
-    );
+  const RANGE = { lower: 0, upper: 1 };
+
+  /** A DISPLAY_SET_APPEARANCE_CHANGED of the source display set `ct`. */
+  function appearanceEvent(detail) {
+    return {
+      detail: {
+        viewportId: 'source',
+        renderingEngineId: 're',
+        displaySetId: 'ct',
+        role: 'source',
+        cause: 'edit',
+        changedKeys: ['voiRange'],
+        overrides: {},
+        effective: {},
+        ...detail,
+      },
+    };
   }
-  function makeStackViewport(overrides) {
-    return Object.assign(Object.create(StackViewport.prototype), overrides);
+
+  /** A stand-in of a target viewport that shows these display sets. */
+  function makeTarget(displaySetIds = ['ct'], members = {}) {
+    return {
+      getDisplaySets: jest.fn(() =>
+        displaySetIds.map((displaySetId) => ({ displaySetId }))
+      ),
+      getSourceDisplaySetId: jest.fn(() => displaySetIds[0]),
+      isReferenceViewable: jest.fn(() => false),
+      setDisplaySetAppearance: jest.fn(),
+      resetDisplaySetAppearance: jest.fn(),
+      render: jest.fn(),
+      ...members,
+    };
+  }
+
+  function sync(tViewport, detail, options) {
+    getRenderingEngine.mockReturnValue({
+      getViewport: jest.fn(() => tViewport),
+    });
+    voiSyncCallback(
+      {},
+      { renderingEngineId: 're', viewportId: 'source' },
+      { renderingEngineId: 're', viewportId: 'target' },
+      appearanceEvent(detail),
+      options
+    );
   }
 
   beforeEach(() => {
     jest.clearAllMocks();
-    utilities.isGenericViewport.mockReturnValue(false);
   });
 
-  it('applies voiRange to a non-fusion volume viewport (no volumeId argument)', () => {
-    const tViewport = makeVolumeViewport({
-      _actors: new Map([['v1', {}]]),
-      setProperties: jest.fn(),
-      render: jest.fn(),
-    });
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
-    });
+  it('copies nothing for a mount or a default window, which carry no override', () => {
+    const tViewport = makeTarget();
 
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
-      { detail: { volumeId: 'v1', range: { lower: 0, upper: 100 } } }
-    );
-
-    expect(tViewport.setProperties).toHaveBeenCalledWith({
-      voiRange: { lower: 0, upper: 100 },
-    });
-    expect(tViewport.render).toHaveBeenCalledTimes(1);
-  });
-
-  it('scopes voiRange to the volumeId for fusion volume viewports (multiple actors)', () => {
-    const tViewport = makeVolumeViewport({
-      _actors: new Map([
-        ['v1', {}],
-        ['v2', {}],
-      ]),
-      setProperties: jest.fn(),
-      render: jest.fn(),
-    });
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
-    });
-
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
-      { detail: { volumeId: 'v2', range: { lower: 1, upper: 2 } } }
-    );
-
-    expect(tViewport.setProperties).toHaveBeenCalledWith(
-      { voiRange: { lower: 1, upper: 2 } },
-      'v2'
-    );
-  });
-
-  it('applies voiRange to a stack viewport', () => {
-    const tViewport = makeStackViewport({
-      setProperties: jest.fn(),
-      render: jest.fn(),
-    });
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
-    });
-
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
-      { detail: { range: { lower: 5, upper: 6 } } }
-    );
-
-    expect(tViewport.setProperties).toHaveBeenCalledWith({
-      voiRange: { lower: 5, upper: 6 },
-    });
-  });
-
-  it('propagates invert and colormap only when the matching sync options are enabled', () => {
-    const tViewport = makeStackViewport({
-      setProperties: jest.fn(),
-      render: jest.fn(),
-    });
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
-    });
-
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
+    sync(
+      tViewport,
       {
-        detail: {
-          range: { lower: 0, upper: 1 },
-          invertStateChanged: true,
-          invert: true,
-          colormap: { name: 'hot' },
-        },
+        cause: 'mount',
+        changedKeys: ['voiRange', 'invert', 'visible'],
+        effective: { voiRange: RANGE, invert: false, visible: true },
       },
       { syncInvertState: true, syncColormap: true }
     );
+    sync(tViewport, {
+      cause: 'default',
+      changedKeys: ['voiRange'],
+      effective: { voiRange: RANGE },
+    });
 
-    expect(tViewport.setProperties).toHaveBeenCalledWith({
-      voiRange: { lower: 0, upper: 1 },
+    expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(tViewport.resetDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(tViewport.render).not.toHaveBeenCalled();
+  });
+
+  it('copies the override of the window that an edit set to the same display set of the target, and renders', () => {
+    const tViewport = makeTarget(['ct', 'pt']);
+
+    sync(tViewport, {
+      overrides: { voiRange: RANGE, visible: false },
+      effective: { voiRange: RANGE, visible: false },
+    });
+
+    expect(tViewport.setDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', { voiRange: RANGE }],
+    ]);
+    expect(tViewport.render).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates invert and colormap only when the matching sync options are enabled', () => {
+    const detail = {
+      changedKeys: ['voiRange', 'invert', 'colormap'],
+      overrides: { voiRange: RANGE, invert: true, colormap: { name: 'hot' } },
+    };
+    const withOptions = makeTarget();
+    const withoutOptions = makeTarget();
+
+    sync(withOptions, detail, { syncInvertState: true, syncColormap: true });
+    sync(withoutOptions, detail);
+
+    expect(withOptions.setDisplaySetAppearance).toHaveBeenCalledWith('ct', {
+      voiRange: RANGE,
       invert: true,
       colormap: { name: 'hot' },
     });
+    expect(withoutOptions.setDisplaySetAppearance).toHaveBeenCalledWith('ct', {
+      voiRange: RANGE,
+    });
   });
 
-  it('does not propagate invert or colormap without the matching options', () => {
-    const tViewport = makeStackViewport({
-      setProperties: jest.fn(),
-      render: jest.fn(),
-    });
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
-    });
+  it('copies the opacity with the colormap under syncColormap, as the one opacity of the layer, and resets it in the target', () => {
+    const detail = {
+      changedKeys: ['opacity', 'colormap'],
+      overrides: {
+        opacity: 0.4,
+        colormap: { name: 'hsv', opacityMapping: [{ value: 0, opacity: 0 }] },
+      },
+    };
+    const withOption = makeTarget();
+    const withoutOption = makeTarget();
+    const reset = makeTarget();
 
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
+    sync(withOption, detail, { syncColormap: true });
+    sync(withoutOption, detail);
+    sync(
+      reset,
+      { cause: 'reset', changedKeys: ['opacity'], overrides: {} },
+      { syncColormap: true }
+    );
+
+    expect(withOption.setDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', { colormap: detail.overrides.colormap, opacity: 0.4 }],
+    ]);
+    expect(withoutOption.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(reset.resetDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', ['opacity']],
+    ]);
+  });
+
+  it('copies only the synced keys that the edit changed', () => {
+    const tViewport = makeTarget();
+
+    sync(
+      tViewport,
       {
-        detail: {
-          range: { lower: 0, upper: 1 },
-          invertStateChanged: true,
-          invert: true,
-          colormap: { name: 'hot' },
-        },
-      }
+        changedKeys: ['invert'],
+        overrides: { voiRange: RANGE, invert: true },
+      },
+      { syncInvertState: true }
     );
 
-    expect(tViewport.setProperties).toHaveBeenCalledWith({
-      voiRange: { lower: 0, upper: 1 },
-    });
+    expect(tViewport.setDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', { invert: true }],
+    ]);
   });
 
-  it('routes to the matching display-set binding on Generic viewports', () => {
-    utilities.isGenericViewport.mockReturnValue(true);
-    const tViewport = {
-      findDataIdByVolumeId: jest.fn(() => 'data-1'),
-      setDisplaySetPresentation: jest.fn(),
-      render: jest.fn(),
-    };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
+  it('does nothing for an edit of keys that it does not synchronise', () => {
+    const tViewport = makeTarget();
+
+    sync(tViewport, {
+      changedKeys: ['slabThickness', 'opacity'],
+      overrides: { slabThickness: 5, opacity: 0.5 },
     });
 
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
-      { detail: { volumeId: 'v1', range: { lower: 0, upper: 1 } } }
-    );
-
-    expect(tViewport.setDisplaySetPresentation).toHaveBeenCalledWith('data-1', {
-      voiRange: { lower: 0, upper: 1 },
-    });
-    expect(tViewport.render).toHaveBeenCalledTimes(1);
+    expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(tViewport.render).not.toHaveBeenCalled();
   });
 
-  it('applies to the default binding on Generic viewports when there is no source volumeId', () => {
-    utilities.isGenericViewport.mockReturnValue(true);
-    const tViewport = {
-      setDisplaySetPresentation: jest.fn(),
-      render: jest.fn(),
-    };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
-    });
+  it('resets a key in the target whose override the edit removed', () => {
+    const tViewport = makeTarget();
 
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
-      { detail: { range: { lower: 0, upper: 1 } } }
-    );
+    sync(tViewport, { changedKeys: ['voiRange'], overrides: {} });
 
-    expect(tViewport.setDisplaySetPresentation).toHaveBeenCalledWith({
-      voiRange: { lower: 0, upper: 1 },
-    });
+    expect(tViewport.resetDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', ['voiRange']],
+    ]);
+    expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
   });
 
-  it('skips Generic viewports without a matching volume binding, but still renders', () => {
-    utilities.isGenericViewport.mockReturnValue(true);
-    const tViewport = {
-      findDataIdByVolumeId: jest.fn(() => undefined),
-      setDisplaySetPresentation: jest.fn(),
-      render: jest.fn(),
-    };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
-    });
+  it('resets the same keys in the target on a reset, and copies no effective value of the source', () => {
+    const tViewport = makeTarget();
 
-    voiSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' },
+    sync(
+      tViewport,
       {
-        detail: { volumeId: 'unmatched-volume', range: { lower: 0, upper: 1 } },
-      }
+        cause: 'reset',
+        changedKeys: ['voiRange', 'invert', 'colormap'],
+        overrides: {},
+        effective: { voiRange: RANGE, invert: false },
+      },
+      { syncInvertState: true }
     );
 
-    expect(tViewport.setDisplaySetPresentation).not.toHaveBeenCalled();
-    expect(tViewport.render).toHaveBeenCalledTimes(1);
+    expect(tViewport.resetDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', ['voiRange', 'invert']],
+    ]);
+    expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
   });
 
-  it('throws for unsupported viewport types', () => {
-    const tViewport = { render: jest.fn() };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn(() => tViewport),
+  it('routes the change of a volume to the display set of the target that shows the volume', () => {
+    const tViewport = makeTarget(['other-ct'], {
+      getDisplaySetIdForVolumeId: jest.fn(() => 'other-ct'),
     });
 
-    expect(() =>
-      voiSyncCallback(
-        {},
-        { renderingEngineId: 're', viewportId: 'source' },
-        { renderingEngineId: 're', viewportId: 'target' },
-        { detail: { range: {} } }
-      )
-    ).toThrow('Viewport type not supported.');
+    sync(tViewport, {
+      displaySetId: 'ct',
+      volumeId: 'v1',
+      overrides: { voiRange: RANGE },
+    });
+
+    expect(tViewport.getDisplaySetIdForVolumeId).toHaveBeenCalledWith('v1');
+    expect(tViewport.setDisplaySetAppearance).toHaveBeenCalledWith('other-ct', {
+      voiRange: RANGE,
+    });
+  });
+
+  it('gives the change of the source of a stack to the source of a target that shows another stack', () => {
+    const tViewport = makeTarget(['other-stack']);
+
+    sync(tViewport, { overrides: { voiRange: RANGE } });
+
+    expect(tViewport.setDisplaySetAppearance).toHaveBeenCalledWith(
+      'other-stack',
+      { voiRange: RANGE }
+    );
+  });
+
+  it('skips an overlay that the target does not show, and does not render', () => {
+    const tViewport = makeTarget(['ct'], {
+      getDisplaySetIdForVolumeId: jest.fn(() => undefined),
+    });
+
+    sync(tViewport, {
+      displaySetId: 'pt',
+      role: 'overlay',
+      volumeId: 'unmatched-volume',
+      overrides: { voiRange: RANGE },
+    });
+
+    expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(tViewport.render).not.toHaveBeenCalled();
   });
 
   it('throws when there is no rendering engine for the target', () => {
@@ -814,90 +1355,191 @@ describe('voiSyncCallback', () => {
         {},
         { renderingEngineId: 're', viewportId: 'source' },
         { renderingEngineId: 're', viewportId: 'target' },
-        { detail: {} }
+        appearanceEvent({ overrides: { voiRange: RANGE } })
       )
     ).toThrow();
   });
 });
 
 describe('slabThicknessSyncCallback', () => {
+  /**
+   * A stand-in of a next viewport in the content mode given, volume by
+   * default, whose display sets have the slab thicknesses given, the first
+   * one as its source display set.
+   */
+  function makeSlabViewport(slabThicknesses, mode = 'volume') {
+    const presentations = new Map(
+      Object.entries(slabThicknesses).map(([displaySetId, slabThickness]) => [
+        displaySetId,
+        { slabThickness },
+      ])
+    );
+
+    return {
+      getCurrentMode: jest.fn(() => mode),
+      getSourceDisplaySetId: jest.fn(() => Object.keys(slabThicknesses)[0]),
+      getDefaultVOIRange: jest.fn(),
+      getDisplaySets: jest.fn(() =>
+        Object.keys(slabThicknesses).map((displaySetId) => ({ displaySetId }))
+      ),
+      getDisplaySetAppearance: jest.fn((displaySetId) =>
+        presentations.get(displaySetId)
+      ),
+      setDisplaySetAppearance: jest.fn(),
+      render: jest.fn(),
+    };
+  }
+
+  /** A DISPLAY_SET_APPEARANCE_CHANGED of the source display set. */
+  function slabEvent(detail = {}) {
+    return {
+      detail: {
+        role: 'source',
+        cause: 'edit',
+        changedKeys: ['slabThickness'],
+        ...detail,
+      },
+    };
+  }
+
+  function syncSlab(sourceViewport, targetViewport, detail) {
+    getRenderingEngine.mockReturnValue({
+      getViewport: jest.fn((id) =>
+        id === 'source' ? sourceViewport : targetViewport
+      ),
+    });
+
+    slabThicknessSyncCallback(
+      {},
+      { renderingEngineId: 're', viewportId: 'source' },
+      { renderingEngineId: 're', viewportId: 'target' },
+      slabEvent(detail)
+    );
+  }
+
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  it('propagates slab thickness from source to target and renders', () => {
-    const sourceViewport = { getSlabThickness: jest.fn(() => 5) };
-    const targetViewport = { setSlabThickness: jest.fn(), render: jest.fn() };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn((id) =>
-        id === 'source' ? sourceViewport : targetViewport
-      ),
-    });
+  it('gives the slab of the source display set to each display set of the target whose slab differs, and renders', () => {
+    const sourceViewport = makeSlabViewport({ ct: 5 });
+    const targetViewport = makeSlabViewport({ ct: 1, pt: 5, seg: undefined });
 
-    slabThicknessSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' }
-    );
+    syncSlab(sourceViewport, targetViewport);
 
-    expect(targetViewport.setSlabThickness).toHaveBeenCalledWith(5);
+    expect(targetViewport.setDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', { slabThickness: 5 }],
+      ['seg', { slabThickness: 5 }],
+    ]);
     expect(targetViewport.render).toHaveBeenCalledTimes(1);
   });
 
-  it('does nothing when the source has no slab thickness', () => {
-    const sourceViewport = { getSlabThickness: jest.fn(() => undefined) };
-    const targetViewport = { setSlabThickness: jest.fn(), render: jest.fn() };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn((id) =>
-        id === 'source' ? sourceViewport : targetViewport
-      ),
-    });
+  it('does nothing for a change that leaves the slab, for a default and for an overlay', () => {
+    const sourceViewport = makeSlabViewport({ ct: 5 });
+    const targetViewport = makeSlabViewport({ ct: 1 });
 
-    slabThicknessSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' }
-    );
+    syncSlab(sourceViewport, targetViewport, { changedKeys: ['voiRange'] });
+    syncSlab(sourceViewport, targetViewport, { cause: 'default' });
+    syncSlab(sourceViewport, targetViewport, { role: 'overlay' });
 
-    expect(targetViewport.setSlabThickness).not.toHaveBeenCalled();
+    expect(targetViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
     expect(targetViewport.render).not.toHaveBeenCalled();
   });
 
-  it('does nothing when the source viewport has no getSlabThickness (e.g. a stack viewport)', () => {
-    const sourceViewport = {};
-    const targetViewport = { setSlabThickness: jest.fn(), render: jest.fn() };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn((id) =>
-        id === 'source' ? sourceViewport : targetViewport
-      ),
-    });
+  it('gives the slab of a mount, which a caller set, as a slab has no default', () => {
+    const sourceViewport = makeSlabViewport({ ct: 5 });
+    const targetViewport = makeSlabViewport({ ct: 1 });
 
-    slabThicknessSyncCallback(
-      {},
-      { renderingEngineId: 're', viewportId: 'source' },
-      { renderingEngineId: 're', viewportId: 'target' }
-    );
+    syncSlab(sourceViewport, targetViewport, { cause: 'mount' });
 
-    expect(targetViewport.setSlabThickness).not.toHaveBeenCalled();
+    expect(targetViewport.setDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', { slabThickness: 5 }],
+    ]);
   });
 
-  it('does not throw if the target lacks setSlabThickness (e.g. a stack viewport target)', () => {
-    const sourceViewport = { getSlabThickness: jest.fn(() => 3) };
+  it('does nothing when every display set of the target has the slab of the source', () => {
+    const sourceViewport = makeSlabViewport({ ct: 5 });
+    const targetViewport = makeSlabViewport({ ct: 5, pt: 5 });
+
+    syncSlab(sourceViewport, targetViewport);
+
+    expect(targetViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(targetViewport.render).not.toHaveBeenCalled();
+  });
+
+  it('does nothing for a source that shows a stack, which draws no slab', () => {
+    const sourceViewport = makeSlabViewport({ stack: undefined }, 'stack');
+    const targetViewport = makeSlabViewport({ ct: 5 });
+
+    syncSlab(sourceViewport, targetViewport);
+
+    expect(targetViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(targetViewport.render).not.toHaveBeenCalled();
+  });
+
+  it('clears the slab of the target for a volume source without a slab', () => {
+    const sourceViewport = makeSlabViewport({ ct: undefined });
+    const targetViewport = makeSlabViewport({ ct: 5 });
+
+    syncSlab(sourceViewport, targetViewport);
+
+    expect(targetViewport.setDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', { slabThickness: undefined }],
+    ]);
+  });
+
+  it('does nothing when the source viewport has no display set presentation', () => {
+    const targetViewport = makeSlabViewport({ ct: 1 });
+
+    syncSlab({ render: jest.fn() }, targetViewport);
+
+    expect(targetViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(targetViewport.render).not.toHaveBeenCalled();
+  });
+
+  it('does not throw for a target without display set presentation', () => {
     const targetViewport = { render: jest.fn() };
-    getRenderingEngine.mockReturnValue({
-      getViewport: jest.fn((id) =>
-        id === 'source' ? sourceViewport : targetViewport
-      ),
-    });
 
     expect(() =>
-      slabThicknessSyncCallback(
-        {},
-        { renderingEngineId: 're', viewportId: 'source' },
-        { renderingEngineId: 're', viewportId: 'target' }
-      )
+      syncSlab(makeSlabViewport({ ct: 5 }), targetViewport)
     ).not.toThrow();
-    expect(targetViewport.render).toHaveBeenCalledTimes(1);
+    expect(targetViewport.render).not.toHaveBeenCalled();
+  });
+
+  it('reads the source from its own rendering engine when the target is in another one', () => {
+    const sourceViewport = makeSlabViewport({ ct: 5 });
+    const targetViewport = makeSlabViewport({ ct: 1 });
+    const engines = {
+      engineA: {
+        getViewport: (id) => (id === 'source' ? sourceViewport : undefined),
+      },
+      engineB: {
+        getViewport: (id) => (id === 'target' ? targetViewport : undefined),
+      },
+    };
+
+    getRenderingEngine.mockImplementation((id) => engines[id]);
+    slabThicknessSyncCallback(
+      {},
+      { renderingEngineId: 'engineA', viewportId: 'source' },
+      { renderingEngineId: 'engineB', viewportId: 'target' },
+      slabEvent()
+    );
+
+    expect(sourceViewport.getDisplaySetAppearance).toHaveBeenCalled();
+    expect(targetViewport.setDisplaySetAppearance.mock.calls).toEqual([
+      ['ct', { slabThickness: 5 }],
+    ]);
+  });
+
+  it('does nothing, and does not throw, when the source or the target viewport is disabled', () => {
+    const sourceViewport = makeSlabViewport({ ct: 5 });
+    const targetViewport = makeSlabViewport({ ct: 1 });
+
+    expect(() => syncSlab(undefined, targetViewport)).not.toThrow();
+    expect(() => syncSlab(sourceViewport, undefined)).not.toThrow();
+    expect(targetViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    expect(targetViewport.render).not.toHaveBeenCalled();
   });
 
   it('throws when there is no rendering engine for the target', () => {
@@ -907,24 +1549,29 @@ describe('slabThicknessSyncCallback', () => {
       slabThicknessSyncCallback(
         {},
         { renderingEngineId: 're', viewportId: 'source' },
-        { renderingEngineId: 're', viewportId: 'target' }
+        { renderingEngineId: 're', viewportId: 'target' },
+        slabEvent()
       )
     ).toThrow();
   });
 });
 
-describe('presentationViewSyncCallback', () => {
+describe('viewFramingSyncCallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    viewportProjection.getPresentation.mockReturnValue(undefined);
-    viewportProjection.withPresentation.mockReturnValue(undefined);
+    viewportProjection.getFraming.mockReturnValue(undefined);
+    viewportProjection.withFraming.mockReturnValue(undefined);
   });
 
   it('applies the source presentation to the target and renders', () => {
     const presentation = { zoom: 1.5 };
-    const sourceViewport = { getViewPresentation: jest.fn(() => presentation) };
+    const nextViewState = { zoom: 1.5, resolved: true };
+    viewportProjection.getFraming.mockReturnValue(presentation);
+    viewportProjection.withFraming.mockReturnValue(nextViewState);
+
+    const sourceViewport = {};
     const targetViewport = {
-      setViewPresentation: jest.fn(),
+      setViewState: jest.fn(),
       render: jest.fn(),
     };
     getRenderingEngine.mockReturnValue({
@@ -933,27 +1580,70 @@ describe('presentationViewSyncCallback', () => {
       ),
     });
 
-    presentationViewSyncCallback(
+    viewFramingSyncCallback(
       {},
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' },
       {},
-      { zoom: true }
+      { viewFraming: { zoom: true } }
     );
 
-    expect(sourceViewport.getViewPresentation).toHaveBeenCalledWith({
-      zoom: true,
+    expect(viewportProjection.getFraming).toHaveBeenCalledWith(sourceViewport, {
+      selector: { zoom: true },
     });
-    expect(targetViewport.setViewPresentation).toHaveBeenCalledWith(
-      presentation
+    expect(viewportProjection.withFraming).toHaveBeenCalledWith(
+      targetViewport,
+      presentation,
+      undefined,
+      undefined
     );
+    expect(targetViewport.setViewState).toHaveBeenCalledWith(nextViewState);
+    expect(targetViewport.render).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the source from its own rendering engine when the target is a viewport with the same id in another one', () => {
+    const presentation = { zoom: 2 };
+    viewportProjection.getFraming.mockImplementation((viewport) =>
+      viewport === sourceViewport ? presentation : { zoom: 1 }
+    );
+    viewportProjection.withFraming.mockImplementation(
+      (_viewport, appliedPresentation) => ({ ...appliedPresentation })
+    );
+
+    const sourceViewport = {};
+    const targetViewport = {
+      setViewState: jest.fn(),
+      render: jest.fn(),
+    };
+    const engines = {
+      engineA: {
+        getViewport: (id) => (id === 'vp' ? sourceViewport : undefined),
+      },
+      engineB: {
+        getViewport: (id) => (id === 'vp' ? targetViewport : undefined),
+      },
+    };
+
+    getRenderingEngine.mockImplementation((id) => engines[id]);
+    viewFramingSyncCallback(
+      {},
+      { renderingEngineId: 'engineA', viewportId: 'vp' },
+      { renderingEngineId: 'engineB', viewportId: 'vp' },
+      {},
+      { viewFraming: { zoom: true } }
+    );
+
+    expect(viewportProjection.getFraming).toHaveBeenCalledWith(sourceViewport, {
+      selector: { zoom: true },
+    });
+    expect(targetViewport.setViewState).toHaveBeenCalledWith({ zoom: 2 });
     expect(targetViewport.render).toHaveBeenCalledTimes(1);
   });
 
   it('does not render when there is no presentation to apply', () => {
-    const sourceViewport = { getViewPresentation: jest.fn(() => undefined) };
+    const sourceViewport = {};
     const targetViewport = {
-      setViewPresentation: jest.fn(),
+      setViewState: jest.fn(),
       render: jest.fn(),
     };
     getRenderingEngine.mockReturnValue({
@@ -962,25 +1652,25 @@ describe('presentationViewSyncCallback', () => {
       ),
     });
 
-    presentationViewSyncCallback(
+    viewFramingSyncCallback(
       {},
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' }
     );
 
-    expect(targetViewport.setViewPresentation).not.toHaveBeenCalled();
+    expect(targetViewport.setViewState).not.toHaveBeenCalled();
     expect(targetViewport.render).not.toHaveBeenCalled();
   });
 
   it('uses setViewState when the projection registry resolves a Generic view state', () => {
     const presentation = { rotation: 90 };
     const nextViewState = { rotation: 90, resolved: true };
-    viewportProjection.withPresentation.mockReturnValue(nextViewState);
+    viewportProjection.getFraming.mockReturnValue(presentation);
+    viewportProjection.withFraming.mockReturnValue(nextViewState);
 
-    const sourceViewport = { getViewPresentation: jest.fn(() => presentation) };
+    const sourceViewport = {};
     const targetViewport = {
       setViewState: jest.fn(),
-      setViewPresentation: jest.fn(),
       render: jest.fn(),
     };
     getRenderingEngine.mockReturnValue({
@@ -989,14 +1679,13 @@ describe('presentationViewSyncCallback', () => {
       ),
     });
 
-    presentationViewSyncCallback(
+    viewFramingSyncCallback(
       {},
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' }
     );
 
     expect(targetViewport.setViewState).toHaveBeenCalledWith(nextViewState);
-    expect(targetViewport.setViewPresentation).not.toHaveBeenCalled();
     expect(targetViewport.render).toHaveBeenCalledTimes(1);
   });
 
@@ -1004,7 +1693,7 @@ describe('presentationViewSyncCallback', () => {
     getRenderingEngine.mockReturnValue(undefined);
 
     expect(() =>
-      presentationViewSyncCallback(
+      viewFramingSyncCallback(
         {},
         { renderingEngineId: 're', viewportId: 'source' },
         { renderingEngineId: 're', viewportId: 'target' }
@@ -1013,9 +1702,232 @@ describe('presentationViewSyncCallback', () => {
   });
 });
 
+describe('the zoom and pan and the view framing synchronizers at a camera event that changes no camera (row 330)', () => {
+  const SOURCE = { renderingEngineId: 're', viewportId: 'source' };
+  const TARGET = { renderingEngineId: 're', viewportId: 'target' };
+  const GROUP = { renderingEngineId: 're', viewportId: 'group' };
+  const CALLBACKS = [
+    ['zoom and pan', zoomPanSyncCallback, undefined],
+    [
+      'view framing',
+      viewFramingSyncCallback,
+      { viewFraming: { zoom: true, pan: true } },
+    ],
+  ];
+
+  /** A camera of a planar view along the axial normal. */
+  function makeCamera({ focalPoint = [0, 0, 0], parallelScale = 100 } = {}) {
+    return {
+      focalPoint,
+      viewPlaneNormal: [0, 0, 1],
+      viewUp: [0, -1, 0],
+      parallelScale,
+    };
+  }
+
+  /**
+   * A stand-in of a viewport of any family with a zoom and a pan against its
+   * fit (`framing`), that shows data unless `empty`. `setViewState` records
+   * what it is given.
+   */
+  function makeViewport({ framing, empty = false, type = 'planar' }) {
+    return {
+      type,
+      framing,
+      getDisplaySets: jest.fn(() => (empty ? [] : [{ displaySetId: 'ds' }])),
+      setViewState: jest.fn(),
+      render: jest.fn(),
+    };
+  }
+
+  /**
+   * A synchronizer whose targets are the viewports given, in that order, and
+   * the rendering engine that holds the stand-ins by viewport id.
+   */
+  function makeGroup(viewports, targets) {
+    viewportProjection.getFraming.mockImplementation(
+      (viewport) => viewport.framing
+    );
+    viewportProjection.withFraming.mockImplementation((_viewport, framing) => ({
+      ...framing,
+    }));
+    getRenderingEngine.mockImplementation(() => ({
+      getViewport: jest.fn((viewportId) => viewports[viewportId]),
+    }));
+
+    return { getTargetViewports: () => targets, getOptions: () => undefined };
+  }
+
+  /** Runs one camera event of a source for each target, as `fireEvent`. */
+  function fire(callback, options, synchronizer, sourceId, event) {
+    synchronizer
+      .getTargetViewports()
+      .filter((id) => id.viewportId !== sourceId.viewportId)
+      .forEach((targetId) =>
+        callback(synchronizer, sourceId, targetId, event, options)
+      );
+  }
+
+  /** The event of a mount: the camera it opens with, as both cameras. */
+  function mountEvent(camera = makeCamera()) {
+    return { detail: { camera, previousCamera: { ...camera } } };
+  }
+
+  /** The event of a zoom: another parallel scale. */
+  function zoomEvent() {
+    return {
+      detail: {
+        camera: makeCamera({ parallelScale: 50 }),
+        previousCamera: makeCamera(),
+      },
+    };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    viewportProjection.getFraming.mockImplementation(() => undefined);
+    viewportProjection.withFraming.mockImplementation(() => undefined);
+  });
+
+  describe.each(CALLBACKS)(
+    'the %s synchronizer',
+    (_name, callback, options) => {
+      it('gives a pane that mounts the zoom and the pan of the first pane of the group in step, and writes no other pane', () => {
+        const group = makeViewport({ framing: { zoom: 2, pan: [10, -4] } });
+        const target = makeViewport({ framing: { zoom: 2, pan: [10, -4] } });
+        const source = makeViewport({ framing: { zoom: 1, pan: [0, 0] } });
+        const synchronizer = makeGroup({ group, target, source }, [
+          GROUP,
+          TARGET,
+          SOURCE,
+        ]);
+
+        fire(callback, options, synchronizer, GROUP, zoomEvent());
+        target.setViewState.mockClear();
+        source.setViewState.mockClear();
+        source.framing = { zoom: 1, pan: [0, 0] };
+        fire(callback, options, synchronizer, SOURCE, mountEvent());
+
+        expect(group.setViewState).not.toHaveBeenCalled();
+        expect(target.setViewState).not.toHaveBeenCalled();
+        expect(source.setViewState).toHaveBeenCalledTimes(1);
+        expect(source.setViewState).toHaveBeenCalledWith({
+          zoom: 2,
+          pan: [10, -4],
+        });
+      });
+
+      it('gives a pane that joins a group of one placed pane, which no event put in step, the zoom and the pan of that pane', () => {
+        const placed = makeViewport({ framing: { zoom: 3, pan: [5, 5] } });
+        const source = makeViewport({ framing: { zoom: 1, pan: [0, 0] } });
+        const synchronizer = makeGroup({ group: placed, source }, [
+          GROUP,
+          SOURCE,
+        ]);
+
+        fire(callback, options, synchronizer, SOURCE, mountEvent());
+
+        expect(placed.setViewState).not.toHaveBeenCalled();
+        expect(source.setViewState).toHaveBeenCalledTimes(1);
+        expect(source.setViewState).toHaveBeenCalledWith({
+          zoom: 3,
+          pan: [5, 5],
+        });
+      });
+
+      it('lets a pane that mounts keep its own zoom and pan, and writes no pane, when no other pane shows data or several placed panes none of which is in step', () => {
+        const lonely = makeViewport({ framing: { zoom: 1, pan: [0, 0] } });
+        const emptyPane = makeViewport({
+          framing: { zoom: 2, pan: [1, 1] },
+          empty: true,
+        });
+
+        fire(
+          callback,
+          options,
+          makeGroup({ source: lonely, target: emptyPane }, [SOURCE, TARGET]),
+          SOURCE,
+          mountEvent()
+        );
+
+        expect(lonely.setViewState).not.toHaveBeenCalled();
+        expect(emptyPane.setViewState).not.toHaveBeenCalled();
+
+        const placed = [
+          makeViewport({ framing: { zoom: 2, pan: [1, 1] } }),
+          makeViewport({ framing: { zoom: 4, pan: [2, 2] } }),
+        ];
+        const source = makeViewport({ framing: { zoom: 1, pan: [0, 0] } });
+
+        fire(
+          callback,
+          options,
+          makeGroup({ group: placed[0], target: placed[1], source }, [
+            GROUP,
+            TARGET,
+            SOURCE,
+          ]),
+          SOURCE,
+          mountEvent()
+        );
+
+        [source, ...placed].forEach((viewport) =>
+          expect(viewport.setViewState).not.toHaveBeenCalled()
+        );
+      });
+
+      it('gives a 3D pane that mounts the zoom and the pan of the group, as a planar pane', () => {
+        const group = makeViewport({ framing: { zoom: 2, pan: [3, 0] } });
+        const source = makeViewport({
+          framing: { zoom: 1, pan: [0, 0] },
+          type: 'volume3d',
+        });
+        const synchronizer = makeGroup({ group, source }, [GROUP, SOURCE]);
+
+        fire(callback, options, synchronizer, GROUP, zoomEvent());
+        source.setViewState.mockClear();
+        source.framing = { zoom: 1, pan: [0, 0] };
+        fire(callback, options, synchronizer, SOURCE, mountEvent());
+
+        expect(group.setViewState).not.toHaveBeenCalled();
+        expect(source.setViewState).toHaveBeenCalledTimes(1);
+        expect(source.setViewState).toHaveBeenCalledWith({
+          zoom: 2,
+          pan: [3, 0],
+        });
+      });
+
+      it('still gives every target the zoom and the pan of a source whose camera changed', () => {
+        const group = makeViewport({ framing: { zoom: 1, pan: [0, 0] } });
+        const target = makeViewport({ framing: { zoom: 1, pan: [0, 0] } });
+        const source = makeViewport({ framing: { zoom: 2.5, pan: [7, 1] } });
+        const synchronizer = makeGroup({ group, target, source }, [
+          GROUP,
+          TARGET,
+          SOURCE,
+        ]);
+
+        fire(callback, options, synchronizer, SOURCE, zoomEvent());
+
+        [group, target].forEach((viewport) =>
+          expect(viewport.setViewState).toHaveBeenCalledWith({
+            zoom: 2.5,
+            pan: [7, 1],
+          })
+        );
+        expect(source.setViewState).not.toHaveBeenCalled();
+      });
+    }
+  );
+});
+
 describe('areViewportsCoplanar', () => {
   const makeViewport = (viewPlaneNormal) => ({
-    getCamera: () => ({ viewPlaneNormal }),
+    getViewReference: () => ({ viewPlaneNormal }),
+    getResolvedView: () => ({ toICamera: () => ({ viewPlaneNormal }) }),
   });
 
   it('returns true for viewports with the same normal', () => {

@@ -1,33 +1,46 @@
+import { getToolAnnotations } from '../../stateManagement/annotation/toolAnnotations';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import {
+  finite,
+  intensityValues,
+  present,
+  text,
+} from '../../stateManagement/annotation/measurementValues';
+import { markMeasured } from '../../stateManagement/annotation/resultFreshness';
+import {
+  sliceAxis,
+  sliceCoordinate,
+  placeRangeHandles,
+  updateThresholdProjections,
+} from '../../utilities/planar/thresholdProjection';
 import type { Types } from '@cornerstonejs/core';
 import {
-  StackViewport,
   getEnabledElement,
   utilities as csUtils,
   utilities as coreUtils,
 } from '@cornerstonejs/core';
 
 import { vec3 } from 'gl-matrix';
-import {
-  addAnnotation,
-  removeAnnotation,
-  getAnnotations,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   drawCircle as drawCircleSvg,
   drawHandles as drawHandlesSvg,
 } from '../../drawingSvg';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
+import getViewportICamera from '../../utilities/getViewportICamera';
 import getWorldWidthAndHeightFromTwoPoints from '../../utilities/planar/getWorldWidthAndHeightFromTwoPoints';
-import getStartEndProjectionPoints from '../../utilities/planar/getStartEndProjectionPoints';
 import throttle from '../../utilities/throttle';
 import debounce from '../../utilities/debounce';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
   hideElementCursor,
   resetElementCursor,
 } from '../../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -71,10 +84,22 @@ const { transformWorldToIndex } = csUtils;
 class CircleROIStartEndThresholdTool extends CircleROITool {
   static toolName;
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const values: ToolMeasurements['CircleROIStartEndThreshold'] = present({
+      area: finite(stats.area),
+      areaUnit: text(stats.areaUnit),
+      ...intensityValues(stats),
+    });
+    return values.area === undefined && values.mean === undefined
+      ? undefined
+      : values;
+  }
+
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: Array<string>;
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     newAnnotation?: boolean;
     hasMoved?: boolean;
@@ -136,12 +161,8 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
-    const camera = viewport.getCamera();
+    const camera = getViewportICamera(viewport);
     const { viewPlaneNormal, viewUp } = camera;
-
-    if (viewport instanceof StackViewport) {
-      throw new Error('Stack Viewport Not implemented');
-    }
 
     // Resolve the target before any drawing state is set, so that a viewport
     // with nothing to measure leaves the tool untouched rather than stuck
@@ -183,6 +204,9 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     );
 
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
+    const { displaySetId, dimensionGroupNumber } = viewport.getViewReference({
+      volumeId,
+    });
 
     let points;
     if (this.configuration.simplified) {
@@ -214,7 +238,8 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
         referencedImageId,
         volumeId,
         spacingInNormal,
-        enabledElement,
+        displaySetId,
+        dimensionGroupNumber,
       },
       data: {
         label: '',
@@ -248,26 +273,30 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     // computed for later export
     this._computeProjectionPoints(annotation, imageVolume);
 
-    addAnnotation(annotation, element);
+    if (!addAnnotation(annotation, element)) {
+      this.isDrawing = false;
+      return null;
+    }
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       newAnnotation: true,
       hasMoved: false,
     };
 
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -276,7 +305,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
     const { data } = annotation;
 
@@ -296,22 +325,29 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
 
     resetElementCursor(element);
 
-    const { metadata } = annotation;
-    const { enabledElement } = metadata;
+    const enabledElement = getEnabledElement(element);
 
     this.editData = null;
     this.isDrawing = false;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    const target = this.getTargetVolume(enabledElement.viewport);
+    const rangeNormal = annotation.metadata.viewPlaneNormal;
+    placeRangeHandles(
+      annotation,
+      sliceCoordinate(
+        data.startCoordinate as number | Types.Point3,
+        rangeNormal
+      ),
+      sliceCoordinate(data.endCoordinate as number | Types.Point3, rangeNormal)
+    );
+    const target = this.getTargetVolume(enabledElement?.viewport, annotation);
 
     if (target) {
+      this._computeProjectionPoints(
+        annotation as CircleROIStartEndThresholdAnnotation,
+        target.imageVolume
+      );
       this._computePointsInsideVolume(
         annotation,
         target.imageVolume,
@@ -320,13 +356,14 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       );
     }
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     } else {
       triggerAnnotationModified(annotation, element);
     }
+    this.doneEditMemo();
   };
 
   /**
@@ -343,20 +380,20 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
   ): boolean => {
     let renderStatus = false;
     const { viewport } = enabledElement;
-    let annotations = getAnnotations(this.getToolName(), viewport.element);
+    let annotations = getToolAnnotations(this.getToolName(), viewport.element);
 
     if (!annotations?.length) {
       return renderStatus;
     }
 
-    annotations = filterAnnotationsWithinSamePlane(
-      annotations,
-      viewport.getCamera()
-    );
+    const camera = getViewportICamera(viewport);
+
+    annotations = filterAnnotationsWithinSamePlane(annotations, camera);
 
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -366,7 +403,6 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       const { annotationUID, data, metadata } = annotation;
       const { startCoordinate, endCoordinate } = data;
       const { points, activeHandleIndex } = data.handles;
-      const { enabledElement: annotationEnabledElement } = metadata;
 
       styleSpecifier.annotationUID = annotationUID;
 
@@ -391,37 +427,15 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       // range of slices to render based on the start and end slice, like
       // np.arange
 
-      const focalPoint = viewport.getCamera().focalPoint;
-      const viewplaneNormal = viewport.getCamera().viewPlaneNormal;
+      const focalPoint = camera.focalPoint;
+      const viewplaneNormal = camera.viewPlaneNormal;
 
-      let tempStartCoordinate: number | vec3 = startCoordinate;
-      let tempEndCoordinate: number | vec3 = endCoordinate;
-      if (Array.isArray(startCoordinate)) {
-        tempStartCoordinate = this._getCoordinateForViewplaneNormal(
-          tempStartCoordinate,
-          viewplaneNormal
-        );
-        data.startCoordinate = tempStartCoordinate;
-      }
-      if (Array.isArray(endCoordinate)) {
-        tempEndCoordinate = this._getCoordinateForViewplaneNormal(
-          tempEndCoordinate,
-          viewplaneNormal
-        );
-        data.endCoordinate = tempEndCoordinate;
-      }
+      const first = sliceCoordinate(startCoordinate, metadata.viewPlaneNormal);
+      const last = sliceCoordinate(endCoordinate, metadata.viewPlaneNormal);
+      const roundedStartCoordinate = coreUtils.roundToPrecision(first);
+      const roundedEndCoordinate = coreUtils.roundToPrecision(last);
 
-      const roundedStartCoordinate = coreUtils.roundToPrecision(
-        data.startCoordinate
-      );
-      const roundedEndCoordinate = coreUtils.roundToPrecision(
-        data.endCoordinate
-      );
-
-      const cameraCoordinate = this._getCoordinateForViewplaneNormal(
-        focalPoint,
-        viewplaneNormal
-      );
+      const cameraCoordinate = sliceCoordinate(focalPoint, viewplaneNormal);
       const roundedCameraCoordinate =
         coreUtils.roundToPrecision(cameraCoordinate);
 
@@ -434,33 +448,11 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       ) {
         continue;
       }
-      const middleCoordinate = coreUtils.roundToPrecision(
-        (data.startCoordinate + data.endCoordinate) / 2
-      );
-      // if it is inside the start/end slice, but not exactly the first or
-      // last slice, we render the line in dash, but not the handles
+      const middleCoordinate = coreUtils.roundToPrecision((first + last) / 2);
+      const isMiddleSlice = roundedCameraCoordinate === middleCoordinate;
 
-      let isMiddleSlice = false;
-      if (roundedCameraCoordinate === middleCoordinate) {
-        isMiddleSlice = true;
-      }
-
-      data.handles.points[0][
-        this._getIndexOfCoordinatesForViewplaneNormal(viewplaneNormal)
-      ] = middleCoordinate;
-
-      // WE HAVE TO CACHE STATS BEFORE FETCHING TEXT
-      const annotationViewport =
-        annotationEnabledElement?.viewport as Types.IVolumeViewport;
-
-      if (
-        annotation.invalidated &&
-        annotationViewport?.hasVolumeId?.(metadata.volumeId)
-      ) {
-        this._throttledCalculateCachedStats(
-          annotation,
-          annotationEnabledElement
-        );
+      if (annotation.invalidated) {
+        this._throttledCalculateCachedStats(annotation, enabledElement);
       }
 
       // If rendering engine has been destroyed while rendering
@@ -471,9 +463,6 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
 
       let activeHandleCanvasCoords;
 
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
       if (
         !isAnnotationLocked(annotationUID) &&
         !this.editData &&
@@ -577,18 +566,9 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
    */
   _computeProjectionPoints(
     annotation: CircleROIStartEndThresholdAnnotation,
-    _imageVolume?: Types.IImageVolume
+    imageVolume?: Types.IImageVolume
   ): void {
-    const { data, metadata } = annotation;
-    const { viewPlaneNormal, spacingInNormal } = metadata;
-
-    data.cachedStats.projectionPoints = getStartEndProjectionPoints(
-      data.handles.points,
-      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal),
-      data.startCoordinate,
-      data.endCoordinate,
-      spacingInNormal
-    );
+    updateThresholdProjections(annotation, imageVolume);
   }
 
   _computePointsInsideVolume(
@@ -602,7 +582,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const { viewport } = enabledElement;
     const projectionPoints = data.cachedStats.projectionPoints;
 
-    const pointsInsideVolume: Types.Point3[][] = [[]];
+    const pointsInsideVolume: Types.PointInShape[][] = [];
 
     const image = this.getTargetImageData(targetId);
 
@@ -700,8 +680,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
         centerWorld
       );
 
-      const indexOfProjection =
-        this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
+      const indexOfProjection = sliceAxis(viewPlaneNormal);
 
       worldPos1Index[0] = Math.floor(worldPos1Index[0]);
       worldPos1Index[1] = Math.floor(worldPos1Index[1]);
@@ -761,7 +740,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
             returnPoints: this.configuration.storePointData,
           }
         );
-        pointsInsideVolume.push(pointsInShape);
+        if (pointsInShape) pointsInsideVolume.push(pointsInShape);
       }
     }
     const stats = this.configuration.statsCalculator.getStatistics();
@@ -776,6 +755,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       areaUnit: measureInfo.areaUnit,
       modalityUnit,
     };
+    markMeasured(annotation, data.cachedStats.statistics);
   }
 
   _calculateCachedStatsTool(annotation, enabledElement) {
@@ -784,21 +764,10 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const { viewport } = enabledElement;
 
     const { cachedStats } = data;
-    const target = this.getTargetVolume(viewport);
-
-    if (!target) {
-      // Clear the flag although no statistics were computed. The render
-      // callback calls this method for every invalidated annotation, so a
-      // flag that stays set repeats this work on every frame.
-      annotation.invalidated = false;
-      return cachedStats;
-    }
+    const target = this.getTargetVolume(viewport, annotation);
+    if (!target) return cachedStats;
 
     const { targetId, imageVolume } = target;
-
-    // Todo: this shouldn't be here, this is a performance issue
-    // Since we are extending the RectangleROI class, we need to
-    // bring the logic for handle to some cachedStats calculation
     this._computeProjectionPoints(annotation, imageVolume);
 
     this._computePointsInsideVolume(
@@ -834,10 +803,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       numSlicesToPropagateFromStart * -spacingInNormal
     );
 
-    const startCoord = this._getCoordinateForViewplaneNormal(
-      startPos,
-      viewPlaneNormal
-    );
+    const startCoord = sliceCoordinate(startPos, viewPlaneNormal);
 
     return startCoord;
   }
@@ -862,36 +828,9 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       numSlicesToPropagateToEnd * spacingInNormal
     );
 
-    const endCoord = this._getCoordinateForViewplaneNormal(
-      endPos,
-      viewPlaneNormal
-    );
+    const endCoord = sliceCoordinate(endPos, viewPlaneNormal);
 
     return endCoord;
-  }
-
-  _getIndexOfCoordinatesForViewplaneNormal(
-    viewPlaneNormal: Types.Point3
-  ): number {
-    const viewplaneNormalAbs = [
-      Math.abs(viewPlaneNormal[0]),
-      Math.abs(viewPlaneNormal[1]),
-      Math.abs(viewPlaneNormal[2]),
-    ];
-    const indexOfDirection = viewplaneNormalAbs.indexOf(
-      Math.max(...viewplaneNormalAbs)
-    );
-
-    return indexOfDirection;
-  }
-
-  _getCoordinateForViewplaneNormal(
-    pos: vec3 | number,
-    viewPlaneNormal: Types.Point3
-  ): number | undefined {
-    const indexOfDirection =
-      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
-    return pos[indexOfDirection];
   }
 }
 

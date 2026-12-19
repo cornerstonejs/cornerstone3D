@@ -2,6 +2,7 @@ import { execa } from 'execa';
 import {
   getPublishablePackages,
   isPublished,
+  publicationPlan,
 } from './scripts/workspace-packages.mjs';
 
 // Publishes each package that npm does not already hold at its current version.
@@ -11,14 +12,16 @@ import {
 // publishing needs npm 11.5.1 or later.
 
 async function run() {
-  const { stdout: branchName } = await execa('git', [
-    'rev-parse',
-    '--abbrev-ref',
-    'HEAD',
-  ]);
-  // `beta` is unreachable while the publish workflow runs for the branch main
-  // only. The branch stays here, and the beta arm of version.mjs stays as well,
-  // for the beta release that CircleCI also held ready but never ran.
+  // A recovery build runs in a detached checkout of the tag. Read the
+  // publishing branch from the original checkout containing this script.
+  const { stdout: branchName } = await execa(
+    'git',
+    ['rev-parse', '--abbrev-ref', 'HEAD'],
+    { cwd: import.meta.dirname }
+  );
+  // The publish workflow runs for main and for beta. A version from beta is a
+  // pre-release, and it goes under the `beta` tag so that `latest` stays on
+  // the last release of main.
   const distTag = branchName === 'main' ? 'latest' : 'beta';
 
   console.log(`Publishing from ${branchName} under the "${distTag}" tag`);
@@ -26,15 +29,24 @@ async function run() {
   const packages = await getPublishablePackages();
   const published = [];
   const skipped = [];
-  const failures = [];
+  const failures = new Map();
 
-  for (const entry of packages) {
+  for (const { entry, requires } of publicationPlan(packages)) {
     const { name, dir, manifest } = entry;
     const { version } = manifest;
 
     if (await isPublished(name, version)) {
       console.log(`Skipping ${name}@${version}: the registry holds it already`);
       skipped.push(`${name}@${version}`);
+      continue;
+    }
+
+    const blocked = requires.filter((dependency) => failures.has(dependency));
+    if (blocked.length) {
+      console.error(
+        `Cannot publish ${name}@${version} until npm has ${blocked.join(', ')}`
+      );
+      failures.set(name, `${name}@${version}`);
       continue;
     }
 
@@ -50,27 +62,23 @@ async function run() {
     } catch (error) {
       // Every package is reported, so one broken package does not hide the
       // state of the others.
-      console.error(`Failed to publish ${name}@${version}:`, error.shortMessage ?? error);
-      failures.push(`${name}@${version}`);
+      console.error(
+        `Failed to publish ${name}@${version}:`,
+        error.shortMessage ?? error
+      );
+      failures.set(name, `${name}@${version}`);
     }
   }
 
   console.log(`Published: ${published.length ? published.join(', ') : 'none'}`);
   console.log(`Skipped: ${skipped.length ? skipped.join(', ') : 'none'}`);
 
-  if (failures.length) {
-    // The workflow pushes no tag after this, so the version that npm holds for
-    // the published packages names no commit. A re-run publishes what is
-    // missing and then pushes the tag, because the packages above are skipped
-    // and the version is the same. That holds only while main carries no new
-    // change: a merge gives the next run another version, and it leaves this
-    // version without a tag.
+  if (failures.size) {
     console.error(
-      `::error::The publish stopped after ${published.length} of ` +
-        `${packages.length} packages, and the workflow pushes no tag. ` +
-        `Re-run this workflow before another change lands on main.`
+      `::error::${failures.size} packages failed to publish. ` +
+        'Start a new manual run on the same branch to recover missing packages from the release tag. Retrying the old run keeps its original commit.'
     );
-    throw new Error(`Failed to publish: ${failures.join(', ')}`);
+    throw new Error(`Failed to publish: ${[...failures.values()].join(', ')}`);
   }
 
   console.log('Finished');

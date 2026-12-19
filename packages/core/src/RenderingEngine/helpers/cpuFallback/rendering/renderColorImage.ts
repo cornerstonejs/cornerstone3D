@@ -1,4 +1,5 @@
 import now from './now';
+import { continuousVOI, needsContinuousVOI } from './continuousVOI';
 import generateColorLUT from './generateColorLUT';
 import storedColorPixelDataToCanvasImageData from './storedColorPixelDataToCanvasImageData';
 import storedRGBAPixelDataToCanvasImageData from './storedRGBAPixelDataToCanvasImageData';
@@ -64,6 +65,18 @@ export function fillColorImageData(
 ): void {
   // Get the lut to use
   const start = now();
+  if (needsContinuousVOI(image)) {
+    const map = continuousVOI(image, viewport);
+    const pixels = image.voxelManager.getScalarData();
+    const stride = image.rgba ? 4 : 3;
+    for (let i = 0, j = 0; i < pixels.length; i += stride, j += 4) {
+      data[j] = map(pixels[i]);
+      data[j + 1] = map(pixels[i + 1]);
+      data[j + 2] = map(pixels[i + 2]);
+      data[j + 3] = 255;
+    }
+    return;
+  }
   const colorLUT = getLut(image, viewport);
 
   image.stats = image.stats || {};

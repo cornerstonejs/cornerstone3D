@@ -155,6 +155,8 @@ interactions.
     <td>
       <ul>
         <li>The tool will not render. No interaction is possible.</li>
+        <li>The contours of a segmentation still draw, as a labelmap does.
+  Hide them with the segmentation's eye.</li>
       </ul>
     </td>
   </tr>

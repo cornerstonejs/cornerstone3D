@@ -1,6 +1,6 @@
 import { vec3, vec2 } from 'gl-matrix';
 import { getEnabledElement } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { state } from '../../../store/state';
 import { Events } from '../../../enums';
 import {
@@ -15,7 +15,7 @@ import {
   getInterpolatedPoints,
   shouldSmooth,
 } from '../../../utilities/planarFreehandROITool/smoothPoints';
-import triggerAnnotationRenderForViewportIds from '../../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../../utilities/triggerAnnotationRender';
 import updateContourPolyline from '../../../utilities/contours/updateContourPolyline';
 import { triggerAnnotationModified } from '../../../stateManagement/annotation/helpers/state';
 
@@ -28,7 +28,7 @@ const { getSubPixelSpacingAndXYDirections, addCanvasPointsToArray, getArea } =
 function activateClosedContourEdit(
   evt: EventTypes.InteractionEventType,
   annotation: PlanarFreehandROIAnnotation,
-  viewportIdsToRender: string[]
+  viewportsToRender: Types.IViewport[]
 ): void {
   this.isEditingClosed = true;
 
@@ -47,7 +47,7 @@ function activateClosedContourEdit(
   );
 
   const { spacing, xDir, yDir } = getSubPixelSpacingAndXYDirections(
-    viewport,
+    viewport as PlanarViewport,
     this.configuration.subPixelResolution
   );
 
@@ -61,7 +61,7 @@ function activateClosedContourEdit(
 
   this.commonData = {
     annotation,
-    viewportIdsToRender,
+    viewportsToRender,
     spacing,
     xDir,
     yDir,
@@ -149,11 +149,11 @@ function mouseDragClosedContourEditCallback(
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
 
-  const { viewportIdsToRender, xDir, yDir, spacing } = this.commonData;
+  const { viewportsToRender, xDir, yDir, spacing } = this.commonData;
   const { editIndex, editCanvasPoints, startCrossingIndex, annotation } =
     this.editData;
 
-  this.createMemo(element, annotation);
+  if (!this.createMemo(element, annotation)) return;
 
   const lastCanvasPoint = editCanvasPoints[editCanvasPoints.length - 1];
   const lastWorldPoint = viewport.canvasToWorld(lastCanvasPoint);
@@ -214,7 +214,7 @@ function mouseDragClosedContourEditCallback(
     this.finishEditAndStartNewEdit(evt);
   }
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 }
 
 /**
@@ -226,7 +226,7 @@ function finishEditAndStartNewEdit(evt: EventTypes.InteractionEventType): void {
   const enabledElement = getEnabledElement(element);
   const { viewport, renderingEngine } = enabledElement;
 
-  const { annotation, viewportIdsToRender } = this.commonData;
+  const { annotation, viewportsToRender } = this.commonData;
   const { fusedCanvasPoints, editCanvasPoints } = this.editData;
 
   updateContourPolyline(
@@ -257,7 +257,7 @@ function finishEditAndStartNewEdit(evt: EventTypes.InteractionEventType): void {
     annotation,
   };
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 }
 
 /**
@@ -445,8 +445,7 @@ function completeClosedContourEdit(element: HTMLDivElement) {
   const enabledElement = getEnabledElement(element);
   const { viewport } = enabledElement;
 
-  const { annotation, viewportIdsToRender } = this.commonData;
-  this.doneEditMemo();
+  const { annotation, viewportsToRender } = this.commonData;
   const { fusedCanvasPoints, prevCanvasPoints } = this.editData;
 
   if (fusedCanvasPoints) {
@@ -488,9 +487,10 @@ function completeClosedContourEdit(element: HTMLDivElement) {
   this.editData = undefined;
   this.commonData = undefined;
 
-  triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+  triggerAnnotationRender(viewportsToRender);
 
   this.deactivateClosedContourEdit(element);
+  this.doneEditMemo();
 }
 
 /**

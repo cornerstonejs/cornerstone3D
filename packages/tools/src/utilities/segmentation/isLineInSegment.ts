@@ -1,12 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
-import { cache } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.segmentation.isLineInSegment'
-);
 /**
  * Determines if there is a point between point1 and point2 which is not
  * contained in the segmentation
@@ -87,31 +82,4 @@ function createIsInSegmentMetadata({
   };
 }
 
-/**
- * Creates a function that tests to see if the provided line segment, specified
- * in LPS space (as endpoints) is contained in the segment using a volume ID
- * @param segVolumeId - The ID of the segmentation volume
- * @param segmentIndex - The index of the segment to test for
- * @param containedSegmentIndices - Optional set of additional segment indices to consider as contained
- */
-function createIsInSegment(
-  segVolumeId: string,
-  segmentIndex: number,
-  containedSegmentIndices?: Set<number>
-) {
-  const vol = cache.getVolume(segVolumeId);
-  if (!vol) {
-    cs3dLogger.warn(`No volume found for ${segVolumeId}`);
-    return;
-  }
-
-  return createIsInSegmentMetadata({
-    dimensions: vol.dimensions,
-    imageData: vol.imageData,
-    voxelManager: vol.voxelManager as Types.IVoxelManager<number>,
-    segmentIndex,
-    containedSegmentIndices,
-  });
-}
-
-export { createIsInSegment, createIsInSegmentMetadata, isLineInSegment };
+export { createIsInSegmentMetadata, isLineInSegment };

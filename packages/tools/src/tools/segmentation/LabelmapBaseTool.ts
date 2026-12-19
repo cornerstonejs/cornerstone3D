@@ -1,47 +1,39 @@
-import {
-  getEnabledElement,
-  cache,
-  utilities as csUtils,
-  Enums,
-  eventTarget,
-  BaseVolumeViewport,
-} from '@cornerstonejs/core';
+import { segmentColor as getSegmentColor } from '../../display/colors';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { BaseTool } from '../base';
-import SegmentationRepresentations from '../../enums/SegmentationRepresentations';
+import {
+  advanceMask,
+  prepareMask,
+  type Prompts,
+} from '../../display/maskPreview';
+import { LabelmapDraft } from '../../display/draft';
+import { matchesStroke, strokeTarget } from './labelmapContourStroke';
+import { bindingForEdit } from '../../stateManagement/segmentation/labelmapModel';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getLockedSegmentIndices } from '../../stateManagement/segmentation/segmentLocking';
 
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
-import { getSegmentIndexColor } from '../../stateManagement/segmentation/config/segmentationColor';
+import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { getIrregularLabelmapFrames } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { StrategyCallbacks } from '../../enums';
+import { runEdit } from '../../display/runEdit';
+import { getPreview } from '../../display/interactions';
+import { getLabelmapReferenceVolume } from '../../utilities/segmentation/getReferenceVolumeForSegmentation';
+import { check } from '../../display/evaluation';
+import { getEntry, rejectChange } from '../../stateManagement/records';
 import * as LabelmapMemo from '../../utilities/segmentation/createLabelmapMemo';
-import {
-  getAllAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { allRecords } from '../../stateManagement/annotation/annotationIndex';
+import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
 import { filterAnnotationsForDisplay } from '../../utilities/planar';
 import { iterateContourFillVoxels } from './strategies/utils/contourVoxelSlab';
-import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
-import { fillInsideCircle } from './strategies';
 import type { LabelmapToolOperationData } from '../../types/LabelmapToolOperationData';
-import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import {
-  getOrCreateLabelmapVolume,
-  resolveLabelmapForSegment,
-} from '../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { resolveLabelmapForSegment } from '../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import type { Annotations } from '../../types';
-import type { ContourSegmentationAnnotation } from '../../types/ContourSegmentationAnnotation';
-import { getHiddenSegmentIndices } from '../../stateManagement/segmentation/config/segmentationVisibility';
-import { removeContourSegmentationAnnotation } from '../../utilities/contourSegmentation/removeContourSegmentationAnnotation';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
-import { resetElementCursor } from '../../cursors/elementCursor';
-
 const { asUnitNormal } = csUtils.voxelSlab;
 
 /**
@@ -52,7 +44,7 @@ export type PreviewData = {
   /**
    *  The preview data returned from the strategy
    */
-  preview: unknown;
+  preview: { draft?: LabelmapDraft; modified?: boolean };
   /** A timer id to allow cancelling the timer */
   timer?: number;
   /** The start time for the timer, to allow showing preview after a given length of time */
@@ -73,11 +65,12 @@ export type PreviewData = {
 type EditDataReturnType =
   | {
       volumeId: string;
-      referencedVolumeId: string;
+      referencedVolumeId?: string;
       segmentsLocked: number[];
     }
   | {
       imageId: string;
+      referencedVolumeId?: string;
       segmentsLocked: number[];
       override?: {
         voxelManager:
@@ -103,23 +96,11 @@ type ModifiedLabelmapToolOperationData = Omit<
  * Labelmap tool containing shared functionality for labelmap tools.
  */
 export default class LabelmapBaseTool extends BaseTool {
-  protected _editData: {
-    override: {
-      voxelManager: Types.IVoxelManager<number>;
-      imageData: vtkImageData;
-    };
-    segmentsLocked: number[]; //
-    imageId?: string; // stack labelmap
-    imageIds?: string[]; // stack labelmap
-    volumeId?: string; // volume labelmap
-    referencedVolumeId?: string;
-  } | null;
+  protected _editData: EditDataReturnType;
 
   protected centerSegmentIndexInfo: {
     segmentIndex: number;
     hasSegmentIndex: boolean;
-    hasPreviewIndex: boolean;
-    changedIndices: number[];
   };
 
   protected _hoverData?: {
@@ -128,164 +109,42 @@ export default class LabelmapBaseTool extends BaseTool {
     segmentationId: string;
     segmentIndex: number;
     segmentColor: [number, number, number, number];
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     centerCanvas?: Array<number>;
     viewport: Types.IViewport;
   };
 
-  public static previewData?: PreviewData = {
-    preview: null,
-    element: null,
-    timerStart: 0,
-    timer: null,
-    startPoint: [NaN, NaN],
-    isDrag: false,
-  };
+  // Timer and cursor belong to the tool. Draft contents belong to the read.
+  private pointerPreview?: PreviewData;
 
-  /**
-   * Whether a draw loop is currently in progress. Declared here so the shared
-   * touch-cancellation path can reason about it; the drawing tools narrow it.
-   */
-  protected isDrawing?: boolean;
-
-  /**
-   * In-progress draw state. Declared here only with the members the shared
-   * touch-cancellation path needs; the drawing tools narrow it to their own
-   * (richer) shape.
-   */
-  protected editData?: { viewportIdsToRender?: string[] } | null;
-
-  protected memoMap: Map<string, LabelmapMemo.LabelmapMemo>;
-  protected acceptedMemoIds: Map<
-    string,
-    { element: HTMLDivElement; segmentIndex: number }
+  protected memoMap: WeakMap<
+    Types.IVoxelManager<number>,
+    LabelmapMemo.LabelmapMemo
   >;
   protected memo: LabelmapMemo.LabelmapMemo;
 
   constructor(toolProps, defaultToolProps) {
     super(toolProps, defaultToolProps);
-    this.memoMap = new Map();
-    this.acceptedMemoIds = new Map();
+    this.memoMap = new WeakMap();
     this.centerSegmentIndexInfo = {
       segmentIndex: null,
       hasSegmentIndex: false,
-      hasPreviewIndex: false,
-      changedIndices: [],
     };
   }
 
-  /**
-   * Cancels an in-progress touch draw when the gesture turns out to be
-   * multi-finger (pinch zoom, multi-finger scroll). The rubber band of the
-   * scissors tools lives only in `editData` and is never written to the
-   * annotation state, so tearing the draw loop down and re-rendering makes it
-   * disappear without applying anything to the labelmap.
-   *
-   * Tools whose stroke has already written voxels (BrushTool) need to roll
-   * those writes back as well and therefore override this.
-   */
-  protected _cancelTouchDraw(element: HTMLDivElement): void {
-    if (!this.isDrawing) {
-      return;
-    }
-
-    const viewportIdsToRender = this.editData?.viewportIdsToRender;
-
-    // Declared on the subclasses (BrushTool declares it `private`, so it
-    // cannot be widened to `protected` on this class).
-    (
-      this as unknown as { _deactivateDraw: (element: HTMLDivElement) => void }
-    )._deactivateDraw(element);
-
-    resetElementCursor(element);
-    this.editData = null;
-    this.isDrawing = false;
-
-    if (viewportIdsToRender) {
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-    }
-  }
-
-  protected _historyRedoHandler(evt) {
-    const { id, operationType } = evt.detail;
-
-    // Skip if not a labelmap operation
-    if (operationType !== 'labelmap') {
-      return;
-    }
-
-    if (this.acceptedMemoIds.has(id)) {
-      // Note: this is very important to null here, since the undo might happen while
-      // the viewport is not active OR through some UI, so the cursor might not be
-      // on the element so we need to null out the hover data so that it get
-      // recalculated again based on the current element (that we stored previously)
-      this._hoverData = null;
-
-      const memoData = this.acceptedMemoIds.get(id);
-
-      const element = memoData?.element;
-      const operationData = this.getOperationData(element);
-      if (!operationData) {
-        return;
-      }
-
-      operationData.segmentIndex = memoData?.segmentIndex;
-
-      if (element) {
-        this.applyActiveStrategyCallback(
-          getEnabledElement(element),
-          operationData,
-          StrategyCallbacks.AcceptPreview
-        );
-      }
-    }
-
-    // Mark the preview as a drag to prevent additional processing
-    this._previewData.isDrag = true;
-  }
-
-  // Gets a shared preview data
   protected get _previewData() {
-    return LabelmapBaseTool.previewData;
+    return (this.pointerPreview ??= {
+      preview: null,
+      element: null,
+      timerStart: 0,
+      timer: null,
+      startPoint: [NaN, NaN],
+      isDrag: false,
+    });
   }
 
-  /**
-   * Stores the result of a strategy as the shared preview, but only when the
-   * strategy actually set a preview up.
-   *
-   * `BrushStrategy.fill` returns its initialized data for every stroke, with a
-   * preview or without one, so the raw result cannot go into `previewData.preview`
-   * directly. `modified` is the field that says a preview segment index went onto
-   * the labelmap: the `preview` composition sets `modified` to true only when both
-   * `previewSegmentIndex` and `segmentIndex` are present. `addPreview` uses the
-   * same test.
-   *
-   * Keeping `previewData.preview` truthful is what lets every labelmap tool share
-   * one preview: any tool can then reject the preview that any other tool created.
-   */
   protected _setPreview(results) {
     this._previewData.preview = results?.modified ? results : null;
-  }
-
-  /**
-   * Checks if the tool has a preview data associated.
-   * @returns True if the tool has preview data, false otherwise.
-   */
-  public hasPreviewData() {
-    return !!this._previewData.preview;
-  }
-
-  /**
-   * Checks if the tool should resolve preview requests.
-   * This is used to determine if the tool is in a state where it can handle
-   * preview requests.
-   * @returns True if the tool should resolve preview requests, false otherwise.
-   */
-  public shouldResolvePreviewRequests() {
-    return (
-      (this.mode === 'Active' || this.mode === 'Enabled') &&
-      this.hasPreviewData()
-    );
   }
 
   /**
@@ -293,7 +152,7 @@ export default class LabelmapBaseTool extends BaseTool {
    * labelmap rather than the initial state.
    */
   public createMemo(segmentationId: string, segmentationVoxelManager) {
-    const voxelManagerId = segmentationVoxelManager.id;
+    const voxelManagerId = segmentationVoxelManager;
 
     if (
       this.memo &&
@@ -312,7 +171,7 @@ export default class LabelmapBaseTool extends BaseTool {
       this.memoMap.set(voxelManagerId, memo);
     } else {
       // If the memo was previously committed, we need a fresh one
-      if (memo.redoVoxelManager) {
+      if (memo.redoVoxelManager || ('committed' in memo && memo.committed)) {
         memo = LabelmapMemo.createLabelmapMemo(
           segmentationId,
           segmentationVoxelManager
@@ -325,110 +184,45 @@ export default class LabelmapBaseTool extends BaseTool {
     return memo;
   }
 
-  protected createEditData(element): EditDataReturnType {
-    const enabledElement = getEnabledElement(element);
-    const { viewport } = enabledElement;
-
-    const activeSegmentation = getActiveSegmentation(viewport.id);
-    if (!activeSegmentation) {
-      return null;
+  /** Preflight on pointer down only. Hover and cursor probes stay silent. */
+  protected getPaintTarget(viewport: Types.IViewport) {
+    const active = this.getActiveSegmentationData(viewport);
+    const target = active && {
+      segmentationId: active.segmentationId,
+      segmentIndex: active.segmentIndex,
+    };
+    const decision = check(viewport, 'paint', target);
+    if ('reason' in decision) {
+      rejectChange(decision.reason, target, viewport);
+      return;
     }
-
-    const { segmentationId } = activeSegmentation;
-
-    const segmentsLocked = getLockedSegmentIndices(segmentationId);
-
-    const { representationData } = getSegmentation(segmentationId);
-
-    const editData = this.getEditData({
-      viewport,
-      representationData,
-      segmentsLocked,
-      segmentationId,
-    });
-
-    return editData;
+    return target;
   }
 
-  protected getEditData({
-    viewport,
-    representationData,
-    segmentsLocked,
-    segmentationId,
-  }): EditDataReturnType {
-    const viewportRenderMode = getViewportLabelmapRenderMode(viewport);
+  protected createEditData(element: HTMLDivElement): EditDataReturnType {
+    const { viewport } = getEnabledElement(element);
+    const active = getActiveSegmentation(viewport);
+    if (!active) return;
+    const { segmentationId } = active;
+    const segmentsLocked = getLockedSegmentIndices(segmentationId);
     const activeSegmentIndex = getActiveSegmentIndex(segmentationId);
-    const segmentation = getSegmentation(segmentationId);
-    const layerForEdit = activeSegmentIndex
-      ? resolveLabelmapForSegment(segmentation, activeSegmentIndex)
-      : undefined;
-
-    if (
-      viewportRenderMode === 'volume' ||
-      viewport instanceof BaseVolumeViewport
-    ) {
-      const segmentationVolume = layerForEdit
-        ? getOrCreateLabelmapVolume(layerForEdit)
-        : undefined;
-      const volumeId = layerForEdit?.volumeId ?? segmentationVolume?.volumeId;
-
-      if (!segmentationVolume || !volumeId) {
-        return;
-      }
-
-      const actors = viewport.getActors();
-
-      // we used to take the first actor here but we should take the one that is
-      // probably the same size as the segmentation volume
-      const volumes = actors
-        .filter((actorEntry) => actorEntry.referencedId)
-        .map((actorEntry) => cache.getVolume(actorEntry.referencedId))
-        .filter((volume): volume is Types.IImageVolume => !!volume);
-
-      const referencedVolumeIdToThreshold =
-        volumes.find((volume) =>
-          csUtils.isEqual(volume.dimensions, segmentationVolume.dimensions)
-        )?.volumeId || volumes[0]?.volumeId;
-
-      return {
-        volumeId,
-        referencedVolumeId:
-          this.configuration.threshold?.volumeId ??
-          layerForEdit?.referencedVolumeId ??
-          segmentationVolume.referencedVolumeId ??
-          referencedVolumeIdToThreshold,
-        segmentsLocked,
-      };
-    }
-
-    if (viewportRenderMode === 'image') {
-      const segmentationImageId = getCurrentLabelmapImageIdForViewport(
-        viewport.id,
-        segmentationId
-      );
-
-      if (!segmentationImageId) {
-        // if there is no stack segmentation slice for the current image
-        // we should not allow the user to perform any operation
-        return;
-      }
-
-      return {
-        imageId: segmentationImageId,
-        segmentsLocked,
-      };
-    }
-
-    const event = new CustomEvent(Enums.Events.ERROR_EVENT, {
-      detail: {
-        type: 'Segmentation',
-        message: 'Cannot perform brush operation on the selected viewport',
-      },
-      cancelable: true,
-    });
-    eventTarget.dispatchEvent(event);
-
-    return null;
+    const layer =
+      activeSegmentIndex &&
+      resolveLabelmapForSegment(active, activeSegmentIndex);
+    const grid = layer && resolveLabelmapGrid(active, layer, viewport);
+    if (!grid) return;
+    // A frame of a volume over irregular images reads its own image. The
+    // reconstruction would sample a neighboring image near a gap.
+    const framed = !grid.volume && getIrregularLabelmapFrames(layer);
+    const referencedVolumeId =
+      this.configuration.threshold?.volumeId ??
+      (framed
+        ? undefined
+        : (getLabelmapReferenceVolume(viewport, active, layer)?.volumeId ??
+          grid.volume?.referencedVolumeId));
+    return grid.volume
+      ? { volumeId: grid.volume.volumeId, referencedVolumeId, segmentsLocked }
+      : { imageId: grid.imageId, referencedVolumeId, segmentsLocked };
   }
 
   protected createHoverData(element, centerCanvas?) {
@@ -442,7 +236,7 @@ export default class LabelmapBaseTool extends BaseTool {
       return;
     }
 
-    const viewportIdsToRender = [viewport.id];
+    const viewportsToRender = [viewport];
 
     const activeSegmentationData = this.getActiveSegmentationData(viewport);
 
@@ -473,13 +267,13 @@ export default class LabelmapBaseTool extends BaseTool {
       viewport,
       segmentationId,
       segmentColor,
-      viewportIdsToRender,
+      viewportsToRender,
     };
   }
 
   protected getActiveSegmentationData(viewport) {
     const viewportId = viewport.id;
-    const activeRepresentation = getActiveSegmentation(viewportId);
+    const activeRepresentation = getActiveSegmentation(viewport);
 
     if (!activeRepresentation) {
       return;
@@ -492,8 +286,8 @@ export default class LabelmapBaseTool extends BaseTool {
       return;
     }
 
-    const segmentColor = getSegmentIndexColor(
-      viewportId,
+    const segmentColor = getSegmentColor(
+      viewport,
       segmentationId,
       segmentIndex
     );
@@ -506,7 +300,8 @@ export default class LabelmapBaseTool extends BaseTool {
   }
 
   protected getOperationData(
-    element?
+    element?,
+    silent = false
   ): ModifiedLabelmapToolOperationData | undefined {
     const editData = this._editData || this.createEditData(element);
     const hoverData = this._hoverData || this.createHoverData(element);
@@ -528,8 +323,8 @@ export default class LabelmapBaseTool extends BaseTool {
       return;
     }
 
-    const segmentColor = getSegmentIndexColor(
-      viewport.id,
+    const segmentColor = getSegmentColor(
+      viewport,
       segmentationId,
       segmentIndex
     );
@@ -538,11 +333,20 @@ export default class LabelmapBaseTool extends BaseTool {
       return;
     }
 
-    let previewColor = null,
-      previewSegmentIndex = null;
-    if (this.configuration.preview?.enabled) {
+    const target = { segmentationId, segmentIndex };
+    if (segmentIndex > 0) {
+      const decision = check(viewport, 'paint', target);
+      if ('reason' in decision) {
+        if (!silent) rejectChange(decision.reason, target, viewport);
+        return;
+      }
+    }
+    // A pending mask is shared by eligible panes, but a normal brush always
+    // commits its own stroke independently of that pending work.
+    const previewEnabled = !!this.configuration.preview?.enabled;
+    let previewColor = null;
+    if (previewEnabled) {
       previewColor = configColor || lightenColor(...segmentColor);
-      previewSegmentIndex = 255;
     }
 
     const operationData = {
@@ -550,7 +354,7 @@ export default class LabelmapBaseTool extends BaseTool {
       points,
       segmentIndex,
       viewPlaneNormal,
-      previewOnHover: !this._previewData.isDrag,
+      previewOnHover: false,
       toolGroupId: this.toolGroupId,
       segmentationId,
       viewUp,
@@ -559,11 +363,54 @@ export default class LabelmapBaseTool extends BaseTool {
       configuration: this.configuration,
       // Provide the preview information so that data can be used directly
       previewColor,
-      previewSegmentIndex,
+      previewEnabled,
       createMemo: this.createMemo.bind(this),
       hoverData: this._hoverData,
     };
     return operationData;
+  }
+
+  /** @internal Group the mask and the cursor move in one action. */
+  public advanceMask = advanceMask;
+
+  /** @internal The AI add-on supplies the input and a sparse foreground.
+   * It never takes ownership of the brush cursor or the labelmap buffer. */
+  public prepareMask(
+    viewport: Types.IViewport,
+    prompts?: Prompts,
+    retry?: () => void
+  ) {
+    return prepareMask(
+      viewport,
+      () => this.addPreview(viewport.element),
+      prompts,
+      retry
+    );
+  }
+
+  /** Keep a decoder or worker result on the segment where it started. */
+  public runPreview<T>(
+    viewport: Types.IViewport,
+    compute: (signal: AbortSignal) => Promise<T>,
+    apply: (result: T) => void,
+    promptTarget?: { segmentationId: string; segmentIndex: number }
+  ): Promise<boolean> {
+    if (promptTarget)
+      return runEdit(viewport, promptTarget, 'paint', compute, apply);
+    const segmentationId = getActiveSegmentation(viewport)?.segmentationId;
+    const segmentIndex =
+      segmentationId && getActiveSegmentIndex(segmentationId);
+    if (!segmentIndex) return Promise.resolve(false);
+    return runEdit(
+      viewport,
+      { segmentationId, segmentIndex },
+      'paint',
+      compute,
+      apply,
+      () =>
+        getActiveSegmentation(viewport)?.segmentationId === segmentationId &&
+        getActiveSegmentIndex(segmentationId) === segmentIndex
+    );
   }
 
   /**
@@ -602,88 +449,31 @@ export default class LabelmapBaseTool extends BaseTool {
   }
 
   /**
-   * Cancels any preview view being shown, resetting any segments being shown.
+   * Reject the selected segmentation's preview in this phase. Undo reopens
+   * a published result. Stored mask pixels stay unchanged.
    */
   public rejectPreview(element = this._previewData.element) {
-    if (!element) {
-      return;
-    }
-    this.doneEditMemo();
-    const enabledElement = getEnabledElement(element);
-    const operationData = this.getOperationData(element);
-
-    if (!enabledElement || !operationData) {
-      return;
-    }
-
-    // A reject only has work to do when a preview exists. `previewData` is shared by
-    // every labelmap tool on purpose, so any tool can reject the preview that any other
-    // tool created, but the element alone says only that some tool has painted. Every
-    // paint path stores its result through `_setPreview`, so `preview` is set when, and
-    // only when, preview voxels are on the labelmap. See `BrushTool.rejectPreview` for
-    // what running the strategy without a preview costs.
-    if (this._previewData.preview) {
-      this.applyActiveStrategyCallback(
-        enabledElement,
-        operationData,
-        StrategyCallbacks.RejectPreview
-      );
-    }
-
-    // Make sure to fully reset all preview related data
+    if (!element) return false;
+    const viewport = getEnabledElement(element)?.viewport;
+    if (!viewport) return false;
+    const rejected = getPreview(viewport)?.reject() ?? false;
     this._previewData.preview = null;
     this._previewData.isDrag = false;
+    return rejected;
   }
 
-  /**
-   * Accepts a preview, marking it as the active segment.
-   */
   public acceptPreview(element = this._previewData.element) {
-    if (!element) {
-      return;
+    if (!element) return false;
+    const viewport = getEnabledElement(element)?.viewport;
+    if (!viewport) return false;
+    const accepted = getPreview(viewport)?.accept() ?? false;
+    if (accepted || !getPreview(viewport)) {
+      this._previewData.preview = null;
+      this._previewData.isDrag = false;
     }
-
-    const operationData = this.getOperationData(element);
-    if (!operationData) {
-      return;
-    }
-
-    // Track the memo ID if it was from an acceptPreview operation
-    if (this.memo && this.memo.id) {
-      // Store the element and current segment index
-
-      this.acceptedMemoIds.set(this.memo.id, {
-        element,
-        segmentIndex: operationData.segmentIndex,
-      });
-    }
-
-    const enabledElement = getEnabledElement(element);
-
-    this.applyActiveStrategyCallback(
-      enabledElement,
-      operationData,
-      StrategyCallbacks.AcceptPreview
-    );
-
-    // perform the commit after we accept the preview so that
-    // we choose the correct timestamp with the confirmed segment index
-    this.doneEditMemo();
-    this._previewData.preview = null;
-    this._previewData.isDrag = false;
+    return accepted;
   }
 
-  /**
-   * This function converts contours on this view into labelmap data, using the
-   * handle[0] state
-   *
-   * @param viewport - The viewport containing the contours to be converted.
-   * @param options - Optional configuration settings.
-   * @param options.removeContours - Whether to remove the original contours from the view after conversion. Defaults to `true`.
-   * @param options.annotationFilter - A callback function to filter the annotations that should be converted.
-   * @returns void
-
-   */
   public static viewportContoursToLabelmap(
     viewport: Types.IViewport,
     options?: {
@@ -693,55 +483,39 @@ export default class LabelmapBaseTool extends BaseTool {
     }
   ) {
     const removeContours = options?.removeContours ?? true;
-    const annotations = getAllAnnotations();
-    const polylineAnnotations = annotations.filter(
-      (annotation) => annotation.data.contour?.polyline?.length
-    );
-    const contourAnnotations = options?.annotationFilter
-      ? options.annotationFilter(polylineAnnotations)
-      : polylineAnnotations;
-    if (!contourAnnotations.length) {
-      return;
-    }
-    const viewAnnotations = filterAnnotationsForDisplay(
+    const target = strokeTarget(viewport);
+    if (!target) return false;
+    const { segmentationId, segmentIndex } = target;
+    const candidates = filterAnnotationsForDisplay(
       viewport,
-      contourAnnotations
+      allRecords().filter(
+        (item) =>
+          item.data.contour?.polyline?.length >= 3 &&
+          (getEntry({ annotationUID: item.annotationUID }) ||
+            matchesStroke(item, viewport))
+      )
     );
-    if (!viewAnnotations?.length) {
-      return;
+    const selected = options?.annotationFilter?.(candidates) ?? candidates;
+    const viewAnnotations = candidates.filter((item) =>
+      selected.includes(item)
+    );
+    if (!viewAnnotations.length) return false;
+
+    // A consuming fill must be allowed to remove all of its sources.
+    for (const { annotationUID } of viewAnnotations) {
+      if (!removeContours || !getEntry({ annotationUID })) continue;
+      const result = check(viewport, 'delete', { annotationUID });
+      if ('reason' in result)
+        return rejectChange(result.reason, { annotationUID }, viewport);
     }
 
-    const brushInstance = new LabelmapBaseTool(
-      {},
-      {
-        configuration: {
-          strategies: {
-            FILL_INSIDE_CIRCLE: fillInsideCircle,
-          },
-          activeStrategy: 'FILL_INSIDE_CIRCLE',
-        },
-      }
-    );
-    const preview = brushInstance.addPreview(viewport.element);
-
-    // Use type assertion for the preview object
-    const { memo, segmentationId } = preview as {
-      memo: LabelmapMemo.LabelmapMemo;
-      segmentationId: string;
-    };
-    const previewVoxels = memo?.voxelManager;
-    const segmentationVoxels =
-      previewVoxels.sourceVoxelManager || previewVoxels;
-
-    // Create an undo history for the operation
-    // Iterate through the canvas space in canvas index coordinates
-    const imageData = viewport
-      .getDefaultActor()
-      .actor.getMapper()
-      .getInputData();
-
-    // The geometry that the voxel slab iterator walks. The labelmap is derived
-    // from this image data, so the two share every index.
+    const mask = getSegmentation(segmentationId);
+    const layer = resolveLabelmapForSegment(mask, segmentIndex);
+    if (!layer) return false;
+    const resolved = resolveLabelmapGrid(mask, layer, viewport);
+    // As the brush does: this pane cannot establish the destination frame.
+    if (!resolved) return rejectChange('representation', target, viewport);
+    const { imageData, voxelManager: pixels } = resolved;
     const volume = {
       dimensions: imageData.getDimensions(),
       direction: imageData.getDirection(),
@@ -749,150 +523,93 @@ export default class LabelmapBaseTool extends BaseTool {
       origin: imageData.getOrigin(),
     };
 
-    const isSegmentEditable = createSegmentEditableLookup(
-      viewport.id,
-      segmentationId
-    );
-
+    // Values in a private layer can differ from public segment indices.
+    const editable = new Map<number, boolean>();
+    const canPaint = (index: number) => {
+      if (!index) return true;
+      if (!editable.has(index)) {
+        editable.set(
+          index,
+          check(viewport, 'paint', { segmentationId, segmentIndex: index })
+            .allowed
+        );
+      }
+      return editable.get(index);
+    };
+    const batches = new Map<number, Map<number, number>>();
+    const camera = getViewportICamera(viewport);
     for (const annotation of viewAnnotations) {
       const { polyline } = annotation.data.contour;
-      const camera = viewport.getCamera();
       const viewPlaneNormal = asUnitNormal(
         annotation.metadata?.viewPlaneNormal ?? camera.viewPlaneNormal
       );
+      const valueAt = (point: Types.Point3) => {
+        const ijk = imageData
+          .worldToIndex(point)
+          .map(Math.round) as Types.Point3;
+        if (ijk.some((v, axis) => v < 0 || v >= pixels.dimensions[axis]))
+          return 0;
+        return pixels.getAtIJKPoint(ijk) ?? 0;
+      };
+      const start = valueAt(options?.strokeStartPoint ?? polyline[0]);
+      const crosses = polyline.some((point) => valueAt(point) !== start);
+      // Crossing a border extends the region the stroke started in.
+      // Enclosing a uniform area toggles it.
+      const from = layer.labelToSegmentIndex?.[start] ?? start;
+      const paint = crosses ? !!start : !start;
+      const index = paint && start && canPaint(from) ? from : segmentIndex;
+      const value = paint
+        ? (bindingForEdit(mask, index)?.labelValue ?? index)
+        : 0;
+      let changes = batches.get(index);
+      if (!changes) batches.set(index, (changes = new Map()));
 
-      const activeIndex = getActiveSegmentIndex(segmentationId);
-      // The point that the caller gives comes first. `polyline[0]` is not the
-      // point where the user starts the stroke, because a boolean operation
-      // rebuilds the contour and chooses its own first point, and
-      // `updateContourPolyline` can reverse the order of the points. The
-      // start point decides between the add and the remove below, so a caller
-      // that knows the point of the user must give that point.
-      const startPoint =
-        options?.strokeStartPoint ||
-        annotation.data.handles?.[0] ||
-        polyline[0];
-      const startIndex = imageData.worldToIndex(startPoint).map(Math.round);
-      const startValue = segmentationVoxels.getAtIJKPoint(startIndex) || 0;
-      let hasZeroIndex = false;
-      let hasPositiveIndex = false;
-      for (const polyPoint of polyline) {
-        const polyIndex = imageData.worldToIndex(polyPoint).map(Math.round);
-        const polyValue = segmentationVoxels.getAtIJKPoint(polyIndex);
-        if (polyValue === startValue) {
-          hasZeroIndex = true;
-        } else if (polyValue >= 0) {
-          hasPositiveIndex = true;
-        }
-      }
-      const hasBoth = hasZeroIndex && hasPositiveIndex;
-      let segmentIndex = hasBoth
-        ? startValue
-        : startValue === 0
-          ? activeIndex
-          : 0;
-
-      // Fall back to the active segment, then drop the annotation.
-      if (!isSegmentEditable(segmentIndex)) {
-        segmentIndex = activeIndex;
-      }
-
-      if (!isSegmentEditable(segmentIndex)) {
-        if (removeContours) {
-          removeContourAnnotation(annotation);
-        }
-        continue;
-      }
-
-      // Fill the outline the way a brush of the same shape fills it. See
-      // `iterateContourFillVoxels` for the shape and the depth rule.
       for (const ijk of iterateContourFillVoxels({
         volume,
+        holes: annotation.data.contour.holes?.map((h) => h.polyline),
         polyline,
         viewPlaneNormal,
         imageData,
       })) {
-        const currentSegmentIndex = segmentationVoxels.getAtIJK(
-          ijk[0],
-          ijk[1],
-          ijk[2]
-        );
-        if (!isSegmentEditable(currentSegmentIndex)) {
-          continue;
+        const at = pixels.toIndex(ijk);
+        const previous = pixels.getAtIndex(at);
+        if (
+          previous !== value &&
+          canPaint(layer.labelToSegmentIndex?.[previous] ?? previous)
+        ) {
+          changes.set(at, value);
         }
-        previewVoxels.setAtIJK(ijk[0], ijk[1], ijk[2], segmentIndex);
-      }
-
-      if (removeContours) {
-        removeContourAnnotation(annotation);
       }
     }
 
-    const slices = previewVoxels.getArrayOfModifiedSlices();
-    triggerSegmentationDataModified(segmentationId, slices);
-    brushInstance.doneEditMemo();
-  }
-}
-
-const SEGMENT_UNKNOWN = 0;
-const SEGMENT_EDITABLE = 1;
-const SEGMENT_BLOCKED = 2;
-
-/**
- * Returns a lookup that tells the fill loop if it can write over a segment
- * index. A locked segment and a hidden segment both reject the write.
- *
- * The state is read once per segment index and cached in one Uint8Array that
- * the iteration fills and grows.
- */
-function createSegmentEditableLookup(
-  viewportId: string,
-  segmentationId: string
-): (segmentIndex: number) => boolean {
-  const segments = getSegmentation(segmentationId)?.segments;
-  const hiddenSegmentIndices = getHiddenSegmentIndices(viewportId, {
-    segmentationId,
-    type: SegmentationRepresentations.Labelmap,
-  });
-
-  let cache = new Uint8Array(64);
-
-  return function isSegmentEditable(segmentIndex: number): boolean {
-    if (!(segmentIndex > 0)) {
-      return true;
+    const history = csUtils.HistoryMemo.DefaultHistoryMemo;
+    history.startGroupRecording();
+    try {
+      let changed = false;
+      for (const [index, changes] of batches) {
+        if (
+          changes.size &&
+          LabelmapDraft.commit(
+            {
+              viewport,
+              pixels,
+              target: { segmentationId, segmentIndex: index },
+              imageId: resolved.volume ? undefined : resolved.imageId,
+              volumeId: resolved.volume?.volumeId,
+            },
+            changes
+          )
+        )
+          changed = true;
+      }
+      if (changed && removeContours) {
+        for (const item of viewAnnotations)
+          removeAnnotation(item.annotationUID, { recordHistory: true });
+      }
+      return changed;
+    } finally {
+      history.endGroupRecording();
     }
-
-    if (segmentIndex >= cache.length) {
-      const grown = new Uint8Array(
-        Math.max(segmentIndex + 1, cache.length * 2)
-      );
-      grown.set(cache);
-      cache = grown;
-    }
-
-    const cached = cache[segmentIndex];
-    if (cached !== SEGMENT_UNKNOWN) {
-      return cached === SEGMENT_EDITABLE;
-    }
-
-    // An undeclared labelmap value has no entry, and so no lock.
-    const isEditable =
-      segments?.[segmentIndex]?.locked !== true &&
-      !hiddenSegmentIndices.has(segmentIndex);
-
-    cache[segmentIndex] = isEditable ? SEGMENT_EDITABLE : SEGMENT_BLOCKED;
-    return isEditable;
-  };
-}
-
-/** Removes a consumed contour from the annotation state and from annotationUIDsMap. */
-function removeContourAnnotation(annotation): void {
-  removeAnnotation(annotation.annotationUID);
-
-  if ((annotation as ContourSegmentationAnnotation).data?.segmentation) {
-    removeContourSegmentationAnnotation(
-      annotation as ContourSegmentationAnnotation
-    );
   }
 }
 

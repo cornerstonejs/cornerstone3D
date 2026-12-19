@@ -1,22 +1,23 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
   getRenderingEngine,
-  cache,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setPetTransferFunctionForVolumeActor,
-  setCtTransferFunctionForVolumeActor,
   addDropdownToToolbar,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 const {
@@ -53,7 +54,7 @@ const FirstStudyID = `1.3.6.1.4.1.14519.5.2.1.7009.2403.871108593056125491804754
 // const ThirdStudyID = `1.3.6.1.4.1.9328.50.17.15423521354819720574322014551955370036`;
 
 // Common configuration
-let renderingEngine;
+let renderingEngine: RenderingEngine;
 const wadoRsRoot = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
 const renderingEngineId = 'myRenderingEngine';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
@@ -65,6 +66,14 @@ const volumeIds = {
   study1: {
     ct: `${volumeLoaderScheme}:CT_VOLUME_STUDY1`,
     pt: `${volumeLoaderScheme}:PT_VOLUME_STUDY1`,
+  },
+};
+
+/** The display set ids of each study. */
+const displaySetIds = {
+  study1: {
+    ct: 'tmtv:study1:ct',
+    pt: 'tmtv:study1:pt',
   },
 };
 
@@ -160,7 +169,7 @@ const viewportColors = {};
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Multi-Monitor PET-CT',
-  'Three studies displayed with PET-CT fusion layout, each with separate tool groups but shared rendering engine'
+  'Three studies displayed with PET-CT fusion layout, each with separate tool groups but shared rendering engine. Mouse: left button the tool of the dropdown, shift + left window level, middle pan, right zoom, wheel scroll.'
 );
 
 const optionsValues = [
@@ -176,29 +185,26 @@ const optionsValues = [
 
 addButtonToToolbar({
   title: 'Run Segmentation',
-  onClick: () => {
+  onClick: async () => {
     const annotations = cornerstoneTools.annotation.state.getAllAnnotations();
-    const labelmapVolume = cache.getVolume(segmentationId);
-    console.debug(annotations);
-    annotations.map((annotation, i) => {
-      // @ts-ignore
-      const pointsInVolume = annotation.data.cachedStats.pointsInVolume;
-      for (let i = 0; i < pointsInVolume.length; i++) {
-        for (let j = 0; j < pointsInVolume[i].length; j++) {
-          if (pointsInVolume[i][j].value > 2) {
-            labelmapVolume.voxelManager.setAtIndex(
-              pointsInVolume[i][j].index,
-              1
-            );
+    await segmentation.editSegmentMask(
+      { segmentationId, segmentIndex: 1 },
+      ({ mask }) => {
+        for (const { metadata, data } of annotations) {
+          // Cached indices address only the grid on which the ROI was measured.
+          if (metadata.volumeId !== volumeIds.study1.pt) continue;
+          const slices = data.cachedStats?.pointsInVolume;
+          if (!Array.isArray(slices)) continue;
+          for (const slice of slices) {
+            for (const { value, index } of slice) {
+              if (value > 2) mask[index] = 1;
+            }
           }
         }
-      }
-    });
-
-    cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      labelmapVolume.volumeId
+        return mask;
+      },
+      { recordHistory: true }
     );
-    labelmapVolume.modified();
   },
 });
 
@@ -218,6 +224,14 @@ addDropdownToToolbar({
         const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
 
         toolGroup.setToolDisabled(WindowLevelTool.toolName);
+        toolGroup.setToolActive(WindowLevelTool.toolName, {
+          bindings: [
+            {
+              mouseButton: MouseBindings.Primary,
+              modifierKey: KeyboardBindings.Shift,
+            },
+          ],
+        });
         toolGroup.setToolDisabled(CrosshairsTool.toolName);
         toolGroup.setToolPassive(CircleROITool.toolName);
         toolGroup.setToolPassive(RectangleROITool.toolName);
@@ -235,7 +249,7 @@ const resizeObserver = new ResizeObserver(() => {
   renderingEngine = getRenderingEngine(renderingEngineId);
 
   if (renderingEngine) {
-    renderingEngine.resize(true, false);
+    renderingEngine.resize(true);
   }
 });
 
@@ -424,12 +438,7 @@ function setUpToolGroupsForStudy(studyKey) {
   // Set active tools
   [ctToolGroup, ptToolGroup, fusionToolGroup].forEach((toolGroup) => {
     toolGroup.setToolActive(ZoomTool.toolName, {
-      bindings: [
-        {
-          mouseButton: MouseBindings.Auxiliary,
-          modifierKey: KeyboardBindings.Shift,
-        },
-      ],
+      bindings: [{ mouseButton: MouseBindings.Secondary }],
     });
     toolGroup.setToolActive(PanTool.toolName, {
       bindings: [{ mouseButton: MouseBindings.Auxiliary }],
@@ -438,7 +447,12 @@ function setUpToolGroupsForStudy(studyKey) {
       bindings: [{ mouseButton: MouseBindings.Primary }],
     });
     toolGroup.setToolActive(WindowLevelTool.toolName, {
-      bindings: [{ mouseButton: MouseBindings.Secondary }],
+      bindings: [
+        {
+          mouseButton: MouseBindings.Primary,
+          modifierKey: KeyboardBindings.Shift,
+        },
+      ],
     });
     toolGroup.setToolActive(StackScrollTool.toolName, {
       bindings: [{ mouseButton: MouseBindings.Wheel }],
@@ -552,43 +566,61 @@ function setUpSynchronizersForStudy(studyKey) {
   });
 }
 
-// Initialize camera synchronization
-function initCameraSynchronization(sViewport, tViewport) {
-  const camera = sViewport.getCamera();
-  tViewport.setCamera(camera);
+/**
+ * Puts the target viewport at the position of the source viewport along the
+ * normal: the target volume takes the point at the centre of the source and
+ * draws its slice nearest to it, as the camera position synchronizer moves
+ * the panes of its group, so a target of coarse slices does not move the
+ * panes of fine slices to the centre of its own slice. The synchronizer gives
+ * the panes of its group one parallel scale and one world point at the
+ * centre of the canvas, also to a pane that joins the group at its mount, and
+ * moves no pane along its normal for a zoom, a pan or a resize; the slice
+ * that a pane opens on is the application's to choose.
+ */
+function initCameraSynchronization(
+  sViewport: PlanarViewport,
+  tViewport: PlanarViewport
+) {
+  const point = sViewport.getResolvedView()?.toICamera().focalPoint;
+
+  if (point) {
+    tViewport.setViewState({
+      slice: { kind: 'volumePoint', sliceWorldPoint: point },
+    });
+  }
 }
 
 // Initialize camera sync for a study
 function initializeCameraSyncForStudy(studyKey) {
   const studyViewportIds = viewportIds[studyKey];
 
-  const axialCtViewport = renderingEngine.getViewport(
+  const axialCtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.CT.AXIAL
   );
-  const sagittalCtViewport = renderingEngine.getViewport(
+  const sagittalCtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.CT.SAGITTAL
   );
-  const coronalCtViewport = renderingEngine.getViewport(
+  const coronalCtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.CT.CORONAL
   );
 
-  const axialPtViewport = renderingEngine.getViewport(
+  const axialPtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.PT.AXIAL
   );
-  const sagittalPtViewport = renderingEngine.getViewport(
+  const sagittalPtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.PT.SAGITTAL
   );
-  const coronalPtViewport = renderingEngine.getViewport(
+  const coronalPtViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.PT.CORONAL
   );
 
-  const axialFusionViewport = renderingEngine.getViewport(
+  const axialFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.FUSION.AXIAL
   );
-  const sagittalFusionViewport = renderingEngine.getViewport(
+  const sagittalFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.FUSION.SAGITTAL
   );
-  const coronalFusionViewport = renderingEngine.getViewport(
+  const coronalFusionViewport = renderingEngine.getViewport<PlanarViewport>(
     studyViewportIds.FUSION.CORONAL
   );
 
@@ -629,7 +661,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
   const viewportInputArray = [
     {
       viewportId: studyViewportIds.CT.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_1_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -637,7 +669,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.CT.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_1_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -645,7 +677,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.CT.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_1_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -653,7 +685,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PT.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_2_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -662,7 +694,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PT.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_2_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -671,7 +703,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PT.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_2_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -680,7 +712,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.FUSION.AXIAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_3_1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -688,7 +720,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.FUSION.SAGITTAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_3_2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -696,7 +728,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.FUSION.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_3_3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -704,7 +736,7 @@ function createViewportInputArrayForStudy(config, studyIndex) {
     },
     {
       viewportId: studyViewportIds.PETMIP.CORONAL,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: studyElements.element_mip,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -716,19 +748,40 @@ function createViewportInputArrayForStudy(config, studyIndex) {
   return viewportInputArray;
 }
 
+/**
+ * Shows display sets in each of the viewports, the first as the source, and
+ * sets the presentation of each.
+ */
+async function showDisplaySets(
+  entries: Array<{ displaySetId: string; presentation: object }>,
+  targetViewportIds: string[]
+) {
+  await Promise.all(
+    targetViewportIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets(
+        ...entries.map(({ displaySetId }) => ({ displaySetId }))
+      );
+      entries.forEach(({ displaySetId, presentation }) => {
+        viewport.setDisplaySetAppearance(displaySetId, presentation);
+      });
+    })
+  );
+}
+
 // Set up display for a study
 async function setUpDisplayForStudy(config, studyIndex) {
   const studyKey = config.studyKey;
   const studyViewportIds = viewportIds[studyKey];
-  const studyVolumeIds = volumeIds[studyKey];
+  const studyDisplaySetIds = displaySetIds[studyKey];
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.ct,
-        callback: setCtTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.ct,
+        presentation: ctPresentation(),
       },
     ],
     [
@@ -738,12 +791,11 @@ async function setUpDisplayForStudy(config, studyIndex) {
     ]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.pt,
-        callback: setPetTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.pt,
+        presentation: petPresentation(),
       },
     ],
     [
@@ -753,16 +805,15 @@ async function setUpDisplayForStudy(config, studyIndex) {
     ]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.ct,
-        callback: setCtTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.ct,
+        presentation: ctPresentation(),
       },
       {
-        volumeId: studyVolumeIds.pt,
-        callback: setPetColorMapTransferFunctionForVolumeActor,
+        displaySetId: studyDisplaySetIds.pt,
+        presentation: petColorMapPresentation(),
       },
     ],
     [
@@ -782,14 +833,15 @@ async function setUpDisplayForStudy(config, studyIndex) {
       ptVolumeDimensions[2] * ptVolumeDimensions[2]
   );
 
-  await setVolumesForViewports(
-    renderingEngine,
+  await showDisplaySets(
     [
       {
-        volumeId: studyVolumeIds.pt,
-        callback: setPetTransferFunctionForVolumeActor,
-        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-        slabThickness,
+        displaySetId: studyDisplaySetIds.pt,
+        presentation: {
+          ...petPresentation(),
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          slabThickness,
+        },
       },
     ],
     [studyViewportIds.PETMIP.CORONAL]
@@ -823,10 +875,12 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All ten views share the frame of reference and match the scope. With
+  // 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: { 1: { label: 'Threshold' } },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -844,8 +898,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(WindowLevelTool);
@@ -886,6 +951,15 @@ async function run() {
       { imageIds: ptImageIds }
     );
 
+    displaySetRegistry.add(displaySetIds[studyKey].ct, {
+      imageIds: ctImageIds,
+      volumeId: volumeIds[studyKey].ct,
+    });
+    displaySetRegistry.add(displaySetIds[studyKey].pt, {
+      imageIds: ptImageIds,
+      volumeId: volumeIds[studyKey].pt,
+    });
+
     // Load volumes
     volumes[studyKey].ct.load();
     volumes[studyKey].pt.load();
@@ -893,13 +967,6 @@ async function run() {
 
   // Add some segmentations based on the source data volume
   await addSegmentationsToState();
-
-  // Set up tool groups and synchronizers for each study
-  for (const config of studyConfigs) {
-    const studyKey = config.studyKey;
-    setUpToolGroupsForStudy(studyKey);
-    setUpSynchronizersForStudy(studyKey);
-  }
 
   // Collect all viewport configurations
   const allViewportInputs = [];
@@ -911,6 +978,13 @@ async function run() {
   // Set all viewports at once
   renderingEngine.setViewports(allViewportInputs);
 
+  // Set up tool groups and synchronizers for each study
+  for (const config of studyConfigs) {
+    const studyKey = config.studyKey;
+    setUpToolGroupsForStudy(studyKey);
+    setUpSynchronizersForStudy(studyKey);
+  }
+
   // Set up displays for all studies
   for (let i = 0; i < studyConfigs.length; i++) {
     await setUpDisplayForStudy(studyConfigs[i], i);
@@ -918,36 +992,6 @@ async function run() {
 
   // Set crosshairs to passive after all viewports are initialized
   setCrosshairsToPassive();
-
-  Object.values(viewportIds.study1.PT).map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  });
-
-  Object.values(viewportIds.study1.CT).map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  });
-
-  Object.values(viewportIds.study1.FUSION).map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  });
 
   // Render all viewports
   renderingEngine.render();

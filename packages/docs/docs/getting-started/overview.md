@@ -13,7 +13,7 @@ Using `@cornerstonejs/core` and its accompanying libraries such as `@cornerstone
 
 <br/>
 
-<Link target={"_blank"} to="/live-examples/petCT.html">
+<Link target={"_blank"} to="/live-examples/petCt.html">
     <button id="open-ptct-button">
         Open PT/CT Demo
     </button>
@@ -32,7 +32,7 @@ Using `@cornerstonejs/core` and its accompanying libraries such as `@cornerstone
 
 ### Rendering
 
-Using the new `Cornerstone3D` rendering engine and its Stack and Volume viewports, you can:
+Using the new `Cornerstone3D` rendering engine and its planar viewport (for a stack of images or a volume) and 3D viewport, you can:
 
 - Render all transfer syntaxes including various compressed formats such as JPEG2000, JPEG Lossless
 - Stream the slices of a volume and view them in real-time as they are being loaded
@@ -93,9 +93,9 @@ are two implemented synchronizers and we are working on more.
 - WindowLevel synchronizer: synchronizes the window level of the source and target viewports
 - Camera synchronizer: synchronizes the camera of the source and target viewports
 
-For Generic/Next viewport integrations, camera-style synchronization is modeled
-as `ViewState` plus viewport projection: tools can read portable presentation
-with `viewportProjection.getPresentation(...)` and apply the translated native
+For viewport integrations, camera-style synchronization is modeled
+as `ViewState` plus viewport projection: tools can read the portable framing
+with `viewportProjection.getFraming(...)` and apply the translated native
 state through `setViewState(...)`.
 
 ## About this documentation

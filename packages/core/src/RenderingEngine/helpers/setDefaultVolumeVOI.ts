@@ -1,4 +1,5 @@
 import type {
+  IImage,
   ImageActor,
   VolumeActor,
   IImageVolume,
@@ -11,6 +12,7 @@ import type vtkColorTransferFunctionType from '@kitware/vtk.js/Rendering/Core/Co
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import { loadAndCacheImage } from '../../loaders/imageLoader';
 import * as metaData from '../../metaData';
+import { ensureNonZeroVOIRange } from '../../utilities/voiRangeGuards';
 import * as windowLevel from '../../utilities/windowLevel';
 import { asArrayFirst } from '../../utilities/asArray';
 import {
@@ -23,11 +25,16 @@ import createVOILUTSequenceTransferFunction, {
   isRenderableVOILUT,
 } from '../../utilities/createVOILUTSequenceTransferFunction';
 import createSigmoidRGBTransferFunction from '../../utilities/createSigmoidRGBTransferFunction';
-import { MetadataModules, RequestType, VOILUTFunctionType } from '../../enums';
+import {
+  ImageQualityStatus,
+  MetadataModules,
+  RequestType,
+  VOILUTFunctionType,
+} from '../../enums';
 import cache from '../../cache/cache';
 
 const PRIORITY = 0;
-const REQUEST_TYPE = RequestType.Prefetch;
+const REQUEST_TYPE = RequestType.Interaction;
 
 // A prescaled PT volume holds SUV values, and a SUV of 0 to 5 is the range that
 // the majority of the viewers use. See _isCurrentImagePTPrescaled.
@@ -116,10 +123,8 @@ function applyVolumeVOI(
     return;
   }
 
-  ensureRGBTransferFunction(volumeActor).setMappingRange(
-    voiRange.lower,
-    voiRange.upper
-  );
+  const { lower, upper } = ensureNonZeroVOIRange(voiRange);
+  ensureRGBTransferFunction(volumeActor).setMappingRange(lower, upper);
 }
 
 /**
@@ -243,7 +248,8 @@ export async function getDefaultVolumeVOI(
   const voi = getDefaultVolumeVOISync(imageVolume);
 
   if (voi) {
-    return voi;
+    const { voiRange, voiLUT, voiLUTFunction } = voi;
+    return { voiRange, voiLUT, voiLUTFunction };
   }
 
   const minMaxRange = await getVOIFromMiddleSliceMinMax(imageVolume);
@@ -263,8 +269,9 @@ export async function getDefaultVolumeVOI(
  * range needs the minimum and the maximum of the middle slice.
  */
 export function getDefaultVolumeVOISync(
-  imageVolume: IImageVolume
-): VolumeVOI | undefined {
+  imageVolume: IImageVolume,
+  imageId?: string
+): (VolumeVOI & { windowRange?: VOIRange }) | undefined {
   // A prescaled PT volume contains SUV values, but the window and the curve in
   // the metadata are in the unscaled counts. Thus neither applies to it, and it
   // uses the default range 0 to 5. This is also correct for a volume that has
@@ -274,7 +281,11 @@ export function getDefaultVolumeVOISync(
     return { voiRange: PT_PRESCALED_RANGE };
   }
 
-  const source = getVolumeVOISource(imageVolume);
+  // A planar volume uses the middle image in scan order, including when
+  // its image IDs were registered in reverse order.
+  const source =
+    (imageId && getVOISourceFromImageId(imageId)) ||
+    getVolumeVOISource(imageVolume);
   const voiRange = getRangeFromVOISource(source);
 
   if (
@@ -287,6 +298,9 @@ export function getDefaultVolumeVOISync(
 
   return {
     voiRange,
+    ...(source?.voiLUT && {
+      windowRange: getRangeFromVOISource({ ...source, voiLUT: undefined }),
+    }),
     voiLUT: source?.voiLUT,
     voiLUTFunction: source?.voiLUTFunction,
   };
@@ -319,14 +333,70 @@ export function getVolumeVOIShape(imageVolume: IImageVolume): VolumeVOIShape {
   return { voiLUT: source.voiLUT, voiLUTFunction: source.voiLUTFunction };
 }
 
-function shouldUseImageIdsForVOI(imageVolume: IImageVolume): boolean {
-  const { imageIds, referencedImageIds } = imageVolume;
+/**
+ * The range of the values of one image of a volume, read as
+ * `getDefaultVolumeVOIRange` reads its middle image when the metadata has no
+ * window (0 to 5 for a PT volume in SUV), when that image is there now: the
+ * image that the volume delivered, or the image of the cache of a derived
+ * volume. Undefined before, and for an image that gives no default (a
+ * derived or generated image).
+ *
+ * @param imageVolume - The volume.
+ * @param imageId - The image of the volume.
+ */
+export function getDeliveredVolumeImageVOIRange(
+  imageVolume: IImageVolume,
+  imageId: string
+): VOIRange | undefined {
+  if (!shouldUseImageIdsForVOI(imageVolume, imageId)) {
+    return;
+  }
+
+  const image = imageVolume.referencedImageIds?.length
+    ? cache.getImage(imageId)
+    : getDeliveredImageOfVolume(
+        imageVolume,
+        imageVolume.imageIds.indexOf(imageId)
+      );
+
+  return image
+    ? isPTPrescaledVolume(imageVolume)
+      ? PT_PRESCALED_RANGE
+      : getImageVOIRange(image)
+    : undefined;
+}
+
+/**
+ * The range of the values of one image of a volume, read as
+ * `getDefaultVolumeVOIRange` reads its middle image when the metadata has no
+ * window (0 to 5 for a PT volume in SUV). It waits for the image as that
+ * function does. Undefined for an image that gives no default.
+ *
+ * @param imageVolume - The volume.
+ * @param imageId - The image of the volume.
+ */
+export async function getVolumeImageVOIRange(
+  imageVolume: IImageVolume,
+  imageId: string
+): Promise<VOIRange | undefined> {
+  if (!shouldUseImageIdsForVOI(imageVolume, imageId)) {
+    return;
+  }
+
+  return isPTPrescaledVolume(imageVolume)
+    ? PT_PRESCALED_RANGE
+    : getVOIFromMiddleSliceMinMax(imageVolume, imageId);
+}
+
+function shouldUseImageIdsForVOI(
+  imageVolume: IImageVolume,
+  imageId = imageVolume.imageIds[Math.floor(imageVolume.imageIds.length / 2)]
+): boolean {
+  const { referencedImageIds } = imageVolume;
 
   if (referencedImageIds?.length) {
     return true;
   }
-
-  const imageId = imageIds[Math.floor(imageIds.length / 2)];
 
   // Derived images are cache-only image objects created from another source.
   // Generated geometry/labelmap image IDs can also be cache-only and may not
@@ -403,15 +473,15 @@ function getVOISourceFromImageId(imageId: string): VolumeVOISource | undefined {
   const voiLUTFunction = normalizeVOILUTFunction(voiLutModule.voiLUTFunction);
   const voiLUT = getVOILUTSequenceForImageId(imageId, voiLutModule);
 
-  // The sequence is the whole VOI transformation. Thus it wins over a window
-  // that the same instance also carries (C.11.2.1), as on the stack viewport.
-  if (voiLUT) {
-    return { voiLUT, voiLUTFunction };
-  }
-
   const { windowWidth, windowCenter } = voiLutModule;
   const width = asArrayFirst(windowWidth);
   const center = asArrayFirst(windowCenter);
+
+  // The sequence wins by default. Keep the window from this same instance
+  // for displays that explicitly turn the sequence off.
+  if (voiLUT) {
+    return { voiLUT, voiLUTFunction, windowWidth: width, windowCenter: center };
+  }
 
   // A center of 0 is a correct window. Prescaled PT volumes, parametric maps
   // and centered MR volumes use one. Thus make sure that the center exists,
@@ -543,13 +613,10 @@ function getRangeFromVOISource(
  * @returns The VOIRange with lower and upper values
  */
 async function getVOIFromMiddleSliceMinMax(
-  imageVolume: IImageVolume
+  imageVolume: IImageVolume,
+  imageId = imageVolume.imageIds[Math.floor(imageVolume.imageIds.length / 2)]
 ): Promise<VOIRange> {
-  const { imageIds } = imageVolume;
-
-  // Get the middle image from the list of imageIds
-  const imageIdIndex = Math.floor(imageIds.length / 2);
-  const imageId = imageVolume.imageIds[imageIdIndex];
+  const imageIdIndex = imageVolume.imageIds.indexOf(imageId);
   const generalSeriesModule =
     metaData.get(MetadataModules.GENERAL_SERIES, imageId) || {};
   const { modality } = generalSeriesModule;
@@ -582,27 +649,24 @@ async function getVOIFromMiddleSliceMinMax(
     },
   };
 
-  // Loading the middle slice image for a volume has two scenarios, the first one is that
-  // uses the same volumeLoader which might not resolve to an image (since for performance
-  // reasons volumes' pixelData is set via offset and length on the volume arrayBuffer
-  // when each slice is loaded). The second scenario is that the image might not reach
-  // to the volumeLoader, and an already cached image (with Image object) is used
-  // instead. For the first scenario, we use the arrayBuffer of the volume to get the correct
-  // slice for the imageScalarData, and for the second scenario we use the getPixelData
-  // on the Cornerstone IImage object to get the pixel data.
-  // Note: we don't want to use the derived or generated images for setting the
-  // default VOI, because they are not the original. This is ugly but don't
-  // know how to do it better.
+  // A derived volume takes the image of its cache as it is. A streaming
+  // volume reads the image that it shows: it reads its frames from the image
+  // cache, so the image of a frame that it delivered, or its own pending
+  // request for that image, gives the values that it draws. A second request
+  // of an image that the volume loads would come after every request of its
+  // retrieve stages and hold the mount until the whole volume has loaded.
+  // Any other volume loads the image again with the scaling of now.
   let image = cache.getImage(imageId);
 
   if (!imageVolume.referencedImageIds?.length) {
-    // we should ignore the cache here,
-    // since we want to load the image from with the most
-    // recent preScale settings
-    image = await loadAndCacheImage(imageId, { ...options, ignoreCache: true });
+    image = await getImageOfVolume(imageVolume, imageIdIndex, options);
   }
 
-  // Get the min and max pixel values of the middle slice
+  return getImageVOIRange(image);
+}
+
+/** The lowest and the highest value of an image, over all its components. */
+function getImageVOIRange(image: IImage): VOIRange {
   const { min, max } = image.voxelManager.getMinMax();
 
   // An RGB voxel manager gives an array of one value for each component, and a
@@ -619,6 +683,68 @@ async function getVOIFromMiddleSliceMinMax(
     lower: min as number,
     upper: max as number,
   };
+}
+
+/**
+ * The middle image of a volume with data of its own: of a streaming volume
+ * (a volume with a load status, which loads its images itself), the image of
+ * the cache when the volume delivered that frame, else the image of its
+ * pending request; else a new request of the image. A volume without a load
+ * status answers every frame as delivered, so it takes the new request.
+ */
+async function getImageOfVolume(
+  imageVolume: IImageVolume,
+  imageIdIndex: number,
+  options
+) {
+  const imageId = imageVolume.imageIds[imageIdIndex];
+  const streamingVolume = imageVolume as IImageVolume & {
+    loadStatus?: { loading?: boolean };
+  };
+  const cachedImage = getDeliveredImageOfVolume(imageVolume, imageIdIndex);
+
+  if (cachedImage) {
+    return cachedImage;
+  }
+
+  const pendingImage = streamingVolume.loadStatus?.loading
+    ? await cache.getImageLoadObject(imageId)?.promise.catch(() => undefined)
+    : undefined;
+
+  if (
+    pendingImage &&
+    !(pendingImage.imageQualityStatus < ImageQualityStatus.SUBRESOLUTION)
+  ) {
+    return pendingImage;
+  }
+
+  return loadAndCacheImage(imageId, { ...options, ignoreCache: true });
+}
+
+/**
+ * The image of the cache of one frame of a streaming volume when the volume
+ * delivered that frame (`getImageOfVolume`), else undefined.
+ */
+function getDeliveredImageOfVolume(
+  imageVolume: IImageVolume,
+  imageIdIndex: number
+): IImage | undefined {
+  const streamingVolume = imageVolume as IImageVolume & {
+    getImageQuality?: (index: number) => ImageQualityStatus | undefined;
+    loadStatus?: { loading?: boolean };
+  };
+  const delivered =
+    imageIdIndex >= 0 &&
+    Boolean(streamingVolume.loadStatus) &&
+    streamingVolume.getImageQuality?.(imageIdIndex) >=
+      ImageQualityStatus.SUBRESOLUTION;
+
+  return delivered
+    ? cache.getImage(
+        imageVolume.imageIds[imageIdIndex],
+        ImageQualityStatus.SUBRESOLUTION
+      )
+    : undefined;
 }
 
 function _isCurrentImagePTPrescaled(modality, imageVolume) {

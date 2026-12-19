@@ -75,7 +75,7 @@ const viewportInput = [
   {
     viewportId: viewportId1,
     element: element1,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     defaultOptions: {
       orientation: Enums.OrientationAxis.AXIAL,
     },
@@ -83,7 +83,7 @@ const viewportInput = [
   {
     viewportId: viewportId2,
     element: element2,
-    type: ViewportType.ORTHOGRAPHIC,
+    type: ViewportType.PLANAR,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
     },
@@ -134,24 +134,26 @@ toolGroup.setToolActive(BidirectionalTool.toolName, {
 });
 ```
 
-Let's load the volume and set the viewports to render the volume.
+Let's register the volume as a display set, show it in the viewports and set its
+window. The window is a key of the appearance of the display set.
 
 ```js
-setVolumesForViewports(
-  renderingEngine,
-  [
-    {
-      volumeId,
-      callback: ({ volumeActor }) => {
-        // set the windowLevel after the volumeActor is created
-        volumeActor
-          .getProperty()
-          .getRGBTransferFunction(0)
-          .setMappingRange(-180, 220);
-      },
-    },
-  ],
-  [viewportId1, viewportId2]
+const displaySetId = 'ctVolume';
+
+displaySetRegistry.add(displaySetId, {
+  imageIds,
+  volumeId,
+});
+
+await Promise.all(
+  [viewportId1, viewportId2].map(async (viewportId) => {
+    const viewport = renderingEngine.getViewport(viewportId);
+
+    await viewport.setDisplaySets({ displaySetId });
+    viewport.setDisplaySetAppearance(displaySetId, {
+      voiRange: { lower: -180, upper: 220 },
+    });
+  })
 );
 
 // Render the image
@@ -169,7 +171,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  setVolumesForViewports,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import {
@@ -231,7 +233,7 @@ async function run() {
     {
       viewportId: viewportId1,
       element: element1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
       },
@@ -239,7 +241,7 @@ async function run() {
     {
       viewportId: viewportId2,
       element: element2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
       },
@@ -269,21 +271,24 @@ async function run() {
     ],
   });
 
-  setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId,
-        callback: ({ volumeActor }) => {
-          // set the windowLevel after the volumeActor is created
-          volumeActor
-            .getProperty()
-            .getRGBTransferFunction(0)
-            .setMappingRange(-180, 220);
-        },
-      },
-    ],
-    [viewportId1, viewportId2]
+  const displaySetId = 'ctVolume';
+
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportId1, viewportId2].map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, {
+        voiRange: { lower: -180, upper: 220 },
+      });
+    })
   );
 
   // Render the image
@@ -306,11 +311,11 @@ Learn more about:
 - [ToolGroup](../concepts/cornerstone-tools/toolGroups.md)
 - [Annotations](../concepts/cornerstone-tools/annotation/index.md)
 
-For advanced usage of Annotation tools, please visit <a href="/live-examples/volumeAnnotationTools.html" target="_blank">Volume Annotation Tools</a> example page.
+For advanced usage of Annotation tools, please visit <a href="/live-examples/volumeAnnotationTools.html" target="_blank">Annotation Tools in MPR</a> example page.
 
 :::note Tip
 
-- Visit [Examples](examples.md#run-examples-locally) page to see how to run the examples locally.
-- Check how to debug examples in the [Debugging](examples.md#debugging) section.
+- Visit [Examples](/docs/tutorials/examples#run-examples-locally) page to see how to run the examples locally.
+- Check how to debug examples in the [Debugging](/docs/tutorials/examples#source-code-and-debugging) section.
 
 :::

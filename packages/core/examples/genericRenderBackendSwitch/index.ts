@@ -10,7 +10,6 @@ import {
   imageLoader,
   setRenderBackend,
   triggerEvent,
-  utilities,
   volumeLoader,
 } from '@cornerstonejs/core';
 import {
@@ -42,14 +41,14 @@ const {
 const renderingEngineId = 'myRenderingEngine';
 const toolGroupId = 'RENDER_BACKEND_SWITCH_TOOL_GROUP';
 
-const stackViewportId = 'STACK_AUTO';
+const ctViewportId = 'CT_AUTO';
 const mprViewportId = 'MPR_AUTO';
-const petViewportId = 'PET_STACK_AUTO';
-const viewportIds = [stackViewportId, mprViewportId, petViewportId];
+const petViewportId = 'PET_AUTO';
+const viewportIds = [ctViewportId, mprViewportId, petViewportId];
 
-const stackDataId = 'render-backend-switch:stack';
-const volumeDataId = 'render-backend-switch:volume';
-const petDataId = 'render-backend-switch:pet-stack';
+const stackDisplaySetId = 'render-backend-switch:stack';
+const volumeDisplaySetId = 'render-backend-switch:volume';
+const petDisplaySetId = 'render-backend-switch:pet-stack';
 
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:RENDER_BACKEND_SWITCH_CT`;
@@ -79,7 +78,7 @@ type FakeBidirectionalSpec = {
 
 const fakeBidirectionalSpecs: FakeBidirectionalSpec[] = [
   {
-    viewportId: stackViewportId,
+    viewportId: ctViewportId,
     center: [0.38, 0.46],
     longAxisCanvasLength: 54,
     shortAxisCanvasLength: 30,
@@ -99,9 +98,8 @@ const fakeBidirectionalSpecs: FakeBidirectionalSpec[] = [
 ];
 
 setTitleAndDescription(
-  'GenericViewport Render Backend Switch',
-  'Live-switches the render backend (gpu | cpu | auto) of GenericViewport-based viewports without a page reload. ' +
-    'The CT stack, CT MPR, and PET stack viewports follow the global setRenderBackend() value while keeping their slice, zoom/pan, and VOI.'
+  'Switch rendering backends',
+  'Choose GPU, CPU or automatic rendering. The original CT, reconstructed CT and PET views keep the selected slice, pan, zoom and window.'
 );
 
 const content = document.getElementById('content');
@@ -125,9 +123,9 @@ function createViewportElement(label: string): HTMLDivElement {
   return element;
 }
 
-const stackElement = createViewportElement('Stack (follows global backend)');
+const ctElement = createViewportElement('CT (follows global backend)');
 const mprElement = createViewportElement('MPR (follows global backend)');
-const petElement = createViewportElement('PET Stack (follows global backend)');
+const petElement = createViewportElement('PET (follows global backend)');
 
 const statusPanel = document.createElement('pre');
 statusPanel.id = 'backend-status';
@@ -258,7 +256,7 @@ function addFakeBidirectionalAnnotations(): void {
     }
 
     BidirectionalTool.hydrate(
-      spec.viewportId,
+      viewport,
       createBidirectionalAxis(viewport, spec)
     );
   }
@@ -301,9 +299,12 @@ async function addSegmentationOverlays(
     scale: [1.35, 1, 1.2],
   });
 
+  // All three views match the scope of every mask, and the collections below
+  // keep one mask in each. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegmentationId,
+      collectionId: stackSegmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -311,12 +312,11 @@ async function addSegmentationOverlays(
           referencedImageIds: ctStackImageIds,
         },
       },
-      config: {
-        label: 'CT Stack Labelmap',
-      },
+      label: 'CT Stack Labelmap',
     },
     {
       segmentationId: mprSegmentationId,
+      collectionId: mprSegmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -325,12 +325,11 @@ async function addSegmentationOverlays(
           referencedImageIds: ctVolumeImageIds,
         },
       },
-      config: {
-        label: 'CT MPR Labelmap',
-      },
+      label: 'CT MPR Labelmap',
     },
     {
       segmentationId: petSegmentationId,
+      collectionId: petSegmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -338,40 +337,24 @@ async function addSegmentationOverlays(
           referencedImageIds: petStackImageIds,
         },
       },
-      config: {
-        label: 'PET Stack Labelmap',
-      },
+      label: 'PET Stack Labelmap',
     },
   ]);
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [stackViewportId]: [
-      {
-        segmentationId: stackSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [mprViewportId]: [
-      {
-        segmentationId: mprSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [petViewportId]: [
-      {
-        segmentationId: petSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-  });
+  for (const [viewportId, collectionId] of [
+    [ctViewportId, stackSegmentationId],
+    [mprViewportId, mprSegmentationId],
+    [petViewportId, petSegmentationId],
+  ]) {
+    const view = cornerstoneTools.context.forViewport(getViewport(viewportId));
+    view.configure({
+      collections: { [collectionId]: 'edit' },
+      activeSegmentationId: collectionId,
+    });
+  }
 
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,
@@ -393,14 +376,14 @@ async function addSegmentationOverlays(
   );
 }
 
-function describeViewport(viewportId: string, dataId: string): string {
+function describeViewport(viewportId: string, displaySetId: string): string {
   const viewport = getViewport(viewportId);
 
   if (!viewport) {
     return `${viewportId}: (not mounted)`;
   }
 
-  const renderMode = viewport._debug.renderModes[dataId];
+  const renderMode = viewport._debug.renderModes[displaySetId];
   const zoom = viewport.getZoom().toFixed(2);
   const imageIdIndex = viewport.getCurrentImageIdIndex();
 
@@ -411,9 +394,9 @@ function updateStatusPanel(): void {
   statusPanel.innerText = [
     `configured backend: ${getRenderBackend()}`,
     `effective backend:  ${getEffectiveRenderBackend()}`,
-    describeViewport(stackViewportId, stackDataId),
-    describeViewport(mprViewportId, volumeDataId),
-    describeViewport(petViewportId, petDataId),
+    describeViewport(ctViewportId, stackDisplaySetId),
+    describeViewport(mprViewportId, volumeDisplaySetId),
+    describeViewport(petViewportId, petDisplaySetId),
   ].join('\n');
 }
 
@@ -488,9 +471,9 @@ addButtonToToolbar({
 });
 
 addButtonToToolbar({
-  title: 'Next Image (stacks)',
+  title: 'Next Image (CT and PET)',
   onClick: () => {
-    for (const viewportId of [stackViewportId, petViewportId]) {
+    for (const viewportId of [ctViewportId, petViewportId]) {
       const viewport = getViewport(viewportId);
 
       if (!viewport) {
@@ -513,13 +496,13 @@ addButtonToToolbar({
   title: 'Set VOI Range',
   onClick: () => {
     const targets: Array<[string, string]> = [
-      [stackViewportId, stackDataId],
-      [mprViewportId, volumeDataId],
+      [ctViewportId, stackDisplaySetId],
+      [mprViewportId, volumeDisplaySetId],
     ];
 
-    for (const [viewportId, dataId] of targets) {
+    for (const [viewportId, displaySetId] of targets) {
       const viewport = getViewport(viewportId);
-      viewport?.setDisplaySetPresentation(dataId, {
+      viewport?.setDisplaySetAppearance(displaySetId, {
         voiRange: { lower: -1500, upper: 2500 },
       });
       viewport?.render();
@@ -530,7 +513,7 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Apply Zoom And Pan',
   onClick: () => {
-    for (const viewportId of [stackViewportId, mprViewportId, petViewportId]) {
+    for (const viewportId of [ctViewportId, mprViewportId, petViewportId]) {
       const viewport = getViewport(viewportId);
 
       if (!viewport) {
@@ -552,7 +535,19 @@ addButtonToToolbar({
 });
 
 async function run() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   const [ctImageIds, ptImageIds] = await Promise.all([
     createImageIdsAndCacheMetaData({
@@ -571,20 +566,20 @@ async function run() {
 
   renderingEngine.setViewports([
     {
-      viewportId: stackViewportId,
-      type: ViewportType.PLANAR_NEXT,
-      element: stackElement,
+      viewportId: ctViewportId,
+      type: ViewportType.PLANAR,
+      element: ctElement,
       defaultOptions: { background: [0.2, 0, 0.2] as Types.Point3 },
     },
     {
       viewportId: mprViewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: mprElement,
       defaultOptions: { background: [0, 0.2, 0.2] as Types.Point3 },
     },
     {
       viewportId: petViewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: petElement,
       defaultOptions: { background: [0.2, 0.2, 0] as Types.Point3 },
     },
@@ -600,45 +595,42 @@ async function run() {
 
   ctVolume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDataId, {
+  cornerstone.displaySetRegistry.add(stackDisplaySetId, {
     imageIds: stack,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDataId, {
+  cornerstone.displaySetRegistry.add(volumeDisplaySetId, {
     imageIds: ctImageIds,
-    kind: 'planar',
-    initialImageIdIndex: Math.floor(ctImageIds.length / 2),
     volumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(petDataId, {
+  cornerstone.displaySetRegistry.add(petDisplaySetId, {
     imageIds: ptStack,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
-  const stackViewport = getViewport(stackViewportId);
-  await stackViewport.setDisplaySets({
-    displaySetId: stackDataId,
-    options: {},
+  const ctViewport = getViewport(ctViewportId);
+  await ctViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
   });
-  stackViewport.setDisplaySetPresentation(stackDataId, {
+  ctViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
 
   const mprViewport = getViewport(mprViewportId);
   await mprViewport.setDisplaySets({
-    displaySetId: volumeDataId,
-    options: { orientation: OrientationAxis.SAGITTAL },
+    displaySetId: volumeDisplaySetId,
+    options: {
+      orientation: OrientationAxis.SAGITTAL,
+      initialImageIdIndex: Math.floor(ctImageIds.length / 2),
+    },
   });
-  mprViewport.setDisplaySetPresentation(volumeDataId, {
+  mprViewport.setDisplaySetAppearance(volumeDisplaySetId, {
     voiRange: ctVoiRange,
   });
 
   const petViewport = getViewport(petViewportId);
   await petViewport.setDisplaySets({
-    displaySetId: petDataId,
-    options: {},
+    displaySetId: petDisplaySetId,
+    options: { initialImageIdIndex: 0 },
   });
 
   renderingEngine.render();

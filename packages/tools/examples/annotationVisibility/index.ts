@@ -1,8 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import { batch } from '@cornerstonejs/tools';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -12,6 +14,7 @@ import {
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
 import {
+  display,
   LengthTool,
   BidirectionalTool,
   ArrowAnnotateTool,
@@ -36,8 +39,9 @@ console.warn(
 
 const { MouseBindings } = csToolsEnums;
 
-const { selection, visibility } = annotation;
+const { selection } = annotation;
 const { ViewportType } = Enums;
+const displaySetId = 'annotationVisibilityt';
 const viewportId = 'CT_STACK';
 
 // ======== Set up page ======== //
@@ -79,7 +83,7 @@ addButtonToToolbar({
     if (annotationUIDs && annotationUIDs.length) {
       const annotationUID = annotationUIDs[0];
 
-      visibility.setAnnotationVisibility(annotationUID, false);
+      annotation.get(annotationUID).display.setVisible(false);
 
       // Render the image to see it was hidden
       const renderingEngine = getRenderingEngine(renderingEngineId);
@@ -88,29 +92,24 @@ addButtonToToolbar({
   },
 });
 
+function showAll(visible: boolean) {
+  const targets = annotation.state
+    .getAllAnnotations()
+    .map(({ annotationUID }) => ({ annotationUID }));
+  batch(() =>
+    targets.forEach(({ annotationUID }) =>
+      annotation.get(annotationUID).display.setVisible(visible)
+    )
+  );
+}
+
 addButtonToToolbar({
   title: 'Show all Annotation',
-  onClick: () => {
-    visibility.showAllAnnotations();
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine.renderViewports([viewportId]);
-  },
+  onClick: () => showAll(true),
 });
-
 addButtonToToolbar({
   title: 'Hide All Annotations',
-  onClick: () => {
-    const annotationsUIDs = annotation.state
-      .getAllAnnotations()
-      .map((a) => a.annotationUID);
-
-    annotationsUIDs.forEach((annotationUID) => {
-      visibility.setAnnotationVisibility(annotationUID, false);
-    });
-
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine.renderViewports([viewportId]);
-  },
+  onClick: () => showAll(false),
 });
 
 const tools = [
@@ -193,7 +192,7 @@ async function run() {
   // Create a stack viewport
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -206,15 +205,20 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a stack containing a single image
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  viewport.setStack(stack);
+  displaySetRegistry.add(displaySetId, {
+    imageIds: stack,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

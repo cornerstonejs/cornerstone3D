@@ -1,17 +1,19 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import { finite } from '../../stateManagement/annotation/measurementValues';
+import { beginDrawing, endDrawing } from '../../display/drawing';
+import type { CachedStats, HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
 import { ChangeTypes, Events } from '../../enums';
-import {
-  getEnabledElement,
-  utilities as csUtils,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import * as lineSegment from '../../utilities/math/line';
 import angleBetweenLines from '../../utilities/math/angle/angleBetweenLines';
@@ -22,8 +24,8 @@ import {
   drawPath as drawPathSvg,
 } from '../../drawingSvg';
 import { state } from '../../store/state';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -45,7 +47,6 @@ import type {
 } from '../../types';
 import type { AngleAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -56,11 +57,19 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 class AngleTool extends AnnotationTool {
   static toolName = 'Angle';
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const angle = finite(stats.angle);
+    if (angle === undefined) return;
+    const values: ToolMeasurements['Angle'] = { angle };
+    return values;
+  }
+
   angleStartedNotYetCompleted: boolean;
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -92,31 +101,13 @@ class AngleTool extends AnnotationTool {
   }
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     points: Types.Point3[],
-    options?: {
-      annotationUID?: string;
-      toolInstance?: AngleTool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    }
-  ): AngleAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      instance,
-      viewport,
-    } = this.hydrateBase<AngleTool>(AngleTool, enabledElement, points, options);
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
-
+    options?: HydrateOptions<AngleTool>
+  ): AngleAnnotation | undefined => {
+    const base = this.hydrateBase(AngleTool, pane, points, options);
+    if (!base) return;
+    const { metadata, viewport, placement } = base;
     const annotation = {
       annotationUID: options?.annotationUID || csUtils.uuidv4(),
       data: {
@@ -129,17 +120,11 @@ class AngleTool extends AnnotationTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata,
     };
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as AngleAnnotation;
   };
 
   /**
@@ -175,24 +160,26 @@ class AngleTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 1,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
     };
+    this.createMemo(element, annotation, { newAnnotation: true });
+    beginDrawing(this, element, annotation);
     this._activateDraw(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -280,14 +267,14 @@ class AngleTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
@@ -298,7 +285,7 @@ class AngleTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -324,14 +311,14 @@ class AngleTool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
@@ -342,7 +329,7 @@ class AngleTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   }
@@ -351,7 +338,7 @@ class AngleTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
 
     const { data } = annotation;
@@ -369,6 +356,7 @@ class AngleTool extends AnnotationTool {
       return;
     }
 
+    endDrawing(annotation);
     this.angleStartedNotYetCompleted = false;
     data.handles.activeHandleIndex = null;
 
@@ -379,20 +367,15 @@ class AngleTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-    this.doneEditMemo();
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
 
+    this.doneEditMemo();
     this.editData = null;
     this.isDrawing = false;
   };
@@ -404,14 +387,14 @@ class AngleTool extends AnnotationTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       newAnnotation,
     } = this.editData;
     const { data } = annotation;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     if (movingTextBox) {
       // Drag mode - moving text box
@@ -453,7 +436,7 @@ class AngleTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (annotation.invalidated) {
       triggerAnnotationModified(
@@ -465,29 +448,24 @@ class AngleTool extends AnnotationTool {
   };
 
   cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateDraw(element);
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      this.angleStartedNotYetCompleted = false;
-      return annotation.annotationUID;
+    if (!this.editData) return;
+    this._deactivateDraw(element);
+    this._deactivateModify(element);
+    resetElementCursor(element);
+    const { annotation, newAnnotation, viewportsToRender } = this.editData;
+    this.editData = null;
+    this.isDrawing = false;
+    this.angleStartedNotYetCompleted = false;
+    annotation.data.handles.activeHandleIndex = null;
+    annotation.highlighted = false;
+    endDrawing(annotation);
+    if (newAnnotation) {
+      this.discardAnnotation(annotation);
+    } else {
+      this.doneEditMemo();
     }
+    triggerAnnotationRender(viewportsToRender);
+    return annotation.annotationUID;
   };
 
   _activateModify = (element: HTMLDivElement) => {
@@ -634,7 +612,7 @@ class AngleTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     // Todo: We don't need this anymore, filtering happens in triggerAnnotationRender
     if (!annotations?.length) {
@@ -656,6 +634,7 @@ class AngleTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -708,10 +687,6 @@ class AngleTool extends AnnotationTool {
       if (!viewport.getRenderingEngine()) {
         cs3dLogger.warn('Rendering Engine has been destroyed');
         return renderStatus;
-      }
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
       }
 
       const showHandlesAlways = Boolean(
@@ -866,6 +841,7 @@ class AngleTool extends AnnotationTool {
     const worldPos1 = data.handles.points[0];
     const worldPos2 = data.handles.points[1];
     const worldPos3 = data.handles.points[2];
+    const finishPass = startStatsPass(annotation);
 
     const { cachedStats } = data;
     const targetIds = Object.keys(cachedStats);
@@ -890,6 +866,7 @@ class AngleTool extends AnnotationTool {
         angle: isNaN(angle) ? 'Incomplete Angle' : angle,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;

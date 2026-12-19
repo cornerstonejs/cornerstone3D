@@ -6,6 +6,10 @@ on:
     # would have started running on the shared self-hosted box against it with
     # nobody having decided that.
     branches: [main, beta]
+  # publish.yml starts this workflow on the version commit of beta. Only a
+  # user with write access, or a workflow of this repository, can start a
+  # run this way, and the gate lets such a run proceed.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -140,12 +144,14 @@ jobs:
             run_args: '--project=chromium'
             collect_coverage: true
           - node-version: 24.22.2
-            mode: compatibility
-            run_args: '--compat --project=chromium'
-            collect_coverage: false
-          - node-version: 24.22.2
             mode: next
             run_args: '--next --project=chromium'
+            collect_coverage: false
+          - node-version: 24.22.2
+            mode: cpu-smoke
+            # Exercise mask and contour selection, edits over PET, linked
+            # phases and measurement navigation with the Canvas backend.
+            run_args: '--cpu --project=chromium --grep=\b(basicPlanar|volumeVoiSigmoid|labelmapsegmentationtools|contourRendering|labelmapRendering|planarEditing|viewportDisplayExamples|volumeAnnotation)[.]spec[.]ts'
             collect_coverage: false
     name: Playwright (${{ matrix.mode }})
     steps:
@@ -195,7 +201,7 @@ jobs:
         run: |
           export NODE_OPTIONS="--max_old_space_size=10192"
           # $RUN_ARGS is deliberately unquoted: it carries several flags
-          # (e.g. `--compat --project=chromium`) that must word-split.
+          # (e.g. `--next --project=chromium`) that must word-split.
           if [ "$COLLECT_COVERAGE" = "true" ]; then
             bash scripts/ci/with-nashua-lock.sh pnpm exec nyc --reporter=html ./scripts/run-playwright.sh $RUN_ARGS
           else
@@ -229,3 +235,27 @@ jobs:
           name: playwright-report-${{ matrix.mode }}
           path: reports/*playwright
           retention-days: 7
+
+  # publish.yml starts this workflow on the version commit that it pushes to
+  # beta. GitHub leaves the checks of such a run off the pull request, so this
+  # job reports the result there as a commit status. It runs on a hosted
+  # runner and executes no code of the repository.
+  report:
+    name: Report the result on the version commit
+    needs: [gate, playwright-tests]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'error' || 'success' }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$STATE" \
+            -f context="$GITHUB_WORKFLOW" \
+            -f description='Run on the version commit of the release' \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

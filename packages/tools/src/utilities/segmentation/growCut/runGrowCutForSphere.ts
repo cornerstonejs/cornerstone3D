@@ -2,7 +2,7 @@ import { quat, vec3 } from 'gl-matrix';
 import { utilities as csUtils, cache, volumeLoader } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import getViewportICamera from '../../getViewportICamera';
-import { run, type GrowCutOptions } from './runGrowCut';
+import { computeSeedVolume, type GrowCutOptions } from './runGrowCut';
 import type { SphereBoundsInfo } from '../../getSphereBoundsInfo';
 import { getSphereBoundsInfo } from '../../getSphereBoundsInfo';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -22,32 +22,6 @@ type SphereInfo = {
   center: Types.Point3;
   radius: number;
 };
-
-type GrowCutSphereBoundsInfo = SphereBoundsInfo & {
-  topLeftIJK: Types.Point3;
-  bottomRightIJK: Types.Point3;
-};
-
-function _getGrowCutSphereBoundsInfo(
-  referencedVolume: Types.IImageVolume,
-  sphereBoundsInfo: SphereBoundsInfo
-): GrowCutSphereBoundsInfo {
-  const { topLeftWorld, bottomRightWorld } = sphereBoundsInfo;
-  const topLeftIJK = transformWorldToIndex(
-    referencedVolume.imageData,
-    topLeftWorld
-  );
-  const bottomRightIJK = transformWorldToIndex(
-    referencedVolume.imageData,
-    bottomRightWorld
-  );
-
-  return {
-    ...sphereBoundsInfo,
-    topLeftIJK,
-    bottomRightIJK,
-  };
-}
 
 function _getSphereBoundsInfo(
   referencedVolume: Types.IImageVolume,
@@ -74,12 +48,10 @@ function _getSphereBoundsInfo(
   ) as Types.Point3;
 
   // Gets the sphere bounds info in acquired orientation (no viewport needed)
-  const sphereBoundsInfo = getSphereBoundsInfo(
+  return getSphereBoundsInfo(
     [bottomCirclePoint, topCirclePoint],
     refVolImageData
   );
-
-  return _getGrowCutSphereBoundsInfo(referencedVolume, sphereBoundsInfo);
 }
 
 function _createSubVolumeFromSphere(
@@ -110,8 +82,10 @@ function _createSubVolumeFromSphere(
     return;
   }
 
-  const { boundsIJK: sphereBoundsIJK /*, topLeftWorld, bottomRightWorld */ } =
-    _getSphereBoundsInfo(referencedVolume, sphereInfo);
+  const { boundsIJK: sphereBoundsIJK } = _getSphereBoundsInfo(
+    referencedVolume,
+    sphereInfo
+  );
 
   const subVolumeBoundsIJK: Types.AABB3 = {
     minX: sphereBoundsIJK[0][0],
@@ -126,6 +100,7 @@ function _createSubVolumeFromSphere(
     referencedVolume.volumeId,
     subVolumeBoundsIJK,
     {
+      viewport,
       targetBuffer: {
         type: 'Float32Array',
       },
@@ -373,7 +348,7 @@ async function runGrowCutForSphere(
     options
   );
 
-  await run(subVolume.volumeId, labelmap.volumeId);
+  await computeSeedVolume(subVolume, labelmap, options);
 
   return labelmap;
 }

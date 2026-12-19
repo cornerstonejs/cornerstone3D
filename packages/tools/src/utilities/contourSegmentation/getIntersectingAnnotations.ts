@@ -1,6 +1,10 @@
 import type { Types } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation } from '../../types/ContourSegmentationAnnotation';
-import * as math from '../math';
+import {
+  convertContourPolylineToCanvasSpace,
+  checkIntersection,
+} from './sharedOperations';
+import { scopeContext, atContourSource } from '../../display/scope';
 
 /**
  * Finds all existing contour segmentation annotations that intersect with the
@@ -28,32 +32,21 @@ function findAllIntersectingContours(
     isContourHole: boolean;
   }> = [];
 
-  const sourceAABB = math.polyline.getAABB(sourcePolyline);
+  const context = scopeContext(viewport);
 
   for (let i = 0; i < contourSegmentationAnnotations.length; i++) {
     const targetAnnotation = contourSegmentationAnnotations[i];
+    if (!atContourSource(context, targetAnnotation)) continue;
     const targetPolyline = convertContourPolylineToCanvasSpace(
       targetAnnotation.data.contour.polyline,
       viewport
     );
 
-    const targetAABB = math.polyline.getAABB(targetPolyline);
-    const aabbIntersect = math.aabb.intersectAABB(sourceAABB, targetAABB);
-
-    if (!aabbIntersect) {
-      continue;
-    }
-
-    const lineSegmentsIntersect = math.polyline.intersectPolyline(
+    const { isContourHole, hasIntersection } = checkIntersection(
       sourcePolyline,
       targetPolyline
     );
-    // A contour hole is when AABBs intersect, polylines don't intersect, and source is inside target.
-    const isContourHole =
-      !lineSegmentsIntersect &&
-      math.polyline.containsPoints(targetPolyline, sourcePolyline);
-
-    if (lineSegmentsIntersect || isContourHole) {
+    if (hasIntersection) {
       intersectingContours.push({
         targetAnnotation,
         targetPolyline,
@@ -63,28 +56,6 @@ function findAllIntersectingContours(
   }
 
   return intersectingContours;
-}
-
-/**
- * Converts a 3D polyline (in world coordinates) to a 2D polyline (in canvas space)
- * for a specific viewport.
- *
- * @param polyline - An array of 3D points representing the polyline in world coordinates.
- * @param viewport - The viewport used for projection.
- * @returns An array of 2D points representing the polyline in canvas coordinates.
- */
-function convertContourPolylineToCanvasSpace(
-  polyline: Types.Point3[],
-  viewport: Types.IViewport
-): Types.Point2[] {
-  const numPoints = polyline.length;
-  const projectedPolyline = new Array(numPoints);
-
-  for (let i = 0; i < numPoints; i++) {
-    projectedPolyline[i] = viewport.worldToCanvas(polyline[i]);
-  }
-
-  return projectedPolyline;
 }
 
 export { findAllIntersectingContours };

@@ -108,6 +108,45 @@ describe('createImage - windowing/VOI on color images (PS3.3 C.11.2.1.2.2)', () 
     ) as Promise<DICOMLoaderIImage>;
   }
 
+  it('keeps fractional, signed worker pixels when the requested buffer cannot represent them', async () => {
+    const bytes = new Uint8Array(4).fill(42);
+    (decodeImageFrame as jest.Mock).mockImplementationOnce(async (frame) => ({
+      ...frame,
+      pixelData: Float32Array.of(-2, -1.5, 0.25, 10),
+      smallestPixelValue: -2,
+      largestPixelValue: 10,
+      preScale: { enabled: true, scaled: true },
+    }));
+    const image = await load(GRAYSCALE_IMAGE_ID, {
+      targetBuffer: {
+        type: 'Uint8Array',
+        arrayBuffer: bytes.buffer,
+        length: 4,
+        offset: 0,
+      },
+    });
+    expect(Array.from(image.getPixelData())).toEqual([-2, -1.5, 0.25, 10]);
+    expect(Array.from(bytes)).toEqual([42, 42, 42, 42]);
+  });
+  it('returns the populated view at the requested byte offset across the worker boundary', async () => {
+    const target = new Int16Array(6).fill(5);
+    (decodeImageFrame as jest.Mock).mockImplementationOnce(async (frame) => ({
+      ...frame,
+      pixelData: Int16Array.of(-10, 1, 2, 5),
+      smallestPixelValue: -10,
+      largestPixelValue: 5,
+    }));
+    const image = await load(GRAYSCALE_IMAGE_ID, {
+      targetBuffer: {
+        type: 'Int16Array',
+        arrayBuffer: target.buffer,
+        length: 4,
+        offset: 2,
+      },
+    });
+    expect(Array.from(image.getPixelData())).toEqual([-10, 1, 2, 5]);
+    expect(Array.from(target)).toEqual([5, -10, 1, 2, 5, 5]);
+  });
   it('ignores the modality LUT, VOI and windowing tags for a color image', async () => {
     const image = await load(COLOR_IMAGE_ID);
 

@@ -1,4 +1,5 @@
 import macro from '@kitware/vtk.js/macros';
+import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import vtkOpenGLVolumeMapper from '@kitware/vtk.js/Rendering/OpenGL/VolumeMapper';
@@ -597,13 +598,14 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
         values: ptsArray,
       });
       points.setName('points');
-      const cells = vtkDataArray.newInstance({
-        numberOfComponents: 1,
+      const cells = vtkCellArray.newInstance({
         values: cellArray,
       });
       model.tris.getCABO().createVBO(cells, 'polys', Representation.SURFACE, {
         points,
         cellOffset: 0,
+        // The vtk.js 38 mapper draws triangles with drawArrays, not an index buffer.
+        forceFlatten: true,
       });
     }
 

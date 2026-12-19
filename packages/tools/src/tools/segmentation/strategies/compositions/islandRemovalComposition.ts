@@ -15,7 +15,6 @@ export default {
     operationData: InitializedOperationData
   ) => {
     const {
-      previewSegmentIndex,
       segmentIndex,
       labelValue,
       viewport,
@@ -35,7 +34,6 @@ export default {
     const voxelManager = memo?.voxelManager || segmentationVoxelManager;
     if (
       !islandRemoval.initialize(viewport, voxelManager, {
-        previewSegmentIndex,
         segmentIndex: labelValue ?? segmentIndex,
       })
     ) {
@@ -45,14 +43,14 @@ export default {
     islandRemoval.removeExternalIslands();
     islandRemoval.removeInternalIslands();
     const arrayOfSlices = voxelManager.getArrayOfModifiedSlices();
-    if (!arrayOfSlices) {
+    if (!arrayOfSlices || operationData.draft) {
       return;
     }
 
     triggerSegmentationDataModified(
       operationData.segmentationId,
       arrayOfSlices,
-      previewSegmentIndex
+      segmentIndex
     );
   },
 };

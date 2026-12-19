@@ -57,6 +57,12 @@ jest.mock('./segmentationEventManager', () => ({
   addDefaultSegmentationListener: jest.fn(),
 }));
 
+jest.mock('../annotation/AnnotationRenderingEngine', () => ({
+  annotationRenderingEngine: {
+    afterNextRender: jest.fn(),
+  },
+}));
+
 jest.mock(
   '../../tools/annotation/PlanarFreehandContourSegmentationTool',
   () => ({
@@ -67,11 +73,20 @@ jest.mock(
   })
 );
 
-import { getEnabledElementByViewportId } from '@cornerstonejs/core';
+import {
+  getEnabledElementByViewportId,
+  triggerEvent,
+} from '@cornerstonejs/core';
+import { annotationRenderingEngine } from '../annotation/AnnotationRenderingEngine';
+import { Events } from '../../enums';
 import { getSegmentation } from './getSegmentation';
 import { getSegmentationRepresentations } from './getSegmentationRepresentation';
 import { getSegmentationRepresentationDisplay } from './SegmentationRepresentationDisplayRegistry';
-import { segmentationRenderingEngine } from './SegmentationRenderingEngine';
+import {
+  segmentationRenderingEngine,
+  triggerSegmentationRenderForModified,
+} from './SegmentationRenderingEngine';
+import { observe, unobserve } from '../../display/mounted';
 
 const getEnabledElementByViewportIdMock =
   getEnabledElementByViewportId as jest.Mock;
@@ -138,6 +153,89 @@ describe('SegmentationRenderingEngine', () => {
     expect(viewport.render).toHaveBeenCalledTimes(1);
   });
 
+  it('fires SEGMENTATION_RENDERED for a contour after the annotation render that draws it, once', async () => {
+    const element = document.createElement('div');
+    const imageRendered = () =>
+      element.dispatchEvent(
+        new CustomEvent('IMAGE_RENDERED', {
+          detail: { element, viewportId: 'order' },
+        })
+      );
+    const viewport = {
+      id: 'order',
+      renderingEngineId: 'engine',
+      element,
+      render: jest.fn(imageRendered),
+    };
+    getEnabledElementByViewportIdMock.mockReturnValue({ viewport });
+    getSegmentationRepresentationsMock.mockReturnValue([
+      { segmentationId: 'outline', type: 'Contour' },
+      { segmentationId: 'mask', type: 'Labelmap' },
+    ]);
+    getSegmentationMock.mockReturnValue({
+      representationData: { Contour: {}, Labelmap: {} },
+    });
+    getSegmentationRepresentationDisplayMock.mockReturnValue({
+      render: jest.fn(),
+    });
+    const afterNextRender =
+      annotationRenderingEngine.afterNextRender as jest.Mock;
+    const fired = () =>
+      (triggerEvent as jest.Mock).mock.calls
+        .filter(([, name]) => name === Events.SEGMENTATION_RENDERED)
+        .map(([, , detail]) => [detail.segmentationId, detail.type]);
+
+    segmentationRenderingEngine._triggerRender('order');
+    await flushPromises();
+    await flushMacrotask();
+
+    // The labelmap is on screen with the image; the contours are drawn by the
+    // annotation render that the image render requests.
+    expect(viewport.render).toHaveBeenCalledTimes(1);
+    expect(fired()).toEqual([['mask', 'Labelmap']]);
+    expect(afterNextRender).toHaveBeenCalledTimes(1);
+    const [[target, contoursDrawn]] = afterNextRender.mock.calls;
+    expect(target).toBe(element);
+    contoursDrawn();
+    expect(fired()).toEqual([
+      ['mask', 'Labelmap'],
+      ['outline', 'Contour'],
+    ]);
+
+    // A later image render of the same segmentation render fires nothing.
+    imageRendered();
+    expect(fired()).toHaveLength(2);
+    expect(afterNextRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers the next frame after a synchronous display failure', async () => {
+    const viewport = {
+      id: 'recovery',
+      element: document.createElement('div'),
+      render: jest.fn(),
+    };
+    const render = jest
+      .fn()
+      .mockImplementationOnce(() => {
+        throw Error('failed transfer');
+      })
+      .mockResolvedValue(undefined);
+    getEnabledElementByViewportIdMock.mockReturnValue({ viewport });
+    getSegmentationRepresentationsMock.mockReturnValue([
+      { segmentationId: 'mask', type: 'Labelmap' },
+    ]);
+    getSegmentationMock.mockReturnValue({
+      representationData: { Labelmap: {} },
+    });
+    getSegmentationRepresentationDisplayMock.mockReturnValue({ render });
+    segmentationRenderingEngine._triggerRender('recovery');
+    await flushMacrotask();
+    expect(viewport.render).not.toHaveBeenCalled();
+    segmentationRenderingEngine._triggerRender('recovery');
+    await flushMacrotask();
+    expect(viewport.render).toHaveBeenCalledTimes(1);
+  });
+
   describe('frame scheduling', () => {
     let frames: FrameRequestCallback[];
     let rafSpy: jest.SpyInstance;
@@ -165,6 +263,50 @@ describe('SegmentationRenderingEngine', () => {
       }
       rafSpy.mockRestore();
       triggerRenderSpy.mockRestore();
+    });
+
+    it('coalesces surface edits and heavy slabs without delaying another mask in the same view', () => {
+      jest.useFakeTimers({ doNotFake: ['requestAnimationFrame'] });
+      let slabThickness = 0;
+      const viewport = {
+        id: 'layers',
+        getSourceDisplaySetId: () => 'source',
+        getDisplaySetAppearance: () => ({ slabThickness }),
+      } as never;
+      const views = jest
+        .spyOn(segmentationRenderingEngine, '_getViewportsForSegmentation')
+        .mockReturnValue([viewport]);
+      observe(viewport, {
+        current: [
+          { segmentationId: 'mesh', type: 'Surface' },
+          { segmentationId: 'other', type: 'Labelmap' },
+        ] as never,
+        cleanup: new Set(),
+        reconcile: jest.fn(),
+        dispose: jest.fn(),
+      });
+      try {
+        triggerSegmentationRenderForModified('mesh');
+        jest.advanceTimersByTime(150);
+        triggerSegmentationRenderForModified('mesh');
+        jest.advanceTimersByTime(150);
+        expect(frames).toHaveLength(0);
+        triggerSegmentationRenderForModified('other');
+        expect(frames).toHaveLength(1);
+        runNextFrame();
+        jest.advanceTimersByTime(90);
+        expect(frames).toHaveLength(1);
+        runNextFrame();
+        slabThickness = 30;
+        triggerSegmentationRenderForModified('other');
+        expect(frames).toHaveLength(0);
+        jest.advanceTimersByTime(240);
+        expect(frames).toHaveLength(1);
+      } finally {
+        views.mockRestore();
+        unobserve(viewport);
+        jest.useRealTimers();
+      }
     });
 
     it('renders each viewport once for many requests before a frame', () => {

@@ -7,8 +7,8 @@ import {
   Enums,
   getRenderingEngine,
   RenderingEngine,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -43,8 +43,8 @@ const renderingEngineId = 'viewportProjectionSynchronizerRenderingEngine';
 const toolGroupId = 'VIEWPORT_PROJECTION_SYNCHRONIZER_TOOL_GROUP';
 const leftViewportId = 'PROJECTION_SYNC_LEFT';
 const rightViewportId = 'PROJECTION_SYNC_RIGHT';
-const leftDataId = 'viewport-projection-sync:left';
-const rightDataId = 'viewport-projection-sync:right';
+const leftDisplaySetId = 'viewport-projection-sync:left';
+const rightDisplaySetId = 'viewport-projection-sync:right';
 const viewportIds = [leftViewportId, rightViewportId] as const;
 const viewportWidthPx = 512;
 const viewportHeightPx = 512;
@@ -191,7 +191,7 @@ function updateProjectionInfo(): void {
     const viewport = getViewport(viewportId);
     const snapshot = viewportProjection.get(viewport);
     const presentation =
-      viewportProjection.getPresentation<ProjectionSyncPresentation>(viewport, {
+      viewportProjection.getFraming<ProjectionSyncPresentation>(viewport, {
         selector: projectionSelector,
       });
     const info = projectionInfo.get(viewportId);
@@ -202,7 +202,7 @@ function updateProjectionInfo(): void {
 
     info.innerText = [
       `adapter: ${snapshot?.adapterId ?? 'none'}`,
-      `scale tag: ${formatScale(snapshot?.presentation.scale)}`,
+      `scale tag: ${formatScale(snapshot?.metrics.scale)}`,
       `presentation zoom: ${formatNumber(presentation?.zoom)}`,
       `presentation pan: ${formatPoint(presentation?.pan)}`,
       `presentation rotation: ${formatNumber(presentation?.rotation)}`,
@@ -225,18 +225,15 @@ function syncProjection(
   const sourceViewport = getViewport(sourceViewportId);
   const targetViewport = getViewport(targetViewportId);
   const sourcePresentation =
-    viewportProjection.getPresentation<ProjectionSyncPresentation>(
-      sourceViewport,
-      {
-        selector: projectionSelector,
-      }
-    );
+    viewportProjection.getFraming<ProjectionSyncPresentation>(sourceViewport, {
+      selector: projectionSelector,
+    });
 
   if (!sourcePresentation) {
     return;
   }
 
-  const nextTargetState = viewportProjection.withPresentation<
+  const nextTargetState = viewportProjection.withFraming<
     Parameters<PlanarViewport['setViewState']>[0],
     ProjectionSyncPresentation
   >(targetViewport, sourcePresentation);
@@ -392,7 +389,7 @@ async function run() {
 
   renderingEngine.enableElement({
     viewportId: leftViewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element: leftElement,
     defaultOptions: {
       background: [0.08, 0.17, 0.2] as Types.Point3,
@@ -400,7 +397,7 @@ async function run() {
   });
   renderingEngine.enableElement({
     viewportId: rightViewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element: rightElement,
     defaultOptions: {
       background: [0.19, 0.14, 0.18] as Types.Point3,
@@ -412,15 +409,11 @@ async function run() {
     toolGroup.addViewport(viewportId, renderingEngineId);
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(leftDataId, {
+  displaySetRegistry.add(leftDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(rightDataId, {
+  displaySetRegistry.add(rightDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
   });
 
   const leftViewport = getViewport(leftViewportId);
@@ -428,20 +421,22 @@ async function run() {
 
   await Promise.all([
     leftViewport.setDisplaySets({
-      displaySetId: leftDataId,
-      options: {},
+      displaySetId: leftDisplaySetId,
+      options: { initialImageIdIndex: middleImageIndex },
     }),
     rightViewport.setDisplaySets({
-      displaySetId: rightDataId,
-      options: {},
+      displaySetId: rightDisplaySetId,
+      options: { initialImageIdIndex: middleImageIndex },
     }),
   ]);
 
-  leftViewport.setDisplaySetPresentation(leftDataId, { voiRange: ctVoiRange });
-  rightViewport.setDisplaySetPresentation(rightDataId, {
+  leftViewport.setDisplaySetAppearance(leftDisplaySetId, {
     voiRange: ctVoiRange,
   });
-  const initialRightViewState = viewportProjection.withPresentation<
+  rightViewport.setDisplaySetAppearance(rightDisplaySetId, {
+    voiRange: ctVoiRange,
+  });
+  const initialRightViewState = viewportProjection.withFraming<
     Parameters<PlanarViewport['setViewState']>[0],
     ProjectionSyncPresentation
   >(rightViewport, {

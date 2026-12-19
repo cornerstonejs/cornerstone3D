@@ -1,3 +1,4 @@
+import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
 import { mat3, mat4, vec3 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
@@ -9,7 +10,7 @@ import type vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
 
 import { BaseTool } from './base';
 
-import type { Types } from '@cornerstonejs/core';
+import type { Types, VolumeViewport3D } from '@cornerstonejs/core';
 import {
   getRenderingEngine,
   getEnabledElementByIds,
@@ -42,13 +43,13 @@ import {
   addLine3DBetweenPoints,
   calculateAdaptiveSphereRadius,
 } from '../utilities/draw3D';
+import { addToolProp, removeToolProp } from '../utilities/draw3D/toolProps';
 import { isDragOwnedBy } from '../utilities/interactionDragCoordinator';
 import {
-  applyViewportPresentation,
-  getViewportPresentation,
-} from '../utilities/viewportPresentation';
+  applyViewportFraming,
+  getViewportFraming,
+} from '../utilities/viewportFraming';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.VolumeCroppingTool'
@@ -173,8 +174,8 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * @property {number} sphereRadius - Radius of manipulation spheres in world units (default: 8)
  * @property {number} grabSpherePixelDistance - Pixel distance threshold for sphere selection (default: 20)
  * @property {number} rotateIncrementDegrees - Rotation increment for camera rotation (default: 2)
+ * @property {number} rotateSampleDistanceFactor - Sample distance multiplier during rotation for performance (default: 2)
  * @property {number} rotateClippingPlanesIncrementDegrees - Rotation increment for clipping planes rotation (default: 5)
- * @property {number} rotateSampleDistanceFactor - Sample distance multiplier during rotation; used only when the 3D viewport has Target FPS turned off (default: 2)
  * @property {boolean} disjointSegmentation - Show the segmentation only outside the crop box, so that it does not overlap the cropped volume (default: false)
  *
  * @events
@@ -184,9 +185,9 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  *   - seriesInstanceUID: string - Series instance UID for event filtering
  *   - viewportId?: string - Optional viewport ID
  *   - renderingEngineId?: string - Optional rendering engine ID
- *   - disjointSegmentation: boolean - True when the segmentation shows only outside the crop box
+ *   - disjointSegmentation: whether to show segmentation outside the crop box
  * @event VOLUMECROPPINGCONTROL_TOOL_CHANGED - Listens for changes from VolumeCroppingControlTool
- * @event VOLUME_VIEWPORT_NEW_VOLUME - Listens for new volume loading to reinitialize cropping bounds
+ * @event DISPLAY_SETS_CHANGED - Listens for another source display set to reinitialize cropping bounds; an overlay keeps them
  * @event TOOLGROUP_VIEWPORT_ADDED - Listens for new viewport additions to extend resize observation
  *
  * @methods
@@ -266,8 +267,7 @@ class VolumeCroppingTool extends BaseTool {
         sphereRadius: 8,
         grabSpherePixelDistance: 20, //pixels threshold for closeness to the sphere being grabbed
         rotateIncrementDegrees: 2,
-        // Used only when the 3D viewport has Target FPS turned off.
-        rotateSampleDistanceFactor: 2,
+        rotateSampleDistanceFactor: 2, // Factor to increase sample distance (lower resolution) when rotating
         rotateClippingPlanesIncrementDegrees: 5, // Rotation increment for clipping planes (higher = faster rotation)
         disjointSegmentation: false,
       },
@@ -305,9 +305,9 @@ class VolumeCroppingTool extends BaseTool {
               return;
             }
             const { viewport } = element;
-            const viewPresentation = getViewportPresentation(viewport);
+            const viewFraming = getViewportFraming(viewport);
             resetViewportCamera(viewport);
-            applyViewportPresentation(viewport, viewPresentation);
+            applyViewportFraming(viewport, viewFraming);
             viewport.render();
           });
           resizeObserver.observe(element);
@@ -317,6 +317,13 @@ class VolumeCroppingTool extends BaseTool {
     };
 
     subscribeToElementResize();
+
+    if (this._viewportAddedListener) {
+      eventTarget.removeEventListener(
+        Events.TOOLGROUP_VIEWPORT_ADDED,
+        this._viewportAddedListener
+      );
+    }
 
     this._viewportAddedListener = (evt) => {
       if (evt.detail.toolGroupId === this.toolGroupId) {
@@ -336,6 +343,8 @@ class VolumeCroppingTool extends BaseTool {
     if (this.sphereStates && this.sphereStates.length === 0) {
       this.originalClippingPlanes = [];
       this._initialize3DViewports(viewportsInfo);
+    } else {
+      this._setHandlesInScene(true);
     }
 
     // Explicitly disable clipping planes and handles after initialization
@@ -376,6 +385,8 @@ class VolumeCroppingTool extends BaseTool {
   };
 
   onSetToolDisabled() {
+    this._setHandlesInScene(false);
+
     // Disconnect all resize observers
     this._resizeObservers.forEach((resizeObserver, viewportId) => {
       resizeObserver.disconnect();
@@ -389,6 +400,11 @@ class VolumeCroppingTool extends BaseTool {
       );
       this._viewportAddedListener = null; // Clear the reference to the listener
     }
+
+    eventTarget.removeEventListener(
+      Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED,
+      this._onControlToolChange
+    );
 
     const viewportsInfo = this._getViewportsInfo();
     this._unsubscribeToViewportNewVolumeSet(viewportsInfo);
@@ -427,15 +443,19 @@ class VolumeCroppingTool extends BaseTool {
       viewport.id,
       'orientation-controller'
     );
-    const actor = this._getVolumeActor(viewport as Types.IVolumeViewport);
+    const actor = this._getVolumeActor(viewport as VolumeViewport3D);
     if (!actor) {
       return false;
     }
-
     const mouseCanvas: [number, number] = [
       evt.detail.currentPoints.canvas[0],
       evt.detail.currentPoints.canvas[1],
     ];
+    // Both handle drags and rotations use interactive quality.
+    armVolume3DInteraction(element, {
+      sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
+    });
+
     // Find the sphere under the mouse
     this.draggingSphereIndex = null;
     this.cornerDragOffset = null;
@@ -478,40 +498,52 @@ class VolumeCroppingTool extends BaseTool {
           this.cornerDragOffset = null;
         }
 
-        // Handle drag: same interactive LOD / Target FPS policy as rotate below.
-        armVolume3DInteraction(element, {
-          sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
-        });
         return true;
       }
     }
 
-    // Rotate path: viewport policy owns interactive LOD; tool may supply fixed multiplier.
-    // lossyDownsampling.interactive is honored inside beginVolume3DInteraction.
-    armVolume3DInteraction(element, {
-      sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
-    });
-
     if (this.cleanUp !== null) {
+      // Clean up previous event listener
       document.removeEventListener('mouseup', this.cleanUp);
       document.removeEventListener('touchend', this.cleanUp);
       document.removeEventListener('touchcancel', this.cleanUp);
     }
 
     this.cleanUp = () => {
+      // All listener types are armed below; whichever fires first must
+      // clear the others so no stale once-listener lingers on document.
       document.removeEventListener('mouseup', this.cleanUp);
       document.removeEventListener('touchend', this.cleanUp);
       document.removeEventListener('touchcancel', this.cleanUp);
 
+      // Reset cursor style
       (evt.target as HTMLElement).style.cursor = '';
+      if (this.draggingSphereIndex !== null) {
+        const sphereState = this.sphereStates[this.draggingSphereIndex];
+        const [viewport3D] = this._getViewportsInfo();
+        const renderingEngine = getRenderingEngine(
+          viewport3D.renderingEngineId
+        );
+        const viewport = renderingEngine.getViewport(viewport3D.viewportId);
+
+        if (sphereState.isCorner) {
+          this._updateCornerSpheres();
+          this._updateFaceSpheresFromCorners();
+          this._updateClippingPlanesFromFaceSpheres(viewport);
+        }
+      }
       this.draggingSphereIndex = null;
       this.cornerDragOffset = null;
       this.faceDragOffset = null;
       this.suppressPlaneRotationForCurrentDrag = false;
+
+      viewport.render();
     };
 
     document.addEventListener('mouseup', this.cleanUp, { once: true });
     document.addEventListener('touchend', this.cleanUp, { once: true });
+    // OS-interrupted gestures (incoming call, notification shade) end in
+    // touchcancel, never touchend.
     document.addEventListener('touchcancel', this.cleanUp, { once: true });
 
     return true;
@@ -1143,7 +1175,7 @@ class VolumeCroppingTool extends BaseTool {
   };
 
   _addSphere(
-    viewport: Types.IVolumeViewport,
+    viewport: VolumeViewport3D,
     point: Types.Point3,
     axis: string,
     position: string,
@@ -1195,7 +1227,47 @@ class VolumeCroppingTool extends BaseTool {
 
     sphereActor.getProperty().setColor(color);
     sphereActor.setVisibility(this.configuration.showHandles);
-    viewport.addActor({ actor: sphereActor, uid: uid });
+    addToolProp(viewport, sphereActor, uid);
+  }
+
+  /**
+   * Puts the sphere handles and the edge lines into the scene of a 3D
+   * viewport, or takes them out, and renders. They are props of the tool
+   * there: it takes them out when it is disabled or when the volume changes,
+   * and puts them back when it is active again.
+   *
+   * @param inScene - True to put them into the scene, false to take them out.
+   */
+  _setHandlesInScene(inScene: boolean): void {
+    const viewport = this._getViewport();
+
+    if (!viewport) {
+      return;
+    }
+
+    const handles: Array<{ actor: vtkActor; uid: string }> = [
+      ...this.sphereStates.map(({ sphereActor, uid }) => ({
+        actor: sphereActor,
+        uid,
+      })),
+      ...Object.entries(this.edgeLines).map(([uid, { actor }]) => ({
+        actor,
+        uid,
+      })),
+    ];
+
+    handles.forEach(({ actor, uid }) => {
+      if (!actor) {
+        return;
+      }
+
+      if (inScene) {
+        addToolProp(viewport, actor, uid);
+      } else {
+        removeToolProp(viewport, actor);
+      }
+    });
+    viewport.render();
   }
 
   /**
@@ -1275,7 +1347,16 @@ class VolumeCroppingTool extends BaseTool {
     this.seriesInstanceUID = imageData.seriesInstanceUID || 'unknown';
 
     this.volumeDirectionVectors = extractVolumeDirectionVectors(imageData);
-    const { xDir, yDir, zDir } = this.volumeDirectionVectors;
+    // Face normals are rows of the inverse transform. A tilted CT's
+    // slice step itself cannot serve as the normal of a clipping plane.
+    const inverse = imageData.getWorldToIndex();
+    const [xDir, yDir, zDir] = [0, 1, 2].map(
+      (axis) =>
+        vec3.normalize(
+          [0, 0, 0],
+          [inverse[axis], inverse[axis + 4], inverse[axis + 8]]
+        ) as Types.Point3
+    );
 
     // Get volume bounds and dimensions in index space
     const dimensions = imageData.getDimensions();
@@ -1447,9 +1528,7 @@ class VolumeCroppingTool extends BaseTool {
 
     eventTarget.addEventListener(
       Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED,
-      (evt) => {
-        this._onControlToolChange(evt);
-      }
+      this._onControlToolChange
     );
     viewport.render();
   };
@@ -1464,7 +1543,7 @@ class VolumeCroppingTool extends BaseTool {
     return { viewport, world };
   };
 
-  _getViewport = (): Types.IVolumeViewport | null => {
+  _getViewport = (): VolumeViewport3D | null => {
     const viewportsInfo = this._getViewportsInfo();
     if (!viewportsInfo || viewportsInfo.length === 0) {
       return null;
@@ -1472,12 +1551,10 @@ class VolumeCroppingTool extends BaseTool {
     const [viewport3D] = viewportsInfo;
     const renderingEngine = getRenderingEngine(viewport3D.renderingEngineId);
     const viewport = renderingEngine?.getViewport(viewport3D.viewportId);
-    return (viewport as Types.IVolumeViewport) || null;
+    return (viewport as VolumeViewport3D) || null;
   };
 
-  _getVolumeActor(
-    viewport?: Types.IVolumeViewport
-  ): Types.VolumeActor | undefined {
+  _getVolumeActor(viewport?: VolumeViewport3D): Types.VolumeActor | undefined {
     const vp = viewport || this._getViewport();
     return vp
       ?.getActors?.()
@@ -1485,9 +1562,7 @@ class VolumeCroppingTool extends BaseTool {
       ?.actor as Types.VolumeActor | undefined;
   }
 
-  _getVolumeMapper(
-    viewport?: Types.IVolumeViewport
-  ): vtkVolumeMapper | undefined {
+  _getVolumeMapper(viewport?: VolumeViewport3D): vtkVolumeMapper | undefined {
     const actor = this._getVolumeActor(viewport);
     return actor?.getMapper() as vtkVolumeMapper | undefined;
   }
@@ -1823,8 +1898,14 @@ class VolumeCroppingTool extends BaseTool {
     this._updateEdgeLines();
   }
 
-  _onNewVolume = () => {
+  _onNewVolume = (evt: Types.EventTypes.DisplaySetsChangedEvent) => {
+    if (!evt.detail.sourceChanged) {
+      this._onActorsChanged();
+      return;
+    }
+
     const viewportsInfo = this._getViewportsInfo();
+    this._setHandlesInScene(false);
     this.originalClippingPlanes = [];
     this.sphereStates = [];
     this.edgeLines = {};
@@ -1841,12 +1922,8 @@ class VolumeCroppingTool extends BaseTool {
       const { element } = viewport;
 
       element.removeEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        this._onNewVolume
-      );
-      element.removeEventListener(
-        Enums.Events.ACTORS_CHANGED,
-        this._onActorsChanged
+        Enums.Events.DISPLAY_SETS_CHANGED,
+        this._onNewVolume as EventListener
       );
     });
   }
@@ -1860,12 +1937,8 @@ class VolumeCroppingTool extends BaseTool {
       const { element } = viewport;
 
       element.addEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        this._onNewVolume
-      );
-      element.addEventListener(
-        Enums.Events.ACTORS_CHANGED,
-        this._onActorsChanged
+        Enums.Events.DISPLAY_SETS_CHANGED,
+        this._onNewVolume as EventListener
       );
     });
   }
@@ -2240,27 +2313,15 @@ class VolumeCroppingTool extends BaseTool {
     yDir: Types.Point3,
     zDir: Types.Point3
   ): Types.Point3 {
-    const deltaXY = [
-      faceY[0] - faceX[0],
-      faceY[1] - faceX[1],
-      faceY[2] - faceX[2],
-    ];
-    const distY =
-      deltaXY[0] * yDir[0] + deltaXY[1] * yDir[1] + deltaXY[2] * yDir[2];
-
-    const deltaXZ = [
-      faceZ[0] - faceX[0],
-      faceZ[1] - faceX[1],
-      faceZ[2] - faceX[2],
-    ];
-    const distZ =
-      deltaXZ[0] * zDir[0] + deltaXZ[1] * zDir[1] + deltaXZ[2] * zDir[2];
-
-    return [
-      faceX[0] + distY * yDir[0] + distZ * zDir[0],
-      faceX[1] + distY * yDir[1] + distZ * zDir[1],
-      faceX[2] + distY * yDir[2] + distZ * zDir[2],
-    ] as Types.Point3;
+    // In a tilted acquisition the face normals are not orthogonal. Moving
+    // along one normal can move the corner off either of the other planes.
+    const { threePlaneIntersection, planeEquation } =
+      cornerstoneUtilities.planar;
+    return threePlaneIntersection(
+      planeEquation(xDir, faceX),
+      planeEquation(yDir, faceY),
+      planeEquation(zDir, faceZ)
+    );
   }
 
   _calculateCornerFromProjection(
@@ -2271,15 +2332,14 @@ class VolumeCroppingTool extends BaseTool {
     yDir: Types.Point3,
     zDir: Types.Point3
   ): Types.Point3 {
-    const dX = faceX[0] * xDir[0] + faceX[1] * xDir[1] + faceX[2] * xDir[2];
-    const dY = faceY[0] * yDir[0] + faceY[1] * yDir[1] + faceY[2] * yDir[2];
-    const dZ = faceZ[0] * zDir[0] + faceZ[1] * zDir[1] + faceZ[2] * zDir[2];
-
-    return [
-      dX * xDir[0] + dY * yDir[0] + dZ * zDir[0],
-      dX * xDir[1] + dY * yDir[1] + dZ * zDir[1],
-      dX * xDir[2] + dY * yDir[2] + dZ * zDir[2],
-    ] as Types.Point3;
+    return this._calculateCornerFromFaces(
+      faceX,
+      faceY,
+      faceZ,
+      xDir,
+      yDir,
+      zDir
+    );
   }
 
   _updateEdgeLines(): void {

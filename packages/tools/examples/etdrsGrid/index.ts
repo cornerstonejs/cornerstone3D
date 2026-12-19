@@ -1,5 +1,9 @@
-import type { Types } from '@cornerstonejs/core';
-import { RenderingEngine, Enums } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -17,14 +21,14 @@ const {
   PanTool,
   WindowLevelTool,
   ZoomTool,
-  LengthTool,
-  PlanarRotateTool,
+  StackScrollTool,
   ETDRSGridTool,
   ToolGroupManager,
   Enums: csToolsEnums,
 } = cornerstoneTools;
 
 const { ViewportType } = Enums;
+const displaySetId = 'etdrsGrid:ct';
 const { MouseBindings } = csToolsEnums;
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
@@ -35,7 +39,7 @@ let currentLeftClickTool = leftClickTools[0];
 // ======== Set up page ======== //
 setTitleAndDescription(
   'ETDRS Grid Tool',
-  'Tool for drawing an ETDRS grid on a stack viewport'
+  'Draw an ETDRS grid on a planar viewport.'
 );
 
 const content = document.getElementById('content');
@@ -52,7 +56,7 @@ content.appendChild(element);
 
 const instructions = document.createElement('p');
 instructions.innerText =
-  'Middle Click: Pan\nRight Click: Zoom\n Mouse Wheel: Stack Scroll';
+  'Middle-drag to pan, right-drag to zoom and use the wheel to scroll through slices.';
 
 content.append(instructions);
 // ============================= //
@@ -90,6 +94,7 @@ async function run() {
   cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(WindowLevelTool);
   cornerstoneTools.addTool(ZoomTool);
+  cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(ETDRSGridTool);
 
   // Define a tool group, which defines how mouse events map to tool commands for
@@ -100,6 +105,7 @@ async function run() {
   toolGroup.addTool(WindowLevelTool.toolName);
   toolGroup.addTool(PanTool.toolName);
   toolGroup.addTool(ZoomTool.toolName);
+  toolGroup.addTool(StackScrollTool.toolName);
   toolGroup.addTool(ETDRSGridTool.toolName);
 
   // Set the initial state of the tools, here all tools are active and bound to
@@ -125,8 +131,9 @@ async function run() {
       },
     ],
   });
-  // As the Stack Scroll mouse wheel is a tool using the `mouseWheelCallback`
-  // hook instead of mouse buttons, it does not need to assign any mouse button.
+  toolGroup.setToolActive(StackScrollTool.toolName, {
+    bindings: [{ mouseButton: MouseBindings.Wheel }],
+  });
 
   // Get Cornerstone imageIds and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
@@ -145,7 +152,7 @@ async function run() {
   const viewportId = 'CT_STACK';
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -158,12 +165,17 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Set the stack on the viewport
-  viewport.setStack(imageIds);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   cornerstoneTools.utilities.stackPrefetch.enable(viewport.element);
 

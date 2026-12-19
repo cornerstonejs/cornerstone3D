@@ -12,11 +12,18 @@ jest.mock('@cornerstonejs/core', () => ({
     },
   },
   utilities: {
-    getEffectiveSpacingAlongDirection: jest.requireActual(
-      '@cornerstonejs/core/utilities/getEffectiveSpacingAlongDirection'
+    VoxelManager: jest.requireActual('@cornerstonejs/core').utilities
+      .VoxelManager,
+    getViewportVolume: jest.requireActual('@cornerstonejs/core').utilities
+      .getViewportVolume,
+    getExactSliceAxis: jest.requireActual(
+      '@cornerstonejs/core/utilities/volumeSliceGeometry'
+    ).getExactSliceAxis,
+    getVolumeSliceGeometry: jest.requireActual(
+      '@cornerstonejs/core/utilities/volumeSliceGeometry'
     ).default,
-    sampleVolumeGrid: jest.requireActual(
-      '@cornerstonejs/core/utilities/sampleVolumeGrid'
+    sampleVolumeSlice: jest.requireActual(
+      '@cornerstonejs/core/utilities/sampleVolumeSlice'
     ).default,
     transformIndexToWorld: jest.fn(
       (imageData: TestImageData, index: number[]) =>
@@ -144,6 +151,43 @@ function voxelValue(i: number, j: number, k: number): number {
 }
 
 /**
+ * The world position of a continuous voxel index, for the image data of the
+ * test volume that the core slice geometry reads.
+ */
+function imageIndexToWorld(imageData: TestImageData, index: number[]): Vector {
+  const { spacing, direction, origin } = imageData;
+
+  return [0, 1, 2].map(
+    (component) =>
+      origin[component] +
+      [0, 1, 2].reduce(
+        (sum, axis) =>
+          sum + index[axis] * spacing[axis] * direction[axis * 3 + component],
+        0
+      )
+  ) as Vector;
+}
+
+/**
+ * The continuous voxel index of a world position, for the image data of the
+ * test volume that the core slice geometry reads.
+ */
+function imageWorldToIndex(imageData: TestImageData, point: number[]): Vector {
+  const { spacing, direction, origin } = imageData;
+
+  return [0, 1, 2].map(
+    (axis) =>
+      [0, 1, 2].reduce(
+        (sum, component) =>
+          sum +
+          (point[component] - origin[component]) *
+            direction[axis * 3 + component],
+        0
+      ) / spacing[axis]
+  ) as Vector;
+}
+
+/**
  * Builds a test volume of one typed array per slice, exposed through
  * _getSliceView. The ways that the core sampler reads voxels are tested in
  * sampleVolumeGrid.jest.js.
@@ -168,11 +212,17 @@ function makeVolume(options: VolumeOptions = {}) {
     return data;
   });
 
+  const imageData = { spacing, direction, origin };
+
   return {
     dimensions,
     spacing,
     direction,
-    imageData: { spacing, direction, origin },
+    imageData: {
+      ...imageData,
+      indexToWorld: (index: number[]) => imageIndexToWorld(imageData, index),
+      worldToIndex: (point: number[]) => imageWorldToIndex(imageData, point),
+    },
     voxelManager: {
       getConstructor: () => Uint8Array,
       getAtIJK: jest.fn(
@@ -763,6 +813,12 @@ describe('createPlanarSliceImageData', () => {
 
     expect(result.sliceIndex).toBe(1);
     expect(state.dimensions).toEqual([6, 5, 1]);
+    // With this camera both screen axes point opposite to the voxel axes.
+    // A tie in the texture must pick the same label as the source image.
+    expect(pixelToWorld(state, 0, 0)).toEqual([0, 0, 2]);
+    expect(pixelToWorld(state, 5, 4)).toEqual([5, 4, 2]);
+    expect(state.scalars.getData()[0]).toBe(voxelValue(0, 0, 1));
+    expect(state.scalars.getData()[29]).toBe(voxelValue(5, 4, 1));
     expect(volume.voxelManager._getSliceView).not.toHaveBeenCalled();
   });
 

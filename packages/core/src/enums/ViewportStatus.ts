@@ -3,6 +3,8 @@ enum ViewportStatus {
   NO_DATA = 'noData',
   /** Stack/volumes are available but are in progress */
   LOADING = 'loading',
+  /** The requested stack image failed. The previous image may still be visible. */
+  LOAD_FAILED = 'loadFailed',
   /** Ready to be rendered */
   PRE_RENDER = 'preRender',
   /** Render has been requested and is pending in RAF queue */

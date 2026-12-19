@@ -9,6 +9,7 @@ import eventTarget from '../../eventTarget';
 import imageLoadPoolManager from '../../requestPool/imageLoadPoolManager';
 import type {
   DeliveredRegion,
+  IImage,
   IImagesLoader,
   ImageLoadRequests,
   ImageVolumeProps,
@@ -18,13 +19,24 @@ import type {
 } from '../../types';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
 import cache from '../cache';
+import {
+  canStreamCTAsInt16,
+  ctFrameOverflows,
+  decodedCTFitsInt16,
+  fitsCTFrame,
+  getVolumeTextureDataType,
+} from '../volumeDataType';
+import { promoteVolumeToFloat, setCTTextureType } from '../compactFrame';
 import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
+import getScalingParameters from '../../utilities/getScalingParameters';
+import { getScalingMode } from '../../utilities/getScalingMode';
 import { hasFloatScalingParameters } from '../../utilities/hasFloatScalingParameters';
 import autoLoad from '../../utilities/autoLoad';
 import triggerEvent from '../../utilities/triggerEvent';
 import ImageVolume from './ImageVolume';
 import ProgressiveRetrieveImages from '../../loaders/ProgressiveRetrieveImages';
+import untilImageCached from '../../loaders/untilImageCached';
 import { canRenderFloatTextures } from '../../init';
 import { loadAndCacheImage } from '../../loaders/imageLoader';
 import { coreLog } from '../../utilities/logger';
@@ -45,14 +57,13 @@ export class BaseStreamingImageVolume
   private framesLoaded = 0;
   private framesProcessed = 0;
   private framesUpdated = 0;
-  protected autoRenderOnLoad = true;
   protected cachedFrames = [];
-  protected reRenderTarget = 0;
-  protected reRenderFraction = 2;
   /** The listener of `listenForCachedImages`, while this volume loads. */
   private markOnImageCached: ((event) => void) | null = null;
   /** Increments for each load, so the batches of an older load stop. */
   private takeInGeneration = 0;
+  /** True while an IMAGE_VOLUME_MODIFIED waits for its microtask. */
+  private volumeModifiedPending = false;
 
   loadStatus: {
     loaded: boolean;
@@ -68,6 +79,38 @@ export class BaseStreamingImageVolume
   ) {
     super(imageVolumeProperties);
     this.loadStatus = streamingProperties.loadStatus;
+    if (
+      this.dataType === 'Float32Array' &&
+      this.metadata.Modality === 'CT' &&
+      this.metadata.BitsAllocated === 16 &&
+      this.voxelManager.numberOfComponents === 1 &&
+      canStreamCTAsInt16(this.imageIds)
+    ) {
+      // No mapper is bound yet. A device without float filtering can now
+      // use its integer texture from the very first frame.
+      this.imageData.set({ dataType: 'Int16Array' }, true);
+    }
+  }
+
+  private checkFrameStorage(imageId: string, image: IImage) {
+    if (
+      this.metadata.Modality === 'CT' &&
+      this.voxelManager.numberOfComponents === 1 &&
+      ctFrameOverflows(image, this.dataType)
+    ) {
+      promoteVolumeToFloat(this.voxelManager);
+      this.dataType = 'Float32Array';
+      setCTTextureType(this, 'Float32Array');
+      return;
+    }
+    if (
+      this.dataType === 'Float32Array' &&
+      getVolumeTextureDataType(this) === 'Int16Array' &&
+      image &&
+      !fitsCTFrame(image, getScalingParameters(imageId))
+    ) {
+      setCTTextureType(this, 'Float32Array');
+    }
   }
 
   /**
@@ -145,21 +188,34 @@ export class BaseStreamingImageVolume
     this.loadStatus.callbacks = [];
   }
 
+  /**
+   * Ends the load when the last frame is processed: the IMAGE_VOLUME_MODIFIED
+   * that waits, the load callbacks and IMAGE_VOLUME_LOADING_COMPLETED. The
+   * volume asks no rendering engine to render while it loads: each render
+   * path that shows it follows these events and renders when its own picture
+   * changes.
+   */
   protected callLoadStatusCallback(evt) {
-    const { framesUpdated, framesProcessed, totalNumFrames } = evt;
-    const { volumeId, reRenderFraction, loadStatus, metadata } = this;
+    const { framesProcessed, totalNumFrames } = evt;
+    const { volumeId, loadStatus, metadata } = this;
     const { FrameOfReferenceUID } = metadata;
-    // TODO: probably don't want this here
-    if (this.autoRenderOnLoad) {
-      if (
-        framesUpdated > this.reRenderTarget ||
-        framesProcessed === totalNumFrames
-      ) {
-        this.reRenderTarget += reRenderFraction;
-        autoLoad(volumeId);
-      }
-    }
+
     if (framesProcessed === totalNumFrames) {
+      // Check final quality, edits, evictions and every dimension group.
+      // A live texture uses the same policy as one mounted after loading.
+      if (
+        this.framesLoaded === totalNumFrames &&
+        this.dataType === 'Float32Array' &&
+        metadata.Modality === 'CT' &&
+        metadata.BitsAllocated === 16 &&
+        this.imageData
+      ) {
+        setCTTextureType(
+          this,
+          decodedCTFitsInt16(this.imageIds) ? 'Int16Array' : 'Float32Array'
+        );
+      }
+      this.flushVolumeModified();
       loadStatus.callbacks.forEach((callback) => callback(evt));
 
       const eventDetail = {
@@ -184,7 +240,6 @@ export class BaseStreamingImageVolume
   ) {
     const frameIndex = this.imageIdIndexToFrameIndex(imageIdIndex);
     const { cachedFrames, numFrames, totalNumFrames } = this;
-    const { FrameOfReferenceUID } = this.metadata;
     // `cachedFrames` holds one entry for each image id, and not for each frame:
     // the frames of the dimension groups of a dynamic volume share one index.
     const currentStatus = cachedFrames[imageIdIndex];
@@ -216,14 +271,7 @@ export class BaseStreamingImageVolume
       this.recordFrameDelivery(frameIndex, imageQualityStatus);
     }
 
-    const eventDetail = {
-      FrameOfReferenceUID,
-      volumeId: this.volumeId,
-      numberOfFrames: numFrames,
-      framesProcessed: this.framesProcessed,
-    };
-
-    triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, eventDetail);
+    this.queueVolumeModified();
 
     if (complete && this.framesProcessed === this.totalNumFrames) {
       this.loadStatus.loaded = true;
@@ -246,6 +294,41 @@ export class BaseStreamingImageVolume
     if (this.loadStatus.loaded) {
       this.loadStatus.callbacks = [];
     }
+  }
+
+  /**
+   * Fires IMAGE_VOLUME_MODIFIED once for the deliveries of one task: an image
+   * and the copies of it that a progressive load puts into the frames near
+   * it, or a batch of the images that the cache already held. The event
+   * fires in a microtask, before any render, so a listener still sees each
+   * change before it is drawn, once instead of once for each frame.
+   */
+  private queueVolumeModified(): void {
+    if (this.volumeModifiedPending) {
+      return;
+    }
+
+    this.volumeModifiedPending = true;
+    queueMicrotask(() => this.flushVolumeModified());
+  }
+
+  /**
+   * Fires the IMAGE_VOLUME_MODIFIED that waits, if any, with the state of the
+   * load now. The end of a load calls it before LOADING_COMPLETED, so the
+   * last change comes before the end, as each delivery did.
+   */
+  protected flushVolumeModified(): void {
+    if (!this.volumeModifiedPending) {
+      return;
+    }
+
+    this.volumeModifiedPending = false;
+    triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, {
+      FrameOfReferenceUID: this.metadata.FrameOfReferenceUID,
+      volumeId: this.volumeId,
+      numberOfFrames: this.numFrames,
+      framesProcessed: this.framesProcessed,
+    });
   }
 
   /**
@@ -277,10 +360,11 @@ export class BaseStreamingImageVolume
       const { imageId } = event.detail?.image ?? {};
       const imageIdIndex = imageId ? this.getImageIdIndex(imageId) : -1;
 
-      if (imageIdIndex < 0) {
+      if (imageIdIndex == null || imageIdIndex < 0) {
         return;
       }
 
+      this.checkFrameStorage(imageId, event.detail.image.image);
       const frameIndex = this.imageIdIndexToFrameIndex(imageIdIndex);
       const quality = this.cachedFrames[imageIdIndex];
 
@@ -327,14 +411,15 @@ export class BaseStreamingImageVolume
       return;
     }
 
-    // if it is not a cached image or volume
+    // Progressive loaders may deliver before the cache event.
+    this.checkFrameStorage(imageId, image);
     this.updateTextureAndTriggerEvents(
       imageIdIndex,
       imageId,
       imageQualityStatus
     );
 
-    // Check if this completes a timepoint (for dynamic volumes)
+    // Check if this completes a dimension group (for dynamic volumes)
     if (this.isDynamicVolume()) {
       this.checkDimensionGroupCompletion(imageIdIndex);
     }
@@ -379,13 +464,25 @@ export class BaseStreamingImageVolume
   }
 
   /**
-   * It triggers a prefetch for images in the volume.
+   * It triggers a prefetch for images in the volume. A volume that loads
+   * already, by an earlier call or by the requests that an application took
+   * from `getImageLoadRequests` and queued, starts no second load: the
+   * callback is called when that load ends.
    * @param callback - A callback function to be called when the volume is fully loaded
    * @param priority - The priority for loading the volume images, lower number is higher priority
    * @returns
    */
   public load(callback: (...args: unknown[]) => void): void {
     const { imageIds, loadStatus, numFrames } = this;
+
+    if (loadStatus.loading === true) {
+      if (callback) {
+        loadStatus.callbacks.push(callback);
+      }
+
+      return;
+    }
+
     const { transferSyntaxUID } =
       metaData.get(MetadataModules.TRANSFER_SYNTAX, imageIds[0]) || {};
     const imageRetrieveConfiguration = metaData.get(
@@ -403,10 +500,6 @@ export class BaseStreamingImageVolume
             ProgressiveRetrieveImages.createProgressive
           )(imageRetrieveConfiguration)
         : this;
-
-    if (loadStatus.loading === true) {
-      return; // Already loading, will get callbacks from main load.
-    }
 
     const { loaded } = this.loadStatus;
     const totalNumFrames = imageIds.length;
@@ -601,8 +694,12 @@ export class BaseStreamingImageVolume
       const scalingFactor = metaData.get(MetadataModules.SCALING, imageId);
 
       if (scalingFactor) {
-        this._addScalingToVolume(scalingFactor);
         Object.assign(scalingParameters, scalingFactor);
+        // An empty PT scaling object would tell tools to use SUV units even
+        // when the decoder applied only rescale slope and intercept.
+        if (getScalingMode(scalingParameters) === 'PT_SUV') {
+          this._addScalingToVolume(scalingParameters);
+        }
       }
     }
 
@@ -682,36 +779,36 @@ export class BaseStreamingImageVolume
 
     // `successCallback` marks the frame with the quality of the delivery, and
     // `listenForCachedImages` marks it again when the image reaches the cache.
-    const uncompressedIterator = ProgressiveIterator.as(
-      loadAndCacheImage(imageId, options)
-    );
+    const loaded = loadAndCacheImage(imageId, options);
+    const uncompressedIterator = ProgressiveIterator.as(loaded);
 
     return uncompressedIterator.forEach(
-      (image) => {
-        // scalarData is the volume container we are progressively loading into
-        // image is the pixelData decoded from workers in cornerstoneDICOMImageLoader
+      async (image, done) => {
+        if (done) {
+          // This volume reads its voxels from the cache.
+          await untilImageCached(loaded);
+        }
         this.successCallback(imageId, image);
       },
       (error, done) => this.errorCallback(imageId, done, error)
     );
   }
 
+  /**
+   * The requests of the images of the volume. The volume counts as loading
+   * from then on: the requests are its load, whoever queues them, so a later
+   * `load` (the one of a mount) joins them and starts no second load.
+   */
   protected getImageIdsRequests(imageIds: string[], priorityDefault: number) {
+    this.loadStatus.loading = true;
     this.totalNumFrames = this.imageIds.length;
-    const autoRenderPercentage = 2;
 
-    if (this.autoRenderOnLoad) {
-      this.reRenderFraction =
-        this.totalNumFrames * (autoRenderPercentage / 100);
-      this.reRenderTarget = this.reRenderFraction;
-    }
-
-    // 4D datasets load one time point at a time and the frameIndex is
-    // the position of the imageId in the current time point while the
+    // 4D datasets load one dimension group at a time and the frameIndex is
+    // the position of the imageId in the current dimension group while the
     // imageIdIndex is its absolute position in the array that contains
     // all other imageIds. In a 4D dataset the frameIndex can also be
     // calculated as `imageIdIndex % numFrames` where numFrames is the
-    // number of frames per time point. The frameIndex and imageIdIndex
+    // number of frames per dimension group. The frameIndex and imageIdIndex
     // will be the same when working with 3D datasets.
     const requests = imageIds.map((imageId) => {
       const imageIdIndex = this.getImageIdIndex(imageId);
@@ -814,20 +911,13 @@ export class BaseStreamingImageVolume
     const imageIds = [...this.getImageIdsToLoad()];
 
     this.totalNumFrames = this.imageIds.length;
-    const autoRenderPercentage = 2;
-
-    if (this.autoRenderOnLoad) {
-      this.reRenderFraction =
-        this.totalNumFrames * (autoRenderPercentage / 100);
-      this.reRenderTarget = this.reRenderFraction;
-    }
 
     return this.imagesLoader.loadImages(imageIds, this).catch((e) => {
       log.debug('progressive loading failed to complete', e);
     });
   }
 
-  private _addScalingToVolume(suvFactor) {
+  private _addScalingToVolume(suvFactor: ScalingParameters) {
     // Todo: handle case where suvFactors are not the same for all frames
     if (this.scaling) {
       return;

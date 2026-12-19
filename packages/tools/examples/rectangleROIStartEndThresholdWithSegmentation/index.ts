@@ -1,10 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   cache,
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -14,11 +14,13 @@ import {
   addCheckboxToToolbar,
   addDropdownToToolbar,
   addInputToToolbar,
-  setCtTransferFunctionForVolumeActor,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setPetTransferFunctionForVolumeActor,
   getLocalUrl,
 } from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petColorMapPresentation,
+  petPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import perfusionColorMap from './preset';
 
@@ -57,6 +59,14 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 // fixed slice indices, and those values apply to the PT volume alone.
 const ctVolumeName = 'CT_VOLUME_ID';
 const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`;
+const ptDisplaySetId = 'rectangleROIStartEndThreshold:pt';
+const ctDisplaySetId = 'rectangleROIStartEndThreshold:ct';
+
+/**
+ * The exponent with which a legacy volume viewport drew the opacities of the
+ * PET over the water phantom: see `petColorMapPresentation`.
+ */
+const legacyFusionOpacityExponent = 0.0625;
 
 const PT_ONLY_VIEW = 'PT only';
 const FUSION_VIEW = 'CT + PT fusion';
@@ -67,7 +77,7 @@ const viewportId3 = 'PT_CORONAL';
 const viewportIds = [viewportId1, viewportId2, viewportId3];
 
 // `run` sets these, and the view dropdown reads them.
-let renderingEngine;
+let renderingEngine: RenderingEngine;
 let ctVolumeLoaded;
 
 const segmentationId = 'MY_SEGMENTATION_ID';
@@ -131,7 +141,7 @@ function getReliableAnnotationMaxValue(annotation, volume) {
     );
   } catch (e) {
     console.error(
-      `Error during voxelManager.forEach in getReliableAnnotationMaxValue: ${e.message}`
+      `Error during voxelManager.forEach in getReliableAnnotationMaxValue: ${e instanceof Error ? e.message : String(e)}`
     );
     return -Infinity; // Or rethrow if critical
   }
@@ -145,22 +155,6 @@ function getReliableAnnotationMaxValue(annotation, volume) {
   }
 
   return maxValue;
-}
-
-/**
- * Puts the labelmap representation of the segmentation on every viewport.
- */
-function addSegmentationRepresentations() {
-  const representation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [representation],
-    [viewportId2]: [representation],
-    [viewportId3]: [representation],
-  });
 }
 
 /**
@@ -179,6 +173,11 @@ function loadCtVolume() {
 
     const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
       imageIds: ctImageIds,
+    });
+
+    displaySetRegistry.add(ctDisplaySetId, {
+      imageIds: ctImageIds,
+      volumeId: ctVolumeId,
     });
 
     ctVolume.load();
@@ -203,35 +202,40 @@ async function setViewMode(mode: string) {
   if (mode === FUSION_VIEW) {
     await loadCtVolume();
 
-    await setVolumesForViewports(
-      renderingEngine,
-      [
-        {
-          volumeId: ctVolumeId,
-          callback: setCtTransferFunctionForVolumeActor,
-        },
-        {
-          volumeId,
-          callback: ({ volumeActor }) =>
-            setPetColorMapTransferFunctionForVolumeActor({
-              volumeActor,
-              preset: perfusionColorMap,
-            }),
-        },
-      ],
-      viewportIds
+    await Promise.all(
+      viewportIds.map(async (viewportId) => {
+        const viewport =
+          renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+        await viewport.setDisplaySets(
+          { displaySetId: ctDisplaySetId },
+          { displaySetId: ptDisplaySetId }
+        );
+        viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+        viewport.resetDisplaySetAppearance(ptDisplaySetId);
+        viewport.setDisplaySetAppearance(
+          ptDisplaySetId,
+          petColorMapPresentation(
+            perfusionColorMap,
+            legacyFusionOpacityExponent
+          )
+        );
+      })
     );
   } else {
-    await setVolumesForViewports(
-      renderingEngine,
-      [{ volumeId, callback: setPetTransferFunctionForVolumeActor }],
-      viewportIds
+    await Promise.all(
+      viewportIds.map(async (viewportId) => {
+        const viewport =
+          renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+        await viewport.setDisplaySets({
+          displaySetId: ptDisplaySetId,
+        });
+        viewport.resetDisplaySetAppearance(ptDisplaySetId);
+        viewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
+      })
     );
   }
-
-  // `setVolumesForViewports` replaces the actors of the viewports, which
-  // removes the labelmap actor, so the representation has to go back on.
-  addSegmentationRepresentations();
 
   renderingEngine.renderViewports(viewportIds);
 }
@@ -297,71 +301,27 @@ addDropdownToToolbar({
   },
 });
 
+function setBoundary(field: 'start' | 'end') {
+  const [uid] = selection.getAnnotationsSelectedByToolName(
+    RectangleROIStartEndThresholdTool.toolName
+  );
+  if (!uid) return;
+  const record = annotation.state.getAnnotation(uid);
+  const viewport =
+    record && cornerstoneTools.utilities.getViewportForAnnotation(record);
+  const point = viewport?.getViewReference()?.cameraFocalPoint;
+  if (point)
+    annotation.state.setSliceRange(uid, { [field]: point }, { viewport });
+}
+
 addButtonToToolbar({
   title: 'Set Start Slice',
-  onClick: () => {
-    const selectedAnnotationUIDs = selection.getAnnotationsSelectedByToolName(
-      RectangleROIStartEndThresholdTool.toolName
-    ) as Array<string>;
-
-    if (!selectedAnnotationUIDs) {
-      throw new Error('No annotation selected ');
-    }
-
-    const annotationUID = selectedAnnotationUIDs[0];
-    const annotation = cornerstoneTools.annotation.state.getAnnotation(
-      annotationUID
-    ) as cornerstoneTools.Types.ToolSpecificAnnotationTypes.RectangleROIStartEndThresholdAnnotation;
-
-    if (!annotation) {
-      return;
-    }
-
-    const viewport = annotation.metadata.enabledElement.viewport;
-
-    // get the current focalpoint
-    const focalPointToStart = viewport.getCamera().focalPoint;
-    annotation.data.startCoordinate = focalPointToStart;
-
-    // IMPORTANT: invalidate the toolData for the cached stat to get updated
-    // and re-calculate the projection points
-    annotation.invalidated = true;
-    viewport.render();
-  },
+  onClick: () => setBoundary('start'),
 });
 
 addButtonToToolbar({
   title: 'Set End Slice',
-  onClick: () => {
-    const selectedAnnotationUIDs = selection.getAnnotationsSelectedByToolName(
-      RectangleROIStartEndThresholdTool.toolName
-    ) as Array<string>;
-
-    if (!selectedAnnotationUIDs) {
-      throw new Error('No annotation selected ');
-    }
-
-    const annotationUID = selectedAnnotationUIDs[0];
-    const annotation = cornerstoneTools.annotation.state.getAnnotation(
-      annotationUID
-    ) as cornerstoneTools.Types.ToolSpecificAnnotationTypes.RectangleROIStartEndThresholdAnnotation;
-
-    if (!annotation) {
-      return;
-    }
-
-    const viewport = annotation.metadata.enabledElement.viewport;
-
-    // get the current focalpoint
-    const focalPointToEnd = viewport.getCamera().focalPoint;
-    annotation.data.endCoordinate = focalPointToEnd;
-
-    // IMPORTANT: invalidate the toolData for the cached stat to get updated
-    // and re-calculate the projection points
-    annotation.invalidated = true;
-
-    viewport.render();
-  },
+  onClick: () => setBoundary('end'),
 });
 
 addButtonToToolbar({
@@ -413,13 +373,8 @@ addButtonToToolbar({
       annotationUIDs,
       labelmapVolume,
       [{ volume, lower, upper }],
-      { overwrite: true, segmentationId }
+      { overwrite: true, segmentationId, recordHistory: true }
     );
-
-    cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      labelmapVolume.volumeId
-    );
-    labelmapVolume.modified();
 
     // example calculate TMTV
     const segmentationIds = [segmentationId];
@@ -469,7 +424,8 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope, with PET alone or fused with CT. With
+  // 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -490,8 +446,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -499,7 +466,6 @@ async function run() {
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(RectangleROIStartEndThresholdTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools
@@ -571,6 +537,11 @@ async function run() {
     imageIds,
   });
 
+  displaySetRegistry.add(ptDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
+
   // Add some segmentations based on the source data volume
   await addSegmentationsToState();
 
@@ -581,7 +552,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -590,7 +561,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -599,7 +570,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -617,8 +588,7 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  // Start on the PT only view.  `setViewMode` sets the volumes of the
-  // viewports and adds the segmentation representation to each of them.
+  // Start on the PT only view. `setViewMode` sets the volumes of the viewports.
   await setViewMode(PT_ONLY_VIEW);
 }
 

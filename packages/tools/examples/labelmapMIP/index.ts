@@ -1,19 +1,13 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  setVolumesForViewports,
-  volumeLoader,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
-  createImageIdsAndCacheMetaData,
+  loadDemoSeries,
   setTitleAndDescription,
-  setPetColorMapTransferFunctionForVolumeActor,
-  setPetTransferFunctionForVolumeActor,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
+import { petPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
 import { SegmentationRepresentations } from '../../src/enums';
@@ -21,6 +15,7 @@ import { triggerSegmentationDataModified } from '../../src/stateManagement/segme
 import { BrushTool, SegmentSelectTool } from '../../src/tools';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -40,6 +35,7 @@ const { MouseBindings } = csToolsEnums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'labelmapMIP:pt';
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 // Create the viewports
@@ -72,46 +68,44 @@ viewportGrid.appendChild(element2);
 
 content.appendChild(viewportGrid);
 
+function showProjection(visible: boolean) {
+  const mask = cornerstoneTools.segmentation.get(segmentationId);
+  const mipViewport = { renderingEngineId, viewportId: viewportId2 };
+  mask.display.forViewport(mipViewport).setVisible(visible);
+}
+
 addButtonToToolbar({
   title: 'Add Labelmap Representation',
-  onClick: () => {
-    segmentation.addLabelmapRepresentationToViewport(viewportId2, [
-      {
-        segmentationId,
-        config: {
-          blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
-        },
-      },
-    ]);
-  },
+  onClick: () => showProjection(true),
 });
 
 addButtonToToolbar({
   title: 'Delete Labelmap Representation',
-  onClick: () => {
-    const representations =
-      segmentation.state.getSegmentationRepresentations(viewportId2);
-
-    if (representations && representations.length > 0) {
-      segmentation.removeSegmentationRepresentation(
-        viewportId2,
-        segmentationId as any
-      );
-    }
-  },
+  onClick: () => showProjection(false),
 });
+
 /**
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
   cornerstoneTools.addTool(VolumeRotateTool);
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(SegmentSelectTool);
   cornerstoneTools.addTool(BrushTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   const toolGroup2 = ToolGroupManager.createToolGroup('mipToolGroup');
 
@@ -126,12 +120,11 @@ async function run() {
   });
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await loadDemoSeries({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.879445243400782656317561081015',
-    wadoRsRoot: 'https://d33do7qe4w26qo.cloudfront.net/dicomweb',
   });
 
   // Define a volume in memory
@@ -140,13 +133,12 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -155,7 +147,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -187,20 +179,22 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId1]);
+  cornerstone.displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-  await setVolumesForViewports(
-    renderingEngine,
-    [
-      {
-        volumeId: volumeId,
-        callback: setPetTransferFunctionForVolumeActor,
-        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-        slabThickness: 50000,
-      },
-    ],
-    [viewportId2]
-  );
+  const viewport1 = renderingEngine.getViewport<PlanarViewport>(viewportId1);
+  const viewport2 = renderingEngine.getViewport<PlanarViewport>(viewportId2);
+
+  await viewport1.setDisplaySets({ displaySetId });
+
+  await viewport2.setDisplaySets({ displaySetId });
+  viewport2.setDisplaySetAppearance(displaySetId, {
+    ...petPresentation(),
+    blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+    slabThickness: 50000,
+  });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);
@@ -222,28 +216,18 @@ async function run() {
     scale: [1, 2, 1],
   });
 
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      viewportId: viewportId1,
-    },
-    {
-      fillAlpha: 0.0,
-      activeSegmentOutlineWidthDelta: 3,
-    }
-  );
+  cornerstoneTools.context.forViewport(viewport1).setDefaultStyle('Labelmap', {
+    fillAlpha: 0.0,
+    activeSegmentOutlineWidthDelta: 3,
+  });
 
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      viewportId: viewportId2,
-    },
-    {
-      activeSegmentOutlineWidthDelta: 3,
-    }
-  );
+  cornerstoneTools.context.forViewport(viewport2).setDefaultStyle('Labelmap', {
+    blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
+    activeSegmentOutlineWidthDelta: 3,
+  });
 
-  // Add the segmentations to state
+  // Both views match the scope. With 'source', they use the Labelmap supplied here.
+  // The projection view starts with the mask hidden.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -256,9 +240,7 @@ async function run() {
     },
   ]);
 
-  await segmentation.addLabelmapRepresentationToViewport(viewportId1, [
-    { segmentationId },
-  ]);
+  showProjection(false);
 
   triggerSegmentationDataModified(segmentationId);
 }

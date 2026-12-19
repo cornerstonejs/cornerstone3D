@@ -1,6 +1,5 @@
-import type { Segmentation } from '../../types/SegmentationStateTypes';
+import type { SegmentationPatch } from '../../types/SegmentationStateTypes';
 import { defaultSegmentationStateManager } from './SegmentationStateManager';
-import { triggerSegmentationModified } from './triggerSegmentationEvents';
 
 /**
  * Updates multiple segmentations with new data.
@@ -18,22 +17,14 @@ import { triggerSegmentationModified } from './triggerSegmentationEvents';
  * ```
  */
 export function updateSegmentations(
-  segmentationUpdateArray: {
+  segmentationUpdateArray: readonly {
     segmentationId: string;
-    payload: Partial<Segmentation>;
+    payload: SegmentationPatch;
   }[],
   suppressEvents?: boolean
-): void {
-  const segmentationStateManager = defaultSegmentationStateManager;
-
-  segmentationUpdateArray.forEach((segmentationUpdate) => {
-    segmentationStateManager.updateSegmentation(
-      segmentationUpdate.segmentationId,
-      segmentationUpdate.payload
-    );
-
-    if (!suppressEvents) {
-      triggerSegmentationModified(segmentationUpdate.segmentationId);
-    }
-  });
+): boolean {
+  return defaultSegmentationStateManager.updateSegmentations(
+    segmentationUpdateArray,
+    suppressEvents
+  );
 }

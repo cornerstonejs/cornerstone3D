@@ -1,6 +1,10 @@
 import { vec3, mat4 } from 'gl-matrix';
-import type { IStackViewport, IVolumeViewport } from '../types';
-import spatialRegistrationMetadataProvider from './spatialRegistrationMetadataProvider';
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
+import type { ImagePlaneModule } from '../types';
+import {
+  addCalculatedRegistration,
+  type CalculatedRegistrationViewport,
+} from './spatialRegistrationMetadataProvider';
 import { get } from '../metaData';
 import { coreLog } from './logger';
 
@@ -18,58 +22,133 @@ const log = coreLog.getLogger(
 const ALLOWED_DELTA = 0.05;
 
 /**
- * It calculates the registration matrix between two viewports (currently only
- * translation is supported)
- * If the viewports are in the same frame of reference, it will return early,
- * but otherwise it will use the current image's metadata to calculate the
- * translation between the two viewports and adds it to the spatialRegistrationModule
- * metadata provider.
- *
- * The current images are the reference, so the user can scroll both viewports
- * to matching anatomy before the registration is calculated.
- *
- * @param viewport1 - The first stack viewport
- * @param viewport2 - The second stack viewport
+ * Whether a value is an array or a typed array that starts with `length`
+ * finite numbers.
  */
-function calculateViewportsSpatialRegistration(
-  viewport1: IStackViewport | IVolumeViewport,
-  viewport2: IStackViewport | IVolumeViewport
-): void {
+function isFiniteList(
+  value: unknown,
+  length: number
+): value is ArrayLike<number> {
+  const list = value as ArrayLike<number> | undefined;
+
+  return (
+    typeof list?.length === 'number' &&
+    list.length >= length &&
+    Array.from(list).slice(0, length).every(Number.isFinite)
+  );
+}
+
+/**
+ * The orientation of an image plane module as the six numbers of the image
+ * orientation: `imageOrientationPatient`, else the row cosines followed by
+ * the column cosines, which a metadata provider may give in its place.
+ * Undefined when neither is there.
+ */
+function getImageOrientation(
+  imagePlaneModule: ImagePlaneModule
+): number[] | undefined {
+  const { imageOrientationPatient, rowCosines, columnCosines } =
+    imagePlaneModule;
+
+  if (isFiniteList(imageOrientationPatient, 6)) {
+    return Array.from(imageOrientationPatient).slice(0, 6);
+  }
+
+  if (isFiniteList(rowCosines, 3) && isFiniteList(columnCosines, 3)) {
+    return [
+      ...Array.from(rowCosines).slice(0, 3),
+      ...Array.from(columnCosines).slice(0, 3),
+    ];
+  }
+}
+
+/** The displayed planes may be reconstructions with no acquired image ID.
+ * Preserve the metadata fallback for callers without a resolved view. */
+function displayedTranslation(
+  viewport1: PlanarViewport,
+  viewport2: PlanarViewport
+) {
+  const first = viewport1.getResolvedView?.()?.getSliceBasis?.();
+  const second = viewport2.getResolvedView?.()?.getSliceBasis?.();
+  if (first && second) {
+    if (
+      Math.abs(vec3.dot(first.viewPlaneNormal, second.viewPlaneNormal)) <= 0.9
+    )
+      return;
+    return vec3.subtract(
+      vec3.create(),
+      first.sliceCenterWorld,
+      second.sliceCenterWorld
+    );
+  }
   const imageId1 = viewport1.getCurrentImageId();
   const imageId2 = viewport2.getCurrentImageId();
 
-  const imagePlaneModule1 = get('imagePlaneModule', imageId1);
-  const imagePlaneModule2 = get('imagePlaneModule', imageId2);
+  const imagePlaneModule1 = imageId1 && get('imagePlaneModule', imageId1);
+  const imagePlaneModule2 = imageId2 && get('imagePlaneModule', imageId2);
 
   if (!imagePlaneModule1 || !imagePlaneModule2) {
     log.info('Viewport spatial registration requires image plane module');
     return;
   }
-  const { imageOrientationPatient: iop2 } = imagePlaneModule2;
-  const isSameImagePlane = imagePlaneModule1.imageOrientationPatient.every(
-    (v, i) => Math.abs(v - iop2[i]) < ALLOWED_DELTA
+
+  const orientation1 = getImageOrientation(imagePlaneModule1);
+  const orientation2 = getImageOrientation(imagePlaneModule2);
+  const imagePositionPatient1 = imagePlaneModule1.imagePositionPatient;
+  const imagePositionPatient2 = imagePlaneModule2.imagePositionPatient;
+
+  if (
+    !orientation1 ||
+    !orientation2 ||
+    !isFiniteList(imagePositionPatient1, 3) ||
+    !isFiniteList(imagePositionPatient2, 3)
+  ) {
+    log.info(
+      'Viewport spatial registration requires the orientation and the position of both images'
+    );
+    return;
+  }
+
+  const isSameImagePlane = orientation1.every(
+    (v, i) => Math.abs(v - orientation2[i]) < ALLOWED_DELTA
   );
 
   if (!isSameImagePlane) {
     log.info(
       'Viewport spatial registration only supported for same orientation (hence translation only) for now',
-      imagePlaneModule1?.imageOrientationPatient,
-      imagePlaneModule2?.imageOrientationPatient
+      orientation1,
+      orientation2
     );
     return;
   }
 
-  const imagePositionPatient1 = imagePlaneModule1.imagePositionPatient;
-  const imagePositionPatient2 = imagePlaneModule2.imagePositionPatient;
-
-  const translation = vec3.subtract(
+  return vec3.subtract(
     vec3.create(),
-    imagePositionPatient1,
-    imagePositionPatient2
+    imagePositionPatient1 as unknown as vec3,
+    imagePositionPatient2 as unknown as vec3
   );
+}
 
-  const mat = mat4.fromTranslation(mat4.create(), translation);
-  spatialRegistrationMetadataProvider.add([viewport1.id, viewport2.id], mat);
+/**
+ * Record a translation between two slices the reader has aligned.
+ * It belongs to these viewport instances and their current frames of
+ * reference. The registration provider discards it when either changes.
+ */
+function calculateViewportsSpatialRegistration(
+  viewport1: PlanarViewport,
+  viewport2: PlanarViewport
+): void {
+  const translation = displayedTranslation(viewport1, viewport2);
+  if (!translation) return;
+
+  addCalculatedRegistration(
+    [viewport1, viewport2].map((viewport) => ({
+      viewportId: viewport.id,
+      renderingEngineId: viewport.renderingEngineId,
+      frameOfReferenceUID: viewport.getFrameOfReferenceUID?.(),
+    })) as [CalculatedRegistrationViewport, CalculatedRegistrationViewport],
+    mat4.fromTranslation(mat4.create(), translation)
+  );
 }
 
 export default calculateViewportsSpatialRegistration;

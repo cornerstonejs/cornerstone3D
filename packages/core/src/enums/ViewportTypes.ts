@@ -11,18 +11,11 @@ import type {
 export type ViewportTypesMap = ViewportTypeConstants;
 
 const builtInViewportTypes: CoreViewportTypeConstants = {
-  STACK: ViewportType.STACK,
-  ORTHOGRAPHIC: ViewportType.ORTHOGRAPHIC,
-  PERSPECTIVE: ViewportType.PERSPECTIVE,
+  PLANAR: ViewportType.PLANAR,
   VOLUME_3D: ViewportType.VOLUME_3D,
-  VOLUME_3D_NEXT: ViewportType.VOLUME_3D_NEXT,
-  PLANAR_NEXT: ViewportType.PLANAR_NEXT,
   VIDEO: ViewportType.VIDEO,
-  VIDEO_NEXT: ViewportType.VIDEO_NEXT,
   WHOLE_SLIDE: ViewportType.WHOLE_SLIDE,
-  WHOLE_SLIDE_NEXT: ViewportType.WHOLE_SLIDE_NEXT,
   ECG: ViewportType.ECG,
-  ECG_NEXT: ViewportType.ECG_NEXT,
 };
 
 /**

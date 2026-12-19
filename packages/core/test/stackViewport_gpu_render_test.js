@@ -1,3 +1,4 @@
+import { renderAndWait } from './utils/planarSeriesBothModes';
 import * as cornerstone3D from '../src/index';
 import * as csTools3d from '../../tools/src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -22,8 +23,15 @@ import * as imageURI_256_256_50_10_1_1_0 from './groundTruth/imageURI_256_256_50
 import * as imageURI_100_100_0_10_1_1_1_linear_color from './groundTruth/imageURI_100_100_0_10_1_1_1_linear_color.png';
 import * as calibrated_1_5_imageURI_11_11_4_1_1_1_0_1 from './groundTruth/calibrated_1_5_imageURI_11_11_4_1_1_1_0_1.png';
 
-const { cache, RenderingEngine, utilities, imageLoader, metaData, Enums } =
-  cornerstone3D;
+const {
+  cache,
+  RenderingEngine,
+  utilities,
+  imageLoader,
+  metaData,
+  Enums,
+  viewportProjection,
+} = cornerstone3D;
 
 const { Events, ViewportType, InterpolationType } = Enums;
 const { calibratedPixelSpacingMetadataProvider, transferFunctionUtils } =
@@ -38,6 +46,71 @@ const viewportId = 'VIEWPORT';
 const AXIAL = 'AXIAL';
 const SAGITTAL = 'SAGITTAL';
 const CORONAL = 'CORONAL';
+
+/**
+ * Renders the viewport and resolves with the picture of its canvas at the
+ * next IMAGE_RENDERED event.
+ */
+function renderAndCapture(vp, element) {
+  return new Promise((resolve) => {
+    const onRendered = () => {
+      element.removeEventListener(Events.IMAGE_RENDERED, onRendered);
+      resolve(vp.getCanvas().toDataURL('image/png'));
+    };
+
+    element.addEventListener(Events.IMAGE_RENDERED, onRendered);
+    vp.render();
+  });
+}
+
+/**
+ * The properties that a stack on a direct next viewport draws with, in the
+ * form of the legacy `getProperties`: the presentation of the source display
+ * set, with linear interpolation and the default invert flag of the image
+ * where the presentation does not set them.
+ */
+function getStackProperties(vp) {
+  const displaySetId = vp.getSourceDisplaySetId();
+  const presentation = vp.getDisplaySetAppearance(displaySetId) || {};
+
+  return {
+    ...presentation,
+    interpolationType:
+      presentation.interpolationType ?? InterpolationType.LINEAR,
+    invert: presentation.invert ?? vp.getDefaultInvert(displaySetId) ?? false,
+  };
+}
+
+/**
+ * The image ids of a MONOCHROME2 and of a MONOCHROME1 image of the fake image
+ * loader with the same pixels.
+ */
+function getMonochromeImageIds() {
+  const imageInfo = {
+    loader: 'fakeImageLoader',
+    name: 'imageURI',
+    rows: 64,
+    columns: 64,
+    barStart: 20,
+    barWidth: 5,
+    xSpacing: 1,
+    ySpacing: 1,
+    sliceIndex: 0,
+  };
+
+  return {
+    monochrome2: encodeImageIdInfo(imageInfo),
+    monochrome1: encodeImageIdInfo({
+      ...imageInfo,
+      photometricInterpretation: 'MONOCHROME1',
+    }),
+    monochrome1Next: encodeImageIdInfo({
+      ...imageInfo,
+      sliceIndex: 1,
+      photometricInterpretation: 'MONOCHROME1',
+    }),
+  };
+}
 
 describe('renderingCore -- Stack', () => {
   let renderingEngine;
@@ -58,9 +131,10 @@ describe('renderingCore -- Stack', () => {
   });
 
   describe('Stack Viewport Nearest Neighbor Interpolation --- ', function () {
-    it('Should render one stack viewport of square size properly: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport of square size properly: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -77,29 +151,27 @@ describe('renderingCore -- Stack', () => {
       const imageId = encodeImageIdInfo(imageInfo);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        compareImages(
-          image,
-          imageURI_64_64_20_5_1_1_0_nearest,
-          'imageURI_64_64_20_5_1_1_0_nearest'
-        ).then(done, done.fail);
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await compareImages(
+        image,
+        imageURI_64_64_20_5_1_1_0_nearest,
+        'imageURI_64_64_20_5_1_1_0_nearest'
+      );
     });
 
-    it('Should render one stack viewport of rectangle size properly: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport of rectangle size properly: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -118,29 +190,27 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        compareImages(
-          image,
-          imageURI_64_33_20_5_1_1_0_nearest,
-          'imageURI_64_33_20_5_1_1_0_nearest'
-        ).then(done, done.fail);
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await compareImages(
+        image,
+        imageURI_64_33_20_5_1_1_0_nearest,
+        'imageURI_64_33_20_5_1_1_0_nearest'
+      );
     });
 
-    it('Should render one stack viewport of square size and 5mm spacing properly: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport of square size and 5mm spacing properly: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -159,30 +229,28 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
 
-        compareImages(
-          image,
-          imageURI_64_64_30_10_5_5_0_nearest,
-          'imageURI_64_64_30_10_5_5_0_nearest'
-        ).then(done, done.fail);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+
+      await compareImages(
+        image,
+        imageURI_64_64_30_10_5_5_0_nearest,
+        'imageURI_64_64_30_10_5_5_0_nearest'
+      );
     });
 
-    it('Should use enableElement API to render one stack viewport of square size and 5mm spacing properly: nearest', function (done) {
+    it('Should use enableElement API to render one stack viewport of square size and 5mm spacing properly: nearest', async function () {
       const element = testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -201,7 +269,7 @@ describe('renderingCore -- Stack', () => {
 
       renderingEngine.enableElement({
         viewportId: viewportId,
-        type: ViewportType.STACK,
+        type: ViewportType.PLANAR,
         element: element,
         defaultOptions: {
           background: [1, 0, 1], // pinkish background
@@ -210,30 +278,28 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
 
-        compareImages(
-          image,
-          imageURI_64_64_30_10_5_5_0_nearest,
-          'imageURI_64_64_30_10_5_5_0_nearest'
-        ).then(done, done.fail);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+
+      await compareImages(
+        image,
+        imageURI_64_64_30_10_5_5_0_nearest,
+        'imageURI_64_64_30_10_5_5_0_nearest'
+      );
     });
 
-    it('Should render one stack viewport, first slice correctly: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport, first slice correctly: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -278,30 +344,32 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
+      await testUtils.setStackOnNextViewport(
+        vp,
+        [imageId1, imageId2, imageId3],
+        0
+      );
 
-        compareImages(
-          image,
-          imageURI_64_64_0_10_5_5_0_nearest,
-          'imageURI_64_64_0_10_5_5_0_nearest'
-        ).then(done, done.fail);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId1, imageId2, imageId3], 0).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+
+      await compareImages(
+        image,
+        imageURI_64_64_0_10_5_5_0_nearest,
+        'imageURI_64_64_0_10_5_5_0_nearest'
+      );
     });
 
-    it('Should render one stack viewport, last slice correctly: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport, last slice correctly: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -346,30 +414,32 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
+      await testUtils.setStackOnNextViewport(
+        vp,
+        [imageId1, imageId2, imageId3],
+        2
+      );
 
-        compareImages(
-          image,
-          imageURI_64_64_54_10_5_5_0_nearest,
-          'imageURI_64_64_54_10_5_5_0_nearest'
-        ).then(done, done.fail);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId1, imageId2, imageId3], 2).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+
+      await compareImages(
+        image,
+        imageURI_64_64_54_10_5_5_0_nearest,
+        'imageURI_64_64_54_10_5_5_0_nearest'
+      );
     });
 
-    it('Should render one stack viewport with CT presets correctly: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport with CT presets correctly: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -388,34 +458,28 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
 
-        compareImages(
-          image,
-          imageURI_256_256_100_100_1_1_0_CT_nearest,
-          'imageURI_256_256_100_100_1_1_0_CT_nearest'
-        ).then(done, done.fail);
+      vp.setDisplaySetAppearance({
+        voiRange: { lower: -160, upper: 240 },
+        interpolationType: InterpolationType.NEAREST,
       });
+      await renderAndWait(vp);
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({
-            voiRange: { lower: -160, upper: 240 },
-            interpolationType: InterpolationType.NEAREST,
-          });
-        });
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
 
-        vp.render();
-      } catch (e) {
-        done.fail(e);
-      }
+      await compareImages(
+        image,
+        imageURI_256_256_100_100_1_1_0_CT_nearest,
+        'imageURI_256_256_100_100_1_1_0_CT_nearest'
+      );
     });
 
-    it('Should render one stack viewport with multiple imageIds of different size and different spacing: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport with multiple imageIds of different size and different spacing: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -447,30 +511,28 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
+      await testUtils.setStackOnNextViewport(vp, [imageId1, imageId2], 0);
 
-        compareImages(
-          image,
-          imageURI_256_256_100_100_1_1_0_nearest,
-          'imageURI_256_256_100_100_1_1_0_nearest'
-        ).then(done, done.fail);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId1, imageId2], 0).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+
+      await compareImages(
+        image,
+        imageURI_256_256_100_100_1_1_0_nearest,
+        'imageURI_256_256_100_100_1_1_0_nearest'
+      );
     });
 
-    it('Should render one stack viewport with multiple imageIds of different size and different spacing, second slice: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport with multiple imageIds of different size and different spacing, second slice: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -502,32 +564,30 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
+      await testUtils.setStackOnNextViewport(vp, [imageId1, imageId2], 1);
 
-        compareImages(
-          image,
-          imageURI_64_64_30_10_5_5_0_nearest,
-          'imageURI_64_64_30_10_5_5_0_nearest'
-        ).then(done, done.fail);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId1, imageId2], 1).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+
+      await compareImages(
+        image,
+        imageURI_64_64_30_10_5_5_0_nearest,
+        'imageURI_64_64_30_10_5_5_0_nearest'
+      );
     });
   });
 
   describe('Stack Viewport Linear Interpolation --- ', () => {
-    it('Should render one stack viewport with linear interpolation correctly', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport with linear interpolation correctly', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -545,28 +605,27 @@ describe('renderingCore -- Stack', () => {
       const imageId = encodeImageIdInfo(imageInfo);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        compareImages(
-          image,
-          imageURI_11_11_4_1_1_1_0,
-          'imageURI_11_11_4_1_1_1_0'
-        ).then(done, done.fail);
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+
+      vp.setDisplaySetAppearance({
+        voiRange: { lower: -160, upper: 240 },
       });
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({ voiRange: { lower: -160, upper: 240 } });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await compareImages(
+        image,
+        imageURI_11_11_4_1_1_1_0,
+        'imageURI_11_11_4_1_1_1_0'
+      );
     });
 
-    it('Should render one stack viewport with multiple images with linear interpolation correctly', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render one stack viewport with multiple images with linear interpolation correctly', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -597,29 +656,25 @@ describe('renderingCore -- Stack', () => {
       const imageId2 = encodeImageIdInfo(imageInfo2);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        compareImages(
-          image,
-          imageURI_256_256_50_10_1_1_0,
-          'imageURI_256_256_50_10_1_1_0'
-        ).then(done, done.fail);
-      });
-      try {
-        vp.setStack([imageId1, imageId2], 1).then(() => {
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await testUtils.setStackOnNextViewport(vp, [imageId1, imageId2], 1);
+
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await compareImages(
+        image,
+        imageURI_256_256_50_10_1_1_0,
+        'imageURI_256_256_50_10_1_1_0'
+      );
     });
   });
 
   describe('Color Stack Images', () => {
-    it('Should render color images: linear', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render color images: linear', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.SAGITTAL,
         width: 512,
         height: 512,
@@ -642,28 +697,23 @@ describe('renderingCore -- Stack', () => {
       const imageId = encodeImageIdInfo(imageInfo);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        compareImages(
-          image,
-          imageURI_100_100_0_10_1_1_1_linear_color,
-          'imageURI_100_100_0_10_1_1_1_linear_color'
-        ).then(done, done.fail);
-      });
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await compareImages(
+        image,
+        imageURI_100_100_0_10_1_1_1_linear_color,
+        'imageURI_100_100_0_10_1_1_1_linear_color'
+      );
     });
 
-    it('Should render color images: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should render color images: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
         width: 512,
         height: 512,
@@ -686,31 +736,29 @@ describe('renderingCore -- Stack', () => {
       const imageId = encodeImageIdInfo(imageInfo);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        compareImages(
-          image,
-          imageURI_100_100_0_10_1_1_1_nearest_color,
-          'imageURI_100_100_0_10_1_1_1_nearest_color'
-        ).then(done, done.fail);
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({ interpolationType: InterpolationType.NEAREST });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await compareImages(
+        image,
+        imageURI_100_100_0_10_1_1_1_nearest_color,
+        'imageURI_100_100_0_10_1_1_1_nearest_color'
+      );
     });
   });
 
   describe('Stack Viewport Calibration and Scaling --- ', () => {
-    it('Should be able to render a stack viewport with PET modality scaling', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should be able to render a stack viewport with PET modality scaling', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -729,24 +777,20 @@ describe('renderingCore -- Stack', () => {
       const imageId = testUtils.encodeImageIdInfo(imageInfo);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        expect(vp.scaling.PT).toEqual({
-          suvbwToSuvlbm: 1,
-          suvbwToSuvbsa: 1,
-        });
-        done();
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+
+      await renderAndWait(vp);
+
+      expect(vp.getImageData().scaling.PT).toEqual({
+        suvbwToSuvlbm: 1,
+        suvbwToSuvbsa: 1,
       });
-      try {
-        vp.setStack([imageId], 0);
-        vp.render();
-      } catch (e) {
-        done.fail(e);
-      }
     });
 
     it('Should be able to calibrate the pixel spacing', function (done) {
       const element = testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -793,7 +837,7 @@ describe('renderingCore -- Stack', () => {
       });
 
       try {
-        vp.setStack([imageId], 0);
+        testUtils.setStackOnNextViewport(vp, [imageId], 0);
         vp.render();
       } catch (e) {
         done.fail(e);
@@ -802,9 +846,10 @@ describe('renderingCore -- Stack', () => {
   });
 
   describe('Stack Viewport setProperties API --- ', () => {
-    it('Should be able to use setProperties API', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should be able to use setProperties API', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -823,47 +868,29 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      const subscribeToImageRendered = () => {
-        element.addEventListener(Events.IMAGE_RENDERED, (evt) => {
-          const canvas = vp.getCanvas();
-          const image = canvas.toDataURL('image/png');
-
-          let props = vp.getProperties();
-          const rotation = vp.getViewPresentation().rotation;
-          expect(rotation).toBe(90);
-          expect(props.interpolationType).toBe(InterpolationType.NEAREST);
-          expect(props.invert).toBe(true);
-
-          testUtils
-            .compareImages(
-              image,
-              imageURI_11_11_4_1_1_1_0_nearest_invert_90deg,
-              'imageURI_11_11_4_1_1_1_0_nearest_invert_90deg'
-            )
-            .then(done, done.fail);
-        });
-      };
-
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          subscribeToImageRendered();
-          vp.setProperties({
-            interpolationType: InterpolationType.NEAREST,
-            voiRange: { lower: -260, upper: 140 },
-            invert: true,
-          });
-          vp.setViewPresentation({ rotation: 90 });
-
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+        voiRange: { lower: -260, upper: 140 },
+        invert: true,
+      });
+      vp.setViewState(viewportProjection.withFraming(vp, { rotation: 90 }));
+      await renderAndWait(vp);
+      const props = getStackProperties(vp);
+      expect(viewportProjection.getFraming(vp).rotation).toBe(90);
+      expect(props.interpolationType).toBe(InterpolationType.NEAREST);
+      expect(props.invert).toBe(true);
+      await testUtils.compareImages(
+        vp.getCanvas().toDataURL('image/png'),
+        imageURI_11_11_4_1_1_1_0_nearest_invert_90deg,
+        'imageURI_11_11_4_1_1_1_0_nearest_invert_90deg'
+      );
     });
 
     it('Should preserve stack properties when actor recreation is only caused by a data type mismatch', function (done) {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -891,10 +918,16 @@ describe('renderingCore -- Stack', () => {
       const vp = renderingEngine.getViewport(viewportId);
       const expectedVOIRange = { lower: -260, upper: 140 };
       const expectedColormap = { name: 'hsv' };
+      let firstImageData;
 
-      vp.setStack([imageId1, imageId2], 0)
+      testUtils
+        .setStackOnNextViewport(vp, [imageId1, imageId2], 0)
         .then(() => {
-          vp.setProperties({
+          firstImageData = vp
+            .getDefaultActor()
+            .actor.getMapper()
+            .getInputData();
+          vp.setDisplaySetAppearance(vp.getSourceDisplaySetId(), {
             colormap: expectedColormap,
             interpolationType: InterpolationType.NEAREST,
             voiRange: expectedVOIRange,
@@ -904,9 +937,11 @@ describe('renderingCore -- Stack', () => {
           return vp.setImageIdIndex(1);
         })
         .then(() => {
-          const props = vp.getProperties();
+          const props = getStackProperties(vp);
 
-          expect(vp.stackActorReInitialized).toBe(true);
+          expect(
+            vp.getDefaultActor().actor.getMapper().getInputData()
+          ).not.toBe(firstImageData);
           expect(props.interpolationType).toBe(InterpolationType.NEAREST);
           expect(props.invert).toBe(true);
           expect(props.colormap).toEqual(expectedColormap);
@@ -920,6 +955,7 @@ describe('renderingCore -- Stack', () => {
     it('Should preserve inversion when scrolling after resetProperties', function (done) {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -950,15 +986,18 @@ describe('renderingCore -- Stack', () => {
           .map(([, red, green, blue]) => [red, green, blue]);
       };
 
-      vp.setStack([imageId1, imageId2], 0)
+      testUtils
+        .setStackOnNextViewport(vp, [imageId1, imageId2], 0, {
+          renderBackend: 'gpu',
+        })
         .then(() => {
-          vp.resetProperties();
-          vp.setProperties({ invert: true });
+          vp.resetDisplaySetAppearance();
+          vp.setDisplaySetAppearance({ invert: true });
 
           const invertedColors = getTransferFunctionColors();
 
           return vp.setImageIdIndex(1).then(() => {
-            expect(vp.getProperties().invert).toBe(true);
+            expect(getStackProperties(vp).invert).toBe(true);
             expect(getTransferFunctionColors()).toEqual(invertedColors);
           });
         })
@@ -971,6 +1010,7 @@ describe('renderingCore -- Stack', () => {
     it('Should keep a MONOCHROME1 image inverted after resetProperties (#2856 guard)', function (done) {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -999,7 +1039,9 @@ describe('renderingCore -- Stack', () => {
       const vp = renderingEngine.getViewport(viewportId);
       // Displayed color, 0-255, of the window edges: MONOCHROME1 shows low values white
       const getWindowEdgeColors = () => {
-        const { lower, upper } = vp.getProperties().voiRange;
+        const { lower, upper } = vp.getEffectiveDisplaySetAppearance(
+          vp.getSourceDisplaySetId()
+        ).voiRange;
         const transferFunction = vp
           .getDefaultActor()
           .actor.getProperty()
@@ -1016,14 +1058,25 @@ describe('renderingCore -- Stack', () => {
         [0, 0, 0],
       ];
 
-      vp.setStack([imageId], 0)
+      testUtils
+        .setStackOnNextViewport(vp, [imageId], 0, { renderBackend: 'gpu' })
         .then(() => {
-          expect(vp.getProperties().invert).withContext('loaded').toBe(true);
+          expect(
+            vp.getEffectiveDisplaySetAppearance(vp.getSourceDisplaySetId())
+              .invert
+          )
+            .withContext('loaded')
+            .toBe(true);
           expect(getWindowEdgeColors()).withContext('loaded').toEqual(inverted);
 
-          vp.resetProperties();
+          vp.resetDisplaySetAppearance();
 
-          expect(vp.getProperties().invert).withContext('reset').toBe(true);
+          expect(
+            vp.getEffectiveDisplaySetAppearance(vp.getSourceDisplaySetId())
+              .invert
+          )
+            .withContext('reset')
+            .toBe(true);
           expect(getWindowEdgeColors()).withContext('reset').toEqual(inverted);
         })
         .then(done)
@@ -1033,6 +1086,7 @@ describe('renderingCore -- Stack', () => {
     it('Should remove a colormap recorded on another frame on resetProperties', async function () {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -1064,12 +1118,14 @@ describe('renderingCore -- Stack', () => {
       image2.voiLUTFunction = Enums.VOILUTFunctionType.SAMPLED_SIGMOID;
 
       const vp = renderingEngine.getViewport(viewportId);
-      await vp.setStack(imageIds, 0);
-      vp.resetProperties();
-      vp.setProperties({ colormap: { name: 'hsv' } });
+      await testUtils.setStackOnNextViewport(vp, imageIds, 0, {
+        renderBackend: 'gpu',
+      });
+      vp.resetDisplaySetAppearance();
+      vp.setDisplaySetAppearance({ colormap: { name: 'hsv' } });
       // The new VOI LUT Function records the hsv nodes as the initial nodes
       await vp.setImageIdIndex(1);
-      vp.resetProperties();
+      vp.resetDisplaySetAppearance();
 
       const transferFunction = vp
         .getDefaultActor()
@@ -1077,9 +1133,13 @@ describe('renderingCore -- Stack', () => {
         .getRGBTransferFunction(0);
       const nodes =
         transferFunctionUtils.getTransferFunctionNodes(transferFunction);
-      const { lower, upper } = vp.getProperties().voiRange;
+      const { lower, upper } = vp.getEffectiveDisplaySetAppearance(
+        vp.getSourceDisplaySetId()
+      ).voiRange;
 
-      expect(vp.getProperties().colormap).toBeUndefined();
+      expect(
+        vp.getEffectiveDisplaySetAppearance(vp.getSourceDisplaySetId()).colormap
+      ).toBeUndefined();
       expect(
         nodes.every(([, red, green, blue]) => red === green && green === blue)
       )
@@ -1090,9 +1150,10 @@ describe('renderingCore -- Stack', () => {
         .toBeGreaterThan(transferFunction.getRedValue(upper));
     });
 
-    it('Should be able to resetProperties API', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should be able to resetProperties API', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -1111,57 +1172,23 @@ describe('renderingCore -- Stack', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      const firstImageRenderedCallback = () => {
-        element.removeEventListener(
-          Events.IMAGE_RENDERED,
-          firstImageRenderedCallback
-        );
-
-        let props = vp.getProperties();
-        const rotation = vp.getViewPresentation().rotation;
-        expect(rotation).toBe(90);
-        expect(props.interpolationType).toBe(InterpolationType.NEAREST);
-        expect(props.invert).toBe(true);
-
-        setTimeout(() => {
-          console.log('reseting properties');
-          vp.resetProperties();
-        });
-
-        element.addEventListener(
-          Events.IMAGE_RENDERED,
-          secondImageRenderedCallback
-        );
-      };
-
-      const secondImageRenderedCallback = () => {
-        console.log('resetProperties callback');
-        const props = vp.getProperties();
-        expect(props.interpolationType).toBe(InterpolationType.LINEAR);
-        expect(props.invert).toBe(false);
-
-        done();
-        console.log('done');
-      };
-
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        firstImageRenderedCallback
-      );
-
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({
-            interpolationType: InterpolationType.NEAREST,
-            voiRange: { lower: -260, upper: 140 },
-            invert: true,
-          });
-          vp.setRotation(90);
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+        voiRange: { lower: -260, upper: 140 },
+        invert: true,
+      });
+      vp.setViewState(viewportProjection.withFraming(vp, { rotation: 90 }));
+      await renderAndWait(vp);
+      const props = getStackProperties(vp);
+      expect(viewportProjection.getFraming(vp).rotation).toBe(90);
+      expect(props.interpolationType).toBe(InterpolationType.NEAREST);
+      expect(props.invert).toBe(true);
+      vp.resetDisplaySetAppearance();
+      await renderAndWait(vp);
+      const reset = getStackProperties(vp);
+      expect(reset.interpolationType).toBe(InterpolationType.LINEAR);
+      expect(reset.invert).toBe(false);
     });
   });
 
@@ -1169,6 +1196,7 @@ describe('renderingCore -- Stack', () => {
     it('rebuilds for a different LUT with the same input range', async function () {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
       const imageInfo = {
@@ -1201,25 +1229,40 @@ describe('renderingCore -- Stack', () => {
       };
 
       const viewport = renderingEngine.getViewport(viewportId);
-      await viewport.setStack([imageId1, imageId2], 0);
-      const firstTransferFunction = viewport.getTransferFunction();
+      await testUtils.setStackOnNextViewport(
+        viewport,
+        [imageId1, imageId2],
+        0,
+        { renderBackend: 'gpu' }
+      );
+      const firstTransferFunction = viewport
+        .getDefaultActor()
+        .actor.getProperty()
+        .getRGBTransferFunction(0);
 
       await viewport.setImageIdIndex(1);
 
-      expect(viewport.getTransferFunction()).not.toBe(firstTransferFunction);
-      expect(viewport.voiLUTSequenceApplied).toBe(true);
+      expect(
+        viewport.getDefaultActor().actor.getProperty().getRGBTransferFunction(0)
+      ).not.toBe(firstTransferFunction);
+      expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
 
       // The two LUTs map the input 1 to 64 and to 192
       const rgb = [0, 0, 0];
       firstTransferFunction.getColor(1, rgb);
       expect(rgb[0]).toBeCloseTo(64 / 255, 2);
-      viewport.getTransferFunction().getColor(1, rgb);
+      viewport
+        .getDefaultActor()
+        .actor.getProperty()
+        .getRGBTransferFunction(0)
+        .getColor(1, rgb);
       expect(rgb[0]).toBeCloseTo(192 / 255, 2);
     });
 
     it('clears the VOI LUT Sequence decision state for a new stack', async function () {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
       const imageInfo = {
@@ -1237,19 +1280,24 @@ describe('renderingCore -- Stack', () => {
       const imageId2 = encodeImageIdInfo({ ...imageInfo, sliceIndex: 1 });
       const viewport = renderingEngine.getViewport(viewportId);
 
-      await viewport.setStack([imageId1], 0);
-      viewport.setProperties({ useVOILUTSequence: false });
-      viewport.voiLUTSequenceApplied = true;
+      await testUtils.setStackOnNextViewport(viewport, [imageId1], 0);
+      viewport.setDisplaySetAppearance({ useVOILUTSequence: false });
+      expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
 
-      await viewport.setStack([imageId2], 0);
+      await testUtils.setStackOnNextViewport(viewport, [imageId2], 0);
 
-      expect(viewport.getProperties().useVOILUTSequence).toBeUndefined();
-      expect(viewport.voiLUTSequenceApplied).toBe(false);
+      expect(
+        viewport.getEffectiveDisplaySetAppearance(
+          viewport.getSourceDisplaySetId()
+        ).useVOILUTSequence
+      ).toBeUndefined();
+      expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
     });
 
     it('does not retry an unbuildable LUT for an unchanged range', async function () {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
       const imageId = encodeImageIdInfo({
@@ -1270,18 +1318,20 @@ describe('renderingCore -- Stack', () => {
       };
 
       const viewport = renderingEngine.getViewport(viewportId);
-      await viewport.setStack([imageId], 0);
-      const createTransferFunction = spyOn(
-        viewport,
-        '_createVOITransferFunction'
-      ).and.callThrough();
-      const { voiRange } = viewport.getProperties();
+      await testUtils.setStackOnNextViewport(viewport, [imageId], 0, {
+        renderBackend: 'gpu',
+      });
+      const property = viewport.getDefaultActor().actor.getProperty();
+      const curve = property.getRGBTransferFunction(0);
+      const { voiRange } = viewport.getEffectiveDisplaySetAppearance(
+        viewport.getSourceDisplaySetId()
+      );
 
-      viewport.setProperties({ voiRange });
-      viewport.setProperties({ voiRange });
+      viewport.setDisplaySetAppearance({ voiRange });
+      viewport.setDisplaySetAppearance({ voiRange });
 
-      expect(createTransferFunction).not.toHaveBeenCalled();
-      expect(viewport.voiLUTSequenceApplied).toBe(false);
+      expect(property.getRGBTransferFunction(0)).toBe(curve);
+      expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
     });
 
     it('does not let resetProperties record a colormap for a grey ramp', async function () {
@@ -1293,6 +1343,7 @@ describe('renderingCore -- Stack', () => {
       // both permanently inert on that viewport.
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
       const imageInfo = {
@@ -1320,21 +1371,30 @@ describe('renderingCore -- Stack', () => {
       };
 
       const viewport = renderingEngine.getViewport(viewportId);
-      await viewport.setStack([plainImageId, voiLUTImageId], 0);
+      await testUtils.setStackOnNextViewport(
+        viewport,
+        [plainImageId, voiLUTImageId],
+        0
+      );
 
-      viewport.resetProperties();
+      viewport.resetDisplaySetAppearance();
 
-      expect(viewport.getProperties().colormap).toBeUndefined();
+      expect(
+        viewport.getEffectiveDisplaySetAppearance(
+          viewport.getSourceDisplaySetId()
+        ).colormap
+      ).toBeUndefined();
 
       // The next image of the stack still gets its curve
       await viewport.setImageIdIndex(1);
 
-      expect(viewport.voiLUTSequenceApplied).toBe(true);
+      expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
     });
 
     it('keeps a sigmoid after resetProperties', async function () {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
       const imageId = encodeImageIdInfo({
@@ -1350,25 +1410,34 @@ describe('renderingCore -- Stack', () => {
       await imageLoader.loadAndCacheImage(imageId);
 
       const viewport = renderingEngine.getViewport(viewportId);
-      await viewport.setStack([imageId], 0);
-
-      viewport.resetProperties();
-      viewport.setProperties({
-        VOILUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
+      await testUtils.setStackOnNextViewport(viewport, [imageId], 0, {
+        renderBackend: 'gpu',
       });
 
-      expect(viewport.getProperties().VOILUTFunction).toBe(
+      viewport.resetDisplaySetAppearance();
+      viewport.setDisplaySetAppearance({
+        voiLUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
+      });
+
+      expect(viewport.getVOILUTState().VOILUTFunction).toBe(
         Enums.VOILUTFunctionType.SAMPLED_SIGMOID
       );
       // A sigmoid holds hundreds of nodes; a linear window holds two. A
       // colormap that the reset recorded suppressed the rebuild, so the ramp
       // stayed and the sigmoid never reached the actor.
-      expect(viewport.getTransferFunction().getSize()).toBeGreaterThan(2);
+      expect(
+        viewport
+          .getDefaultActor()
+          .actor.getProperty()
+          .getRGBTransferFunction(0)
+          .getSize()
+      ).toBeGreaterThan(2);
     });
 
     it('removes a sigmoid that the user selected on resetProperties', async function () {
       testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
       const imageId = encodeImageIdInfo({
@@ -1384,17 +1453,25 @@ describe('renderingCore -- Stack', () => {
       await imageLoader.loadAndCacheImage(imageId);
 
       const viewport = renderingEngine.getViewport(viewportId);
-      await viewport.setStack([imageId], 0);
-      viewport.setProperties({
-        VOILUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
+      await testUtils.setStackOnNextViewport(viewport, [imageId], 0, {
+        renderBackend: 'gpu',
+      });
+      viewport.setDisplaySetAppearance({
+        voiLUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
       });
 
-      viewport.resetProperties();
+      viewport.resetDisplaySetAppearance();
 
-      expect(viewport.getProperties().VOILUTFunction).toBe(
+      expect(viewport.getVOILUTState().VOILUTFunction).toBe(
         Enums.VOILUTFunctionType.LINEAR
       );
-      expect(viewport.getTransferFunction().getSize()).toBe(2);
+      expect(
+        viewport
+          .getDefaultActor()
+          .actor.getProperty()
+          .getRGBTransferFunction(0)
+          .getSize()
+      ).toBe(2);
     });
 
     // Both GPU navigation paths: actor reuse (same size), new actor (new size)
@@ -1402,6 +1479,7 @@ describe('renderingCore -- Stack', () => {
       it(`keeps an application VOI LUT Function across frames (${rows} rows)`, async function () {
         testUtils.createViewports(renderingEngine, {
           viewportId,
+          viewportType: ViewportType.PLANAR,
           orientation: Enums.OrientationAxis.AXIAL,
         });
         const imageInfo = {
@@ -1432,23 +1510,35 @@ describe('renderingCore -- Stack', () => {
         };
 
         const viewport = renderingEngine.getViewport(viewportId);
-        await viewport.setStack([imageId1, imageId2], 0);
-        viewport.setProperties({
-          VOILUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
+        await testUtils.setStackOnNextViewport(
+          viewport,
+          [imageId1, imageId2],
+          0,
+          { renderBackend: 'gpu' }
+        );
+        viewport.setDisplaySetAppearance({
+          voiLUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
         });
 
         await viewport.setImageIdIndex(1);
 
-        expect(viewport.getProperties().VOILUTFunction).toBe(
+        expect(viewport.getVOILUTState().VOILUTFunction).toBe(
           Enums.VOILUTFunctionType.SAMPLED_SIGMOID
         );
-        expect(viewport.voiLUTSequenceApplied).toBe(false);
-        expect(viewport.getTransferFunction().getSize()).toBeGreaterThan(2);
+        expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+        expect(
+          viewport
+            .getDefaultActor()
+            .actor.getProperty()
+            .getRGBTransferFunction(0)
+            .getSize()
+        ).toBeGreaterThan(2);
       });
 
       it(`uses the function of each frame without an application value (${rows} rows)`, async function () {
         testUtils.createViewports(renderingEngine, {
           viewportId,
+          viewportType: ViewportType.PLANAR,
           orientation: Enums.OrientationAxis.AXIAL,
         });
         const imageInfo = {
@@ -1475,22 +1565,34 @@ describe('renderingCore -- Stack', () => {
         image2.voiLUTFunction = Enums.VOILUTFunctionType.SAMPLED_SIGMOID;
 
         const viewport = renderingEngine.getViewport(viewportId);
-        await viewport.setStack([imageId1, imageId2], 0);
+        await testUtils.setStackOnNextViewport(
+          viewport,
+          [imageId1, imageId2],
+          0,
+          { renderBackend: 'gpu' }
+        );
 
         await viewport.setImageIdIndex(1);
 
-        expect(viewport.getProperties().VOILUTFunction).toBe(
+        expect(viewport.getVOILUTState().VOILUTFunction).toBe(
           Enums.VOILUTFunctionType.SAMPLED_SIGMOID
         );
-        expect(viewport.getTransferFunction().getSize()).toBeGreaterThan(2);
+        expect(
+          viewport
+            .getDefaultActor()
+            .actor.getProperty()
+            .getRGBTransferFunction(0)
+            .getSize()
+        ).toBeGreaterThan(2);
       });
     });
   });
 
   describe('Flipping', function () {
-    it('Should be able to flip a stack viewport horizontally', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should be able to flip a stack viewport horizontally', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -1507,36 +1609,29 @@ describe('renderingCore -- Stack', () => {
       const imageId = testUtils.encodeImageIdInfo(imageInfo);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        testUtils
-          .compareImages(
-            image,
-            imageURI_64_64_20_5_1_1_0_nearestFlipH,
-            'imageURI_64_64_20_5_1_1_0_nearestFlipH'
-          )
-          .then(done, done.fail);
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({
-            interpolationType: InterpolationType.NEAREST,
-          });
+      vp.setViewState({ flipHorizontal: true });
 
-          vp.setCamera({ flipHorizontal: true });
+      await renderAndWait(vp);
 
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await testUtils.compareImages(
+        image,
+        imageURI_64_64_20_5_1_1_0_nearestFlipH,
+        'imageURI_64_64_20_5_1_1_0_nearestFlipH'
+      );
     });
 
-    it('Should be able to flip a stack viewport vertically and rotate it', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('Should be able to flip a stack viewport vertically and rotate it', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
+        viewportType: ViewportType.PLANAR,
         orientation: Enums.OrientationAxis.AXIAL,
       });
 
@@ -1553,31 +1648,100 @@ describe('renderingCore -- Stack', () => {
       const imageId = testUtils.encodeImageIdInfo(imageInfo);
 
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        testUtils
-          .compareImages(
-            image,
-            imageURI_64_64_20_5_1_1_0_nearestFlipHRotate90,
-            'imageURI_64_64_20_5_1_1_0_nearestFlipHRotate90'
-          )
-          .then(done, done.fail);
+      await testUtils.setStackOnNextViewport(vp, [imageId], 0);
+
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
 
-      try {
-        vp.setStack([imageId], 0).then(() => {
-          vp.setProperties({
-            interpolationType: InterpolationType.NEAREST,
-          });
+      vp.setViewState(viewportProjection.withFraming(vp, { rotation: 90 }));
+      vp.setViewState({ flipVertical: true });
 
-          vp.setRotation(90);
-          vp.setCamera({ flipVertical: true });
-          vp.render();
-        });
-      } catch (e) {
-        done.fail(e);
-      }
+      await renderAndWait(vp);
+
+      const canvas = vp.getCanvas();
+      const image = canvas.toDataURL('image/png');
+      await testUtils.compareImages(
+        image,
+        imageURI_64_64_20_5_1_1_0_nearestFlipHRotate90,
+        'imageURI_64_64_20_5_1_1_0_nearestFlipHRotate90'
+      );
+    });
+  });
+
+  describe('MONOCHROME1 images', function () {
+    it('Should render a MONOCHROME1 image inverted, as its MONOCHROME2 image with invert set', async function () {
+      const element = testUtils.createViewports(renderingEngine, {
+        viewportId,
+        viewportType: ViewportType.PLANAR,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const vp = renderingEngine.getViewport(viewportId);
+      const { monochrome2, monochrome1 } = getMonochromeImageIds();
+
+      await testUtils.setStackOnNextViewport(vp, [monochrome2], 0);
+      const notInverted = await renderAndCapture(vp, element);
+
+      expect(getStackProperties(vp).invert).toBe(false);
+
+      vp.setDisplaySetAppearance({ invert: true });
+      const inverted = await renderAndCapture(vp, element);
+
+      expect(inverted).not.toEqual(notInverted);
+
+      await testUtils.setStackOnNextViewport(vp, [monochrome1], 0);
+      const image = await renderAndCapture(vp, element);
+
+      expect(getStackProperties(vp).invert).toBe(true);
+      await compareImages(image, { default: inverted }, 'monochrome1_default');
+    });
+
+    it('Should keep an invert flag set on a MONOCHROME1 image and reset it to the default of the image', async function () {
+      const element = testUtils.createViewports(renderingEngine, {
+        viewportId,
+        viewportType: ViewportType.PLANAR,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const vp = renderingEngine.getViewport(viewportId);
+      const { monochrome2, monochrome1, monochrome1Next } =
+        getMonochromeImageIds();
+
+      await testUtils.setStackOnNextViewport(vp, [monochrome2], 0);
+      const notInverted = await renderAndCapture(vp, element);
+
+      await testUtils.setStackOnNextViewport(
+        vp,
+        [monochrome1, monochrome1Next],
+        0
+      );
+      vp.setDisplaySetAppearance({ invert: false });
+      const setByHand = await renderAndCapture(vp, element);
+
+      expect(getStackProperties(vp).invert).toBe(false);
+      await compareImages(
+        setByHand,
+        { default: notInverted },
+        'monochrome1_invert_false'
+      );
+
+      await vp.setImageIdIndex(1);
+      const scrolled = await renderAndCapture(vp, element);
+
+      expect(getStackProperties(vp).invert).toBe(false);
+      await compareImages(
+        scrolled,
+        { default: notInverted },
+        'monochrome1_invert_false_scrolled'
+      );
+
+      vp.resetDisplaySetAppearance();
+
+      expect(getStackProperties(vp).invert).toBe(true);
+
+      await testUtils.setStackOnNextViewport(vp, [monochrome2], 0);
+      await renderAndCapture(vp, element);
+
+      expect(getStackProperties(vp).invert).toBe(false);
     });
   });
 });

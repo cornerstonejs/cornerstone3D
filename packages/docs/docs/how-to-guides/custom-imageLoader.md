@@ -99,8 +99,12 @@ cornerstone.imageLoader.registerImageLoader('custom1', loadImage);
 ## Usage
 
 ```js
-// Images loaded as follows will be passed to our loadImage function:
-stackViewport.setStack(['custom1://example.com/image.dcm']);
+// Images shown as follows will be passed to our loadImage function:
+displaySetRegistry.add('customStack', {
+  imageIds: ['custom1://example.com/image.dcm'],
+});
+
+await viewport.setDisplaySets({ displaySetId: 'customStack' });
 ```
 
 <details>

@@ -155,6 +155,10 @@ The path is system-wide rather than loader-specific, so it is also where `@corne
 
 A **subpath** deployment therefore has to declare one of the two. `onnxruntime-web@1.17` exports only its JavaScript entry points, so its binaries cannot be located relative to the module that loads them the way the codecs' can — there is no base to derive and nothing to fall back to. Set `wasmBasePath`, or set `PUBLIC_URL` to where the application is mounted. Either way the location stops depending on the route the user happens to be on.
 
+### Core's WebAssembly module and a Content-Security-Policy
+
+Core contains a 3.4 KB WebAssembly SIMD module that speeds up slice sampling on the CPU, which the default plane path uses. It is embedded in the JavaScript, so there is no file to copy and `wasmBasePath` plays no part. Under a Content-Security-Policy, add `'wasm-unsafe-eval'` to `script-src`; it allows WebAssembly only, not JavaScript `eval`. Without it, or in a browser without WebAssembly SIMD (Safari before 16.4), the same pictures come from the JavaScript path, which can be slower, and the browser records one CSP violation. The module reserves 640 KiB of memory on first use.
+
 ---
 
 ## Vite
@@ -203,14 +207,21 @@ yarn add @cornerstonejs/polymorphic-segmentation
 import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 import { init } from '@cornerstonejs/tools';
 
-initialize({
+await init({
   addons: {
     polySeg,
   },
 });
 ```
 
-Next, you'll need to edit the Vite configuration to include the following. Keep in mind that we're including the WASM files in the build and excluding them from dependency optimization. There is an ongoing issue in vite with `import.meta.url` ([check their GitHub issue](https://github.com/vitejs/vite/issues/8427)), which force us to exclude the wasm files from optimization of dependencies.
+The add-on brings in `@cornerstonejs/polyseg-wasm`. The worker loads it on
+the first native conversion. Keep both packages out of Vite dependency
+prebundling so the module URL stays relative to its WebAssembly asset.
+
+PolySeg ships one WASM file. When converting a labelmap to a surface, it
+tries SIMD for mesh smoothing. If the browser or CPU cannot run that code,
+PolySeg automatically uses the same smoothing algorithm without SIMD.
+This needs no configuration, extra download or cross-origin isolation.
 
 ```js
 export default defineConfig({
@@ -225,6 +236,7 @@ export default defineConfig({
     exclude: [
       '@cornerstonejs/dicom-image-loader',
       '@cornerstonejs/polymorphic-segmentation',
+      '@cornerstonejs/polyseg-wasm',
     ],
     include: ['dicom-parser'],
   },
@@ -261,6 +273,7 @@ export default defineConfig({
     exclude: [
       '@cornerstonejs/dicom-image-loader',
       '@cornerstonejs/polymorphic-segmentation',
+      '@cornerstonejs/polyseg-wasm',
       '@cornerstonejs/labelmap-interpolation',
     ],
     include: ['dicom-parser'],
@@ -303,19 +316,12 @@ You might need to add
 
 ## Troubleshooting
 
-### 1. Rollup Options
+### 1. PolySeg worker assets
 
-By default, we don't include the `@icr/polyseg-wasm`, `itk-wasm`, and `@itk-wasm/morphological-contour-interpolation` libraries in our bundle to keep the size pretty small.
-Rollup **might** complain about these libraries, so you can add the following to the rollupOptions:
-
-```js
-worker: {
-    format: "es",
-    rollupOptions: {
-      external: ["@icr/polyseg-wasm"],
-    },
-  },
-```
+Remove any old `@icr/polyseg-wasm` entries from `worker.rollupOptions.external`.
+Let the bundler include the new worker dependency. When the worker fetches
+a separate `.wasm` asset, serve that file as `application/wasm` under the
+same deployment base path as the other build assets.
 
 ### 2. Path Resolution Issues with @cornerstonejs/core
 
@@ -366,7 +372,7 @@ Also since we are using wasm, you will need to add the following to your webpack
 
 ### 5. Svelte + Vite
 
-Similar to the configuration above, use the CommonJS plugin converting commonjs to esm. Otherwise, it will be pending at `await viewport.setStack(stack);`, the image will not be rendered.
+Similar to the configuration above, use the CommonJS plugin converting commonjs to esm. Otherwise, it will be pending at `await viewport.setDisplaySets({ displaySetId });`, the image will not be rendered.
 
 ```javascript
 import { defineConfig } from 'vite';

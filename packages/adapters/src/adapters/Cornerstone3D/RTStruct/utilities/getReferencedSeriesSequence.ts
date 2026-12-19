@@ -1,52 +1,45 @@
-import { metaData, Enums } from '@cornerstonejs/core';
+import { metaData, Enums, type Types } from '@cornerstonejs/core';
 
-const { MetadataModules } = Enums;
+type SeriesSequence = Types.RtssModule['ReferencedSeriesSequence'];
+type Series = SeriesSequence[number];
 
+function uid(series: Series) {
+  return series.SeriesInstanceUID ?? series.ReferencedSeriesInstanceUID;
+}
+
+/** Accumulate one instance per SOP. The provider can reuse its metadata
+ * across exports, including between two views of the same dynamic series. */
 export default function getReferencedSeriesSequence(
-  referencedSeriesSequence,
-  metadata,
-  options?
-) {
-  const metadataProvider = options?.metadataProvider || metaData;
-
-  // grab imageId from toolData
-  const { referencedImageId: imageId } = metadata;
-  const newReferenceSeq = metadataProvider.get(
-    MetadataModules.REFERENCED_SERIES_REFERENCE,
-    imageId
+  sequence: SeriesSequence | undefined,
+  metadata: { referencedImageId?: string },
+  options?: { metadataProvider?: Pick<typeof metaData, 'get'> }
+): SeriesSequence {
+  const provider = options?.metadataProvider ?? metaData;
+  const source: Series = provider.get(
+    Enums.MetadataModules.REFERENCED_SERIES_REFERENCE,
+    metadata.referencedImageId
   );
-
-  referencedSeriesSequence ||= [];
-  if (newReferenceSeq) {
-    const {
-      ReferencedSeriesInstanceUID: newSeriesUid,
-      ReferencedInstanceSequence: [{ ReferencedSOPInstanceUID: newSopUID }],
-    } = newReferenceSeq;
-
-    const existingSeries = referencedSeriesSequence.find(
-      (it) => it.ReferencedSeriesInstanceUID === newSeriesUid
-    );
-    if (!existingSeries) {
-      referencedSeriesSequence.push(newReferenceSeq);
-      return referencedSeriesSequence;
-    }
-
-    if (
-      existingSeries.ReferencedInstanceSequence.find(
-        (it) => it.ReferencedSOPInstanceUID === newSopUID
-      )
-    ) {
-      // Both the series and the SOP already exist, just return
-      return referencedSeriesSequence;
-    }
-
-    const referencedInstanceSeq = newReferenceSeq.ReferencedInstanceSequence;
-    existingSeries.ReferencedInstanceSequence.push(
-      Array.isArray(referencedInstanceSeq)
-        ? referencedInstanceSeq[0]
-        : referencedInstanceSeq
-    );
+  sequence ??= [];
+  if (!source) {
+    return sequence;
   }
 
-  return referencedSeriesSequence;
+  let destination = sequence.find((series) => uid(series) === uid(source));
+  if (!destination) {
+    destination = { ...source, ReferencedInstanceSequence: [] };
+    sequence.push(destination);
+  }
+
+  const instances = destination.ReferencedInstanceSequence;
+  for (const item of source.ReferencedInstanceSequence ?? []) {
+    if (
+      !instances.some(
+        (entry) =>
+          entry.ReferencedSOPInstanceUID === item.ReferencedSOPInstanceUID
+      )
+    ) {
+      instances.push({ ...item });
+    }
+  }
+  return sequence;
 }

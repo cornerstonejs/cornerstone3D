@@ -1,28 +1,27 @@
 ---
 id: api
 title: API
-summary: Practical Generic Viewport API examples for data, overlays, presentation, navigation, and segmentation slice rendering
+summary: Practical viewport API examples for data, overlays, appearance, framing, navigation, and segmentation slice rendering
 ---
 
 # API
 
-The Generic Viewport API is centered on logical display set ids. Register the
-display set once, mount it into a viewport, then update view state and data
-presentation independently.
+The viewport API is centered on logical display set ids. Register the
+display set once, mount it into a viewport, then update view state and the appearance of
+each display set independently.
 
-## Create A Planar Generic Viewport
+## Create A Planar Viewport
 
-Use `ViewportType.PLANAR_NEXT` for stack-like and volume-slice 2D workflows.
-The viewport infers the render path from the registered dataset shape,
-requested orientation, rendering configuration, WebGL support, and segmentation
-slice-rendering configuration.
+Use `ViewportType.PLANAR` for every 2D view of a series: the acquisition
+plane, a reformat, or several planes for MPR. The viewport infers the render
+path from the registered dataset shape, requested orientation, rendering
+configuration and WebGL support.
 
 ```ts
 import {
   Enums,
   RenderingEngine,
-  viewportProjection,
-  utilities,
+  displaySetRegistry,
   type PlanarViewport,
 } from '@cornerstonejs/core';
 
@@ -30,71 +29,73 @@ const renderingEngine = new RenderingEngine('renderingEngineId');
 
 renderingEngine.enableElement({
   viewportId: 'CT_AXIAL',
-  type: Enums.ViewportType.PLANAR_NEXT,
+  type: Enums.ViewportType.PLANAR,
   element,
   defaultOptions: {
     background: [0, 0, 0],
   },
 });
 
-const viewport = renderingEngine.getViewport('CT_AXIAL') as PlanarViewport;
+const viewport = renderingEngine.getViewport<PlanarViewport>('CT_AXIAL');
 ```
 
-Planar render-path selection is internal. Stack-like image-id data uses an
-image path; volume-backed data or reformatted orientations use a volume slice
-path. CPU/GPU choice is made by the planar render-path decision service from
-runtime rendering configuration and thresholds.
+Planar render-path selection is internal. In the acquisition plane the
+viewport draws the images as they are, or cuts the slice from the volume of
+the images; a reformat, a slab and data registered only as a volume are cut
+from the volume. CPU/GPU choice is made by the planar render-path decision
+service from runtime rendering configuration and thresholds.
 
-## Add Stack Data
+## Show The Acquisition Plane
 
-Register stack-like data with the metadata provider, then mount it with
-`setDisplaySets()`.
+Register the images in `displaySetRegistry`, then mount them with
+`setDisplaySets()`. A mount without an orientation shows the plane the images
+were acquired in.
 
 ```ts
-const stackDisplaySetId = 'ct-stack';
+const ctDisplaySetId = 'ct';
 
-utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-  kind: 'planar',
+displaySetRegistry.add(ctDisplaySetId, {
   imageIds,
-  initialImageIdIndex: 0,
 });
 
 await viewport.setDisplaySets({
-  displaySetId: stackDisplaySetId,
-});
-
-viewport.setDisplaySetPresentation(stackDisplaySetId, {
-  voiRange: { lower: -1500, upper: 2500 },
+  displaySetId: ctDisplaySetId,
+  options: {
+    initialImageIdIndex: 0,
+    appearance: { voiRange: { lower: -1500, upper: 2500 } },
+  },
 });
 
 viewport.render();
 ```
 
+What is true of the data is registered once; what one viewport wants is said
+on its mount: the orientation, the first image
+(`initialImageIdIndex`) and the appearance that the display set has from its
+first draw (`appearance`). The mount draws once with that appearance and fires
+`DISPLAY_SET_APPEARANCE_CHANGED` once, with cause `'mount'`.
+
 `setDisplaySets()` is variadic; the first entry becomes the source binding
 unless a role is provided explicitly. Each call replaces all currently mounted
-display sets.
+display sets. `setDisplaySets()` with no entry removes every display set from
+the viewport.
 
 `setDisplaySets()` and `addDisplaySet()` do not return runtime rendering ids.
-Use the `displaySetId` you provided for later presentation updates, removal,
+Use the `displaySetId` you provided for later appearance updates, removal,
 and view-reference operations.
 
-## Add Volume Slice Data
+## Show A Reformat
 
-Volume slice data uses the same viewport API. The registered data includes a
-`volumeId`, so the viewport selects a volume slice render path.
+A reformat uses the same display set and the same viewport API. The mount
+names an orientation other than `ACQUISITION`, so the viewport cuts the slice
+from the volume of the images; in the acquisition plane the viewport decides
+by itself whether it draws the images or cuts the slice, and the picture is
+the same. A registration can also name the volume in the cache with
+`volumeId`, as the overlay below does; the `volumeId` never chooses the path.
 
 ```ts
-const ctDataId = 'ct-volume-source';
-
-utilities.genericViewportDisplaySetMetadataProvider.add(ctDataId, {
-  kind: 'planar',
-  imageIds: ctImageIds,
-  initialImageIdIndex: Math.floor(ctImageIds.length / 2),
-  volumeId: ctVolumeId,
-});
-
 await viewport.setDisplaySets({
-  displaySetId: ctDataId,
+  displaySetId: ctDisplaySetId,
   options: {
     orientation: Enums.OrientationAxis.SAGITTAL,
   },
@@ -108,28 +109,26 @@ with the data.
 ## Add An Overlay
 
 Overlays are additional data bindings mounted with `role: 'overlay'`. They use
-the same viewport view state as the source but keep their own data presentation.
+the same viewport view state as the source but keep their own appearance.
 
 ```ts
-const ptDataId = 'pt-volume-overlay';
+const ptDisplaySetId = 'pt-volume-overlay';
 
-utilities.genericViewportDisplaySetMetadataProvider.add(ptDataId, {
-  kind: 'planar',
+displaySetRegistry.add(ptDisplaySetId, {
   imageIds: ptImageIds,
-  initialImageIdIndex: Math.floor(ptImageIds.length / 2),
   volumeId: ptVolumeId,
 });
 
-await viewport.addDisplaySet(ptDataId, {
+await viewport.addDisplaySet(ptDisplaySetId, {
   orientation: Enums.OrientationAxis.SAGITTAL,
   role: 'overlay',
 });
 
-viewport.setDisplaySetPresentation(ptDataId, {
+viewport.setDisplaySetAppearance(ptDisplaySetId, {
   colormap: {
     name: 'hsv',
-    opacity: 0.4,
   },
+  opacity: 0.4,
 });
 
 viewport.render();
@@ -140,14 +139,14 @@ viewport.render();
 ```ts
 await viewport.setDisplaySets(
   {
-    displaySetId: ctDataId,
+    displaySetId: ctDisplaySetId,
     options: {
       orientation: Enums.OrientationAxis.SAGITTAL,
       role: 'source',
     },
   },
   {
-    displaySetId: ptDataId,
+    displaySetId: ptDisplaySetId,
     options: {
       orientation: Enums.OrientationAxis.SAGITTAL,
       role: 'overlay',
@@ -157,13 +156,12 @@ await viewport.setDisplaySets(
 ```
 
 Use `reference` only when the registered data is semantically derived from
-another object. Source stack and volume data usually do not need it because
+another object. Source images and volumes usually do not need it because
 their `displaySetId`, `imageIds`, and optional `volumeId` are already the
 public identity.
 
 ```ts
-utilities.genericViewportDisplaySetMetadataProvider.add(labelmapDataId, {
-  kind: 'planar',
+displaySetRegistry.add(labelmapDisplaySetId, {
   imageIds: labelmapImageIds,
   reference: {
     kind: 'segmentation',
@@ -177,7 +175,7 @@ utilities.genericViewportDisplaySetMetadataProvider.add(labelmapDataId, {
 ## Update View State
 
 Navigation and view appearance are separate from per-dataset appearance.
-For direct Next viewports, `ViewState` is the only mutable viewport source of
+For every viewport, `ViewState` is the only mutable viewport source of
 truth. Use `setViewState()` for patches and `updateViewState()` for
 read-modify-write changes. Use `resetViewState()` when you want the viewport
 family's default navigation reset.
@@ -195,64 +193,58 @@ viewport.updateViewState(({ rotation = 0 }) => ({
 viewport.resetViewState();
 ```
 
-Use viewport projection when the input is a portable presentation patch rather
-rather than native view state. The projection service is pure: it returns the
-next native `ViewState`, and the caller applies it.
+Use the framing when the input is a portable patch of zoom, pan, rotation
+or flips rather than native view state. `setViewFraming` writes it as one
+change of the view state. Pass only the keys that change:
 
 ```ts
-const nextViewState = viewportProjection.withPresentation(viewport, {
-  zoom: 1.5,
-  pan: [40, -20],
-});
-
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
+viewport.setViewFraming({ zoom: 1.5, pan: [40, -20] });
 viewport.render();
 ```
 
-Read presentation through the same service:
+Read the framing from the viewport, all of it or the keys of a selector:
 
 ```ts
-const presentation = viewportProjection.getPresentation(viewport, {
-  selector: {
-    pan: true,
-    zoom: true,
-    rotation: true,
-  },
+const framing = viewport.getViewFraming({
+  pan: true,
+  zoom: true,
+  rotation: true,
 });
 ```
 
-Do not call `viewport.getViewPresentation()` or
-`viewport.setViewPresentation()` on direct Next viewports. Those methods are
-kept only on temporary legacy compatibility adapters and should be expected to
-be removed from that compatibility layer in a later breaking release.
+`viewport.getViewFraming(selector)` and `viewport.setViewFraming(framing)`
+replace the `getViewPresentation()` and `setViewPresentation()` of the 5.x
+legacy viewports. They call `viewportProjection.getFraming` and
+`viewportProjection.withFraming`, which stay public for custom viewport
+families, synchronizers and calculations: `withFraming` returns the next
+native `ViewState` without applying it.
 
-Use `setImageIdIndex()` for index-style navigation. For volume-backed data,
-the viewport resolves the requested index into a volume slice point internally.
+Use `setImageIdIndex()` for index-style navigation. Where the viewport cuts
+the slice from the volume of the images, it resolves the requested index into
+a slice point of that volume internally.
 
 ```ts
 await viewport.setImageIdIndex(viewport.getCurrentImageIdIndex() + 1);
 ```
 
-## Update Display Set Presentation
+## Update Display Set Appearance
 
-Display set presentation is scoped to one mounted display set id. Call
-`setDisplaySetPresentation` with just `props` to apply the update to the
+The appearance of a display set is scoped to one mounted display set id. Call
+`setDisplaySetAppearance` with just `props` to apply the update to the
 current source binding, or with an explicit `displaySetId` to target a
 specific binding.
 
 ```ts
-viewport.setDisplaySetPresentation(ctDataId, {
+viewport.setDisplaySetAppearance(ctDisplaySetId, {
   voiRange: { lower: -1500, upper: 2500 },
 });
 
-viewport.setDisplaySetPresentation(ptDataId, {
+viewport.setDisplaySetAppearance(ptDisplaySetId, {
   visible: false,
 });
 
 // Apply to the current source binding when the id is omitted.
-viewport.setDisplaySetPresentation({
+viewport.setDisplaySetAppearance({
   voiRange: { lower: -1000, upper: 1000 },
 });
 
@@ -264,66 +256,34 @@ interpolation, and visibility.
 
 ## Labelmap Segmentations
 
-Segmentations are still added through `@cornerstonejs/tools`. For Next planar
-volume-slice viewports, labelmaps can use slice rendering by setting
-`config.useSliceRendering`.
+Register a labelmap once. In this example, `maskVolumeId` is an existing
+labelmap volume. Compatible panes can display the same data. A pane makes
+its only eligible segmentation the editing target. When several qualify,
+select one with `context.forViewport(viewport).configure({ activeSegmentationId })`.
 
 ```ts
-import * as cornerstoneTools from '@cornerstonejs/tools';
+import { segmentation, Enums as ToolEnums } from '@cornerstonejs/tools';
 
-const { segmentation, Enums: csToolsEnums } = cornerstoneTools;
-const { SegmentationRepresentations } = csToolsEnums;
-
-const segmentationId = 'segmentation-volume-id';
-
+const segmentationId = 'liver';
 segmentation.addSegmentations([
   {
     segmentationId,
     representation: {
-      type: SegmentationRepresentations.Labelmap,
-      data: {
-        volumeId: segmentationId,
-      },
+      type: ToolEnums.SegmentationRepresentations.Labelmap,
+      data: { volumeId: maskVolumeId },
     },
   },
 ]);
 
-await segmentation.addLabelmapRepresentationToViewportMap({
-  CT_AXIAL: [
-    {
-      segmentationId,
-      type: SegmentationRepresentations.Labelmap,
-      config: {
-        useSliceRendering: true,
-      },
-    },
-  ],
-});
+const liver = segmentation.get(segmentationId);
+if (!liver) throw new Error('Could not register mask');
+liver.display.forViewport(viewport).setStyle({ fillAlpha: 0.3 }, 'Labelmap');
 ```
 
-With `useSliceRendering`, a compatible volume labelmap is rendered through an
-image/slice path instead of allocating and drawing it as a full 3D labelmap
-volume. This is useful for planar slice workflows, especially when the source
-viewport is using a volume slice path.
-
-The segmentation display tool registers each labelmap layer as overlay data in
-the viewport:
-
-```ts
-await viewport.addDisplaySet(labelmapDataId, {
-  orientation: viewport.getViewState().orientation,
-  role: 'overlay',
-});
-
-viewport.setDisplaySetPresentation(labelmapDataId, {
-  blendMode: Enums.BlendModes.COMPOSITE,
-  visible: true,
-});
-```
-
-Application code usually does not need to call this lower-level overlay path
-directly for segmentations; it is shown here to explain how segmentations map
-onto the Generic Viewport binding model.
+Tools chooses how to draw the mask for the current view. The brush maps
+the pointer to world coordinates and edits the mask on its own grid.
+Changing the image texture, orientation or slab depth preserves the edit
+target. See [segmentation display and editing](../../../migration-guides/6x/for-agents/6-display-layer.md).
 
 ## View References
 
@@ -337,39 +297,65 @@ otherViewport.setViewReference(reference);
 otherViewport.render();
 ```
 
-Use projection presentation when only pan, zoom, rotation, flips, and display
-area should be copied between compatible viewport families. The presentation
-shape is adapter-specific, so this is appropriate for Planar Next to Planar
-Next. Do not treat it as a universal cross-family camera copy; use view
+A mount starts at a view reference with the mount option
+`initialViewReference`, before its first draw and its first `NEW_IMAGE`. The
+reference is judged against the view that the mount shows (its orientation
+and the slices of that orientation), with the answer that
+`isReferenceViewable(reference, { withNavigation: true })` gives on the
+mounted viewport:
+
+```ts
+await otherViewport.setDisplaySets({
+  displaySetId: ctDisplaySetId,
+  options: {
+    orientation: Enums.OrientationAxis.SAGITTAL,
+    initialViewReference: reference,
+  },
+});
+```
+
+`utilities.getVolumeSliceGrid` gives the slices of a view of a volume before
+any viewport shows it: the number of slices, the step, the default slice and
+its point, the point of each slice, and a view reference of a slice that a
+mount of any volume of the frame of reference takes as
+`initialViewReference`. It runs the code of the viewport, and needs the
+volume in the cache or only the `imagePlaneModule` metadata of its images:
+
+```ts
+const grid = utilities.getVolumeSliceGrid({
+  imageIds: ctImageIds,
+  orientation: Enums.OrientationAxis.SAGITTAL,
+});
+
+grid.numberOfSlices; // getNumberOfSlices() after a mount
+grid.defaultSliceIndex; // getSliceIndex() after a mount with no start
+grid.getSliceWorldPoint(100); // the focal point of slice 100
+
+await petViewport.setDisplaySets({
+  displaySetId: petDisplaySetId,
+  options: {
+    orientation: Enums.OrientationAxis.SAGITTAL,
+    initialViewReference: grid.getViewReference(),
+  },
+});
+```
+
+Use the framing when only pan, zoom, rotation, flips, and display
+area should be copied between compatible viewport families. The framing
+shape is adapter-specific, so this is appropriate for planar to planar. Do not treat it as a universal cross-family camera copy; use view
 references or a synchronizer that explicitly maps scale and position semantics
 for that case.
 
 ```ts
-const presentation = viewportProjection.getPresentation(viewport, {
-  selector: {
-    displayArea: true,
-    flipHorizontal: true,
-    flipVertical: true,
-    pan: true,
-    rotation: true,
-    zoom: true,
-  },
-});
+const framing = viewport.getViewFraming();
 
-if (!presentation) {
-  return;
-}
-
-// `withPresentation` is pure: it translates the presentation for the target
-// viewport, but it does not mutate the target or schedule rendering.
-const nextViewState = viewportProjection.withPresentation(
-  otherViewport,
-  presentation
-);
-
-if (nextViewState) {
-  // `setViewState` remains the single mutation path for Next viewports.
-  otherViewport.setViewState(nextViewState);
+if (framing) {
+  // The other viewport works out its own scale and position for its size.
+  otherViewport.setViewFraming(framing);
   otherViewport.render();
 }
 ```
+
+A synchronizer that decides when to write can compute the view state first
+with `viewportProjection.withFraming(otherViewport, framing)`, which changes
+nothing, and apply it with `otherViewport.setViewState`.

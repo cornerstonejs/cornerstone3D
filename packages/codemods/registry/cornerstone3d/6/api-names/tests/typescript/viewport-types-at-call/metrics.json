@@ -1,0 +1,38 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "getProperties on a viewport returned by a helper: read viewport.getDisplaySetAppearance(displaySetId) and select the intended layer."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "scale requires PlanarViewFraming. Use the planar type for the function parameter and projection helper."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "VideoViewState does not expose flips. Use the supported video framing fields for rotation, zoom and pan."
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "An inferred background array can widen to number[]. Type the RGB tuple explicitly or type the input array with Parameters<RenderingEngine[\"setViewports\"]>[0]."
+      },
+      "count": 1
+    }
+  ]
+}

@@ -1,8 +1,20 @@
+import {
+  createRowProjector,
+  MAX_VECTOR_WIDTH,
+  MIN_VECTOR_WIDTH,
+  mixFrames,
+} from './sampleVolumeSimd';
+import {
+  SINGLE_ROW,
+  createRowSampler,
+  createFrameSampler,
+  RowSample,
+} from './sampleVolumeRows';
 import { InterpolationType } from '../enums';
 import {
   NEAREST_VOXEL_TIE_EPSILON,
   SOURCE_SLICE_INDEX_TOLERANCE,
-} from '../RenderingEngine/GenericViewport/Planar/planarCPUVolumeSamplingUtils';
+} from '../RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
 import type { IImageVolume, PixelDataTypedArray, Point3 } from '../types';
 
 const SPAN_MARGIN = 1e-7;
@@ -11,6 +23,32 @@ const MINIMUM_SPAN_STEP = 1e-12;
 type SampledVolume = Pick<IImageVolume, 'dimensions' | 'voxelManager'>;
 
 type SliceArray = PixelDataTypedArray | null;
+
+/** Reads the voxel (i, j) of one slice of a volume. */
+type SliceReader = (i: number, j: number) => unknown;
+
+/** The members of a voxel manager that give a slice at once. */
+type SliceAccess = SampledVolume['voxelManager'] & {
+  _getSliceView?: (sliceIndex: number) => PixelDataTypedArray | undefined;
+  _getSliceReader?: (sliceIndex: number) => SliceReader | null;
+};
+
+/** The zeros that stand for a slice without voxels, kept for the next grid. */
+let emptySlice: Uint8Array | undefined;
+
+/**
+ * A slice of zeros of the given size. A slice whose voxel manager has no
+ * voxels for it (`_getSliceReader` gives null) reads null for each voxel,
+ * which a sample counts as 0, so this array gives the same values and lets
+ * the loops that read typed arrays sample it. It is only read.
+ */
+function getEmptySlice(sliceSize: number): Uint8Array {
+  if (emptySlice?.length !== sliceSize) {
+    emptySlice = new Uint8Array(sliceSize);
+  }
+
+  return emptySlice;
+}
 
 type SampledValueRange = {
   min: number;
@@ -23,10 +61,25 @@ type ColumnSpan = {
 };
 
 type SampleVolumeGridOptions = {
-  /** The volume to read. It must hold one component per voxel. */
+  /**
+   * The volume to read. It holds one component per voxel, or the number of
+   * components that numberOfComponents gives.
+   */
   volume: SampledVolume;
-  /** The array that receives one value per grid point, row after row. */
+  /**
+   * The array that receives one value per grid point, row after row, or
+   * numberOfComponents values per grid point, one after the other.
+   */
   pixelData: PixelDataTypedArray | number[];
+  /**
+   * The number of components of one voxel, for example 3 for RGB. Each
+   * component is sampled as a volume of its own would be, with the same grid,
+   * border, interpolation, limit and rounding rules, and the values of one grid
+   * point are written one after the other. The default is 1.
+   *
+   * @experimental
+   */
+  numberOfComponents?: number;
   /** The number of grid points in one row. */
   width: number;
   /** The number of rows. */
@@ -57,6 +110,7 @@ type GridSamplingContext = {
   volume: SampledVolume;
   volumeArray: PixelDataTypedArray | undefined;
   sliceArrays: Array<SliceArray | undefined>;
+  sliceReaders: Array<SliceReader | undefined>;
   columns: number;
   rows: number;
   slices: number;
@@ -82,11 +136,111 @@ function getVolumeArray(
 }
 
 /**
+ * Returns the typed array that holds the voxels of one frame (one k slice)
+ * of a single component volume as the volume holds them, with no copy, or
+ * undefined when the volume holds them in no such array. A frame has such an
+ * array when the volume keeps all its voxels in one typed array (the frame is
+ * a part of it; `volumeArray` is that array when the caller has it already),
+ * or when the voxel manager gives a view of the frame (`_getSliceView`) of the
+ * frame size. The array is only read.
+ */
+function getFrameArray(
+  volume: SampledVolume,
+  sliceIndex: number,
+  volumeArray?: PixelDataTypedArray
+): PixelDataTypedArray | undefined {
+  const [columns, rows, slices] = volume.dimensions;
+  const sliceSize = columns * rows;
+
+  if (!(sliceIndex >= 0 && sliceIndex < slices)) {
+    return;
+  }
+
+  const wholeArray =
+    volumeArray ?? getVolumeArray(volume, columns * rows * slices);
+
+  if (wholeArray) {
+    return wholeArray.subarray(
+      sliceIndex * sliceSize,
+      (sliceIndex + 1) * sliceSize
+    ) as PixelDataTypedArray;
+  }
+
+  const scalarData = (volume.voxelManager as SliceAccess)._getSliceView?.(
+    sliceIndex
+  );
+
+  return scalarData?.length === sliceSize ? scalarData : undefined;
+}
+
+/**
+ * Returns the typed array that a sample reads for one frame of a single
+ * component volume, or undefined when the frame has to be read one voxel at
+ * a time. A frame has such an array when the volume holds it in one
+ * (`getFrameArray`; `volumeArray` is the array of every voxel when the caller
+ * has it). A frame that the voxel manager holds no voxels for
+ * (`_getSliceReader` gives null) reads as a frame of zeros
+ * (`getEmptySlice`), unless the volume holds every voxel in one array.
+ */
+function getReadableFrame(
+  volume: SampledVolume,
+  sliceIndex: number,
+  volumeArray?: PixelDataTypedArray
+): PixelDataTypedArray | undefined {
+  if (volumeArray) {
+    return getFrameArray(volume, sliceIndex, volumeArray);
+  }
+
+  const frame = getFrameArray(volume, sliceIndex);
+
+  if (
+    frame ||
+    (volume.voxelManager as SliceAccess)._getSliceReader?.(sliceIndex) !== null
+  ) {
+    return frame;
+  }
+
+  const [columns, rows] = volume.dimensions;
+
+  return getEmptySlice(columns * rows);
+}
+
+/**
+ * Puts into `frames` the array that a sample reads for each frame from
+ * `first` to `last` (`getReadableFrame`), the array of frame `first` at index
+ * 0. Returns false as soon as a frame has to be read one voxel at a time; the
+ * frames put until then stay. `first` and `last` must be frames of the
+ * volume.
+ */
+function getReadableFrames(
+  volume: SampledVolume,
+  first: number,
+  last: number,
+  frames: PixelDataTypedArray[]
+): boolean {
+  const [columns, rows, slices] = volume.dimensions;
+  const volumeArray = getVolumeArray(volume, columns * rows * slices);
+
+  frames.length = 0;
+
+  for (let sliceIndex = first; sliceIndex <= last; sliceIndex++) {
+    const frame = getReadableFrame(volume, sliceIndex, volumeArray);
+
+    if (!frame) {
+      return false;
+    }
+
+    frames.push(frame);
+  }
+
+  return true;
+}
+
+/**
  * Returns the typed array that holds the voxels of one slice of the volume,
- * or null when the slice has to be read one voxel at a time. A slice has such
- * an array when the volume keeps all its voxels in one typed array, or when
- * the voxel manager gives an unscaled view of the slice (_getSliceView) of the
- * slice size. Any other slice gives null. The answer is kept for the next read.
+ * or null when the slice has to be read one voxel at a time
+ * (`getReadableFrame`); such a slice is read through its reader
+ * (`getSliceReader`). The answer is kept for the next read.
  */
 function getSliceArray(
   context: GridSamplingContext,
@@ -98,32 +252,56 @@ function getSliceArray(
     return known;
   }
 
-  const { volume, volumeArray, columns, rows } = context;
-  const sliceSize = columns * rows;
-  let sliceArray: SliceArray = null;
-
-  if (volumeArray) {
-    sliceArray = volumeArray.subarray(
-      sliceIndex * sliceSize,
-      (sliceIndex + 1) * sliceSize
-    ) as PixelDataTypedArray;
-  } else {
-    // A voxel manager without _getSliceView (a dynamic volume) is read
-    // through getAtIJK, which follows its current dimension group.
-    const scalarData = (
-      volume.voxelManager as {
-        _getSliceView?: (sliceIndex: number) => PixelDataTypedArray | undefined;
-      }
-    )._getSliceView?.(sliceIndex);
-
-    if (scalarData?.length === sliceSize) {
-      sliceArray = scalarData;
-    }
-  }
+  const sliceArray =
+    getReadableFrame(context.volume, sliceIndex, context.volumeArray) ?? null;
 
   context.sliceArrays[sliceIndex] = sliceArray;
 
   return sliceArray;
+}
+
+/** The reader of a slice without voxels: each voxel reads null. */
+const readNothing: SliceReader = () => null;
+
+/**
+ * Returns the reader of the voxels of one slice of the volume, for a slice
+ * that has no typed array (`getSliceArray`): the reader of the voxel manager
+ * (`_getSliceReader`), which finds what holds the slice once, or else a read
+ * of `getAtIJK` for each voxel. Both give the value of `getAtIJK`. The reader
+ * is kept for the next read, so a sample finds what holds a slice once for
+ * the whole grid and not once for each voxel.
+ */
+function getSliceReader(
+  context: GridSamplingContext,
+  sliceIndex: number
+): SliceReader {
+  const known = context.sliceReaders[sliceIndex];
+
+  if (known) {
+    return known;
+  }
+
+  const voxelManager = context.volume.voxelManager as SliceAccess;
+  const sliceReader = voxelManager._getSliceReader?.(sliceIndex);
+  const reader =
+    sliceReader === null
+      ? readNothing
+      : (sliceReader ??
+        ((i: number, j: number) => voxelManager.getAtIJK(i, j, sliceIndex)));
+
+  context.sliceReaders[sliceIndex] = reader;
+
+  return reader;
+}
+
+/** The value of one voxel of a slice that has no typed array. */
+function readVoxel(
+  context: GridSamplingContext,
+  i: number,
+  j: number,
+  k: number
+): number {
+  return Number((context.sliceReaders[k] ?? getSliceReader(context, k))(i, j));
 }
 
 /**
@@ -147,6 +325,31 @@ function finishSample(context: GridSamplingContext, sample: number): number {
 }
 
 /**
+ * Whether a continuous voxel index lies on a voxel of a volume with these
+ * dimensions: a voxel reaches half a voxel beyond its centre, and a point
+ * within SOURCE_SLICE_INDEX_TOLERANCE of that edge counts as on it.
+ * sampleVolumeGrid gives the outside value to a grid point exactly when this
+ * is false.
+ */
+function isIndexInsideVolume(
+  dimensions: ArrayLike<number>,
+  i: number,
+  j: number,
+  k: number
+): boolean {
+  const lowerBound = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE;
+
+  return (
+    i >= lowerBound &&
+    i <= dimensions[0] - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE &&
+    j >= lowerBound &&
+    j <= dimensions[1] - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE &&
+    k >= lowerBound &&
+    k <= dimensions[2] - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE
+  );
+}
+
+/**
  * Samples one grid point with every check: whether the point lies on a voxel,
  * the move of its index onto the range of the voxel centers, and the reading
  * of a slice that has no typed array. The fast loops of sampleVolumeGrid skip
@@ -160,22 +363,11 @@ function sampleCheckedPoint(
   k: number
 ): number {
   const { columns, rows, slices } = context;
-  const lowerBound = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE;
 
-  if (
-    !(
-      i >= lowerBound &&
-      i <= columns - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE &&
-      j >= lowerBound &&
-      j <= rows - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE &&
-      k >= lowerBound &&
-      k <= slices - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE
-    )
-  ) {
+  if (!isIndexInsideVolume([columns, rows, slices], i, j, k)) {
     return context.outsideValue;
   }
 
-  const { voxelManager } = context.volume;
   const lastI = columns - 1;
   const lastJ = rows - 1;
   const lastK = slices - 1;
@@ -193,7 +385,7 @@ function sampleCheckedPoint(
       context,
       sliceArray
         ? sliceArray[voxelJ * columns + voxelI]
-        : Number(voxelManager.getAtIJK(voxelI, voxelJ, voxelK))
+        : readVoxel(context, voxelI, voxelJ, voxelK)
     );
   }
 
@@ -230,14 +422,14 @@ function sampleCheckedPoint(
     c011 = upperSlice[j1 * columns + i0];
     c111 = upperSlice[j1 * columns + i1];
   } else {
-    c000 = Number(voxelManager.getAtIJK(i0, j0, k0));
-    c100 = Number(voxelManager.getAtIJK(i1, j0, k0));
-    c010 = Number(voxelManager.getAtIJK(i0, j1, k0));
-    c110 = Number(voxelManager.getAtIJK(i1, j1, k0));
-    c001 = Number(voxelManager.getAtIJK(i0, j0, k1));
-    c101 = Number(voxelManager.getAtIJK(i1, j0, k1));
-    c011 = Number(voxelManager.getAtIJK(i0, j1, k1));
-    c111 = Number(voxelManager.getAtIJK(i1, j1, k1));
+    c000 = readVoxel(context, i0, j0, k0);
+    c100 = readVoxel(context, i1, j0, k0);
+    c010 = readVoxel(context, i0, j1, k0);
+    c110 = readVoxel(context, i1, j1, k0);
+    c001 = readVoxel(context, i0, j0, k1);
+    c101 = readVoxel(context, i1, j0, k1);
+    c011 = readVoxel(context, i0, j1, k1);
+    c111 = readVoxel(context, i1, j1, k1);
   }
 
   const c00 = c000 * oneMinusDi + c100 * di;
@@ -286,6 +478,831 @@ function narrowColumnSpan(
 }
 
 /**
+ * Returns the index axis along which a step moves, when it moves along one
+ * axis only and by a whole number of voxels. Returns undefined otherwise.
+ */
+function getWholeStepAxis(step: Point3): number | undefined {
+  let stepAxis: number | undefined;
+
+  for (let axis = 0; axis < 3; axis++) {
+    if (step[axis] === 0) {
+      continue;
+    }
+
+    if (stepAxis !== undefined || !Number.isInteger(step[axis])) {
+      return;
+    }
+
+    stepAxis = axis;
+  }
+
+  return stepAxis;
+}
+
+/**
+ * Returns the first and the last of the count positions start + n * step
+ * (n from 0 to count - 1) that lie between 0 and last, both whole numbers.
+ * The span is empty (first > last) when none does.
+ */
+function getWholeSpan(
+  start: number,
+  step: number,
+  last: number,
+  count: number
+): ColumnSpan {
+  const atLow = -start / step;
+  const atHigh = (last - start) / step;
+
+  return {
+    first: Math.max(0, Math.ceil(Math.min(atLow, atHigh))),
+    last: Math.min(count - 1, Math.floor(Math.max(atLow, atHigh))),
+  };
+}
+
+/**
+ * Returns whether a slice array holds floating point values.
+ */
+function isFloatArray(sliceArray: PixelDataTypedArray): boolean {
+  return (
+    sliceArray instanceof Float32Array || sliceArray instanceof Float64Array
+  );
+}
+
+/**
+ * Writes the outside value into the pixels from first to last, both included.
+ */
+function fillOutside(
+  pixelData: PixelDataTypedArray | number[],
+  first: number,
+  last: number,
+  outsideValue: number
+): void {
+  for (let pixelIndex = first; pixelIndex <= last; pixelIndex++) {
+    pixelData[pixelIndex] = outsideValue;
+  }
+}
+
+/**
+ * The short path of sampleVolumeGrid for a straight cut: the column step and
+ * the row step each move along one index axis by a whole number of voxels,
+ * along two different axes, and the start index is a whole number on those
+ * two axes. Every grid point then lies on a voxel center in the plane of the
+ * cut, and the third axis keeps one coordinate for the whole grid.
+ *
+ * When that coordinate is on a voxel center, or for a nearest sample, each
+ * pixel is a copy of one voxel: a row of the grid that is a run of one slice
+ * array is copied with TypedArray.set, any other row voxel by voxel. A linear
+ * sample between two voxel centers mixes the two planes of voxels around the
+ * coordinate with the weights and in the order of the general loop.
+ *
+ * It gives the same values and the same range as the general loop for every
+ * volume of finite values, integer or float. Where it cannot promise that it
+ * returns undefined, and the general loop then samples the whole grid: a
+ * coordinate outside the volume on the third axis, and a slice without a
+ * typed array.
+ *
+ * A voxel that is not finite (NaN, Infinity or -Infinity) affects only the
+ * samples that really use it: the copy of that voxel, and a mix of two planes
+ * in which it has a weight above zero. The general loop multiplies each of
+ * the eight neighbours of a sample by its weight, also by a weight of zero,
+ * and 0 x Infinity and 0 x NaN are NaN, so there such a voxel also turns its
+ * neighbours into NaN. There is no GPU picture to match for such voxels: the
+ * result of a linear texture filter with a texel that is not finite is
+ * implementation defined.
+ */
+function sampleStraightCut(
+  context: GridSamplingContext,
+  options: SampleVolumeGridOptions,
+  rowRanges?: { min: Float64Array; max: Float64Array }
+): SampledValueRange | undefined {
+  const { pixelData, width, height, startIndex, columnStep, rowStep } = options;
+
+  if (!(width > 0) || !(height > 0)) {
+    return;
+  }
+
+  const columnAxis = getWholeStepAxis(columnStep);
+  const rowAxis = getWholeStepAxis(rowStep);
+
+  if (
+    columnAxis === undefined ||
+    rowAxis === undefined ||
+    columnAxis === rowAxis ||
+    !Number.isInteger(startIndex[columnAxis]) ||
+    !Number.isInteger(startIndex[rowAxis])
+  ) {
+    return;
+  }
+
+  const { columns, slices, useNearest, outsideValue, sliceArrays } = context;
+  const fixedAxis = 3 - columnAxis - rowAxis;
+  const dimensions = [columns, context.rows, slices];
+  const fixedLast = dimensions[fixedAxis] - 1;
+  const fixedCoordinate = startIndex[fixedAxis];
+
+  if (
+    !(fixedCoordinate >= -0.5 - SOURCE_SLICE_INDEX_TOLERANCE) ||
+    !(fixedCoordinate <= fixedLast + 0.5 + SOURCE_SLICE_INDEX_TOLERANCE)
+  ) {
+    return;
+  }
+
+  const clampedFixed =
+    fixedCoordinate < 0
+      ? 0
+      : fixedCoordinate > fixedLast
+        ? fixedLast
+        : fixedCoordinate;
+  const lowerPlane = useNearest
+    ? Math.floor(clampedFixed + 0.5 - NEAREST_VOXEL_TIE_EPSILON)
+    : Math.floor(clampedFixed);
+  const upperPlane = lowerPlane < fixedLast ? lowerPlane + 1 : fixedLast;
+  const weight = useNearest ? 0 : clampedFixed - lowerPlane;
+  const oneMinusWeight = 1 - weight;
+  const mix = weight > 0;
+  const offsetStrides = [1, columns, 0];
+  const sliceStrides = [0, 0, 1];
+  const columnOffsetStep = columnStep[columnAxis] * offsetStrides[columnAxis];
+  const columnSliceStep = columnStep[columnAxis] * sliceStrides[columnAxis];
+  const mixOffset = (upperPlane - lowerPlane) * offsetStrides[fixedAxis];
+  const mixSlice = (upperPlane - lowerPlane) * sliceStrides[fixedAxis];
+  const canSetRuns =
+    columnOffsetStep === 1 && !mix && ArrayBuffer.isView(pixelData);
+  const columnSpan = getWholeSpan(
+    startIndex[columnAxis],
+    columnStep[columnAxis],
+    dimensions[columnAxis] - 1,
+    width
+  );
+  const rowSpan = getWholeSpan(
+    startIndex[rowAxis],
+    rowStep[rowAxis],
+    dimensions[rowAxis] - 1,
+    height
+  );
+  const runLength = columnSpan.last - columnSpan.first + 1;
+  const coordinates = [0, 0, 0];
+  let gridMin = Infinity;
+  let gridMax = -Infinity;
+
+  if (
+    runLength <= 0 ||
+    rowSpan.first > rowSpan.last ||
+    (rowRanges && (rowSpan.first > 0 || rowSpan.last < height - 1))
+  ) {
+    return;
+  }
+
+  if (
+    mix &&
+    !context.round &&
+    !context.limitValues &&
+    !rowRanges &&
+    columnAxis === 0 &&
+    columnStep[0] === 1 &&
+    rowAxis === 1 &&
+    rowStep[1] === 1 &&
+    startIndex[0] === 0 &&
+    width === columns &&
+    rowSpan.first === 0 &&
+    rowSpan.last === height - 1 &&
+    pixelData.length === width * height &&
+    ArrayBuffer.isView(pixelData)
+  ) {
+    const lower = getSliceArray(context, lowerPlane);
+    const upper = getSliceArray(context, upperPlane);
+    if (lower && upper) {
+      const range = mixFrames(
+        lower,
+        upper,
+        startIndex[1] * columns,
+        pixelData,
+        weight
+      );
+      if (range) return range;
+    }
+  }
+
+  for (let row = 0; row < height; row++) {
+    const rowStart = row * width;
+
+    if (row < rowSpan.first || row > rowSpan.last) {
+      fillOutside(pixelData, rowStart, rowStart + width - 1, outsideValue);
+      continue;
+    }
+
+    let min = Infinity;
+    let max = -Infinity;
+    coordinates[fixedAxis] = lowerPlane;
+    coordinates[rowAxis] = startIndex[rowAxis] + row * rowStep[rowAxis];
+    coordinates[columnAxis] =
+      startIndex[columnAxis] + columnSpan.first * columnStep[columnAxis];
+
+    let offset = coordinates[1] * columns + coordinates[0];
+    let sliceIndex = coordinates[2];
+    let pixelIndex = rowStart + columnSpan.first;
+
+    fillOutside(pixelData, rowStart, pixelIndex - 1, outsideValue);
+
+    for (let column = 0; column < runLength; ) {
+      const lowerSlice =
+        sliceArrays[sliceIndex] ?? getSliceArray(context, sliceIndex);
+      const upperSlice = mix
+        ? (sliceArrays[sliceIndex + mixSlice] ??
+          getSliceArray(context, sliceIndex + mixSlice))
+        : lowerSlice;
+
+      if (!lowerSlice || !upperSlice) {
+        return;
+      }
+
+      const floatValues = isFloatArray(lowerSlice) || isFloatArray(upperSlice);
+      const finish =
+        context.limitValues || (context.round && (mix || floatValues));
+      const count = columnSliceStep === 0 ? runLength : 1;
+
+      const runEnd = offset + count * columnOffsetStep;
+
+      if (canSetRuns && !finish) {
+        (pixelData as PixelDataTypedArray).set(
+          lowerSlice.subarray(offset, runEnd),
+          pixelIndex
+        );
+
+        for (let read = offset; read < runEnd; read++) {
+          const value = lowerSlice[read];
+
+          if (value < min) {
+            min = value;
+          }
+
+          if (value > max) {
+            max = value;
+          }
+        }
+
+        pixelIndex += count;
+      } else if (!mix && !finish) {
+        // Group strided reads to expose independent loads. Float data keeps
+        // the scalar comparisons, which ignore NaNs and preserve signed zero.
+        let read = offset;
+        let index = 0;
+        if (!floatValues) {
+          for (; index + 3 < count; index += 4) {
+            const a = lowerSlice[read];
+            read += columnOffsetStep;
+            const b = lowerSlice[read];
+            read += columnOffsetStep;
+            const c = lowerSlice[read];
+            read += columnOffsetStep;
+            const d = lowerSlice[read];
+            read += columnOffsetStep;
+            pixelData[pixelIndex++] = a;
+            pixelData[pixelIndex++] = b;
+            pixelData[pixelIndex++] = c;
+            pixelData[pixelIndex++] = d;
+            min = Math.min(min, a, b, c, d);
+            max = Math.max(max, a, b, c, d);
+          }
+        }
+        for (; index < count; index++) {
+          const value = lowerSlice[read];
+          pixelData[pixelIndex++] = value;
+          if (value < min) min = value;
+          if (value > max) max = value;
+          read += columnOffsetStep;
+        }
+      } else if (!finish) {
+        let read = offset;
+        let index = 0;
+        if (!floatValues) {
+          for (; index + 3 < count; index += 4) {
+            const a =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            const b =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            const c =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            const d =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            pixelData[pixelIndex++] = a;
+            pixelData[pixelIndex++] = b;
+            pixelData[pixelIndex++] = c;
+            pixelData[pixelIndex++] = d;
+            min = Math.min(min, a, b, c, d);
+            max = Math.max(max, a, b, c, d);
+          }
+        }
+        for (; index < count; index++) {
+          const value =
+            lowerSlice[read] * oneMinusWeight +
+            upperSlice[read + mixOffset] * weight;
+          pixelData[pixelIndex++] = value;
+          if (value < min) min = value;
+          if (value > max) max = value;
+          read += columnOffsetStep;
+        }
+      } else if (!context.limitValues) {
+        for (let index = 0, read = offset; index < count; index++) {
+          const value = Math.round(
+            mix
+              ? lowerSlice[read] * oneMinusWeight +
+                  upperSlice[read + mixOffset] * weight
+              : lowerSlice[read]
+          );
+
+          pixelData[pixelIndex++] = value;
+
+          if (value < min) {
+            min = value;
+          }
+
+          if (value > max) {
+            max = value;
+          }
+
+          read += columnOffsetStep;
+        }
+      } else {
+        for (let index = 0, read = offset; index < count; index++) {
+          let value = mix
+            ? lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight
+            : lowerSlice[read];
+
+          if (finish) {
+            value = finishSample(context, value);
+          }
+
+          pixelData[pixelIndex++] = value;
+
+          if (value < min) {
+            min = value;
+          }
+
+          if (value > max) {
+            max = value;
+          }
+
+          read += columnOffsetStep;
+        }
+      }
+
+      offset = runEnd;
+      column += count;
+      sliceIndex += columnSliceStep;
+    }
+
+    fillOutside(pixelData, pixelIndex, rowStart + width - 1, outsideValue);
+    if (rowRanges && runLength < width) {
+      if (outsideValue < min) min = outsideValue;
+      if (outsideValue > max) max = outsideValue;
+    }
+    if (rowRanges) {
+      rowRanges.min[row] = min;
+      rowRanges.max[row] = max;
+    }
+    if (min < gridMin) gridMin = min;
+    if (max > gridMax) gridMax = max;
+  }
+
+  if (runLength < width || rowSpan.first > 0 || rowSpan.last < height - 1) {
+    if (outsideValue < gridMin) gridMin = outsideValue;
+    if (outsideValue > gridMax) gridMax = outsideValue;
+  }
+
+  return { min: gridMin, max: gridMax };
+}
+
+/**
+ * Reads the components of one voxel into values, from offset on. A volume
+ * whose voxel manager keeps every component of every voxel in one array is
+ * read from that array. Any other volume is read through the reader of the
+ * slice (`getSliceReader`), which gives what getAtIJK gives: the components
+ * of a voxel as an array; a component it does not give reads 0, and a single
+ * number is the value of every component.
+ */
+function readVoxelComponents(
+  context: GridSamplingContext,
+  componentArray: PixelDataTypedArray | undefined,
+  numberOfComponents: number,
+  i: number,
+  j: number,
+  k: number,
+  values: Float64Array,
+  offset: number
+): void {
+  const { columns, rows } = context;
+
+  if (componentArray) {
+    const first = ((k * rows + j) * columns + i) * numberOfComponents;
+
+    for (let component = 0; component < numberOfComponents; component++) {
+      values[offset + component] = componentArray[first + component];
+    }
+
+    return;
+  }
+
+  const voxel = (context.sliceReaders[k] ?? getSliceReader(context, k))(i, j);
+
+  for (let component = 0; component < numberOfComponents; component++) {
+    values[offset + component] = Array.isArray(voxel)
+      ? Number(voxel[component] ?? 0)
+      : Number(voxel);
+  }
+}
+
+/**
+ * The sampling of sampleVolumeGrid for a volume of several components per
+ * voxel. It walks the grid as the general loop does, decides with
+ * isIndexInsideVolume whether a grid point lies on a voxel, moves the index
+ * onto the range of the voxel centers, and takes the nearest voxel or the
+ * trilinear mix of the eight voxels around the point, with the weights and in
+ * the order of sampleCheckedPoint, for each component. So each component gets
+ * the values that sampleVolumeGrid gives for a volume of that component alone,
+ * as long as the values are finite (the straight cut of a single component
+ * leaves out the neighbours with a weight of zero, this loop does not).
+ */
+function sampleComponentGrid(
+  context: GridSamplingContext,
+  options: SampleVolumeGridOptions,
+  numberOfComponents: number
+): SampledValueRange {
+  const { pixelData, width, height, startIndex, columnStep, rowStep } = options;
+  const { volume, columns, rows, slices, outsideValue, useNearest } = context;
+  const scalarData = volume.voxelManager.getWritableScalarData?.();
+  const componentArray =
+    scalarData?.length === columns * rows * slices * numberOfComponents
+      ? scalarData
+      : undefined;
+  const finishValues = context.limitValues || context.round;
+  const corners = new Float64Array(8 * numberOfComponents);
+  const lastI = columns - 1;
+  const lastJ = rows - 1;
+  const lastK = slices - 1;
+  const n = numberOfComponents;
+  let rowI = startIndex[0];
+  let rowJ = startIndex[1];
+  let rowK = startIndex[2];
+  let pixelIndex = 0;
+  let min = Infinity;
+  let max = -Infinity;
+
+  for (let row = 0; row < height; row++) {
+    let i = rowI;
+    let j = rowJ;
+    let k = rowK;
+
+    for (let column = 0; column < width; column++) {
+      if (!isIndexInsideVolume(volume.dimensions, i, j, k)) {
+        for (let component = 0; component < n; component++) {
+          pixelData[pixelIndex++] = outsideValue;
+        }
+
+        if (outsideValue < min) {
+          min = outsideValue;
+        }
+
+        if (outsideValue > max) {
+          max = outsideValue;
+        }
+
+        i += columnStep[0];
+        j += columnStep[1];
+        k += columnStep[2];
+        continue;
+      }
+
+      const clampedI = i < 0 ? 0 : i > lastI ? lastI : i;
+      const clampedJ = j < 0 ? 0 : j > lastJ ? lastJ : j;
+      const clampedK = k < 0 ? 0 : k > lastK ? lastK : k;
+
+      if (useNearest) {
+        readVoxelComponents(
+          context,
+          componentArray,
+          n,
+          Math.floor(clampedI + 0.5 - NEAREST_VOXEL_TIE_EPSILON),
+          Math.floor(clampedJ + 0.5 - NEAREST_VOXEL_TIE_EPSILON),
+          Math.floor(clampedK + 0.5 - NEAREST_VOXEL_TIE_EPSILON),
+          corners,
+          0
+        );
+      } else {
+        const i0 = Math.floor(clampedI);
+        const j0 = Math.floor(clampedJ);
+        const k0 = Math.floor(clampedK);
+        const i1 = i0 < lastI ? i0 + 1 : lastI;
+        const j1 = j0 < lastJ ? j0 + 1 : lastJ;
+        const k1 = k0 < lastK ? k0 + 1 : lastK;
+        const di = clampedI - i0;
+        const dj = clampedJ - j0;
+        const dk = clampedK - k0;
+        const oneMinusDi = 1 - di;
+        const oneMinusDj = 1 - dj;
+        const oneMinusDk = 1 - dk;
+
+        for (let corner = 0; corner < 8; corner++) {
+          readVoxelComponents(
+            context,
+            componentArray,
+            n,
+            corner & 1 ? i1 : i0,
+            corner & 2 ? j1 : j0,
+            corner & 4 ? k1 : k0,
+            corners,
+            corner * n
+          );
+        }
+
+        for (let component = 0; component < n; component++) {
+          const c00 =
+            corners[component] * oneMinusDi + corners[n + component] * di;
+          const c10 =
+            corners[2 * n + component] * oneMinusDi +
+            corners[3 * n + component] * di;
+          const c01 =
+            corners[4 * n + component] * oneMinusDi +
+            corners[5 * n + component] * di;
+          const c11 =
+            corners[6 * n + component] * oneMinusDi +
+            corners[7 * n + component] * di;
+          const c0 = c00 * oneMinusDj + c10 * dj;
+          const c1 = c01 * oneMinusDj + c11 * dj;
+
+          corners[component] = c0 * oneMinusDk + c1 * dk;
+        }
+      }
+
+      for (let component = 0; component < n; component++) {
+        const value = finishValues
+          ? finishSample(context, corners[component])
+          : corners[component];
+
+        pixelData[pixelIndex++] = value;
+
+        if (value < min) {
+          min = value;
+        }
+
+        if (value > max) {
+          max = value;
+        }
+      }
+
+      i += columnStep[0];
+      j += columnStep[1];
+      k += columnStep[2];
+    }
+
+    rowI += rowStep[0];
+    rowJ += rowStep[1];
+    rowK += rowStep[2];
+  }
+
+  return { min, max };
+}
+
+/** The context of one sample of a grid with these options. */
+function createGridSamplingContext(
+  options: SampleVolumeGridOptions
+): GridSamplingContext {
+  const {
+    volume,
+    interpolationType = InterpolationType.NEAREST,
+    outsideValue = 0,
+    valueRange,
+    round = false,
+  } = options;
+  const [columns, rows, slices] = volume.dimensions;
+
+  return {
+    volume,
+    volumeArray: getVolumeArray(volume, columns * rows * slices),
+    sliceArrays: new Array<SliceArray | undefined>(slices),
+    sliceReaders: new Array<SliceReader | undefined>(slices),
+    columns,
+    rows,
+    slices,
+    useNearest: interpolationType === InterpolationType.NEAREST,
+    outsideValue,
+    limitValues: !!valueRange,
+    rangeMin: valueRange ? valueRange.min : 0,
+    rangeMax: valueRange ? valueRange.max : 0,
+    round,
+  };
+}
+
+/**
+ * Samples a grid that is a straight cut of a single component volume (see
+ * `sampleStraightCut`): a copy of one voxel per grid point, row by row, a
+ * `set` of a run where a row of the grid is a run of a frame, or the mix of
+ * the two planes of voxels around the cut. Gives the values of
+ * `sampleVolumeGrid` for the same options. With `rowRanges`, also record
+ * the lowest and highest value of each row during the same pass.
+ * Returns undefined, with the pixels not all written, for any grid that is
+ * not such a cut or that reads a frame held in no array: such a grid needs
+ * `sampleVolumeGrid`.
+ */
+function sampleStraightCutGrid(
+  options: SampleVolumeGridOptions,
+  rowRanges?: { min: Float64Array; max: Float64Array }
+): SampledValueRange | undefined {
+  if ((options.numberOfComponents ?? 1) !== 1) {
+    return;
+  }
+
+  return sampleStraightCut(
+    createGridSamplingContext(options),
+    options,
+    rowRanges
+  );
+}
+
+// Both sampling loops distinguish rows entirely outside the volume from
+// clipped rows. Entire rows of padding contribute to the range last.
+function hasOuterSpan(
+  span: ColumnSpan,
+  context: GridSamplingContext,
+  i: number,
+  j: number,
+  k: number,
+  step: Point3
+): boolean {
+  const low = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE - SPAN_MARGIN;
+  const high = -0.5 + SOURCE_SLICE_INDEX_TOLERANCE + SPAN_MARGIN;
+  narrowColumnSpan(span, i, step[0], low, context.columns + high);
+  narrowColumnSpan(span, j, step[1], low, context.rows + high);
+  narrowColumnSpan(span, k, step[2], low, context.slices + high);
+  return span.first <= span.last;
+}
+
+/** Resample a linear cut when all rows share the same column weights.
+ * Use only the frames the cut can touch, including the upper neighbour.
+ * The vector path returns the double-precision range before the final copy.
+ */
+function sampleVectorRows(
+  context: GridSamplingContext,
+  options: SampleVolumeGridOptions
+): SampledValueRange | undefined {
+  const { width, height, startIndex, columnStep, rowStep, pixelData, volume } =
+    options;
+  const { outsideValue, slices } = context;
+  if (
+    width < MIN_VECTOR_WIDTH ||
+    width > MAX_VECTOR_WIDTH ||
+    height < 2 ||
+    Math.abs(rowStep[2]) > 1 ||
+    !Number.isFinite(outsideValue) ||
+    Object.is(outsideValue, -0) ||
+    !(pixelData instanceof Float32Array) ||
+    pixelData.length < width * height
+  )
+    return;
+
+  const firstZ = startIndex[2];
+  const lastZ = firstZ + (height - 1) * rowStep[2];
+  const first = Math.max(0, Math.floor(Math.min(firstZ, lastZ)) - 1);
+  const last = Math.min(slices - 1, Math.ceil(Math.max(firstZ, lastZ)) + 1);
+  const frames: PixelDataTypedArray[] = [];
+  for (let k = first; k <= last; k++) {
+    const frame = getSliceArray(context, k);
+    if (!(frame instanceof Int16Array || frame instanceof Uint16Array)) return;
+    frames.push(frame);
+  }
+
+  const projection = createRowProjector(
+    volume.dimensions,
+    width,
+    startIndex[0],
+    columnStep[0],
+    frames,
+    first,
+    SINGLE_ROW
+  );
+  if (!projection) return;
+
+  const { values, range, left, right } = projection;
+  const clipped = left > 0 || right < width;
+  let min = clipped ? outsideValue : Infinity;
+  let max = clipped ? outsideValue : -Infinity;
+  const start = new Float64Array(startIndex);
+  for (let row = 0, index = 0; row < height; row++, index += width) {
+    if (projection.project(start, 1, rowStep)) {
+      if (clipped) {
+        values.fill(outsideValue, 0, left);
+        values.fill(outsideValue, right);
+      }
+      // A contiguous row is projected in source order. Slabs reverse the
+      // destination stride, but a typed-array copy always writes forward.
+      if (projection.stride < 0) values.reverse();
+      pixelData.set(values, index);
+      min = Math.min(min, range[0], range[1]);
+      max = Math.max(max, range[2], range[3]);
+    } else {
+      pixelData.fill(outsideValue, index, index + width);
+      min = Math.min(min, outsideValue);
+      max = Math.max(max, outsideValue);
+      start[1] += rowStep[1];
+      start[2] += rowStep[2];
+    }
+  }
+  return { min, max };
+}
+
+/** Sample rows parallel to the source frames, using one pair of frames per row. */
+function sampleFrameRows(
+  context: GridSamplingContext,
+  options: SampleVolumeGridOptions
+): SampledValueRange | undefined {
+  const { width, height, startIndex, columnStep, rowStep, pixelData, volume } =
+    options;
+  const { outsideValue, useNearest } = context;
+  const frameAt = (k: number) => getSliceArray(context, k);
+  const aligned = columnStep[1] === 0 && rowStep[0] === 0;
+  if (aligned && !useNearest) {
+    const projected = sampleVectorRows(context, options);
+    if (projected) return projected;
+  }
+  // At high magnification adjacent rows share their horizontal interpolation.
+  const reuse = Math.abs(rowStep[1]) + Math.abs(rowStep[2]) < 0.85;
+  const sample = aligned
+    ? createRowSampler(
+        volume.dimensions,
+        width,
+        startIndex[0],
+        columnStep[0],
+        useNearest,
+        outsideValue,
+        frameAt,
+        reuse
+      )
+    : undefined;
+  const rotated = aligned
+    ? undefined
+    : createFrameSampler(
+        volume.dimensions,
+        width,
+        columnStep[0],
+        columnStep[1],
+        useNearest,
+        outsideValue,
+        frameAt
+      );
+  const values = new Float64Array(width);
+  let min = Infinity;
+  let max = -Infinity;
+  let [i, j, k] = startIndex;
+  let deferred = false;
+  let index = 0;
+  const span = { first: 0, last: width - 1 };
+  for (
+    let row = 0;
+    row < height;
+    row++, i += rowStep[0], j += rowStep[1], k += rowStep[2]
+  ) {
+    const result = sample ? sample(j, k, values) : rotated(i, j, k, values);
+    if (!result) return;
+
+    // The only order-sensitive case is a tie between +0 and -0.
+    if (
+      result !== RowSample.Complete &&
+      outsideValue === 0 &&
+      (min > 0 || max < 0)
+    ) {
+      span.first = 0;
+      span.last = width - 1;
+      if (!hasOuterSpan(span, context, i, j, k, columnStep)) {
+        deferred = true;
+        pixelData.fill(outsideValue, index, index + width);
+        index += width;
+        continue;
+      }
+    }
+    for (let x = 0; x < width; x++) {
+      const value = values[x];
+      pixelData[index++] = value;
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+  }
+  if (deferred) {
+    if (outsideValue < min) min = outsideValue;
+    if (outsideValue > max) max = outsideValue;
+  }
+  return { min, max };
+}
+
+/**
  * Samples a volume on a regular grid of points and writes one value per grid
  * point into pixelData. The grid is given in continuous voxel indices: a first
  * point, a step along a row and a step from one row to the next. A grid in a
@@ -305,44 +1322,43 @@ function narrowColumnSpan(
  * outside get the outside value. Only the few columns near the border of the
  * volume go through sampleCheckedPoint.
  *
+ * A volume of several components per voxel (numberOfComponents above 1) is
+ * sampled point by point by sampleComponentGrid, which gives each component
+ * the values of this function for a volume of that component alone, for
+ * finite values.
+ *
  * @returns The lowest and the highest value written.
  */
 function sampleVolumeGrid(options: SampleVolumeGridOptions): SampledValueRange {
   const {
-    volume,
     pixelData,
     width,
     height,
     startIndex,
     columnStep,
     rowStep,
-    interpolationType = InterpolationType.NEAREST,
-    outsideValue = 0,
-    valueRange,
-    round = false,
+    numberOfComponents = 1,
   } = options;
-  const { voxelManager } = volume;
-  const [columns, rows, slices] = volume.dimensions;
-  const useNearest = interpolationType === InterpolationType.NEAREST;
-  const limitValues = !!valueRange;
-  const finishValues = limitValues || round;
-  const context: GridSamplingContext = {
-    volume,
-    volumeArray: getVolumeArray(volume, columns * rows * slices),
-    sliceArrays: new Array<SliceArray | undefined>(slices),
-    columns,
-    rows,
-    slices,
-    useNearest,
-    outsideValue,
-    limitValues,
-    rangeMin: valueRange ? valueRange.min : 0,
-    rangeMax: valueRange ? valueRange.max : 0,
-    round,
-  };
+  const context = createGridSamplingContext(options);
+  const { columns, rows, slices, useNearest, outsideValue } = context;
+  const finishValues = context.limitValues || context.round;
+
+  if (numberOfComponents > 1) {
+    return sampleComponentGrid(context, options, numberOfComponents);
+  }
+
+  const straightCut = sampleStraightCut(context, options);
+
+  if (straightCut) {
+    return straightCut;
+  }
+
+  if (columnStep[2] === 0 && !finishValues && width > 0 && height > 0) {
+    const sampled = sampleFrameRows(context, options);
+    if (sampled) return sampled;
+  }
+
   const { sliceArrays } = context;
-  const outerLow = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE - SPAN_MARGIN;
-  const outerHighOffset = -0.5 + SOURCE_SLICE_INDEX_TOLERANCE + SPAN_MARGIN;
   const innerLow = useNearest
     ? -0.5 + NEAREST_VOXEL_TIE_EPSILON + SPAN_MARGIN
     : SPAN_MARGIN;
@@ -365,11 +1381,7 @@ function sampleVolumeGrid(options: SampleVolumeGridOptions): SampledValueRange {
   for (let row = 0; row < height; row++) {
     outer.first = 0;
     outer.last = width - 1;
-    narrowColumnSpan(outer, rowI, stepI, outerLow, columns + outerHighOffset);
-    narrowColumnSpan(outer, rowJ, stepJ, outerLow, rows + outerHighOffset);
-    narrowColumnSpan(outer, rowK, stepK, outerLow, slices + outerHighOffset);
-
-    const hasOuter = outer.first <= outer.last;
+    const hasOuter = hasOuterSpan(outer, context, rowI, rowJ, rowK, columnStep);
     const outerFirst = Math.max(0, outer.first - 1);
     const outerLast = Math.min(width - 1, outer.last + 1);
 
@@ -428,7 +1440,7 @@ function sampleVolumeGrid(options: SampleVolumeGridOptions): SampledValueRange {
           sliceArrays[voxelK] ?? getSliceArray(context, voxelK);
         let value = sliceArray
           ? sliceArray[voxelJ * columns + voxelI]
-          : Number(voxelManager.getAtIJK(voxelI, voxelJ, voxelK));
+          : readVoxel(context, voxelI, voxelJ, voxelK);
 
         if (finishValues) {
           value = finishSample(context, value);
@@ -543,5 +1555,14 @@ function sampleVolumeGrid(options: SampleVolumeGridOptions): SampledValueRange {
   return { min, max };
 }
 
-export { sampleVolumeGrid as default, sampleVolumeGrid };
+export {
+  sampleVolumeGrid as default,
+  sampleVolumeGrid,
+  sampleStraightCutGrid,
+  getFrameArray,
+  getReadableFrames,
+  getWholeSpan,
+  getWholeStepAxis,
+  isIndexInsideVolume,
+};
 export type { SampleVolumeGridOptions, SampledValueRange };

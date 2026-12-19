@@ -1,4 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
+import { transfer } from 'comlink';
 import {
   Enums,
   eventTarget,
@@ -7,69 +8,128 @@ import {
 } from '@cornerstonejs/core';
 import type { Types as ToolsTypes } from '@cornerstonejs/tools';
 import * as cornerstoneTools from '@cornerstonejs/tools';
+import { runPolySegTask } from '../utilities/runPolySegTask';
 
 const { WorkerTypes } = cornerstoneTools.Enums;
 const { getAnnotation } = cornerstoneTools.annotation.state;
 
 const workerManager = getWebWorkerManager();
 
-const triggerWorkerProgress = (eventTarget, progress, id) => {
+const triggerWorkerProgress = (eventTarget, progress, id, error?: string) => {
   triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
     progress,
     type: WorkerTypes.POLYSEG_CONTOUR_TO_SURFACE,
     id,
+    ...(error && { error }),
   });
 };
 
 /**
- * Converts a contour representation to a surface representation.
+ * Converts a contour representation to a surface representation. The closed
+ * contours of at least 3 points of the segment are converted; an open
+ * contour, a point or a line encloses nothing. A segment without such a
+ * contour gives no surface. The conversion is sent to the worker when an
+ * instance of it is free (`runPolySegTask`), in the order of the calls.
  *
  * @param contourRepresentationData - The contour segmentation data.
  * @param segmentIndex - The index of the segment to convert.
- * @returns A promise that resolves to the surface data.
+ * @param options - Check for a changed input before dispatching queued work.
+ * @returns Surface geometry or undefined for empty or superseded input.
  */
 export async function convertContourToSurface(
   contourRepresentationData: ToolsTypes.ContourSegmentationData,
+  segmentIndex: number,
+  options: { isCurrent?: () => boolean } = {}
+): Promise<Types.SurfaceData | undefined> {
+  if (options.isCurrent && !options.isCurrent()) return;
+  // Unguarded, standalone calls take their coordinate snapshot now. A plan
+  // with a revision guard can defer allocation until its worker becomes free.
+  const snapshot = options.isCurrent
+    ? undefined
+    : packContours(contourRepresentationData, segmentIndex);
+  if (!snapshot && !options.isCurrent) return;
+  const results = await runPolySegTask(async () => {
+    if (options.isCurrent && !options.isCurrent()) return;
+    const request =
+      snapshot ?? packContours(contourRepresentationData, segmentIndex);
+    if (!request) return;
+    const { polylines, numPointsArray } = request;
+    triggerWorkerProgress(eventTarget, 0, segmentIndex);
+
+    return workerManager.executeTask(
+      'polySeg',
+      'convertContourToSurface',
+      transfer({ polylines, numPointsArray }, [
+        polylines.buffer,
+        numPointsArray.buffer,
+      ]),
+      {
+        callbacks: [
+          (progress) => {
+            triggerWorkerProgress(eventTarget, progress, segmentIndex);
+          },
+        ],
+      }
+    );
+  }).catch((error) => {
+    triggerWorkerProgress(eventTarget, 100, segmentIndex, String(error));
+    throw error;
+  });
+
+  if (results) triggerWorkerProgress(eventTarget, 100, segmentIndex);
+
+  return results;
+}
+
+function packContours(
+  contourRepresentationData: ToolsTypes.ContourSegmentationData,
   segmentIndex: number
-): Promise<Types.SurfaceData> {
+) {
   const { annotationUIDsMap } = contourRepresentationData;
 
-  // loop over all annotations in the segment and flatten their polylines
-  const polylines = [];
-  const numPointsArray = [];
+  const rings: Types.Point3[][] = [];
+  let count = 0;
   const annotationUIDs = annotationUIDsMap.get(segmentIndex);
   if (!annotationUIDs) {
     return;
   }
 
   for (const annotationUID of annotationUIDs) {
-    const annotation = getAnnotation(annotationUID);
-    const { polyline } = (
-      annotation as ToolsTypes.ContourSegmentationAnnotation
-    ).data.contour;
-    numPointsArray.push(polyline.length);
-    polyline.forEach((polyline) => polylines.push(...polyline));
+    const annotation = getAnnotation(
+      annotationUID
+    ) as ToolsTypes.ContourSegmentationAnnotation;
+    const contour = annotation?.data.contour;
+
+    if (!contour || contour.closed === false || contour.polyline.length < 3) {
+      continue;
+    }
+
+    rings.push(contour.polyline);
+    count += contour.polyline.length;
+    for (const hole of contour.holes ?? []) {
+      rings.push(hole.polyline);
+      count += hole.polyline.length;
+    }
   }
 
-  triggerWorkerProgress(eventTarget, 0, segmentIndex);
+  if (!count) {
+    return;
+  }
 
-  const results = await workerManager.executeTask(
-    'polySeg',
-    'convertContourToSurface',
-    {
-      polylines,
-      numPointsArray,
-    },
-    {
-      callbacks: [
-        (progress) => {
-          triggerWorkerProgress(eventTarget, progress, segmentIndex);
-        },
-      ],
+  // Match the native input precision and transfer only this call's snapshot.
+  // The annotation store keeps its original coordinate buffers.
+  const polylines = new Float32Array(3 * count);
+  const numPointsArray = new Int32Array(rings.length);
+  let offset = 0;
+  for (let i = 0; i < rings.length; i++) {
+    const ring = rings[i];
+    numPointsArray[i] = ring.length;
+    for (const point of ring) {
+      polylines[offset++] = point[0];
+      polylines[offset++] = point[1];
+      polylines[offset++] = point[2];
     }
-  );
+  }
 
-  triggerWorkerProgress(eventTarget, 100, segmentIndex);
-
-  return results;
+  return { polylines, numPointsArray };
 }

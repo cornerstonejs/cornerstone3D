@@ -186,14 +186,14 @@ export default function calculateSpacingBetweenImageIds(
     pixelSpacing,
   } = metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]);
 
-  const { strictZSpacingForVolumeViewport } = getConfiguration().rendering;
+  const { strictSliceSpacing } = getConfiguration().rendering;
 
   // We implemented these lines for multiframe dicom files that does not have
   // position for each frame, leading to incorrect calculation of spacing = 0
   // If possible, we use the sliceThickness, but we warn about this dicom file
   // weirdness. If sliceThickness is not available, we use pixel spacing for
   // cubic voxel creation
-  if ((spacing === 0 || isNaN(spacing)) && !strictZSpacingForVolumeViewport) {
+  if ((spacing === 0 || isNaN(spacing)) && !strictSliceSpacing) {
     if (spacingBetweenSlices) {
       log.debug('Could not calculate spacing. Using spacingBetweenSlices');
       spacing = spacingBetweenSlices;

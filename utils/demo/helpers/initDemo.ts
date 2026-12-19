@@ -17,11 +17,11 @@ import {
 import cornerstoneDICOMImageLoader from '@cornerstonejs/dicom-image-loader';
 import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 import {
+  type DemoConfig,
   applyLossyDownsamplingOverride,
+  applyTextureModeOverride,
   applyUrlParameterOverridesToDemoConfig,
-  applyViewportTypeOverride,
 } from './exampleParameters';
-import updateNextViewportBadge from './updateNextViewportBadge';
 
 window.cornerstone = cornerstone;
 window.cornerstoneTools = cornerstoneTools;
@@ -35,15 +35,41 @@ window.cornerstoneTools = cornerstoneTools;
 // applications, so the page directory *is* the application root here.
 window.PUBLIC_URL ||= window.location.pathname.replace(/[^/]*$/, '');
 
-export default async function initDemo(config: any = {}) {
+/**
+ * Initializes Cornerstone3D, the tools and the loaders for an example.
+ *
+ * `?debug=true` turns the stats overlay and the fidelity indicator debug on,
+ * and `?debug=false` turns them off. Without the parameter, an example that
+ * states `core.debug.statsOverlay` or `core.debug.fidelityIndicatorDebug` in
+ * its config keeps that value, and every other example starts with both off.
+ */
+export default async function initDemo(config: DemoConfig = {}) {
   const urlParams = new URLSearchParams(window.location.search);
-  const debugEnabled = urlParams.get('debug') === 'true';
+  const debugParameter = urlParams.get('debug');
 
-  // Apply URL parameter overrides (cpu thresholds, viewport V2 flag, etc.)
+  // Apply URL parameter overrides (cpu thresholds, etc.)
   let demoConfig = applyUrlParameterOverridesToDemoConfig(config);
-  demoConfig = applyViewportTypeOverride(demoConfig);
   demoConfig = applyLossyDownsamplingOverride(demoConfig);
+  demoConfig = applyTextureModeOverride(demoConfig);
+  if (window.IS_TILED) {
+    demoConfig = cornerstone.utilities.deepMerge(demoConfig, {
+      core: {
+        rendering: {
+          renderingEngineMode: cornerstone.Enums.RenderingEngineModeEnum.Tiled,
+        },
+      },
+    });
+  }
   const toolsConfig = demoConfig?.tools || {};
+  const debugDefaults = demoConfig?.core?.debug || {};
+  const statsOverlay =
+    debugParameter === null
+      ? Boolean(debugDefaults.statsOverlay)
+      : debugParameter === 'true';
+  const fidelityIndicatorDebug =
+    debugParameter === null
+      ? Boolean(debugDefaults.fidelityIndicatorDebug)
+      : debugParameter === 'true';
 
   initProviders();
   cornerstoneDICOMImageLoader.init({
@@ -61,18 +87,17 @@ export default async function initDemo(config: any = {}) {
           ...demoConfig.core,
           debug: {
             ...(demoConfig.core.debug || {}),
-            statsOverlay: debugEnabled,
-            fidelityIndicatorDebug: debugEnabled,
+            statsOverlay,
+            fidelityIndicatorDebug,
           },
         }
       : {
           debug: {
-            statsOverlay: debugEnabled,
-            fidelityIndicatorDebug: debugEnabled,
+            statsOverlay,
+            fidelityIndicatorDebug,
           },
         }),
   });
-  updateNextViewportBadge();
   await csToolsInit({
     ...toolsConfig,
     addons: {

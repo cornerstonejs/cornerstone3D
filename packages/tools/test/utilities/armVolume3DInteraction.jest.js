@@ -1,4 +1,5 @@
 import * as cornerstone from '@cornerstonejs/core';
+import VolumeCroppingTool from '../../src/tools/VolumeCroppingTool';
 import { Events } from '../../src/enums';
 import mouseDownListener from '../../src/eventListeners/mouse/mouseDownListener';
 import armVolume3DInteraction from '../../src/utilities/armVolume3DInteraction';
@@ -46,6 +47,36 @@ describe('armVolume3DInteraction', () => {
   afterEach(() => {
     element.remove();
     jest.useRealTimers();
+  });
+
+  it.each([true, false])(
+    'adjusts quality for a crop handle (corner %s)',
+    (isCorner) => {
+      const tool = new VolumeCroppingTool();
+      tool._getVolumeActor = () => viewport.getActors()[0].actor;
+      tool._getDirectionVectorForAxis = () => [1, 0, 0];
+      tool.sphereStates = [{ point: [10, 10, 0], isCorner, axis: 0 }];
+      viewport.worldToCanvas = ([x, y]) => [x, y];
+
+      expect(
+        tool.preMouseDownCallback({
+          detail: { element, currentPoints: { canvas: [10, 10] } },
+        })
+      ).toBe(true);
+      expect(sampleDistance).toBeGreaterThan(1);
+      document.dispatchEvent(new Event('touchend'));
+      element.dispatchEvent(new Event(Events.MOUSE_UP));
+      expect(sampleDistance).toBe(1);
+      expect(viewport.render).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('ends an interaction without rendering a destroyed viewport', () => {
+    armVolume3DInteraction(element);
+    viewport.isDestroyed = true;
+    document.dispatchEvent(new Event('touchcancel'));
+    expect(sampleDistance).toBe(1);
+    expect(viewport.render).not.toHaveBeenCalled();
   });
 
   it('lowers the quality during a drag and restores it on release', () => {

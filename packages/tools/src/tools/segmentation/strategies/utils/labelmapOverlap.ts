@@ -19,7 +19,10 @@ function prepareOverlapOperationData(
   operationData.overwriteSegmentIndices =
     resolveOverwriteSegmentIndices(operationData);
 
+  const preferVolume = 'volumeId' in operationData && !!operationData.volumeId;
   const transaction = beginLabelmapEditTransaction(segmentation, {
+    // Save the earlier part of a drag while its voxels are still on the original layer.
+    beforeMove: () => operationData.memo?.commitMemo?.(),
     segmentIndex: operationData.segmentIndex,
     overwriteSegmentIndices: operationData.overwriteSegmentIndices,
     segmentsLocked: operationData.segmentsLocked,
@@ -37,11 +40,14 @@ function prepareOverlapOperationData(
   if (transaction.movedSegment && transaction.activeLayer) {
     const target = resolveLabelmapLayerEditTarget(transaction.activeLayer, {
       viewport: operationData.viewport,
+      preferVolume,
       imageId: operationData.imageId,
       sourceLayer: transaction.sourceLayer,
     });
 
-    if (target.imageId) {
+    if (!target.voxelManager)
+      throw new Error('Missing labelmap for the brush stroke');
+    if (target.imageId && !preferVolume) {
       operationData.imageId = target.imageId;
     }
 
@@ -62,6 +68,7 @@ function prepareOverlapOperationData(
     operationData.segmentsLocked,
     {
       viewport: operationData.viewport,
+      preferVolume,
       imageId: operationData.imageId,
       sourceLayer: transaction.activeLayer,
     }

@@ -16,7 +16,6 @@ const {
   imageLoader,
   metaData,
   volumeLoader,
-  setVolumesForViewports,
   getEnabledElement,
 } = cornerstone3D;
 
@@ -93,7 +92,7 @@ describe('LengthTool:', () => {
 
   it('Should successfully create a length tool on a canvas with mouse drag in a Volume viewport - 512 x 128', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.ORTHOGRAPHIC,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
       viewportId: viewportId,
@@ -105,10 +104,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -128,7 +126,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 4];
         const index2 = [10, 1, 4];
@@ -184,11 +182,7 @@ describe('LengthTool:', () => {
 
     try {
       volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        setVolumesForViewports(
-          renderingEngine,
-          [{ volumeId: volumeId }],
-          [viewportId]
-        );
+        testUtils.setVolumesOnNextViewport(vp, [volumeId]);
         vp.render();
       });
     } catch (e) {
@@ -198,7 +192,7 @@ describe('LengthTool:', () => {
 
   it('Should successfully create a length tool and modify its handle', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
       viewportId: viewportId,
@@ -223,10 +217,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -246,7 +239,7 @@ describe('LengthTool:', () => {
         done();
       });
     };
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [50, 50, 0];
         const index2 = [5, 5, 0];
@@ -337,7 +330,7 @@ describe('LengthTool:', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -346,7 +339,7 @@ describe('LengthTool:', () => {
 
   it('Should successfully create a length tool and select but not move it', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
       viewportId: viewportId,
@@ -371,10 +364,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -395,7 +387,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -481,7 +473,7 @@ describe('LengthTool:', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -490,7 +482,7 @@ describe('LengthTool:', () => {
 
   it('Should successfully create a length tool and select AND move it', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 256,
       height: 256,
       viewportId: viewportId,
@@ -515,10 +507,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -575,7 +566,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -680,7 +671,7 @@ describe('LengthTool:', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
@@ -689,7 +680,7 @@ describe('LengthTool:', () => {
 
   it('Should successfully create a length tool on a canvas and remove it after', function (done) {
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
       viewportId: viewportId,
@@ -714,10 +705,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -733,10 +723,9 @@ describe('LengthTool:', () => {
 
         expect(data[targets[0]].length).toBe(calculateLength(p1, p2));
 
-        const annotationsAfterRemove = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const annotationsAfterRemove = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
 
         expect(annotationsAfterRemove).toBeDefined();
         expect(annotationsAfterRemove.length).toBe(1);
@@ -745,7 +734,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 0];
         const index2 = [10, 1, 0];
@@ -803,137 +792,12 @@ describe('LengthTool:', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);
     }
   });
-
-  // it('Should cancel drawing of a LengthTool annotation', function (done) {
-  //   const element = createViewports(renderingEngine, {
-  //     viewportType: ViewportType.STACK,
-  //     width: 512,
-  //     height: 128,
-  //     viewportId: viewportId,
-  //   });
-
-  //   const imageInfo1 = {
-  //     loader: 'fakeImageLoader',
-  //     name: 'imageURI',
-  //     rows: 64,
-  //     columns: 64,
-  //     barStart: 10,
-  //     barWidth: 5,
-  //     xSpacing: 1,
-  //     ySpacing: 1,
-  //     sliceIndex: 0,
-  //   };
-
-  //   const imageId1 = encodeImageIdInfo(imageInfo1);
-  //   const vp = renderingEngine.getViewport(viewportId);
-
-  //   let p1, p2;
-
-  //   element.addEventListener(Events.IMAGE_RENDERED, () => {
-  //     const index1 = [32, 32, 0];
-  //     const index2 = [10, 1, 0];
-
-  //     const { imageData } = vp.getImageData();
-
-  //     const {
-  //       pageX: pageX1,
-  //       pageY: pageY1,
-  //       clientX: clientX1,
-  //       clientY: clientY1,
-  //       worldCoord: worldCoord1,
-  //     } = createNormalizedMouseEvent(imageData, index1, element, vp);
-  //     p1 = worldCoord1;
-
-  //     const {
-  //       pageX: pageX2,
-  //       pageY: pageY2,
-  //       clientX: clientX2,
-  //       clientY: clientY2,
-  //       worldCoord: worldCoord2,
-  //     } = createNormalizedMouseEvent(imageData, index2, element, vp);
-  //     p2 = worldCoord2;
-
-  //     // Mouse Down
-  //     let evt = new MouseEvent('mousedown', {
-  //       target: element,
-  //       buttons: 1,
-  //       clientX: clientX1,
-  //       clientY: clientY1,
-  //       pageX: pageX1,
-  //       pageY: pageY1,
-  //     });
-  //     element.dispatchEvent(evt);
-
-  //     // Mouse move to put the end somewhere else
-  //     evt = new MouseEvent('mousemove', {
-  //       target: element,
-  //       buttons: 1,
-  //       clientX: clientX2,
-  //       clientY: clientY2,
-  //       pageX: pageX2,
-  //       pageY: pageY2,
-  //     });
-  //     document.dispatchEvent(evt);
-
-  //     // Cancel the drawing
-  //     let e = new KeyboardEvent('keydown', {
-  //       bubbles: true,
-  //       cancelable: true,
-  //       key: 'Esc',
-  //       char: 'Esc',
-  //     });
-  //     element.dispatchEvent(e);
-
-  //     e = new KeyboardEvent('keyup', {
-  //       bubbles: true,
-  //       cancelable: true,
-  //     });
-  //     element.dispatchEvent(e);
-  //   });
-
-  //   const cancelToolDrawing = () => {
-  //     const canceledDataUID = cancelActiveManipulations(element);
-  //     expect(canceledDataUID).toBeDefined();
-
-  //       const lengthAnnotations = annotation.state.getAnnotations(
-  //         LengthTool.toolName,
-  //         element
-  //       );
-  //       // Can successfully add Length tool to annotationManager
-  //       expect(lengthAnnotations).toBeDefined();
-  //       expect(lengthAnnotations.length).toBe(1);
-
-  //       const lengthAnnotation = lengthAnnotations[0];
-  //       expect(lengthAnnotation.metadata.referencedImageId).toBe(imageId1);
-  //       expect(lengthAnnotation.metadata.toolName).toBe(LengthTool.toolName);
-  //       expect(lengthAnnotation.invalidated).toBe(false);
-  //       expect(lengthAnnotation.data.handles.activeHandleIndex).toBe(null);
-  //       expect(lengthAnnotation.highlighted).toBe(false);
-
-  //       const data = lengthAnnotation.data.cachedStats;
-  //       const targets = Array.from(Object.keys(data));
-  //       expect(targets.length).toBe(1);
-
-  //       expect(data[targets[0]].length).toBe(calculateLength(p1, p2));
-  //       done();
-  //     }, 100);
-  //   };
-
-  //   element.addEventListener(csToolsEvents.KEY_DOWN, cancelToolDrawing);
-
-  //   try {
-  //     vp.setStack([imageId1], 0);
-  //     renderingEngine.render();
-  //   } catch (e) {
-  //     done.fail(e);
-  //   }
-  // });
 
   /**
    * Helper function that draw a length annotation and detect if the annotation was deleted after drawing because it extended outside of the image boundary.
@@ -946,12 +810,17 @@ describe('LengthTool:', () => {
   function testAutoDelete(done, imageInfo1, index1, index2, shouldDelete) {
     // avoid multiple call of done() in case of multiple events being triggered
     const originalDone = done;
+    // A final stats callback may be queued when the removal event completes
+    // the test. Never let that callback inspect the next test's store.
+    let finished = false;
     done = () => {
+      finished = true;
       done = () => {};
       done.fail = () => {};
       originalDone();
     };
     done.fail = (message) => {
+      finished = true;
       done = () => {};
       done.fail = () => {};
       originalDone.fail(message);
@@ -962,7 +831,7 @@ describe('LengthTool:', () => {
     ).getToolInstance(LengthTool.toolName);
     tool.configuration.preventHandleOutsideImage = true;
     const element = createViewports(renderingEngine, {
-      viewportType: ViewportType.STACK,
+      viewportType: ViewportType.PLANAR,
       width: 512,
       height: 128,
       viewportId: viewportId,
@@ -981,10 +850,10 @@ describe('LengthTool:', () => {
     });
 
     const detectNormalCompletion = () => {
-      const lengthAnnotations = annotation.state.getAnnotations(
-        LengthTool.toolName,
-        element
-      );
+      if (finished) return;
+      const lengthAnnotations = annotation.state.getAnnotations({
+        toolName: LengthTool.toolName,
+      });
       // Can successfully add Length tool to annotationManager
       expect(lengthAnnotations).toBeDefined();
       expect(lengthAnnotations.length).toBe(1);
@@ -1016,6 +885,7 @@ describe('LengthTool:', () => {
     });
     eventTarget.addEventListener(csToolsEvents.ANNOTATION_MODIFIED, () => {
       setTimeout(() => {
+        if (finished) return;
         try {
           if (!trackComplete) {
             trackComplete = true;
@@ -1031,6 +901,7 @@ describe('LengthTool:', () => {
     });
     eventTarget.addEventListener(csToolsEvents.ANNOTATION_ADDED, () => {
       setTimeout(() => {
+        if (finished) return;
         try {
           const { imageData } = vp.getImageData();
           const {
@@ -1057,8 +928,9 @@ describe('LengthTool:', () => {
       }, 1);
     });
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
+        if (finished) return;
         try {
           const { imageData } = vp.getImageData();
           const {
@@ -1086,7 +958,7 @@ describe('LengthTool:', () => {
     });
 
     try {
-      vp.setStack([imageId1], 0);
+      testUtils.setStackOnNextViewport(vp, [imageId1], 0);
       renderingEngine.render();
     } catch (e) {
       done.fail(e);

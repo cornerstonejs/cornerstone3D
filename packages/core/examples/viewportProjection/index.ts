@@ -2,9 +2,10 @@ import type {
   PlanarViewport,
   ProjectionPosition,
   ProjectionScale,
-  ProjectionSnapshot,
+  ProjectionMetrics,
+  ProjectionSnapshot as Snapshot,
   Types,
-  GenericVolumeViewport3D,
+  VolumeViewport3D,
 } from '@cornerstonejs/core';
 import {
   CONSTANTS,
@@ -13,6 +14,7 @@ import {
   RenderingEngine,
   utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   addButtonToToolbar,
@@ -32,8 +34,8 @@ const { Events, OrientationAxis, ViewportType } = Enums;
 const renderingEngineId = 'viewportProjectionRenderingEngine';
 const planarViewportId = 'PROJECTION_PLANAR_NEXT';
 const volumeViewportId = 'PROJECTION_VOLUME_3D_NEXT';
-const planarDataId = 'viewport-projection:planar';
-const volumeDataId = 'viewport-projection:volume3d';
+const planarDisplaySetId = 'viewport-projection:planar';
+const volumeDisplaySetId = 'viewport-projection:volume3d';
 const volumeId = 'cornerstoneStreamingImageVolume:VIEWPORT_PROJECTION_VOLUME';
 const viewportWidthPx = 560;
 const viewportHeightPx = 420;
@@ -43,6 +45,7 @@ const projectionInfo = new Map<string, HTMLPreElement>();
 let projectionUpdateCount = 0;
 let lastProjectionAction = 'initial load';
 
+type ProjectionSnapshot = Snapshot<unknown, ProjectionMetrics<unknown>>;
 type CanvasSizedProjectionSnapshot = ProjectionSnapshot & {
   canvasHeight?: number;
   canvasWidth?: number;
@@ -53,12 +56,12 @@ type PlanarProjectionPatch = {
   zoom?: number;
 };
 type Volume3DProjectionPatch = {
-  camera?: Parameters<GenericVolumeViewport3D['setViewState']>[0];
+  camera?: Parameters<VolumeViewport3D['setViewState']>[0];
 };
 
 setTitleAndDescription(
-  'Viewport Projection Service',
-  'Shows how Planar Next and Volume 3D Next viewports expose projection snapshots and write compatible presentation changes through the shared projection service.'
+  'Viewport projection',
+  'Read a projection snapshot from a planar or 3D view and apply compatible framing changes.'
 );
 
 const content = document.getElementById('content');
@@ -151,6 +154,12 @@ function formatScale(scale?: ProjectionScale): string {
     return `${scale.kind} (${formatNumber(scale.value)})`;
   }
 
+  if (scale.kind === 'signal') {
+    return (
+      'signal (' + formatNumber(scale.samplesPerCanvasPixel) + ' samples/px)'
+    );
+  }
+
   if (scale.kind === 'physical') {
     return `${scale.kind} (${formatNumber(scale.mmPerCanvasPixel)} mm/px)`;
   }
@@ -168,6 +177,13 @@ function formatPosition(position?: ProjectionPosition): string {
 
   if (position.kind === 'focalPoint') {
     return `${position.kind} ${formatPoint(position.worldPoint)}`;
+  }
+
+  if (position.kind === 'mediaPoint') {
+    return 'media point ' + formatPoint(position.mediaPoint);
+  }
+  if (position.kind === 'signalPoint') {
+    return 'signal sample ' + position.sampleIndex;
   }
 
   if (position.kind === 'imagePoint') {
@@ -219,7 +235,7 @@ function getCenterWorld(
  * Converts a projection snapshot into the compact text shown below a viewport.
  */
 function formatSnapshot(label: string, snapshot?: ProjectionSnapshot): string {
-  const presentation = snapshot?.presentation;
+  const metrics = snapshot?.metrics;
 
   return [
     label,
@@ -228,9 +244,9 @@ function formatSnapshot(label: string, snapshot?: ProjectionSnapshot): string {
     `adapter: ${snapshot?.adapterId ?? 'none'}`,
     `viewportType: ${snapshot?.viewportType ?? 'n/a'}`,
     `spaces: ${formatSpaces(snapshot)}`,
-    `scale: ${formatScale(presentation?.scale)}`,
-    `position: ${formatPosition(presentation?.position)}`,
-    `rotation: ${formatNumber(presentation?.rotation)}`,
+    `scale: ${formatScale(metrics?.scale)}`,
+    `position: ${formatPosition(metrics?.position)}`,
+    `rotation: ${formatNumber(metrics?.rotation)}`,
     `rendererCamera: ${snapshot?.rendererCamera ? 'yes' : 'no'}`,
     `center canvas -> world: ${formatPoint(getCenterWorld(snapshot))}`,
   ].join('\n');
@@ -248,10 +264,10 @@ function getPlanarViewport(): PlanarViewport {
 /**
  * Looks up the Volume 3D Next viewport used by this example.
  */
-function getVolumeViewport(): GenericVolumeViewport3D {
+function getVolumeViewport(): VolumeViewport3D {
   return getRenderingEngine(renderingEngineId).getViewport(
     volumeViewportId
-  ) as GenericVolumeViewport3D;
+  ) as VolumeViewport3D;
 }
 
 /**
@@ -283,7 +299,7 @@ function updateProjectionInfo(action = 'manual snapshot refresh'): void {
  */
 function applyPlanarProjectionPatch(): void {
   const viewport = getPlanarViewport();
-  const nextViewState = viewportProjection.withPresentation<
+  const nextViewState = viewportProjection.withFraming<
     Parameters<PlanarViewport['setViewState']>[0],
     PlanarProjectionPatch
   >(viewport, {
@@ -313,8 +329,8 @@ function applyVolumeProjectionPatch(): void {
     return;
   }
 
-  const nextViewState = viewportProjection.withPresentation<
-    Parameters<GenericVolumeViewport3D['setViewState']>[0],
+  const nextViewState = viewportProjection.withFraming<
+    Parameters<VolumeViewport3D['setViewState']>[0],
     Volume3DProjectionPatch
   >(viewport, {
     camera: {
@@ -343,7 +359,7 @@ function resetProjectionViewports(): void {
 /**
  * Applies a volume-rendering preset to the current Volume 3D actor.
  */
-function applyVolumeRenderingPreset(viewport: GenericVolumeViewport3D): void {
+function applyVolumeRenderingPreset(viewport: VolumeViewport3D): void {
   const preset = CONSTANTS.VIEWPORT_PRESETS.find(
     ({ name }) => name === volumePresetName
   );
@@ -404,7 +420,7 @@ async function run() {
 
   renderingEngine.enableElement({
     viewportId: planarViewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element: planarElement,
     defaultOptions: {
       background: [0.08, 0.17, 0.2] as Types.Point3,
@@ -412,7 +428,7 @@ async function run() {
   });
   renderingEngine.enableElement({
     viewportId: volumeViewportId,
-    type: ViewportType.VOLUME_3D_NEXT,
+    type: ViewportType.VOLUME_3D,
     element: volumeElement,
     defaultOptions: {
       background: [0.18, 0.13, 0.22] as Types.Point3,
@@ -424,33 +440,28 @@ async function run() {
   const planarViewport = getPlanarViewport();
   const volumeViewport = getVolumeViewport();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(planarDataId, {
+  displaySetRegistry.add(planarDisplaySetId, {
     imageIds: planarImageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDataId, {
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds: volumeImageIds,
     volumeId,
   });
 
   await Promise.all([
     planarViewport.setDisplaySets({
-      displaySetId: planarDataId,
-      options: {},
+      displaySetId: planarDisplaySetId,
+      options: { initialImageIdIndex: middleImageIndex },
     }),
     volumeViewport.setDisplaySets({
-      displaySetId: volumeDataId,
-      options: {
-        renderMode: 'vtkVolume3d',
-      },
+      displaySetId: volumeDisplaySetId,
     }),
   ]);
 
-  planarViewport.setDisplaySetPresentation(planarDataId, {
+  planarViewport.setDisplaySetAppearance(planarDisplaySetId, {
     voiRange: ctVoiRange,
   });
-  volumeViewport.setDisplaySetPresentation(volumeDataId, {
+  volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, {
     sampleDistanceMultiplier: 1,
   });
   applyVolumeRenderingPreset(volumeViewport);

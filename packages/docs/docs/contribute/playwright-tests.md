@@ -70,6 +70,22 @@ test.describe('Your Example Name', async () => {
 
 This will also make your example appear in our docs page, so that users can see how to use the example, so you are adding double value by adding a new example.
 
+## Testing against a test fixture
+
+A test that needs a page that should not teach the API, for example one that
+forces rendering paths, opens a test fixture instead of an example. Put it in
+`tests/fixtures/{fixture_name}/index.ts` and write it like an example. The
+build includes the fixtures only with `--test-fixtures`, which
+`./scripts/run-playwright.sh` and `playwright.globalSetup.ts` pass, so the
+docs never publish them. Open one with `createExampleUrl('{fixture_name}.html')`
+from `tests/utils`.
+
+To open a fixture by hand:
+
+```bash
+node utils/ExampleRunner/build-all-examples-cli.js --fromRoot --test-fixtures {fixture_name}
+```
+
 ## Screenshots
 
 A good way to check your tests is working as expected is to capture screenshots at different stages of the test. You can use our `checkForScreenshot` function located in `tests/utils/checkForScreenshot.ts` to capture screenshots. You should also plan your screenshots in advance, screenshots need to be defined in the `tests/utils/screenshotPaths.ts` file. For example, if you would to capture a screenshot after a measurement is added, you can define a screenshot path like this:
@@ -152,7 +168,6 @@ After you have wrote your tests, you can run them by using the following command
 
 ```bash
 ./scripts/run-playwright.sh
-./scripts/run-playwright.sh --compat
 ./scripts/run-playwright.sh --cpu
 ./scripts/run-playwright.sh --next
 ```
@@ -163,18 +178,16 @@ Examples:
 
 ```bash
 reports/legacy-playwright/<timestamp>/
-reports/compat-playwright/<timestamp>/
-reports/compat-cpu-playwright/<timestamp>/
+reports/legacy-cpu-playwright/<timestamp>/
 reports/generic-viewport-playwright/<timestamp>/
 ```
 
 Supported wrapper flags:
 
-- `--compat`: open example pages with `?type=next`.
 - `--cpu`: open example pages with `?cpu=1`.
 - `--next`: run only `tests/genericViewport/**/*.spec.ts`.
 
-`--next` on Playwright is different from `--next` on Karma. Playwright uses it to select the `tests/genericViewport` suite only. Karma uses it as a convenience mode that runs compatibility and CPU passes.
+`--next` on Playwright is different from `--next` on Karma. Playwright uses it to select the `tests/genericViewport` suite only. Karma uses it as a convenience mode that runs the plain pass and the CPU pass.
 
 Any other arguments are passed directly to `playwright test`, so you can still use the normal Playwright CLI:
 
@@ -188,13 +201,13 @@ Any other arguments are passed directly to `playwright test`, so you can still u
 Useful environment variables:
 
 - `PLAYWRIGHT_REUSE_EXISTING_SERVER=true|false`: control reuse of the configured local example server.
-- The wrapper sets `PLAYWRIGHT_FORCE_COMPAT`, `PLAYWRIGHT_FORCE_CPU_RENDERING`, `PLAYWRIGHT_HTML_OUTPUT_DIR`, and `PLAYWRIGHT_HTML_OPEN=never` internally.
+- The wrapper sets `PLAYWRIGHT_FORCE_CPU_RENDERING`, `PLAYWRIGHT_HTML_OUTPUT_DIR`, and `PLAYWRIGHT_HTML_OPEN=never` internally.
 
 Examples:
 
 ```bash
 ./scripts/run-playwright.sh
-./scripts/run-playwright.sh --compat
+./scripts/run-playwright.sh --cpu
 ./scripts/run-playwright.sh --project chromium --headed
 ./scripts/run-playwright.sh -g "stack viewport"
 PLAYWRIGHT_REUSE_EXISTING_SERVER=true ./scripts/run-playwright.sh --project chromium

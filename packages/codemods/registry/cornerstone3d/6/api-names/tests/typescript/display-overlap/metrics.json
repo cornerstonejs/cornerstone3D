@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "setStyle: useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    }
+  ]
+}

@@ -42,15 +42,10 @@ export function getReferenceVolumeForSegmentationVolume(
     }
 
     const referencedImageId = image.referencedImageId;
-    let volumeInfo = referencedImageId
+    // The mask's own pixels are never an intensity source.
+    const volumeInfo = referencedImageId
       ? cache.getVolumeContainingImageId(referencedImageId)
       : undefined;
-    if (!volumeInfo?.volume) {
-      // If no volume contains the referenced image ID, the volume may have been
-      // built from the segmentation's image IDs (e.g. createAndCacheVolumeFromImages
-      // in _handleMissingVolume with derived IDs). Look up by the segmentation image's own ID.
-      volumeInfo = cache.getVolumeContainingImageId(image.imageId);
-    }
     imageVolume = volumeInfo?.volume;
   }
 

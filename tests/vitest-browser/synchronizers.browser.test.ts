@@ -2,7 +2,7 @@
 // (`createZoomPanSynchronizer`, `createVOISynchronizer`,
 // `createImageSliceSynchronizer`, `createCameraPositionSynchronizer`, plus
 // the `SynchronizerManager`/`Synchronizer` API surface) as pure cross-viewport
-// state equality on GenericViewports (`PlanarViewport`, `ViewportType.PLANAR_NEXT`).
+// state equality on the viewports (`PlanarViewport`, `ViewportType.PLANAR`).
 //
 // Black-box rule: assertions only ever touch public `@cornerstonejs/tools` and
 // `@cornerstonejs/core` exports, DOM state, and events -- never
@@ -13,8 +13,7 @@
 //
 // Two (or three) independent PlanarViewport contexts are used per test: `a`
 // comes from the frozen harness's `createPlanarViewport()` (owns the fake
-// image loader + metadata provider + `useGenericViewport` config flag and
-// their teardown); `b`/`c` are attached via the local `attachSharedViewport`
+// image loader + metadata provider and their teardown); `b`/`c` are attached via the local `attachSharedViewport`
 // helper below, which mounts the SAME `displaySetId` (and therefore the same
 // imageIds / FrameOfReferenceUID) that `a` already registered, mirroring the
 // proven "cross-viewport reference" pattern in
@@ -22,7 +21,7 @@
 // registering its own independent fake stack -- is what the plan calls "SAME
 // fake stack registration so they share frameOfReferenceUID", and it matters
 // beyond just the FrameOfReferenceUID match: the CameraPosition synchronizer
-// copies a `ViewReference` whose `dataId` must resolve to a mounted display
+// copies a `ViewReference` whose `displaySetId` must resolve to a mounted display
 // set on the TARGET viewport too, which only holds when the id is literally
 // shared.
 //
@@ -41,7 +40,7 @@
 // next property access) whenever source and target live on different
 // engines. This is a genuine, separate engine-topology requirement/bug
 // documented in the tests below; using one shared engine here isolates the
-// synchronizer contract tests from it so the other, GenericViewport-specific
+// synchronizer contract tests from it so the other, BaseViewport-specific
 // findings (documented per-test) are not masked by it.
 import { afterEach, describe, expect, test } from 'vitest';
 import {
@@ -60,7 +59,7 @@ import {
   type PlanarViewportContext,
 } from './harness';
 
-const { Events, OrientationAxis, RenderBackend, ViewportType } = Enums;
+const { Events, OrientationAxis, RenderBackends, ViewportType } = Enums;
 const { SynchronizerManager, synchronizers } = cornerstoneTools;
 const {
   createZoomPanSynchronizer,
@@ -91,12 +90,12 @@ function toViewportId(ctx: PlanarViewportContext): Types.IViewportId {
  * `base` already registered via the harness's `createPlanarViewport()` --
  * AND to `base`'s own RenderingEngine instance (see the file-header comment
  * for why sharing the engine matters, not just the display set) -- so all
- * viewports resolve identical imageIds / FrameOfReferenceUID / dataId /
+ * viewports resolve identical imageIds / FrameOfReferenceUID / displaySetId /
  * renderingEngineId without registering a second fake stack or a second
  * engine. Mirrors the construction inlined in planarInvariants.browser.test.ts's
  * "cross-viewport reference" test, generalized to reuse the engine too.
- * Deliberately does NOT touch the fake image loader, metadata provider, or
- * `useGenericViewport` config flag -- `base`'s own harness cleanup owns those.
+ * Deliberately does NOT touch the fake image loader or the metadata
+ * provider -- `base`'s own harness cleanup owns those.
  */
 async function attachSharedViewport(
   base: PlanarViewportContext,
@@ -112,10 +111,10 @@ async function attachSharedViewport(
 
   renderingEngine.enableElement({
     viewportId,
-    type: ViewportType.PLANAR_NEXT,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
     },
   });
 
@@ -124,8 +123,8 @@ async function attachSharedViewport(
   await viewport.setDisplaySets({
     displaySetId: base.displaySetId,
     options: {
-      orientation: OrientationAxis.AXIAL,
-      renderBackend: RenderBackend.GPU,
+      orientation: OrientationAxis.ACQUISITION,
+      renderBackend: RenderBackends.GPU,
     },
   });
 
@@ -336,41 +335,33 @@ describe('synchronizers', () => {
       sync.add(toViewportId(a));
       sync.add(toViewportId(b));
 
-      const beforeRange = a.viewport.getDisplaySetPresentation(
+      const beforeRange = a.viewport.getDisplaySetAppearance(
         a.displaySetId
       )?.voiRange;
       const targetRange = { lower: 5, upper: 220 };
       // Sanity check that the mutation below is an actual change, not a no-op.
       expect(targetRange).not.toEqual(beforeRange);
 
-      const voiOnB = waitForEventOn(b.element, Events.VOI_MODIFIED);
-      a.viewport.setDisplaySetPresentation(a.displaySetId, {
+      const voiOnB = waitForEventOn(
+        b.element,
+        Events.DISPLAY_SET_APPEARANCE_CHANGED
+      );
+      a.viewport.setDisplaySetAppearance(a.displaySetId, {
         voiRange: targetRange,
       });
       await voiOnB;
 
-      const aRange = a.viewport.getDisplaySetPresentation(a.displaySetId)
+      const aRange = a.viewport.getDisplaySetAppearance(a.displaySetId)
         ?.voiRange;
-      const bRange = b.viewport.getDisplaySetPresentation(b.displaySetId)
+      const bRange = b.viewport.getDisplaySetAppearance(b.displaySetId)
         ?.voiRange;
 
       expect(bRange).toEqual(targetRange);
       expect(bRange).toEqual(aRange);
     });
 
-    // BUG (observed / root-cause traced in source): voiSyncCallback
-    // (packages/tools/src/synchronizers/callbacks/voiSyncCallback.ts) only
-    // copies `invert` onto the target when the VOI_MODIFIED event's
-    // `invertStateChanged` field is truthy. PlanarViewport's
-    // `notifyDataPresentationModified`
-    // (packages/core/src/RenderingEngine/GenericViewport/Planar/PlanarViewport.ts)
-    // never includes `invertStateChanged` in the VOI_MODIFIED detail it
-    // triggers (only `range`, `volumeId`, `VOILUTFunction`, `invert`,
-    // `colormap`) -- so this branch is permanently dead for GenericViewports:
-    // B's invert flag never updates, regardless of the (default-true)
-    // `syncInvertState` option.
-    test.fails(
-      'does NOT sync the invert flag even though syncInvertState defaults to true',
+    test(
+      'syncs the invert flag with syncInvertState on',
       async () => {
         const { a, b } = await setupPair('voi-invert');
         const syncId = trackSynchronizer(uniqueId('voi-invert-sync'));
@@ -381,20 +372,23 @@ describe('synchronizers', () => {
         sync.add(toViewportId(a));
         sync.add(toViewportId(b));
 
-        const beforeInvertB = b.viewport.getDisplaySetPresentation(
+        const beforeInvertB = b.viewport.getDisplaySetAppearance(
           b.displaySetId
         )?.invert;
         expect(beforeInvertB).toBeFalsy();
 
-        const voiOnB = waitForEventOn(b.element, Events.VOI_MODIFIED);
-        a.viewport.setDisplaySetPresentation(a.displaySetId, {
+        const voiOnB = waitForEventOn(
+          b.element,
+          Events.DISPLAY_SET_APPEARANCE_CHANGED
+        );
+        a.viewport.setDisplaySetAppearance(a.displaySetId, {
           voiRange: { lower: 1, upper: 2 },
           invert: true,
         });
         await voiOnB;
 
         expect(
-          b.viewport.getDisplaySetPresentation(b.displaySetId)?.invert
+          b.viewport.getDisplaySetAppearance(b.displaySetId)?.invert
         ).toBe(true);
       }
     );
@@ -404,52 +398,24 @@ describe('synchronizers', () => {
   // 3. ImageSlice synchronizer
   // -------------------------------------------------------------------------
   describe('ImageSlice synchronizer', () => {
-    // BUG (observed / root-cause traced in source): imageSliceSyncCallback
-    // (packages/tools/src/synchronizers/callbacks/imageSliceSyncCallback.ts)
-    // calls `areViewportsCoplanar(sViewport, tViewport)`
-    // (packages/tools/src/synchronizers/callbacks/areViewportsCoplanar.ts),
-    // which calls `viewport.getCamera()` on both viewports.
-    // GenericViewport/PlanarViewport
-    // (packages/core/src/RenderingEngine/GenericViewport/Planar/PlanarViewport.ts)
-    // has no public `getCamera()` method (only a protected
-    // `getCameraForEvent()`), so this throws
-    // "TypeError: sViewport.getCamera is not a function" inside the callback.
-    // This is the SAME root-cause class as the CircleROITool /
-    // getEllipseWorldCoordinates bug documented in
-    // annotationToolsMatrix.browser.test.ts, but the failure mode here is
-    // silent rather than an uncaught error: imageSliceSyncCallback is an
-    // `async function`, so the synchronous throw becomes a REJECTED Promise
-    // instead of a thrown exception; `Synchronizer.fireEvent`
-    // (packages/tools/src/store/SynchronizerManager/Synchronizer.ts) collects
-    // that promise and awaits it via `Promise.allSettled`, which fully
-    // swallows the rejection. STACK_NEW_IMAGE itself DOES fire correctly on
-    // the GenericViewport element (planarImageEvents.ts) -- the event wiring
-    // this synchronizer depends on is fine; only its own callback is broken
-    // for this viewport family.
-    test.fails(
-      'does NOT follow the source slice change (silently swallowed callback error)',
-      async () => {
-        const { a, b } = await setupPair('slice');
-        const syncId = trackSynchronizer(uniqueId('image-slice-sync'));
-        const sync = createImageSliceSynchronizer(syncId);
-        sync.add(toViewportId(a));
-        sync.add(toViewportId(b));
+    test('follows the source slice change', async () => {
+      const { a, b } = await setupPair('slice');
+      const syncId = trackSynchronizer(uniqueId('image-slice-sync'));
+      const sync = createImageSliceSynchronizer(syncId);
+      sync.add(toViewportId(a));
+      sync.add(toViewportId(b));
 
-        expect(a.viewport.getSliceIndex()).toBe(0);
-        expect(b.viewport.getSliceIndex()).toBe(0);
+      expect(a.viewport.getSliceIndex()).toBe(0);
+      expect(b.viewport.getSliceIndex()).toBe(0);
 
-        const stackNewImageOnA = waitForEventOn(a.element, Events.STACK_NEW_IMAGE);
-        await a.viewport.setImageIdIndex(3);
-        await stackNewImageOnA;
+      const newImageOnA = waitForEventOn(a.element, Events.NEW_IMAGE);
+      const newImageOnB = waitForEventOn(b.element, Events.NEW_IMAGE);
+      await a.viewport.setImageIdIndex(3);
+      await newImageOnA;
+      await newImageOnB;
 
-        // No event to wait on for a definitive negative result (the failure
-        // is a swallowed promise rejection, not an observable event) -- give
-        // the async callback a bounded window to (not) run.
-        await wait(NO_PROPAGATION_WAIT_MS);
-
-        expect(b.viewport.getSliceIndex()).toBe(3);
-      }
-    );
+      expect(b.viewport.getSliceIndex()).toBe(3);
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -476,34 +442,25 @@ describe('synchronizers', () => {
       expect(snapB.core.worldProbes).toEqual(snapA.core.worldProbes);
     });
 
-    // GAP (observed / traced in source): cameraSyncCallback's GenericViewport
-    // branch (packages/tools/src/synchronizers/callbacks/cameraSyncCallback.ts)
-    // copies the source's ViewReference (spatial reference only -- carries no
-    // rotation; rotation lives on ViewPresentation, see
-    // packages/core/src/types/IViewport.ts) plus a zoom/pan-only
-    // ViewPresentationSelector (`ZOOM_PAN_SELECTOR = { pan: true, zoom: true }`).
-    // Rotation is therefore never transported to the target on
-    // GenericViewports, unlike the legacy `setCamera(camera)` path this
-    // synchronizer was built to replace (which carried the full camera,
-    // including viewUp/rotation, for non-Generic viewports).
-    test.fails(
-      'does NOT sync rotation (ViewPresentation selector used by cameraSyncCallback excludes it)',
-      async () => {
-        const { a, b } = await setupPair('camera-rotation');
-        const syncId = trackSynchronizer(
-          uniqueId('camera-position-rotation-sync')
-        );
-        const sync = createCameraPositionSynchronizer(syncId);
-        sync.add(toViewportId(a));
-        sync.add(toViewportId(b));
+    // The 5.x synchronizer called setCamera(camera) on the target, which
+    // carried the view up and so the rotation. Between planar viewports of
+    // parallel planes, cameraSyncCallback copies the rotation and the flips
+    // of the presentation with the zoom and the pan (open issue 84, fixed).
+    test('syncs the rotation, as the 5.x camera did', async () => {
+      const { a, b } = await setupPair('camera-rotation');
+      const syncId = trackSynchronizer(
+        uniqueId('camera-position-rotation-sync')
+      );
+      const sync = createCameraPositionSynchronizer(syncId);
+      sync.add(toViewportId(a));
+      sync.add(toViewportId(b));
 
-        const rendered = waitForEventOn(b.element, Events.IMAGE_RENDERED);
-        a.viewport.setViewState({ rotation: 45 });
-        await rendered;
+      const rendered = waitForEventOn(b.element, Events.IMAGE_RENDERED);
+      a.viewport.setViewState({ rotation: 45 });
+      await rendered;
 
-        expect(round6(b.viewport.getRotation())).toBe(round6(45));
-      }
-    );
+      expect(round6(b.viewport.getRotation())).toBe(round6(45));
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -634,10 +591,10 @@ describe('synchronizers', () => {
       sync.addSource(toViewportId(a));
       sync.addTarget(toViewportId(b));
 
-      // CAMERA_MODIFIED fires SYNCHRONOUSLY inside setZoom (GenericViewport's
+      // CAMERA_MODIFIED fires SYNCHRONOUSLY inside setZoom (BaseViewport's
       // `modified()` calls `triggerCameraModifiedEvent` right after scheduling
       // the render -- see
-      // packages/core/src/RenderingEngine/GenericViewport/GenericViewport.ts),
+      // packages/core/src/RenderingEngine/Viewports/BaseViewport.ts),
       // and the custom callback here does no async work, so the call is
       // observable immediately with no wait needed.
       a.viewport.setZoom(2);

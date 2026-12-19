@@ -1,0 +1,1386 @@
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  volumeLoader,
+  cache,
+  displaySetRegistry,
+  eventTarget,
+  getRenderingCapabilities,
+  getEffectiveRenderBackend,
+  getConfiguration,
+  getGpuMemoryTotal,
+  getGpuMemoryByKind,
+  getGpuMemoryStatus,
+  getActiveGpuSettings,
+  utilities,
+  version,
+} from '@cornerstonejs/core';
+import { segmentation, Enums as toolsEnums } from '@cornerstonejs/tools';
+import {
+  initDemo,
+  createImageIdsAndCacheMetaData,
+  setTitleAndDescription,
+} from '../../../../utils/demo/helpers';
+import {
+  ctPresentation,
+  petPresentation,
+  petColorMapPresentation,
+} from '../../../../utils/demo/helpers/volumePresentationRecipes';
+import type { PaneReference, ReferenceLayer } from './pictureCheck';
+import { checkPicture } from './pictureCheck';
+import { storePictures } from './pictures';
+import { checkSegPlaces, loadDicomSeg } from './segCheck';
+import {
+  emptyResult,
+  getActive,
+  loadResult,
+  post,
+  saveAnswer,
+  saveResult,
+  setActive,
+} from './protocol';
+import type { PaneSpec, ScenarioSpec, SeriesKey } from './scenarios';
+import { SERIES, WADO_RS_ROOT } from './scenarios';
+import type {
+  PaneResult,
+  PictureCheck,
+  ScenarioResult,
+  StepStats,
+  UserAnswer,
+} from './types';
+import { scenarioUrl, listUrl } from './urls';
+
+const { ViewportType, OrientationAxis, BlendModes } = Enums;
+
+export type RunParams = {
+  runId: string;
+  attempt: string;
+  /** The scenarios still to run after this one. */
+  queue: string[];
+  auto: boolean;
+  cpu: boolean;
+  /** 3D textures asked (`?textureMode=3d`), which `initDemo` applies. */
+  texture3d: boolean;
+  /** Go back to the check page in this tab at the end of the queue. */
+  returnToList: boolean;
+};
+
+type LivePane = {
+  spec: PaneSpec;
+  viewport: PlanarViewport;
+  firstRenderAt?: number;
+  firstPictureAt?: number;
+};
+
+const volumeIdOf = (series: SeriesKey) =>
+  `cornerstoneStreamingImageVolume:renderingCheck_${series}`;
+const displaySetIdOf = (series: SeriesKey) => `renderingCheck:${series}`;
+const SEGMENTATION_ID = 'renderingCheck:labelmap';
+/** The volume over the labelmap images that a DICOM SEG import makes. */
+const DICOM_SEG_VOLUME_ID = 'renderingCheck:dicomSegLabelmap';
+const SCROLL_STEPS = 30;
+const REFORMAT_STEPS = 12;
+const REFORMAT_DEGREES = 5;
+const ROTATE_STEPS = 12;
+const ROTATE_DEGREES = 15;
+/** How long a scripted step waits for the render it caused. */
+const RENDER_WAIT_MS = 4000;
+/** How long the page waits for every pane to show a picture. */
+const FIRST_PICTURE_LIMIT_MS = 90000;
+
+const nextFrame = () =>
+  new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+const round = (value: number | undefined) =>
+  value === undefined ? undefined : Math.round(value);
+
+/** Resolves true at the next render of the element, false after the wait. */
+function waitForRender(element: HTMLDivElement, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (rendered: boolean) => {
+      clearTimeout(timer);
+      element.removeEventListener(Enums.Events.IMAGE_RENDERED, onRender);
+      resolve(rendered);
+    };
+    const onRender = () => done(true);
+    const timer = setTimeout(() => done(false), ms);
+    element.addEventListener(Enums.Events.IMAGE_RENDERED, onRender);
+  });
+}
+
+async function waitUntil(
+  predicate: () => boolean,
+  ms: number,
+  interval = 150
+): Promise<boolean> {
+  const end = performance.now() + ms;
+
+  while (performance.now() < end) {
+    if (predicate()) {
+      return true;
+    }
+
+    await sleep(interval);
+  }
+
+  return predicate();
+}
+
+function stepStats(times: number[], noRender: number): StepStats {
+  const sorted = [...times].sort((a, b) => a - b);
+  const at = (share: number) =>
+    sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))];
+
+  return {
+    steps: times.length,
+    medianMs: round(at(0.5)),
+    p95Ms: round(at(0.95)),
+    maxMs: round(sorted[sorted.length - 1]),
+    totalMs: round(times.reduce((sum, time) => sum + time, 0)),
+    noRender,
+  };
+}
+
+/** Rotates a vector about a unit axis (Rodrigues), the angle in degrees. */
+function rotate(
+  vector: Types.Point3,
+  axis: Types.Point3,
+  degrees: number
+): Types.Point3 {
+  const angle = (degrees * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const [x, y, z] = vector;
+  const [u, v, w] = axis;
+  const dot = u * x + v * y + w * z;
+  const cross = [v * z - w * y, w * x - u * z, u * y - v * x];
+
+  return [0, 1, 2].map(
+    (i) => vector[i] * cos + cross[i] * sin + axis[i] * dot * (1 - cos)
+  ) as Types.Point3;
+}
+
+/** A copy of a value that JSON can hold (no functions, no cycles). */
+function plain<T>(value: T): T {
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The look of a layer as the page sets it, and as the reference reads it. */
+function appearanceOf(
+  look: PaneSpec['layers'][number]['look'],
+  mipSlab?: number
+) {
+  if (look === 'ct') {
+    return ctPresentation();
+  }
+
+  if (look === 'pet') {
+    return mipSlab
+      ? {
+          ...petPresentation(),
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          slabThickness: mipSlab,
+        }
+      : petPresentation();
+  }
+
+  return petColorMapPresentation();
+}
+
+function referenceLayer(
+  series: SeriesKey,
+  look: PaneSpec['layers'][number]['look']
+): ReferenceLayer {
+  const volume = cache.getVolume(volumeIdOf(series));
+  const appearance = appearanceOf(look) as {
+    voiRange: { lower: number; upper: number };
+    invert?: boolean;
+    colormap?: {
+      name: string;
+      opacityMapping: Array<{ value: number; opacity: number }>;
+    };
+  };
+
+  return {
+    volume,
+    voiRange: appearance.voiRange,
+    invert: appearance.invert,
+    colormap: appearance.colormap && {
+      name: appearance.colormap.name,
+      opacity: appearance.colormap.opacityMapping,
+    },
+  };
+}
+
+/**
+ * Every n-th image of a series in the order of position along its normal,
+ * so the slices stay evenly spaced whatever the instance numbers say.
+ */
+function everyNthByPosition(imageIds: string[], step: number): string[] {
+  const { sortedImageIds } = utilities.sortImageIdsAndGetSpacing(imageIds);
+
+  return sortedImageIds.filter((_, index) => index % step === 0);
+}
+
+/** The diagonal of a volume in mm: a slab that thick covers all of it. */
+function diagonalOf(series: SeriesKey): number {
+  const volume = cache.getVolume(volumeIdOf(series));
+  const [x, y, z] = volume.dimensions.map(
+    (size, axis) => size * volume.spacing[axis]
+  );
+
+  return Math.hypot(x, y, z);
+}
+
+/** Builds the page of a scenario: a status bar and the grid of panes. */
+function buildLayout(spec: ScenarioSpec) {
+  const content = document.getElementById('content');
+  const status = document.createElement('div');
+  const grid = document.createElement('div');
+  const panel = document.createElement('div');
+  const elements = new Map<string, HTMLDivElement>();
+
+  status.className = 'rc-status';
+  status.id = 'rc-status';
+  grid.className = 'rc-grid';
+  grid.style.setProperty('--rc-columns', String(spec.columns));
+  grid.style.setProperty('--rc-rows', String(spec.rows));
+  panel.className = 'rc-panel';
+  panel.id = 'rc-panel';
+
+  spec.panes.forEach((pane) => {
+    const cell = document.createElement('div');
+    const label = document.createElement('div');
+    const element = document.createElement('div');
+
+    cell.className = 'rc-pane';
+    // The colour of the viewport's own background, so no edge shows.
+    cell.style.background = pane.layers.every((layer) => layer.look === 'pet')
+      ? '#fff'
+      : '#000';
+    cell.style.gridRow = `${pane.row} / span ${pane.rowSpan ?? 1}`;
+    cell.style.gridColumn = String(pane.column);
+    label.className = 'rc-pane-label';
+    label.textContent = pane.label;
+    // Inline, because a planar viewport sets `position: relative` on an
+    // element that has no inline position, over any CSS class.
+    element.style.position = 'absolute';
+    element.style.inset = '0';
+    element.oncontextmenu = (event) => event.preventDefault();
+    cell.append(element, label);
+    grid.appendChild(cell);
+    elements.set(pane.id, element);
+  });
+
+  content.append(status, grid, panel);
+
+  return { status, grid, panel, elements };
+}
+
+/**
+ * Runs one scenario in this tab, stores its result and goes on to the next
+ * scenario of the queue.
+ */
+export async function runScenarioPage(
+  spec: ScenarioSpec,
+  params: RunParams
+): Promise<void> {
+  const { runId, attempt } = params;
+
+  setTitleAndDescription(`Rendering check: ${spec.title}`, spec.proves);
+
+  const previous = getActive();
+
+  // The mark of this very attempt is still there: the browser reloaded the
+  // tab while the test ran, which is what a tab that stopped looks like.
+  if (
+    previous?.runId === runId &&
+    previous.scenarioId === spec.id &&
+    previous.stage.startsWith(`${attempt}:`)
+  ) {
+    const stopped = emptyResult(runId, spec.id, spec.title, location.href);
+    stopped.status = 'stopped';
+    stopped.reason = `The tab stopped during "${previous.stage.slice(attempt.length + 1)}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
+    saveResult(stopped);
+    setActive(undefined);
+    post({ type: 'result', runId, scenarioId: spec.id });
+    await goNext(params, spec, true);
+    return;
+  }
+
+  const layout = buildLayout(spec);
+  const result = emptyResult(runId, spec.id, spec.title, location.href);
+  const started = performance.now();
+  const startedAt = Date.now();
+  let stage = 'start';
+  let stageDetail = '';
+  let running = true;
+  const mark = () =>
+    running &&
+    setActive({
+      runId,
+      scenarioId: spec.id,
+      startedAt,
+      heartbeatAt: Date.now(),
+      visible: !document.hidden,
+      stage: `${attempt}:${stage}`,
+      detail: stageDetail,
+      cacheBytes: cache.getCacheSize(),
+      gpuLedgerBytes: getGpuMemoryTotal(),
+    });
+  const setStage = (name: string, detail = '') => {
+    layout.status.textContent = `${spec.title}: ${name}${detail ? ` (${detail})` : ''}`;
+    // The next heartbeat writes it, so a tab that stops says how far it got.
+    stageDetail = detail;
+
+    if (name === stage) {
+      return;
+    }
+
+    // The mark is written at once, so a tab that stops names its stage.
+    stage = name;
+    mark();
+    document.body.dataset.renderingCheckStage = name;
+    post({ type: 'progress', runId, scenarioId: spec.id, stage: name });
+  };
+  const heartbeat = setInterval(mark, 1000);
+  const recordError = (text: string) => {
+    if (result.errors.length < 30) {
+      result.errors.push(text.slice(0, 300));
+    }
+  };
+  const onWindowError = (event: ErrorEvent) =>
+    recordError(`error: ${event.message}`);
+  const onRejection = (event: PromiseRejectionEvent) =>
+    recordError(
+      `unhandled rejection: ${String(event.reason?.message ?? event.reason)}`
+    );
+  // A hidden tab may be paused by the browser: the mark says so at once, so
+  // the check page does not take the silence for a crash.
+  const onVisibility = () => {
+    if (document.hidden) {
+      result.wasHidden = true;
+    }
+
+    mark();
+  };
+  const consoleError = console.error;
+
+  mark();
+  window.addEventListener('error', onWindowError);
+  window.addEventListener('unhandledrejection', onRejection);
+  document.addEventListener('visibilitychange', onVisibility);
+  onVisibility();
+  console.error = (...args: unknown[]) => {
+    recordError(
+      `console: ${args.map((arg) => String((arg as Error)?.message ?? arg)).join(' ')}`
+    );
+    consoleError.apply(console, args);
+  };
+  // The default buffer of 250 entries is too small for a series of images.
+  performance.setResourceTimingBufferSize?.(20000);
+
+  const work = spec.selfTest
+    ? runSelfTest(result, setStage)
+    : runLayout(spec, result, layout, setStage);
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), spec.timeoutMs);
+  });
+
+  try {
+    const outcome = await Promise.race([work, timeout]);
+
+    if (outcome === 'timeout') {
+      result.status = 'failed';
+      result.reason = `The test did not finish within ${Math.round(spec.timeoutMs / 1000)} s; it was at "${stage}".`;
+    }
+  } catch (error) {
+    result.status = 'failed';
+    result.reason = `The test threw during "${stage}": ${(error as Error)?.message ?? error}`;
+    recordError(`thrown: ${(error as Error)?.stack ?? error}`);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  result.durationMs = round(performance.now() - started);
+  result.network = networkOf();
+  result.memory.atEnd = memoryOf();
+  running = false;
+  console.error = consoleError;
+  window.removeEventListener('error', onWindowError);
+  window.removeEventListener('unhandledrejection', onRejection);
+  document.removeEventListener('visibilitychange', onVisibility);
+  clearInterval(heartbeat);
+
+  const stored = await storePictures(result);
+
+  if (!saveResult(stored)) {
+    // Pictures that stayed in the result (no IndexedDB) can fill the storage.
+    saveResult(withoutThumbnails(stored));
+  }
+
+  setActive(undefined);
+  post({ type: 'result', runId, scenarioId: spec.id });
+  document.body.dataset.renderingCheck = 'done';
+  (
+    window as unknown as { renderingCheckResult: ScenarioResult }
+  ).renderingCheckResult = result;
+  setStage(`finished: ${result.status}`);
+
+  if (params.auto) {
+    // A moment on the finished page, for whoever watches or screenshots it.
+    await sleep(1500);
+    await goNext(params, spec, false);
+    return;
+  }
+
+  addPageMemoryLater(runId, spec.id);
+  showAnswerPanel(layout.panel, result, async (answer) => {
+    if (answer) {
+      saveAnswer(runId, spec.id, answer);
+      post({ type: 'answer', runId, scenarioId: spec.id });
+    }
+
+    await goNext(params, spec, false);
+  });
+}
+
+function withoutThumbnails(result: ScenarioResult): ScenarioResult {
+  const strip = (check?: PictureCheck) =>
+    check && { ...check, thumbnail: undefined, expected: undefined };
+
+  return {
+    ...result,
+    panes: result.panes.map((pane) => ({
+      ...pane,
+      check: strip(pane.check),
+      obliqueCheck: strip(pane.obliqueCheck),
+    })),
+  };
+}
+
+async function runSelfTest(
+  result: ScenarioResult,
+  setStage: (name: string, detail?: string) => void
+): Promise<void> {
+  setStage('init');
+  const initStarted = performance.now();
+  await initDemo();
+  result.timings.initMs = round(performance.now() - initStarted);
+  result.cornerstone = cornerstoneFacts();
+  setStage('self-test');
+  const selfTest = await utilities.runDrawSelfTest();
+
+  result.selfTest = {
+    passed: selfTest.passed,
+    durationMs: round(selfTest.durationMs),
+    norm16Hidden: selfTest.norm16Hidden,
+    maxTextureSize: selfTest.maxTextureSize,
+    max3DTextureSize: selfTest.max3DTextureSize,
+    screenCopy: selfTest.screenCopy,
+    // Each case without the details of its single draws.
+    cases: selfTest.cases.map(({ draws: _draws, ...testCase }) => testCase),
+    error: selfTest.error,
+  };
+  result.timings.selfTestMs = round(selfTest.durationMs);
+  result.status = selfTest.passed ? 'rendered' : 'failed';
+
+  if (!selfTest.passed) {
+    const failed = selfTest.cases
+      .filter((testCase) => !testCase.passed)
+      .map((testCase) => testCase.dataType);
+    result.reason = selfTest.error
+      ? `The self-test failed: ${selfTest.error}`
+      : `The GPU drew these test images wrong: ${failed.join(', ') || 'the screen copy'}.`;
+  }
+}
+
+function cornerstoneFacts(): Record<string, unknown> {
+  const configuration = getConfiguration();
+
+  return plain({
+    version,
+    renderBackend: configuration.rendering?.planar?.renderBackend,
+    effectiveRenderBackend: getEffectiveRenderBackend(),
+    textureMode: configuration.rendering?.planar?.textureMode,
+    renderingEngineMode: configuration.rendering?.renderingEngineMode,
+    capabilities: getRenderingCapabilities(),
+    gpuSettings: getActiveGpuSettings(),
+    gpuMemoryStatus: getGpuMemoryStatus(),
+  });
+}
+
+async function runLayout(
+  spec: ScenarioSpec,
+  result: ScenarioResult,
+  layout: ReturnType<typeof buildLayout>,
+  setStage: (name: string, detail?: string) => void
+): Promise<void> {
+  const { events, timings } = result;
+
+  setStage('init');
+  let time = performance.now();
+  // Stated here because the labelmap tests rely on it: each pane shows the
+  // only segmentation that fits it, with no call of the page.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
+  timings.initMs = round(performance.now() - time);
+  result.cornerstone = cornerstoneFacts();
+
+  const listeners: Array<[string, (event: CustomEvent) => void]> = [
+    [Enums.Events.WEBGL_CONTEXT_LOST, () => events.contextLost++],
+    [Enums.Events.WEBGL_CONTEXT_RESTORED, () => events.contextRestored++],
+    [Enums.Events.GPU_MEMORY_FAILURE, () => events.gpuMemoryFailures++],
+    [Enums.Events.IMAGE_LOAD_FAILED, () => events.imageLoadFailures++],
+    [
+      Enums.Events.RENDER_PATH_ERROR,
+      (event) =>
+        events.renderPathErrors.length < 10 &&
+        events.renderPathErrors.push(
+          `${event.detail?.viewportId}: ${String(event.detail?.error?.message ?? event.detail?.error).slice(0, 200)}`
+        ),
+    ],
+    [
+      Enums.Events.RENDER_PLAN_CHANGED,
+      (event) => {
+        const { viewportId, current, previous } = event.detail ?? {};
+
+        // The first entry of a layer is its plan; later entries are changes.
+        if (previous && events.planChanges.length < 40) {
+          events.planChanges.push(
+            `${viewportId}: ${previous.reslice}/${previous.draw} -> ${current.reslice}/${current.draw}${current.reason ? ` (${current.reason})` : ''}`
+          );
+        }
+      },
+    ],
+  ];
+  let imagesLoaded = 0;
+  const loadedVolumes = new Map<string, number>();
+  const onImageLoaded = () => imagesLoaded++;
+  const onVolumeLoaded = (event: CustomEvent) =>
+    loadedVolumes.set(event.detail?.volumeId, performance.now());
+
+  listeners.forEach(([name, handler]) =>
+    eventTarget.addEventListener(name, handler)
+  );
+  eventTarget.addEventListener(Enums.Events.IMAGE_LOADED, onImageLoaded);
+  eventTarget.addEventListener(
+    Enums.Events.IMAGE_VOLUME_LOADING_COMPLETED,
+    onVolumeLoaded
+  );
+
+  setStage('metadata');
+  time = performance.now();
+  const imageIds = new Map<SeriesKey, string[]>();
+
+  for (const key of spec.series) {
+    const series = SERIES[key];
+    const all = await createImageIdsAndCacheMetaData({
+      StudyInstanceUID: series.StudyInstanceUID,
+      SeriesInstanceUID: series.SeriesInstanceUID,
+      wadoRsRoot: WADO_RS_ROOT,
+    });
+
+    imageIds.set(
+      key,
+      series.sliceStep ? everyNthByPosition(all, series.sliceStep) : all
+    );
+  }
+
+  timings.metadataMs = round(performance.now() - time);
+
+  setStage('mount');
+  const mountStarted = performance.now();
+  const volumes: Types.IImageVolume[] = [];
+
+  for (const key of spec.series) {
+    const volume = await volumeLoader.createAndCacheVolume(volumeIdOf(key), {
+      imageIds: imageIds.get(key),
+    });
+
+    displaySetRegistry.add(displaySetIdOf(key), {
+      imageIds: imageIds.get(key),
+      volumeId: volumeIdOf(key),
+    });
+    volumes.push(volume);
+  }
+
+  const renderingEngine = new RenderingEngine('renderingCheck');
+
+  renderingEngine.setViewports(
+    spec.panes.map((pane) => ({
+      viewportId: pane.id,
+      type: ViewportType.PLANAR,
+      element: layout.elements.get(pane.id),
+      defaultOptions: {
+        orientation: {
+          axial: OrientationAxis.AXIAL,
+          sagittal: OrientationAxis.SAGITTAL,
+          coronal: OrientationAxis.CORONAL,
+        }[pane.orientation],
+        background: (pane.layers.every((layer) => layer.look === 'pet')
+          ? [1, 1, 1]
+          : [0, 0, 0]) as Types.Point3,
+      },
+    }))
+  );
+
+  const panes: LivePane[] = spec.panes.map((paneSpec) => ({
+    spec: paneSpec,
+    viewport: renderingEngine.getViewport<PlanarViewport>(paneSpec.id),
+  }));
+
+  panes.forEach((pane) => {
+    pane.viewport.element.addEventListener(Enums.Events.IMAGE_RENDERED, () => {
+      if (!pane.firstRenderAt && pane.viewport.getRenderPlan().length) {
+        pane.firstRenderAt = performance.now();
+      }
+    });
+  });
+
+  volumes.forEach((volume) => volume.load());
+
+  await Promise.all(
+    panes.map(async ({ spec: paneSpec, viewport }) => {
+      await viewport.setDisplaySets(
+        ...paneSpec.layers.map(({ series }) => ({
+          displaySetId: displaySetIdOf(series),
+        }))
+      );
+      paneSpec.layers.forEach(({ series, look }) => {
+        viewport.setDisplaySetAppearance(
+          displaySetIdOf(series),
+          appearanceOf(look, paneSpec.mip ? diagonalOf(series) : undefined)
+        );
+      });
+    })
+  );
+
+  if (spec.labelmap) {
+    addLabelmap(spec.labelmap.series);
+  }
+
+  renderingEngine.render();
+  timings.mountMs = round(performance.now() - mountStarted);
+
+  setStage('first picture');
+  const totalImages = spec.series.reduce(
+    (total, key) => total + SERIES[key].slices,
+    0
+  );
+  await waitUntil(
+    () => {
+      panes.forEach((pane) => {
+        if (!pane.firstPictureAt && pane.firstRenderAt) {
+          const quick = quickLook(pane.viewport);
+
+          if (quick) {
+            pane.firstPictureAt = performance.now();
+          }
+        }
+      });
+      setStage('first picture', `${imagesLoaded} of ${totalImages} images`);
+      return panes.every((pane) => pane.firstPictureAt);
+    },
+    FIRST_PICTURE_LIMIT_MS,
+    200
+  );
+  const firstRenders = panes.map((pane) => pane.firstRenderAt);
+  const firstPictures = panes.map((pane) => pane.firstPictureAt);
+
+  timings.firstRenderMs = firstRenders.every(Boolean)
+    ? round(Math.max(...firstRenders) - mountStarted)
+    : undefined;
+  timings.firstPictureMs = firstPictures.every(Boolean)
+    ? round(Math.max(...firstPictures) - mountStarted)
+    : undefined;
+
+  setStage('loading');
+  await waitUntil(
+    () => {
+      setStage('loading', `${imagesLoaded} of ${totalImages} images`);
+      return volumes.every((volume) => loadedVolumes.has(volume.volumeId));
+    },
+    Math.max(0, spec.timeoutMs - (performance.now() - mountStarted) - 30000),
+    250
+  );
+  timings.loadedMs = volumes.every((volume) =>
+    loadedVolumes.has(volume.volumeId)
+  )
+    ? round(
+        Math.max(
+          ...volumes.map((volume) => loadedVolumes.get(volume.volumeId))
+        ) - mountStarted
+      )
+    : undefined;
+  timings.imagesLoaded = imagesLoaded;
+
+  // The labels are written after the first picture, so that writing them
+  // does not count as drawing time; the threshold needs the loaded PET.
+  if (spec.labelmap) {
+    setStage('labelmap');
+    time = performance.now();
+
+    if (spec.labelmap.kind === 'ellipsoid') {
+      await fillEllipsoid();
+    } else {
+      await fillPetThreshold(spec.labelmap.series);
+    }
+
+    timings.labelmapMs = round(performance.now() - time);
+  }
+
+  // Read after the CT loaded, so that its frames are not decoded while the
+  // CT's are and the import does not count as drawing time.
+  if (spec.dicomSeg) {
+    setStage('DICOM SEG');
+    time = performance.now();
+    const seg = await loadDicomSeg(
+      spec.dicomSeg,
+      imageIds.get(spec.dicomSeg.series),
+      SEGMENTATION_ID,
+      DICOM_SEG_VOLUME_ID
+    );
+
+    timings.dicomSegMs = round(performance.now() - time);
+    result.segPlaces = {
+      passed: false,
+      right: 0,
+      total: 0,
+      slices: [],
+      frames: seg.frames,
+      segments: seg.segments,
+      importMs: timings.dicomSegMs,
+    };
+  }
+
+  setStage('settle');
+  renderingEngine.render();
+  // A pane with nothing new to draw sends no render, so the wait is short.
+  await Promise.all(
+    panes.map(({ viewport }) => waitForRender(viewport.element, 1500))
+  );
+  await nextFrame();
+  await nextFrame();
+
+  setStage('check');
+  time = performance.now();
+  const references = new Map(
+    panes.map((pane) => [pane.spec.id, referenceOf(pane, spec)])
+  );
+  const paneResults = new Map<string, PaneResult>();
+
+  panes.forEach((pane) => {
+    const check = checkPicture(references.get(pane.spec.id));
+
+    paneResults.set(pane.spec.id, {
+      id: pane.spec.id,
+      label: pane.spec.label,
+      firstRenderMs: round(
+        pane.firstRenderAt && pane.firstRenderAt - mountStarted
+      ),
+      renderPlan: plain(pane.viewport.getRenderPlan()),
+      check,
+      fidelity: fidelityOf(pane.viewport),
+      passed: check.verdict === 'match',
+    });
+  });
+  timings.checkMs = round(performance.now() - time);
+  timings.readyMs = round(performance.now() - mountStarted);
+  // For a script that tests the check itself: it can spoil a canvas on
+  // purpose and ask for a new verdict.
+  (
+    window as unknown as {
+      renderingCheckProbe: (paneId: string) => PictureCheck;
+    }
+  ).renderingCheckProbe = (paneId) =>
+    checkPicture(references.get(paneId), false);
+  result.panes = [...paneResults.values()];
+  result.memory = { afterLoad: memoryOf() };
+
+  const byId = (id?: string) => panes.find((pane) => pane.spec.id === id);
+
+  // On the axial pane, which the scroll then starts from where it was.
+  if (spec.dicomSeg) {
+    setStage('SEG places');
+    const axial = panes.find((pane) => pane.spec.orientation === 'axial');
+    const places = await checkSegPlaces(
+      axial.viewport,
+      spec.dicomSeg,
+      cache.getVolume(DICOM_SEG_VOLUME_ID),
+      () => drawAndWait(axial.viewport)
+    );
+
+    result.segPlaces = { ...result.segPlaces, ...places };
+  }
+
+  const longFrames = watchLongFrames();
+  const scrollPane = byId(spec.scrollPane);
+
+  if (scrollPane) {
+    setStage('scroll');
+    // Half the steps forward and half back: the pane ends on the slice that
+    // was checked, which the user then compares.
+    result.interactions.scroll = await timeSteps(
+      scrollPane,
+      SCROLL_STEPS,
+      (index) => scrollPane.viewport.scroll(index < SCROLL_STEPS / 2 ? 1 : -1)
+    );
+  }
+
+  const reformatPane = byId(spec.reformatPane);
+
+  if (reformatPane) {
+    setStage('reformat');
+    result.interactions.reformat = await turnPane(
+      reformatPane,
+      REFORMAT_STEPS,
+      REFORMAT_DEGREES
+    );
+    await nextFrame();
+    const oblique = checkPicture(references.get(reformatPane.spec.id));
+    const entry = paneResults.get(reformatPane.spec.id);
+    entry.obliqueCheck = oblique;
+    entry.passed = entry.passed && oblique.verdict === 'match';
+    reformatPane.viewport.resetViewState();
+    reformatPane.viewport.render();
+  }
+
+  const rotatePane = byId(spec.rotatePane);
+
+  if (rotatePane) {
+    setStage('rotate MIP');
+    result.interactions.rotate = await turnPane(
+      rotatePane,
+      ROTATE_STEPS,
+      ROTATE_DEGREES
+    );
+    rotatePane.viewport.resetViewState();
+    rotatePane.viewport.render();
+  }
+
+  result.interactions.longFrames = longFrames.stop();
+  result.memory.afterInteractions = memoryOf();
+  // The record can lag a draw: the state at the end is the settled one.
+  panes.forEach((pane) => {
+    paneResults.get(pane.spec.id).fidelityAtEnd = fidelityOf(pane.viewport);
+  });
+  result.panes = [...paneResults.values()];
+  decideStatus(result);
+
+  listeners.forEach(([name, handler]) =>
+    eventTarget.removeEventListener(name, handler)
+  );
+  eventTarget.removeEventListener(Enums.Events.IMAGE_LOADED, onImageLoaded);
+  eventTarget.removeEventListener(
+    Enums.Events.IMAGE_VOLUME_LOADING_COMPLETED,
+    onVolumeLoaded
+  );
+}
+
+/** The viewport's own record of a reduced, lossy or incomplete picture. */
+function fidelityOf(viewport: PlanarViewport): PaneResult['fidelity'] {
+  if (!viewport.canReportFidelity()) {
+    return undefined;
+  }
+
+  const state = viewport.getFidelityState();
+
+  return {
+    shownState: state.shownState,
+    lossy: state.lossy,
+    cause: state.cause,
+    magnitude: state.magnitude && [...state.magnitude],
+    issues: state.issues?.map((issue) => issue.code),
+  };
+}
+
+/** A pane shows a picture: its canvas is neither one colour nor flat. */
+function quickLook(viewport: PlanarViewport): boolean {
+  const canvas = viewport.getCanvas();
+
+  if (!canvas?.width || !canvas.height) {
+    return false;
+  }
+
+  const small = document.createElement('canvas');
+  small.width = 64;
+  small.height = 64;
+  const context = small.getContext('2d', { willReadFrequently: true });
+  context.drawImage(canvas, 0, 0, 64, 64);
+  const pixels = context.getImageData(0, 0, 64, 64).data;
+  let sum = 0;
+  let sumSquares = 0;
+
+  for (let i = 0; i < pixels.length; i += 4) {
+    const luma = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
+    sum += luma;
+    sumSquares += luma * luma;
+  }
+
+  const count = pixels.length / 4;
+  const mean = sum / count;
+
+  return Math.sqrt(Math.max(0, sumSquares / count - mean * mean)) > 4;
+}
+
+function referenceOf(pane: LivePane, spec: ScenarioSpec): PaneReference {
+  const { layers, mip } = pane.spec;
+  const labelmapId = spec.dicomSeg ? DICOM_SEG_VOLUME_ID : SEGMENTATION_ID;
+
+  return {
+    viewport: pane.viewport,
+    layers: layers.map(({ series, look }) => referenceLayer(series, look)),
+    mipSlabThickness: mip ? diagonalOf(layers[0].series) : undefined,
+    labelmap:
+      spec.labelmap || spec.dicomSeg ? cache.getVolume(labelmapId) : undefined,
+    background: layers.every((layer) => layer.look === 'pet')
+      ? [1, 1, 1]
+      : [0, 0, 0],
+  };
+}
+
+/** Draws a pane and waits until its picture is on the canvas. */
+async function drawAndWait(viewport: PlanarViewport): Promise<void> {
+  const rendered = waitForRender(viewport.element, RENDER_WAIT_MS);
+
+  viewport.render();
+  await rendered;
+  await nextFrame();
+  await nextFrame();
+}
+
+/** Times steps of one pane: each from the call to the next render. */
+async function timeSteps(
+  pane: LivePane,
+  count: number,
+  step: (index: number) => unknown
+): Promise<StepStats> {
+  const times: number[] = [];
+  let noRender = 0;
+
+  for (let index = 0; index < count; index++) {
+    const started = performance.now();
+    const rendered = waitForRender(pane.viewport.element, RENDER_WAIT_MS);
+
+    await step(index);
+
+    if (!(await rendered)) {
+      noRender++;
+    }
+
+    times.push(performance.now() - started);
+  }
+
+  return stepStats(times, noRender);
+}
+
+/** Turns the plane of a pane about its up direction, in steps. */
+function turnPane(
+  pane: LivePane,
+  steps: number,
+  degreesPerStep: number
+): Promise<StepStats> {
+  const camera = pane.viewport.getResolvedView()?.toICamera();
+  const normal = camera.viewPlaneNormal as Types.Point3;
+  const up = camera.viewUp as Types.Point3;
+
+  return timeSteps(pane, steps, (index) =>
+    pane.viewport.setViewState({
+      orientation: {
+        viewPlaneNormal: rotate(normal, up, (index + 1) * degreesPerStep),
+        viewUp: up,
+      },
+    })
+  );
+}
+
+/** Counts frames longer than 50 ms until stopped. */
+function watchLongFrames(): { stop: () => number } {
+  let running = true;
+  let last = performance.now();
+  let count = 0;
+  const tick = (now: number) => {
+    if (now - last > 50) {
+      count++;
+    }
+
+    last = now;
+
+    if (running) {
+      requestAnimationFrame(tick);
+    }
+  };
+
+  requestAnimationFrame(tick);
+
+  return {
+    stop: () => {
+      running = false;
+      return count;
+    },
+  };
+}
+
+function addLabelmap(series: SeriesKey): void {
+  volumeLoader.createAndCacheDerivedLabelmapVolume(volumeIdOf(series), {
+    volumeId: SEGMENTATION_ID,
+  });
+  segmentation.addSegmentations([
+    {
+      segmentationId: SEGMENTATION_ID,
+      segments: {
+        1: { label: 'Inner' },
+        2: { label: 'Ring' },
+      },
+      representation: {
+        type: toolsEnums.SegmentationRepresentations.Labelmap,
+        data: { volumeId: SEGMENTATION_ID },
+      },
+    },
+  ]);
+}
+
+/**
+ * Two segments in the middle of the volume: an ellipsoid over a quarter of
+ * each axis, and a shell round it out to half of each axis.
+ */
+async function fillEllipsoid(): Promise<void> {
+  const shell =
+    (inner: number, outer: number) =>
+    ({ mask, dimensions }: { mask: Uint8Array; dimensions: Types.Point3 }) => {
+      const [nx, ny, nz] = dimensions;
+
+      for (let k = 0; k < nz; k++) {
+        for (let j = 0; j < ny; j++) {
+          for (let i = 0; i < nx; i++) {
+            const radius = Math.hypot(
+              (i - nx / 2) / (nx / 2),
+              (j - ny / 2) / (ny / 2),
+              (k - nz / 2) / (nz / 2)
+            );
+            mask[i + nx * (j + ny * k)] =
+              radius >= inner && radius < outer ? 1 : 0;
+          }
+        }
+      }
+
+      return mask;
+    };
+
+  await segmentation.editSegmentMask(
+    { segmentationId: SEGMENTATION_ID, segmentIndex: 1 },
+    shell(0, 0.25)
+  );
+  await segmentation.editSegmentMask(
+    { segmentationId: SEGMENTATION_ID, segmentIndex: 2 },
+    shell(0.25, 0.5)
+  );
+}
+
+/** The usual total tumour volume threshold: every voxel of SUV 2.5 or more. */
+async function fillPetThreshold(series: SeriesKey): Promise<void> {
+  const pet = cache.getVolume(volumeIdOf(series));
+  const voxels = pet.voxelManager as Types.IVoxelManager<number>;
+
+  await segmentation.editSegmentMask(
+    { segmentationId: SEGMENTATION_ID, segmentIndex: 1 },
+    ({ mask }) => {
+      for (let index = 0; index < mask.length; index++) {
+        mask[index] = Number(voxels.getAtIndex(index)) >= 2.5 ? 1 : 0;
+      }
+
+      return mask;
+    }
+  );
+}
+
+/**
+ * Sets the status of a scenario from the checks of its panes, the places of
+ * its DICOM SEG and its events.
+ */
+function decideStatus(result: ScenarioResult): void {
+  const { panes, events, segPlaces } = result;
+  const failing = panes.filter((pane) => !pane.passed);
+  const wrongPlaces = segPlaces?.slices.flatMap((slice) =>
+    slice.places
+      .filter((place) => !place.passed)
+      .map((place) => `${place.label} on the ${slice.through} slice`)
+  );
+  const describe = (pane: PaneResult) => {
+    const check =
+      pane.obliqueCheck && pane.obliqueCheck.verdict !== 'match'
+        ? pane.obliqueCheck
+        : pane.check;
+    const what = pane.obliqueCheck === check ? 'after the oblique turn, ' : '';
+    const score =
+      check?.correlation === undefined
+        ? ''
+        : `, correlation ${check.correlation}`;
+
+    return `${pane.label} (${what}${check?.verdict ?? 'no check'}${score})`;
+  };
+
+  if (!panes.length) {
+    result.status = 'failed';
+    result.reason = 'No pane was created.';
+  } else if (
+    !failing.length &&
+    !wrongPlaces?.length &&
+    !events.contextLost &&
+    !events.renderPathErrors.length
+  ) {
+    result.status = 'rendered';
+  } else if (failing.length < panes.length) {
+    result.status = 'partial';
+  } else {
+    result.status = 'failed';
+  }
+
+  const problems = [
+    failing.length &&
+      `${failing.length} of ${panes.length} panes did not match the expected picture: ${failing.map(describe).join('; ')}.`,
+    wrongPlaces?.length &&
+      `At ${wrongPlaces.length} of ${segPlaces.total} places the import or the drawing of the DICOM SEG differs from the file: ${wrongPlaces.join('; ')}.`,
+    events.contextLost &&
+      `The WebGL context was lost ${events.contextLost} times.`,
+    events.renderPathErrors.length &&
+      `A render path failed: ${events.renderPathErrors[0]}.`,
+    events.imageLoadFailures &&
+      `${events.imageLoadFailures} images failed to load.`,
+  ].filter(Boolean);
+
+  if (problems.length) {
+    result.reason = problems.join(' ');
+  }
+}
+
+/** What the browser says about the DICOMweb requests of this page. */
+function networkOf(): ScenarioResult['network'] {
+  const entries = performance
+    .getEntriesByType('resource')
+    .filter((entry) =>
+      entry.name.startsWith(WADO_RS_ROOT)
+    ) as PerformanceResourceTiming[];
+
+  return {
+    requests: entries.length,
+    // Zero when the server sends no Timing-Allow-Origin: sizes are hidden then.
+    transferredMB: Number(
+      (
+        entries.reduce((sum, entry) => sum + entry.transferSize, 0) / 1e6
+      ).toFixed(1)
+    ),
+    bodyMB: Number(
+      (
+        entries.reduce((sum, entry) => sum + entry.encodedBodySize, 0) / 1e6
+      ).toFixed(1)
+    ),
+    fromCache: entries.filter(
+      (entry) => entry.transferSize === 0 && entry.encodedBodySize > 0
+    ).length,
+  };
+}
+
+type MemoryPerformance = Performance & {
+  memory?: {
+    usedJSHeapSize: number;
+    totalJSHeapSize: number;
+    jsHeapSizeLimit: number;
+  };
+  measureUserAgentSpecificMemory?: () => Promise<{ bytes: number }>;
+};
+
+/** The memory that the page can read at once. */
+function memoryOf(): Record<string, unknown> {
+  const perf = performance as MemoryPerformance;
+
+  return {
+    gpuLedgerBytes: getGpuMemoryTotal(),
+    gpuByKind: getGpuMemoryByKind(),
+    cacheBytes: cache.getCacheSize(),
+    jsHeapUsedBytes: perf.memory?.usedJSHeapSize,
+    jsHeapLimitBytes: perf.memory?.jsHeapSizeLimit,
+  };
+}
+
+/**
+ * The memory of the whole page, from Chromium on a cross-origin isolated
+ * page (the docs site is one). It answers after a garbage collection, which
+ * can take many seconds, so it runs while the user answers and is added to
+ * the stored result when it comes.
+ */
+function addPageMemoryLater(runId: string, scenarioId: string): void {
+  const perf = performance as MemoryPerformance;
+
+  if (!perf.measureUserAgentSpecificMemory || !window.crossOriginIsolated) {
+    return;
+  }
+
+  perf
+    .measureUserAgentSpecificMemory()
+    .then(({ bytes }) => {
+      const stored = loadResult(runId, scenarioId);
+
+      if (stored) {
+        stored.memory = { ...stored.memory, pageBytes: bytes };
+        saveResult(stored);
+        post({ type: 'result', runId, scenarioId });
+      }
+    })
+    .catch(() => undefined);
+}
+
+/** Shows what the page decided and asks the user what they saw. */
+function showAnswerPanel(
+  panel: HTMLElement,
+  result: ScenarioResult,
+  done: (answer?: UserAnswer) => void
+): void {
+  panel.replaceChildren();
+
+  const verdict = document.createElement('p');
+  verdict.className = `rc-verdict rc-${result.status}`;
+  verdict.textContent = `${statusWords(result.status)}${result.reason ? `: ${result.reason}` : '.'}`;
+  panel.appendChild(verdict);
+
+  if (result.panes.length) {
+    const pairs = document.createElement('div');
+    pairs.className = 'rc-pairs';
+
+    result.panes.forEach((pane) => {
+      const figure = document.createElement('figure');
+      const caption = document.createElement('figcaption');
+      const shown = document.createElement('img');
+      const expected = document.createElement('img');
+
+      shown.src = pane.check?.thumbnail ?? '';
+      shown.alt = `${pane.label} as drawn`;
+      expected.src = pane.check?.expected ?? '';
+      expected.alt = `${pane.label} as expected`;
+      caption.textContent = `${pane.label}: ${pane.check?.verdict ?? 'no check'}${
+        pane.check?.correlation === undefined
+          ? ''
+          : ` (${pane.check.correlation})`
+      }. Left: drawn. Right: expected.`;
+      figure.append(shown, expected, caption);
+      pairs.appendChild(figure);
+    });
+    panel.appendChild(pairs);
+  }
+
+  const question = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  const comment = document.createElement('textarea');
+  const buttons = document.createElement('div');
+
+  legend.textContent =
+    'Did every pane above show an image like its expected picture?';
+  comment.placeholder =
+    'Optional: what did you see? For example "the sagittal pane stayed black".';
+  comment.rows = 2;
+  comment.id = 'rc-comment';
+  buttons.className = 'rc-buttons';
+
+  const answers: Array<[UserAnswer['saw'], string]> = [
+    ['yes', 'Yes, all of them'],
+    ['partly', 'Some of them'],
+    ['no', 'No'],
+  ];
+
+  answers.forEach(([saw, text]) => {
+    const button = document.createElement('button');
+    button.textContent = text;
+    button.dataset.answer = saw;
+    button.onclick = () =>
+      done({
+        saw,
+        comment: comment.value.trim(),
+        at: new Date().toISOString(),
+      });
+    buttons.appendChild(button);
+  });
+
+  const skip = document.createElement('button');
+  skip.textContent = 'Skip the question';
+  skip.className = 'rc-secondary';
+  skip.onclick = () => done();
+  buttons.appendChild(skip);
+  question.append(legend, comment, buttons);
+  panel.appendChild(question);
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+export function statusWords(status: string): string {
+  return (
+    {
+      rendered: 'Rendered',
+      partial: 'Partly rendered',
+      failed: 'Did not render',
+      stopped: 'The tab stopped',
+      skipped: 'Skipped',
+    }[status] ?? status
+  );
+}
+
+/** Opens the next scenario of the queue in this tab, or ends the run. */
+async function goNext(
+  params: RunParams,
+  spec: ScenarioSpec,
+  replaceNow: boolean
+): Promise<void> {
+  const [next, ...rest] = params.queue;
+
+  if (!replaceNow) {
+    await sleep(100);
+  }
+
+  if (next) {
+    location.replace(
+      scenarioUrl(next, {
+        runId: params.runId,
+        queue: rest,
+        auto: params.auto,
+        cpu: params.cpu,
+        texture3d: params.texture3d,
+        returnToList: params.returnToList,
+      })
+    );
+    return;
+  }
+
+  if (params.returnToList) {
+    location.replace(listUrl(params.runId, params));
+    return;
+  }
+
+  const panel = document.getElementById('rc-panel') ?? document.body;
+  const end = document.createElement('p');
+  const back = document.createElement('button');
+
+  end.className = 'rc-verdict';
+  end.textContent = `That was the last test (${spec.title}). The results are on the check page.`;
+  back.textContent = 'Close this tab';
+  back.onclick = () => {
+    window.close();
+    // A tab that the user opened cannot close itself: show the list here.
+    setTimeout(() => location.replace(listUrl(params.runId, params)), 300);
+  };
+  panel.replaceChildren(end, back);
+}

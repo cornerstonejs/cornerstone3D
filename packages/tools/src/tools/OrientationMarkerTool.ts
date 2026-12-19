@@ -11,11 +11,23 @@ import {
   Enums,
   eventTarget,
   getEnabledElementByIds,
+  getEnabledElementByViewportId,
   getRenderingEngines,
+  utilities as cornerstoneUtilities,
+  type RenderPlanChangedEventDetail,
+  type Types,
 } from '@cornerstonejs/core';
 import { filterViewportsWithToolEnabled } from '../utilities/viewportFilters';
+import { drawsOnCpu } from '../utilities/viewport/getRenderPlanLayer';
 import { getToolGroup } from '../store/ToolGroupManager';
 import { Events } from '../enums';
+
+const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
+  'tools.OrientationMarkerTool'
+);
+
+/** The viewports that the tool warned of, once each, for drawing on the CPU. */
+const warnedOfCpu = new WeakSet<Types.IViewport>();
 
 enum OverlayMarkerType {
   ANNOTATED_CUBE = 1,
@@ -61,7 +73,9 @@ type OverlayConfiguration = {
 
 /**
  * The OrientationMarker is a tool that includes an orientation marker in viewports
- * when activated
+ * when activated. A viewport that draws on the CPU, which draws no widget,
+ * shows no marker: the tool makes no WebGL context for one, and adds the
+ * marker when the viewport draws with WebGL.
  */
 class OrientationMarkerTool extends BaseTool {
   static toolName;
@@ -72,6 +86,13 @@ class OrientationMarkerTool extends BaseTool {
   updatingOrientationMarker;
   polyDataURL;
   _resizeObservers = new Map();
+  _toolGroupViewportAddedListener: EventListener = null;
+  /**
+   * The ids of the viewports of the tool group that show no marker because
+   * they draw on the CPU. One that draws with WebGL again gets the marker
+   * (`onRenderPlanChanged`).
+   */
+  private viewportsOnCpu = new Set<string>();
 
   static OVERLAY_MARKER_TYPES = OverlayMarkerType;
 
@@ -160,33 +181,109 @@ class OrientationMarkerTool extends BaseTool {
     orientationWidget.updateViewport();
   };
 
+  /**
+   * Builds the markers again when a viewport shows another source display
+   * set. An overlay that comes or goes, such as a labelmap, keeps them.
+   */
+  _onDisplaySetsChanged = (
+    evt: Types.EventTypes.DisplaySetsChangedEvent
+  ): void => {
+    if (!evt.detail.sourceChanged) {
+      return;
+    }
+
+    this.initViewports();
+  };
+
+  /**
+   * Removes the listeners and the resize observers of the viewports that the
+   * tool subscribed to, and its listener of the viewports added to a tool
+   * group. It finds the viewports by their observers and not by the tool
+   * group, which may be destroyed.
+   */
   _unsubscribeToViewportNewVolumeSet() {
-    const unsubscribe = () => {
-      const viewportsInfo = this._getViewportsInfo();
-      viewportsInfo.forEach(({ viewportId, renderingEngineId }) => {
-        const { viewport } = getEnabledElementByIds(
-          viewportId,
-          renderingEngineId
-        );
-        const { element } = viewport;
-
-        element.removeEventListener(
-          Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-          this.initViewports.bind(this)
-        );
-
-        const resizeObserver = this._resizeObservers.get(viewportId);
-        resizeObserver.unobserve(element);
-      });
-    };
-
-    eventTarget.removeEventListener(Events.TOOLGROUP_VIEWPORT_ADDED, (evt) => {
-      if (evt.detail.toolGroupId !== this.toolGroupId) {
-        return;
-      }
-      unsubscribe();
-      this.initViewports();
+    this._resizeObservers.forEach((resizeObserver, viewportId) => {
+      resizeObserver.disconnect();
+      getEnabledElementByViewportId(
+        viewportId
+      )?.viewport.element.removeEventListener(
+        Enums.Events.DISPLAY_SETS_CHANGED,
+        this._onDisplaySetsChanged as EventListener
+      );
     });
+    this._resizeObservers.clear();
+
+    eventTarget.removeEventListener(
+      Events.TOOLGROUP_VIEWPORT_ADDED,
+      this._toolGroupViewportAddedListener
+    );
+    this._toolGroupViewportAddedListener = null;
+    eventTarget.removeEventListener(
+      Enums.Events.RENDER_PLAN_CHANGED,
+      this.onRenderPlanChanged
+    );
+    this.viewportsOnCpu.clear();
+  }
+
+  /**
+   * Takes the marker off a viewport of the tool group that now draws on the
+   * CPU, which draws no widget, and adds it again once the viewport draws
+   * with WebGL. A viewport switches with `setRenderBackend`, the
+   * `renderBackend` of a display set, or a lost WebGL context.
+   */
+  private onRenderPlanChanged = (
+    evt: CustomEvent<RenderPlanChangedEventDetail>
+  ): void => {
+    const { viewportId, renderingEngineId } = evt.detail;
+    const viewportsInfo = getToolGroup(this.toolGroupId)?.viewportsInfo ?? [];
+    const inToolGroup = viewportsInfo.some(
+      (info) =>
+        info.viewportId === viewportId &&
+        info.renderingEngineId === renderingEngineId
+    );
+    const viewport =
+      inToolGroup &&
+      getEnabledElementByIds(viewportId, renderingEngineId)?.viewport;
+
+    if (!viewport) {
+      return;
+    }
+
+    if (drawsOnCpu(viewport)) {
+      if (this.orientationMarkers[viewportId]) {
+        this.removeMarker(viewportId);
+        this.viewportsOnCpu.add(viewportId);
+      }
+
+      return;
+    }
+
+    if (this.viewportsOnCpu.delete(viewportId)) {
+      this.initViewports();
+    }
+  };
+
+  /** Takes the marker off one viewport: its widget and its actor. */
+  private removeMarker(viewportId: string): void {
+    const { actor, orientationWidget } =
+      this.orientationMarkers[viewportId] ?? {};
+
+    orientationWidget?.setEnabled(false);
+    orientationWidget?.delete();
+    actor?.delete();
+    delete this.orientationMarkers[viewportId];
+  }
+
+  /** Warns once for each viewport that it shows no marker on the CPU. */
+  private warnOfCpu(viewport: Types.IViewport): void {
+    if (warnedOfCpu.has(viewport)) {
+      return;
+    }
+
+    warnedOfCpu.add(viewport);
+    cs3dLogger.warn(
+      `OrientationMarkerTool: viewport ${viewport.id} draws on the CPU, which does not draw the orientation marker. The tool adds it when the viewport draws with WebGL.`
+    );
   }
 
   _subscribeToViewportEvents() {
@@ -201,8 +298,8 @@ class OrientationMarkerTool extends BaseTool {
         this.initViewports();
 
         element.addEventListener(
-          Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-          this.initViewports.bind(this)
+          Enums.Events.DISPLAY_SETS_CHANGED,
+          this._onDisplaySetsChanged as EventListener
         );
 
         const resizeObserver = new ResizeObserver(() => {
@@ -223,20 +320,41 @@ class OrientationMarkerTool extends BaseTool {
 
         resizeObserver.observe(element);
 
+        this._resizeObservers.get(viewportId)?.disconnect();
         this._resizeObservers.set(viewportId, resizeObserver);
       });
     };
 
     subscribeToElementResize();
 
-    eventTarget.addEventListener(Events.TOOLGROUP_VIEWPORT_ADDED, (evt) => {
+    eventTarget.removeEventListener(
+      Events.TOOLGROUP_VIEWPORT_ADDED,
+      this._toolGroupViewportAddedListener
+    );
+    this._toolGroupViewportAddedListener = ((evt: CustomEvent) => {
+      const toolInstances =
+        getToolGroup(this.toolGroupId)?.getToolInstances() ?? {};
+
+      if (!Object.values(toolInstances).includes(this)) {
+        this._unsubscribeToViewportNewVolumeSet();
+        return;
+      }
+
       if (evt.detail.toolGroupId !== this.toolGroupId) {
         return;
       }
 
       subscribeToElementResize();
       this.initViewports();
-    });
+    }) as EventListener;
+    eventTarget.addEventListener(
+      Events.TOOLGROUP_VIEWPORT_ADDED,
+      this._toolGroupViewportAddedListener
+    );
+    eventTarget.addEventListener(
+      Enums.Events.RENDER_PLAN_CHANGED,
+      this.onRenderPlanChanged
+    );
   }
 
   private cleanUpData() {
@@ -274,26 +392,64 @@ class OrientationMarkerTool extends BaseTool {
       return;
     }
 
+    const viewportsInfo = getToolGroup(this.toolGroupId)?.viewportsInfo ?? [];
     let viewports = renderingEngine.getViewports();
-    viewports = filterViewportsWithToolEnabled(viewports, this.getToolName());
+    viewports = filterViewportsWithToolEnabled(
+      viewports,
+      this.getToolName()
+    ).filter((viewport) =>
+      viewportsInfo.some(
+        ({ viewportId, renderingEngineId }) =>
+          viewportId === viewport.id &&
+          renderingEngineId === viewport.renderingEngineId
+      )
+    );
 
     viewports.forEach((viewport) => {
-      // The orientation marker relies on the legacy VTK offscreen-render pipeline
-      // (getWidget/addWidget/getRenderer/getOffscreenMultiRenderWindow), defined
-      // only on the legacy base Viewport. Native "next" viewports (GenericViewport
-      // family, e.g. PlanarViewport) do not implement getWidget, so skip them
-      // instead of crashing. This is the single choke point - addAxisActorInViewport
-      // is never reached for them, and resize()/cleanUpData() already self-guard.
-      if (typeof viewport.getWidget !== 'function') {
+      // The orientation marker relies on the VTK offscreen-render pipeline
+      // (addWidget/getRenderer/getOffscreenMultiRenderWindow). The next planar
+      // and 3D viewports have it; a next viewport without a vtk.js renderer
+      // (video, whole slide, ECG) is skipped instead of crashing.
+      // This is the single choke point - addAxisActorInViewport is never
+      // reached for them, and resize()/cleanUpData() already self-guard.
+      if (
+        typeof (viewport as { addWidget?: unknown }).addWidget !== 'function' ||
+        typeof (viewport as { getRenderer?: unknown }).getRenderer !==
+          'function'
+      ) {
         return;
       }
 
-      const widget = viewport.getWidget(this.getToolName());
-      // testing if widget has been deleted
-      if (!widget || widget.isDeleted()) {
+      // The CPU path draws no widget, and the render window of a viewport
+      // that draws on the CPU would make a WebGL context for nothing.
+      if (drawsOnCpu(viewport)) {
+        this.viewportsOnCpu.add(viewport.id);
+        this.warnOfCpu(viewport);
+        return;
+      }
+
+      if (!this.hasOrientationMarker(viewport)) {
         this.addAxisActorInViewport(viewport);
       }
     });
+  }
+
+  /**
+   * Whether the tool has a live orientation marker for this viewport. The
+   * tool keeps its markers by viewport id, so the marker of a viewport that
+   * was disabled does not count for a viewport that is enabled again under
+   * the same id: its widget has the renderer of the disabled viewport.
+   */
+  private hasOrientationMarker(
+    viewport: Types.IViewport & { getRenderer?: () => unknown }
+  ): boolean {
+    const widget = this.orientationMarkers[viewport.id]?.orientationWidget;
+
+    return Boolean(
+      widget &&
+        !widget.isDeleted() &&
+        widget.getParentRenderer() === viewport.getRenderer?.()
+    );
   }
 
   async addAxisActorInViewport(viewport) {
@@ -320,6 +476,16 @@ class OrientationMarkerTool extends BaseTool {
         actor = vtkAxesActor.newInstance();
       } else if (type === 3) {
         actor = await this.createCustomActor();
+      }
+
+      // The viewport can draw on the CPU here, also after the load of a
+      // custom actor; its render window would make a WebGL context.
+      if (drawsOnCpu(viewport)) {
+        actor?.delete();
+        this.removeMarker(viewportId);
+        this.viewportsOnCpu.add(viewportId);
+        this.updatingOrientationMarker[viewportId] = false;
+        return;
       }
 
       const renderer = viewport.getRenderer();

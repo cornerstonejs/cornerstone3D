@@ -2,9 +2,10 @@ import {
   Enums,
   RenderingEngine,
   imageLoader,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   createImageIdsAndCacheMetaData,
@@ -15,7 +16,12 @@ import {
   getLocalUrl,
   addSegmentIndexDropdown,
 } from '../../../../utils/demo/helpers';
-import { ONNXSegmentationController } from '@cornerstonejs/ai';
+import {
+  ONNXSegmentationController,
+  MarkerIncludeTool,
+  MarkerExcludeTool,
+  BoxPromptTool,
+} from '@cornerstonejs/ai';
 
 const { ViewportType, OrientationAxis } = Enums;
 const { MouseBindings, SegmentationRepresentations, Events, KeyboardBindings } =
@@ -24,7 +30,7 @@ const { segmentation } = cornerstoneTools;
 
 setTitleAndDescription(
   'Basic Single-Viewport AI Segmentation',
-  'This example demonstrates a simplified setup of a single viewport that can switch between stack and sagittal views. It includes minimal AI segmentation tools (MarkerInclude, MarkerExclude, BoxPrompt) and basic navigation tools (Pan, Zoom, Stack Scroll). Logging is also retained to show decoding and inference times.  Use ctrl+click to MarkerExclude'
+  'This example demonstrates a simplified setup of a single viewport on the acquisition plane. It includes minimal AI segmentation tools (MarkerInclude, MarkerExclude, BoxPrompt) and basic navigation tools (Pan, Zoom, Stack Scroll). Logging is also retained to show decoding and inference times.  Use ctrl+click to MarkerExclude'
 );
 
 // Logging elements and function
@@ -75,11 +81,13 @@ ai.enabled = true;
 const toolGroupId = 'DEFAULT_TOOLGROUP_ID';
 const renderingEngineId = 'myRenderingEngine';
 const volumeId = 'volumeId';
+const stackDisplaySetId = 'SAMClientSide:stack';
+const volumeDisplaySetId = 'SAMClientSide:volume';
 
-let renderingEngine;
+let renderingEngine: RenderingEngine;
 let viewport;
 let activeViewport;
-const currentViewportType = ViewportType.STACK;
+const currentViewportMode = 'stack' as 'stack' | 'volume';
 
 // Tools to include: MarkerInclude, MarkerExclude, BoxPrompt, plus pan/zoom/scroll
 const MarkerIncludeToolName = ONNXSegmentationController.MarkerInclude;
@@ -90,8 +98,9 @@ const BoxPromptToolName = ONNXSegmentationController.BoxPrompt;
 cornerstoneTools.addTool(cornerstoneTools.PanTool);
 cornerstoneTools.addTool(cornerstoneTools.ZoomTool);
 cornerstoneTools.addTool(cornerstoneTools.StackScrollTool);
-cornerstoneTools.addTool(cornerstoneTools.ProbeTool); // Needed as a base for MarkerInclude/Exclude
-cornerstoneTools.addTool(cornerstoneTools.RectangleROITool); // Base for BoxPrompt
+for (const Tool of [MarkerIncludeTool, MarkerExcludeTool, BoxPromptTool]) {
+  cornerstoneTools.addTool(Tool);
+}
 
 // Create a tool group and add the needed tools
 const toolGroup =
@@ -101,13 +110,9 @@ toolGroup.addTool(cornerstoneTools.ZoomTool.toolName);
 toolGroup.addTool(cornerstoneTools.StackScrollTool.toolName);
 toolGroup.addTool(cornerstoneTools.PanTool.toolName);
 // MarkerInclude - a probe variant
-toolGroup.addToolInstance(
-  MarkerIncludeToolName,
-  cornerstoneTools.ProbeTool.toolName,
-  {
-    getTextLines: () => null,
-  }
-);
+toolGroup.addTool(MarkerIncludeToolName, {
+  getTextLines: () => null,
+});
 toolGroup.setToolActive(MarkerIncludeToolName, {
   bindings: [
     { mouseButton: MouseBindings.Primary },
@@ -116,40 +121,30 @@ toolGroup.setToolActive(MarkerIncludeToolName, {
 });
 
 // MarkerExclude - a probe variant with right-click
-toolGroup.addToolInstance(
-  MarkerExcludeToolName,
-  cornerstoneTools.ProbeTool.toolName,
-  {
-    getTextLines: () => null,
-  }
-);
+toolGroup.addTool(MarkerExcludeToolName, {
+  getTextLines: () => null,
+});
 toolGroup.setToolActive(MarkerExcludeToolName, {
   bindings: [
     { mouseButton: MouseBindings.Primary, modifierKey: KeyboardBindings.Ctrl },
   ],
 });
 
-cornerstoneTools.annotation.config.style.setToolGroupToolStyles(toolGroupId, {
-  [MarkerIncludeToolName]: {
-    color: 'rgb(0, 255, 0)', // Green
-    colorHighlighted: 'rgb(0, 255, 0)',
-    colorSelected: 'rgb(0, 255, 0)',
-  },
-  [MarkerExcludeToolName]: {
-    color: 'rgb(255, 0, 0)', // Red
-    colorHighlighted: 'rgb(255, 0, 0)',
-    colorSelected: 'rgb(255, 0, 0)',
-  },
-});
+for (const [toolName, color] of [
+  [MarkerIncludeToolName, 'rgb(0, 255, 0)'],
+  [MarkerExcludeToolName, 'rgb(255, 0, 0)'],
+]) {
+  cornerstoneTools.annotation.setDefaultStyle(toolName, {
+    color,
+    colorHighlighted: color,
+    colorSelected: color,
+  });
+}
 
 // BoxPrompt - a rectangle ROI variant with Ctrl+click
-toolGroup.addToolInstance(
-  BoxPromptToolName,
-  cornerstoneTools.RectangleROITool.toolName,
-  {
-    getTextLines: () => null,
-  }
-);
+toolGroup.addTool(BoxPromptToolName, {
+  getTextLines: () => null,
+});
 toolGroup.setToolActive(BoxPromptToolName, {
   bindings: [{ mouseButton: MouseBindings.Primary }],
 });
@@ -237,24 +232,35 @@ addDropdownToToolbar({
 });
 
 async function updateViewport() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   if (renderingEngine) {
     // renderingEngine.destroy();
-    segmentation.removeAllSegmentationRepresentations();
     segmentation.removeAllSegmentations();
   }
 
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportInput = {
+  const viewportInput: Parameters<RenderingEngine['enableElement']>[0] = {
     viewportId,
     element: viewportContainer,
-    type: currentViewportType,
+    type: ViewportType.PLANAR,
     defaultOptions: {},
   };
 
-  if (currentViewportType === ViewportType.ORTHOGRAPHIC) {
+  if (currentViewportMode === 'volume') {
     viewportInput.defaultOptions.orientation = OrientationAxis.AXIAL;
   }
 
@@ -263,9 +269,12 @@ async function updateViewport() {
 
   const imageIds = await createAndLoadData();
 
-  if (currentViewportType === ViewportType.STACK) {
-    viewport = renderingEngine.getViewport(viewportId);
-    await viewport.setStack(imageIds);
+  if (currentViewportMode === 'stack') {
+    displaySetRegistry.add(stackDisplaySetId, {
+      imageIds,
+    });
+    viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+    await viewport.setDisplaySets({ displaySetId: stackDisplaySetId });
     viewport.render();
   } else {
     // For sagittal, create volume and set it
@@ -273,17 +282,23 @@ async function updateViewport() {
       imageIds,
     });
     volume.load();
-    await setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId]);
-    viewport = renderingEngine.getViewport(viewportId);
+    displaySetRegistry.add(volumeDisplaySetId, {
+      imageIds,
+      volumeId,
+    });
+    viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+    await viewport.setDisplaySets({
+      displaySetId: volumeDisplaySetId,
+    });
     viewport.render();
   }
 
-  // Add a segmentation that will contains the contour annotations
   const segmentationImages =
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
   const segmentationImageIds = segmentationImages.map((image) => image.imageId);
 
+  // The view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -296,27 +311,15 @@ async function updateViewport() {
     },
   ]);
 
-  const segMap = {
-    [viewport.id]: [{ segmentationId }],
-  };
-
-  // Create a segmentation representation associated to the toolGroupId
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
-
   activeViewport = viewport;
   await ai.initModel();
   ai.initViewport(viewport);
 
   viewport.element.addEventListener(Events.KEY_DOWN, (evt) => {
-    const { key } = evt.detail;
-    const { element } = activeViewport;
-    if (key === 'Escape') {
-      cornerstoneTools.cancelActiveManipulations(element);
-      ai.rejectPreview(element);
-    } else if (key === 'Enter') {
-      ai.acceptPreview(element);
-    } else if (key === 'n') {
-      ai.interpolateScroll(activeViewport, 1);
+    const { key, repeat, altKey, ctrlKey, metaKey } = evt.detail;
+    if (key === 'n' && !repeat && !altKey && !ctrlKey && !metaKey) {
+      evt.preventDefault();
+      ai.interpolateScroll(viewport, 1);
     }
   });
 }

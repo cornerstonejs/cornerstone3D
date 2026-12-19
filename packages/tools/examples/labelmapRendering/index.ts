@@ -1,10 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  setVolumesForViewports,
-  volumeLoader,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
@@ -13,19 +8,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-import { SegmentationRepresentations } from '../../src/enums';
-import { triggerSegmentationDataModified } from '../../src/stateManagement/segmentation/triggerSegmentationEvents';
-
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
+const { segmentation, Enums: toolEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -33,13 +16,13 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'labelmapRendering:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
-const toolGroupId = 'MY_TOOLGROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Labelmap Rendering over source data',
-  'Here we demonstrate rendering of a mock ellipsoid labelmap over source data'
+  'Each view selects the only eligible segmentation automatically. The same voxels supply all three masks.'
 );
 
 const size = '512px';
@@ -74,14 +57,19 @@ content.appendChild(viewportGrid);
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
-
-  // Define tool groups to add the segmentation display tool to
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
@@ -109,7 +97,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -118,7 +106,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -127,7 +115,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -138,16 +126,23 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  toolGroup.addViewport(viewportId1, renderingEngineId);
-  toolGroup.addViewport(viewportId2, renderingEngineId);
-  toolGroup.addViewport(viewportId3, renderingEngineId);
-
   // Set the volume to load
   volume.load();
 
   const viewportIds = [viewportId1, viewportId2, viewportId3];
   // Set volumes on the viewports
-  await setVolumesForViewports(renderingEngine, [{ volumeId }], viewportIds);
+  cornerstone.displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    viewportIds.map((viewportId) =>
+      renderingEngine
+        .getViewport<PlanarViewport>(viewportId)
+        .setDisplaySets({ displaySetId })
+    )
+  );
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
@@ -166,30 +161,18 @@ async function run() {
     cornerstone,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
       representation: {
-        type: SegmentationRepresentations.Labelmap,
+        type: toolEnums.SegmentationRepresentations.Labelmap,
         data: {
           volumeId: segmentationId,
         },
       },
     },
   ]);
-
-  const segmentationRepresentation = {
-    segmentationId,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds[0]]: [segmentationRepresentation],
-    [viewportIds[1]]: [segmentationRepresentation],
-    [viewportIds[2]]: [segmentationRepresentation],
-  });
-
-  triggerSegmentationDataModified(segmentationId);
 }
 
 run();

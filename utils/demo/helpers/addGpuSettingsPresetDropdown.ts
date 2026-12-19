@@ -23,8 +23,9 @@ const BYTES_IN_A_GIGABYTE = 1024 * 1024 * 1024;
 function formatMemory(bytes: number): string {
   if (bytes >= BYTES_IN_A_GIGABYTE) {
     const gigabytes = bytes / BYTES_IN_A_GIGABYTE;
-    const rounded =
-      Number.isInteger(gigabytes) ? String(gigabytes) : gigabytes.toFixed(1);
+    const rounded = Number.isInteger(gigabytes)
+      ? String(gigabytes)
+      : gigabytes.toFixed(1);
 
     return `${rounded} GB`;
   }

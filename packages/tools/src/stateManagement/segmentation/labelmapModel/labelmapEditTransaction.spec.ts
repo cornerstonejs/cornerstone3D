@@ -3,7 +3,7 @@ import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 jest.mock('@cornerstonejs/core', () => ({
-  BaseVolumeViewport: class BaseVolumeViewport {},
+  ImageVolume: jest.requireActual('@cornerstonejs/core').ImageVolume,
   cache: {
     getImage: jest.fn(),
     getVolume: jest.fn(),
@@ -13,6 +13,9 @@ jest.mock('@cornerstonejs/core', () => ({
     createAndCacheDerivedImages: jest.fn(),
   },
   utilities: {
+    ...jest.requireActual(
+      '../../../../../core/src/utilities/viewportCapabilities'
+    ),
     uuidv4: jest.fn(() => 'uuid'),
   },
   volumeLoader: {
@@ -30,6 +33,7 @@ import {
   beginLabelmapEditTransaction,
   eraseLabelmapEditTransactionOverwrites,
   getLockedVoxelsOnOtherLayers,
+  getLabelmapLayerImageId,
 } from './labelmapEditTransaction';
 import { registerLabelmap } from './labelmapLayerStore';
 import { setSegmentBinding } from './labelmapSegmentBindings';
@@ -42,7 +46,6 @@ function createSegment(segmentIndex: number) {
     label: `Segment ${segmentIndex}`,
     locked: false,
     cachedStats: {},
-    active: segmentIndex === 1,
   };
 }
 
@@ -51,6 +54,7 @@ function createSegmentation(): Segmentation {
     segmentationId: 'segmentation',
     label: 'Segmentation',
     cachedStats: {},
+    activeSegmentIndex: 1,
     segments: {
       1: createSegment(1),
       2: createSegment(2),
@@ -153,10 +157,10 @@ function paintAllVoxels(
     memo: { voxelManager: segmentationVoxelManager },
   };
 
-  segmentationVoxelManager.values.forEach((value, index) =>
+  segmentationVoxelManager.values.forEach((_, index) =>
     setValueComposition[StrategyCallbacks.INTERNAL_setValue](
       operationData as never,
-      { value, index }
+      { index }
     )
   );
 }
@@ -380,7 +384,7 @@ describe('labelmap edit transactions', () => {
       getCurrentImageId: () => 'ref-image',
       getCurrentImageIdIndex: () => 0,
       getImageIds: () => ['ref-image'],
-    } as Types.IStackViewport;
+    } as Types.IViewport;
 
     mockCache.getImage.mockImplementation((imageId: string) =>
       imageId === 'layerB-image'
@@ -418,5 +422,43 @@ describe('labelmap edit transactions', () => {
 
     expect(layerBVoxelManager.values).toEqual([0, 1, 0]);
     expect(modifiedSlices).toEqual([0]);
+  });
+});
+
+describe('mask frame identity', () => {
+  const sourceLayer: LabelmapLayer = {
+    labelmapId: 'src',
+    storageKind: 'stack',
+    imageIds: ['a', 'b', 'c'],
+    referencedImageIds: ['ct1', 'ct2', 'ct3'],
+  };
+  const sparse: LabelmapLayer = {
+    labelmapId: 'sparse',
+    storageKind: 'stack',
+    imageIds: ['z', 'x'],
+    referencedImageIds: ['ct3', 'ct1'],
+  };
+  it('maps siblings by reference across sparse, reordered layers', () => {
+    expect(getLabelmapLayerImageId(sparse, { imageId: 'a', sourceLayer })).toBe(
+      'x'
+    );
+    expect(getLabelmapLayerImageId(sparse, { imageId: 'c', sourceLayer })).toBe(
+      'z'
+    );
+    expect(getLabelmapLayerImageId(sparse, { imageId: 'ct3' })).toBe('z');
+  });
+  it('refuses missing and ambiguous matches instead of guessing a slice', () => {
+    expect(
+      getLabelmapLayerImageId(sparse, { imageId: 'b', sourceLayer })
+    ).toBeUndefined();
+    expect(getLabelmapLayerImageId(sparse, { imageId: 'pet' })).toBeUndefined();
+    expect(getLabelmapLayerImageId(sparse)).toBeUndefined();
+    expect(
+      getLabelmapLayerImageId(
+        { ...sparse, referencedImageIds: ['ct1', 'ct1'] },
+        { imageId: 'ct1' }
+      )
+    ).toBeUndefined();
+    expect(getLabelmapLayerImageId(sparse, { imageId: 'x' })).toBe('x');
   });
 });

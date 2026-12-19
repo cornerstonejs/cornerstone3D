@@ -1,3 +1,4 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
 import { Enums, RenderingEngine, imageLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -5,15 +6,15 @@ import {
   addManipulationBindings,
   createImageIdsAndCacheMetaData,
   initDemo,
-  setCtTransferFunctionForVolumeActor,
   setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import {
   fillStackSegmentationWithMockData,
   fillVolumeLabelmapWithMockData,
   addMockContourSegmentation,
 } from '../../../../utils/test/testUtils';
-import type { IStreamingImageVolume, Point3 } from '@cornerstonejs/core/types';
+import type { IStreamingImageVolume } from '@cornerstonejs/core/types';
 
 // This is for debugging purposes
 console.warn(
@@ -36,6 +37,8 @@ const { ViewportType } = Enums;
 let renderingEngine;
 const volumeId = 'myVolume';
 const renderingEngineId = 'myRenderingEngine';
+const stackDisplaySetId = 'segmentLabel:stack';
+const volumeDisplaySetId = 'segmentLabel:volume';
 
 // Number of slices between segment 1 and segment 2 in the volume contour
 // viewport. They must be NON-adjacent: a single-slice gap (~1 voxel) is within
@@ -48,9 +51,8 @@ const SEGMENT_SLICE_SEPARATION = 10;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Segment Label Tool in Both Stack and Volume Viewport',
-  'Here, we demonstrate how you can use the Segment Label Tool in both stack and volume viewports to hover and visualize the label of the segment that is below it. It works after some deliberate delay. ' +
-    `The bottom-right (volume contour) viewport seeds Segment 1 and Segment 2 ${SEGMENT_SLICE_SEPARATION} slices apart: hovering empty space on Segment 1’s slice must NOT show Segment 2’s name. Scroll ${SEGMENT_SLICE_SEPARATION} slices to reach Segment 2’s slice to see its name appear.`
+  'Show segment labels',
+  'Hover over a segment to read its label in the original images and in sagittal views.'
 );
 
 const size = '512px';
@@ -97,10 +99,10 @@ const volumeSegLabelmapId = 'SEGMENTATION_LABELMAP_VOLUME';
 const stackSegContourId = 'SEGMENTATION_CONTOUR_STACK';
 const volumeSegContourId = 'SEGMENTATION_CONTOUR_VOLUME';
 
-const stackSegLabelmapToolGroupId = 'TOOL_GROUP_STACK';
-const volumeSegLabelmapToolGroupId = 'TOOL_GROUP_VOLUME';
-const stackSegContourToolGroupId = 'TOOL_GROUP_STACK_CONTOUR';
-const volumeSegContourToolGroupId = 'TOOL_GROUP_VOLUME_CONTOUR';
+const acquisitionLabelmapToolGroupId = 'TOOL_GROUP_ACQUISITION';
+const sagittalLabelmapToolGroupId = 'TOOL_GROUP_SAGITTAL';
+const acquisitionContourToolGroupId = 'TOOL_GROUP_ACQUISITION_CONTOUR';
+const sagittalContourToolGroupId = 'TOOL_GROUP_SAGITTAL_CONTOUR';
 
 const viewportId1 = 'viewport1';
 const viewportId2 = 'viewport2';
@@ -146,13 +148,29 @@ function setupTools(toolGroupId, isContour = false) {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
-  const stackLabelmapToolGroup = setupTools(stackSegLabelmapToolGroupId);
-  const volumeLabelmapToolGroup = setupTools(volumeSegLabelmapToolGroupId);
-  const stackContourToolGroup = setupTools(stackSegContourToolGroupId, true);
-  const volumeContourToolGroup = setupTools(volumeSegContourToolGroupId, true);
+  const acquisitionLabelmapToolGroup = setupTools(
+    acquisitionLabelmapToolGroupId
+  );
+  const sagittalLabelmapToolGroup = setupTools(sagittalLabelmapToolGroupId);
+  const acquisitionContourToolGroup = setupTools(
+    acquisitionContourToolGroupId,
+    true
+  );
+  const sagittalContourToolGroup = setupTools(sagittalContourToolGroupId, true);
 
   const stackImageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID: '1.2.840.113663.1500.1.248223208.1.1.20110323.105903.687',
@@ -177,12 +195,12 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element1,
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -190,12 +208,12 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.STACK,
+      type: ViewportType.PLANAR,
       element: element3,
     },
     {
       viewportId: viewportId4,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element4,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -204,28 +222,24 @@ async function run() {
   ];
   renderingEngine.setViewports(viewportInputArray);
 
-  stackLabelmapToolGroup.addViewport(viewportId1, renderingEngineId);
-  volumeLabelmapToolGroup.addViewport(viewportId2, renderingEngineId);
-  stackContourToolGroup.addViewport(viewportId3, renderingEngineId);
-  volumeContourToolGroup.addViewport(viewportId4, renderingEngineId);
+  acquisitionLabelmapToolGroup.addViewport(viewportId1, renderingEngineId);
+  sagittalLabelmapToolGroup.addViewport(viewportId2, renderingEngineId);
+  acquisitionContourToolGroup.addViewport(viewportId3, renderingEngineId);
+  sagittalContourToolGroup.addViewport(viewportId4, renderingEngineId);
 
-  _handleStackViewports(stackImageIds);
-  _handleVolumeViewports(volumeImageIds, renderingEngine);
+  _handleAcquisitionViewports(stackImageIds);
+  _handleSagittalViewports(volumeImageIds, renderingEngine);
 
   // set the fillAlpha for the labelmap to 0
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.05,
       activeSegmentOutlineWidthDelta: 3,
     }
   );
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Contour,
     {
       fillAlpha: 0,
       activeSegmentOutlineWidthDelta: 3,
@@ -235,7 +249,7 @@ async function run() {
 
 run();
 
-async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
+async function _handleSagittalViewports(volumeImageIds, renderingEngine) {
   const volume = (await cornerstone.volumeLoader.createAndCacheVolume(
     volumeId,
     {
@@ -247,10 +261,20 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   await volume.load();
 
   // Set volumes on the viewports
-  await cornerstone.setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    [viewportId2, viewportId4]
+  cornerstone.displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds: volumeImageIds,
+    volumeId,
+  });
+
+  await Promise.all(
+    [viewportId2, viewportId4].map(async (viewportId) => {
+      const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      });
+      viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
+    })
   );
 
   // Create a segmentation of the same resolution as the source data
@@ -263,10 +287,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     cornerstone,
   });
 
-  // Add the segmentations to state
+  // Both CT views match the scope, and the one configured below keeps this
+  // collection. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegLabelmapId,
+      collectionId: volumeSegLabelmapId,
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -279,47 +305,47 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: volumeSegLabelmapId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
+  const labelmapView = cornerstoneTools.context.forViewport(viewport2);
+  labelmapView.configure({
+    collections: { [volumeSegLabelmapId]: 'edit' },
+    activeSegmentationId: volumeSegLabelmapId,
+  });
 
+  // The other CT view keeps this collection. With 'source', it uses the Contour
+  // supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegContourId,
+      collectionId: volumeSegContourId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
-      config: {
-        segments: {
-          1: { label: 'Segment 1' },
-          2: { label: 'Segment 2' },
-        },
+      segments: {
+        1: { label: 'Segment 1' },
+        2: { label: 'Segment 2' },
       },
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId4, [
-    {
-      segmentationId: volumeSegContourId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  const sagittalContourViewport: PlanarViewport =
+    renderingEngine.getViewport(viewportId4);
+  const contourView = cornerstoneTools.context.forViewport(
+    sagittalContourViewport
+  );
+  contourView.configure({
+    collections: { [volumeSegContourId]: 'edit' },
+    activeSegmentationId: volumeSegContourId,
+  });
 
   // Place segment 1 and segment 2 SEGMENT_SLICE_SEPARATION slices apart (i.e.
   // NON-adjacent) to demonstrate that the hovered label is scoped to the
   // current slice. addMockContourSegmentation projects the contour onto the
   // viewport's current focal plane, so we seed segment 1, scroll several slices
   // away, seed segment 2, then return to segment 1's slice.
-  const volumeContourViewport = renderingEngine.getViewport(viewportId4);
-
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
-    viewport: volumeContourViewport,
+    viewport: sagittalContourViewport,
     contours: [
       {
         segmentIndex: 1,
@@ -328,29 +354,24 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     ],
   });
 
-  // Remember segment 1's slice (camera) so we can return to it deterministically
-  // after seeding segment 2, instead of relying on a symmetric scroll back.
-  const segment1Camera = volumeContourViewport.getCamera();
-  const segment1FocalPoint = [...segment1Camera.focalPoint] as Point3;
-  const segment1Position = [...segment1Camera.position] as Point3;
+  // Remember segment 1's slice (view reference) so we can return to it
+  // deterministically after seeding segment 2, instead of relying on a
+  // symmetric scroll back.
+  const segment1ViewReference = sagittalContourViewport.getViewReference();
 
   // Move several slices away before seeding segment 2.
   //
-  // viewport.scroll() reads the volume actor's slice range, which is only
-  // available once the actor's bounds have been computed. Immediately after
-  // setVolumesForViewports that is not guaranteed, so an early scroll() is a
-  // silent no-op (slice range collapses to zero steps). On slower/CI machines
-  // that race is lost, both contours get projected onto the SAME slice, and
-  // the slice-scoping demo/test breaks. Retry scroll() until it actually moves
-  // the focal point so segment 2 is guaranteed to land on a different slice.
+  // If both contours got projected onto the SAME slice, the slice-scoping
+  // demo/test breaks. Retry scroll() until it actually changes the slice so
+  // segment 2 is guaranteed to land on a different slice.
   await scrollUntilSliceChanges(
-    volumeContourViewport,
+    sagittalContourViewport,
     SEGMENT_SLICE_SEPARATION
   );
 
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
-    viewport: volumeContourViewport,
+    viewport: sagittalContourViewport,
     contours: [
       {
         segmentIndex: 2,
@@ -361,30 +382,28 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   });
 
   // Return to segment 1's slice so the bug is reproducible on load. Restore the
-  // camera directly (rather than scroll(-SEGMENT_SLICE_SEPARATION)) so the
-  // displayed slice is exactly segment 1's, independent of scroll timing.
-  volumeContourViewport.setCamera({
-    focalPoint: segment1FocalPoint,
-    position: segment1Position,
-  });
+  // view reference directly (rather than scroll(-SEGMENT_SLICE_SEPARATION)) so
+  // the displayed slice is exactly segment 1's, independent of scroll timing.
+  sagittalContourViewport.setViewReference(segment1ViewReference);
   renderingEngine.render();
 }
 
 /**
- * Scrolls the volume viewport by `delta` slices, retrying until the camera's
- * focal point actually moves. This guards against scrolling before the volume
- * actor's slice range is ready (which makes scroll() a no-op).
+ * Scrolls the sagittal viewport by `delta` slices, retrying until the slice
+ * index actually changes. This guards against scrolling before the volume
+ * is ready (which makes scroll() a no-op).
  */
-async function scrollUntilSliceChanges(viewport, delta, maxAttempts = 500) {
-  const focalPointMoved = (a, b) =>
-    Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 1e-6;
-
+async function scrollUntilSliceChanges(
+  viewport: PlanarViewport,
+  delta,
+  maxAttempts = 500
+) {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const before = viewport.getCamera().focalPoint;
+    const before = viewport.getCurrentImageIdIndex();
     viewport.scroll(delta);
-    const after = viewport.getCamera().focalPoint;
+    const after = viewport.getCurrentImageIdIndex();
 
-    if (focalPointMoved(before, after)) {
+    if (after !== before) {
       return;
     }
 
@@ -392,14 +411,14 @@ async function scrollUntilSliceChanges(viewport, delta, maxAttempts = 500) {
   }
 
   console.warn(
-    'segmentLabel example: volume viewport never became scrollable; ' +
+    'segmentLabel example: the sagittal view never became scrollable, ' +
       'segment 2 may have been seeded on the same slice as segment 1.'
   );
 }
 
-async function _handleStackViewports(stackImageIds: string[]) {
-  const viewport1 = renderingEngine.getViewport(viewportId1);
-  const viewport3 = renderingEngine.getViewport(viewportId3);
+async function _handleAcquisitionViewports(stackImageIds: string[]) {
+  const viewport1: PlanarViewport = renderingEngine.getViewport(viewportId1);
+  const viewport3: PlanarViewport = renderingEngine.getViewport(viewportId3);
 
   const imageIdsArray = [stackImageIds[0]];
 
@@ -408,8 +427,18 @@ async function _handleStackViewports(stackImageIds: string[]) {
 
   const segmentationImageIds = segImages.map((it) => it.imageId);
 
-  await viewport1.setStack(imageIdsArray, 0);
-  await viewport3.setStack(imageIdsArray, 0);
+  cornerstone.displaySetRegistry.add(stackDisplaySetId, {
+    imageIds: imageIdsArray,
+  });
+
+  await viewport1.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
+  await viewport3.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   fillStackSegmentationWithMockData({
     imageIds: imageIdsArray,
@@ -417,9 +446,12 @@ async function _handleStackViewports(stackImageIds: string[]) {
     cornerstone,
   });
 
+  // Both ultrasound views match the scope, and the one configured below keeps
+  // this collection. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegLabelmapId,
+      collectionId: stackSegLabelmapId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -429,30 +461,29 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId: stackSegLabelmapId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  const labelmapView = cornerstoneTools.context.forViewport(viewport1);
+  labelmapView.configure({
+    collections: { [stackSegLabelmapId]: 'edit' },
+    activeSegmentationId: stackSegLabelmapId,
+  });
 
+  // The other ultrasound view keeps this collection. With 'source', it uses the
+  // Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegContourId,
+      collectionId: stackSegContourId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId3, [
-    {
-      segmentationId: stackSegContourId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  const contourView = cornerstoneTools.context.forViewport(viewport3);
+  contourView.configure({
+    collections: { [stackSegContourId]: 'edit' },
+    activeSegmentationId: stackSegContourId,
+  });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,
@@ -472,8 +503,9 @@ async function _handleStackViewports(stackImageIds: string[]) {
   });
 
   setTimeout(() => {
-    viewport1.setZoom(5);
-    viewport3.setZoom(5);
+    [viewport1, viewport3].forEach((viewport) => {
+      viewport.setViewFraming({ zoom: 5 });
+    });
     renderingEngine.render();
   }, 100);
 }

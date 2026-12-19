@@ -1,74 +1,91 @@
-import { cache, utilities } from '@cornerstonejs/core';
+import { createVoxelReplay } from '../../../utilities/segmentation/voxelReplay';
+import { utilities } from '@cornerstonejs/core';
+import { getEntry, guard, guardMemo, rejectChange } from '../../records';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
-import { createLabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
 import {
   getSegmentBinding,
   getLabelmapForSegment,
-  removeSegmentBinding,
 } from './labelmapSegmentationState';
+import {
+  pixelSources,
+  labelRuns,
+  forEachIndex,
+} from '../labelmapModel/segmentPixels';
+import type { Segmentation } from '../../../types/SegmentationStateTypes';
 
-const { DefaultHistoryMemo } = utilities.HistoryMemo;
+/** Scan once before writing. A segment may use a non-identity label value and
+ * may span several dimension groups. Store just runs of its committed pixels. */
+export function planClear(mask: Segmentation, segmentIndex: number) {
+  const binding = getSegmentBinding(mask, segmentIndex);
+  const layer = getLabelmapForSegment(mask, segmentIndex);
+  if (!binding || !layer) return;
+  const replay = createVoxelReplay();
+  const sources = pixelSources(layer);
+  if (!sources) return;
+  const changes = sources
+    .map(({ pixels, group }) => ({
+      pixels,
+      group,
+      runs: labelRuns(pixels, binding.labelValue),
+    }))
+    .filter((item) => item.runs.length);
+  const modified = new Set(changes.map((item) => item.group));
+  return {
+    changed: !!changes.length,
+    current: () => sources.every((item) => item.current()),
+    apply(undo: boolean) {
+      for (const { pixels, runs } of changes) {
+        forEachIndex(runs, (index) =>
+          replay(pixels, index, binding.labelValue, 0, undo)
+        );
+      }
+    },
+    notify() {
+      for (const dimensionGroupNumber of modified) {
+        triggerSegmentationDataModified(
+          mask.segmentationId,
+          undefined,
+          segmentIndex,
+          { dimensionGroupNumber }
+        );
+      }
+    },
+  };
+}
 
-/**
- * Clears the specified segment value from a segmentation.
- *
- * @param segmentationId - The unique identifier of the segmentation.
- * @param segmentIndex - The index of the segment to be cleared.
- * @param options - Optional. recordHistory: when true, record this clear in history. Caller must start group recording if grouping is desired.
- *
- * @throws {Error} If the segmentation type is not supported (currently only labelmap is supported).
- *
- * @remarks
- * This function iterates through all voxels in the segmentation and sets the value to 0
- * for any voxel that matches the specified segment index. It supports both stack and volume
- * segmentations.
- */
+/** Clear all phases without changing the segment's label, color or binding. */
 export function clearSegmentValue(
   segmentationId: string,
   segmentIndex: number,
   options?: { recordHistory?: boolean }
-) {
-  const segmentation = getSegmentation(segmentationId);
-
-  if (segmentation.representationData.Labelmap) {
-    const binding = getSegmentBinding(segmentation, segmentIndex);
-    const layer = getLabelmapForSegment(segmentation, segmentIndex);
-
-    if (binding && layer) {
-      const items = layer.volumeId
-        ? [cache.getVolume(layer.volumeId)]
-        : (layer.imageIds ?? []).map((imageId) => cache.getImage(imageId));
-
-      items.forEach((item) => {
-        if (!item) {
-          return;
-        }
-
-        const { voxelManager } = item;
-        const memo = options?.recordHistory
-          ? createLabelmapMemo(segmentationId, voxelManager)
-          : null;
-        const useVoxelManager = memo?.voxelManager ?? voxelManager;
-
-        voxelManager.forEach(({ value, index }) => {
-          if (value === binding.labelValue) {
-            useVoxelManager.setAtIndex(index, 0);
-          }
-        });
-
-        if (memo?.commitMemo()) {
-          DefaultHistoryMemo.push(memo);
-        }
-      });
-
-      removeSegmentBinding(segmentation, segmentIndex);
-    }
-
-    triggerSegmentationDataModified(segmentationId);
-  } else {
-    throw new Error(
-      'Invalid segmentation type, only labelmap is supported right now'
+): boolean {
+  const target = { segmentationId, segmentIndex };
+  const entry = getEntry(target);
+  if (!guard(entry, true)) return false;
+  const mask = getSegmentation(segmentationId);
+  if (mask.sourceRepresentation && mask.sourceRepresentation !== 'Labelmap')
+    return rejectChange('representation', target);
+  const plan = planClear(mask, segmentIndex);
+  if (!plan) return rejectChange('noTarget', target);
+  if (!plan.changed) return false;
+  plan.apply(false);
+  if (options?.recordHistory) {
+    utilities.HistoryMemo.DefaultHistoryMemo.push(
+      guardMemo(
+        {
+          id: utilities.uuidv4(),
+          operationType: 'labelmap',
+          canRestore: () => (plan.current() ? true : 'retired'),
+          restoreMemo(undo = true) {
+            plan.apply(undo);
+            plan.notify();
+          },
+        },
+        [entry]
+      )
     );
   }
+  plan.notify();
+  return true;
 }

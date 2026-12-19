@@ -4,24 +4,13 @@ import {
   fakeMetaDataProvider,
 } from '../../../utils/test/testUtilsImageLoader';
 
+import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
+
 import { describe, it, expect } from '@jest/globals';
-import { render } from 'react-dom';
-import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
-import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
-import StackViewport from '../src/RenderingEngine/StackViewport';
 
-const {
-  utilities,
-  setUseCPURendering,
-  RenderingEngine,
-  Enums,
-  imageLoader,
-  metaData,
-  init,
-} = cornerstone3D;
-const { ViewportType, Events } = Enums;
+const { utilities, Enums, imageLoader, metaData, init } = cornerstone3D;
+const { Events } = Enums;
 
-const renderingEngineId = utilities.uuidv4();
 const viewportId = 'VIEWPORT';
 
 function encodeImageIdInfo(info) {
@@ -65,38 +54,39 @@ function initCore() {
         <canvas id="cornerstone-canvas" class="cornerstone-canvas" width="128" height="128"/>
       </div>
     </div>`;
-  const renderingEngine = new RenderingEngine(renderingEngineId);
   const element = document.getElementById('elementId');
   setSize(element, 100, 100);
   const viewportElement = document.getElementById('viewport-element');
   setSize(viewportElement, 100, 100);
   const canvasElement = document.getElementById('cornerstone-canvas');
   setSize(canvasElement, 100, 100);
-  return { renderingEngine, element };
+  return { element, canvasElement };
 }
 
 describe('stackViewport_node_render', function () {
   let viewport, element, renderingEngine;
 
   beforeEach(() => {
-    setUseCPURendering(true);
     window.devicePixelRatio = 1;
 
     const initData = initCore();
     element = initData.element;
-    renderingEngine = initData.renderingEngine;
 
-    const viewportInput = {
-      viewportId,
-      type: ViewportType.STACK,
+    ({ renderingEngine, viewport } = createPlanarViewportOnStandInEngine(
       element,
-      defaultOptions: {
-        background: [0.2, 0, 0.2],
-      },
-    };
+      viewportId,
+      {
+        canvas: initData.canvasElement,
+        defaultOptions: {
+          background: [0.2, 0, 0.2],
+        },
+      }
+    ));
+  });
 
-    renderingEngine.enableElement(viewportInput);
-    viewport = renderingEngine.getViewport(viewportId);
+  afterEach(() => {
+    renderingEngine.destroy();
+    cornerstone3D.displaySetRegistry.remove('stack');
   });
 
   it('Basic Viewport Creation', () => {
@@ -113,7 +103,13 @@ describe('stackViewport_node_render', function () {
         resolve(image);
       });
     });
-    viewport.setStack([imageId], 0);
+    cornerstone3D.displaySetRegistry.add('stack', {
+      imageIds: [imageId],
+    });
+    viewport.setDisplaySets({
+      displaySetId: 'stack',
+      options: { renderBackend: 'cpu', initialImageIdIndex: 0 },
+    });
     viewport.render();
     return promise;
   });
@@ -137,7 +133,23 @@ describe('stackViewport_node_render', function () {
       return ids;
     }
 
-    const cpuViewport = () => viewport._cpuFallbackEnabledElement.viewport;
+    const cpuViewport = () =>
+      viewport.getBinding('stack').rendering.enabledElement.viewport;
+    const mount = (imageIds, appearance) => {
+      cornerstone3D.displaySetRegistry.remove('stack');
+      cornerstone3D.displaySetRegistry.add('stack', { imageIds });
+      return viewport.setDisplaySets({
+        displaySetId: 'stack',
+        options: { appearance, renderBackend: 'cpu', initialImageIdIndex: 0 },
+      });
+    };
+    const listen = () => {
+      const changes = [];
+      element.addEventListener(Events.DISPLAY_SET_APPEARANCE_CHANGED, () =>
+        changes.push(viewport.getVOILUTState())
+      );
+      return changes;
+    };
 
     it('uses the VOI LUT Sequence and the function of each frame', async () => {
       const ids = await loadFrames('cpuFrames', [
@@ -145,17 +157,17 @@ describe('stackViewport_node_render', function () {
         { voiLUT: lutB, voiLUTFunction: 'SIGMOID' },
         { voiLUT: undefined },
       ]);
-      await viewport.setStack(ids, 0);
+      await mount(ids);
       expect(cpuViewport().voiLUT).toBe(lutA);
 
       await viewport.setImageIdIndex(1);
       expect(cpuViewport().voiLUT).toBe(lutB);
       expect(cpuViewport().voi.voiLUTFunction).toBe('SIGMOID');
-      expect(viewport.getProperties().VOILUTFunction).toBe('SIGMOID');
+      expect(viewport.getVOILUTState().VOILUTFunction).toBe('SIGMOID');
 
       await viewport.setImageIdIndex(2);
       expect(cpuViewport().voiLUT).toBeUndefined();
-      expect(viewport.getProperties().VOILUTFunction).toBe('LINEAR');
+      expect(viewport.getVOILUTState().VOILUTFunction).toBe('LINEAR');
     });
 
     it('keeps a VOI LUT Function that the application set across frames', async () => {
@@ -163,74 +175,106 @@ describe('stackViewport_node_render', function () {
         { voiLUT: lutA },
         { voiLUT: lutB },
       ]);
-      await viewport.setStack(ids, 0);
-      viewport.setProperties({ VOILUTFunction: 'SIGMOID' });
+      await mount(ids);
+      viewport.setDisplaySetAppearance('stack', { voiLUTFunction: 'SIGMOID' });
 
       await viewport.setImageIdIndex(1);
 
-      expect(viewport.getProperties().VOILUTFunction).toBe('SIGMOID');
+      expect(viewport.getVOILUTState().VOILUTFunction).toBe('SIGMOID');
       expect(cpuViewport().voi.voiLUTFunction).toBe('SIGMOID');
       expect(cpuViewport().voiLUT).toBeUndefined();
     });
 
-    it('sends the function and the sequence state in VOI_MODIFIED', async () => {
-      const ids = await loadFrames('cpuEvent', [
-        { voiLUT: lutA, voiLUTFunction: 'LINEAR_EXACT' },
-      ]);
-      await viewport.setStack(ids, 0);
-      const details = [];
-      element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-        details.push(evt.detail)
+    it('exposes the effective function and sequence on mount and subsequent changes', async () => {
+      const changes = listen();
+      await mount(
+        await loadFrames('cpuEvent', [
+          { voiLUT: lutA, voiLUTFunction: 'LINEAR_EXACT' },
+        ])
       );
-
-      viewport.setProperties({ voiRange: { lower: 0, upper: 2 } });
-
-      expect(details.at(-1)).toEqual(
-        expect.objectContaining({
-          VOILUTFunction: 'LINEAR_EXACT',
-          voiLUTSequenceApplied: true,
-        })
-      );
-    });
-
-    it('getVOILUTState returns the state of VOI_MODIFIED to a listener that attaches after the load', async () => {
-      const ids = await loadFrames('cpuGetter', [
-        { voiLUT: lutA, voiLUTFunction: 'LINEAR_EXACT' },
-      ]);
-      await viewport.setStack(ids, 0);
-
-      expect(viewport.getVOILUTState()).toEqual({
+      expect(changes.at(-1)).toEqual({
         VOILUTFunction: 'LINEAR_EXACT',
         voiLUTSequenceApplied: true,
       });
+      viewport.setDisplaySetAppearance('stack', { useVOILUTSequence: false });
+      expect(changes.at(-1)).toEqual({
+        VOILUTFunction: 'LINEAR_EXACT',
+        voiLUTSequenceApplied: false,
+      });
+    });
 
-      let detail;
-      element.addEventListener(
-        Events.VOI_MODIFIED,
-        (evt) => (detail = evt.detail)
+    it('reports a colormap replacing a sequence once and ignores a repeated choice', async () => {
+      await mount(await loadFrames('cpuMapEvent', [{ voiLUT: lutA }]));
+      const changes = listen();
+      viewport.setDisplaySetAppearance('stack', { colormap: { name: 'hsv' } });
+      viewport.setDisplaySetAppearance('stack', { colormap: { name: 'hsv' } });
+      expect(changes).toEqual([
+        { VOILUTFunction: 'LINEAR', voiLUTSequenceApplied: false },
+      ]);
+      viewport.resetDisplaySetAppearance('stack');
+      expect(changes.at(-1)).toEqual({
+        VOILUTFunction: 'LINEAR',
+        voiLUTSequenceApplied: true,
+      });
+      expect(changes).toHaveLength(2);
+    });
+
+    it('reports the current VOI on range and invert changes without pinning file defaults', async () => {
+      await mount(
+        await loadFrames('cpuRangeEvent', [
+          { voiLUTFunction: 'SIGMOID' },
+          { voiLUTFunction: 'LINEAR_EXACT' },
+        ])
       );
-      viewport.setProperties({ voiRange: { lower: 0, upper: 2 } });
+      const changes = listen();
+      viewport.setDisplaySetAppearance('stack', { invert: true });
+      expect(changes.at(-1)?.VOILUTFunction).toBe('SIGMOID');
+      viewport.setDisplaySetAppearance('stack', {
+        voiRange: { lower: 20, upper: 80 },
+      });
+      expect(changes).toHaveLength(2);
+      expect(
+        viewport.getDisplaySetAppearance('stack').voiLUTFunction
+      ).toBeUndefined();
+      await viewport.setImageIdIndex(1);
+      expect(viewport.getVOILUTState().VOILUTFunction).toBe('LINEAR_EXACT');
+      expect(
+        viewport.getEffectiveDisplaySetAppearance('stack').voiRange
+      ).toEqual({ lower: 20, upper: 80 });
+    });
 
+    it('a late subscriber can read the same VOI state and switch back to the sequence', async () => {
+      await mount(await loadFrames('cpuLate', [{ voiLUT: lutA }]));
       expect(viewport.getVOILUTState()).toEqual({
-        VOILUTFunction: detail.VOILUTFunction,
-        voiLUTSequenceApplied: detail.voiLUTSequenceApplied,
+        VOILUTFunction: 'LINEAR',
+        voiLUTSequenceApplied: true,
+      });
+      const changes = listen();
+      viewport.setDisplaySetAppearance('stack', { voiLUTFunction: 'SIGMOID' });
+      expect(changes.at(-1)).toEqual({
+        VOILUTFunction: 'SIGMOID',
+        voiLUTSequenceApplied: false,
+      });
+      viewport.setDisplaySetAppearance('stack', { useVOILUTSequence: true });
+      expect(changes.at(-1)).toEqual({
+        VOILUTFunction: 'SIGMOID',
+        voiLUTSequenceApplied: true,
       });
     });
 
     it('drops the VOI LUT Sequence for a colormap, as the GPU path does', async () => {
       const ids = await loadFrames('cpuColormap', [{ voiLUT: lutA }]);
-      await viewport.setStack(ids, 0);
-      const { voiRange } = viewport.getProperties();
-      const details = [];
-      element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-        details.push(evt.detail)
-      );
+      await mount(ids);
+      const { voiRange } = viewport.getEffectiveDisplaySetAppearance('stack');
+      const details = listen();
 
-      viewport.setProperties({ colormap: { name: 'hsv' } });
+      viewport.setDisplaySetAppearance('stack', { colormap: { name: 'hsv' } });
 
       // The colormap maps the window of the sequence domain linearly.
       expect(cpuViewport().voiLUT).toBeUndefined();
-      expect(viewport.getProperties().voiRange).toEqual(voiRange);
+      expect(
+        viewport.getEffectiveDisplaySetAppearance('stack').voiRange
+      ).toEqual(voiRange);
       expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
       expect(details.at(-1)).toEqual(
         expect.objectContaining({ voiLUTSequenceApplied: false })
@@ -239,141 +283,80 @@ describe('stackViewport_node_render', function () {
 
     it('drops the VOI LUT Sequence for a colormap name that does not resolve, as the GPU path does', async () => {
       const ids = await loadFrames('cpuColormapUnknown', [{ voiLUT: lutA }]);
-      await viewport.setStack(ids, 0);
+      await mount(ids);
 
-      viewport.setProperties({ colormap: { name: 'notAColormap' } });
+      viewport.setDisplaySetAppearance('stack', {
+        colormap: { name: 'notAColormap' },
+      });
 
       expect(cpuViewport().colormap).toBeUndefined();
       expect(cpuViewport().voiLUT).toBeUndefined();
     });
 
-    it('keeps the colormap and drops the sequence after setStack, as the GPU path does', async () => {
+    it('restores a saved colormap and drops the sequence when remounting', async () => {
       const ids = await loadFrames('cpuColormapStack', [{ voiLUT: lutA }]);
       const nextIds = await loadFrames('cpuColormapStack2', [{ voiLUT: lutB }]);
-      await viewport.setStack(ids, 0);
-      viewport.setProperties({ colormap: { name: 'hsv' } });
+      await mount(ids);
+      viewport.setDisplaySetAppearance('stack', { colormap: { name: 'hsv' } });
 
-      await viewport.setStack(nextIds, 0);
+      await mount(nextIds, viewport.getDisplaySetAppearance('stack'));
 
       expect(cpuViewport().colormap).toBeDefined();
       expect(cpuViewport().voiLUT).toBeUndefined();
     });
 
-    it('removes a colormap on resetProperties and shows the sequence again, as the GPU path does', async () => {
+    it('removes a colormap on resetDisplaySetAppearance and shows the sequence again, as the GPU path does', async () => {
       const ids = await loadFrames('cpuColormapReset', [{ voiLUT: lutA }]);
-      await viewport.setStack(ids, 0);
-      viewport.setProperties({ colormap: { name: 'hsv' } });
+      await mount(ids);
+      viewport.setDisplaySetAppearance('stack', { colormap: { name: 'hsv' } });
 
-      viewport.resetProperties();
+      viewport.resetDisplaySetAppearance();
 
-      expect(viewport.getProperties().colormap).toBeUndefined();
+      expect(
+        viewport.getEffectiveDisplaySetAppearance('stack').colormap
+      ).toBeUndefined();
       expect(cpuViewport().colormap).toBeUndefined();
       expect(cpuViewport().voiLUT).toBe(lutA);
     });
 
-    it('removes a colormap applied after the load on resetProperties, as the GPU path does', async () => {
+    it('removes a colormap applied after the load on resetDisplaySetAppearance, as the GPU path does', async () => {
       const ids = await loadFrames('cpuColormapResetPlain', [{}]);
-      await viewport.setStack(ids, 0);
-      viewport.setProperties({ colormap: { name: 'hsv' } });
+      await mount(ids);
+      viewport.setDisplaySetAppearance('stack', { colormap: { name: 'hsv' } });
       expect(cpuViewport().colormap).toBeDefined();
 
-      viewport.resetProperties();
+      viewport.resetDisplaySetAppearance();
 
-      expect(viewport.getProperties().colormap).toBeUndefined();
+      expect(
+        viewport.getEffectiveDisplaySetAppearance('stack').colormap
+      ).toBeUndefined();
       expect(cpuViewport().colormap).toBeUndefined();
     });
 
-    it('restores the default useVOILUTSequence on resetToDefaultProperties', async () => {
+    it('restores the default useVOILUTSequence on resetDisplaySetAppearance', async () => {
       const ids = await loadFrames('cpuDefaultSequence', [{ voiLUT: lutA }]);
-      await viewport.setStack(ids, 0);
-      viewport.setProperties({ useVOILUTSequence: false });
-      viewport.setProperties({ useVOILUTSequence: true });
+      await mount(ids);
+      viewport.setDisplaySetAppearance('stack', { useVOILUTSequence: false });
+      viewport.setDisplaySetAppearance('stack', { useVOILUTSequence: true });
       expect(cpuViewport().voiLUT).toBe(lutA);
 
-      viewport.resetToDefaultProperties();
+      viewport.resetDisplaySetAppearance('stack');
 
-      expect(viewport.getProperties().useVOILUTSequence).toBe(false);
-      expect(cpuViewport().voiLUT).toBeUndefined();
+      expect(
+        viewport.getEffectiveDisplaySetAppearance('stack').useVOILUTSequence
+      ).toBeUndefined();
+      expect(cpuViewport().voiLUT).toBe(lutA);
     });
 
     it('does not throw for useVOILUTSequence while a new stack loads', async () => {
       const ids = await loadFrames('cpuLoading', [{ voiLUT: lutA }]);
-      await viewport.setStack(ids, 0);
-      const pending = viewport.setStack(ids, 0);
+      await mount(ids);
+      const pending = mount(ids);
 
       expect(() =>
-        viewport.setProperties({ useVOILUTSequence: false })
+        viewport.setDisplaySetAppearance('stack', { useVOILUTSequence: false })
       ).not.toThrow();
       await pending;
     });
-  });
-});
-
-describe('StackViewport.getVOILUTState on the GPU path', () => {
-  it('reports no VOI LUT Sequence after a colormap replaces it', () => {
-    const cfun = vtkColorTransferFunction.newInstance();
-    const property = {
-      getRGBTransferFunction: () => cfun,
-      setRGBTransferFunction: () => {},
-    };
-    // The prototype without the constructor, which needs WebGL.
-    const gpuViewport = Object.assign(Object.create(StackViewport.prototype), {
-      id: 'gpu',
-      element: document.createElement('div'),
-      useCPURendering: false,
-      voiLUTSequenceApplied: true,
-      VOILUTFunction: 'LINEAR',
-      voiRange: { lower: 0, upper: 2 },
-      getDefaultActor: () => ({ actor: { getProperty: () => property } }),
-      render: () => {},
-    });
-
-    const details = [];
-    gpuViewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-      details.push(evt.detail)
-    );
-
-    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
-    gpuViewport.setColormapGPU({ name: 'hsv' });
-    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
-    // A listener of VOI_MODIFIED sees the change; a second colormap sends nothing.
-    gpuViewport.setColormapGPU({ name: 'jet' });
-    expect(details).toEqual([
-      expect.objectContaining({
-        range: { lower: 0, upper: 2 },
-        voiLUTSequenceApplied: false,
-      }),
-    ]);
-  });
-
-  it('shows the sequence again when a reset removes the colormap', () => {
-    const voiLUT = {
-      firstValueMapped: 0,
-      numBitsPerEntry: 8,
-      lut: [0, 64, 255],
-    };
-    const actor = vtkImageSlice.newInstance();
-    const gpuViewport = Object.assign(Object.create(StackViewport.prototype), {
-      id: 'gpu',
-      element: document.createElement('div'),
-      useCPURendering: false,
-      csImage: { voiLUT },
-      VOILUTFunction: 'LINEAR',
-      voiRange: { lower: 0, upper: 2 },
-      getDefaultActor: () => ({ uid: 'image', actor }),
-      render: () => {},
-    });
-    gpuViewport.setVOIGPU({ lower: 0, upper: 2 });
-    gpuViewport.setColormapGPU({ name: 'hsv' });
-    const colormapFunction = actor.getProperty().getRGBTransferFunction(0);
-
-    // What resetProperties does for the colormap and the VOI, with the same range.
-    gpuViewport.colormap = undefined;
-    gpuViewport.setVOIGPU({ lower: 0, upper: 2 });
-
-    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
-    expect(actor.getProperty().getRGBTransferFunction(0)).not.toBe(
-      colormapFunction
-    );
   });
 });

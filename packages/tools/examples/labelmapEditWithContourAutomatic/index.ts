@@ -1,11 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  setVolumesForViewports,
-  volumeLoader,
-  getEnabledElement,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -39,6 +33,7 @@ const { ViewportType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const displaySetId = 'labelmapEditWithContourAutomatic:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
 const renderingEngineId = 'myRenderingEngine';
@@ -130,12 +125,22 @@ addSliderToToolbar({
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   cornerstoneTools.addTool(cornerstoneTools.LabelMapEditWithContourTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   toolGroup.addTool(cornerstoneTools.LabelMapEditWithContourTool.toolName);
@@ -177,7 +182,7 @@ async function run() {
     cornerstone,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -199,7 +204,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -208,7 +213,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -217,7 +222,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -236,32 +241,17 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId }],
-    [viewportId1, viewportId2, viewportId3]
-  );
-
-  const segMap = (segmentationId: string) => ({
-    [viewportId1]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-      },
-    ],
+  cornerstone.displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
   });
 
-  await segmentation.addLabelmapRepresentationToViewportMap(
-    segMap(segmentationId)
+  await Promise.all(
+    [viewportId1, viewportId2, viewportId3].map((viewportId) =>
+      renderingEngine
+        .getViewport<PlanarViewport>(viewportId)
+        .setDisplaySets({ displaySetId })
+    )
   );
 
   // Render the image
@@ -270,21 +260,12 @@ async function run() {
   // The controller captures this camera, so create it after the volume sets
   // the camera.
   axialOblique = createObliqueAngleController(
-    renderingEngine.getViewport(viewportId1) as Types.IVolumeViewport
+    renderingEngine.getViewport<PlanarViewport>(viewportId1)
   );
 
-  elements.forEach((element) =>
-    element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-      const { key, element } = evt.detail;
-      if (key === 'Escape') {
-        console.warn('Hello reject current bindings');
-        cornerstoneTools.cancelActiveManipulations(element);
-      } else if (key === 'Enter') {
-        const { viewport } = getEnabledElement(element);
-        cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport);
-      }
-    })
-  );
+  cornerstoneTools.hotkeys.bind(content, {
+    ...cornerstoneTools.hotkeys.defaults,
+  });
 }
 
 run();

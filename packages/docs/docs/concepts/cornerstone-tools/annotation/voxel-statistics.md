@@ -216,14 +216,16 @@ those annotations appear on.
 
 ## Where `T` comes from
 
-A new annotation takes `T` once, at creation, from the slab thickness of the
-viewport that the user drew in. `Viewport.getReferencePlaneThickness` supplies the
-value, and `BaseVolumeViewport` overrides that method. After creation, `T`
-belongs to the annotation and lives on `PlaneRestriction.referencePlaneThickness`.
+A new annotation takes `T` once, at creation, from the slab of the viewport
+that the user drew in. Where a planar viewport cuts the slice from the volume of
+the images, its view reference supplies the value as
+`planeRestriction.referencePlaneThickness`, and the tools
+copy the view reference into the annotation. After creation, `T` belongs to the
+annotation and lives on `PlaneRestriction.referencePlaneThickness`.
 
 When a reference records no thickness, `T` defaults to one voxel along the
-normal. A stack viewport uses that default, and so does every annotation that
-predates the field.
+normal. Where a planar viewport draws its images, it records none and uses that default,
+and so does every annotation that predates the field.
 
 A `T` of 0 or less also counts as unrecorded and takes the same default. A
 planar shape reports 0 from `getRequiredThickness`, and a caller may pass that
@@ -234,33 +236,19 @@ Reading the slab once at creation does not contradict the independence of
 Rule M from `t`. The code reads the slab when it creates the reference, and
 never when it recalculates the statistics.
 
-### Two conversions on the volume viewport
+### Two conversions of the slab of a planar viewport
 
-`BaseVolumeViewport.getReferencePlaneThickness` applies two conversions that a
-reader of the raw slab value would miss.
+A planar display set's `slabThickness` gives the full depth in mm. A 10 mm
+slab covers the interval from 5 mm behind the view plane to 5 mm in front
+of it. Both renderers sample that interval. The view reference records
+the same depth in `planeRestriction.referencePlaneThickness`, and
+`utilities.getViewSlabDepthOfViewport(viewport)` in tools reads that field.
 
-**It doubles the value.** `getSlabThickness` returns the number passed to
-`setOrientationOfClippingPlanes`, which places the clipping planes at
-`focalPoint ± slabThickness`. The stored number is therefore a _half_
-thickness on that render path, and the geometric thickness is twice it. The
-generic planar path uses `vtkImageResliceMapper`, where the same field is
-already a full thickness, so the doubling belongs on the volume viewport and
-not in the shared reference code.
-
-**It maps the rendering minimum to undefined.** A slab at
-`RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS` means "no slab was requested",
-not "a 0.05 mm slab was requested". Recording it literally would give
-`T = 0.1 mm`, which is thinner than any real voxel and would break the
-guarantee that an annotation always covers at least one layer. Mapping it to
-undefined lets `T` fall back to one voxel along the normal.
-
-`utilities.getViewSlabDepth` holds the second conversion, and every caller
-that needs a depth uses it. The caller supplies a full depth, so a volume
-viewport passes `getSlabThickness() * 2` and a generic planar viewport passes
-the value as it is. A brush fill reaches the function through
-`getViewSlabDepthOfViewport` in the tools package, which selects the render
-path. A caller that reads `getSlabThickness` and treats the value as a depth
-fills half of the depth that the user sees.
+When the viewport shows a single image or the requested depth is at most
+twice `RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS`, the reference gives
+`undefined`. The iterator then uses one voxel along the normal. Custom
+tools can use `utilities.getViewSlabDepth(depth)` in core to apply the
+same minimum to a full depth in mm.
 
 ## Using the iterator
 
@@ -621,4 +609,4 @@ Four more exports sit outside that namespace:
 | `utilities.getEffectiveSpacingAlongDirection`, in core            | the step that crosses one voxel along a line  |
 | `utilities.getViewSlabDepth`, in core                             | a slab depth, with "no slab" as undefined     |
 | `utilities.sampleAreaAnnotationVoxels`, in `@cornerstonejs/tools` | the one path every area annotation tool takes |
-| `utilities.getViewSlabDepthOfViewport`, in `@cornerstonejs/tools` | the slab depth of a viewport, per render path |
+| `utilities.getViewSlabDepthOfViewport`, in `@cornerstonejs/tools` | the slab depth that a viewport shows          |

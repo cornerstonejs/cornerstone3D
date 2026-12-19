@@ -125,11 +125,9 @@ async function drawAnnotationByDrag(
   const roundedP2 = round2(p2);
 
   const rendered = new Promise<void>((resolve) => {
-    element.addEventListener(
-      ToolsEvents.ANNOTATION_RENDERED,
-      () => resolve(),
-      { once: true }
-    );
+    element.addEventListener(ToolsEvents.ANNOTATION_RENDERED, () => resolve(), {
+      once: true,
+    });
   });
 
   dispatchMouseDown(element, roundedP1);
@@ -221,10 +219,9 @@ describe('toolMeasurements', () => {
 
     await drawAnnotationByDrag(element, p1, p2);
 
-    const lengthAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const lengthAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
 
     expect(lengthAnnotations).toBeDefined();
     expect(lengthAnnotations.length).toBe(1);
@@ -260,10 +257,9 @@ describe('toolMeasurements', () => {
 
     await drawAnnotationByDrag(element, p1, p2);
 
-    const lengthAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const lengthAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(lengthAnnotations.length).toBe(1);
 
     const lengthAnnotation = lengthAnnotations[0];
@@ -300,10 +296,9 @@ describe('toolMeasurements', () => {
 
     await drawAnnotationByDrag(element, p1, p2);
 
-    const allAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const allAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(allAnnotations.length).toBe(1);
 
     const drawnAnnotation = allAnnotations[0];
@@ -324,7 +319,7 @@ describe('toolMeasurements', () => {
 
     const filteredAtSlice2 = filterAnnotationsForDisplay(
       viewport,
-      annotation.state.getAnnotations(LengthTool.toolName, element)
+      annotation.state.getAnnotations({ toolName: LengthTool.toolName })
     );
     expect(filteredAtSlice2.map((a) => a.annotationUID)).not.toContain(
       drawnAnnotation.annotationUID
@@ -336,7 +331,7 @@ describe('toolMeasurements', () => {
 
     const filteredBackAtSlice0 = filterAnnotationsForDisplay(
       viewport,
-      annotation.state.getAnnotations(LengthTool.toolName, element)
+      annotation.state.getAnnotations({ toolName: LengthTool.toolName })
     );
     expect(filteredBackAtSlice0.map((a) => a.annotationUID)).toContain(
       drawnAnnotation.annotationUID
@@ -368,10 +363,9 @@ describe('toolMeasurements', () => {
         [canvasP2[0], canvasP2[1]]
       );
 
-      const roiAnnotations = annotation.state.getAnnotations(
-        RectangleROITool.toolName,
-        element
-      );
+      const roiAnnotations = annotation.state.getAnnotations({
+        toolName: RectangleROITool.toolName,
+      });
       expect(roiAnnotations.length).toBe(1);
 
       const cachedStats = roiAnnotations[0].data.cachedStats;
@@ -384,11 +378,7 @@ describe('toolMeasurements', () => {
     test('rectangle entirely inside the bar has mean 255', async () => {
       const { ctx } = await setupToolTest(RectangleROITool);
 
-      const mean = await drawRectangleAndGetMean(
-        ctx,
-        [21, 10, 0],
-        [24, 50, 0]
-      );
+      const mean = await drawRectangleAndGetMean(ctx, [21, 10, 0], [24, 50, 0]);
 
       expect(mean).toBe(255);
     });
@@ -396,11 +386,7 @@ describe('toolMeasurements', () => {
     test('rectangle entirely in the background has mean 10', async () => {
       const { ctx } = await setupToolTest(RectangleROITool);
 
-      const mean = await drawRectangleAndGetMean(
-        ctx,
-        [40, 10, 0],
-        [50, 50, 0]
-      );
+      const mean = await drawRectangleAndGetMean(ctx, [40, 10, 0], [50, 50, 0]);
 
       expect(mean).toBe(10);
     });

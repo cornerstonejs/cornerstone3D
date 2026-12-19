@@ -12,8 +12,10 @@ import init from '../src/init';
  * it is the case that catches a decoder taking signedness from its codec rather
  * than from the data set - JPEG XL and JPEG-LS both always report unsigned.
  *
- * `pnpm test:decoders` runs this suite alone, in about one minute rather than
- * the several minutes of a full `pnpm test`. That script also takes
+ * This suite has its own karma run, karma.decoders.conf.js; `pnpm test` does
+ * not include it, and `pnpm test:ci` and scripts/run-karma.sh run it after the
+ * main suite. `pnpm test:decoders` runs it alone, in about one minute. That
+ * script also takes
  * `--jpeg-lossless-build <path>`, which replaces
  * @cornerstonejs/jpeg-lossless-decoder-js with a different build of that
  * decoder, so you can test a decoder fix before its release. See
@@ -26,6 +28,18 @@ const transferSyntaxes = {
   '1.2.840.10008.1.2.2': 'BigEndianExplicitTransferSyntax',
 
   '1.2.840.10008.1.2.4.57': 'JPEGProcess14TransferSyntax',
+  // .70 was pending once: exactly one sample was wrong, the last, decoding as
+  // -1024 instead of -3024, because jpeg-lossless-decoder-js 2.1.2 read the
+  // 0xFF introducing EOI as entropy coded data whenever the final Huffman
+  // code ended on a byte boundary - which is what DCMTK writes for a frame
+  // ending in a run of one value. The fix reaches this repository under a
+  // different name rather than through a version bump: the original package,
+  // rii-mango/jpeg-lossless-decoder-js, last published 2.1.2 in April 2024,
+  // and npm still gives that version as latest. The fix lives in the fork
+  // cornerstonejs/JPEGLosslessDecoderJS, published as
+  // @cornerstonejs/jpeg-lossless-decoder-js, which is what
+  // packages/dicomImageLoader now depends on. Upgrading the unscoped package
+  // would find nothing; the dependency had to be swapped.
   '1.2.840.10008.1.2.4.70': 'JPEGProcess14SV1TransferSyntax',
   '1.2.840.10008.1.2.4.80': 'JPEGLSLosslessTransferSyntax',
 
@@ -35,39 +49,11 @@ const transferSyntaxes = {
 
   '1.2.840.10008.1.2.1.98':
     'EncapsulatedUncompressedExplicitVRLittleEndianTransferSyntax',
+  // The whole data set is deflated; the Part 10 reader of the metadata
+  // package inflates it before the frame reaches the decoder.
+  '1.2.840.10008.1.2.1.99': 'DeflatedExplicitVRLittleEndianTransferSyntax',
   '1.2.840.10008.1.2.8.1': 'DeflatedImageFrameCompressionTransferSyntax',
   '1.2.840.10008.1.2.4.110': 'JPEGXLLosslessTransferSyntax',
-};
-
-/**
- * Syntaxes with a fixture but a pre-existing failure, reported as pending so
- * they stay visible rather than being quietly dropped from the list. It is not
- * related to the syntaxes added alongside this suite being enabled.
- *
- * 1.2.840.10008.1.2.4.70 used to sit here: exactly one sample was wrong, the
- * last, decoding as -1024 instead of -3024, because jpeg-lossless-decoder-js
- * 2.1.2 read the 0xFF introducing EOI as entropy coded data whenever the final
- * Huffman code ended on a byte boundary - which is what DCMTK writes for a
- * frame ending in a run of one value.
- *
- * The fix reaches this repository under a different name rather than through a
- * version bump, which is the part worth knowing. The original package,
- * rii-mango/jpeg-lossless-decoder-js, last published 2.1.2 in April 2024, and
- * npm still gives that version as latest. The fix lives in the fork
- * cornerstonejs/JPEGLosslessDecoderJS, published as
- * @cornerstonejs/jpeg-lossless-decoder-js, which is what
- * packages/dicomImageLoader now depends on. Upgrading the unscoped package
- * would find nothing; the dependency had to be swapped.
- */
-const pendingTransferSyntaxes = {
-  '1.2.840.10008.1.2.1.99': [
-    'DeflatedExplicitVRLittleEndianTransferSyntax',
-    // The whole data set is deflated, and dataSetCacheManager inflates it via
-    // parseDicomWithInflater - but the naturalized path hands the raw
-    // ArrayBuffer to addDicomPart10Instance, which cannot parse it, so nothing
-    // reaches NATURALIZED. Passes through the legacy metadata provider.
-    'addDicomPart10Instance does not inflate a deflated data set',
-  ],
 };
 
 /**
@@ -141,10 +127,12 @@ const lossyTransferSyntaxes = {
 const base = 'CTImage.dcm';
 const colorBase = 'ColorImage.dcm';
 const grayBase = 'GrayImage.dcm';
-// Karma serves the repository under /base, so this is the real path to the
-// fixtures.
-const url =
-  'dicomweb://localhost:9876/base/packages/dicomImageLoader/testImages/';
+/**
+ * Karma serves the repository under /base, so this is the real path to the
+ * fixtures, on the host and port of this karma run: a second run on another
+ * port reads its own files.
+ */
+const url = `dicomweb://${window.location.host}/base/packages/dicomImageLoader/testImages/`;
 
 /**
  * Loads an image the way an application does - through the registered image
@@ -205,14 +193,6 @@ describe('Test lossless TransferSyntaxes decoding', function () {
             `expected ${uncompressedSamples[firstDifference]}`
         );
       }
-    });
-  });
-
-  Object.keys(pendingTransferSyntaxes).forEach((transferSyntaxUid) => {
-    const [name, reason] = pendingTransferSyntaxes[transferSyntaxUid];
-
-    it(`should properly decode ${name}`, function () {
-      pending(reason);
     });
   });
 });

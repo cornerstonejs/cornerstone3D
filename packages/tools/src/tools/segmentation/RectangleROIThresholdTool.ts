@@ -1,9 +1,5 @@
-import {
-  getEnabledElement,
-  cache,
-  StackViewport,
-  utilities as csUtils,
-} from '@cornerstonejs/core';
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { addAnnotation, getAnnotations } from '../../stateManagement';
@@ -13,10 +9,10 @@ import {
   drawHandles as drawHandlesSvg,
   drawRect as drawRectSvg,
 } from '../../drawingSvg';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import { hideElementCursor } from '../../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
+import getViewportICamera from '../../utilities/getViewportICamera';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 import type {
   PublicToolProps,
@@ -45,7 +41,7 @@ class RectangleROIThresholdTool extends RectangleROITool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     newAnnotation?: boolean;
     hasMoved?: boolean;
@@ -80,37 +76,29 @@ class RectangleROIThresholdTool extends RectangleROITool {
     const worldPos = currentPoints.world;
 
     const enabledElement = getEnabledElement(element);
-    const { viewport, renderingEngine } = enabledElement;
+    const { viewport } = enabledElement;
 
     this.isDrawing = true;
 
-    const camera = viewport.getCamera();
-    const { viewPlaneNormal, viewUp } = camera;
+    const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
 
-    const targetId = this.getTargetId(viewport);
-    let referencedImageId, volumeId;
-
-    if (viewport instanceof StackViewport) {
-      referencedImageId = targetId.split('imageId:')[1];
-    } else {
-      volumeId = csUtils.getVolumeId(targetId);
-      const imageVolume = cache.getVolume(volumeId);
-      referencedImageId = csUtils.getClosestImageId(
-        imageVolume,
-        worldPos,
-        viewPlaneNormal
-      );
-    }
+    const referencedImageId = this.getReferencedImageId(
+      viewport,
+      worldPos,
+      viewPlaneNormal,
+      viewUp
+    );
 
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
-    // Todo: how not to store enabledElement on the annotation, segmentationModule needs the element to
-    // decide on the active segmentIndex, active segmentationIndex etc.
+    const { displaySetId, dimensionGroupNumber, volumeId } =
+      viewport.getViewReference();
     const annotation = {
       highlighted: true,
       invalidated: true,
       metadata: {
         viewPlaneNormal: <Types.Point3>[...viewPlaneNormal],
-        enabledElement,
+        displaySetId,
+        dimensionGroupNumber,
         viewUp: <Types.Point3>[...viewUp],
         FrameOfReferenceUID,
         referencedImageId,
@@ -138,27 +126,31 @@ class RectangleROIThresholdTool extends RectangleROITool {
       },
     };
 
-    addAnnotation(annotation, element);
+    if (!addAnnotation(annotation, element)) {
+      this.isDrawing = false;
+      return null;
+    }
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 3,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -177,7 +169,7 @@ class RectangleROIThresholdTool extends RectangleROITool {
     let renderStatus = false;
     const { viewport } = enabledElement;
     const { element } = viewport;
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -195,6 +187,7 @@ class RectangleROIThresholdTool extends RectangleROITool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -222,10 +215,6 @@ class RectangleROIThresholdTool extends RectangleROITool {
       triggerAnnotationModified(annotation, element);
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&

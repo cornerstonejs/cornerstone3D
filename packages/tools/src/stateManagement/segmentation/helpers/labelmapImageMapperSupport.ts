@@ -1,171 +1,128 @@
+import { segmentationPlace } from './segmentationPlace';
 import {
-  ActorRenderMode,
+  cache,
+  displaySetRegistry,
   Enums,
-  VolumeViewport,
   type Types,
+  utilities,
 } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { getLabelmaps } from '../labelmapModel/labelmapLayerStore';
+import { StackLabelmapImageReferences } from '../labelmapModel/stackLabelmapImageReferences';
+import {
+  getSourceRenderPlanLayer,
+  getRenderPlanLayer,
+  isGpuDrawnVolumeSlice,
+  isImageLayer,
+} from '../../../utilities/viewport/getRenderPlanLayer';
 
 const DIRECTION_ALIGNMENT_TOLERANCE = 0.999;
-const MINIMUM_SLAB_THICKNESS = 0.1;
-const SLAB_THICKNESS_EPSILON = 1e-3;
-export const LABELMAP_IMAGE_MAPPER_URL_PARAM = 'labelmapImageMapper';
-
 export type VolumeViewportLabelmapImageMapperState = {
   key: string;
   sliceIndex: number;
   supported: boolean;
 };
 
-type ViewportLabelmapImageMapperCompatibilityViewport = Types.IViewport & {
-  getCamera?: () => Pick<Types.ICamera, 'viewPlaneNormal' | 'viewUp'>;
+type SliceCamera = Pick<Types.ICamera, 'viewPlaneNormal' | 'viewUp'> &
+  Partial<Pick<Types.ICamera, 'focalPoint'>>;
+
+type SliceViewport = Types.IViewport & {
+  canvas?: HTMLCanvasElement;
   getCurrentImageIdIndex?: () => number;
-  getDisplaySetRenderMode?: (
-    displaySetId: string
-  ) => Types.ActorRenderMode | string | undefined;
-  getDisplaySetRole?: (
-    displaySetId: string
-  ) => 'source' | 'overlay' | undefined;
-  getDisplaySetPresentation?: (dataId: string) => {
-    blendMode?: Enums.BlendModes;
-    slabThickness?: number;
-  };
-  getDefaultActor?: () =>
-    | (Types.ActorEntry & {
-        actorMapper?: {
-          actor?: {
-            getMapper?: () => {
-              getBlendMode?: () => Enums.BlendModes;
-              getSlabThickness?: () => number;
-            };
-          };
-          mapper?: {
-            getBlendMode?: () => Enums.BlendModes;
-            getSlabThickness?: () => number;
-          };
-          renderMode?: Types.ActorRenderMode;
-        };
-      })
-    | undefined;
-  getSliceViewInfo?: () => {
-    sliceIndex: number;
-  };
-  getSourceDataId?: () => string | undefined;
-  getVolumeId?: () => string | undefined;
-  getResolvedView?: () =>
-    | {
-        toICamera?: () => Pick<Types.ICamera, 'viewPlaneNormal' | 'viewUp'>;
-      }
-    | undefined;
-  type?: string;
+  getResolvedView?: () => { toICamera?: () => SliceCamera } | undefined;
 };
 
-function isSupportedImageMapperBlendMode(
-  blendMode: Enums.BlendModes | undefined
-): boolean {
-  return (
-    blendMode === Enums.BlendModes.COMPOSITE ||
-    blendMode === Enums.BlendModes.AVERAGE_INTENSITY_BLEND
-  );
-}
+/**
+ * The labelmap images of the images of the stack of a viewport, by
+ * segmentation, made again when the image ids of the stack or of the layers
+ * change (`StackLabelmapImageReferences.isFor`).
+ */
+const stackReferencesByViewport = new WeakMap<
+  object,
+  Map<string, StackLabelmapImageReferences>
+>();
 
-function isPlanarGpuVolumeSliceViewport(
-  viewport: Types.IViewport
-): viewport is ViewportLabelmapImageMapperCompatibilityViewport {
-  const compatibilityViewport =
-    viewport as ViewportLabelmapImageMapperCompatibilityViewport;
-
-  if (compatibilityViewport.type !== Enums.ViewportType.PLANAR_NEXT) {
+/**
+ * Whether the source follows the geometry of the frame on display.
+ */
+function isPlanarImagesViewport(viewport: Types.IViewport): boolean {
+  if ((viewport as SliceViewport).type !== Enums.ViewportType.PLANAR) {
     return false;
   }
 
+  const layer = getSourceRenderPlanLayer(viewport);
+
+  return !!layer && isImageLayer(viewport, layer);
+}
+
+/**
+ * Whether a planar viewport that draws its source from its images draws the
+ * labelmap of a segmentation cut out of the labelmap volume at the plane of
+ * the image on display, as a viewport that draws its source from a volume
+ * does (`createPlanarSliceImageData`: a copy of a slice of voxels, else the
+ * nearest voxel): the labelmap is of other images, as the segmentation of
+ * another series of the frame of reference, none of whose images is made
+ * on, lies on, or pairs by index with an image of the viewport
+ * (`StackLabelmapImageReferences.isMadeOnStack`). A labelmap made on the
+ * images of the viewport keeps the pairing of its images with them.
+ */
+export function cutsLabelmapOfOtherImages(
+  viewport: Types.IViewport,
+  segmentation: Segmentation | undefined
+): boolean {
+  if (
+    !segmentation?.representationData?.Labelmap ||
+    !isPlanarImagesViewport(viewport)
+  ) {
+    return false;
+  }
+
+  const stackImageIds =
+    (viewport as { getImageIds?: () => string[] }).getImageIds?.() ?? [];
+  const layers = getLabelmaps(segmentation);
+
+  if (!stackImageIds.length || !layers.length) {
+    return false;
+  }
+
+  let bySegmentation = stackReferencesByViewport.get(viewport);
+
+  if (!bySegmentation) {
+    bySegmentation = new Map();
+    stackReferencesByViewport.set(viewport, bySegmentation);
+  }
+
+  let references = bySegmentation.get(segmentation.segmentationId);
+
+  if (!references?.isFor(stackImageIds, layers)) {
+    references = new StackLabelmapImageReferences(stackImageIds, layers);
+    bySegmentation.set(segmentation.segmentationId, references);
+  }
+
+  return !references.isMadeOnStack();
+}
+
+function isPlanarVolumeSliceViewport(
+  viewport: Types.IViewport
+): viewport is SliceViewport {
   return (
-    getPlanarPrimaryRenderMode(compatibilityViewport) ===
-    ActorRenderMode.VTK_VOLUME_SLICE
-  );
-}
-
-function getPlanarPrimaryRenderMode(
-  viewport: ViewportLabelmapImageMapperCompatibilityViewport
-): Types.ActorRenderMode | string | undefined {
-  const primaryDataId = getPlanarPrimaryDataId(viewport);
-
-  if (primaryDataId) {
-    const renderMode = viewport.getDisplaySetRenderMode?.(primaryDataId);
-
-    if (renderMode) {
-      return renderMode;
-    }
-  }
-
-  return viewport.getDefaultActor?.()?.actorMapper?.renderMode;
-}
-
-function getPlanarVolumeSliceMapper(
-  viewport: ViewportLabelmapImageMapperCompatibilityViewport
-) {
-  const defaultActor = viewport.getDefaultActor?.();
-
-  return (defaultActor?.actorMapper?.mapper ??
-    defaultActor?.actorMapper?.actor?.getMapper?.()) as
-    | {
-        getBlendMode?: () => Enums.BlendModes;
-        getSlabThickness?: () => number;
-      }
-    | undefined;
-}
-
-function getPlanarPrimaryDataId(
-  viewport: ViewportLabelmapImageMapperCompatibilityViewport
-): string | undefined {
-  const sourceDataId = viewport.getSourceDataId?.();
-
-  if (sourceDataId) {
-    return sourceDataId;
-  }
-
-  const renderModes = (
-    viewport as Types.IViewport & {
-      _debug?: {
-        renderModes?: Record<string, Types.ActorRenderMode>;
-      };
-    }
-  )._debug?.renderModes;
-
-  if (!renderModes) {
-    return;
-  }
-
-  return (
-    Object.entries(renderModes).find(
-      ([dataId, renderMode]) =>
-        viewport.getDisplaySetRole?.(dataId) === 'source' &&
-        renderMode === ActorRenderMode.VTK_VOLUME_SLICE
-    )?.[0] ??
-    Object.entries(renderModes).find(
-      ([, renderMode]) => renderMode === ActorRenderMode.VTK_VOLUME_SLICE
-    )?.[0]
+    viewport.type === Enums.ViewportType.PLANAR &&
+    isGpuDrawnVolumeSlice(viewport, getSourceRenderPlanLayer(viewport))
   );
 }
 
 function getLabelmapImageMapperCamera(
   viewport: Types.IViewport
-): Pick<Types.ICamera, 'viewPlaneNormal' | 'viewUp'> | undefined {
-  const compatibilityViewport =
-    viewport as ViewportLabelmapImageMapperCompatibilityViewport;
+): SliceCamera | undefined {
+  const compatibilityViewport = viewport as SliceViewport;
   const resolvedCamera = compatibilityViewport
     .getResolvedView?.()
     ?.toICamera?.();
 
-  if (isLabelmapImageMapperCamera(resolvedCamera)) {
-    return resolvedCamera;
-  }
-
-  const legacyCamera = compatibilityViewport.getCamera?.();
-
-  return isLabelmapImageMapperCamera(legacyCamera) ? legacyCamera : undefined;
+  return isLabelmapImageMapperCamera(resolvedCamera)
+    ? resolvedCamera
+    : undefined;
 }
 
 function isLabelmapImageMapperCamera(
@@ -193,164 +150,113 @@ function isPoint3Like(value: unknown): value is ArrayLike<number> {
   );
 }
 
-function getPlanarVolumeDataPresentation(
-  viewport: ViewportLabelmapImageMapperCompatibilityViewport
-) {
-  if (!viewport.getDisplaySetPresentation) {
-    return;
-  }
+/** A mask follows its own reference series in a fusion. A mask without
+ * a mounted reference follows the source, as it does with one series. */
+export function sourceSlabThickness(
+  viewport: Types.IViewport,
+  segmentation?: Segmentation
+): number {
+  const source = getSourceRenderPlanLayer(viewport);
+  if (!source) return 0;
+  const shown =
+    segmentation && viewport.getDisplaySets?.({ includeSegmentations: false });
+  if (!shown || shown.length < 2) return source.slab ?? 0;
 
-  const primaryDataId = getPlanarPrimaryDataId(viewport);
-
-  return primaryDataId
-    ? viewport.getDisplaySetPresentation(primaryDataId)
-    : undefined;
-}
-
-function getCompatibilityBlendMode(
-  viewport: Types.IViewport
-): Enums.BlendModes | undefined {
-  if (viewport instanceof VolumeViewport) {
-    return viewport.getBlendMode?.();
-  }
-
-  if (!isPlanarGpuVolumeSliceViewport(viewport)) {
-    return;
-  }
-
-  const presentationBlendMode =
-    getPlanarVolumeDataPresentation(viewport)?.blendMode;
-
-  if (presentationBlendMode !== undefined) {
-    return presentationBlendMode;
-  }
-
-  return Enums.BlendModes.AVERAGE_INTENSITY_BLEND;
-}
-
-function getCompatibilitySlabThickness(viewport: Types.IViewport): number {
-  if (viewport instanceof VolumeViewport) {
-    return viewport.getSlabThickness?.() ?? MINIMUM_SLAB_THICKNESS;
-  }
-
-  if (!isPlanarGpuVolumeSliceViewport(viewport)) {
-    return MINIMUM_SLAB_THICKNESS;
-  }
-
-  const mapperSlabThickness =
-    getPlanarVolumeSliceMapper(viewport)?.getSlabThickness?.();
-
-  if (typeof mapperSlabThickness === 'number') {
-    return mapperSlabThickness;
-  }
-
-  return (
-    getPlanarVolumeDataPresentation(viewport)?.slabThickness ??
-    MINIMUM_SLAB_THICKNESS
+  const place = segmentationPlace(segmentation);
+  let reference = shown.find(
+    ({ displaySetId }) => displaySetId === place.displaySetId
   );
-}
-
-export function isSliceRenderingEnabled(options?: {
-  useSliceRendering?: boolean;
-}): boolean {
-  if (options?.useSliceRendering) {
-    return true;
+  if (!reference && place.volumeId) {
+    reference = shown.find(
+      ({ options }) =>
+        (options as { volumeId?: string })?.volumeId === place.volumeId
+    );
   }
-
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  const params = new URLSearchParams(window.location.search);
-
-  if (!params.has(LABELMAP_IMAGE_MAPPER_URL_PARAM)) {
-    return false;
-  }
-
-  const value = params.get(LABELMAP_IMAGE_MAPPER_URL_PARAM);
-
-  if (value === null || value === '') {
-    return true;
-  }
-
-  const normalizedValue = value.trim().toLowerCase();
-
-  return (
-    normalizedValue !== '0' &&
-    normalizedValue !== 'false' &&
-    normalizedValue !== 'off'
-  );
-}
-
-export function shouldUseSliceRendering(
-  segmentation?: Segmentation,
-  options?: {
-    useSliceRendering?: boolean;
-  }
-): boolean {
-  if (isSliceRenderingEnabled(options)) {
-    return true;
-  }
-
-  if (!segmentation?.representationData?.Labelmap) {
-    return false;
-  }
-
-  const layers = getLabelmaps(segmentation);
-
-  return (
-    layers.length > 1 && layers.some((layer) => layer.storageKind === 'stack')
-  );
-}
-
-export function canRenderVolumeViewportLabelmapAsImage(
-  viewport: Types.IViewport
-): viewport is ViewportLabelmapImageMapperCompatibilityViewport {
-  const isLegacyVolumeViewport = viewport instanceof VolumeViewport;
-  const isNextPlanarViewport = isPlanarGpuVolumeSliceViewport(viewport);
-
-  if (!isLegacyVolumeViewport && !isNextPlanarViewport) {
-    return false;
-  }
-
-  const blendMode = getCompatibilityBlendMode(viewport);
-
-  if (isLegacyVolumeViewport && !isSupportedImageMapperBlendMode(blendMode)) {
-    return false;
-  }
-
-  const slabThickness = getCompatibilitySlabThickness(viewport);
-
-  if (slabThickness > MINIMUM_SLAB_THICKNESS + SLAB_THICKNESS_EPSILON) {
-    return false;
-  }
-
-  if (isLegacyVolumeViewport) {
-    try {
-      viewport.getSliceViewInfo();
-      return true;
-    } catch {
-      return false;
+  if (!reference) {
+    for (const id of [place.referencedImageId, place.volumeId]) {
+      if (!id) continue;
+      const ids = new Set(displaySetRegistry.findIds(id));
+      reference = shown.find(({ displaySetId }) => ids.has(displaySetId));
+      if (reference) break;
     }
   }
-
-  return true;
+  return (
+    getRenderPlanLayer(viewport, reference?.displaySetId)?.slab ??
+    source.slab ??
+    0
+  );
 }
 
-export function getVolumeViewportLabelmapImageMapperState(
-  viewport: Types.IViewport
-): VolumeViewportLabelmapImageMapperState {
-  const compatibilityViewport =
-    viewport as ViewportLabelmapImageMapperCompatibilityViewport;
-  const isLegacyVolumeViewport = viewport instanceof VolumeViewport;
-  const isNextPlanarViewport = isPlanarGpuVolumeSliceViewport(viewport);
+/**
+ * Whether a viewport can draw a labelmap as labelmap slice images cut at its
+ * plane: a viewport that draws its source as a slice of a volume while it
+ * shows no slab, and, for the labelmap of `segmentation`, a viewport that
+ * draws its source from its images when that labelmap is of other images
+ * (`cutsLabelmapOfOtherImages`).
+ */
+export function canRenderVolumeViewportLabelmapAsImage(
+  viewport: Types.IViewport,
+  segmentation?: Segmentation
+): viewport is SliceViewport {
+  if (!isPlanarVolumeSliceViewport(viewport)) {
+    return cutsLabelmapOfOtherImages(viewport, segmentation);
+  }
 
-  if (!isLegacyVolumeViewport && !isNextPlanarViewport) {
-    return {
-      key: 'unsupported:viewport',
-      sliceIndex: NaN,
-      supported: false,
-    };
+  return sourceSlabThickness(viewport, segmentation) === 0;
+}
+
+/**
+ * The state of the labelmap slice images of a viewport that draws its source
+ * from its images: they show the plane of the image on display, which the
+ * camera of the viewport reaches once that image is shown, after the request
+ * that scrolls to it. Its key changes with that plane, so the slices are cut
+ * again when the image arrives. Oblique cuts also follow the screen grid.
+ */
+function getImagesViewportLabelmapImageMapperState(
+  viewport: SliceViewport,
+  segmentation: Segmentation
+): VolumeViewportLabelmapImageMapperState {
+  const camera = viewport.getResolvedView?.()?.toICamera?.() as
+    | Pick<Types.ICamera, 'focalPoint' | 'viewPlaneNormal' | 'viewUp'>
+    | undefined;
+  const sliceIndex = viewport.getCurrentImageIdIndex?.() ?? NaN;
+
+  if (
+    !isLabelmapImageMapperCamera(camera) ||
+    !isPoint3Like(camera.focalPoint)
+  ) {
+    return { key: 'unsupported:camera', sliceIndex, supported: false };
+  }
+
+  return {
+    key: `supported:images:${planeKey(camera, sliceIndex)}${screenKey(viewport, camera, segmentation)}`,
+    sliceIndex,
+    supported: true,
+  };
+}
+
+/**
+ * The state of the labelmap slice images of a viewport: whether it can draw
+ * them, and a key that changes when they must be cut again. A viewport that
+ * draws its source from its images has one for the labelmap of other images
+ * of `segmentation` (`getImagesViewportLabelmapImageMapperState`).
+ */
+export function getVolumeViewportLabelmapImageMapperState(
+  viewport: Types.IViewport,
+  segmentation?: Segmentation
+): VolumeViewportLabelmapImageMapperState {
+  const compatibilityViewport = viewport as SliceViewport;
+  if (!isPlanarVolumeSliceViewport(viewport)) {
+    return cutsLabelmapOfOtherImages(viewport, segmentation)
+      ? getImagesViewportLabelmapImageMapperState(
+          compatibilityViewport,
+          segmentation
+        )
+      : {
+          key: 'unsupported:viewport',
+          sliceIndex: NaN,
+          supported: false,
+        };
   }
 
   const camera = getLabelmapImageMapperCamera(viewport);
@@ -363,86 +269,63 @@ export function getVolumeViewportLabelmapImageMapperState(
     };
   }
 
-  const { viewPlaneNormal, viewUp } = camera;
-  const normalizedNormal = vec3.normalize(
-    vec3.create(),
-    viewPlaneNormal as unknown as vec3
-  ) as Types.Point3;
-  const normalizedViewUp = vec3.normalize(
-    vec3.create(),
-    viewUp as unknown as vec3
-  ) as Types.Point3;
-  let sliceIndex: number | undefined;
+  const sliceIndex = compatibilityViewport.getCurrentImageIdIndex?.();
+  const slabThickness = sourceSlabThickness(viewport, segmentation);
+  const key = planeKey(camera, sliceIndex);
 
-  if (isLegacyVolumeViewport) {
-    try {
-      sliceIndex = viewport.getSliceViewInfo().sliceIndex;
-    } catch {
-      sliceIndex = undefined;
-    }
-  } else {
-    sliceIndex = compatibilityViewport.getCurrentImageIdIndex?.();
-  }
-  const blendMode = getCompatibilityBlendMode(viewport);
-  const slabThickness = getCompatibilitySlabThickness(viewport);
-
-  // The planar slice image lies in world coordinates and does not depend on
-  // viewUp, so a turn of the view in its own plane needs no new slice.
-  const orientationKey = [
-    normalizedNormal.map((value) => value.toFixed(3)).join(','),
-    ...(isLegacyVolumeViewport
-      ? [normalizedViewUp.map((value) => value.toFixed(3)).join(',')]
-      : []),
-  ].join('|');
-
-  if (isLegacyVolumeViewport && !isSupportedImageMapperBlendMode(blendMode)) {
+  if (slabThickness > 0) {
     return {
-      key: `unsupported:blend:${blendMode}:${orientationKey}`,
-      sliceIndex: sliceIndex ?? NaN,
-      supported: false,
-    };
-  }
-
-  if (slabThickness > MINIMUM_SLAB_THICKNESS + SLAB_THICKNESS_EPSILON) {
-    return {
-      key: `unsupported:slab:${slabThickness.toFixed(3)}:${orientationKey}`,
-      sliceIndex: sliceIndex ?? NaN,
-      supported: false,
-    };
-  }
-
-  if (isLegacyVolumeViewport) {
-    try {
-      viewport.getSliceViewInfo();
-    } catch {
-      return {
-        key: `unsupported:oblique:${orientationKey}`,
-        sliceIndex: sliceIndex ?? NaN,
-        supported: false,
-      };
-    }
-  }
-
-  if (
-    isNextPlanarViewport &&
-    getPlanarPrimaryRenderMode(compatibilityViewport) !==
-      ActorRenderMode.VTK_VOLUME_SLICE
-  ) {
-    return {
-      key: `unsupported:renderMode:${orientationKey}`,
+      key: `unsupported:slab:${slabThickness.toFixed(3)}:${key}`,
       sliceIndex: sliceIndex ?? NaN,
       supported: false,
     };
   }
 
   return {
-    // Use the discrete slice index instead of focal-point-derived world position.
-    // Zoom and pan can move camera/focal point without changing the extracted
-    // labelmap slice, and using world position here causes redundant renders.
-    key: `supported:${orientationKey}:${sliceIndex ?? 0}`,
+    key: `supported:${key}${screenKey(viewport, camera, segmentation)}`,
     sliceIndex: sliceIndex ?? NaN,
     supported: true,
   };
+}
+
+// An oblique mask is sampled at screen pixels, so its grid follows pan,
+// rotation and zoom. Aligned masks reuse their original voxel grid.
+function screenKey(
+  viewport: SliceViewport,
+  camera: SliceCamera,
+  segmentation?: Segmentation
+) {
+  const canvas = viewport.canvas;
+  if (!segmentation || !canvas?.width || !canvas.height) return '';
+  const oblique = getLabelmaps(segmentation).some((layer) => {
+    const id = layer.volumeId ?? layer.geometryVolumeId;
+    const volume = id && cache.getVolume(id);
+    return (
+      volume &&
+      utilities.getExactSliceAxis(volume, camera.viewPlaneNormal) === undefined
+    );
+  });
+  if (!oblique) return '';
+  const corners = [
+    ...viewport.canvasToWorld([0, 0]),
+    ...viewport.canvasToWorld([
+      canvas.clientWidth || canvas.width,
+      canvas.clientHeight || canvas.height,
+    ]),
+  ];
+  return `:${canvas.width}x${canvas.height}:${corners.map((v) => v.toFixed(6)).join(',')}`;
+}
+
+// The source slice index can stay fixed while the plane crosses a mask
+// voxel boundary. Its signed distance changes on scroll, but stays fixed
+// through in-plane pan, rotation and zoom. Round only camera noise.
+function planeKey(camera: SliceCamera, sliceIndex: number) {
+  const normal = vec3.normalize([0, 0, 0], camera.viewPlaneNormal);
+  const orientation = Array.from(normal, (value) => value.toFixed(6)).join(',');
+  const depth = isPoint3Like(camera.focalPoint)
+    ? vec3.dot(camera.focalPoint, normal).toFixed(6)
+    : (sliceIndex ?? 0);
+  return `${orientation}:${depth}`;
 }
 
 export { DIRECTION_ALIGNMENT_TOLERANCE };

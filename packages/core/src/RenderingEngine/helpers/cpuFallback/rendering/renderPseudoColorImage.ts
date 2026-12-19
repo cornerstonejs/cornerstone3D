@@ -11,14 +11,14 @@ import computeAutoVoi from './computeAutoVoi';
 import VOILUTFunctionType from '../../../../enums/VOILUTFunctionType';
 import { getValidVOILUTFunction } from '../../../../utilities/voiLUTFunction';
 import type {
-  ColormapPublic,
+  AppearanceColormap,
   CPUFallbackColormap,
   IImage,
   CPUFallbackEnabledElement,
   CPUFallbackViewport,
 } from '../../../../types';
 import { clamp } from '../../../../utilities/clamp';
-import { toLowHighRange } from '../../../../utilities/windowLevel';
+import { continuousVOI, needsContinuousVOI } from './continuousVOI';
 import { createCanvas } from '../../getOrCreateCanvas';
 import { coreLog } from '../../../../utilities/logger';
 
@@ -39,6 +39,10 @@ export function getColormapLut(
   viewport: CPUFallbackViewport,
   invalidated: boolean
 ): Uint8ClampedArray {
+  return getLut(image, colorViewport(image, viewport), invalidated);
+}
+
+function colorViewport(image: IImage, viewport: CPUFallbackViewport) {
   const lutViewport = { ...viewport, voiLUT: undefined };
   // Without the sequence, a viewport with no window gets the automatic window.
   computeAutoVoi(lutViewport, image);
@@ -52,7 +56,7 @@ export function getColormapLut(
     voiLUTFunction: isSigmoid ? VOILUTFunctionType.LINEAR : voiLUTFunction,
   };
 
-  return getLut(image, lutViewport, invalidated);
+  return lutViewport;
 }
 
 /**
@@ -141,7 +145,9 @@ export function resolveColormap(
     typeof colormap === 'object' &&
     typeof colormap.getId !== 'function'
   ) {
-    colormap = colors.resolveCPUFallbackColormap(colormap as ColormapPublic);
+    colormap = colors.resolveCPUFallbackColormap(
+      colormap as AppearanceColormap
+    );
   }
 
   if (!colormap) {
@@ -179,37 +185,12 @@ export function fillPseudoColorImageData(
 
   const colorLUT = enabledElement.renderingTools.colorLUT;
 
-  if (viewport.modality === 'PT') {
-    const { windowWidth, windowCenter, voiLUTFunction } = viewport.voi;
-    // A linear ramp over the window bounds, as on the GPU (see getColormapLut).
-    const { lower: minimum, upper: maximum } = toLowHighRange(
-      windowWidth,
-      windowCenter,
-      voiLUTFunction
-    );
-    const range = maximum - minimum;
-    const collectedMultiplierTerms = 255.0 / range;
-    // A LINEAR window of width 1 has no range: a threshold, as in getVOILut.
-    const ramp =
-      range > 0
-        ? (value) => (value - minimum) * collectedMultiplierTerms
-        : (value) => (value > minimum ? 255 : 0);
-
-    let petVOILutFunction;
-
-    if (viewport.invert) {
-      petVOILutFunction = (value) => {
-        return clamp(Math.floor(255 - ramp(value)), 0, 255);
-      };
-    } else {
-      petVOILutFunction = (value) => {
-        return clamp(Math.floor(ramp(value)), 0, 255);
-      };
-    }
-
+  if (viewport.modality === 'PT' || needsContinuousVOI(image)) {
+    const map = continuousVOI(image, colorViewport(image, viewport));
+    const round = viewport.modality === 'PT' ? Math.floor : Math.round;
     storedPixelDataToCanvasImageDataPseudocolorLUTPET(
       image,
-      petVOILutFunction,
+      (value) => clamp(round(map(value)) || 0, 0, 255),
       colorLUT,
       data
     );

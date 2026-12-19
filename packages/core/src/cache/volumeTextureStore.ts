@@ -145,6 +145,23 @@ class VolumeTextureStore {
     return found;
   }
 
+  /**
+   * Every texture of every set of every volume. A WebGL context that comes
+   * back after a loss holds none of their storage, and its owner reaches each
+   * texture through this list.
+   */
+  public textures<TextureType>(): TextureType[] {
+    const found: TextureType[] = [];
+
+    for (const stored of this.sets.values()) {
+      for (const slot of stored.set.members()) {
+        found.push(slot.texture as TextureType);
+      }
+    }
+
+    return found;
+  }
+
   /** One named set of one volume. */
   public getSet<TextureType>(
     volumeId: string,
@@ -390,6 +407,18 @@ class VolumeTextureStore {
     }
   }
 
+  /**
+   * Removes every set of one volume that no consumer holds, and keeps the sets
+   * that a render path or a legacy viewport still holds.
+   */
+  public evictUnheldSetsOfVolume(volumeId: string): void {
+    for (const stored of [...this.sets.values()]) {
+      if (stored.volumeId === volumeId && stored.set.references === 0) {
+        this.evict(volumeId, stored.set.name);
+      }
+    }
+  }
+
   /** Removes every set of every volume. */
   public clear(): void {
     for (const [, stored] of [...this.sets.entries()]) {
@@ -501,6 +530,34 @@ eventTarget.addEventListener(Events.VOLUME_TEXTURE_LIMITS_CHANGED, () => {
     }
   });
 });
+
+/** Only the store changes the cost of a provisioned slot. A compact CT can
+ * switch back to Float32 on its first non-integer write. Keep existing claims
+ * and texture identities, and charge the new size for every level of detail. */
+export function refreshTextureCosts(
+  volumeId: string,
+  dataType: PixelDataTypedArrayString,
+  numberOfComponents: number
+) {
+  for (const set of volumeTextureStore.setsOfVolume(volumeId)) {
+    const slots: { grid: VoxelGrid; bytes: number }[] = set.members();
+    for (const slot of slots) {
+      slot.bytes = volumeTextureStore.costOf(
+        slot.grid,
+        dataType,
+        numberOfComponents
+      );
+    }
+  }
+  // Widening bypasses provision(). Release idle textures if the larger
+  // allocation no longer fits, keeping the resources of every live mapper.
+  if (
+    volumeTextureStore.budget &&
+    volumeTextureStore.bytesUsed > volumeTextureStore.budget
+  ) {
+    volumeTextureStore.evictUnheld();
+  }
+}
 
 export { VolumeTextureStore, volumeTextureStore };
 export default volumeTextureStore;

@@ -1,19 +1,18 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
-  cache,
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
   addButtonToToolbar,
-  setCtTransferFunctionForVolumeActor,
   getLocalUrl,
 } from '../../../../utils/demo/helpers';
+import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 // This is for debugging purposes
@@ -43,6 +42,7 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 
 const segmentationId = 'MY_SEGMENTATION_ID';
 const toolGroupId = 'MY_TOOLGROUP_ID';
+const displaySetId = 'circleROIStartEndThresholdWithSegmentation:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -94,98 +94,51 @@ content.append(instructions);
 
 // ============================= //
 
+function setBoundary(field: 'start' | 'end') {
+  const [uid] = selection.getAnnotationsSelectedByToolName(
+    CircleROIStartEndThresholdTool.toolName
+  );
+  if (!uid) return;
+  const record = annotation.state.getAnnotation(uid);
+  const viewport =
+    record && cornerstoneTools.utilities.getViewportForAnnotation(record);
+  const point = viewport?.getViewReference()?.cameraFocalPoint;
+  if (point)
+    annotation.state.setSliceRange(uid, { [field]: point }, { viewport });
+}
+
 addButtonToToolbar({
   title: 'Set Start Slice',
-  onClick: () => {
-    const selectedAnnotationUIDs = selection.getAnnotationsSelectedByToolName(
-      CircleROIStartEndThresholdTool.toolName
-    ) as Array<string>;
-
-    if (!selectedAnnotationUIDs) {
-      throw new Error('No annotation selected ');
-    }
-
-    const annotationUID = selectedAnnotationUIDs[0];
-    const annotation = cornerstoneTools.annotation.state.getAnnotation(
-      annotationUID
-    ) as cornerstoneTools.Types.ToolSpecificAnnotationTypes.RectangleROIStartEndThresholdAnnotation;
-
-    if (!annotation) {
-      return;
-    }
-
-    const viewport = annotation.metadata.enabledElement.viewport;
-
-    // get the current focalpoint
-    const focalPointToStart = viewport.getCamera().focalPoint;
-    annotation.data.startCoordinate = focalPointToStart;
-
-    // IMPORTANT: invalidate the toolData for the cached stat to get updated
-    // and re-calculate the projection points
-    annotation.invalidated = true;
-    viewport.render();
-  },
+  onClick: () => setBoundary('start'),
 });
 
 addButtonToToolbar({
   title: 'Set End Slice',
-  onClick: () => {
-    const selectedAnnotationUIDs = selection.getAnnotationsSelectedByToolName(
-      CircleROIStartEndThresholdTool.toolName
-    ) as Array<string>;
-
-    if (!selectedAnnotationUIDs) {
-      throw new Error('No annotation selected ');
-    }
-
-    const annotationUID = selectedAnnotationUIDs[0];
-    const annotation = cornerstoneTools.annotation.state.getAnnotation(
-      annotationUID
-    ) as cornerstoneTools.Types.ToolSpecificAnnotationTypes.RectangleROIStartEndThresholdAnnotation;
-
-    if (!annotation) {
-      return;
-    }
-
-    const viewport = annotation.metadata.enabledElement.viewport;
-
-    // get the current focalpoint
-    const focalPointToEnd = viewport.getCamera().focalPoint;
-    annotation.data.endCoordinate = focalPointToEnd;
-
-    // IMPORTANT: invalidate the toolData for the cached stat to get updated
-    // and re-calculate the projection points
-    annotation.invalidated = true;
-
-    viewport.render();
-  },
+  onClick: () => setBoundary('end'),
 });
 
 addButtonToToolbar({
   title: 'Run Segmentation',
-  onClick: () => {
+  onClick: async () => {
     const annotations = cornerstoneTools.annotation.state.getAllAnnotations();
-    const labelmapVolume = cache.getVolume(segmentationId);
-
-    annotations.map((annotation, i) => {
-      // @ts-ignore
-      const pointsInVolume = annotation.data.cachedStats.pointsInVolume;
-      for (let i = 0; i < pointsInVolume.length; i++) {
-        for (let j = 0; j < pointsInVolume[i].length; j++) {
-          if (pointsInVolume[i][j].value > 2) {
-            labelmapVolume.voxelManager.setAtIndex(
-              pointsInVolume[i][j].index,
-              1
-            );
+    await segmentation.editSegmentMask(
+      { segmentationId, segmentIndex: 1 },
+      ({ mask }) => {
+        for (const { metadata, data } of annotations) {
+          // Cached indices address only the grid on which the ROI was measured.
+          if (metadata.volumeId !== volumeId) continue;
+          const slices = data.cachedStats?.pointsInVolume;
+          if (!Array.isArray(slices)) continue;
+          for (const slice of slices) {
+            for (const { value, index } of slice) {
+              if (value > 2) mask[index] = 1;
+            }
           }
         }
-      }
-    });
-
-    cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      labelmapVolume.volumeId
+        return mask;
+      },
+      { recordHistory: true }
     );
-    labelmapVolume.modified();
   },
 });
 
@@ -195,10 +148,11 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'source', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: { 1: { label: 'Threshold' } },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -216,8 +170,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -225,7 +190,6 @@ async function run() {
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(CircleROIStartEndThresholdTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools
@@ -302,7 +266,7 @@ async function run() {
   const viewportInputArray = [
     {
       viewportId: viewportId1,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
         orientation: Enums.OrientationAxis.AXIAL,
@@ -311,7 +275,7 @@ async function run() {
     },
     {
       viewportId: viewportId2,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
@@ -320,7 +284,7 @@ async function run() {
     },
     {
       viewportId: viewportId3,
-      type: ViewportType.ORTHOGRAPHIC,
+      type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
         orientation: Enums.OrientationAxis.CORONAL,
@@ -340,21 +304,21 @@ async function run() {
 
   const viewportIds = [viewportId1, viewportId2, viewportId3];
 
-  await setVolumesForViewports(
-    renderingEngine,
-    [{ volumeId, callback: setCtTransferFunctionForVolumeActor }],
-    viewportIds
-  );
-
-  viewportIds.map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
   });
+
+  await Promise.all(
+    viewportIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
+    })
+  );
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);

@@ -1,7 +1,16 @@
+import { frameMemos } from '../../internal/frameStroke';
+import { createVoxelReplay } from './voxelReplay';
+import { coverPendingVoxels } from '../../display/draftProjection';
+import type { Segmentation } from '../../types/SegmentationStateTypes';
+import {
+  getEntry,
+  guardMemo,
+  segmentationEntry,
+} from '../../stateManagement/records';
 import { utilities } from '@cornerstonejs/core';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import type { Types } from '@cornerstonejs/core';
-import { getVoxelManagerTimePoint } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import { getVoxelManagerDimensionGroup } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 
 const { VoxelManager, RLEVoxelMap } = utilities;
 
@@ -13,6 +22,11 @@ const { VoxelManager, RLEVoxelMap } = utilities;
  * make the whole stroke restorable as one undo/redo unit.
  */
 export type LabelmapRestoreStep = {
+  canRestore?: Types.Memo['canRestore'];
+  segmentIndex?: number;
+  /** Capture the layer after a composite stroke (and after reversing it). */
+  commit?: () => void;
+  afterUndo?: () => void;
   undo: () => void;
   redo: () => void;
 };
@@ -21,6 +35,8 @@ export type LabelmapRestoreStep = {
  * The labelmap memo state, extending from the base Memo state
  */
 export type LabelmapMemo = Types.Memo & {
+  /** A stored byte can stand for a different public index on each layer. */
+  labelToSegmentIndex?: Record<number, number>;
   /** The base segmentation voxel manager */
   segmentationVoxelManager: Types.IVoxelManager<number>;
   /** The history remembering voxel manager */
@@ -62,6 +78,7 @@ export function createLabelmapMemo<T>(
  */
 export function memoAsStep(memo: LabelmapMemo): LabelmapRestoreStep {
   return {
+    canRestore: memo.canRestore,
     undo: () => memo.restoreMemo(true),
     redo: () => memo.restoreMemo(false),
   };
@@ -86,11 +103,23 @@ export function restoreMemo(isUndo?: boolean) {
       // Steps-only memo (no voxel writes of its own)
       return;
     }
-    useVoxelManager.forEach(({ value, pointIJK }) => {
-      segmentationVoxelManager.setAtIJKPoint(pointIJK, value);
+    const replay = (this.replay ??= createVoxelReplay());
+    let changed = false;
+    redoVoxelManager.forEach(({ index, value }) => {
+      if (
+        replay(
+          segmentationVoxelManager,
+          index,
+          undoVoxelManager.getAtIndex(index) ?? 0,
+          value ?? 0,
+          undo
+        )
+      )
+        changed = true;
     });
+    if (!changed) return;
     const slices = useVoxelManager.getArrayOfModifiedSlices();
-    const dimensionGroupNumber = getVoxelManagerTimePoint(
+    const dimensionGroupNumber = getVoxelManagerDimensionGroup(
       segmentationVoxelManager
     );
     if (dimensionGroupNumber) {
@@ -110,6 +139,8 @@ export function restoreMemo(isUndo?: boolean) {
     for (let i = priorSteps.length - 1; i >= 0; i--) {
       priorSteps[i].undo();
     }
+    if (priorSteps.length > 1)
+      for (const step of priorSteps) step.afterUndo?.();
   } else {
     for (const step of priorSteps) {
       step.redo();
@@ -134,7 +165,12 @@ export function createRleMemo<T>(
   const voxelManager = VoxelManager.createRLEHistoryVoxelManager(
     segmentationVoxelManager
   );
+  const owner = segmentationEntry(segmentationId);
+  const map = (owner?.data() as Segmentation)?.representationData?.Labelmap;
   const state = {
+    owner,
+    labelToSegmentIndex:
+      map?.labelmaps?.[map.primaryLabelmapId]?.labelToSegmentIndex,
     segmentationId,
     restoreMemo,
     commitMemo,
@@ -151,14 +187,27 @@ export function createRleMemo<T>(
  * storage - that is, it copies the RLE data and creates a reverse RLE map
  */
 function commitMemo() {
-  if (this.redoVoxelManager) {
-    return true;
+  if (this.redoVoxelManager || this.committed) {
+    return !!this.committed;
+  }
+  const frames = frameMemos.get(this);
+  if (frames) {
+    frameMemos.delete(this);
+    for (const frame of frames.values()) {
+      if (frame.commitMemo()) (this.postSteps ??= []).push(memoAsStep(frame));
+    }
   }
   const hasSteps = !!(this.priorSteps?.length || this.postSteps?.length);
   if (!this.voxelManager.modifiedSlices.size) {
-    // No voxel writes of its own, but recorded steps still make this memo
-    // worth keeping on the history ring.
-    return hasSteps;
+    const cover = coverPendingVoxels(
+      this.segmentationVoxelManager,
+      this,
+      undefined,
+      !hasSteps
+    );
+    if (cover) (this.postSteps ??= []).push(cover);
+    if (!cover && !hasSteps) return false;
+    return finish(this, new Set());
   }
   const { segmentationVoxelManager } = this;
   const undoVoxelManager = VoxelManager.createRLEHistoryVoxelManager(
@@ -170,16 +219,59 @@ function commitMemo() {
     undoVoxelManager.modifiedSlices.add(key);
   }
   this.undoVoxelManager = undoVoxelManager;
-  const redoVoxelManager = VoxelManager.createRLEVolumeVoxelManager({
+  const redoVoxelManager = VoxelManager.createRLEVolumeVoxelManager<number>({
     dimensions: this.segmentationVoxelManager.dimensions,
   });
   this.redoVoxelManager = redoVoxelManager;
+  const indices = new Set<number>();
   undoVoxelManager.forEach(({ index, pointIJK, value }) => {
     const currentValue = segmentationVoxelManager.getAtIJKPoint(pointIJK);
     if (currentValue === value) {
       return;
     }
     redoVoxelManager.setAtIndex(index, currentValue);
+    for (const label of [value, currentValue]) {
+      if (typeof label === 'number' && label > 0)
+        indices.add(this.labelToSegmentIndex?.[label] ?? label);
+    }
   });
+  const cover = coverPendingVoxels(
+    segmentationVoxelManager,
+    this,
+    redoVoxelManager,
+    !indices.size && !hasSteps
+  );
+  if (!indices.size && !hasSteps && !cover) return false;
+  if (cover) (this.postSteps ??= []).push(cover);
+  return finish(this, indices);
+}
+
+/** Capture only the labels actually changed, including erased siblings. */
+function finish(memo, indices: Set<number>) {
+  if (memo.committed) return true;
+  const steps: LabelmapRestoreStep[] = [
+    ...(memo.priorSteps ?? []),
+    ...(memo.postSteps ?? []),
+  ];
+  for (const step of steps) {
+    step.commit?.();
+    if (step.segmentIndex) indices.add(step.segmentIndex);
+  }
+  memo.canRestore = (undo) => {
+    for (const step of steps) {
+      const result = step.canRestore?.(undo) ?? true;
+      if (result !== true) return result;
+    }
+    return true;
+  };
+  if (memo.owner) {
+    const affected = [...indices]
+      .map((segmentIndex) =>
+        getEntry({ segmentationId: memo.segmentationId, segmentIndex })
+      )
+      .filter(Boolean);
+    guardMemo(memo, [memo.owner, ...affected]);
+  }
+  memo.committed = true;
   return true;
 }

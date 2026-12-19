@@ -1,4 +1,4 @@
-import type { ImageActor } from './IActor';
+import type { ActorEntry, ImageActor } from './IActor';
 
 /**
  * Stack input callback type, used to perform operations on the image data
@@ -19,6 +19,18 @@ type StackInputCallback = (params: {
 interface IStackInput {
   /** imageId of the image in the cache */
   imageId: string;
+  /**
+   * The display set id of the image on a planar or a video viewport, which
+   * `removeDisplaySet` takes. Without it the image goes under its
+   * `representationUID`, else its image id.
+   */
+  displaySetId?: string;
+  /** The data represented by the overlay, for example a segmentation. */
+  reference?: ActorEntry['reference'];
+  /** Identifier of this overlay within a segmentation. */
+  representationUID?: string;
+  /** Ignore the overlay when reporting image fidelity. */
+  excludeFromFidelity?: boolean;
   // actorUID of the imageActor being added
   actorUID?: string;
   /** Visibility of the image actor - by default it is true */

@@ -1,10 +1,13 @@
+import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import Events from '../enums/Events';
+import RenderBackends from '../enums/RenderBackends';
 import renderingEngineCache from './renderingEngineCache';
 import eventTarget from '../eventTarget';
 import uuidv4 from '../utilities/uuidv4';
 import triggerEvent from '../utilities/triggerEvent';
 import { coreLog } from '../utilities/logger';
-import ViewportType from '../enums/ViewportType';
+import whenIdle from '../utilities/whenIdle';
+import { runNorm16LinearProbe } from './vtkClasses/norm16ExtensionGate';
 import viewportTypeUsesCustomRenderingPipeline, {
   viewportUsesCustomRenderingPipeline,
 } from './helpers/viewportTypeUsesCustomRenderingPipeline';
@@ -15,15 +18,17 @@ import {
   restoreElementTouchAction,
 } from './helpers/elementTouchAction';
 import {
-  getShouldUseCPURendering,
-  getUseGenericViewport,
+  isWebGLUnavailable,
   isCornerstoneInitialized,
   getConfiguration,
+  getEffectiveRenderBackend,
 } from '../init';
-import type IStackViewport from '../types/IStackViewport';
-import type IVolumeViewport from '../types/IVolumeViewport';
-import { getViewportClassForInput } from './helpers/viewportTypeToViewportClass';
-import ViewportStatus from '../enums/ViewportStatus';
+import type EngineViewport from './EngineViewport';
+import {
+  getViewportClassForInput,
+  throwIfRemovedViewportType,
+} from './helpers/viewportTypeToViewportClass';
+import PlanarViewport from './Viewports/Planar/PlanarViewport';
 
 import type * as EventTypes from '../types/EventTypes';
 import type {
@@ -32,7 +37,6 @@ import type {
   NormalizedViewportInput,
   IViewport,
 } from '../types/IViewport';
-import { OrientationAxis } from '../enums';
 import type {
   OffscreenCanvasContainer,
   VtkOffscreenMultiRenderWindow,
@@ -65,11 +69,34 @@ abstract class BaseRenderingEngine {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   public offscreenMultiRenderWindow: VtkOffscreenMultiRenderWindow;
   public offScreenCanvasContainer: OffscreenCanvasContainer;
-  protected _viewports: Map<string, IViewport>;
+  protected _viewports: Map<string, EngineViewport>;
   protected _needsRender = new Set<string>();
+  /** The tasks that run at the start of the next frame (`runBeforeNextRender`). */
+  protected _beforeRenderTasks = new Set<() => void>();
+  /** The tasks that run after each frame that drew (`registerAfterRenderTask`). */
+  protected _afterRenderTasks = new Set<
+    (renderedViewportIds: ReadonlyArray<string>) => void
+  >();
   protected _animationFrameSet = false;
   protected _animationFrameHandle: number | null = null;
+  /**
+   * True when CPU rendering is chosen when the engine is made: init() found
+   * no WebGL on the device, or the render backend resolves to the CPU
+   * (`rendering.planar.renderBackend` is 'cpu', or 'auto' while the browser
+   * holds WebGL back). The engine then makes no WebGL context when it is
+   * made; the first viewport that draws through WebGL makes it.
+   */
   protected useCPURendering: boolean;
+
+  /**
+   * The renderers of the planar viewports that wait for WebGL, by viewport
+   * id. A planar viewport mounted while CPU rendering is chosen gets a
+   * renderer of its own and no place in a WebGL context, so a viewport that
+   * draws on the CPU makes no context, as the 5.x stack viewport made none.
+   * When it draws through WebGL, the engine gives it its context and keeps
+   * the renderer (`_attachViewportWaitingForWebGL`).
+   */
+  protected _renderersWaitingForWebGL = new Map<string, vtkRenderer>();
 
   /**
    * Renders every viewport when a wait for WebGL ends, so the textures and the
@@ -100,7 +127,7 @@ abstract class BaseRenderingEngine {
    */
   constructor(id?: string) {
     this.id = id ? id : uuidv4();
-    this.useCPURendering = getShouldUseCPURendering();
+    this.useCPURendering = isWebGLUnavailable() || this._choosesCpuRendering();
 
     renderingEngineCache.set(this);
 
@@ -117,6 +144,14 @@ abstract class BaseRenderingEngine {
       this._onWebGLAvailabilityChanged
     );
 
+    if (!this.useCPURendering) {
+      whenIdle(() => {
+        if (!this.hasBeenDestroyed) {
+          runNorm16LinearProbe();
+        }
+      });
+    }
+
     const config = getConfiguration();
 
     if (config?.debug?.statsOverlay) {
@@ -126,7 +161,7 @@ abstract class BaseRenderingEngine {
 
   /**
    * Enables the requested viewport and add it to the viewports. It will
-   * properly create the Stack viewport or Volume viewport:
+   * create the viewport of the requested type:
    *
    * 1) Checks if the viewport is defined already, if yes, remove it first
    * 2) Checks if the viewport is using a custom rendering pipeline, if no,
@@ -137,7 +172,7 @@ abstract class BaseRenderingEngine {
    * ```
    * renderingEngine.enableElement({
    *  viewportId: viewportId,
-   *  type: ViewportType.ORTHOGRAPHIC,
+   *  type: ViewportType.PLANAR,
    *  element,
    *  defaultOptions: {
    *    orientation: Enums.OrientationAxis.AXIAL,
@@ -178,7 +213,7 @@ abstract class BaseRenderingEngine {
     // 2.b) Retrieving the list of viewports for calculation of the new size for
     // offScreen canvas.
 
-    // Route based on the viewport's declared pipeline. Some Generic viewports still
+    // Route based on the viewport's declared pipeline. Some viewports still
     // need VTK backing even when global CPU rendering is enabled.
     if (!viewportUsesCustomRenderingPipeline) {
       this.enableVTKjsDrivenViewport(viewportInput);
@@ -216,7 +251,7 @@ abstract class BaseRenderingEngine {
   public disableElement(viewportId: string): void {
     this._throwIfDestroyed();
     // 1. Getting the viewport to remove it
-    const viewport = this.getViewport(viewportId);
+    const viewport = this.getViewport<EngineViewport>(viewportId);
 
     // 2 To throw if there is no viewport stored in rendering engine
     if (!viewport) {
@@ -231,15 +266,15 @@ abstract class BaseRenderingEngine {
     // 4. Remove the related renderer from the offScreenMultiRenderWindow
     if (
       !viewportTypeUsesCustomRenderingPipeline(viewport.type) &&
-      this.offscreenMultiRenderWindow
+      this.offscreenMultiRenderWindow?.getRenderer(viewportId)
     ) {
-      // Only remove renderer if offscreenMultiRenderWindow exists (not in ContextPoolRenderingEngine)
+      // Only the tiled engine has this window. A viewport that waited for
+      // WebGL until its removal has no renderer in it.
       this.offscreenMultiRenderWindow.removeRenderer(viewportId);
     }
 
     // 5. Remove the requested viewport from the rendering engine
     this._removeViewport(viewportId);
-    viewport.isDisabled = true;
 
     // 6. Avoid rendering for the disabled viewport
     this._needsRender.delete(viewportId);
@@ -270,7 +305,7 @@ abstract class BaseRenderingEngine {
    *renderingEngine.setViewports([
    *   {
    *     viewportId: axialViewportId,
-   *     type: ViewportType.ORTHOGRAPHIC,
+   *     type: ViewportType.PLANAR,
    *     element: document.getElementById('axialDiv'),
    *     defaultOptions: {
    *       orientation: Enums.OrientationAxis.AXIAL,
@@ -278,7 +313,7 @@ abstract class BaseRenderingEngine {
    *   },
    *   {
    *     viewportId: sagittalViewportId,
-   *     type: ViewportType.ORTHOGRAPHIC,
+   *     type: ViewportType.PLANAR,
    *     element: document.getElementById('sagittalDiv'),
    *     defaultOptions: {
    *       orientation: Enums.OrientationAxis.SAGITTAL,
@@ -286,7 +321,7 @@ abstract class BaseRenderingEngine {
    *   },
    *   {
    *     viewportId: customOrientationViewportId,
-   *     type: ViewportType.ORTHOGRAPHIC,
+   *     type: ViewportType.PLANAR,
    *     element: document.getElementById('customOrientationDiv'),
    *     defaultOptions: {
    *       orientation: { viewPlaneNormal: [0, 0, 1], viewUp: [0, 1, 0] },
@@ -406,23 +441,6 @@ abstract class BaseRenderingEngine {
   }
 
   /**
-   * Renders any viewports viewing the given Frame Of Reference.
-   *
-   * @param FrameOfReferenceUID - The unique identifier of the
-   * Frame Of Reference.
-   */
-  public renderFrameOfReference = (FrameOfReferenceUID: string): void => {
-    const viewports = this._getViewportsAsArray();
-    const viewportIdsWithSameFrameOfReferenceUID = viewports.map((vp) => {
-      if (vp.getFrameOfReferenceUID() === FrameOfReferenceUID) {
-        return vp.id;
-      }
-    });
-
-    this.renderViewports(viewportIdsWithSameFrameOfReferenceUID);
-  };
-
-  /**
    * Renders the provided Viewport IDs.
    *
    */
@@ -437,6 +455,49 @@ abstract class BaseRenderingEngine {
    */
   public renderViewport(viewportId: string): void {
     this._setViewportsToBeRenderedNextFrame([viewportId]);
+  }
+
+  /**
+   * Runs a task at the start of the next frame of this engine, before the
+   * engine draws the viewports flagged for that frame. A viewport that the
+   * task flags (`renderViewport`) draws in that same frame, not in the
+   * frame after it, as it would from an animation frame of its own. A task
+   * that throws is logged and the frame goes on.
+   *
+   * @internal
+   * @param task - What to run
+   * @returns A function that drops the task when it has not run yet
+   */
+  public runBeforeNextRender(task: () => void): () => void {
+    this._beforeRenderTasks.add(task);
+    this._render();
+
+    return () => {
+      this._beforeRenderTasks.delete(task);
+    };
+  }
+
+  /**
+   * Registers a task that runs after each frame of this engine that drew
+   * viewports, with the ids of the viewports that the frame drew. It runs
+   * synchronously in the animation frame of the draw, right after the
+   * `IMAGE_RENDERED` events of that frame and before the frame returns, so
+   * what it draws over a viewport shows in the same frame as the pixels of
+   * the viewport. It is the counterpart of the tasks that run before a
+   * frame. A task runs at every such frame until the returned function
+   * removes it; a task that throws is logged and the frame goes on.
+   *
+   * @param task - What to run, with the ids of the viewports that the frame drew
+   * @returns A function that removes the task
+   */
+  public registerAfterRenderTask(
+    task: (renderedViewportIds: ReadonlyArray<string>) => void
+  ): () => void {
+    this._afterRenderTasks.add(task);
+
+    return () => {
+      this._afterRenderTasks.delete(task);
+    };
   }
 
   /**
@@ -474,6 +535,7 @@ abstract class BaseRenderingEngine {
     }
 
     renderingEngineCache.delete(this.id);
+    this._afterRenderTasks.clear();
     eventTarget.removeEventListener(
       Events.WEBGL_AVAILABILITY_CHANGED,
       this._onWebGLAvailabilityChanged
@@ -504,37 +566,17 @@ abstract class BaseRenderingEngine {
   }
 
   /**
-   * Map from legacy viewport types to their Next equivalents.
-   * The remapped type is used internally for the render path and pipeline
-   * selection, while the original requested type is retained so viewport
-   * creation can choose a legacy adapter instead of a raw Next class.
+   * Gives the input of a viewport with its default options. A viewport type
+   * that Cornerstone3D 6.0 removed (`'stack'`, `'orthographic'`,
+   * `'perspective'`) throws here, with the type to use instead, before the
+   * engine changes anything.
    */
-  private static readonly NEXT_TYPE_REMAP: Partial<
-    Record<ViewportType, ViewportType>
-  > = {
-    [ViewportType.STACK]: ViewportType.PLANAR_NEXT,
-    [ViewportType.ORTHOGRAPHIC]: ViewportType.PLANAR_NEXT,
-    [ViewportType.VIDEO]: ViewportType.VIDEO_NEXT,
-    [ViewportType.WHOLE_SLIDE]: ViewportType.WHOLE_SLIDE_NEXT,
-    [ViewportType.ECG]: ViewportType.ECG_NEXT,
-    [ViewportType.VOLUME_3D]: ViewportType.VOLUME_3D_NEXT,
-  };
-
   private _normalizeViewportInputEntry(
     viewportInputEntry: PublicViewportInput
-  ) {
-    const requestedType = viewportInputEntry.type;
-    let { type } = viewportInputEntry;
+  ): NormalizedViewportInput {
+    throwIfRemovedViewportType(viewportInputEntry.type);
+
     const { defaultOptions } = viewportInputEntry;
-
-    // Remap legacy types to Next when the flag is set
-    if (getUseGenericViewport()) {
-      const remapped = BaseRenderingEngine.NEXT_TYPE_REMAP[type];
-      if (remapped) {
-        type = remapped;
-      }
-    }
-
     let options = defaultOptions;
 
     if (!options || Object.keys(options).length === 0) {
@@ -543,22 +585,10 @@ abstract class BaseRenderingEngine {
         orientation: null,
         displayArea: null,
       };
-
-      if (requestedType === ViewportType.ORTHOGRAPHIC) {
-        options = {
-          ...options,
-          orientation: OrientationAxis.AXIAL,
-        };
-      }
     }
 
     return {
       ...viewportInputEntry,
-      requestedType:
-        requestedType !== type || getUseGenericViewport()
-          ? requestedType
-          : undefined,
-      type,
       defaultOptions: options,
     };
   }
@@ -578,7 +608,7 @@ abstract class BaseRenderingEngine {
   }
 
   private _resizeUsingCustomResizeHandler(
-    customRenderingViewports: IViewport[],
+    customRenderingViewports: EngineViewport[],
     keepCamera = true,
     immediate = true
   ) {
@@ -661,12 +691,8 @@ abstract class BaseRenderingEngine {
     const ViewportClass = getViewportClassForInput(viewportInputEntry);
     const viewport = new ViewportClass(viewportInput);
 
-    // Custom-pipeline viewports are not remapped, so the requested type equals `type`.
-    // Recorded for parity with the remapped paths so callers can always read it.
-    (viewport as unknown as IViewport).requestedType = type;
-
     // 5. Storing the viewports
-    this._viewports.set(viewportId, viewport as unknown as IViewport);
+    this._viewports.set(viewportId, viewport as EngineViewport);
 
     const eventDetail: EventTypes.ElementEnabledEventDetail = {
       element,
@@ -674,7 +700,9 @@ abstract class BaseRenderingEngine {
       renderingEngineId: this.id,
     };
 
-    triggerEvent(eventTarget, Events.ELEMENT_ENABLED, eventDetail);
+    if (!(viewport as { suppressEvents?: boolean }).suppressEvents) {
+      triggerEvent(eventTarget, Events.ELEMENT_ENABLED, eventDetail);
+    }
   }
 
   /**
@@ -683,15 +711,22 @@ abstract class BaseRenderingEngine {
    * @returns The renderer for the viewport.
    */
   public getRenderer(viewportId) {
-    return this.offscreenMultiRenderWindow.getRenderer(viewportId);
+    return (
+      this._renderersWaitingForWebGL?.get(viewportId) ??
+      this.offscreenMultiRenderWindow.getRenderer(viewportId)
+    );
   }
 
   /**
-   * Returns the offscreen multi-render window used for rendering.
+   * Returns the offscreen multi-render window used for rendering. A viewport
+   * that waits for WebGL gets its place in the window first, because the
+   * caller draws with vtk.js in it.
    */
   public getOffscreenMultiRenderWindow(
-    _viewportId?: string
+    viewportId?: string
   ): VtkOffscreenMultiRenderWindow {
+    this._attachIfWaitingForWebGL(viewportId);
+
     if (!this.offscreenMultiRenderWindow) {
       throw new Error('Offscreen multi render window is not available.');
     }
@@ -716,7 +751,7 @@ abstract class BaseRenderingEngine {
    *
    * @returns Array of viewports.
    */
-  protected _getViewportsAsArray(): IViewport[] {
+  protected _getViewportsAsArray(): EngineViewport[] {
     return Array.from(this._viewports.values());
   }
 
@@ -748,7 +783,7 @@ abstract class BaseRenderingEngine {
    * events, so the annotations follow the camera of the frame that shows.
    */
   protected _waitsForStorage(
-    viewport: IViewport,
+    viewport: EngineViewport,
     renderStart: number
   ): boolean {
     const actors = viewport.getActors?.();
@@ -763,14 +798,81 @@ abstract class BaseRenderingEngine {
     );
   }
 
+  /**
+   * Runs the tasks of `runBeforeNextRender`, each once, in the order they
+   * came. A task that one of them adds runs in the next frame.
+   */
+  protected _runBeforeRenderTasks(): void {
+    if (!this._beforeRenderTasks.size) {
+      return;
+    }
+
+    const tasks = [...this._beforeRenderTasks];
+
+    this._beforeRenderTasks.clear();
+    tasks.forEach((task) => {
+      try {
+        task();
+      } catch (error) {
+        log.error('A task before the render of a frame failed', error);
+      }
+    });
+  }
+
+  /**
+   * Runs the tasks of `registerAfterRenderTask` with the ids of the
+   * viewports that a frame drew, in the order they were registered. A frame
+   * that drew no viewport runs none. A task that an earlier task removes does
+   * not run; a task that one of them registers runs from the next frame.
+   */
+  protected _runAfterRenderTasks(
+    viewports: ReadonlyArray<{ id: string }>
+  ): void {
+    if (!this._afterRenderTasks.size || !viewports.length) {
+      return;
+    }
+
+    const renderedViewportIds = Object.freeze(
+      viewports.map((viewport) => viewport.id)
+    );
+
+    [...this._afterRenderTasks].forEach((task) => {
+      if (!this._afterRenderTasks.has(task)) {
+        return;
+      }
+
+      try {
+        task(renderedViewportIds);
+      } catch (error) {
+        log.error('A task after the render of a frame failed', error);
+      }
+    });
+  }
+
+  /**
+   * Takes the viewports that hold their renders out of the frame that is
+   * about to be drawn. A next viewport holds its renders while it swaps the
+   * render paths of its layers, so that no frame shows a viewport that is
+   * half swapped. It renders once by itself when the hold ends.
+   */
+  protected _deferHeldViewports(): void {
+    this._needsRender.forEach((viewportId) => {
+      const viewport = this._viewports.get(viewportId) as
+        | { deferRenderWhileHeld?: () => boolean }
+        | undefined;
+
+      if (viewport?.deferRenderWhileHeld?.()) {
+        this._needsRender.delete(viewportId);
+      }
+    });
+  }
+
   private _setViewportsToBeRenderedNextFrame(viewportIds: string[]) {
     // Add the viewports to the set of flagged viewports
     viewportIds.forEach((viewportId) => {
       this._needsRender.add(viewportId);
       const viewport = this._viewports.get(viewportId);
-      if (viewport) {
-        viewport.viewportStatus = ViewportStatus.NEEDS_RENDER;
-      }
+      viewport?.setNeedsRender();
     });
 
     // Render any flagged viewports
@@ -783,7 +885,10 @@ abstract class BaseRenderingEngine {
   private _render() {
     // If we have viewports that need rendering and we have not already
     // set the RAF callback to run on the next frame.
-    if (this._needsRender.size > 0 && !this._animationFrameSet) {
+    if (
+      (this._needsRender.size > 0 || this._beforeRenderTasks.size > 0) &&
+      !this._animationFrameSet
+    ) {
       this._animationFrameHandle = window.requestAnimationFrame(
         this._renderFlaggedViewports
       );
@@ -796,12 +901,123 @@ abstract class BaseRenderingEngine {
   /**
    * Releases what the engine holds for a viewport that goes, by a removal or by
    * a reset of the layout: for example its renderer and its GPU memory
-   * entries. The base engine holds nothing for a viewport.
+   * entries. The base engine holds the renderer of a viewport that waits for
+   * WebGL.
    *
-   * @param _viewport - the viewport that goes
+   * @param viewport - the viewport that goes
    */
-  protected _releaseViewportResources(_viewport: IViewport): void {
-    return;
+  protected _releaseViewportResources(viewport: IViewport): void {
+    this._dropRendererWaitingForWebGL(viewport.id);
+  }
+
+  /**
+   * Deletes the renderer of a viewport that waited for WebGL until it went.
+   *
+   * @returns whether the viewport waited for WebGL
+   */
+  protected _dropRendererWaitingForWebGL(viewportId: string): boolean {
+    const renderer = this._renderersWaitingForWebGL?.get(viewportId);
+
+    if (!renderer) {
+      return false;
+    }
+
+    this._renderersWaitingForWebGL.delete(viewportId);
+    renderer.delete();
+
+    return true;
+  }
+
+  /**
+   * Whether CPU rendering is chosen for this engine now: the render backend
+   * resolves to the CPU, as with `rendering.planar.renderBackend: 'cpu'`.
+   */
+  protected _choosesCpuRendering(): boolean {
+    return getEffectiveRenderBackend(undefined, this.id) === RenderBackends.CPU;
+  }
+
+  /**
+   * Whether a viewport mounted now waits for WebGL: a planar viewport, which
+   * can draw on the CPU, while CPU rendering is chosen. Another viewport
+   * that vtk.js draws, as a 3D viewport, needs WebGL at its mount.
+   */
+  protected _waitsForWebGL(
+    viewportInputEntry: Pick<NormalizedViewportInput, 'type'>
+  ): boolean {
+    const ViewportClass: unknown = getViewportClassForInput(viewportInputEntry);
+    const isPlanar =
+      ViewportClass === PlanarViewport ||
+      (typeof ViewportClass === 'function' &&
+        ViewportClass.prototype instanceof PlanarViewport);
+
+    return isPlanar && this._choosesCpuRendering();
+  }
+
+  /**
+   * Makes the renderer of a viewport that waits for WebGL, as the offscreen
+   * window makes the renderer of a viewport, outside any window.
+   */
+  protected _addRendererWaitingForWebGL(
+    viewportId: string,
+    background: [number, number, number] | undefined
+  ): void {
+    this._renderersWaitingForWebGL.set(
+      viewportId,
+      vtkRenderer.newInstance({
+        viewport: [0, 0, 1, 1],
+        background: background ?? [0, 0, 0],
+      })
+    );
+  }
+
+  /**
+   * Whether a viewport that waits for WebGL draws through WebGL now: its
+   * vtk.js canvas shows, and vtk.js has something to draw in it, the actor
+   * of a display set drawn on the GPU, a prop of the application or a
+   * widget. A planar viewport hides that canvas while it draws on the CPU.
+   */
+  protected _drawsThroughWebGL(viewport: EngineViewport): boolean {
+    const renderer = this._renderersWaitingForWebGL?.get(viewport.id);
+    const { canvas } = viewport;
+
+    if (!renderer || !canvas?.clientWidth || !canvas.clientHeight) {
+      return false;
+    }
+
+    return (
+      renderer.getViewProps().length > 0 ||
+      (viewport.getWidgets?.().length ?? 0) > 0
+    );
+  }
+
+  /**
+   * Fills the canvas of a viewport that waits for WebGL with the background
+   * of its renderer: what WebGL would draw for a renderer with nothing to
+   * draw.
+   */
+  protected _fillWithBackgroundOfRenderer(viewport: EngineViewport): void {
+    const [red, green, blue] = this._renderersWaitingForWebGL
+      .get(viewport.id)
+      .getBackground();
+
+    this.fillCanvasWithBackgroundColor(viewport.canvas, [red, green, blue]);
+  }
+
+  /**
+   * Gives a viewport that waits for WebGL its place in a WebGL context, for
+   * a caller that draws with vtk.js in it. Any other viewport stays as it
+   * is.
+   */
+  protected _attachIfWaitingForWebGL(viewportId: string | undefined): void {
+    if (!viewportId || !this._renderersWaitingForWebGL?.has(viewportId)) {
+      return;
+    }
+
+    const viewport = this.getViewport<EngineViewport>(viewportId);
+
+    if (viewport) {
+      this._attachViewportWaitingForWebGL(viewport);
+    }
   }
 
   /**
@@ -810,7 +1026,7 @@ abstract class BaseRenderingEngine {
    *
    * @param viewport - The `Viewport` to render.
    */
-  private _resetViewport(viewport: IViewport) {
+  private _resetViewport(viewport: EngineViewport) {
     const renderingEngineId = this.id;
 
     const { element, canvas, id: viewportId } = viewport;
@@ -851,6 +1067,7 @@ abstract class BaseRenderingEngine {
     window.cancelAnimationFrame(this._animationFrameHandle);
 
     this._needsRender.clear();
+    this._beforeRenderTasks.clear();
     this._animationFrameSet = false;
     this._animationFrameHandle = null;
   }
@@ -888,7 +1105,7 @@ abstract class BaseRenderingEngine {
    * resizing strategy.
    */
   protected abstract _resizeVTKViewports(
-    vtkDrivenViewports: (IStackViewport | IVolumeViewport)[],
+    vtkDrivenViewports: EngineViewport[],
     keepCamera: boolean,
     immediate: boolean
   ): void;
@@ -916,6 +1133,18 @@ abstract class BaseRenderingEngine {
   protected abstract addVtkjsDrivenViewport(
     viewportInputEntry: InternalViewportInput,
     offscreenCanvasProperties?: unknown
+  ): void;
+
+  /**
+   * Gives a viewport that waits for WebGL its place in the WebGL context of
+   * the engine, with the renderer that it has had since its mount, which
+   * keeps its props and its camera. The engine makes its WebGL window when
+   * it has none yet.
+   *
+   * @param viewport - A viewport whose renderer waits for WebGL
+   */
+  protected abstract _attachViewportWaitingForWebGL(
+    viewport: EngineViewport
   ): void;
 
   /**
@@ -947,7 +1176,7 @@ abstract class BaseRenderingEngine {
    * @param offScreenCanvas - The offscreen canvas to render from.
    */
   protected abstract _renderViewportFromVtkCanvasToOnscreenCanvas(
-    viewport: IViewport,
+    viewport: EngineViewport,
     offScreenCanvas: HTMLCanvasElement
   ): EventTypes.ImageRenderedEventDetail;
 }

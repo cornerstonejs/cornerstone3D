@@ -1,5 +1,10 @@
-import type { Types } from '@cornerstonejs/core';
-import { eventTarget, RenderingEngine, Enums } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import {
+  eventTarget,
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -7,8 +12,6 @@ import {
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import { KeyboardBindings } from '../../src/enums';
-import { StackScrollOutOfBoundsEvent } from 'core/src/types/EventTypes';
 
 // This is for debugging purposes
 console.warn(
@@ -26,9 +29,10 @@ const {
 } = cornerstoneTools;
 
 const { ViewportType } = Enums;
-const { MouseBindings } = csToolsEnums;
+const { KeyboardBindings, MouseBindings } = csToolsEnums;
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
+const displaySetId = 'stackManipulationTools:ct';
 const leftClickTools = [
   WindowLevelTool.toolName,
   PlanarRotateTool.toolName,
@@ -39,8 +43,8 @@ let currentLeftClickTool = leftClickTools[0];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Stack Manipulation',
-  'Manipulation tools for a stack viewport'
+  'Image navigation',
+  'Pan, zoom, adjust the window and scroll through the series.'
 );
 
 const content = document.getElementById('content');
@@ -111,14 +115,14 @@ function updateLastEvents(number, eventName, detail) {
 
 let eventNumber = 1;
 
-const { STACK_SCROLL_OUT_OF_BOUNDS } = Enums.Events;
+const { SCROLL_OUT_OF_BOUNDS } = Enums.Events;
 
-eventTarget.addEventListener(STACK_SCROLL_OUT_OF_BOUNDS, ((
-  evt: StackScrollOutOfBoundsEvent
+eventTarget.addEventListener(SCROLL_OUT_OF_BOUNDS, ((
+  evt: Types.EventTypes.ScrollOutOfBoundsEvent
 ) => {
   updateLastEvents(
     eventNumber,
-    STACK_SCROLL_OUT_OF_BOUNDS,
+    SCROLL_OUT_OF_BOUNDS,
     JSON.stringify(evt.detail)
   );
   eventNumber++;
@@ -211,7 +215,7 @@ async function run() {
   const viewportId = 'CT_STACK';
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -224,12 +228,17 @@ async function run() {
   toolGroup.addViewport(viewportId, renderingEngineId);
 
   // Get the stack viewport that was created
-  const viewport = <Types.IStackViewport>(
-    renderingEngine.getViewport(viewportId)
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Set the stack on the viewport
-  viewport.setStack(imageIds);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   cornerstoneTools.utilities.stackPrefetch.enable(viewport.element);
 

@@ -1,11 +1,13 @@
-import type { Types } from '@cornerstonejs/core';
+import type {
+  PlanarViewport,
+  VolumeViewport3D,
+  Types,
+} from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setVolumesForViewports,
   volumeLoader,
-  utilities,
-  CONSTANTS,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -29,6 +31,7 @@ const {
   PanTool,
   StackScrollTool,
   TrackballRotateTool,
+  SegmentationIntersectionTool,
 } = cornerstoneTools;
 const { MouseBindings } = csToolsEnums;
 const { ViewportType, GeometryType } = Enums;
@@ -37,13 +40,16 @@ const { ViewportType, GeometryType } = Enums;
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
+const toolGroupId = 'MY_TOOLGROUP_ID';
 const toolGroupId3d = 'MY_TOOLGROUP_ID_3d';
 const segmentationId = 'MY_SEGMENTATION_ID';
+const displaySetId = 'surfaceRendering:ct';
+const axialDisplaySetId = 'surfaceRendering:ct:axial';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Surface Segmentation Representation for Volume Viewports',
-  'This example first downloads the surface data. In this demonstration, we will show you how to render surfaces. There is a 3D viewport. When you interact with the images, the intersection between the surfaces and the underlying volume is calculated. Please note that this calculation may be slow during the initial visit, but we have implemented caching to significantly improve speed in subsequent visits. In the future, we plan to enhance the user experience by introducing off-thread pre-calculation of all surfaces.'
+  'Surface segmentation',
+  'Compare an axial slice with a 3D surface rendering.'
 );
 
 const size = '512px';
@@ -54,31 +60,43 @@ viewportGrid.style.display = 'flex';
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
+const element1 = document.createElement('div');
+element1.oncontextmenu = () => false;
+
+element1.style.width = size;
+element1.style.height = size;
+
 const element2 = document.createElement('div');
 element2.oncontextmenu = () => false;
 
 element2.style.width = size;
 element2.style.height = size;
 
+viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
 
 content.appendChild(viewportGrid);
 let renderingEngine;
 const instructions = document.createElement('p');
+instructions.innerText =
+  'Axial viewport: mouse wheel to scroll, right drag to zoom. 3D viewport: left drag to rotate, right drag to zoom.';
 content.append(instructions);
 // ============================= //
 
 // Create the viewports
+const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_3D';
 
 let surfaces;
-async function addSegmentationsToState() {
+async function addSegmentationsToState(frameOfReferenceUID: string) {
   // Download the surface data. Please note that this is a large file
   // and may take a while to download
 
-  const geometriesInfo = await createAndCacheGeometriesFromSurfaces();
+  const geometriesInfo = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID,
+  });
 
-  // Add the segmentations to state
+  // Both views match the scope. With 'source', they use the Surface supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -96,14 +114,47 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(ZoomTool);
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(TrackballRotateTool);
+  cornerstoneTools.addTool(SegmentationIntersectionTool);
+
+  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
+
+  toolGroup.addTool(StackScrollTool.toolName);
+  toolGroup.addTool(ZoomTool.toolName);
+  toolGroup.addTool(SegmentationIntersectionTool.toolName);
+
+  toolGroup.setToolActive(StackScrollTool.toolName, {
+    bindings: [
+      {
+        mouseButton: MouseBindings.Wheel,
+      },
+    ],
+  });
+  toolGroup.setToolActive(ZoomTool.toolName, {
+    bindings: [
+      {
+        mouseButton: MouseBindings.Secondary,
+      },
+    ],
+  });
 
   const toolGroup3d = ToolGroupManager.createToolGroup(toolGroupId3d);
 
@@ -143,13 +194,22 @@ async function run() {
   });
 
   // Add some segmentations based on the source data volume
-  await addSegmentationsToState();
+  await addSegmentationsToState(volume.metadata.FrameOfReferenceUID);
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
   renderingEngine = new RenderingEngine(renderingEngineId);
 
   const viewportInputArray = [
+    {
+      viewportId: viewportId1,
+      type: ViewportType.PLANAR,
+      element: element1,
+      defaultOptions: {
+        orientation: Enums.OrientationAxis.AXIAL,
+        background: <Types.Point3>[0.2, 0, 0.2],
+      },
+    },
     {
       viewportId: viewportId2,
       type: ViewportType.VOLUME_3D,
@@ -162,37 +222,43 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
+  toolGroup.addViewport(viewportId1, renderingEngineId);
   toolGroup3d.addViewport(viewportId2, renderingEngineId);
 
   // Set the volume to load
   volume.load();
 
   // Set volumes on the viewports
-  setVolumesForViewports(renderingEngine, [{ volumeId }], [viewportId2]).then(
-    () => {
-      const viewport3d = renderingEngine.getViewport(viewportId2);
-      const volumeActor = viewport3d.getDefaultActor()
-        .actor as Types.VolumeActor;
-      utilities.applyPreset(
-        volumeActor,
-        CONSTANTS.VIEWPORT_PRESETS.find(
-          (preset) => preset.name === 'CT-Chest-Contrast-Enhanced'
-        )
-      );
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+    volumeId,
+  });
+  displaySetRegistry.add(axialDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
 
-      const renderer = viewport3d.getRenderer();
-      renderer.getActiveCamera().elevation(-70);
-      viewport3d.setCamera({ parallelScale: 600 });
+  const axialViewport: PlanarViewport =
+    renderingEngine.getViewport(viewportId1);
 
-      viewport3d.render();
-    }
-  );
+  await axialViewport.setDisplaySets({
+    displaySetId: axialDisplaySetId,
+  });
 
-  await segmentation.addSurfaceRepresentationToViewport(viewportId2, [
-    {
-      segmentationId,
-    },
-  ]);
+  const viewport3d: VolumeViewport3D = renderingEngine.getViewport(viewportId2);
+
+  await viewport3d.setDisplaySets({ displaySetId });
+  viewport3d.setDisplaySetAppearance(displaySetId, {
+    preset: 'CT-Chest-Contrast-Enhanced',
+  });
+
+  const renderer = viewport3d.getRenderer();
+  renderer.getActiveCamera().elevation(-70);
+  viewport3d.setViewState({ parallelScale: 600 });
+
+  viewport3d.render();
+
+  toolGroup.setToolEnabled(SegmentationIntersectionTool.toolName);
 
   // Render the image
   renderingEngine.render();

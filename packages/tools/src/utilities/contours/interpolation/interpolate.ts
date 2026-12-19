@@ -1,3 +1,6 @@
+import { interpolationContours } from './interpolationContours';
+import { captureRevision } from '../../captureRevision';
+import { annotationEntry, guard } from '../../../stateManagement/records';
 import { eventTarget, triggerEvent, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
@@ -10,14 +13,12 @@ import type { AnnotationInterpolationCompletedEventDetail } from '../../../types
 import EventTypes from '../../../enums/Events';
 import * as annotationState from '../../../stateManagement/annotation';
 import selectHandles from './selectHandles';
-import updateChildInterpolationUID from './updateChildInterpolationUID';
-import { createPolylineHole } from '../../contourSegmentation';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.contours.interpolation.interpolate'
-);
-
+import { matchHoles } from './matchHoles';
+import { validRegion } from '../region';
+import type { ContourHole } from '../../../types';
+import { contourPlane } from '../../contourSegmentation/contourPlanes';
+import getSignedArea from '../../math/polyline/getSignedArea';
+import { modeFor } from '../../../display/settings';
 const { PointsManager } = utilities;
 
 /**
@@ -53,7 +54,20 @@ function interpolate(viewportData: InterpolationViewportData) {
     return;
   }
   const { isInterpolationUpdate, annotation } = viewportData;
+  const current = captureRevision(
+    { annotationUID: annotation.annotationUID },
+    viewportData.viewport
+  );
   queueMicrotask(() => {
+    const entry = annotationEntry(annotation.annotationUID);
+    if (
+      !current() ||
+      !viewportData.interpolationUID ||
+      entry?.data() !== annotation ||
+      modeFor(viewportData.viewport, entry.collectionId) !== 'edit' ||
+      !guard(entry)
+    )
+      return;
     try {
       if (isInterpolationUpdate) {
         annotation.isInterpolationUpdate = true;
@@ -78,7 +92,8 @@ function interpolate(viewportData: InterpolationViewportData) {
  */
 function startInterpolation(viewportData: InterpolationViewportData) {
   const { annotation: toolData } = viewportData;
-  updateChildInterpolationUID(toolData);
+  if (!toolData.interpolationUID) return;
+  viewportData.interpolationUID = toolData.interpolationUID;
   const { interpolationData, interpolationList } =
     findAnnotationsForInterpolation(toolData, viewportData) || {};
 
@@ -86,6 +101,14 @@ function startInterpolation(viewportData: InterpolationViewportData) {
     return;
   }
 
+  // A protected intermediate ring must not leave half an interpolation in state.
+  for (const pair of interpolationList) {
+    for (const index of pair?.list ?? []) {
+      const existing = interpolationData.get(index)?.[0];
+      if (existing && !guard(annotationEntry(existing.annotationUID), true))
+        return;
+    }
+  }
   const eventData = {
     toolName: toolData.metadata.toolName,
     toolType: toolData.metadata.toolName,
@@ -146,12 +169,33 @@ function _linearlyInterpolateBetween(
   const annotation1 = interpolationData.get(annotationPair[1])[0];
   const c1 = _generateClosedContour(annotation0.data.contour.polyline);
   const c2 = _generateClosedContour(annotation1.data.contour.polyline);
-  cs3dLogger.warn('annotation0=', annotation0);
 
   const { c1Interp, c2Interp } = _generateInterpolationContourPair(c1, c2);
   c1Interp.kIndex = annotationPair[0];
   c2Interp.kIndex = annotationPair[1];
 
+  const pairs = matchHoles(annotation0, annotation1.data.contour.holes);
+  const cutouts = Array.from(pairs, ([right, left]) => {
+    const { project } = contourPlane(annotation0);
+    const reverse =
+      getSignedArea(left.polyline.map(project)) *
+        getSignedArea(right.polyline.map(project)) <
+      0;
+    const a = _generateClosedContour(left.polyline);
+    const b = _generateClosedContour(
+      reverse ? right.polyline.slice().reverse() : right.polyline
+    );
+    const pair = _generateInterpolationContourPair(a, b);
+    return (fraction: number): ContourHole => ({
+      interpolationKey: left.interpolationKey,
+      polyline: _generateInterpolatedOpenContour(
+        pair.c1Interp,
+        pair.c2Interp,
+        fraction,
+        a.x.length > b.x.length
+      ).points,
+    });
+  });
   // Using the newly constructed contours, interpolate each ROI.
   indices.forEach(function (index) {
     _linearlyInterpolateContour(
@@ -161,6 +205,7 @@ function _linearlyInterpolateBetween(
       annotationPair,
       interpolationData,
       c1.x.length > c2.x.length,
+      cutouts,
       eventData
     );
   });
@@ -187,6 +232,7 @@ function _linearlyInterpolateContour(
   annotationPair,
   interpolationData,
   c1HasMoreNodes,
+  cutouts: ((fraction: number) => ContourHole)[],
   eventData
 ) {
   const [startIndex, endIndex] = annotationPair;
@@ -207,12 +253,35 @@ function _linearlyInterpolateContour(
     isOpenUShapeContour,
   });
 
+  const holes = cutouts.map((generate) => generate(zInterp));
+  if (
+    !validRegion(nearestAnnotation, {
+      closed: true,
+      polyline: interpolated3DPoints.points,
+      holes,
+    })
+  ) {
+    // A previous result is no longer implied by its endpoints. A generated
+    // slice can be removed, but never discard an accepted or protected edit.
+    if (interpolationData.has(sliceIndex)) {
+      const stale = _findExistingAnnotation(
+        nearestAnnotation,
+        sliceIndex,
+        eventData
+      );
+      if (stale?.autoGenerated && !stale.interpolationCompleted) {
+        annotationState.state.removeAnnotation(stale.annotationUID);
+      }
+    }
+    return;
+  }
   if (interpolationData.has(sliceIndex)) {
     _editInterpolatedContour(
       interpolated3DPoints,
       handlePoints,
       sliceIndex,
       nearestAnnotation,
+      holes,
       eventData
     );
   } else {
@@ -221,6 +290,7 @@ function _linearlyInterpolateContour(
       handlePoints,
       sliceIndex,
       nearestAnnotation,
+      holes,
       eventData
     );
   }
@@ -241,6 +311,7 @@ function _addInterpolatedContour(
   handlePoints: PointsArray3,
   sliceIndex: number,
   referencedToolData,
+  holes: ContourHole[],
   eventData
 ) {
   const points = interpolated3DPoints.points;
@@ -249,44 +320,29 @@ function _addInterpolatedContour(
   const interpolatedAnnotation = createPolylineToolData(
     points,
     handlePoints,
-    referencedToolData
+    referencedToolData,
+    holes
   );
 
   const viewRef = viewport.getViewReference({ sliceIndex });
   if (!viewRef) {
     throw new Error(`Can't find slice ${sliceIndex}`);
   }
-  Object.assign(interpolatedAnnotation.metadata, viewRef);
-  annotationState.state.addAnnotation(interpolatedAnnotation, viewport.element);
+  Object.assign(interpolatedAnnotation.metadata, viewRef, { sliceIndex });
+  if (
+    !annotationState.state.addAnnotation(interpolatedAnnotation, { viewport })
+  )
+    return;
   referencedToolData.onInterpolationComplete?.(
     interpolatedAnnotation,
     referencedToolData
   );
-
-  const { parentAnnotationUID } = referencedToolData;
-  if (parentAnnotationUID) {
-    const parentReferenced =
-      annotationState.state.getAnnotation(parentAnnotationUID);
-    const parentAnnotation = _findExistingAnnotation(
-      parentReferenced,
-      sliceIndex,
-      eventData
-    );
-    createPolylineHole(viewport, parentAnnotation, interpolatedAnnotation);
-  }
 }
 
-/**
- * Finds an existing annotation on the given slide, with the interpolation UID as
- * specified in the referenced tool data.
- */
 function _findExistingAnnotation(referencedToolData, sliceIndex, eventData) {
   const { viewport } = eventData;
-  const annotations = annotationState.state.getAnnotations(
-    referencedToolData.metadata.toolName,
-    viewport.element
-  );
-
+  if (!referencedToolData) return;
+  const annotations = interpolationContours(viewport, referencedToolData);
   for (let i = 0; i < annotations.length; i++) {
     const annotation = annotations[i] as InterpolationROIAnnotation;
     if (
@@ -312,6 +368,7 @@ function _editInterpolatedContour(
   handlePoints: PointsArray3,
   sliceIndex,
   referencedToolData,
+  holes: ContourHole[],
   eventData
 ) {
   const oldAnnotationData = _findExistingAnnotation(
@@ -320,17 +377,28 @@ function _editInterpolatedContour(
     eventData
   );
 
+  if (
+    !oldAnnotationData?.autoGenerated ||
+    oldAnnotationData.interpolationCompleted ||
+    !guard(annotationEntry(oldAnnotationData.annotationUID))
+  )
+    return;
   const points = interpolated3DPoints.points;
   const interpolatedAnnotation = createPolylineToolData(
     points,
     handlePoints,
-    oldAnnotationData
+    oldAnnotationData,
+    holes
   );
-  // Does a real update here instead of an add/remove, which caused delete issues in child annotations
+  const previous = matchHoles(oldAnnotationData, holes);
+  for (const hole of holes)
+    hole.holeId = previous.get(hole)?.holeId ?? utilities.uuidv4();
   Object.assign(oldAnnotationData, {
     metadata: interpolatedAnnotation.metadata,
     data: interpolatedAnnotation.data,
+    invalidated: true,
   });
+  annotationEntry(oldAnnotationData.annotationUID).revision++;
 }
 
 /**

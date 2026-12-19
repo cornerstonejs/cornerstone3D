@@ -1,5 +1,6 @@
-import { BaseVolumeViewport, cache } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import { getLabelmapPixels } from './dynamicLabelmapVolume';
+import { cache } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type {
@@ -8,6 +9,7 @@ import type {
 } from '../../../types/LabelmapTypes';
 import { getLabelmap, getOrCreateLabelmapVolume } from './labelmapLayerStore';
 import {
+  getIrregularLabelmapFrames,
   getLabelmapImageIdsForReferencedImageId,
   getReferencedImageIdForImageIndex,
 } from './labelmapImageIdMapping';
@@ -22,6 +24,7 @@ import type { LabelmapRestoreStep } from '../../../utilities/segmentation/create
 /** A batch of cross-layer erases performed by one strategy fill call, with
  *  everything needed to reverse/replay it on undo/redo. */
 type CrossLayerEraseRecord = {
+  segmentIndex: number;
   voxelManager: Types.IVoxelManager<number>;
   labelValue: number;
   indices: number[];
@@ -44,6 +47,7 @@ type BeginLabelmapEditTransactionOptions = {
   isInObject?: (point: Types.Point3) => boolean;
   isInObjectBoundsIJK?: Types.BoundsIJK;
   moveSegmentToPrivateLabelmap?: MoveSegmentToPrivateLabelmap;
+  beforeMove?: () => void;
 };
 
 type LabelmapEditTransaction = {
@@ -67,11 +71,13 @@ type LabelmapEditTransaction = {
 
 /** The voxels of the locked segments on one layer. */
 type LockedLabelmapVoxels = {
+  segmentByValue?: Record<number, number>;
   voxelManager: Types.IVoxelManager<number>;
   labelValues: Set<number>;
 };
 
 type ResolveLabelmapLayerEditTargetOptions = {
+  dimensionGroupNumber?: number;
   viewport?: Types.IViewport;
   imageId?: string;
   sourceLayer?: LabelmapLayer;
@@ -87,6 +93,8 @@ type LabelmapLayerEditTarget = {
 };
 
 type EraseLabelmapEditTransactionOptions = {
+  sourceLayer?: LabelmapLayer;
+  preferVolume?: boolean;
   viewport: Types.IViewport;
   referenceImageData: vtkImageData;
   isInObject: (point: Types.Point3) => boolean;
@@ -238,6 +246,7 @@ function beginLabelmapEditTransaction(
   let moveStep: LabelmapRestoreStep | undefined;
 
   if (shouldMoveSegment) {
+    options.beforeMove?.();
     const moveSegmentToPrivateLabelmap =
       options.moveSegmentToPrivateLabelmap ??
       defaultMoveSegmentToPrivateLabelmap;
@@ -304,18 +313,6 @@ function getLockedVoxelsOnOtherLayers(
     labelValuesByLayer.get(binding.labelmapId).add(binding.labelValue);
   }
 
-  // A stack layer can list the referenced images in another order than the
-  // edited layer, so its image is found by the referenced image, not by index.
-  const { sourceLayer: editedLayer, imageId: editedImageId } = targetOptions;
-  const editedImageIndex = editedLayer?.imageIds?.indexOf(editedImageId) ?? -1;
-  const referencedImageId =
-    editedLayer?.referencedImageIds && editedImageIndex >= 0
-      ? getReferencedImageIdForImageIndex(editedLayer, editedImageIndex)
-      : undefined;
-  const isVolumeEdit =
-    targetOptions.preferVolume ||
-    targetOptions.viewport instanceof BaseVolumeViewport;
-
   const lockedVoxels: LockedLabelmapVoxels[] = [];
   labelValuesByLayer.forEach((labelValues, lockedLabelmapId) => {
     const layer = getLabelmap(segmentation, lockedLabelmapId);
@@ -323,34 +320,23 @@ function getLockedVoxelsOnOtherLayers(
       return;
     }
 
-    let layerTargetOptions = targetOptions;
-    if (
-      !isVolumeEdit &&
-      !layer.volumeId &&
-      referencedImageId &&
-      layer.referencedImageIds
-    ) {
-      const [lockedImageId] = getLabelmapImageIdsForReferencedImageId(
+    // A sparse sibling can contain no image on this slice. If several
+    // images share the reference, respect protection on every one.
+    const images = editsVolume(layer, targetOptions)
+      ? [undefined]
+      : matchingFrames(layer, targetOptions);
+    for (const imageId of images) {
+      const { voxelManager } = resolveLabelmapLayerEditTarget(
         layer,
-        referencedImageId
+        imageId ? { ...targetOptions, imageId } : targetOptions
       );
-      if (!lockedImageId) {
-        // The layer has no image for this slice, so nothing is locked here.
-        return;
+      if (voxelManager) {
+        lockedVoxels.push({
+          voxelManager,
+          labelValues,
+          segmentByValue: layer.labelToSegmentIndex,
+        });
       }
-      layerTargetOptions = {
-        ...targetOptions,
-        imageId: lockedImageId,
-        sourceLayer: layer,
-      };
-    }
-
-    const { voxelManager } = resolveLabelmapLayerEditTarget(
-      layer,
-      layerTargetOptions
-    );
-    if (voxelManager) {
-      lockedVoxels.push({ voxelManager, labelValues });
     }
   });
 
@@ -358,7 +344,7 @@ function getLockedVoxelsOnOtherLayers(
 }
 
 function getViewportImageIds(viewport?: Types.IViewport): string[] {
-  const stackViewport = viewport as Types.IStackViewport;
+  const stackViewport = viewport as PlanarViewport;
 
   return typeof stackViewport?.getImageIds === 'function'
     ? stackViewport.getImageIds()
@@ -366,68 +352,81 @@ function getViewportImageIds(viewport?: Types.IViewport): string[] {
 }
 
 function getCurrentViewportImageId(viewport?: Types.IViewport): string {
-  const stackViewport = viewport as Types.IStackViewport;
+  const stackViewport = viewport as PlanarViewport;
 
   return typeof stackViewport?.getCurrentImageId === 'function'
     ? stackViewport.getCurrentImageId()
     : undefined;
 }
 
-function getLayerImageIndex(
+/** A volume over images that are not one regular grid is edited through its
+ * frames, unless the stroke itself is on a volume grid. */
+function editsVolume(
   layer: LabelmapLayer,
+  options: Pick<ResolveLabelmapLayerEditTargetOptions, 'preferVolume'>
+): boolean {
+  return (
+    !!options.preferVolume ||
+    (!!layer.volumeId && !getIrregularLabelmapFrames(layer))
+  );
+}
+
+function matchingFrames(
+  maskLayer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions
-): number {
-  const currentImageId =
+): string[] {
+  const layer = getIrregularLabelmapFrames(maskLayer) ?? maskLayer;
+  const current =
     options.imageId ?? getCurrentViewportImageId(options.viewport);
+  const images = layer.imageIds;
+  if (!current || !images?.length) return [];
+  if (images.includes(current)) return [current];
 
-  if (!currentImageId) {
-    return -1;
-  }
+  const source =
+    options.sourceLayer &&
+    (getIrregularLabelmapFrames(options.sourceLayer) ?? options.sourceLayer);
+  const index = source?.imageIds?.indexOf(current) ?? -1;
+  const reference =
+    index < 0 ? current : getReferencedImageIdForImageIndex(source, index);
+  if (!reference) return [];
+  const matches = getLabelmapImageIdsForReferencedImageId(layer, reference);
+  if (matches.length || layer.referencedImageIds?.length) return matches;
 
-  const sourceImageIndex =
-    options.sourceLayer?.imageIds?.indexOf(currentImageId) ?? -1;
-  if (sourceImageIndex >= 0) {
-    return sourceImageIndex;
-  }
-
-  const layerImageIndex = layer.imageIds?.indexOf(currentImageId) ?? -1;
-  if (layerImageIndex >= 0) {
-    return layerImageIndex;
-  }
-
-  return getViewportImageIds(options.viewport).indexOf(currentImageId);
+  // Unreferenced, one-to-one frame lists predate explicit references.
+  // Never apply this positional convention to a sparse or referenced mask.
+  const paired =
+    index >= 0 ? source.imageIds : getViewportImageIds(options.viewport);
+  if (paired.length !== images.length) return [];
+  const peer = images[paired.indexOf(current)];
+  return peer && !cache.getImage(peer)?.referencedImageId ? [peer] : [];
 }
 
 function getLabelmapLayerImageId(
   layer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions = {}
 ): string | undefined {
-  const targetIndex = getLayerImageIndex(layer, options);
-
-  return targetIndex >= 0 ? layer.imageIds?.[targetIndex] : layer.imageIds?.[0];
+  const matches = matchingFrames(layer, options);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function resolveLabelmapLayerEditTarget(
   layer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions = {}
 ): LabelmapLayerEditTarget {
-  const imageId = getLabelmapLayerImageId(layer, options);
-
-  if (
-    options.preferVolume ||
-    layer.volumeId ||
-    options.viewport instanceof BaseVolumeViewport
-  ) {
-    const volume = getOrCreateLabelmapVolume(layer);
+  if (editsVolume(layer, options)) {
+    const volume = getOrCreateLabelmapVolume(layer, options.viewport);
 
     return {
-      imageId,
       imageData: volume?.imageData as vtkImageData,
-      voxelManager: volume?.voxelManager as Types.IVoxelManager<number>,
+      voxelManager: getLabelmapPixels(
+        volume,
+        options.dimensionGroupNumber ?? options.viewport
+      ),
       volume,
     };
   }
 
+  const imageId = getLabelmapLayerImageId(layer, options);
   const image = imageId ? cache.getImage(imageId) : undefined;
 
   return {
@@ -443,14 +442,16 @@ function eraseVolumeLayer(
   options: EraseLabelmapEditTransactionOptions,
   modifiedSlices: Set<number>
 ): void {
-  const volume = getOrCreateLabelmapVolume(layer);
+  const volume = getOrCreateLabelmapVolume(layer, options.viewport);
 
   if (!volume) {
     return;
   }
 
   const erasedIndices: number[] = [];
-  volume.voxelManager.forEach(
+  const voxelManager = getLabelmapPixels(volume, options.viewport);
+  if (!voxelManager) return;
+  voxelManager.forEach(
     ({ value, index, pointIJK }) => {
       if (value !== binding.labelValue) {
         return;
@@ -463,7 +464,6 @@ function eraseVolumeLayer(
         return;
       }
 
-      volume.voxelManager.setAtIndex(index, 0);
       erasedIndices.push(index);
     },
     {
@@ -473,14 +473,17 @@ function eraseVolumeLayer(
   );
 
   if (erasedIndices.length) {
+    for (const index of erasedIndices) voxelManager.setAtIndex(index, 0);
     options.crossLayerEraseCallback?.({
-      voxelManager: volume.voxelManager as Types.IVoxelManager<number>,
+      segmentIndex:
+        layer.labelToSegmentIndex?.[binding.labelValue] ?? binding.labelValue,
+      voxelManager,
       labelValue: binding.labelValue,
       indices: erasedIndices,
     });
   }
 
-  volume.voxelManager
+  voxelManager
     ?.getArrayOfModifiedSlices?.()
     ?.forEach((sliceIndex) => modifiedSlices.add(sliceIndex));
 }
@@ -491,13 +494,11 @@ function eraseStackLayer(
   options: EraseLabelmapEditTransactionOptions,
   modifiedSlices: Set<number>
 ): void {
-  const stackViewport = options.viewport as Types.IStackViewport;
-  const currentImageId =
-    getCurrentViewportImageId(options.viewport) ?? options.imageId;
-  const { image, voxelManager } = resolveLabelmapLayerEditTarget(layer, {
-    viewport: options.viewport,
-    imageId: currentImageId,
-  });
+  const stackViewport = options.viewport as PlanarViewport;
+  const { image, voxelManager } = resolveLabelmapLayerEditTarget(
+    layer,
+    options
+  );
 
   if (!image || !voxelManager) {
     return;
@@ -517,7 +518,6 @@ function eraseStackLayer(
         return;
       }
 
-      voxelManager.setAtIndex(index, 0);
       erasedIndices.push(index);
     },
     {
@@ -527,7 +527,10 @@ function eraseStackLayer(
   );
 
   if (erasedIndices.length) {
+    for (const index of erasedIndices) voxelManager.setAtIndex(index, 0);
     options.crossLayerEraseCallback?.({
+      segmentIndex:
+        layer.labelToSegmentIndex?.[binding.labelValue] ?? binding.labelValue,
       voxelManager,
       labelValue: binding.labelValue,
       indices: erasedIndices,
@@ -558,12 +561,17 @@ function eraseLabelmapEditTransactionOverwrites(
       return;
     }
 
-    if (options.viewport instanceof BaseVolumeViewport || layer.volumeId) {
+    if (editsVolume(layer, options)) {
       eraseVolumeLayer(layer, binding, options, modifiedSlices);
       return;
     }
 
-    eraseStackLayer(layer, binding, options, modifiedSlices);
+    eraseStackLayer(
+      layer,
+      binding,
+      { ...options, sourceLayer: transaction.activeLayer },
+      modifiedSlices
+    );
   });
 
   return Array.from(modifiedSlices);

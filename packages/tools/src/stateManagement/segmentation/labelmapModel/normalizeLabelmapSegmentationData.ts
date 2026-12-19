@@ -1,3 +1,4 @@
+import { cache, type Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type {
   LabelmapSegmentationData,
@@ -86,6 +87,56 @@ function resolvePrimaryLabelmapId(
   return fallbackLabelmapId;
 }
 
+const normalized = new WeakMap<
+  LabelmapSegmentationData,
+  { order: number[]; length: number }
+>();
+
+/** A segment index is a public identifier. Its stored value must round trip
+ * through the actual voxel type. 255 is an ordinary label in a byte mask. */
+export function fitsLabel(
+  pixels: Pick<Types.IVoxelManager<number>, 'getConstructor'> | undefined,
+  label: number
+) {
+  if (!Number.isSafeInteger(label) || label <= 0) return false;
+  if (label <= 127) return true;
+  const Constructor = pixels?.getConstructor?.();
+  if (!Constructor) return true;
+  const sample = new Constructor(1);
+  sample[0] = label;
+  return sample[0] === label;
+}
+
+function storage(layer: LabelmapLayer) {
+  const volume = layer.volumeId && cache.getVolume(layer.volumeId);
+  const first = layer.imageIds?.[0];
+  return (
+    volume?.voxelManager ??
+    (first ? cache.getImage(first)?.voxelManager : undefined)
+  );
+}
+
+export function availableLabel(
+  layer: LabelmapLayer,
+  index: number,
+  reserved?: Set<number>
+) {
+  const labels = layer.labelToSegmentIndex;
+  if (
+    (!labels?.[index] || labels[index] === index) &&
+    (index <= 127 || fitsLabel(storage(layer), index))
+  )
+    return index;
+  let next = 1;
+  while (labels?.[next] || reserved?.has(next)) next++;
+  if (!fitsLabel(storage(layer), next)) {
+    throw new RangeError(
+      'No free label in this layer. Use a wider labelmap or add another layer.'
+    );
+  }
+  return next;
+}
+
 /**
  * Normalizes sparse or legacy labelmap representation data into the current
  * internal state shape. This mutates the segmentation so later render paths and
@@ -101,6 +152,16 @@ function ensureLabelmapState(
     return;
   }
 
+  const order = segmentation.segmentOrder;
+  const previous = normalized.get(labelmapData);
+  if (
+    order &&
+    previous?.order === order &&
+    previous.length === order.length &&
+    labelmapData.labelmaps?.[labelmapData.primaryLabelmapId]
+  ) {
+    return labelmapData as LabelmapSegmentationWithState;
+  }
   labelmapData.labelmaps ||= {};
 
   const primaryLabelmapId = resolvePrimaryLabelmapId(
@@ -117,13 +178,6 @@ function ensureLabelmapState(
   labelmapData.segmentBindings ||= {};
   labelmapData.sourceRepresentationName ||= SOURCE_REPRESENTATION_NAME;
 
-  getSegmentOrder(segmentation).forEach((segmentIndex) => {
-    labelmapData.segmentBindings[segmentIndex] ||= {
-      labelmapId: primaryLabelmapId,
-      labelValue: segmentIndex,
-    };
-  });
-
   Object.values(labelmapData.labelmaps).forEach((layer) => {
     layer.labelToSegmentIndex = {};
   });
@@ -135,11 +189,42 @@ function ensureLabelmapState(
         return;
       }
 
-      layer.labelToSegmentIndex ||= {};
+      if (
+        !fitsLabel(
+          binding.labelValue > 127 ? storage(layer) : undefined,
+          binding.labelValue
+        ) ||
+        layer.labelToSegmentIndex[binding.labelValue]
+      ) {
+        throw new RangeError(
+          'Invalid or duplicate label value ' +
+            binding.labelValue +
+            ' for ' +
+            layer.labelmapId
+        );
+      }
       layer.labelToSegmentIndex[binding.labelValue] = Number(segmentIndex);
     }
   );
 
+  const primary = labelmapData.labelmaps[primaryLabelmapId];
+  const unbound = new Set(
+    getSegmentOrder(segmentation).filter(
+      (index) =>
+        index &&
+        !labelmapData.segmentBindings[index] &&
+        segmentation.segments[index]
+    )
+  );
+  for (const index of unbound) {
+    const labelValue = availableLabel(primary, index, unbound);
+    labelmapData.segmentBindings[index] = {
+      labelmapId: primaryLabelmapId,
+      labelValue,
+    };
+    primary.labelToSegmentIndex[labelValue] = index;
+  }
+  if (order) normalized.set(labelmapData, { order, length: order.length });
   return labelmapData as LabelmapSegmentationWithState;
 }
 
@@ -150,3 +235,13 @@ export {
   getSegmentOrder,
 };
 export type { LabelmapSegmentationWithState };
+
+export function resolveLabelmapForSegment(
+  segmentation: Segmentation,
+  segmentIndex: number
+): LabelmapLayer | undefined {
+  const data = ensureLabelmapState(segmentation);
+  if (!data) return;
+  const binding = data.segmentBindings?.[segmentIndex];
+  return data.labelmaps[binding?.labelmapId ?? data.primaryLabelmapId];
+}

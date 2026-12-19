@@ -1,23 +1,18 @@
 jest.mock('@cornerstonejs/core', () => ({
-  ActorRenderMode: {
-    CPU_VOLUME: 'CPU_VOLUME',
-    VTK_VOLUME_SLICE: 'VTK_VOLUME_SLICE',
-  },
+  ImageVolume: jest.requireActual('@cornerstonejs/core').ImageVolume,
   Enums: {
     BlendModes: {
       LABELMAP_EDGE_PROJECTION_BLEND: 0,
       MAXIMUM_INTENSITY_BLEND: 1,
     },
     ViewportType: {
-      ORTHOGRAPHIC: 'orthographic',
-      PLANAR_NEXT: 'planarNext',
+      PLANAR: 'planar',
     },
     VoxelStatistics: {
       Average: 'average',
       ForegroundMajority: 'foregroundMajority',
     },
   },
-  addVolumesToViewports: jest.fn(),
   cache: {
     getVolume: jest.fn(),
   },
@@ -35,12 +30,12 @@ jest.mock('@cornerstonejs/core', () => ({
       logger: { toolsLog: { getLogger: jest.fn(() => logger) } },
       voxelGrid: { voxelGridWithinLimits: jest.fn(() => true) },
       uuidv4: jest.fn(() => 'generated-volume-id'),
-      genericViewportDisplaySetMetadataProvider: {
-        add: jest.fn(),
-        remove: jest.fn(),
-      },
     };
   })(),
+  displaySetRegistry: {
+    add: jest.fn(),
+    remove: jest.fn(),
+  },
   volumeLoader: {
     createAndCacheVolumeFromImages: jest.fn(),
   },
@@ -72,12 +67,7 @@ jest.mock(
   '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport',
   () => ({
     canRenderVolumeViewportLabelmapAsImage: jest.fn(),
-    getVolumeViewportLabelmapImageMapperState: jest.fn(() => ({
-      key: 'unsupported:test',
-      sliceIndex: NaN,
-      supported: false,
-    })),
-    shouldUseSliceRendering: jest.fn(),
+    sourceSlabThickness: jest.fn(() => 0),
   })
 );
 
@@ -97,49 +87,46 @@ jest.mock(
   })
 );
 
-jest.mock('./addVolumesAsIndependentComponents', () => ({
-  addVolumesAsIndependentComponents: jest.fn(),
-}));
-
 jest.mock('./removeLabelmapRepresentationData', () => ({
   __esModule: true,
   default: jest.fn(),
 }));
 
 jest.mock('./syncStackLabelmapActors', () => ({
+  getCurrentStackLabelmapImages: jest.fn(),
   syncStackLabelmapActors: jest.fn(),
 }));
 
 jest.mock('./volumeLabelmapImageMapper', () => ({
   addVolumeLabelmapImageMapperActors: jest.fn(),
   getVolumeLabelmapImageMapperRepresentationUIDs: jest.fn(() => []),
-  removeVolumeLabelmapImageMapperActors: jest.fn(),
   updateVolumeLabelmapImageMapperActors: jest.fn(),
 }));
 
 import { getCurrentLabelmapImageIdsForViewport } from '../../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import {
-  addVolumesToViewports,
   cache,
   Enums,
   gpuSettingsForRender,
   utilities,
 } from '@cornerstonejs/core';
-import { addVolumesAsIndependentComponents } from './addVolumesAsIndependentComponents';
 import { getLabelmapActorEntries } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import {
-  canRenderVolumeViewportLabelmapAsImage,
-  shouldUseSliceRendering,
-} from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import { canRenderVolumeViewportLabelmapAsImage } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import {
   getLabelmaps,
   getOrCreateLabelmapVolume,
 } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import { triggerSegmentationDataModified } from '../../../stateManagement/segmentation/triggerSegmentationEvents';
 import removeLabelmapRepresentationData from './removeLabelmapRepresentationData';
-import { syncStackLabelmapActors } from './syncStackLabelmapActors';
-import { removeVolumeLabelmapImageMapperActors } from './volumeLabelmapImageMapper';
+import {
+  getCurrentStackLabelmapImages,
+  syncStackLabelmapActors,
+} from './syncStackLabelmapActors';
+import {
+  addVolumeLabelmapImageMapperActors,
+  getVolumeLabelmapImageMapperRepresentationUIDs,
+} from './volumeLabelmapImageMapper';
 import { resolveLabelmapRenderPlan } from './labelmapRenderPlan';
 
 const getCurrentLabelmapImageIdsForViewportMock =
@@ -152,14 +139,41 @@ const canRenderVolumeViewportLabelmapAsImageMock =
   canRenderVolumeViewportLabelmapAsImage as unknown as jest.Mock;
 const getLabelmapsMock = getLabelmaps as jest.Mock;
 const getOrCreateLabelmapVolumeMock = getOrCreateLabelmapVolume as jest.Mock;
-const shouldUseSliceRenderingMock = shouldUseSliceRendering as jest.Mock;
 const removeLabelmapRepresentationDataMock =
   removeLabelmapRepresentationData as jest.Mock;
-const removeVolumeLabelmapImageMapperActorsMock =
-  removeVolumeLabelmapImageMapperActors as jest.Mock;
 const syncStackLabelmapActorsMock = syncStackLabelmapActors as jest.Mock;
+const getCurrentStackLabelmapImagesMock =
+  getCurrentStackLabelmapImages as jest.Mock;
 const triggerSegmentationDataModifiedMock =
   triggerSegmentationDataModified as jest.Mock;
+
+/**
+ * A planar viewport in volume mode on the CPU volume path, with the members
+ * that the volume labelmap plan calls, and the overlay actor of one labelmap
+ * layer.
+ */
+function createPlanarVolumeViewport(labelmapId: string) {
+  return {
+    id: 'viewport-id',
+    type: 'planar',
+    addDisplaySet: jest.fn(),
+    getActors: jest.fn(() => [
+      {
+        representationUID: `segmentation-id-Labelmap-${labelmapId}`,
+        uid: 'overlay-actor',
+        actor: {},
+      },
+    ]),
+    getCurrentImageIdIndex: jest.fn(() => 0),
+    getCurrentMode: jest.fn(() => 'volume'),
+    getViewReference: jest.fn(() => ({ volumeId: 'source-volume-id' })),
+    getViewState: jest.fn(() => ({ orientation: 'axial' })),
+    getVolumeId: jest.fn(() => 'source-volume-id'),
+    render: jest.fn(),
+    setDisplaySetAppearance: jest.fn(),
+    setViewReference: jest.fn(),
+  };
+}
 
 describe('labelmapRenderPlan', () => {
   beforeEach(() => {
@@ -168,19 +182,24 @@ describe('labelmapRenderPlan', () => {
     getCurrentLabelmapImageIdsForViewportMock.mockReturnValue([
       'derived-image-id',
     ]);
+    getCurrentStackLabelmapImagesMock.mockReturnValue([
+      {
+        imageId: 'derived-image-id',
+        representationUID: 'segmentation-id-Labelmap-layer-id-stack',
+      },
+    ]);
     getLabelmapsMock.mockReturnValue([]);
     getOrCreateLabelmapVolumeMock.mockReset();
     getVolumeMock.mockReset();
     getLabelmapActorEntriesMock.mockReturnValue([]);
     getViewportLabelmapRenderModeMock.mockReturnValue('image');
     removeLabelmapRepresentationDataMock.mockReturnValue(false);
-    shouldUseSliceRenderingMock.mockReturnValue(false);
   });
 
   it('owns stack labelmap mount and expected actor UID behavior', async () => {
     const viewport = {
       id: 'viewport-id',
-      removeActors: jest.fn(),
+      type: 'planar',
     };
     const segmentation = {
       segmentationId: 'segmentation-id',
@@ -200,7 +219,7 @@ describe('labelmapRenderPlan', () => {
 
     expect(renderPlan.kind).toBe('legacy-stack-image');
     expect(renderPlan.getExpectedRepresentationUIDs()).toEqual([
-      'segmentation-id-Labelmap-derived-image-id',
+      'segmentation-id-Labelmap-layer-id-stack',
     ]);
 
     await renderPlan.reconcile({
@@ -212,9 +231,8 @@ describe('labelmapRenderPlan', () => {
       viewport,
       'segmentation-id'
     );
-    expect(triggerSegmentationDataModifiedMock).toHaveBeenCalledWith(
-      'segmentation-id'
-    );
+    // Mounting an existing stack is presentation only.
+    expect(triggerSegmentationDataModifiedMock).not.toHaveBeenCalled();
   });
 
   it('owns stale actor cleanup before remounting a stack labelmap', async () => {
@@ -225,7 +243,8 @@ describe('labelmapRenderPlan', () => {
     };
     const viewport = {
       id: 'viewport-id',
-      removeActors: jest.fn(),
+      type: 'planar',
+      removeDisplaySet: jest.fn(),
     };
     const segmentation = {
       segmentationId: 'segmentation-id',
@@ -252,16 +271,11 @@ describe('labelmapRenderPlan', () => {
       labelMapData: {} as never,
     });
 
-    expect(removeVolumeLabelmapImageMapperActorsMock).toHaveBeenCalledWith(
-      viewport,
-      'segmentation-id'
-    );
     expect(removeLabelmapRepresentationDataMock).toHaveBeenCalledWith(
       viewport,
       'segmentation-id',
       staleActorEntry
     );
-    expect(viewport.removeActors).toHaveBeenCalledWith(['old-actor-uid']);
     expect(syncStackLabelmapActorsMock).toHaveBeenCalledWith(
       viewport,
       'segmentation-id'
@@ -276,7 +290,7 @@ describe('labelmapRenderPlan', () => {
     };
     const viewport = {
       id: 'viewport-id',
-      type: 'planarNext',
+      type: 'planar',
       addDisplaySet: jest.fn(),
       getActors: jest.fn(() => [
         {
@@ -286,16 +300,12 @@ describe('labelmapRenderPlan', () => {
         },
       ]),
       getCurrentImageIdIndex: jest.fn(() => 1),
-      getDefaultActor: jest.fn(() => ({
-        actorMapper: {
-          renderMode: 'CPU_VOLUME',
-        },
-      })),
+      getCurrentMode: jest.fn(() => 'volume'),
       getViewReference: jest.fn(() => ({ volumeId: 'source-volume-id' })),
       getViewState: jest.fn(() => ({ orientation: 'axial' })),
       getVolumeId: jest.fn(() => 'source-volume-id'),
       render: jest.fn(),
-      setDisplaySetPresentation: jest.fn(),
+      setDisplaySetAppearance: jest.fn(),
       setViewReference: jest.fn(),
     };
     const segmentation = {
@@ -339,21 +349,29 @@ describe('labelmapRenderPlan', () => {
       labelMapData: segmentation.representationData.Labelmap as never,
     });
 
-    expect(getOrCreateLabelmapVolumeMock).toHaveBeenCalledWith(stackLayer);
+    expect(getOrCreateLabelmapVolumeMock).toHaveBeenCalledWith(
+      stackLayer,
+      viewport
+    );
     expect(viewport.addDisplaySet).toHaveBeenCalledWith(
       'segmentation-id-Labelmap-stack-layer-id',
       {
         orientation: 'axial',
         role: 'overlay',
+        volumeId: 'stack-layer-geometry-volume',
+        segmentationOverlay: expect.objectContaining({
+          segmentationId: 'segmentation-id',
+          labelmapId: 'stack-layer-id',
+        }),
+        initialImageIdIndex: 1,
+        appearance: {
+          blendMode: 1,
+          visible: true,
+        },
       }
     );
-    expect(viewport.setDisplaySetPresentation).toHaveBeenCalledWith(
-      'segmentation-id-Labelmap-stack-layer-id',
-      {
-        blendMode: 1,
-        visible: true,
-      }
-    );
+    expect(viewport.setViewReference).not.toHaveBeenCalled();
+    expect(viewport.setDisplaySetAppearance).not.toHaveBeenCalled();
   });
 
   it('reduces a volume labelmap by foreground majority whichever loader built it', async () => {
@@ -369,12 +387,7 @@ describe('labelmapRenderPlan', () => {
       imageIds: ['labelmap-image-1'],
       reductionStatistic: undefined,
     };
-    const viewport = {
-      id: 'viewport-id',
-      type: 'orthographic',
-      getRenderingEngine: jest.fn(),
-      getVolumeId: jest.fn(() => 'source-volume-id'),
-    };
+    const viewport = createPlanarVolumeViewport('volume-layer-id');
     const segmentation = {
       segmentationId: 'segmentation-id',
       representationData: {
@@ -408,16 +421,11 @@ describe('labelmapRenderPlan', () => {
 
     expect(getOrCreateLabelmapVolumeMock).not.toHaveBeenCalled();
     expect(segmentationVolume.reductionStatistic).toBe('foregroundMajority');
-    // Adding the view changed no voxel, so the labelmap is not re-reduced.
-    expect(triggerSegmentationDataModifiedMock).toHaveBeenCalledWith(
-      'segmentation-id',
-      undefined,
-      undefined,
-      { voxelsUnchanged: true }
-    );
+    expect(viewport.addDisplaySet).toHaveBeenCalledTimes(1);
+    expect(triggerSegmentationDataModifiedMock).not.toHaveBeenCalled();
   });
 
-  it('keeps a separate labelmap actor when the GPU settings cannot hold the edge projection texture', async () => {
+  it('keeps the maximum intensity blend mode of a planar labelmap overlay when the GPU settings cannot hold the edge projection texture', async () => {
     const volumeLayer = {
       labelmapId: 'volume-layer-id',
       storageKind: 'volume',
@@ -425,15 +433,11 @@ describe('labelmapRenderPlan', () => {
     };
     const volumeOf = (volumeId) => ({
       volumeId,
+      imageIds: [`${volumeId}-image`],
       dimensions: [2048, 2048, 2048],
       voxelGrid: { dimensions: [2048, 2048, 2048] },
     });
-    const viewport = {
-      id: 'viewport-id',
-      type: 'orthographic',
-      getRenderingEngine: jest.fn(),
-      getVolumeId: jest.fn(() => 'source-volume-id'),
-    };
+    const viewport = createPlanarVolumeViewport('volume-layer-id');
     const segmentation = {
       segmentationId: 'segmentation-id',
       representationData: {
@@ -465,8 +469,176 @@ describe('labelmapRenderPlan', () => {
       labelMapData: segmentation.representationData.Labelmap as never,
     });
 
-    expect(addVolumesAsIndependentComponents).not.toHaveBeenCalled();
-    expect(addVolumesToViewports).toHaveBeenCalled();
+    expect(viewport.addDisplaySet).toHaveBeenCalledWith(
+      'segmentation-id-Labelmap-volume-layer-id',
+      expect.objectContaining({
+        appearance: {
+          blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
+          visible: true,
+        },
+      })
+    );
     expect(utilities.logger.toolsLog.getLogger().warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws the labelmap of a CPU slice source as slice images in place of a volume overlay', async () => {
+    const volumeOverlayEntry = {
+      referencedId: 'layer-id',
+      representationUID: 'segmentation-id-Labelmap-layer-id',
+      uid: 'volume-overlay-uid',
+      displaySetId: 'segmentation-id-Labelmap-layer-id',
+    };
+    const viewport = {
+      id: 'viewport-id',
+      type: 'planar',
+      removeDisplaySet: jest.fn(),
+      getCurrentMode: jest.fn(() => 'volume'),
+      getRenderPlan: jest.fn(() => [
+        {
+          displaySetId: 'segmentation-id-Labelmap-layer-id',
+          role: 'overlay',
+          reslice: 'texture3d',
+          slab: 0,
+          draw: 'webgl',
+        },
+      ]),
+    };
+    const segmentation = {
+      segmentationId: 'segmentation-id',
+      representationData: { Labelmap: {} },
+    };
+    const config = {};
+
+    canRenderVolumeViewportLabelmapAsImageMock.mockReturnValue(true);
+    (
+      getVolumeLabelmapImageMapperRepresentationUIDs as jest.Mock
+    ).mockReturnValue(['segmentation-id-Labelmap-layer-id']);
+    getLabelmapActorEntriesMock
+      .mockReturnValueOnce([volumeOverlayEntry])
+      .mockReturnValueOnce([]);
+
+    const renderPlan = resolveLabelmapRenderPlan({
+      viewport: viewport as never,
+      segmentation: segmentation as never,
+      representation: {
+        segmentationId: 'segmentation-id',
+        config: config as never,
+      },
+    });
+
+    expect(renderPlan.kind).toBe('volume-slice-image-mapper');
+
+    await renderPlan.reconcile({
+      actorEntries: [volumeOverlayEntry] as never,
+      labelMapData: {} as never,
+    });
+
+    expect(removeLabelmapRepresentationDataMock).toHaveBeenCalledWith(
+      viewport,
+      'segmentation-id',
+      volumeOverlayEntry
+    );
+    expect(addVolumeLabelmapImageMapperActors).toHaveBeenCalledWith({
+      viewport,
+      segmentation,
+      segmentationId: 'segmentation-id',
+      outlineAtImageEdges: true,
+    });
+  });
+
+  it('renders outlines at the image edge for every sampled slice', async () => {
+    const viewport = {
+      id: 'viewport-id',
+      type: 'planar',
+    };
+    const segmentation = {
+      segmentationId: 'segmentation-id',
+      representationData: { Labelmap: {} },
+    };
+    const config = {};
+
+    canRenderVolumeViewportLabelmapAsImageMock.mockReturnValue(true);
+    (
+      getVolumeLabelmapImageMapperRepresentationUIDs as jest.Mock
+    ).mockReturnValue(['segmentation-id-Labelmap-layer-id']);
+    getLabelmapActorEntriesMock.mockReturnValue([]);
+
+    const renderPlan = resolveLabelmapRenderPlan({
+      viewport: viewport as never,
+      segmentation: segmentation as never,
+      representation: {
+        segmentationId: 'segmentation-id',
+        config: config as never,
+      },
+    });
+
+    await renderPlan.reconcile({
+      actorEntries: [] as never,
+      labelMapData: {} as never,
+    });
+
+    expect(addVolumeLabelmapImageMapperActors).toHaveBeenCalledWith({
+      viewport,
+      segmentation,
+      segmentationId: 'segmentation-id',
+      outlineAtImageEdges: true,
+    });
+  });
+
+  it('keeps the labelmap slice images of a CPU slice source', async () => {
+    const sliceEntry = {
+      referencedId: 'layer-id',
+      representationUID: 'segmentation-id-Labelmap-layer-id',
+      uid: 'slice-uid',
+      displaySetId: 'slice-display-set',
+    };
+    const viewport = {
+      id: 'viewport-id',
+      type: 'planar',
+      getCurrentMode: jest.fn((displaySetId) =>
+        displaySetId === 'cpu-slice-display-set' ? 'volume' : 'stack'
+      ),
+      getRenderPlan: jest.fn(() => [
+        {
+          displaySetId: 'slice-display-set',
+          role: 'overlay',
+          reslice: 'none',
+          slab: 0,
+          draw: 'webgl',
+        },
+        {
+          displaySetId: 'cpu-slice-display-set',
+          role: 'overlay',
+          reslice: 'none',
+          slab: 0,
+          draw: 'webgl',
+        },
+      ]),
+    };
+
+    canRenderVolumeViewportLabelmapAsImageMock.mockReturnValue(true);
+    (
+      getVolumeLabelmapImageMapperRepresentationUIDs as jest.Mock
+    ).mockReturnValue(['segmentation-id-Labelmap-layer-id']);
+    getLabelmapActorEntriesMock.mockReturnValue([sliceEntry]);
+
+    const renderPlan = resolveLabelmapRenderPlan({
+      viewport: viewport as never,
+      segmentation: {
+        segmentationId: 'segmentation-id',
+        representationData: { Labelmap: {} },
+      } as never,
+      representation: {
+        segmentationId: 'segmentation-id',
+        config: {} as never,
+      },
+    });
+
+    expect(renderPlan.needsRemount([sliceEntry] as never)).toBe(false);
+    expect(
+      renderPlan.needsRemount([
+        { ...sliceEntry, displaySetId: 'cpu-slice-display-set' },
+      ] as never)
+    ).toBe(true);
   });
 });

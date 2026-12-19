@@ -1,5 +1,5 @@
 import type {
-  GenericVolumeViewport3D,
+  VolumeViewport3D,
   PlanarViewport,
   Types,
 } from '@cornerstonejs/core';
@@ -10,6 +10,7 @@ import {
   getRenderingEngine,
   utilities,
   eventTarget,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -43,7 +44,7 @@ const renderingEngineId = 'WC_SI_PETCT_ENGINE';
 const toolGroupId = 'WC_SI_PETCT_TOOLGROUP';
 const toolGroup3dId = 'WC_SI_PETCT_3D_TOOLGROUP';
 const ct3dViewportId = 'CT_3D';
-const ct3dDataId = 'wc-si-petct:ct-3d';
+const ct3dDisplaySetId = 'wc-si-petct:ct-3d';
 const ct3dPresetName = 'CT-Bone';
 
 const wadoRsRoot =
@@ -58,10 +59,10 @@ const ptSeriesInstanceUID =
 const ctVolumeId = 'cornerstoneStreamingImageVolume:WC_SI_PETCT_CT';
 const ptVolumeId = 'cornerstoneStreamingImageVolume:WC_SI_PETCT_PT';
 
-const ctStackDataId = 'wc-si-petct:ct-stack';
-const ctMprDataId = 'wc-si-petct:ct-mpr';
-const ptStackDataId = 'wc-si-petct:pt-stack';
-const ptMprDataId = 'wc-si-petct:pt-mpr';
+const ctStackDisplaySetId = 'wc-si-petct:ct-stack';
+const ctMprDisplaySetId = 'wc-si-petct:ct-mpr';
+const ptStackDisplaySetId = 'wc-si-petct:pt-stack';
+const ptMprDisplaySetId = 'wc-si-petct:pt-mpr';
 
 const ptVoiRange = { lower: 0, upper: 5 };
 
@@ -75,24 +76,24 @@ type PlanarViewportSpec = {
 const ctViewportSpecs: PlanarViewportSpec[] = [
   {
     viewportId: 'CT_STACK',
-    title: 'CT 2D (planar stack)',
+    title: 'CT Acquisition',
     background: [0.04, 0.04, 0.08],
   },
   {
     viewportId: 'CT_AXIAL',
-    title: 'CT Axial (volume slice)',
+    title: 'CT Axial',
     orientation: OrientationAxis.AXIAL,
     background: [0.06, 0, 0],
   },
   {
     viewportId: 'CT_SAGITTAL',
-    title: 'CT Sagittal (volume slice)',
+    title: 'CT Sagittal',
     orientation: OrientationAxis.SAGITTAL,
     background: [0.06, 0.06, 0],
   },
   {
     viewportId: 'CT_CORONAL',
-    title: 'CT Coronal (volume slice)',
+    title: 'CT Coronal',
     orientation: OrientationAxis.CORONAL,
     background: [0, 0.06, 0],
   },
@@ -101,24 +102,24 @@ const ctViewportSpecs: PlanarViewportSpec[] = [
 const ptViewportSpecs: PlanarViewportSpec[] = [
   {
     viewportId: 'PT_STACK',
-    title: 'PT 2D (planar stack)',
+    title: 'PT Acquisition',
     background: [0.04, 0.04, 0.08],
   },
   {
     viewportId: 'PT_AXIAL',
-    title: 'PT Axial (volume slice)',
+    title: 'PT Axial',
     orientation: OrientationAxis.AXIAL,
     background: [0.06, 0, 0],
   },
   {
     viewportId: 'PT_SAGITTAL',
-    title: 'PT Sagittal (volume slice)',
+    title: 'PT Sagittal',
     orientation: OrientationAxis.SAGITTAL,
     background: [0.06, 0.06, 0],
   },
   {
     viewportId: 'PT_CORONAL',
-    title: 'PT Coronal (volume slice)',
+    title: 'PT Coronal',
     orientation: OrientationAxis.CORONAL,
     background: [0, 0.06, 0],
   },
@@ -131,8 +132,8 @@ const allViewportIds = allViewportSpecs.map(({ viewportId }) => viewportId);
 // Page chrome
 // ----------------------------------------------------------------------------
 setTitleAndDescription(
-  'World Crosshair + Slice Intersections (PET/CT, Generic Viewports)',
-  'Both new tools running exclusively on native Generic viewports. Top row: CT as a 2D planar stack, axial/sagittal/coronal volume slices, and a 3D bone-preset volume rendering that mirrors the reference point as world-space intersecting lines. Bottom row: the PT series of the same study. Viewports showing the same plane (CT + PT + 2D stack) form one plane group: each viewport shows exactly one line per other plane, and dragging a line moves every viewport of that plane together. Each tool can be toggled on and off independently.'
+  'World Crosshair + Slice Intersections (PET/CT)',
+  'Both new tools running exclusively on the 6.0 viewports. Top row: CT on its acquisition plane, axial, sagittal and coronal views of the CT volume, and a 3D bone-preset volume rendering that mirrors the reference point as world-space intersecting lines. Bottom row: the PT series of the same study. Viewports showing the same plane (CT + PT + acquisition) form one plane group: each viewport shows exactly one line per other plane, and dragging a line moves every viewport of that plane together. Each tool can be toggled on and off independently.'
 );
 
 const content = document.getElementById('content');
@@ -252,8 +253,8 @@ addToggleButtonToToolbar({
       ...instance.configuration,
       offSliceDisplay: toggle ? 'projectedWithDistance' : 'projected',
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      allViewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      allViewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });
@@ -272,8 +273,8 @@ addToggleButtonToToolbar({
       ...instance.configuration,
       centerGapRadius: toggle ? 12 : 0,
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      allViewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      allViewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });
@@ -322,7 +323,7 @@ async function run() {
   allViewportSpecs.forEach((spec, index) => {
     renderingEngine.enableElement({
       viewportId: spec.viewportId,
-      type: ViewportType.PLANAR_NEXT,
+      type: ViewportType.PLANAR,
       element: allElements[index],
       defaultOptions: {
         ...(spec.orientation ? { orientation: spec.orientation } : {}),
@@ -333,7 +334,7 @@ async function run() {
 
   renderingEngine.enableElement({
     viewportId: ct3dViewportId,
-    type: ViewportType.VOLUME_3D_NEXT,
+    type: ViewportType.VOLUME_3D,
     element: ct3dElement,
     defaultOptions: {
       orientation: OrientationAxis.CORONAL,
@@ -345,29 +346,21 @@ async function run() {
   // Register display-set metadata: one stack + one shared MPR display set
   // per modality.
   // ----------------------------------------------------------------------
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctStackDataId, {
+  displaySetRegistry.add(ctStackDisplaySetId, {
     imageIds: ctImageIds,
-    kind: 'planar',
-    initialImageIdIndex: Math.floor(ctImageIds.length / 2),
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctMprDataId, {
+  displaySetRegistry.add(ctMprDisplaySetId, {
     imageIds: ctImageIds,
-    kind: 'planar',
     volumeId: ctVolumeId,
-    initialImageIdIndex: Math.floor(ctImageIds.length / 2),
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptStackDataId, {
+  displaySetRegistry.add(ptStackDisplaySetId, {
     imageIds: ptImageIds,
-    kind: 'planar',
-    initialImageIdIndex: Math.floor(ptImageIds.length / 2),
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptMprDataId, {
+  displaySetRegistry.add(ptMprDisplaySetId, {
     imageIds: ptImageIds,
-    kind: 'planar',
     volumeId: ptVolumeId,
-    initialImageIdIndex: Math.floor(ptImageIds.length / 2),
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ct3dDataId, {
+  displaySetRegistry.add(ct3dDisplaySetId, {
     imageIds: ctImageIds,
     volumeId: ctVolumeId,
   });
@@ -385,14 +378,17 @@ async function run() {
     spec: PlanarViewportSpec,
     displaySetId: string,
     voiRange: { lower: number; upper: number },
+    initialImageIdIndex: number,
     invert = false
   ): Promise<void> {
     const viewport = getPlanarViewport(spec.viewportId);
     await viewport.setDisplaySets({
       displaySetId,
-      options: spec.orientation ? { orientation: spec.orientation } : {},
+      options: spec.orientation
+        ? { orientation: spec.orientation, initialImageIdIndex }
+        : { initialImageIdIndex },
     });
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       voiRange,
       ...(invert ? { invert } : {}),
     });
@@ -403,15 +399,17 @@ async function run() {
     ...ctViewportSpecs.map((spec) =>
       mountViewport(
         spec,
-        spec.orientation ? ctMprDataId : ctStackDataId,
-        ctVoiRange
+        spec.orientation ? ctMprDisplaySetId : ctStackDisplaySetId,
+        ctVoiRange,
+        Math.floor(ctImageIds.length / 2)
       )
     ),
     ...ptViewportSpecs.map((spec) =>
       mountViewport(
         spec,
-        spec.orientation ? ptMprDataId : ptStackDataId,
+        spec.orientation ? ptMprDisplaySetId : ptStackDisplaySetId,
         ptVoiRange,
+        Math.floor(ptImageIds.length / 2),
         true
       )
     ),
@@ -422,12 +420,11 @@ async function run() {
   // ----------------------------------------------------------------------
   const ct3dViewport = getRenderingEngine(renderingEngineId).getViewport(
     ct3dViewportId
-  ) as GenericVolumeViewport3D;
+  ) as VolumeViewport3D;
   await ct3dViewport.setDisplaySets({
-    displaySetId: ct3dDataId,
-    options: { renderMode: 'vtkVolume3d' },
+    displaySetId: ct3dDisplaySetId,
   });
-  ct3dViewport.setDisplaySetPresentation(ct3dDataId, {
+  ct3dViewport.setDisplaySetAppearance(ct3dDisplaySetId, {
     sampleDistanceMultiplier: 1,
   });
 
@@ -488,14 +485,14 @@ async function run() {
   toolGroup3d.addViewport(ct3dViewportId, renderingEngineId);
 
   // Wheel zooms the 3D volume rendering through the native view-state API
-  // (the generic 3D viewport has no legacy zoom surface for the ZoomTool).
+  // (the 3D viewport has no legacy zoom surface for the ZoomTool).
   ct3dElement.addEventListener(
     'wheel',
     (evt) => {
       evt.preventDefault();
       const viewport = getRenderingEngine(renderingEngineId).getViewport(
         ct3dViewportId
-      ) as GenericVolumeViewport3D;
+      ) as VolumeViewport3D;
       const vtkCamera = viewport.getVtkActiveCamera();
       const zoomFactor = evt.deltaY > 0 ? 1.1 : 1 / 1.1;
       viewport.setViewState({

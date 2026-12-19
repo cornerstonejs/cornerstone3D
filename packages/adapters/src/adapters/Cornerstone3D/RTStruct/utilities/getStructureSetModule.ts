@@ -1,7 +1,5 @@
-import type { Types as ToolTypes } from '@cornerstonejs/tools';
-
 export default function getStructureSetModule(
-  contour: ToolTypes.Annotation,
+  contour: { metadata: { FrameOfReferenceUID?: string } },
   segment
 ) {
   const { FrameOfReferenceUID } = contour.metadata;

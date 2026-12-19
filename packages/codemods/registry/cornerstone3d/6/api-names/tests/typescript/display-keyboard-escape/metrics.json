@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "Keyboard cancellation: Keep application shortcuts and call context.forViewport(viewport).cancel() on Escape, or bind hotkeys once on the viewer and dispose on teardown"
+      },
+      "count": 1
+    }
+  ]
+}

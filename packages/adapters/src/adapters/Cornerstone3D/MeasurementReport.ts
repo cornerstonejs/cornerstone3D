@@ -1,3 +1,4 @@
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import {
   normalizers,
   utilities as dcmjsUtilities,
@@ -355,6 +356,7 @@ export default class MeasurementReport {
       referencedImageId
     );
 
+    const viewPlaneNormal = imagePlaneNormal(imagePlaneModule);
     const annotationUID = DicomMetaDictionary.uid();
     return {
       SCOORDGroup,
@@ -366,6 +368,9 @@ export default class MeasurementReport {
         description: undefined,
         sopInstanceUid: ReferencedSOPInstanceUID,
         annotation: {
+          // Editors can now resample the referenced frame, even when it
+          // differs from the current view. Keep the reported stats until then.
+          ...(viewPlaneNormal && { invalidated: true }),
           data: {
             annotationUID,
             cachedStats: {},
@@ -380,7 +385,8 @@ export default class MeasurementReport {
           metadata: {
             toolName: toolType,
             referencedImageId,
-            FrameOfReferenceUID: imagePlaneModule.frameOfReferenceUID,
+            FrameOfReferenceUID: imagePlaneModule?.frameOfReferenceUID,
+            ...(viewPlaneNormal && { viewPlaneNormal }),
           },
         },
       },

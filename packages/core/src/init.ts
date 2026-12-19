@@ -1,12 +1,18 @@
 import { getRenderingEngines } from './RenderingEngine/getRenderingEngine';
 let csRenderInitialized = false;
 import deepMerge from './utilities/deepMerge';
-import type { Cornerstone3DConfig, LossyDownsampling } from './types';
+import type {
+  Cornerstone3DConfig,
+  LossyDownsampling,
+  TextureMode,
+} from './types';
 import CentralizedWebWorkerManager from './webWorkerManager/webWorkerManager';
 import {
   getRenderingCapabilities,
+  setCpuRenderingChosenReader,
   setMaxTextureEdgeReader,
 } from './utilities/renderingCapabilities';
+import isIOS from './utilities/isIOS';
 import { whenWebGLAvailable } from './utilities/webglAvailability';
 import triggerEvent from './utilities/triggerEvent';
 import eventTarget from './eventTarget';
@@ -14,6 +20,7 @@ import {
   Events,
   RenderBackends,
   RenderingEngineModeEnum,
+  ViewportType,
   VoxelManagerEnum,
 } from './enums';
 import type { RenderBackendValue } from './enums';
@@ -28,13 +35,12 @@ const defaultConfig: Cornerstone3DConfig = {
   isMobile: false, // is mobile device
   dangerouslyDisableFidelityIndicator: false,
   rendering: {
-    useCPURendering: false,
     // GPU rendering options
     preferSizeOverAccuracy: false,
     // Use new method by default for accurate full-width display
     useLegacyCameraFOV: false,
-    strictZSpacingForVolumeViewport: true,
-    sliceStepMeasure: 'l2',
+    strictSliceSpacing: true,
+    sliceStepMeasure: 'l1',
     /**
      * The rendering engine mode to use.
      * 'contextPool' is the a rendering engine that uses sequential rendering, pararllization and has enhanced support/performance for multi-monitor and high resolution displays.
@@ -49,11 +55,16 @@ const defaultConfig: Cornerstone3DConfig = {
     webGlContextCount: 7,
     planar: {
       /**
-       * Render backend for planar GenericViewports: 'gpu' | 'cpu' pin the
-       * backend, 'auto' resolves it from capability detection at init() (and
-       * the deprecated useCPURendering flag). See setRenderBackend().
+       * Render backend for planar viewports: 'gpu' | 'cpu' pin the
+       * backend, 'auto' resolves it from capability detection at init().
+       * See setRenderBackend().
        */
       renderBackend: RenderBackends.Auto,
+      textureMode: 'auto',
+      cpuSlab: {
+        maxThicknessMm: 10,
+        maxVoxelSamples: 25_000_000,
+      },
       cpuVolume: {
         useViewportSamplingForLinear: true,
         volumeModifiedThrottleMs: 5000,
@@ -94,7 +105,7 @@ const defaultConfig: Cornerstone3DConfig = {
    * This may just fallback to the default import, but many packaging
    * systems don't deal with peer imports properly.
    */
-  peerImport: (moduleId) => null,
+  peerImport: (_moduleId) => null,
 };
 
 let config: Cornerstone3DConfig = {
@@ -106,24 +117,19 @@ let config: Cornerstone3DConfig = {
 setMaxTextureEdgeReader(
   () => config.rendering?.autoGpuSettings?.maxTextureEdge
 );
+setCpuRenderingChosenReader(() => getRenderBackend() === RenderBackends.CPU);
 
 let webWorkerManager: CentralizedWebWorkerManager | null = null;
+
+/** Set by init() when the device has no WebGL. */
+let webGLUnavailable = false;
+
+/** Only a page that starts during a block needs a temporary drawing path. */
+let initialWebGLWait: Promise<void> | undefined;
 
 function _hasNorm16TextureSupport() {
   const capabilities = getRenderingCapabilities();
   return capabilities.norm16 && capabilities.norm16Linear;
-}
-
-function isIOS() {
-  if (/iPad|iPhone|iPod/.test(navigator.platform)) {
-    return true;
-  } else {
-    return (
-      navigator.maxTouchPoints &&
-      navigator.maxTouchPoints > 2 &&
-      navigator.platform.includes('MacIntel')
-    );
-  }
 }
 
 /**
@@ -144,8 +150,9 @@ function init(configuration = config): boolean {
     return csRenderInitialized;
   }
 
+  validateTextureMode(configuration.rendering?.planar?.textureMode);
   // merge configs
-  config = deepMerge(defaultConfig, configuration);
+  config = deepMerge(defaultConfig, normalizeConfiguration(configuration));
 
   // mobile safe
   if (config.isMobile) {
@@ -155,7 +162,12 @@ function init(configuration = config): boolean {
   if (isIOS()) {
     if (configuration.rendering?.preferSizeOverAccuracy) {
       config.rendering.preferSizeOverAccuracy = true;
-    } else if (!_hasNorm16TextureSupport()) {
+    } else if (
+      // The texture probe of this check opens a WebGL context, which CPU
+      // rendering does not need.
+      getRenderBackend() !== RenderBackends.CPU &&
+      !_hasNorm16TextureSupport()
+    ) {
       log.info(
         'norm16 texture not supported, you can turn on the preferSizeOverAccuracy flag to use native data type, but be aware of the inaccuracy of the rendering in high bits'
       );
@@ -164,21 +176,31 @@ function init(configuration = config): boolean {
 
   const capabilities = getRenderingCapabilities();
 
-  /** A start during a wait for WebGL detects again at its end. */
+  // A blocked device still has a GPU profile. Draw auto planar layers now
+  // and reconsider them when the browser allows new contexts again.
   if (capabilities.webglBlocked) {
-    whenWebGLAvailable().then(() => {
+    const wait = whenWebGLAvailable();
+    initialWebGLWait = wait;
+    wait.then(() => {
+      if (wait !== initialWebGLWait) {
+        return;
+      }
+      initialWebGLWait = undefined;
       if (!getRenderingCapabilities().webgl) {
         log.info(
           'CornerstoneRender: no GPU after the wait for WebGL, using CPU rendering'
         );
-        setUseCPURendering(true);
+        webGLUnavailable = true;
+        setRenderBackend(RenderBackends.CPU);
+      } else {
+        _updateRenderingPipelinesForAllViewports(isPlanarViewport);
       }
     });
   }
 
-  if (!capabilities.webgl) {
+  webGLUnavailable = !capabilities.webgl;
+  if (webGLUnavailable) {
     log.info('CornerstoneRender: GPU not detected, using CPU rendering');
-    config.rendering.useCPURendering = true;
   } else {
     log.info('CornerstoneRender: using GPU rendering');
 
@@ -208,7 +230,7 @@ function getCanUseNorm16Texture(): boolean {
 
 /**
  * Returns the configured render backend preference for planar
- * GenericViewport-based viewports ('auto' | 'gpu' | 'cpu' | a backend
+ * BaseViewport-based viewports ('auto' | 'gpu' | 'cpu' | a backend
  * registered via `registerRenderBackend()`), stored at
  * `rendering.planar.renderBackend`. Use {@link getEffectiveRenderBackend}
  * for the resolved concrete-backend decision.
@@ -219,20 +241,83 @@ function getRenderBackend(): RenderBackendValue {
 }
 
 /**
- * Resolves the 'auto' backend: CPU when the deprecated useCPURendering flag
- * is set (init() sets it when no WebGL context is available) and GPU
- * otherwise. Exposed for per-display-set `renderBackend: 'auto'` overrides,
- * which resolve against this regardless of the configured global pin.
+ * Whether init() found no WebGL on this device. The rendering engines then
+ * make no WebGL context, and the 'auto' render backend draws on the CPU. It
+ * is the decision of the library: an application that wants the CPU on a
+ * device with WebGL sets `rendering.planar.renderBackend` to 'cpu', and the
+ * engines then make no WebGL context either until a viewport draws through
+ * WebGL.
+ * @internal
+ */
+function isWebGLUnavailable(): boolean {
+  return webGLUnavailable;
+}
+
+/**
+ * Resolves the 'auto' backend. Planar views use CPU when WebGL is absent,
+ * during a startup wait for WebGL, or after a lost context (`recordLostContext`).
+ * Exposed for per-display-set `renderBackend: 'auto'` overrides, which
+ * resolve against this regardless of the configured global pin.
  * @category Initialization
  */
-function resolveAutoRenderBackend(): EffectiveRenderBackend {
-  return config.rendering.useCPURendering
+function resolveAutoRenderBackend(
+  renderingEngineId?: string
+): EffectiveRenderBackend {
+  return isWebGLUnavailable() ||
+    initialWebGLWait ||
+    hasLostContext(renderingEngineId)
     ? RenderBackends.CPU
     : RenderBackends.GPU;
 }
 
+// A rendering engine can own multiple contexts. Slots and engine IDs are
+// reused, so each attachment owns a distinct recovery callback until detach.
+type RetryContext = () => void;
+const lostContexts = new Map<string, Set<RetryContext>>();
+
+/** @internal */
+function recordLostContext(
+  renderingEngineId: string,
+  context: RetryContext
+): void {
+  let contexts = lostContexts.get(renderingEngineId);
+  if (contexts) {
+    contexts.add(context);
+    return;
+  }
+  lostContexts.set(renderingEngineId, new Set([context]));
+  log.warn(
+    `WebGL context unavailable on ${renderingEngineId}. Automatic planar rendering will use Canvas until recovery.`
+  );
+  _updateRenderingPipelinesForAllViewports(isPlanarViewport, renderingEngineId);
+}
+
+/** @internal */
+function clearLostContext(
+  renderingEngineId: string,
+  context: RetryContext
+): void {
+  const contexts = lostContexts.get(renderingEngineId);
+  if (contexts?.delete(context) && !contexts.size) {
+    lostContexts.delete(renderingEngineId);
+    _updateRenderingPipelinesForAllViewports(
+      isPlanarViewport,
+      renderingEngineId
+    );
+  }
+}
+
+/** @internal With no engine ID, report whether any engine has fallen back. */
+function hasLostContext(renderingEngineId?: string): boolean {
+  return renderingEngineId === undefined
+    ? lostContexts.size > 0
+    : lostContexts.has(renderingEngineId);
+}
+
+const warnedUnregisteredBackends = new Set<string>();
+
 /**
- * Returns the effective render backend for GenericViewport-based viewports:
+ * Returns the effective render backend for BaseViewport-based viewports:
  * the configured concrete-backend pin (any backend registered via
  * `registerRenderBackend()`, e.g. 'gpu' or 'cpu'), or the resolved 'auto'
  * decision.
@@ -240,13 +325,13 @@ function resolveAutoRenderBackend(): EffectiveRenderBackend {
  * Pass `override` to resolve a per-mount `renderBackend` option with the same
  * precedence: a registered backend pins the result, 'auto' resolves from
  * capability detection even when the global backend is pinned, and undefined
- * falls back to the global configuration.
+ * falls back to the global configuration. Pass the rendering engine ID
+ * to consider only the contexts used by this engine during recovery.
  * @category Initialization
  */
-const warnedUnregisteredBackends = new Set<string>();
-
 function getEffectiveRenderBackend(
-  override?: RenderBackendValue
+  override?: RenderBackendValue,
+  renderingEngineId?: string
 ): EffectiveRenderBackend {
   const backend = override ?? getRenderBackend();
 
@@ -267,19 +352,18 @@ function getEffectiveRenderBackend(
     }
   }
 
-  return resolveAutoRenderBackend();
+  return resolveAutoRenderBackend(renderingEngineId);
 }
 
 /**
- * Sets the global render backend for GenericViewport-based viewports and
+ * Sets the global render backend for BaseViewport-based viewports and
  * live-switches all mounted viewports to the new backend in place: viewport
- * ids, mounted data, cameras, presentation state and tool annotations are
+ * ids, mounted data, cameras, the appearance of each display set and tool annotations are
  * preserved; only the render paths are rebuilt. The switch is reversible in
  * both directions at runtime.
  *
- * Cornerstone never switches backends on its own. Applications listening to
- * the degradation events (WEBGL_CONTEXT_LOST, RENDER_PATH_ERROR) are expected
- * to call this, typically after prompting the user.
+ * Automatic rendering can move to Canvas during context loss.
+ * Explicit preferences are preserved across recovery.
  *
  * Emits RENDER_BACKEND_CHANGED on the eventTarget when the value changes.
  *
@@ -322,24 +406,87 @@ function setRenderBackend(backend: RenderBackendValue, reason?: string): void {
   });
 }
 
-/**
- * Forces CPU rendering for legacy viewports. The 'auto' render backend also
- * honors this flag, so calling it affects GenericViewport-based viewports
- * unless they are pinned to 'gpu'/'cpu' via renderBackend.
- * @param status - boolean
- * @category Initialization
- * @deprecated Use `setRenderBackend('cpu' | 'auto')` instead.
- */
-function setUseCPURendering(status: boolean, updateViewports = true): void {
-  const previousEffective = getEffectiveRenderBackend();
+/** @internal */
+function validateTextureMode(mode: unknown): void {
+  if (mode !== undefined && mode !== 'auto' && mode !== '2d' && mode !== '3d') {
+    throw new TypeError("textureMode must be 'auto', '2d' or '3d'");
+  }
+}
 
-  config.rendering.useCPURendering = status;
-  csRenderInitialized = true;
-  if (updateViewports) {
-    _updateRenderingPipelinesForAllViewports();
+/**
+ * Set the texture preference for mounted and future planar images. Per-mount
+ * choices still win. A change preserves the camera, data and tool state.
+ * 'auto' uses a sampled plane for thin slabs and considers 3D for thicker
+ * slabs. A request for '3d' still respects hardware and precision limits.
+ * This does not switch rendering backends.
+ * @category Initialization
+ */
+function setTextureMode(mode: TextureMode): void {
+  if (mode === undefined) {
+    throw new TypeError('A textureMode is required');
+  }
+  validateTextureMode(mode);
+  if ((config.rendering?.planar?.textureMode ?? 'auto') === mode) {
+    return;
+  }
+  config.rendering.planar = { ...config.rendering.planar, textureMode: mode };
+  _updateRenderingPipelinesForAllViewports(isPlanarViewport);
+}
+
+const failedVolumeTextureIds = new Set<string>();
+
+/** Whether a viewport is a planar next viewport, the one the router serves. */
+function isPlanarViewport(viewport: { type: string }): boolean {
+  return viewport.type === ViewportType.PLANAR;
+}
+
+/**
+ * Records that the 3D texture of a volume failed on this page, and runs the
+ * render path decision of the planar next viewports again after the current
+ * task, so no remount starts inside a render. The
+ * router then samples the slabs of that volume on the CPU. The record stays
+ * until {@link retryGpu} or a new page load.
+ *
+ * @param volumeId - the volume whose 3D texture failed
+ * @internal
+ */
+function recordVolumeTextureFailure(volumeId: string): void {
+  if (!volumeId || failedVolumeTextureIds.has(volumeId)) {
+    return;
   }
 
-  _notifyEffectiveBackendChange(previousEffective, 'setUseCPURendering');
+  failedVolumeTextureIds.add(volumeId);
+  log.warn(
+    `the 3D texture of the volume ${volumeId} failed. Its slabs will be sampled on the CPU`
+  );
+  setTimeout(() => {
+    _updateRenderingPipelinesForAllViewports(isPlanarViewport);
+  }, 0);
+}
+
+/**
+ * Whether the 3D texture of a volume failed on this page
+ * (`recordVolumeTextureFailure`).
+ * @internal
+ */
+function hasVolumeTextureFailed(volumeId: string | undefined): boolean {
+  return !!volumeId && failedVolumeTextureIds.has(volumeId);
+}
+
+/**
+ * Retries failed textures and asks each lost context to recover. An engine
+ * stays on Canvas while WebGL still reports a context loss. Restoring the
+ * last context automatically enables GPU rendering on that engine again.
+ *
+ * @experimental
+ * @category Initialization
+ */
+function retryGpu(): void {
+  failedVolumeTextureIds.clear();
+  // Recovery can detach a window and change this map synchronously.
+  const retries = Array.from(lostContexts.values()).flatMap((set) => [...set]);
+  for (const retry of retries) retry();
+  _updateRenderingPipelinesForAllViewports(isPlanarViewport);
 }
 
 function setPreferSizeOverAccuracy(status: boolean): void {
@@ -349,57 +496,12 @@ function setPreferSizeOverAccuracy(status: boolean): void {
 }
 
 /**
- * Whether float (32-bit) textures can be linearly sampled, based on the
- * probed capability profile (OES_texture_float_linear draw + readback).
- * Historically this was a user-agent iOS check; environments where the probe
- * cannot run (no WebGL2 context, e.g. unit tests) keep the legacy user-agent
- * behavior so data-preparation code paths stay deterministic there.
+ * Keep the float values of rescaled data even when a 3D texture cannot
+ * filter them. Planar rendering can sample the volume in memory. Preserve
+ * the existing fallback for iOS when no WebGL profile can be obtained.
  */
 function canRenderFloatTextures(): boolean {
-  const capabilities = getRenderingCapabilities();
-
-  if (capabilities.webgl) {
-    return capabilities.floatLinear;
-  }
-
-  return !isIOS();
-}
-
-/**
- * Resets the cornerstone-core init state if it has been manually
- * initialized to force use the cpu rendering (e.g., for tests)
- * @category Initialization
- * @deprecated Use `setRenderBackend('auto')` instead.
- */
-function resetUseCPURendering(): void {
-  const previousEffective = getEffectiveRenderBackend();
-
-  config.rendering.useCPURendering = !getRenderingCapabilities().webgl;
-  _updateRenderingPipelinesForAllViewports();
-
-  _notifyEffectiveBackendChange(previousEffective, 'resetUseCPURendering');
-}
-
-/**
- * Returns whether or not we are using CPU rendering on legacy viewports.
- * GenericViewport-based viewports resolve through
- * {@link getEffectiveRenderBackend} instead.
- * @returns true if we are using CPU rendering.
- * @category Initialization
- */
-function getShouldUseCPURendering(): boolean {
-  return config.rendering.useCPURendering;
-}
-
-/**
- * Returns whether GenericViewport compatibility adapters are enabled.
- * When true, legacy viewport types are internally routed to GenericViewport-backed
- * implementations while preserving the legacy public API surface for rollout.
- * @returns true if viewport Next remapping is enabled.
- * @category Initialization
- */
-function getUseGenericViewport(): boolean {
-  return config.rendering.useGenericViewport === true;
+  return getRenderingCapabilities().webgl || !isIOS();
 }
 
 /**
@@ -414,7 +516,46 @@ function isCornerstoneInitialized(): boolean {
 }
 
 function resetInitialization(): void {
+  initialWebGLWait = undefined;
   csRenderInitialized = false;
+  warnedStrictZSpacing = false;
+}
+
+/** The 5.x name of `rendering.strictSliceSpacing` is reported once. */
+let warnedStrictZSpacing = false;
+
+/**
+ * Gives a configuration with the 5.x key
+ * `rendering.strictZSpacingForVolumeViewport` under its 6.0 name
+ * `rendering.strictSliceSpacing`, for `init` to merge with the defaults and
+ * for `setConfiguration` to keep. When both keys are given, the new one
+ * wins, also when it is false; a key whose value is undefined is not given.
+ * The first 5.x key logs a warning that names the new key, once per
+ * initialization. The configuration that the caller passed is not changed.
+ */
+function normalizeConfiguration(
+  configuration: Cornerstone3DConfig
+): Cornerstone3DConfig {
+  const rendering = configuration?.rendering;
+
+  if (!rendering || !('strictZSpacingForVolumeViewport' in rendering)) {
+    return configuration;
+  }
+
+  const { strictZSpacingForVolumeViewport, ...renamed } = rendering;
+
+  if (strictZSpacingForVolumeViewport !== undefined && !warnedStrictZSpacing) {
+    warnedStrictZSpacing = true;
+    log.warn(
+      'rendering.strictZSpacingForVolumeViewport is now rendering.strictSliceSpacing. The 5.x name still works in init and setConfiguration, but getConfiguration() holds only the new one, which wins when both are given.'
+    );
+  }
+
+  if (renamed.strictSliceSpacing === undefined) {
+    renamed.strictSliceSpacing = strictZSpacingForVolumeViewport;
+  }
+
+  return { ...configuration, rendering: renamed };
 }
 
 /**
@@ -429,7 +570,8 @@ function getConfiguration(): Cornerstone3DConfig {
 }
 
 function setConfiguration(c: Cornerstone3DConfig) {
-  config = c;
+  validateTextureMode(c.rendering?.planar?.textureMode);
+  config = normalizeConfiguration(c);
   _updateRenderingPipelinesForAllViewports();
 }
 
@@ -437,37 +579,27 @@ function setConfiguration(c: Cornerstone3DConfig) {
  * Update rendering pipelines for all viewports in all rendering engines.
  * Viewport families that do not support a live pipeline swap simply omit the
  * hook.
+ * @param shouldUpdate - when given, only the viewports it accepts are updated
  * @returns {void}
  * @category Initialization
  */
-function _updateRenderingPipelinesForAllViewports(): void {
+function _updateRenderingPipelinesForAllViewports(
+  shouldUpdate?: (viewport: { type: string }) => boolean,
+  renderingEngineId?: string
+): void {
   getRenderingEngines().forEach((engine) => {
+    if (
+      (renderingEngineId !== undefined && engine.id !== renderingEngineId) ||
+      engine.hasBeenDestroyed
+    )
+      return;
     engine.getViewports().forEach((viewport) => {
+      if (shouldUpdate && !shouldUpdate(viewport)) {
+        return;
+      }
+
       viewport.updateRenderingPipeline?.();
     });
-  });
-}
-
-/**
- * Emits RENDER_BACKEND_CHANGED when a deprecated CPU-rendering toggle changed
- * the effective backend (the configured value stays whatever it was, so the
- * event carries the effective transition).
- */
-function _notifyEffectiveBackendChange(
-  previousEffective: EffectiveRenderBackend,
-  reason: string
-): void {
-  const effectiveBackend = getEffectiveRenderBackend();
-
-  if (previousEffective === effectiveBackend) {
-    return;
-  }
-
-  triggerEvent(eventTarget, Events.RENDER_BACKEND_CHANGED, {
-    previous: previousEffective,
-    current: effectiveBackend,
-    effectiveBackend,
-    reason,
   });
 }
 
@@ -510,14 +642,19 @@ async function peerImport(moduleId: string) {
 
 export {
   init,
-  getShouldUseCPURendering,
-  getUseGenericViewport,
+  isWebGLUnavailable,
   isCornerstoneInitialized,
-  setUseCPURendering,
   setPreferSizeOverAccuracy,
-  resetUseCPURendering,
   getRenderBackend,
   setRenderBackend,
+  validateTextureMode,
+  setTextureMode,
+  retryGpu,
+  recordVolumeTextureFailure,
+  recordLostContext,
+  clearLostContext,
+  hasLostContext,
+  hasVolumeTextureFailed,
   getEffectiveRenderBackend,
   resolveAutoRenderBackend,
   getConfiguration,

@@ -1,0 +1,30 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "52",
+        "rule": "a projection adapter of the application: its methods are getFraming and withFraming, and the presentation of each snapshot it reads or makes is metrics, with canvasPan in place of pan and rawPan"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "60",
+        "rule": "a projection adapter of the application: its methods are getFraming and withFraming, and the presentation of each snapshot it reads or makes is metrics, with canvasPan in place of pan and rawPan"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "42",
+        "rule": "Volume3DProjectionPresentation: the framing of a 3D viewport; where the type is that of the metrics of a snapshot (snapshot.metrics), use Volume3DProjectionMetrics"
+      },
+      "count": 1
+    }
+  ]
+}

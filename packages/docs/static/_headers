@@ -4,3 +4,10 @@
   # See https://developer.mozilla.org/en-US/docs/Web/API/crossOriginIsolated
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Opener-Policy: same-origin
+
+/debug
+  # The device check at /debug is the live example debug.html served by a
+  # rewrite; Netlify matches headers by the address asked for, so it needs
+  # its own block to be cross-origin isolated like the live examples.
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Opener-Policy: same-origin

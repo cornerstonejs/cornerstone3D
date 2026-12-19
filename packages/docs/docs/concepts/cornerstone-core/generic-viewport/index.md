@@ -1,21 +1,25 @@
 ---
 id: index
-title: Generic Viewport
-summary: Why the Generic Viewport architecture separates data loading, render paths, bindings, and view state
+title: Viewport Architecture
+summary: Why the viewport architecture separates data loading, render paths, bindings, and view state
 ---
 
 import DocCardList from '@theme/DocCardList';
 import {useCurrentSidebarCategory} from '@docusaurus/theme-common';
 
-# Generic Viewport
+# Viewport Architecture
 
-The Generic Viewport architecture is a cleanup of the old split between
-`StackViewport`, `VolumeViewport`, CPU rendering, VTK image rendering, VTK
-volume rendering, and segmentation overlays.
+This is the viewport architecture of Cornerstone3D 6.0: every viewport is of
+a family of `BaseViewport`. It replaced the split
+of 5.x between the legacy stack and volume viewport classes, CPU rendering, VTK
+image rendering, VTK volume rendering, and segmentation overlays. The legacy
+classes are gone in 6.0; the
+[6.0 migration guide](../../../migration-guides/6x/index.md) says what replaces
+each of their calls.
 
 The old model worked, but the ownership boundaries were not clear enough.
 Stack and volume viewports each had their own loading path, camera path,
-presentation path, actor path, and overlay path. CPU stack image rendering,
+properties path, actor path, and overlay path. CPU stack image rendering,
 GPU image rendering, GPU volume rendering, and volume slice rendering solved
 similar problems in different places. As features were added, behavior became
 spread across viewport classes, mapper helpers, synchronizers, segmentation
@@ -34,7 +38,7 @@ That made common workflows harder than they needed to be:
 - Adding a new render mode meant touching more viewport behavior than the
   renderer actually needed.
 
-Generic Viewport keeps the existing rendering power, but moves the ownership to a
+The architecture keeps the existing rendering power, but moves the ownership to a
 smaller set of concepts.
 
 ## What Changed
@@ -46,7 +50,7 @@ logical data id
   -> DataProvider
   -> RenderPath
   -> ViewportDataBinding
-  -> viewState + DataPresentation
+  -> viewState + DisplaySetAppearance
   -> renderer command
 ```
 
@@ -55,9 +59,9 @@ data lookup. A render path owns only the runtime implementation for one data
 shape and internal render-path decision. A binding owns one mounted dataset in
 the viewport.
 
-For planar imaging, one `PlanarViewport` can now display stack-like data,
-volume slice data, CPU image data, VTK image data, and VTK volume slice data
-behind the same clean API. The render path is inferred from dataset shape,
+For planar imaging, one `PlanarViewport` now shows the acquisition plane and
+any reformat of a series, on the CPU or with VTK, as images or as slices cut
+from their volume, behind the same clean API. The render path is inferred from dataset shape,
 orientation, rendering configuration, and segmentation slice-rendering needs
 instead of being passed by application code or hardwired into a separate stack
 or volume viewport class.
@@ -84,28 +88,36 @@ paths and state models.
 The important rule is that render paths do not own viewport navigation. They
 receive state from the viewport and project it into renderer-specific commands.
 
-## Presentation Split
+## View State, Framing and Appearance
 
-Generic Viewport separates two kinds of presentation:
+Three words name what a viewport keeps:
 
-- View presentation: pan, zoom or scale, rotation, flips, and display area.
-  Direct Next viewports read and write this through `viewportProjection`.
-- Data presentation: VOI, opacity, colormap, blend mode, interpolation, and
-  visibility for one mounted dataset.
+- The view state (`getViewState()`, `setViewState()`) is the navigation and
+  the layout of the viewport in the terms of its family: the slice, the
+  orientation, the anchors, the scale, the rotation and the flips.
+- The framing (`getViewFraming()`, `setViewFraming()`, or
+  `viewportProjection.getFraming()` and `withFraming()`) is the camera part
+  of the view that another viewport can take: pan, zoom or scale, rotation,
+  flips, and display area, measured against the fit. Setting a framing
+  writes the view state.
+- The appearance (`setDisplaySetAppearance()`, `resetDisplaySetAppearance()`)
+  is the look of one display set in one viewport: VOI, opacity, colormap,
+  blend mode, slab, interpolation, and visibility.
+  `getDisplaySetAppearance()` gives what a caller set, and
+  `getEffectiveDisplaySetAppearance()` what is drawn, the defaults of the
+  data included.
 
 This is what makes a CT source and PET overlay share the same view while still
 having independent VOI, color, and opacity.
 
 ## Camera In Brief
 
-Clean Generic viewports prefer semantic state over durable VTK-style camera
+The viewports prefer semantic state over durable VTK-style camera
 fields. For planar, video, ECG, and WSI, the viewport state is the source of
 truth and the runtime camera, canvas transform, media transform, signal
-transform, or OpenLayers view is derived from it. 3D Next is runtime-camera
-backed, but still participates in the projection service. Legacy camera APIs
-remain available through temporary compatibility adapters; those adapters are
-not the long-term Next API surface and their legacy helpers are expected to be
-removed in a later breaking release. The full camera contract is covered in the
-camera page.
+transform, or OpenLayers view is derived from it. The 3D viewport is
+runtime-camera backed, but still participates in the projection service. The
+legacy camera API (`getCamera`, `setCamera`) and the compatibility adapters of
+5.x are gone in 6.0. The full camera contract is covered in the camera page.
 
 <DocCardList items={useCurrentSidebarCategory().items}/>

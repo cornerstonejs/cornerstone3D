@@ -4,12 +4,13 @@ import eventTarget from '../../eventTarget';
 import type { IImageVolume } from '../../types';
 import type { vtkStreamingOpenGLTexture } from '../../cache/classes/ImageVolume';
 import { gpuSettingsForRender } from '../../utilities/gpuSettingsPresets';
-import type { RenderingFidelity } from '../GenericViewport/ViewportArchitectureTypes';
+import type { RenderingFidelity } from '../Viewports/ViewportArchitectureTypes';
 import {
   isBindingPending,
   readBoundQuality,
-} from '../GenericViewport/renderingFidelity';
-import type { BoundGrid } from '../GenericViewport/renderingFidelity';
+} from '../Viewports/renderingFidelity';
+import type { BoundGrid } from '../Viewports/renderingFidelity';
+import { getOwnDimensionGroupNumber } from '../Viewports/volumeDimensionGroup';
 import type {
   IVolumeRenderStrategy,
   SelectVolumeStrategy,
@@ -21,6 +22,7 @@ import type {
 export type VolumeStrategyState = {
   /** The viewport that draws. */
   viewportId?: string;
+  renderingEngineId?: string;
   /** The strategies that the provider has built. */
   strategies?: IVolumeRenderStrategy[];
   /** The strategy of the present render. */
@@ -31,6 +33,11 @@ export type VolumeStrategyState = {
   fidelityStale?: boolean;
   /** The grid of the base texture that the mapper holds. */
   boundGrid?: BoundGrid;
+  /**
+   * The dimension group of its own that the viewport shows of a dynamic
+   * volume, which the provider gets. Undefined: that of the volume.
+   */
+  dimensionGroupNumber?: number;
 };
 
 /** A rendering that the functions of this module drive. */
@@ -93,7 +100,9 @@ export function provisionStrategies(
     volume: rendering.imageVolume,
     gpuSettings: gpuSettingsForRender(),
     viewportId: rendering.viewportId,
+    renderingEngineId: rendering.renderingEngineId,
     reason,
+    dimensionGroupNumber: rendering.dimensionGroupNumber,
   });
   const strategies = built.map(
     (fresh) => held.find((existing) => existing.name === fresh.name) ?? fresh
@@ -113,6 +122,19 @@ export function provisionStrategies(
     rendering.strategy = undefined;
     rendering.boundTexture = undefined;
   }
+}
+
+/** Select the same texture for a pinned phase in a slab and in a 3D view. */
+export function applyDimensionGroup<R extends VolumeStrategyRendering>(
+  rendering: R,
+  state: { dimensionGroupNumber?: number },
+  hooks: VolumeStrategyHooks<R>
+) {
+  const next = getOwnDimensionGroupNumber(state, rendering.imageVolume);
+  if (rendering.dimensionGroupNumber === next) return;
+  rendering.dimensionGroupNumber = next;
+  provisionStrategies(rendering, hooks.provideStrategies, 'dimensionGroup');
+  applyStrategy(rendering, hooks);
 }
 
 /**

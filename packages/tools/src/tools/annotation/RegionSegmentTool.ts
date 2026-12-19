@@ -1,9 +1,5 @@
 import { vec2, vec3 } from 'gl-matrix';
-import {
-  getEnabledElement,
-  utilities as csUtils,
-  getRenderingEngine,
-} from '@cornerstonejs/core';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { drawCircle as drawCircleSvg } from '../../drawingSvg';
@@ -19,7 +15,7 @@ import type {
   SVGDrawingHelper,
 } from '../../types';
 
-import triggerAnnotationRenderForViewportUIDs from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import { growCut } from '../../utilities/segmentation';
 import type { GrowCutToolData } from '../base/GrowCutBaseTool';
 import GrowCutBaseTool from '../base/GrowCutBaseTool';
@@ -39,7 +35,6 @@ class RegionSegmentTool extends GrowCutBaseTool {
     defaultToolProps: ToolProps = {
       supportedInteractionTypes: ['Mouse', 'Touch'],
       configuration: {
-        isPartialVolume: true,
         positiveSeedVariance: 0.5,
         negativeSeedVariance: 0.9,
       },
@@ -55,9 +50,9 @@ class RegionSegmentTool extends GrowCutBaseTool {
     const { element, currentPoints } = eventData;
     const { world: worldPoint } = currentPoints;
     const enabledElement = getEnabledElement(element);
-    const { viewport, renderingEngine } = enabledElement;
+    const { viewport } = enabledElement;
 
-    await super.preMouseDownCallback(evt);
+    if (!(await super.preMouseDownCallback(evt))) return false;
 
     Object.assign(this.growCutData, {
       circleCenterPoint: worldPoint,
@@ -67,7 +62,7 @@ class RegionSegmentTool extends GrowCutBaseTool {
     this._activateDraw(element);
 
     hideElementCursor(element);
-    triggerAnnotationRenderForViewportUIDs([viewport.id]);
+    triggerAnnotationRender(viewport);
 
     return true;
   }
@@ -81,7 +76,7 @@ class RegionSegmentTool extends GrowCutBaseTool {
 
     this.growCutData.circleBorderPoint = currentWorldPoint;
 
-    triggerAnnotationRenderForViewportUIDs([viewport.id]);
+    triggerAnnotationRender(viewport);
   };
 
   private _endCallback = async (evt: EventTypes.InteractionEventType) => {
@@ -90,19 +85,17 @@ class RegionSegmentTool extends GrowCutBaseTool {
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
-    this.runGrowCut();
     this._deactivateDraw(element);
-
-    this.growCutData = null;
+    const job = this.runGrowCut();
     resetElementCursor(element);
-    triggerAnnotationRenderForViewportUIDs([viewport.id]);
+    triggerAnnotationRender(viewport);
+    await job;
   };
 
   protected async getGrowCutLabelmap(growCutData): Promise<Types.IImageVolume> {
     const {
       segmentation: { referencedVolumeId },
-      renderingEngineId,
-      viewportId,
+      viewport,
       circleCenterPoint,
       circleBorderPoint,
       options,
@@ -130,8 +123,6 @@ class RegionSegmentTool extends GrowCutBaseTool {
       ),
     };
 
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport(viewportId);
     const worldCircleRadius = vec3.len(
       vec3.sub(
         vec3.create(),

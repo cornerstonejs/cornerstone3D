@@ -34,7 +34,6 @@ export default {
     const {
       segmentIndex,
       labelValue,
-      previewSegmentIndex,
       segmentationVoxelManager,
       centerIJK,
       viewPlaneNormal,
@@ -46,7 +45,6 @@ export default {
     if (!configuration?.useCenterSegmentIndex) {
       operationData.centerSegmentIndexInfo.segmentIndex = null;
       operationData.centerSegmentIndexInfo.hasSegmentIndex = false;
-      operationData.centerSegmentIndexInfo.hasPreviewIndex = false;
 
       return;
     }
@@ -54,7 +52,6 @@ export default {
     // Get rid of the previous data
 
     let hasSegmentIndex = false;
-    let hasPreviewIndex = false;
 
     const nestedBounds = <Types.BoundsIJK>[
       ...segmentationVoxelManager.getBoundsIJK(),
@@ -70,7 +67,6 @@ export default {
 
     const callback = ({ value }) => {
       hasSegmentIndex ||= value === (labelValue ?? segmentIndex);
-      hasPreviewIndex ||= value === previewSegmentIndex;
     };
 
     segmentationVoxelManager.forEach(callback, {
@@ -79,7 +75,7 @@ export default {
       boundsIJK: nestedBounds,
     });
 
-    if (!hasSegmentIndex && !hasPreviewIndex) {
+    if (!hasSegmentIndex) {
       operationData.centerSegmentIndexInfo.segmentIndex = null;
       return;
     }
@@ -88,6 +84,5 @@ export default {
 
     operationData.centerSegmentIndexInfo.segmentIndex = existingValue;
     operationData.centerSegmentIndexInfo.hasSegmentIndex = hasSegmentIndex;
-    operationData.centerSegmentIndexInfo.hasPreviewIndex = hasPreviewIndex;
   },
 };

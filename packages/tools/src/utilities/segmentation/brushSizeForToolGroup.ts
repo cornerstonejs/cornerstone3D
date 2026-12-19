@@ -1,6 +1,6 @@
 import { getToolGroup } from '../../store/ToolGroupManager';
 import type BrushTool from '../../tools/segmentation/BrushTool';
-import triggerAnnotationRenderForViewportIds from '../triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../triggerAnnotationRender';
 import { getBrushToolInstances } from './getBrushToolInstances';
 
 /**
@@ -37,9 +37,8 @@ export function setBrushSizeForToolGroup(
   });
 
   // Trigger an annotation render for any viewports on the toolgroup
-  const viewportIds = toolGroup.getViewportIds();
 
-  triggerAnnotationRenderForViewportIds(viewportIds);
+  triggerAnnotationRender(toolGroup.getViewportsInfo());
 }
 
 /**

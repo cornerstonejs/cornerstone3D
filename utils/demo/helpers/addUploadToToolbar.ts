@@ -1,8 +1,14 @@
-import { getRenderingEngine, imageLoader, metaData } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
+import {
+  getRenderingEngine,
+  imageLoader,
+  metaData,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import dicomImageLoader from '@cornerstonejs/dicom-image-loader';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 
-import createElement, { configElement } from './createElement';
+import createElement, { type configElement } from './createElement';
 import addButtonToToolbar from './addButtonToToolbar';
 import { renderingEngineId, viewportId } from './constants';
 
@@ -63,7 +69,8 @@ export let loadImageListener = (_viewportInfo) => {
 
 export async function onUpload(files) {
   const filesArray = [...files];
-  imageIds = filesArray.map((file) =>
+  if (!filesArray.length) return;
+  const uploaded = filesArray.map((file) =>
     dicomImageLoader.wadouri.fileManager.add(file)
   );
 
@@ -71,11 +78,14 @@ export async function onUpload(files) {
   await Promise.all(
     filesArray.map(async (file, index) => {
       const arrayBuffer = await file.arrayBuffer();
-      await metadataUtilities.addDicomPart10Instance(imageIds[index], arrayBuffer);
+      await metadataUtilities.addDicomPart10Instance(
+        uploaded[index],
+        arrayBuffer
+      );
     })
   );
 
-  loadAndViewImages(imageIds);
+  return loadAndViewImages(uploaded);
 }
 
 export function setImageIds(newImageIds: string[]) {
@@ -92,7 +102,7 @@ export function getViewport(viewportInfo?) {
   );
 
   // Get the volume viewport
-  const viewport = renderingEngine.getViewport(
+  const viewport = renderingEngine.getViewport<PlanarViewport>(
     viewportInfo?.viewportId || viewportId
   );
   return viewport;
@@ -103,7 +113,7 @@ export function loadAndViewImages(imageIdsBase, viewportInfo?) {
     return loadAndViewImagesSingle(imageIdsBase, viewportInfo);
   }
   const promise = Promise.all(imageLoader.loadAndCacheImages(imageIdsBase));
-  promise.then((datasets) => {
+  return promise.then(() => {
     const result = new Array<string>();
     for (const imageId of imageIdsBase) {
       const instance = metaData.get('instance', imageId);
@@ -116,7 +126,7 @@ export function loadAndViewImages(imageIdsBase, viewportInfo?) {
         result.push(imageId);
       }
     }
-    loadAndViewImagesSingle(result, viewportInfo);
+    return loadAndViewImagesSingle(result, viewportInfo);
   });
 }
 
@@ -125,10 +135,15 @@ export function loadAndViewImagesSingle(imageIds, viewportInfo?) {
   setImageIds(imageIds);
 
   const viewport = getViewport(viewportInfo);
+  const displaySetId = `upload:stack:${imageIds[0]}`;
 
-  viewport.setStack(imageIds).then(() => {
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  return viewport.setDisplaySets({ displaySetId }).then(() => {
     // Set the VOI of the stack
-    // viewport.setProperties({ voiRange: ctVoiRange });
+    // viewport.setDisplaySetAppearance(displaySetId, { voiRange: ctVoiRange });
     // Render the image
     viewport.render();
 
@@ -141,22 +156,7 @@ export async function handleFileSelect(evt) {
   evt.stopPropagation();
   evt.preventDefault();
 
-  // Get the FileList object that contains the list of files that were dropped
-  const files = [...evt.dataTransfer.files];
-
-  imageIds = files.map((file) =>
-    dicomImageLoader.wadouri.fileManager.add(file)
-  );
-
-  // Parse binary DICOM and cache metadata in NATURAL
-  await Promise.all(
-    files.map(async (file, index) => {
-      const arrayBuffer = await file.arrayBuffer();
-      await metadataUtilities.addDicomPart10Instance(imageIds[index], arrayBuffer);
-    })
-  );
-
-  loadAndViewImages(imageIds);
+  return onUpload(evt.dataTransfer.files);
 }
 
 export default addUploadToToolbar;

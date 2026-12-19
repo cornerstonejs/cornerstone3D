@@ -3,6 +3,7 @@ import {
   getRenderingEngine,
   utilities,
 } from '@cornerstonejs/core';
+import type { PlanarViewport } from '@cornerstonejs/core';
 import type { Point2 } from '@cornerstonejs/core/types';
 import type { Point3 } from '@cornerstonejs/core/types/Point3';
 import { ProbeTool } from '@cornerstonejs/tools';
@@ -40,11 +41,11 @@ function createFormElement(): HTMLFormElement {
         coordType === 'canvas' ? 'y' : 'j'
       }" value="10">
       <br>
-      <button style="margin-left: 52px;" type="button" id="${coordType}-stack">Add Stack</button>
-      <button type="button" id="${coordType}-volume">Add Volume</button>
+      <button style="margin-left: 52px;" type="button" id="${coordType}-acquisition">Add to acquisition view</button>
+      <button type="button" id="${coordType}-axial">Add to axial view</button>
       ${
         coordType === 'image'
-          ? `<button type="button" id="${coordType}-volume-imageId">Add to specific image in volume (first imageId/inferior-most image in volume)</button> `
+          ? `<button type="button" id="${coordType}-axial-imageId">Add to specific image in volume (first imageId/inferior-most image in volume)</button> `
           : ''
       }
       <br><br>
@@ -66,7 +67,7 @@ function addButtonListeners(form: HTMLFormElement): void {
       const enabledElement = getEnabledElementByViewportId(
         typeToIdMap[viewportType]
       );
-      const viewport = enabledElement.viewport;
+      const viewport = enabledElement.viewport as PlanarViewport;
       const imageId = useImageId && viewport.getImageIds()[0];
       const coords = getCoordinates(form, type);
       const currentImageId = viewport.getCurrentImageId() as string;
@@ -79,7 +80,7 @@ function addButtonListeners(form: HTMLFormElement): void {
             )
           : viewport.canvasToWorld(coords.topLeft);
 
-      ProbeTool.hydrate(viewport.id, [worldStart]);
+      ProbeTool.hydrate(viewport, [worldStart]);
     });
   });
 }

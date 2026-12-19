@@ -1,87 +1,71 @@
-import { utilities } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import { cache, utilities as csUtils } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 
 export type ViewportVoiMappingForTool = {
   voiRange: { lower: number; upper: number };
   VOILUTFunction?: string;
-  /**
-   * VOI LUT Sequence (0028,3010) of the image on display. The sequence is the
-   * whole VOI transformation, so the mapping must use its curve and not a
-   * linear ramp.
-   */
   voiLUT?: Types.CPUFallbackLUT;
   /** Viewport invert flag (e.g. PET AC). Needed so display luma inverse-maps to the right raw end. */
   invert?: boolean;
 };
 
-type ViewportProps = {
+type PlanarVoiAppearance = {
   voiRange?: { lower: number; upper: number };
-  VOILUTFunction?: string;
+  voiLUTFunction?: string;
   invert?: boolean;
-  useVOILUTSequence?: boolean;
-  voiLUTFunctionSetByUser?: boolean;
-  colormap?: { name?: string };
-};
-
-type ViewportWithProps = Types.IViewport & {
-  getProperties?: (volumeId?: string) => ViewportProps | null;
-  getCornerstoneImage?: () => Types.IImage | undefined;
 };
 
 /**
- * Reads VOI + LUT function from a volume or stack viewport for intensity mapping.
+ * Reads the VOI range, the VOI LUT function and the invert flag that a planar
+ * viewport shows, for intensity mapping: those of the display set of a
+ * volume, or of the source when no volume id is given or the viewport does
+ * not show that volume. They come from the appearance of the display set,
+ * and from the defaults of its data where the appearance does not set them.
+ * Null for a viewport that keeps no VOI of a display set, as a 3D viewport.
  */
 export function getViewportVoiMappingForVolume(
   viewport: Types.IViewport,
   volumeId?: string
 ): ViewportVoiMappingForTool | null {
-  const getProps = (viewport as ViewportWithProps).getProperties;
-  if (typeof getProps !== 'function') {
+  if (!csUtils.viewportSupportsDisplaySetAppearance(viewport)) {
     return null;
   }
-  const props = volumeId
-    ? getProps.call(viewport, volumeId)
-    : getProps.call(viewport);
-  if (!props?.voiRange) {
+
+  const planarViewport = viewport as typeof viewport &
+    Pick<
+      PlanarViewport,
+      'getDisplaySetIdForVolumeId' | 'getVOILUTState' | 'getCurrentImageId'
+    >;
+  const displaySetId =
+    (volumeId && planarViewport.getDisplaySetIdForVolumeId(volumeId)) ||
+    viewport.getSourceDisplaySetId();
+
+  if (!displaySetId) {
     return null;
   }
-  const { lower, upper } = props.voiRange;
-  if (typeof lower !== 'number' || typeof upper !== 'number') {
+
+  const appearance = viewport.getEffectiveDisplaySetAppearance(displaySetId) as
+    | PlanarVoiAppearance
+    | undefined;
+  const voiRange = appearance?.voiRange;
+
+  if (
+    typeof voiRange?.lower !== 'number' ||
+    typeof voiRange?.upper !== 'number'
+  ) {
     return null;
   }
-  // A stack viewport gives the image on display, and the image carries the
-  // sequence of the file. A volume has one sequence for each instance, so the
-  // volume paths keep the window of the viewport.
-  const image = (viewport as ViewportWithProps).getCornerstoneImage?.();
+
+  // Only a sequence in the display set's effective VOI state affects the tool.
+  const state = planarViewport.getVOILUTState?.(displaySetId);
+  const imageId = state?.voiLUTSequenceApplied
+    ? planarViewport.getCurrentImageId?.({ volumeId })
+    : undefined;
 
   return {
-    voiRange: { lower, upper },
-    VOILUTFunction: props.VOILUTFunction,
-    voiLUT: getAppliedVOILUTSequence(props, image?.voiLUT),
-    invert: props.invert === true,
+    voiLUT: imageId ? cache.getImage(imageId)?.voiLUT : undefined,
+    voiRange: { lower: voiRange.lower, upper: voiRange.upper },
+    VOILUTFunction: state?.VOILUTFunction ?? appearance?.voiLUTFunction,
+    invert: appearance?.invert === true,
   };
-}
-
-/**
- * The VOI LUT Sequence that the stack viewport shows, or undefined when it
- * shows the window. This is the rule of StackViewport._getVOILUTSequenceToApply
- * and setVOIGPU: `useVOILUTSequence: false` stops the sequence, a VOI LUT
- * Function that the application set stops it unless `useVOILUTSequence` is
- * true, and a colormap replaces it.
- */
-function getAppliedVOILUTSequence(
-  props: ViewportProps,
-  voiLUT: Types.CPUFallbackLUT | undefined
-): Types.CPUFallbackLUT | undefined {
-  const { useVOILUTSequence, voiLUTFunctionSetByUser, colormap } = props;
-  if (
-    useVOILUTSequence === false ||
-    (useVOILUTSequence !== true && voiLUTFunctionSetByUser) ||
-    colormap?.name ||
-    !utilities.isRenderableVOILUT(voiLUT)
-  ) {
-    return undefined;
-  }
-
-  return voiLUT;
 }

@@ -6,7 +6,8 @@ const mockRefusal = { ended: false };
 
 jest.mock('../src/init', () => ({
   getConfiguration: () => ({ rendering: {} }),
-  getShouldUseCPURendering: () => false,
+  recordVolumeTextureFailure: jest.fn(),
+  isWebGLUnavailable: () => false,
   getLossyDownsampling: () => ({ final: true }),
 }));
 jest.mock('../src/utilities/autoLoad', () => ({
@@ -174,6 +175,27 @@ describe('a texture that moves to another context', () => {
 });
 
 describe('the GPU memory of a texture', () => {
+  it('releases immutable storage before changing the upload type in either direction', () => {
+    const { texture } = newTexture();
+    const float = upload(1);
+    const compact = {
+      ...float,
+      dataType: 'Int16Array',
+      data: new Int16Array(256 * 256),
+    };
+    expect(texture.create3DFromRaw(float)).toBe(true);
+    expect(texture.releaseGraphicsResources).not.toHaveBeenCalled();
+    expect(texture.create3DFromRaw(compact)).toBe(true);
+    expect(texture.create3DFromRaw(float)).toBe(true);
+    expect(texture.releaseGraphicsResources).toHaveBeenCalledTimes(2);
+    const allocations = mockAllocate.mock.invocationCallOrder.slice(-3);
+    const releases = texture.releaseGraphicsResources.mock.invocationCallOrder;
+    for (let i = 0; i < 2; i++) {
+      expect(releases[i]).toBeGreaterThan(allocations[i]);
+      expect(releases[i]).toBeLessThan(allocations[i + 1]);
+    }
+  });
+
   it('books the bytes of the type that vtk.js uploaded, not the size that vtk.js states', () => {
     const { texture } = newTexture();
     const voxels = 256 * 256 * 16;

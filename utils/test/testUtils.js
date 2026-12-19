@@ -17,10 +17,10 @@ import {
   eventTarget,
   getRenderingEngine,
   init as initCore,
-  getShouldUseCPURendering,
-  setUseCPURendering,
-  getConfiguration,
+  getRenderBackend,
+  setRenderBackend,
   getRenderingEngines,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   init as initTools,
@@ -32,7 +32,6 @@ import {
   Enums as csToolsEnums,
 } from '@cornerstonejs/tools';
 
-const genericViewportConfigurationStack = [];
 const cpuRenderingConfigurationStack = [];
 const KARMA_CURRENT_SPEC_FULL_NAME = '__karmaCurrentSpecFullName';
 const KARMA_LAST_SPEC_FULL_NAME = '__karmaLastSpecFullName';
@@ -41,19 +40,12 @@ const KARMA_SPEC_REPORTER_INSTALLED = '__karmaSpecReporterInstalled';
 
 installKarmaSpecTracker();
 
-function getForcedCompatFromKarma() {
-  return window.__karma__?.config?.forceCompat === true;
-}
-
 function getForcedCpuRenderingFromKarma() {
   return window.__karma__?.config?.forceCpuRendering === true;
 }
 
 function getCompatModeString() {
-  const compat = getForcedCompatFromKarma();
   const cpu = getForcedCpuRenderingFromKarma();
-  if (compat && cpu) return 'compat-cpu';
-  if (compat) return 'compat';
   if (cpu) return 'cpu';
   return null;
 }
@@ -73,23 +65,12 @@ function setupTestEnvironment({
   toolConfigurations = {},
   toolActivations = {},
   viewportIds = [],
-  options = {},
-  useGenericViewport = false,
+  renderBackend,
 } = {}) {
   // Initialize csTools3d and add specified tools
   window.devicePixelRatio = 1;
 
   initCore();
-
-  const renderingConfiguration = getConfiguration().rendering;
-  const resolvedUseGenericViewport = useGenericViewport || getForcedCompatFromKarma();
-  const resolvedUseCpuRendering =
-    getShouldUseCPURendering() || getForcedCpuRenderingFromKarma();
-
-  genericViewportConfigurationStack.push(renderingConfiguration.useGenericViewport);
-  cpuRenderingConfigurationStack.push(renderingConfiguration.useCPURendering);
-  renderingConfiguration.useGenericViewport = resolvedUseGenericViewport;
-  setUseCPURendering(resolvedUseCpuRendering, false);
   initTools();
   tools.forEach((tool) => addTool(tool));
 
@@ -97,6 +78,15 @@ function setupTestEnvironment({
   getRenderingEngines().forEach((renderingEngine) => {
     renderingEngine.destroy();
   });
+
+  // Matrix tests exercise a specific backend or compare the same scene on
+  // several backends. The command-line default applies to other fixtures.
+  const backend =
+    renderBackend ?? (getForcedCpuRenderingFromKarma() ? 'cpu' : undefined);
+  cpuRenderingConfigurationStack.push(backend ? getRenderBackend() : undefined);
+  if (backend) {
+    setRenderBackend(backend);
+  }
 
   // Clear cache and reset metadata
   cache.purgeCache();
@@ -154,14 +144,11 @@ function cleanupTestEnvironment(options = {}) {
     unregisterImageLoaders = true,
     cleanupDOMElements = true,
   } = options;
-  segmentation.state.removeAllSegmentationRepresentations();
-  segmentation.state.removeAllSegmentations();
+  segmentation.removeAllSegmentations();
 
   // Clear the cache
   cache.purgeCache();
   destroy();
-
-  segmentation.state.destroy();
 
   // Destroy the rendering engine
   if (renderingEngineId) {
@@ -210,15 +197,10 @@ function cleanupTestEnvironment(options = {}) {
 
   cache.setMaxCacheSize(ONE_GB);
 
-  const previousUseGenericViewport = genericViewportConfigurationStack.pop();
-  const previousUseCpuRendering = cpuRenderingConfigurationStack.pop();
+  const previousRenderBackend = cpuRenderingConfigurationStack.pop();
 
-  if (previousUseGenericViewport !== undefined) {
-    getConfiguration().rendering.useGenericViewport = previousUseGenericViewport;
-  }
-
-  if (previousUseCpuRendering !== undefined) {
-    setUseCPURendering(previousUseCpuRendering, false);
+  if (previousRenderBackend !== undefined) {
+    setRenderBackend(previousRenderBackend);
   }
 
   // Clean up DOM elements
@@ -240,6 +222,16 @@ function cleanupTestEnvironment(options = {}) {
   }
 }
 
+/**
+ * Start a test gesture or compare one picture exactly once. Canvas may
+ * render a second, refined image before the first callback completes.
+ */
+export function onNextImageRendered(element, callback) {
+  element.addEventListener(Enums.Events.IMAGE_RENDERED, callback, {
+    once: true,
+  });
+}
+
 function createViewports(renderingEngine, options = {}, count = 1) {
   const optionsArray = Array.isArray(options) ? options : [options];
 
@@ -249,7 +241,7 @@ function createViewports(renderingEngine, options = {}, count = 1) {
 
   for (let i = 0; i < optionsArray.length; i++) {
     const {
-      viewportType = Enums.ViewportType.STACK,
+      viewportType = Enums.ViewportType.PLANAR,
       width = 400,
       height = 400,
       orientation = Enums.OrientationAxis.AXIAL,
@@ -291,6 +283,115 @@ function createViewports(renderingEngine, options = {}, count = 1) {
   }
 
   return elements.length === 1 ? elements[0] : elements;
+}
+
+/**
+ * Shows images as a stack on a direct next planar viewport, at the image
+ * `imageIdIndex`. It takes the place of `viewport.setStack(imageIds,
+ * imageIdIndex)`. The images are registered as a display set under an id of
+ * the viewport, and they show in their acquisition plane, whatever
+ * orientation the viewport options give. `options` are options of the display
+ * set: `{ renderBackend: 'cpu' }` pins it to the CPU.
+ * @param {object} viewport - A direct next planar viewport
+ * @param {string[]} imageIds - The images of the stack
+ * @param {number} imageIdIndex - The index of the image to show first
+ * @param {object} options - Options of the display set
+ * @returns The promise of `setDisplaySets`. It resolves when the first image
+ * is shown.
+ */
+function setStackOnNextViewport(
+  viewport,
+  imageIds,
+  imageIdIndex = 0,
+  options = {}
+) {
+  const displaySetId = `stack:${viewport.id}`;
+
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  return viewport.setDisplaySets({
+    displaySetId,
+    options: {
+      initialImageIdIndex: imageIdIndex,
+      orientation: Enums.OrientationAxis.ACQUISITION,
+      ...options,
+    },
+  });
+}
+
+/**
+ * Shows volumes of the cache on a direct next planar viewport: the first as
+ * the source and the others over it, as in a fusion. It takes the place of
+ * `viewport.setVolumes` and of `setVolumesForViewports`. Each volume is
+ * registered as a display set under an id of the viewport and the volume.
+ * The orientation is that of the viewport options, unless `options` name
+ * one, and the source is drawn from its volume also in the plane of its
+ * images (`ensureVolume`). `options` are options of each display set.
+ * @param {object} viewport - A direct next planar viewport
+ * @param {string[]} volumeIds - The ids of volumes that are in the cache
+ * @param {object} options - Options of each display set
+ * @returns The promise of `setDisplaySets`.
+ */
+function setVolumesOnNextViewport(viewport, volumeIds, options = {}) {
+  const entries = volumeIds.map((volumeId) => {
+    const displaySetId = `volume:${viewport.id}:${volumeId}`;
+
+    displaySetRegistry.add(displaySetId, {
+      imageIds: cache.getVolume(volumeId).imageIds,
+      volumeId,
+    });
+
+    return { displaySetId, options };
+  });
+
+  return viewport
+    .setDisplaySets(...entries)
+    .then(() => viewport.ensureVolume())
+    .then(() => undefined);
+}
+
+/**
+ * Shows the same volumes of the cache on several direct next planar
+ * viewports of a rendering engine, each in the orientation of its viewport
+ * options. It takes the place of `setVolumesForViewports`.
+ * @param {object} renderingEngine - The rendering engine of the viewports
+ * @param {string[]} volumeIds - The ids of volumes that are in the cache
+ * @param {string[]} viewportIds - The ids of direct next planar viewports
+ * @param {object} options - Options of each display set
+ * @returns A promise that resolves when every viewport shows the volumes.
+ */
+function setVolumesOnNextViewports(
+  renderingEngine,
+  volumeIds,
+  viewportIds,
+  options = {}
+) {
+  return Promise.all(
+    viewportIds.map((viewportId) =>
+      setVolumesOnNextViewport(
+        renderingEngine.getViewport(viewportId),
+        volumeIds,
+        options
+      )
+    )
+  );
+}
+
+/**
+ * Checks that a direct next planar viewport draws every layer on a 2D canvas
+ * (`draw: 'canvas'`), by its render plan. Call it after the display set is
+ * shown.
+ * @param {object} viewport - A direct next planar viewport
+ */
+function expectNextViewportToDrawOnCPU(viewport) {
+  const renderPlan = viewport.getRenderPlan();
+
+  expect(renderPlan.length).toBeGreaterThan(0);
+  renderPlan.forEach((layer) => {
+    expect(layer.draw).toBe('canvas');
+  });
 }
 
 /**
@@ -340,64 +441,66 @@ function compareImages(
 
   const compatMode = getCompatModeString();
 
-  if (compatMode) {
-    return compareWithCompatBaseline(
-      imageDataURL,
-      outputName,
-      compatMode,
-      testName
-    );
-  }
-
-  return runResembleComparison(imageDataURL, baseline.default, outputName, testName);
-}
-
-function compareWithCompatBaseline(imageDataURL, outputName, mode, testName) {
-  const baselineUrl = '/karma-baselines/' + mode + '/' + outputName + '.png';
-
-  return fetch(baselineUrl)
-    .then(function (response) {
-      if (!response.ok) {
-        throw new Error('not found');
-      }
-      return response.blob();
-    })
-    .then(function (blob) {
-      return blobToDataUrl(blob);
-    })
-    .then(function (baselineDataUrl) {
-      return runResembleComparison(
+  if (compatMode && getRenderBackend() === 'cpu') {
+    const path =
+      '/base/karma-baselines/' + compatMode + '/' + outputName + '.png';
+    if (window.__karma__?.files?.[path]) {
+      return compareWithCompatBaseline(
         imageDataURL,
-        baselineDataUrl,
         outputName,
+        path,
         testName
       );
-    })
-    .catch(function () {
-      // No compat baseline exists yet - save the actual as the new baseline
+    }
+    if (window.__karma__?.config?.createCpuBaselines) {
       console.log(
         '[KARMA_BASELINE_CREATE]' +
-          JSON.stringify({
-            mode: mode,
-            outputName: outputName,
-            image: imageDataURL,
-          })
+          JSON.stringify({ mode: compatMode, outputName, image: imageDataURL })
       );
-      console.log(
-        '[KARMA_IMAGE_ARTIFACT]' +
-          JSON.stringify({
-            actual: imageDataURL,
-            diff: '',
-            expected: '',
-            mismatch: 0,
-            mismatchExact: '0',
-            outputName: outputName,
-            status: 'new',
-            testName: testName,
-          })
-      );
-      // Pass the test - baseline will be created after the run
-    });
+      return Promise.resolve();
+    }
+    // No CPU-specific override. Compare with the existing reference.
+  }
+
+  return runResembleComparison(
+    imageDataURL,
+    baseline.default,
+    outputName,
+    testName
+  );
+}
+
+/**
+ * Compares a rendered picture with an expected picture made in the same
+ * test, such as the picture of a legacy viewport, with the image compare of
+ * the suite. It reads no baseline file, so it is the same in every mode.
+ * @param {string} imageDataURL - The rendered imageDataURL
+ * @param {string} expectedDataURL - The expected imageDataURL
+ * @param {string} outputName - The name of the image for logging
+ * @returns A promise.
+ */
+function compareImagesToImage(imageDataURL, expectedDataURL, outputName) {
+  installKarmaSpecTracker();
+
+  return runResembleComparison(
+    imageDataURL,
+    expectedDataURL,
+    outputName,
+    getCurrentTestName()
+  );
+}
+
+async function compareWithCompatBaseline(
+  imageDataURL,
+  outputName,
+  path,
+  testName
+) {
+  const response = await fetch(path);
+  if (!response.ok)
+    throw new Error(`Cannot read ${path} (HTTP ${response.status})`);
+  const expected = await blobToDataUrl(await response.blob());
+  return runResembleComparison(imageDataURL, expected, outputName, testName);
 }
 
 // 15% mismatch tolerance for karma image diffs. The segmentation
@@ -408,7 +511,12 @@ function compareWithCompatBaseline(imageDataURL, outputName, mode, testName) {
 // regressions.
 const KARMA_IMAGE_MISMATCH_THRESHOLD = 15;
 
-function runResembleComparison(imageDataURL, expectedDataUrl, outputName, testName) {
+function runResembleComparison(
+  imageDataURL,
+  expectedDataUrl,
+  outputName,
+  testName
+) {
   return new Promise((resolve, reject) => {
     resemble.outputSettings({
       useCrossOrigin: false,
@@ -540,6 +648,7 @@ export {
   fakeMetaDataProvider,
   fakeVolumeLoader,
   compareImages,
+  compareImagesToImage,
   createNormalizedMouseEvent,
   // utils
   colors,
@@ -554,4 +663,8 @@ export {
   createViewports,
   setupTestEnvironment,
   cleanupTestEnvironment,
+  setStackOnNextViewport,
+  setVolumesOnNextViewport,
+  setVolumesOnNextViewports,
+  expectNextViewportToDrawOnCPU,
 };

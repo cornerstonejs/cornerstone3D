@@ -14,7 +14,7 @@ import type { RendererClass } from '../utilities/renderingCapabilities';
  * - `calibration`: a calibration run allocates until the GPU fails, so the
  *   other tabs wait for it.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type WebGLBlockReason = 'chrome' | 'cooldown' | 'calibration';
 
@@ -22,21 +22,22 @@ type WebGLBlockReason = 'chrome' | 'cooldown' | 'calibration';
  * How a GPU memory failure showed. All of them happen during a large
  * allocation:
  *
- * - `contextLost`: the WebGL context was lost. The page must reload once
- *   WebGL is available again.
+ * - `contextLost`: the WebGL context was lost. Cornerstone3D draws with it
+ *   again when the browser gives it back. A context that does not come back
+ *   fires `WEBGL_CONTEXT_RESTORE_TIMEOUT` for the failure.
  * - `crash`: the tab stopped during the allocation, and the next start found
  *   its pending record.
  * - `outOfMemory`: `getError()` reported `OUT_OF_MEMORY`, and the context
  *   stays alive (Firefox).
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryFailureKind = 'contextLost' | 'crash' | 'outOfMemory';
 
 /**
  * The GPU memory of `auto` now. See `getGpuMemoryStatus`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryStatus = {
   /**
@@ -75,7 +76,7 @@ type GpuMemoryStatus = {
  * with `gb` of `Number.POSITIVE_INFINITY`, holds every load above the largest
  * size of `GPU_MEMORY_BUCKETS_GB`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryBucket = {
   gb: number;
@@ -86,7 +87,7 @@ type GpuMemoryBucket = {
 /**
  * The largest size that worked, and how often it worked.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryLargestSuccess = {
   bytes: number;
@@ -96,7 +97,7 @@ type GpuMemoryLargestSuccess = {
 /**
  * The result of a calibration run. See `runGpuMemoryCalibration`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryCalibration = {
   /** The largest texture memory that worked, in bytes. */
@@ -110,7 +111,7 @@ type GpuMemoryCalibration = {
 /**
  * One GPU memory failure, as the record keeps it.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryFailure = {
   kind: GpuMemoryFailureKind;
@@ -131,7 +132,7 @@ type GpuMemoryFailure = {
  * calibration. The application shows it in its memory dialog. Nothing in it
  * changes the limit. See `getGpuMemoryHistory`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryHistory = {
   buckets: GpuMemoryBucket[];
@@ -146,7 +147,7 @@ type GpuMemoryHistory = {
 /**
  * The options of `runGpuMemoryCalibration`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type RunGpuMemoryCalibrationOptions = {
   /** The size of the first step, in bytes. */
@@ -159,7 +160,7 @@ type RunGpuMemoryCalibrationOptions = {
  * The detail of `GPU_MEMORY_FAILURE`: the failure, and what the application
  * needs to show the user and to choose what comes next.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryFailureEventDetail = GpuMemoryFailure & {
   /** How often a page total at or above the failed size worked. */
@@ -176,7 +177,16 @@ type GpuMemoryFailureEventDetail = GpuMemoryFailure & {
   /** The limit to offer the user. Cornerstone3D does not apply it. */
   suggestedBytes: number;
   canCalibrate: boolean;
-  /** True when the page must reload once WebGL is available again. */
+  /**
+   * True when the page must reload to draw with WebGL again: a lost context
+   * did not come back. Always false in `GPU_MEMORY_FAILURE`, since a lost
+   * context can still come back by itself or through `retryGpu()`. True in
+   * `WEBGL_CONTEXT_RESTORE_TIMEOUT`, which fires for the same failure when
+   * its context is still lost after ten seconds in which the page was
+   * visible and WebGL was available to the site, counted from the switch of
+   * automatic planar views to the CPU (two seconds after the loss) or from
+   * the end of a wait for WebGL.
+   */
   mustReload: boolean;
   noGpuSizeWorks: boolean;
   webglBlockedUntil?: number;
@@ -188,7 +198,7 @@ type GpuMemoryFailureEventDetail = GpuMemoryFailure & {
 /**
  * The detail of `GPU_MEMORY_LIMIT_CHANGED`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryLimitChangedEventDetail = {
   /** The limit before the change, or `undefined` when no limit applied. */
@@ -200,14 +210,14 @@ type GpuMemoryLimitChangedEventDetail = {
 /**
  * The detail of `GPU_MEMORY_CALIBRATED`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type GpuMemoryCalibratedEventDetail = GpuMemoryCalibration;
 
 /**
  * The detail of `WEBGL_AVAILABILITY_CHANGED`.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 type WebGLAvailabilityChangedEventDetail = {
   blocked: boolean;

@@ -1,3 +1,4 @@
+import type EngineViewport from '../EngineViewport';
 import type { IImageVolume } from '../../types';
 import Events from '../../enums/Events';
 import eventTarget from '../../eventTarget';
@@ -140,7 +141,11 @@ function renderViewportsOf(actors: Set<object>): void {
     }
 
     for (const viewport of engine.getViewports()) {
-      if (viewport.getActors().some(({ actor }) => actors.has(actor))) {
+      if (
+        (viewport as EngineViewport)
+          .getActors?.()
+          .some(({ actor }) => actors.has(actor))
+      ) {
         viewport.render();
       }
     }

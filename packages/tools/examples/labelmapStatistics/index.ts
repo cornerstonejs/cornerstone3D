@@ -1,8 +1,10 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   imageLoader,
   eventTarget,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -41,12 +43,13 @@ const { segmentation: segmentationUtils, roundNumber } = cstUtils;
 let renderingEngine;
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'STACK_VIEWPORT';
+const displaySetId = 'labelmapStatistics:stack';
 const toolGroupId = 'TOOL_GROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Segmentation Statistics',
-  'Here we demonstrate how to calculate statistics for a stack segmentation.'
+  'Segmentation Statistics on the Acquisition Plane',
+  'Here we demonstrate how to calculate statistics for a segmentation on the acquisition plane.'
 );
 
 const size = '512px';
@@ -249,8 +252,19 @@ function setupTools() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'source',
+      },
+    },
+  });
 
   const toolGroup = setupTools();
 
@@ -284,19 +298,26 @@ async function run() {
   // Create the viewport
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
   };
 
   renderingEngine.setViewports([viewportInput]);
 
-  const viewport = renderingEngine.getViewport(viewportId);
-  await viewport.setStack(imageIdsArray, 0);
+  displaySetRegistry.add(displaySetId, {
+    imageIds: imageIdsArray,
+  });
+
+  const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Add the viewport to the toolgroup
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Add segmentation
+  // The view matches the scope. With 'source', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: 'SEGMENTATION_ID',
@@ -306,14 +327,6 @@ async function run() {
           imageIds: segImages.map((it) => it.imageId),
         },
       },
-    },
-  ]);
-
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId: 'SEGMENTATION_ID',
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
     },
   ]);
 

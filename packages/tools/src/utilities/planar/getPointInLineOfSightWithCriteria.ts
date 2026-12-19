@@ -1,9 +1,14 @@
 import { utilities as csUtils } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
+import getViewportICamera from '../getViewportICamera';
 /**
  * Returns a point based on some criteria (e.g., minimum or maximum intensity) in
  * the line of sight (on the line between the passed worldPosition and camera position).
  * It iterated over the points with a step size on the line.
+ *
+ * A viewport that shows a stack has one image on display, thinner than the
+ * margin that the search keeps from the bounds, so no point is found there
+ * and the result is undefined.
  *
  * @param viewport - Volume viewport
  * @param worldPos - World coordinates of the clicked location
@@ -17,7 +22,7 @@ import type { Types } from '@cornerstonejs/core';
  * @returns the World pos of the point that passes the criteriaFunction
  */
 export function getPointInLineOfSightWithCriteria(
-  viewport: Types.IVolumeViewport,
+  viewport: PlanarViewport,
   worldPos: Types.Point3,
   targetVolumeId: string,
   criteriaFunction: (intensity: number, point: Types.Point3) => Types.Point3,
@@ -31,7 +36,7 @@ export function getPointInLineOfSightWithCriteria(
   let pickedPoint;
 
   for (const point of points) {
-    const intensity = viewport.getIntensityFromWorld(point);
+    const intensity = getIntensityAtPoint(viewport, point, targetVolumeId);
     const pointToPick = criteriaFunction(intensity, point);
     if (pointToPick) {
       pickedPoint = pointToPick;
@@ -43,6 +48,8 @@ export function getPointInLineOfSightWithCriteria(
 
 /**
  * Calculates and returns an array of points in the line of sight between the camera and a target volume.
+ * The list is empty for a viewport that shows a stack, and for a viewport
+ * without image data.
  * @param viewport - The volume viewport.
  * @param worldPos - The world position of the camera.
  * @param targetVolumeId - The ID of the target volume.
@@ -50,11 +57,11 @@ export function getPointInLineOfSightWithCriteria(
  * @returns An array of points in the line of sight.
  */
 export function getPointsInLineOfSight(
-  viewport: Types.IVolumeViewport,
+  viewport: PlanarViewport,
   worldPos: Types.Point3,
   { targetVolumeId, stepSize }: { targetVolumeId: string; stepSize: number }
 ): Types.Point3[] {
-  const camera = viewport.getCamera();
+  const camera = getViewportICamera(viewport) as Types.ICamera;
   const { viewPlaneNormal: normalDirection } = camera;
   const { spacingInNormalDirection } =
     csUtils.getTargetVolumeAndSpacingInNormalDir(
@@ -64,7 +71,7 @@ export function getPointsInLineOfSight(
     );
 
   const step = spacingInNormalDirection * stepSize || 1;
-  const bounds = viewport.getBounds();
+  const bounds = getLineOfSightBounds(viewport, targetVolumeId);
 
   const points: Types.Point3[] = [];
 
@@ -90,6 +97,41 @@ export function getPointsInLineOfSight(
 }
 
 /**
+ * The intensity at a world point, from the image data of the viewport: that
+ * of the target volume, or of the image on display when it shows a stack.
+ * Undefined when the viewport has no image data.
+ */
+function getIntensityAtPoint(
+  viewport: PlanarViewport,
+  point: Types.Point3,
+  targetVolumeId: string
+): number {
+  const viewportImageData = viewport.getImageData(targetVolumeId);
+
+  if (!viewportImageData?.voxelManager) {
+    return;
+  }
+
+  const { imageData, voxelManager } = viewportImageData;
+
+  return voxelManager.getAtIJKPoint(
+    csUtils.transformWorldToIndex(imageData, point)
+  ) as number;
+}
+
+/**
+ * The bounds that a line of sight stays in, from the image data of the
+ * viewport: the bounds of the target volume, or of the image on display when
+ * it shows a stack. Undefined when the viewport has no image data.
+ */
+function getLineOfSightBounds(
+  viewport: PlanarViewport,
+  targetVolumeId: string
+): number[] {
+  return viewport.getImageData(targetVolumeId)?.imageData.getBounds();
+}
+
+/**
  * Returns whether the point in the world is inside the bounds of the viewport
  * @param point - coordinates in the world
  * @returns boolean
@@ -98,6 +140,10 @@ const _inBounds = function (
   point: Types.Point3,
   bounds: Array<number>
 ): boolean {
+  if (!bounds) {
+    return false;
+  }
+
   const [xMin, xMax, yMin, yMax, zMin, zMax] = bounds;
   const padding = 10;
   return (

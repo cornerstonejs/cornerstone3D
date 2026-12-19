@@ -33,7 +33,7 @@ occurs within the first `200ms` of touching the screen. If the user moves diagon
 
 ## Multitouch
 
-Touch events natively support multitouch which is provided as a list of [`ITouchPoints[]`](api/tools/namespace/Types#ITouchPoints).
+Touch events natively support multitouch which is provided as a list of [`ITouchPoints[]`](/docs/api/tools/namespaces/Types/type-aliases/ITouchPoints).
 In order for touch events to be compatiable with mouse events, these `ITouchPoints[]` need to be reduced into a single
 `ITouchPoint`. The current strategy for array reduction is taking the mean coordinate values. Other strategies can be
 implemented such as first point, median point, etc. This can be implemented in the

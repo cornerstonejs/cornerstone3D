@@ -1,12 +1,13 @@
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  setUseCPURendering,
-  getShouldUseCPURendering,
+  setRenderBackend,
+  getEffectiveRenderBackend,
   cache,
   resetInitialization,
   getRenderingEngines,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -32,11 +33,12 @@ const { ViewportType } = Enums;
 const { MouseBindings } = csToolsEnums;
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
+const displaySetId = 'renderingPipelinesCPU:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Stack Manipulation with CPU/GPU Toggle',
-  'Stack viewport with option to switch between CPU and GPU rendering'
+  'Compare Canvas and WebGL',
+  'Switch rendering backends while viewing the same series.'
 );
 
 const content = document.getElementById('content');
@@ -89,8 +91,8 @@ addDropdownToToolbar({
 async function handleRenderingOptionChange(selectedValue) {
   const useCPU = selectedValue === 'CPU Rendering';
 
-  if (getShouldUseCPURendering() !== useCPU) {
-    setUseCPURendering(useCPU);
+  if ((getEffectiveRenderBackend() === 'cpu') !== useCPU) {
+    setRenderBackend(useCPU ? 'cpu' : 'auto');
 
     // Destroy and reinitialize
     const renderingEngine = getRenderingEngines()[0];
@@ -121,7 +123,7 @@ async function run() {
   const viewportId = 'CT_STACK';
   const viewportInput = {
     viewportId,
-    type: ViewportType.STACK,
+    type: ViewportType.PLANAR,
     element,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
@@ -132,11 +134,16 @@ async function run() {
 
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  const viewport = renderingEngine.getViewport(
-    viewportId
-  ) as Types.IStackViewport;
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  viewport.setStack(imageIds);
+  displaySetRegistry.add(displaySetId, {
+    imageIds,
+  });
+
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   viewport.render();
 }

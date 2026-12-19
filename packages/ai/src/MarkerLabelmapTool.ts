@@ -1,10 +1,9 @@
-import { getEnabledElementByViewportId } from '@cornerstonejs/core';
+import { annotation } from '@cornerstonejs/tools';
+import { getEnabledElementByViewportId, type Types } from '@cornerstonejs/core';
 import {
   LabelmapBaseTool,
   ToolGroupManager,
-  annotation,
-  ProbeTool,
-  addTool,
+  display,
 } from '@cornerstonejs/tools';
 import ONNXSegmentationController from './ONNXSegmentationController';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -53,37 +52,6 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
     }
   ) {
     super(toolProps, defaultToolProps);
-  }
-
-  /**
-   * Checks if the tool should resolve preview requests.
-   * This is used to determine if the tool is in a state where it can handle
-   * preview requests.
-   * @returns True if the tool should resolve preview requests, false otherwise.
-   */
-  public shouldResolvePreviewRequests() {
-    const MARKER_TOOLS = [
-      ONNXSegmentationController.MarkerInclude,
-      ONNXSegmentationController.MarkerExclude,
-      ONNXSegmentationController.BoxPrompt,
-    ];
-    const toolGroup = this._getToolGroupId();
-    if (!toolGroup) {
-      cs3dLogger.debug(
-        `Tool group not found for tool: ${MarkerLabelmapTool.toolName}`
-      );
-      return false;
-    }
-
-    return (
-      this.hasPreviewData() &&
-      MARKER_TOOLS.some((markerToolName) => {
-        if (toolGroup.hasTool(markerToolName)) {
-          const instance = toolGroup.getToolInstance(markerToolName);
-          return instance.mode === 'Active' || instance.mode === 'Enabled';
-        }
-      })
-    );
   }
 
   _init = async () => {
@@ -147,61 +115,24 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
       return;
     }
 
-    // Add marker tools
-
-    addTool(ProbeTool);
     const MarkerIncludeToolName = ONNXSegmentationController.MarkerInclude;
     const MarkerExcludeToolName = ONNXSegmentationController.MarkerExclude;
-    const BoxPromptToolName = ONNXSegmentationController.BoxPrompt;
-
-    // MarkerInclude - a probe variant with primary mouse button
-    toolGroup.addToolInstance(MarkerIncludeToolName, ProbeTool.toolName, {
-      getTextLines: () => null,
-    });
-    // toolGroup.setToolActive(MarkerIncludeToolName, {
-    //   bindings: [
-    //     { mouseButton: MouseBindings.Primary },
-    //     {
-    //       mouseButton: MouseBindings.Primary,
-    //       modifierKey: KeyboardBindings.Shift,
-    //     },
-    //   ],
-    // });
-
-    // MarkerExclude - a probe variant with Ctrl+click
-    toolGroup.addToolInstance(MarkerExcludeToolName, ProbeTool.toolName, {
-      getTextLines: () => null,
-    });
-    // toolGroup.setToolActive(MarkerExcludeToolName, {
-    //   bindings: [
-    //     {
-    //       mouseButton: MouseBindings.Primary,
-    //       modifierKey: KeyboardBindings.Ctrl,
-    //     },
-    //   ],
-    // });
+    // These probes are prompts, never measurements in a reader's collection.
+    for (const name of [MarkerIncludeToolName, MarkerExcludeToolName]) {
+      toolGroup.addTool(name, { getTextLines: () => null });
+    }
 
     // Set tool colors for marker tools
-    annotation.config.style.setToolGroupToolStyles(toolGroup.id, {
-      [MarkerIncludeToolName]: {
-        color: 'rgb(0, 255, 0)', // Green
-        colorHighlighted: 'rgb(0, 255, 0)',
-        colorSelected: 'rgb(0, 255, 0)',
-      },
-      [MarkerExcludeToolName]: {
-        color: 'rgb(255, 0, 0)', // Red
-        colorHighlighted: 'rgb(255, 0, 0)',
-        colorSelected: 'rgb(255, 0, 0)',
-      },
-    });
-
-    // BoxPrompt - a rectangle ROI variant
-    // toolGroup.addToolInstance(BoxPromptToolName, RectangleROITool.toolName, {
-    //   getTextLines: () => null,
-    // });
-    // toolGroup.setToolActive(BoxPromptToolName, {
-    //   bindings: [{ mouseButton: MouseBindings.Primary }],
-    // });
+    for (const [toolName, color] of [
+      [MarkerIncludeToolName, 'rgb(0, 255, 0)'],
+      [MarkerExcludeToolName, 'rgb(255, 0, 0)'],
+    ]) {
+      annotation.setDefaultStyle(toolName, {
+        color,
+        colorHighlighted: color,
+        colorSelected: color,
+      });
+    }
 
     this._toolsAdded = true;
   };
@@ -230,8 +161,8 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
     }
   };
 
-  interpolateScroll = (): void => {
-    this.segmentAI.interpolateScroll();
+  interpolateScroll = (viewport?: Types.IViewport, dir = 1) => {
+    return this.segmentAI.interpolateScroll(viewport, dir);
   };
 
   onSetToolDisabled = (): void => {
@@ -239,7 +170,6 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
     if (this.segmentAI) {
       this.segmentAI.enabled = false;
     }
-    this.rejectPreview();
   };
 
   /**
@@ -270,8 +200,8 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
       return;
     }
 
-    const { viewportId } = this.configuration;
-    const enabledElement = getEnabledElementByViewportId(viewportId);
+    const { sourceViewportId } = this.configuration;
+    const enabledElement = getEnabledElementByViewportId(sourceViewportId);
 
     if (!enabledElement) {
       return;
@@ -280,40 +210,22 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
     this.segmentAI.removePromptAnnotationsWithCache(enabledElement.viewport);
   };
 
-  /**
-   * Accept the current segmentation preview
-   */
-  acceptPreview = (): void => {
-    if (!this.segmentAI) {
-      return;
-    }
-
-    const { sourceViewportId } = this.configuration;
-    const enabledElement = getEnabledElementByViewportId(sourceViewportId);
-
-    if (!enabledElement) {
-      return;
-    }
-
-    this.segmentAI.acceptPreview(enabledElement.viewport.element);
+  acceptPreview = (): boolean => {
+    const enabled = getEnabledElementByViewportId(
+      this.configuration.sourceViewportId
+    );
+    return (
+      !!enabled && !!this.segmentAI?.acceptPreview(enabled.viewport.element)
+    );
   };
 
-  /**
-   * Reject the current segmentation preview
-   */
-  rejectPreview = (): void => {
-    if (!this.segmentAI) {
-      return;
-    }
-
-    const { sourceViewportId } = this.configuration;
-    const enabledElement = getEnabledElementByViewportId(sourceViewportId);
-
-    if (!enabledElement) {
-      return;
-    }
-
-    this.segmentAI.rejectPreview(enabledElement.viewport.element);
+  rejectPreview = (): boolean => {
+    const enabled = getEnabledElementByViewportId(
+      this.configuration.sourceViewportId
+    );
+    return (
+      !!enabled && !!this.segmentAI?.rejectPreview(enabled.viewport.element)
+    );
   };
 }
 

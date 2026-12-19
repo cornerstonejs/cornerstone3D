@@ -1,14 +1,20 @@
+import { findContourBoundary } from '../../utilities/contours/region';
+import type { CachedStats } from '../../types/AnnotationTypes';
+import type {
+  MeasurementValues,
+  ToolMeasurements,
+} from '../../types/MeasurementResultTypes';
+import { areaValues } from '../../stateManagement/annotation/measurementValues';
+import { beginDrawing, endDrawing, clearNodeRedo } from '../../display/drawing';
 import { vec3 } from 'gl-matrix';
 import {
   getEnabledElement,
   utilities as csUtils,
-  VolumeViewport,
   triggerEvent,
   eventTarget,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
-import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
 import { drawHandles as drawHandlesSvg } from '../../drawingSvg';
 import { state } from '../../store/state';
 import { Events, KeyboardBindings, ChangeTypes } from '../../enums';
@@ -18,27 +24,30 @@ import type {
   PublicToolProps,
   ToolProps,
   SVGDrawingHelper,
+  AnnotationRenderContext,
   TextBoxHandle,
 } from '../../types';
 import getMouseModifierKey from '../../eventDispatchers/shared/getMouseModifier';
 import * as math from '../../utilities/math';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import findHandlePolylineIndex from '../../utilities/contours/findHandlePolylineIndex';
 import type { LivewireContourAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
-import {
-  triggerAnnotationModified,
-  triggerContourAnnotationCompleted,
-} from '../../stateManagement/annotation/helpers/state';
+import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
+import { triggerContourAnnotationCompleted } from '../../stateManagement/annotation/helpers/completeContour';
+import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
 
-import { LivewireScissors } from '../../utilities/livewire/LivewireScissors';
+import {
+  isLivewirePixel,
+  LivewireScissors,
+} from '../../utilities/livewire/LivewireScissors';
 import { LivewirePath } from '../../utilities/livewire/LiveWirePath';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
-import type { AnnotationStyle } from '../../types/AnnotationStyle';
 import type { AnnotationModifiedEventDetail } from '../../types/EventTypes';
 import { throttle } from '../../utilities';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.annotation.LivewireContourTool'
@@ -49,6 +58,12 @@ const CLICK_CLOSE_CURVE_SQR_DIST = 10 ** 2; // px
 class LivewireContourTool extends ContourSegmentationBaseTool {
   public static toolName = 'LivewireContour';
 
+  /** One stored result as values of getMeasurements(). */
+  static readMeasurement(stats: CachedStats): MeasurementValues | undefined {
+    const values: ToolMeasurements['LivewireContour'] = areaValues(stats);
+    return values;
+  }
+
   protected scissors: LivewireScissors;
   /** The scissors from the next handle, used for editing */
   protected scissorsNext: LivewireScissors;
@@ -56,7 +71,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: LivewireContourAnnotation;
-    viewportIdsToRender: Array<string>;
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -146,17 +161,6 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
            */
           epsilon: 0.1,
         },
-
-        actions: {
-          cancelInProgress: {
-            method: 'cancelInProgress',
-            bindings: [
-              {
-                key: 'Escape',
-              },
-            ],
-          },
-        },
       },
     }
   ) {
@@ -174,11 +178,22 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     annotation,
     nextPos?,
     contourHoleProcessingEnabled?
-  ) {
+  ): boolean {
     const enabledElement = getEnabledElement(element);
-    const { viewport } = enabledElement;
+    const viewport = enabledElement.viewport as PlanarViewport;
+    // The pixels of a slice cut from a volume come from the volume.
+    const isVolumeViewport = getViewportDrawing(viewport) === 'volume';
 
-    this.isDrawing = true;
+    if (
+      isVolumeViewport &&
+      typeof (viewport as { getResolvedView?: unknown }).getResolvedView !==
+        'function'
+    ) {
+      cs3dLogger.warn(
+        'LivewireContourTool: the viewport cannot give the pixels of its volume slice'
+      );
+      return false;
+    }
 
     const viewportImageData = viewport.getImageData();
     const { imageData: vtkImageData } = viewportImageData;
@@ -188,7 +203,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     let height;
     let scalarData;
 
-    if (!(viewport instanceof VolumeViewport)) {
+    if (!isVolumeViewport) {
       width = viewportImageData.dimensions[0];
       height = viewportImageData.dimensions[1];
 
@@ -208,8 +223,10 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       sliceToWorld = (point: Types.Point2) =>
         csUtils.transformIndexToWorld(vtkImageData, [point[0], point[1], 0]);
       scalarData = viewportImageData.scalarData;
-    } else if (viewport instanceof VolumeViewport) {
-      const sliceImageData = csUtils.getCurrentVolumeViewportSlice(viewport);
+    } else if (isVolumeViewport) {
+      const sliceImageData = csUtils.getCurrentSliceData(
+        viewport as PlanarViewport
+      );
       const { sliceToIndexMatrix, indexToSliceMatrix } = sliceImageData;
 
       worldToSlice = (point: Types.Point3) => {
@@ -220,7 +237,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
           indexToSliceMatrix
         );
 
-        return [slicePoint[0], slicePoint[1]];
+        return [Math.round(slicePoint[0]), Math.round(slicePoint[1])];
       };
 
       sliceToWorld = (point: Types.Point2) => {
@@ -239,29 +256,31 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     } else {
       throw new Error('Viewport not supported');
     }
-    scalarData = csUtils.convertToGrayscale(scalarData, width, height);
-    // Native ("next") viewports expose no getProperties; read the effective VOI
-    // from the per-binding presentation, falling back to the computed default VOI.
-    let voiRange: Types.VOIRange;
-    // Widen so the capability guard can narrow; the enabled element types
-    // viewport as IStackViewport | IVolumeViewport.
-    const sourceViewport: Types.IViewport = viewport;
-    if (csUtils.viewportSupportsDisplaySetPresentation(sourceViewport)) {
-      const dataId = sourceViewport.getSourceDataId();
-      voiRange = ((dataId
-        ? (
-            sourceViewport.getDisplaySetPresentation(dataId) as
-              | { voiRange?: Types.VOIRange }
-              | undefined
-          )?.voiRange
-        : undefined) ??
-        sourceViewport.getDefaultVOIRange(dataId) ??
-        undefined) as Types.VOIRange;
-    } else {
-      ({ voiRange } = viewport.getProperties());
-    }
     const startPos = worldToSlice(worldPos);
+    const nextPixel = nextPos && worldToSlice(nextPos);
+    if (
+      !isLivewirePixel(startPos, width, height) ||
+      (nextPixel && !isLivewirePixel(nextPixel, width, height))
+    ) {
+      return false;
+    }
 
+    this.isDrawing = true;
+    scalarData = csUtils.convertToGrayscale(scalarData, width, height);
+    let voiRange: Types.VOIRange;
+    const sourceViewport: Types.IViewport = viewport;
+    if (csUtils.viewportSupportsDisplaySetAppearance(sourceViewport)) {
+      const displaySetId = sourceViewport.getSourceDisplaySetId();
+      voiRange = (
+        displaySetId
+          ? (
+              sourceViewport.getEffectiveDisplaySetAppearance(displaySetId) as
+                | { voiRange?: Types.VOIRange }
+                | undefined
+            )?.voiRange
+          : undefined
+      ) as Types.VOIRange;
+    }
     this.scissors = LivewireScissors.createInstanceFromRawPixelData(
       scalarData as Float32Array,
       width,
@@ -275,7 +294,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
         height,
         voiRange
       );
-      this.scissorsNext.startSearch(worldToSlice(nextPos));
+      this.scissorsNext.startSearch(nextPixel);
     }
 
     // Scissors always start at the startPos for both editing handles and
@@ -291,7 +310,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     confirmedPath.addPoint(startPos);
     confirmedPath.addControlPoint(startPos);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -300,7 +319,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       newAnnotation,
       hasMoved: false,
       lastCanvasPoint,
@@ -314,6 +333,8 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       sliceToWorld,
       contourHoleProcessingEnabled,
     };
+
+    return true;
   }
 
   /**
@@ -335,18 +356,24 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       getMouseModifierKey(evt.detail.event) ===
       this.configuration.contourHoleAdditionModifierKey;
 
-    this.setupBaseEditData(
-      worldPos,
-      element,
-      annotation,
-      undefined,
-      contourHoleProcessingEnabled
-    );
+    if (
+      !this.setupBaseEditData(
+        worldPos,
+        element,
+        annotation,
+        undefined,
+        contourHoleProcessingEnabled
+      )
+    ) {
+      return null;
+    }
     this.addAnnotation(annotation, element);
 
+    this.createMemo(element, annotation, { newAnnotation: true });
+    beginDrawing(this, element, annotation, this.removeNode);
     this._activateDraw(element);
     evt.preventDefault();
-    triggerAnnotationRenderForViewportIds(this.editData.viewportIdsToRender);
+    triggerAnnotationRender(this.editData.viewportsToRender);
 
     return annotation;
   }
@@ -368,6 +395,15 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     canvasCoords: Types.Point2,
     proximity: number
   ): boolean => {
+    if (annotation.data.contour?.holes?.length) {
+      return !!findContourBoundary(
+        annotation,
+        getEnabledElement(element).viewport,
+        canvasCoords,
+        proximity
+      );
+    }
+
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
     const proximitySquared = proximity * proximity;
@@ -404,19 +440,19 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
     this._activateModify(element);
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
     evt.preventDefault();
   };
 
@@ -443,20 +479,20 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
     this._activateModify(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -470,14 +506,13 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       newAnnotation,
       contourHoleProcessingEnabled,
     } = this.editData;
     const { data } = annotation;
 
-    this.doneEditMemo();
-
+    endDrawing(annotation);
     data.handles.activeHandleIndex = null;
 
     this._deactivateModify(element);
@@ -486,17 +521,19 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const enabledElement = getEnabledElement(element);
 
     if (
-      (this.isHandleOutsideImage &&
-        this.configuration.preventHandleOutsideImage) ||
-      clearAnnotation
+      !this.finishAnnotation(
+        element,
+        annotation,
+        newAnnotation,
+        clearAnnotation
+      )
     ) {
-      removeAnnotation(annotation.annotationUID);
       this.clearEditData();
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+      triggerAnnotationRender(viewportsToRender);
       return;
     }
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     const changeType = newAnnotation
       ? ChangeTypes.Completed
@@ -508,6 +545,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       changeType,
       contourHoleProcessingEnabled
     );
+    this.doneEditMemo();
     this.clearEditData();
   };
 
@@ -563,13 +601,8 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       return;
     }
 
-    const {
-      annotation,
-      viewportIdsToRender,
-      worldToSlice,
-      sliceToWorld,
-      newAnnotation,
-    } = this.editData;
+    const { annotation, viewportsToRender, worldToSlice, sliceToWorld } =
+      this.editData;
 
     if (this.editData.closed) {
       return;
@@ -579,18 +612,19 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { element } = eventDetail;
     const { currentPoints } = eventDetail;
     const { canvas: canvasPos, world: worldPosOriginal } = currentPoints;
+    const slicePoint = worldToSlice(worldPosOriginal);
+    if (
+      !isLivewirePixel(slicePoint, this.scissors.width, this.scissors.height)
+    ) {
+      return;
+    }
     let worldPos = worldPosOriginal;
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
     const controlPoints = this.editData.currentPath.getControlPoints();
     let closePath = controlPoints.length >= 2 && doubleClick;
 
-    // There is a new point being added/changed, and we want that in a separate
-    // memo to allow undoing it, so need to call the done edit an extra time here.
-    this.doneEditMemo();
-    this.createMemo(element, annotation, {
-      newAnnotation: newAnnotation && controlPoints.length === 1,
-    });
+    clearNodeRedo();
 
     // Check if user clicked on the first point to close the curve
     if (controlPoints.length >= 2) {
@@ -631,10 +665,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     // Snap the handles as they get created, but not during edit
     if (snapHandleNearby && !this.editData.closed) {
       const currentPath = new LivewirePath();
-      const snapPoint = this.scissors.findMinNearby(
-        worldToSlice(worldPosOriginal),
-        1
-      );
+      const snapPoint = this.scissors.findMinNearby(slicePoint, 1);
       const pathPoints = this.scissors.findPathToPoint(snapPoint);
       currentPath.addPoints(pathPoints);
       currentPath.prependPath(this.editData.confirmedPath);
@@ -655,7 +686,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     this.scissors.startSearch(worldToSlice(worldPos));
 
     annotation.invalidated = true;
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (this.editData.closed) {
       // Set isOpenUShapeContour to 'lineSegment' when the tool ends with a double-click
@@ -670,10 +701,30 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     evt.preventDefault();
   };
 
+  private removeNode = () => {
+    const data = this.editData;
+    const { annotation, confirmedPath, viewportsToRender } = data;
+    const point = annotation.data.handles.points.pop();
+    const restore = confirmedPath.takeLastSegment();
+    const refresh = () => {
+      this.scissors.startSearch(confirmedPath.getLastControlPoint());
+      data.currentPath = confirmedPath;
+      this.updateAnnotation(confirmedPath);
+      annotation.invalidated = true;
+      triggerAnnotationRender(viewportsToRender);
+    };
+    refresh();
+    return () => {
+      restore();
+      annotation.data.handles.points.push(point);
+      refresh();
+    };
+  };
+
   private _mouseMoveCallback = (evt: EventTypes.InteractionEventType): void => {
     const { element, currentPoints } = evt.detail;
     const { world: worldPos, canvas: canvasPos } = currentPoints;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -684,13 +735,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { worldToSlice } = this.editData;
     const slicePoint: Types.Point2 = worldToSlice(worldPos);
 
-    // Check if the point is inside the bounding box
-    if (
-      slicePoint[0] < 0 ||
-      slicePoint[1] < 0 ||
-      slicePoint[0] >= imgWidth ||
-      slicePoint[1] >= imgHeight
-    ) {
+    if (!isLivewirePixel(slicePoint, imgWidth, imgHeight)) {
       return;
     }
 
@@ -706,7 +751,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     // Store the new path
     this.editData.currentPath = currentPath;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
     evt.preventDefault();
   };
 
@@ -759,7 +804,11 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const nextHandle = handlePoints[(handleIndex + 1) % numHandles];
 
     if (!this.editData?.confirmedPathNext) {
-      this.setupBaseEditData(previousHandle, element, annotation, nextHandle);
+      if (
+        !this.setupBaseEditData(previousHandle, element, annotation, nextHandle)
+      ) {
+        return;
+      }
       const { polyline } = data.contour;
       const confirmedPath = new LivewirePath();
       const confirmedPathNext = new LivewirePath();
@@ -806,13 +855,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       );
     }
     const slicePos = worldToSlice(worldPos);
-    if (
-      slicePos[0] < 0 ||
-      slicePos[0] >= scissors.width ||
-      slicePos[1] < 0 ||
-      slicePos[1] >= scissors.height
-    ) {
-      // Find path to point hangs if the position is outside the image data
+    if (!isLivewirePixel(slicePos, scissors.width, scissors.height)) {
       return;
     }
     handlePoints[handleIndex] = sliceToWorld(slicePos);
@@ -849,12 +892,12 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox,
       handleIndex,
       newAnnotation,
     } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     const { data } = annotation;
 
     if (movingTextBox) {
@@ -881,7 +924,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
 
     this.editData.hasMoved = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   cancel = (element: HTMLDivElement) => {
@@ -894,16 +937,16 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     this._deactivateDraw(element);
     this._deactivateModify(element);
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
 
+    endDrawing(annotation);
     if (newAnnotation) {
-      removeAnnotation(annotation.annotationUID);
+      this.discardAnnotation(annotation);
+    } else {
+      this.doneEditMemo();
     }
-
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-    this.doneEditMemo();
-    this.scissors = null;
+    triggerAnnotationRender(viewportsToRender);
+    this.clearEditData();
     return annotation.annotationUID;
   };
 
@@ -928,7 +971,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     );
   };
 
-  private _deactivateDraw = (element) => {
+  protected _deactivateDraw = (element) => {
     state.isInteractingWithTool = false;
 
     element.removeEventListener(Events.MOUSE_MOVE, this._mouseMoveCallback);
@@ -983,31 +1026,13 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
   }
 
   /**
-   * Clears any in progress edits, mostly used to get rid of accidentally started
-   * contours that happen on clicking not quite the right handle point.
-   * Eventually this is to be replaced with a proper undo, once that framework
-   * is available.
-   */
-  public cancelInProgress(element, config, evt) {
-    if (!this.editData) {
-      this.undo();
-      return;
-    }
-    this._endCallback(evt, true);
-  }
-
-  /**
    * Render an annotation instance
    * @param renderContext - Render context that contains the annotation, enabledElement, etc.
    * @returns True if the annotation is rendered or false otherwise
    */
-  protected renderAnnotationInstance(renderContext: {
-    enabledElement: Types.IEnabledElement;
-    targetId: string;
-    annotation: LivewireContourAnnotation;
-    annotationStyle: AnnotationStyle;
-    svgDrawingHelper: SVGDrawingHelper;
-  }): boolean {
+  protected renderAnnotationInstance(
+    renderContext: AnnotationRenderContext<LivewireContourAnnotation>
+  ): boolean {
     const {
       annotation,
       enabledElement,
@@ -1066,7 +1091,9 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       this._throttledCalculateCachedStats(annotation, element);
     }
 
-    this._renderStats(annotation, enabledElement, svgDrawingHelper);
+    // A segmentation shows no statistics text, as a labelmap shows none.
+    if (!this.isSegmentationContour(annotation))
+      this._renderStats(annotation, enabledElement, svgDrawingHelper);
 
     return true;
   }
@@ -1088,6 +1115,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { viewport } = enabledElement;
     const { cachedStats } = data;
     const { polyline: points } = data.contour;
+    const finishPass = startStatsPass(annotation);
     const targetIds = Object.keys(cachedStats);
 
     for (let i = 0; i < targetIds.length; i++) {
@@ -1102,7 +1130,8 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       const { calibrate, area } = this.getCalibratedContourArea(
         viewport,
         image,
-        points
+        points,
+        annotation.data.contour.holes
       );
 
       cachedStats[targetId] = {
@@ -1111,6 +1140,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
         areaUnit: calibrate.areaUnit,
       };
     }
+    finishPass();
 
     const invalidated = annotation.invalidated;
     annotation.invalidated = false;
@@ -1139,6 +1169,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const styleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
       annotationUID: annotation.annotationUID,
     };

@@ -89,7 +89,7 @@ function isGpuMemoryCalibrationActive(): boolean {
  * WebGL for about two minutes afterwards. The application warns the user of
  * that before it starts a run.
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 function canRunGpuMemoryCalibration(): boolean {
   return (
@@ -154,11 +154,11 @@ function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
  * It runs only when the application calls it, never at the start of a page.
  * It rejects when `canRunGpuMemoryCalibration()` is false.
  *
- * @param options.startBytes - the size of the first step
- * @param options.stepBytes - the growth of each step
+ * @param options - Set `startBytes` for the first allocation and `stepBytes`
+ * for the increase at each step.
  * @returns the result, when the page survives the run
  *
- * @experimental It may change in a later 5.x version.
+ * @experimental It may change in a future release.
  */
 async function runGpuMemoryCalibration(
   options: RunGpuMemoryCalibrationOptions = {}

@@ -2,7 +2,7 @@ import { test } from '@playwright/test';
 import {
   createExampleUrl,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
   getVisibleViewportCanvas,
   screenShotPaths,
 } from '../utils/index';
@@ -67,14 +67,14 @@ test.describe('Stack Manipulation - Next (GPU)', () => {
   test.beforeEach(navigateToExample());
 
   test('should use PlanarViewport GPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_STACK',
         constructorName: 'PlanarViewport',
-        type: 'planarNext',
-        renderModesByDataId: {
-          'stack-manipulation-tools-next:primary': 'vtkImage',
+        type: 'planar',
+        renderModesByDisplaySetId: {
+          'stack-manipulation-tools-next:primary': 'vtkFrame',
         },
       },
     ]);
@@ -121,14 +121,14 @@ test.describe('Stack Manipulation - Next (CPU)', () => {
   test.beforeEach(navigateToExample({ cpu: 'true' }));
 
   test('should use PlanarViewport CPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_STACK',
         constructorName: 'PlanarViewport',
-        type: 'planarNext',
-        renderModesByDataId: {
-          'stack-manipulation-tools-next:primary': 'cpuImage',
+        type: 'planar',
+        renderModesByDisplaySetId: {
+          'stack-manipulation-tools-next:primary': 'canvasFrame',
         },
       },
     ]);

@@ -7,6 +7,7 @@ packages:
   - packages/docs
   - packages/nifti-volume-loader
   - packages/polymorphic-segmentation
+  - packages/polyseg-wasm
   - packages/tools
   - packages/ai
   - packages/codemods
@@ -53,7 +54,7 @@ overrides:
   'minimatch@<3.1.4': 3.1.5
   'minimatch@>=10.0.0 <10.2.3': 10.2.5
   'form-data': 4.0.6
-  'vite': 8.1.6
+  'vite': 8.1.7
   websocket-driver: 0.8.2
   'adm-zip@<0.6.1': 0.6.1
   'brace-expansion@<1.1.20': 1.1.20
@@ -120,3 +121,5 @@ minimumReleaseAgeExclude:
   - '@cornerstonejs/*'
   - '@dcmjs-org/*'
   - dicom-microscopy-viewer@0.52.2
+  # The 6.0 rendering migration targets this exact vtk.js release.
+  - '@kitware/vtk.js@38.2.20'

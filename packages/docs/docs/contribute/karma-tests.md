@@ -6,48 +6,43 @@ summary: Instructions for writing and running Karma tests for Cornerstone3D rend
 
 # Writing Karma Tests
 
-To make sure our rendering and tools don't break upon future modifications, we have
-written tests for them. Rendering tests includes comparing the rendered images
-with the expected images. Tools tests includes comparing the output of the tools
-with the expected output.
+Rendering tests compare the pixels on the canvas with a reference image.
+Tool tests also check the stored data after a gesture.
 
 ### Running Karma Tests Locally
 
-You can run `yarn run test` to run all tests locally.
-By default, `karma.conf.js` will run the tests in a headless chrome browser to make
-sure our tests can run in any servers. Therefore, you cannot visualize it by default. In order
-to run the tests and visually inspect the results, you can run the tests by changing the
-`karma.conf.js` file to have `browsers: ['Chrome']` instead of `browsers: ['ChromeHeadless']`.
+Run `pnpm test:ci` for a single pass in headless Chrome, including the
+transfer syntax decoders. To watch a test while developing, use
+`./scripts/run-karma.sh --browsers Chrome --no-single-run`.
 
 ![renderingTests](../assets/tests.gif)
 
 ### Generating HTML Review Reports
 
-For local review, use the repository wrapper instead of reading terminal output only:
+Use the repository wrapper to keep screenshots and a report from each run.
 
 ```bash
 ./scripts/run-karma.sh
-./scripts/run-karma.sh --compat
 ./scripts/run-karma.sh --cpu
 ./scripts/run-karma.sh --next
 ```
 
 The wrapper runs `npx karma start --single-run`, captures the log, and generates timestamped output under `reports/`.
 
+The transfer syntax decode tests (`packages/dicomImageLoader/test/decoders_test.ts`) have their own Karma run, `karma.decoders.conf.js`, because their wasm codecs need longer timeouts than the main suite. The wrapper runs it after the main suite, except with `--cpu` or when `KARMA_GREP` or `KARMA_PACKAGE` narrows the run. `pnpm test:ci` runs both too, and `pnpm test:decoders` runs the decoders alone.
+
 Examples:
 
 ```bash
 reports/legacy-karma/<timestamp>/legacy-karma.log
 reports/legacy-karma-<timestamp>/index.html
-reports/compat-karma/<timestamp>/compat-karma.log
-reports/compat-cpu-karma/<timestamp>/compat-cpu-karma.log
+reports/legacy-cpu-karma/<timestamp>/legacy-cpu-karma.log
 ```
 
 Supported wrapper flags:
 
-- `--compat`: force compatibility mode for the Karma run.
-- `--cpu`: force CPU rendering for the Karma run.
-- `--next`: convenience mode that runs two passes, `--compat` and then `--compat --cpu`.
+- `--cpu` sets the default rendering backend to Canvas. Tests that compare Canvas with WebGL or inspect vtk.js actors select their required backends explicitly.
+- `--next` runs both the default and `--cpu` passes.
 
 Any other arguments are passed directly to `karma start`, so you can keep using normal Karma CLI options:
 
@@ -58,38 +53,40 @@ Any other arguments are passed directly to `karma start`, so you can keep using 
 
 Useful environment variables:
 
-- `KARMA_GREP="<pattern>"`: filter tests via Karma client args.
-- `KARMA_PACKAGE=core|tools`: load only the selected package's Karma tests.
-- `FORCE_COMPAT=true` and `FORCE_CPU_RENDERING=true`: direct overrides when running `karma start` without the wrapper.
+- `KARMA_GREP="<pattern>"` filters tests by title.
+- `KARMA_PACKAGE=core|tools` loads the selected package's tests.
+- `FORCE_CPU_RENDERING=true` sets the same default when running `karma start` directly.
 
 Examples:
 
 ```bash
 ./scripts/run-karma.sh
-./scripts/run-karma.sh --compat
-./scripts/run-karma.sh --compat --browsers Chrome --no-single-run
+./scripts/run-karma.sh --cpu
+./scripts/run-karma.sh --cpu --browsers Chrome --no-single-run
 KARMA_GREP="flip a stack viewport vertically" ./scripts/run-karma.sh --browsers Chrome --no-single-run
 KARMA_PACKAGE=core ./scripts/run-karma.sh
 ```
 
 ### Baseline Images
 
-Karma uses two baseline locations depending on the mode:
+The default and CPU runs share the committed images in
+`packages/core/test/groundTruth/` and `packages/tools/test/groundTruth/`.
+An existing image in `karma-baselines/cpu/` overrides the shared reference
+for its CPU comparison. Missing references fall back to the shared image.
+An unreadable file or a mismatch fails the test.
 
-- Legacy mode compares against committed PNGs in `packages/core/test/groundTruth/` and `packages/tools/test/groundTruth/`.
-- Compatibility-mode runs use generated PNGs in `karma-baselines/<mode>/`.
-
-To refresh the committed legacy ground-truth images, run:
+To refresh the committed ground truth, run `node utils/updateGroundTruth.js`.
+If a verified difference requires a CPU-specific reference, limit generation
+to that test and inspect the result before committing it.
 
 ```bash
-node utils/updateGroundTruth.js
+CREATE_CPU_BASELINES=true KARMA_GREP='specific test name' ./scripts/run-karma.sh --cpu
+KARMA_GREP='specific test name' ./scripts/run-karma.sh --cpu
 ```
 
-Compatibility-mode baseline behavior is different:
-
-- Missing baselines are created automatically after `./scripts/run-karma.sh` finishes.
-- After a new compatibility baseline is created, rerun the same command to compare against it.
-- If you intentionally want to replace an existing compatibility baseline, remove or overwrite the PNG in `karma-baselines/` and rerun the wrapper.
+Generation only writes missing CPU references. The second run compares the
+rendered image against the generated reference. Tests that compare explicit
+backends within one suite select those backends themselves.
 
 ### Reviewing Image Comparisons
 
@@ -118,3 +115,25 @@ KARMA_GREP="flip a stack viewport vertically" ./scripts/run-karma.sh --browsers 
 ```
 
 For ad hoc debugging, you can also still use Jasmine helpers such as `fdescribe` and `fit`.
+
+### Check RTSTRUCT reconstruction in three views
+
+The optional `contourCutsMprNext_test.js` case loads 2,265 contours from 31
+segments on a synthetic CT grid. It checks that three views share one surface
+conversion per segment and one set of cuts per segment during image loading.
+The console reports worker task counts and when each reconstructed view first
+shows a contour. The timings exclude network transfer and DICOM parsing.
+
+The normal test suite makes no request for this fixture. To run the case,
+download the public OHIF metadata to the local test cache. Check that its
+SHA-256 is `00726fb13640109b2c6c4fc8bde1dc7fc935d9377864d3d3b041923eefadcd25`
+before comparing timings with another build.
+
+```sh
+mkdir -p node_modules/.cache
+curl --fail --compressed --output node_modules/.cache/cs3d-rtstruct.json \
+  'https://d14fa38qiwhyfd.cloudfront.net/dicomweb/studies/1.3.6.1.4.1.5962.99.1.2968617883.1314880426.1493322302363.3.0/series/1.3.6.1.4.1.5962.99.1.2968617883.1314880426.1493322302363.268.0/metadata'
+shasum -a 256 node_modules/.cache/cs3d-rtstruct.json
+CS3D_RT_BENCH=1 KARMA_PACKAGE=tools KARMA_GREP='/projects the OHIF RTSTRUCT/' \
+  pnpm exec karma start karma.conf.js --single-run --browsers ChromeHeadlessNoSandbox
+```

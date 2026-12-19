@@ -7,6 +7,7 @@ import {
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { getViewportPlane } from './spatial';
+import { getViewportDrawing } from '../internal/viewportDrawing';
 
 const { RENDERING_DEFAULTS } = CONSTANTS;
 
@@ -21,15 +22,15 @@ const MAX_SAMPLES = 2001;
 
 export type SlabIntensityPickMode = 'max' | 'min';
 
-type PresentationWithSlab = {
+type AppearanceWithSlab = {
   blendMode?: Enums.BlendModes;
   slabThickness?: number;
 };
 
 /**
  * Resolves how (and whether) intensity picking applies to a viewport: the
- * viewport must be a Generic planar viewport in volume mode whose source
- * display-set presentation renders an intensity-projection slab (MIP or
+ * viewport must be a planar viewport in volume mode whose source
+ * display-set appearance renders an intensity-projection slab (MIP or
  * MinIP with a real slab thickness).
  *
  * Returns the pick mode ('max' for MIP, 'min' for MinIP) and the slab
@@ -38,32 +39,28 @@ type PresentationWithSlab = {
 export function getSlabIntensityPickContext(
   viewport: Types.IViewport
 ): { mode: SlabIntensityPickMode; slabThicknessMm: number } | null {
-  if (!csUtils.isGenericViewport(viewport)) {
-    return null;
-  }
-
   try {
-    if (viewport.getCurrentMode?.() !== 'volume') {
+    if (getViewportDrawing(viewport) !== 'volume') {
       return null;
     }
   } catch {
     return null;
   }
 
-  if (!csUtils.viewportSupportsDisplaySetPresentation(viewport)) {
+  if (!csUtils.viewportSupportsDisplaySetAppearance(viewport)) {
     return null;
   }
 
-  const dataId = viewport.getSourceDataId();
-  if (!dataId) {
+  const displaySetId = viewport.getSourceDisplaySetId();
+  if (!displaySetId) {
     return null;
   }
 
-  const presentation = (
-    viewport as unknown as Types.IGenericViewport
-  ).getDisplaySetPresentation(dataId) as PresentationWithSlab | undefined;
+  const appearance = (
+    viewport as unknown as Types.IViewport
+  ).getDisplaySetAppearance(displaySetId) as AppearanceWithSlab | undefined;
 
-  const { blendMode, slabThickness } = presentation ?? {};
+  const { blendMode, slabThickness } = appearance ?? {};
 
   let mode: SlabIntensityPickMode;
   if (blendMode === Enums.BlendModes.MAXIMUM_INTENSITY_BLEND) {
@@ -96,8 +93,8 @@ export function getSlabIntensityPickContext(
  * the maximum (MIP) or minimum (MinIP) intensity, i.e. the point the
  * projection actually displayed.
  *
- * Works exclusively through the Generic ("next") viewport surface: the slab
- * and blend mode are read from the source display-set presentation and the
+ * Works exclusively through the viewport surface: the slab
+ * and blend mode are read from the source display-set appearance and the
  * volume is sampled directly from the cache (no legacy viewport APIs).
  *
  * On equal intensities the sample closest to the central plane wins, so

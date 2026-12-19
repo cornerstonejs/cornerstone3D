@@ -1,4 +1,5 @@
 import '@kitware/vtk.js/Rendering/Profiles/Volume';
+import { getViewportVolume } from '../utilities/getViewportDimensionGroup';
 
 import { ImageVolume } from '../cache/classes/ImageVolume';
 import cache from '../cache/cache';
@@ -11,6 +12,7 @@ import { deepClone } from '../utilities/deepClone';
 import uuidv4 from '../utilities/uuidv4';
 import VoxelManager from '../utilities/VoxelManager';
 import type {
+  IViewport,
   Point3,
   Metadata,
   EventTypes,
@@ -28,7 +30,13 @@ import {
 } from './imageLoader';
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
 import type { StreamingDynamicImageVolume } from '../cache';
-import { cornerstoneStreamingImageVolumeLoader } from './cornerstoneStreamingImageVolumeLoader';
+import {
+  fallbackLoader,
+  replaceFallbackLoader,
+  resolveVolumeLoader,
+  volumeLoaders,
+  type RegisteredVolumeLoader,
+} from '../internal/volumeLoaderRegistry';
 import VoxelStatistics from '../enums/VoxelStatistics';
 
 interface VolumeLoaderOptions {
@@ -38,6 +46,8 @@ interface VolumeLoaderOptions {
 }
 
 interface DerivedVolumeOptions {
+  /** Use the images of the phase displayed by this viewport. */
+  viewport?: IViewport;
   volumeId?: string;
   targetBuffer?: {
     type: PixelDataTypedArrayString;
@@ -65,11 +75,6 @@ export interface LocalVolumeOptions {
  * This module deals with VolumeLoaders and loading volumes
  */
 
-const volumeLoaders = {};
-
-let unknownVolumeLoader =
-  cornerstoneStreamingImageVolumeLoader as unknown as VolumeLoaderFn;
-
 /**
  * Load a volume using a registered Cornerstone Volume Loader.
  *
@@ -87,21 +92,12 @@ function loadVolumeFromVolumeLoader(
   volumeId: string,
   options?: VolumeLoaderOptions
 ): IVolumeLoadObject {
-  const colonIndex = volumeId.indexOf(':');
-  const scheme = volumeId.substring(0, colonIndex);
-  let loader = volumeLoaders[scheme];
-
-  if (loader === undefined || loader === null) {
-    if (
-      unknownVolumeLoader == null ||
-      typeof unknownVolumeLoader !== 'function'
-    ) {
-      throw new Error(
-        `No volume loader for scheme ${scheme} has been registered`
-      );
-    }
-
-    loader = unknownVolumeLoader;
+  const loader = resolveVolumeLoader(volumeId);
+  if (typeof loader !== 'function') {
+    const scheme = volumeId.substring(0, volumeId.indexOf(':'));
+    throw new Error(
+      `No volume loader for scheme ${scheme} has been registered`
+    );
   }
 
   const volumeLoadObject = loader(volumeId, options);
@@ -201,7 +197,11 @@ export function createAndCacheDerivedVolume(
   referencedVolumeId: string,
   options: DerivedVolumeOptions
 ): IImageVolume {
-  const referencedVolume = cache.getVolume(referencedVolumeId);
+  const source = cache.getVolume(referencedVolumeId);
+  const referencedVolume =
+    source && options.viewport
+      ? getViewportVolume(options.viewport, source)
+      : source;
   if (!referencedVolume) {
     throw new Error(
       `Cannot created derived volume: Referenced volume with id ${referencedVolumeId} does not exist.`
@@ -222,20 +222,6 @@ export function createAndCacheDerivedVolume(
         referencedVolume as StreamingDynamicImageVolume
       ).getCurrentDimensionGroupImageIds()
     : (referencedVolume.imageIds ?? []);
-
-  // Todo: fix later
-  // const byteLength = referencedImageIds.reduce((total, imageId) => {
-  //   const image = cache.getImage(imageId);
-  //   return total + image.sizeInBytes;
-  // }, 0);
-
-  // const isCacheable = cache.isCacheable(byteLength);
-
-  // if (!isCacheable) {
-  //   throw new Error(
-  //     `Cannot created derived volume: Referenced volume with id ${referencedVolumeId} does not exist.`
-  //   );
-  // }
 
   // put the imageIds into the cache synchronously since they are just empty
   // images
@@ -258,7 +244,7 @@ export function createAndCacheDerivedVolume(
     direction,
     referencedVolumeId,
     imageIds: derivedVolumeImageIds,
-    referencedImageIds: referencedVolume.imageIds ?? [],
+    referencedImageIds,
   }) as IImageVolume;
 
   cache.putVolumeSync(volumeId, derivedVolume);
@@ -466,7 +452,7 @@ export function createLocalVolume(
 }
 
 /**
- * Registers an volumeLoader plugin with cornerstone for the specified scheme
+ * Registers a volume loader for the specified scheme.
  *
  * @param scheme - The scheme to use for this volume loader (e.g. 'dicomweb', 'wadouri', 'http')
  * @param volumeLoader - A Cornerstone Volume Loader function
@@ -474,6 +460,16 @@ export function createLocalVolume(
 export function registerVolumeLoader(
   scheme: string,
   volumeLoader: VolumeLoaderFn
+): void;
+/** Keep the full union available to registries using Parameters<>. The
+ * first overload preserves contextual typing for custom loader callbacks. */
+export function registerVolumeLoader(
+  scheme: string,
+  volumeLoader: RegisteredVolumeLoader
+): void;
+export function registerVolumeLoader(
+  scheme: string,
+  volumeLoader: RegisteredVolumeLoader
 ): void {
   volumeLoaders[scheme] = volumeLoader;
 }
@@ -492,16 +488,18 @@ export function getVolumeLoaderSchemes(): string[] {
  */
 export function registerUnknownVolumeLoader(
   volumeLoader: VolumeLoaderFn
-): VolumeLoaderFn | undefined {
-  const oldVolumeLoader = unknownVolumeLoader;
-
-  unknownVolumeLoader = volumeLoader;
-
-  return oldVolumeLoader;
+): RegisteredVolumeLoader | undefined;
+export function registerUnknownVolumeLoader(
+  volumeLoader: RegisteredVolumeLoader
+): RegisteredVolumeLoader | undefined;
+export function registerUnknownVolumeLoader(
+  volumeLoader: RegisteredVolumeLoader
+): RegisteredVolumeLoader | undefined {
+  return replaceFallbackLoader(volumeLoader);
 }
 
 export function getUnknownVolumeLoaderSchema(): string {
-  return unknownVolumeLoader.name;
+  return fallbackLoader.name;
 }
 
 /**

@@ -1,24 +1,13 @@
-import StackViewport from '../StackViewport';
-import VolumeViewport from '../VolumeViewport';
 import ViewportType from '../../enums/ViewportType';
 import ViewportTypes, {
   registerViewportTypesConstant,
 } from '../../enums/ViewportTypes';
 import type { ViewportType as ViewportTypeWire } from '../../types/ViewportTypeRegistry';
-import LegacyVolumeViewport3D from '../VolumeViewport3D';
-import VideoViewport from '../VideoViewport';
-import WSIViewport from '../WSIViewport';
-import LegacyECGViewport from '../ECGViewport';
-import ECGViewport from '../GenericViewport/ECG/ECGViewport';
-import PlanarViewport from '../GenericViewport/Planar/PlanarViewport';
-import PlanarViewportLegacyAdapter from '../GenericViewport/Planar/PlanarViewportLegacyAdapter';
-import NextVideoViewport from '../GenericViewport/Video/VideoViewport';
-import VideoViewportLegacyAdapter from '../GenericViewport/Video/VideoViewportLegacyAdapter';
-import VolumeViewport3D from '../GenericViewport/Volume3D/viewport3D';
-import VolumeViewport3DLegacyAdapter from '../GenericViewport/Volume3D/VolumeViewport3DLegacyAdapter';
-import NextWSIViewport from '../GenericViewport/WSI/WSIViewport';
-import WSIViewportLegacyAdapter from '../GenericViewport/WSI/WSIViewportLegacyAdapter';
-import ECGViewportLegacyAdapter from '../GenericViewport/ECG/ECGViewportLegacyAdapter';
+import ECGViewport from '../Viewports/ECG/ECGViewport';
+import PlanarViewport from '../Viewports/Planar/PlanarViewport';
+import VideoViewport from '../Viewports/Video/VideoViewport';
+import VolumeViewport3D from '../Viewports/Volume3D/viewport3D';
+import WSIViewport from '../Viewports/WSI/WSIViewport';
 import type { ViewportTypeConstants } from '../../types/ViewportTypeRegistry';
 import type {
   ViewportInput,
@@ -27,21 +16,22 @@ import type {
   NormalizedViewportInput,
 } from '../../types/IViewport';
 
+/**
+ * A viewport class that the rendering engine can drive: its viewports have
+ * the public interface and the members that the engine reads and calls
+ * without a check, `canvas` and `getUseCustomRenderingPipeline()`.
+ */
 interface ViewportConstructor {
-  new (
-    viewportInput: ViewportInput
-  ):
-    | IViewport
-    | PlanarViewport
-    | NextVideoViewport
-    | VolumeViewport3D
-    | ECGViewport;
+  new (viewportInput: ViewportInput): IViewport & {
+    readonly canvas: HTMLCanvasElement;
+    getUseCustomRenderingPipeline(): boolean;
+  };
   useCustomRenderingPipeline?: boolean;
 }
 
 type ViewportClassInput = Pick<
   ViewportInput | InternalViewportInput | NormalizedViewportInput,
-  'type' | 'requestedType'
+  'type'
 >;
 
 type ViewportClassResolver = (
@@ -75,6 +65,36 @@ const resolvers: ViewportClassResolver[] = [];
 const registeredViewportTypes = new Set<string>();
 let hasRegisteredCoreViewportTypes = false;
 
+/**
+ * The viewport type strings that Cornerstone3D 6.0 removed, each with the
+ * message that names what an application uses instead. The library
+ * registers no class under them, and the rendering engine throws this
+ * message when it is asked for one of them.
+ */
+const removedViewportTypeMessages: Record<string, string> = {
+  stack:
+    "ViewportType 'stack' was removed in Cornerstone3D 6.0: use ViewportType.PLANAR (a planar viewport shows a stack or a volume)",
+  orthographic:
+    "ViewportType 'orthographic' was removed in Cornerstone3D 6.0: use ViewportType.PLANAR with an orientation in defaultOptions, for example OrientationAxis.AXIAL (a planar viewport shows a stack or a volume)",
+  perspective:
+    "ViewportType 'perspective' was removed in Cornerstone3D 6.0: use ViewportType.VOLUME_3D with parallelProjection: false in defaultOptions",
+  planarNext:
+    "ViewportType 'planarNext' was removed in Cornerstone3D 6.0: use ViewportType.PLANAR ('planar')",
+  volume3dNext:
+    "ViewportType 'volume3dNext' was removed in Cornerstone3D 6.0: use ViewportType.VOLUME_3D ('volume3d')",
+  videoNext:
+    "ViewportType 'videoNext' was removed in Cornerstone3D 6.0: use ViewportType.VIDEO ('video')",
+  wholeSlideNext:
+    "ViewportType 'wholeSlideNext' was removed in Cornerstone3D 6.0: use ViewportType.WHOLE_SLIDE ('wholeSlide')",
+  ecgNext:
+    "ViewportType 'ecgNext' was removed in Cornerstone3D 6.0: use ViewportType.ECG ('ecg')",
+};
+
+/**
+ * Registers the viewport types of the library: the five viewports under
+ * their plain strings (`'planar'`, `'volume3d'`, `'video'`, `'wholeSlide'`,
+ * `'ecg'`).
+ */
 function registerCoreViewportTypes() {
   if (hasRegisteredCoreViewportTypes) {
     return;
@@ -82,78 +102,24 @@ function registerCoreViewportTypes() {
   hasRegisteredCoreViewportTypes = true;
 
   registerViewportType({
-    type: ViewportType.ORTHOGRAPHIC,
-    ViewportClass: VolumeViewport,
-  });
-  registerViewportType({
-    type: ViewportType.PERSPECTIVE,
-    ViewportClass: VolumeViewport,
-  });
-  registerViewportType({
-    type: ViewportType.STACK,
-    ViewportClass: StackViewport,
+    type: ViewportType.PLANAR,
+    ViewportClass: PlanarViewport,
   });
   registerViewportType({
     type: ViewportType.VOLUME_3D,
-    ViewportClass: LegacyVolumeViewport3D,
-  });
-  registerViewportType({
-    type: ViewportType.WHOLE_SLIDE,
-    ViewportClass: WSIViewport,
-  });
-  registerViewportType({
-    type: ViewportType.ECG,
-    ViewportClass: LegacyECGViewport,
+    ViewportClass: VolumeViewport3D,
   });
   registerViewportType({
     type: ViewportType.VIDEO,
     ViewportClass: VideoViewport,
   });
-
-  // next viewports below
   registerViewportType({
-    type: ViewportType.VOLUME_3D_NEXT,
-    ViewportClass: VolumeViewport3D,
-    resolveClass: ({ type, requestedType }) =>
-      type === ViewportType.VOLUME_3D_NEXT &&
-      requestedType === ViewportType.VOLUME_3D
-        ? (VolumeViewport3DLegacyAdapter as unknown as ViewportConstructor)
-        : undefined,
+    type: ViewportType.WHOLE_SLIDE,
+    ViewportClass: WSIViewport as unknown as ViewportConstructor,
   });
   registerViewportType({
-    type: ViewportType.PLANAR_NEXT,
-    ViewportClass: PlanarViewport,
-    resolveClass: ({ type, requestedType }) =>
-      type === ViewportType.PLANAR_NEXT &&
-      (requestedType === ViewportType.STACK ||
-        requestedType === ViewportType.ORTHOGRAPHIC)
-        ? (PlanarViewportLegacyAdapter as unknown as ViewportConstructor)
-        : undefined,
-  });
-  registerViewportType({
-    type: ViewportType.VIDEO_NEXT,
-    ViewportClass: NextVideoViewport,
-    resolveClass: ({ type, requestedType }) =>
-      type === ViewportType.VIDEO_NEXT && requestedType === ViewportType.VIDEO
-        ? (VideoViewportLegacyAdapter as unknown as ViewportConstructor)
-        : undefined,
-  });
-  registerViewportType({
-    type: ViewportType.ECG_NEXT,
+    type: ViewportType.ECG,
     ViewportClass: ECGViewport,
-    resolveClass: ({ type, requestedType }) =>
-      type === ViewportType.ECG_NEXT && requestedType === ViewportType.ECG
-        ? (ECGViewportLegacyAdapter as unknown as ViewportConstructor)
-        : undefined,
-  });
-  registerViewportType({
-    type: ViewportType.WHOLE_SLIDE_NEXT,
-    ViewportClass: NextWSIViewport as unknown as ViewportConstructor,
-    resolveClass: ({ type, requestedType }) =>
-      type === ViewportType.WHOLE_SLIDE_NEXT &&
-      requestedType === ViewportType.WHOLE_SLIDE
-        ? (WSIViewportLegacyAdapter as unknown as ViewportConstructor)
-        : undefined,
   });
 }
 
@@ -198,6 +164,24 @@ export function isRegisteredViewportType(type: string): boolean {
   return registeredViewportTypes.has(type);
 }
 
+/**
+ * Throws the message of a viewport type string that Cornerstone3D 6.0
+ * removed (`'stack'`, `'orthographic'`, `'perspective'`, and the 5.x
+ * strings `'planarNext'`, `'volume3dNext'`, `'videoNext'`,
+ * `'wholeSlideNext'`, `'ecgNext'`), which names the type to use instead. A string that an application registered itself is
+ * not removed. Any other string passes.
+ */
+export function throwIfRemovedViewportType(type: string): void {
+  registerCoreViewportTypes();
+
+  if (
+    !registeredViewportTypes.has(type) &&
+    Object.prototype.hasOwnProperty.call(removedViewportTypeMessages, type)
+  ) {
+    throw new Error(removedViewportTypeMessages[type]);
+  }
+}
+
 export default viewportTypeToViewportClass;
 
 export function getViewportClassForInput(
@@ -214,6 +198,7 @@ export function getViewportClassForInput(
 
   const viewportClass = viewportConstructors.get(input.type);
   if (!viewportClass) {
+    throwIfRemovedViewportType(input.type);
     throw new Error(`Unknown viewport type: ${input.type}`);
   }
 

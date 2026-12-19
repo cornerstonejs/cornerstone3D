@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "17",
+        "rule": "getCurrentMode: getCurrentMode() is internal in 6.0: the library decides whether a pane draws the images or their volume, and the picture is the same; delete a test that chose a path by it, read viewport.getRenderPlan() where the application shows how a pane draws, viewport.type for the family of a viewport and viewport.getDisplaySets() for what it shows"
+      },
+      "count": 1
+    }
+  ]
+}

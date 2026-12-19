@@ -5,7 +5,7 @@ import type * as ToolsTypes from '../../../types';
 export type MapOptions = {
   segmentIndices?: number[];
   segmentationId?: string;
-  viewport?: Types.IStackViewport | Types.IVolumeViewport;
+  viewport?: Types.IViewport;
 };
 
 export type AnnotationInfo = {
@@ -14,8 +14,7 @@ export type AnnotationInfo = {
   annotationUID: string;
   referencedImageId: string;
   holesPolyline: Types.Point3[][];
-  holesUIDs: string[];
-  holesClosed: boolean[];
+  holeIds: string[];
 };
 
 export function getAnnotationMapFromSegmentation(
@@ -28,54 +27,25 @@ export function getAnnotationMapFromSegmentation(
     ? options.segmentIndices
     : Array.from(annotationMap.keys());
 
-  const annotationUIDsInSegmentMap = new Map<number, unknown>();
+  const annotationUIDsInSegmentMap = new Map<number, AnnotationInfo[]>();
   segmentIndices.forEach((index) => {
     const annotationUIDsInSegment = annotationMap.get(index);
 
-    // Todo: there is a bug right now where the annotationUIDsInSegment has both
-    // children and parent annotations, so we need to filter out the parent
-    // annotations only
-
-    let uids = Array.from(annotationUIDsInSegment);
-
-    uids = uids.filter(
-      (uid) =>
-        !(getAnnotation(uid) as ToolsTypes.Annotation).parentAnnotationUID
-    );
-
-    const annotations = uids.map((uid) => {
-      const annotation = getAnnotation(uid) as ToolsTypes.ContourAnnotation;
-      const hasChildAnnotations = annotation.childAnnotationUIDs?.length;
-      const childPolylinesInformation =
-        hasChildAnnotations &&
-        annotation.childAnnotationUIDs.map((childUID) => {
-          const childAnnotation = getAnnotation(
-            childUID
-          ) as ToolsTypes.ContourAnnotation;
-          return {
-            polyline: childAnnotation.data.contour.polyline,
-            isClosed: childAnnotation.data.contour.closed,
-          };
-        });
-      const holesClosed =
-        hasChildAnnotations &&
-        childPolylinesInformation.map((childInfo) => childInfo.isClosed);
-
-      const childPolylines =
-        hasChildAnnotations &&
-        childPolylinesInformation.map((childInfo) => childInfo.polyline);
-
-      return {
-        polyline: annotation.data.contour.polyline,
-        isClosed: annotation.data.contour.closed,
-        annotationUID: annotation.annotationUID,
+    const annotations: AnnotationInfo[] = [];
+    for (const uid of annotationUIDsInSegment ?? []) {
+      const annotation = getAnnotation(uid);
+      const contour = annotation?.data.contour;
+      if (!contour) continue;
+      const holes = contour.holes ?? [];
+      annotations.push({
+        polyline: contour.polyline,
+        isClosed: contour.closed,
+        annotationUID: uid,
         referencedImageId: annotation.metadata.referencedImageId,
-        holesPolyline: childPolylines,
-        holesUIDs: annotation.childAnnotationUIDs,
-        holesClosed,
-      };
-    });
-
+        holesPolyline: holes.map((h) => h.polyline),
+        holeIds: holes.map((h) => h.holeId),
+      });
+    }
     annotationUIDsInSegmentMap.set(index, annotations);
   });
 

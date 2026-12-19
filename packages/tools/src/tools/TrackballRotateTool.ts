@@ -1,12 +1,13 @@
+import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 import { Events } from '../enums';
 import {
+  Enums,
   eventTarget,
   getEnabledElement,
   getEnabledElementByIds,
-  utilities as csUtils,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import { mat4, vec3 } from 'gl-matrix';
 import type { EventTypes, PublicToolProps, ToolProps } from '../types';
 import { BaseTool } from './base';
@@ -16,10 +17,17 @@ import setViewportCamera, {
   resetViewportCamera,
 } from '../utilities/setViewportCamera';
 import {
-  applyViewportPresentation,
-  getViewportPresentation,
-} from '../utilities/viewportPresentation';
-import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
+  applyViewportFraming,
+  getViewportFraming,
+} from '../utilities/viewportFraming';
+
+/**
+ * The reset of the resize of an element. A legacy `resetCamera()` kept the
+ * orientation that the tool had turned to, and so does a 3D viewport. The
+ * reset of a planar viewport goes back to the first orientation unless it
+ * is told to keep it.
+ */
+const KEEP_ORIENTATION = { resetOrientation: false };
 
 class TrackballRotateTool extends BaseTool {
   static toolName;
@@ -35,8 +43,7 @@ class TrackballRotateTool extends BaseTool {
       supportedInteractionTypes: ['Mouse', 'Touch'],
       configuration: {
         rotateIncrementDegrees: 2,
-        // Applied under fixedSampleDistance policy; ignored under targetFps.
-        rotateSampleDistanceFactor: 2,
+        rotateSampleDistanceFactor: 2, // Factor to increase sample distance (lower resolution) when rotating
       },
     }
   ) {
@@ -46,14 +53,13 @@ class TrackballRotateTool extends BaseTool {
   }
 
   preMouseDownCallback = (evt: EventTypes.InteractionEventType) => {
-    const { element } = evt.detail;
-    // Viewport policy owns interactive LOD; tool may supply fixed multiplier.
-    // lossyDownsampling.interactive is honored inside beginVolume3DInteraction.
-    armVolume3DInteraction(element, {
+    armVolume3DInteraction(evt.detail.element, {
       sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
     });
     return true;
   };
+
+  preTouchStartCallback = this.preMouseDownCallback;
 
   _getViewportsInfo = () => {
     const viewports = getToolGroup(this.toolGroupId).viewportsInfo;
@@ -86,11 +92,11 @@ class TrackballRotateTool extends BaseTool {
             }
             const { viewport } = element;
 
-            const viewPresentation = getViewportPresentation(viewport);
+            const viewFraming = getViewportFraming(viewport);
 
-            resetViewportCamera(viewport);
+            resetViewportCamera(viewport, KEEP_ORIENTATION);
 
-            applyViewportPresentation(viewport, viewPresentation);
+            applyViewportFraming(viewport, viewFraming);
             viewport.render();
           });
 
@@ -101,6 +107,13 @@ class TrackballRotateTool extends BaseTool {
     };
 
     subscribeToElementResize();
+
+    if (this._viewportAddedListener) {
+      eventTarget.removeEventListener(
+        Events.TOOLGROUP_VIEWPORT_ADDED,
+        this._viewportAddedListener
+      );
+    }
 
     this._viewportAddedListener = (evt) => {
       if (evt.detail.toolGroupId === this.toolGroupId) {
@@ -131,6 +144,12 @@ class TrackballRotateTool extends BaseTool {
   };
 
   rotateCamera = (viewport, centerWorld, axis, angle) => {
+    if (viewport.type === Enums.ViewportType.PLANAR) {
+      this._rotatePlanarView(viewport, centerWorld, axis, angle);
+
+      return;
+    }
+
     const vtkCamera = viewport.getVtkActiveCamera();
     const viewUp = vtkCamera.getViewUp();
     const focalPoint = vtkCamera.getFocalPoint();
@@ -161,6 +180,72 @@ class TrackballRotateTool extends BaseTool {
       focalPoint: newFocalPoint,
     });
   };
+
+  /**
+   * Turns the view of a planar viewport by an angle about an axis through a
+   * world point, as the camera of a legacy volume viewport turned about its
+   * focal point. The orientation of the view state turns, the cut goes
+   * through the point, the point stays at the centre of the canvas, and the
+   * size of the picture stays: a fit to the new cut would change it. A
+   * viewport that draws its images moves to the volume of those images for
+   * the turn (`ensureVolume`) and shows it once the volume is mounted.
+   * Nothing changes on a viewport that cannot show the turned view
+   * (`canRenderOrientation`): its images form no regular grid.
+   */
+  private _rotatePlanarView(
+    viewport: PlanarViewport,
+    centerWorld: Types.Point3,
+    axis: Types.Point3,
+    angle: number
+  ): void {
+    const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
+
+    if (!viewPlaneNormal) {
+      return;
+    }
+
+    const rotation = mat4.fromRotation(mat4.create(), angle, axis);
+    const orientation = {
+      viewPlaneNormal: vec3.transformMat4(
+        vec3.create(),
+        viewPlaneNormal,
+        rotation
+      ) as Types.Point3,
+      viewUp: vec3.transformMat4(
+        vec3.create(),
+        viewUp,
+        rotation
+      ) as Types.Point3,
+    };
+
+    if (!viewport.canRenderOrientation(orientation)) {
+      return;
+    }
+
+    const parallelScale = viewport.getResolvedView()?.toICamera().parallelScale;
+
+    viewport.setViewState({
+      orientation,
+      slice: { kind: 'volumePoint', sliceWorldPoint: centerWorld },
+      anchorWorld: centerWorld,
+      anchorCanvas: [0.5, 0.5],
+    });
+
+    const fittedParallelScale = viewport
+      .getResolvedView()
+      ?.toICamera().parallelScale;
+
+    if (
+      parallelScale &&
+      fittedParallelScale &&
+      fittedParallelScale !== parallelScale
+    ) {
+      const [scaleX, scaleY] = viewport.getScale();
+      const fitRatio = fittedParallelScale / parallelScale;
+
+      viewport.setScale([scaleX * fitRatio, scaleY * fitRatio]);
+    }
+  }
 
   _dragCallback(evt: EventTypes.InteractionEventType): void {
     const { element, currentPoints, lastPoints } = evt.detail;
