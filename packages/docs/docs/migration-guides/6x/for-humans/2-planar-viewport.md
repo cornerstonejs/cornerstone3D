@@ -152,6 +152,10 @@ warning.
 When WebGL is missing or lost, planar views keep drawing on a 2D canvas (see
 [Rendering fallbacks](#rendering-fallbacks)).
 
+Memory still limits the size of a series: a CT of 2,464 slices of 512 × 512,
+about 1.3 GB of decoded images, does not open in Safari on the iPhone we
+tested, because the browser stops the tab at its memory limit.
+
 Mobile rendering is checked at three levels:
 
 - **Browser emulation, on every pull request that touches rendering:**
