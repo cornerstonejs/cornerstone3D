@@ -58,6 +58,30 @@ const tutorialRedirects = ['basic-stack', 'basic-volume']
 // target for good and the address can point elsewhere later.
 const shortRedirects = '/check /live-examples/renderingCheck.html 302';
 
+// The device check is a live example served at /debug by a rewrite, so the
+// address stays. Its page loads its scripts by relative paths, which from
+// /debug would point at the site root, so the page gets a base address.
+const debugPage = 'live-examples/debug.html';
+const debugRewrite = `/debug /${debugPage} 200`;
+
+function addBaseToDebugPage() {
+  const file = path.join(buildDir, debugPage);
+
+  if (!fs.existsSync(file)) {
+    console.warn(`${debugPage} is missing: /debug will not load.`);
+    return;
+  }
+
+  const html = fs.readFileSync(file, 'utf8');
+
+  if (!html.includes('<base ')) {
+    fs.writeFileSync(
+      file,
+      html.replace('<head>', '<head>\n    <base href="/live-examples/" />')
+    );
+  }
+}
+
 const redirectsContent = `# Netlify redirects
 # Migration guide links
 ${migrationRedirects}
@@ -67,6 +91,8 @@ ${tutorialRedirects}
 ${exampleRedirects}
 # Short addresses
 ${shortRedirects}
+# The device check
+${debugRewrite}
 # SPA rules for our docs
 /coverage    /coverage/index.html    200
 /coverage/*  /coverage/:splat  200
@@ -83,5 +109,6 @@ if (!fs.existsSync(buildDir)) {
 
 // Write the _redirects file
 fs.writeFileSync(redirectsPath, redirectsContent);
+addBaseToDebugPage();
 
 console.log('_redirects file generated successfully in', redirectsPath);
