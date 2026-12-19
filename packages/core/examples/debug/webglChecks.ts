@@ -11,17 +11,81 @@ import { errorText, yesNo } from './util';
 const SOFTWARE_RENDERER =
   /swiftshader|llvmpipe|softpipe|software|microsoft basic render/i;
 
-type Names = { vendor?: string; renderer?: string; unmasked?: string };
+type Names = {
+  vendor?: string;
+  renderer?: string;
+  unmasked?: string;
+  unmaskedVendor?: string;
+  unmaskedRenderer?: string;
+};
 
 function gpuNames(gl: Gl | WebGLRenderingContext): Names {
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  const unmaskedRenderer = debug
+    ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))
+    : undefined;
+  const unmaskedVendor = debug
+    ? String(gl.getParameter(debug.UNMASKED_VENDOR_WEBGL))
+    : undefined;
 
   return {
     vendor: gl.getParameter(gl.VENDOR),
     renderer: gl.getParameter(gl.RENDERER),
-    unmasked: debug
-      ? `${gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)} (${gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)})`
-      : undefined,
+    unmasked: debug ? `${unmaskedRenderer} (${unmaskedVendor})` : undefined,
+    unmaskedVendor,
+    unmaskedRenderer,
+  };
+}
+
+/** The graphics APIs ANGLE draws with, as its renderer string names them. */
+const ANGLE_BACKENDS: Array<[RegExp, string]> = [
+  [/vulkan/i, 'Vulkan'],
+  [/metal/i, 'Metal'],
+  [/direct3d11|d3d11/i, 'Direct3D 11'],
+  [/direct3d9|d3d9/i, 'Direct3D 9'],
+  [/opengl es/i, 'OpenGL ES'],
+  [/opengl/i, 'OpenGL'],
+];
+
+/**
+ * The parts of an ANGLE renderer string, `ANGLE (vendor, device, backend)`:
+ * which GPU, and which graphics API of the system ANGLE draws with. A
+ * renderer that is not ANGLE (Safari names only "Apple GPU") gives nothing.
+ */
+export function angleParts(renderer?: string) {
+  const match = /^ANGLE \((.*)\)(.*)$/.exec(renderer ?? '');
+
+  if (!match) {
+    return undefined;
+  }
+
+  // Commas inside brackets belong to a part: "Vulkan 1.3 (Adreno (TM) 740)".
+  const parts: string[] = [];
+  let depth = 0;
+  let part = '';
+
+  for (const char of match[1]) {
+    depth += char === '(' ? 1 : char === ')' ? -1 : 0;
+
+    if (char === ',' && depth === 0) {
+      parts.push(part.trim());
+      part = '';
+    } else {
+      part += char;
+    }
+  }
+
+  parts.push(part.trim());
+
+  const backend =
+    ANGLE_BACKENDS.find(([pattern]) => pattern.test(renderer ?? ''))?.[1] ??
+    'not named';
+
+  return {
+    vendor: parts[0],
+    device: parts.length > 2 ? parts[1] : parts[0],
+    backend,
+    backendText: `${parts.slice(2).join(', ')}${match[2]}`.trim() || backend,
   };
 }
 
@@ -83,18 +147,30 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
     `${names.unmasked ?? ''} ${names.renderer ?? ''}`
   );
 
+  const angle = angleParts(names.unmaskedRenderer ?? names.renderer);
+  const version = String(gl.getParameter(gl.VERSION));
+  const glsl = String(gl.getParameter(gl.SHADING_LANGUAGE_VERSION));
+
   rows.push(
-    { name: 'WebGL2', ok: true, value: gl.getParameter(gl.VERSION) },
-    {
-      name: 'Shading language',
-      value: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
-    },
+    { name: 'WebGL2', ok: true, value: version },
+    { name: 'Shading language', value: glsl },
     { name: 'Vendor', value: names.vendor },
     { name: 'Renderer', value: names.renderer },
     {
-      name: 'GPU (unmasked)',
-      ok: !!names.unmasked,
-      value: names.unmasked ?? 'hidden',
+      name: 'Unmasked vendor',
+      ok: !!names.unmaskedVendor,
+      value: names.unmaskedVendor ?? 'hidden',
+    },
+    {
+      name: 'Unmasked renderer',
+      ok: !!names.unmaskedRenderer,
+      value: names.unmaskedRenderer ?? 'hidden',
+    },
+    {
+      name: 'ANGLE backend',
+      value: angle
+        ? `${angle.backend} (${angle.backendText}); GPU ${angle.device} by ${angle.vendor}`
+        : 'not ANGLE, or not named',
     },
     {
       name: 'Software rasterizer',
@@ -162,7 +238,30 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
     wideColour = 'no';
   }
 
-  rows.push({ name: 'Display P3 buffer', value: wideColour });
+  const colourSpaces = gl as Gl & {
+    drawingBufferColorSpace?: string;
+    unpackColorSpace?: string;
+    drawingBufferFormat?: number;
+  };
+
+  rows.push(
+    { name: 'Display P3 buffer', value: wideColour },
+    {
+      name: 'Drawing buffer colour space',
+      value: colourSpaces.drawingBufferColorSpace ?? 'not given',
+    },
+    {
+      name: 'Unpack colour space',
+      value: colourSpaces.unpackColorSpace ?? 'not given',
+    },
+    {
+      name: 'Drawing buffer format',
+      value:
+        colourSpaces.drawingBufferFormat === undefined
+          ? 'not given'
+          : `0x${colourSpaces.drawingBufferFormat.toString(16)}`,
+    }
+  );
 
   let webgl1 = 'no';
 
@@ -193,8 +292,14 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
     warnings,
     facts: {
       webgl2: true,
+      vendor: names.vendor,
       renderer: names.renderer,
       unmasked: names.unmasked,
+      unmaskedVendor: names.unmaskedVendor,
+      unmaskedRenderer: names.unmaskedRenderer,
+      angle,
+      version,
+      glsl,
       software,
     },
   };

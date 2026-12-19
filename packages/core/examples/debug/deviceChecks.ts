@@ -7,6 +7,7 @@
 import { describeBrowser } from '../renderingCheck/deviceInfo';
 import type { CheckOutcome, Row, Table } from './types';
 import {
+  code,
   errorText,
   firstMatch,
   matches,
@@ -17,8 +18,16 @@ import {
 } from './util';
 import { WASM_FEATURES, hasWasmFeature } from './wasmFeatures';
 
+type Battery = {
+  level: number;
+  charging: boolean;
+  chargingTime: number;
+  dischargingTime: number;
+};
+
 type NavigatorExtras = Navigator & {
   deviceMemory?: number;
+  getBattery?: () => Promise<Battery>;
   connection?: {
     type?: string;
     effectiveType?: string;
@@ -54,11 +63,47 @@ type GpuAdapter = {
 
 const nav = () => navigator as NavigatorExtras;
 
+/** Brands as `Chromium 159.0.8154.109`, without the made-up "Not A Brand". */
+function brandWords(brands?: Array<{ brand: string; version: string }>) {
+  return (brands ?? [])
+    .filter(({ brand }) => !/not.?a.?brand/i.test(brand))
+    .map(({ brand, version }) => `${brand} ${version}`)
+    .join(', ');
+}
+
+/** The battery as the browser gives it without a prompt (Chromium only). */
+async function batteryWords(): Promise<string | undefined> {
+  const battery = await settle(nav().getBattery?.(), 1000);
+
+  if (!battery) {
+    return undefined;
+  }
+
+  const time = (seconds: number) =>
+    Number.isFinite(seconds) && seconds > 0
+      ? `${Math.round(seconds / 60)} min`
+      : undefined;
+  const until = battery.charging
+    ? time(battery.chargingTime) && `full in ${time(battery.chargingTime)}`
+    : time(battery.dischargingTime) &&
+      `empty in ${time(battery.dischargingTime)}`;
+
+  return [
+    `${Math.round(battery.level * 100)}%`,
+    battery.charging ? 'charging' : 'not charging',
+    until,
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /** The browser, the system and the device as the browser names them. */
 export async function checkBrowser(): Promise<CheckOutcome> {
   const navigatorExtras = nav();
+  const data = navigatorExtras.userAgentData;
+  // Every high-entropy hint: the browser answers without a prompt.
   const hints = await settle(
-    navigatorExtras.userAgentData?.getHighEntropyValues?.([
+    data?.getHighEntropyValues?.([
       'architecture',
       'bitness',
       'model',
@@ -69,33 +114,35 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     ]),
     2000
   );
-  const brands = (
-    (hints?.fullVersionList as typeof navigatorExtras.userAgentData.brands) ??
-    navigatorExtras.userAgentData?.brands ??
-    []
-  )
-    .filter(({ brand }) => !/not.?a.?brand/i.test(brand))
-    .map(({ brand, version }) => `${brand} ${version}`)
-    .join(', ');
+  const fullVersions = brandWords(
+    hints?.fullVersionList as Array<{ brand: string; version: string }>
+  );
+  const heapLimit = (
+    performance as Performance & { memory?: { jsHeapSizeLimit: number } }
+  ).memory?.jsHeapSizeLimit;
+  const battery = await batteryWords();
+  const formFactors = Array.isArray(hints?.formFactors)
+    ? (hints.formFactors as string[]).join(', ') || 'none'
+    : undefined;
   const rows: Row[] = [
     { name: 'Browser', value: describeBrowser(navigator.userAgent) },
-    { name: 'User agent', value: navigator.userAgent },
+    { name: 'User agent', value: code(navigator.userAgent) },
     {
       name: 'Client hints',
-      ok: !!navigatorExtras.userAgentData,
-      value: navigatorExtras.userAgentData ? 'available' : 'not supported',
+      ok: !!data,
+      value: data ? 'available' : 'not supported',
     },
   ];
 
-  if (navigatorExtras.userAgentData) {
+  if (data) {
     rows.push(
-      { name: 'Brands', value: brands || 'none' },
-      { name: 'Mobile', value: yesNo(navigatorExtras.userAgentData.mobile) },
+      { name: 'Brands', value: brandWords(data.brands) || 'none' },
+      { name: 'Full version list', value: fullVersions || 'not given' },
+      { name: 'Mobile', value: yesNo(data.mobile) },
+      { name: 'Platform', value: data.platform || 'unknown' },
       {
-        name: 'Platform',
-        value:
-          `${navigatorExtras.userAgentData.platform ?? ''} ${hints?.platformVersion ?? ''}`.trim() ||
-          'unknown',
+        name: 'Platform version',
+        value: (hints?.platformVersion as string) || 'not given',
       },
       {
         name: 'Model',
@@ -103,20 +150,19 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       },
       {
         name: 'Architecture',
-        value:
-          `${hints?.architecture ?? ''} ${hints?.bitness ? `${hints.bitness}-bit` : ''}`.trim() ||
-          'unknown',
+        value: (hints?.architecture as string) || 'not given',
       },
       {
-        name: 'Form factors',
-        value: Array.isArray(hints?.formFactors)
-          ? (hints.formFactors as string[]).join(', ') || 'none'
-          : 'unknown',
-      }
+        name: 'Bitness',
+        value: hints?.bitness ? `${hints.bitness}-bit` : 'not given',
+      },
+      { name: 'WoW64', value: yesNo(hints?.wow64) },
+      { name: 'Form factors', value: formFactors ?? 'not given' }
     );
   }
 
   rows.push(
+    { name: 'Legacy platform string', value: navigator.platform || 'empty' },
     { name: 'CPU cores', value: navigator.hardwareConcurrency ?? 'unknown' },
     {
       name: 'Device memory',
@@ -124,6 +170,11 @@ export async function checkBrowser(): Promise<CheckOutcome> {
         ? `${navigatorExtras.deviceMemory} GB (browser rounded)`
         : 'not reported',
     },
+    {
+      name: 'JS heap limit',
+      value: heapLimit ? megabytes(heapLimit) : 'not reported',
+    },
+    { name: 'Battery', value: battery ?? 'not reported' },
     { name: 'Automated browser', value: yesNo(navigator.webdriver) }
   );
 
@@ -141,11 +192,19 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     facts: {
       userAgent: navigator.userAgent,
       model: hints?.model,
-      platform: navigatorExtras.userAgentData?.platform,
+      platform: data?.platform,
       platformVersion: hints?.platformVersion,
-      mobile: navigatorExtras.userAgentData?.mobile,
+      mobile: data?.mobile,
+      fullVersions: fullVersions || brandWords(data?.brands),
+      architecture: hints?.architecture,
+      bitness: hints?.bitness,
+      wow64: hints?.wow64,
+      formFactors,
+      legacyPlatform: navigator.platform,
       cores: navigator.hardwareConcurrency,
       deviceMemoryGB: navigatorExtras.deviceMemory,
+      heapLimitBytes: heapLimit,
+      battery,
     },
   };
 }
@@ -211,11 +270,15 @@ export async function checkScreen(): Promise<CheckOutcome> {
 
   return {
     status: 'passed',
-    summary: `${screen.width}x${screen.height} @${devicePixelRatio}x, ${gamut ?? 'unknown gamut'}, ${navigator.maxTouchPoints ?? 0} touch`,
+    summary: `${screen.width}x${screen.height} at ${devicePixelRatio}x, ${gamut ?? 'unknown gamut'}, ${navigator.maxTouchPoints ?? 0} touch`,
     rows,
     facts: {
       screen: `${screen.width}x${screen.height}`,
+      window: `${innerWidth}x${innerHeight}`,
       devicePixelRatio,
+      gamut,
+      hdr: matches('(dynamic-range: high)'),
+      colorDepth: screen.colorDepth,
       touchPoints: navigator.maxTouchPoints ?? 0,
     },
   };
@@ -272,9 +335,13 @@ export async function checkNetworkAndStorage(): Promise<CheckOutcome> {
       : `quota ${megabytes(estimate?.quota)}`,
     rows,
     facts: {
+      type: connection?.type,
       effectiveType: connection?.effectiveType,
+      downlink: connection?.downlink,
+      rtt: connection?.rtt,
       saveData: connection?.saveData,
       quotaBytes: estimate?.quota,
+      usageBytes: estimate?.usage,
     },
   };
 }
@@ -924,10 +991,32 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
     [info.vendor, info.architecture, info.device, info.description]
       .filter(Boolean)
       .join(' ') || 'unnamed adapter';
+  const given = (value: unknown) =>
+    value === undefined || value === '' ? 'not given' : String(value);
+  // The limits that size what a viewer can hold, of all the adapter gives.
+  const mainLimits = [
+    'maxTextureDimension2D',
+    'maxTextureDimension3D',
+    'maxBufferSize',
+    'maxStorageBufferBindingSize',
+    'maxComputeWorkgroupStorageSize',
+    'maxComputeInvocationsPerWorkgroup',
+    'maxBindGroups',
+  ];
   const rows: Row[] = [
     { name: 'WebGPU', ok: true, value: 'available' },
-    { name: 'Adapter', value: name },
+    { name: 'Vendor', value: given(info.vendor) },
+    { name: 'Architecture', value: given(info.architecture) },
+    { name: 'Adapter device', value: given(info.device) },
+    { name: 'Description', value: given(info.description) },
     { name: 'Software adapter', value: yesNo(fallback) },
+    {
+      name: 'Subgroup sizes',
+      value:
+        info.subgroupMinSize !== undefined
+          ? `${info.subgroupMinSize} to ${info.subgroupMaxSize}`
+          : 'not given',
+    },
     { name: 'Device', ok: device === 'created', value: device },
     {
       name: 'Canvas format',
@@ -939,6 +1028,10 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
         ? [...gpu.wgslLanguageFeatures].sort().join(', ') || 'none'
         : 'unknown',
     },
+    ...mainLimits.map((key) => ({
+      name: key,
+      value: given(adapter.limits[key]),
+    })),
   ];
   const tables: Table[] = [
     {
@@ -960,6 +1053,13 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
     summary: `${name}; ${features.length} features; device ${device}`,
     rows,
     tables,
-    facts: { adapter: name, fallback },
+    facts: {
+      adapter: name,
+      vendor: info.vendor,
+      architecture: info.architecture,
+      device: info.device,
+      description: info.description,
+      fallback,
+    },
   };
 }

@@ -110,3 +110,25 @@ export function isPhoneLike(): boolean {
     (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))
   );
 }
+
+/** A value in a code span: it shows as typed and never turns into a link. */
+export function code(value: unknown): string {
+  const text = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    // A tag would read as HTML in a checker; the sign looks the same.
+    .replace(/</g, '‹');
+
+  if (!text) {
+    return '';
+  }
+
+  const longest = Math.max(
+    0,
+    ...(text.match(/`+/g) ?? []).map((run) => run.length)
+  );
+  const fence = '`'.repeat(longest + 1);
+  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
