@@ -77,6 +77,8 @@ export type Check = {
   timeoutMs: number;
   /** Runs only when the heavy tests are ticked. */
   heavy?: boolean;
+  /** Neither run nor listed on a phone. */
+  notOnPhones?: boolean;
   /** Runs even when the time is up, as the last word of the report. */
   always?: boolean;
   run: (context: CheckContext) => Promise<CheckOutcome>;
@@ -85,6 +87,8 @@ export type Check = {
 export type RunOptions = {
   /** The heavy tests (the full-body CT of 1,232 slices) were ticked. */
   heavy: boolean;
+  /** The device is a phone: the checks marked `notOnPhones` are left out. */
+  phone: boolean;
 };
 
 export type RunRecord = {

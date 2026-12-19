@@ -18,6 +18,7 @@ button.dbg-start { display: block; width: 100%; max-width: 640px; font-size: 18p
 .dbg-resume { font-size: 14px; color: #6b4e00; background: #fff6d6; border-radius: 5px; padding: 6px 10px; }
 .dbg-list { width: 100%; border-collapse: collapse; font-size: 14px; }
 .dbg-list th, .dbg-list td { text-align: left; vertical-align: top; padding: 5px 6px; border-bottom: 1px solid #e3e7eb; }
+.dbg-list tr[hidden] { display: none; }
 .dbg-list tr.dbg-group th { background: #f3f5f7; font-size: 13px; text-transform: uppercase; letter-spacing: 0.03em; color: #46505a; }
 .dbg-list td.dbg-value { font-size: 13px; color: #33393f; overflow-wrap: anywhere; }
 .dbg-list td.dbg-time { font-size: 12px; color: #6b747d; white-space: nowrap; text-align: right; }

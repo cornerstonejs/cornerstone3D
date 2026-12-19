@@ -239,21 +239,29 @@ export async function collectDeviceInfo(): Promise<DeviceInfo> {
 }
 
 /**
+ * True on a phone: Chromium says the device is mobile, or a touch screen is
+ * under 600 CSS px on its short side. A tablet is not a phone.
+ */
+export function isPhone(): boolean {
+  const nav = navigator as NavigatorExtras;
+  const smallTouchScreen =
+    navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 600;
+
+  return nav.userAgentData?.mobile === true || smallTouchScreen;
+}
+
+/**
  * True on a phone, or on a connection that asks to save data: the heavy
  * scenarios start unticked there.
  */
 export function prefersLightRun(): boolean {
   const nav = navigator as NavigatorExtras;
-  const smallTouchScreen =
-    navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) < 600;
   const slowOrMetered =
     nav.connection?.saveData === true ||
     ['slow-2g', '2g', '3g'].includes(nav.connection?.effectiveType ?? '') ||
     nav.connection?.type === 'cellular';
 
-  return (
-    nav.userAgentData?.mobile === true || smallTouchScreen || slowOrMetered
-  );
+  return isPhone() || slowOrMetered;
 }
 
 /** A one-line name of the device for the report summary. */

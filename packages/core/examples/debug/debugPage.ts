@@ -7,7 +7,11 @@
  * the next one.
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
-import { collectDeviceInfo, deviceTag } from '../renderingCheck/deviceInfo';
+import {
+  collectDeviceInfo,
+  deviceTag,
+  isPhone,
+} from '../renderingCheck/deviceInfo';
 import { clearPictures } from '../renderingCheck/pictures';
 import { clearRun, newRunId } from '../renderingCheck/protocol';
 import { buildReport, reportZip, saveFile } from '../renderingCheck/report';
@@ -17,6 +21,7 @@ import {
   GROUPS,
   HEAVY_BUDGET_MS,
   checkById,
+  checksOf,
 } from './checks';
 import { setCpuAsked, setScenarioRunId } from './cornerstoneChecks';
 import { stoppedHeavyOutcome } from './deviceLimits';
@@ -362,7 +367,7 @@ async function runChecks(
   };
   document.body.dataset.debugCheck = 'running';
 
-  for (const check of CHECKS) {
+  for (const check of checksOf(record.options)) {
     if (record.results[check.id]) {
       continue;
     }
@@ -457,6 +462,8 @@ export async function runDebugPage(): Promise<void> {
 
   const params = new URLSearchParams(location.search);
   const cpu = params.get('cpu') === '1';
+  // A phone leaves out the checks that are not for phones (TMTV).
+  const phone = isPhone();
   let record = loadRecord();
 
   setCpuAsked(cpu);
@@ -629,8 +636,15 @@ export async function runDebugPage(): Promise<void> {
     );
 
   const render = (current: RunRecord | undefined) => {
+    const listed = checksOf(
+      current?.options ?? { heavy: heavy.checked, phone }
+    );
+
     for (const check of CHECKS) {
       const result = current?.results[check.id];
+
+      // A check that this run leaves out is not listed.
+      rows.get(check.id).row.hidden = !listed.includes(check);
 
       if (result) {
         showResult(view, result);
@@ -660,7 +674,7 @@ export async function runDebugPage(): Promise<void> {
   const begin = async (fresh: boolean, inTap: boolean) => {
     if (fresh || !record) {
       forget();
-      record = newRecord({ heavy: heavy.checked });
+      record = newRecord({ heavy: heavy.checked, phone });
       resumeNote.hidden = true;
     }
 
@@ -769,11 +783,13 @@ export async function runDebugPage(): Promise<void> {
     actionNote.textContent = 'Making the zip...';
 
     try {
-      const picked = CHECKS.filter(
-        (check) =>
-          check.id.startsWith('cs.scenario.') &&
-          record.results[check.id]?.status !== 'skipped'
-      ).map((check) => check.id.replace('cs.scenario.', ''));
+      const picked = checksOf(record.options)
+        .filter(
+          (check) =>
+            check.id.startsWith('cs.scenario.') &&
+            record.results[check.id]?.status !== 'skipped'
+        )
+        .map((check) => check.id.replace('cs.scenario.', ''));
       const zip = await reportZip(
         buildReport({
           runId: record.runId,

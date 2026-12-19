@@ -56,7 +56,7 @@ import {
   checkUploadSpeed,
   checkVolumeTextureSizes,
 } from './textureChecks';
-import type { Check } from './types';
+import type { Check, RunOptions } from './types';
 import {
   checkExtensions,
   checkShaderPrecision,
@@ -501,6 +501,7 @@ export const CHECKS: Check[] = [
       'Rendering check: whole-body TMTV layout, 10 panes with a PET labelmap (53 MB)',
     estimateMs: 45000,
     timeoutMs: 300000,
+    notOnPhones: true,
     run: scenarioCheck('tmtv'),
   },
   {
@@ -534,4 +535,9 @@ export const CHECKS: Check[] = [
 
 export function checkById(id: string): Check | undefined {
   return CHECKS.find((check) => check.id === id);
+}
+
+/** The checks of a run, in order: a phone leaves out those not for phones. */
+export function checksOf(options: RunOptions): Check[] {
+  return CHECKS.filter((check) => !(options.phone && check.notOnPhones));
 }

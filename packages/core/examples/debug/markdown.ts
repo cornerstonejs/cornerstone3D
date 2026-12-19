@@ -5,7 +5,7 @@
  */
 import { version } from '@cornerstonejs/core';
 import { describeBrowser } from '../renderingCheck/deviceInfo';
-import { CHECKS, GROUPS } from './checks';
+import { CHECKS, GROUPS, checksOf } from './checks';
 import type { CheckResult, Row, RunRecord, Table } from './types';
 
 /** GitHub refuses an issue body or comment longer than this. */
@@ -148,9 +148,12 @@ export function counts(results: CheckResult[]) {
 
 export function buildMarkdown(record: RunRecord, page = location.href): string {
   const started = new Date(record.startedAt);
-  const results = CHECKS.map((check) => record.results[check.id]).filter(
-    Boolean
-  );
+  // The checks of this run: a phone leaves some out, and they are not listed.
+  const checks = checksOf(record.options);
+  const leftOut = CHECKS.filter((check) => !checks.includes(check));
+  const results = checks
+    .map((check) => record.results[check.id])
+    .filter(Boolean);
   const total = counts(results);
   const spent = results.reduce((sum, result) => sum + result.ms, 0);
   const titleOf = (id: string) =>
@@ -164,8 +167,8 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
     `| Cornerstone3D | ${cell(version)} |`,
     `| Device | ${cell(deviceLine(record.results))} |`,
     `| Run | ${cell(record.runId)}; ${duration(spent)} of checks${record.finishedAt ? '' : '; not finished'}${record.reloads ? `; the page reloaded ${record.reloads} times` : ''} |`,
-    `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}, of ${CHECKS.length} checks |`,
-    `| Options | heavy test ${record.options.heavy ? 'on' : 'off'}${new URLSearchParams(page.split('?')[1] ?? '').get('cpu') === '1' ? '; CPU backend forced (?cpu=1)' : ''}; screen kept on: ${cell(wakeLockWords(record))} |`,
+    `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}, of ${checks.length} checks |`,
+    `| Options | heavy test ${record.options.heavy ? 'on' : 'off'}${leftOut.length ? `; left out because this device is a phone: ${cell(leftOut.map((check) => check.title).join(', '))}` : ''}${new URLSearchParams(page.split('?')[1] ?? '').get('cpu') === '1' ? '; CPU backend forced (?cpu=1)' : ''}; screen kept on: ${cell(wakeLockWords(record))} |`,
     '',
     'No IP address, location or personal data is collected. The device facts above come from the browser.',
     '',
@@ -233,7 +236,8 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
   );
 
   for (const group of GROUPS) {
-    const inGroup = CHECKS.filter((check) => check.group === group)
+    const inGroup = checks
+      .filter((check) => check.group === group)
       .map((check) => record.results[check.id])
       .filter(Boolean);
     const groupCounts = counts(inGroup);
@@ -244,11 +248,9 @@ export function buildMarkdown(record: RunRecord, page = location.href): string {
   }
 
   for (const group of GROUPS) {
-    const checks = CHECKS.filter((check) => check.group === group);
-
     lines.push('', `## ${group}`);
 
-    for (const check of checks) {
+    for (const check of checks.filter((item) => item.group === group)) {
       const result = record.results[check.id];
 
       lines.push('', `### ${check.title}`, '');
