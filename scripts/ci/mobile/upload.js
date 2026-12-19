@@ -1,8 +1,10 @@
-// The host accepts only the current run's random token. Transfer individual
-// frames so a slow device never needs a second copy of the full study.
+// The host accepts only the current run's random token, which the runner puts
+// in the page's query. Transfer individual frames so a slow device never
+// needs a second copy of the full study.
 export async function upload(report) {
-  if (!/^#[0-9a-f]{32}$/.test(location.hash)) return;
-  const prefix = '/capture/' + location.hash.slice(1) + '/';
+  const token = new URLSearchParams(location.search).get('capture');
+  if (!/^[0-9a-f]{32}$/.test(token ?? '')) return;
+  const prefix = '/capture/' + token + '/';
   async function send(key, body) {
     const result = await fetch(prefix + key, { method: 'POST', body });
     if (!result.ok) throw Error('Capture upload failed for ' + key);

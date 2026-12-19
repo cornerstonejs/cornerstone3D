@@ -62,8 +62,10 @@ node scripts/ci/mobile/verify.mjs mobile-dist captures/iphone/*
 
 Each case saves a report and exact PNG frames. The report records the
 requested mode, actual source and overlay render plans, browser, GPU, pixel
-ratio and elapsed time. The GPU ledger counts resources known to Cornerstone.
-It cannot measure all driver allocations or predict operating system kills.
+ratio and elapsed time. A case that ends without a report lists the
+requests that the build could not serve. The GPU ledger counts resources
+known to Cornerstone. It cannot measure all driver allocations or predict
+operating system kills.
 The independent verifier compares the reference CT window, label geometry
 and colors, unchanged panes and the brush footprint. It fails a frame that
 does not match the expected picture: a flat gray CT, for example, fails the

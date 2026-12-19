@@ -10,7 +10,15 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { caseUrl, reportVersion, runCase, serve } from './harness.mjs';
+import { request } from 'node:http';
+import {
+  captureUrl,
+  cases,
+  caseUrl,
+  reportVersion,
+  runCase,
+  serve,
+} from './harness.mjs';
 import {
   advisoryCases,
   capacity,
@@ -151,6 +159,105 @@ function fixture(t) {
     writeFileSync(join(root, p), p);
   return root;
 }
+// The capture token in the address that runCase opens.
+const token = (url) => new URL(url).searchParams.get('capture');
+// A GET with the request target exactly as given. fetch() drops a fragment,
+// so it cannot send what a device may send.
+const get = (port, path) =>
+  new Promise((resolve, reject) =>
+    request({ host: '127.0.0.1', port, path }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    })
+      .on('error', reject)
+      .end()
+  );
+
+test('the capture token goes in the query, so no page address has a fragment', () => {
+  const secret = '0123456789abcdef'.repeat(2);
+  for (const name of Object.keys(cases))
+    for (const tablet of [false, true]) {
+      const page = new URL(caseUrl(name, tablet), 'http://bs-local.com:39625');
+      const url = new URL(
+        captureUrl('http://bs-local.com:39625', name, tablet, secret)
+      );
+      assert.equal(url.hash, '', name);
+      assert.equal(url.pathname, page.pathname, name);
+      assert.equal(url.searchParams.get('capture'), secret, name);
+      for (const [key, value] of page.searchParams)
+        assert.equal(url.searchParams.get(key), value, name);
+    }
+  assert.equal(
+    captureUrl('http://h', 'probe', false, secret),
+    'http://h/probe/index.html?capture=' + secret
+  );
+  assert.equal(
+    captureUrl('http://h', '3d', true, secret),
+    'http://h/ct/index.html?texture=3d&panes=4&capture=' + secret
+  );
+});
+
+test('a page address that arrives with its query or fragment is served by its path', async (t) => {
+  // On BrowserStack's iPhones /probe/index.html#<token> and
+  // /index.html#<token> never ran; /ct/index.html?texture=auto#<token> did.
+  const root = fixture(t);
+  mkdirSync(join(root, 'probe'));
+  writeFileSync(join(root, 'probe/index.html'), 'probe');
+  const server = await serve(root);
+  t.after(() => server.close());
+  const { port } = server.address();
+  const secret = 'f'.repeat(32);
+  for (const [path, status] of [
+    ['/probe/index.html#' + secret, 200],
+    ['/index.html#' + secret, 200],
+    ['/ct/index.html?texture=auto#' + secret, 200],
+    ['/probe/index.html?capture=' + secret, 200],
+    ['/private.txt#' + secret, 404],
+  ])
+    assert.equal(await get(port, path), status, path);
+});
+
+test('a case that times out names what the device asked for that the build lacks', async (t) => {
+  const root = fixture(t);
+  const server = await serve(root);
+  t.after(() => server.close());
+  const { port } = server.address();
+  const origin = 'http://127.0.0.1:' + port;
+  const blank = join(root, 'blank');
+  await assert.rejects(
+    runCase(server, {
+      name: 'auto',
+      dir: blank,
+      origin,
+      timeout: 350,
+      open: async (url) =>
+        assert.equal(await get(port, '/ct/index.html%23' + token(url)), 404),
+    }),
+    { name: 'TimeoutError' }
+  );
+  const saved = JSON.parse(readFileSync(join(blank, 'results.json')));
+  assert.equal(saved.status, 'timeout');
+  assert.deepEqual(saved.refused, ['GET /ct/index.html%23<token>']);
+  // A page that reports lists nothing, whatever else the browser asked for.
+  const result = await runCase(server, {
+    name: 'auto',
+    dir: join(root, 'complete'),
+    origin,
+    open: async (url) => {
+      assert.equal(await get(port, '/favicon.ico'), 404);
+      const post = (key, body) =>
+        fetch(origin + '/capture/' + token(url) + '/' + key, {
+          method: 'POST',
+          body,
+        });
+      const report = { version: 'ct', shots: {}, errors: [], done: true };
+      assert.equal((await post('report', JSON.stringify(report))).status, 204);
+      assert.equal((await post('done', '')).status, 204);
+    },
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.refused, undefined);
+});
 
 test('a static bundle must not include symlinks', async (t) => {
   const root = fixture(t);
@@ -197,7 +304,7 @@ test('each case accepts only the report of its own page', async (t) => {
   t.after(() => server.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
   const post = (url, key, body) =>
-    fetch(origin + '/capture/' + new URL(url).hash.slice(1) + '/' + key, {
+    fetch(origin + '/capture/' + token(url) + '/' + key, {
       method: 'POST',
       body,
     });
@@ -242,9 +349,11 @@ test('only the current case can post frames, and a timeout preserves the complet
   );
   let last;
   async function upload(url) {
-    const token = new URL(url).hash.slice(1);
     const post = (k, body) =>
-      fetch(origin + '/capture/' + token + '/' + k, { method: 'POST', body });
+      fetch(origin + '/capture/' + token(url) + '/' + k, {
+        method: 'POST',
+        body,
+      });
     if (last) assert.equal((await last('report', '')).status, 400);
     last = post;
     assert.equal(

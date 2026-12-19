@@ -29,6 +29,13 @@ export function caseUrl(name, tablet) {
   const page = cases[name];
   return '/' + page + (tablet && page.startsWith('ct/') ? '&panes=4' : '');
 }
+// The address a device opens. The capture token goes in the query, never in
+// a fragment: Safari on BrowserStack's iPhones never ran a page whose
+// address had a fragment right after its path.
+export function captureUrl(origin, name, tablet, token) {
+  const page = caseUrl(name, tablet);
+  return origin + page + (page.includes('?') ? '&' : '?') + 'capture=' + token;
+}
 // The version field that each page writes into its report.
 export function reportVersion(name) {
   return { synthetic: 'synthetic', v5: 'v5', probe: 'probe' }[name] ?? 'ct';
@@ -92,8 +99,13 @@ export async function serve(root, port = 0) {
       );
       return;
     }
-    const file = files.get(req.url.split('?')[0]);
-    if (!file || req.method !== 'GET') return res.writeHead(404).end();
+    // Find the file by its path alone, whatever query or fragment the device
+    // sends with it.
+    const file = files.get(req.url.split(/[?#]/)[0]);
+    if (!file || req.method !== 'GET') {
+      server.refused?.(req.method + ' ' + req.url);
+      return res.writeHead(404).end();
+    }
     res.writeHead(200, {
       'Content-Type': file.mime,
       'Content-Length': file.data.length,
@@ -129,12 +141,20 @@ export async function runCase(
   let report;
   const received = new Set();
   const requests = new Set();
+  // What the device asked for that the build does not have. A page that
+  // never loads sends no report, so a timeout would otherwise say nothing.
+  const refused = [];
+  server.refused = (request) => {
+    if (refused.length < 8)
+      refused.push(request.replaceAll(token, '<token>').slice(0, 160));
+  };
   const { promise, resolve, reject } = Promise.withResolvers();
   const finish = (status) => {
     const result = {
       ...report,
       ...device,
       status,
+      ...(status !== 'completed' && refused.length ? { refused } : {}),
       sha: process.env.TEST_SHA,
       elapsed: Math.round(performance.now() - start),
     };
@@ -193,7 +213,7 @@ export async function runCase(
     timeout
   );
   try {
-    const url = origin + caseUrl(name, tablet) + '#' + token;
+    const url = captureUrl(origin, name, tablet, token);
     await Promise.all([promise, open(url)]);
     return finish('completed');
   } catch (e) {
@@ -202,5 +222,6 @@ export async function runCase(
   } finally {
     clearTimeout(timer);
     delete server.capture;
+    delete server.refused;
   }
 }

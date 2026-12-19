@@ -49,7 +49,12 @@ for (const dir of dirs) {
   try {
     report = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));
     if (report.status && report.status !== 'completed')
-      throw Error(report.status);
+      throw Error(
+        report.status +
+          (report.refused
+            ? '; not in the build: ' + report.refused.join(', ')
+            : '')
+      );
     const frame = (key) => {
       const png = PNG.sync.read(readFileSync(join(dir, key + '.png')));
       if (
