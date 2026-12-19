@@ -17,6 +17,7 @@ const MARK = { true: '✓', false: '✗' } as const;
 function cell(value: unknown): string {
   return String(value ?? '')
     .replace(/\s+/g, ' ')
+    .replace(/\\/g, '\\\\')
     .replace(/\|/g, '\\|')
     .replace(/</g, '&lt;')
     .trim();
