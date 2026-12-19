@@ -19,6 +19,11 @@ for arg in "$@"; do
     --next)
       SUITE="next"
       ;;
+    --check)
+      # The rendering check page alone (tests/renderingCheck); see
+      # .github/workflows/rendering-check.yml.
+      SUITE="check"
+      ;;
     --cpu)
       FORCE_CPU_RENDERING="true"
       ;;
@@ -47,6 +52,12 @@ build_static_examples() {
   local packages="${PLAYWRIGHT_REBUILD_PACKAGES:-$DEFAULT_REBUILD_PACKAGES}"
   local build_node_options="${PLAYWRIGHT_BUILD_NODE_OPTIONS:-$DEFAULT_BUILD_NODE_OPTIONS}"
 
+  # The check suite opens one page, so it builds that page alone.
+  local -a only=()
+  if [[ "$SUITE" == "check" ]]; then
+    only=(renderingCheck)
+  fi
+
   echo "Building static examples for Playwright"
   echo "Packages: $packages"
   echo
@@ -56,7 +67,8 @@ build_static_examples() {
       --build \
       --fromRoot \
       --test-fixtures \
-      --packages "$packages"
+      --packages "$packages" \
+      "${only[@]+"${only[@]}"}"
 }
 
 # Fail fast if the Playwright port is already occupied by a *foreign* server.
@@ -278,15 +290,16 @@ if [[ "$USE_ALL_PROJECTS" == "false" ]]; then
   fi
 fi
 
-# Next mode manages its own viewport/cpu settings via per-test query params
-if [[ "$SUITE" == "next" ]]; then
+# Next mode manages its own viewport/cpu settings via per-test query params,
+# and the rendering check page has its own CPU option.
+if [[ "$SUITE" == "next" || "$SUITE" == "check" ]]; then
   FORCE_CPU_RENDERING="false"
 fi
 
 VIEWPORT_MODE="legacy"
 
-if [[ "$SUITE" == "next" ]]; then
-  VIEWPORT_MODE="next"
+if [[ "$SUITE" == "next" || "$SUITE" == "check" ]]; then
+  VIEWPORT_MODE="$SUITE"
 fi
 
 CPU_MODE_SUFFIX=""
@@ -297,6 +310,8 @@ fi
 
 if [[ "$SUITE" == "next" ]]; then
   RUN_SLUG="generic-viewport-playwright"
+elif [[ "$SUITE" == "check" ]]; then
+  RUN_SLUG="rendering-check-playwright"
 else
   RUN_SLUG="${VIEWPORT_MODE}${CPU_MODE_SUFFIX}-playwright"
 fi
@@ -308,10 +323,14 @@ if [[ "$SUITE" == "next" ]]; then
   while IFS= read -r test_file; do
     SELECTED_TESTS+=("$test_file")
   done < <(find "$ROOT_DIR/tests/genericViewport" -name '*.spec.ts' | sort)
+elif [[ "$SUITE" == "check" ]]; then
+  while IFS= read -r test_file; do
+    SELECTED_TESTS+=("$test_file")
+  done < <(find "$ROOT_DIR/tests/renderingCheck" -name '*.spec.ts' | sort)
 else
   while IFS= read -r test_file; do
     SELECTED_TESTS+=("$test_file")
-  done < <(find "$ROOT_DIR/tests" -name '*.spec.ts' -not -path '*/genericViewport/*' | sort)
+  done < <(find "$ROOT_DIR/tests" -name '*.spec.ts' -not -path '*/genericViewport/*' -not -path '*/renderingCheck/*' | sort)
 fi
 
 PROJECTS_DESC="chromium"
