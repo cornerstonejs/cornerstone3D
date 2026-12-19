@@ -123,5 +123,20 @@ export type RunRecord = {
   wakeLock?: string;
   /** Its answer after each reload, in order: a reload is a new page. */
   wakeLockAfterReloads?: string[];
+  /** The errors, warnings and lost contexts the page saw, by check. */
+  errors?: PageError[];
   finishedAt?: string;
+};
+
+/**
+ * An error the page saw during a check: a `console.error` or
+ * `console.warn` call, an uncaught error or rejection, a WebGL context lost
+ * without being asked, or one that could not be made. Repeats count up.
+ */
+export type PageError = {
+  /** The check that ran, or `page` before the run. */
+  check: string;
+  kind: 'error' | 'warn' | 'uncaught' | 'rejection' | 'context';
+  text: string;
+  count: number;
 };

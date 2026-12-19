@@ -12,6 +12,11 @@
  * - `?scenario=ctMpr&run=...`: one scenario of the rendering check, which
  *   the page opens in a frame of its own.
  */
+// First, so it records every console call, also of the library's loggers,
+// which keep the console methods they find when they are made. A named import
+// that is used: the package declares no side effects, so a bare import of the
+// module would be dropped from the build.
+import { installPageErrors } from './pageErrors';
 import { addStyles as addRenderingCheckStyles } from '../renderingCheck/styles';
 import { runScenarioPage } from '../renderingCheck/runScenario';
 import { getScenario } from '../renderingCheck/scenarios';
@@ -19,6 +24,8 @@ import { installContextSpy } from './contextSpy';
 import { runDebugPage } from './debugPage';
 import { addStyles } from './styles';
 
+// Installed already when the module loaded; the call keeps the import.
+installPageErrors();
 // Before any WebGL context exists, so the context loss check finds those of
 // the rendering engine it starts.
 installContextSpy();

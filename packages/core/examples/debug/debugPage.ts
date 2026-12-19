@@ -24,6 +24,7 @@ import { deviceLimitOutcome } from './deviceLimits';
 import { releaseProbeGl } from './gl';
 import { buildMarkdown, counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
+import { pageErrors, restorePageErrors, setErrorCheck } from './pageErrors';
 import type {
   Check,
   CheckContext,
@@ -295,6 +296,7 @@ async function runOne(
   };
 
   document.addEventListener('visibilitychange', onVisibility);
+  setErrorCheck(check.id);
   setRow(view, check.id, 'running', '');
   follow(view, check.id);
 
@@ -325,6 +327,7 @@ async function runOne(
     document.removeEventListener('visibilitychange', onVisibility);
     // A check that ran out of time may still hold a frame or panes here.
     view.stage.replaceChildren();
+    setErrorCheck('between checks');
   }
 }
 
@@ -393,6 +396,7 @@ async function runChecks(
 
     if (!result) {
       record.current = { id: check.id, startedAt: new Date().toISOString() };
+      record.errors = pageErrors();
       saveRecord(record);
       showBanner(check);
       result = await runOne(check, record, view);
@@ -401,6 +405,7 @@ async function runChecks(
     }
 
     record.results[check.id] = result;
+    record.errors = pageErrors();
     saveRecord(record);
     showResult(view, result);
     showBanner();
@@ -410,6 +415,7 @@ async function runChecks(
   view.stageBox.hidden = true;
   releaseProbeGl();
   record.finishedAt = new Date().toISOString();
+  record.errors = pageErrors();
   saveRecord(record);
   await keeper.stop();
   document.body.dataset.debugCheck = 'done';
@@ -589,7 +595,7 @@ export async function runDebugPage(): Promise<void> {
     { className: 'dbg-box' },
     element('p', {
       textContent:
-        'Collects: browser, OS, phone model (if reported), GPU limits, screen, CPU cores, memory, network, storage quota, and check results and times. No IP, location, or personal data. Stays local until you copy the report or download the images.',
+        'Collects: browser, OS, phone model (if reported), GPU and its limits, screen, CPU cores, memory, battery, network, storage quota, errors the page saw, and check results and times. No IP, location, or personal data. Stays local until you copy the report or download the images.',
     }),
     element('p', {
       textContent:
@@ -641,6 +647,8 @@ export async function runDebugPage(): Promise<void> {
   /** Lets a run go, with the results and pictures its scenarios kept. */
   const forget = () => {
     if (record) {
+      // The errors of the run before belong to its report, not to the next.
+      restorePageErrors([]);
       clearRun(
         record.runId,
         CHECKS.filter((check) => check.id.startsWith('cs.scenario.')).map(
@@ -659,6 +667,8 @@ export async function runDebugPage(): Promise<void> {
     if (fresh || !record) {
       forget();
       record = newRecord({ heavy: heavy.checked, phone });
+      // What the page saw before the start stays: it may explain a failure.
+      record.errors = pageErrors();
       resumeNote.hidden = true;
     }
 
@@ -760,6 +770,7 @@ export async function runDebugPage(): Promise<void> {
   document.body.dataset.debugCheck = 'idle';
 
   if (record && !record.finishedAt) {
+    restorePageErrors(record.errors);
     // The page reloaded during the run: the check that ran is the cause.
     const current =
       record.current && !record.results[record.current.id]
@@ -785,6 +796,9 @@ export async function runDebugPage(): Promise<void> {
             ms,
             warnings: [
               `Page reloaded during "${stopped?.title ?? current.id}" (likely browser tab crash or memory limit).`,
+            ],
+            evidence: [
+              `the check had run ${duration(ms)} when the page loaded again`,
             ],
           };
       record.interrupted.push(current.id);
