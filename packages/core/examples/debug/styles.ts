@@ -8,6 +8,7 @@ body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; ma
 .dbg-box { border: 1px solid #d5dbe1; border-radius: 6px; padding: 10px 12px; margin: 10px 0; }
 .dbg-box h2 { font-size: 17px; margin: 0 0 6px; }
 .dbg-small { font-size: 13px; color: #555f69; overflow-wrap: anywhere; }
+.dbg-all-passed { font-size: 18px; font-weight: 600; color: #0b5d1e; margin: 6px 0 10px; }
 .dbg-option { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 14px; }
 .dbg-option input { margin-top: 3px; }
 button { font-size: 15px; padding: 8px 14px; margin: 4px 8px 4px 0; border-radius: 5px; border: 1px solid #2f5fb3; background: #2f5fb3; color: #fff; cursor: pointer; }

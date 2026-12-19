@@ -1,17 +1,13 @@
 /**
  * The debug page: one button starts about four minutes of checks that ask
- * nothing; a live list shows each check; the end is a Markdown report to
- * copy, download or share. Every result is stored as it comes, so a reload
- * of the tab (a phone out of memory) names the check that was running, a
- * limit of the device during a test of a large series (the heavy test,
- * TMTV), and after a tap goes on with the next one.
+ * nothing; a live list shows each check; the end says whether every check
+ * passed, with a Markdown report to copy. Every result is stored as it
+ * comes, so a reload of the tab (a phone out of memory) names the check that
+ * was running, a limit of the device during a test of a large series (the
+ * heavy test, TMTV), and after a tap goes on with the next one.
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
-import {
-  collectDeviceInfo,
-  deviceTag,
-  isPhone,
-} from '../renderingCheck/deviceInfo';
+import { collectDeviceInfo, isPhone } from '../renderingCheck/deviceInfo';
 import { clearPictures } from '../renderingCheck/pictures';
 import { clearRun, newRunId } from '../renderingCheck/protocol';
 import { buildReport, reportZip, saveFile } from '../renderingCheck/report';
@@ -193,6 +189,8 @@ type View = {
   stageBox: HTMLElement;
   report: HTMLTextAreaElement;
   reportBox: HTMLElement;
+  /** What to do with the report; shown only when a check did not pass. */
+  reportHelp: HTMLElement;
   reportNote: HTMLElement;
   zipButton: HTMLButtonElement;
 };
@@ -417,26 +415,25 @@ async function runChecks(
   document.body.dataset.debugCheck = 'done';
 }
 
-function reportFileName(record: RunRecord): string {
-  const device = deviceTag({
-    userAgent: String(
-      record.results['device.browser']?.facts?.userAgent ?? navigator.userAgent
-    ),
-    userAgentData: { model: record.results['device.browser']?.facts?.model },
-    touchPoints: navigator.maxTouchPoints ?? 0,
-  } as unknown as Parameters<typeof deviceTag>[0]);
-
-  return `cornerstone-device-check-${record.startedAt.slice(0, 10)}-${device}-${record.runId}.md`;
-}
-
-function showReport(record: RunRecord, view: View): string {
+/**
+ * Shows the end of a run. When every check that ran passed, the page says only
+ * that, and the report stays a tap away under "Copy report"; otherwise it shows
+ * the counts and the report. Returns whether every check that ran passed.
+ */
+function showReport(record: RunRecord, view: View): boolean {
   const markdown = buildMarkdown(record);
   const results = Object.values(record.results);
   const total = counts(results);
+  const allPassed = !total.failed && !total.warning && !total.limit;
 
   view.report.value = markdown;
+  view.report.hidden = allPassed;
+  view.reportHelp.hidden = allPassed;
   view.reportBox.hidden = false;
-  view.reportNote.textContent = `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}. ${markdown.length.toLocaleString()} chars${markdown.length > GITHUB_LIMIT ? ' (over GitHub limit; attach the file)' : ''}.`;
+  view.reportNote.className = allPassed ? 'dbg-all-passed' : 'dbg-small';
+  view.reportNote.textContent = allPassed
+    ? `All ${total.passed} checks passed${total.skipped ? ` (${total.skipped} skipped)` : ''}.`
+    : `${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''}. ${markdown.length.toLocaleString()} chars${markdown.length > GITHUB_LIMIT ? ' (over GitHub limit; paste it into a file and attach that)' : ''}.`;
   view.zipButton.hidden = !CHECKS.some(
     (check) =>
       check.id.startsWith('cs.scenario.') &&
@@ -448,7 +445,7 @@ function showReport(record: RunRecord, view: View): string {
     markdown,
   };
 
-  return markdown;
+  return allPassed;
 }
 
 export async function runDebugPage(): Promise<void> {
@@ -543,17 +540,9 @@ export async function runDebugPage(): Promise<void> {
     rows: 16,
     spellcheck: false,
   });
-  const copy = element('button', { id: 'dbg-copy', textContent: 'Copy' });
-  const download = element('button', {
-    id: 'dbg-download',
-    className: 'dbg-secondary',
-    textContent: 'Download .md',
-  });
-  const share = element('button', {
-    id: 'dbg-share',
-    className: 'dbg-secondary',
-    textContent: 'Share',
-    hidden: typeof navigator.share !== 'function',
+  const copy = element('button', {
+    id: 'dbg-copy',
+    textContent: 'Copy report',
   });
   const zipButton = element('button', {
     id: 'dbg-zip',
@@ -569,26 +558,19 @@ export async function runDebugPage(): Promise<void> {
     className: 'dbg-small',
     id: 'dbg-action-note',
   });
+  const reportHelp = element('p', {
+    className: 'dbg-small',
+    textContent:
+      'Paste into a GitHub issue. Includes browser and GPU info only; no personal data.',
+  });
   const reportBox = element(
     'section',
     { className: 'dbg-box', id: 'dbg-report', hidden: true },
     element('h2', { textContent: 'Report' }),
-    element('p', {
-      className: 'dbg-small',
-      textContent:
-        'Paste into a GitHub issue or attach the file. Includes browser and GPU info only; no personal data.',
-    }),
-    element(
-      'div',
-      { className: 'dbg-buttons' },
-      copy,
-      download,
-      share,
-      zipButton,
-      again
-    ),
-    actionNote,
     reportNote,
+    reportHelp,
+    element('div', { className: 'dbg-buttons' }, copy, zipButton, again),
+    actionNote,
     report
   );
   const view: View = {
@@ -598,6 +580,7 @@ export async function runDebugPage(): Promise<void> {
     stageBox,
     report,
     reportBox,
+    reportHelp,
     reportNote,
     zipButton,
   };
@@ -606,7 +589,7 @@ export async function runDebugPage(): Promise<void> {
     { className: 'dbg-box' },
     element('p', {
       textContent:
-        'Collects: browser, OS, phone model (if reported), GPU limits, screen, CPU cores, memory, network, storage quota, and check results and times. No IP, location, or personal data. Stays local until you copy, download, or share it.',
+        'Collects: browser, OS, phone model (if reported), GPU limits, screen, CPU cores, memory, network, storage quota, and check results and times. No IP, location, or personal data. Stays local until you copy the report or download the images.',
     }),
     element('p', {
       textContent:
@@ -693,9 +676,9 @@ export async function runDebugPage(): Promise<void> {
     await keeper.start(inTap);
     keepWakeLock(record, keeper);
     await runChecks(record, view, keeper);
-    showReport(record, view);
+    const allPassed = showReport(record, view);
     heavy.disabled = false;
-    banner.textContent = `Done in ${duration(record.spentMs)}. Report below.`;
+    banner.textContent = `Done in ${duration(record.spentMs)}. ${allPassed ? 'All checks passed.' : 'Report below.'}`;
     reportBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -714,7 +697,9 @@ export async function runDebugPage(): Promise<void> {
       await navigator.clipboard.writeText(report.value);
       actionNote.textContent = 'Copied.';
     } catch {
-      // The clipboard needs a secure page and a gesture: select instead.
+      // The clipboard needs a secure page and a gesture: select instead, in
+      // the report's box, which an all-passed run keeps hidden until then.
+      report.hidden = false;
       report.focus();
       report.select();
       report.setSelectionRange(0, report.value.length);
@@ -730,49 +715,6 @@ export async function runDebugPage(): Promise<void> {
       actionNote.textContent = copied
         ? 'Copied.'
         : 'Selected. Copy using your keyboard or menu.';
-    }
-  };
-  download.onclick = () => {
-    if (!record) {
-      return;
-    }
-
-    const name = reportFileName(record);
-    const url = saveFile(
-      new Blob([report.value], { type: 'text/markdown' }),
-      name
-    );
-
-    actionNote.replaceChildren(
-      'Saved ',
-      element('a', { href: url, download: name, textContent: name }),
-      '. Click the name if download did not start.'
-    );
-  };
-  share.onclick = async () => {
-    if (!record) {
-      return;
-    }
-
-    const name = reportFileName(record);
-    const file = new File([report.value], name, { type: 'text/markdown' });
-
-    try {
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: 'Cornerstone3D device check',
-        });
-      } else {
-        await navigator.share({
-          title: 'Cornerstone3D device check',
-          text: report.value,
-        });
-      }
-
-      actionNote.textContent = 'Shared.';
-    } catch (error) {
-      actionNote.textContent = `Not shared: ${errorText(error)}`;
     }
   };
   zipButton.onclick = async () => {
