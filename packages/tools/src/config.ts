@@ -144,16 +144,16 @@ export type Config = {
      * `'source'`, and an unknown type throws. The value for a type is the
      * application's own choice for it: `volume3d: 'Surface'` converts a
      * labelmap or contours with the PolySeg add-on. A 3D viewport shows
-     * segmentations only as surfaces, so `volume3d` throws for `'Labelmap'`
-     * and `'Contour'`. */
+     * segmentations only as surfaces, so the type of `volume3d` takes only
+     * `'Surface'` and `'source'`. `'Labelmap'` or `'Contour'` there from
+     * JavaScript or a saved configuration throws. */
     defaultRepresentation?:
       | import('./display/types').DefaultRepresentation
-      | Partial<
-          Record<
-            'planar' | 'volume3d' | 'video',
-            import('./display/types').DefaultRepresentation
-          >
-        >;
+      | {
+          planar?: import('./display/types').DefaultRepresentation;
+          volume3d?: 'source' | 'Surface';
+          video?: import('./display/types').DefaultRepresentation;
+        };
   };
   computeWorker?: ComputeWorkerConfig;
   segmentation?: SegmentationConfig;

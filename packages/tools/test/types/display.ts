@@ -159,6 +159,31 @@ view.configure({ defaultRepresentation: { planar: 'Contour' } });
 init({ display: { defaultRepresentation: { wholeSlide: 'Labelmap' } } });
 // @ts-expect-error 'source' is the name of the source type.
 init({ display: { defaultRepresentation: { volume3d: 'auto' } } });
+// A 3D viewport shows segmentations only as surfaces.
+const { SegmentationRepresentations } = Enums;
+init({ display: { defaultRepresentation: { volume3d: 'source' } } });
+init({
+  display: {
+    defaultRepresentation: { volume3d: SegmentationRepresentations.Surface },
+  },
+});
+// @ts-expect-error A 3D viewport draws no labelmap.
+init({ display: { defaultRepresentation: { volume3d: 'Labelmap' } } });
+// @ts-expect-error Nor contours.
+init({ display: { defaultRepresentation: { volume3d: 'Contour' } } });
+init({
+  display: {
+    // @ts-expect-error The enum member is refused too.
+    defaultRepresentation: { volume3d: SegmentationRepresentations.Labelmap },
+  },
+});
+const savedDefault = view.snapshot().defaultRepresentation;
+// @ts-expect-error A saved choice of any type must be checked first.
+init({ display: { defaultRepresentation: { volume3d: savedDefault } } });
+// Planar and video viewports take every representation.
+init({
+  display: { defaultRepresentation: { planar: 'Labelmap', video: 'Contour' } },
+});
 const ownDefault: Types.DefaultRepresentation | undefined =
   view.snapshot().defaultRepresentation;
 view.restore({ defaultRepresentation: ownDefault });

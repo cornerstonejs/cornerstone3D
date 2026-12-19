@@ -132,7 +132,8 @@ export function initializeScope(scope?: DisplayScope) {
 
 /** Check an application default and drop 'source', which is the same as
  * none. A missing viewport type draws the source type, and the 3D type
- * takes only a type it draws. */
+ * takes only a type it draws. The type of `init` already refuses the others
+ * for `volume3d`; this check covers JavaScript and saved configuration. */
 function applicationRepresentation(
   value: DefaultRepresentation | Partial<Record<string, DefaultRepresentation>>
 ): DisplayRepresentation | ReadonlyMap<string, DisplayRepresentation> {

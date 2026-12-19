@@ -517,9 +517,11 @@ A 3D pane shows segmentations only as surfaces. It refuses `'Labelmap'`
 and `'Contour'` at steps 1 and 3 and as the `volume3d` value of step 4:
 `setRepresentation()`, `configure()`, `restore()` and `init()` throw
 `A 3D viewport shows segmentations only as surfaces, not as Labelmap` and
-change nothing, also in a `batch()`. At step 2 and as a single value at
-step 4 they are choices for planar panes, so a 3D pane skips them and goes
-on to the next step.
+change nothing, also in a `batch()`. The type of the `volume3d` value takes
+only `'Surface'` and `'source'`, so TypeScript reports the other two where
+they are written; the check at run time stays for JavaScript and saved
+configuration. At step 2 and as a single value at step 4 they are choices
+for planar panes, so a 3D pane skips them and goes on to the next step.
 
 `'source'` is a value for the defaults only, and it draws the source
 type. Omitting the application default is the same as `'source'`.
