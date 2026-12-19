@@ -497,7 +497,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
       ).toBeLessThanOrEqual(Math.SQRT2 / 2);
     });
 
-    it('let a surface be cut into the contours of each slice as on a legacy viewport', async function () {
+    it('let a surface be cut into the contours of each slice at its centre, 0.05 mm past the cut of a legacy viewport', async function () {
       const volumeId = await createVolume();
       const next = await showVolume(renderingEngine, OrientationAxis.SAGITTAL, [
         volumeId,
@@ -514,9 +514,33 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
           sortedPointsOf(points),
         ]
       );
+      const contours = getCachedContours(polyDataCache, next.id);
+      const shapes = (list) =>
+        list.map(([cacheId, numberOfCells, points]) => [
+          cacheId,
+          numberOfCells,
+          points.length,
+        ]);
 
       expect(legacyContours.length).toBeGreaterThan(0);
-      expect(getCachedContours(polyDataCache, next.id)).toEqual(legacyContours);
+      expect(shapes(contours)).toEqual(shapes(legacyContours));
+      // The legacy viewport cut each slice at its first clipping plane,
+      // 0.05 mm before the centre. A point on a diagonal of a face of the box
+      // slides along it by 0.05 mm times its slope, at most 16 / 10.
+      const slide = 0.05 * (16 / 10);
+
+      contours.forEach(([, , points], index) => {
+        const legacyPoints = legacyContours[index][2];
+
+        points.forEach(([x, y, z], pointIndex) => {
+          const [legacyX, legacyY, legacyZ] = legacyPoints[pointIndex];
+
+          expect(x).toBeCloseTo(legacyX + 0.05, 3);
+          expect(Math.abs(y - legacyY) + Math.abs(z - legacyZ)).toBeLessThan(
+            slide + 1e-3
+          );
+        });
+      });
     });
   });
 
