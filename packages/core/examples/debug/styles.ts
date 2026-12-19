@@ -14,6 +14,7 @@ button { font-size: 15px; padding: 8px 14px; margin: 4px 8px 4px 0; border-radiu
 button.dbg-secondary { background: #fff; color: #2f5fb3; }
 button:disabled { opacity: 0.5; cursor: default; }
 button.dbg-start { display: block; width: 100%; max-width: 640px; font-size: 18px; font-weight: 600; padding: 16px 18px; margin: 10px 0; line-height: 1.35; text-align: left; }
+button.dbg-start[hidden] { display: none; }
 .dbg-banner { font-size: 14px; color: #123f8c; min-height: 20px; overflow-wrap: anywhere; }
 .dbg-resume { font-size: 14px; color: #6b4e00; background: #fff6d6; border-radius: 5px; padding: 6px 10px; }
 .dbg-list { width: 100%; border-collapse: collapse; font-size: 14px; }
