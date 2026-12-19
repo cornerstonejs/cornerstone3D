@@ -154,9 +154,10 @@ async function showNextStack(viewport, imageIds) {
 
 /**
  * Shows volumes on the direct next viewport through display sets: the first
- * is the source, the others are overlays.
+ * is the source, the others are overlays. `options` are added to the options
+ * of each display set.
  */
-async function showNextVolumes(viewport, volumeIds, orientation) {
+async function showNextVolumes(viewport, volumeIds, orientation, options) {
   const entries = volumeIds.map((volumeId, index) => {
     const displaySetId = `volume:${viewport.id}:${index}`;
 
@@ -167,7 +168,9 @@ async function showNextVolumes(viewport, volumeIds, orientation) {
 
     return {
       displaySetId,
-      options: index ? { role: 'overlay', orientation } : { orientation },
+      options: index
+        ? { role: 'overlay', orientation, ...options }
+        : { orientation, ...options },
     };
   });
 
@@ -176,13 +179,16 @@ async function showNextVolumes(viewport, volumeIds, orientation) {
   await renderAndWait(viewport);
 }
 
-/** Makes a direct next viewport and shows volumes on it in an orientation. */
-async function showVolume(renderingEngine, orientation, volumeIds) {
+/**
+ * Makes a direct next viewport and shows volumes on it in an orientation.
+ * `options` are added to the options of each display set.
+ */
+async function showVolume(renderingEngine, orientation, volumeIds, options) {
   const axis =
     typeof orientation === 'object' ? OrientationAxis.AXIAL : orientation;
   const next = createNextViewport(renderingEngine, { orientation: axis });
 
-  await showNextVolumes(next, volumeIds, axis);
+  await showNextVolumes(next, volumeIds, axis, options);
 
   if (typeof orientation === 'object') {
     next.setOrientation(orientation);
@@ -564,9 +570,14 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
   describe('a change of orientation', () => {
     it('lets OrientationControllerTool add and remove its marker on a direct next viewport', async function () {
       const volumeId = await createVolume();
-      const next = await showVolume(renderingEngine, OrientationAxis.SAGITTAL, [
-        volumeId,
-      ]);
+      // The controller draws with WebGL: a viewport that draws on the CPU
+      // gets none.
+      const next = await showVolume(
+        renderingEngine,
+        OrientationAxis.SAGITTAL,
+        [volumeId],
+        { renderBackend: 'gpu' }
+      );
       const tool = new csTools3d.OrientationControllerTool();
 
       expect(() =>

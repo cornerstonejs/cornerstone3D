@@ -1,3 +1,4 @@
+import { Enums, getEffectiveRenderBackend } from '@cornerstonejs/core';
 import type { RenderPlanLayer, Types } from '@cornerstonejs/core';
 import { getViewportDrawing } from '../../internal/viewportDrawing';
 
@@ -48,6 +49,32 @@ function getSourceRenderPlanLayer(
 }
 
 /**
+ * Whether a viewport draws on the CPU, where WebGL draws no vtk.js widget or
+ * prop of a tool: a planar viewport whose source layer is drawn on a canvas.
+ * A planar viewport with no source layer yet draws on the CPU when the
+ * display sets mounted on it will: when the render backend resolves to
+ * `'cpu'`, as the rendering engine reads it for a planar viewport, which then
+ * waits for WebGL. A viewport with no render plan, as a 3D viewport, draws
+ * with WebGL.
+ */
+function drawsOnCpu(viewport: Types.IViewport): boolean {
+  if (typeof (viewport as RenderPlanViewport).getRenderPlan !== 'function') {
+    return false;
+  }
+
+  const source = getSourceRenderPlanLayer(viewport);
+
+  if (source) {
+    return source.draw === 'canvas';
+  }
+
+  return (
+    getEffectiveRenderBackend(undefined, viewport.renderingEngineId) ===
+    Enums.RenderBackends.CPU
+  );
+}
+
+/**
  * Whether a planar viewport draws the layer of a render plan from the volume
  * of its display set (`getViewportDrawing`), not from its images. The plan
  * does not say it: a volume in the plane of its images reads
@@ -88,6 +115,7 @@ function isGpuDrawnVolumeSlice(
 }
 
 export {
+  drawsOnCpu,
   getRenderPlanLayer,
   getSourceRenderPlanLayer,
   isGpuDrawnVolumeSlice,

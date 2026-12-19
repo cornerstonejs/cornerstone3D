@@ -114,3 +114,45 @@ it('reports the controller of a viewport after the add delay', () => {
   expect(tool.hasOrientationMarker('vp')).toBe(true);
   expect(tool.hasOrientationMarker('other')).toBe(false);
 });
+
+it('adds the controller only while a planar viewport draws with WebGL', () => {
+  let draw = 'canvas';
+  const changeRenderPlan = (nextDraw) => {
+    draw = nextDraw;
+    core.eventTarget.dispatchEvent(
+      new CustomEvent(core.Enums.Events.RENDER_PLAN_CHANGED, {
+        detail: { viewportId: 'vp', renderingEngineId: 're' },
+      })
+    );
+  };
+  addActors.mockImplementation(function (viewportId) {
+    this.actors.set(viewportId, []);
+    throw new Error('controller added');
+  });
+  core.getEnabledElementByIds.mockReturnValue({
+    viewport: {
+      element: document.createElement('div'),
+      getCurrentMode: () => 'volume',
+      getRenderPlan: () => [{ displaySetId: 'ct', role: 'source', draw }],
+      getSourceDisplaySetId: () => 'ct',
+    },
+  });
+  const tool = toolGroup.getToolInstance(toolName);
+  toolGroup.addViewport('vp', 're');
+  toolGroup.setToolEnabled(toolName);
+
+  expect(() => jest.runAllTimers()).not.toThrow();
+  expect(addActors).not.toHaveBeenCalled();
+
+  changeRenderPlan('webgl');
+  expect(() => jest.runAllTimers()).toThrow('controller added');
+  expect(tool.hasOrientationMarker('vp')).toBe(true);
+
+  changeRenderPlan('canvas');
+  expect(tool.hasOrientationMarker('vp')).toBe(false);
+
+  toolGroup.setToolDisabled(toolName);
+  changeRenderPlan('webgl');
+  expect(() => jest.runAllTimers()).not.toThrow();
+  expect(addActors).toHaveBeenCalledTimes(1);
+});

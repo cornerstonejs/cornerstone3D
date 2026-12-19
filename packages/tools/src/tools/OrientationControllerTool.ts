@@ -4,7 +4,7 @@ import {
   Enums,
   eventTarget,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { RenderPlanChangedEventDetail, Types } from '@cornerstonejs/core';
 import type { Point3 } from '@cornerstonejs/core/types';
 import { getToolGroup } from '../store/ToolGroupManager';
 import setViewportCamera, {
@@ -16,10 +16,14 @@ import { vec3, mat4, quat } from 'gl-matrix';
 import { vtkOrientationControllerWidget } from '../utilities/vtkjs/OrientationControllerWidget';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { drawsFromVolume } from '../internal/viewportDrawing';
+import { drawsOnCpu } from '../utilities/viewport/getRenderPlanLayer';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.OrientationControllerTool'
 );
+
+/** The viewports that the tool warned of, once each, for drawing on the CPU. */
+const warnedOfCpu = new WeakSet<Types.IViewport>();
 
 /**
  * OrientationControllerTool provides an interactive orientation marker
@@ -144,6 +148,12 @@ class OrientationControllerTool extends BaseTool {
   private animationFrameHandles = new Map<string, number>();
   private markerTimeouts = new Set<ReturnType<typeof setTimeout>>();
   private animationTokens = new Map<string, number>();
+  /**
+   * The viewports of the tool group that show no controller because they
+   * draw on the CPU, each with its rendering engine id. One that draws with
+   * WebGL again gets the controller (`onRenderPlanChanged`).
+   */
+  private viewportsOnCpu = new Map<string, string>();
 
   constructor(
     toolProps = {},
@@ -226,8 +236,10 @@ class OrientationControllerTool extends BaseTool {
 
   /**
    * Returns true when the viewport shows the orientation controller of this
-   * tool. Returns false before the delay of `ADD_MARKER_DELAY_MS` ends, and
-   * after the tool removes the controller.
+   * tool. Returns false before the delay of `ADD_MARKER_DELAY_MS` ends, after
+   * the tool removes the controller, and while the viewport draws on the CPU,
+   * which draws no controller: the tool adds it when the viewport draws with
+   * WebGL.
    *
    * @param viewportId - The id of the viewport.
    */
@@ -248,6 +260,10 @@ class OrientationControllerTool extends BaseTool {
       ToolsEnums.Events.TOOLGROUP_VIEWPORT_REMOVED,
       this.onViewportRemoved
     );
+    eventTarget.addEventListener(
+      Enums.Events.RENDER_PLAN_CHANGED,
+      this.onRenderPlanChanged
+    );
   }
 
   onSetToolDisabled(): void {
@@ -260,6 +276,10 @@ class OrientationControllerTool extends BaseTool {
     eventTarget.removeEventListener(
       ToolsEnums.Events.TOOLGROUP_VIEWPORT_REMOVED,
       this.onViewportRemoved
+    );
+    eventTarget.removeEventListener(
+      Enums.Events.RENDER_PLAN_CHANGED,
+      this.onRenderPlanChanged
     );
   }
 
@@ -327,6 +347,52 @@ class OrientationControllerTool extends BaseTool {
       return;
     }
 
+    this.viewportsOnCpu.delete(viewportId);
+    this.removeMarker(viewportId, renderingEngineId);
+  };
+
+  /**
+   * Takes the controller of the tool group off a viewport that now draws on
+   * the CPU, which draws no vtk.js actor, and adds it again once the
+   * viewport draws with WebGL. A viewport switches with `setRenderBackend`,
+   * the `renderBackend` of a display set, or a lost WebGL context.
+   */
+  private onRenderPlanChanged = (
+    evt: CustomEvent<RenderPlanChangedEventDetail>
+  ): void => {
+    const { viewportId, renderingEngineId } = evt.detail;
+    const inToolGroup = this._getViewportsInfo().some(
+      (info) =>
+        info.viewportId === viewportId &&
+        info.renderingEngineId === renderingEngineId
+    );
+    const viewport =
+      inToolGroup &&
+      getEnabledElementByIds(viewportId, renderingEngineId)?.viewport;
+
+    if (!viewport) {
+      return;
+    }
+
+    if (drawsOnCpu(viewport as Types.IViewport)) {
+      if (this.widget.getActors(viewportId)) {
+        this.removeMarker(viewportId, renderingEngineId);
+        this.viewportsOnCpu.set(viewportId, renderingEngineId);
+      }
+
+      return;
+    }
+
+    if (this.viewportsOnCpu.delete(viewportId)) {
+      this.scheduleMarker(viewportId, renderingEngineId);
+    }
+  };
+
+  /**
+   * Takes the controller off one viewport: its actors, its mouse handlers,
+   * its camera listener and its resize observer.
+   */
+  private removeMarker(viewportId: string, renderingEngineId: string): void {
     const enabledElement = getEnabledElementByIds(
       viewportId,
       renderingEngineId
@@ -357,7 +423,7 @@ class OrientationControllerTool extends BaseTool {
       resizeObserver.disconnect();
       this.resizeObservers.delete(viewportId);
     }
-  };
+  }
 
   private removeMarkers(): void {
     const viewportsInfo = this._getViewportsInfo();
@@ -393,6 +459,7 @@ class OrientationControllerTool extends BaseTool {
     });
 
     this.widget.cleanup();
+    this.viewportsOnCpu.clear();
     this.markerTimeouts.forEach((timeout) => clearTimeout(timeout));
     this.markerTimeouts.clear();
     this.resizeObservers.forEach((observer) => observer.disconnect());
@@ -473,6 +540,14 @@ class OrientationControllerTool extends BaseTool {
     const { viewport } = enabledElement;
 
     if (!canChangeOrientation(viewport as Types.IViewport)) {
+      return;
+    }
+
+    // The CPU path draws no vtk.js actor, and the render window of a viewport
+    // that draws on the CPU would make a WebGL context for nothing.
+    if (drawsOnCpu(viewport as Types.IViewport)) {
+      this.viewportsOnCpu.set(viewportId, renderingEngineId);
+      this.warnOfCpu(viewport as Types.IViewport);
       return;
     }
 
@@ -562,6 +637,18 @@ class OrientationControllerTool extends BaseTool {
       cameraHandler as EventListener
     );
     this.cameraHandlers.set(viewportId, cameraHandler);
+  }
+
+  /** Warns once for each viewport that it shows no controller on the CPU. */
+  private warnOfCpu(viewport: Types.IViewport): void {
+    if (warnedOfCpu.has(viewport)) {
+      return;
+    }
+
+    warnedOfCpu.add(viewport);
+    cs3dLogger.warn(
+      `OrientationControllerTool: viewport ${viewport.id} draws on the CPU, which does not draw the controller. The tool adds it when the viewport draws with WebGL.`
+    );
   }
 
   private onCameraModified = (evt: CustomEvent): void => {

@@ -54,6 +54,11 @@ WebGL, which `'auto'` and the render plan read. With `'auto'` or `'gpu'`, an
 engine has its context from its first planar viewport, also when that
 viewport pins its display sets to the CPU.
 
+`OrientationMarkerTool` and `OrientationControllerTool` draw their marker
+with WebGL, so they show none on a planar viewport that draws on the CPU,
+and make no context for it. Each adds its marker when the viewport draws
+through WebGL, and takes it off when the viewport draws on the CPU again.
+
 ## Registering A Custom Backend
 
 :::caution Experimental

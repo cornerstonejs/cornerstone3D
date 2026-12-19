@@ -183,30 +183,48 @@ describe('The orientation marker on a direct next planar viewport -- ', () => {
     expect(sagittal.blue).toBeLessThan(FACE_PIXELS / 10);
   });
 
-  it('warns once and does not throw when the slice is drawn on the CPU, where the marker does not show', async function () {
-    const viewport = await createViewport(renderingEngine, 'stack', {
-      renderBackend: 'cpu',
-    });
-    const log = utilities.logger.coreLog.getLogger(
-      'RenderingEngine',
-      'PlanarViewport'
+  it('adds no marker while the slice is drawn on the CPU, where the marker does not show, warns once and adds it when the slice is drawn on the GPU', async function () {
+    const series = await createSeries();
+    const viewport = createNextViewport(renderingEngine, 'markerOnCpu');
+    const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
+    const log = utilities.logger.toolsLog.getLogger(
+      'tools.OrientationMarkerTool'
     );
 
+    toolGroup.addViewport(viewport.id, renderingEngineId);
+    await showStack(viewport, series, SLICE, { renderBackend: 'cpu' });
     spyOn(log, 'warn');
-    await showMarker(viewport);
+    toolGroup.setToolEnabled(toolName);
+    toolGroup.setToolEnabled(toolName);
     await renderAndWait(viewport);
 
-    const warnings = log.warn.calls
-      .allArgs()
-      .map((args) => args.join(' '))
-      .filter((message) => message.includes('vtk.js'));
+    const warnings = log.warn.calls.allArgs().map((args) => args.join(' '));
 
     expect(viewport.getRenderPlan()[0].draw).toBe('canvas');
-    expect(viewport.getWidgets().length).toBe(1);
+    expect(viewport.getWidgets().length).toBe(0);
     expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain(viewport.id);
     expect(warnings[0]).toContain('CPU');
-    expect(warnings[0]).toContain('1 widget(s)');
     expect(cornerFaceColors(viewport).blue).toBe(0);
+
+    cornerstone3D.displaySetRegistry.add('markerOnGpu', {
+      imageIds: series.imageIds,
+    });
+    await viewport.setDisplaySets({
+      displaySetId: 'markerOnGpu',
+      options: {
+        initialImageIdIndex: SLICE,
+        orientation: OrientationAxis.ACQUISITION,
+        renderBackend: 'gpu',
+      },
+    });
+    await waitFor(() =>
+      viewport.getWidgets().some((widget) => widget.getEnabled())
+    );
+    await renderAndWait(viewport);
+
+    expect(viewport.getRenderPlan()[0].draw).toBe('webgl');
+    expect(cornerFaceColors(viewport).blue).toBeGreaterThan(FACE_PIXELS);
   });
 
   it('keeps one marker for each viewport when two tool groups have the tool, each turned as its viewport', async function () {

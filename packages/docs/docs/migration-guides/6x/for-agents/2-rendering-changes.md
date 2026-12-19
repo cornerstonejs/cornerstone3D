@@ -2814,6 +2814,18 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   `removeWidgets()` are on the planar viewport as on the 3D viewport. The
   orientation marker of `OrientationMarkerTool` shows on a planar viewport
   and turns with the orientation of the view, in both modes.
+- **No orientation marker on the CPU.** `OrientationMarkerTool` and
+  `OrientationControllerTool` add no marker to a planar viewport that draws
+  on the CPU, which would not draw it, so they make no WebGL context for
+  one. An empty planar viewport counts as drawing on the CPU while the
+  render backend resolves to `'cpu'`. Each tool adds its marker when the
+  viewport draws with WebGL again (`setRenderBackend`, the `renderBackend`
+  of a display set, a restored context) and takes it off when the viewport
+  goes back to the CPU; `hasOrientationMarker(viewportId)` of the
+  controller is `false` meanwhile. A tool that would add its marker to such
+  a viewport warns once for it instead, through the logger
+  `cs3d.tools.tools.OrientationMarkerTool` or
+  `cs3d.tools.tools.OrientationControllerTool`.
 - **On the CPU only the props made of lines show.** A slice drawn on the CPU
   is drawn on a 2D canvas, and WebGL does not draw the vtk.js renderer. The
   viewport draws on that canvas, over the slice and its layers, each prop of
