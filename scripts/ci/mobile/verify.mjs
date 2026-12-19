@@ -19,16 +19,24 @@ function fixture(file, sha, View) {
     data.length / View.BYTES_PER_ELEMENT
   );
 }
-const ct = fixture(
-  'ct.bin',
-  '8d6d542a8a8485ed1705bd0691a518904f96f53c8c1b0cb175d7b1f0a364301f',
-  Int16Array
-);
-const mask = fixture(
-  'mask.bin',
-  '3cc663ba86e51562fc4a762347aa8ffcbdb80a71732c921dc4c7d9fe7beb1a00',
-  Uint8Array
-);
+// The reference study, read for the first CT capture that is scored: a run
+// whose pages failed to start has no picture to compare with it.
+let study;
+function referenceStudy() {
+  study ??= {
+    ct: fixture(
+      'ct.bin',
+      '8d6d542a8a8485ed1705bd0691a518904f96f53c8c1b0cb175d7b1f0a364301f',
+      Int16Array
+    ),
+    mask: fixture(
+      'mask.bin',
+      '3cc663ba86e51562fc4a762347aa8ffcbdb80a71732c921dc4c7d9fe7beb1a00',
+      Uint8Array
+    ),
+  };
+  return study;
+}
 // One row per capture for the job summary.
 const rows = [];
 function row(dir, result, notes, report) {
@@ -55,6 +63,11 @@ for (const dir of dirs) {
             ? '; not in the build: ' + report.refused.join(', ')
             : '')
       );
+    // A page that failed while it loaded sent its error alone (startup.js).
+    if (report.stage === 'load') {
+      failed('did not start: ' + report.errors.join('; '));
+      continue;
+    }
     const frame = (key) => {
       const png = PNG.sync.read(readFileSync(join(dir, key + '.png')));
       if (
@@ -84,6 +97,7 @@ for (const dir of dirs) {
       continue;
     }
     const pilot = process.env.REPLAY_PILOT === '1';
+    const { ct, mask } = referenceStudy();
     const { metrics, errors } = score(frame, ct, mask, report, { pilot });
     if (!pilot)
       writeFileSync(

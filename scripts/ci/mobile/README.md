@@ -65,7 +65,13 @@ node scripts/ci/mobile/verify.mjs mobile-dist captures/iphone/*
 Each case saves a report and exact PNG frames. The report records the
 requested mode, actual source and overlay render plans, browser, GPU, pixel
 ratio and elapsed time. A case that ends without a report lists the
-requests that the build could not serve. The GPU ledger counts resources
+requests that the build could not serve. A page that fails while it loads,
+before its own reporter starts (a script that does not load, an exception
+while its modules run, or a rejected promise), sends that error as its
+report at once, so the case ends in seconds instead of at its timeout: the
+build puts [the startup reporter](startup.js) inline in every page. The
+verifier fails such a case before it reads any frame; the probe and `v5`
+stay advisory. The GPU ledger counts resources
 known to Cornerstone. It cannot measure all driver allocations or predict
 operating system kills.
 The independent verifier compares the reference CT window, label geometry

@@ -1,6 +1,7 @@
 import { build } from 'vite';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startupReporter } from './startup.mjs';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const args = process.argv.slice(2);
 // `--baseline` builds the 5.29.5 page alone, so that the workflow can build it
@@ -24,6 +25,8 @@ if (!baselineOnly) {
             return { code, moduleSideEffects: true };
         },
       },
+      // A page that fails while it loads reports the error at once.
+      startupReporter(root),
     ],
     resolve: {
       alias: [
@@ -60,6 +63,7 @@ if (legacy) {
     base: '/v5/',
     configFile: false,
     publicDir: false,
+    plugins: [startupReporter(root, 'v5/')],
     resolve: {
       alias: [
         ...packages.map((p) => ({
