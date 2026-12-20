@@ -37,8 +37,6 @@ class Cache {
   private readonly _imageCache = new Map<string, ICachedImage>();
   // used to store volume data (3d)
   private readonly _volumeCache = new Map<string, ICachedVolume>();
-  // used to store the reverse lookup from imageIds to volumeId
-  private readonly _imageIdsToVolumeIdCache = new Map<string, string>();
   // used to store the reverse lookup from referencedImageIds to imageIds
   private readonly _referencedImageIdToImageIdCache = new Map<string, string>();
   // Todo: contour for now, but will be used for surface, etc.
@@ -74,10 +72,17 @@ class Cache {
     return `volume-${(combinedHash >>> 0).toString(36)}`;
   }
 
+  /**
+   * Returns the image ids of a cached volume.
+   *
+   * @param volumeId - the id of the volume
+   * @returns a copy of the image ids of the volume, or an empty array when the
+   * volume is not in the cache or has no image ids
+   */
   public getImageIdsForVolumeId(volumeId: string): string[] {
-    return Array.from(this._imageIdsToVolumeIdCache.entries())
-      .filter(([_, id]) => id === volumeId)
-      .map(([key]) => key);
+    const imageIds = this._volumeCache.get(volumeId)?.volume?.imageIds;
+
+    return imageIds ? [...imageIds] : [];
   }
 
   /**
