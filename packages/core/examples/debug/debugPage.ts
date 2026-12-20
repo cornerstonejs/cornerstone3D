@@ -266,7 +266,8 @@ const PICTURES_LEFT_OUT: Partial<Record<PictureSet, string>> = {
 /**
  * Shows Submit, or the ID of the submission once the run is sent. The ID
  * has a key of its own from then on; one the browser refuses to keep is to
- * be copied now.
+ * be copied now. The report says again whether the browser keeps the run,
+ * as the write of the submission may have been refused.
  */
 function showSubmission(view: View, record: RunRecord): void {
   const sent = record.submission;
@@ -276,12 +277,25 @@ function showSubmission(view: View, record: RunRecord): void {
   view.submitButton.disabled = false;
   view.submitButton.textContent = 'Submit results';
   view.submitNote.textContent = '';
+  showSaveState(view);
 
   if (sent) {
     view.sentId.textContent = sent.id;
     view.idUnkept.hidden = keepEarlierId(sent.id);
     view.sentNote.textContent = PICTURES_LEFT_OUT[sent.pictures] ?? '';
   }
+}
+
+/**
+ * Says in the report whether the browser keeps the run: a run it cannot
+ * keep, as its storage is full or it keeps none, is gone once the page
+ * reloads.
+ */
+function showSaveState(view: View): void {
+  const saved = saveState();
+
+  view.storageFull.textContent = SAVE_NOTES[saved];
+  view.storageFull.hidden = saved === 'kept';
 }
 
 function setRow(
@@ -538,12 +552,7 @@ function reportOrNothing(record: RunRecord): DebugReport | undefined {
 function showReport(record: RunRecord, view: View): boolean {
   const report = reportOrNothing(record);
 
-  // A run the browser could not keep, as its storage is full or it keeps
-  // none, is gone once the page reloads: the report says so too.
-  const saved = saveState();
-
-  view.storageFull.textContent = SAVE_NOTES[saved];
-  view.storageFull.hidden = saved === 'kept';
+  showSaveState(view);
 
   if (!report) {
     view.report.value = '';

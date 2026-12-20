@@ -16,8 +16,10 @@ import {
   clearRun,
   emptyResult,
   getActive,
+  isFresh,
   isOpening,
   isProtocolKey,
+  isUnsaved,
   isoTime,
   listen,
   loadResult,
@@ -63,6 +65,7 @@ const statusText: Record<string, string> = {
   skipped: 'Skipped',
   running: 'Running',
   'not run': 'Not run',
+  'not saved': 'Not saved',
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -185,6 +188,11 @@ export async function runCheckPage(): Promise<void> {
     id: 'rc-tests-note',
     className: 'rc-small rc-note',
   });
+  // That the browser refused to store what a test measured.
+  const keptNote = element('p', {
+    id: 'rc-kept-note',
+    className: 'rc-small rc-note',
+  });
   const testsBox = element(
     'div',
     { className: 'rc-box' },
@@ -197,7 +205,8 @@ export async function runCheckPage(): Promise<void> {
     table,
     runButton,
     newRunButton,
-    testsNote
+    testsNote,
+    keptNote
   );
   const reportText = element('pre', {
     id: 'rc-summary',
@@ -328,6 +337,8 @@ export async function runCheckPage(): Promise<void> {
     'A test of this run is running or waiting for your answer in the test tab. Run and Start again work again once it ends.';
   const STORAGE_FULL =
     'This browser’s storage for this site is full, so the test cannot start. Clear this site’s data to fix it.';
+  const RESULT_NOT_KEPT =
+    'This browser’s storage for this site is full, so what a test measured could not be kept. Clear this site’s data to fix it.';
 
   /**
    * Whether a test of the current run may be live now: as last read, or by
@@ -426,6 +437,10 @@ export async function runCheckPage(): Promise<void> {
     if (!gone) {
       return true;
     }
+
+    // Once this list holds the turn no more to settle tests, which would
+    // look like a live test.
+    await noteSilentTabs();
 
     if (testIsLiveNow() || (await testIsLive(gone.runId))) {
       return false;
@@ -540,7 +555,10 @@ export async function runCheckPage(): Promise<void> {
   const unanswered = (mark: ActiveScenario, result?: { startedAt?: string }) =>
     !result || !(Date.parse(result.startedAt ?? '') >= mark.startedAt);
 
-  let noting = false;
+  // The settling under way, which a second call waits for.
+  let noting: Promise<void> | undefined;
+  // The marks (by stage) of tests whose stop the browser refused to store.
+  const unkept = new Set<string>();
 
   /**
    * Settles each test whose tab is gone, its marks read again then. With
@@ -550,34 +568,46 @@ export async function runCheckPage(): Promise<void> {
    * tab stopped answering while it was in front. A test that stored no
    * result is stored as stopped, unless a later attempt of its scene stored
    * one, and its mark goes; so does the mark of a test that was opened and
-   * did not start within its minute.
+   * did not start within its minute. The mark of a test whose result or
+   * stop the browser refused stays, the list says so, and a stop is stored
+   * once there is room; until a later attempt of its scene stores a result.
    */
-  async function noteSilentTabs(): Promise<void> {
+  function noteSilentTabs(): Promise<void> {
     const runId = run?.runId;
     const silent = (mark: ActiveScenario) =>
       mark.visible === true &&
       typeof mark.heartbeatAt === 'number' &&
       Date.now() - mark.heartbeatAt >= SILENT_LIMIT_MS;
+    // A mark this page may settle: not of a test opened that may still
+    // start, nor of one whose result was refused while no later one came,
+    // or that its tab wrote in the last seconds.
+    const settles = (mark: ActiveScenario) =>
+      isUnsaved(mark)
+        ? !isFresh(mark) &&
+          !unanswered(mark, loadResult(runId ?? '', mark.scenarioId))
+        : !opensNow(mark);
 
-    if (
-      noting ||
-      !runId ||
-      marksOf(runId).every(({ mark }) => opensNow(mark))
-    ) {
-      return;
+    if (noting) {
+      return noting;
+    }
+
+    if (!runId || !marksOf(runId).some(({ mark }) => settles(mark))) {
+      return Promise.resolve();
     }
 
     // `gone`: whether the tab of a mark is gone, as far as this page knows.
     const note = (gone: (mark: ActiveScenario) => boolean) => {
       for (const { attempt, mark } of marksOf(runId)) {
-        if (isOpening(mark) ? opensNow(mark) : !gone(mark)) {
+        const open = unanswered(mark, loadResult(runId, mark.scenarioId));
+
+        if (
+          !settles(mark) ||
+          (!isOpening(mark) && !isUnsaved(mark) && !gone(mark))
+        ) {
           continue;
         }
 
-        if (
-          !isOpening(mark) &&
-          unanswered(mark, loadResult(runId, mark.scenarioId))
-        ) {
+        if (!isOpening(mark) && !isUnsaved(mark) && open) {
           const scenario = SCENARIOS.find(({ id }) => id === mark.scenarioId);
           const stopped = emptyResult(
             runId,
@@ -589,48 +619,59 @@ export async function runCheckPage(): Promise<void> {
           stopped.reason = `The test tab stopped answering during "${String(mark.stage).replace(/^\d+:/, '')}" and never came back. It may have crashed or run out of memory.`;
           stopped.startedAt = isoTime(mark.startedAt) ?? stopped.startedAt;
           stopped.durationMs = Math.max(0, mark.heartbeatAt - mark.startedAt);
-          saveResult(stopped);
+
+          if (!saveResult(stopped)) {
+            unkept.add(mark.stage);
+            continue;
+          }
         }
 
+        unkept.delete(mark.stage);
         removeMark(runId, attempt);
       }
     };
 
-    noting = true;
+    noting = whenIdle(runId, () => note(() => true))
+      .then((outcome) => {
+        if (outcome === 'unsettled') {
+          note(silent);
+        }
+      })
+      .finally(() => {
+        noting = undefined;
+      });
 
-    try {
-      if ((await whenIdle(runId, () => note(() => true))) === 'unsettled') {
-        note(silent);
-      }
-    } finally {
-      noting = false;
-    }
+    return noting;
   }
 
   function refresh(): void {
     run = loadRun();
     device = run?.device ?? device;
-    void noteSilentTabs();
 
     const runId = run?.runId;
 
-    // Run and Start again only while no test of the run may be live.
-    void (runId ? testIsLive(runId) : Promise.resolve(false)).then((now) => {
-      if (run?.runId !== runId) {
-        return;
-      }
+    // Run and Start again only while no test of the run may be live, read
+    // once this list settled what it could: the turn it holds meanwhile
+    // would look like a live test.
+    void noteSilentTabs()
+      .then(() => (runId ? testIsLive(runId) : false))
+      .then((now) => {
+        if (run?.runId !== runId) {
+          return;
+        }
 
-      live = now;
-      [...runButtons, newRunButton].forEach(
-        (button) => (button.disabled = live)
-      );
+        live = now;
+        [...runButtons, newRunButton].forEach(
+          (button) => (button.disabled = live)
+        );
 
-      if (live || testsNote.textContent === LIVE_NOTE) {
-        testsNote.textContent = live ? LIVE_NOTE : '';
-      }
-    });
+        if (live || testsNote.textContent === LIVE_NOTE) {
+          testsNote.textContent = live ? LIVE_NOTE : '';
+        }
+      });
 
     const report = currentReport();
+    let refused = false;
 
     SCENARIOS.forEach((scenario) => {
       const result = run ? loadResult(run.runId, scenario.id) : undefined;
@@ -641,25 +682,35 @@ export async function runCheckPage(): Promise<void> {
         active?.runId === run.runId &&
         typeof active.stage === 'string' &&
         unanswered(active, result);
-      const status = running
-        ? 'running'
-        : (result?.status ??
-          (run?.picked.includes(scenario.id) ? 'not run' : ''));
+      // Its result or its stop, which the browser refused to store.
+      const unsaved =
+        running && (isUnsaved(active) || unkept.has(active.stage));
+      const status = unsaved
+        ? 'not saved'
+        : running
+          ? 'running'
+          : (result?.status ??
+            (run?.picked.includes(scenario.id) ? 'not run' : ''));
 
+      refused ||= !!unsaved;
       statusCells.get(scenario.id).replaceChildren(status ? chip(status) : '');
-      resultCells.get(scenario.id).textContent = running
-        ? `Now: ${active.stage.replace(/^\d+:/, '')}${
-            Date.now() - active.heartbeatAt > 10000
-              ? ` (no answer for ${Math.round((Date.now() - active.heartbeatAt) / 1000)} s)`
-              : ''
-          }`
-        : result
-          ? scenarioLine(result).replace(
-              `${scenario.title}: ${result.status}; `,
-              ''
-            )
-          : '';
+      resultCells.get(scenario.id).textContent = unsaved
+        ? 'Not kept: this browser’s storage for this site is full.'
+        : running
+          ? `Now: ${active.stage.replace(/^\d+:/, '')}${
+              Date.now() - active.heartbeatAt > 10000
+                ? ` (no answer for ${Math.round((Date.now() - active.heartbeatAt) / 1000)} s)`
+                : ''
+            }`
+          : result
+            ? scenarioLine(result).replace(
+                `${scenario.title}: ${result.status}; `,
+                ''
+              )
+            : '';
     });
+
+    keptNote.textContent = refused ? RESULT_NOT_KEPT : '';
 
     const hasResults = !!report?.scenarios.some(isResult);
 

@@ -49,10 +49,12 @@ import {
   isFresh,
   isOpening,
   isResultOf,
+  isUnsaved,
   isoTime,
   loadResult,
   loadRun,
   markOpening,
+  markUnsaved,
   opensNow,
   post,
   removeMark,
@@ -605,11 +607,20 @@ export async function runScenarioPage(
     stopped.reason = `The tab stopped during "${stoppedAt}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
     stopped.startedAt = isoTime(at) ?? stopped.startedAt;
 
-    if (!(Date.parse(stored?.startedAt ?? '') >= at)) {
+    const kept =
+      Date.parse(stored?.startedAt ?? '') >= at ||
       saveResult(lessToStore(stopped));
-    }
 
     post({ type: 'result', runId, scenarioId: spec.id });
+
+    // A stop the browser refuses to store leaves the mark, for the list to
+    // store once there is room, and the tests stop here.
+    if (!kept && listRun) {
+      showEnd(params, STOP_NOT_KEPT);
+      endTurn();
+      return;
+    }
+
     await leaveTest(params, spec, true, endTurn);
     return;
   }
@@ -787,14 +798,19 @@ export async function runScenarioPage(
   // a later attempt of the scene may have stored its result first.
   const later =
     Date.parse(loadResult(runId, spec.id)?.startedAt ?? '') > startedAt;
-
-  if (!later && !saveResult(stored)) {
-    // Pictures that stayed in the result (no IndexedDB) can fill the storage.
-    saveResult(withoutThumbnails(stored));
-  }
+  // Pictures that stayed in the result (no IndexedDB) can fill the storage.
+  const kept =
+    later || saveResult(stored) || saveResult(withoutThumbnails(stored));
 
   if (forDeviceCheck) {
     removeMark(runId, attempt);
+  }
+
+  // A result the browser refuses is said in this tab before it is left, and
+  // the test's mark says so in place of its last, for the list to say too.
+  if (!kept && listRun) {
+    stopMarking();
+    markUnsaved(runId, spec.id, attempt, startedAt);
   }
 
   post({ type: 'result', runId, scenarioId: spec.id });
@@ -812,25 +828,48 @@ export async function runScenarioPage(
 
   const leave = async () => {
     stopMarking();
-    await leaveTest(params, spec, false, endTurn);
+    await leaveTest(params, spec, false, endTurn, kept);
   };
+  const notKept = kept ? undefined : RESULT_NOT_KEPT;
 
   if (params.auto) {
     // A moment on the finished page, for whoever watches or screenshots it.
+    layout.panel.replaceChildren(notice(notKept));
     await sleep(1500);
     await leave();
     return;
   }
 
   addPageMemoryLater(runId, spec.id, result.startedAt);
-  showAnswerPanel(layout.panel, result, async (answer) => {
-    if (answer) {
-      // Into this attempt's result only, not a later attempt's.
-      saveAnswer(runId, spec.id, answer, result.startedAt);
+  showAnswerPanel(layout.panel, result, notKept, async (answer) => {
+    // Into this attempt's result only, not a later attempt's. An answer the
+    // browser refuses is said, and the tab stays until the person skips.
+    if (answer && kept) {
+      if (!saveAnswer(runId, spec.id, answer, result.startedAt)) {
+        return ANSWER_NOT_KEPT;
+      }
+
       post({ type: 'answer', runId, scenarioId: spec.id });
     }
 
     await leave();
+  });
+}
+
+/** What a test says when the browser refused to store what it measured. */
+const RESULT_NOT_KEPT =
+  'This browser’s storage for this site is full, so this result could not be kept for the check page. Clear this site’s data to fix it.';
+const ANSWER_NOT_KEPT =
+  'This browser’s storage for this site is full, so your answer could not be kept. Clear this site’s data to fix it, or skip the question.';
+const STOP_NOT_KEPT =
+  'This test stopped, and this browser’s storage for this site is full, so its stop could not be kept for the check page. Clear this site’s data to fix it.';
+
+/** A line of the panel that says what could not be kept; none for none. */
+function notice(text: string | undefined): HTMLElement {
+  return Object.assign(document.createElement('p'), {
+    className: 'rc-verdict rc-failed',
+    hidden: !text,
+    textContent: text ?? '',
   });
 }
 
@@ -1682,18 +1721,33 @@ function addPageMemoryLater(
     .catch(() => undefined);
 }
 
-/** Shows what the page decided and asks the user what they saw. */
+/**
+ * Shows what the page decided and asks the user what they saw. `note` says
+ * what could not be kept; so does what `done` gives back, and the panel
+ * stays.
+ */
 function showAnswerPanel(
   panel: HTMLElement,
   result: ScenarioResult,
-  done: (answer?: UserAnswer) => void
+  note: string | undefined,
+  done: (answer?: UserAnswer) => Promise<string | void>
 ): void {
   panel.replaceChildren();
 
   const verdict = document.createElement('p');
+  const said = notice(note);
+  const answered = async (answer?: UserAnswer) => {
+    const problem = await done(answer);
+
+    if (problem) {
+      said.textContent = problem;
+      said.hidden = false;
+    }
+  };
+
   verdict.className = `rc-verdict rc-${result.status}`;
   verdict.textContent = `${statusWords(result.status)}${result.reason ? `: ${result.reason}` : '.'}`;
-  panel.appendChild(verdict);
+  panel.append(verdict, said);
 
   if (result.panes.length) {
     const pairs = document.createElement('div');
@@ -1744,7 +1798,7 @@ function showAnswerPanel(
     button.textContent = text;
     button.dataset.answer = saw;
     button.onclick = () =>
-      done({
+      answered({
         saw,
         comment: comment.value.trim(),
         at: new Date().toISOString(),
@@ -1755,7 +1809,7 @@ function showAnswerPanel(
   const skip = document.createElement('button');
   skip.textContent = 'Skip the question';
   skip.className = 'rc-secondary';
-  skip.onclick = () => done();
+  skip.onclick = () => answered();
   buttons.appendChild(skip);
   question.append(legend, comment, buttons);
   panel.appendChild(question);
@@ -1783,16 +1837,21 @@ async function leaveTest(
   params: RunParams,
   spec: ScenarioSpec,
   replaceNow: boolean,
-  endTurn: () => void
+  endTurn: () => void,
+  kept = true
 ): Promise<void> {
   const { runId, attempt, queue } = params;
   const next = queue.length ? newAttempt() : undefined;
   const opened = !next || markOpening(runId, queue[0], next);
+  const own = getMark(runId, attempt);
 
-  removeMark(runId, attempt);
+  // The mark of a test whose result the browser refused stays.
+  if (!own || !isUnsaved(own)) {
+    removeMark(runId, attempt);
+  }
 
   if (opened) {
-    await goNext(params, spec, replaceNow, next);
+    await goNext(params, spec, replaceNow, next, kept);
   } else {
     showEnd(
       params,
@@ -1808,7 +1867,8 @@ async function goNext(
   params: RunParams,
   spec: ScenarioSpec,
   replaceNow: boolean,
-  attempt: string | undefined
+  attempt: string | undefined,
+  kept: boolean
 ): Promise<void> {
   const [next, ...rest] = params.queue;
 
@@ -1838,7 +1898,7 @@ async function goNext(
 
   showEnd(
     params,
-    `That was the last test (${spec.title}). The results are on the check page.`
+    `That was the last test (${spec.title}). ${kept ? 'The results are on the check page.' : RESULT_NOT_KEPT}`
   );
 }
 

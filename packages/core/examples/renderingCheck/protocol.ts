@@ -185,19 +185,18 @@ export function isResultOf(
 
 /**
  * Adds the user's answer to the result an attempt stored (`startedAt`), and
- * to no later attempt's.
+ * to no later attempt's. False when it did not: no such result, or the
+ * browser refused.
  */
 export function saveAnswer(
   runId: string,
   scenarioId: string,
   answer: UserAnswer,
   startedAt: string
-): void {
+): boolean {
   const result = loadResult(runId, scenarioId);
 
-  if (isResultOf(result, startedAt)) {
-    saveResult({ ...result, answer });
-  }
+  return isResultOf(result, startedAt) && saveResult({ ...result, answer });
 }
 
 /**
@@ -342,8 +341,42 @@ export const opensNow = (mark: ActiveScenario) =>
   typeof mark.heartbeatAt === 'number' &&
   Math.abs(Date.now() - mark.heartbeatAt) < OPENING_MS;
 
+/** The stage of the mark of a test that ended and whose result was refused. */
+const NOT_SAVED = 'not saved';
+
+/**
+ * Whether a mark is of a test that ended without its result: the browser
+ * refused to store it. The mark stays as the test's trace, so the list can
+ * say so, until the run is let go or a later attempt of the scene stores
+ * a result.
+ */
+export const isUnsaved = (mark: ActiveScenario) =>
+  mark.stage === `${attemptOf(mark)}:${NOT_SAVED}`;
+
+/**
+ * Writes the mark of an attempt, in place of its last, as ended without its
+ * result. A mark this short fits where the longer one was, also in a full
+ * storage. False when the browser refuses all the same.
+ */
+export function markUnsaved(
+  runId: string,
+  scenarioId: string,
+  attempt: string,
+  startedAt: number
+): boolean {
+  return setActive({
+    runId,
+    scenarioId,
+    startedAt,
+    heartbeatAt: Date.now(),
+    visible: true,
+    stage: `${attempt}:${NOT_SAVED}`,
+  });
+}
+
 /** Whether the test of a mark may run now: opened, or marked in the last seconds. */
-export const mayRun = (mark: ActiveScenario) => opensNow(mark) || isFresh(mark);
+export const mayRun = (mark: ActiveScenario) =>
+  opensNow(mark) || (!isUnsaved(mark) && isFresh(mark));
 
 /**
  * Marks an attempt of a scene as opened, before the page opens its tab: the
