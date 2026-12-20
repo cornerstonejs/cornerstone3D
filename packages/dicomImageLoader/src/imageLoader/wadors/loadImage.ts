@@ -51,7 +51,8 @@ export function getTransferSyntaxForContentType(contentType: string): string {
 
     const value = parameterValues[1].trim().replace(/"/g, '');
 
-    params[parameterValues[0].trim()] = value;
+    // Parameter names are case-insensitive (RFC 9110 section 8.3.1).
+    params[parameterValues[0].trim().toLowerCase()] = value;
   });
 
   // This is useful if the PACS doesn't respond with a syntax
