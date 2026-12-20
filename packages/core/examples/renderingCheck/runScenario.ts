@@ -660,8 +660,14 @@ export async function runScenarioPage(
     !listRun ||
     (loadRun()?.runId === runId &&
       getMark(runId, attempt)?.startedAt === startedAt);
-  const write = () =>
-    setActive({
+  // The mark as this tab last wrote it whole. A mark that the full storage
+  // refuses, as its stage or numbers grew, is written again as that one
+  // with the time new: as long as it, or a character longer for a tab that
+  // went hidden, it fits where it was, so every list still sees the test
+  // live, at the stage it last could say.
+  let written: ActiveScenario | undefined;
+  const write = () => {
+    const now: ActiveScenario = {
       runId,
       scenarioId: spec.id,
       startedAt,
@@ -671,7 +677,23 @@ export async function runScenarioPage(
       detail: stageDetail,
       cacheBytes: bytes(cache.getCacheSize()),
       gpuLedgerBytes: bytes(getGpuMemoryTotal()),
-    });
+    };
+
+    if (setActive(now)) {
+      written = now;
+      return true;
+    }
+
+    return (
+      !!written &&
+      (setActive({
+        ...written,
+        heartbeatAt: now.heartbeatAt,
+        visible: now.visible,
+      }) ||
+        setActive({ ...written, heartbeatAt: now.heartbeatAt }))
+    );
+  };
   const mark = () => marking && ours() && write();
 
   // The first mark takes up the list's. A test whose mark the browser
