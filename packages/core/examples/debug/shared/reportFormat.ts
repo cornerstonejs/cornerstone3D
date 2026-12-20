@@ -365,27 +365,61 @@ export type DebugReport = {
 // ---------------------------------------------------------------------------
 // Errors
 
-/** The words of an error's text that make it a recorded error, by code. */
+/**
+ * The words of an error's text that make it a recorded error, by code: each
+ * names the operation that failed, so a message that only mentions a
+ * worker, a texture or WebGL in passing is not one of them.
+ */
 const ERROR_PATTERNS: Array<[RegExp, ErrorCode]> = [
   [/context (?:was )?lost|lost context|contextlost/i, 'WebGL context lost'],
   [
     /out of memory|allocation failed|array buffer allocation|\boom\b/i,
     'out of memory',
   ],
+  // Before the shader's: a WebAssembly module compiles and links too.
   [
-    /shader|compil(?:e|ing|ation)|link(?:ing)? (?:error|failed)/i,
+    /(?:wasm|webassembly)\b.{0,40}\b(?:error|fail|abort|trap)|(?:error|fail|abort)\w*\b.{0,40}\b(?:wasm|webassembly)/i,
+    'WebAssembly error',
+  ],
+  [
+    /shader\b.{0,40}\b(?:error|fail|compil|link)|(?:compil|link)\w*\b.{0,40}\b(?:error|fail)|(?:error|fail)\w*\b.{0,40}\b(?:compil|link)/i,
     'shader did not compile or link',
   ],
-  [/framebuffer/i, 'framebuffer incomplete'],
-  [/render path/i, 'render path error'],
-  [/gl_invalid|invalid_(?:enum|value|operation)|webgl/i, 'WebGL error'],
-  [/texture/i, 'texture error'],
   [
-    /(?:image|frame|pixel data)\b.{0,40}\b(?:load|decod)|(?:load|decod)\w*\b.{0,40}\b(?:image|frame)/i,
+    /framebuffer\b.{0,40}\b(?:incomplete|unsupported|error|fail)/i,
+    'framebuffer incomplete',
+  ],
+  [/render path\b.{0,40}\b(?:error|fail)/i, 'render path error'],
+  [
+    /gl_invalid|invalid_(?:enum|value|operation|framebuffer_operation)|webgl\b.{0,40}\b(?:error|fail)/i,
+    'WebGL error',
+  ],
+  [
+    /texture\b.{0,40}\b(?:error|fail|invalid|incomplete|too large|exceed)|(?:error|fail)\w*\b.{0,40}\btexture/i,
+    'texture error',
+  ],
+  [
+    // The image, its load or decode and the failure, in any order.
+    new RegExp(
+      [
+        'IMAGE.{0,40}LOAD.{0,40}FAIL',
+        'IMAGE.{0,40}FAIL.{0,40}LOAD',
+        'FAIL.{0,40}LOAD.{0,40}IMAGE',
+        'LOAD.{0,40}FAIL.{0,40}IMAGE',
+      ]
+        .join('|')
+        .replace(/IMAGE/g, '(?:image|frame|pixel data)\\b')
+        .replace(/LOAD/g, '\\b(?:load|decod)\\w*\\b')
+        .replace(/FAIL/g, '\\b(?:fail|error)\\w*'),
+      'i'
+    ),
     'image did not load or decode',
   ],
-  [/worker/i, 'worker error'],
-  [/wasm|webassembly/i, 'WebAssembly error'],
+  [
+    /worker\b.{0,40}\b(?:error|fail|terminat|crash)|(?:error|fail)\w*\b.{0,40}\bworker/i,
+    'worker error',
+  ],
+  // Messages of the libraries the page draws with.
   [/cornerstone/i, 'Cornerstone message'],
   [/\bvtk/i, 'vtk.js message'],
 ];
@@ -393,10 +427,16 @@ const ERROR_PATTERNS: Array<[RegExp, ErrorCode]> = [
 /** The checks that lose a context on purpose. */
 const CONTEXT_LOSS_CHECKS = ['quirks.contextLoss', 'cs.contextLoss'];
 
+/** The most of an error's text the page reads to find its code. */
+export const ERROR_TEXT_MAX = 600;
+
 /**
  * The code of an error the page saw, from its text and the name of its
  * error, or undefined for an error the page does not record. Only the code
- * is kept. The caller drops the errors of other scripts first.
+ * is kept, and only the first `ERROR_TEXT_MAX` characters are read. The
+ * caller records only errors of the page's own scripts (`errorSource`); a
+ * console message that names no failure is dropped, and the name of an
+ * error stands in for its code only for an uncaught error or a rejection.
  */
 export function errorCode(
   kind: ErrorKind,
@@ -407,61 +447,230 @@ export function errorCode(
   const lost: ErrorCode = CONTEXT_LOSS_CHECKS.includes(check)
     ? 'context lost during context-loss test'
     : 'WebGL context lost';
+  const read = String(text).slice(0, ERROR_TEXT_MAX);
 
   if (kind === 'context') {
-    return /refused/i.test(text) ? 'WebGL context refused' : lost;
+    return /refused/i.test(read) ? 'WebGL context refused' : lost;
   }
 
-  const matched = ERROR_PATTERNS.find(([pattern]) => pattern.test(text))?.[1];
+  const matched = ERROR_PATTERNS.find(([pattern]) => pattern.test(read))?.[1];
 
   if (matched) {
     return matched === 'WebGL context lost' ? lost : matched;
   }
 
-  return (ERROR_NAMES as readonly string[]).includes(name ?? '')
+  return (kind === 'uncaught' || kind === 'rejection') &&
+    (ERROR_NAMES as readonly string[]).includes(name ?? '')
     ? (name as ErrorCode)
     : undefined;
 }
 
 /** An address in a stack or a file name. */
-const ADDRESS = /\b[a-z][a-z\d+.-]*:\/\/[^\s)'"]+/gi;
+const ADDRESS = /\b[a-z][a-z\d+.-]{0,30}:\/\/[^\s)'"]{1,2000}/gi;
+/** The most of a stack the page reads, and the most addresses it weighs. */
+const STACK_MAX = 4000;
+const ADDRESSES_MAX = 40;
 
 /**
  * The frames of an error's stack, without its message: an address in the
  * message (a download that failed) says nothing of the script that threw.
+ * Only a stack that is text counts, and only its start is read.
  */
 export function stackFrames(error: unknown): string {
-  const { stack, message } = (error ?? {}) as {
-    stack?: unknown;
-    message?: unknown;
-  };
+  const { stack, message } = (
+    typeof error === 'object' && error !== null ? error : {}
+  ) as { stack?: unknown; message?: unknown };
 
-  return String(stack ?? '').replace(String(message ?? '') || '\u0000', '');
+  if (typeof stack !== 'string') {
+    return '';
+  }
+
+  const frames = stack.slice(0, STACK_MAX);
+
+  return typeof message === 'string' && message
+    ? frames.replace(message, '')
+    : frames;
 }
 
-/**
- * True when a stack or a file name shows a script that is not the page's
- * own (`origin`): a browser extension, or a script of another site. The
- * WebAssembly frames of the codecs are the page's own.
- */
-export function fromOtherScript(origin: string, ...where: unknown[]): boolean {
-  for (const text of where) {
-    for (const [address] of String(text ?? '').matchAll(ADDRESS)) {
-      if (address.startsWith('wasm://')) {
-        continue;
-      }
+/** The addresses of scripts that texts name, in order, at most 40. */
+function addressesIn(where: unknown[]): string[] {
+  const addresses: string[] = [];
 
-      try {
-        if (new URL(address).origin !== origin) {
-          return true;
-        }
-      } catch {
-        return true;
+  for (const text of where) {
+    if (typeof text !== 'string') {
+      continue;
+    }
+
+    for (const [address] of text.slice(0, STACK_MAX).matchAll(ADDRESS)) {
+      addresses.push(address);
+
+      if (addresses.length >= ADDRESSES_MAX) {
+        return addresses;
       }
     }
   }
 
-  return false;
+  return addresses;
+}
+
+/**
+ * The text of console arguments or of an error, read only to find its code:
+ * strings, and the name and message of errors, each cut short. No other
+ * value is turned into text, so no object's own `toString` runs.
+ */
+export function errorTextOf(values: unknown[]): string {
+  const part = (text: unknown, max: number) =>
+    typeof text === 'string' ? text.slice(0, max) : '';
+
+  return values
+    .slice(0, 8)
+    .map((value) =>
+      value instanceof Error
+        ? `${part(value.name, 40)}: ${part(value.message, 300)}`
+        : part(value, 300)
+    )
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, ERROR_TEXT_MAX);
+}
+
+/** Whose script an address is: the page's own (`origin`), or another's. */
+function ownAddress(origin: string, address: string): boolean {
+  // The WebAssembly frames of the codecs are the page's own.
+  if (address.startsWith('wasm://')) {
+    return true;
+  }
+
+  try {
+    return new URL(address).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Where an error comes from, by the addresses of the scripts in its stack or
+ * file name: `page` when at least one is the page's own (`origin`) and none
+ * is another's, `other` when one is a browser extension's or another site's,
+ * and `unknown` when none is named. The page records an error only when it
+ * comes from the page: an error that names no script is not read further.
+ * `skip` leaves out the first addresses, those of the page's own hook that
+ * made the stack, so a call is the page's only when a frame of the page's
+ * own calls it.
+ */
+export function errorSource(
+  origin: string,
+  where: unknown[],
+  skip = 0
+): 'page' | 'other' | 'unknown' {
+  const addresses = addressesIn(where).slice(skip);
+
+  if (addresses.some((address) => !ownAddress(origin, address))) {
+    return 'other';
+  }
+
+  return addresses.length ? 'page' : 'unknown';
+}
+
+/**
+ * The words an error of the page's own checks (`CheckError`) may have: a
+ * step that did not answer in time, a part of a probe that was refused or
+ * read wrong, by GL status, error name and numbers. Nothing else of an
+ * error is kept: a driver's log, an image's ID or another error's message
+ * are replaced by the error's name.
+ */
+const CHECK_ERROR_WORDS: RegExp[] = (() => {
+  const escape = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  const waits = [
+    'the call',
+    'the wake lock',
+    'the download and decode',
+    'the HEAD request',
+    'the worker',
+    'the channel',
+    'IndexedDB',
+    'requestAdapter',
+    'requestDevice',
+    'webglcontextlost',
+    'webglcontextrestored',
+    'CORNERSTONE_WEBGL_CONTEXT_LOST',
+    'CORNERSTONE_WEBGL_CONTEXT_RESTORED',
+    ...CATALOG.map((entry) => entry.title),
+  ]
+    .map(escape)
+    .join('|');
+  const status =
+    'complete|INCOMPLETE_ATTACHMENT|INCOMPLETE_MISSING_ATTACHMENT|INCOMPLETE_DIMENSIONS|UNSUPPORTED|INCOMPLETE_MULTISAMPLE|0x[\\da-f]{1,8}';
+  const glError =
+    'none|INVALID_ENUM|INVALID_VALUE|INVALID_OPERATION|INVALID_FRAMEBUFFER_OPERATION|OUT_OF_MEMORY|CONTEXT_LOST|0x[\\da-f]{1,8}';
+
+  return [
+    `(?:${waits}) did not answer within \\d{1,7} ms`,
+    'the worker did not start',
+    'the worker answered wrong',
+    'the worker wrote 7, the page read -?\\d{1,10}',
+    'missing',
+    'buffer did not transfer',
+    'read rgba\\(\\d{1,3}, \\d{1,3}, \\d{1,3}, \\d{1,3}\\)',
+    'round-trip mismatch',
+    'readback mismatch',
+    'the (?:vertex|fragment) shader did not compile',
+    'the program did not link',
+    'the RGBA32UI target is not complete',
+    `the target is not complete: (?:${status})`,
+    `GL error (?:${glError}) at the draw`,
+    'the synthetic volumes did not finish loading',
+    'not a synthetic image',
+    'The SEG answer holds no multipart header\\.',
+    'The SEG did not download \\(HTTP \\d{1,3}\\)\\.',
+  ].map((source) => new RegExp(`^(?:${source})$`));
+})();
+
+/** True for the words of a `CheckError` that a report may keep. */
+export function isCheckErrorWords(text: unknown): boolean {
+  return (
+    typeof text === 'string' &&
+    text.length <= 120 &&
+    CHECK_ERROR_WORDS.some((pattern) => pattern.test(text))
+  );
+}
+
+/** The name of an error, where it is one the report may name; else `Error`. */
+export function errorNameOf(name: unknown): string {
+  return (ERROR_NAMES as readonly unknown[]).includes(name)
+    ? (name as string)
+    : 'Error';
+}
+
+/**
+ * An error a check of the page throws with words of its own, such as
+ * "readback mismatch": the report keeps them when they are words a check may
+ * have (`isCheckErrorWords`). It is told by its class, not by its name,
+ * which any error can set.
+ */
+export class CheckError extends Error {
+  constructor(words: string) {
+    super(words);
+    this.name = 'CheckError';
+  }
+}
+
+/**
+ * What a check says of an error it caught: the words of its own
+ * `CheckError`, else only the name of the error (`TypeError`, `Error`). The
+ * message of any other error is never read: it can hold addresses, file
+ * names, a driver's log or what another script did.
+ */
+export function errorWords(error: unknown): string {
+  if (error instanceof CheckError && isCheckErrorWords(error.message)) {
+    return error.message;
+  }
+
+  return errorNameOf(
+    typeof error === 'object' && error !== null
+      ? (error as { name?: unknown }).name
+      : undefined
+  );
 }
 
 // ---------------------------------------------------------------------------

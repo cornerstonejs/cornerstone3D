@@ -7,6 +7,7 @@
  */
 import { imageLoader } from '@cornerstonejs/core';
 import { ensureCornerstone } from './cornerstoneChecks';
+import { errorTextOf } from './shared/reportFormat';
 import type { CheckContext, CheckOutcome, Row } from './types';
 import { errorText, milliseconds, timeStats, withTimeout } from './util';
 
@@ -215,7 +216,7 @@ function failure(error: unknown): { network: boolean; text: string } {
   }
 
   // The message is read to tell a download from a decode, and not kept.
-  const message = String((error as Error)?.message ?? error);
+  const message = errorTextOf([error]);
 
   return {
     network: /did not answer|failed to fetch|network/i.test(message),

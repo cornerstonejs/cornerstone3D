@@ -366,7 +366,8 @@ void main() { color = vec4(uv, 0.0, 1.0); }`;
       gl.linkProgram(program);
 
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        throw new CheckError(gl.getProgramInfoLog(program) ?? 'link failed');
+        // The driver's log is not read: it can name the driver and paths.
+        throw new CheckError('the program did not link');
       }
 
       return program;

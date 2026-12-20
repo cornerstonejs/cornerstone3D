@@ -12,7 +12,7 @@ import {
   modelCode,
   systemWords,
 } from './browserFacts';
-import { logicalProcessorWords } from './shared/reportFormat';
+import { errorNameOf, logicalProcessorWords } from './shared/reportFormat';
 import type { Brand } from './browserFacts';
 import type { CheckOutcome, Row } from './types';
 import {
@@ -343,7 +343,7 @@ function workerAnswer(
       worker = new Worker(url, options);
       worker.onmessage = (event) => resolve(event.data);
       // The event's message can name the script's address: not kept.
-      worker.onerror = () => reject(new CheckError('worker failed to start'));
+      worker.onerror = () => reject(new CheckError('the worker did not start'));
       worker.postMessage(message);
     }),
     ms,
@@ -403,7 +403,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     );
 
     if (answer !== 42) {
-      throw new CheckError(`answered ${String(answer)}`);
+      throw new CheckError('the worker answered wrong');
     }
 
     return 'answered';
@@ -416,7 +416,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     );
 
     if (answer !== 42) {
-      throw new CheckError(`answered ${String(answer)}`);
+      throw new CheckError('the worker answered wrong');
     }
 
     return 'answered';
@@ -429,26 +429,38 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     webglError?: string;
   } = {};
 
+  // The worker's answer is read as numbers and error names only.
+  let workerFailed: string | undefined;
+
   try {
     offscreen = (await workerAnswer(OFFSCREEN_WORKER, 0)) as typeof offscreen;
   } catch (error) {
-    offscreen = { twoDError: errorText(error), webglError: errorText(error) };
+    workerFailed = errorText(error);
   }
+
+  const rgba = (pixel: unknown[]) =>
+    `rgba(${pixel.slice(0, 4).map(Number).join(', ')})`;
 
   rows.push(
     {
       name: 'Worker OffscreenCanvas 2D',
       ok: offscreen.twoD?.[0] === 255 && offscreen.twoD?.[1] === 0,
-      value: offscreen.twoD
-        ? `ok: rgba(${offscreen.twoD.join(', ')})`
-        : (offscreen.twoDError ?? 'not available'),
+      value: Array.isArray(offscreen.twoD)
+        ? `ok: ${rgba(offscreen.twoD)}`
+        : (workerFailed ??
+          (offscreen.twoDError
+            ? errorNameOf(offscreen.twoDError)
+            : 'not available')),
     },
     {
       name: 'Worker WebGL2',
       ok: offscreen.webgl2?.[1] === 255,
-      value: offscreen.webgl2
-        ? `ok: rgba(${offscreen.webgl2.join(', ')})`
-        : (offscreen.webglError ?? 'no WebGL2 in worker'),
+      value: Array.isArray(offscreen.webgl2)
+        ? `ok: ${rgba(offscreen.webgl2)}`
+        : (workerFailed ??
+          (offscreen.webglError
+            ? errorNameOf(offscreen.webglError)
+            : 'no WebGL2 in worker')),
     }
   );
 
@@ -462,7 +474,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
       const value = Atomics.load(new Int32Array(shared), 0);
 
       if (value !== 7) {
-        throw new CheckError(`read ${value}`);
+        throw new CheckError(`the worker wrote 7, the page read ${value}`);
       }
 
       return 'ok (worker wrote, page read)';
@@ -488,7 +500,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
         'the channel'
       );
 
-      return answer === 'ping' ? 'delivered' : `got ${String(answer)}`;
+      return answer === 'ping' ? 'delivered' : 'got another message';
     } finally {
       sender.close();
       receiver.close();

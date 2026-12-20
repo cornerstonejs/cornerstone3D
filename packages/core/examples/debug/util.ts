@@ -1,21 +1,8 @@
 /** Small helpers shared by the checks of the debug page. */
-import { ERROR_NAMES } from './shared/reportFormat';
+import { CheckError, errorNameOf, errorWords } from './shared/reportFormat';
 
+export { CheckError };
 export { code, megabytes } from './shared/reportFormat';
-
-/**
- * An error a check throws with words of its own, such as "readback
- * mismatch" or the values it read: the report keeps its message. The report
- * keeps only the name of any other error, as its message can hold addresses,
- * file names or what another script did.
- */
-export class CheckError extends Error {
-  constructor(message: string) {
-    super(message);
-    // By name, which holds however the class is compiled.
-    this.name = 'CheckError';
-  }
-}
 
 export const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -65,22 +52,18 @@ export const milliseconds = (ms?: number) =>
       : `${Math.round(ms)} ms`;
 
 /** The name of an error, where it is one the report may name. */
-export function errorName(error: unknown): string {
-  const name = (error as Error)?.name;
-
-  return (ERROR_NAMES as readonly string[]).includes(name) ? name : 'Error';
-}
+export const errorName = (error: unknown) =>
+  errorNameOf(
+    typeof error === 'object' && error !== null
+      ? (error as { name?: unknown }).name
+      : undefined
+  );
 
 /**
- * What a check says of an error: the words of a `CheckError`, or only the
- * name of any other error.
+ * What a check says of an error: the closed words of its own `CheckError`,
+ * or only the name of any other error.
  */
-export const errorText = (error: unknown) =>
-  (error as Error)?.name === 'CheckError'
-    ? String((error as Error).message)
-        .replace(/\s+/g, ' ')
-        .slice(0, 240)
-    : errorName(error);
+export const errorText = (error: unknown) => errorWords(error);
 
 /** The median and 95th percentile of times, in ms. */
 export function timeStats(times: number[]) {

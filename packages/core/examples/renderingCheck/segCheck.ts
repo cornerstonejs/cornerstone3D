@@ -11,6 +11,7 @@ import { imageLoader, metaData, volumeLoader } from '@cornerstonejs/core';
 import { adaptersSEG } from '@cornerstonejs/adapters';
 import { wadouri } from '@cornerstonejs/dicom-image-loader';
 import { segmentation, Enums as toolsEnums } from '@cornerstonejs/tools';
+import { CheckError } from '../debug/shared/reportFormat';
 import { readCanvas } from './pictureCheck';
 import type { DicomSegSpec } from './scenarios';
 import { WADO_RS_ROOT } from './scenarios';
@@ -36,14 +37,8 @@ const dot = (a: number[], b: number[]) =>
 const round = (value: number | undefined, digits = 2) =>
   value === undefined ? undefined : Number(value.toFixed(digits));
 
-/** An error in words of this page, which a report keeps (by its name). */
-function ownError(message: string): Error {
-  const error = new Error(message);
-
-  error.name = 'CheckError';
-
-  return error;
-}
+/** An error in words of this page, which a report keeps. */
+const ownError = (words: string) => new CheckError(words);
 
 /**
  * The Part 10 bytes of the one instance that a WADO-RS answer holds. The

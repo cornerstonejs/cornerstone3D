@@ -164,7 +164,8 @@ function loadSyntheticImage(imageId: string) {
   const info = infoOf(imageId);
 
   if (!info) {
-    throw new CheckError(`not a synthetic image: ${imageId}`);
+    // The image's ID is not kept: the words say only what went wrong.
+    throw new CheckError('not a synthetic image');
   }
 
   const spec = SYNTHETIC[info.kind];

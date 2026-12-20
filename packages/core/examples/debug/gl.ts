@@ -80,7 +80,10 @@ void main() {
   gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-/** Compiles and links two shaders; throws with the driver's log. */
+/**
+ * Compiles and links two shaders; throws with the stage that failed. The
+ * driver's log is not read: it can name the GPU's driver and its paths.
+ */
 export function compileProgram(
   gl: Gl,
   vertexSource: string,
@@ -98,7 +101,9 @@ export function compileProgram(
 
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       throw new CheckError(
-        `shader: ${(gl.getShaderInfoLog(shader) ?? '').trim().slice(0, 200)}`
+        type === gl.VERTEX_SHADER
+          ? 'the vertex shader did not compile'
+          : 'the fragment shader did not compile'
       );
     }
 
@@ -108,9 +113,7 @@ export function compileProgram(
   gl.linkProgram(program);
 
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new CheckError(
-      `link: ${(gl.getProgramInfoLog(program) ?? '').trim().slice(0, 200)}`
-    );
+    throw new CheckError('the program did not link');
   }
 
   return program;
@@ -126,7 +129,7 @@ const programsByContext = new WeakMap<Gl, Map<string, WebGLProgram>>();
 /**
  * A program compiled once per context and kept: the format probes draw the
  * same few shaders many times, and a phone compiles slowly. A failed compile
- * throws each time, with the driver's log.
+ * throws each time, with the stage that failed.
  */
 export function cachedProgram(gl: Gl, fragmentSource: string): WebGLProgram {
   const programs = programsByContext.get(gl) ?? new Map();

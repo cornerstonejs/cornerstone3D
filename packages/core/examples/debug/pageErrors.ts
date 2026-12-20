@@ -3,21 +3,27 @@
  * code: `console.error` and `console.warn` calls, uncaught errors and
  * rejections, and WebGL contexts lost without being asked or refused (see
  * `contextSpy.ts`). The text of an error is read only to find its code and is
- * never kept: it can name files, addresses or what another script did. An
- * error of another script, such as a browser extension, and an error of no
- * known kind are dropped before they are recorded. A repeat counts up.
+ * never kept: it can name files, addresses or what another script did.
+ *
+ * Only errors of the page's own scripts are read at all: a console call that
+ * a frame of the page's own makes, an uncaught error or a rejection whose
+ * stack or file names the page's scripts and no other's. An error of a
+ * browser extension or another site, one that names no script, and one of
+ * no known kind are dropped before they are read. A repeat counts up.
  *
  * This module installs itself when it loads, before the library's loggers
  * take their copy of the console methods, so it must be the page's first
  * import. In a frame of the page (a scenario of the rendering check), what it
- * records goes to the page that holds the frame, as a code.
+ * records goes to the page that holds the frame, as a code, and the page
+ * takes codes only from the frame it made for the scenario that runs.
  */
 import {
   ERROR_CODES,
   ERROR_KINDS,
   ERROR_NAMES,
   errorCode,
-  fromOtherScript as isOtherScript,
+  errorSource,
+  errorTextOf,
   stackFrames,
 } from './shared/reportFormat';
 import type { ErrorCode, ErrorKind } from './shared/reportFormat';
@@ -30,6 +36,8 @@ const CODES: readonly string[] = [...ERROR_CODES, ...ERROR_NAMES];
 const entries = new Map<string, PageError>();
 let check = 'page';
 let installed = false;
+/** The frame of the scenario that runs, the one sender the page listens to. */
+let reportingFrame: HTMLIFrameElement | undefined;
 /** A scenario frame of the page, which reports to the page that holds it. */
 const inFrame = (() => {
   try {
@@ -44,33 +52,12 @@ const inFrame = (() => {
 })();
 
 /**
- * True when a stack or a file name shows a script that is not the page's
- * own: a browser extension, or a script of another site.
+ * Where an error comes from: `page` only when its stack or file names the
+ * page's own scripts and no other's. `skip` leaves out the frames of the
+ * hook that made the stack.
  */
-export const fromOtherScript = (...where: unknown[]) =>
-  isOtherScript(location.origin, ...where);
-
-/** Text of console arguments or an error, read only to find its code. */
-function textOf(values: unknown[]): string {
-  return values
-    .map((value) => {
-      if (value instanceof Error) {
-        return `${value.name}: ${value.message}`;
-      }
-
-      if (typeof value === 'string') {
-        return value;
-      }
-
-      try {
-        return JSON.stringify(value) ?? String(value);
-      } catch {
-        return String(value);
-      }
-    })
-    .join(' ')
-    .slice(0, 2000);
-}
+export const errorSourceOf = (where: unknown[], skip = 0) =>
+  errorSource(location.origin, where, skip);
 
 /** Adds one error, by its code, to the check that runs now. */
 function recordCode(kind: ErrorKind, code: ErrorCode): void {
@@ -94,7 +81,8 @@ function recordCode(kind: ErrorKind, code: ErrorCode): void {
 
 /**
  * Adds one error to the check that runs now, when it is of a kind the page
- * records. `text` is read for the code and dropped.
+ * records. `text` is read for the code and dropped. The caller has made sure
+ * the error is the page's own.
  */
 export function recordPageError(
   kind: ErrorKind,
@@ -111,6 +99,14 @@ export function recordPageError(
 /** The check that errors belong to from now on. */
 export function setErrorCheck(id: string): void {
   check = id;
+}
+
+/**
+ * The frame of the scenario that runs, whose codes the page records; none
+ * when it is gone. A message from any other window is not read.
+ */
+export function setReportingFrame(frame: HTMLIFrameElement | undefined): void {
+  reportingFrame = frame;
 }
 
 /** Every error so far, in the order first seen. */
@@ -139,15 +135,15 @@ export function installPageErrors(): void {
 
   for (const level of ['error', 'warn'] as const) {
     const original = console[level];
-
-    console[level] = function (...values: unknown[]) {
+    const hook = function (...values: unknown[]) {
       try {
-        if (!fromOtherScript(new Error().stack)) {
+        // The hook's own frame first, then the frames that called it.
+        if (errorSourceOf([new Error().stack], 1) === 'page') {
           const error = values.find((value) => value instanceof Error) as
             | Error
             | undefined;
 
-          recordPageError(level, textOf(values), error?.name);
+          recordPageError(level, errorTextOf(values), error?.name);
         }
       } catch {
         // A record that fails must not stop the log.
@@ -155,33 +151,51 @@ export function installPageErrors(): void {
 
       return original.apply(console, values);
     };
+
+    // The browser's own method, for a later wrapper (the scenario runner's)
+    // that logs a call it does not record without this hook reading it.
+    console[level] = Object.assign(hook, { native: original });
   }
 
   addEventListener('error', (event) => {
-    if (!fromOtherScript(event.filename, stackFrames(event.error))) {
+    if (errorSourceOf([event.filename, stackFrames(event.error)]) === 'page') {
       recordPageError(
         'uncaught',
-        textOf([event.error ?? event.message]),
+        errorTextOf([event.error ?? event.message]),
         event.error?.name
       );
     }
   });
   addEventListener('unhandledrejection', (event) => {
-    const reason = event.reason as { stack?: string; name?: string };
+    const reason = event.reason as { name?: unknown } | undefined;
 
-    if (!fromOtherScript(stackFrames(reason))) {
-      recordPageError('rejection', textOf([reason]), reason?.name);
+    // A rejection that names no script of the page's is not read.
+    if (errorSourceOf([stackFrames(reason)]) === 'page') {
+      recordPageError(
+        'rejection',
+        errorTextOf([reason]),
+        typeof reason?.name === 'string' ? reason.name : undefined
+      );
     }
   });
 
   if (!inFrame) {
     addEventListener('message', (event) => {
+      const frame = reportingFrame?.contentWindow;
+
+      if (
+        !frame ||
+        event.source !== frame ||
+        event.origin !== location.origin
+      ) {
+        return;
+      }
+
       const sent = (
         event.data as { cs3dDebugError?: { kind?: unknown; code?: unknown } }
       )?.cs3dDebugError;
 
       if (
-        event.origin === location.origin &&
         ERROR_KINDS.includes(sent?.kind as ErrorKind) &&
         CODES.includes(sent?.code as string)
       ) {

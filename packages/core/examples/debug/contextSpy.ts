@@ -7,10 +7,12 @@
  * It also reports to the page's error record a context that is lost without
  * being asked (the browser's limit of contexts, a GPU reset) and one that
  * could not be made. A loss asked for through `WEBGL_lose_context`, as the
- * page and the library do to give a context back, is not an error, and a
- * context that another script (a browser extension) makes is not watched.
+ * page and the library do to give a context back, is not an error. Only a
+ * context that the page's own scripts make is watched: one that another
+ * script (a browser extension) or a caller that names no script makes is
+ * not.
  */
-import { fromOtherScript, recordPageError } from './pageErrors';
+import { errorSourceOf, recordPageError } from './pageErrors';
 
 type Recorded = { context: WeakRef<object>; at: number };
 
@@ -60,9 +62,10 @@ function wrap(prototype: {
     // A context asked to fail on a slow GPU is a test whose refusal is an answer.
     const caveatTest = (args[1] as WebGLContextAttributes | undefined)
       ?.failIfMajorPerformanceCaveat;
+    // Watched only when a frame of the page's own asks, past this wrapper.
     const webgl =
       (type === 'webgl2' || type === 'webgl') &&
-      !fromOtherScript(new Error().stack);
+      errorSourceOf([new Error().stack], 1) === 'page';
     let refused = false;
     const onRefusal = () => {
       refused = true;

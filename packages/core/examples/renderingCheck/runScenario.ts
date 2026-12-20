@@ -29,7 +29,9 @@ import {
 } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import {
   errorCode,
-  fromOtherScript,
+  errorSource,
+  errorTextOf,
+  errorWords,
   stackFrames,
 } from '../debug/shared/reportFormat';
 import type { ErrorKind } from '../debug/shared/reportFormat';
@@ -157,32 +159,30 @@ const ERROR_WORDS: Partial<Record<ErrorKind, string>> = {
 
 /**
  * An error of the test as a fixed code, such as `uncaught error: WebGL
- * error`, or undefined for an error of another script (a browser extension)
- * or of no known kind. Its text and stack are read for the code and never
- * kept: they can name files, addresses and identifiers.
+ * error`, or undefined for an error that is not the page's own (a browser
+ * extension's, another site's, or one that names no script) or of no known
+ * kind. `where` holds its stack or file, or `checked` when the caller has
+ * found it the page's own. Its text and stack are read for the code and
+ * never kept: they can name files, addresses and identifiers.
  */
 function errorEntry(
   kind: ErrorKind,
-  text: string,
-  name: string | undefined,
-  where: unknown[]
+  values: unknown[],
+  name: unknown,
+  where: unknown[] | 'checked'
 ): string | undefined {
-  if (fromOtherScript(location.origin, ...where)) {
+  if (where !== 'checked' && errorSource(location.origin, where) !== 'page') {
     return undefined;
   }
 
-  const code = errorCode(kind, text, '', name);
+  const code = errorCode(
+    kind,
+    errorTextOf(values),
+    '',
+    typeof name === 'string' ? name : undefined
+  );
 
   return code && `${ERROR_WORDS[kind] ?? kind}: ${code}`;
-}
-
-/** What the page says of an error it caught: its own words, else its name. */
-function errorWords(error: unknown): string {
-  const { name, message } = (error ?? {}) as Error;
-
-  return name === 'CheckError'
-    ? String(message)
-    : (errorCode('uncaught', '', '', name) ?? 'Error');
 }
 
 /** Rotates a vector about a unit axis (Rodrigues), the angle in degrees. */
@@ -399,19 +399,18 @@ export async function runScenarioPage(
   };
   const onWindowError = (event: ErrorEvent) =>
     recordError(
-      errorEntry('uncaught', String(event.message), event.error?.name, [
-        event.filename,
-        stackFrames(event.error),
-      ])
+      errorEntry(
+        'uncaught',
+        [event.error ?? event.message],
+        event.error?.name,
+        [event.filename, stackFrames(event.error)]
+      )
     );
   const onRejection = (event: PromiseRejectionEvent) =>
     recordError(
-      errorEntry(
-        'rejection',
-        String(event.reason?.message ?? event.reason),
-        event.reason?.name,
-        [stackFrames(event.reason)]
-      )
+      errorEntry('rejection', [event.reason], event.reason?.name, [
+        stackFrames(event.reason),
+      ])
     );
   // A hidden tab may be paused by the browser: the mark says so at once, so
   // the check page does not take the silence for a crash.
@@ -423,6 +422,10 @@ export async function runScenarioPage(
     mark();
   };
   const consoleError = console.error;
+  // The device check's hook keeps the browser's own method: a call that no
+  // frame of the page's own makes goes there, unread by either.
+  const nativeError =
+    (consoleError as { native?: typeof console.error }).native ?? consoleError;
 
   mark();
   window.addEventListener('error', onWindowError);
@@ -430,16 +433,15 @@ export async function runScenarioPage(
   document.addEventListener('visibilitychange', onVisibility);
   onVisibility();
   console.error = (...args: unknown[]) => {
+    // This wrapper's own frame first, then the frames that called it.
+    if (errorSource(location.origin, [new Error().stack], 1) !== 'page') {
+      nativeError.apply(console, args);
+      return;
+    }
+
     const error = args.find((arg) => arg instanceof Error) as Error | undefined;
 
-    recordError(
-      errorEntry(
-        'error',
-        args.map((arg) => String((arg as Error)?.message ?? arg)).join(' '),
-        error?.name,
-        [new Error().stack]
-      )
-    );
+    recordError(errorEntry('error', args, error?.name, 'checked'));
     consoleError.apply(console, args);
   };
   // The default buffer of 250 entries is too small for a series of images.
@@ -464,12 +466,9 @@ export async function runScenarioPage(
     result.status = 'failed';
     result.reason = `The test threw during "${stage}": ${errorWords(error)}`;
     recordError(
-      errorEntry(
-        'uncaught',
-        String((error as Error)?.message ?? error),
-        (error as Error)?.name,
-        []
-      )
+      errorEntry('uncaught', [error], (error as Error)?.name, [
+        stackFrames(error),
+      ])
     );
   } finally {
     clearTimeout(timer);

@@ -26,9 +26,16 @@ import {
   checkDeviceName,
 } from '../../core/examples/debug/shared/deviceName.ts';
 import {
+  CheckError,
   REFRESH_MESSAGE,
   cleanReport,
+  errorCode,
+  errorSource,
+  errorTextOf,
+  errorWords,
+  isCheckErrorWords,
   reportMarkdown,
+  stackFrames,
 } from '../../core/examples/debug/shared/reportFormat.ts';
 
 const STORE = 'debug-submissions';
@@ -693,6 +700,205 @@ describe('a text longer than its field', () => {
       kind: 'valid',
       name: 'Pixel 8',
     });
+  });
+});
+
+describe('the errors the page records', () => {
+  const PAGE = 'https://cornerstonejs.org';
+  const BUNDLE = `${PAGE}/live-examples/debug.js`;
+  /** A V8 stack: the hook's own frame first, then its callers. */
+  const v8 = (...files) =>
+    [
+      'Error',
+      ...files.map((file, i) => `    at f${i} (${file}:1:${i + 1})`),
+    ].join('\n');
+  /** A WebKit or Firefox stack: no first line, `name@address` frames. */
+  const webkit = (...files) =>
+    files.map((file, i) => `f${i}@${file}:1:${i + 1}`).join('\n');
+
+  test('come only from a frame of the page’s own scripts, past the hook', () => {
+    for (const stack of [v8, webkit]) {
+      // The hook alone, or a caller that names no script: not read.
+      assert.equal(errorSource(PAGE, [stack(BUNDLE)], 1), 'unknown');
+      assert.equal(errorSource(PAGE, [''], 1), 'unknown');
+      assert.equal(errorSource(PAGE, [undefined, null, {}], 0), 'unknown');
+      // A caller of the page's own bundle, an inline script, or WebAssembly.
+      assert.equal(errorSource(PAGE, [stack(BUNDLE, BUNDLE)], 1), 'page');
+      assert.equal(
+        errorSource(PAGE, [stack(BUNDLE, `${PAGE}/debug`)], 1),
+        'page'
+      );
+      assert.equal(
+        errorSource(PAGE, [stack(BUNDLE, 'wasm://wasm/00a1b2c3', BUNDLE)], 1),
+        'page'
+      );
+      // An extension's or another site's frame anywhere: theirs.
+      for (const other of [
+        'chrome-extension://abcdefghijklmnop/content.js',
+        'moz-extension://0123/x.js',
+        'safari-web-extension://4567/y.js',
+        'https://cdn.example.com/lib.js',
+        'http://cornerstonejs.org/live-examples/debug.js',
+      ]) {
+        assert.equal(errorSource(PAGE, [stack(BUNDLE, other)], 1), 'other');
+        assert.equal(
+          errorSource(PAGE, [stack(BUNDLE, BUNDLE, other)], 1),
+          'other'
+        );
+      }
+    }
+
+    // An uncaught error's file, with or without a stack.
+    assert.equal(errorSource(PAGE, [BUNDLE, '']), 'page');
+    assert.equal(errorSource(PAGE, ['', '']), 'unknown');
+    assert.equal(
+      errorSource(PAGE, ['', v8('chrome-extension://abc/x.js')]),
+      'other'
+    );
+  });
+
+  test('read a stack only when it is text, and an error’s words only when they are', () => {
+    let read = 0;
+    const trap = {
+      get stack() {
+        read++;
+        return { toString: () => 'chrome-extension://abc/x.js' };
+      },
+      message: 'x',
+    };
+
+    assert.equal(stackFrames(trap), '');
+    assert.equal(stackFrames(undefined), '');
+    assert.equal(stackFrames('a string'), '');
+    assert.equal(read, 1);
+
+    let converted = 0;
+    const object = {
+      toString() {
+        converted++;
+        return 'WebGL error MARKER';
+      },
+    };
+
+    assert.equal(errorTextOf([object, 42, null, Symbol('s')]), '');
+    assert.equal(converted, 0);
+    assert.equal(
+      errorTextOf(['shader failed', new TypeError('bad')]),
+      'shader failed TypeError: bad'
+    );
+    assert.equal(errorTextOf(['x'.repeat(10_000)]).length, 300);
+  });
+
+  test('keep a code only for a message that names a failure', () => {
+    // An ordinary console error or warning of no known kind: dropped, its
+    // error's name with it.
+    assert.equal(errorCode('error', 'EXAMPLE', 'page', 'TypeError'), undefined);
+    assert.equal(errorCode('warn', 'EXAMPLE', 'page', 'RangeError'), undefined);
+    assert.equal(
+      errorCode('error', 'TypeError: EXAMPLE', 'page', 'TypeError'),
+      undefined
+    );
+    // A message that only mentions a worker, a texture or WebGL.
+    for (const text of [
+      'background worker started',
+      'service worker registered',
+      'texture cache warmed up',
+      'WebGL2 context created',
+      'shader cache hit',
+      'framebuffer ready',
+    ]) {
+      assert.equal(errorCode('warn', text, 'page'), undefined, text);
+    }
+
+    // A message that names the failure keeps its code.
+    for (const [text, code] of [
+      ['worker failed to start', 'worker error'],
+      ['the decode worker terminated', 'worker error'],
+      ['Error in worker: decode', 'worker error'],
+      ['texture upload failed', 'texture error'],
+      ['texture too large for the GPU', 'texture error'],
+      ['GL_INVALID_OPERATION: glDrawArrays', 'WebGL error'],
+      ['WebGL: INVALID_VALUE: texImage3D', 'WebGL error'],
+      ['WebGL error: context limit', 'WebGL error'],
+      ['shader compile failed', 'shader did not compile or link'],
+      ['program link error', 'shader did not compile or link'],
+      ['framebuffer incomplete: missing attachment', 'framebuffer incomplete'],
+      ['image failed to load', 'image did not load or decode'],
+      ['failed to decode frame 3', 'image did not load or decode'],
+      ['wasm streaming compile failed', 'WebAssembly error'],
+      ['CompileError: WebAssembly.instantiate()', 'WebAssembly error'],
+      ['out of memory', 'out of memory'],
+      ['WebGL context lost', 'WebGL context lost'],
+    ]) {
+      assert.equal(errorCode('error', text, 'page'), code, text);
+    }
+
+    // The name stands for an uncaught error or a rejection of the page.
+    assert.equal(
+      errorCode('uncaught', 'EXAMPLE', 'page', 'TypeError'),
+      'TypeError'
+    );
+    assert.equal(
+      errorCode('rejection', 'EXAMPLE', 'page', 'NotAllowedError'),
+      'NotAllowedError'
+    );
+    assert.equal(
+      errorCode('rejection', 'EXAMPLE', 'page', 'EXAMPLE'),
+      undefined
+    );
+    // A context lost on purpose keeps its own code.
+    assert.equal(
+      errorCode('context', 'lost', 'cs.contextLoss'),
+      'context lost during context-loss test'
+    );
+  });
+
+  test('of a check keep its own closed words and no driver log, ID or message', () => {
+    for (const words of [
+      'the fragment shader did not compile',
+      'the vertex shader did not compile',
+      'the program did not link',
+      'not a synthetic image',
+      'the worker did not start',
+      'the worker answered wrong',
+      'the worker wrote 7, the page read 0',
+      'read rgba(0, 0, 254, 255)',
+      'the target is not complete: INCOMPLETE_ATTACHMENT',
+      'GL error INVALID_OPERATION at the draw',
+      'the worker did not answer within 4000 ms',
+      'Texture upload speed did not answer within 32000 ms',
+      'CORNERSTONE_WEBGL_CONTEXT_RESTORED did not answer within 8000 ms',
+    ]) {
+      assert.ok(isCheckErrorWords(words), words);
+      assert.equal(errorWords(new CheckError(words)), words);
+    }
+
+    for (const words of [
+      'shader: EXAMPLE diagnostic text',
+      'link: ERROR: 0:3: EXAMPLE undeclared identifier',
+      'not a synthetic image: synthetic:ct:12',
+      'answered 41',
+      'got EXAMPLE',
+      'EXAMPLE did not answer within 10 ms',
+      'the worker did not answer within 4000 ms EXAMPLE',
+      `the target is not complete: ${'A'.repeat(200)}`,
+    ]) {
+      assert.equal(isCheckErrorWords(words), false, words);
+      assert.equal(errorWords(new CheckError(words)), 'Error', words);
+    }
+
+    // Told by its class: an error named CheckError by hand is only an error.
+    const named = new Error('EXAMPLE https://example.test/x.png');
+
+    named.name = 'CheckError';
+    assert.equal(errorWords(named), 'Error');
+    assert.equal(
+      errorWords({ name: 'NotAllowedError', message: 'EXAMPLE' }),
+      'NotAllowedError'
+    );
+    assert.equal(errorWords({ name: 'EXAMPLE' }), 'Error');
+    assert.equal(errorWords('EXAMPLE'), 'Error');
+    assert.equal(errorWords(undefined), 'Error');
   });
 });
 

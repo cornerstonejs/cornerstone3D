@@ -45,6 +45,7 @@ import { getScenario } from '../renderingCheck/scenarios';
 import type { PictureCheck } from '../renderingCheck/types';
 import { scenarioUrl } from '../renderingCheck/urls';
 import { liveContextsSince } from './contextSpy';
+import { setReportingFrame } from './pageErrors';
 import {
   SYNTHETIC,
   registerSyntheticSeries,
@@ -1499,6 +1500,9 @@ export function scenarioCheck(scenarioId: string) {
       context.stage.replaceChildren(frame);
     }
 
+    // The page takes error codes from this frame alone while it runs.
+    setReportingFrame(frame);
+
     const started = performance.now();
     let result = loadResult(runId, scenario.id);
 
@@ -1514,6 +1518,7 @@ export function scenarioCheck(scenarioId: string) {
     }
 
     frame.remove();
+    setReportingFrame(undefined);
 
     if (!result) {
       return {
