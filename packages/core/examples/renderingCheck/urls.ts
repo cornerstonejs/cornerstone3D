@@ -26,8 +26,9 @@ export function scenarioUrl(scenarioId: string, options: QueueOptions): string {
     scenario: scenarioId,
     run: options.runId,
     // A new attempt for every start, so a reload of this address is told
-    // apart from a new start of the same scenario.
-    attempt: String(Date.now()),
+    // apart from a new start of the same scenario, also of two starts in
+    // the same millisecond: digits, as a mark's stage names its attempt.
+    attempt: `${Date.now()}${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`,
     ...(options.queue.length && { queue: options.queue.join(',') }),
     ...(options.auto && { auto: '1' }),
     ...(options.cpu && { cpu: '1' }),

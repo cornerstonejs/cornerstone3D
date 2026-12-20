@@ -13,21 +13,22 @@ import {
 import { deletePictures } from './pictures';
 import type { ActiveScenario, RunState } from './protocol';
 import {
-  claimedByOtherPage,
   clearRun,
-  dropRun,
   emptyResult,
   getActive,
-  getMark,
+  isFresh,
   isProtocolKey,
+  isoTime,
   listen,
   loadResult,
   loadRun,
+  marksOf,
   newRunId,
   removeMark,
   saveOwnRun,
   saveResult,
   saveRun,
+  testIsLive,
   whenIdle,
 } from './protocol';
 import type { Report } from './report';
@@ -88,24 +89,13 @@ export async function runCheckPage(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const auto = params.get('auto') === '1';
   const light = prefersLightRun();
+  // The browser's current run, as stored: every list shows it, also one
+  // that another list started.
   let run: RunState | undefined = loadRun();
   let device: DeviceInfo | undefined = run?.device;
-  /**
-   * A run this tab held and set aside without letting it go, as `?auto=1`
-   * does: a new run that takes its place lets its pictures go.
-   */
-  let setAside: string | undefined;
-  /**
-   * Whether this list shows the browser's current run, as stored: another
-   * tab may start one. False once the person started again here, until
-   * this list starts the new run, and for an address of another run.
-   */
-  let following = true;
-
-  if (params.get('run') && run?.runId !== params.get('run')) {
-    run = undefined;
-    following = false;
-  }
+  // Whether a test of the current run may be live, as last read: while one
+  // is, Run and Start again are off.
+  let live = false;
 
   const page = element('div', { className: 'rc-page' });
   const deviceBox = element(
@@ -182,9 +172,15 @@ export async function runCheckPage(): Promise<void> {
     id: 'rc-run',
     textContent: 'Run the ticked tests',
   });
+  const runButtons: HTMLButtonElement[] = [runButton];
   const newRunButton = element('button', {
     className: 'rc-secondary',
+    id: 'rc-start-again',
     textContent: 'Start again',
+  });
+  const testsNote = element('p', {
+    id: 'rc-tests-note',
+    className: 'rc-small rc-note',
   });
   const testsBox = element(
     'div',
@@ -197,7 +193,8 @@ export async function runCheckPage(): Promise<void> {
     }),
     table,
     runButton,
-    newRunButton
+    newRunButton,
+    testsNote
   );
   const reportText = element('pre', {
     id: 'rc-summary',
@@ -282,6 +279,7 @@ export async function runCheckPage(): Promise<void> {
     });
 
     single.onclick = () => start([scenario.id]);
+    runButtons.push(single);
     ticks.set(scenario.id, tick);
     statusCells.set(scenario.id, status);
     resultCells.set(scenario.id, resultCell);
@@ -322,83 +320,62 @@ export async function runCheckPage(): Promise<void> {
     };
   }
 
+  /** What the list says of its runs: a live test, or a full storage. */
+  const LIVE_NOTE =
+    'A test of this run is running or waiting for your answer in the test tab. Run and Start again work again once it ends.';
+  const STORAGE_FULL =
+    'This browser’s storage for this site is full, so the test cannot start. Clear this site’s data to fix it.';
+
   /**
-   * The current run as stored now, for a list that follows it: what another
-   * list picked or started since shows here too.
+   * Whether a test of the current run may be live now: as last read, or by
+   * a mark written in the last seconds, read now.
    */
-  function followRun(): void {
-    if (following) {
-      run = loadRun();
-      device = run?.device ?? device;
-    }
-  }
+  const testIsLiveNow = () =>
+    live || (!!run && marksOf(run.runId).some(({ mark }) => isFresh(mark)));
 
-  function ensureRun(picked: string[]): RunState {
-    let displaced: string | undefined;
+  /**
+   * The run a test starts in: the current run as stored now, with the tests
+   * picked here added, or a new run when there is none. Undefined when the
+   * browser refused to keep it: then nothing starts, and the list says so.
+   */
+  function ensureRun(picked: string[]): RunState | undefined {
+    const current: RunState = loadRun() ?? {
+      runId: newRunId(),
+      createdAt: new Date().toISOString(),
+      options: optionsChosen(),
+      picked: [],
+    };
 
-    // The current run as stored now: a list that showed an older one goes
-    // on with it, with what another list picked.
-    followRun();
-
-    if (!run) {
-      const earlier = loadRun();
-
-      run = {
-        runId: newRunId(),
-        createdAt: new Date().toISOString(),
-        options: optionsChosen(),
-        picked: [],
-      };
-
-      // The run of its own this tab set aside, and no other: a run another
-      // tab saved may still be shown there.
-      if (
-        earlier?.runId &&
-        earlier.runId !== run.runId &&
-        earlier.runId === setAside
-      ) {
-        displaced = earlier.runId;
-      }
-    }
-
-    run.options = optionsChosen();
-    run.picked = SCENARIOS.map(({ id }) => id).filter(
-      (id) => run.picked.includes(id) || picked.includes(id)
+    current.options = optionsChosen();
+    current.picked = SCENARIOS.map(({ id }) => id).filter(
+      (id) => current.picked.includes(id) || picked.includes(id)
     );
-    run.device = device;
+    current.device ??= device;
 
-    const saved = saveRun(run);
-
-    // A run the browser refused to keep is this list's alone.
-    following = saved;
-
-    // Only the current run can be downloaded: the pictures of the run of
-    // this page it replaces go, once the new run is the one saved. Until
-    // then the earlier run is still the current one. Pictures of a run the
-    // device check names too, and those of the device check, stay.
-    if (saved && displaced && !claimedByOtherPage(displaced, 'check page')) {
-      const gone = displaced;
-
-      // Once none of its scenarios runs, in any tab.
-      void whenIdle(gone, () => deletePictures(gone)).then((outcome) =>
-        outcome === 'unsettled' ? deletePictures(gone) : undefined
-      );
+    if (!saveRun(current)) {
+      testsNote.textContent = STORAGE_FULL;
+      return undefined;
     }
 
-    if (saved) {
-      setAside = undefined;
-    }
+    run = current;
+    testsNote.textContent = '';
 
-    return run;
+    return current;
   }
 
-  /** Opens the first test in the test tab; that tab runs the rest. */
+  /**
+   * Opens the first test in the test tab; that tab runs the rest. Nothing
+   * starts while a test of the current run may be live: it would take the
+   * test tab away from it.
+   */
   function start(ids: string[], sameTab = false): void {
-    if (!ids.length) {
+    const current = ids.length && !testIsLiveNow() ? ensureRun(ids) : undefined;
+
+    if (!current) {
+      refresh();
       return;
     }
 
-    const current = ensureRun(ids);
     const [first, ...queue] = ids;
     const queueOptions = {
       runId: current.runId,
@@ -425,39 +402,49 @@ export async function runCheckPage(): Promise<void> {
     location.href = scenarioUrl(first, { ...queueOptions, returnToList: true });
   }
 
+  /**
+   * Lets the current run go, with its results, marks and pictures, holding
+   * its turn so that no test of it starts meanwhile, and not when the
+   * device check names a run of the same ID. False, and nothing goes, while
+   * a test of it may be live.
+   */
+  async function letCurrentRunGo(): Promise<boolean> {
+    const gone = loadRun();
+
+    if (!gone) {
+      return true;
+    }
+
+    if (testIsLiveNow() || (await testIsLive(gone.runId))) {
+      return false;
+    }
+
+    const letGo = async () => {
+      if (
+        clearRun(
+          gone.runId,
+          SCENARIOS.map(({ id }) => id),
+          'check page'
+        )
+      ) {
+        await deletePictures(gone.runId);
+      }
+    };
+    const outcome = await whenIdle(gone.runId, letGo);
+
+    // Without locks: no mark of the run was written in the last seconds.
+    if (outcome === 'unsettled') {
+      await letGo();
+    }
+
+    return outcome !== 'busy';
+  }
+
   runButton.onclick = () =>
     start(SCENARIOS.map(({ id }) => id).filter((id) => ticks.get(id).checked));
-  newRunButton.onclick = () => {
-    const gone = run;
-
-    run = undefined;
-    following = false;
-    downloadNote.replaceChildren();
-
-    if (gone) {
-      // The pointer goes at once; the run's results, marks and pictures
-      // once none of its scenarios runs, in any tab, and not when the
-      // device check names a run of the same ID.
-      dropRun(gone.runId);
-
-      const letGo = async (idle: boolean) => {
-        if (
-          clearRun(
-            gone.runId,
-            SCENARIOS.map(({ id }) => id),
-            'check page',
-            idle
-          )
-        ) {
-          await deletePictures(gone.runId);
-        }
-      };
-
-      // Without locks, as before, but a mark of an attempt that may still
-      // run stays.
-      void whenIdle(gone.runId, () => letGo(true)).then((outcome) =>
-        outcome === 'unsettled' ? letGo(false) : undefined
-      );
+  newRunButton.onclick = async () => {
+    if (await letCurrentRunGo()) {
+      downloadNote.replaceChildren();
     }
 
     refresh();
@@ -539,51 +526,46 @@ export async function runCheckPage(): Promise<void> {
   let noting = false;
 
   /**
-   * Marks a test whose tab stopped answering while it was in front: the
-   * last attempt of the run, once no scenario of the run runs in any tab,
-   * read again then. Its result is stored only when no later attempt of the
-   * scene stored one.
+   * Marks each test whose tab stopped answering while it was in front, once
+   * no scenario of the run runs in any tab, its marks read again then: each
+   * attempt of the run that stored no result is stored as stopped, unless a
+   * later attempt of its scene stored one, and its mark goes.
    */
-  async function noteSilentTab(): Promise<void> {
+  async function noteSilentTabs(): Promise<void> {
     const runId = run?.runId;
-    const active = runId ? getActive(runId) : undefined;
+    const silent = (mark: ActiveScenario) =>
+      mark.runId === runId &&
+      mark.visible === true &&
+      typeof mark.heartbeatAt === 'number' &&
+      Date.now() - mark.heartbeatAt >= SILENT_LIMIT_MS;
 
-    if (
-      noting ||
-      !runId ||
-      active?.runId !== runId ||
-      !active.visible ||
-      Date.now() - active.heartbeatAt < SILENT_LIMIT_MS ||
-      !unanswered(active, loadResult(runId, active.scenarioId))
-    ) {
+    if (noting || !runId || !marksOf(runId).some(({ mark }) => silent(mark))) {
       return;
     }
 
-    const attempt = active.stage.split(':')[0];
     const note = () => {
-      const mark = getMark(runId, attempt);
+      for (const { attempt, mark } of marksOf(runId)) {
+        if (!silent(mark)) {
+          continue;
+        }
 
-      // It answered meanwhile, or went.
-      if (mark?.heartbeatAt !== active.heartbeatAt) {
-        return;
+        if (unanswered(mark, loadResult(runId, mark.scenarioId))) {
+          const scenario = SCENARIOS.find(({ id }) => id === mark.scenarioId);
+          const stopped = emptyResult(
+            runId,
+            mark.scenarioId,
+            scenario?.title ?? mark.scenarioId
+          );
+
+          stopped.status = 'stopped';
+          stopped.reason = `The test tab stopped answering during "${String(mark.stage).replace(/^\d+:/, '')}" and never came back. It may have crashed or run out of memory.`;
+          stopped.startedAt = isoTime(mark.startedAt) ?? stopped.startedAt;
+          stopped.durationMs = Math.max(0, mark.heartbeatAt - mark.startedAt);
+          saveResult(stopped);
+        }
+
+        removeMark(runId, attempt);
       }
-
-      if (unanswered(active, loadResult(runId, active.scenarioId))) {
-        const scenario = SCENARIOS.find(({ id }) => id === active.scenarioId);
-        const stopped = emptyResult(
-          runId,
-          active.scenarioId,
-          scenario?.title ?? active.scenarioId
-        );
-
-        stopped.status = 'stopped';
-        stopped.reason = `The test tab stopped answering during "${active.stage.replace(/^\d+:/, '')}" and never came back. It may have crashed or run out of memory.`;
-        stopped.startedAt = new Date(active.startedAt).toISOString();
-        stopped.durationMs = active.heartbeatAt - active.startedAt;
-        saveResult(stopped);
-      }
-
-      removeMark(runId, attempt);
     };
 
     noting = true;
@@ -598,8 +580,27 @@ export async function runCheckPage(): Promise<void> {
   }
 
   function refresh(): void {
-    followRun();
-    void noteSilentTab();
+    run = loadRun();
+    device = run?.device ?? device;
+    void noteSilentTabs();
+
+    const runId = run?.runId;
+
+    // Run and Start again only while no test of the run may be live.
+    void (runId ? testIsLive(runId) : Promise.resolve(false)).then((now) => {
+      if (run?.runId !== runId) {
+        return;
+      }
+
+      live = now;
+      [...runButtons, newRunButton].forEach(
+        (button) => (button.disabled = live)
+      );
+
+      if (live || testsNote.textContent === LIVE_NOTE) {
+        testsNote.textContent = live ? LIVE_NOTE : '';
+      }
+    });
 
     const report = currentReport();
 
@@ -681,12 +682,15 @@ export async function runCheckPage(): Promise<void> {
       wanted.length ? wanted.includes(id) : ticks.get(id).checked
     );
 
-    // Set aside, so the new run that takes its place lets its pictures go.
-    setAside = run?.runId;
-    run = undefined;
-    following = false;
     autoOption.checked = true;
-    start(ids, true);
+
+    // A new run, once the current one is let go.
+    if (await letCurrentRunGo()) {
+      start(ids, true);
+    } else {
+      refresh();
+    }
+
     return;
   }
 

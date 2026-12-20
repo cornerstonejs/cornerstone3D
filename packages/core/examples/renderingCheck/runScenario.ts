@@ -46,8 +46,11 @@ import {
   DEVICE_CHECK_SCENE_REVISION,
   emptyResult,
   getMark,
+  isFresh,
   isResultOf,
+  isoTime,
   loadResult,
+  loadRun,
   post,
   removeMark,
   saveAnswer,
@@ -498,23 +501,60 @@ export async function runScenarioPage(
   setTitleAndDescription(`Rendering check: ${spec.title}`, spec.proves);
 
   // The scenarios of a run take turns, in any tab: one attempt of the run is
-  // live at a time. A scene of the device check runs in its page's turn.
+  // live at a time, from its start until its tab leaves it (an answer, the
+  // next test, or the end). A scene of the device check runs in its page's
+  // turn.
   let waiting: HTMLElement | undefined;
-  const endTurn = params.forDeviceCheck
+  const say = (text: string) => {
+    waiting?.remove();
+    waiting = Object.assign(document.createElement('p'), {
+      className: 'rc-status',
+      textContent: text,
+    });
+    document.getElementById('content')?.append(waiting);
+  };
+  const turn = params.forDeviceCheck
     ? () => {}
-    : await takeTurn(runId, () => {
-        waiting = Object.assign(document.createElement('p'), {
-          className: 'rc-status',
-          textContent:
-            'Waiting: another test of this run is running in another tab of this browser.',
-        });
-        document.getElementById('content')?.append(waiting);
-      });
+    : await takeTurn(runId, () =>
+        say(
+          'Waiting: another test of this run is running in another tab of this browser.'
+        )
+      );
+  const endTurn = turn ?? (() => {});
+
+  // A test of a check page's run runs only while that run is the page's
+  // current one: one that was started again stores nothing more.
+  if (
+    !params.forDeviceCheck &&
+    /^[\da-f]{12}$/.test(runId) &&
+    loadRun()?.runId !== runId
+  ) {
+    say(
+      'This test’s run was started again on the check page, so it does not run. Close this tab, or run it from the check page.'
+    );
+    endTurn();
+    return;
+  }
 
   waiting?.remove();
 
   // This attempt's own mark, of a start of before.
-  const own = getMark(runId, attempt);
+  let own = getMark(runId, attempt);
+
+  // Without locks, a copy of this tab (the same address) is told from a
+  // reload by the mark: a live test still writes it every second.
+  if (!turn && !params.forDeviceCheck && own && isFresh(own)) {
+    const heartbeat = own.heartbeatAt;
+
+    await sleep(2500);
+    own = getMark(runId, attempt);
+
+    if (own?.heartbeatAt !== heartbeat) {
+      say('This test is running in another tab of this browser.');
+      return;
+    }
+  }
+
   const stoppedAt = stoppedStage(own, runId, spec.id, attempt);
 
   // The mark of this very attempt is still there: the browser reloaded the
@@ -527,19 +567,14 @@ export async function runScenarioPage(
 
     stopped.status = 'stopped';
     stopped.reason = `The tab stopped during "${stoppedAt}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
-
-    if (typeof at === 'number' && Number.isFinite(at)) {
-      stopped.startedAt = new Date(at).toISOString();
-    }
+    stopped.startedAt = isoTime(at) ?? stopped.startedAt;
 
     if (!(Date.parse(stored?.startedAt ?? '') > at)) {
       saveResult(lessToStore(stopped));
     }
 
-    removeMark(runId, attempt);
-    endTurn();
     post({ type: 'result', runId, scenarioId: spec.id });
-    await goNext(params, spec, true);
+    await leaveTest(params, spec, 'stopped', at, true, endTurn);
     return;
   }
 
@@ -552,12 +587,16 @@ export async function runScenarioPage(
   result.startedAt = new Date(startedAt).toISOString();
   let stage = 'start';
   let stageDetail = '';
-  let running = true;
+  // The mark is written every second until this tab leaves the test (an
+  // answer, the next test, the end): while it is fresh, no list takes the
+  // tab away. A scene of the device check, which its page reads, stops at
+  // its result.
+  let marking = true;
   // A scene of the device check keeps its memory in whole megabytes here too.
   const bytes = (value: number) =>
     forDeviceCheck ? toWholeMegabytes(value) : value;
   const mark = () =>
-    running &&
+    marking &&
     setActive({
       runId,
       scenarioId: spec.id,
@@ -677,12 +716,19 @@ export async function runScenarioPage(
   result.durationMs = round(performance.now() - started);
   result.network = networkOf();
   result.memory.atEnd = memoryOf();
-  running = false;
   console.error = consoleError;
   window.removeEventListener('error', onWindowError);
   window.removeEventListener('unhandledrejection', onRejection);
   document.removeEventListener('visibilitychange', onVisibility);
-  clearInterval(heartbeat);
+
+  const stopMarking = () => {
+    marking = false;
+    clearInterval(heartbeat);
+  };
+
+  if (forDeviceCheck) {
+    stopMarking();
+  }
 
   const stored = lessToStore(await storePictures(result));
   // Only this attempt's own: where the browser has no locks to take turns,
@@ -695,8 +741,10 @@ export async function runScenarioPage(
     saveResult(withoutThumbnails(stored));
   }
 
-  removeMark(runId, attempt);
-  endTurn();
+  if (forDeviceCheck) {
+    removeMark(runId, attempt);
+  }
+
   post({ type: 'result', runId, scenarioId: spec.id });
   document.body.dataset.renderingCheck = 'done';
   (
@@ -710,10 +758,15 @@ export async function runScenarioPage(
     releaseScene(layout);
   }
 
+  const leave = async () => {
+    stopMarking();
+    await leaveTest(params, spec, result.status, startedAt, false, endTurn);
+  };
+
   if (params.auto) {
     // A moment on the finished page, for whoever watches or screenshots it.
     await sleep(1500);
-    await goNext(params, spec, false);
+    await leave();
     return;
   }
 
@@ -725,7 +778,7 @@ export async function runScenarioPage(
       post({ type: 'answer', runId, scenarioId: spec.id });
     }
 
-    await goNext(params, spec, false);
+    await leave();
   });
 }
 
@@ -1667,6 +1720,39 @@ export function statusWords(status: string): string {
       skipped: 'Skipped',
     }[status] ?? status
   );
+}
+
+/**
+ * This tab leaves a test, which ended (`status`): the next test of the
+ * queue takes the tab, and the test's mark, written now as finished, says
+ * the tab is busy until that test writes its own; at the end of the queue
+ * the mark goes, and so does the turn.
+ */
+async function leaveTest(
+  params: RunParams,
+  spec: ScenarioSpec,
+  status: string,
+  startedAt: unknown,
+  replaceNow: boolean,
+  endTurn: () => void
+): Promise<void> {
+  const { runId, attempt } = params;
+
+  if (params.queue.length) {
+    setActive({
+      runId,
+      scenarioId: spec.id,
+      startedAt: typeof startedAt === 'number' ? startedAt : Date.now(),
+      heartbeatAt: Date.now(),
+      visible: !document.hidden,
+      stage: `${attempt}:finished: ${status}`,
+    });
+  } else {
+    removeMark(runId, attempt);
+  }
+
+  await goNext(params, spec, replaceNow);
+  endTurn();
 }
 
 /** Opens the next scenario of the queue in this tab, or ends the run. */
