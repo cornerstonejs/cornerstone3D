@@ -509,10 +509,49 @@ export async function runCheckPage(): Promise<void> {
     refresh();
   };
 
+  /**
+   * What the list shows of a scene of the current run: its stored result,
+   * the mark of its last attempt while that stored no result (`running`),
+   * and whether the browser refused that attempt's result or stop
+   * (`unsaved`).
+   */
+  function sceneState(scenarioId: string) {
+    const result = run ? loadResult(run.runId, scenarioId) : undefined;
+    // The scene's last attempt, while it stored no result.
+    const active = run ? getActive(run.runId, scenarioId) : undefined;
+    const running =
+      !!run &&
+      active?.runId === run.runId &&
+      typeof active.stage === 'string' &&
+      unanswered(active, result);
+    const unsaved = running && (isUnsaved(active) || unkept.has(active.stage));
+
+    return { result, active, running, unsaved };
+  }
+
+  /**
+   * The report of the current run. A scene whose last attempt the browser
+   * refused to keep shows as not saved: an earlier result of it, which may
+   * be of other options, is left out rather than given as that attempt's.
+   */
   function currentReport(): Report | undefined {
-    return run
-      ? buildReport({ ...run, device: run.device ?? device })
-      : undefined;
+    if (!run) {
+      return undefined;
+    }
+
+    const report = buildReport({ ...run, device: run.device ?? device });
+
+    report.scenarios = report.scenarios.map((entry) =>
+      sceneState(entry.scenarioId).unsaved
+        ? {
+            scenarioId: entry.scenarioId,
+            title: entry.title,
+            status: 'not run' as const,
+          }
+        : entry
+    );
+
+    return report;
   }
 
   let makingZip = false;
@@ -715,17 +754,7 @@ export async function runCheckPage(): Promise<void> {
     let refused = false;
 
     SCENARIOS.forEach((scenario) => {
-      const result = run ? loadResult(run.runId, scenario.id) : undefined;
-      // The scene's last attempt, while it stored no result.
-      const active = run ? getActive(run.runId, scenario.id) : undefined;
-      const running =
-        run &&
-        active?.runId === run.runId &&
-        typeof active.stage === 'string' &&
-        unanswered(active, result);
-      // Its result or its stop, which the browser refused to store.
-      const unsaved =
-        running && (isUnsaved(active) || unkept.has(active.stage));
+      const { result, active, running, unsaved } = sceneState(scenario.id);
       const status = unsaved
         ? 'not saved'
         : running
@@ -763,7 +792,9 @@ export async function runCheckPage(): Promise<void> {
       mailLink.href = mailtoUrl(report);
       issueLink.href = issueUrl(report);
     } else {
-      reportText.textContent = 'No test has run yet.';
+      reportText.textContent = refused
+        ? 'No result of this run is kept.'
+        : 'No test has run yet.';
       mailLink.removeAttribute('href');
       issueLink.removeAttribute('href');
     }
