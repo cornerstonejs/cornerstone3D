@@ -218,14 +218,27 @@ const getCalibratedProbeUnitsAndValue = (image, handles: IndexHandles) => {
     // are not defined, then we can assume 0 for them
     const { referencePixelX0 = 0, referencePixelY0 = 0 } = region;
     const { physicalDeltaX, physicalDeltaY } = region;
+    // Reference Pixel Physical Value X/Y (0018,6028)/(0018,602A): the physical
+    // value at the reference pixel. Part 10 instances give the dcmjs keyword,
+    // the other metadata paths give the Tags name.
+    const referenceValueX =
+      region.referencePhysicalPixelValueX ??
+      region.referencePixelPhysicalValueX ??
+      0;
+    const referenceValueY =
+      region.referencePhysicalPixelValueY ??
+      region.referencePixelPhysicalValueY ??
+      0;
 
     const yValue =
+      referenceValueY +
       (imageIndex[1] - region.regionLocationMinY0 - referencePixelY0) *
-      physicalDeltaY;
+        physicalDeltaY;
 
     const xValue =
+      referenceValueX +
       (imageIndex[0] - region.regionLocationMinX0 - referencePixelX0) *
-      physicalDeltaX;
+        physicalDeltaX;
 
     calibrationType =
       region.physicalUnitsYDirection === -1 ? 'ECG Region' : 'US Region';
