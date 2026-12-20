@@ -20,8 +20,10 @@
  *   starts a run, goes on with one or lets one go.
  * - A submission ID has a key of its own (`cs3dDebug:earlierId:<ID>`) from
  *   the moment its run is sent: the page shows the IDs of runs other than
- *   its own until the person dismisses each, which removes its key for good.
- *   An ID the browser refuses to keep is shown with a note to copy it now.
+ *   its own until the person dismisses each, which removes its key and
+ *   keeps that it was dismissed (`cs3dDebug:dismissed:<ID>`), so that no
+ *   copy of an earlier version brings it back. An ID the browser refuses to
+ *   keep is shown with a note to copy it now.
  * - The records of earlier versions of the page, one key (`cs3dDebug:run`,
  *   up to 6.0.0-beta.17) or one a run (`cs3dDebug:run:<runId>`,
  *   6.0.0-beta.18), are never shown or gone on with: each goes once its
@@ -50,6 +52,12 @@ const OLD_TAB_IDS_KEY = 'cs3dDebug:unkeptIds';
 const TAB_RUN_KEY = 'cs3dDebug:tabRun';
 /** One key for each submission ID, its value the time it was kept. */
 const ID_PREFIX = 'cs3dDebug:earlierId:';
+/**
+ * One key for each submission ID the person dismissed: no copy of an
+ * earlier version brings it back. As long as the ID's own key, and shorter
+ * of value, so it fits where that key was.
+ */
+const DISMISSED_PREFIX = 'cs3dDebug:dismissed:';
 /** The earlier IDs the page shows at once; the others are counted. */
 export const EARLIER_SHOWN = 20;
 /** How long a page waits for the page's lock that a reload let go. */
@@ -260,12 +268,16 @@ async function earlierPageOpen(): Promise<boolean> {
 // ---------------------------------------------------------------------------
 // Submission IDs
 
+/** Whether the person dismissed this submission ID. */
+const dismissed = (id: string) => getItem(`${DISMISSED_PREFIX}${id}`) !== null;
+
 /**
- * Keeps a submission ID in a key of its own; a kept one keeps its place.
- * False when the browser refuses: the page then asks the person to copy it.
+ * Keeps a submission ID in a key of its own; a kept one keeps its place,
+ * and a dismissed one stays dismissed. False when the browser refuses: the
+ * page then asks the person to copy it.
  */
 export function keepEarlierId(id: string): boolean {
-  if (!SUBMISSION_ID.test(id)) {
+  if (!SUBMISSION_ID.test(id) || dismissed(id)) {
     return true;
   }
 
@@ -330,7 +342,7 @@ export function earlierIds(): Array<{ id: string; kept: boolean }> {
       id: key.slice(ID_PREFIX.length),
       at: Number(getItem(key)),
     }))
-    .filter(({ id }) => SUBMISSION_ID.test(id))
+    .filter(({ id }) => SUBMISSION_ID.test(id) && !dismissed(id))
     .sort(
       (a, b) =>
         (Number.isFinite(a.at) ? a.at : 0) -
@@ -338,7 +350,9 @@ export function earlierIds(): Array<{ id: string; kept: boolean }> {
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     );
   const ids = new Set(stored.map(({ id }) => id));
-  const unkept = [...oldCopies().keys()].filter((id) => !ids.has(id));
+  const unkept = [...oldCopies().keys()].filter(
+    (id) => !ids.has(id) && !dismissed(id)
+  );
 
   return [
     ...stored.map(({ id }) => ({ id, kept: true })),
@@ -348,13 +362,18 @@ export function earlierIds(): Array<{ id: string; kept: boolean }> {
 
 /**
  * Lets one ID go, when the person dismisses it: its own key, and the copies
- * of earlier versions that hold it. Nothing brings it back.
+ * of earlier versions that hold it, then keeps that it was dismissed, so
+ * that no copy left elsewhere, such as in another tab of an earlier
+ * version, brings it back. False when the browser refuses to keep that:
+ * the page says so.
  */
-export function dismissEarlierId(id: string): void {
+export function dismissEarlierId(id: string): boolean {
   removeItem(`${ID_PREFIX}${id}`);
   oldCopies()
     .get(id)
     ?.forEach((letGo) => letGo());
+
+  return setItem(`${DISMISSED_PREFIX}${id}`, '1');
 }
 
 /**

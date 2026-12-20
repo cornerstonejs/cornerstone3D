@@ -227,6 +227,10 @@ const SAVE_NOTES = {
 /** Next to a submission ID that the browser could not keep. */
 const COPY_ID_NOW = 'Copy this ID now: this browser could not keep it.';
 
+/** Under the earlier IDs, once the browser refused to keep a dismissal. */
+const DISMISSAL_UNKEPT =
+  'This browser could not keep that dismissal, so the ID may show again.';
+
 /** What a tab says while the check is open in another tab. */
 const ELSEWHERE =
   'The device check is open in another tab of this browser. Use that tab, or close it and reload this one.';
@@ -909,6 +913,8 @@ export async function runDebugPage(): Promise<void> {
   // Why the page shows another run than this tab had, or none: above the
   // run shown, until the tab starts a run, goes on with one or lets it go.
   const notes = element('div', { id: 'dbg-notes' });
+  // Whether the browser refused to keep the last dismissal.
+  let dismissalUnkept = false;
   const showEarlierIds = () => {
     // The ID of this page's own run is shown with the run, not here.
     const ids = earlierIds().filter(({ id }) => id !== record?.submission?.id);
@@ -931,7 +937,7 @@ export async function runDebugPage(): Promise<void> {
           className: 'dbg-secondary dbg-dismiss-earlier-id',
           textContent: 'Dismiss',
           onclick: () => {
-            dismissEarlierId(id);
+            dismissalUnkept = !dismissEarlierId(id);
             showEarlierIds();
           },
         })
@@ -950,6 +956,15 @@ export async function runDebugPage(): Promise<void> {
               className: 'dbg-small',
               id: 'dbg-earlier-more',
               textContent: `${ids.length - EARLIER_SHOWN} more earlier submission IDs are kept in this browser. Dismiss some to see them.`,
+            }),
+          ]
+        : []),
+      ...(dismissalUnkept
+        ? [
+            element('p', {
+              className: 'dbg-small dbg-error',
+              id: 'dbg-dismissal-unkept',
+              textContent: DISMISSAL_UNKEPT,
             }),
           ]
         : [])
