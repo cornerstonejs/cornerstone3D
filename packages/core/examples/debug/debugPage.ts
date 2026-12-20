@@ -31,8 +31,7 @@ import {
   EARLIER_SHOWN,
   dismissEarlierId,
   earlierIds,
-  earlierKeyChanged,
-  isEarlierKey,
+  keepEarlierId,
   letRunGo,
   openRun,
   saveRun,
@@ -210,15 +209,23 @@ type View = {
   /** The submission ID, once the run is sent. */
   sentBox: HTMLElement;
   sentId: HTMLElement;
+  /** That the browser could not keep the ID: to be copied now. */
+  idUnkept: HTMLElement;
   sentNote: HTMLElement;
+  /** That the browser's storage is full, so the run is not kept. */
+  storageFull: HTMLElement;
 };
 
 /** What the status line says while the run's record is not kept here. */
 const SAVE_NOTES = {
   kept: '',
-  refused: 'Storage unavailable: reloading restarts the run.',
+  refused:
+    'This browser’s storage for this site is full, so this run cannot be kept if the page reloads. Clear this site’s data to fix it.',
   unkept: 'This browser cannot keep the run, so reloading restarts it.',
 } as const;
+
+/** Next to a submission ID that the browser could not keep. */
+const COPY_ID_NOW = 'Copy this ID now: this browser could not keep it.';
 
 /** What a tab says while the check is open in another tab. */
 const ELSEWHERE =
@@ -256,7 +263,11 @@ const PICTURES_LEFT_OUT: Partial<Record<PictureSet, string>> = {
   'none:unavailable': 'No pictures sent: this browser had none of them.',
 };
 
-/** Shows Submit, or the ID of the submission once the run is sent. */
+/**
+ * Shows Submit, or the ID of the submission once the run is sent. The ID
+ * has a key of its own from then on; one the browser refuses to keep is to
+ * be copied now.
+ */
 function showSubmission(view: View, record: RunRecord): void {
   const sent = record.submission;
 
@@ -268,6 +279,7 @@ function showSubmission(view: View, record: RunRecord): void {
 
   if (sent) {
     view.sentId.textContent = sent.id;
+    view.idUnkept.hidden = keepEarlierId(sent.id);
     view.sentNote.textContent = PICTURES_LEFT_OUT[sent.pictures] ?? '';
   }
 }
@@ -526,6 +538,9 @@ function reportOrNothing(record: RunRecord): DebugReport | undefined {
 function showReport(record: RunRecord, view: View): boolean {
   const report = reportOrNothing(record);
 
+  // A run the browser could not keep is gone once the page reloads.
+  view.storageFull.hidden = saveState() !== 'refused';
+
   if (!report) {
     view.report.value = '';
     view.reportBox.hidden = false;
@@ -771,6 +786,12 @@ export async function runDebugPage(): Promise<void> {
     className: 'dbg-small',
     id: 'dbg-copy-id-note',
   });
+  const idUnkept = element('p', {
+    className: 'dbg-small dbg-error',
+    id: 'dbg-id-unkept',
+    hidden: true,
+    textContent: COPY_ID_NOW,
+  });
   const sentNote = element('p', {
     className: 'dbg-small',
     id: 'dbg-sent-note',
@@ -785,6 +806,7 @@ export async function runDebugPage(): Promise<void> {
       copyId,
       copyIdNote
     ),
+    idUnkept,
     element('p', {
       className: 'dbg-small',
       textContent:
@@ -792,10 +814,17 @@ export async function runDebugPage(): Promise<void> {
     }),
     sentNote
   );
+  const storageFull = element('p', {
+    className: 'dbg-small dbg-error',
+    id: 'dbg-storage-full',
+    hidden: true,
+    textContent: SAVE_NOTES.refused,
+  });
   const reportBox = element(
     'section',
     { className: 'dbg-box', id: 'dbg-report', hidden: true },
     element('h2', { textContent: 'Report' }),
+    storageFull,
     reportNote,
     retryHint,
     submitBox,
@@ -836,7 +865,9 @@ export async function runDebugPage(): Promise<void> {
     submitNote,
     sentBox,
     sentId,
+    idUnkept,
     sentNote,
+    storageFull,
   };
   const heavyOption = element(
     'label',
@@ -858,22 +889,28 @@ export async function runDebugPage(): Promise<void> {
     heavyOption,
     start
   );
-  // The submission IDs of runs let go, apart from any run of this page: each
-  // in its own line, until the person dismisses it. A few are shown at once
-  // and the others counted; each stays kept until dismissed.
+  // The submission IDs of runs other than this page's: each in its own line,
+  // until the person dismisses it. A few are shown at once and the others
+  // counted; each stays kept until dismissed.
   const earlierBox = element('div', { id: 'dbg-earlier-ids' });
   const showEarlierIds = () => {
     // The ID of this page's own run is shown with the run, not here.
-    const ids = earlierIds().filter(
-      (id) => sentBox.hidden || id !== sentId.textContent
-    );
-    const lines = ids.slice(0, EARLIER_SHOWN).map((id) => {
+    const ids = earlierIds().filter(({ id }) => id !== record?.submission?.id);
+    const lines = ids.slice(0, EARLIER_SHOWN).map(({ id, kept }) => {
       const line = element(
         'p',
         { className: 'dbg-resume dbg-earlier-id' },
         'Your earlier submission ID: ',
         element('strong', { className: 'dbg-id', textContent: id }),
         ' ',
+        ...(kept
+          ? []
+          : [
+              element('span', {
+                className: 'dbg-error',
+                textContent: `${COPY_ID_NOW} `,
+              }),
+            ]),
         element('button', {
           className: 'dbg-secondary dbg-dismiss-earlier-id',
           textContent: 'Dismiss',
@@ -940,19 +977,15 @@ export async function runDebugPage(): Promise<void> {
   };
 
   /**
-   * Lets this tab's run go, with the results and pictures its scenarios
-   * kept (`letRunGo`): another tab's run, and its record, stay, and so does
-   * a submission ID the page did not show.
+   * Lets this page's run go, with the results and pictures its scenarios
+   * kept (`letRunGo`). Its submission ID keeps its own key: it is listed
+   * with the earlier IDs from now on.
    */
   const forget = () => {
     if (record) {
       // The errors of the run before belong to its report, not to the next.
       restorePageErrors([]);
-      // Shown at once with the IDs the run kept, or kept in memory.
-      void letRunGo(
-        record,
-        view.sentBox.hidden ? undefined : (view.sentId.textContent ?? undefined)
-      ).then(showEarlierIds);
+      void letRunGo(record).then(showEarlierIds);
     }
 
     record = undefined;
@@ -1114,8 +1147,8 @@ export async function runDebugPage(): Promise<void> {
 
     if (outcome.ok) {
       run.submission = { id: outcome.id, pictures: outcome.pictures };
-      // Kept with the run, or as an earlier ID where another tab's run
-      // holds the record now.
+      // A key of its own first, which outlives the run; then the run.
+      keepEarlierId(outcome.id);
       saveRun(run);
       copyIdNote.textContent = '';
       deviceName.value = '';
@@ -1220,22 +1253,13 @@ export async function runDebugPage(): Promise<void> {
     return;
   }
 
-  // What a page of an earlier version in another tab changes: its earlier
-  // IDs and dismissals.
-  addEventListener('storage', (event) => {
-    if (isEarlierKey(event.key)) {
-      earlierKeyChanged(event.key);
-      showEarlierIds();
-    }
-  });
-
   record = settled.record;
   opened = true;
   start.disabled = false;
   showEarlierIds();
 
-  // A saved run that could not be restored was let go: an older page's, or
-  // one that is not whole.
+  // A saved run this page does not show or go on with was let go: one of an
+  // earlier version, or one that is not whole.
   const olderNote = element(
     'p',
     { className: 'dbg-resume', id: 'dbg-older-run' },
@@ -1317,7 +1341,9 @@ export async function runDebugPage(): Promise<void> {
 
     // A reload is a new page, which Safari lets keep the screen on only when
     // it asks in a tap: one tap asks again and goes on with the run.
-    now.textContent = resumeNote.textContent;
+    now.textContent = [resumeNote.textContent, SAVE_NOTES[saveState()]]
+      .filter(Boolean)
+      .join(' ');
     stageBox.hidden = false;
     resume.hidden = false;
     resume.onclick = () => {

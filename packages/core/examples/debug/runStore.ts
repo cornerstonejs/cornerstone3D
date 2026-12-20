@@ -11,21 +11,23 @@
  *   A page that acts goes on with it when it did not finish, after a reload
  *   or once its tab is gone, and shows it when it did. A new run, or Run
  *   again, lets it go first, with its scenes' results and pictures.
+ * - The record of the run is what the page last wrote, or nothing: a write
+ *   the browser refuses removes it, and the page keeps the run no more and
+ *   says so.
  * - Each tab names the run it ran or showed in its own `sessionStorage`
  *   (`cs3dDebug:tabRun`): a page whose tab named a run the browser keeps no
  *   more says so before it shows another.
+ * - A submission ID has a key of its own (`cs3dDebug:earlierId:<ID>`) from
+ *   the moment its run is sent: the page shows the IDs of runs other than
+ *   its own until the person dismisses each, which removes its key for good.
+ *   An ID the browser refuses to keep is shown with a note to copy it now.
  * - The records of earlier versions of the page, one key (`cs3dDebug:run`,
  *   up to 6.0.0-beta.17) or one a run (`cs3dDebug:run:<runId>`,
- *   6.0.0-beta.18), are never shown or gone on with: each is let go once its
- *   submission ID is kept as an earlier ID; while the full storage refuses
- *   the ID, the record stays as its copy.
- * - A submission ID is never lost to a run let go: the IDs of a run are kept
- *   as earlier IDs first, apart from the one the page showed as its own.
- * - The earlier submission IDs have a key each (`cs3dDebug:earlierId:<ID>`),
- *   added and removed alone. The page shows some of them and counts the
- *   rest; none is dropped to keep the list short. An ID the browser keeps
- *   nowhere else stays in memory and in this tab's `sessionStorage`
- *   (`cs3dDebug:unkeptIds`), which a reload reads, until it can be stored.
+ *   6.0.0-beta.18), are never shown or gone on with: each goes once its
+ *   submission ID has a key, its scenes and pictures first. While the full
+ *   storage refuses the ID, the record stays as the ID's one copy and the
+ *   ID is shown; so are the IDs a tab of 6.0.0-beta.18 kept in its
+ *   `sessionStorage` (`cs3dDebug:unkeptIds`).
  *
  * DOM-free apart from `localStorage`, `sessionStorage` and `navigator.locks`.
  */
@@ -41,19 +43,12 @@ const RUN_KEY = 'cs3dDebug:latestRun';
 const OLD_RUN_KEY = 'cs3dDebug:run';
 /** The records of 6.0.0-beta.18, one a run. */
 const OLD_RUN_PREFIX = 'cs3dDebug:run:';
+/** The IDs a tab of 6.0.0-beta.18 kept in its own `sessionStorage`. */
+const OLD_TAB_IDS_KEY = 'cs3dDebug:unkeptIds';
 /** The run this tab ran or showed, in the tab's own `sessionStorage`. */
 const TAB_RUN_KEY = 'cs3dDebug:tabRun';
-/** The earlier IDs this tab keeps in memory, in its own `sessionStorage`. */
-const TAB_IDS_KEY = 'cs3dDebug:unkeptIds';
-/** One key for each earlier submission ID, its value the time it was kept. */
-const EARLIER_PREFIX = 'cs3dDebug:earlierId:';
-/**
- * The list of earlier IDs in one key, as a page of before kept them: read
- * once into keys of their own, then removed if no page changed it since.
- */
-const LEGACY_EARLIER_KEY = 'cs3dDebug:earlierSubmission';
-/** The longest list of that key read: longer, it is left as it is. */
-const LEGACY_MAX = 64_000;
+/** One key for each submission ID, its value the time it was kept. */
+const ID_PREFIX = 'cs3dDebug:earlierId:';
 /** The earlier IDs the page shows at once; the others are counted. */
 export const EARLIER_SHOWN = 20;
 /** How long a page waits for the page's lock that a reload let go. */
@@ -66,12 +61,12 @@ const SCENE_IDS = CATALOG.filter((entry) =>
   entry.id.startsWith(SCENE_PREFIX)
 ).map((entry) => entry.id.slice(SCENE_PREFIX.length));
 
-/** Earlier IDs this browser refused to keep, shown from here. */
-const unkept = new Set<string>();
-/** Whether the last save of the record was refused by the browser. */
-let refused = false;
 /** Whether this page keeps its run at all: not where the browser has no locks. */
 let keeps = true;
+/** The run whose record this page writes: none once a write was refused. */
+let kept: string | undefined;
+/** Whether the browser refused a write of this page's run. */
+let refused = false;
 
 type Area = 'local' | 'tab';
 
@@ -114,17 +109,27 @@ function removeItem(key: string, area: Area = 'local'): void {
   }
 }
 
+/** The keys of this origin's storage with this start. */
+function keysWith(start: string): string[] {
+  const keys: string[] = [];
+
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+
+      if (key?.startsWith(start)) {
+        keys.push(key);
+      }
+    }
+  } catch {
+    // A browser that refuses storage keeps none.
+  }
+
+  return keys;
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/** The ID of a submission of a record, of any revision, when it is one. */
-function submissionIdOf(value: unknown): string | undefined {
-  return isObject(value) &&
-    typeof value.id === 'string' &&
-    SUBMISSION_ID.test(value.id)
-    ? value.id
-    : undefined;
-}
 
 /** A value of storage read as JSON, or undefined. */
 function parsed(raw: string | null): unknown {
@@ -134,6 +139,20 @@ function parsed(raw: string | null): unknown {
     return undefined;
   }
 }
+
+/** The submission ID a stored record of any version holds, if any. */
+function idOfRecord(value: unknown): string | undefined {
+  const id =
+    isObject(value) && isObject(value.submission)
+      ? value.submission.id
+      : undefined;
+
+  return typeof id === 'string' && SUBMISSION_ID.test(id) ? id : undefined;
+}
+
+/** The IDs of a list of 6.0.0-beta.18, kept in a tab's `sessionStorage`. */
+const listedIds = (raw: string | null) =>
+  (raw ?? '').split(' ').filter((id) => SUBMISSION_ID.test(id));
 
 /** The run this tab names, if any. */
 function tabRun(): string | undefined {
@@ -230,251 +249,130 @@ async function earlierPageOpen(): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------------------
-// Earlier submission IDs
-
-/** The earlier IDs stored in keys of their own, with when each was kept. */
-function storedEarlier(): Map<string, number> {
-  const ids = new Map<string, number>();
-
-  try {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index);
-
-      if (key?.startsWith(EARLIER_PREFIX)) {
-        const id = key.slice(EARLIER_PREFIX.length);
-
-        if (SUBMISSION_ID.test(id)) {
-          const at = Number(getItem(key));
-
-          ids.set(id, Number.isFinite(at) ? at : 0);
-        }
-      }
-    }
-  } catch {
-    // A browser that refuses storage keeps none.
-  }
-
-  return ids;
-}
-
-/** Keeps this tab's copy of the IDs kept in memory, which a reload reads. */
-function mirrorUnkept(): void {
-  if (unkept.size) {
-    setItem(TAB_IDS_KEY, [...unkept].join(' '), 'tab');
-  } else {
-    removeItem(TAB_IDS_KEY, 'tab');
-  }
-}
-
-/** An ID this page keeps in memory no longer: it is stored, or let go. */
-function forgetUnkept(id: string | undefined): void {
-  if (id !== undefined && unkept.delete(id)) {
-    mirrorUnkept();
-  }
-}
-
-/** An ID the browser keeps nowhere else: the page shows it from memory. */
-function remember(id: string): void {
-  if (SUBMISSION_ID.test(id) && !unkept.has(id)) {
-    unkept.add(id);
-    mirrorUnkept();
-  }
-}
+// Submission IDs
 
 /**
- * Stores an earlier ID in a key of its own; a stored one keeps its place.
- * False when the browser refuses.
+ * Keeps a submission ID in a key of its own; a kept one keeps its place.
+ * False when the browser refuses: the page then asks the person to copy it.
  */
-function storeEarlierId(id: string): boolean {
+export function keepEarlierId(id: string): boolean {
   if (!SUBMISSION_ID.test(id)) {
     return true;
   }
 
-  const key = `${EARLIER_PREFIX}${id}`;
+  const key = `${ID_PREFIX}${id}`;
 
-  if (getItem(key) !== null || setItem(key, String(Date.now()))) {
-    forgetUnkept(id);
-    return true;
-  }
-
-  return false;
+  return getItem(key) !== null || setItem(key, String(Date.now()));
 }
 
-/**
- * Keeps an earlier ID of which the browser has no other copy: in a key of
- * its own, or, where the browser refuses, in memory and in this tab's
- * `sessionStorage`, which a reload reads again. False when it is not stored.
- */
-export function keepEarlierId(id: string): boolean {
-  if (storeEarlierId(id)) {
-    return true;
-  }
-
-  remember(id);
-
-  return false;
-}
-
-/** Tries again to store the IDs kept in memory, once room was made. */
-function storeUnkept(): void {
-  [...unkept].forEach((id) => storeEarlierId(id));
-}
-
-/**
- * Takes up the IDs this tab kept in memory before a reload, stored now if
- * the room allows.
- */
-function restoreUnkept(): void {
-  const raw = getItem(TAB_IDS_KEY, 'tab');
-
-  if (raw === null || raw.length > LEGACY_MAX) {
-    return;
-  }
-
-  raw
-    .split(' ')
-    .filter((id) => SUBMISSION_ID.test(id))
-    .forEach((id) => unkept.add(id));
-  storeUnkept();
-  mirrorUnkept();
-}
-
-/**
- * Reads the list a page of before kept into keys of their own, then removes
- * it only when every ID of it was kept and no page changed it meanwhile. A
- * list too long to read, or one whose IDs cannot all be kept, stays: it is
- * their copy, which the page shows, so none of them is kept in memory.
- */
-function moveLegacyIds(): string[] {
-  const raw = getItem(LEGACY_EARLIER_KEY);
-
-  if (raw === null || raw.length > LEGACY_MAX) {
-    return [];
-  }
-
-  const ids = [
-    ...new Set(raw.split(' ').filter((id) => SUBMISSION_ID.test(id))),
+/** The keys of the records of earlier versions of the page. */
+function oldRecordKeys(): string[] {
+  return [
+    OLD_RUN_KEY,
+    ...keysWith(OLD_RUN_PREFIX).filter((key) =>
+      RUN_ID.test(key.slice(OLD_RUN_PREFIX.length))
+    ),
   ];
-  let all = true;
-
-  for (const id of ids) {
-    all = storeEarlierId(id) && all;
-  }
-
-  if (all && getItem(LEGACY_EARLIER_KEY) === raw) {
-    removeItem(LEGACY_EARLIER_KEY);
-  }
-
-  return ids;
 }
 
 /**
- * Every earlier submission ID not dismissed, in the order they were kept:
- * those in keys of their own, those of the old list that could not be
- * moved, and those kept in memory. An ID in memory that another tab stored
- * since is shown as stored.
+ * The copies of earlier versions that hold an ID, each with how to let it
+ * go: a record kept as its one copy, which a page without locks leaves to
+ * the tab that acts, and the list of this tab of 6.0.0-beta.18.
  */
-export function earlierIds(): string[] {
-  const legacy = moveLegacyIds();
-  const ids = storedEarlier();
-  const order = [...ids.entries()].sort(
-    ([a, at], [b, bt]) => at - bt || (a < b ? -1 : a > b ? 1 : 0)
-  );
+function oldCopies(): Map<string, Array<() => void>> {
+  const copies = new Map<string, Array<() => void>>();
+  const add = (id: string, letGo: () => void) =>
+    copies.set(id, [...(copies.get(id) ?? []), letGo]);
 
-  [...unkept].filter((id) => ids.has(id)).forEach(forgetUnkept);
+  for (const key of keeps ? oldRecordKeys() : []) {
+    const id = idOfRecord(parsed(getItem(key)));
 
-  return [...new Set([...order.map(([id]) => id), ...legacy, ...unkept])];
+    if (id) {
+      add(id, () => removeItem(key));
+    }
+  }
+
+  for (const id of listedIds(getItem(OLD_TAB_IDS_KEY, 'tab'))) {
+    add(id, () => {
+      const rest = listedIds(getItem(OLD_TAB_IDS_KEY, 'tab')).filter(
+        (other) => other !== id
+      );
+
+      if (rest.length) {
+        setItem(OLD_TAB_IDS_KEY, rest.join(' '), 'tab');
+      } else {
+        removeItem(OLD_TAB_IDS_KEY, 'tab');
+      }
+    });
+  }
+
+  return copies;
 }
 
 /**
- * Lets one earlier ID go, when the person dismisses it: its own key, its
- * copy in memory, the ID in an old list that could not be moved, if that
- * list is as it was read, and a record of an earlier version kept as its
- * copy. Every other ID stays, and one in memory is stored now if the room
- * made allows.
+ * Every submission ID not dismissed: those with keys of their own, in the
+ * order they were kept, then those whose one copy is of an earlier version
+ * of the page (`kept: false`), which the page asks the person to copy now.
+ */
+export function earlierIds(): Array<{ id: string; kept: boolean }> {
+  const stored = keysWith(ID_PREFIX)
+    .map((key) => ({
+      id: key.slice(ID_PREFIX.length),
+      at: Number(getItem(key)),
+    }))
+    .filter(({ id }) => SUBMISSION_ID.test(id))
+    .sort(
+      (a, b) =>
+        (Number.isFinite(a.at) ? a.at : 0) -
+          (Number.isFinite(b.at) ? b.at : 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
+  const ids = new Set(stored.map(({ id }) => id));
+  const unkept = [...oldCopies().keys()].filter((id) => !ids.has(id));
+
+  return [
+    ...stored.map(({ id }) => ({ id, kept: true })),
+    ...unkept.map((id) => ({ id, kept: false })),
+  ];
+}
+
+/**
+ * Lets one ID go, when the person dismisses it: its own key, and the copies
+ * of earlier versions that hold it. Nothing brings it back.
  */
 export function dismissEarlierId(id: string): void {
-  forgetUnkept(id);
-  removeItem(`${EARLIER_PREFIX}${id}`);
-
-  const raw = getItem(LEGACY_EARLIER_KEY);
-
-  if (
-    raw !== null &&
-    raw.length <= LEGACY_MAX &&
-    raw.split(' ').includes(id) &&
-    getItem(LEGACY_EARLIER_KEY) === raw
-  ) {
-    const rest = raw.split(' ').filter((entry) => entry && entry !== id);
-
-    if (rest.length) {
-      setItem(LEGACY_EARLIER_KEY, rest.join(' '));
-    } else {
-      removeItem(LEGACY_EARLIER_KEY);
-    }
-  }
-
-  // An old record kept as the ID's one copy goes with it: else a later load
-  // would show the dismissed ID again.
-  if (keeps) {
-    for (const key of oldRecordKeys()) {
-      const saved = parsed(getItem(key));
-
-      if (isObject(saved) && submissionIdOf(saved.submission) === id) {
-        removeItem(key);
-      }
-    }
-  }
-
-  storeUnkept();
+  removeItem(`${ID_PREFIX}${id}`);
+  oldCopies()
+    .get(id)
+    ?.forEach((letGo) => letGo());
 }
 
-/** True for a key of the earlier IDs, for the `storage` event. */
-export const isEarlierKey = (key: string | null) =>
-  key === null || key === LEGACY_EARLIER_KEY || key.startsWith(EARLIER_PREFIX);
-
 /**
- * Another tab stored or let go of an earlier ID: this page no longer keeps
- * its own copy, and the stored one decides. For the `storage` event.
+ * Keeps each ID that a tab of 6.0.0-beta.18 kept in this tab's
+ * `sessionStorage`, which is this tab's alone: the list goes once each one
+ * has a key of its own.
  */
-export function earlierKeyChanged(key: string | null): void {
-  if (key?.startsWith(EARLIER_PREFIX)) {
-    forgetUnkept(key.slice(EARLIER_PREFIX.length));
+function keepListedIds(): void {
+  const listed = getItem(OLD_TAB_IDS_KEY, 'tab');
+
+  if (listed !== null && listedIds(listed).map(keepEarlierId).every(Boolean)) {
+    removeItem(OLD_TAB_IDS_KEY, 'tab');
   }
 }
 
 // ---------------------------------------------------------------------------
 // The run
 
-/** The keys of the records of earlier versions of the page. */
-function oldRecordKeys(): string[] {
-  const keys = [OLD_RUN_KEY];
-
-  try {
-    for (let index = 0; index < localStorage.length; index++) {
-      const key = localStorage.key(index);
-
-      if (
-        key?.startsWith(OLD_RUN_PREFIX) &&
-        RUN_ID.test(key.slice(OLD_RUN_PREFIX.length))
-      ) {
-        keys.push(key);
-      }
-    }
-  } catch {
-    // A browser that refuses storage keeps none.
-  }
-
-  return keys;
-}
-
 /**
  * Lets a record go that this page does not show or go on with: one of an
  * earlier version, or one it cannot restore. Its scenes' results and
- * pictures go first, which makes room, then its submission ID is kept as an
- * earlier ID, and only then the record goes. While the full storage refuses
- * the ID, the record stays as the ID's one copy and the ID is shown. True
- * when it was a record of this page: the page says it was cleared.
+ * pictures go first, which makes room, then its submission ID is kept, and
+ * only then the record goes. While the full storage refuses the ID, a
+ * record of an earlier version stays as the ID's one copy, which the page
+ * shows; a record of this page's own key goes, as its ID got a key of its
+ * own when its run was sent. True when it was a record of the page: the
+ * page says it was cleared.
  */
 async function letRecordGo(key: string): Promise<boolean> {
   const saved = parsed(getItem(key));
@@ -492,11 +390,9 @@ async function letRecordGo(key: string): Promise<boolean> {
     await deletePictures(saved.runId);
   }
 
-  const id = submissionIdOf(saved.submission);
+  const id = idOfRecord(saved);
 
-  if (id !== undefined && !storeEarlierId(id)) {
-    remember(id);
-  } else {
+  if (id === undefined || keepEarlierId(id) || key === RUN_KEY) {
     removeItem(key);
   }
 
@@ -529,7 +425,7 @@ export type Opened = {
  * a reload of this tab lets go in a moment; while another tab holds it, or a
  * page of an earlier version runs or shows a run, this page reads and writes
  * nothing; without locks, it keeps no run. A page that acts lets the
- * records of earlier versions go, their submission IDs kept, and opens with
+ * copies of earlier versions go, their submission IDs kept, and opens with
  * the run the browser keeps, when it can restore it. Never throws.
  */
 export async function openRun(): Promise<Opened> {
@@ -541,6 +437,7 @@ export async function openRun(): Promise<Opened> {
     // run, reads none and lets none go.
     keeps = false;
     opened.mode = 'unkept';
+    keepListedIds();
     return opened;
   }
 
@@ -550,8 +447,7 @@ export async function openRun(): Promise<Opened> {
   }
 
   try {
-    restoreUnkept();
-    moveLegacyIds();
+    keepListedIds();
 
     for (const key of oldRecordKeys()) {
       opened.older = (await letRecordGo(key)) || opened.older;
@@ -561,6 +457,7 @@ export async function openRun(): Promise<Opened> {
 
     if (record) {
       opened.record = record;
+      kept = record.runId;
     } else {
       opened.older = (await letRecordGo(RUN_KEY)) || opened.older;
     }
@@ -576,83 +473,67 @@ export async function openRun(): Promise<Opened> {
   return opened;
 }
 
-/** A new run of this page: this tab names it, as its record will. */
+/**
+ * A new run of this page, once the run before it was let go: this tab
+ * names it, and its record is kept until a write of it is refused.
+ */
 export function startRun(record: RunRecord): void {
   if (keeps) {
+    kept = record.runId;
+    refused = false;
     nameTabRun(record.runId);
   }
 }
 
 /**
- * Keeps what recovery needs of this page's run (`storedRecord`), as the run
- * the browser keeps; its submission ID is also kept as an earlier ID when
- * the browser refuses the record. True when it wrote.
+ * Keeps what recovery needs of this page's run (`storedRecord`). A write
+ * the browser refuses removes the record, so no earlier state of the run
+ * is ever taken for it, and the page keeps the run no more. True when it
+ * wrote.
  */
 export function saveRun(record: RunRecord): boolean {
-  if (!keeps) {
-    // No record of the run: its submission ID alone is kept.
-    if (record.submission) {
-      keepEarlierId(record.submission.id);
-    }
-
+  if (kept !== record.runId) {
     return false;
   }
 
   if (setItem(RUN_KEY, JSON.stringify(storedRecord(record)))) {
-    refused = false;
-
     return true;
   }
 
+  removeItem(RUN_KEY);
+  kept = undefined;
   refused = true;
-
-  if (record.submission) {
-    keepEarlierId(record.submission.id);
-  }
 
   return false;
 }
 
 /**
  * Lets this page's run go, when the person runs the check again or starts a
- * new one: its submission ID first, as an earlier ID, unless this page
- * showed it (`shownId`); then its record, while it is the run the browser
- * keeps and its ID is kept; then its scenes' results and pictures, unless
- * the check page names the run. Where the browser has no locks, the page
- * kept no record, and the run's results and pictures are its own.
+ * new one: its record, then its scenes' results and pictures, unless the
+ * check page names the run. Its submission ID keeps its own key. Where the
+ * browser has no locks, the page kept no record, and the run's results and
+ * pictures are its own.
  */
-export async function letRunGo(
-  record: RunRecord,
-  shownId?: string
-): Promise<void> {
+export async function letRunGo(record: RunRecord): Promise<void> {
   const { runId } = record;
-  const id = record.submission?.id;
-  const kept = id === undefined || id === shownId || keepEarlierId(id);
-
-  forgetUnkept(shownId);
 
   if (tabRun() === runId) {
     nameTabRun(undefined);
   }
 
-  if (keeps && kept) {
-    const saved = parsed(getItem(RUN_KEY));
-
-    if (isObject(saved) && saved.runId === runId) {
-      removeItem(RUN_KEY);
-    }
+  if (kept === runId) {
+    removeItem(RUN_KEY);
+    kept = undefined;
   }
 
   if (clearRun(runId, SCENE_IDS, 'device check')) {
     await deletePictures(runId);
   }
-
-  storeUnkept();
 }
 
 /**
- * Whether the record of this page's run is kept: `refused` when the browser
- * refused it, `unkept` where it has no locks and the page keeps none.
+ * Whether this page keeps its run: `refused` once the browser refused a
+ * write of it, `unkept` where it has no locks and the page keeps none.
  */
 export function saveState(): 'kept' | 'refused' | 'unkept' {
   return !keeps ? 'unkept' : refused ? 'refused' : 'kept';
