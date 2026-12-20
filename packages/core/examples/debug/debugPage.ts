@@ -80,6 +80,7 @@ const PRIVACY = [
   'We keep browser, system, graphics and display details, processor and memory estimates, a model code when available, any model you enter and any test pictures sent. We add a submission ID, receipt date, build details and a note about which pictures were included.',
   'Web hosts receive standard browser headers and your IP address. Netlify uses the address to limit requests. We don’t add it to the report. Device details can be distinctive.',
   'There’s no automatic expiry yet. Keep your submission ID so you can ask the Cornerstone team to delete its copy.',
+  'When you dismiss an earlier submission ID, this browser keeps a small marker with the full ID so that the ID stays hidden. Clearing this site’s data removes the marker.',
 ];
 
 /**
