@@ -37,7 +37,7 @@ export type DeviceInfo = {
   platform?: string;
   language?: string;
   hardwareConcurrency?: number;
-  /** Rounded RAM in GB, Chromium only, capped at 8 by the browser. */
+  /** Browser-rounded memory estimate. Limits vary by browser and platform. */
   deviceMemoryGB?: number;
   screen: Record<string, unknown>;
   touchPoints: number;
@@ -58,7 +58,8 @@ export type DeviceSummary = {
   browser?: string;
   system?: string;
   model?: string;
-  hardwareConcurrency?: number;
+  /** The logical processors the browser reports, as a bucket. */
+  logicalProcessors?: string;
   deviceMemoryGB?: number;
   pixelRatio?: number;
   webgl2: {

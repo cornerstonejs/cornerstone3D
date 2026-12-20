@@ -72,7 +72,26 @@ const REPORT = {
         { name: 'System', value: 'Android 17' },
         { name: 'Model reported by browser', value: 'CPH2747' },
       ],
-      facts: { browser: 'Chrome 159', system: 'Android 17', model: 'CPH2747' },
+      facts: {
+        browser: 'Chrome 159',
+        system: 'Android 17',
+        model: 'CPH2747',
+        logicalProcessors: '8 or more',
+        deviceMemoryGB: 8,
+      },
+    },
+    'device.screen': {
+      status: 'passed',
+      ms: 1,
+      summary: 'pixel ratio 3.5, srgb',
+      rows: [{ name: 'HDR', value: 'yes' }],
+      facts: {
+        pixelRatio: 3.5,
+        gamut: 'srgb',
+        hdr: 'yes',
+        hdrVideo: 'unknown',
+        colorDepth: 24,
+      },
     },
     'webgl.contexts': {
       status: 'passed',
@@ -448,13 +467,18 @@ describe('a submission', () => {
     assert.equal(received.pictures, 'all scenes');
     assert.deepEqual(metadata, {
       receivedDay: new Date().toISOString().slice(0, 10),
-      passed: 3,
+      passed: 4,
       warnings: 1,
       failed: 1,
       deviceLimits: 1,
       skipped: 1,
     });
-    assert.equal(await store.get(`${id}/report.md`), reportMarkdown(REPORT));
+    const markdown = await store.get(`${id}/report.md`);
+
+    assert.equal(markdown, reportMarkdown(REPORT, { submissionId: id }));
+    // The ID is in the stored copy only: the page's copy has none.
+    assert.ok(markdown.includes(`| Submission ID | \`${id}\` |`));
+    assert.ok(!reportMarkdown(REPORT).includes('Submission ID'));
   });
 
   test('keeps only the named PNG pictures of the scenes that ran, at a fixed date', async () => {
@@ -892,6 +916,41 @@ describe('a refused request', () => {
               ms: 1,
               summary: '',
               facts: { pixelRatio: 2.625 },
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a renderer with a numeric device ID',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('webgl.contexts', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              facts: {
+                renderer:
+                  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+              },
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a count of processors instead of its bucket',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.browser', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              facts: { cores: 16 },
             }),
           })
         ),

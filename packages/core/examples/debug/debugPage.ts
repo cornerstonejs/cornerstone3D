@@ -358,8 +358,19 @@ function follow(view: View, id: string): void {
   }
 }
 
+/** What checks show on the page only, by check: never saved or sent. */
+const pageNotes = new Map<string, string>();
+
 function showResult(view: View, result: CheckResult): void {
-  setRow(view, result.id, result.status, result.summary, result.ms);
+  const note = pageNotes.get(result.id);
+
+  setRow(
+    view,
+    result.id,
+    result.status,
+    note ? `${result.summary}. ${note}` : result.summary,
+    result.ms
+  );
 }
 
 /** The options of a new run from the page. */
@@ -424,11 +435,15 @@ async function runOne(
 
   try {
     // A little more than the check's own limit, which it watches itself.
-    const outcome = await withTimeout(
+    const { pageNote, ...outcome } = await withTimeout(
       check.run(context),
       check.timeoutMs + 2000,
       check.title
     );
+
+    if (pageNote) {
+      pageNotes.set(check.id, pageNote);
+    }
 
     return {
       id: check.id,

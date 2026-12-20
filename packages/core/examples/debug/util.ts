@@ -125,13 +125,28 @@ export function plain<T>(value: T): T | undefined {
   }
 }
 
-/** Whether the device looks like a phone or a tablet. */
+/**
+ * Whether the device looks like a phone or a tablet, for the size of the
+ * largest 3D texture the page tries. A browser that names its platform macOS
+ * (Chromium on a Mac) is a computer, even with a touch screen; a Mac's user
+ * agent with touch and no named platform (Safari on an iPad) stays phone-like,
+ * to be safe.
+ */
 export function isPhoneLike(): boolean {
-  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
+  const nav = navigator as Navigator & {
+    userAgentData?: { mobile?: boolean; platform?: string };
+  };
 
-  return (
+  if (
     nav.userAgentData?.mobile === true ||
-    /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ||
-    (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))
-  );
+    /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+  ) {
+    return true;
+  }
+
+  if (nav.userAgentData?.platform === 'macOS') {
+    return false;
+  }
+
+  return navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);
 }

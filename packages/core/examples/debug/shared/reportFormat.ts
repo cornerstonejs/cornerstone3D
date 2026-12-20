@@ -479,7 +479,7 @@ export function unsafeText(text: string): boolean {
 
 /** Row names of what the page no longer records: a report never has them. */
 const REMOVED_ROWS =
-  /^(?:user agent|language|locale|time ?zone|ip address|location|battery|storage quota|storage used|persistent storage|connection type|effective type|downlink|round trip|save-data|online|network information|screen|available screen|window|physical pixels|orientation|touch points|primary pointer|any pointer|hover|reduced motion|more contrast|forced colors|automated browser|brands|full version list|architecture|bitness|wow64|form factors|legacy platform string|vendor|unmasked vendor|unmasked renderer|context attributes|high-performance context|adapter device|description|subgroup sizes|wgsl features)$/i;
+  /^(?:user agent|language|locale|time ?zone|ip address|location|battery|storage quota|storage used|persistent storage|connection type|effective type|downlink|round trip|save-data|online|network information|screen|available screen|window|physical pixels|orientation|touch points|primary pointer|any pointer|hover|reduced motion|more contrast|forced colors|automated browser|cpu cores|brands|full version list|architecture|bitness|wow64|form factors|legacy platform string|vendor|unmasked vendor|unmasked renderer|context attributes|high-performance context|adapter device|description|subgroup sizes|wgsl features)$/i;
 
 /** A browser family and its major version, as the page names it. */
 const BROWSER =
@@ -507,6 +507,121 @@ export const isBrowserWords = (value: string) => BROWSER.test(value);
 /** True for a system family and reliable version, as the page words it. */
 export const isSystemWords = (value: string) => SYSTEM.test(value);
 
+/** The buckets of logical processors the report gives. */
+const PROCESSOR_WORDS = [
+  '1–2',
+  '3–4',
+  '5–7',
+  '8 or more',
+  '4 (browser bucket)',
+  '8 or more (browser bucket)',
+  'unknown',
+];
+
+/**
+ * The logical processors a browser reports, as a bucket: the value says
+ * nothing sure of the physical CPU, and browsers may cap it. Safari reports
+ * only 4 or 8 (`browserBucket`), which the words say.
+ */
+export function logicalProcessorWords(
+  count: number | undefined,
+  browserBucket = false
+): string {
+  if (!count || !Number.isFinite(count) || count < 1) {
+    return 'unknown';
+  }
+
+  if (browserBucket && (count === 4 || count === 8)) {
+    return count === 4 ? '4 (browser bucket)' : '8 or more (browser bucket)';
+  }
+
+  return count <= 2
+    ? '1–2'
+    : count <= 4
+      ? '3–4'
+      : count <= 7
+        ? '5–7'
+        : '8 or more';
+}
+
+/** A numeric device ID in a renderer's name, as `(0x00002206)`. */
+const DEVICE_ID = /\s*\(0x[\da-f]+\)/i;
+const DEVICE_IDS = new RegExp(DEVICE_ID.source, 'gi');
+
+/** A renderer's name without the numeric device IDs some browsers add. */
+export const withoutDeviceIds = (renderer: string) =>
+  renderer.replace(DEVICE_IDS, '');
+
+/** The graphics APIs ANGLE draws with, as its renderer string names them. */
+const ANGLE_BACKENDS: Array<[RegExp, string]> = [
+  [/vulkan/i, 'Vulkan'],
+  [/metal/i, 'Metal'],
+  [/direct3d ?11|d3d11/i, 'Direct3D 11'],
+  [/direct3d ?9|d3d9/i, 'Direct3D 9'],
+  [/opengl es/i, 'OpenGL ES'],
+  [/opengl/i, 'OpenGL'],
+];
+
+/** The parts of `ANGLE (vendor, device, backend)`: commas in brackets stay. */
+function angleParts(inner: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let part = '';
+
+  for (const char of inner) {
+    depth += char === '(' ? 1 : char === ')' ? -1 : 0;
+
+    if (char === ',' && depth === 0) {
+      parts.push(part.trim());
+      part = '';
+    } else {
+      part += char;
+    }
+  }
+
+  parts.push(part.trim());
+
+  return parts;
+}
+
+/** The device of an ANGLE renderer, without the words around its name. */
+const deviceName = (device: string) =>
+  device
+    .replace(/^ANGLE \w+ Renderer: /, '')
+    .replace(/^Vulkan [\d.]+ \((.*)\)$/, '$1')
+    .replace(/\s+Direct3D ?\d+.*$/i, '')
+    .replace(/\((?:TM|R)\)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * The GPU that draws, in one line, from the renderer the browser names: the
+ * device and the graphics API it draws with, as `Apple M4 Max · Metal
+ * (ANGLE)` or `Adreno 840 · OpenGL ES (ANGLE)`. A generic name stays as the
+ * browser gives it; "or similar" and the software flag stay; nothing is
+ * guessed. Without a device, the vendor and the API, or "unknown".
+ */
+export function gpuLine(
+  renderer: string | undefined,
+  software = false
+): string {
+  const text = withoutDeviceIds(renderer ?? '').trim();
+  const similar = /,? or similar\.?$/i.test(text);
+  const bare = text.replace(/,? or similar\.?$/i, '').trim();
+  const angle = /^ANGLE \((.*)\)$/.exec(bare);
+  let line = bare || 'unknown';
+
+  if (angle) {
+    const parts = angleParts(angle[1] ?? '');
+    const backend = ANGLE_BACKENDS.find(([pattern]) => pattern.test(bare))?.[1];
+    const device = deviceName(parts[1] ?? '') || parts[0] || 'unknown';
+
+    line = `${device}${backend ? ` · ${backend}` : ''} (ANGLE)`;
+  }
+
+  return `${line}${similar ? ', or similar' : ''}${software ? ' · software' : ''}`;
+}
+
 const VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,4}(?:-[0-9A-Za-z.]{1,40})?$/;
 /** The browser's answer to keeping the screen on, as the page words it. */
 const WAKE_LOCK =
@@ -526,19 +641,23 @@ const FACTS: Record<string, Record<string, FactRule>> = {
     browser: { text: 40, test: isBrowserWords },
     system: { text: 40, test: isSystemWords },
     model: { text: 40, test: isModelCode },
-    cores: 'integer',
+    logicalProcessors: {
+      text: 30,
+      test: (value) => PROCESSOR_WORDS.includes(value),
+    },
     deviceMemoryGB: 'number',
     heapLimitBytes: 'integer',
   },
   'device.screen': {
     pixelRatio: { quarter: true },
     gamut: { text: 10, test: (value) => /^(?:srgb|p3|rec2020)$/.test(value) },
-    hdr: 'boolean',
+    hdr: { text: 10, test: (value) => /^(?:yes|no|unknown)$/.test(value) },
+    hdrVideo: { text: 10, test: (value) => /^(?:yes|no|unknown)$/.test(value) },
     colorDepth: 'integer',
   },
   'webgl.contexts': {
     webgl2: 'boolean',
-    renderer: { text: 200 },
+    renderer: { text: 200, test: (value) => !DEVICE_ID.test(value) },
     software: 'boolean',
     version: { text: 80 },
     glsl: { text: 80 },
@@ -1378,7 +1497,9 @@ export function deviceLine(results: FactsByCheck): string {
     browser.model,
     browser.system,
     browser.browser,
-    webgl.renderer ?? (webgl.webgl2 === false ? 'no WebGL2' : undefined),
+    webgl.webgl2 === false
+      ? 'no WebGL2'
+      : gpuLine(webgl.renderer as string | undefined, !!webgl.software),
     screen.pixelRatio && `pixel ratio ${screen.pixelRatio}`,
   ]
     .filter(Boolean)
@@ -1405,7 +1526,9 @@ function hostRows(report: DebugReport): Array<[string, string]> {
       'Device',
       known(
         browser.model ? `model reported by browser ${code(browser.model)}` : '',
-        browser.cores ? `${browser.cores} cores` : '',
+        browser.logicalProcessors
+          ? `logical processors reported ${browser.logicalProcessors}`
+          : '',
         browser.deviceMemoryGB ? `${browser.deviceMemoryGB} GB memory` : '',
         browser.heapLimitBytes
           ? `JS heap limit ${megabytes(browser.heapLimitBytes as number)}`
@@ -1416,14 +1539,11 @@ function hostRows(report: DebugReport): Array<[string, string]> {
     ['Browser', String(browser.browser ?? '')],
     [
       'GPU',
-      known(
-        webgl.renderer
-          ? code(webgl.renderer)
-          : webgl.webgl2 === false
-            ? 'no WebGL2'
-            : '',
-        webgl.software ? 'software rasterizer' : ''
-      ),
+      webgl.webgl2 === false
+        ? 'no WebGL2'
+        : webgl.webgl2
+          ? gpuLine(webgl.renderer as string | undefined, !!webgl.software)
+          : '',
     ],
     [
       'WebGL',
@@ -1457,7 +1577,8 @@ function hostRows(report: DebugReport): Array<[string, string]> {
           : '',
         screen.gamut,
         screen.colorDepth ? `${screen.colorDepth}-bit colour` : '',
-        screen.hdr === undefined ? '' : screen.hdr ? 'HDR' : 'no HDR'
+        screen.hdr ? `HDR ${screen.hdr}` : '',
+        screen.hdrVideo ? `HDR video ${screen.hdrVideo}` : ''
       ),
     ],
   ];
@@ -1529,7 +1650,7 @@ function evidenceOf(result: ReportResult): string[] {
     .map((row) => `${row.name}: ${row.value}`);
 }
 
-/** What only the stored copy of a submission adds to the Markdown. */
+/** What only the stored copy of a submission adds to the Markdown: its ID. */
 export type MarkdownOptions = { submissionId?: string };
 
 /**
@@ -1542,7 +1663,7 @@ export type MarkdownOptions = { submissionId?: string };
  */
 export function reportMarkdown(
   report: DebugReport,
-  _options: MarkdownOptions = {}
+  { submissionId }: MarkdownOptions = {}
 ): string {
   // The checks of this run: a phone leaves some out, and they are not listed.
   const checks = catalogOf(report.options);
@@ -1573,6 +1694,10 @@ export function reportMarkdown(
     '| | |',
     '|---|---|',
     `| Page | ${cell(code(PAGE_LABEL))} |`,
+    // Only in the stored copy, to match a file found alone with its pictures.
+    ...(submissionId
+      ? [`| Submission ID | ${cell(code(submissionId))} |`]
+      : []),
     `| Cornerstone3D | ${cell(code(report.cornerstone))} |`,
     ...hostRows(report).map(([name, value]) => `| ${name} | ${cell(value)} |`),
     `| Run | ${duration(report.durationMs)}${report.finished ? '' : '; incomplete'}${report.reloads ? `; ${report.reloads} reload${report.reloads === 1 ? '' : 's'}` : ''}${report.saveFailed ? '; results could not be saved in this browser' : ''} |`,

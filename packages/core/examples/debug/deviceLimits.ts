@@ -77,7 +77,10 @@ export function deviceLimitOutcome(
           ? `${browser.deviceMemoryGB} GB`
           : 'not reported',
     },
-    { name: 'CPU cores', value: String(browser.cores ?? 'unknown') },
+    {
+      name: 'Logical processors reported',
+      value: String(browser.logicalProcessors ?? 'unknown'),
+    },
   ];
   const held =
     mark?.cacheBytes !== undefined

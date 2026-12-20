@@ -5,6 +5,7 @@
  */
 import type { Gl } from './gl';
 import { createGl, probeGl, releaseGl } from './gl';
+import { withoutDeviceIds } from './shared/reportFormat';
 import type { CheckOutcome, Row } from './types';
 import { errorText, yesNo } from './util';
 
@@ -101,8 +102,9 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
   const { gl } = probe;
   const names = gpuNames(gl);
   // The GPU that draws, named once: the unmasked name where the browser
-  // gives it, else the name it gives in its place.
-  const renderer = names.unmaskedRenderer ?? names.renderer;
+  // gives it, else the name it gives in its place, without numeric IDs.
+  const named = names.unmaskedRenderer ?? names.renderer;
+  const renderer = named === undefined ? undefined : withoutDeviceIds(named);
   const software = SOFTWARE_RENDERER.test(
     `${names.unmasked ?? ''} ${names.renderer ?? ''}`
   );

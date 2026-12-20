@@ -123,7 +123,7 @@ function deviceOf(report: DebugReport): DeviceSummary {
     browser: browser.browser as string | undefined,
     system: browser.system as string | undefined,
     model: browser.model as string | undefined,
-    hardwareConcurrency: browser.cores as number | undefined,
+    logicalProcessors: browser.logicalProcessors as string | undefined,
     deviceMemoryGB: browser.deviceMemoryGB as number | undefined,
     pixelRatio: screen.pixelRatio as number | undefined,
     webgl2: {

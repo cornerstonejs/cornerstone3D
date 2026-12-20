@@ -6,6 +6,7 @@
  * have to answer.
  */
 import { browserWords, hintsFor, modelCode, systemWords } from './browserFacts';
+import { logicalProcessorWords } from './shared/reportFormat';
 import type { Brand } from './browserFacts';
 import type { CheckOutcome, Row } from './types';
 import {
@@ -63,6 +64,11 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     hints?.platformVersion as string | undefined
   );
   const model = modelCode(userAgent, hints?.model as string | undefined);
+  // Safari, and every browser on iOS, reports only 4 or 8.
+  const processors = logicalProcessorWords(
+    navigator.hardwareConcurrency,
+    /^Safari /.test(browser) || system === 'iOS'
+  );
   const heapLimit = (
     performance as Performance & { memory?: { jsHeapSizeLimit: number } }
   ).memory?.jsHeapSizeLimit;
@@ -70,7 +76,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     { name: 'Browser', value: browser },
     { name: 'System', value: system ?? 'unknown' },
     { name: 'Model reported by browser', value: model ?? 'not reported' },
-    { name: 'CPU cores', value: navigator.hardwareConcurrency ?? 'unknown' },
+    { name: 'Logical processors reported', value: processors },
     {
       name: 'Device memory',
       value: navigatorExtras.deviceMemory
@@ -88,7 +94,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     summary: [
       browser,
       model,
-      `${navigator.hardwareConcurrency ?? '?'} cores`,
+      `${processors} logical processors`,
       navigatorExtras.deviceMemory && `${navigatorExtras.deviceMemory} GB`,
     ]
       .filter(Boolean)
@@ -98,7 +104,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       browser,
       system,
       model,
-      cores: navigator.hardwareConcurrency,
+      logicalProcessors: processors,
       deviceMemoryGB: navigatorExtras.deviceMemory,
       heapLimitBytes: heapLimit,
     },
@@ -109,33 +115,48 @@ export async function checkBrowser(): Promise<CheckOutcome> {
 export const roundedPixelRatio = (ratio: number) => Math.round(ratio * 4) / 4;
 
 /**
+ * Whether the screen shows a high dynamic range: `high` first, as a screen
+ * that matches it matches `standard` too; `standard` alone is no; neither,
+ * or a browser that knows neither query, is unknown.
+ */
+function dynamicRange(feature: string): 'yes' | 'no' | 'unknown' {
+  if (matches(`(${feature}: high)`)) {
+    return 'yes';
+  }
+
+  return matches(`(${feature}: standard)`) ? 'no' : 'unknown';
+}
+
+/**
  * The screen's pixel ratio and colours: what changes how a canvas is sized
  * and how its colours are drawn. Not its size, nor the ways to point at it.
  */
 export async function checkScreen(): Promise<CheckOutcome> {
   const gamut = firstMatch('color-gamut', ['rec2020', 'p3', 'srgb']);
   const pixelRatio = roundedPixelRatio(devicePixelRatio);
-  const hdr = matches('(dynamic-range: high)');
+  const hdr = dynamicRange('dynamic-range');
+  const hdrVideo = dynamicRange('video-dynamic-range');
+  // No mark: a screen without HDR is not a failure.
   const rows: Row[] = [
     { name: 'Pixel ratio', value: `${pixelRatio} (rounded to 0.25)` },
     { name: 'Color depth', value: `${screen.colorDepth} bits` },
     { name: 'Color gamut', value: gamut ?? 'unknown' },
-    { name: 'HDR', ok: hdr, value: yesNo(hdr) },
-    {
-      name: 'HDR video',
-      ok: matches('(video-dynamic-range: high)'),
-      value: yesNo(matches('(video-dynamic-range: high)')),
-    },
+    { name: 'HDR', value: hdr },
+    { name: 'HDR video', value: hdrVideo },
   ];
 
   return {
     status: 'passed',
     summary: `pixel ratio ${pixelRatio}, ${gamut ?? 'unknown gamut'}`,
     rows,
+    // On the page only: a ratio that zoom changes sizes neither the panel
+    // nor the canvas, so the estimate is not a fact of the report.
+    pageNote: `Estimated drawing size (screen CSS pixels × pixel ratio): ${Math.round(screen.width * devicePixelRatio)} × ${Math.round(screen.height * devicePixelRatio)}`,
     facts: {
       pixelRatio,
       gamut,
       hdr,
+      hdrVideo,
       colorDepth: screen.colorDepth,
     },
   };

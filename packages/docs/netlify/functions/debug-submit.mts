@@ -5,8 +5,8 @@
  * function checks every field of it against that format and keeps:
  *
  * - the report it accepted, with what it adds under `received`;
- * - the Markdown of that report, which it builds itself: no Markdown of the
- *   page is kept;
+ * - the Markdown of that report, which it builds itself, with the submission
+ *   ID: no Markdown of the page is kept;
  * - the pictures of the rendering check's scenes, which it rebuilds from the
  *   PNG files of the page's zip that it accepts, by name and size;
  * - a device name the person may type, checked against the page's rules
@@ -358,7 +358,11 @@ export default async function debugSubmit(
       });
 
       try {
-        await store.set(`${id}/report.md`, reportMarkdown(report));
+        // With the ID, so the file read alone matches its pictures.
+        await store.set(
+          `${id}/report.md`,
+          reportMarkdown(report, { submissionId: id })
+        );
 
         if (pictures) {
           await store.set(`${id}/pictures.zip`, pictures);

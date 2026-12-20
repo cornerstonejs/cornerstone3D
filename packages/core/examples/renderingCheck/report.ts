@@ -220,7 +220,9 @@ export function summaryText(report: Report, limit = Infinity): string {
       ? `Device: ${describeDevice(report.device)}`
       : 'Device: unknown',
     report.device
-      ? `Cores ${report.device.hardwareConcurrency ?? '?'}, memory ${report.device.deviceMemoryGB ?? '?'} GB`
+      ? isDeviceSummary(report.device)
+        ? `Logical processors reported ${report.device.logicalProcessors ?? 'unknown'}, memory ${report.device.deviceMemoryGB ?? '?'} GB`
+        : `Cores ${report.device.hardwareConcurrency ?? '?'}, memory ${report.device.deviceMemoryGB ?? '?'} GB`
       : undefined,
     facts
       ? `Drawn by: ${facts.effectiveRenderBackend} (${optionWords(report.options)}), texture ${facts.capabilities?.maxTextureSize}, 3D texture ${facts.capabilities?.max3DTextureSize}`
@@ -286,7 +288,7 @@ function deviceLines(device?: DeviceInfo | DeviceSummary): string[] {
       device.model && `- Model reported by browser: ${device.model}`,
       device.system && `- System: ${device.system}`,
       `- Browser: ${device.browser ?? 'unknown'}`,
-      `- ${device.hardwareConcurrency ?? '?'} CPU cores, ${device.deviceMemoryGB ? `${device.deviceMemoryGB} GB of memory (as the browser rounds it)` : 'memory not shown by this browser'}${device.pixelRatio ? `, pixel ratio ${device.pixelRatio}` : ''}`,
+      `- Logical processors reported: ${device.logicalProcessors ?? 'unknown'}; ${device.deviceMemoryGB ? `${device.deviceMemoryGB} GB of memory (as the browser rounds it)` : 'memory not shown by this browser'}${device.pixelRatio ? `; pixel ratio ${device.pixelRatio}` : ''}`,
     ].filter((line): line is string => !!line);
   }
 

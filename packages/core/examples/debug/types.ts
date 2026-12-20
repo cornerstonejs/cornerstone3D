@@ -77,7 +77,10 @@ export type CheckContext = {
 };
 
 /** What a check returns; the runner adds the id and the time. */
-export type CheckOutcome = Omit<CheckResult, 'id' | 'ms'>;
+export type CheckOutcome = Omit<CheckResult, 'id' | 'ms'> & {
+  /** Shown in the live list only: never saved, copied or sent. */
+  pageNote?: string;
+};
 
 /** A check of the report's list, with how to run it. */
 export type Check = CatalogEntry & {

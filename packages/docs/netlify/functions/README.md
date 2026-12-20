@@ -23,7 +23,8 @@ characters) and up to three files in the site-wide Netlify Blobs store
   day it came and the numbers of checks passed, with warnings, failed, at a
   device limit and skipped.
 - `<ID>/report.md`: the Markdown of that report, which the function builds
-  with the page's code. No Markdown the page sends is kept.
+  with the page's code, with a Submission ID row that the page's copy does
+  not have. No Markdown the page sends is kept.
 - `<ID>/pictures.zip`: the PNG pictures of the rendering check's scenes,
   which the function rebuilds from the page's zip: only the files named as
   the pictures of a scene that ran, stored, whole and under 1.5 MB, at most
