@@ -2,8 +2,8 @@
  * Cornerstone itself: what `init()` found and chose, the draw self-test, and
  * real draws of synthetic data, each checked against the picture computed on
  * the CPU from the same voxels (the rendering check's picture check). The
- * rendering check's scenarios run in a frame of this page, so their memory
- * goes when the frame goes.
+ * rendering check's scenarios run in a frame of this page; each lets go of
+ * its memory before the frame goes (`endFrame`).
  */
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
@@ -22,6 +22,7 @@ import {
   getRenderBackend,
   getRenderingCapabilities,
   getStoredRenderingCapabilities,
+  getWebWorkerManager,
   isWebGLBlocked,
   utilities,
   version,
@@ -1470,6 +1471,85 @@ function showInTabSize(frame: HTMLIFrameElement, stage: HTMLElement): void {
   box.style.height = `${Math.floor(TAB_HEIGHT * scale)}px`;
 }
 
+/** How long the scene of a frame may take to let go of what it holds. */
+const RELEASE_LIMIT_MS = 3000;
+/** How long about:blank may take to replace the scene in its frame. */
+const BLANK_LIMIT_MS = 2000;
+/**
+ * How long after a scene's frame is gone the next scene starts: the browser
+ * collects the old scene's page then, not while the new scene starts.
+ */
+const SCENE_SETTLE_MS = 1000;
+
+/** When the frame of the last scene was removed (`performance.now()`). */
+let frameEndedAt: number | undefined;
+
+/**
+ * Ends the frame of a scene: it waits until the scene has let go of its
+ * engine, its images and its workers (`renderingCheckReleased`; a scene that
+ * timed out may never say so), loads about:blank in the frame, which unloads
+ * the scene's page, and removes the frame. A removed frame stays in memory
+ * until the browser collects it, seconds later.
+ */
+async function endFrame(frame: HTMLIFrameElement): Promise<void> {
+  const released = () => {
+    try {
+      return (
+        frame.contentDocument?.body?.dataset.renderingCheckReleased === 'yes'
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  for (
+    let waited = 0;
+    waited < RELEASE_LIMIT_MS && !released();
+    waited += 100
+  ) {
+    await sleep(100);
+  }
+
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, BLANK_LIMIT_MS);
+
+    frame.addEventListener(
+      'load',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true }
+    );
+    frame.src = 'about:blank';
+  });
+  frame.remove();
+  frameEndedAt = performance.now();
+}
+
+/**
+ * Makes room before a scene, which loads a real series: this page's decode
+ * workers go, idle since the decode checks and each holding its own copy of
+ * the scripts and codecs (a later decode of this page makes them again), and
+ * the scene waits until the frame of the scene before it has been gone for
+ * `SCENE_SETTLE_MS`. On an iPhone the next scene's start on top of the
+ * memory of the last one stopped the tab.
+ */
+async function makeRoomForScene(): Promise<void> {
+  if (cornerstoneStarted()) {
+    getWebWorkerManager().terminate('dicomImageLoader');
+  }
+
+  const left =
+    frameEndedAt === undefined
+      ? 0
+      : SCENE_SETTLE_MS - (performance.now() - frameEndedAt);
+
+  if (left > 0) {
+    await sleep(left);
+  }
+}
+
 /** The run under which the rendering check's scenarios store results. */
 let scenarioRunId: string | undefined;
 
@@ -1489,6 +1569,8 @@ export function scenarioCheck(scenarioId: string) {
     if (!scenario) {
       return { status: 'skipped', summary: 'no such scenario' };
     }
+
+    await makeRoomForScene();
 
     const frame = document.createElement('iframe');
 
@@ -1536,7 +1618,7 @@ export function scenarioCheck(scenarioId: string) {
       }
     }
 
-    frame.remove();
+    await endFrame(frame);
     setReportingFrame(undefined);
 
     if (!result) {

@@ -13,6 +13,7 @@ import {
   getGpuMemoryByKind,
   getGpuMemoryStatus,
   getActiveGpuSettings,
+  getWebWorkerManager,
   utilities,
   version,
 } from '@cornerstonejs/core';
@@ -86,6 +87,9 @@ export type RunParams = {
 
 /** The scenes of this page run for the device check (`RunParams`). */
 let forDeviceCheck = false;
+
+/** The rendering engine of the scene, which `releaseScene` destroys. */
+let sceneEngine: RenderingEngine | undefined;
 
 /** The flags and limits of Cornerstone's capabilities the device check reads. */
 const CAPABILITY_KEYS = [
@@ -661,6 +665,12 @@ export async function runScenarioPage(
   ).renderingCheckResult = result;
   setStage(`finished: ${result.status}`);
 
+  // In the device check's frame only: a scene opened on its own keeps its
+  // panes for whoever looks at them, and no scene follows it.
+  if (forDeviceCheck && window.parent !== window) {
+    releaseScene(layout);
+  }
+
   if (params.auto) {
     // A moment on the finished page, for whoever watches or screenshots it.
     await sleep(1500);
@@ -677,6 +687,47 @@ export async function runScenarioPage(
 
     await goNext(params, spec, false);
   });
+}
+
+/**
+ * Lets go of what a scene of the device check holds, once its result is
+ * stored, so that the device check's next scene does not start on top of
+ * it: a browser collects a removed frame only seconds later, and on an
+ * iPhone the two together stopped the tab. It destroys the rendering engine
+ * (its viewports, textures and WebGL contexts), takes the panes off the
+ * page, whose listeners hold the scene's volumes, deletes the probe that
+ * holds them too, lets the cache's images and volumes go, and ends the
+ * decode workers of the image loader, each with its own copy of the scripts
+ * and codecs. The page says it is done through `renderingCheckReleased`.
+ */
+function releaseScene(layout: ReturnType<typeof buildLayout>): void {
+  const engine = sceneEngine;
+
+  sceneEngine = undefined;
+  layout.grid.remove();
+  delete (window as unknown as { renderingCheckProbe?: unknown })
+    .renderingCheckProbe;
+
+  // The engine comes after Cornerstone and its loaders started: without it
+  // the scene loaded nothing to let go.
+  if (engine) {
+    try {
+      engine.destroy();
+    } catch {
+      // An engine that failed half-way still lets the rest go.
+    }
+
+    // A scene that timed out may still load: no decode outlives the workers.
+    cache
+      .getVolumes()
+      .forEach((volume) =>
+        (volume as { cancelLoading?: () => void }).cancelLoading?.()
+      );
+    cache.purgeCache();
+    getWebWorkerManager().terminate('dicomImageLoader');
+  }
+
+  document.body.dataset.renderingCheckReleased = 'yes';
 }
 
 function withoutThumbnails(result: ScenarioResult): ScenarioResult {
@@ -856,6 +907,7 @@ async function runLayout(
 
   const renderingEngine = new RenderingEngine('renderingCheck');
 
+  sceneEngine = renderingEngine;
   renderingEngine.setViewports(
     spec.panes.map((pane) => ({
       viewportId: pane.id,
