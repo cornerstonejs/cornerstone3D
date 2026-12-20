@@ -33,6 +33,7 @@ import {
   claimRun,
   dismissEarlierId,
   earlierIds,
+  earlierKeyChanged,
   isEarlierKey,
   isRunKey,
   letRunGo,
@@ -866,7 +867,10 @@ export async function runDebugPage(): Promise<void> {
   // and the others counted; each stays kept until dismissed.
   const earlierBox = element('div', { id: 'dbg-earlier-ids' });
   const showEarlierIds = () => {
-    const ids = earlierIds();
+    // The ID of this page's own run is shown with the run, not here.
+    const ids = earlierIds().filter(
+      (id) => sentBox.hidden || id !== sentId.textContent
+    );
     const lines = ids.slice(0, EARLIER_SHOWN).map((id) => {
       const line = element(
         'p',
@@ -950,10 +954,11 @@ export async function runDebugPage(): Promise<void> {
     if (record) {
       // The errors of the run before belong to its report, not to the next.
       restorePageErrors([]);
+      // Shown at once with the IDs the run kept, or kept in memory.
       void letRunGo(
         record,
         view.sentBox.hidden ? undefined : (view.sentId.textContent ?? undefined)
-      );
+      ).then(showEarlierIds);
     }
 
     record = undefined;
@@ -1242,6 +1247,7 @@ export async function runDebugPage(): Promise<void> {
   // the run again.
   addEventListener('storage', (event) => {
     if (isEarlierKey(event.key)) {
+      earlierKeyChanged(event.key);
       showEarlierIds();
     }
 
