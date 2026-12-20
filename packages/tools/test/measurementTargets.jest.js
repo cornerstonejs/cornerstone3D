@@ -3,14 +3,31 @@ import {
   registerDefaultProviders,
   registerDisplaySetMetadata,
 } from '@cornerstonejs/metadata';
-import { cache, utilities } from '@cornerstonejs/core';
+import { cache, eventTarget, utilities } from '@cornerstonejs/core';
+import { getAnnotations } from '../src/stateManagement/annotation/annotationState';
+import { Events } from '../src/enums';
 import CircleROITool from '../src/tools/annotation/CircleROITool';
 import RectangleROITool from '../src/tools/annotation/RectangleROITool';
+import PlanarFreehandROITool from '../src/tools/annotation/PlanarFreehandROITool';
+import SplineROITool from '../src/tools/annotation/SplineROITool';
 import CircleROIStartEndThresholdTool from '../src/tools/segmentation/CircleROIStartEndThresholdTool';
 import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
 import AnnotationTool from '../src/tools/base/AnnotationTool';
 import BaseTool from '../src/tools/base/BaseTool';
 import measurementTargetFilters from '../src/tools/base/measurementTargetFilters';
+
+// Lets renderAnnotation run its stats gate without a rendering engine, and
+// stop before the SVG drawing.
+jest.mock('../src/stateManagement/annotation/annotationState', () => ({
+  ...jest.requireActual('../src/stateManagement/annotation/annotationState'),
+  getAnnotations: jest.fn(),
+}));
+jest.mock('../src/stateManagement/annotation/annotationVisibility', () => ({
+  ...jest.requireActual(
+    '../src/stateManagement/annotation/annotationVisibility'
+  ),
+  isAnnotationVisible: () => false,
+}));
 
 class TestBaseTool extends BaseTool {
   static getViewportDisplaySetsForTest(viewport) {
@@ -80,6 +97,45 @@ function createStatsCalculator() {
     })),
     statsCallback: jest.fn(),
   };
+}
+
+function completeStats() {
+  return {
+    area: 12.5,
+    areaUnit: 'mm²',
+    mean: 40,
+    max: 90,
+    stdDev: 5,
+    statsArray: [],
+  };
+}
+
+/** Runs fn and returns the change types of the annotation modified events. */
+function collectModifiedEvents(fn) {
+  const changeTypes = [];
+  const onModified = (evt) => changeTypes.push(evt.detail.changeType);
+  eventTarget.addEventListener(Events.ANNOTATION_MODIFIED, onModified);
+  try {
+    fn();
+  } finally {
+    eventTarget.removeEventListener(Events.ANNOTATION_MODIFIED, onModified);
+  }
+  return changeTypes;
+}
+
+/**
+ * Runs the stats gate of CircleROITool.renderAnnotation for one annotation on
+ * the image 'imageId:ct'.  The ROI is outside the image, so the tool
+ * computes only the geometry.
+ */
+function renderCircleROI(tool, annotation) {
+  const viewport = { ...createViewport(), getRenderingEngine: () => ({}) };
+  getAnnotations.mockReturnValue([annotation]);
+  tool.filterInteractableAnnotationsForElement = (_element, list) => list;
+  tool.getAnnotationStyle = () => ({});
+  tool.getMeasurementTargets = () => ['imageId:ct'];
+  tool.getTargetImageData = () => createImage([3, 3, 1]);
+  return collectModifiedEvents(() => tool.renderAnnotation({ viewport }, {}));
 }
 
 describe('measurement target regressions', () => {
@@ -161,6 +217,155 @@ describe('measurement target regressions', () => {
 
     expect(tool.ensureCachedStatsTargets(data, ['volumeId:ct'])).toBe(true);
     expect(data.cachedStats).toEqual({ 'volumeId:ct': {} });
+  });
+
+  it('recomputes an SR ROI only when its stored stats are incomplete', () => {
+    const tool = new TestBaseTool();
+    const complete = {
+      area: 12,
+      areaUnit: 'mm²',
+      mean: 40,
+      max: 90,
+      stdDev: 5,
+    };
+
+    expect(tool.statsNeedUpdate(undefined)).toBe(true);
+    expect(tool.statsNeedUpdate(complete)).toBe(false);
+    // An SR written before the intensity statistics were stored.
+    expect(tool.statsNeedUpdate({ area: 12, areaUnit: 'mm²' })).toBe(true);
+    expect(tool.statsNeedUpdate({ ...complete, stdDev: undefined })).toBe(true);
+    expect(tool.statsNeedUpdate({ ...complete, areaUnit: undefined })).toBe(
+      true
+    );
+    // A computed entry without a mean (eg outside the image) is not redone.
+    expect(
+      tool.statsNeedUpdate({ area: 12, areaUnit: 'mm²', statsArray: [] })
+    ).toBe(false);
+  });
+
+  it.each([false, true])(
+    'renders an incomplete SR Circle ROI with computed stats only (invalidated: %s)',
+    (invalidated) => {
+      const tool = new CircleROITool();
+      // An SR written before the intensity statistics were stored.
+      const annotation = {
+        annotationUID: 'sr-circle',
+        data: {
+          cachedStats: {
+            'imageId:ct': {
+              area: 12,
+              areaUnit: 'mm²',
+              radius: 2,
+              modalityUnit: '',
+            },
+          },
+          handles: {
+            points: [
+              [5, 5, 0],
+              [6, 5, 0],
+            ],
+          },
+        },
+        invalidated,
+        metadata: {},
+      };
+
+      const changeTypes = renderCircleROI(tool, annotation);
+
+      const stats = annotation.data.cachedStats['imageId:ct'];
+      expect(stats.area).toBeCloseTo(Math.PI);
+      expect(stats.radius).toBe(1);
+      expect(stats.statsArray).toBeDefined();
+      expect(changeTypes).toEqual(['StatsUpdated']);
+    }
+  );
+
+  it('renders a complete SR Circle ROI with the stored stats', () => {
+    const tool = new CircleROITool();
+    const entry = {
+      area: 12,
+      areaUnit: 'mm²',
+      radius: 2,
+      mean: 40,
+      max: 90,
+      stdDev: 5,
+    };
+    const annotation = {
+      annotationUID: 'sr-circle',
+      data: {
+        cachedStats: { 'imageId:ct': entry },
+        handles: {
+          points: [
+            [5, 5, 0],
+            [6, 5, 0],
+          ],
+        },
+      },
+      metadata: {},
+    };
+
+    const changeTypes = renderCircleROI(tool, annotation);
+
+    expect(annotation.data.cachedStats['imageId:ct']).toBe(entry);
+    expect(entry.area).toBe(12);
+    expect(changeTypes).toEqual([]);
+  });
+
+  it('computes a closed SR freehand ROI without intensity stats', () => {
+    const tool = new PlanarFreehandROITool();
+    const annotation = {
+      annotationUID: 'sr-freehand',
+      data: {
+        contour: { closed: true },
+        cachedStats: {
+          'imageId:ct': { area: 12, areaUnit: 'mm²', unit: 'mm' },
+        },
+      },
+    };
+    const computed = { ...completeStats(), unit: 'mm' };
+    tool._calculateCachedStats = jest.fn((ann) => {
+      ann.data.cachedStats['imageId:ct'] = computed;
+    });
+
+    const changeTypes = collectModifiedEvents(() =>
+      tool._calculateStatsIfActive(annotation, 'imageId:ct', createViewport())
+    );
+
+    expect(tool._calculateCachedStats).toHaveBeenCalledTimes(1);
+    expect(annotation.data.cachedStats['imageId:ct']).toBe(computed);
+    expect(changeTypes).toEqual(['StatsUpdated']);
+
+    // Complete now: the next render does not recompute.
+    tool._calculateStatsIfActive(annotation, 'imageId:ct', createViewport());
+    expect(tool._calculateCachedStats).toHaveBeenCalledTimes(1);
+  });
+
+  it('computes an SR spline ROI without an area', () => {
+    const tool = new SplineROITool();
+    const annotation = {
+      annotationUID: 'sr-spline',
+      data: { cachedStats: { 'imageId:ct': { areaUnit: 'mm²' } } },
+    };
+    const computed = { Modality: 'CT', area: 12.5, areaUnit: 'mm²' };
+    tool._calculateCachedStats = jest.fn((ann) => {
+      ann.data.cachedStats['imageId:ct'] = computed;
+    });
+
+    const changeTypes = collectModifiedEvents(() =>
+      tool.updateCachedStats(annotation, 'imageId:ct', {
+        viewport: createViewport(),
+      })
+    );
+
+    expect(tool._calculateCachedStats).toHaveBeenCalledTimes(1);
+    expect(annotation.data.cachedStats['imageId:ct']).toBe(computed);
+    expect(changeTypes).toEqual(['StatsUpdated']);
+
+    // Complete now: the next render does not recompute.
+    tool.updateCachedStats(annotation, 'imageId:ct', {
+      viewport: createViewport(),
+    });
+    expect(tool._calculateCachedStats).toHaveBeenCalledTimes(1);
   });
 
   it('keeps referenced images while making created annotations FOR-wide', () => {

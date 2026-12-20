@@ -122,4 +122,33 @@ describe('generic planar viewport VOI LUT Function (API)', () => {
       },
     ]);
   });
+
+  it('a colormap that replaces the VOI LUT Sequence sends VOI_MODIFIED once', () => {
+    const voiLUT = {
+      firstValueMapped: -160,
+      numBitsPerEntry: 8,
+      lut: [0, 128, 255],
+    };
+    const colormap = { name: 'hsv' };
+    const viewport = createViewport(
+      { voiLUTFunction: VOILUTFunctionType.LINEAR_EXACT, voiLUT },
+      { voiRange: exactRange, colormap }
+    );
+    const details = [];
+    viewport.element.addEventListener(Events.VOI_MODIFIED, (event) =>
+      details.push(event.detail)
+    );
+
+    viewport.notifyDataPresentationModified(dataId, { colormap }, undefined);
+    // The sequence is already off, so an opacity change sends no VOI event.
+    viewport.notifyDataPresentationModified(
+      dataId,
+      { colormap: { ...colormap, opacity: 0.5 } },
+      { voiRange: exactRange, colormap }
+    );
+
+    expect(details).toMatchObject([
+      { range: exactRange, voiLUTSequenceApplied: false },
+    ]);
+  });
 });

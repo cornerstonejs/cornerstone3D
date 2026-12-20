@@ -198,7 +198,8 @@ export function getWSIImageDataMetadata(args: {
   ] as Point3;
   const xSpacing = width / columns;
   const ySpacing = height / rows;
-  const zSpacing = depth;
+  // Some slides have a depth of 0, which makes indexToWorld not invertible.
+  const zSpacing = depth || 1;
   const xVoxels = columns;
   const yVoxels = rows;
   const zVoxels = 1;

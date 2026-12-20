@@ -545,4 +545,38 @@ describe('PlanarLegacyCompatibilityController', () => {
       expect(metadataProvider.remove).toHaveBeenCalled();
     });
   });
+
+  describe('setProperties', () => {
+    it('sends VOI_MODIFIED when a colormap replaces the VOI LUT Sequence', () => {
+      let sequenceApplied = true;
+      const { host, element } = createHost({
+        getActiveDataId: jest.fn(() => 'ds'),
+        getDefaultVOIRange: jest.fn(() => ({ lower: 0, upper: 2 })),
+        setDataPresentationState: jest.fn(
+          (_id, presentation) =>
+            (sequenceApplied = !presentation.colormap?.name)
+        ),
+        getVOILUTState: jest.fn(() => ({
+          VOILUTFunction: 'LINEAR',
+          voiLUTSequenceApplied: sequenceApplied,
+        })),
+      });
+      const controller = new PlanarLegacyCompatibilityController(host);
+      const details = [];
+      element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+        details.push(evt.detail)
+      );
+
+      controller.setProperties({ colormap: { name: 'hsv' } });
+      // The sequence is already off: no second VOI event.
+      controller.setProperties({ colormap: { name: 'jet' } });
+
+      expect(details).toEqual([
+        expect.objectContaining({
+          range: { lower: 0, upper: 2 },
+          voiLUTSequenceApplied: false,
+        }),
+      ]);
+    });
+  });
 });

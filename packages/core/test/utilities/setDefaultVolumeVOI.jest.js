@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from '@jest/globals';
-import {
+import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
+import setDefaultVolumeVOI, {
   getDefaultVolumeVOI,
   getDefaultVolumeVOIRange,
   getVolumeVOIShape,
@@ -163,6 +164,23 @@ describe('getDefaultVolumeVOIRange', function () {
       voiRange: { lower: 100, upper: 103 },
       voiLUT,
       voiLUTFunction: undefined,
+    });
+  });
+
+  it('gives the VOI LUT state that it puts on the actor, for the load VOI_MODIFIED event', async () => {
+    const voiLUT = {
+      firstValueMapped: 100,
+      numBitsPerEntry: 16,
+      lut: [0, 8, 16, 24],
+    };
+
+    provider = provideVOI({ 'test:2': { voiLUTSequence: [voiLUT] } });
+
+    await expect(
+      setDefaultVolumeVOI(vtkVolume.newInstance(), volume)
+    ).resolves.toEqual({
+      VOILUTFunction: 'LINEAR',
+      voiLUTSequenceApplied: true,
     });
   });
 

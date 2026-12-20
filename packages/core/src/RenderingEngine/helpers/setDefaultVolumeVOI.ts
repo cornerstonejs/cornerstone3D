@@ -5,6 +5,7 @@ import type {
   VOIRange,
   ScalingParameters,
   CPUFallbackLUT,
+  VOILUTState,
 } from '../../types';
 import type vtkColorTransferFunctionType from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
@@ -12,7 +13,10 @@ import { loadAndCacheImage } from '../../loaders/imageLoader';
 import * as metaData from '../../metaData';
 import * as windowLevel from '../../utilities/windowLevel';
 import { asArrayFirst } from '../../utilities/asArray';
-import { normalizeVOILUTFunction } from '../../utilities/voiLUTFunction';
+import {
+  getValidVOILUTFunction,
+  normalizeVOILUTFunction,
+} from '../../utilities/voiLUTFunction';
 import normalizeVOILUTSequence from '../../utilities/normalizeVOILUTSequence';
 import createVOILUTSequenceTransferFunction, {
   getVOILUTSequenceRange,
@@ -60,14 +64,32 @@ type VolumeVOISource = VolumeVOIShape & {
  * Finally it sets the VOI on the volumeActor transferFunction
  * @param volumeActor - The volume actor
  * @param imageVolume - The image volume that we want to set the VOI for.
+ * @returns The VOI LUT state that the actor shows after the call. The state
+ * comes from the file only: a viewport adds its own choices (refer to
+ * BaseVolumeViewport.getVOILUTState).
  */
 async function setDefaultVolumeVOI(
   volumeActor: VolumeActor | ImageActor,
   imageVolume: IImageVolume
-): Promise<void> {
-  const voi = await getDefaultVolumeVOI(imageVolume);
+): Promise<VOILUTState> {
+  return applyDefaultVolumeVOI(
+    volumeActor,
+    await getDefaultVolumeVOI(imageVolume)
+  );
+}
 
+/** Puts a default VOI on an actor, and gives the state that the actor shows. */
+export function applyDefaultVolumeVOI(
+  volumeActor: VolumeActor | ImageActor,
+  voi: VolumeVOI
+): VOILUTState {
   applyVolumeVOI(volumeActor, voi);
+
+  return {
+    VOILUTFunction: getValidVOILUTFunction(voi.voiLUTFunction),
+    voiLUTSequenceApplied:
+      isUsableVOIRange(voi.voiRange) && isRenderableVOILUT(voi.voiLUT),
+  };
 }
 
 /**
@@ -119,15 +141,33 @@ export function createVolumeVOITransferFunction(
     return undefined;
   }
 
+  let curve: vtkColorTransferFunctionType | undefined;
+
   if (isRenderableVOILUT(voiLUT)) {
-    return createVOILUTSequenceTransferFunction(voiLUT, { voiRange });
+    curve = createVOILUTSequenceTransferFunction(voiLUT, { voiRange });
+  } else if (isSigmoid(voiLUTFunction)) {
+    curve = createSigmoidRGBTransferFunction(voiRange);
   }
 
-  if (isSigmoid(voiLUTFunction)) {
-    return createSigmoidRGBTransferFunction(voiRange);
+  if (curve) {
+    voiCurves.add(curve);
   }
 
-  return undefined;
+  return curve;
+}
+
+const voiCurves = new WeakSet<vtkColorTransferFunctionType>();
+
+/**
+ * True when the transfer function is a curve that createVolumeVOITransferFunction
+ * made. A volume input callback that replaces the transfer function of the
+ * actor, for example with a colormap, thus also removes the curve. A callback
+ * that changes the nodes of the curve in place is not detected.
+ */
+export function isVolumeVOICurve(
+  transferFunction: vtkColorTransferFunctionType | undefined
+): boolean {
+  return !!transferFunction && voiCurves.has(transferFunction);
 }
 
 /**
@@ -200,6 +240,31 @@ function ensureRGBTransferFunction(volumeActor: VolumeActor | ImageActor) {
 export async function getDefaultVolumeVOI(
   imageVolume: IImageVolume
 ): Promise<VolumeVOI> {
+  const voi = getDefaultVolumeVOISync(imageVolume);
+
+  if (voi) {
+    return voi;
+  }
+
+  const minMaxRange = await getVOIFromMiddleSliceMinMax(imageVolume);
+  // The load can bring the VOI metadata of the instance. Read it again, so the
+  // applied VOI is the shape that getVolumeVOIShape later reports.
+  const source = getVolumeVOISource(imageVolume);
+
+  return {
+    voiRange: getRangeFromVOISource(source) ?? minMaxRange,
+    voiLUT: source?.voiLUT,
+    voiLUTFunction: source?.voiLUTFunction,
+  };
+}
+
+/**
+ * The default VOI of a volume from its metadata only, or undefined when the
+ * range needs the minimum and the maximum of the middle slice.
+ */
+export function getDefaultVolumeVOISync(
+  imageVolume: IImageVolume
+): VolumeVOI | undefined {
   // A prescaled PT volume contains SUV values, but the window and the curve in
   // the metadata are in the unscaled counts. Thus neither applies to it, and it
   // uses the default range 0 to 5. This is also correct for a volume that has
@@ -209,19 +274,15 @@ export async function getDefaultVolumeVOI(
     return { voiRange: PT_PRESCALED_RANGE };
   }
 
-  let source = getVolumeVOISource(imageVolume);
-  let voiRange = getRangeFromVOISource(source);
+  const source = getVolumeVOISource(imageVolume);
+  const voiRange = getRangeFromVOISource(source);
 
   if (
     !voiRange &&
     imageVolume.imageIds?.length &&
     shouldUseImageIdsForVOI(imageVolume)
   ) {
-    const minMaxRange = await getVOIFromMiddleSliceMinMax(imageVolume);
-    // The load can bring the VOI metadata of the instance. Read it again, so the
-    // applied VOI is the shape that getVolumeVOIShape later reports.
-    source = getVolumeVOISource(imageVolume);
-    voiRange = getRangeFromVOISource(source) ?? minMaxRange;
+    return undefined;
   }
 
   return {
