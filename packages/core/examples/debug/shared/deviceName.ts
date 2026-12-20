@@ -6,7 +6,8 @@
  *
  * The rules keep a make and model, such as `Galaxy S24+` or `MacBook Pro (M4
  * Max)`, and refuse what looks like a contact, an address, a serial number or
- * an identifier. They cannot recognize a person's name.
+ * an identifier, in the digits of any script. They cannot recognize a
+ * person's name.
  */
 
 /** The most code points a name may have; a longer one is refused whole. */
@@ -24,6 +25,8 @@ export type DeviceNameCheck =
 /** Letters and marks of any script, digits, spaces and `. , + - ( )`. */
 const ALLOWED = /^[\p{L}\p{M}\p{Nd} .,+\-()]+$/u;
 const LETTER = /\p{L}/u;
+/** A decimal digit of any script: `٣`, `३` and `3` count alike. */
+const DIGITS = /\p{Nd}/gu;
 /** A control or format character: bidi overrides, zero-width characters. */
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
 /** A possessive, as in a person's device: `Sam's iPhone`. */
@@ -31,16 +34,29 @@ const POSSESSIVE = /\p{L}['’]s\b/iu;
 /** A dot followed by letters, as in a domain name. */
 const DOMAIN = /[\p{L}\p{Nd}]\.\p{L}{2,}/u;
 const UUID = /[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/i;
-/** A label that names an identifier, as in `Serial C02X…` or `IMEI 35…`. */
-const LABEL = /\b(?:serial|sn|imei|meid|esn|udid|asset|service tag)\b/i;
-const LONG_DIGITS = /\d{8,}/;
+/**
+ * A label that names an identifier, spaced or not, at the start of a word:
+ * `Serial C02X…`, `SerialNumber 123`, `AssetTag 9`, `IMEI1 35…`. The long
+ * labels match as the start of a word, so a serial glued to its label
+ * (`SerialC02X…`) is caught too; the short ones only as a word of their own.
+ */
+const LABEL =
+  /(?<![\p{L}\p{Nd}])(?:serial|imei|meid|udid|uuid|iccid|imsi|asset|service ?tag|inventory|(?:s\.?n\.?|esn)(?!\p{L}))/iu;
+/** Eight digits in a row, of any script. */
+const LONG_DIGITS = /\p{Nd}{8,}/u;
 /** A run of digits, spaces and phone punctuation, checked for its digits. */
-const PHONE_RUN = /[+(]?\d[\d ().-]*\d/g;
+const PHONE_RUN = /[+(]?\p{Nd}[\p{Nd} ().-]*\p{Nd}/gu;
+/** An IPv4 address, in the digits of any script. */
+const IPV4 = /(?<![\p{Nd}.])\p{Nd}{1,3}(?:\.\p{Nd}{1,3}){3}(?!\p{Nd})/u;
+/** A hardware (MAC) address: six pairs, or three groups of four. */
+const MAC =
+  /(?<![\p{L}\p{Nd}])(?:[\p{Nd}a-f]{2}(?:-[\p{Nd}a-f]{2}){5}|[\p{Nd}a-f]{4}(?:\.[\p{Nd}a-f]{4}){2})(?![\p{L}\p{Nd}])/iu;
+
+/** The digits of a text, counted by code point whatever their script. */
+const digitCount = (text: string) => text.match(DIGITS)?.length ?? 0;
 
 function looksLikePhone(text: string): boolean {
-  return (text.match(PHONE_RUN) ?? []).some(
-    (run) => run.replace(/\D/g, '').length >= 7
-  );
+  return (text.match(PHONE_RUN) ?? []).some((run) => digitCount(run) >= 7);
 }
 
 /**
@@ -72,6 +88,8 @@ export function checkDeviceName(value: unknown): DeviceNameCheck {
     UUID.test(name) ||
     LABEL.test(name) ||
     LONG_DIGITS.test(name) ||
+    IPV4.test(name) ||
+    MAC.test(name) ||
     looksLikePhone(name)
   ) {
     return { kind: 'invalid' };

@@ -139,6 +139,95 @@ const REPORT = {
   ],
 };
 
+/** Names the rules refused from the start. */
+const REFUSED_NAMES = [
+  'Sam’s iPhone',
+  "Sam's iPhone",
+  'john@example.com',
+  'example.com',
+  'https://x.io/a',
+  '+1 555 123 4567',
+  '550e8400-e29b-41d4-a716-446655440000',
+  'Serial C02XK0Q0JG5H',
+  'IMEI 356938035643809',
+  'Asset tag 12345',
+  '12345678',
+  '!!!',
+  'x'.repeat(61),
+  'Pixel\u202E8',
+  'Pixel\u00078',
+  'iPhone\u200B15',
+];
+
+/**
+ * Names the rules refuse whatever the script of their digits, and labels
+ * spaced or not: a phone number or serial in Arabic-Indic, Persian or
+ * Devanagari digits, a label glued to its word or number, an address.
+ */
+const REFUSED_IN_ANY_SCRIPT = [
+  'Phone ١٢٣٤٥٦٧٨',
+  'Phone ۱۲۳ ۴۵۶ ۷۸۹۰',
+  'Phone १२३४५६७८',
+  'Phone １２３４５６７８',
+  '手机 ١٢٣٤٥٦٧',
+  'SerialNumber 123',
+  'Serial Number 5',
+  'SerialNo 77',
+  'SerialC02XK0Q0',
+  'AssetTag 9',
+  'Asset-Tag 9',
+  'Asset 9',
+  'IMEI1 3569',
+  'IMEI 2',
+  'S.N. 12',
+  'SN 12',
+  'ESN 4',
+  'MEID A1',
+  'UDID x',
+  'Service Tag 7',
+  'ServiceTag 7',
+  'Inventory 4',
+  'Device 192.0.2.1',
+  'Device ١٩٢.٠.٢.١',
+  'Pixel 00-1A-2B-3C-4D-5E',
+  'Pixel 001a.2b3c.4d5e',
+  '𝐗'.repeat(61),
+  'Pixel\u200F8',
+];
+
+/** Makes and models of many scripts, which the rules keep as NFKC writes them. */
+const KEPT_NAMES = [
+  ['Galaxy S24+', 'Galaxy S24+'],
+  ['MacBook Pro (M4 Max)', 'MacBook Pro (M4 Max)'],
+  ['Pixel 8 Pro', 'Pixel 8 Pro'],
+  ['小米 14 Ultra', '小米 14 Ultra'],
+  ['Redmi Note 13 Pro+', 'Redmi Note 13 Pro+'],
+  ['Galaxy 갤럭시 S24', 'Galaxy 갤럭시 S24'],
+  ['گلکسی S24', 'گلکسی S24'],
+  ['Galaxy A٥٥', 'Galaxy A٥٥'],
+  ['手机 9', '手机 9'],
+  ['Moto G (2024)', 'Moto G (2024)'],
+  ['TAG Heuer Connected', 'TAG Heuer Connected'],
+  ['Mac mini M2', 'Mac mini M2'],
+  ['Ｐｉｘｅｌ　８', 'Pixel 8'],
+  ['X'.repeat(60), 'X'.repeat(60)],
+  ['𝐗'.repeat(60), 'X'.repeat(60)],
+];
+
+test('the device name rules refuse identifiers in the digits of any script and keep models of every script', () => {
+  for (const name of [...REFUSED_NAMES, ...REFUSED_IN_ANY_SCRIPT]) {
+    assert.equal(checkDeviceName(name).kind, 'invalid', JSON.stringify(name));
+  }
+
+  for (const [typed, kept] of KEPT_NAMES) {
+    assert.deepEqual(
+      checkDeviceName(typed),
+      { kind: 'valid', name: kept },
+      JSON.stringify(typed)
+    );
+  }
+});
+
 /** A whole PNG of a grey pixel. */
 function png() {
   const chunk = (type, data) => {
@@ -576,6 +665,10 @@ describe('a submission', () => {
       ['Galaxy Z Fold7', 'Galaxy Z Fold7'],
       ['Xperia 1 VI', 'Xperia 1 VI'],
       ['  Pixel   9  ', 'Pixel 9'],
+      ['小米 14 Ultra', '小米 14 Ultra'],
+      ['Galaxy A٥٥', 'Galaxy A٥٥'],
+      ['Ｐｉｘｅｌ　８', 'Pixel 8'],
+      ['X'.repeat(60), 'X'.repeat(60)],
       ['', null],
       ['   ', null],
     ]) {
@@ -1066,24 +1159,7 @@ describe('a refused request', () => {
         ),
       NOT_TAKEN,
     ],
-    ...[
-      'Sam’s iPhone',
-      "Sam's iPhone",
-      'john@example.com',
-      'example.com',
-      'https://x.io/a',
-      '+1 555 123 4567',
-      '550e8400-e29b-41d4-a716-446655440000',
-      'Serial C02XK0Q0JG5H',
-      'IMEI 356938035643809',
-      'Asset tag 12345',
-      '12345678',
-      '!!!',
-      'x'.repeat(61),
-      'Pixel\u202E8',
-      'Pixel\u00078',
-      'iPhone\u200B15',
-    ].map((name) => [
+    ...[...REFUSED_NAMES, ...REFUSED_IN_ANY_SCRIPT].map((name) => [
       `the device name ${JSON.stringify(name)}`,
       400,
       () => post(form({ deviceName: name })),
