@@ -473,17 +473,22 @@ const CONTROLS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
 /**
  * Text a report never holds: addresses and links, e-mail addresses, tokens of
- * a user agent, UUIDs and paths of files.
+ * a user agent, UUIDs and paths of files. Each pattern starts at a fixed
+ * character or word and reads a bounded stretch from there, so a check takes
+ * one pass over the text: none restarts a long search at every position.
  */
 const UNSAFE: RegExp[] = [
-  /[a-z][a-z\d+.-]*:\/\//i,
+  // `://` alone: the scheme before it need not be read.
+  /:\/\//,
   /\b(?:blob|javascript|file):\S/i,
-  /\bdata:[a-z]+\/[a-z]/i,
+  /\bdata:[a-z]{1,40}\//i,
   /\bwww\./i,
-  /[\w.+-]+@[\w-]+\.[\w.-]+/,
+  // A character before `@` and a dotted name after it.
+  /[\w.+-]@[\w-]{1,63}\.[\w-]/,
   /\b(?:mozilla|applewebkit|gecko|khtml|chrome|chromium|crios|fxios|edgios|edga?|opr|safari|version|mobile|samsungbrowser|firefox|fban|fbav|fbdv|fbsv|instagram|line|micromessenger|gsa|region|build|webview)\/\S/i,
   /\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b/i,
-  /\b(?:[a-z\d-]+\.)+(?:com|org|net|io|app|dev|ai|co|edu|gov|info|cloud|page|site|xyz|me|us|uk|de)\b/i,
+  // The last label of a domain name, with the character before its dot.
+  /[a-z\d-]\.(?:com|org|net|io|app|dev|ai|co|edu|gov|info|cloud|page|site|xyz|me|us|uk|de)\b/i,
   /(?:^|[\s("'])(?:\/(?:users|home|private|var|tmp|library)\/|[a-z]:\\)/i,
 ];
 
@@ -690,7 +695,7 @@ const FACTS: Record<string, Record<string, FactRule>> = {
 
 /** The facts a check keeps in a report, for the page that builds one. */
 export function reportFacts(id: string): string[] {
-  return Object.keys(FACTS[id] ?? {});
+  return Object.hasOwn(FACTS, id) ? Object.keys(FACTS[id]) : [];
 }
 
 /** The bounds of a report, so a stored one stays small. */
@@ -710,6 +715,7 @@ const LIMITS = {
   note: 300,
   errors: 240,
   wakeLock: 40,
+  wakeLockAnswer: 80,
 };
 
 /** Why a report was refused; the words are fixed, so they can be logged. */
@@ -737,6 +743,12 @@ function refuse(mode: CleanMode, reason: string): undefined {
   return undefined;
 }
 
+/**
+ * A text of at most `max` characters that a report may hold. Its type and
+ * length are checked first, so no pattern ever reads a text longer than its
+ * field allows: `strict` refuses a longer one and `repair` leaves it out
+ * whole, keeping no part of it.
+ */
 function cleanText(
   value: unknown,
   max: number,
@@ -745,6 +757,10 @@ function cleanText(
 ): string | undefined {
   if (typeof value !== 'string') {
     return refuse(mode, `${what} is not text`);
+  }
+
+  if (value.length > max) {
+    return mode === 'strict' ? refuse(mode, `${what} is too long`) : LEFT_OUT;
   }
 
   let text = value;
@@ -761,12 +777,6 @@ function cleanText(
     return mode === 'strict'
       ? refuse(mode, `${what} holds text a report does not take`)
       : LEFT_OUT;
-  }
-
-  if (text.length > max) {
-    return mode === 'strict'
-      ? refuse(mode, `${what} is too long`)
-      : `${text.slice(0, max - 1)}…`;
   }
 
   return text;
@@ -942,11 +952,12 @@ function cleanFacts(
     return refuse(mode, 'facts are not an object');
   }
 
-  const rules = FACTS[id] ?? {};
+  // Own keys only: a key such as `constructor` names no rule.
+  const rules = Object.hasOwn(FACTS, id) ? FACTS[id] : {};
   const facts: Record<string, FactValue> = {};
 
   for (const [key, fact] of Object.entries(value)) {
-    const rule = rules[key];
+    const rule = Object.hasOwn(rules, key) ? rules[key] : undefined;
 
     if (!rule) {
       refuse(mode, 'a check has a fact the report does not take');
@@ -1197,7 +1208,9 @@ export function cleanReport(value: unknown, mode: CleanMode): DebugReport {
         mode,
         'the wake lock',
         (entry) =>
-          typeof entry === 'string' && WAKE_LOCK.test(entry)
+          typeof entry === 'string' &&
+          entry.length <= LIMITS.wakeLockAnswer &&
+          WAKE_LOCK.test(entry)
             ? entry
             : refuse(mode, 'a wake lock answer is not one the page gives')
       ) ?? [],

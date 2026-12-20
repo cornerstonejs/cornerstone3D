@@ -13,6 +13,13 @@
 /** The most code points a name may have; a longer one is refused whole. */
 export const DEVICE_NAME_MAX = 60;
 
+/**
+ * The most UTF-16 units the typed text may have before it is normalized:
+ * four a code point leave room for marks and surrogate pairs that NFKC folds
+ * into one, and nothing longer is read further.
+ */
+const RAW_MAX = DEVICE_NAME_MAX * 4;
+
 /** What the page shows when it refuses a name, and the function answers. */
 export const DEVICE_NAME_REFUSED =
   'Please enter just the make and model, or leave this blank.';
@@ -59,16 +66,31 @@ function looksLikePhone(text: string): boolean {
   return (text.match(PHONE_RUN) ?? []).some((run) => digitCount(run) >= 7);
 }
 
+/** True when a text has more than `max` code points; stops counting there. */
+function longerThan(text: string, max: number): boolean {
+  let count = 0;
+
+  for (const _ of text) {
+    if (++count > max) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
- * The name as kept, absent when blank, or invalid. It is normalized with
- * NFKC, trimmed and its whitespace collapsed before the checks.
+ * The name as kept, absent when blank, or invalid. Text longer than a name
+ * can be is refused before it is read further; the rest is normalized with
+ * NFKC, trimmed and its whitespace collapsed, and its code points counted
+ * before any pattern reads it.
  */
 export function checkDeviceName(value: unknown): DeviceNameCheck {
   if (value === undefined || value === null) {
     return { kind: 'absent' };
   }
 
-  if (typeof value !== 'string') {
+  if (typeof value !== 'string' || value.length > RAW_MAX) {
     return { kind: 'invalid' };
   }
 
@@ -78,8 +100,11 @@ export function checkDeviceName(value: unknown): DeviceNameCheck {
     return { kind: 'absent' };
   }
 
+  if (longerThan(name, DEVICE_NAME_MAX)) {
+    return { kind: 'invalid' };
+  }
+
   if (
-    [...name].length > DEVICE_NAME_MAX ||
     CONTROL_OR_FORMAT.test(name) ||
     !ALLOWED.test(name) ||
     !LETTER.test(name) ||

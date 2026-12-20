@@ -530,6 +530,172 @@ test('the report of the tests is one the page could send', () => {
   assert.deepEqual(cleanReport(structuredClone(REPORT), 'strict'), REPORT);
 });
 
+/**
+ * Every text a report holds, each set by `edit` on a copy of the report:
+ * what a page could send at any length.
+ */
+const TEXT_FIELDS = [
+  ['the version', (report, text) => (report.cornerstone = text)],
+  [
+    'a summary',
+    (report, text) => (report.results['quirks.nanInf'].summary = text),
+  ],
+  [
+    'a row name',
+    (report, text) => (report.results['device.screen'].rows[0].name = text),
+  ],
+  [
+    'a row value',
+    (report, text) => (report.results['device.screen'].rows[0].value = text),
+  ],
+  [
+    'a table title',
+    (report, text) =>
+      (report.results['quirks.nanInf'].tables = [
+        { title: text, rows: [['a', 1]] },
+      ]),
+  ],
+  [
+    'a table header',
+    (report, text) =>
+      (report.results['quirks.nanInf'].tables = [
+        { title: 'T', header: [text], rows: [['a']] },
+      ]),
+  ],
+  [
+    'a table cell',
+    (report, text) =>
+      (report.results['quirks.nanInf'].tables = [
+        { title: 'T', rows: [[text]] },
+      ]),
+  ],
+  [
+    'a warning',
+    (report, text) => (report.results['textures.2d'].warnings = [text]),
+  ],
+  [
+    'an evidence line',
+    (report, text) => (report.results['textures.2d'].evidence = [text]),
+  ],
+  ['a note', (report, text) => (report.results['textures.2d'].notes = [text])],
+  ...['browser', 'system', 'model', 'logicalProcessors'].map((key) => [
+    `the fact ${key}`,
+    (report, text) => (report.results['device.browser'].facts[key] = text),
+  ]),
+  ...['gamut', 'hdr', 'hdrVideo'].map((key) => [
+    `the fact ${key}`,
+    (report, text) => (report.results['device.screen'].facts[key] = text),
+  ]),
+  [
+    'the fact renderer',
+    (report, text) => (report.results['webgl.contexts'].facts.renderer = text),
+  ],
+  ['a wake lock answer', (report, text) => (report.wakeLock = [text])],
+  ['an interrupted check', (report, text) => (report.interrupted = [text])],
+  ['the check of an error', (report, text) => (report.errors[0].check = text)],
+  ['the code of an error', (report, text) => (report.errors[0].code = text)],
+  [
+    'a frame band',
+    (report, text) => (report.frameRate = { start: text, end: '75+' }),
+  ],
+  [
+    'a status',
+    (report, text) => (report.results['quirks.nanInf'].status = text),
+  ],
+];
+
+/** Texts that made the old patterns search again from every position. */
+const SLOW_SHAPES = [
+  (length) => 'A'.repeat(length),
+  (length) => `${'a'.repeat(length)}@`,
+  (length) => 'a.'.repeat(length / 2),
+  (length) => `data:${'a'.repeat(length)}`,
+];
+
+describe('a text longer than its field', () => {
+  for (const [what, edit] of TEXT_FIELDS) {
+    test(`${what} is refused at once, before a pattern reads it`, () => {
+      const report = structuredClone(REPORT);
+
+      edit(report, 'A'.repeat(1_000_000));
+
+      const started = performance.now();
+
+      assert.throws(() => cleanReport(report, 'strict'), /./);
+      assert.ok(performance.now() - started < 50, `${what} took too long`);
+    });
+  }
+
+  test('is left out whole by the page, with no part of it kept', () => {
+    const report = structuredClone(REPORT);
+
+    report.results['quirks.nanInf'].summary = `NaN ${'A'.repeat(100_000)}`;
+
+    const repaired = cleanReport(report, 'repair');
+
+    assert.equal(repaired.results['quirks.nanInf'].summary, '(left out)');
+    assert.equal(
+      cleanReport(repaired, 'strict').results['quirks.nanInf'].summary,
+      '(left out)'
+    );
+  });
+
+  test('takes about the same time however long it grows', () => {
+    const median = (shape, length) => {
+      const report = structuredClone(REPORT);
+      const times = [];
+
+      report.results['device.browser'].summary = shape(length);
+
+      for (let trial = 0; trial < 7; trial++) {
+        const started = performance.now();
+
+        assert.throws(() => cleanReport(report, 'strict'));
+        times.push(performance.now() - started);
+      }
+
+      return times.sort((a, b) => a - b)[3];
+    };
+
+    for (const shape of SLOW_SHAPES) {
+      median(shape, 400);
+
+      const times = [400, 1600, 6400, 25_600, 102_400, 409_600].map((length) =>
+        median(shape, length)
+      );
+
+      // Searches that restart at each position grew fourfold per doubling:
+      // 50 ms at 6,400 characters. Now the length decides first.
+      assert.ok(
+        Math.max(...times) < times[0] * 4 + 2,
+        `${shape(8)}…: ${times.map((ms) => ms.toFixed(3)).join(', ')} ms`
+      );
+    }
+  });
+
+  test('of a device name is refused before it is normalized', () => {
+    for (const shape of SLOW_SHAPES) {
+      const times = [400, 6400, 102_400, 1_638_400].map((length) => {
+        const text = shape(length);
+        const started = performance.now();
+
+        assert.equal(checkDeviceName(text).kind, 'invalid');
+
+        return performance.now() - started;
+      });
+
+      assert.ok(Math.max(...times) < 5, times.join(', '));
+    }
+
+    // Spaces count before they are collapsed: a name is refused whole.
+    assert.equal(checkDeviceName(`${' '.repeat(300)}Pixel 8`).kind, 'invalid');
+    assert.deepEqual(checkDeviceName(`${' '.repeat(100)}Pixel 8`), {
+      kind: 'valid',
+      name: 'Pixel 8',
+    });
+  });
+});
+
 describe('a submission', () => {
   test('is stored under a new ID with the report, its Markdown and the pictures', async () => {
     const id = await stored(post(form({ deviceName: '  OnePlus   15  ' })));
@@ -1203,6 +1369,17 @@ describe('a refused request', () => {
       'a set of pictures of no known name',
       400,
       () => post(form({ pictureSet: 'some' })),
+    ],
+    [
+      'a set of pictures a million characters long',
+      400,
+      () => post(form({ pictureSet: `all${' '.repeat(1_000_000)}` })),
+    ],
+    [
+      'a device name a million characters long',
+      400,
+      () => post(form({ deviceName: `Pixel ${'8'.repeat(1_000_000)}` })),
+      DEVICE_NAME_REFUSED,
     ],
   ];
 

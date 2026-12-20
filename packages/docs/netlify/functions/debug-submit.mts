@@ -289,7 +289,10 @@ export default async function debugSubmit(
     return refuse(400, DEVICE_NAME_REFUSED, 'a device name the rules refuse');
   }
 
-  const pictureSet = (await textOf(form.get('pictureSet'))) ?? '';
+  // A string field of a known name, its length checked before it is looked up.
+  const setField = form.get('pictureSet');
+  const pictureSet =
+    typeof setField === 'string' && setField.length <= 40 ? setField : '';
 
   if (!Object.hasOwn(PICTURE_SETS, pictureSet)) {
     return refuse(400, 'unknown picture set');
