@@ -459,6 +459,12 @@ export type Opened = {
   damaged: boolean;
   /** The run this tab named before is kept no more. */
   tabRunGone: boolean;
+  /**
+   * This tab named the run it opens with before: its own. A tab that names
+   * none, as it is new or its `sessionStorage` refused the name, shows the
+   * latest run kept in this browser, which another tab may have run.
+   */
+  tabNamesRun: boolean;
 };
 
 /**
@@ -493,6 +499,7 @@ export async function openRun(): Promise<Opened> {
     olderKept: false,
     damaged: false,
     tabRunGone: false,
+    tabNamesRun: false,
   };
   const page = await holdPage(RELOAD_WAIT_MS);
 
@@ -556,6 +563,7 @@ export async function openRun(): Promise<Opened> {
     const named = tabRun();
 
     opened.tabRunGone = named !== undefined && named !== record?.runId;
+    opened.tabNamesRun = !!record && named === record.runId;
 
     // A tab whose run is gone keeps naming it, so that each load of the tab
     // says so, until the tab starts a run, goes on with one or lets it go.

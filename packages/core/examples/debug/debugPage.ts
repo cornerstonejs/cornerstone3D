@@ -1405,7 +1405,14 @@ export async function runDebugPage(): Promise<void> {
     heavy.checked = record.options.heavy;
     showReport(record, view);
     intro.hidden = true;
-    banner.textContent = `Report from ${new Date(record.startedAt).toLocaleString()}.`;
+    const date = new Date(record.startedAt).toLocaleString();
+
+    // A tab that does not name this run as its own, as it is new or could
+    // not keep the name, says which report it shows: another tab may have
+    // run it.
+    banner.textContent = settled.tabNamesRun
+      ? `Report from ${date}.`
+      : `Latest report saved in this browser, from ${date}.`;
     document.body.dataset.debugCheck = 'done';
     return;
   }
