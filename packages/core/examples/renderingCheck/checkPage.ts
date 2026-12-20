@@ -14,18 +14,21 @@ import { deletePictures } from './pictures';
 import type { ActiveScenario, RunState } from './protocol';
 import {
   claimedByOtherPage,
-  clearActive,
   clearRun,
+  dropRun,
   emptyResult,
   getActive,
+  getMark,
   isProtocolKey,
   listen,
   loadResult,
   loadRun,
   newRunId,
+  removeMark,
   saveOwnRun,
   saveResult,
   saveRun,
+  whenIdle,
 } from './protocol';
 import type { Report } from './report';
 import {
@@ -92,9 +95,16 @@ export async function runCheckPage(): Promise<void> {
    * does: a new run that takes its place lets its pictures go.
    */
   let setAside: string | undefined;
+  /**
+   * Whether this list shows the browser's current run, as stored: another
+   * tab may start one. False once the person started again here, until
+   * this list starts the new run, and for an address of another run.
+   */
+  let following = true;
 
   if (params.get('run') && run?.runId !== params.get('run')) {
     run = undefined;
+    following = false;
   }
 
   const page = element('div', { className: 'rc-page' });
@@ -312,8 +322,23 @@ export async function runCheckPage(): Promise<void> {
     };
   }
 
+  /**
+   * The current run as stored now, for a list that follows it: what another
+   * list picked or started since shows here too.
+   */
+  function followRun(): void {
+    if (following) {
+      run = loadRun();
+      device = run?.device ?? device;
+    }
+  }
+
   function ensureRun(picked: string[]): RunState {
     let displaced: string | undefined;
+
+    // The current run as stored now: a list that showed an older one goes
+    // on with it, with what another list picked.
+    followRun();
 
     if (!run) {
       const earlier = loadRun();
@@ -344,12 +369,20 @@ export async function runCheckPage(): Promise<void> {
 
     const saved = saveRun(run);
 
+    // A run the browser refused to keep is this list's alone.
+    following = saved;
+
     // Only the current run can be downloaded: the pictures of the run of
     // this page it replaces go, once the new run is the one saved. Until
     // then the earlier run is still the current one. Pictures of a run the
     // device check names too, and those of the device check, stay.
     if (saved && displaced && !claimedByOtherPage(displaced, 'check page')) {
-      void deletePictures(displaced);
+      const gone = displaced;
+
+      // Once none of its scenarios runs, in any tab.
+      void whenIdle(gone, () => deletePictures(gone)).then((outcome) =>
+        outcome === 'unsettled' ? deletePictures(gone) : undefined
+      );
     }
 
     if (saved) {
@@ -375,9 +408,6 @@ export async function runCheckPage(): Promise<void> {
       texture3d: !!current.options.texture3d,
     };
 
-    // A mark this run left, of an attempt that stopped: no other run's.
-    clearActive(current.runId);
-
     if (!sameTab) {
       const tab = window.open(
         scenarioUrl(first, { ...queueOptions, returnToList: false }),
@@ -398,21 +428,38 @@ export async function runCheckPage(): Promise<void> {
   runButton.onclick = () =>
     start(SCENARIOS.map(({ id }) => id).filter((id) => ticks.get(id).checked));
   newRunButton.onclick = () => {
-    // This run's results and pictures alone, and not when the device check
-    // names a run of the same ID: the device check's stay.
-    if (
-      run &&
-      clearRun(
-        run.runId,
-        SCENARIOS.map(({ id }) => id),
-        'check page'
-      )
-    ) {
-      void deletePictures(run.runId);
-    }
+    const gone = run;
 
     run = undefined;
+    following = false;
     downloadNote.replaceChildren();
+
+    if (gone) {
+      // The pointer goes at once; the run's results, marks and pictures
+      // once none of its scenarios runs, in any tab, and not when the
+      // device check names a run of the same ID.
+      dropRun(gone.runId);
+
+      const letGo = async (idle: boolean) => {
+        if (
+          clearRun(
+            gone.runId,
+            SCENARIOS.map(({ id }) => id),
+            'check page',
+            idle
+          )
+        ) {
+          await deletePictures(gone.runId);
+        }
+      };
+
+      // Without locks, as before, but a mark of an attempt that may still
+      // run stays.
+      void whenIdle(gone.runId, () => letGo(true)).then((outcome) =>
+        outcome === 'unsettled' ? letGo(false) : undefined
+      );
+    }
+
     refresh();
   };
 
@@ -485,51 +532,86 @@ export async function runCheckPage(): Promise<void> {
     }
   };
 
-  /** Marks a test whose tab stopped answering while it was in front. */
-  function noteSilentTab(): void {
-    const active = run ? getActive(run.runId) : undefined;
+  /** Whether a mark's attempt is newer than the scene's stored result. */
+  const unanswered = (mark: ActiveScenario, result?: { startedAt?: string }) =>
+    !result || !(Date.parse(result.startedAt ?? '') >= mark.startedAt);
+
+  let noting = false;
+
+  /**
+   * Marks a test whose tab stopped answering while it was in front: the
+   * last attempt of the run, once no scenario of the run runs in any tab,
+   * read again then. Its result is stored only when no later attempt of the
+   * scene stored one.
+   */
+  async function noteSilentTab(): Promise<void> {
+    const runId = run?.runId;
+    const active = runId ? getActive(runId) : undefined;
 
     if (
-      !run ||
-      active?.runId !== run.runId ||
+      noting ||
+      !runId ||
+      active?.runId !== runId ||
       !active.visible ||
       Date.now() - active.heartbeatAt < SILENT_LIMIT_MS ||
-      loadResult(run.runId, active.scenarioId)
+      !unanswered(active, loadResult(runId, active.scenarioId))
     ) {
       return;
     }
 
-    const scenario = SCENARIOS.find(({ id }) => id === active.scenarioId);
-    const stopped = emptyResult(
-      run.runId,
-      active.scenarioId,
-      scenario?.title ?? active.scenarioId
-    );
+    const attempt = active.stage.split(':')[0];
+    const note = () => {
+      const mark = getMark(runId, attempt);
 
-    stopped.status = 'stopped';
-    stopped.reason = `The test tab stopped answering during "${active.stage.replace(/^\d+:/, '')}" and never came back. It may have crashed or run out of memory.`;
-    stopped.startedAt = new Date(active.startedAt).toISOString();
-    stopped.durationMs = active.heartbeatAt - active.startedAt;
-    saveResult(stopped);
-    // The mark read, as it is still: a new attempt's mark stays.
-    clearActive(
-      run.runId,
-      (mark) =>
-        (mark as ActiveScenario | undefined)?.stage === active.stage &&
-        (mark as ActiveScenario | undefined)?.startedAt === active.startedAt
-    );
+      // It answered meanwhile, or went.
+      if (mark?.heartbeatAt !== active.heartbeatAt) {
+        return;
+      }
+
+      if (unanswered(active, loadResult(runId, active.scenarioId))) {
+        const scenario = SCENARIOS.find(({ id }) => id === active.scenarioId);
+        const stopped = emptyResult(
+          runId,
+          active.scenarioId,
+          scenario?.title ?? active.scenarioId
+        );
+
+        stopped.status = 'stopped';
+        stopped.reason = `The test tab stopped answering during "${active.stage.replace(/^\d+:/, '')}" and never came back. It may have crashed or run out of memory.`;
+        stopped.startedAt = new Date(active.startedAt).toISOString();
+        stopped.durationMs = active.heartbeatAt - active.startedAt;
+        saveResult(stopped);
+      }
+
+      removeMark(runId, attempt);
+    };
+
+    noting = true;
+
+    try {
+      if ((await whenIdle(runId, note)) === 'unsettled') {
+        note();
+      }
+    } finally {
+      noting = false;
+    }
   }
 
   function refresh(): void {
-    noteSilentTab();
+    followRun();
+    void noteSilentTab();
 
-    const active = run ? getActive(run.runId) : undefined;
     const report = currentReport();
 
     SCENARIOS.forEach((scenario) => {
       const result = run ? loadResult(run.runId, scenario.id) : undefined;
+      // The scene's last attempt, while it stored no result.
+      const active = run ? getActive(run.runId, scenario.id) : undefined;
       const running =
-        run && active?.runId === run.runId && active.scenarioId === scenario.id;
+        run &&
+        active?.runId === run.runId &&
+        typeof active.stage === 'string' &&
+        unanswered(active, result);
       const status = running
         ? 'running'
         : (result?.status ??
@@ -602,6 +684,7 @@ export async function runCheckPage(): Promise<void> {
     // Set aside, so the new run that takes its place lets its pictures go.
     setAside = run?.runId;
     run = undefined;
+    following = false;
     autoOption.checked = true;
     start(ids, true);
     return;

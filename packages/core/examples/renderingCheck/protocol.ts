@@ -13,9 +13,13 @@
  *   memory, and the mark says how far the run got.
  *
  * Several tabs of either page may run at once, so each writes and removes
- * only what is its own, read again at the time it writes: a run's mark has
- * a key of its own run, a scenario clears only the mark of its own attempt,
- * and a page lets go only of a run it holds.
+ * only what is its own, read again at the time it writes: each attempt of a
+ * scenario has a mark of its own (`active:<runId>:<attempt>`), which only
+ * that attempt writes and clears, and the scenarios of one run take turns
+ * (`takeTurn`), in any tab, so one attempt of a run is live at a time: only
+ * it writes progress and stores a result. A page lets go only of a run it
+ * holds, and of a run's results and marks only while none of its scenarios
+ * runs.
  */
 import type { DeviceInfo } from './deviceInfo';
 import type { ScenarioResult, UserAnswer } from './types';
@@ -23,8 +27,13 @@ import type { ScenarioResult, UserAnswer } from './types';
 export const CHANNEL_NAME = 'cs3d-rendering-check';
 const PREFIX = 'cs3dRenderingCheck:';
 const RUN_KEY = `${PREFIX}run`;
-/** The mark of the scenario a run runs now: one key a run. */
-const activeKey = (runId: string) => `${PREFIX}active:${runId}`;
+/** The mark of one attempt of a scenario of a run: one key an attempt. */
+const activeKey = (runId: string, attempt: string) =>
+  `${PREFIX}active:${runId}:${attempt}`;
+/** The one mark of a run that pages of before wrote. */
+const legacyActiveKey = (runId: string) => `${PREFIX}active:${runId}`;
+/** The lock a scenario of a run holds while it runs: one at a time. */
+const turnLock = (runId: string) => `${PREFIX}run:${runId}`;
 const resultKey = (runId: string, scenarioId: string) =>
   `${PREFIX}result:${runId}:${scenarioId}`;
 
@@ -162,15 +171,30 @@ export function emptyResult(
   };
 }
 
-/** Adds the user's answer to a stored result. */
+/**
+ * Whether a stored result is the one an attempt stored: of the start it
+ * gave (`startedAt`), and not of a later attempt of the scenario.
+ */
+export function isResultOf(
+  result: ScenarioResult | undefined,
+  startedAt: string
+): result is ScenarioResult {
+  return !!result && result.startedAt === startedAt;
+}
+
+/**
+ * Adds the user's answer to the result an attempt stored (`startedAt`), and
+ * to no later attempt's.
+ */
 export function saveAnswer(
   runId: string,
   scenarioId: string,
-  answer: UserAnswer
+  answer: UserAnswer,
+  startedAt: string
 ): void {
   const result = loadResult(runId, scenarioId);
 
-  if (result) {
+  if (isResultOf(result, startedAt)) {
     saveResult({ ...result, answer });
   }
 }
@@ -211,16 +235,123 @@ export function claimedByOtherPage(runId: string, owner: RunOwner): boolean {
   );
 }
 
+/** Every key of storage with this start. */
+function keysWith(start: string): string[] {
+  const keys: string[] = [];
+
+  try {
+    for (let index = 0; index < window.localStorage.length; index++) {
+      const key = window.localStorage.key(index);
+
+      if (key?.startsWith(start)) {
+        keys.push(key);
+      }
+    }
+  } catch {
+    // A browser that refuses storage keeps none.
+  }
+
+  return keys;
+}
+
+/** The attempt a mark names in its stage (`<attempt>:<stage>`). */
+const attemptOf = (mark: unknown) => {
+  const stage = (mark as { stage?: unknown } | undefined)?.stage;
+
+  return typeof stage === 'string' ? stage.split(':')[0] : undefined;
+};
+
+/** The marks of a run, each as stored (any form), with its attempt. */
+export function marksOf(
+  runId: string
+): Array<{ attempt: string; mark: ActiveScenario }> {
+  return [
+    ...keysWith(`${PREFIX}active:${runId}:`),
+    legacyActiveKey(runId),
+  ].flatMap((key) => {
+    const mark = read<ActiveScenario>(key);
+    const attempt = attemptOf(mark);
+
+    return mark && attempt ? [{ attempt, mark }] : [];
+  });
+}
+
+/**
+ * The mark of the attempt that started last, of a run or of one of its
+ * scenarios: while the scenarios of a run take turns, the one that may
+ * still run. Any form, as stored.
+ */
+export function getActive(
+  runId: string,
+  scenarioId?: string
+): ActiveScenario | undefined {
+  const at = (mark: ActiveScenario) =>
+    typeof mark.startedAt === 'number' ? mark.startedAt : -1;
+
+  return marksOf(runId)
+    .map(({ mark }) => mark)
+    .filter(
+      (mark) => scenarioId === undefined || mark?.scenarioId === scenarioId
+    )
+    .sort((a, b) => at(b) - at(a))[0];
+}
+
+/** The mark of one attempt, as stored; any form. */
+export function getMark(
+  runId: string,
+  attempt: string
+): ActiveScenario | undefined {
+  const mark = read<ActiveScenario>(activeKey(runId, attempt));
+  const legacy = read<ActiveScenario>(legacyActiveKey(runId));
+
+  return mark ?? (attemptOf(legacy) === attempt ? legacy : undefined);
+}
+
+/** Writes the mark of an attempt, under the attempt its stage names. */
+export function setActive(active: ActiveScenario): boolean {
+  const attempt = attemptOf(active);
+
+  return !!attempt && write(activeKey(active.runId, attempt), active);
+}
+
+/** Removes the mark of one attempt, the one that writes it. */
+export function removeMark(runId: string, attempt: string): void {
+  remove(activeKey(runId, attempt));
+
+  if (attemptOf(read(legacyActiveKey(runId))) === attempt) {
+    remove(legacyActiveKey(runId));
+  }
+}
+
+/**
+ * Removes the marks of a scenario of a run, every attempt's: the page of
+ * the device check does so once its frames went with a reload.
+ */
+export function removeMarksOf(runId: string, scenarioId: string): void {
+  for (const { attempt, mark } of marksOf(runId)) {
+    if (mark.scenarioId === scenarioId) {
+      removeMark(runId, attempt);
+    }
+  }
+}
+
+/** A mark written this recently may be of an attempt that still runs. */
+const FRESH_MS = 10000;
+
 /**
  * Lets a run of `owner` go: the check page's pointer to it when it is its
- * current run, then its results and its mark. When the other page's current
- * run has the same ID, the results and the mark stay. True when they went,
- * so the caller may let the run's pictures go too.
+ * current run, then its results and its marks. When the other page keeps a
+ * run of the same ID, the results and marks stay. True when they went, so
+ * the caller may let the run's pictures go too. `idle` says no scenario of
+ * the run runs (`whenIdle`, or the device check's frames went with its
+ * page); otherwise, where the browser has no locks, a mark written in the
+ * last seconds stays, as its attempt may still run.
  */
 export function clearRun(
   runId: string,
   scenarioIds: string[],
-  owner: RunOwner
+  owner: RunOwner,
+  idle = true
 ): boolean {
   if (owner === 'check page' && loadRun()?.runId === runId) {
     remove(RUN_KEY);
@@ -231,77 +362,126 @@ export function clearRun(
   }
 
   scenarioIds.forEach((id) => remove(resultKey(runId, id)));
-  remove(activeKey(runId));
+  marksOf(runId)
+    .filter(
+      ({ mark }) =>
+        idle ||
+        !(
+          typeof mark.heartbeatAt === 'number' &&
+          Date.now() - mark.heartbeatAt < FRESH_MS
+        )
+    )
+    .forEach(({ attempt }) => removeMark(runId, attempt));
 
   return true;
 }
 
-/** The mark of the scenario this run runs now, as stored; any form. */
-export function getActive(runId: string): ActiveScenario | undefined {
-  return read<ActiveScenario>(activeKey(runId));
+/** Lets the check page's pointer go while it names this run. */
+export function dropRun(runId: string): void {
+  if (loadRun()?.runId === runId) {
+    remove(RUN_KEY);
+  }
 }
 
-/** Writes the mark of a scenario under its own run, no other. */
-export function setActive(active: ActiveScenario): boolean {
-  return write(activeKey(active.runId), active);
+type LockManager = {
+  request(
+    name: string,
+    options: { ifAvailable?: boolean },
+    callback: (lock: unknown) => unknown
+  ): Promise<unknown>;
+};
+
+function lockManager(): LockManager | undefined {
+  try {
+    const locks = (globalThis.navigator as { locks?: LockManager } | undefined)
+      ?.locks;
+
+    return typeof locks?.request === 'function' ? locks : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
- * Removes the mark of a run, read again now, only when `isOwn` takes it: a
- * scenario passes the test of its own attempt, so a mark a later attempt
- * wrote stays. Without `isOwn`, any mark of the run goes.
+ * Asks for the turn of a run's scenarios: how to let it go once granted, or
+ * `busy` (only with `ifAvailable`) while a scenario of the run runs, or
+ * `unsettled` where the browser has no locks or refuses them to this page.
  */
-export function clearActive(
+function askTurn(
   runId: string,
-  isOwn: (mark: unknown) => boolean = () => true
-): void {
-  const key = activeKey(runId);
-  let mark: unknown;
+  ifAvailable: boolean
+): Promise<(() => void) | 'busy' | 'unsettled'> {
+  const locks = lockManager();
+
+  if (!locks) {
+    return Promise.resolve('unsettled');
+  }
+
+  return new Promise((resolve) => {
+    let release = () => {};
+    const holding = new Promise<void>((done) => {
+      release = done;
+    });
+
+    try {
+      locks
+        .request(turnLock(runId), { ifAvailable }, (lock) => {
+          if (!lock) {
+            resolve('busy');
+            return undefined;
+          }
+
+          resolve(release);
+          return holding;
+        })
+        .catch(() => resolve('unsettled'));
+    } catch {
+      resolve('unsettled');
+    }
+  });
+}
+
+/**
+ * Takes the turn of a scenario of a run, in any tab: waits, telling
+ * `onWait`, while another tab runs one, so one attempt of a run is live at
+ * a time. Gives how to end the turn; where the browser has no locks, at once.
+ */
+export async function takeTurn(
+  runId: string,
+  onWait: () => void
+): Promise<() => void> {
+  let turn = await askTurn(runId, true);
+
+  if (turn === 'busy') {
+    onWait();
+    turn = await askTurn(runId, false);
+  }
+
+  return typeof turn === 'function' ? turn : () => {};
+}
+
+/**
+ * Runs `act` while no scenario of the run runs, holding the turn until it is
+ * done: `done`, `busy` (one runs; nothing ran) or `unsettled` (no locks;
+ * nothing ran, and the caller acts as before, on what it reads).
+ */
+export async function whenIdle(
+  runId: string,
+  act: () => void | Promise<void>
+): Promise<'done' | 'busy' | 'unsettled'> {
+  const turn = await askTurn(runId, true);
+
+  if (typeof turn !== 'function') {
+    return turn;
+  }
 
   try {
-    const text = window.localStorage.getItem(key);
-
-    if (text === null) {
-      return;
-    }
-
-    mark = JSON.parse(text);
-  } catch {
-    mark = undefined;
+    await act();
+  } finally {
+    turn();
   }
 
-  if (isOwn(mark)) {
-    remove(key);
-  }
-}
-
-/**
- * The test of a mark of one attempt of a scenario: of this run and
- * scenario, with a stage this attempt wrote (`<attempt>:<stage>`).
- */
-export function isMarkOf(
-  runId: string,
-  scenarioId: string,
-  attempt: string
-): (mark: unknown) => boolean {
-  return (mark) => {
-    const {
-      runId: run,
-      scenarioId: scenario,
-      stage,
-    } = (typeof mark === 'object' && mark !== null ? mark : {}) as {
-      runId?: unknown;
-      scenarioId?: unknown;
-      stage?: unknown;
-    };
-
-    return (
-      run === runId &&
-      scenario === scenarioId &&
-      typeof stage === 'string' &&
-      stage.startsWith(`${attempt}:`)
-    );
-  };
+  return 'done';
 }
 
 /** True for a key that this protocol writes, for the `storage` event. */

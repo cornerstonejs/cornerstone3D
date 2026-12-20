@@ -44,16 +44,18 @@ import { storePictures } from './pictures';
 import { checkSegPlaces, loadDicomSeg } from './segCheck';
 import {
   DEVICE_CHECK_SCENE_REVISION,
-  clearActive,
   emptyResult,
-  getActive,
-  isMarkOf,
+  getMark,
+  isResultOf,
   loadResult,
   post,
+  removeMark,
   saveAnswer,
   saveResult,
   setActive,
+  takeTurn,
 } from './protocol';
+import type { ActiveScenario } from './protocol';
 import type { PaneSpec, ScenarioSpec, SeriesKey } from './scenarios';
 import { CHECK_VERSION, SERIES, WADO_RS_ROOT } from './scenarios';
 import type {
@@ -495,18 +497,47 @@ export async function runScenarioPage(
 
   setTitleAndDescription(`Rendering check: ${spec.title}`, spec.proves);
 
-  const stoppedAt = stoppedStage(getActive(runId), runId, spec.id, attempt);
-  // The marks of this attempt alone: another tab's run keeps its own.
-  const ownMark = isMarkOf(runId, spec.id, attempt);
+  // The scenarios of a run take turns, in any tab: one attempt of the run is
+  // live at a time. A scene of the device check runs in its page's turn.
+  let waiting: HTMLElement | undefined;
+  const endTurn = params.forDeviceCheck
+    ? () => {}
+    : await takeTurn(runId, () => {
+        waiting = Object.assign(document.createElement('p'), {
+          className: 'rc-status',
+          textContent:
+            'Waiting: another test of this run is running in another tab of this browser.',
+        });
+        document.getElementById('content')?.append(waiting);
+      });
+
+  waiting?.remove();
+
+  // This attempt's own mark, of a start of before.
+  const own = getMark(runId, attempt);
+  const stoppedAt = stoppedStage(own, runId, spec.id, attempt);
 
   // The mark of this very attempt is still there: the browser reloaded the
-  // tab while the test ran, which is what a tab that stopped looks like.
+  // tab while the test ran, which is what a tab that stopped looks like. It
+  // is stored only when no later attempt of the scene stored a result.
   if (stoppedAt) {
     const stopped = emptyResult(runId, spec.id, spec.title, location.href);
+    const at = (own as ActiveScenario).startedAt;
+    const stored = loadResult(runId, spec.id);
+
     stopped.status = 'stopped';
     stopped.reason = `The tab stopped during "${stoppedAt}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
-    saveResult(lessToStore(stopped));
-    clearActive(runId, ownMark);
+
+    if (typeof at === 'number' && Number.isFinite(at)) {
+      stopped.startedAt = new Date(at).toISOString();
+    }
+
+    if (!(Date.parse(stored?.startedAt ?? '') > at)) {
+      saveResult(lessToStore(stopped));
+    }
+
+    removeMark(runId, attempt);
+    endTurn();
     post({ type: 'result', runId, scenarioId: spec.id });
     await goNext(params, spec, true);
     return;
@@ -516,6 +547,9 @@ export async function runScenarioPage(
   const result = emptyResult(runId, spec.id, spec.title, location.href);
   const started = performance.now();
   const startedAt = Date.now();
+
+  // The start of this attempt, in its result and its mark alike.
+  result.startedAt = new Date(startedAt).toISOString();
   let stage = 'start';
   let stageDetail = '';
   let running = true;
@@ -651,13 +685,18 @@ export async function runScenarioPage(
   clearInterval(heartbeat);
 
   const stored = lessToStore(await storePictures(result));
+  // Only this attempt's own: where the browser has no locks to take turns,
+  // a later attempt of the scene may have stored its result first.
+  const later =
+    Date.parse(loadResult(runId, spec.id)?.startedAt ?? '') > startedAt;
 
-  if (!saveResult(stored)) {
+  if (!later && !saveResult(stored)) {
     // Pictures that stayed in the result (no IndexedDB) can fill the storage.
     saveResult(withoutThumbnails(stored));
   }
 
-  clearActive(runId, ownMark);
+  removeMark(runId, attempt);
+  endTurn();
   post({ type: 'result', runId, scenarioId: spec.id });
   document.body.dataset.renderingCheck = 'done';
   (
@@ -678,10 +717,11 @@ export async function runScenarioPage(
     return;
   }
 
-  addPageMemoryLater(runId, spec.id);
+  addPageMemoryLater(runId, spec.id, result.startedAt);
   showAnswerPanel(layout.panel, result, async (answer) => {
     if (answer) {
-      saveAnswer(runId, spec.id, answer);
+      // Into this attempt's result only, not a later attempt's.
+      saveAnswer(runId, spec.id, answer, result.startedAt);
       post({ type: 'answer', runId, scenarioId: spec.id });
     }
 
@@ -1511,7 +1551,11 @@ function memoryOf(): Record<string, unknown> {
  * can take many seconds, so it runs while the user answers and is added to
  * the stored result when it comes.
  */
-function addPageMemoryLater(runId: string, scenarioId: string): void {
+function addPageMemoryLater(
+  runId: string,
+  scenarioId: string,
+  startedAt: string
+): void {
   const perf = performance as MemoryPerformance;
 
   if (!perf.measureUserAgentSpecificMemory || !window.crossOriginIsolated) {
@@ -1523,7 +1567,8 @@ function addPageMemoryLater(runId: string, scenarioId: string): void {
     .then(({ bytes }) => {
       const stored = loadResult(runId, scenarioId);
 
-      if (stored) {
+      // The result of this attempt, not of a later one.
+      if (isResultOf(stored, startedAt)) {
         stored.memory = { ...stored.memory, pageBytes: bytes };
         saveResult(lessToStore(stored));
         post({ type: 'result', runId, scenarioId });
