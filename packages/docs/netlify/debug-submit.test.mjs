@@ -18,7 +18,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateRawSync, deflateSync, inflateSync } from 'node:zlib';
+import {
+  constants as zlibConstants,
+  crc32,
+  deflateRawSync,
+  deflateSync,
+  inflateSync,
+} from 'node:zlib';
 import { getStore } from '@netlify/blobs';
 import { BlobsServer } from '@netlify/blobs/server';
 import {
@@ -27,6 +33,7 @@ import {
 } from '../../core/examples/debug/shared/deviceName.ts';
 import {
   MAX_PICTURES,
+  inflateExact,
   pictureNamesOf,
   reencodedPng,
   strippedPng,
@@ -830,16 +837,6 @@ function decodedIdat(bytes) {
 
 /** Node's zlib as the function passes it. */
 const ZLIB = {
-  inflate(data, limit) {
-    const { buffer, engine } = inflateSync(data, {
-      info: true,
-      maxOutputLength: limit + 1,
-    });
-
-    return engine.bytesWritten === data.length
-      ? new Uint8Array(buffer)
-      : undefined;
-  },
   deflate: (data) => new Uint8Array(deflateSync(data, { level: 9 })),
 };
 
@@ -2703,17 +2700,14 @@ describe('the pictures of a submission, one by one', () => {
         ['gAMA'],
       ],
       [
-        'a palette with transparency',
+        'a full-colour picture that suggests a palette',
         png({
           width: 5,
           height: 4,
-          colourType: 3,
-          before: [
-            chunk('PLTE', Buffer.from([0, 0, 0, 255, 255, 255])),
-            chunk('tRNS', Buffer.from([0])),
-          ],
+          colourType: 6,
+          before: [chunk('PLTE', Buffer.from([0, 0, 0, 255, 255, 255]))],
         }),
-        ['PLTE', 'tRNS'],
+        [],
       ],
       [
         'grey with alpha, of the largest size',
@@ -2814,6 +2808,43 @@ describe('the pictures of a submission, one by one', () => {
         'transparency of RGBA',
         png({ colourType: 6, before: [chunk('tRNS', Buffer.from([0, 0]))] }),
       ],
+      // A palette's or a key's entries need not be of any pixel.
+      [
+        'a palette picture, every entry used',
+        png({
+          width: 2,
+          colourType: 3,
+          pixels: Buffer.from([0, 1]),
+          before: [chunk('PLTE', Buffer.from([0, 0, 0, 255, 255, 255]))],
+        }),
+      ],
+      [
+        'one pixel of a palette that holds a marker',
+        png({
+          colourType: 3,
+          pixels: Buffer.from([0]),
+          before: [
+            chunk(
+              'PLTE',
+              Buffer.concat([
+                Buffer.from([255, 255, 255]),
+                Buffer.from('EXAMPLEMARKER01'),
+              ])
+            ),
+          ],
+        }),
+      ],
+      [
+        'a transparency key of grey',
+        png({ before: [chunk('tRNS', Buffer.from([0, 7]))] }),
+      ],
+      [
+        'a transparency key of RGB',
+        png({
+          colourType: 2,
+          before: [chunk('tRNS', Buffer.from('EXAMPL'))],
+        }),
+      ],
       [
         'a colour chunk twice',
         png({
@@ -2869,6 +2900,34 @@ describe('the pictures of a submission, one by one', () => {
           ]),
         },
       ],
+      [
+        "a marker after the stream's checksum",
+        {
+          idat: Buffer.concat([
+            deflateSync(Buffer.from([0, 1])),
+            Buffer.from('EXAMPLEMARKER01'),
+          ]),
+        },
+      ],
+      [
+        'a wrong checksum',
+        {
+          idat: (() => {
+            const stream = deflateSync(Buffer.from([0, 1]));
+
+            stream[stream.length - 1] ^= 1;
+            return stream;
+          })(),
+        },
+      ],
+      [
+        'a stream with a preset dictionary',
+        {
+          idat: deflateSync(Buffer.from([0, 1]), {
+            dictionary: Buffer.from('EXAMPLE'),
+          }),
+        },
+      ],
       ['fewer pixels than the header', idat(Buffer.from([0]))],
       ['more pixels than the header', idat(Buffer.alloc(3))],
       ['a stream of a million zeros', idat(Buffer.alloc(1_000_000))],
@@ -2883,13 +2942,82 @@ describe('the pictures of a submission, one by one', () => {
       ],
     ].map(([what, options]) => [what, png(options)]);
 
-    for (const [what, bytes] of structure) {
+    // The page decodes as the function does: neither keeps any of these, so
+    // no zip of the page holds a picture the function refuses.
+    for (const [what, bytes] of [...structure, ...pixels]) {
       assert.equal(strippedPng(new Uint8Array(bytes)), undefined, what);
       assert.equal(reencodedPng(new Uint8Array(bytes), ZLIB), undefined, what);
     }
+  });
 
-    for (const [what, bytes] of pixels) {
-      assert.equal(reencodedPng(new Uint8Array(bytes), ZLIB), undefined, what);
+  test("decodes a picture's stream as zlib does: what it takes, zlib takes, with the same bytes", () => {
+    const node = (data, size) => {
+      try {
+        const { buffer, engine } = inflateSync(data, {
+          info: true,
+          maxOutputLength: size + 1,
+        });
+
+        return engine.bytesWritten === data.length && buffer.length === size
+          ? new Uint8Array(buffer)
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    let seed = 7;
+    const random = () => (seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32;
+    const streams = [];
+
+    for (const size of [1, 3, 600, 20_000]) {
+      const smooth = Buffer.from(
+        Array.from({ length: size }, (_, i) => (i * 7) & 0xff)
+      );
+      const noisy = Buffer.from(
+        Array.from({ length: size }, () => Math.floor(random() * 256))
+      );
+
+      for (const data of [smooth, noisy, Buffer.alloc(size)]) {
+        for (const options of [
+          { level: 0 },
+          { level: 1 },
+          { level: 9 },
+          { strategy: zlibConstants.Z_FIXED },
+          { strategy: zlibConstants.Z_HUFFMAN_ONLY },
+          { strategy: zlibConstants.Z_RLE },
+          { windowBits: 9 },
+        ]) {
+          const stream = deflateSync(data, options);
+
+          // Every stream zlib writes, as zlib reads it.
+          assert.deepEqual(inflateExact(stream, size), new Uint8Array(data));
+          streams.push([size, stream]);
+        }
+      }
+    }
+
+    // Changed bits and bytes, cuts, bytes after it, other sizes.
+    for (const [size, stream] of streams) {
+      for (let k = 0; k < 12; k++) {
+        const copy = Buffer.from(stream);
+        let bytes = copy;
+        let wanted = size;
+
+        if (k % 4 === 0) {
+          copy[Math.floor(random() * copy.length)] ^=
+            1 << Math.floor(random() * 8);
+        } else if (k % 4 === 1) {
+          bytes = copy.subarray(0, Math.floor(random() * copy.length));
+        } else if (k % 4 === 2) {
+          bytes = Buffer.concat([copy, Buffer.from([k])]);
+        } else {
+          wanted = size + (k % 8 === 3 ? 1 : -1);
+        }
+
+        const ours = inflateExact(bytes, wanted);
+
+        assert.deepEqual(ours, node(bytes, wanted), `${size} ${k}`);
+      }
     }
   });
 

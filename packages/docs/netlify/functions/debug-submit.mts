@@ -10,9 +10,10 @@
  *   ID: no Markdown of the page is kept;
  * - the pictures of the rendering check's scenes: each file of the page's
  *   zip must be a picture of a scene of the set the page names, by its exact
- *   name, and a whole PNG of the check's size, whose pixels it decodes within
- *   fixed bounds and encodes again, so the stored zip holds the pixels and
- *   how to show them and nothing else;
+ *   name, and a whole PNG of the check's size in full colour or grey, whose
+ *   pixels it decodes within fixed bounds, as the page does, and encodes
+ *   again, so the stored zip holds the pixels and how to show them and
+ *   nothing else;
  * - a device name the person may type, checked against the page's rules
  *   again (packages/core/examples/debug/shared/deviceName.ts).
  *
@@ -27,7 +28,7 @@
  * stores none, and its log lines give fixed reasons only. Netlify applies
  * the rate limit of `config` before the function runs.
  */
-import { deflateSync, inflateSync } from 'node:zlib';
+import { deflateSync } from 'node:zlib';
 import { getStore } from '@netlify/blobs';
 import {
   DEVICE_NAME_REFUSED,
@@ -93,20 +94,11 @@ const PARTS: Record<string, { file: boolean; required: boolean }> = {
   pictures: { file: true, required: false },
 };
 /**
- * Node's zlib for the pictures: an inflate bounded to the size of the
- * picture its header gives, which takes one whole stream and nothing after.
+ * Node's deflate, to encode a picture's pixels again. They are decoded as
+ * the page decodes them (`pictureFiles.ts`), so a picture the page keeps is
+ * one this takes.
  */
 const ZLIB: Zlib = {
-  inflate(data, limit) {
-    const { buffer, engine } = inflateSync(data, {
-      info: true,
-      maxOutputLength: limit + 1,
-    }) as unknown as { buffer: Uint8Array; engine: { bytesWritten: number } };
-
-    return engine.bytesWritten === data.length
-      ? new Uint8Array(buffer)
-      : undefined;
-  },
   deflate: (data) => new Uint8Array(deflateSync(data, { level: 9 })),
 };
 

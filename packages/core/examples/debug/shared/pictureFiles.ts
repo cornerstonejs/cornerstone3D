@@ -1,16 +1,21 @@
 /**
  * The pictures a run of the device check may save or send: the exact names
- * of its scenes' pictures, and each picture checked whole as a PNG and
- * rebuilt with only its pixels and the chunks that say how to show them.
+ * of its scenes' pictures, and each picture checked whole as a PNG, its
+ * pixels decoded within fixed bounds, and rebuilt with only its pixels and
+ * the chunks that say how to show them.
  *
- * The page strips the PNG files of both its zips, Download images and a
- * submission's (`strippedPng`); the docs site's function decodes each
- * picture of a submission within fixed bounds and encodes its pixels again
+ * Both decode a picture the same way (`decodedPng`, with this file's own
+ * zlib inflate): the page keeps in both its zips, Download images and a
+ * submission's, only the pictures that decode whole, with nothing after the
+ * pixels' stream, and strips them (`strippedPng`); the docs site's function
+ * decodes each picture of a submission and encodes its pixels again
  * (`reencodedPng`), so what it stores holds nothing but the pixels, whatever
- * was sent. Neither can say where the pixels came from.
+ * was sent. A picture of a palette or a transparency key is of neither: a
+ * browser draws its canvases in full colour. Neither can say where the
+ * pixels came from.
  *
  * DOM-free and imports nothing, so the page and the function share it: the
- * function passes Node's zlib, the page needs none.
+ * function passes Node's deflate to encode, the page needs none.
  */
 
 /** The scenes as the report's catalog names them, in the check's order. */
@@ -91,20 +96,24 @@ function crc32(...parts: Uint8Array[]): number {
 }
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-/** The channels of each colour type, at 8 bits a channel. */
+/**
+ * The channels of each colour type a picture may have, at 8 bits a
+ * channel: no palette, whose entries a pixel need not use.
+ */
 const CHANNELS: Readonly<Record<number, number>> = {
   0: 1, // grey
   2: 3, // RGB
-  3: 1, // palette
   4: 2, // grey and alpha
   6: 4, // RGBA
 };
 /**
  * The chunks a picture keeps besides its pixels, in the order it writes
- * them: how to show the pixels, of fixed sizes and no text. An ICC profile,
- * EXIF, text and times are left out.
+ * them: how to show the pixels, of fixed sizes and no text. A palette a
+ * full-colour picture suggests is left out, as are an ICC profile, EXIF,
+ * text and times; a transparency key, of a colour a pixel need not have,
+ * refuses the picture.
  */
-const COLOUR_CHUNKS = ['cHRM', 'gAMA', 'sRGB', 'PLTE', 'tRNS'] as const;
+const COLOUR_CHUNKS = ['cHRM', 'gAMA', 'sRGB'] as const;
 /** The most chunks a picture may have: a browser writes a handful. */
 const MAX_CHUNKS = 2000;
 
@@ -130,13 +139,8 @@ const u32 = (data: Uint8Array, at: number) =>
 const typeOf = (data: Uint8Array, at: number) =>
   String.fromCharCode(data[at], data[at + 1], data[at + 2], data[at + 3]);
 
-/** True for a chunk's data of the size its type has, for this colour type. */
-function isColourChunk(
-  type: ColourChunk,
-  data: Uint8Array,
-  colourType: number,
-  palette?: Uint8Array
-): boolean {
+/** True for a chunk's data of the size its type has. */
+function isColourChunk(type: ColourChunk, data: Uint8Array): boolean {
   switch (type) {
     case 'cHRM':
       return data.length === 32;
@@ -144,33 +148,17 @@ function isColourChunk(
       return data.length === 4 && u32(data, 0) > 0;
     case 'sRGB':
       return data.length === 1 && data[0] <= 3;
-    case 'PLTE':
-      // A palette for colour type 3, a suggested one for 2 and 6.
-      return (
-        [2, 3, 6].includes(colourType) &&
-        data.length >= 3 &&
-        data.length <= 768 &&
-        data.length % 3 === 0
-      );
-    case 'tRNS':
-      return colourType === 0
-        ? data.length === 2
-        : colourType === 2
-          ? data.length === 6
-          : colourType === 3 &&
-            !!palette &&
-            data.length >= 1 &&
-            data.length <= palette.length / 3;
   }
 }
 
 /**
  * A PNG checked whole, or undefined: the signature, every chunk's length and
  * CRC, a header of at most `MAX_PICTURE_EDGE` pixels a side at 8 bits a
- * channel with no interlace, the colour chunks before the pixels, one run of
- * IDAT chunks, and the end chunk last with nothing after it. A chunk a
- * decoder needs and this does not know (critical) refuses the picture;
- * other chunks are left out.
+ * channel, in full colour or grey with no interlace, the colour chunks
+ * before the pixels, one run of IDAT chunks, and the end chunk last with
+ * nothing after it. A chunk a decoder needs and this does not know
+ * (critical), a palette for its pixels or a transparency key refuses the
+ * picture; a palette it only suggests and other chunks are left out.
  */
 function pngOf(bytes: Uint8Array): Png | undefined {
   if (
@@ -278,9 +266,7 @@ function pngOf(bytes: Uint8Array): Png | undefined {
       if (
         stage !== 'before' ||
         png.colour.has(colour) ||
-        // The palette comes before its transparency.
-        (colour === 'PLTE' && png.colour.has('tRNS')) ||
-        !isColourChunk(colour, data, png.colourType, png.colour.get('PLTE'))
+        !isColourChunk(colour, data)
       ) {
         return undefined;
       }
@@ -289,19 +275,24 @@ function pngOf(bytes: Uint8Array): Png | undefined {
       continue;
     }
 
-    // A critical chunk (upper-case first letter) this does not know.
-    if (type.charCodeAt(0) < 0x61) {
+    // A palette a full-colour picture suggests says nothing it needs.
+    if (type === 'PLTE') {
+      if (stage !== 'before' || ![2, 6].includes(png.colourType)) {
+        return undefined;
+      }
+
+      continue;
+    }
+
+    // A transparency key, or a critical chunk (upper-case first letter)
+    // this does not know.
+    if (type === 'tRNS' || type.charCodeAt(0) < 0x61) {
       return undefined;
     }
   }
 
-  if (!png || !ended || (png.colourType === 3) !== png.colour.has('PLTE')) {
+  if (!png || !ended) {
     return undefined;
-  }
-
-  // A suggested palette of a true-colour picture says nothing it needs.
-  if (png.colourType !== 3) {
-    png.colour.delete('PLTE');
   }
 
   const compressed = new Uint8Array(
@@ -359,26 +350,355 @@ function pngFile(png: Png, compressed: Uint8Array): Uint8Array {
   return out;
 }
 
-/**
- * The picture with only its header, colour chunks and pixels as the browser
- * compressed them, in one IDAT chunk; undefined for bytes that are not a
- * whole PNG of the check's size (`pngOf`). What the page zips.
- */
-export function strippedPng(bytes: Uint8Array): Uint8Array | undefined {
-  const png = pngOf(bytes);
+// ---------------------------------------------------------------------------
+// The zlib stream of a picture's pixels (RFC 1950 and 1951), read as zlib
+// reads it: what it refuses is refused here, and a stream must decode to
+// exactly the size of the picture and end where its data ends.
 
-  return png && pngFile(png, png.compressed);
+/** The base and extra bits of each length and distance code. */
+const LENGTH_BASE = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67,
+  83, 99, 115, 131, 163, 195, 227, 258,
+];
+const LENGTH_EXTRA = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5,
+  5, 5, 0,
+];
+const DISTANCE_BASE = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
+  1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DISTANCE_EXTRA = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11,
+  11, 12, 12, 13, 13,
+];
+/** The order of the lengths of the code-length code. */
+const CODE_ORDER = [
+  16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
+
+/** A canonical Huffman code: how many codes of each length, and the symbols. */
+type Code = { counts: Uint16Array; symbols: Uint16Array };
+
+/** What stops a read: a stream of another form, or one cut short. */
+class NotZlib extends Error {}
+
+/**
+ * A code from the lengths of its symbols, as zlib builds one: a set that
+ * gives more codes than its lengths hold is refused, and one that leaves
+ * codes over is refused unless it is a single code of one bit of a
+ * literal or distance code (`complete` false), as zlib takes it. A code of
+ * no symbol is built, and refuses any symbol read with it.
+ */
+function codeOf(lengths: ArrayLike<number>, complete: boolean): Code {
+  const counts = new Uint16Array(16);
+
+  for (let i = 0; i < lengths.length; i++) {
+    counts[lengths[i]]++;
+  }
+
+  counts[0] = 0;
+
+  let longest = 15;
+
+  while (longest > 0 && !counts[longest]) {
+    longest--;
+  }
+
+  let left = 1;
+
+  for (let length = 1; length <= 15; length++) {
+    left = left * 2 - counts[length];
+
+    if (left < 0) {
+      throw new NotZlib();
+    }
+  }
+
+  if (longest && left > 0 && (complete || longest !== 1)) {
+    throw new NotZlib();
+  }
+
+  const offsets = new Uint16Array(16);
+
+  for (let length = 1; length < 15; length++) {
+    offsets[length + 1] = offsets[length] + counts[length];
+  }
+
+  const symbols = new Uint16Array(lengths.length);
+
+  for (let symbol = 0; symbol < lengths.length; symbol++) {
+    if (lengths[symbol]) {
+      symbols[offsets[lengths[symbol]]++] = symbol;
+    }
+  }
+
+  return { counts, symbols };
 }
 
-/** The zlib that `reencodedPng` uses: Node's in the function. */
-export type Zlib = {
-  /**
-   * The bytes of one whole zlib stream with nothing after it, or undefined
-   * for any other data or for more than `limit` bytes.
-   */
-  inflate(data: Uint8Array, limit: number): Uint8Array | undefined;
-  deflate(data: Uint8Array): Uint8Array;
-};
+/** The codes of a block of fixed codes. */
+const FIXED = (() => {
+  const literals = new Uint8Array(288);
+
+  literals.fill(8, 0, 144);
+  literals.fill(9, 144, 256);
+  literals.fill(7, 256, 280);
+  literals.fill(8, 280, 288);
+
+  return {
+    literals: codeOf(literals, true),
+    // Thirty-two codes of five bits; the last two are no distance.
+    distances: codeOf(new Uint8Array(32).fill(5), true),
+  };
+})();
+
+/** The Adler-32 checksum of the zlib format. */
+function adler32(data: Uint8Array): number {
+  let a = 1;
+  let b = 0;
+
+  for (let at = 0; at < data.length; ) {
+    const end = Math.min(data.length, at + 5552);
+
+    for (; at < end; at++) {
+      a += data[at];
+      b += a;
+    }
+
+    a %= 65521;
+    b %= 65521;
+  }
+
+  return (b * 65536 + a) >>> 0;
+}
+
+/**
+ * The bytes of a zlib stream of exactly `size` bytes, or undefined: a
+ * header of a deflate stream with no preset dictionary, blocks that zlib
+ * decodes, no byte beyond `size`, the checksum of the bytes at the end, and
+ * nothing after it.
+ */
+export function inflateExact(
+  data: Uint8Array,
+  size: number
+): Uint8Array | undefined {
+  const out = new Uint8Array(Math.max(0, size));
+  let written = 0;
+  let at = 2;
+  let held = 0;
+  let count = 0;
+
+  /** The next `n` bits of the stream, least significant first. */
+  const bits = (n: number): number => {
+    while (count < n) {
+      if (at >= data.length) {
+        throw new NotZlib();
+      }
+
+      held |= data[at++] << count;
+      count += 8;
+    }
+
+    const value = held & ((1 << n) - 1);
+
+    held >>>= n;
+    count -= n;
+
+    return value;
+  };
+  /** The next symbol of a code, bit by bit from the shortest codes. */
+  const symbolOf = ({ counts, symbols }: Code): number => {
+    let code = 0;
+    let first = 0;
+    let index = 0;
+
+    for (let length = 1; length <= 15; length++) {
+      code |= bits(1);
+
+      const many = counts[length];
+
+      if (code - first < many) {
+        return symbols[index + code - first];
+      }
+
+      index += many;
+      first = (first + many) * 2;
+      code *= 2;
+    }
+
+    throw new NotZlib();
+  };
+  /** The symbols of a block of codes, to its end. */
+  const block = (literals: Code, distances: Code) => {
+    for (;;) {
+      const symbol = symbolOf(literals);
+
+      if (symbol < 256) {
+        if (written >= size) {
+          throw new NotZlib();
+        }
+
+        out[written++] = symbol;
+      } else if (symbol === 256) {
+        return;
+      } else {
+        const lengthCode = symbol - 257;
+
+        if (lengthCode >= 29) {
+          throw new NotZlib();
+        }
+
+        const length = LENGTH_BASE[lengthCode] + bits(LENGTH_EXTRA[lengthCode]);
+        const distanceCode = symbolOf(distances);
+
+        if (distanceCode >= 30) {
+          throw new NotZlib();
+        }
+
+        const distance =
+          DISTANCE_BASE[distanceCode] + bits(DISTANCE_EXTRA[distanceCode]);
+
+        if (distance > written || written + length > size) {
+          throw new NotZlib();
+        }
+
+        for (let i = 0; i < length; i++, written++) {
+          out[written] = out[written - distance];
+        }
+      }
+    }
+  };
+
+  try {
+    const method = data[0];
+
+    if (
+      data.length < 6 ||
+      (method & 15) !== 8 ||
+      method >> 4 > 7 ||
+      (method * 256 + data[1]) % 31 !== 0 ||
+      data[1] & 32
+    ) {
+      return undefined;
+    }
+
+    let last = 0;
+
+    while (!last) {
+      last = bits(1);
+
+      const type = bits(2);
+
+      if (type === 0) {
+        // Stored: from the next byte, its length and the length's complement.
+        held = 0;
+        count = 0;
+
+        if (at + 4 > data.length) {
+          throw new NotZlib();
+        }
+
+        const length = data[at] | (data[at + 1] << 8);
+        const complement = data[at + 2] | (data[at + 3] << 8);
+
+        at += 4;
+
+        if (
+          length !== (~complement & 0xffff) ||
+          at + length > data.length ||
+          written + length > size
+        ) {
+          throw new NotZlib();
+        }
+
+        out.set(data.subarray(at, at + length), written);
+        at += length;
+        written += length;
+      } else if (type === 1) {
+        block(FIXED.literals, FIXED.distances);
+      } else if (type === 2) {
+        const literalCount = bits(5) + 257;
+        const distanceCount = bits(5) + 1;
+        const codeCount = bits(4) + 4;
+
+        if (literalCount > 286 || distanceCount > 30) {
+          throw new NotZlib();
+        }
+
+        const codeLengths = new Uint8Array(19);
+
+        for (let i = 0; i < codeCount; i++) {
+          codeLengths[CODE_ORDER[i]] = bits(3);
+        }
+
+        const lengthCode = codeOf(codeLengths, true);
+        const lengths = new Uint8Array(literalCount + distanceCount);
+
+        for (let index = 0; index < lengths.length; ) {
+          const symbol = symbolOf(lengthCode);
+
+          if (symbol < 16) {
+            lengths[index++] = symbol;
+            continue;
+          }
+
+          if (symbol === 16 && !index) {
+            throw new NotZlib();
+          }
+
+          const repeated = symbol === 16 ? lengths[index - 1] : 0;
+          const times =
+            symbol === 16
+              ? 3 + bits(2)
+              : symbol === 17
+                ? 3 + bits(3)
+                : 11 + bits(7);
+
+          if (index + times > lengths.length) {
+            throw new NotZlib();
+          }
+
+          lengths.fill(repeated, index, index + times);
+          index += times;
+        }
+
+        // A block of codes ends with its end-of-block code.
+        if (!lengths[256]) {
+          throw new NotZlib();
+        }
+
+        block(
+          codeOf(lengths.subarray(0, literalCount), false),
+          codeOf(lengths.subarray(literalCount), false)
+        );
+      } else {
+        throw new NotZlib();
+      }
+    }
+
+    // The checksum, from the next byte, and the stream's end.
+    if (
+      written !== size ||
+      at + 4 !== data.length ||
+      ((data[at] << 24) |
+        (data[at + 1] << 16) |
+        (data[at + 2] << 8) |
+        data[at + 3]) >>>
+        0 !==
+        adler32(out)
+    ) {
+      return undefined;
+    }
+
+    return out;
+  } catch (error) {
+    if (error instanceof NotZlib) {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
 
 /** The Paeth predictor of the PNG format. */
 function paeth(left: number, up: number, upLeft: number): number {
@@ -495,16 +815,14 @@ function filtered(
 }
 
 /**
- * The picture decoded within fixed bounds and encoded again: the same
- * pixels, its colour chunks, nothing else. Undefined for bytes that are not
- * a whole PNG of the check's size (`pngOf`), pixels that do not inflate to
- * exactly the size of the header's picture, a row filter of no known type,
- * or a palette index outside the palette.
+ * A picture checked whole (`pngOf`) with its pixels decoded: a zlib stream
+ * of exactly the size of the header's picture with nothing after it
+ * (`inflateExact`), and every row of a filter of a known type. Undefined
+ * for any other.
  */
-export function reencodedPng(
-  bytes: Uint8Array,
-  zlib: Zlib
-): Uint8Array | undefined {
+function decodedPng(
+  bytes: Uint8Array
+): { png: Png; pixels: Uint8Array; rowBytes: number; bpp: number } | undefined {
   const png = pngOf(bytes);
 
   if (!png) {
@@ -513,29 +831,45 @@ export function reencodedPng(
 
   const bpp = CHANNELS[png.colourType];
   const rowBytes = png.width * bpp;
-  const size = (rowBytes + 1) * png.height;
-  let raw: Uint8Array | undefined;
+  const raw = inflateExact(png.compressed, (rowBytes + 1) * png.height);
+  const pixels = raw && unfiltered(raw, rowBytes, png.height, bpp);
 
-  try {
-    raw = zlib.inflate(png.compressed, size);
-  } catch {
+  return pixels && { png, pixels, rowBytes, bpp };
+}
+
+/**
+ * The picture with only its header, colour chunks and pixels as the browser
+ * compressed them, in one IDAT chunk, once they decode whole
+ * (`decodedPng`); undefined for any other bytes, which the page leaves out.
+ * What the page zips.
+ */
+export function strippedPng(bytes: Uint8Array): Uint8Array | undefined {
+  const decoded = decodedPng(bytes);
+
+  return decoded && pngFile(decoded.png, decoded.png.compressed);
+}
+
+/** The zlib that `reencodedPng` encodes with: Node's in the function. */
+export type Zlib = {
+  deflate(data: Uint8Array): Uint8Array;
+};
+
+/**
+ * The picture decoded within fixed bounds (`decodedPng`) and encoded again:
+ * the same pixels, its colour chunks, nothing else. Undefined for bytes that
+ * do not decode whole, which the page leaves out too.
+ */
+export function reencodedPng(
+  bytes: Uint8Array,
+  zlib: Zlib
+): Uint8Array | undefined {
+  const decoded = decodedPng(bytes);
+
+  if (!decoded) {
     return undefined;
   }
 
-  if (!raw || raw.length !== size) {
-    return undefined;
-  }
-
-  const pixels = unfiltered(raw, rowBytes, png.height, bpp);
-  const palette = png.colour.get('PLTE');
-
-  if (
-    !pixels ||
-    (palette && pixels.some((index) => index >= palette.length / 3))
-  ) {
-    return undefined;
-  }
-
+  const { png, pixels, rowBytes, bpp } = decoded;
   const file = pngFile(
     png,
     zlib.deflate(filtered(pixels, rowBytes, png.height, bpp))
