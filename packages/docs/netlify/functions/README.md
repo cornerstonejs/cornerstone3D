@@ -54,6 +54,51 @@ for file in report.json report.md pictures.zip; do
 done
 ```
 
+## Retention
+
+`debug-cleanup.mts` deletes submissions more than 90 days old. Netlify runs
+it every day at 00:00 UTC (`schedule: '@daily'`), on the published production
+deploy only: deploy previews carry it but never run it on schedule. The store
+is site-wide, so that run also takes the submissions of previews and those
+kept before the job existed. It starts with the first production deploy that
+has it, once 6.0 is on `main` and `build-docs.yml` has deployed it.
+
+- **What it deletes:** every file under an ID dated more than 90 days before
+  the UTC date of the run, with its metadata: `261219-K7QX4M`, received on
+  19 Dec 2026, goes in the run of 20 Mar 2027. It never touches a key that is
+  not `<ID>/<file>` with an ID of the function's form and a real date.
+- **Failures:** the Blobs client retries a failed request. The job then lists
+  the store again and deletes what is still there, in up to three rounds, and
+  starts no delete after 20 seconds (Netlify stops a scheduled function at
+  30). What is left goes in the next day's run.
+- **Log:** one line a run, with counts and no ID, such as
+  `debug-cleanup: removed 9 files of 4 submissions older than 90 days; kept 12 files of 5 submissions; left 0 other keys alone`.
+  It is an error line when files are still there or the store could not be
+  listed.
+
+The device check says "There’s no automatic expiry yet" until a run of the
+production deploy is seen here. To check that it ran:
+
+- **Netlify UI:** project `cornerstone-3d-docs` > Cloud compute > Functions >
+  `debug-cleanup`: a **Scheduled** badge with the next run, and a log, kept
+  for at least a day, with one `debug-cleanup:` line after each 00:00 UTC.
+  **Run now** runs it at once; on a deploy preview it runs that preview's code
+  against the same store.
+- **CLI**, the log of the last day:
+
+  ```sh
+  npx -y netlify-cli@27.5.2 logs --filter docs --source functions --function debug-cleanup --since 24h
+  ```
+
+- **The store:** `blobs:list debug-submissions --filter docs` lists no ID
+  dated more than 90 days ago.
+- **Tests**, from the repository root, run the job with a simulated clock
+  against a local Blobs server:
+
+  ```sh
+  node --test packages/docs/netlify/debug-cleanup.test.mjs
+  ```
+
 ## Tests
 
 From the repository root, with Node 24 and the workspace installed:
