@@ -1780,8 +1780,9 @@ function addPageMemoryLater(
 
 /**
  * Shows what the page decided and asks the user what they saw. `note` says
- * what could not be kept; so does what `done` gives back, and the panel
- * stays.
+ * that the result could not be kept: then there is nothing to keep an answer
+ * with, and the panel asks nothing and goes on at a tap. What `done` gives
+ * back says what else could not be kept, and the panel stays.
  */
 function showAnswerPanel(
   panel: HTMLElement,
@@ -1829,6 +1830,22 @@ function showAnswerPanel(
       pairs.appendChild(figure);
     });
     panel.appendChild(pairs);
+  }
+
+  if (note) {
+    const goOn = document.createElement('button');
+
+    goOn.textContent = 'Continue';
+    goOn.onclick = () => answered();
+    panel.append(
+      Object.assign(document.createElement('p'), {
+        textContent:
+          'As the result could not be kept, there is nothing to add your answer to.',
+      }),
+      goOn
+    );
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
   }
 
   const question = document.createElement('fieldset');
