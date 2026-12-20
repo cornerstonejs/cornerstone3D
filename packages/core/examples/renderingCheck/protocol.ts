@@ -286,6 +286,27 @@ export function getActive(
     .sort((a, b) => at(b) - at(a))[0];
 }
 
+/**
+ * Whether a scenario of a run started, or was opened, at `at` or later: a
+ * result or a mark of it from then on. A tab that goes on with its queue
+ * leaves such a test alone, as another tab ran it, runs it or opened it.
+ */
+export function startedSince(
+  runId: string,
+  scenarioId: string,
+  at: number
+): boolean {
+  return (
+    Date.parse(loadResult(runId, scenarioId)?.startedAt ?? '') >= at ||
+    marksOf(runId).some(
+      ({ mark }) =>
+        mark.scenarioId === scenarioId &&
+        typeof mark.startedAt === 'number' &&
+        mark.startedAt >= at
+    )
+  );
+}
+
 /** The mark of one attempt, as stored; any form. */
 export function getMark(
   runId: string,

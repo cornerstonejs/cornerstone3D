@@ -61,6 +61,7 @@ import {
   saveAnswer,
   saveResult,
   setActive,
+  startedSince,
   takeTurn,
 } from './protocol';
 import type { ActiveScenario } from './protocol';
@@ -73,7 +74,7 @@ import type {
   StepStats,
   UserAnswer,
 } from './types';
-import { listUrl, newAttempt, scenarioUrl } from './urls';
+import { attemptTime, listUrl, newAttempt, scenarioUrl } from './urls';
 
 const { ViewportType, OrientationAxis, BlendModes } = Enums;
 
@@ -1896,7 +1897,15 @@ async function leaveTest(
   endTurn: () => void,
   kept = true
 ): Promise<void> {
-  const { runId, attempt, queue } = params;
+  const { runId, attempt } = params;
+  // The tests of the queue that no tab started or opened since this test
+  // was opened. A tab reloaded, restored or copied after another tab went
+  // on with the queue, or after the person ran a test of it from the check
+  // page, leaves those alone, with their results and answers.
+  const since = attemptTime(attempt);
+  const queue = params.queue.filter(
+    (scenarioId) => !startedSince(runId, scenarioId, since)
+  );
   const next = queue.length ? newAttempt() : undefined;
   const opened = !next || markOpening(runId, queue[0], next);
   const own = getMark(runId, attempt);
@@ -1907,7 +1916,14 @@ async function leaveTest(
   }
 
   if (opened) {
-    await goNext(params, spec, replaceNow, next, kept);
+    await goNext(
+      { ...params, queue },
+      spec,
+      replaceNow,
+      next,
+      kept,
+      queue.length < params.queue.length
+    );
   } else {
     showEnd(
       params,
@@ -1918,13 +1934,17 @@ async function leaveTest(
   endTurn();
 }
 
-/** Opens the next scenario of the queue in this tab, or ends the run. */
+/**
+ * Opens the next scenario of the queue in this tab, or ends the run;
+ * `skipped` when tests of the queue were left out, as they ran elsewhere.
+ */
 async function goNext(
   params: RunParams,
   spec: ScenarioSpec,
   replaceNow: boolean,
   attempt: string | undefined,
-  kept: boolean
+  kept: boolean,
+  skipped: boolean
 ): Promise<void> {
   const [next, ...rest] = params.queue;
 
@@ -1954,7 +1974,11 @@ async function goNext(
 
   showEnd(
     params,
-    `That was the last test (${spec.title}). ${kept ? 'The results are on the check page.' : RESULT_NOT_KEPT}`
+    `${
+      skipped
+        ? `The tests after ${spec.title} ran in another tab meanwhile, or run there now, so this tab stops here.`
+        : `That was the last test (${spec.title}).`
+    } ${kept ? 'The results are on the check page.' : RESULT_NOT_KEPT}`
   );
 }
 

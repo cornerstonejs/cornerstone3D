@@ -22,6 +22,10 @@ export type QueueOptions = {
 export const newAttempt = () =>
   `${Date.now()}${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`;
 
+/** When an attempt was made (`newAttempt`), in ms; NaN for another form. */
+export const attemptTime = (attempt: string) =>
+  /^\d{7,}$/.test(attempt) ? Number(attempt.slice(0, -6)) : NaN;
+
 function pageUrl(params: Record<string, string>): string {
   const url = new URL(location.href);
   url.search = new URLSearchParams(params).toString();
