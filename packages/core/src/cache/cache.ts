@@ -369,6 +369,12 @@ class Cache {
     // Remove volume-image Ids from volatile cache until the requested number of bytes
     // become available
     for (const imageId of cachedImageIds) {
+      // The first loop has already removed the images that are not related
+      // to the volume
+      if (!this._imageCache.has(imageId)) {
+        continue;
+      }
+
       this.removeImageLoadObject(imageId);
 
       triggerEvent(eventTarget, Events.IMAGE_CACHE_IMAGE_REMOVED, { imageId });
