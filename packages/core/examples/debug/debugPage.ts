@@ -8,8 +8,7 @@
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
 import { isPhone } from '../renderingCheck/deviceInfo';
-import { deletePictures } from '../renderingCheck/pictures';
-import { clearRun, newRunId } from '../renderingCheck/protocol';
+import { newRunId } from '../renderingCheck/protocol';
 import { saveFile } from '../renderingCheck/report';
 import {
   BUDGET_MS,
@@ -27,12 +26,22 @@ import { counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
 import { pageErrors, restorePageErrors, setErrorCheck } from './pageErrors';
 import { picturesDownload, reportOf, submissionPictures } from './report';
+import { newRecord } from './runRecord';
 import {
-  SUBMISSION_ID,
-  newRecord,
-  restoredRecord,
-  storedRecord,
-} from './runRecord';
+  EARLIER_SHOWN,
+  RELOAD_WAIT_MS,
+  RUN_KEY,
+  adoptSubmission,
+  dismissEarlierId,
+  earlierIds,
+  holdRun,
+  isEarlierKey,
+  letRunGo,
+  loadRun,
+  releaseRun,
+  saveRun,
+  saveState,
+} from './runStore';
 import { checkDeviceName, DEVICE_NAME_REFUSED } from './shared/deviceName';
 import { FRESH_RUN, reportMarkdown } from './shared/reportFormat';
 import type { DebugReport } from './shared/reportFormat';
@@ -46,196 +55,6 @@ import type {
   RunRecord,
 } from './types';
 import { errorName, errorText, sleep, withTimeout } from './util';
-
-const RUN_KEY = 'cs3dDebug:run';
-/**
- * The submission IDs of runs this page could not restore, kept to be shown:
- * one or more IDs, a space between two.
- */
-const EARLIER_ID_KEY = 'cs3dDebug:earlierSubmission';
-/** The most earlier IDs kept: a run that is let go adds one at most. */
-const EARLIER_IDS_MAX = 20;
-const SCENE_IDS = CHECKS.filter((check) =>
-  check.id.startsWith('cs.scenario.')
-).map((check) => check.id.replace('cs.scenario.', ''));
-
-/**
- * The submission IDs of runs that were let go, once read: shown from here
- * even where the browser refuses to keep them, each until the person
- * dismisses it.
- */
-let earlierIds: string[] | undefined;
-
-/** The IDs this browser keeps, each of the form an ID has, in order. */
-function storedEarlierIds(): string[] {
-  try {
-    const text = localStorage.getItem(EARLIER_ID_KEY) ?? '';
-
-    // At most the IDs it keeps, each of 13 characters and a space, are read.
-    return [
-      ...new Set(
-        text
-          .slice(0, EARLIER_IDS_MAX * 14)
-          .split(' ')
-          .filter((id) => SUBMISSION_ID.test(id))
-      ),
-    ].slice(0, EARLIER_IDS_MAX);
-  } catch {
-    return [];
-  }
-}
-
-/** Keeps the IDs in this browser; false when the browser refuses. */
-function keepEarlierIds(ids: string[]): boolean {
-  try {
-    if (ids.length) {
-      localStorage.setItem(EARLIER_ID_KEY, ids.join(' '));
-    } else {
-      localStorage.removeItem(EARLIER_ID_KEY);
-    }
-
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Lets a run this page cannot restore go: one an older page saved, which
- * holds what this page no longer records (the user agent, the text of
- * errors), or one that is not whole. Its scenes' results and its pictures go
- * too, unless the check page's current run has the same ID: a run both pages
- * name is left as it is. Its submission ID joins the earlier ones, each
- * shown until the person dismisses it: in memory first, then in this
- * browser, tried again once the run has made room.
- */
-function forgetOlderRun(saved: {
-  runId?: unknown;
-  submission?: { id?: unknown };
-}): void {
-  const ids = earlierSubmissionIds();
-  const id = saved.submission?.id;
-
-  if (
-    typeof id === 'string' &&
-    SUBMISSION_ID.test(id) &&
-    !ids.includes(id) &&
-    ids.length < EARLIER_IDS_MAX
-  ) {
-    ids.push(id);
-  }
-
-  const kept = keepEarlierIds(ids);
-
-  // Apart from the IDs: a full storage must not keep the run.
-  try {
-    localStorage.removeItem(RUN_KEY);
-  } catch {
-    // Nothing kept, nothing to clear.
-  }
-
-  if (
-    typeof saved.runId === 'string' &&
-    saved.runId &&
-    clearRun(saved.runId, SCENE_IDS, 'device check')
-  ) {
-    void deletePictures(saved.runId);
-  }
-
-  if (!kept) {
-    keepEarlierIds(ids);
-  }
-}
-
-/** Lets one earlier ID go, when the person dismisses it; the others stay. */
-function dismissEarlierSubmission(id: string): void {
-  const ids = earlierSubmissionIds();
-  const index = ids.indexOf(id);
-
-  if (index >= 0) {
-    ids.splice(index, 1);
-  }
-
-  keepEarlierIds(ids);
-}
-
-/**
- * The submission IDs of runs that were let go and not dismissed, in the
- * order they were let go: the list itself, which the page changes.
- */
-function earlierSubmissionIds(): string[] {
-  earlierIds ??= storedEarlierIds();
-
-  return earlierIds;
-}
-
-/**
- * The run this browser keeps, when it is whole, of this revision and one the
- * page can show or go on with (`restoredRecord`): any other, an older page's,
- * one of another form or one that is not whole, is let go before the page
- * shows, resumes, copies or sends anything of it, its submission ID kept.
- * Nothing of it throws.
- */
-function loadRecord(): { record?: RunRecord; older: boolean } {
-  let saved: unknown;
-
-  try {
-    saved = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
-  } catch {
-    // Not JSON: nothing of it can be read, so nothing of it is kept.
-    clearRecord();
-    return { older: false };
-  }
-
-  if (
-    typeof saved !== 'object' ||
-    saved === null ||
-    (saved as { kind?: unknown }).kind !== 'cornerstone-debug-run'
-  ) {
-    return { older: false };
-  }
-
-  const record = restoredRecord(saved);
-
-  if (record) {
-    return { record, older: false };
-  }
-
-  const { runId, submission } = saved as {
-    runId?: unknown;
-    submission?: unknown;
-  };
-
-  forgetOlderRun({
-    runId,
-    submission:
-      typeof submission === 'object' && submission !== null
-        ? { id: (submission as { id?: unknown }).id }
-        : undefined,
-  });
-
-  return { older: true };
-}
-
-let storageWorks = true;
-
-/** Keeps what recovery needs of the run (`storedRecord`), nothing more. */
-function saveRecord(record: RunRecord): void {
-  try {
-    localStorage.setItem(RUN_KEY, JSON.stringify(storedRecord(record)));
-    storageWorks = true;
-  } catch {
-    storageWorks = false;
-  }
-}
-
-function clearRecord(): void {
-  try {
-    localStorage.removeItem(RUN_KEY);
-  } catch {
-    // Nothing kept, nothing to clear.
-  }
-}
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -396,6 +215,14 @@ type View = {
   sentId: HTMLElement;
   sentNote: HTMLElement;
 };
+
+/** What the status line says while the run's record is not kept here. */
+const SAVE_NOTES = {
+  kept: '',
+  refused: 'Storage unavailable: reloading restarts the run.',
+  displaced:
+    'Another tab started a check, so this run is no longer saved here: reloading restarts it.',
+} as const;
 
 /** The hint for a known value read back differently: on the page only. */
 const RETRY_HINT =
@@ -611,7 +438,7 @@ async function runChecks(
       current ? `Now: ${current.title}.` : '',
       `${duration(record.spentMs)} / ~${duration(budget)}.`,
       `Screen kept on: ${keeper.status}.`,
-      storageWorks ? '' : 'Storage unavailable: reloading restarts the run.',
+      SAVE_NOTES[saveState()],
     ]
       .filter(Boolean)
       .join(' ');
@@ -655,7 +482,7 @@ async function runChecks(
     if (!result) {
       record.current = { id: check.id, startedAt: new Date().toISOString() };
       record.errors = pageErrors();
-      saveRecord(record);
+      saveRun(record);
       showBanner(check);
       result = await runOne(check, record, view);
       delete record.current;
@@ -664,7 +491,7 @@ async function runChecks(
 
     record.results[check.id] = result;
     record.errors = pageErrors();
-    saveRecord(record);
+    saveRun(record);
     showResult(view, result);
     showBanner();
   }
@@ -674,7 +501,7 @@ async function runChecks(
   releaseProbeGl();
   record.finishedAt = new Date().toISOString();
   record.errors = pageErrors();
-  saveRecord(record);
+  saveRun(record);
   await keeper.stop();
 }
 
@@ -684,7 +511,7 @@ async function runChecks(
  */
 function reportOrNothing(record: RunRecord): DebugReport | undefined {
   try {
-    return reportOf(record, !storageWorks);
+    return reportOf(record, saveState() === 'refused');
   } catch {
     return undefined;
   }
@@ -750,7 +577,7 @@ export async function runDebugPage(): Promise<void> {
   const cpu = params.get('cpu') === '1';
   // A phone leaves out the checks that are not for phones (TMTV).
   const phone = isPhone();
-  const loaded = loadRecord();
+  const loaded = loadRun();
   let record = loaded.record;
 
   setCpuAsked(cpu);
@@ -1030,29 +857,48 @@ export async function runDebugPage(): Promise<void> {
   }
 
   // The submission IDs of runs let go, apart from any run of this page: each
-  // in its own line, until the person dismisses it.
+  // in its own line, until the person dismisses it. A few are shown at once
+  // and the others counted; each stays kept until dismissed.
   const earlierBox = element('div', { id: 'dbg-earlier-ids' });
+  const showEarlierIds = () => {
+    const ids = earlierIds();
+    const lines = ids.slice(0, EARLIER_SHOWN).map((id) => {
+      const line = element(
+        'p',
+        { className: 'dbg-resume dbg-earlier-id' },
+        'Your earlier submission ID: ',
+        element('strong', { className: 'dbg-id', textContent: id }),
+        ' ',
+        element('button', {
+          className: 'dbg-secondary dbg-dismiss-earlier-id',
+          textContent: 'Dismiss',
+          onclick: () => {
+            dismissEarlierId(id);
+            showEarlierIds();
+          },
+        })
+      );
 
-  for (const id of earlierSubmissionIds()) {
-    const line = element(
-      'p',
-      { className: 'dbg-resume dbg-earlier-id' },
-      'Your earlier submission ID: ',
-      element('strong', { className: 'dbg-id', textContent: id }),
-      ' ',
-      element('button', {
-        className: 'dbg-secondary dbg-dismiss-earlier-id',
-        textContent: 'Dismiss',
-        onclick: () => {
-          dismissEarlierSubmission(id);
-          line.remove();
-        },
-      })
+      line.dataset.id = id;
+
+      return line;
+    });
+
+    earlierBox.replaceChildren(
+      ...lines,
+      ...(ids.length > EARLIER_SHOWN
+        ? [
+            element('p', {
+              className: 'dbg-small',
+              id: 'dbg-earlier-more',
+              textContent: `${ids.length - EARLIER_SHOWN} more earlier submission IDs are kept in this browser. Dismiss some to see them.`,
+            }),
+          ]
+        : [])
     );
+  };
 
-    line.dataset.id = id;
-    earlierBox.append(line);
-  }
+  showEarlierIds();
 
   document
     .getElementById('content')
@@ -1090,26 +936,30 @@ export async function runDebugPage(): Promise<void> {
     }
   };
 
-  /** Lets a run go, with the results and pictures its scenarios kept. */
+  /**
+   * Lets this tab's run go, with the results and pictures its scenarios
+   * kept (`letRunGo`): another tab's run, and its record, stay, and so does
+   * a submission ID the page did not show.
+   */
   const forget = () => {
     if (record) {
       // The errors of the run before belong to its report, not to the next.
       restorePageErrors([]);
-
-      // This run's results and pictures alone, and not when the check page
-      // names a run of the same ID: the check page's stay.
-      if (clearRun(record.runId, SCENE_IDS, 'device check')) {
-        void deletePictures(record.runId);
-      }
+      letRunGo(
+        record,
+        view.sentBox.hidden ? undefined : (view.sentId.textContent ?? undefined)
+      );
     }
 
-    clearRecord();
+    releaseRun();
     record = undefined;
   };
 
   /** Starts or goes on with the run; `inTap` when a tap called it. */
   const begin = async (fresh: boolean, inTap: boolean) => {
-    if (fresh || !record) {
+    const starting = fresh || !record;
+
+    if (starting) {
       forget();
       record = newRecord(newRunId(), {
         heavy: heavy.checked,
@@ -1120,6 +970,8 @@ export async function runDebugPage(): Promise<void> {
       // What the page saw before the start stays: it may explain a failure.
       record.errors = pageErrors();
       resumeNote.hidden = true;
+      // A new run's lock is free: other tabs leave the run to this one.
+      void holdRun(record.runId);
     }
 
     setScenarioRunId(record.runId);
@@ -1132,7 +984,9 @@ export async function runDebugPage(): Promise<void> {
     stageBox.hidden = false;
     reportBox.hidden = true;
     render(record);
-    saveRecord(record);
+    // A run that starts takes the place of the record; one that goes on
+    // writes it only while it is its own.
+    saveRun(record, { start: starting });
     startPageMemoryMeasurement();
     // Before any await, so that a tap still counts when the browser asks.
     await keeper.start(inTap);
@@ -1143,15 +997,18 @@ export async function runDebugPage(): Promise<void> {
     if (!record.frameRate && !record.reloads) {
       now.textContent = 'Starting...';
       record.frameRate = { start: await sampleFrameBand() };
-      saveRecord(record);
+      saveRun(record);
     }
 
     await runChecks(record, view, keeper);
 
     if (record.frameRate && !record.reloads) {
       record.frameRate.end = await sampleFrameBand();
-      saveRecord(record);
+      saveRun(record);
     }
+
+    // The run ended: another tab may show it now.
+    releaseRun();
 
     const allPassed = showReport(record, view);
     document.body.dataset.debugCheck = 'done';
@@ -1207,6 +1064,12 @@ export async function runDebugPage(): Promise<void> {
       return;
     }
 
+    // Another tab sent this run: its ID is shown, the run not sent again.
+    if (adoptSubmission(run)) {
+      showSubmission(view, run);
+      return;
+    }
+
     // The same rules as the function's: a name that breaks them is not sent.
     const name = checkDeviceName(deviceName.value);
 
@@ -1247,7 +1110,9 @@ export async function runDebugPage(): Promise<void> {
 
     if (outcome.ok) {
       run.submission = { id: outcome.id, pictures: outcome.pictures };
-      saveRecord(run);
+      // Kept with the run, or as an earlier ID where another tab's run
+      // holds the record now.
+      saveRun(run);
       copyIdNote.textContent = '';
       deviceName.value = '';
     }
@@ -1332,6 +1197,42 @@ export async function runDebugPage(): Promise<void> {
   render(record);
   document.body.dataset.debugCheck = 'idle';
 
+  // What another tab changes: its earlier IDs and dismissals, and a
+  // submission of this run, which this page then shows rather than send
+  // the run again.
+  addEventListener('storage', (event) => {
+    if (isEarlierKey(event.key)) {
+      showEarlierIds();
+    }
+
+    if (
+      (event.key === null || event.key === RUN_KEY) &&
+      record?.finishedAt &&
+      adoptSubmission(record)
+    ) {
+      showSubmission(view, record);
+    }
+  });
+
+  // A run that has not finished is the run of the tab that runs it: while
+  // another tab holds it, this page leaves it as it is. A reload of this
+  // tab lets it go in a moment.
+  if (
+    record &&
+    !record.finishedAt &&
+    !(await holdRun(record.runId, RELOAD_WAIT_MS))
+  ) {
+    record = undefined;
+    render(undefined);
+    intro.prepend(
+      element(
+        'p',
+        { className: 'dbg-resume', id: 'dbg-other-tab' },
+        'The check is running in another tab of this browser. Go back to that tab, or start a new check here.'
+      )
+    );
+  }
+
   if (record && !record.finishedAt) {
     restorePageErrors(record.errors);
     // The page reloaded during the run: the check that ran is the cause.
@@ -1370,7 +1271,7 @@ export async function runDebugPage(): Promise<void> {
     }
 
     record.reloads++;
-    saveRecord(record);
+    saveRun(record);
     // The list shows the stopped check's result while the page waits.
     render(record);
     intro.hidden = true;

@@ -6,7 +6,7 @@
  * of the device, with how far the load got as the test's frame last marked
  * it, rather than a failure of Cornerstone.
  */
-import { getActive, setActive } from '../renderingCheck/protocol';
+import { clearActive, getActive } from '../renderingCheck/protocol';
 import {
   SERIES,
   downloadOf,
@@ -31,11 +31,17 @@ export function deviceLimitOutcome(
   const scenario = getScenario(check.id.replace('cs.scenario.', ''));
   // The mark only of this run's scene, rebuilt from its known fields.
   const mark = scenario
-    ? sceneMarkOf(getActive(), record.runId, scenario.id)
+    ? sceneMarkOf(getActive(record.runId), record.runId, scenario.id)
     : undefined;
 
+  // The mark of this run's scene alone, as it is still.
   if (mark) {
-    setActive(undefined);
+    clearActive(
+      record.runId,
+      (stored) =>
+        (stored as { scenarioId?: unknown } | null)?.scenarioId ===
+        mark.scenarioId
+    );
   }
 
   const seriesWords = !scenario

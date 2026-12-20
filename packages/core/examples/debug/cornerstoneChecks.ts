@@ -1529,7 +1529,7 @@ export function scenarioCheck(scenarioId: string) {
       await sleep(500);
       result = read();
 
-      const active = sceneMarkOf(getActive(), runId, scenario.id);
+      const active = sceneMarkOf(getActive(runId), runId, scenario.id);
 
       if (active) {
         context.progress(markWords(active));

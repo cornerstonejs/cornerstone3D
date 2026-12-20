@@ -43,8 +43,10 @@ import { storePictures } from './pictures';
 import { checkSegPlaces, loadDicomSeg } from './segCheck';
 import {
   DEVICE_CHECK_SCENE_REVISION,
+  clearActive,
   emptyResult,
   getActive,
+  isMarkOf,
   loadResult,
   post,
   saveAnswer,
@@ -477,7 +479,9 @@ export async function runScenarioPage(
 
   setTitleAndDescription(`Rendering check: ${spec.title}`, spec.proves);
 
-  const stoppedAt = stoppedStage(getActive(), runId, spec.id, attempt);
+  const stoppedAt = stoppedStage(getActive(runId), runId, spec.id, attempt);
+  // The marks of this attempt alone: another tab's run keeps its own.
+  const ownMark = isMarkOf(runId, spec.id, attempt);
 
   // The mark of this very attempt is still there: the browser reloaded the
   // tab while the test ran, which is what a tab that stopped looks like.
@@ -486,7 +490,7 @@ export async function runScenarioPage(
     stopped.status = 'stopped';
     stopped.reason = `The tab stopped during "${stoppedAt}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
     saveResult(lessToStore(stopped));
-    setActive(undefined);
+    clearActive(runId, ownMark);
     post({ type: 'result', runId, scenarioId: spec.id });
     await goNext(params, spec, true);
     return;
@@ -631,7 +635,7 @@ export async function runScenarioPage(
     saveResult(withoutThumbnails(stored));
   }
 
-  setActive(undefined);
+  clearActive(runId, ownMark);
   post({ type: 'result', runId, scenarioId: spec.id });
   document.body.dataset.renderingCheck = 'done';
   (

@@ -11,6 +11,11 @@
  *   result. A page that finds its own mark at load was reloaded in the middle
  *   of its run: the tab stopped, which is how iOS ends a tab that runs out of
  *   memory, and the mark says how far the run got.
+ *
+ * Several tabs of either page may run at once, so each writes and removes
+ * only what is its own, read again at the time it writes: a run's mark has
+ * a key of its own run, a scenario clears only the mark of its own attempt,
+ * and a page lets go only of a run it holds.
  */
 import type { DeviceInfo } from './deviceInfo';
 import type { ScenarioResult, UserAnswer } from './types';
@@ -18,7 +23,8 @@ import type { ScenarioResult, UserAnswer } from './types';
 export const CHANNEL_NAME = 'cs3d-rendering-check';
 const PREFIX = 'cs3dRenderingCheck:';
 const RUN_KEY = `${PREFIX}run`;
-const ACTIVE_KEY = `${PREFIX}active`;
+/** The mark of the scenario a run runs now: one key a run. */
+const activeKey = (runId: string) => `${PREFIX}active:${runId}`;
 const resultKey = (runId: string, scenarioId: string) =>
   `${PREFIX}result:${runId}:${scenarioId}`;
 
@@ -101,6 +107,15 @@ export function loadRun(): RunState | undefined {
 
 export function saveRun(run: RunState): boolean {
   return write(RUN_KEY, run);
+}
+
+/**
+ * Saves the run only while the stored pointer still names it: a page that
+ * learns more of its run (the device) does not take the place of a run
+ * another tab started since. False when it did not write.
+ */
+export function saveOwnRun(run: RunState): boolean {
+  return loadRun()?.runId === run.runId && saveRun(run);
 }
 
 export function loadResult(
@@ -200,26 +215,77 @@ export function clearRun(
   }
 
   scenarioIds.forEach((id) => remove(resultKey(runId, id)));
-
-  const active = getActive();
-
-  if (active?.runId === runId) {
-    remove(ACTIVE_KEY);
-  }
+  remove(activeKey(runId));
 
   return true;
 }
 
-export function getActive(): ActiveScenario | undefined {
-  return read<ActiveScenario>(ACTIVE_KEY);
+/** The mark of the scenario this run runs now, as stored; any form. */
+export function getActive(runId: string): ActiveScenario | undefined {
+  return read<ActiveScenario>(activeKey(runId));
 }
 
-export function setActive(active: ActiveScenario | undefined): void {
-  if (active) {
-    write(ACTIVE_KEY, active);
-  } else {
-    remove(ACTIVE_KEY);
+/** Writes the mark of a scenario under its own run, no other. */
+export function setActive(active: ActiveScenario): boolean {
+  return write(activeKey(active.runId), active);
+}
+
+/**
+ * Removes the mark of a run, read again now, only when `isOwn` takes it: a
+ * scenario passes the test of its own attempt, so a mark a later attempt
+ * wrote stays. Without `isOwn`, any mark of the run goes.
+ */
+export function clearActive(
+  runId: string,
+  isOwn: (mark: unknown) => boolean = () => true
+): void {
+  const key = activeKey(runId);
+  let mark: unknown;
+
+  try {
+    const text = window.localStorage.getItem(key);
+
+    if (text === null) {
+      return;
+    }
+
+    mark = JSON.parse(text);
+  } catch {
+    mark = undefined;
   }
+
+  if (isOwn(mark)) {
+    remove(key);
+  }
+}
+
+/**
+ * The test of a mark of one attempt of a scenario: of this run and
+ * scenario, with a stage this attempt wrote (`<attempt>:<stage>`).
+ */
+export function isMarkOf(
+  runId: string,
+  scenarioId: string,
+  attempt: string
+): (mark: unknown) => boolean {
+  return (mark) => {
+    const {
+      runId: run,
+      scenarioId: scenario,
+      stage,
+    } = (typeof mark === 'object' && mark !== null ? mark : {}) as {
+      runId?: unknown;
+      scenarioId?: unknown;
+      stage?: unknown;
+    };
+
+    return (
+      run === runId &&
+      scenario === scenarioId &&
+      typeof stage === 'string' &&
+      stage.startsWith(`${attempt}:`)
+    );
+  };
 }
 
 /** True for a key that this protocol writes, for the `storage` event. */

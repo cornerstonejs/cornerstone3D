@@ -604,7 +604,8 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
   }
 
   await tryRow('IndexedDB', async () => {
-    const name = `cs3dDebugProbe${Date.now()}`;
+    // A name of this probe alone: another tab's probe keeps its own.
+    const name = `cs3dDebugProbe${Date.now()}${Math.random().toString(36).slice(2, 10)}`;
     const database = await withTimeout(
       new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open(name, 1);
@@ -639,7 +640,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
     return 'ok';
   });
   await tryRow('localStorage', async () => {
-    const key = 'cs3dDebug:probe';
+    const key = `cs3dDebug:probe:${Date.now()}${Math.random().toString(36).slice(2, 10)}`;
     localStorage.setItem(key, 'x');
     const back = localStorage.getItem(key);
     localStorage.removeItem(key);

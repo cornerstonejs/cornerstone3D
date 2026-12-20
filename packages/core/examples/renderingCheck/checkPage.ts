@@ -11,9 +11,10 @@ import {
   prefersLightRun,
 } from './deviceInfo';
 import { deletePictures } from './pictures';
-import type { RunState } from './protocol';
+import type { ActiveScenario, RunState } from './protocol';
 import {
   claimedByOtherPage,
+  clearActive,
   clearRun,
   emptyResult,
   getActive,
@@ -22,9 +23,9 @@ import {
   loadResult,
   loadRun,
   newRunId,
+  saveOwnRun,
   saveResult,
   saveRun,
-  setActive,
 } from './protocol';
 import type { Report } from './report';
 import {
@@ -86,6 +87,11 @@ export async function runCheckPage(): Promise<void> {
   const light = prefersLightRun();
   let run: RunState | undefined = loadRun();
   let device: DeviceInfo | undefined = run?.device;
+  /**
+   * A run this tab held and set aside without letting it go, as `?auto=1`
+   * does: a new run that takes its place lets its pictures go.
+   */
+  let setAside: string | undefined;
 
   if (params.get('run') && run?.runId !== params.get('run')) {
     run = undefined;
@@ -319,7 +325,13 @@ export async function runCheckPage(): Promise<void> {
         picked: [],
       };
 
-      if (earlier?.runId && earlier.runId !== run.runId) {
+      // The run of its own this tab set aside, and no other: a run another
+      // tab saved may still be shown there.
+      if (
+        earlier?.runId &&
+        earlier.runId !== run.runId &&
+        earlier.runId === setAside
+      ) {
         displaced = earlier.runId;
       }
     }
@@ -338,6 +350,10 @@ export async function runCheckPage(): Promise<void> {
     // device check names too, and those of the device check, stay.
     if (saved && displaced && !claimedByOtherPage(displaced, 'check page')) {
       void deletePictures(displaced);
+    }
+
+    if (saved) {
+      setAside = undefined;
     }
 
     return run;
@@ -359,7 +375,8 @@ export async function runCheckPage(): Promise<void> {
       texture3d: !!current.options.texture3d,
     };
 
-    setActive(undefined);
+    // A mark this run left, of an attempt that stopped: no other run's.
+    clearActive(current.runId);
 
     if (!sameTab) {
       const tab = window.open(
@@ -470,7 +487,7 @@ export async function runCheckPage(): Promise<void> {
 
   /** Marks a test whose tab stopped answering while it was in front. */
   function noteSilentTab(): void {
-    const active = getActive();
+    const active = run ? getActive(run.runId) : undefined;
 
     if (
       !run ||
@@ -494,13 +511,19 @@ export async function runCheckPage(): Promise<void> {
     stopped.startedAt = new Date(active.startedAt).toISOString();
     stopped.durationMs = active.heartbeatAt - active.startedAt;
     saveResult(stopped);
-    setActive(undefined);
+    // The mark read, as it is still: a new attempt's mark stays.
+    clearActive(
+      run.runId,
+      (mark) =>
+        (mark as ActiveScenario | undefined)?.stage === active.stage &&
+        (mark as ActiveScenario | undefined)?.startedAt === active.startedAt
+    );
   }
 
   function refresh(): void {
     noteSilentTab();
 
-    const active = getActive();
+    const active = run ? getActive(run.runId) : undefined;
     const report = currentReport();
 
     SCENARIOS.forEach((scenario) => {
@@ -563,7 +586,8 @@ export async function runCheckPage(): Promise<void> {
 
   if (run && !run.device) {
     run.device = device;
-    saveRun(run);
+    // Only while the pointer names it: not over a run another tab started.
+    saveOwnRun(run);
   }
 
   refresh();
@@ -575,6 +599,8 @@ export async function runCheckPage(): Promise<void> {
       wanted.length ? wanted.includes(id) : ticks.get(id).checked
     );
 
+    // Set aside, so the new run that takes its place lets its pictures go.
+    setAside = run?.runId;
     run = undefined;
     autoOption.checked = true;
     start(ids, true);
