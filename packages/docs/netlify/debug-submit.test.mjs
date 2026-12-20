@@ -1909,6 +1909,102 @@ describe('the errors the page records', () => {
     assert.equal(errorWords(proxy), 'Error');
   });
 
+  test('take evaluated code by every script that evaluated it, and a frame whose place cannot be told as unknown', () => {
+    const foreign = 'chrome-extension://abcdefghijklmnop/content.js';
+    const own = `    at f (${BUNDLE}:2:1)`;
+    const v8Source = (...lines) =>
+      errorSource(PAGE, [
+        stackFrames({
+          stack: ['TypeError: x', ...lines].join('\n'),
+          message: 'x',
+        }),
+      ]);
+    const otherSource = (stack) => errorSource(PAGE, [stackFrames({ stack })]);
+
+    // V8: code that `eval` or `new Function` made, called by the page's
+    // own frames, is the script's that evaluated it, also nested.
+    for (const script of [foreign, 'https://cdn.example.com/lib.js']) {
+      assert.equal(
+        v8Source(
+          `    at eval (eval at <anonymous> (${script}:1:15), <anonymous>:3:8)`,
+          own
+        ),
+        'other'
+      );
+      assert.equal(
+        v8Source(
+          `    at eval (eval at g (eval at <anonymous> (${script}:1:15), <anonymous>:1:1), <anonymous>:3:8)`,
+          own
+        ),
+        'other'
+      );
+      assert.equal(v8Source(`    at async new ${script}:1:1`, own), 'other');
+    }
+
+    // The page's own evaluated code stays the page's.
+    assert.equal(
+      v8Source(
+        `    at eval (eval at f (${BUNDLE}:1:15), <anonymous>:3:8)`,
+        own
+      ),
+      'page'
+    );
+    assert.equal(v8Source(`    at async new ${BUNDLE}:1:1`), 'page');
+    // Evaluated code that names no script: its place cannot be told.
+    assert.equal(
+      v8Source(
+        '    at eval (eval at <anonymous> (<anonymous>:1:15), <anonymous>:3:8)',
+        own
+      ),
+      'unknown'
+    );
+    // The places of evaluated code count toward those the page weighs.
+    const twice = `    at eval (eval at ${BUNDLE} (${BUNDLE}:1:1), <anonymous>:1:1)`;
+
+    assert.equal(v8Source(...Array(60).fill(twice)), 'page');
+    assert.equal(v8Source(...Array(61).fill(twice)), 'unknown');
+
+    // JavaScriptCore and Gecko: a name may hold an `@`, and so may an
+    // address; with an address after more than one `@`, the name and the
+    // place cannot be told apart.
+    assert.equal(
+      otherSource(`team@addon@${foreign}:1:2\nf@${BUNDLE}:2:1`),
+      'other'
+    );
+    assert.equal(otherSource(`f@${PAGE}/node_modules/@scope/x.js:1:2`), 'page');
+    assert.equal(otherSource(`a@b:c@${BUNDLE}:1:2`), 'unknown');
+    assert.equal(otherSource(`forEach@[native code]\nf@${BUNDLE}:2:1`), 'page');
+    // JavaScriptCore names no script for code that `eval` or `new Function`
+    // made: its place cannot be told, whoever called it.
+    for (const line of ['anonymous@', 'eval code@', 'evaluated@', '@']) {
+      assert.equal(otherSource(`${line}\nf@${BUNDLE}:2:1`), 'unknown', line);
+    }
+    // Gecko's evaluated code names the script that evaluated it first.
+    assert.equal(
+      otherSource(`f@${foreign} line 1 > eval:3:8\ng@${BUNDLE}:2:1`),
+      'other'
+    );
+    assert.equal(otherSource(`f@${BUNDLE} line 1 > Function:3:8`), 'page');
+
+    // A stack that is there but not text is unreadable, whatever the file;
+    // no stack at all lets the file decide.
+    for (const stack of [[], {}, 7, null, new String(own)]) {
+      assert.equal(stackFrames({ stack, message: 'x' }), UNREADABLE_STACK);
+      assert.equal(
+        errorSource(PAGE, [BUNDLE, stackFrames({ stack, message: 'x' })]),
+        'unknown'
+      );
+    }
+
+    assert.equal(
+      errorSource(PAGE, [
+        BUNDLE,
+        stackFrames({ stack: undefined, message: 'x' }),
+      ]),
+      'page'
+    );
+  });
+
   test('attribute an error to the page only for a whole stack with a frame of the page and no other’s (seeded)', () => {
     // Stacks of known frames: the page's, another's, no one's (WebAssembly,
     // the browser's code), in V8's and WebKit's forms, of every length up
@@ -2027,7 +2123,6 @@ describe('the errors the page records', () => {
       'forEach@[native code]',
       '    at Array.forEach (<anonymous>)',
       '    at new Promise (<anonymous>)',
-      `    at eval (eval at f (${BUNDLE}:1:1), <anonymous>:1:1)`,
     ]) {
       assert.equal(errorSource(PAGE, [line]), 'unknown', line);
       assert.equal(
@@ -2036,6 +2131,14 @@ describe('the errors the page records', () => {
         line
       );
     }
+
+    // Evaluated code is the code of the script that evaluated it.
+    assert.equal(
+      errorSource(PAGE, [
+        `    at eval (eval at f (${BUNDLE}:1:1), <anonymous>:1:1)`,
+      ]),
+      'page'
+    );
   });
 
   test('read a stack only when it is text, and an error’s words only when they are', () => {
@@ -2048,7 +2151,8 @@ describe('the errors the page records', () => {
       message: 'x',
     };
 
-    assert.equal(stackFrames(trap), '');
+    // A stack that is not text is not read: it could hold another's frames.
+    assert.equal(stackFrames(trap), UNREADABLE_STACK);
     assert.equal(stackFrames(undefined), '');
     assert.equal(stackFrames('a string'), '');
     assert.equal(read, 1);

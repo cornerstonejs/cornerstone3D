@@ -686,8 +686,9 @@ const HEADER_MAX = 63;
 /**
  * What `stackFrames` gives for a stack the page cannot read whole: one
  * longer than a header and the frames it reads, one whose message is too
- * long to take off, or one whose reading throws. Unlike '' (no stack), it
- * makes the error's source unknown, whatever else says where it is from.
+ * long to take off, one that is there but not text, or one whose reading
+ * throws. Unlike '' (no stack), it makes the error's source unknown,
+ * whatever else says where it is from.
  */
 export const UNREADABLE_STACK: unique symbol = Symbol('unreadable stack');
 
@@ -698,8 +699,8 @@ export const UNREADABLE_STACK: unique symbol = Symbol('unreadable stack');
  * threw. The lengths are checked before any search: a stack longer than a
  * header, its message and the frames the page reads is `UNREADABLE_STACK`
  * unread, as is one whose message is too long to take off or whose frames
- * are longer than the page reads. A value with no stack text gives '', as
- * does a stack of no frame.
+ * are longer than the page reads, and a stack that is there but not text.
+ * A value with no stack gives '', as does a stack of no frame.
  */
 export function stackFrames(error: unknown): string | typeof UNREADABLE_STACK {
   let stack: unknown;
@@ -714,8 +715,13 @@ export function stackFrames(error: unknown): string | typeof UNREADABLE_STACK {
     return UNREADABLE_STACK;
   }
 
-  if (typeof stack !== 'string') {
+  if (stack === undefined) {
     return '';
+  }
+
+  // A stack of another type could hold another's frames.
+  if (typeof stack !== 'string') {
+    return UNREADABLE_STACK;
   }
 
   const text = typeof message === 'string' ? message : '';
@@ -786,21 +792,56 @@ export const uncaughtMessage = (message: unknown) =>
 
 /** An address with a scheme, as a file name or a frame of no function gives it. */
 const ADDRESS = /^[a-z][a-z\d+.-]{0,30}:\S*$/i;
+/** The scheme that starts an address. */
+const SCHEME = /^[a-z][a-z\d+.-]{0,30}:/i;
+/** An address within a V8 place of evaluated code. */
+const EVALUATED_ADDRESS = /(?:^|[\s(])([a-z][a-z\d+.-]{0,30}:[^\s(),]+)/gi;
 
 /**
- * Where the code of a line of a stack is, as the line itself says it: V8's
- * `at name (where)` or `at where`, a bare address, or JavaScriptCore's and
- * Gecko's `name@where`. Undefined for a line of no frame: no part of a
+ * What `frameLocations` gives for a frame whose place cannot be told: the
+ * error's source is then unknown.
+ */
+const AMBIGUOUS: unique symbol = Symbol('ambiguous frame');
+
+/**
+ * The places of a V8 place of code: an evaluated one (`eval at f (where),
+ * <anonymous>:1:2`, of `eval` or of `new Function`, nested or not) gives
+ * every address it names, the script that evaluated the code and any that
+ * evaluated that one; with none, its place cannot be told. Any other is one
+ * place, as it is.
+ */
+function placesOfV8(where: string): string[] | typeof AMBIGUOUS {
+  if (!where.startsWith('eval at ')) {
+    return [where];
+  }
+
+  const addresses = [...where.matchAll(EVALUATED_ADDRESS)].map(
+    (match) => match[1]
+  );
+
+  return addresses.length ? addresses : AMBIGUOUS;
+}
+
+/**
+ * The places of the code of a line of a stack, as the line itself says
+ * them: V8's `at name (where)` or `at where`, a bare address, or
+ * JavaScriptCore's and Gecko's `name@where`. A name may hold an `@` too:
+ * the place follows the one `@` before an address, or else the last; with
+ * an address after more than one, name and place cannot be told apart
+ * (`AMBIGUOUS`). So it is with a place of evaluated code that names no
+ * script: a V8 one that names no address, and an empty one, which
+ * JavaScriptCore gives code that `eval` or `new Function` made (`eval
+ * code@`, `anonymous@`). Undefined for a line of no frame: no part of a
  * line that is not a frame, such as a message, is read as a place.
  */
-function frameLocation(line: string): string | undefined {
+function frameLocations(line: string): string[] | typeof AMBIGUOUS | undefined {
   const v8 = /^\s*at (.+)$/.exec(line);
 
   if (v8) {
     const inner = v8[1];
 
     if (!inner.endsWith(')')) {
-      return inner.replace(/^(?:async |new )/, '');
+      return placesOfV8(inner.replace(/^(?:async )?(?:new )?/, ''));
     }
 
     // The bracket that opens the last one: `f (where)`, `eval (eval at f (where), …)`.
@@ -810,7 +851,7 @@ function frameLocation(line: string): string | undefined {
       if (inner[i] === ')') {
         depth++;
       } else if (inner[i] === '(' && --depth === 0) {
-        return inner.slice(i + 1, -1);
+        return placesOfV8(inner.slice(i + 1, -1));
       }
     }
 
@@ -820,12 +861,30 @@ function frameLocation(line: string): string | undefined {
   const trimmed = line.trim();
 
   if (ADDRESS.test(trimmed)) {
-    return trimmed;
+    return [trimmed];
   }
 
-  const at = trimmed.indexOf('@');
+  const starts: number[] = [];
 
-  return at >= 0 ? trimmed.slice(at + 1) : undefined;
+  for (
+    let at = trimmed.indexOf('@');
+    at >= 0;
+    at = trimmed.indexOf('@', at + 1)
+  ) {
+    starts.push(at + 1);
+  }
+
+  if (!starts.length) {
+    return undefined;
+  }
+
+  const addresses = starts.filter((start) => SCHEME.test(trimmed.slice(start)));
+  const place =
+    addresses.length > 1
+      ? ''
+      : trimmed.slice(addresses[0] ?? starts[starts.length - 1]);
+
+  return place ? [place] : AMBIGUOUS;
 }
 
 /**
@@ -855,8 +914,9 @@ function placeOf(origin: string, location: string): 'own' | 'other' | 'none' {
  * when one is the page's own (`origin`) and none another's, and `unknown`
  * otherwise. A WebAssembly frame, or the browser's own code, says nothing
  * of whose code ran: an error that names no script of the page's is
- * `unknown`, as is a text that holds a line of no frame or more frames than
- * the page weighs, and any error with a stack the page could not read
+ * `unknown`, as is a text that holds a line of no frame, a frame whose
+ * place cannot be told (`frameLocations`) or more places than the page
+ * weighs, and any error with a stack the page could not read
  * (`UNREADABLE_STACK`), whatever its file name says. The page records an
  * error only when it comes from the page. `skip` leaves out the first
  * frames, those of the page's own hook that made the stack, so a call is
@@ -888,13 +948,17 @@ export function errorSource(
         continue;
       }
 
-      const location = frameLocation(line);
+      const locations = frameLocations(line);
 
-      if (location === undefined || places.length >= FRAMES_MAX) {
+      if (
+        locations === undefined ||
+        locations === AMBIGUOUS ||
+        places.length + locations.length > FRAMES_MAX
+      ) {
         return 'unknown';
       }
 
-      places.push(placeOf(origin, location));
+      places.push(...locations.map((location) => placeOf(origin, location)));
     }
   }
 
