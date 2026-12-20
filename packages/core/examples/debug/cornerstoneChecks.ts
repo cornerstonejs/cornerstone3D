@@ -1438,10 +1438,12 @@ export function markWords(mark: ActiveScenario): string {
 }
 
 /**
- * The window in which CI runs the check page's tests. A layout of several
- * rows (TMTV) runs in a frame of this size, shown scaled down: in the
- * panel's frame its panes are too small for the picture check of a
- * whole-body CT, whose verdicts then change with a few pixels of width.
+ * The window in which CI runs the check page's tests. Every scene runs in a
+ * frame of this size, shown scaled down, so its panes have the same size on
+ * every device. In a phone's panel the panes of a whole-body series are too
+ * small for the picture check: there a sagittal pane's verdict changed with
+ * one pixel of width (0.896 to 0.99 against the 0.9 rule), while at this
+ * size every pane scores 0.999.
  */
 const TAB_WIDTH = 1280;
 const TAB_HEIGHT = 800;
@@ -1584,11 +1586,7 @@ export function scenarioCheck(scenarioId: string) {
       texture3d: false,
       returnToList: false,
     });
-    if (scenario.rows > 1) {
-      showInTabSize(frame, context.stage);
-    } else {
-      context.stage.replaceChildren(frame);
-    }
+    showInTabSize(frame, context.stage);
 
     // The page takes error codes from this frame alone while it runs.
     setReportingFrame(frame);
