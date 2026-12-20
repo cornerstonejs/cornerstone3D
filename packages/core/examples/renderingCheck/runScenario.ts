@@ -537,7 +537,11 @@ export async function runScenarioPage(
   const mine = tabAttempt() === attempt;
 
   // Without locks, a copy of this tab (the same address) is told from a
-  // reload by the mark: a live test still writes it every second.
+  // reload by the mark: a live test still writes it every second. The mark
+  // is taken for this tab's own, which the browser reloaded, only once it
+  // is no longer fresh with no write meanwhile: until then every list takes
+  // its test for live too, and a test whose timers the browser slowed or
+  // paused a moment writes it again.
   if (
     !turn &&
     !params.forDeviceCheck &&
@@ -547,8 +551,14 @@ export async function runScenarioPage(
   ) {
     const heartbeat = own.heartbeatAt;
 
-    await sleep(2500);
-    own = getMark(runId, attempt);
+    say(
+      'Checking whether this test still runs in another tab of this browser...'
+    );
+
+    while (own?.heartbeatAt === heartbeat && isFresh(own)) {
+      await sleep(500);
+      own = getMark(runId, attempt);
+    }
 
     if (own?.heartbeatAt !== heartbeat) {
       say('This test is running in another tab of this browser.');
