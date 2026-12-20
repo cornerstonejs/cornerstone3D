@@ -52,7 +52,7 @@ const ID_PREFIX = 'cs3dDebug:earlierId:';
 /** The earlier IDs the page shows at once; the others are counted. */
 export const EARLIER_SHOWN = 20;
 /** How long a page waits for the page's lock that a reload let go. */
-export const RELOAD_WAIT_MS = 2000;
+const RELOAD_WAIT_MS = 2000;
 /** The lock of the page that acts, held for as long as that page is open. */
 const PAGE_LOCK = 'cs3dDebug:page';
 

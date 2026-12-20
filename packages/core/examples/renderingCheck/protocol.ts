@@ -207,7 +207,7 @@ const deviceCheckKeys = (runId: string) => [
 ];
 
 /** The page that keeps a run: this check page, or the device check. */
-export type RunOwner = 'check page' | 'device check';
+type RunOwner = 'check page' | 'device check';
 
 /**
  * Whether the other page keeps a run of this ID: the check page's current
@@ -215,7 +215,7 @@ export type RunOwner = 'check page' | 'device check';
  * stored results and pictures by run ID, so a run that both name belongs to
  * neither alone: neither page lets its results or pictures go.
  */
-export function claimedByOtherPage(runId: string, owner: RunOwner): boolean {
+function claimedByOtherPage(runId: string, owner: RunOwner): boolean {
   if (owner === 'device check') {
     return loadRun()?.runId === runId;
   }
@@ -316,7 +316,7 @@ export function removeMarksOf(runId: string, scenarioId: string): void {
 }
 
 /** A mark written this recently may be of an attempt that still runs. */
-export const FRESH_MS = 10000;
+const FRESH_MS = 10000;
 
 /** Whether a mark was written in the last seconds: its test may still run. */
 export const isFresh = (mark: ActiveScenario) =>
