@@ -81,7 +81,8 @@ class ETDRSGridTool extends AnnotationTool {
         shadow: true,
         preventHandleOutsideImage: false,
         degrees: [45, 135, 225, 315],
-        diameters: [10, 30, 60],
+        // The ETDRS ring diameters, in mm
+        diameters: [1, 3, 6],
       },
     }
   ) {

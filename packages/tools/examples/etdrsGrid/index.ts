@@ -100,7 +100,9 @@ async function run() {
   toolGroup.addTool(WindowLevelTool.toolName);
   toolGroup.addTool(PanTool.toolName);
   toolGroup.addTool(ZoomTool.toolName);
-  toolGroup.addTool(ETDRSGridTool.toolName);
+  // The default 1, 3 and 6 mm rings are only a few pixels wide on this CT
+  // series, so the example draws them ten times larger.
+  toolGroup.addTool(ETDRSGridTool.toolName, { diameters: [10, 30, 60] });
 
   // Set the initial state of the tools, here all tools are active and bound to
   // Different mouse inputs
