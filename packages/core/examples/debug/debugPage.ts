@@ -906,6 +906,9 @@ export async function runDebugPage(): Promise<void> {
   // until the person dismisses it. A few are shown at once and the others
   // counted; each stays kept until dismissed.
   const earlierBox = element('div', { id: 'dbg-earlier-ids' });
+  // Why the page shows another run than this tab had, or none: above the
+  // run shown, until the tab starts a run, goes on with one or lets it go.
+  const notes = element('div', { id: 'dbg-notes' });
   const showEarlierIds = () => {
     // The ID of this page's own run is shown with the run, not here.
     const ids = earlierIds().filter(({ id }) => id !== record?.submission?.id);
@@ -960,6 +963,7 @@ export async function runDebugPage(): Promise<void> {
         'div',
         { className: 'dbg-page' },
         earlierBox,
+        notes,
         intro,
         resumeNote,
         banner,
@@ -1036,9 +1040,9 @@ export async function runDebugPage(): Promise<void> {
     // Before any await, so that a tap still counts when the browser asks.
     const screenKept = keeper.start(inTap);
 
-    if (starting) {
-      startRun(run);
-    }
+    // This tab runs this run from now on: what it had before is said no more.
+    startRun(run, starting);
+    notes.replaceChildren();
 
     saveRun(run);
     startPageMemoryMeasurement();
@@ -1076,6 +1080,7 @@ export async function runDebugPage(): Promise<void> {
   };
   again.onclick = () => {
     forget();
+    notes.replaceChildren();
     deviceName.value = '';
     deviceNameNote.hidden = true;
     render(undefined);
@@ -1273,28 +1278,29 @@ export async function runDebugPage(): Promise<void> {
 
   // A saved run this page does not show or go on with: one of an earlier
   // version, cleared or kept only as its submission ID's one copy, or one
-  // of this version that is not whole.
-  const olderNote = element(
-    'p',
-    { className: 'dbg-resume', id: 'dbg-older-run' },
-    [
-      settled.older &&
-        'The run saved by an earlier version of this page was cleared.',
-      settled.olderKept &&
-        'A run saved by an earlier version of this page cannot be shown; its submission ID is listed here.',
-      settled.damaged &&
-        'The saved run could not be restored, so it was cleared.',
-      'Run the check again to see a report.',
-    ]
-      .filter(Boolean)
-      .join(' ')
-  );
-
+  // of this version that is not whole. Each note on its own.
   if (settled.older || settled.olderKept || settled.damaged) {
-    intro.prepend(olderNote);
-  } else if (settled.tabRunGone) {
-    // Said before the page shows another run, or none.
-    banner.before(
+    notes.append(
+      element('p', {
+        className: 'dbg-resume',
+        id: 'dbg-older-run',
+        textContent: [
+          settled.older &&
+            'The run saved by an earlier version of this page was cleared.',
+          settled.olderKept &&
+            'A run saved by an earlier version of this page cannot be shown; its submission ID is listed here.',
+          settled.damaged &&
+            'The saved run could not be restored, so it was cleared.',
+          !record && 'Run the check again to see a report.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      })
+    );
+  }
+
+  if (settled.tabRunGone) {
+    notes.append(
       element('p', {
         className: 'dbg-resume',
         id: 'dbg-tab-run-gone',

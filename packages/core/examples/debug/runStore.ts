@@ -16,7 +16,8 @@
  *   says so.
  * - Each tab names the run it ran or showed in its own `sessionStorage`
  *   (`cs3dDebug:tabRun`): a page whose tab named a run the browser keeps no
- *   more says so before it shows another.
+ *   more says so before it shows another, at each load, until the tab
+ *   starts a run, goes on with one or lets one go.
  * - A submission ID has a key of its own (`cs3dDebug:earlierId:<ID>`) from
  *   the moment its run is sent: the page shows the IDs of runs other than
  *   its own until the person dismisses each, which removes its key for good.
@@ -529,7 +530,12 @@ export async function openRun(): Promise<Opened> {
     const named = tabRun();
 
     opened.tabRunGone = named !== undefined && named !== record?.runId;
-    nameTabRun(record?.runId);
+
+    // A tab whose run is gone keeps naming it, so that each load of the tab
+    // says so, until the tab starts a run, goes on with one or lets it go.
+    if (!opened.tabRunGone) {
+      nameTabRun(record?.runId);
+    }
   } catch {
     // What could not be read is left as it is.
   }
@@ -538,13 +544,17 @@ export async function openRun(): Promise<Opened> {
 }
 
 /**
- * A new run of this page, once the run before it was let go: this tab
- * names it, and its record is kept until a write of it is refused.
+ * The run this page runs from now on: a new one (`fresh`), once the run
+ * before it was let go, or the one it goes on with. This tab names it, and
+ * a new one is kept until a write of it is refused.
  */
-export function startRun(record: RunRecord): void {
+export function startRun(record: RunRecord, fresh: boolean): void {
   if (keeps) {
-    kept = record.runId;
-    refused = false;
+    if (fresh) {
+      kept = record.runId;
+      refused = false;
+    }
+
     nameTabRun(record.runId);
   }
 }
@@ -581,9 +591,8 @@ export function saveRun(record: RunRecord): boolean {
 export async function letRunGo(record: RunRecord): Promise<void> {
   const { runId } = record;
 
-  if (tabRun() === runId) {
-    nameTabRun(undefined);
-  }
+  // The person lets the run go: this tab names none, nor one gone before.
+  nameTabRun(undefined);
 
   if (kept === runId) {
     removeItem(RUN_KEY);
