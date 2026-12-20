@@ -5,7 +5,7 @@
  */
 import type { Gl } from './gl';
 import { createGl, probeGl, releaseGl } from './gl';
-import { withoutDeviceIds } from './shared/reportFormat';
+import { glslWords, gpuLine, webglVersionWords } from './shared/reportFormat';
 import type { CheckOutcome, Row } from './types';
 import { errorText, yesNo } from './util';
 
@@ -101,15 +101,18 @@ export async function checkWebGlContexts(): Promise<CheckOutcome> {
 
   const { gl } = probe;
   const names = gpuNames(gl);
-  // The GPU that draws, named once: the unmasked name where the browser
-  // gives it, else the name it gives in its place, without numeric IDs.
-  const named = names.unmaskedRenderer ?? names.renderer;
-  const renderer = named === undefined ? undefined : withoutDeviceIds(named);
   const software = SOFTWARE_RENDERER.test(
     `${names.unmasked ?? ''} ${names.renderer ?? ''}`
   );
-  const version = String(gl.getParameter(gl.VERSION));
-  const glsl = String(gl.getParameter(gl.SHADING_LANGUAGE_VERSION));
+  // The GPU that draws, named once and in one line: the unmasked name where
+  // the browser gives it, else the name it gives in its place, as a model of
+  // a known family, else its vendor (`gpuLine`). The browser's string is not
+  // kept, nor numeric device IDs.
+  const named = names.unmaskedRenderer ?? names.renderer;
+  const renderer =
+    named === undefined ? undefined : gpuLine(String(named), software);
+  const version = webglVersionWords(String(gl.getParameter(gl.VERSION)));
+  const glsl = glslWords(String(gl.getParameter(gl.SHADING_LANGUAGE_VERSION)));
 
   rows.push(
     { name: 'WebGL2', ok: true, value: version },

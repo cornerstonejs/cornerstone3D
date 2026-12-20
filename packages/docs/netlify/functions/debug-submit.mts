@@ -1,8 +1,9 @@
 /**
  * Takes one finished run of the device check at /debug and keeps it for the
  * Cornerstone team. The page sends its report in the format both share
- * (packages/core/examples/debug/shared/reportFormat.ts), version 2. This
- * function checks every field of it against that format and keeps:
+ * (packages/core/examples/debug/shared/reportFormat.ts), version 3: every
+ * text of it in a form its check writes, of fixed words and typed values.
+ * This function checks every field of it against that format and keeps:
  *
  * - the report it accepted, with what it adds under `received`;
  * - the Markdown of that report, which it builds itself, with the submission
@@ -12,7 +13,8 @@
  * - a device name the person may type, checked against the page's rules
  *   again (packages/core/examples/debug/shared/deviceName.ts).
  *
- * A report of another version is refused before anything is stored. Each
+ * A report of another version, or a form with a part of another name or a
+ * part twice, is refused before anything is stored. Each
  * submission gets an ID such as `261219-K7QX4M` (the UTC date and six random
  * characters), which the page shows so the person can name it in an issue.
  * Nothing reads submissions back over the web: the team finds them in the
@@ -34,16 +36,22 @@ import {
   PNG_SIGNATURE,
   REFRESH_MESSAGE,
   ReportRefused,
+  SCENE_PREFIX,
   cleanReport,
   counts,
   isPicturePath,
   reportMarkdown,
+  sceneCatalogOf,
   scenesThatRan,
 } from '../../../core/examples/debug/shared/reportFormat.ts';
 import type {
   DebugReport,
   PictureSet,
 } from '../../../core/examples/debug/shared/reportFormat.ts';
+import {
+  ALL_SCENARIOS,
+  SERIES,
+} from '../../../core/examples/renderingCheck/scenarios.ts';
 import {
   FIXED_ZIP_DATE,
   crc32,
@@ -68,6 +76,38 @@ const ALLOWED_ORIGINS = [
 ];
 /** What a report that breaks the format gets; the log says what broke. */
 const NOT_TAKEN = 'the report holds a value the server does not take';
+/** The scenes of the rendering check, which the report's words name. */
+const SCENES = sceneCatalogOf(ALL_SCENARIOS, SERIES);
+/** The parts of the form, each at most once: report and set always. */
+const PARTS: Record<string, { file: boolean; required: boolean }> = {
+  report: { file: true, required: true },
+  pictureSet: { file: false, required: true },
+  deviceName: { file: false, required: false },
+  pictures: { file: true, required: false },
+};
+const NOT_PASSED = new Set(['failed', 'warning', 'limit']);
+
+/**
+ * Whether the picture set agrees with the report: no scene ran exactly for
+ * `none:no-scenes`, and only the scenes that did not pass are sent when some
+ * passed and some did not.
+ */
+function setAgrees(report: DebugReport, set: PictureSet): boolean {
+  const ran = Object.entries(report.results).filter(
+    ([id, result]) => id.startsWith(SCENE_PREFIX) && result.status !== 'skipped'
+  );
+  const notPassed = ran.filter(([, result]) => NOT_PASSED.has(result.status));
+
+  if (set === 'none:no-scenes') {
+    return !ran.length;
+  }
+
+  if (set === 'not-passed') {
+    return notPassed.length > 0 && notPassed.length < ran.length;
+  }
+
+  return ran.length > 0;
+}
 
 export const config = {
   path: '/api/debug-submit',
@@ -254,11 +294,26 @@ export default async function debugSubmit(
     return refuse(400, 'not a form');
   }
 
-  // An older page sends a run record and its Markdown: refused, unread.
+  // Only the parts this page sends, each once: an older page sent a run
+  // record and its Markdown, which are refused unread.
+  const names = [...form.keys()];
+
+  if (
+    names.some((name) => !Object.hasOwn(PARTS, name)) ||
+    new Set(names).size !== names.length ||
+    Object.entries(PARTS).some(
+      ([name, part]) =>
+        (part.required && !form.has(name)) ||
+        (form.has(name) && (typeof form.get(name) === 'string') === part.file)
+    )
+  ) {
+    return refuse(400, REFRESH_MESSAGE, 'not the parts of a version 3 form');
+  }
+
   const text = await textOf(form.get('report'));
 
-  if (typeof text !== 'string' || form.has('record')) {
-    return refuse(400, REFRESH_MESSAGE, 'not a report of version 2');
+  if (typeof text !== 'string') {
+    return refuse(400, REFRESH_MESSAGE, 'not a report of version 3');
   }
 
   if (new TextEncoder().encode(text).length > MAX_REPORT_BYTES) {
@@ -268,13 +323,13 @@ export default async function debugSubmit(
   let report: DebugReport;
 
   try {
-    report = cleanReport(JSON.parse(text), 'strict');
+    report = cleanReport(JSON.parse(text), 'strict', SCENES);
   } catch (error) {
     // The reasons are fixed words; a value of the report is never logged.
     const reason = error instanceof ReportRefused ? error.message : 'not JSON';
 
     return reason === REFRESH_MESSAGE || reason === 'not JSON'
-      ? refuse(400, REFRESH_MESSAGE, `not a report of version 2 (${reason})`)
+      ? refuse(400, REFRESH_MESSAGE, `not a report of version 3 (${reason})`)
       : refuse(400, NOT_TAKEN, reason);
   }
 
@@ -296,6 +351,10 @@ export default async function debugSubmit(
 
   if (!Object.hasOwn(PICTURE_SETS, pictureSet)) {
     return refuse(400, 'unknown picture set');
+  }
+
+  if (!setAgrees(report, pictureSet as PictureSet)) {
+    return refuse(400, 'pictures do not match their set');
   }
 
   const picturesField = form.get('pictures');

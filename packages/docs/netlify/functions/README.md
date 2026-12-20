@@ -7,13 +7,19 @@ folder with `--functions`, previews included.
 ## What one submission holds
 
 The page sends the report of a run in the format that the page and the
-function share, version 2
-(`packages/core/examples/debug/shared/reportFormat.ts`). The function checks
-every field against it and refuses a report of another version before it
-stores anything, with "Refresh the page and run the check again." Each
-submission gets an ID such as `261219-K7QX4M` (the UTC date and six random
-characters) and up to three files in the site-wide Netlify Blobs store
-`debug-submissions`:
+function share, version 3
+(`packages/core/examples/debug/shared/reportFormat.ts`). Every text of a
+report is one the page writes: for each check, the format gives the labels
+of its rows and the exact form of each value, summary, warning and line of
+evidence, of fixed words and typed values (numbers, GL names, error names,
+the names of formats, panes and checks). The function checks every field
+against it, and the run as a whole (every check of the run has a result,
+skips, reloads and device limits agree with the options), and refuses a
+report of another version, or a form with a part of another name or a part
+twice, before it stores anything, with "Refresh the page and run the check
+again." Each submission gets an ID such as `261219-K7QX4M` (the UTC date and
+six random characters) and up to three files in the site-wide Netlify Blobs
+store `debug-submissions`:
 
 - `<ID>/report.json`: the report the function accepted, with `received`
   added by the function: the ID, the UTC day, the device name the person typed

@@ -13,7 +13,7 @@
  */
 
 export const REPORT_KIND = 'cornerstone-device-check';
-export const REPORT_VERSION = 2;
+export const REPORT_VERSION = 3;
 /** What the function answers to a report of another version. */
 export const REFRESH_MESSAGE = 'Refresh the page and run the check again.';
 /** The address of the page in a report: never the address the browser had. */
@@ -180,7 +180,6 @@ export const CATALOG: CatalogEntry[] = [
   },
 ];
 
-const CATALOG_IDS = new Set(CATALOG.map((entry) => entry.id));
 /** The prefix of the checks that run a scene of the rendering check. */
 export const SCENE_PREFIX = 'cs.scenario.';
 
@@ -579,7 +578,7 @@ export function errorSource(
  * error is kept: a driver's log, an image's ID or another error's message
  * are replaced by the error's name.
  */
-const CHECK_ERROR_WORDS: RegExp[] = (() => {
+const CHECK_ERROR_SOURCES: string[] = (() => {
   const escape = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
   const waits = [
     'the call',
@@ -623,8 +622,11 @@ const CHECK_ERROR_WORDS: RegExp[] = (() => {
     'not a synthetic image',
     'The SEG answer holds no multipart header\\.',
     'The SEG did not download \\(HTTP \\d{1,3}\\)\\.',
-  ].map((source) => new RegExp(`^(?:${source})$`));
+  ];
 })();
+const CHECK_ERROR_WORDS = CHECK_ERROR_SOURCES.map(
+  (source) => new RegExp(`^(?:${source})$`)
+);
 
 /** True for the words of a `CheckError` that a report may keep. */
 export function isCheckErrorWords(text: unknown): boolean {
@@ -674,67 +676,399 @@ export function errorWords(error: unknown): string {
 }
 
 // ---------------------------------------------------------------------------
-// Values a report may hold
+// The transfer syntaxes of the decode checks, which name their rows
+
+/** A transfer syntax of the decode checks, with its test image. */
+export type DecodeSyntax = {
+  uid: string;
+  name: string;
+  /** A name of a few letters for a summary. */
+  short?: string;
+  /** The file in the test images; the CT image of 512 x 512. */
+  file: string;
+  lossless: boolean;
+  kilobytes: number;
+};
+
+const syntaxFile = (name: string, uid: string) =>
+  `CTImage.dcm_${name}_${uid}.dcm`;
+
+/** The uncompressed reference, which the others are compared with. */
+export const REFERENCE_SYNTAX: DecodeSyntax = {
+  uid: '1.2.840.10008.1.2.1',
+  name: 'Explicit VR Little Endian',
+  file: syntaxFile('LittleEndianExplicitTransferSyntax', '1.2.840.10008.1.2.1'),
+  lossless: true,
+  kilobytes: 531,
+};
+
+/** The syntaxes in groups, one check each, from common to rare. */
+export const SYNTAX_GROUPS: Record<string, DecodeSyntax[]> = {
+  jpeg: [
+    {
+      uid: '1.2.840.10008.1.2.4.50',
+      name: 'JPEG Baseline (8-bit)',
+      short: 'JPEG baseline',
+      file: syntaxFile('JPEGProcess1TransferSyntax', '1.2.840.10008.1.2.4.50'),
+      lossless: false,
+      kilobytes: 70,
+    },
+    {
+      uid: '1.2.840.10008.1.2.4.51',
+      name: 'JPEG Extended (12-bit)',
+      file: syntaxFile(
+        'JPEGProcess2_4TransferSyntax',
+        '1.2.840.10008.1.2.4.51'
+      ),
+      lossless: false,
+      kilobytes: 84,
+    },
+    {
+      uid: '1.2.840.10008.1.2.4.70',
+      name: 'JPEG Lossless, first-order prediction',
+      short: 'JPEG lossless',
+      file: syntaxFile(
+        'JPEGProcess14SV1TransferSyntax',
+        '1.2.840.10008.1.2.4.70'
+      ),
+      lossless: true,
+      kilobytes: 199,
+    },
+    {
+      uid: '1.2.840.10008.1.2.4.57',
+      name: 'JPEG Lossless',
+      file: syntaxFile('JPEGProcess14TransferSyntax', '1.2.840.10008.1.2.4.57'),
+      lossless: true,
+      kilobytes: 207,
+    },
+  ],
+  jpegls: [
+    {
+      uid: '1.2.840.10008.1.2.4.80',
+      name: 'JPEG-LS Lossless',
+      short: 'JPEG-LS',
+      file: syntaxFile(
+        'JPEGLSLosslessTransferSyntax',
+        '1.2.840.10008.1.2.4.80'
+      ),
+      lossless: true,
+      kilobytes: 167,
+    },
+    {
+      uid: '1.2.840.10008.1.2.4.81',
+      name: 'JPEG-LS Near-lossless',
+      file: syntaxFile('JPEGLSLossyTransferSyntax', '1.2.840.10008.1.2.4.81'),
+      lossless: false,
+      kilobytes: 127,
+    },
+  ],
+  j2k: [
+    {
+      uid: '1.2.840.10008.1.2.4.90',
+      name: 'JPEG 2000 Lossless',
+      short: 'JPEG 2000',
+      file: syntaxFile(
+        'JPEG2000LosslessOnlyTransferSyntax',
+        '1.2.840.10008.1.2.4.90'
+      ),
+      lossless: true,
+      kilobytes: 174,
+    },
+    {
+      uid: '1.2.840.10008.1.2.4.91',
+      name: 'JPEG 2000',
+      file: syntaxFile('JPEG2000TransferSyntax', '1.2.840.10008.1.2.4.91'),
+      lossless: false,
+      kilobytes: 145,
+    },
+  ],
+  htj2k: [
+    {
+      uid: '1.2.840.10008.1.2.4.201',
+      name: 'HTJ2K Lossless',
+      short: 'HTJ2K',
+      file: syntaxFile(
+        'HTJ2KLosslessTransferSyntax',
+        '1.2.840.10008.1.2.4.201'
+      ),
+      lossless: true,
+      kilobytes: 184,
+    },
+  ],
+  rle: [
+    {
+      uid: '1.2.840.10008.1.2.5',
+      name: 'RLE Lossless',
+      short: 'RLE',
+      file: syntaxFile('RLELosslessTransferSyntax', '1.2.840.10008.1.2.5'),
+      lossless: true,
+      kilobytes: 244,
+    },
+  ],
+  deflate: [
+    {
+      uid: '1.2.840.10008.1.2.1.99',
+      name: 'Deflated Explicit VR Little Endian',
+      file: syntaxFile(
+        'DeflatedExplicitVRLittleEndianTransferSyntax',
+        '1.2.840.10008.1.2.1.99'
+      ),
+      lossless: true,
+      kilobytes: 251,
+    },
+    {
+      uid: '1.2.840.10008.1.2.8.1',
+      name: 'Deflated Image Frame Compression',
+      file: syntaxFile(
+        'DeflatedImageFrameCompressionTransferSyntax',
+        '1.2.840.10008.1.2.8.1'
+      ),
+      lossless: true,
+      kilobytes: 254,
+    },
+  ],
+  jpegxl: [
+    {
+      uid: '1.2.840.10008.1.2.4.110',
+      name: 'JPEG XL Lossless',
+      short: 'JPEG XL',
+      file: syntaxFile(
+        'JPEGXLLosslessTransferSyntax',
+        '1.2.840.10008.1.2.4.110'
+      ),
+      lossless: true,
+      kilobytes: 162,
+    },
+  ],
+  others: [
+    {
+      uid: '1.2.840.10008.1.2',
+      name: 'Implicit VR Little Endian',
+      file: syntaxFile(
+        'LittleEndianImplicitTransferSyntax',
+        '1.2.840.10008.1.2'
+      ),
+      lossless: true,
+      kilobytes: 531,
+    },
+    {
+      uid: '1.2.840.10008.1.2.2',
+      name: 'Explicit VR Big Endian (retired)',
+      file: syntaxFile(
+        'BigEndianExplicitTransferSyntax',
+        '1.2.840.10008.1.2.2'
+      ),
+      lossless: true,
+      kilobytes: 531,
+    },
+    {
+      uid: '1.2.840.10008.1.2.1.98',
+      name: 'Encapsulated Uncompressed',
+      file: syntaxFile(
+        'EncapsulatedUncompressedExplicitVRLittleEndianTransferSyntax',
+        '1.2.840.10008.1.2.1.98'
+      ),
+      lossless: true,
+      kilobytes: 531,
+    },
+    {
+      uid: '1.2.840.10008.1.2.4.53',
+      name: 'JPEG Spectral Selection (retired)',
+      file: syntaxFile(
+        'JPEGProcess6_8TransferSyntax',
+        '1.2.840.10008.1.2.4.53'
+      ),
+      lossless: false,
+      kilobytes: 83,
+    },
+    {
+      uid: '1.2.840.10008.1.2.4.55',
+      name: 'JPEG Full Progression (retired)',
+      file: syntaxFile(
+        'JPEGProcess10_12TransferSyntax',
+        '1.2.840.10008.1.2.4.55'
+      ),
+      lossless: false,
+      kilobytes: 80,
+    },
+  ],
+};
+
+// ---------------------------------------------------------------------------
+// The words of a report
+//
+// Every text a report holds is one the page writes from fixed words and
+// typed values: the label of a row, its value, a summary, a warning, a line
+// of evidence, a cell. The grammar below gives, for each check, the exact
+// form of each: fixed words, and holes for numbers, GL names, error names and
+// the names of formats, panes and checks, each of a bounded form. The page
+// checks its own report against it (`repair`), and the function checks a
+// submitted one (`strict`): a text of any other form is left out by the page
+// and refused by the function. No text of a report is free.
 
 /** A control or format character, or a line break. */
 const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-const CONTROLS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
-/**
- * Text a report never holds: addresses and links, e-mail addresses, tokens of
- * a user agent, UUIDs and paths of files. Each pattern starts at a fixed
- * character or word and reads a bounded stretch from there, so a check takes
- * one pass over the text: none restarts a long search at every position.
- */
-const UNSAFE: RegExp[] = [
-  // `://` alone: the scheme before it need not be read.
-  /:\/\//,
-  /\b(?:blob|javascript|file):\S/i,
-  /\bdata:[a-z]{1,40}\//i,
-  /\bwww\./i,
-  // A character before `@` and a dotted name after it.
-  /[\w.+-]@[\w-]{1,63}\.[\w-]/,
-  /\b(?:mozilla|applewebkit|gecko|khtml|chrome|chromium|crios|fxios|edgios|edga?|opr|safari|version|mobile|samsungbrowser|firefox|fban|fbav|fbdv|fbsv|instagram|line|micromessenger|gsa|region|build|webview)\/\S/i,
-  /\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b/i,
-  // The last label of a domain name, with the character before its dot.
-  /[a-z\d-]\.(?:com|org|net|io|app|dev|ai|co|edu|gov|info|cloud|page|site|xyz|me|us|uk|de)\b/i,
-  /(?:^|[\s("'])(?:\/(?:users|home|private|var|tmp|library)\/|[a-z]:\\)/i,
-];
+const escapeText = (text: string) =>
+  text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 
-/** True for text that a report must not hold. */
-export function unsafeText(text: string): boolean {
-  return UNSAFE.some((pattern) => pattern.test(text));
+/** The rules of the grammar by name, each the source of a regular expression. */
+const RULES: Record<string, string> = Object.create(null);
+
+/** The source of a template: its text as it is, each `{NAME}` the rule NAME. */
+function words(template: string): string {
+  return template.replace(
+    /\{([A-Z][A-Z\d_]*)\}|[^{]+|\{/g,
+    (part: string, name?: string) => {
+      if (!name) {
+        return escapeText(part);
+      }
+
+      if (!Object.hasOwn(RULES, name)) {
+        throw new Error(`The report's grammar has no rule ${name}.`);
+      }
+
+      return `(?:${RULES[name]})`;
+    }
+  );
 }
 
-/** Row names of what the page no longer records: a report never has them. */
-const REMOVED_ROWS =
-  /^(?:user agent|language|locale|time ?zone|ip address|location|battery|storage quota|storage used|persistent storage|connection type|effective type|downlink|round trip|save-data|online|network information|screen|available screen|window|physical pixels|orientation|touch points|primary pointer|any pointer|hover|reduced motion|more contrast|forced colors|automated browser|cpu cores|brands|full version list|architecture|bitness|wow64|form factors|legacy platform string|vendor|unmasked vendor|unmasked renderer|context attributes|high-performance context|adapter device|description|subgroup sizes|wgsl features)$/i;
+/** Any of the sources. */
+const any = (...sources: string[]) => sources.map((s) => `(?:${s})`).join('|');
+/** The source, or nothing. */
+const maybe = (source: string) => `(?:${source})?`;
+
+/** A rule: any of the templates. */
+function rule(name: string, ...templates: string[]): void {
+  RULES[name] = any(...templates.map(words));
+}
+
+/** A rule given as the source of a regular expression. */
+function source(name: string, text: string): void {
+  RULES[name] = text;
+}
+
+/** A rule: one of these texts, as they are. */
+function oneOf(name: string, texts: readonly string[]): void {
+  // The longest first, so a name that starts another does not stop short.
+  RULES[name] = [...texts]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeText)
+    .join('|');
+}
+
+/** A rule: one to `max` of a rule, with a separator between them. */
+function listOf(name: string, item: string, separator: string, max: number) {
+  const one = `(?:${RULES[item]})`;
+
+  RULES[name] = `${one}(?:${escapeText(separator)}${one}){0,${max - 1}}`;
+}
+
+/** A matcher of whole texts: any of the templates. */
+const matcherOf = (templates: readonly string[]) =>
+  new RegExp(`^(?:${any(...templates.map(words))})$`);
+
+// Numbers, as the page writes them: whole, as `toFixed` and `toPrecision`
+// give them, NaN and the infinities. At most 17 digits after the point.
+source('UINT', '0|[1-9]\\d{0,14}');
+source('INT', '-?(?:0|[1-9]\\d{0,14})');
+source(
+  'NUM',
+  '-?(?:0|[1-9]\\d{0,20})(?:\\.\\d{1,17})?(?:e[+-]?\\d{1,3})?|NaN|[-+]?Infinity|-?Inf'
+);
+source('HEX8', '0x[\\dA-F]{8}');
+source('HEXN', '0x[\\da-f]{1,8}');
+rule('MS', '{NUM} ms');
+source('DURATION', '\\d{1,4} ms|\\d{1,6}\\.\\d s|\\d{1,6} min \\d{1,2} s');
+source('MB', '\\d{1,9}(?:\\.\\d)? MB|unknown|Infinity MB');
+source('WHOLE_MB', '\\d{1,9} MB');
+oneOf('YESNO', ['yes', 'no', 'unknown']);
+oneOf('TF', ['true', 'false']);
+oneOf('ERROR_NAME', ERROR_NAMES);
+source('CHECK_WORDS', CHECK_ERROR_SOURCES.join('|'));
+rule('ERR', '{ERROR_NAME}', '{CHECK_WORDS}');
+oneOf(
+  'CHECK_TITLE',
+  CATALOG.map((entry) => entry.title)
+);
+oneOf('GL_ERROR_NAME', [
+  'none',
+  'INVALID_ENUM',
+  'INVALID_VALUE',
+  'INVALID_OPERATION',
+  'INVALID_FRAMEBUFFER_OPERATION',
+  'OUT_OF_MEMORY',
+  'CONTEXT_LOST',
+]);
+rule('GLERR', '{GL_ERROR_NAME}', '{HEXN}');
+oneOf('FB_STATUS_NAME', [
+  'complete',
+  'INCOMPLETE_ATTACHMENT',
+  'INCOMPLETE_MISSING_ATTACHMENT',
+  'INCOMPLETE_DIMENSIONS',
+  'UNSUPPORTED',
+  'INCOMPLETE_MULTISAMPLE',
+]);
+rule('FBSTATUS', '{FB_STATUS_NAME}', '{HEXN}');
+listOf('NUMS', 'NUM', ', ', 8);
+rule('NUM_LIST', '[{NUMS}]', '[]');
+
+// ---------------------------------------------------------------------------
+// The device, as the report names it
 
 /** A browser family and its major version, as the page names it. */
-const BROWSER =
-  /^(?:(?:Chrome|Chromium|Edge|Opera|Firefox|Safari|Samsung Internet|Chrome on iOS|Firefox on iOS|Edge on iOS) \d{1,4}|an unknown browser)$/;
-/** A system family and the version the browser gives reliably, if any. */
-const SYSTEM =
-  /^(?:Android|iOS|macOS|Windows|Linux|ChromeOS)(?: \d{1,2}(?:\.\d{1,2})?)?$/;
-/** The model codes a browser reports that the page keeps; others it omits. */
-const MODEL_CODES: RegExp[] = [
-  /^CPH\d{4}$/,
-  /^RMX\d{4}$/,
-  /^SM-[A-Z]\d{3,4}[A-Z\d]{0,3}$/,
-  /^XQ-[A-Z]{2}\d{2}$/,
-  /^Pixel (?:\d{1,2}a?(?: Pro)?(?: XL| Fold)?|Fold|Tablet)$/,
-  /^(?:iPhone|iPad)\d{1,2},\d{1,2}$/,
+const BROWSER_FAMILIES = [
+  'Chrome',
+  'Chromium',
+  'Edge',
+  'Opera',
+  'Firefox',
+  'Safari',
+  'Samsung Internet',
+  'Chrome on iOS',
+  'Firefox on iOS',
+  'Edge on iOS',
 ];
+oneOf('BROWSER_FAMILY', BROWSER_FAMILIES);
+source('BROWSER_MAJOR', '[1-9]\\d{0,2}');
+rule('BROWSER', '{BROWSER_FAMILY} {BROWSER_MAJOR}', 'an unknown browser');
+
+/**
+ * A system and the version the browser gives reliably, if any: the major of
+ * Android (4 to 99) and the major and minor of macOS (10.0 to 99.99), from
+ * the client hints. Other systems have no version.
+ */
+source(
+  'SYSTEM',
+  'Android(?: (?:[4-9]|[1-9]\\d))?|macOS(?: [1-9]\\d\\.(?:0|[1-9]\\d?))?|iOS|Windows|Linux|ChromeOS'
+);
+/** The model codes a browser reports that the page keeps; others it omits. */
+source(
+  'MODEL',
+  [
+    'CPH\\d{4}',
+    'RMX\\d{4}',
+    'SM-[A-Z]\\d{3,4}[A-Z\\d]{0,3}',
+    'XQ-[A-Z]{2}\\d{2}',
+    'Pixel (?:\\d{1,2}a?(?: Pro)?(?: XL| Fold)?|Fold|Tablet)',
+    '(?:iPhone|iPad)\\d{1,2},\\d{1,2}',
+  ].join('|')
+);
+const BROWSER_WORDS = new RegExp(`^(?:${RULES.BROWSER})$`);
+const SYSTEM_WORDS = new RegExp(`^(?:${RULES.SYSTEM})$`);
+const MODEL_CODE = new RegExp(`^(?:${RULES.MODEL})$`);
 
 /** True for a model code of a known format, such as `CPH2747`. */
 export function isModelCode(value: string): boolean {
-  return MODEL_CODES.some((pattern) => pattern.test(value));
+  return value.length <= 40 && MODEL_CODE.test(value);
 }
 
 /** True for a browser family and major, as the page words it. */
-export const isBrowserWords = (value: string) => BROWSER.test(value);
+export const isBrowserWords = (value: string) =>
+  value.length <= 40 && BROWSER_WORDS.test(value);
 /** True for a system family and reliable version, as the page words it. */
-export const isSystemWords = (value: string) => SYSTEM.test(value);
+export const isSystemWords = (value: string) =>
+  value.length <= 40 && SYSTEM_WORDS.test(value);
 
 /** The buckets of logical processors the report gives. */
 const PROCESSOR_WORDS = [
@@ -746,6 +1080,12 @@ const PROCESSOR_WORDS = [
   '8 or more (browser bucket)',
   'unknown',
 ];
+oneOf('PROCESSORS', PROCESSOR_WORDS);
+/** The memory a browser reports, in its own buckets of GB. */
+const MEMORY_GB = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
+oneOf('MEMORY_GB', MEMORY_GB.map(String));
+/** A pixel ratio rounded to the nearest 0.25, from 0.25 to 16. */
+source('QUARTER', '(?:[1-9]|1[0-6])(?:\\.(?:25|5|75))?|0\\.(?:25|5|75)');
 
 /**
  * The logical processors a browser reports, as a bucket: the value says
@@ -774,8 +1114,7 @@ export function logicalProcessorWords(
 }
 
 /** A numeric device ID in a renderer's name, as `(0x00002206)`. */
-const DEVICE_ID = /\s*\(0x[\da-f]+\)/i;
-const DEVICE_IDS = new RegExp(DEVICE_ID.source, 'gi');
+const DEVICE_IDS = /\s*\(0x[\da-f]{1,16}\)/gi;
 
 /** A renderer's name without the numeric device IDs some browsers add. */
 export const withoutDeviceIds = (renderer: string) =>
@@ -790,6 +1129,61 @@ const ANGLE_BACKENDS: Array<[RegExp, string]> = [
   [/opengl es/i, 'OpenGL ES'],
   [/opengl/i, 'OpenGL'],
 ];
+oneOf(
+  'GPU_BACKEND',
+  ANGLE_BACKENDS.map(([, name]) => name)
+);
+
+/**
+ * The GPUs the report names by model: families whose names take a known
+ * form. Another name gives only its vendor, and a name of no known vendor
+ * gives `unknown`, so a renderer string never reaches the report as it is.
+ */
+const GPU_FAMILIES = [
+  'Apple (?:M\\d{1,2}(?: Pro| Max| Ultra)?|A\\d{1,2}(?: Pro| X| Z| Bionic)?|GPU|Paravirtual device)',
+  'Adreno \\d{3,4}',
+  '(?:Mali|Immortalis)-[GT]\\d{2,4}(?:-Immortalis)?(?: M[CP]\\d{1,2})?',
+  'PowerVR (?:Rogue [A-Z]{2}\\d{4}|[A-E]-Series [A-E]X[A-Z]-\\d{1,3}-\\d{1,4}|SGX ?\\d{3,4}[A-Z]{0,3})',
+  '(?:Samsung )?Xclipse \\d{3,4}',
+  'NVIDIA (?:GeForce (?:RTX|GTX|GT|MX) ?\\d{2,4}[A-Z]{0,2}(?: Ti)?(?: SUPER)?(?: \\d{1,2}GB)?(?: Laptop GPU)?|(?:RTX|Quadro|Tesla|TITAN) [A-Z]{0,2}\\d{1,5}[A-Z]{0,3}(?: Ada Generation| Laptop GPU)?|TITAN (?:RTX|Xp|V|X)|Tegra(?: X1| K1| Orin)?)',
+  '(?:AMD )?Radeon(?: (?:RX|Pro|R[579]|HD|Vega))?(?: \\d{1,4}[A-Z]{0,3})?(?: XTX| XT| Series)?(?: Graphics)?',
+  '(?:Mesa )?Intel (?:(?:UHD|HD|Iris(?: Xe| Plus| Pro)?(?: Max)?) Graphics(?: \\d{3,4})?|Arc(?: [AB]\\d{3}M?)?(?: Graphics)?|Graphics)(?: \\([A-Z]{2,4}(?: GT\\d)?\\))?',
+  'SwiftShader Device(?: \\((?:LLVM \\d{1,2}\\.\\d{1,2}\\.\\d{1,2}|Subzero)\\))?',
+  'llvmpipe(?: \\(LLVM \\d{1,2}\\.\\d{1,2}\\.\\d{1,2}, \\d{3} bits\\))?',
+  'softpipe',
+  'Microsoft Basic Render Driver',
+  'WebKit WebGL',
+];
+source('GPU_FAMILY', GPU_FAMILIES.join('|'));
+
+/** The vendors a renderer names, as the report gives them for another GPU. */
+const GPU_VENDORS: Array<[RegExp, string]> = [
+  [/apple/i, 'Apple'],
+  [/nvidia|geforce|quadro/i, 'NVIDIA'],
+  [/\bamd\b|\bati\b|radeon/i, 'AMD'],
+  [/intel/i, 'Intel'],
+  [/qualcomm|adreno/i, 'Qualcomm'],
+  [/\barm\b|mali|immortalis/i, 'ARM'],
+  [/imagination|powervr/i, 'Imagination'],
+  [/samsung|xclipse/i, 'Samsung'],
+  [/google|swiftshader/i, 'Google'],
+  [/microsoft/i, 'Microsoft'],
+  [/mesa|llvmpipe|softpipe/i, 'Mesa'],
+  [/broadcom|videocore/i, 'Broadcom'],
+  [/vmware|svga/i, 'VMware'],
+];
+oneOf('GPU_VENDOR', [...GPU_VENDORS.map(([, name]) => name), 'unknown']);
+
+const GPU_FAMILY = new RegExp(`^(?:${RULES.GPU_FAMILY})$`);
+
+/** The GPU's line as the report gives it: see `gpuLine`. */
+source(
+  'GPU_LINE',
+  `(?:${RULES.GPU_FAMILY}|${RULES.GPU_VENDOR})` +
+    maybe(`${maybe(` · (?:${RULES.GPU_BACKEND})`)} \\(ANGLE\\)`) +
+    maybe(', or similar') +
+    maybe(' · software')
+);
 
 /** The parts of `ANGLE (vendor, device, backend)`: commas in brackets stay. */
 function angleParts(inner: string): string[] {
@@ -813,7 +1207,7 @@ function angleParts(inner: string): string[] {
   return parts;
 }
 
-/** The device of an ANGLE renderer, without the words around its name. */
+/** The device of a renderer, without the words around its name. */
 const deviceName = (device: string) =>
   device
     .replace(/^ANGLE \w+ Renderer: /, '')
@@ -823,95 +1217,1740 @@ const deviceName = (device: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/** The device as the report names it: its model, else its vendor. */
+function namedDevice(device: string, vendorWords: string): string {
+  if (device.length <= 80 && GPU_FAMILY.test(device)) {
+    return device;
+  }
+
+  const text = `${vendorWords} ${device}`;
+
+  return GPU_VENDORS.find(([pattern]) => pattern.test(text))?.[1] ?? 'unknown';
+}
+
 /**
  * The GPU that draws, in one line, from the renderer the browser names: the
  * device and the graphics API it draws with, as `Apple M4 Max · Metal
- * (ANGLE)` or `Adreno 840 · OpenGL ES (ANGLE)`. A generic name stays as the
- * browser gives it; "or similar" and the software flag stay; nothing is
- * guessed. Without a device, the vendor and the API, or "unknown".
+ * (ANGLE)` or `Adreno 840 · OpenGL ES (ANGLE)`. A device of a known family
+ * keeps its model; another gives its vendor, or `unknown`, so the browser's
+ * string is never kept as it is, and numeric device IDs never. A generic
+ * name stays as the browser gives it; "or similar" and the software flag
+ * stay; nothing is guessed. The report keeps this line, nothing else of the
+ * renderer.
  */
 export function gpuLine(
   renderer: string | undefined,
   software = false
 ): string {
-  const text = withoutDeviceIds(renderer ?? '').trim();
+  const text = withoutDeviceIds((renderer ?? '').slice(0, 400)).trim();
   const similar = /,? or similar\.?$/i.test(text);
   const bare = text.replace(/,? or similar\.?$/i, '').trim();
   const angle = /^ANGLE \((.*)\)$/.exec(bare);
-  let line = bare || 'unknown';
+  let line: string;
 
   if (angle) {
     const parts = angleParts(angle[1] ?? '');
     const backend = ANGLE_BACKENDS.find(([pattern]) => pattern.test(bare))?.[1];
-    const device = deviceName(parts[1] ?? '') || parts[0] || 'unknown';
 
-    line = `${device}${backend ? ` · ${backend}` : ''} (ANGLE)`;
+    line = `${namedDevice(deviceName(parts[1] ?? ''), parts[0] ?? '')}${backend ? ` · ${backend}` : ''} (ANGLE)`;
+  } else {
+    line = bare ? namedDevice(deviceName(bare), '') : 'unknown';
   }
 
   return `${line}${similar ? ', or similar' : ''}${software ? ' · software' : ''}`;
 }
 
-const VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,4}(?:-[0-9A-Za-z.]{1,40})?$/;
-/** The browser's answer to keeping the screen on, as the page words it. */
-const WAKE_LOCK =
-  /^(?:yes|not asked|no \(not supported\)|no \(refused(?:: [A-Za-z]{1,40})?\))(?: \((?:from tap|no tap)\))?$/;
+/** The version and shading language of WebGL2, as browsers name them. */
+source(
+  'WEBGL_VERSION',
+  'WebGL 2\\.0(?: \\(OpenGL ES 3\\.0 Chromium\\))?|unknown'
+);
+source(
+  'GLSL_VERSION',
+  'WebGL GLSL ES 3\\.00(?: \\(OpenGL ES GLSL ES 3\\.0 Chromium\\))?|unknown'
+);
+
+const WEBGL_VERSION = new RegExp(`^(?:${RULES.WEBGL_VERSION})$`);
+const GLSL_VERSION = new RegExp(`^(?:${RULES.GLSL_VERSION})$`);
+
+/** The version of WebGL2 a browser names, or `unknown` for another form. */
+export const webglVersionWords = (value: string) =>
+  value.length <= 60 && WEBGL_VERSION.test(value) ? value : 'unknown';
+/** The shading language a browser names, or `unknown` for another form. */
+export const glslWords = (value: string) =>
+  value.length <= 80 && GLSL_VERSION.test(value) ? value : 'unknown';
+
+// ---------------------------------------------------------------------------
+// The words of each check
+
+/** What a check may write: each a list of templates of the grammar. */
+type CheckWords = {
+  summary: string[];
+  /** Each row: its label and the forms of its value. */
+  rows?: Array<[label: string, values: string[]]>;
+  warnings?: string[];
+  evidence?: string[];
+  notes?: string[];
+  tables?: Array<{ title: string; header: string[]; cells: string[][] }>;
+};
+
+/** What an earlier check left set in the probe context, and was reset. */
+oneOf('STATE_FLAG', [
+  'active texture unit',
+  'program',
+  'framebuffer',
+  'vertex array',
+  'unpack buffer',
+  'pack buffer',
+  'BLEND',
+  'CULL_FACE',
+  'DEPTH_TEST',
+  'POLYGON_OFFSET_FILL',
+  'RASTERIZER_DISCARD',
+  'SAMPLE_ALPHA_TO_COVERAGE',
+  'SAMPLE_COVERAGE',
+  'SCISSOR_TEST',
+  'STENCIL_TEST',
+  'colour mask',
+]);
+oneOf('PIXEL_STORE', [
+  'PACK_ALIGNMENT',
+  'PACK_ROW_LENGTH',
+  'PACK_SKIP_PIXELS',
+  'PACK_SKIP_ROWS',
+  'UNPACK_ALIGNMENT',
+  'UNPACK_ROW_LENGTH',
+  'UNPACK_IMAGE_HEIGHT',
+  'UNPACK_SKIP_PIXELS',
+  'UNPACK_SKIP_ROWS',
+  'UNPACK_SKIP_IMAGES',
+  'UNPACK_FLIP_Y_WEBGL',
+  'UNPACK_PREMULTIPLY_ALPHA_WEBGL',
+]);
+rule(
+  'STATE_ITEM',
+  '{STATE_FLAG}',
+  'sampler on unit {UINT}',
+  '{PIXEL_STORE} {NUM}',
+  '{PIXEL_STORE} {TF}'
+);
+listOf('STATE_ITEMS', 'STATE_ITEM', ', ', 64);
+rule('STATE', 'clean', 'reset: {STATE_ITEMS}');
+
+// The readback check of known words (gl.ts).
+listOf('HEX_WORDS', 'HEX8', ' ', 4);
+rule(
+  'WORD_READ',
+  'right',
+  'GL error {GLERR}',
+  'drew {HEX_WORDS}, read {HEX_WORDS}',
+  '{ERR}'
+);
+rule(
+  'FLOAT_READ',
+  'right',
+  'GL error {GLERR}',
+  'drew {NUM_LIST}, read {NUM_LIST}',
+  '{ERR}'
+);
+rule(
+  'HIGHP_OUTPUT',
+  'keeps all 32 bits',
+  'keeps the low 16 bits',
+  'clamps to 0xFFFF',
+  '{WORD_READ}'
+);
+const STATE_ROW: [string, string[]] = ['State before the probe', ['{STATE}']];
+const READBACK_ROWS: Array<[string, string[]]> = [
+  ['Readback: RGBA32UI target, highp output', ['{WORD_READ}']],
+  ['Readback: RGBA8 target, bytes packed', ['{WORD_READ}']],
+  ['Readback: RGBA32F target', ['{FLOAT_READ}']],
+  ['Integer output without highp', ['{HIGHP_OUTPUT}']],
+];
+
+// The texture formats and targets (textureChecks.ts).
+const TEXTURE_FORMATS: Array<[name: string, use: string, in3d: boolean]> = [
+  ['R8', 'labelmaps, 8-bit', true],
+  ['RG8', '2-channel', false],
+  ['RGBA8', 'color images', true],
+  ['R16_SNORM (norm16)', 'signed 16-bit (CT)', true],
+  ['R16 (norm16)', 'unsigned 16-bit (MR)', true],
+  ['RGBA16 (norm16)', '16-bit color', false],
+  ['R16F (half float data)', '16-bit fallback', true],
+  ['R16F (float data)', '16-bit from float32', false],
+  ['R32F', 'float (PET/scaled)', true],
+  ['RG32F', '2-channel float', false],
+  ['RGBA32F', 'color float, LUTs', false],
+  ['R16I', 'exact signed 16-bit', true],
+  ['R16UI', 'exact unsigned 16-bit', false],
+];
+const shortFormat = (name: string) =>
+  name.replace(' (norm16)', '').replace(' float data)', ')');
+
+oneOf(
+  'TEX_FORMAT',
+  TEXTURE_FORMATS.map(([name]) => name)
+);
+listOf('TEX_FORMATS', 'TEX_FORMAT', ', ', 13);
+oneOf(
+  'TEX_SHORT',
+  TEXTURE_FORMATS.map(([name]) => shortFormat(name))
+);
+listOf('TEX_SHORTS', 'TEX_SHORT', ', ', 13);
+oneOf('EXT', [
+  'EXT_texture_norm16',
+  'OES_texture_float_linear',
+  'EXT_color_buffer_float',
+  'EXT_color_buffer_half_float',
+  'EXT_float_blend',
+  'EXT_texture_filter_anisotropic',
+  'WEBGL_debug_renderer_info',
+  'WEBGL_lose_context',
+  'EXT_disjoint_timer_query_webgl2',
+  'KHR_parallel_shader_compile',
+]);
+listOf('EXTS', 'EXT', ', ', 10);
+oneOf('STEP_NAME', [
+  'upload',
+  'stored',
+  'texelFetch',
+  'texture()',
+  'via RGBA8',
+  'texImage via RGBA8',
+  'LINEAR',
+  'LINEAR via RGBA8',
+]);
+listOf('NUMS3', 'NUM', ', ', 3);
+rule('SHORT_LIST', '[{NUMS3}]');
+rule('MISMATCH', 'read {SHORT_LIST} for {SHORT_LIST}');
+rule(
+  'STEP_DETAIL',
+  'ok',
+  'right',
+  'right (mid {NUM})',
+  'right (8-bit read)',
+  '{UINT}/{UINT} wrong: {MISMATCH}',
+  '{UINT}/{UINT} wrong: {MISMATCH} (8-bit read)',
+  '{UINT}/{UINT} wrong: {MISMATCH} without {EXT}',
+  'refused: {GLERR}',
+  'not read (not renderable)',
+  'not read: framebuffer {FBSTATUS}',
+  'not read: {GLERR}',
+  'not filterable (needs {EXT}), read 0',
+  'filters without {EXT}',
+  'read 0: LINEAR refused, the texture is incomplete',
+  '{ERR}'
+);
+rule('STEP', '{STEP_NAME} {STEP_DETAIL}');
+listOf('STEPS', 'STEP', '; ', 10);
+oneOf('FORMAT_CAUSE', [
+  'upload refused',
+  'probe threw',
+  'no readback path works',
+  'sampling wrong, stored values right',
+  'upload stores wrong values',
+  'every read wrong',
+  'texStorage upload reads wrong, texImage right',
+  'texImage upload reads wrong, texStorage right',
+  "RGBA32UI reads wrong, RGBA8 (Cornerstone's way) right",
+  'reads disagree, cannot tell',
+  'framebuffer read wrong, sampling right',
+  'LINEAR wrong',
+  "LINEAR via RGBA32UI wrong, via RGBA8 (Cornerstone's way) right",
+  'LINEAR reads disagree, cannot tell',
+]);
+rule(
+  'TRIAL_EVIDENCE',
+  '{GLERR}',
+  '{ERR}',
+  '{MISMATCH}',
+  'stored {MISMATCH}',
+  'stored {ERR}',
+  'upload refused: {GLERR}',
+  'texImage upload refused: {GLERR}',
+  'read 0 for {SHORT_LIST}: LINEAR refused'
+);
+rule(
+  'BROKEN_PATH',
+  'RGBA32UI {WORD_READ}',
+  'RGBA8 {WORD_READ}',
+  'RGBA32F {FLOAT_READ}'
+);
+listOf('BROKEN_PATHS', 'BROKEN_PATH', '; ', 3);
+
+/** The words of the 2D or 3D format check. */
+function formatWords(dimension: '2D' | '3D'): CheckWords {
+  return {
+    summary: [
+      'context lost during {TEX_FORMAT}',
+      '{UINT}/{UINT} failed: {TEX_FORMATS}',
+      '{UINT}/{UINT} unclear: {TEX_FORMATS}',
+      '{UINT} formats ok',
+      'no WebGL2',
+    ],
+    rows: [
+      STATE_ROW,
+      ...READBACK_ROWS,
+      ...TEXTURE_FORMATS.filter(([, , in3d]) => dimension === '2D' || in3d).map(
+        ([name, use]): [string, string[]] => [
+          `${name}: ${use}`,
+          ['not available (no EXT_texture_norm16)', '{STEPS}'],
+        ]
+      ),
+    ],
+    warnings: [
+      `${dimension} formats that read wrong every way, so Cornerstone draws them wrong: {TEX_FORMATS}.`,
+      `${dimension} formats the page cannot judge: {TEX_FORMATS}.`,
+      'A readback path misreads known words ({BROKEN_PATHS}); the probes judge by the paths that read right.',
+    ],
+    evidence: [
+      '{TEX_SHORTS}: {FORMAT_CAUSE}',
+      '{TEX_SHORTS}: {FORMAT_CAUSE}; {TRIAL_EVIDENCE}',
+      '{TEX_SHORTS}: {FORMAT_CAUSE}; {TEX_SHORT}: {TRIAL_EVIDENCE}',
+      'the WebGL context was lost during {TEX_FORMAT}',
+    ],
+  };
+}
+
+oneOf('TARGET', [
+  'RGBA8',
+  'R8',
+  'RG8',
+  'R16 (norm16)',
+  'R16F',
+  'RGBA16F',
+  'R32F',
+  'RG32F',
+  'RGBA32F',
+  'R11F_G11F_B10F',
+  'R16I',
+  'R16UI',
+  'R32I',
+  'RGBA32UI',
+]);
+rule(
+  'TARGET_TRY',
+  'ok ({NUM})',
+  'allocation refused: {GLERR}',
+  'not renderable: framebuffer {FBSTATUS}',
+  'draw failed: {GLERR}',
+  'read refused: {GLERR}',
+  'drew {NUM}, read {NUM}; cleared to it, read {NUM}',
+  'drew {NUM}, read {NUM}; cleared to it, read read refused: {GLERR}',
+  'not renderable without {EXT}',
+  '{ERR}'
+);
+rule(
+  'BLEND_TRY',
+  'ok (1.5 + 1.5 = 3)',
+  'not renderable: framebuffer {FBSTATUS}',
+  'blending refused: {GLERR}',
+  'read {NUM}, not 3',
+  '{ERR}'
+);
+rule(
+  'TARGET_ROW',
+  '{TARGET}',
+  'RGBA16F blend',
+  'RGBA32F blend',
+  'Translucency MRT (RGBA16F, R16F, DEPTH32F)',
+  'Float render targets'
+);
+listOf('TARGET_ROWS', 'TARGET_ROW', ', ', 20);
+rule(
+  'TARGET_VALUE',
+  '{TARGET_TRY}',
+  '{BLEND_TRY}',
+  '{BLEND_TRY} (no EXT_float_blend; expected)',
+  'complete',
+  'framebuffer {FBSTATUS}',
+  'EXT_color_buffer_float missing'
+);
+
+// The 3D texture sizes (textureChecks.ts).
+rule(
+  'VOLUME_TRY',
+  'ok',
+  'context lost at the allocation',
+  'context lost at the upload',
+  'context lost at the draw',
+  'allocation failed: {GLERR}',
+  'upload failed: {GLERR}',
+  'draw failed: {GLERR}',
+  'read {NUM}, not {NUM}',
+  '{ERR}'
+);
+rule(
+  'SIZE3D_ROW',
+  'Control: R8 4 x 4 x 4',
+  'Control: R16F 4 x 4 x 4',
+  'R8 depth {UINT} (limit)',
+  'R8 width {UINT} (limit)',
+  'R16F {UINT} x {UINT} x {UINT} ({MB})'
+);
+rule(
+  'SIZE3D_VALUE',
+  '{VOLUME_TRY}',
+  'skipped (above {MB} cap)',
+  'skipped (deeper than {UINT})',
+  'skipped: time',
+  'skipped (after {MB} failed)'
+);
+
+// The quirks (quirkChecks.ts).
+oneOf('WAY', ['RGBA32F', 'RGBA8 bytes']);
+oneOf('ANY_WAY', ['RGBA32UI', 'RGBA32F', 'RGBA8 bytes']);
+const READBACK_CHECK_ROW: [string, string[]] = [
+  'Readback check (known words)',
+  [
+    'RGBA32UI {WORD_READ}; RGBA8 {WORD_READ}',
+    'RGBA32UI {WORD_READ}; RGBA8 {WORD_READ}; RGBA32F {FLOAT_READ}',
+  ],
+];
+
+/** The warning of a result that no readback, or only one, reads right. */
+const unjudged = (what: string) => [
+  `No readback path read known words right, so the page cannot judge ${what}.`,
+  `${what} reads right one way and wrong the other, so the page cannot tell which is at fault.`,
+];
+
+oneOf('LAYOUT', [
+  'A: interleaved pos+uv, stride 20, uv @12, 120 B (vtk.js)',
+  'B: A + 256 B padding',
+  'C: separate pos and uv buffers (@0)',
+  'D: pos only (120 B), uv from shader',
+  'E: interleaved uv+pos, uv @0, pos @8, stride 20, 120 B',
+]);
+oneOf('LAYOUT_LETTER', ['A', 'B', 'C', 'D', 'E']);
+oneOf('OK_FAIL', ['ok', 'fail']);
+rule('LAYOUT_RESULT', 'ok', '{UINT}/{UINT} px wrong ({UINT} above diagonal)');
+oneOf('VERTEX_END', [
+  'reads all vertices',
+  'drops last vertex; padding fixes it',
+  'padding not enough; needs uv from position',
+  'fails even with padding or shader uv',
+]);
+rule(
+  'VERTEX_VERDICT',
+  'A {OK_FAIL}, B {OK_FAIL}, C {OK_FAIL}, D {OK_FAIL}, E {OK_FAIL}: {VERTEX_END}'
+);
+oneOf('JUDGED', ['right', 'wrong', 'unclear', 'unread']);
+oneOf('UNJUDGED', ['unclear', 'unread']);
+oneOf('SPECIAL', ['NaN', '+Inf', '-Inf']);
+rule('SPECIAL_CHANGE', '{SPECIAL} reads as {NUM}');
+listOf('SPECIAL_CHANGES', 'SPECIAL_CHANGE', ', ', 5);
+rule(
+  'NAMED_CHANGE',
+  'R32F {SPECIAL_CHANGES}',
+  'R16F {SPECIAL_CHANGES}',
+  'R32F {SPECIAL_CHANGES}; R16F {SPECIAL_CHANGES}'
+);
+rule('SECOND_CHANGE', '{WAY}: {SPECIAL_CHANGES}', '{WAY}: right');
+rule('X_MISS', 'x {UINT}: read {NUM}, not {NUM}');
+listOf('X_MISSES', 'X_MISS', '; ', 3);
+rule('X_WORDS', 'exact', '{UINT} wrong; {X_MISSES}');
+rule(
+  'DERIVATIVE_MISS',
+  'pixel ({UINT}, {UINT}): dFdx {NUM}, dFdy {NUM}, not {NUM}',
+  'pixel ({UINT}, {UINT}): dFdx {NUM}, not {NUM}'
+);
+rule(
+  'DERIVATIVE_WORDS',
+  '{UINT}/{UINT} px wrong; {DERIVATIVE_MISS}',
+  'ok ({UINT} drawn px)'
+);
+oneOf('UNPACK_CASE', [
+  ...[1, 3, 5, 255].flatMap((width) =>
+    [1, 4].map((alignment) => `R8, width ${width}, alignment ${alignment}`)
+  ),
+  'R16, width 3, alignment 2',
+  'R16, width 3, alignment 4',
+  'RGB8, width 5, alignment 1',
+]);
+listOf('UNPACK_CASES', 'UNPACK_CASE', '; ', 11);
+rule('TEXEL_MISS', '({UINT}, {UINT}): read {NUM}, not {NUM}');
+listOf('TEXEL_MISSES', 'TEXEL_MISS', '; ', 3);
+rule(
+  'STORED_WORDS',
+  'not read (framebuffer {FBSTATUS})',
+  'not read ({GLERR})',
+  'the texture holds wrong values',
+  'the texture holds the right values'
+);
+oneOf('UNPACK_CAUSE', [
+  'an upload is refused',
+  'the upload stores wrong values',
+  'sampling reads wrong values; the texture holds the right ones',
+  'the values read wrong',
+  'the probe threw',
+]);
+listOf('UNPACK_CAUSES', 'UNPACK_CAUSE', '; ', 5);
+rule('LARGE_MISS', '{NUM}: read {NUM}, not {NUM}');
+listOf('LARGE_MISSES', 'LARGE_MISS', '; ', 3);
+rule('LARGE_WORDS', 'exact', '{LARGE_MISSES}');
+rule(
+  'FILTER_WORDS',
+  '~{NUM} bits (max err {NUM} over 0..{UINT}, at t {NUM}: read {NUM}, not {NUM})'
+);
+oneOf('CONTEXT_STEP', [
+  'Draws before',
+  'Lost',
+  'Restored',
+  'Draws after',
+  'Loss and restore',
+]);
+listOf('CONTEXT_STEPS', 'CONTEXT_STEP', ', ', 5);
+rule(
+  'CONTEXT_MEANING',
+  'the new context does not draw',
+  'the context was not lost when asked',
+  'a lost context does not come back, so after a GPU reset the page must be reloaded',
+  'the restored context does not draw',
+  'loss and restore failed: {ERR}'
+);
+listOf('CONTEXT_MEANINGS', 'CONTEXT_MEANING', '; ', 5);
+
+// The checks of Cornerstone (cornerstoneChecks.ts).
+oneOf('RESLICE', ['none', 'gather', 'resample', 'texture3d']);
+oneOf('DRAW', ['webgl', 'canvas']);
+oneOf('PLAN_REASON', [
+  'slab',
+  'slabWork',
+  'texture2d',
+  'texture3d',
+  'notSampled',
+  'floatFilter',
+  'textureSize',
+  'textureReduced',
+  'textureFailed',
+  'slabTooLarge',
+  'pinned',
+  'noWebGL',
+  'contextLost',
+]);
+rule('PLAN', '{RESLICE}/{DRAW}', '{RESLICE}/{DRAW} ({PLAN_REASON})');
+listOf('PLANS', 'PLAN', ', ', 16);
+rule('BACKENDS', '{DRAW}', '{DRAW}, {DRAW}', 'nothing drawn');
+oneOf('VERDICT', ['match', 'weak', 'mismatch', 'blank', 'flat', 'noCanvas']);
+source(
+  'PICTURE_WORDS',
+  `(?:${RULES.VERDICT})` +
+    maybe(`, correlation (?:${RULES.NUM})`) +
+    maybe(`, mean error (?:${RULES.NUM})`) +
+    maybe(`, labelmap overlap (?:${RULES.NUM})`)
+);
+rule(
+  'PICTURE_ROW',
+  '{PICTURE_WORDS}; {PLANS}; draw {MS}',
+  '{PICTURE_WORDS}; {PLANS}; no draw',
+  '{PICTURE_WORDS}; ; draw {MS}',
+  '{PICTURE_WORDS}; ; no draw'
+);
+source(
+  'SHORT_PICTURE',
+  `(?:${RULES.VERDICT})` +
+    maybe(` (?:${RULES.NUM})`) +
+    maybe(`, mean error (?:${RULES.NUM})`) +
+    maybe(`, overlap (?:${RULES.NUM})`)
+);
+rule('PARITY', 'corr {NUM}, mean diff {NUM}/255, {UINT}% >16 apart');
+
+/** The words of a check of pictures, by `outcomeOf` in cornerstoneChecks. */
+function pictureWords(
+  what: string,
+  labels: string[],
+  extra: Partial<CheckWords> = {}
+): CheckWords {
+  const name = `ROW_${what.toUpperCase().replace(/\W+/g, '_')}`;
+
+  rule(name, ...labels);
+  listOf(`${name}_LIST`, name, ', ', labels.length + 2);
+
+  return {
+    summary: [
+      `{UINT}/{UINT} failed: {${name}_LIST}`,
+      ...[1, 2, 3].map((count) =>
+        Array.from(
+          { length: count },
+          () => `{${name}}: {SHORT_PICTURE_OR_PARITY}`
+        ).join('; ')
+      ),
+      ...(extra.summary ?? []),
+    ],
+    rows: extra.rows ?? labels.map((label) => [label, ['{PICTURE_ROW}']]),
+    warnings: [
+      `${what}: {${name}} failed ({PICTURE_ROW}).`,
+      `${what}: {${name}} failed ({PARITY}).`,
+      ...(extra.warnings ?? []),
+    ],
+  };
+}
+
+rule('SHORT_PICTURE_OR_PARITY', '{SHORT_PICTURE}', '{PARITY}');
+oneOf('BACKEND_ASKED', ['auto', 'gpu', 'cpu']);
+rule(
+  'WHY',
+  "pinned '{BACKEND_ASKED}'",
+  "pinned '{BACKEND_ASKED}' (?cpu=1)",
+  'auto -> CPU (no WebGL2)',
+  'auto -> CPU (WebGL blocked after crash)',
+  'auto -> GPU',
+  'auto -> GPU (software)'
+);
+oneOf('PRESET', [
+  'auto',
+  'low-tablet',
+  'low',
+  'medium',
+  'high',
+  'high-texture-4096',
+]);
+rule(
+  'GPU_SETTING',
+  'id {PRESET}',
+  'maxTextureEdge {UINT}',
+  'textureMemoryBytes {UINT}',
+  'speed {NUM}',
+  'internal {TF}'
+);
+listOf('GPU_SETTINGS', 'GPU_SETTING', ', ', 8);
+oneOf('LIMIT_SOURCE', ['hardConfig', 'hardUser', 'user', 'config', 'start']);
+oneOf('CS_FORMAT', [
+  'norm16 (R16_SNORM)',
+  'norm16 linear',
+  'unorm16 (R16)',
+  'unorm16 linear',
+  'float (R32F)',
+  'float linear',
+  'half float (R16F)',
+  'half float linear',
+]);
+oneOf('PROBE_FORMAT', ['R16_SNORM', 'R16', 'R16F (half)', 'R32F']);
+oneOf('PROBE_FLAG', ['norm16', 'unorm16', 'halfFloat', 'float']);
+rule(
+  'PAGE_VERDICT',
+  'passed',
+  'warning',
+  'failed',
+  'warning: {FORMAT_CAUSE}',
+  'failed: {FORMAT_CAUSE}'
+);
+rule(
+  'PROBE_DIFFER',
+  "{PROBE_FORMAT}: Cornerstone's probe finds it working ({PROBE_FLAG}), the page's {PAGE_VERDICT}",
+  "{PROBE_FORMAT}: Cornerstone's probe does not use it ({PROBE_FLAG}), the page's {PAGE_VERDICT}"
+);
+listOf('PROBE_DIFFERS', 'PROBE_DIFFER', '; ', 4);
+oneOf('DATA_TYPE', ['Int16', 'Uint16', 'Float32']);
+listOf('DATA_TYPES', 'DATA_TYPE', ', ', 3);
+oneOf('TEXTURE_NAME', ['R16_SNORM', 'R16', 'R32F', 'R16F', 'R8', 'unknown']);
+listOf('TEXTURE_NAMES', 'TEXTURE_NAME', ', ', 3);
+rule('DATA_TEXTURE', '{DATA_TYPE} {TEXTURE_NAME}');
+listOf('DATA_TEXTURES', 'DATA_TEXTURE', ', ', 3);
+oneOf('FILTER', ['linear', 'nearest']);
+oneOf('GPU_KIND', ['texture', 'canvas', 'renderBuffer', 'context']);
+rule('KIND_MB', '{GPU_KIND} {MB}');
+listOf('KINDS_MB', 'KIND_MB', ', ', 4);
+rule('LEDGER', '{MB} ({KINDS_MB})', '{MB} (unknown)', '{MB} ()');
+oneOf('ENGINE_LABEL', [
+  'planar viewports',
+  'oblique planes',
+  'MIPs',
+  'labelmap',
+  'fusion',
+  '3D viewport',
+  'surface',
+  'context loss',
+  'draw benchmarks',
+]);
+rule('SCROLL_PANE', '{BACKENDS}', 'CPU');
+rule(
+  'STEP_TIMES',
+  'median {MS}, p95 {MS}, max {MS}',
+  'median {MS}, p95 {MS}, max {MS}, {UINT} missed'
+);
+rule(
+  'DRAW_SPEED',
+  'Scroll {SCROLL_PANE}: median {MS}',
+  'MIP turn {SCROLL_PANE}: median {MS}'
+);
+listOf('DRAW_SPEEDS', 'DRAW_SPEED', '; ', 4);
+
+// The decoders (decodeChecks.ts).
+oneOf(
+  'SYNTAX',
+  Object.values(SYNTAX_GROUPS)
+    .flat()
+    .map((syntax) => syntax.name)
+);
+listOf('SYNTAXES', 'SYNTAX', ', ', 20);
+oneOf(
+  'SYNTAX_ROW',
+  [REFERENCE_SYNTAX, ...Object.values(SYNTAX_GROUPS).flat()].map(
+    (syntax) => `${syntax.name} (${syntax.uid})`
+  )
+);
+oneOf(
+  'SYNTAX_SHORT',
+  Object.values(SYNTAX_GROUPS)
+    .flat()
+    .map((syntax) => syntax.short ?? syntax.name)
+);
+rule('FAILURE', 'HTTP {UINT}', 'HTTP error', '{ERR}');
+rule(
+  'DECODE_VALUE',
+  'exact match',
+  '{UINT}/{UINT} px differ (max {NUM})',
+  'lossy (corr {NUM})'
+);
+rule('DECODE_TIMES', 'decode {MS}, total {MS}', 'total {MS}');
+rule(
+  'SYNTAX_RESULT',
+  'skipped: time',
+  'download failed: {FAILURE}',
+  'failed: {FAILURE}',
+  '{DECODE_VALUE}; {DECODE_TIMES}; {UINT} KB'
+);
+rule('DECODE_SPEED', '{SYNTAX_SHORT} {MS}');
+listOf('DECODE_SPEEDS', 'DECODE_SPEED', ', ', 8);
+
+/** The words of a check of a group of transfer syntaxes. */
+const decodeWords = (): CheckWords => ({
+  summary: [
+    'reference failed to load: {FAILURE}',
+    '{UINT} failed: {SYNTAXES}',
+    '{UINT}/{UINT} ok',
+    'nothing downloaded',
+  ],
+  rows: [
+    ['{SYNTAX_ROW}', ['{SYNTAX_RESULT}']],
+    [REFERENCE_SYNTAX.name, ['{FAILURE}']],
+  ],
+  warnings: [
+    '{SYNTAX} does not decode: {FAILURE}.',
+    '{SYNTAX} decodes with {UINT} of {UINT} values unlike the uncompressed image (largest difference {NUM}).',
+    '{SYNTAX} decodes with a correlation of {NUM} to the uncompressed image, under 0.98.',
+  ],
+  evidence: ['{SYNTAX_ROW}: {SYNTAX_RESULT}'],
+});
+
+// The scenes of the rendering check, in frames of the page.
+oneOf('SCENE_STATUS', ['rendered', 'partial', 'failed', 'stopped', 'skipped']);
+rule(
+  'STAGE',
+  'start',
+  'init',
+  'self-test',
+  'metadata',
+  'mount',
+  'first picture',
+  'loading',
+  'labelmap',
+  'DICOM SEG',
+  'settle',
+  'check',
+  'SEG places',
+  'scroll',
+  'reformat',
+  'rotate MIP',
+  'finished: {SCENE_STATUS}'
+);
+source(
+  'MARK',
+  `(?:${RULES.STAGE})` +
+    maybe(', \\d{1,6} of \\d{1,6} images') +
+    maybe(`, image cache (?:${RULES.MB})`)
+);
+source(
+  'TIMES',
+  maybe(`metadata (?:${RULES.MS}), `) +
+    maybe(`first picture (?:${RULES.MS}), `) +
+    maybe(`loaded (?:${RULES.MS}), `) +
+    maybe(`self-test (?:${RULES.MS}), `) +
+    `whole (?:${RULES.MS})`
+);
+source(
+  'STEP_MEDIANS',
+  any(
+    'none',
+    `scroll (?:${RULES.NUM}) ms` +
+      maybe(`, oblique (?:${RULES.NUM}) ms`) +
+      maybe(`, MIP turn (?:${RULES.NUM}) ms`),
+    `oblique (?:${RULES.NUM}) ms` + maybe(`, MIP turn (?:${RULES.NUM}) ms`),
+    `MIP turn (?:${RULES.NUM}) ms`
+  )
+);
+rule(
+  'PANE_CHECK',
+  '{VERDICT}',
+  '{VERDICT} {NUM}',
+  'no check',
+  'no check {NUM}'
+);
+rule(
+  'PANE_VALUE',
+  '{PANE_CHECK}',
+  '{PANE_CHECK}; oblique {VERDICT}',
+  '{PANE_CHECK}; oblique {VERDICT} {NUM}'
+);
+rule(
+  'SERIES_WORDS',
+  'a large series',
+  '{UINT} series (~{UINT} MB decoded)',
+  'a series (~{UINT} MB decoded)'
+);
+
+// Devices, workers, APIs and WebGL (deviceChecks.ts, webglChecks.ts).
+rule(
+  'ISOLATION_CAUSE',
+  'the headers could not be read ({ERR})',
+  'the server sent Cross-Origin-Opener-Policy not at all, not same-origin',
+  'the server sent Cross-Origin-Opener-Policy with another value, not same-origin',
+  'the server sent Cross-Origin-Embedder-Policy not at all, not require-corp',
+  'the server sent Cross-Origin-Embedder-Policy with another value, not require-corp',
+  'the headers are right, so the browser or a frame around the page keeps it from isolation'
+);
+oneOf('WORKER_ROW', [
+  'Worker',
+  'Module worker',
+  'Worker OffscreenCanvas 2D',
+  'Worker WebGL2',
+  'SharedArrayBuffer in worker',
+  'BroadcastChannel',
+  'structuredClone transfer',
+]);
+listOf('WORKER_ROWS', 'WORKER_ROW', ', ', 7);
+source('PIXEL', '\\d{1,3}|NaN');
+listOf('PIXELS', 'PIXEL', ', ', 4);
+rule(
+  'WORKER_VALUE',
+  'answered',
+  'ok: rgba({PIXELS})',
+  'not available',
+  'no WebGL2 in worker',
+  'ok (worker wrote, page read)',
+  'delivered',
+  'got another message',
+  'ok',
+  '{ERR}'
+);
+oneOf('API_ROW', [
+  'createImageBitmap (PNG)',
+  'CompressionStream deflate',
+  'CompressionStream deflate-raw',
+  'IndexedDB',
+  'localStorage',
+  'OffscreenCanvas (main thread)',
+]);
+rule(
+  'API_VALUE',
+  'ok',
+  '{UINT} B -> {UINT} B -> ok',
+  '2D and WebGL2',
+  '2D only',
+  'no',
+  '{ERR}'
+);
+rule(
+  'REFUSAL',
+  'the browser gave no reason',
+  'the browser blocked WebGL',
+  'the browser refused it',
+  '{ERR}'
+);
+oneOf('WEBGL_LIMIT', [
+  'MAX_TEXTURE_SIZE',
+  'MAX_3D_TEXTURE_SIZE',
+  'MAX_ARRAY_TEXTURE_LAYERS',
+  'MAX_RENDERBUFFER_SIZE',
+  'MAX_VIEWPORT_DIMS',
+  'MAX_TEXTURE_IMAGE_UNITS',
+  'MAX_SAMPLES',
+  'MAX_DRAW_BUFFERS',
+  'MAX_COLOR_ATTACHMENTS',
+  'IMPLEMENTATION_COLOR_READ_FORMAT',
+  'IMPLEMENTATION_COLOR_READ_TYPE',
+]);
+rule('LIMIT_VALUE', '{UINT}', '{UINT} x {UINT}', 'unknown', '{ERR}');
+rule('LIMIT_NUMBER', '{UINT}', 'NaN');
+oneOf(
+  'PRECISION_TYPE',
+  ['vertex', 'fragment'].flatMap((shader) =>
+    [
+      'high float',
+      'medium float',
+      'low float',
+      'high int',
+      'medium int',
+      'low int',
+    ].map((type) => `${shader} ${type}`)
+  )
+);
+rule('UPLOAD_RATE', '{UINT} MB/s', 'Infinity MB/s');
+listOf('UPLOAD_RATES', 'UPLOAD_RATE', ', ', 3);
+rule('UPLOAD', '{MB} in {UINT} ms: {UPLOAD_RATE}');
+/** A version of Cornerstone3D: a release, or a prerelease of the project. */
+source(
+  'VERSION',
+  '\\d{1,3}\\.\\d{1,3}\\.\\d{1,4}(?:-(?:alpha|beta|rc|next|canary)(?:\\.\\d{1,10}){1,2})?'
+);
+
+source(
+  'DEVICE_LINE',
+  maybe(`(?:${RULES.MODEL}); `) +
+    maybe(`(?:${RULES.SYSTEM}); `) +
+    maybe(`(?:${RULES.BROWSER}); `) +
+    `(?:no WebGL2|${RULES.GPU_LINE})` +
+    maybe(`; pixel ratio (?:${RULES.QUARTER})`)
+);
+
+/** The words of each check, by its id; a scene's come from its catalog. */
+const CHECK_WORDS: Record<string, CheckWords> = {
+  'device.browser': {
+    summary: [
+      '{BROWSER}, {PROCESSORS} logical processors',
+      '{BROWSER}, {MODEL}, {PROCESSORS} logical processors',
+      '{BROWSER}, {PROCESSORS} logical processors, {MEMORY_GB} GB',
+      '{BROWSER}, {MODEL}, {PROCESSORS} logical processors, {MEMORY_GB} GB',
+    ],
+    rows: [
+      ['Browser', ['{BROWSER}']],
+      ['System', ['{SYSTEM}', 'unknown']],
+      ['Model reported by browser', ['{MODEL}', 'not reported']],
+      ['Embedded browser', ['yes']],
+      ['Logical processors reported', ['{PROCESSORS}']],
+      ['Device memory', ['{MEMORY_GB} GB (browser rounded)', 'not reported']],
+      ['JS heap limit', ['{MB}', 'not reported']],
+    ],
+  },
+  'device.screen': {
+    summary: [
+      'pixel ratio {QUARTER}, srgb',
+      'pixel ratio {QUARTER}, p3',
+      'pixel ratio {QUARTER}, rec2020',
+      'pixel ratio {QUARTER}, unknown gamut',
+    ],
+    rows: [
+      ['Pixel ratio', ['{QUARTER} (rounded to 0.25)']],
+      ['Color depth', ['{UINT} bits']],
+      ['Color gamut', ['srgb', 'p3', 'rec2020', 'unknown']],
+      ['HDR', ['{YESNO}']],
+      ['HDR video', ['{YESNO}']],
+    ],
+  },
+  'device.isolation': {
+    summary: ['isolated {YESNO}, shared memory {YESNO}'],
+    rows: [
+      ['Cross-origin isolated', ['{YESNO}']],
+      ['SharedArrayBuffer', ['{YESNO}']],
+      ['Secure context', ['{YESNO}']],
+      ['Tab previously discarded', ['{YESNO}']],
+      [
+        'Cross-Origin-Opener-Policy sent',
+        ['expected', 'missing', 'other', 'not read: {ERR}'],
+      ],
+      [
+        'Cross-Origin-Embedder-Policy sent',
+        ['expected', 'missing', 'other', 'not read: {ERR}'],
+      ],
+    ],
+    warnings: [
+      'Page is not cross-origin isolated: {ISOLATION_CAUSE}. SharedArrayBuffer, multi-threaded decoding, and page memory measurement are disabled.',
+    ],
+  },
+  'js.wasm': {
+    summary: ['{UINT}/{UINT} features; SIMD {YESNO}', 'no WebAssembly'],
+    rows: [
+      [
+        'SIMD (128-bit)',
+        ['yes (volume reslicer and codecs)', 'no (volume reslicer and codecs)'],
+      ],
+      [
+        'Threads (shared memory and atomics)',
+        [
+          'yes (multi-threaded codecs, needs isolation)',
+          'no (multi-threaded codecs, needs isolation)',
+        ],
+      ],
+      ['Shared memory', ['yes', 'no (needs isolation)']],
+      ['Streaming compile', ['{YESNO}']],
+    ],
+    warnings: [
+      'WebAssembly unavailable; codecs and reslicer cannot run.',
+      'WebAssembly SIMD unavailable; reslicer and codecs use slower paths.',
+    ],
+  },
+  'js.workers': {
+    summary: ['{UINT}/{UINT} failed: {WORKER_ROWS}', '{UINT}/{UINT} ok'],
+    rows: [['{WORKER_ROW}', ['{WORKER_VALUE}']]],
+    warnings: [
+      'Workers failed to start; Cornerstone decodes images in workers.',
+    ],
+  },
+  'js.apis': {
+    summary: ['{UINT}/{UINT} available'],
+    rows: [['{API_ROW}', ['{API_VALUE}']]],
+    warnings: [
+      'createImageBitmap (PNG) failed: {ERR}.',
+      'IndexedDB failed: {ERR}.',
+      'localStorage failed: {ERR}.',
+    ],
+  },
+  'webgl.contexts': {
+    summary: ['no WebGL2 (CPU fallback)', '{GPU_LINE}', 'WebGL2'],
+    rows: [
+      ['WebGL2', ['{WEBGL_VERSION}', 'not available: {REFUSAL}']],
+      ['WebGL 1', ['{YESNO}']],
+      ['Shading language', ['{GLSL_VERSION}']],
+      ['Renderer', ['{GPU_LINE}', 'hidden']],
+      ['Software rasterizer', ['yes (slow)', 'no']],
+      ['Major performance caveat', ['no', 'yes (slow GPU)', '{ERR}']],
+    ],
+    warnings: [
+      'WebGL2 unavailable ({REFUSAL}). Planar viewports use CPU; 3D viewports disabled.',
+      'WebGL uses software rendering ({GPU_LINE}); drawing will be slow.',
+    ],
+  },
+  'webgl.limits': {
+    summary: [
+      '2D {LIMIT_NUMBER}, 3D {LIMIT_NUMBER}, layers {LIMIT_VALUE}, samples {LIMIT_VALUE}',
+      'no WebGL2',
+    ],
+    rows: [['{WEBGL_LIMIT}', ['{LIMIT_VALUE}']]],
+    warnings: [
+      'Max 3D texture is {UINT} px/side; larger volumes scale down or use 2D textures.',
+      'Max 2D texture is {UINT} px/side; larger images scale down.',
+    ],
+  },
+  'webgl.precision': {
+    summary: ['fragment highp {UINT} bits', 'no WebGL2'],
+    tables: [
+      {
+        title: 'Reported shader precision',
+        header: ['Type', 'Range', 'Precision bits'],
+        cells: [
+          ['{PRECISION_TYPE}'],
+          ['2^-{UINT} to 2^{UINT}', 'unknown'],
+          ['{UINT}', 'unknown'],
+        ],
+      },
+    ],
+    warnings: [
+      'Fragment highp float has {UINT} bits; 16-bit data will lose precision.',
+    ],
+  },
+  'webgl.extensions': {
+    summary: ['{UINT}/{UINT} of the extensions Cornerstone reads', 'no WebGL2'],
+    rows: [['{EXT}', ['loaded', 'listed but failed to load', 'not available']]],
+    warnings: ['{UINT} WebGL2 extensions listed but failed to load: {EXTS}.'],
+  },
+  'textures.2d': formatWords('2D'),
+  'textures.3d': formatWords('3D'),
+  'textures.targets': {
+    summary: ['{UINT} failed: {TARGET_ROWS}', '{UINT} targets ok', 'no WebGL2'],
+    rows: [STATE_ROW, ['{TARGET_ROW}', ['{TARGET_VALUE}']]],
+    warnings: [
+      'Render targets that do not take or keep a drawn value: {TARGET_ROWS}.',
+    ],
+    evidence: ['{TARGET_ROW}: {TARGET_VALUE}'],
+  },
+  'quirks.lastVertex': {
+    summary: [
+      'reads all vertices',
+      'drops last vertex; padding fixes it',
+      'drops last vertex; padding not enough',
+      'no WebGL2',
+    ],
+    rows: [
+      STATE_ROW,
+      ['{LAYOUT}', ['{LAYOUT_RESULT}']],
+      ['Verdict', ['{VERTEX_VERDICT}']],
+    ],
+    warnings: [
+      'GPU drops the last vertex of interleaved buffers (Galaxy S24 bug). Padding avoids it; Cornerstone pads its buffers.',
+      'GPU drops the last vertex of interleaved buffers and padding does not fix it: {VERTEX_VERDICT}.',
+    ],
+    evidence: ['{LAYOUT_LETTER}: {LAYOUT_RESULT}'],
+  },
+  'quirks.shaderMath': {
+    summary: [
+      'highp {UINT} bits, mediump {UINT} bits; product exact',
+      'highp {UINT} bits, mediump {UINT} bits; product {UNJUDGED}',
+      'highp {UINT} bits, mediump {UINT} bits; product wrong',
+      'no WebGL2',
+    ],
+    rows: [
+      STATE_ROW,
+      ['highp smallest step at 1.0', ['2^-{UINT} ({UINT} bits)']],
+      [
+        'mediump smallest step at 1.0',
+        ['2^-{UINT} ({UINT} bits)', '2^-{UINT} ({UINT} bits, lower precision)'],
+      ],
+      ['highp 4095 x 4097 = 16777215 (RGBA32UI)', ['exact', 'read {NUM}']],
+      ['highp 4095 x 4097 = 16777215 ({WAY})', ['exact', 'read {NUM}']],
+      READBACK_CHECK_ROW,
+    ],
+    warnings: [
+      'Fragment highp float changes 1.0 only by 2^-{UINT} or more ({UINT} bits, not 24): 16-bit data and coordinates lose precision.',
+      'A highp product of two exact floats comes out wrong: highp math loses precision.',
+      ...unjudged('The 4095 x 4097 product'),
+    ],
+    evidence: [
+      'highp 1.0 + 2^-k differs from 1.0 up to k = {UINT}; mediump up to k = {UINT}',
+      '4095 x 4097 read {NUM} through RGBA32UI and {NUM} through {WAY}, not 16777215',
+    ],
+  },
+  'quirks.nanInf': {
+    summary: [
+      '0/0 {NUM}; textures keep NaN yes',
+      '0/0 {NUM}; textures keep NaN no',
+      '0/0 {NUM}; textures keep NaN {UNJUDGED}',
+      'no WebGL2',
+    ],
+    rows: [
+      STATE_ROW,
+      ['Shader 0 / 0', ['NaN', '{NUM} (NaN not supported)']],
+      ['Shader 1 / 0', ['+Infinity', '{NUM}']],
+      ['isnan(0/0)', ['{TF}']],
+      ['isinf(1/0)', ['{TF}']],
+      ['R32F NaN and infinities (RGBA32UI)', ['{NUM_LIST}']],
+      ['R32F NaN and infinities ({WAY})', ['{NUM_LIST}']],
+      ['R32F denormal (1e-40)', ['no (flushed to 0)', 'yes ({NUM})']],
+      ['R16F half subnormals', ['yes', 'no ({NUM}, {NUM})']],
+      ['R16F infinity and NaN (RGBA32UI)', ['{NUM_LIST}']],
+      ['R16F infinity and NaN ({WAY})', ['{NUM_LIST}']],
+      ['RGBA32F target NaN/inf', ['{NUM_LIST}']],
+      READBACK_CHECK_ROW,
+    ],
+    warnings: [
+      'Float textures change NaN or infinity ({NAMED_CHANGE}): float data with such values draws differently.',
+      'Float textures change NaN or infinity ({SECOND_CHANGE}): float data with such values draws differently.',
+      ...unjudged('NaN and infinity in float textures'),
+    ],
+    evidence: [
+      'RGBA32UI: {NAMED_CHANGE}; {SECOND_CHANGE}',
+      'RGBA32UI: right; {SECOND_CHANGE}',
+    ],
+  },
+  'quirks.fragCoord': {
+    summary: [
+      '{UINT}/{UINT} px off',
+      'exact across {UINT} px',
+      '{UNJUDGED}: the readbacks disagree',
+      'no WebGL2',
+    ],
+    rows: [
+      STATE_ROW,
+      ['gl_FragCoord.x ({UINT} px, RGBA32UI)', ['{X_WORDS}']],
+      ['gl_FragCoord.x ({UINT} px, {WAY})', ['{X_WORDS}']],
+      ['gl_FragCoord.y (row 0)', ['{NUM}']],
+      READBACK_CHECK_ROW,
+    ],
+    warnings: [
+      'gl_FragCoord.x is off at {UINT} of {UINT} pixels: shaders that read it place pixels wrong on large canvases.',
+      ...unjudged('gl_FragCoord'),
+    ],
+    evidence: ['RGBA32UI: {X_WORDS}', '{WAY}: {X_WORDS}'],
+  },
+  'quirks.discard': {
+    summary: ['ok', '{UINT}/{UINT} px wrong', '{UNJUDGED}', 'no WebGL2'],
+    rows: [
+      STATE_ROW,
+      ['dFdx/dFdy after discard (RGBA32UI)', ['{DERIVATIVE_WORDS}']],
+      ['dFdx/dFdy after discard ({WAY})', ['{DERIVATIVE_WORDS}']],
+      ['dFdx/dFdy, no discard ({ANY_WAY})', ['{DERIVATIVE_WORDS}']],
+      READBACK_CHECK_ROW,
+    ],
+    warnings: [
+      'Derivatives next to discarded pixels are wrong, and right without the discard: shaders using dFdx/dFdy after discard (smooth edges) may draw seams.',
+      'dFdx/dFdy are wrong even without a discard: shaders that use derivatives draw wrong here.',
+      ...unjudged('Derivatives after discard'),
+    ],
+    evidence: [
+      'after discard: RGBA32UI {DERIVATIVE_WORDS}; {WAY} {DERIVATIVE_WORDS}',
+      'no discard: {DERIVATIVE_WORDS}',
+    ],
+  },
+  'quirks.unpack': {
+    summary: ['{UINT}/{UINT} failed', '{UINT} cases ok', 'no WebGL2'],
+    rows: [
+      STATE_ROW,
+      [
+        '{UNPACK_CASE}',
+        [
+          'ok',
+          'upload refused: {GLERR}',
+          '{UINT} values wrong; {TEXEL_MISSES}; {STORED_WORDS}',
+          '{ERR}',
+        ],
+      ],
+    ],
+    warnings: [
+      'Odd-width uploads read wrong ({UNPACK_CASES}): {UNPACK_CAUSES}. Images of such widths may draw sheared.',
+    ],
+    evidence: [
+      '{UNPACK_CASE}: upload refused: {GLERR}',
+      '{UNPACK_CASE}: {TEXEL_MISSES}; {STORED_WORDS}',
+      '{UNPACK_CASE}: {ERR}',
+    ],
+  },
+  'quirks.floatTextures': {
+    summary: [
+      'large values exact; filter ~{NUM} bits',
+      'large values changed; filter ~{NUM} bits',
+      'large values {UNJUDGED}; filter ~{NUM} bits',
+      'no WebGL2',
+    ],
+    rows: [
+      STATE_ROW,
+      ['R32F large values (RGBA32UI)', ['{LARGE_WORDS}']],
+      ['R32F large values ({WAY})', ['{LARGE_WORDS}']],
+      ['LINEAR weight bits (R32F, {UINT} steps, RGBA32UI)', ['{FILTER_WORDS}']],
+      ['LINEAR weight bits (R16F, {UINT} steps, RGBA32UI)', ['{FILTER_WORDS}']],
+      ['LINEAR weight bits ({WAY})', ['{FILTER_WORDS}']],
+      READBACK_CHECK_ROW,
+    ],
+    warnings: [
+      'R32F textures change large values ({LARGE_MISSES}): such float data draws wrong.',
+      ...unjudged('Large R32F values'),
+      'Linear filtering keeps about {NUM} bits of weight: interpolated images may show steps.',
+      ...unjudged('The linear filter weight'),
+    ],
+    evidence: [
+      'large values: RGBA32UI {LARGE_WORDS}; {WAY} {LARGE_WORDS}',
+      'LINEAR: RGBA32UI {FILTER_WORDS}; {WAY} {FILTER_WORDS}',
+    ],
+  },
+  webgpu: {
+    summary: [
+      'not supported',
+      'no adapter: {ERR}',
+      'no adapter',
+      'device created',
+      'device failed: {ERR}',
+    ],
+    rows: [
+      ['WebGPU', ['not supported', 'available']],
+      ['WebGPU adapter', ['{ERR}', 'none']],
+      ['Device', ['created', 'failed: {ERR}']],
+    ],
+  },
+  'cs.init': {
+    summary: ['{VERSION}; {WHY}'],
+    rows: [
+      ['Version', ['{VERSION}']],
+      ['Init time', ['{MS}']],
+      ['Backend requested', ['{BACKEND_ASKED}']],
+      ['Backend used', ['gpu ({WHY})', 'cpu ({WHY})']],
+      ['Texture mode', ['auto', '2d', '3d']],
+      ['Engine mode', ['contextPool', 'tiled', 'default']],
+      ['WebGL2 probe', ['{TF}']],
+      ['Software rasterizer', ['{TF}']],
+      ['Max texture size', ['{UINT}']],
+      ['Max 3D texture size', ['{UINT}']],
+      ['Fast canvas copy', ['{TF}']],
+      ['Drawable float textures', ['{TF}']],
+      ['Format: {CS_FORMAT}', ['used', 'not used']],
+      ['Renderer class', ['none', 'software', 'mobile', 'desktop']],
+      [
+        'GPU memory limit',
+        ['{MB} ({LIMIT_SOURCE})', '{MB} ({LIMIT_SOURCE}, hard)', 'none'],
+      ],
+      ['WebGL crash block', ['{TF}']],
+      ['GPU settings', ['{GPU_SETTINGS}', '']],
+      [
+        "Cornerstone's probe vs the page's 3D formats",
+        ['agree', '{PROBE_DIFFERS}'],
+      ],
+      [
+        'Cached capabilities',
+        [
+          'v{UINT}; edge {UINT}',
+          'v{UINT}; edge none',
+          'v{UINT}; edge {UINT}, failed {UINT}',
+          'v{UINT}; edge none, failed {UINT}',
+        ],
+      ],
+    ],
+    warnings: [
+      'Cornerstone uses CPU rendering: {WHY}.',
+      'Neither norm16 nor half-float textures work; 16-bit data uses 32-bit floats (2x memory).',
+      "Cornerstone's own texture probe and the page's 3D format check disagree; one of the two probes is at fault, and their rows say how each read.",
+    ],
+    evidence: ['{PROBE_DIFFERS}'],
+  },
+  'cs.selfTest': {
+    summary: [
+      'passed: {TEXTURE_NAMES}',
+      'failed: {DATA_TYPES}',
+      'failed: stopped with an error',
+    ],
+    rows: [
+      [
+        '{DATA_TYPE} as {TEXTURE_NAME} ({FILTER})',
+        [
+          'ok (max err {NUM})',
+          '{UINT}/{UINT} px off, max err {NUM}',
+          '{UINT}/{UINT} px off, max err {NUM}; right values, not smoothed on this device, because it cannot filter float textures',
+        ],
+      ],
+      [
+        'Screen copy',
+        [
+          'drawImage, ok',
+          'drawImage, fail',
+          'readPixels, ok',
+          'readPixels, fail',
+          'no 2D canvas',
+        ],
+      ],
+      ['norm16 hidden on probe fail', ['{TF}']],
+      ['Time', ['{MS}']],
+      ['Error', ['stopped with an error']],
+    ],
+    warnings: [
+      'Cornerstone draw self-test failed.',
+      'Cornerstone draw self-test failed ({DATA_TEXTURES}).',
+      'Cornerstone draw self-test failed: stopped with an error.',
+      'Cornerstone draw self-test failed ({DATA_TEXTURES}): stopped with an error.',
+    ],
+  },
+  'cs.planar': pictureWords(
+    'Planar viewport',
+    ['Axial ({BACKENDS})', 'Axial (CPU)', 'Backend vs CPU parity'],
+    {
+      rows: [
+        ['Axial ({BACKENDS})', ['{PICTURE_ROW}']],
+        ['Axial (CPU)', ['{PICTURE_ROW}']],
+        ['Backend vs CPU parity', ['{PARITY}']],
+      ],
+    }
+  ),
+  'cs.reformat': pictureWords('Oblique reformat', [
+    'Oblique 25° ({BACKENDS})',
+    'Oblique 25° (CPU)',
+  ]),
+  'cs.mip': pictureWords('MIP', ['MIP ({BACKENDS})', 'MIP (CPU)']),
+  'cs.labelmap': pictureWords('Labelmap', ['Fill and outline', 'Smooth edges']),
+  'cs.fusion': pictureWords('Fusion', ['Color over gray']),
+  'cs.volume3d': {
+    summary: [
+      'rendered in {MS}',
+      'blank in {MS}',
+      'did not render',
+      'needs WebGL2',
+    ],
+    rows: [
+      ['Rendered', ['{MS}', 'no render event']],
+      ['Non-blank', ['mean {NUM} +/- {NUM}']],
+    ],
+    warnings: ['3D viewport failed to draw; volume rendering unavailable.'],
+  },
+  'cs.contextLoss': pictureWords(
+    'Context loss',
+    [
+      'Before',
+      'Lost',
+      'While lost',
+      'Restored',
+      'Auto-redraw',
+      'After',
+      'Loss and restore',
+    ],
+    {
+      summary: [
+        'restored; auto-redraw yes; after: {SHORT_PICTURE}',
+        'restored; auto-redraw no; after: {SHORT_PICTURE}',
+        'restored; auto-redraw yes; after: none',
+        'restored; auto-redraw no; after: none',
+        'no GPU context',
+        'no WebGL context found',
+      ],
+      rows: [
+        ['Before', ['{PICTURE_ROW}']],
+        ['Lost', ['{UINT} contexts, {MS}']],
+        ['While lost', ['plan: {PLANS}', 'plan: ']],
+        ['Restored', ['{MS}']],
+        ['Auto-redraw', ['yes', 'no (needed manual render)']],
+        ['After', ['{PICTURE_ROW}']],
+        ['Loss and restore', ['{ERR}']],
+      ],
+      warnings: [
+        'Context loss: Lost failed ({UINT} contexts, {MS}).',
+        'Context loss: Restored failed ({MS}).',
+        'Context loss: Auto-redraw failed (no (needed manual render)).',
+        'Context loss: Loss and restore failed ({ERR}).',
+      ],
+    }
+  ),
+  'bench.draw': {
+    summary: ['{DRAW_SPEEDS}'],
+    rows: [
+      ['Scroll {SCROLL_PANE} (30 steps)', ['{STEP_TIMES}']],
+      ['MIP turn {SCROLL_PANE} (12 x 15°)', ['{STEP_TIMES}']],
+    ],
+  },
+  'bench.reslice': {
+    summary: ['{MS}/MP wide, {MS}/MP narrow ({NUM}x)'],
+    rows: [
+      ['Oblique 256 x 256 (SIMD vector)', ['{MS}/plane, {MS}/MP']],
+      ['Oblique 112 x 256 (scalar)', ['{MS}/plane, {MS}/MP']],
+      ['Scalar / vector ratio', ['{NUM}x', '{NUM}x (no speedup)']],
+    ],
+  },
+  'bench.upload': {
+    summary: ['{UPLOAD_RATES}', 'no WebGL2'],
+    rows: [
+      ['3D R16F', ['{UPLOAD}']],
+      ['3D R16_SNORM (norm16)', ['{UPLOAD}']],
+      ['2D R16F (per slice)', ['{UPLOAD}']],
+    ],
+  },
+  'decode.reference': {
+    summary: ['{UINT} px, {INT}..{INT}', 'download failed: {FAILURE}'],
+    rows: [
+      [
+        `${REFERENCE_SYNTAX.name} (${REFERENCE_SYNTAX.uid})`,
+        ['{UINT} px ({INT}..{INT}); total {MS}; {UINT} KB'],
+      ],
+      ['Source', [`public test image ${REFERENCE_SYNTAX.file}`]],
+      ['Reference image', ['{FAILURE}']],
+    ],
+  },
+  'decode.jpeg': decodeWords(),
+  'decode.jpegls': decodeWords(),
+  'decode.j2k': decodeWords(),
+  'decode.htj2k': decodeWords(),
+  'decode.rle': decodeWords(),
+  'decode.deflate': decodeWords(),
+  'decode.jpegxl': decodeWords(),
+  'decode.others': decodeWords(),
+  'bench.decode': {
+    summary: ['{DECODE_SPEEDS}', 'not measured (no downloads)'],
+    rows: [
+      [
+        '{SYNTAX}',
+        [
+          'decode {MS}, total {MS} (median of 5); {NUM} MP/s',
+          'no decode time, total {MS} (median of 5); {NUM} MP/s',
+          'skipped: time',
+          'not measured: {FAILURE}',
+        ],
+      ],
+    ],
+  },
+  'textures.size3d': {
+    summary: [
+      'a 4x4x4 texture reads wrong: {VOLUME_TRY}',
+      'max {MB} (cap {MB}), edge {UINT} ok',
+      'max {MB} (cap {MB}), edge {UINT} fail',
+      'no WebGL2',
+    ],
+    rows: [
+      STATE_ROW,
+      ['Read through', ['RGBA32UI target', 'RGBA8 bytes (RGBA32UI misreads)']],
+      ['{SIZE3D_ROW}', ['{SIZE3D_VALUE}']],
+    ],
+    warnings: [
+      '3D texture sizes: even a 4 x 4 x 4 texture reads wrong here (R8 4 x 4 x 4: {VOLUME_TRY}), so a failure is not about size and the page cannot judge the sizes; the format checks say more.',
+      '3D texture sizes: even a 4 x 4 x 4 texture reads wrong here (R16F 4 x 4 x 4: {VOLUME_TRY}), so a failure is not about size and the page cannot judge the sizes; the format checks say more.',
+      'A 3D texture at MAX_3D_TEXTURE_SIZE ({UINT}) fails although the GPU promises it; the 4 x 4 x 4 controls read right.',
+      '3D texture of {MB} failed (largest that worked: {MB}).',
+    ],
+    evidence: ['{SIZE3D_ROW}: {SIZE3D_VALUE}'],
+  },
+  'quirks.contextLoss': {
+    summary: [
+      'failed at: {CONTEXT_STEPS}',
+      'lost, restored, redrew',
+      'no WebGL2',
+      'WEBGL_lose_context unavailable',
+    ],
+    rows: [
+      ['Draws before', ['ok']],
+      ['Lost', ['{UINT} ms']],
+      ['Restored', ['{UINT} ms']],
+      ['Draws after', ['ok']],
+      ['Loss and restore', ['{ERR}']],
+    ],
+    warnings: ['WebGL context loss: {CONTEXT_MEANINGS}.'],
+    evidence: [
+      '{CONTEXT_STEP}: ok',
+      '{CONTEXT_STEP}: {UINT} ms',
+      '{CONTEXT_STEP}: {ERR}',
+    ],
+  },
+  'cs.surface': {
+    summary: [
+      'no surface after {MS}',
+      'PolySeg {MS}; visible',
+      'PolySeg {MS}; not visible',
+      'needs WebGL2',
+    ],
+    rows: [
+      [
+        'PolySeg conversion',
+        ['no surface created', '{UINT} surfaces, {UINT} points, {MS}'],
+      ],
+      ['Visible in 3D', ['{UINT}% pixels changed; drawn at {MS}']],
+    ],
+    warnings: [
+      'PolySeg failed to convert labelmap to surface.',
+      'PolySeg surface did not appear in 3D viewport.',
+    ],
+  },
+  memory: {
+    summary: ['heap {WHOLE_MB} of {WHOLE_MB}', 'heap not reported'],
+    rows: [
+      ['JS heap used', ['{WHOLE_MB}', 'not reported']],
+      ['JS heap limit', ['{WHOLE_MB}', 'not reported']],
+      ['Device memory', ['{MEMORY_GB} GB', 'not reported']],
+      [
+        'Page memory',
+        [
+          'needs isolation',
+          'not supported',
+          '{ERR}',
+          '{WHOLE_MB}',
+          'timed out waiting for GC',
+        ],
+      ],
+      ['GPU ledger (start)', ['{LEDGER}', 'unavailable after reload']],
+      ['GPU ledger ({ENGINE_LABEL})', ['{LEDGER}; image cache {MB}']],
+      ['GPU ledger (end, engines destroyed)', ['{LEDGER}']],
+      ['GPU ledger (end)', ['{LEDGER}']],
+      ['Image cache (end)', ['{MB}']],
+      ['GPU ledger', ['Cornerstone not started']],
+    ],
+  },
+};
+
+// ---------------------------------------------------------------------------
+// The scenes, from the rendering check's catalog
+
+/**
+ * The scenes of the rendering check as the report names them: a scene's
+ * title, the ids and labels of its panes, and the labels of its series. The
+ * page and the function pass the catalog of `renderingCheck/scenarios.ts`
+ * (`sceneCatalogOf`); this module imports nothing.
+ */
+export type SceneCatalog = ReadonlyArray<{
+  id: string;
+  title: string;
+  panes: ReadonlyArray<{ id: string; label: string }>;
+  seriesLabels: readonly string[];
+}>;
+
+/** The catalog of the scenes, from the scenarios and series of the check. */
+export function sceneCatalogOf(
+  scenarios: ReadonlyArray<{
+    id: string;
+    title: string;
+    panes: ReadonlyArray<{ id: string; label: string }>;
+    series: readonly string[];
+  }>,
+  series: Readonly<Record<string, { label: string }>>
+): SceneCatalog {
+  return scenarios.map(({ id, title, panes, series: keys }) => ({
+    id,
+    title,
+    panes: panes.map((pane) => ({ id: pane.id, label: pane.label })),
+    seriesLabels: keys.map((key) => series[key]?.label ?? key),
+  }));
+}
+
+const quoted = (source: string) => `"(?:${source})"`;
+
+/** The words of a check that runs a scene of the rendering check. */
+function sceneWords(scene: SceneCatalog[number]): CheckWords {
+  const paneLabel = any(...scene.panes.map((pane) => escapeText(pane.label)));
+  const paneId = any(...scene.panes.map((pane) => escapeText(pane.id)));
+  const describe =
+    `(?:${paneLabel}) \\((?:after the oblique turn, )?(?:${RULES.VERDICT}|no check)` +
+    `${maybe(`, correlation (?:${RULES.NUM})`)}\\)`;
+  const problem = any(
+    `(?:${RULES.UINT}) of (?:${RULES.UINT}) panes did not match the expected picture: ${describe}(?:; ${describe}){0,11}\\.`,
+    `The WebGL context was lost (?:${RULES.UINT}) times\\.`,
+    `A render path failed: (?:${paneId}): (?:${RULES.ERR})\\.`,
+    `(?:${RULES.UINT}) images failed to load\\.`
+  );
+
+  source(
+    'SCENE_REASON',
+    any(
+      `The tab stopped during ${quoted(RULES.STAGE)} and the browser reloaded it\\. A tab that runs out of memory stops this way\\.`,
+      `The test did not finish within (?:${RULES.UINT}) s; it was at ${quoted(RULES.STAGE)}\\.`,
+      `The test threw during ${quoted(RULES.STAGE)}: (?:${RULES.ERR})`,
+      'No pane was created\\.',
+      `(?:${problem})(?: (?:${problem})){0,4}`
+    )
+  );
+  source('SCENE_PANE', `Pane (?:${paneLabel})`);
+  source('SCENE_TITLE', escapeText(scene.title));
+
+  return {
+    summary: [
+      '{SCENE_STATUS}',
+      '{SCENE_STATUS}; first picture {MS}',
+      '{SCENE_STATUS}, loaded {MS}',
+      '{SCENE_STATUS}; first picture {MS}, loaded {MS}',
+      'no result after {MS}',
+      'no such scenario',
+    ],
+    rows: [
+      ['Status', ['{SCENE_STATUS}']],
+      ['Why', ['{SCENE_REASON}']],
+      ['Times', ['{TIMES}']],
+      ['Step median', ['{STEP_MEDIANS}']],
+      ['Render paths', ['{PLANS}', '']],
+      ['{SCENE_PANE}', ['{PANE_VALUE}']],
+      ['Memory after load', ['GPU ledger {MB}, image cache {MB}']],
+      [
+        'Events',
+        [
+          'context lost {UINT}, render path errors {UINT}, image load failures {UINT}, errors {UINT}',
+        ],
+      ],
+      ['Note', ['tab was hidden; timings unreliable']],
+    ],
+    warnings: [
+      'Scenario "{SCENE_TITLE}" timed out.',
+      'Scenario "{SCENE_TITLE}": {SCENE_STATUS}',
+      'Scenario "{SCENE_TITLE}": {SCENE_STATUS} ({SCENE_REASON})',
+    ],
+  };
+}
+
+/**
+ * The words of a check whose tab the browser stopped during a large series
+ * (`deviceLimitOutcome`): a limit of the device, with how far it got.
+ */
+function limitWords(
+  entry: CatalogEntry,
+  scene: SceneCatalog[number] | undefined
+): CheckWords {
+  source(
+    'LIMIT_SERIES',
+    scene
+      ? `${escapeText(scene.seriesLabels.join('; '))} \\(~(?:${RULES.UINT}) MB memory, (?:${RULES.NUM}) MB download\\)`
+      : '(?!)'
+  );
+
+  return {
+    summary: ['tab stopped: {MARK}', 'tab stopped: before progress saved'],
+    rows: [
+      ['What happened', ['browser stopped and reloaded tab during test']],
+      ['Series', ['{LIMIT_SERIES}']],
+      ['Progress', ['{MARK} ({DURATION} elapsed)', 'not saved before reload']],
+      ['GPU ledger', ['{MB}']],
+      ['Device', ['{DEVICE_LINE}']],
+      ['Device memory', ['{MEMORY_GB} GB', 'not reported']],
+      ['Logical processors reported', ['{PROCESSORS}']],
+    ],
+    warnings: [
+      `Browser stopped the tab during "${entry.title}" (holding {MB} of {SERIES_WORDS}). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
+      `Browser stopped the tab during "${entry.title}" (holding {MB} of {SERIES_WORDS} ({UINT} of {UINT} images)). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
+      `Browser stopped the tab during "${entry.title}" (loading {SERIES_WORDS}, before progress was saved). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
+    ],
+    evidence: [
+      'progress: {MARK} ({DURATION} elapsed)',
+      'progress: not saved before reload',
+      'GPU ledger {MB}',
+    ],
+    notes: [
+      'Progress saves every 1 s, so loading may have gone up to 1 s further.',
+    ],
+  };
+}
+
+/** The words the runner writes of any check: a skip, a stop, a reload. */
+function runnerWords(entry: CatalogEntry): CheckWords {
+  return {
+    summary: [
+      'heavy test unchecked',
+      'out of time (needs ~{DURATION}, {DURATION} left)',
+      'stopped: {ERR}',
+      'page reloaded during check',
+    ],
+    warnings: [
+      `${entry.title} stopped: {ERR}`,
+      `Page reloaded during "${entry.title}" (likely browser tab crash or memory limit).`,
+    ],
+    evidence: ['the check had run {DURATION} when the page loaded again'],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The facts a report keeps of each check
 
 type FactRule =
   | 'boolean'
-  | 'integer'
-  | 'number'
+  | { integer: [min: number, max: number] }
+  | { oneOf: readonly number[] }
   /** A number rounded to the nearest 0.25, as a pixel ratio. */
-  | { quarter: true }
-  | { text: number; test?: (value: string) => boolean };
+  | 'quarter'
+  /** Text of one form of the grammar: the name of its rule. */
+  | { words: string; max: number };
 
 /** The values of each check the report keeps for its summary at the top. */
-const FACTS: Record<string, Record<string, FactRule>> = {
-  'device.browser': {
-    browser: { text: 40, test: isBrowserWords },
-    system: { text: 40, test: isSystemWords },
-    model: { text: 40, test: isModelCode },
-    logicalProcessors: {
-      text: 30,
-      test: (value) => PROCESSOR_WORDS.includes(value),
+const FACTS: Record<string, Record<string, FactRule>> = Object.assign(
+  Object.create(null),
+  {
+    'device.browser': {
+      browser: { words: 'BROWSER', max: 40 },
+      system: { words: 'SYSTEM', max: 40 },
+      model: { words: 'MODEL', max: 40 },
+      logicalProcessors: { words: 'PROCESSORS', max: 30 },
+      deviceMemoryGB: { oneOf: MEMORY_GB },
+      heapLimitBytes: { integer: [1, 1e13] },
+      embedded: 'boolean',
     },
-    deviceMemoryGB: 'number',
-    heapLimitBytes: 'integer',
-    embedded: 'boolean',
-  },
-  'device.screen': {
-    pixelRatio: { quarter: true },
-    gamut: { text: 10, test: (value) => /^(?:srgb|p3|rec2020)$/.test(value) },
-    hdr: { text: 10, test: (value) => /^(?:yes|no|unknown)$/.test(value) },
-    hdrVideo: { text: 10, test: (value) => /^(?:yes|no|unknown)$/.test(value) },
-    colorDepth: 'integer',
-  },
-  'webgl.contexts': {
-    webgl2: 'boolean',
-    renderer: { text: 200, test: (value) => !DEVICE_ID.test(value) },
-    software: 'boolean',
-    version: { text: 80 },
-    glsl: { text: 80 },
-  },
-  'webgl.limits': { maxTextureSize: 'integer', max3DTextureSize: 'integer' },
-  'webgl.precision': { fragmentHighPrecision: 'integer' },
-  'quirks.shaderMath': { highBits: 'integer' },
-  'textures.2d': { integerOutputWithoutHighp: { text: 80 } },
-  webgpu: {
-    available: 'boolean',
-    device: { text: 60, test: (value) => !unsafeText(value) },
-  },
-};
+    'device.screen': {
+      pixelRatio: 'quarter',
+      gamut: { words: 'GAMUT', max: 10 },
+      hdr: { words: 'YESNO', max: 10 },
+      hdrVideo: { words: 'YESNO', max: 10 },
+      colorDepth: { integer: [1, 64] },
+    },
+    'webgl.contexts': {
+      webgl2: 'boolean',
+      renderer: { words: 'GPU_LINE', max: 160 },
+      software: 'boolean',
+      version: { words: 'WEBGL_VERSION', max: 60 },
+      glsl: { words: 'GLSL_VERSION', max: 80 },
+    },
+    'webgl.limits': {
+      maxTextureSize: { integer: [0, 65536] },
+      max3DTextureSize: { integer: [0, 65536] },
+    },
+    'webgl.precision': { fragmentHighPrecision: { integer: [0, 64] } },
+    'quirks.shaderMath': { highBits: { integer: [0, 64] } },
+    'textures.2d': {
+      integerOutputWithoutHighp: { words: 'HIGHP_OUTPUT', max: 200 },
+    },
+    webgpu: {
+      available: 'boolean',
+      device: { words: 'WEBGPU_DEVICE', max: 160 },
+    },
+  }
+);
+
+oneOf('GAMUT', ['srgb', 'p3', 'rec2020']);
+rule('WEBGPU_DEVICE', 'created', 'no adapter', 'failed: {ERR}');
 
 /** The facts a check keeps in a report, for the page that builds one. */
 export function reportFacts(id: string): string[] {
   return Object.hasOwn(FACTS, id) ? Object.keys(FACTS[id]) : [];
 }
 
+// ---------------------------------------------------------------------------
+// Checking a report
+
 /** The bounds of a report, so a stored one stays small. */
 const LIMITS = {
   summary: 300,
   rowName: 120,
-  rowValue: 400,
+  rowValue: 2000,
   rows: 160,
   tables: 8,
   tableTitle: 160,
@@ -919,10 +2958,11 @@ const LIMITS = {
   tableRows: 240,
   cell: 240,
   messages: 60,
-  message: 600,
+  message: 1000,
   notes: 12,
   note: 300,
   errors: 240,
+  version: 60,
   wakeLock: 40,
   wakeLockAnswer: 80,
 };
@@ -934,6 +2974,12 @@ export class ReportRefused extends Error {
     this.name = 'ReportRefused';
   }
 }
+
+/**
+ * What the page says when its own report cannot be made safely, as of a run
+ * an older page saved: only a new run gives a report.
+ */
+export const FRESH_RUN = 'Run the check again to get a report.';
 
 export type CleanMode = 'strict' | 'repair';
 
@@ -952,15 +2998,124 @@ function refuse(mode: CleanMode, reason: string): undefined {
   return undefined;
 }
 
+/** Refuses in both modes: what the report cannot do without. */
+function insist(condition: boolean, mode: CleanMode, reason: string): void {
+  if (!condition) {
+    throw new ReportRefused(mode === 'strict' ? reason : FRESH_RUN);
+  }
+}
+
+/** The matchers of a check, from its words. */
+type Matchers = {
+  summary: RegExp;
+  /** Labels with no hole, by their text. */
+  labels: Map<string, RegExp>;
+  /** Labels with holes: the label's matcher and its values'. */
+  patterns: Array<[RegExp, RegExp]>;
+  warnings: RegExp;
+  evidence: RegExp;
+  notes: RegExp;
+  tables: Array<{ title: string; header: string[]; cells: RegExp[] }>;
+  facts: Record<string, FactRule>;
+};
+
+/** A matcher of none of a list: a check that writes no such text. */
+const NOTHING = /(?!)/;
+/** What a text says where the page left its words out: in every field. */
+const leftOut = escapeText(LEFT_OUT);
+
+function compile(
+  parts: CheckWords[],
+  facts: Record<string, FactRule>
+): Matchers {
+  const all = (key: 'summary' | 'warnings' | 'evidence' | 'notes') =>
+    parts.flatMap((part) => part[key] ?? []);
+  const texts = (templates: string[]) =>
+    templates.length ? matcherOf(templates) : NOTHING;
+  const labels = new Map<string, RegExp>();
+  const patterns: Array<[RegExp, RegExp]> = [];
+  // The forms of each label's value, from every part that has the label.
+  const byLabel = new Map<string, string[]>();
+
+  for (const [label, values] of parts.flatMap((part) => part.rows ?? [])) {
+    byLabel.set(label, [...(byLabel.get(label) ?? []), ...values]);
+  }
+
+  for (const [label, values] of byLabel) {
+    const value = new RegExp(`^(?:${any(...values.map(words), leftOut)})$`);
+
+    if (/\{[A-Z]/.test(label)) {
+      patterns.push([matcherOf([label]), value]);
+    } else {
+      labels.set(label, value);
+    }
+  }
+
+  return {
+    summary: new RegExp(`^(?:${any(...all('summary').map(words), leftOut)})$`),
+    labels,
+    patterns,
+    warnings: texts(all('warnings')),
+    evidence: texts(all('evidence')),
+    notes: texts(all('notes')),
+    tables: parts
+      .flatMap((part) => part.tables ?? [])
+      .map(({ title, header, cells }) => ({
+        title,
+        header,
+        cells: cells.map(
+          (column) => new RegExp(`^(?:${any(...column.map(words), leftOut)})$`)
+        ),
+      })),
+    facts,
+  };
+}
+
+const compiled = new WeakMap<SceneCatalog, Record<string, Matchers>>();
+
+/** The matchers of every check, with the scenes of the catalog. */
+function matchersOf(scenes: SceneCatalog): Record<string, Matchers> {
+  const known = compiled.get(scenes);
+
+  if (known) {
+    return known;
+  }
+
+  const byCheck: Record<string, Matchers> = Object.create(null);
+
+  for (const entry of CATALOG) {
+    const scene = entry.id.startsWith(SCENE_PREFIX)
+      ? scenes.find(({ id }) => id === entry.id.slice(SCENE_PREFIX.length))
+      : undefined;
+    // A scene's words define its own rules: compiled before the next.
+    const parts = [
+      ...(Object.hasOwn(CHECK_WORDS, entry.id) ? [CHECK_WORDS[entry.id]] : []),
+      ...(scene ? [sceneWords(scene)] : []),
+      ...(entry.deviceLimitOnStop ? [limitWords(entry, scene)] : []),
+      runnerWords(entry),
+    ];
+
+    byCheck[entry.id] = compile(
+      parts,
+      Object.hasOwn(FACTS, entry.id) ? FACTS[entry.id] : Object.create(null)
+    );
+  }
+
+  compiled.set(scenes, byCheck);
+
+  return byCheck;
+}
+
 /**
- * A text of at most `max` characters that a report may hold. Its type and
+ * A text of a field that one of the check's forms allows. Its type and
  * length are checked first, so no pattern ever reads a text longer than its
- * field allows: `strict` refuses a longer one and `repair` leaves it out
- * whole, keeping no part of it.
+ * field allows: `strict` refuses another text, and `repair` puts `(left
+ * out)` in its place, keeping no part of it.
  */
 function cleanText(
   value: unknown,
   max: number,
+  matcher: RegExp,
   mode: CleanMode,
   what: string
 ): string | undefined {
@@ -972,23 +3127,13 @@ function cleanText(
     return mode === 'strict' ? refuse(mode, `${what} is too long`) : LEFT_OUT;
   }
 
-  let text = value;
-
-  if (CONTROL.test(text)) {
-    if (mode === 'strict') {
-      return refuse(mode, `${what} holds a control character`);
-    }
-
-    text = text.replace(/\s+/g, ' ').replace(CONTROLS, '').trim();
-  }
-
-  if (unsafeText(text)) {
+  if (CONTROL.test(value) || !matcher.test(value)) {
     return mode === 'strict'
-      ? refuse(mode, `${what} holds text a report does not take`)
+      ? refuse(mode, `${what} is not in the form the report takes`)
       : LEFT_OUT;
   }
 
-  return text;
+  return value;
 }
 
 function cleanNumber(
@@ -1023,7 +3168,7 @@ function cleanBoolean(
 /** Only these keys; another key is refused, or dropped in repair mode. */
 function onlyKeys(
   value: Record<string, unknown>,
-  keys: string[],
+  keys: readonly string[],
   mode: CleanMode,
   what: string
 ): void {
@@ -1055,20 +3200,39 @@ function cleanList<T>(
     .filter((entry): entry is T => entry !== undefined);
 }
 
-function cleanRow(value: unknown, mode: CleanMode): ReportRow | undefined {
+/** The value matcher of a row's label, or undefined for a label it may not have. */
+function rowMatcher(label: string, matchers: Matchers): RegExp | undefined {
+  return (
+    matchers.labels.get(label) ??
+    matchers.patterns.find(([pattern]) => pattern.test(label))?.[1]
+  );
+}
+
+function cleanRow(
+  value: unknown,
+  matchers: Matchers,
+  mode: CleanMode
+): ReportRow | undefined {
   if (!isObject(value)) {
     return refuse(mode, 'a row is not an object');
   }
 
   onlyKeys(value, ['name', 'ok', 'warn', 'value'], mode, 'a row');
 
-  const name = cleanText(value.name, LIMITS.rowName, mode, 'a row name');
+  const { name } = value;
+  const values =
+    typeof name === 'string' &&
+    name.length <= LIMITS.rowName &&
+    !CONTROL.test(name)
+      ? rowMatcher(name, matchers)
+      : undefined;
 
-  if (name === undefined || REMOVED_ROWS.test(name)) {
+  if (!values) {
+    // A row of no label of the check: refused, or left out whole.
     return refuse(mode, 'a row of what the page does not record');
   }
 
-  const row: ReportRow = { name };
+  const row: ReportRow = { name: name as string };
 
   for (const flag of ['ok', 'warn'] as const) {
     if (value[flag] !== undefined) {
@@ -1080,13 +3244,19 @@ function cleanRow(value: unknown, mode: CleanMode): ReportRow | undefined {
     }
   }
 
-  if (value.value !== undefined) {
-    const kept =
-      typeof value.value === 'string'
-        ? cleanText(value.value, LIMITS.rowValue, mode, 'a row value')
-        : typeof value.value === 'number'
-          ? cleanNumber(value.value, mode, 'a row value')
-          : cleanBoolean(value.value, mode, 'a row value');
+  const raw = value.value;
+
+  if (
+    (typeof raw === 'number' && Number.isFinite(raw)) ||
+    typeof raw === 'boolean'
+  ) {
+    // A number or a flag, as its text has a form of the label.
+    row.value = values.test(String(raw))
+      ? raw
+      : (refuse(mode, 'a row value is not in the form the report takes') ??
+        LEFT_OUT);
+  } else if (raw !== undefined) {
+    const kept = cleanText(raw, LIMITS.rowValue, values, mode, 'a row value');
 
     if (kept !== undefined) {
       row.value = kept;
@@ -1096,50 +3266,54 @@ function cleanRow(value: unknown, mode: CleanMode): ReportRow | undefined {
   return row;
 }
 
-function cleanCell(value: unknown, mode: CleanMode): string | number {
-  return typeof value === 'number'
-    ? (cleanNumber(value, mode, 'a cell') ?? '')
-    : (cleanText(value, LIMITS.cell, mode, 'a cell') ?? '');
-}
-
-function cleanTable(value: unknown, mode: CleanMode): ReportTable | undefined {
+function cleanTable(
+  value: unknown,
+  matchers: Matchers,
+  mode: CleanMode
+): ReportTable | undefined {
   if (!isObject(value)) {
     return refuse(mode, 'a table is not an object');
   }
 
   onlyKeys(value, ['title', 'header', 'rows', 'fold'], mode, 'a table');
 
-  const title = cleanText(value.title, LIMITS.tableTitle, mode, 'a title');
+  const spec = matchers.tables.find((entry) => entry.title === value.title);
 
-  if (title === undefined) {
-    return undefined;
+  if (!spec) {
+    return refuse(mode, 'a table the check does not have');
   }
 
-  const table: ReportTable = { title, rows: [] };
-
-  if (value.header !== undefined) {
-    table.header = cleanList(
-      value.header,
-      LIMITS.tableColumns,
-      mode,
-      'a header',
-      (entry) => cleanText(entry, LIMITS.cell, mode, 'a header')
-    );
+  if (
+    value.header !== undefined &&
+    (!Array.isArray(value.header) ||
+      value.header.length !== spec.header.length ||
+      value.header.some((cell, index) => cell !== spec.header[index]))
+  ) {
+    return refuse(mode, 'a table header the check does not have');
   }
 
-  const rows = Array.isArray(value.rows) ? value.rows : [];
-
-  table.rows = (
-    rows.length && Array.isArray(rows[0])
-      ? cleanList(value.rows, LIMITS.tableRows, mode, 'a table', (entry) =>
-          Array.isArray(entry) && entry.length <= LIMITS.tableColumns
-            ? entry.map((item) => cleanCell(item, mode))
-            : refuse(mode, 'a table row is not a short list')
-        )
-      : cleanList(value.rows, LIMITS.tableRows, mode, 'a table', (entry) =>
-          cleanRow(entry, mode)
-        )
-  ) as ReportTable['rows'];
+  const table: ReportTable = {
+    title: spec.title,
+    header: [...spec.header],
+    rows: (cleanList(value.rows, LIMITS.tableRows, mode, 'a table', (entry) =>
+      Array.isArray(entry) && entry.length === spec.cells.length
+        ? entry.map((cell, index) =>
+            typeof cell === 'number' && Number.isFinite(cell)
+              ? spec.cells[index].test(String(cell))
+                ? cell
+                : (refuse(mode, 'a cell is not in the form the report takes') ??
+                  LEFT_OUT)
+              : (cleanText(
+                  cell,
+                  LIMITS.cell,
+                  spec.cells[index],
+                  mode,
+                  'a cell'
+                ) ?? LEFT_OUT)
+          )
+        : refuse(mode, 'a table row is not a row of the table')
+    ) ?? []) as ReportTable['rows'],
+  };
 
   if (value.fold !== undefined) {
     const fold = cleanBoolean(value.fold, mode, 'a fold');
@@ -1154,56 +3328,50 @@ function cleanTable(value: unknown, mode: CleanMode): ReportTable | undefined {
 
 function cleanFacts(
   value: unknown,
-  id: string,
+  rules: Record<string, FactRule>,
   mode: CleanMode
 ): Record<string, FactValue> | undefined {
   if (!isObject(value)) {
     return refuse(mode, 'facts are not an object');
   }
 
-  // Own keys only: a key such as `constructor` names no rule.
-  const rules = Object.hasOwn(FACTS, id) ? FACTS[id] : {};
-  const facts: Record<string, FactValue> = {};
+  const facts: Record<string, FactValue> = Object.create(null);
 
   for (const [key, fact] of Object.entries(value)) {
+    // Own keys only: a key such as `constructor` names no rule.
     const rule = Object.hasOwn(rules, key) ? rules[key] : undefined;
+    let kept: FactValue | undefined;
 
     if (!rule) {
       refuse(mode, 'a check has a fact the report does not take');
       continue;
     }
 
-    const kept =
-      rule === 'boolean'
-        ? cleanBoolean(fact, mode, 'a fact')
-        : rule === 'integer' || rule === 'number'
-          ? cleanNumber(fact, mode, 'a fact', {
-              integer: rule === 'integer',
-              min: 0,
-            })
-          : 'quarter' in rule
-            ? cleanNumber(fact, mode, 'a fact', { min: 0, max: 16 })
-            : cleanText(fact, rule.text, mode, 'a fact');
+    if (rule === 'boolean') {
+      kept = cleanBoolean(fact, mode, 'a fact');
+    } else if (rule === 'quarter') {
+      kept = cleanNumber(fact, mode, 'a fact', { min: 0.25, max: 16 });
 
-    if (
-      typeof kept === 'number' &&
-      typeof rule === 'object' &&
-      'quarter' in rule &&
-      kept * 4 !== Math.round(kept * 4)
-    ) {
-      refuse(mode, 'a fact is finer than the report takes');
-      continue;
-    }
+      if (kept !== undefined && kept * 4 !== Math.round(kept * 4)) {
+        kept = refuse(mode, 'a fact is finer than the report takes');
+      }
+    } else if ('integer' in rule) {
+      const [min, max] = rule.integer;
 
-    if (
-      typeof kept === 'string' &&
-      typeof rule === 'object' &&
-      'test' in rule &&
-      rule.test &&
-      !rule.test(kept)
-    ) {
-      refuse(mode, 'a fact is not in the form the report takes');
-      continue;
+      kept = cleanNumber(fact, mode, 'a fact', { integer: true, min, max });
+    } else if ('oneOf' in rule) {
+      kept = rule.oneOf.includes(fact as number)
+        ? (fact as number)
+        : refuse(mode, 'a fact is not one the report takes');
+    } else {
+      const text =
+        typeof fact === 'string' && fact.length <= rule.max ? fact : undefined;
+
+      kept =
+        text !== undefined &&
+        new RegExp(`^(?:${RULES[rule.words]})$`).test(text)
+          ? text
+          : refuse(mode, 'a fact is not in the form the report takes');
     }
 
     if (kept !== undefined) {
@@ -1211,7 +3379,7 @@ function cleanFacts(
     }
   }
 
-  return facts;
+  return { ...facts };
 }
 
 const RESULT_KEYS = [
@@ -1229,92 +3397,107 @@ const RESULT_KEYS = [
 
 function cleanResult(
   value: unknown,
-  id: string,
+  matchers: Matchers,
   mode: CleanMode
-): ReportResult | undefined {
-  if (!isObject(value)) {
-    return refuse(mode, 'a result is not an object');
-  }
+): ReportResult {
+  insist(isObject(value), mode, 'a result is not an object');
 
-  onlyKeys(value, RESULT_KEYS, mode, 'a result');
+  const result = value as Record<string, unknown>;
 
-  if (!STATUSES.includes(value.status as CheckStatus)) {
-    return refuse(mode, 'a result has no known status');
-  }
+  onlyKeys(result, RESULT_KEYS, mode, 'a result');
+  insist(
+    STATUSES.includes(result.status as CheckStatus),
+    mode,
+    'a result has no known status'
+  );
 
-  const result: ReportResult = {
-    status: value.status as CheckStatus,
+  const cleaned: ReportResult = {
+    status: result.status as CheckStatus,
     ms:
-      cleanNumber(value.ms, mode, 'a time', {
+      cleanNumber(result.ms, mode, 'a time', {
         integer: true,
         min: 0,
         max: 3_600_000,
       }) ?? 0,
-    summary: cleanText(value.summary, LIMITS.summary, mode, 'a summary') ?? '',
+    summary:
+      cleanText(
+        result.summary,
+        LIMITS.summary,
+        matchers.summary,
+        mode,
+        'a summary'
+      ) ?? LEFT_OUT,
   };
 
-  if (value.rows !== undefined) {
-    result.rows = cleanList(value.rows, LIMITS.rows, mode, 'rows', (entry) =>
-      cleanRow(entry, mode)
+  if (result.rows !== undefined) {
+    cleaned.rows = cleanList(result.rows, LIMITS.rows, mode, 'rows', (entry) =>
+      cleanRow(entry, matchers, mode)
     );
   }
 
-  if (value.tables !== undefined) {
-    result.tables = cleanList(
-      value.tables,
+  if (result.tables !== undefined) {
+    cleaned.tables = cleanList(
+      result.tables,
       LIMITS.tables,
       mode,
       'tables',
-      (entry) => cleanTable(entry, mode)
+      (entry) => cleanTable(entry, matchers, mode)
     );
   }
 
-  for (const [key, max, length] of [
-    ['warnings', LIMITS.messages, LIMITS.message],
-    ['evidence', LIMITS.messages, LIMITS.message],
-    ['notes', LIMITS.notes, LIMITS.note],
+  for (const [key, max, length, matcher] of [
+    ['warnings', LIMITS.messages, LIMITS.message, matchers.warnings],
+    ['evidence', LIMITS.messages, LIMITS.message, matchers.evidence],
+    ['notes', LIMITS.notes, LIMITS.note, matchers.notes],
   ] as const) {
-    if (value[key] !== undefined) {
-      result[key] = cleanList(value[key], max, mode, key, (entry) =>
-        cleanText(entry, length, mode, key)
-      );
+    if (result[key] !== undefined) {
+      cleaned[key] = cleanList(result[key], max, mode, key, (entry) => {
+        const text = cleanText(entry, length, matcher, mode, key);
+
+        // A line of no form of the check is left out whole.
+        return text === LEFT_OUT ? undefined : text;
+      });
     }
   }
 
-  if (value.wasHidden !== undefined) {
-    if (cleanBoolean(value.wasHidden, mode, 'wasHidden')) {
-      result.wasHidden = true;
+  if (result.wasHidden !== undefined) {
+    if (cleanBoolean(result.wasHidden, mode, 'wasHidden')) {
+      cleaned.wasHidden = true;
     }
   }
 
-  if (value.facts !== undefined) {
-    const facts = cleanFacts(value.facts, id, mode);
+  if (result.facts !== undefined) {
+    const facts = cleanFacts(result.facts, matchers.facts, mode);
 
     if (facts && Object.keys(facts).length) {
-      result.facts = facts;
+      cleaned.facts = facts;
     }
   }
 
-  return result;
+  return cleaned;
 }
 
-function cleanError(value: unknown, mode: CleanMode): ReportError | undefined {
+function cleanError(
+  value: unknown,
+  checks: ReadonlySet<string>,
+  mode: CleanMode
+): ReportError | undefined {
   if (!isObject(value)) {
     return refuse(mode, 'an error is not an object');
   }
 
   onlyKeys(value, ['check', 'kind', 'code', 'count'], mode, 'an error');
 
-  const { check } = value;
-  const known =
-    check === 'page' ||
-    check === 'between checks' ||
-    (typeof check === 'string' && CATALOG_IDS.has(check));
+  const { check, kind, code } = value;
 
   if (
-    !known ||
-    !ERROR_KINDS.includes(value.kind as ErrorKind) ||
-    !ALL_ERROR_CODES.includes(value.code as string)
+    typeof check !== 'string' ||
+    !checks.has(check) ||
+    !ERROR_KINDS.includes(kind as ErrorKind) ||
+    !ALL_ERROR_CODES.includes(code as string) ||
+    // The page loses a context on purpose only in the context loss checks.
+    (code === 'context lost during context-loss test' &&
+      !CONTEXT_LOSS_CHECKS.includes(check))
   ) {
     return refuse(mode, 'an error is not one the page records');
   }
@@ -1328,12 +3511,26 @@ function cleanError(value: unknown, mode: CleanMode): ReportError | undefined {
   return count === undefined
     ? undefined
     : {
-        check: check as string,
-        kind: value.kind as ErrorKind,
-        code: value.code as ErrorCode,
+        check,
+        kind: kind as ErrorKind,
+        code: code as ErrorCode,
         count,
       };
 }
+
+/** The browser's answer to keeping the screen on, as the page words it. */
+source(
+  'WAKE_ANSWER',
+  'yes|not asked|no \\(not supported\\)|no \\(refused: (?:' +
+    RULES.ERROR_NAME +
+    ')\\)'
+);
+const FIRST_WAKE_LOCK = new RegExp(`^(?:${RULES.WAKE_ANSWER})$`);
+/** After a reload, with whether a tap asked; `not asked` when none did. */
+const LATER_WAKE_LOCK = new RegExp(
+  `^(?:(?:${RULES.WAKE_ANSWER}) \\((?:from tap|no tap)\\)|not asked)$`
+);
+const VERSION_WORDS = new RegExp(`^(?:${RULES.VERSION})$`);
 
 const REPORT_KEYS = [
   'kind',
@@ -1352,12 +3549,22 @@ const REPORT_KEYS = [
 ];
 
 /**
- * A report with only the fields and values it may hold. `strict` throws
- * `ReportRefused` at the first value it would not keep; `repair` keeps the
- * rest, so the page's own report always passes `strict` afterwards. A report
- * of another kind or version is refused in both.
+ * A report with only the fields and values it may hold: each text in a
+ * form the check writes, and the run whole and coherent. `strict` throws
+ * `ReportRefused` at the first value it would not keep; `repair` leaves out
+ * a text of another form, or a row the check does not write, so the page's
+ * own report always passes `strict` afterwards. What a report cannot do
+ * without (its version, options and finished results, each check of the
+ * run, a coherent set of skips, reloads and limits) is refused in both
+ * modes: the page then needs a new run. A report of another kind or version
+ * is refused in both. `scenes` names the scenes of the rendering check
+ * (`sceneCatalogOf`).
  */
-export function cleanReport(value: unknown, mode: CleanMode): DebugReport {
+export function cleanReport(
+  value: unknown,
+  mode: CleanMode,
+  scenes: SceneCatalog
+): DebugReport {
   if (
     !isObject(value) ||
     value.kind !== REPORT_KIND ||
@@ -1368,66 +3575,53 @@ export function cleanReport(value: unknown, mode: CleanMode): DebugReport {
 
   onlyKeys(value, REPORT_KEYS, mode, 'the report');
 
-  const cornerstone = cleanText(value.cornerstone, 60, mode, 'the version');
   const options = isObject(value.options) ? value.options : {};
 
-  if (cornerstone === undefined || !VERSION.test(cornerstone)) {
-    refuse(mode, 'the version is not a version');
-  }
-
+  insist(
+    typeof value.cornerstone === 'string' &&
+      value.cornerstone.length <= LIMITS.version &&
+      VERSION_WORDS.test(value.cornerstone),
+    mode,
+    'the version is not a version'
+  );
   onlyKeys(
     options,
     ['heavy', 'phone', 'cpu', 'budgetSeconds'],
     mode,
     'the options'
   );
+  insist(
+    ['heavy', 'phone', 'cpu'].every((key) => typeof options[key] === 'boolean'),
+    mode,
+    'an option is not true or false'
+  );
+  insist(value.finished === true, mode, 'the run did not finish');
 
+  insist(
+    Number.isInteger(value.reloads) &&
+      (value.reloads as number) >= 0 &&
+      (value.reloads as number) <= 1000,
+    mode,
+    'the reloads are not a count'
+  );
+
+  const reloads = value.reloads as number;
   const report: DebugReport = {
     kind: REPORT_KIND,
     version: REPORT_VERSION,
-    cornerstone: cornerstone && VERSION.test(cornerstone) ? cornerstone : '',
+    cornerstone: value.cornerstone as string,
     options: {
-      heavy: cleanBoolean(options.heavy, mode, 'an option') ?? false,
-      phone: cleanBoolean(options.phone, mode, 'an option') ?? false,
-      cpu: cleanBoolean(options.cpu, mode, 'an option') ?? false,
+      heavy: options.heavy as boolean,
+      phone: options.phone as boolean,
+      cpu: options.cpu as boolean,
     },
-    durationMs:
-      cleanNumber(value.durationMs, mode, 'the duration', {
-        integer: true,
-        min: 0,
-        max: 86_400_000,
-      }) ?? 0,
-    finished: cleanBoolean(value.finished, mode, 'finished') ?? false,
-    reloads:
-      cleanNumber(value.reloads, mode, 'the reloads', {
-        integer: true,
-        min: 0,
-        max: 1000,
-      }) ?? 0,
-    interrupted:
-      cleanList(value.interrupted, CATALOG.length, mode, 'interrupted', (id) =>
-        typeof id === 'string' && CATALOG_IDS.has(id)
-          ? id
-          : refuse(mode, 'an interrupted check is not a check')
-      ) ?? [],
-    wakeLock:
-      cleanList(
-        value.wakeLock,
-        LIMITS.wakeLock,
-        mode,
-        'the wake lock',
-        (entry) =>
-          typeof entry === 'string' &&
-          entry.length <= LIMITS.wakeLockAnswer &&
-          WAKE_LOCK.test(entry)
-            ? entry
-            : refuse(mode, 'a wake lock answer is not one the page gives')
-      ) ?? [],
+    durationMs: 0,
+    finished: true,
+    reloads,
+    interrupted: [],
+    wakeLock: [],
     results: {},
-    errors:
-      cleanList(value.errors, LIMITS.errors, mode, 'errors', (entry) =>
-        cleanError(entry, mode)
-      ) ?? [],
+    errors: [],
   };
 
   if (options.budgetSeconds !== undefined) {
@@ -1442,11 +3636,123 @@ export function cleanReport(value: unknown, mode: CleanMode): DebugReport {
     }
   }
 
-  if (
-    value.saveFailed !== undefined &&
-    cleanBoolean(value.saveFailed, mode, 'saveFailed')
-  ) {
-    report.saveFailed = true;
+  // Every check of the run has a result, and no other check has one.
+  const checks = catalogOf(report.options);
+  const listed = new Set(checks.map((entry) => entry.id));
+  const results = isObject(value.results) ? value.results : undefined;
+
+  insist(!!results, mode, 'the results are not an object');
+
+  for (const id of Object.keys(results as object)) {
+    if (!listed.has(id)) {
+      refuse(mode, 'a result is not of a check of the run');
+    }
+  }
+
+  const matchers = matchersOf(scenes);
+
+  for (const entry of checks) {
+    insist(
+      Object.hasOwn(results as object, entry.id),
+      mode,
+      'a check of the run has no result'
+    );
+    report.results[entry.id] = cleanResult(
+      (results as Record<string, unknown>)[entry.id],
+      matchers[entry.id],
+      mode
+    );
+  }
+
+  // The time of the run is the time of its checks.
+  const spent = Object.values(report.results).reduce(
+    (sum, result) => sum + result.ms,
+    0
+  );
+
+  if (value.durationMs !== spent) {
+    refuse(mode, 'the duration is not the time of the checks');
+  }
+
+  report.durationMs = spent;
+
+  const interrupted = Array.isArray(value.interrupted)
+    ? (value.interrupted as unknown[])
+    : [undefined];
+
+  insist(
+    interrupted.length <= reloads &&
+      new Set(interrupted).size === interrupted.length &&
+      interrupted.every((id) => typeof id === 'string' && listed.has(id)),
+    mode,
+    'an interrupted check is not a check of the run'
+  );
+  report.interrupted = interrupted as string[];
+
+  // Skips, limits and reloads as the runner gives them.
+  for (const entry of checks) {
+    const result = report.results[entry.id];
+    const stopped = report.interrupted.includes(entry.id);
+    const heavySkip =
+      result.status === 'skipped' && result.summary === 'heavy test unchecked';
+
+    insist(
+      heavySkip === (!!entry.heavy && !report.options.heavy),
+      mode,
+      'a heavy test is not as the options say'
+    );
+    insist(
+      !(entry.always && result.summary.startsWith('out of time')),
+      mode,
+      'a check that always runs was skipped'
+    );
+    insist(
+      (result.status === 'limit') === (stopped && !!entry.deviceLimitOnStop),
+      mode,
+      'a device limit is not of an interrupted test of a large series'
+    );
+    insist(
+      !stopped ||
+        result.status === 'limit' ||
+        (result.status === 'failed' &&
+          result.summary === 'page reloaded during check'),
+      mode,
+      'an interrupted check has no result of a reload'
+    );
+    insist(
+      stopped || result.summary !== 'page reloaded during check',
+      mode,
+      'a check stopped by a reload is not interrupted'
+    );
+    insist(
+      !result.summary.startsWith('out of time (') ||
+        result.status === 'skipped',
+      mode,
+      'a check out of time was not skipped'
+    );
+  }
+
+  const wakeLock = Array.isArray(value.wakeLock)
+    ? (value.wakeLock as unknown[])
+    : [];
+
+  insist(
+    wakeLock.length === reloads + 1 &&
+      wakeLock.every(
+        (entry, index) =>
+          typeof entry === 'string' &&
+          entry.length <= LIMITS.wakeLockAnswer &&
+          (index ? LATER_WAKE_LOCK : FIRST_WAKE_LOCK).test(entry)
+      ),
+    mode,
+    'a wake lock answer is not one the page gives'
+  );
+  report.wakeLock = wakeLock as string[];
+
+  if (value.saveFailed !== undefined) {
+    if (cleanBoolean(value.saveFailed, mode, 'saveFailed')) {
+      report.saveFailed = true;
+    }
   }
 
   if (value.frameRate !== undefined) {
@@ -1461,26 +3767,31 @@ export function cleanReport(value: unknown, mode: CleanMode): DebugReport {
     const start = band(rate.start);
     const end = band(rate.end);
 
-    if (start && end) {
+    // Not across a reload: the two samples would be of different pages.
+    if (reloads) {
+      refuse(mode, 'a frame rate across a reload');
+    } else if (start && end) {
       report.frameRate = { start, end };
     }
   }
 
-  if (!isObject(value.results)) {
-    refuse(mode, 'the results are not an object');
-  } else {
-    for (const [id, result] of Object.entries(value.results)) {
-      if (!CATALOG_IDS.has(id)) {
-        refuse(mode, 'a result is not of a check');
-        continue;
-      }
+  const errorChecks = new Set(['page', 'between checks', ...listed]);
+  const errors =
+    cleanList(value.errors, LIMITS.errors, mode, 'errors', (entry) =>
+      cleanError(entry, errorChecks, mode)
+    ) ?? [];
+  const seen = new Set<string>();
 
-      const kept = cleanResult(result, id, mode);
+  for (const entry of errors) {
+    const key = `${entry.check}|${entry.kind}|${entry.code}`;
 
-      if (kept) {
-        report.results[id] = kept;
-      }
+    if (seen.has(key)) {
+      refuse(mode, 'an error is counted twice');
+      continue;
     }
+
+    seen.add(key);
+    report.errors.push(entry);
   }
 
   return report;
@@ -1753,9 +4064,8 @@ export function deviceLine(results: FactsByCheck): string {
     browser.model,
     browser.system,
     browser.browser,
-    webgl.webgl2 === false
-      ? 'no WebGL2'
-      : gpuLine(webgl.renderer as string | undefined, !!webgl.software),
+    // The GPU's line as the check kept it (`gpuLine`).
+    webgl.webgl2 === false ? 'no WebGL2' : (webgl.renderer ?? 'unknown'),
     screen.pixelRatio && `pixel ratio ${screen.pixelRatio}`,
   ]
     .filter(Boolean)
@@ -1801,7 +4111,7 @@ function hostRows(report: DebugReport): Array<[string, string]> {
       webgl.webgl2 === false
         ? 'no WebGL2'
         : webgl.webgl2
-          ? gpuLine(webgl.renderer as string | undefined, !!webgl.software)
+          ? String(webgl.renderer ?? 'unknown')
           : '',
     ],
     [

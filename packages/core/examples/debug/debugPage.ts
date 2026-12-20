@@ -28,7 +28,8 @@ import { startPageMemoryMeasurement } from './memoryChecks';
 import { pageErrors, restorePageErrors, setErrorCheck } from './pageErrors';
 import { picturesDownload, reportOf, submissionPictures } from './report';
 import { checkDeviceName, DEVICE_NAME_REFUSED } from './shared/deviceName';
-import { reportMarkdown } from './shared/reportFormat';
+import { FRESH_RUN, reportMarkdown } from './shared/reportFormat';
+import type { DebugReport } from './shared/reportFormat';
 import { submitRun } from './submit';
 import type {
   Check,
@@ -590,13 +591,38 @@ async function runChecks(
 }
 
 /**
+ * The report of a run, or undefined when the run cannot give a report that
+ * holds only what the report may hold: then only a new run gives one.
+ */
+function reportOrNothing(record: RunRecord): DebugReport | undefined {
+  try {
+    return reportOf(record, !storageWorks);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Shows the end of a run. When every check that ran passed, the page says only
  * that, and the report stays a tap away under View report and Copy report;
  * otherwise it shows the counts and the report. Returns whether every check
  * that ran passed.
  */
 function showReport(record: RunRecord, view: View): boolean {
-  const report = reportOf(record, !storageWorks);
+  const report = reportOrNothing(record);
+
+  if (!report) {
+    view.report.value = '';
+    view.reportBox.hidden = false;
+    view.reportNote.className = 'dbg-small dbg-error';
+    view.reportNote.textContent = FRESH_RUN;
+    view.zipButton.hidden = true;
+    view.submitBox.hidden = true;
+    view.sentBox.hidden = true;
+
+    return false;
+  }
+
   const markdown = reportMarkdown(report);
   const results = Object.values(record.results);
   const total = counts(results);
@@ -1095,7 +1121,18 @@ export async function runDebugPage(): Promise<void> {
     submitNote.className = 'dbg-small';
     submitNote.textContent = '';
 
-    const report = reportOf(run, !storageWorks);
+    const report = reportOrNothing(run);
+
+    if (!report) {
+      again.disabled = false;
+      deviceName.readOnly = false;
+      submitButton.disabled = false;
+      submitButton.textContent = 'Submit results';
+      submitNote.className = 'dbg-small dbg-error';
+      submitNote.textContent = FRESH_RUN;
+      return;
+    }
+
     const outcome = await submitRun({
       report,
       deviceName: name.kind === 'valid' ? name.name : undefined,
@@ -1171,11 +1208,13 @@ export async function runDebugPage(): Promise<void> {
             record.results[check.id]?.status !== 'skipped'
         )
         .map((check) => check.id.replace('cs.scenario.', ''));
-      const zip = await picturesDownload(
-        record,
-        reportOf(record, !storageWorks),
-        picked
-      );
+      const report = reportOrNothing(record);
+
+      if (!report) {
+        throw new Error('no report');
+      }
+
+      const zip = await picturesDownload(record, report, picked);
       const url = saveFile(zip.blob, zip.name);
 
       actionNote.replaceChildren(

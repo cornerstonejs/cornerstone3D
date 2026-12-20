@@ -18,7 +18,11 @@ import type { DeviceSummary } from '../renderingCheck/deviceInfo';
 import { loadResult } from '../renderingCheck/protocol';
 import type { NotRun, Report } from '../renderingCheck/report';
 import { pictureFiles, reportZip } from '../renderingCheck/report';
-import { ALL_SCENARIOS, CHECK_VERSION } from '../renderingCheck/scenarios';
+import {
+  ALL_SCENARIOS,
+  CHECK_VERSION,
+  SERIES,
+} from '../renderingCheck/scenarios';
 import type { ScenarioResult } from '../renderingCheck/types';
 import { FIXED_ZIP_DATE, writeZip } from '../renderingCheck/zip';
 import {
@@ -28,9 +32,13 @@ import {
   catalogOf,
   cleanReport,
   reportFacts,
+  sceneCatalogOf,
 } from './shared/reportFormat';
 import type { DebugReport, ReportResult } from './shared/reportFormat';
 import type { RunRecord } from './types';
+
+/** The scenes of the rendering check, which the report's words name. */
+export const SCENES = sceneCatalogOf(ALL_SCENARIOS, SERIES);
 
 /** The run of a report in the download: one label, never the run's ID. */
 const RUN_LABEL = 'debug';
@@ -91,10 +99,12 @@ export function reportOf(record: RunRecord, saveFailed = false): DebugReport {
       finished: !!record.finishedAt,
       reloads: record.reloads,
       interrupted: record.interrupted,
+      // One answer for each page load: a load that asked nothing has none.
       wakeLock: [
         record.wakeLock ?? 'not asked',
-        ...(record.wakeLockAfterReloads ?? []).map(
-          (answer) => answer ?? 'not asked'
+        ...Array.from(
+          { length: record.reloads },
+          (_, index) => record.wakeLockAfterReloads?.[index] ?? 'not asked'
         ),
       ],
       ...(saveFailed ? { saveFailed: true } : {}),
@@ -115,7 +125,8 @@ export function reportOf(record: RunRecord, saveFailed = false): DebugReport {
         count,
       })),
     },
-    'repair'
+    'repair',
+    SCENES
   );
 }
 

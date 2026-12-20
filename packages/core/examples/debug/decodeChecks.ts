@@ -7,7 +7,12 @@
  */
 import { imageLoader } from '@cornerstonejs/core';
 import { ensureCornerstone } from './cornerstoneChecks';
-import { errorTextOf } from './shared/reportFormat';
+import {
+  REFERENCE_SYNTAX,
+  SYNTAX_GROUPS,
+  errorTextOf,
+} from './shared/reportFormat';
+import type { DecodeSyntax } from './shared/reportFormat';
 import type { CheckContext, CheckOutcome, Row } from './types';
 import { errorText, milliseconds, timeStats, withTimeout } from './util';
 
@@ -15,191 +20,10 @@ import { errorText, milliseconds, timeStats, withTimeout } from './util';
 export const TEST_IMAGES =
   'https://raw.githubusercontent.com/cornerstonejs/cornerstone3D/48fccf0f4e9d234bc4791e904634187f6d8795b3/packages/dicomImageLoader/testImages/';
 
-type Syntax = {
-  uid: string;
-  name: string;
-  /** A name of a few letters for a summary. */
-  short?: string;
-  /** The file in the test images; the CT image of 512 x 512. */
-  file: string;
-  lossless: boolean;
-  kilobytes: number;
-};
+type Syntax = DecodeSyntax;
 
-const file = (name: string, uid: string) => `CTImage.dcm_${name}_${uid}.dcm`;
-
-export const REFERENCE: Syntax = {
-  uid: '1.2.840.10008.1.2.1',
-  name: 'Explicit VR Little Endian',
-  file: file('LittleEndianExplicitTransferSyntax', '1.2.840.10008.1.2.1'),
-  lossless: true,
-  kilobytes: 531,
-};
-
-/** The syntaxes in groups, one check each, from common to rare. */
-export const SYNTAX_GROUPS: Record<string, Syntax[]> = {
-  jpeg: [
-    {
-      uid: '1.2.840.10008.1.2.4.50',
-      name: 'JPEG Baseline (8-bit)',
-      short: 'JPEG baseline',
-      file: file('JPEGProcess1TransferSyntax', '1.2.840.10008.1.2.4.50'),
-      lossless: false,
-      kilobytes: 70,
-    },
-    {
-      uid: '1.2.840.10008.1.2.4.51',
-      name: 'JPEG Extended (12-bit)',
-      file: file('JPEGProcess2_4TransferSyntax', '1.2.840.10008.1.2.4.51'),
-      lossless: false,
-      kilobytes: 84,
-    },
-    {
-      uid: '1.2.840.10008.1.2.4.70',
-      name: 'JPEG Lossless, first-order prediction',
-      short: 'JPEG lossless',
-      file: file('JPEGProcess14SV1TransferSyntax', '1.2.840.10008.1.2.4.70'),
-      lossless: true,
-      kilobytes: 199,
-    },
-    {
-      uid: '1.2.840.10008.1.2.4.57',
-      name: 'JPEG Lossless',
-      file: file('JPEGProcess14TransferSyntax', '1.2.840.10008.1.2.4.57'),
-      lossless: true,
-      kilobytes: 207,
-    },
-  ],
-  jpegls: [
-    {
-      uid: '1.2.840.10008.1.2.4.80',
-      name: 'JPEG-LS Lossless',
-      short: 'JPEG-LS',
-      file: file('JPEGLSLosslessTransferSyntax', '1.2.840.10008.1.2.4.80'),
-      lossless: true,
-      kilobytes: 167,
-    },
-    {
-      uid: '1.2.840.10008.1.2.4.81',
-      name: 'JPEG-LS Near-lossless',
-      file: file('JPEGLSLossyTransferSyntax', '1.2.840.10008.1.2.4.81'),
-      lossless: false,
-      kilobytes: 127,
-    },
-  ],
-  j2k: [
-    {
-      uid: '1.2.840.10008.1.2.4.90',
-      name: 'JPEG 2000 Lossless',
-      short: 'JPEG 2000',
-      file: file(
-        'JPEG2000LosslessOnlyTransferSyntax',
-        '1.2.840.10008.1.2.4.90'
-      ),
-      lossless: true,
-      kilobytes: 174,
-    },
-    {
-      uid: '1.2.840.10008.1.2.4.91',
-      name: 'JPEG 2000',
-      file: file('JPEG2000TransferSyntax', '1.2.840.10008.1.2.4.91'),
-      lossless: false,
-      kilobytes: 145,
-    },
-  ],
-  htj2k: [
-    {
-      uid: '1.2.840.10008.1.2.4.201',
-      name: 'HTJ2K Lossless',
-      short: 'HTJ2K',
-      file: file('HTJ2KLosslessTransferSyntax', '1.2.840.10008.1.2.4.201'),
-      lossless: true,
-      kilobytes: 184,
-    },
-  ],
-  rle: [
-    {
-      uid: '1.2.840.10008.1.2.5',
-      name: 'RLE Lossless',
-      short: 'RLE',
-      file: file('RLELosslessTransferSyntax', '1.2.840.10008.1.2.5'),
-      lossless: true,
-      kilobytes: 244,
-    },
-  ],
-  deflate: [
-    {
-      uid: '1.2.840.10008.1.2.1.99',
-      name: 'Deflated Explicit VR Little Endian',
-      file: file(
-        'DeflatedExplicitVRLittleEndianTransferSyntax',
-        '1.2.840.10008.1.2.1.99'
-      ),
-      lossless: true,
-      kilobytes: 251,
-    },
-    {
-      uid: '1.2.840.10008.1.2.8.1',
-      name: 'Deflated Image Frame Compression',
-      file: file(
-        'DeflatedImageFrameCompressionTransferSyntax',
-        '1.2.840.10008.1.2.8.1'
-      ),
-      lossless: true,
-      kilobytes: 254,
-    },
-  ],
-  jpegxl: [
-    {
-      uid: '1.2.840.10008.1.2.4.110',
-      name: 'JPEG XL Lossless',
-      short: 'JPEG XL',
-      file: file('JPEGXLLosslessTransferSyntax', '1.2.840.10008.1.2.4.110'),
-      lossless: true,
-      kilobytes: 162,
-    },
-  ],
-  others: [
-    {
-      uid: '1.2.840.10008.1.2',
-      name: 'Implicit VR Little Endian',
-      file: file('LittleEndianImplicitTransferSyntax', '1.2.840.10008.1.2'),
-      lossless: true,
-      kilobytes: 531,
-    },
-    {
-      uid: '1.2.840.10008.1.2.2',
-      name: 'Explicit VR Big Endian (retired)',
-      file: file('BigEndianExplicitTransferSyntax', '1.2.840.10008.1.2.2'),
-      lossless: true,
-      kilobytes: 531,
-    },
-    {
-      uid: '1.2.840.10008.1.2.1.98',
-      name: 'Encapsulated Uncompressed',
-      file: file(
-        'EncapsulatedUncompressedExplicitVRLittleEndianTransferSyntax',
-        '1.2.840.10008.1.2.1.98'
-      ),
-      lossless: true,
-      kilobytes: 531,
-    },
-    {
-      uid: '1.2.840.10008.1.2.4.53',
-      name: 'JPEG Spectral Selection (retired)',
-      file: file('JPEGProcess6_8TransferSyntax', '1.2.840.10008.1.2.4.53'),
-      lossless: false,
-      kilobytes: 83,
-    },
-    {
-      uid: '1.2.840.10008.1.2.4.55',
-      name: 'JPEG Full Progression (retired)',
-      file: file('JPEGProcess10_12TransferSyntax', '1.2.840.10008.1.2.4.55'),
-      lossless: false,
-      kilobytes: 80,
-    },
-  ],
-};
+/** The syntaxes and their files are shared with the report, as its rows. */
+const REFERENCE = REFERENCE_SYNTAX;
 
 type Decoded = {
   pixels: ArrayLike<number> & { length: number; buffer: ArrayBufferLike };

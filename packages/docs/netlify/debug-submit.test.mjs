@@ -26,9 +26,18 @@ import {
   checkDeviceName,
 } from '../../core/examples/debug/shared/deviceName.ts';
 import {
+  ALL_SCENARIOS,
+  SERIES,
+} from '../../core/examples/renderingCheck/scenarios.ts';
+import {
   CheckError,
+  FRESH_RUN,
   REFRESH_MESSAGE,
+  ReportRefused,
+  catalogOf,
   cleanReport,
+  counts,
+  sceneCatalogOf,
   errorCode,
   errorSource,
   errorTextOf,
@@ -58,84 +67,150 @@ const CONTEXT = {
   cookies: { get: () => 'COOKIE-MARKER' },
 };
 
-/** A report of version 2 as the page sends it, cleaned already. */
+/** The scenes of the rendering check, as the page and the function name them. */
+const SCENES = sceneCatalogOf(ALL_SCENARIOS, SERIES);
+const OPTIONS = { heavy: true, phone: true, cpu: false };
+
+/**
+ * The results of a run on a phone with the heavy test, shortened: most
+ * checks ran out of time, a few say what a run says, and the heavy test met
+ * a limit of the device in the one reload.
+ */
+const DETAILED = {
+  'device.browser': {
+    status: 'passed',
+    ms: 3,
+    summary: 'Chrome 159, CPH2747, 8 or more logical processors, 8 GB',
+    rows: [
+      { name: 'Browser', value: 'Chrome 159' },
+      { name: 'System', value: 'Android 17' },
+      { name: 'Model reported by browser', value: 'CPH2747' },
+      { name: 'Embedded browser', value: 'yes' },
+      { name: 'Logical processors reported', value: '8 or more' },
+      { name: 'Device memory', value: '8 GB (browser rounded)' },
+      { name: 'JS heap limit', value: 'not reported' },
+    ],
+    facts: {
+      browser: 'Chrome 159',
+      system: 'Android 17',
+      model: 'CPH2747',
+      embedded: true,
+      logicalProcessors: '8 or more',
+      deviceMemoryGB: 8,
+    },
+  },
+  'device.screen': {
+    status: 'passed',
+    ms: 1,
+    summary: 'pixel ratio 3.5, srgb',
+    rows: [
+      { name: 'Pixel ratio', value: '3.5 (rounded to 0.25)' },
+      { name: 'HDR', value: 'yes' },
+    ],
+    facts: {
+      pixelRatio: 3.5,
+      gamut: 'srgb',
+      hdr: 'yes',
+      hdrVideo: 'unknown',
+      colorDepth: 24,
+    },
+  },
+  'webgl.contexts': {
+    status: 'passed',
+    ms: 5,
+    summary: 'Adreno 840 · OpenGL ES (ANGLE)',
+    rows: [
+      { name: 'WebGL2', ok: true, value: 'WebGL 2.0 (OpenGL ES 3.0 Chromium)' },
+      { name: 'Renderer', value: 'Adreno 840 · OpenGL ES (ANGLE)' },
+      { name: 'Software rasterizer', ok: true, value: 'no' },
+    ],
+    facts: {
+      webgl2: true,
+      renderer: 'Adreno 840 · OpenGL ES (ANGLE)',
+      software: false,
+      version: 'WebGL 2.0 (OpenGL ES 3.0 Chromium)',
+    },
+  },
+  'textures.2d': {
+    status: 'failed',
+    ms: 1,
+    summary: '1/13 failed: R16F (half float data)',
+    rows: [
+      {
+        name: 'R16F (half float data): 16-bit fallback',
+        ok: false,
+        value:
+          'upload ok; stored right; texelFetch 1/8 wrong: read [0] for [0.5]; texture() right',
+      },
+    ],
+    warnings: [
+      '2D formats that read wrong every way, so Cornerstone draws them wrong: R16F (half float data).',
+    ],
+    evidence: [
+      'R16F (half): sampling wrong, stored values right; read [0] for [0.5]',
+    ],
+  },
+  'quirks.nanInf': {
+    status: 'warning',
+    ms: 1,
+    summary: '0/0 NaN; textures keep NaN unclear',
+  },
+  'cs.scenario.wholeBodyCtMpr': {
+    status: 'passed',
+    ms: 20000,
+    summary: 'rendered; first picture 2100 ms, loaded 3000 ms',
+    rows: [
+      { name: 'Status', ok: true, value: 'rendered' },
+      { name: 'Pane CT axial', ok: true, value: 'match 0.989' },
+    ],
+  },
+  'cs.scenario.thinCtMpr': {
+    status: 'limit',
+    ms: 30000,
+    summary: 'tab stopped: loading, 812 of 1232 images, image cache 410 MB',
+    rows: [
+      {
+        name: 'What happened',
+        value: 'browser stopped and reloaded tab during test',
+      },
+    ],
+  },
+  memory: { status: 'passed', ms: 1, summary: 'heap not reported' },
+};
+
+/** The results of every check of the run: those above, else out of time. */
+function runResults(options = OPTIONS, detailed = DETAILED) {
+  return Object.fromEntries(
+    catalogOf(options).map((entry) => [
+      entry.id,
+      detailed[entry.id] ??
+        (entry.heavy && !options.heavy
+          ? { status: 'skipped', ms: 0, summary: 'heavy test unchecked' }
+          : {
+              status: 'skipped',
+              ms: 0,
+              summary: 'out of time (needs ~2.0 s, 1.2 s left)',
+            }),
+    ])
+  );
+}
+
+/** The time of a run: the time of its checks. */
+const durationOf = (results) =>
+  Object.values(results).reduce((sum, result) => sum + result.ms, 0);
+
+/** A report of version 3 as the page sends it, cleaned already. */
 const REPORT = {
   kind: 'cornerstone-device-check',
-  version: 2,
+  version: 3,
   cornerstone: '6.0.0-beta.17',
-  options: { heavy: true, phone: true, cpu: false },
-  durationMs: 61000,
+  options: OPTIONS,
+  durationMs: durationOf(runResults()),
   finished: true,
   reloads: 1,
   interrupted: ['cs.scenario.thinCtMpr'],
   wakeLock: ['yes', 'no (refused: NotAllowedError) (no tap)'],
-  frameRate: { start: '45 to under 75', end: '75+' },
-  results: {
-    'device.browser': {
-      status: 'passed',
-      ms: 3,
-      summary: 'Chrome 159, CPH2747',
-      rows: [
-        { name: 'Browser', value: 'Chrome 159' },
-        { name: 'System', value: 'Android 17' },
-        { name: 'Model reported by browser', value: 'CPH2747' },
-      ],
-      facts: {
-        browser: 'Chrome 159',
-        system: 'Android 17',
-        model: 'CPH2747',
-        embedded: true,
-        logicalProcessors: '8 or more',
-        deviceMemoryGB: 8,
-      },
-    },
-    'device.screen': {
-      status: 'passed',
-      ms: 1,
-      summary: 'pixel ratio 3.5, srgb',
-      rows: [{ name: 'HDR', value: 'yes' }],
-      facts: {
-        pixelRatio: 3.5,
-        gamut: 'srgb',
-        hdr: 'yes',
-        hdrVideo: 'unknown',
-        colorDepth: 24,
-      },
-    },
-    'webgl.contexts': {
-      status: 'passed',
-      ms: 5,
-      summary: 'ANGLE (Qualcomm, Adreno (TM) 840, OpenGL ES 3.2)',
-      rows: [{ name: 'WebGL2', ok: true, value: 'WebGL 2.0' }],
-      facts: {
-        webgl2: true,
-        renderer: 'ANGLE (Qualcomm, Adreno (TM) 840, OpenGL ES 3.2)',
-      },
-    },
-    'textures.2d': {
-      status: 'failed',
-      ms: 1,
-      summary: '1 failed: R16F',
-      warnings: ['2D formats that read wrong every way: R16F.'],
-      evidence: ['R16F: texelFetch drew 0.5, read 0'],
-    },
-    'quirks.nanInf': { status: 'warning', ms: 1, summary: 'NaN altered' },
-    'cs.scenario.wholeBodyCtMpr': {
-      status: 'passed',
-      ms: 20000,
-      summary: 'rendered; first picture 2.1 s',
-    },
-    'cs.scenario.thinCtMpr': {
-      status: 'limit',
-      ms: 30000,
-      summary: 'tab stopped: loading',
-    },
-    'cs.scenario.tmtv': {
-      status: 'skipped',
-      ms: 0,
-      summary: 'out of time',
-    },
-  },
+  results: runResults(),
   errors: [
     {
       check: 'cs.contextLoss',
@@ -145,6 +220,343 @@ const REPORT = {
     },
   ],
 };
+
+/** A result of the run changed by `edit`, in a copy of the report. */
+const editResult = (id, edit) => (report) => {
+  edit(report.results[id]);
+
+  return report;
+};
+
+/**
+ * What a page of another kind, or someone, could put in a report that the
+ * format does not take: each refused by the function, and left out or
+ * refused by the page's own check. A marker, EXAMPLE, must not survive.
+ */
+const REPORT_INJECTIONS = [
+  ['a field it may not have', (r) => ({ ...r, runId: 'b5de3c2c6e0a' })],
+  ['a start time', (r) => ({ ...r, startedAt: '2026-12-19T10:00:00Z' })],
+  [
+    'a result of no check',
+    (r) => (
+      (r.results['device.secret'] = { status: 'passed', ms: 0, summary: 'ok' }),
+      r
+    ),
+  ],
+  [
+    'a user agent in a row',
+    editResult(
+      'device.browser',
+      (x) =>
+        (x.rows[0].value =
+          'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/159.0.0.0')
+    ),
+  ],
+  [
+    'a row of the user agent',
+    editResult('device.browser', (x) =>
+      x.rows.push({ name: 'User agent', value: 'K' })
+    ),
+  ],
+  [
+    'a user agent in a summary',
+    editResult(
+      'device.browser',
+      (x) => (x.summary = 'Chrome/159.0.0.0 Mobile Safari/537.36')
+    ),
+  ],
+  [
+    'the raw user agent as the summary',
+    editResult('device.browser', (x) => (x.summary = 'Mozilla/5.0 EXAMPLE')),
+  ],
+  [
+    'another agent as the summary',
+    editResult(
+      'device.browser',
+      (x) => (x.summary = 'ExampleAgent/1.0 EXAMPLE')
+    ),
+  ],
+  [
+    'a user agent among the facts',
+    editResult('device.browser', (x) => (x.facts.userAgent = 'K')),
+  ],
+  [
+    'an installed fonts row',
+    editResult('device.browser', (x) =>
+      x.rows.push({ name: 'Installed fonts', value: 'EXAMPLE' })
+    ),
+  ],
+  [
+    'a made-up model in its row',
+    editResult('device.browser', (x) => (x.rows[2].value = 'EXAMPLE')),
+  ],
+  [
+    'a model in small letters',
+    editResult('device.browser', (x) => (x.facts.model = 'cph2747')),
+  ],
+  [
+    'a model with more words',
+    editResult('device.browser', (x) => (x.rows[2].value = 'CPH2747 EXAMPLE')),
+  ],
+  [
+    'a model that is not a model code',
+    editResult('device.browser', (x) => (x.facts.model = 'Sam phone')),
+  ],
+  [
+    'a minor version of Android',
+    editResult('device.browser', (x) => (x.facts.system = 'Android 17.9')),
+  ],
+  [
+    'a version of Android in another script',
+    editResult('device.browser', (x) => (x.facts.system = 'Android ١٧')),
+  ],
+  [
+    'a browser version in wide digits',
+    editResult('device.browser', (x) => (x.rows[0].value = 'Chrome １５９')),
+  ],
+  [
+    'a count of processors instead of its bucket',
+    editResult('device.browser', (x) => (x.facts.cores = 16)),
+  ],
+  [
+    'an inherited key among the facts',
+    editResult('device.browser', (x) => (x.facts.constructor = 'EXAMPLE')),
+  ],
+  [
+    'a key among the facts of a check with none',
+    editResult('quirks.nanInf', (x) => (x.facts = { anything: 'EXAMPLE' })),
+  ],
+  [
+    'a language table',
+    editResult(
+      'device.browser',
+      (x) => (x.tables = [{ title: 'EXAMPLE', rows: [['Language', 'en-CA']] }])
+    ),
+  ],
+  [
+    'a warning the check does not write',
+    editResult('device.browser', (x) => {
+      x.status = 'warning';
+      x.warnings = ['EXAMPLE exception from private window'];
+    }),
+  ],
+  [
+    'an address in an evidence line',
+    editResult(
+      'textures.2d',
+      (x) => (x.evidence = ['see https://example.test/a?run=1'])
+    ),
+  ],
+  [
+    'a line break in a summary',
+    editResult(
+      'textures.2d',
+      (x) => (x.summary = '1/13 failed:\nR16F (half float data)')
+    ),
+  ],
+  [
+    'a driver log in a summary',
+    editResult('webgl.contexts', (x) => {
+      x.status = 'failed';
+      x.summary = 'shader: EXAMPLE diagnostic text';
+    }),
+  ],
+  [
+    'a renderer row with a numeric device ID',
+    editResult(
+      'webgl.contexts',
+      (x) => (x.rows[1].value = 'Example GPU (0x00002206) EXAMPLE')
+    ),
+  ],
+  [
+    'a renderer with a numeric device ID',
+    editResult(
+      'webgl.contexts',
+      (x) =>
+        (x.facts.renderer =
+          'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)')
+    ),
+  ],
+  [
+    'a renderer with its ID in capitals',
+    editResult(
+      'webgl.contexts',
+      (x) => (x.facts.renderer = 'NVIDIA GeForce RTX 3080 (0X00002206)')
+    ),
+  ],
+  [
+    'a renderer of no known family',
+    editResult(
+      'webgl.contexts',
+      (x) => (x.facts.renderer = 'EXAMPLE GPU 9000')
+    ),
+  ],
+  [
+    'a free WebGPU outcome',
+    (r) => {
+      r.results.webgpu = {
+        status: 'passed',
+        ms: 0,
+        summary: 'device created',
+        facts: { available: true, device: 'EXAMPLE' },
+      };
+      return r;
+    },
+  ],
+  [
+    'a screen size among the facts',
+    editResult('device.screen', (x) => (x.facts.screen = '3840x1620')),
+  ],
+  [
+    'a pixel ratio finer than a quarter',
+    editResult('device.screen', (x) => (x.facts.pixelRatio = 2.625)),
+  ],
+  ...[
+    ['the battery', { name: 'Battery', value: '77%, charging' }],
+    ['the storage quota', { name: 'Storage quota', value: '10739 MB' }],
+    ['the touch points', { name: 'Touch points', value: 5 }],
+    ['the window', { name: 'Window', value: '1914 x 1469' }],
+  ].map(([what, row]) => [
+    `a row of ${what}`,
+    editResult('device.screen', (x) => x.rows.push(row)),
+  ]),
+  [
+    'a frame rate as a number',
+    (r) => ({
+      ...r,
+      reloads: 0,
+      interrupted: [],
+      wakeLock: ['yes'],
+      frameRate: { start: 60, end: 59.94 },
+    }),
+  ],
+  [
+    'a frame pair across a reload',
+    (r) => ({ ...r, frameRate: { start: '75+', end: '75+' } }),
+  ],
+  [
+    'a run that did not finish, with no results',
+    (r) => ({ ...r, finished: false, results: {} }),
+  ],
+  [
+    'a check of the run with no result',
+    (r) => (delete r.results['js.wasm'], r),
+  ],
+  [
+    'TMTV on a phone',
+    (r) => (
+      (r.results['cs.scenario.tmtv'] = {
+        status: 'skipped',
+        ms: 0,
+        summary: 'out of time (needs ~2.0 s, 1.2 s left)',
+      }),
+      r
+    ),
+  ],
+  [
+    'a duration that is not the time of its checks',
+    (r) => ({ ...r, durationMs: r.durationMs + 1 }),
+  ],
+  [
+    'an interrupted check of no reload',
+    (r) => ({ ...r, reloads: 0, wakeLock: ['yes'] }),
+  ],
+  ['a device limit not interrupted', (r) => ({ ...r, interrupted: [] })],
+  [
+    'a device limit of a check of no large series',
+    editResult('cs.planar', (x) => (x.status = 'limit')),
+  ],
+  [
+    'the heavy test skipped although ticked',
+    editResult('cs.scenario.thinCtMpr', (x) => {
+      x.status = 'skipped';
+      x.summary = 'heavy test unchecked';
+    }),
+  ],
+  [
+    'a check that always runs out of time',
+    editResult('memory', (x) => {
+      x.status = 'skipped';
+      x.summary = 'out of time (needs ~2.0 s, 1.2 s left)';
+    }),
+  ],
+  [
+    'a wake lock answer with the browser’s words',
+    (r) => ({
+      ...r,
+      wakeLock: [
+        'yes',
+        'no (refused: Wake Lock permission request denied) (no tap)',
+      ],
+    }),
+  ],
+  [
+    'a refusal of no known name',
+    (r) => ({ ...r, wakeLock: ['no (refused: EXAMPLE)', 'yes (from tap)'] }),
+  ],
+  [
+    'a wake lock answer for a load that was not',
+    (r) => ({ ...r, wakeLock: ['yes', 'yes (from tap)', 'yes (from tap)'] }),
+  ],
+  [
+    'a version with free words',
+    (r) => ({ ...r, cornerstone: '6.0.0-EXAMPLE' }),
+  ],
+  [
+    'the text of an error',
+    (r) => ({
+      ...r,
+      errors: [
+        {
+          check: 'page',
+          kind: 'error',
+          code: 'WebGL error',
+          count: 1,
+          text: 'at chrome-extension://abc/x.js',
+        },
+      ],
+    }),
+  ],
+  [
+    'an error of no known code',
+    (r) => ({
+      ...r,
+      errors: [{ check: 'page', kind: 'error', code: 'my text', count: 1 }],
+    }),
+  ],
+  [
+    'an error of no check of the run',
+    (r) => ({
+      ...r,
+      errors: [
+        {
+          check: 'cs.scenario.tmtv',
+          kind: 'error',
+          code: 'WebGL error',
+          count: 1,
+        },
+      ],
+    }),
+  ],
+  [
+    'an error counted twice',
+    (r) => ({ ...r, errors: [...r.errors, ...r.errors] }),
+  ],
+  [
+    'a context lost on purpose outside the context checks',
+    (r) => ({
+      ...r,
+      errors: [
+        {
+          check: 'cs.planar',
+          kind: 'warn',
+          code: 'context lost during context-loss test',
+          count: 1,
+        },
+      ],
+    }),
+  ],
+];
 
 /** Names the rules refused from the start. */
 const REFUSED_NAMES = [
@@ -434,11 +846,18 @@ function post(body, headers = { origin: 'https://cornerstonejs.org' }) {
   });
 }
 
-/** The report with one result changed. */
-const withResult = (id, result) => ({
-  ...REPORT,
-  results: { ...REPORT.results, [id]: result },
-});
+/**
+ * The report with one result changed: its fields merged into the result of
+ * the run, whose time stays the run's.
+ */
+function withResult(id, changes) {
+  const results = {
+    ...REPORT.results,
+    [id]: { ...(REPORT.results[id] ?? {}), ...changes },
+  };
+
+  return { ...REPORT, results, durationMs: durationOf(results) };
+}
 
 let server;
 let directory;
@@ -534,7 +953,10 @@ async function stored(request, context) {
 }
 
 test('the report of the tests is one the page could send', () => {
-  assert.deepEqual(cleanReport(structuredClone(REPORT), 'strict'), REPORT);
+  assert.deepEqual(
+    cleanReport(structuredClone(REPORT), 'strict', SCENES),
+    REPORT
+  );
 });
 
 /**
@@ -623,12 +1045,16 @@ describe('a text longer than its field', () => {
   for (const [what, edit] of TEXT_FIELDS) {
     test(`${what} is refused at once, before a pattern reads it`, () => {
       const report = structuredClone(REPORT);
+      const short = structuredClone(REPORT);
 
       edit(report, 'A'.repeat(1_000_000));
+      // The same field short first: the engine compiles the patterns once.
+      edit(short, 'A');
+      assert.throws(() => cleanReport(short, 'strict', SCENES), /./);
 
       const started = performance.now();
 
-      assert.throws(() => cleanReport(report, 'strict'), /./);
+      assert.throws(() => cleanReport(report, 'strict', SCENES), /./);
       assert.ok(performance.now() - started < 50, `${what} took too long`);
     });
   }
@@ -638,11 +1064,11 @@ describe('a text longer than its field', () => {
 
     report.results['quirks.nanInf'].summary = `NaN ${'A'.repeat(100_000)}`;
 
-    const repaired = cleanReport(report, 'repair');
+    const repaired = cleanReport(report, 'repair', SCENES);
 
     assert.equal(repaired.results['quirks.nanInf'].summary, '(left out)');
     assert.equal(
-      cleanReport(repaired, 'strict').results['quirks.nanInf'].summary,
+      cleanReport(repaired, 'strict', SCENES).results['quirks.nanInf'].summary,
       '(left out)'
     );
   });
@@ -657,7 +1083,7 @@ describe('a text longer than its field', () => {
       for (let trial = 0; trial < 7; trial++) {
         const started = performance.now();
 
-        assert.throws(() => cleanReport(report, 'strict'));
+        assert.throws(() => cleanReport(report, 'strict', SCENES));
         times.push(performance.now() - started);
       }
 
@@ -902,6 +1328,125 @@ describe('the errors the page records', () => {
   });
 });
 
+describe('a report of version 3', () => {
+  /** The repair of the page and the check of the function, one after the other. */
+  function repairThenCheck(report, what) {
+    assert.throws(
+      () => cleanReport(structuredClone(report), 'strict', SCENES),
+      ReportRefused,
+      what
+    );
+
+    let repaired;
+
+    try {
+      repaired = cleanReport(structuredClone(report), 'repair', SCENES);
+    } catch (error) {
+      // What the report cannot do without asks for a new run.
+      assert.equal(error.message, FRESH_RUN, what);
+      return;
+    }
+
+    assert.deepEqual(
+      cleanReport(structuredClone(repaired), 'strict', SCENES),
+      repaired,
+      `${what}: the repaired report passes the function`
+    );
+    assert.ok(!JSON.stringify(repaired).includes('EXAMPLE'), what);
+    assert.ok(!reportMarkdown(repaired).includes('EXAMPLE'), what);
+  }
+
+  test('refuses every injection of the review, and the page keeps none of it', () => {
+    for (const [what, edit] of REPORT_INJECTIONS) {
+      repairThenCheck(edit(structuredClone(REPORT)), what);
+    }
+  });
+
+  test('passes every repair it makes, whatever value of the report changed', () => {
+    const paths = [];
+    const walk = (value, path) => {
+      if (value && typeof value === 'object') {
+        for (const [key, child] of Object.entries(value)) {
+          walk(child, [...path, key]);
+        }
+      } else {
+        paths.push(path);
+      }
+    };
+
+    walk(REPORT, []);
+
+    for (const path of paths) {
+      for (const replacement of ['EXAMPLE', -1, 0.5, true, null, {}, []]) {
+        const report = structuredClone(REPORT);
+        const parent = path
+          .slice(0, -1)
+          .reduce((node, key) => node[key], report);
+
+        if (Object.is(parent[path[path.length - 1]], replacement)) {
+          continue;
+        }
+
+        parent[path[path.length - 1]] = replacement;
+
+        let repaired;
+
+        try {
+          repaired = cleanReport(structuredClone(report), 'repair', SCENES);
+        } catch (error) {
+          assert.ok(error instanceof ReportRefused, path.join('.'));
+          continue;
+        }
+
+        assert.deepEqual(
+          cleanReport(structuredClone(repaired), 'strict', SCENES),
+          repaired,
+          `${path.join('.')} = ${JSON.stringify(replacement)}`
+        );
+        assert.ok(
+          !JSON.stringify(repaired).includes('EXAMPLE'),
+          path.join('.')
+        );
+      }
+    }
+  });
+
+  test('asks for a new run when the version cannot be kept', () => {
+    assert.throws(
+      () =>
+        cleanReport({ ...REPORT, cornerstone: 'unknown' }, 'repair', SCENES),
+      new RegExp(FRESH_RUN)
+    );
+  });
+
+  test('keeps the device and GPU as the page words them, from known forms only', () => {
+    const line = (renderer, software) =>
+      cleanReport(
+        withResult('webgl.contexts', {
+          facts: { webgl2: true, renderer },
+          summary: renderer,
+          rows: [{ name: 'Renderer', value: renderer }],
+          ...(software ? {} : {}),
+        }),
+        'strict',
+        SCENES
+      ).results['webgl.contexts'].facts.renderer;
+
+    for (const renderer of [
+      'Apple M4 Max · Metal (ANGLE)',
+      'Adreno 840 · OpenGL ES (ANGLE)',
+      'NVIDIA GeForce RTX 3080 · Direct3D 11 (ANGLE)',
+      'Apple GPU',
+      'Radeon R9 200 Series, or similar',
+      'SwiftShader Device (Subzero) · Vulkan (ANGLE) · software',
+      'Intel · Direct3D 11 (ANGLE)',
+      'unknown',
+    ]) {
+      assert.equal(line(renderer), renderer);
+    }
+  });
+});
+
 describe('a submission', () => {
   test('is stored under a new ID with the report, its Markdown and the pictures', async () => {
     const id = await stored(post(form({ deviceName: '  OnePlus   15  ' })));
@@ -928,13 +1473,15 @@ describe('a submission', () => {
     assert.deepEqual(received.deploy, { context: 'dev', id: 'test-deploy' });
     assert.equal(received.picturesLeftOut, false);
     assert.equal(received.pictures, 'all scenes');
+    const total = counts(Object.values(REPORT.results));
+
     assert.deepEqual(metadata, {
       receivedDay: new Date().toISOString().slice(0, 10),
-      passed: 4,
-      warnings: 1,
-      failed: 1,
-      deviceLimits: 1,
-      skipped: 1,
+      passed: total.passed,
+      warnings: total.warning,
+      failed: total.failed,
+      deviceLimits: total.limit,
+      skipped: total.skipped,
     });
     const markdown = await store.get(`${id}/report.md`);
 
@@ -1231,306 +1778,64 @@ describe('a refused request', () => {
       REFRESH_MESSAGE,
     ],
     [
-      'a report of version 3',
+      'a report of version 2',
       400,
-      () => post(form({ report: { ...REPORT, version: 3 } })),
+      () => post(form({ report: { ...REPORT, version: 2 } })),
       REFRESH_MESSAGE,
     ],
     [
-      'a report with a field it may not have',
+      'a report of version 4',
       400,
-      () => post(form({ report: { ...REPORT, runId: 'b5de3c2c6e0a' } })),
-      NOT_TAKEN,
-    ],
-    [
-      'a report with a start time',
-      400,
-      () =>
-        post(
-          form({ report: { ...REPORT, startedAt: '2026-12-19T10:00:00Z' } })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a result of no check',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('device.secret', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a user agent in a row',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('device.browser', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              rows: [
-                {
-                  name: 'Browser',
-                  value:
-                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/159.0.0.0',
-                },
-              ],
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a row of the user agent',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('device.browser', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              rows: [{ name: 'User agent', value: 'K' }],
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a user agent in a summary',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('device.browser', {
-              status: 'passed',
-              ms: 1,
-              summary: 'Chrome/159.0.0.0 Mobile Safari/537.36',
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a user agent among the facts',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('device.browser', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              facts: { userAgent: 'K' },
-            }),
-          })
-        ),
-      NOT_TAKEN,
+      () => post(form({ report: { ...REPORT, version: 4 } })),
+      REFRESH_MESSAGE,
     ],
     ...[
-      ['the battery', { name: 'Battery', value: '77%, charging' }],
-      ['the storage quota', { name: 'Storage quota', value: '10739 MB' }],
-      ['the touch points', { name: 'Touch points', value: 5 }],
-      ['the window', { name: 'Window', value: '1914 x 1469' }],
-    ].map(([what, row]) => [
-      `a row of ${what}`,
+      ['a part of another name', (body) => body.append('markdown', '# report')],
+      [
+        'the report twice',
+        (body) =>
+          body.append(
+            'report',
+            new Blob([JSON.stringify(REPORT)]),
+            'report.json'
+          ),
+      ],
+      ['the picture set twice', (body) => body.append('pictureSet', 'all')],
+      [
+        'a device name twice',
+        (body) => {
+          body.append('deviceName', 'Pixel 8');
+          body.append('deviceName', 'Pixel 8');
+        },
+      ],
+      [
+        'a device name as a file',
+        (body) => body.append('deviceName', new Blob(['Pixel 8']), 'name.txt'),
+      ],
+    ].map(([what, edit]) => [
+      `a form with ${what}`,
       400,
-      () =>
-        post(
-          form({
-            report: withResult('device.screen', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              rows: [row],
-            }),
-          })
-        ),
-      NOT_TAKEN,
+      () => {
+        const body = form();
+
+        edit(body);
+
+        return post(body);
+      },
+      REFRESH_MESSAGE,
     ]),
     [
-      'a screen size among the facts',
+      'a form without its picture set',
       400,
-      () =>
-        post(
-          form({
-            report: withResult('device.screen', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              facts: { screen: '3840x1620' },
-            }),
-          })
-        ),
-      NOT_TAKEN,
+      () => post(form({ pictureSet: undefined })),
+      REFRESH_MESSAGE,
     ],
-    [
-      'a pixel ratio finer than a quarter',
+    ...REPORT_INJECTIONS.map(([what, edit]) => [
+      `a report with ${what}`,
       400,
-      () =>
-        post(
-          form({
-            report: withResult('device.screen', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              facts: { pixelRatio: 2.625 },
-            }),
-          })
-        ),
+      () => post(form({ report: edit(structuredClone(REPORT)) })),
       NOT_TAKEN,
-    ],
-    [
-      'a frame rate as a number',
-      400,
-      () =>
-        post(
-          form({ report: { ...REPORT, frameRate: { start: 60, end: 59.94 } } })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a renderer with a numeric device ID',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('webgl.contexts', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              facts: {
-                renderer:
-                  'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)',
-              },
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a count of processors instead of its bucket',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('device.browser', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              facts: { cores: 16 },
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a model that is not a model code',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('device.browser', {
-              status: 'passed',
-              ms: 1,
-              summary: '',
-              facts: { model: 'Sam phone' },
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'an address in an evidence line',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('textures.2d', {
-              status: 'failed',
-              ms: 1,
-              summary: '',
-              evidence: ['see https://example.test/a?run=1'],
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a line break in a summary',
-      400,
-      () =>
-        post(
-          form({
-            report: withResult('textures.2d', {
-              status: 'failed',
-              ms: 1,
-              summary: 'one\ntwo',
-            }),
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'the text of an error',
-      400,
-      () =>
-        post(
-          form({
-            report: {
-              ...REPORT,
-              errors: [
-                {
-                  check: 'page',
-                  kind: 'error',
-                  code: 'WebGL error',
-                  count: 1,
-                  text: 'at chrome-extension://abc/x.js',
-                },
-              ],
-            },
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'an error of no known code',
-      400,
-      () =>
-        post(
-          form({
-            report: {
-              ...REPORT,
-              errors: [
-                { check: 'page', kind: 'error', code: 'my text', count: 1 },
-              ],
-            },
-          })
-        ),
-      NOT_TAKEN,
-    ],
-    [
-      'a wake lock answer with the browser’s words',
-      400,
-      () =>
-        post(
-          form({
-            report: {
-              ...REPORT,
-              wakeLock: ['no (refused: Wake Lock permission request denied)'],
-            },
-          })
-        ),
-      NOT_TAKEN,
-    ],
+    ]),
     ...[...REFUSED_NAMES, ...REFUSED_IN_ANY_SCRIPT].map((name) => [
       `the device name ${JSON.stringify(name)}`,
       400,
