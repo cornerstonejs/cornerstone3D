@@ -624,8 +624,6 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       offscreenMultiRenderWindow
     );
 
-    const renderer = offscreenMultiRenderWindow.getRenderer(viewport.id);
-
     // Get the context index and calculate viewport specific rendering area
     const contextIndex = this.contextPool.getContextIndexForViewport(
       viewport.id
@@ -645,14 +643,17 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     const xEnd = Math.min(1, renderWidth / maxSize.width);
     const yEnd = Math.min(1, renderHeight / maxSize.height);
 
-    renderer.setViewport(0, 0, xEnd, yEnd);
-
     // Set only this renderer (and its overlay renderers) to draw.
-    // Overlay renderers use the convention id = viewportId::suffix.
+    // Overlay renderers use the convention id = viewportId::suffix, and must
+    // share the render area, which changes size during Target FPS interaction.
     const allRenderers = offscreenMultiRenderWindow.getRenderers();
     allRenderers.forEach(({ renderer: r, id }) => {
       const baseId = id.split('::')[0];
-      r.setDraw(baseId === viewport.id);
+      const isOwnRenderer = baseId === viewport.id;
+      r.setDraw(isOwnRenderer);
+      if (isOwnRenderer) {
+        r.setViewport(0, 0, xEnd, yEnd);
+      }
     });
 
     // Handle widget renderers

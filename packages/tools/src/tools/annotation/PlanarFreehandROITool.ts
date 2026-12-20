@@ -700,18 +700,13 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       return;
     }
 
-    const { data, invalidated } = annotation;
-    const cachedStats = data?.cachedStats;
-
-    if (invalidated || !cachedStats?.[targetId]) {
-      this._calculateStatsIfActive(
-        annotation,
-        targetId,
-        viewport,
-        renderingEngine,
-        enabledElement
-      );
-    }
+    this._calculateStatsIfActive(
+      annotation,
+      targetId,
+      viewport,
+      renderingEngine,
+      enabledElement
+    );
 
     this._renderStats(annotation, viewport, enabledElement, svgDrawingHelper);
 
@@ -736,7 +731,11 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
 
     if (!this.commonData?.movingTextBox) {
       const { data } = annotation;
-      if (!data.cachedStats[targetId]?.unit) {
+      // An open contour has no area and no intensity statistics.
+      const statKeys = data.contour.closed ? undefined : [];
+      // Recompute a missing or incomplete entry (see statsNeedUpdate).
+      if (this.statsNeedUpdate(data.cachedStats[targetId], 'unit', statKeys)) {
+        const wasInvalidated = annotation.invalidated;
         data.cachedStats[targetId] = {
           Modality: null,
           area: null,
@@ -753,6 +752,16 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
           renderingEngine,
           enabledElement
         );
+        if (
+          !wasInvalidated &&
+          !this.statsNeedUpdate(data.cachedStats[targetId], 'unit', statKeys)
+        ) {
+          triggerAnnotationModified(
+            annotation,
+            viewport.element,
+            ChangeTypes.StatsUpdated
+          );
+        }
       } else if (annotation.invalidated) {
         this._throttledCalculateCachedStats(
           annotation,

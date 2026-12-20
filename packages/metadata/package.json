@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/metadata",
-  "version": "5.28.1",
+  "version": "5.29.8",
   "description": "Cornerstone3D Metadata Foundation - Provider chain, DICOM stream parsing, tag modules, and series splitting",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
@@ -83,7 +83,7 @@
   },
   "dependencies": {
     "@cornerstonejs/calculate-suv": "1.0.3",
-    "@cornerstonejs/utils": "5.28.1",
+    "@cornerstonejs/utils": "5.29.8",
     "gl-matrix": "3.4.3",
     "loglevel": "1.9.2"
   },
@@ -92,8 +92,8 @@
     "@dcmjs-org/legacy": "^1.1.0"
   },
   "devDependencies": {
-    "@dcmjs-org/core": "1.1.0",
-    "@dcmjs-org/legacy": "1.1.0"
+    "@dcmjs-org/core": "1.1.1",
+    "@dcmjs-org/legacy": "1.1.1"
   },
   "contributors": [
     {

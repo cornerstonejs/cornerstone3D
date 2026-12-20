@@ -560,6 +560,9 @@ class SculptorTool extends BaseTool {
       this.getClosestFreehandToolOnElement(eventData);
 
     if (closestAnnotationUID === undefined) {
+      // Clear the previous selection, or preMouseDownCallback would sculpt
+      // the last contour edited, even if it has since been locked or hidden.
+      this.commonData.activeAnnotationUID = null;
       return;
     }
 
@@ -628,6 +631,11 @@ class SculptorTool extends BaseTool {
         closest.toolIndex = i;
         closest.annotationUID = annotations[i].annotationUID;
       }
+    }
+
+    // Every annotation was locked, hidden or out of reach.
+    if (closest.toolIndex === undefined) {
+      return;
     }
 
     this.commonData.isEditingOpenContour =

@@ -846,6 +846,41 @@ class SplineROITool extends ContourSegmentationBaseTool {
   }
 
   /**
+   * The recompute gate of the spline stats (see statsNeedUpdate).  A spline
+   * has no intensity statistics, so a complete entry needs its area only.
+   */
+  protected updateCachedStats(
+    annotation: SplineROIAnnotation,
+    targetId: string,
+    enabledElement: Types.IEnabledElement
+  ): void {
+    const { data } = annotation;
+    const { element } = enabledElement.viewport;
+    const statsNeedUpdate = () =>
+      this.statsNeedUpdate(data.cachedStats[targetId], 'areaUnit', ['area']);
+
+    if (statsNeedUpdate()) {
+      const wasInvalidated = annotation.invalidated;
+      data.cachedStats[targetId] = {
+        Modality: null,
+        area: null,
+        areaUnit: null,
+      };
+
+      this._calculateCachedStats(annotation, element);
+      if (!wasInvalidated && !statsNeedUpdate()) {
+        this.triggerAnnotationModified(
+          annotation,
+          enabledElement,
+          ChangeTypes.StatsUpdated
+        );
+      }
+    } else if (annotation.invalidated) {
+      this._throttledCalculateCachedStats(annotation, element);
+    }
+  }
+
+  /**
    * Render an annotation instance
    * @param renderContext - Render context that contains the annotation, enabledElement, etc.
    * @returns True if the annotation is rendered or false otherwise
@@ -920,22 +955,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     // Let the base class render the contour
     super.renderAnnotationInstance(renderContext);
 
-    // If cachedStats does not exist, or the areaUnit is missing (as part of
-    // import/hydration etc.), force to recalculate the stats from the points
-    if (
-      !data.cachedStats[targetId] ||
-      data.cachedStats[targetId].areaUnit == null
-    ) {
-      data.cachedStats[targetId] = {
-        Modality: null,
-        area: null,
-        areaUnit: null,
-      };
-
-      this._calculateCachedStats(annotation, element);
-    } else if (annotation.invalidated) {
-      this._throttledCalculateCachedStats(annotation, element);
-    }
+    this.updateCachedStats(annotation, targetId, enabledElement);
 
     let activeHandleCanvasCoords;
 
