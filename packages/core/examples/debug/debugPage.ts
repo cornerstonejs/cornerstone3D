@@ -48,22 +48,52 @@ import type {
 import { errorName, errorText, sleep, withTimeout } from './util';
 
 const RUN_KEY = 'cs3dDebug:run';
-/** The submission ID of a run that an older page saved, kept to be shown. */
+/**
+ * The submission IDs of runs this page could not restore, kept to be shown:
+ * one or more IDs, a space between two.
+ */
 const EARLIER_ID_KEY = 'cs3dDebug:earlierSubmission';
+/** The most earlier IDs kept: a run that is let go adds one at most. */
+const EARLIER_IDS_MAX = 20;
 const SCENE_IDS = CHECKS.filter((check) =>
   check.id.startsWith('cs.scenario.')
 ).map((check) => check.id.replace('cs.scenario.', ''));
 
 /**
- * The submission ID of an older page's run, once read: shown from here even
- * where the browser refuses to keep it.
+ * The submission IDs of runs that were let go, once read: shown from here
+ * even where the browser refuses to keep them, each until the person
+ * dismisses it.
  */
-let earlierId: string | undefined;
+let earlierIds: string[] | undefined;
 
-/** Keeps the ID in this browser; false when the browser refuses. */
-function keepEarlierId(id: string): boolean {
+/** The IDs this browser keeps, each of the form an ID has, in order. */
+function storedEarlierIds(): string[] {
   try {
-    localStorage.setItem(EARLIER_ID_KEY, id);
+    const text = localStorage.getItem(EARLIER_ID_KEY) ?? '';
+
+    // At most the IDs it keeps, each of 13 characters and a space, are read.
+    return [
+      ...new Set(
+        text
+          .slice(0, EARLIER_IDS_MAX * 14)
+          .split(' ')
+          .filter((id) => SUBMISSION_ID.test(id))
+      ),
+    ].slice(0, EARLIER_IDS_MAX);
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the IDs in this browser; false when the browser refuses. */
+function keepEarlierIds(ids: string[]): boolean {
+  try {
+    if (ids.length) {
+      localStorage.setItem(EARLIER_ID_KEY, ids.join(' '));
+    } else {
+      localStorage.removeItem(EARLIER_ID_KEY);
+    }
+
     return true;
   } catch {
     return false;
@@ -71,69 +101,72 @@ function keepEarlierId(id: string): boolean {
 }
 
 /**
- * Lets a run that an older page saved go, with its scenes' results and its
- * own pictures, and no other run's: it holds what this page no longer
- * records (the user agent, the text of errors). Its submission ID stays, to
- * be shown until the person dismisses it: in memory first, then in this
- * browser, tried again once the old run has made room.
+ * Lets a run this page cannot restore go: one an older page saved, which
+ * holds what this page no longer records (the user agent, the text of
+ * errors), or one that is not whole. Its scenes' results and its pictures go
+ * too, unless the check page's current run has the same ID: a run both pages
+ * name is left as it is. Its submission ID joins the earlier ones, each
+ * shown until the person dismisses it: in memory first, then in this
+ * browser, tried again once the run has made room.
  */
 function forgetOlderRun(saved: {
   runId?: unknown;
   submission?: { id?: unknown };
 }): void {
+  const ids = earlierSubmissionIds();
   const id = saved.submission?.id;
 
-  if (typeof id === 'string' && SUBMISSION_ID.test(id)) {
-    earlierId = id;
+  if (
+    typeof id === 'string' &&
+    SUBMISSION_ID.test(id) &&
+    !ids.includes(id) &&
+    ids.length < EARLIER_IDS_MAX
+  ) {
+    ids.push(id);
   }
 
-  const kept = !!earlierId && keepEarlierId(earlierId);
+  const kept = keepEarlierIds(ids);
 
-  // Apart from the ID: a full storage must not keep the old run.
+  // Apart from the IDs: a full storage must not keep the run.
   try {
     localStorage.removeItem(RUN_KEY);
   } catch {
     // Nothing kept, nothing to clear.
   }
 
-  if (typeof saved.runId === 'string' && saved.runId) {
-    clearRun(saved.runId, SCENE_IDS);
+  if (
+    typeof saved.runId === 'string' &&
+    saved.runId &&
+    clearRun(saved.runId, SCENE_IDS, 'device check')
+  ) {
     void deletePictures(saved.runId);
   }
 
-  if (earlierId && !kept) {
-    keepEarlierId(earlierId);
+  if (!kept) {
+    keepEarlierIds(ids);
   }
 }
 
-/** Lets the earlier ID go, when the person dismisses it. */
-function dismissEarlierSubmission(): void {
-  earlierId = undefined;
+/** Lets one earlier ID go, when the person dismisses it; the others stay. */
+function dismissEarlierSubmission(id: string): void {
+  const ids = earlierSubmissionIds();
+  const index = ids.indexOf(id);
 
-  try {
-    localStorage.removeItem(EARLIER_ID_KEY);
-  } catch {
-    // Nothing kept, nothing to clear.
+  if (index >= 0) {
+    ids.splice(index, 1);
   }
 
-  document.getElementById('dbg-earlier-id')?.remove();
+  keepEarlierIds(ids);
 }
 
-/** The ID of a submission of an older page's run, if one was kept. */
-function earlierSubmissionId(): string | undefined {
-  if (earlierId) {
-    return earlierId;
-  }
+/**
+ * The submission IDs of runs that were let go and not dismissed, in the
+ * order they were let go: the list itself, which the page changes.
+ */
+function earlierSubmissionIds(): string[] {
+  earlierIds ??= storedEarlierIds();
 
-  try {
-    const id = localStorage.getItem(EARLIER_ID_KEY) ?? '';
-
-    earlierId = SUBMISSION_ID.test(id) ? id : undefined;
-  } catch {
-    earlierId = undefined;
-  }
-
-  return earlierId;
+  return earlierIds;
 }
 
 /**
@@ -978,23 +1011,30 @@ export async function runDebugPage(): Promise<void> {
     );
   }
 
-  const earlier = earlierSubmissionId();
-  // Its submission ID, apart from any run of this page, until dismissed.
-  const earlierBox = earlier
-    ? element(
-        'p',
-        { className: 'dbg-resume', id: 'dbg-earlier-id' },
-        'Your earlier submission ID: ',
-        element('strong', { className: 'dbg-id', textContent: earlier }),
-        ' ',
-        element('button', {
-          className: 'dbg-secondary',
-          id: 'dbg-dismiss-earlier-id',
-          textContent: 'Dismiss',
-          onclick: dismissEarlierSubmission,
-        })
-      )
-    : undefined;
+  // The submission IDs of runs let go, apart from any run of this page: each
+  // in its own line, until the person dismisses it.
+  const earlierBox = element('div', { id: 'dbg-earlier-ids' });
+
+  for (const id of earlierSubmissionIds()) {
+    const line = element(
+      'p',
+      { className: 'dbg-resume dbg-earlier-id' },
+      'Your earlier submission ID: ',
+      element('strong', { className: 'dbg-id', textContent: id }),
+      ' ',
+      element('button', {
+        className: 'dbg-secondary dbg-dismiss-earlier-id',
+        textContent: 'Dismiss',
+        onclick: () => {
+          dismissEarlierSubmission(id);
+          line.remove();
+        },
+      })
+    );
+
+    line.dataset.id = id;
+    earlierBox.append(line);
+  }
 
   document
     .getElementById('content')
@@ -1002,7 +1042,7 @@ export async function runDebugPage(): Promise<void> {
       element(
         'div',
         { className: 'dbg-page' },
-        ...(earlierBox ? [earlierBox] : []),
+        earlierBox,
         intro,
         resumeNote,
         banner,
@@ -1037,9 +1077,12 @@ export async function runDebugPage(): Promise<void> {
     if (record) {
       // The errors of the run before belong to its report, not to the next.
       restorePageErrors([]);
-      clearRun(record.runId, SCENE_IDS);
-      // This run's pictures alone: the check page's stay.
-      void deletePictures(record.runId);
+
+      // This run's results and pictures alone, and not when the check page
+      // names a run of the same ID: the check page's stay.
+      if (clearRun(record.runId, SCENE_IDS, 'device check')) {
+        void deletePictures(record.runId);
+      }
     }
 
     clearRecord();

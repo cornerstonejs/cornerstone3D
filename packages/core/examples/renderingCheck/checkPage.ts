@@ -13,6 +13,7 @@ import {
 import { deletePictures } from './pictures';
 import type { RunState } from './protocol';
 import {
+  claimedByOtherPage,
   clearRun,
   emptyResult,
   getActive,
@@ -306,6 +307,8 @@ export async function runCheckPage(): Promise<void> {
   }
 
   function ensureRun(picked: string[]): RunState {
+    let displaced: string | undefined;
+
     if (!run) {
       const earlier = loadRun();
 
@@ -316,10 +319,8 @@ export async function runCheckPage(): Promise<void> {
         picked: [],
       };
 
-      // Only the current run can be downloaded: the pictures of the run of
-      // this page it replaces go. Those of the device check stay.
       if (earlier?.runId && earlier.runId !== run.runId) {
-        void deletePictures(earlier.runId);
+        displaced = earlier.runId;
       }
     }
 
@@ -328,7 +329,16 @@ export async function runCheckPage(): Promise<void> {
       (id) => run.picked.includes(id) || picked.includes(id)
     );
     run.device = device;
-    saveRun(run);
+
+    const saved = saveRun(run);
+
+    // Only the current run can be downloaded: the pictures of the run of
+    // this page it replaces go, once the new run is the one saved. Until
+    // then the earlier run is still the current one. Pictures of a run the
+    // device check names too, and those of the device check, stay.
+    if (saved && displaced && !claimedByOtherPage(displaced, 'check page')) {
+      void deletePictures(displaced);
+    }
 
     return run;
   }
@@ -371,12 +381,16 @@ export async function runCheckPage(): Promise<void> {
   runButton.onclick = () =>
     start(SCENARIOS.map(({ id }) => id).filter((id) => ticks.get(id).checked));
   newRunButton.onclick = () => {
-    if (run) {
+    // This run's results and pictures alone, and not when the device check
+    // names a run of the same ID: the device check's stay.
+    if (
+      run &&
       clearRun(
         run.runId,
-        SCENARIOS.map(({ id }) => id)
-      );
-      // This run's pictures alone: the device check's stay.
+        SCENARIOS.map(({ id }) => id),
+        'check page'
+      )
+    ) {
       void deletePictures(run.runId);
     }
 

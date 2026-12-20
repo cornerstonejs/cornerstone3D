@@ -153,19 +153,54 @@ export function saveAnswer(
   }
 }
 
-/** Removes the results of a run, and the run when it is the current one. */
-export function clearRun(runId: string, scenarioIds: string[]): void {
-  scenarioIds.forEach((id) => remove(resultKey(runId, id)));
+/** Where the device check keeps its run (`debug/debugPage.ts`). */
+const DEVICE_CHECK_RUN_KEY = 'cs3dDebug:run';
 
-  if (loadRun()?.runId === runId) {
+/** The page that keeps a run: this check page, or the device check. */
+export type RunOwner = 'check page' | 'device check';
+
+/**
+ * Whether the other page's current run has this ID. The two pages share the
+ * stored results and pictures by run ID, so a run that both name belongs to
+ * neither alone: neither page lets its results or pictures go.
+ */
+export function claimedByOtherPage(runId: string, owner: RunOwner): boolean {
+  const other =
+    owner === 'check page'
+      ? read<{ runId?: unknown } | null>(DEVICE_CHECK_RUN_KEY)?.runId
+      : loadRun()?.runId;
+
+  return other === runId;
+}
+
+/**
+ * Lets a run of `owner` go: the check page's pointer to it when it is its
+ * current run, then its results and its mark. When the other page's current
+ * run has the same ID, the results and the mark stay. True when they went,
+ * so the caller may let the run's pictures go too.
+ */
+export function clearRun(
+  runId: string,
+  scenarioIds: string[],
+  owner: RunOwner
+): boolean {
+  if (owner === 'check page' && loadRun()?.runId === runId) {
     remove(RUN_KEY);
   }
+
+  if (claimedByOtherPage(runId, owner)) {
+    return false;
+  }
+
+  scenarioIds.forEach((id) => remove(resultKey(runId, id)));
 
   const active = getActive();
 
   if (active?.runId === runId) {
     remove(ACTIVE_KEY);
   }
+
+  return true;
 }
 
 export function getActive(): ActiveScenario | undefined {
