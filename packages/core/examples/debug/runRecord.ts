@@ -15,12 +15,15 @@ import { version } from '@cornerstonejs/core';
 import { CHECK_VERSION } from '../renderingCheck/scenarios';
 import { SCENES, reportInputOf } from './report';
 import {
+  BUDGET_MS,
   FRAME_BANDS,
+  HEAVY_BUDGET_MS,
   PICTURE_SETS,
   catalogOf,
   checkResultOf,
   cleanReport,
   isErrorOf,
+  isPictureSetOf,
   isVersionWords,
   isWakeLockAnswer,
   probeVerdictsOf,
@@ -111,14 +114,36 @@ const isObject = (value: unknown): value is Loose =>
 const isCount = (value: unknown, max: number) =>
   Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max;
 
+/** JSON of a value with the keys of each object in order: to compare two. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, part: unknown) =>
+    isObject(part)
+      ? Object.fromEntries(
+          Object.keys(part)
+            .sort()
+            .map((key) => [key, part[key]])
+        )
+      : part
+  );
+
 /**
  * A stored record, when it is whole: of this revision and of the scenes'
  * version, each field of its form, each check's result one the report takes
- * as it is, and the run one the page can show or go on with. A finished run
- * has a result of every check and makes a report; a run that has not
- * finished was made by this version, has results of its first checks in
- * order, and runs next the check after them. Undefined for any other, which
- * the page lets go. It never throws.
+ * as it is, and the run one the page can show or go on with, as the page
+ * would show or go on with it:
+ *
+ * - its results make a report that the function's strict check takes
+ *   unchanged, so the page shows only values it validated;
+ * - its time spent is the time of its results, within the rounding the
+ *   runner keeps it with;
+ * - a run that finished runs no check, and a submission it has is of a set
+ *   of pictures its report allows;
+ * - a run that has not finished was made by this version, has results of
+ *   its first checks in order, no submission, and runs next the check after
+ *   them, only where the runner starts that check.
+ *
+ * Undefined for any other, which the page lets go, keeping its submission
+ * ID apart. It never throws.
  */
 export function restoredRecord(value: unknown): RunRecord | undefined {
   try {
@@ -242,15 +267,58 @@ function restored(value: unknown): RunRecord | undefined {
   // A run that finished runs no check; one that did not runs next the
   // first check of the run with no result, and goes on only with this
   // version, whose scenes and checks it would mix with its own otherwise.
+  // A submission is of a run that finished.
   const next = checks.find((id) => !Object.hasOwn(results, id));
 
   if (
     value.finishedAt !== undefined
       ? current !== undefined
       : value.cornerstone !== version ||
+        submission !== undefined ||
         (current !== undefined && (current as Loose).id !== next)
   ) {
     return undefined;
+  }
+
+  // The time spent, as the runner keeps it: the sum of the times of the
+  // checks that ran, each within half a ms of the whole ms its result keeps,
+  // and the sum rounded at each save, and at each reload.
+  const ran = Object.values(results).filter(
+    (result) => !/^heavy test unchecked$|^out of time /.test(result.summary)
+  ).length;
+  const sum = Object.values(results).reduce(
+    (total, result) => total + result.ms,
+    0
+  );
+
+  if (
+    Math.abs((value.spentMs as number) - sum) >
+    0.5 * (ran + (reloads as number) + 1) + 1e-6
+  ) {
+    return undefined;
+  }
+
+  // The check that runs now is one the runner starts: not a heavy test the
+  // options leave out, and one whose estimate the time left allows, unless
+  // it always runs.
+  if (current !== undefined) {
+    const entry = catalogOf({ phone: options.phone as boolean }).find(
+      ({ id }) => id === next
+    );
+    const budget =
+      (options.budgetSeconds
+        ? (options.budgetSeconds as number) * 1000
+        : BUDGET_MS) + (options.heavy ? HEAVY_BUDGET_MS : 0);
+
+    if (
+      !entry ||
+      (entry.heavy && !options.heavy) ||
+      (!entry.always &&
+        entry.estimateMs >
+          budget - sum + 0.5 * (ran + (reloads as number)) + 1e-6)
+    ) {
+      return undefined;
+    }
   }
 
   // The page's verdicts of the formats init compares, until init has run.
@@ -338,11 +406,21 @@ function restored(value: unknown): RunRecord | undefined {
       : {}),
   };
 
-  // What the run holds makes a report: of every check when it finished,
-  // else of the checks that ran, each in the shape and order of a run.
-  cleanReport(reportInputOf(record), 'repair', SCENES, {
+  // What the run holds makes a report the strict check takes unchanged: of
+  // every check when it finished, else of the checks that ran, each in the
+  // shape and order of a run. The page shows and goes on with these values
+  // alone: a record whose report the page would repair is not restored.
+  const input = reportInputOf(record);
+  const report = cleanReport(input, 'strict', SCENES, {
     unfinished: !record.finishedAt,
   });
+
+  if (
+    canonical(report) !== canonical(input) ||
+    (record.submission && !isPictureSetOf(report, record.submission.pictures))
+  ) {
+    return undefined;
+  }
 
   return record;
 }
