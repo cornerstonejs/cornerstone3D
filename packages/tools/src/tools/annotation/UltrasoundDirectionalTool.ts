@@ -636,29 +636,24 @@ class UltrasoundDirectionalTool extends AnnotationTool {
 
       if (!isUnitless) {
         const canvasPoint1 = canvasCoordinates[0];
-        const canvasPoint2 = canvasCoordinates[1];
-
-        const canvasDeltaY = canvasPoint2[1] - canvasPoint1[1];
-        const canvasDeltaX = canvasPoint2[0] - canvasPoint1[0];
 
         const isHorizontal = data.cachedStats[targetId].isHorizontal;
 
         // then for the third point we need to go from first point towards
-        // the second point (it can be left or right in the horizontal orientation)
-        // or up or down in the vertical orientation, and only add
-        // the delta y to the x or y coordinate of the first point
-        let projectedPointCanvas = [0, 0] as Types.Point2;
-        if (isHorizontal) {
-          projectedPointCanvas = [
-            canvasPoint1[0] + canvasDeltaX,
-            canvasPoint1[1],
-          ];
-        } else {
-          projectedPointCanvas = [
-            canvasPoint1[0],
-            canvasPoint1[1] + canvasDeltaY,
-          ];
-        }
+        // the second point along the image rows in the horizontal orientation
+        // or along the image columns in the vertical orientation. The image
+        // axes are not the canvas axes when the viewport is rotated.
+        const { horizontal, vertical } = getImageAxesCanvasComponents(
+          viewport,
+          this.getTargetImageData(targetId).direction,
+          points[0],
+          points[1]
+        );
+        const component = isHorizontal ? horizontal : vertical;
+        const projectedPointCanvas = [
+          canvasPoint1[0] + component[0],
+          canvasPoint1[1] + component[1],
+        ] as Types.Point2;
 
         // create a line from the first point to the third point
         let dataId = `${annotationUID}-line-1`;
@@ -796,13 +791,18 @@ class UltrasoundDirectionalTool extends AnnotationTool {
         units = ['px'];
         isUnitless = true;
       } else {
-        const canvasPoint1 = enabledElement.viewport.worldToCanvas(worldPos1);
-        const canvasPoint2 = enabledElement.viewport.worldToCanvas(worldPos2);
+        // Measure along the image row or column that is longer on screen.
+        // The image axes are not the canvas axes when the viewport is rotated.
+        const { horizontal, vertical } = getImageAxesCanvasComponents(
+          enabledElement.viewport,
+          image.direction,
+          worldPos1,
+          worldPos2
+        );
 
-        const canvasDeltaY = canvasPoint2[1] - canvasPoint1[1];
-        const canvasDeltaX = canvasPoint2[0] - canvasPoint1[0];
-
-        isHorizontal = Math.abs(canvasDeltaX) > Math.abs(canvasDeltaY);
+        isHorizontal =
+          Math.hypot(horizontal[0], horizontal[1]) >
+          Math.hypot(vertical[0], vertical[1]);
         xValues = [values1[0], values2[0]];
         yValues = [values1[1], values2[1]];
 
@@ -828,6 +828,52 @@ class UltrasoundDirectionalTool extends AnnotationTool {
 
     return cachedStats;
   }
+}
+
+/**
+ * Splits the canvas vector from the first to the second world point into its
+ * parts along the image rows and along the image columns.
+ *
+ * @param viewport - The viewport the points are drawn on.
+ * @param direction - The image direction; its first two rows are the image
+ * row and column directions in world space.
+ * @param worldPos1 - The first point in world space.
+ * @param worldPos2 - The second point in world space.
+ * @returns The canvas vectors along the image rows (horizontal) and along the
+ * image columns (vertical). Their sum is the canvas vector between the points.
+ */
+function getImageAxesCanvasComponents(
+  viewport: Types.IViewport,
+  direction: Types.Mat3 | number[],
+  worldPos1: Types.Point3,
+  worldPos2: Types.Point3
+): { horizontal: Types.Point2; vertical: Types.Point2 } {
+  const canvasPoint1 = viewport.worldToCanvas(worldPos1);
+  const canvasPoint2 = viewport.worldToCanvas(worldPos2);
+
+  const getCanvasAxis = (offset: number): Types.Point2 => {
+    const canvasPoint = viewport.worldToCanvas([
+      worldPos1[0] + direction[offset],
+      worldPos1[1] + direction[offset + 1],
+      worldPos1[2] + direction[offset + 2],
+    ]);
+    return [canvasPoint[0] - canvasPoint1[0], canvasPoint[1] - canvasPoint1[1]];
+  };
+  const rowAxis = getCanvasAxis(0);
+  const columnAxis = getCanvasAxis(3);
+
+  const deltaX = canvasPoint2[0] - canvasPoint1[0];
+  const deltaY = canvasPoint2[1] - canvasPoint1[1];
+  const determinant = rowAxis[0] * columnAxis[1] - rowAxis[1] * columnAxis[0];
+  const rowFactor =
+    (deltaX * columnAxis[1] - deltaY * columnAxis[0]) / determinant;
+  const columnFactor =
+    (rowAxis[0] * deltaY - rowAxis[1] * deltaX) / determinant;
+
+  return {
+    horizontal: [rowFactor * rowAxis[0], rowFactor * rowAxis[1]],
+    vertical: [columnFactor * columnAxis[0], columnFactor * columnAxis[1]],
+  };
 }
 
 function defaultGetTextLines(data, targetId, configuration): string[] {
