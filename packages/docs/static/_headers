@@ -11,3 +11,13 @@
   # its own block to be cross-origin isolated like the live examples.
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Opener-Policy: same-origin
+  # The device check sends no Referer, so the hosts of the test scans are not
+  # told which page asked for them. Its scenario frames are this same page
+  # with a query string, so the rule covers them too.
+  Referrer-Policy: no-referrer
+
+/live-examples/debug.html
+  # The device check at the address of its file. Netlify applies every block
+  # whose path matches, so the isolation headers come from /live-examples/*
+  # and this block sets only the referrer policy.
+  Referrer-Policy: no-referrer
