@@ -7,9 +7,13 @@
  *
  * Only errors of the page's own scripts are read at all: a console call that
  * a frame of the page's own makes, an uncaught error or a rejection whose
- * stack or file names the page's scripts and no other's. An error of a
- * browser extension or another site, one that names no script, and one of
- * no known kind are dropped before they are read. A repeat counts up.
+ * stack frames or file name the page's scripts and no other's, each frame
+ * read apart from the error's message. An error of a browser extension or
+ * another site, one that names no script (a WebAssembly frame alone names
+ * none), one whose stack cannot be read whole, and one of no known kind are
+ * dropped before they are read. A console call keeps a code only for a
+ * message that names a failure; the name of an error stands for its code
+ * only for an uncaught error or a rejection. A repeat counts up.
  *
  * This module installs itself when it loads, before the library's loggers
  * take their copy of the console methods, so it must be the page's first
@@ -25,6 +29,7 @@ import {
   errorSource,
   errorTextOf,
   stackFrames,
+  uncaughtMessage,
 } from './shared/reportFormat';
 import type { ErrorCode, ErrorKind } from './shared/reportFormat';
 import type { PageError } from './types';
@@ -138,12 +143,10 @@ export function installPageErrors(): void {
     const hook = function (...values: unknown[]) {
       try {
         // The hook's own frame first, then the frames that called it.
-        if (errorSourceOf([new Error().stack], 1) === 'page') {
-          const error = values.find((value) => value instanceof Error) as
-            | Error
-            | undefined;
-
-          recordPageError(level, errorTextOf(values), error?.name);
+        // A console call keeps a code only for a message that names a
+        // failure: the name of an error it logs stands for nothing.
+        if (errorSourceOf([stackFrames(new Error())], 1) === 'page') {
+          recordPageError(level, errorTextOf(values));
         }
       } catch {
         // A record that fails must not stop the log.
@@ -161,7 +164,7 @@ export function installPageErrors(): void {
     if (errorSourceOf([event.filename, stackFrames(event.error)]) === 'page') {
       recordPageError(
         'uncaught',
-        errorTextOf([event.error ?? event.message]),
+        errorTextOf([event.error ?? uncaughtMessage(event.message)]),
         event.error?.name
       );
     }

@@ -33,6 +33,7 @@ import {
   errorTextOf,
   errorWords,
   stackFrames,
+  uncaughtMessage,
 } from '../debug/shared/reportFormat';
 import type { ErrorKind } from '../debug/shared/reportFormat';
 import type { PaneReference, ReferenceLayer } from './pictureCheck';
@@ -496,7 +497,7 @@ export async function runScenarioPage(
     recordError(
       errorEntry(
         'uncaught',
-        [event.error ?? event.message],
+        [event.error ?? uncaughtMessage(event.message)],
         event.error?.name,
         [event.filename, stackFrames(event.error)]
       )
@@ -529,14 +530,15 @@ export async function runScenarioPage(
   onVisibility();
   console.error = (...args: unknown[]) => {
     // This wrapper's own frame first, then the frames that called it.
-    if (errorSource(location.origin, [new Error().stack], 1) !== 'page') {
+    if (
+      errorSource(location.origin, [stackFrames(new Error())], 1) !== 'page'
+    ) {
       nativeError.apply(console, args);
       return;
     }
 
-    const error = args.find((arg) => arg instanceof Error) as Error | undefined;
-
-    recordError(errorEntry('error', args, error?.name, 'checked'));
+    // A code only for a message that names a failure: no error's name.
+    recordError(errorEntry('error', args, undefined, 'checked'));
     consoleError.apply(console, args);
   };
   // The default buffer of 250 entries is too small for a series of images.

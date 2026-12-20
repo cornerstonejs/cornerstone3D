@@ -57,6 +57,7 @@ import {
   isCheckErrorWords,
   reportMarkdown,
   stackFrames,
+  uncaughtMessage,
 } from '../../core/examples/debug/shared/reportFormat.ts';
 
 const STORE = 'debug-submissions';
@@ -1465,21 +1466,31 @@ describe('the errors the page records', () => {
   /** A WebKit or Firefox stack: no first line, `name@address` frames. */
   const webkit = (...files) =>
     files.map((file, i) => `f${i}@${file}:1:${i + 1}`).join('\n');
+  /** The frames of a stack that a hook makes, as the page reads them. */
+  const frames = (stack) => stackFrames({ stack, message: '' });
 
   test('come only from a frame of the page’s own scripts, past the hook', () => {
     for (const stack of [v8, webkit]) {
       // The hook alone, or a caller that names no script: not read.
-      assert.equal(errorSource(PAGE, [stack(BUNDLE)], 1), 'unknown');
+      assert.equal(errorSource(PAGE, [frames(stack(BUNDLE))], 1), 'unknown');
       assert.equal(errorSource(PAGE, [''], 1), 'unknown');
       assert.equal(errorSource(PAGE, [undefined, null, {}], 0), 'unknown');
-      // A caller of the page's own bundle, an inline script, or WebAssembly.
-      assert.equal(errorSource(PAGE, [stack(BUNDLE, BUNDLE)], 1), 'page');
+      // A caller of the page's own bundle or an inline script, also with
+      // WebAssembly between them.
       assert.equal(
-        errorSource(PAGE, [stack(BUNDLE, `${PAGE}/debug`)], 1),
+        errorSource(PAGE, [frames(stack(BUNDLE, BUNDLE))], 1),
         'page'
       );
       assert.equal(
-        errorSource(PAGE, [stack(BUNDLE, 'wasm://wasm/00a1b2c3', BUNDLE)], 1),
+        errorSource(PAGE, [frames(stack(BUNDLE, `${PAGE}/debug`))], 1),
+        'page'
+      );
+      assert.equal(
+        errorSource(
+          PAGE,
+          [frames(stack(BUNDLE, 'wasm://wasm/00a1b2c3', BUNDLE))],
+          1
+        ),
         'page'
       );
       // An extension's or another site's frame anywhere: theirs.
@@ -1487,12 +1498,16 @@ describe('the errors the page records', () => {
         'chrome-extension://abcdefghijklmnop/content.js',
         'moz-extension://0123/x.js',
         'safari-web-extension://4567/y.js',
+        'webkit-masked-url://hidden/',
         'https://cdn.example.com/lib.js',
         'http://cornerstonejs.org/live-examples/debug.js',
       ]) {
-        assert.equal(errorSource(PAGE, [stack(BUNDLE, other)], 1), 'other');
         assert.equal(
-          errorSource(PAGE, [stack(BUNDLE, BUNDLE, other)], 1),
+          errorSource(PAGE, [frames(stack(BUNDLE, other))], 1),
+          'other'
+        );
+        assert.equal(
+          errorSource(PAGE, [frames(stack(BUNDLE, BUNDLE, other))], 1),
           'other'
         );
       }
@@ -1502,9 +1517,113 @@ describe('the errors the page records', () => {
     assert.equal(errorSource(PAGE, [BUNDLE, '']), 'page');
     assert.equal(errorSource(PAGE, ['', '']), 'unknown');
     assert.equal(
-      errorSource(PAGE, ['', v8('chrome-extension://abc/x.js')]),
+      errorSource(PAGE, ['', frames(v8('chrome-extension://abc/x.js'))]),
       'other'
     );
+  });
+
+  test('read the places of frames, never an address of a message', () => {
+    const error = (name, message, ...files) => {
+      const value = { name, message };
+
+      value.stack = [
+        `${name}: ${message}`,
+        ...files.map((file, i) => `    at f${i} (${file}:1:${i + 1})`),
+      ].join('\n');
+      return value;
+    };
+    const foreign = 'chrome-extension://abcdefghijklmnop/content.js';
+
+    // A message that names the page, of any length, with another's caller.
+    for (const length of [10, 1000, 1990, 2010, 5000]) {
+      const message = `${PAGE}/debug ${'a'.repeat(length)}`;
+
+      assert.notEqual(
+        errorSource(PAGE, [stackFrames(error('TypeError', message, foreign))]),
+        'page',
+        String(length)
+      );
+    }
+
+    // A message that holds lines like frames of the page's own.
+    const forged = `failed\n    at g (${BUNDLE}:1:1)\ng@${BUNDLE}:2:2`;
+
+    assert.equal(
+      errorSource(PAGE, [stackFrames(error('TypeError', forged, foreign))]),
+      'other'
+    );
+    assert.equal(
+      errorSource(PAGE, [stackFrames(error('TypeError', forged))]),
+      'unknown'
+    );
+    // The page's frame after it is read as the page's.
+    assert.equal(
+      errorSource(PAGE, [stackFrames(error('TypeError', forged, BUNDLE))]),
+      'page'
+    );
+    // An error named after it threw (`CheckError`) keeps its first name.
+    assert.equal(
+      errorSource(PAGE, [
+        stackFrames({
+          ...error('Error', 'readback mismatch', BUNDLE),
+          name: 'CheckError',
+        }),
+      ]),
+      'page'
+    );
+
+    // A message changed after the stack was made: its first line is no
+    // frame, so the stack cannot be read.
+    assert.equal(
+      errorSource(PAGE, [
+        stackFrames({
+          ...error('TypeError', `${BUNDLE} fetch failed`, foreign),
+          message: 'x',
+        }),
+      ]),
+      'unknown'
+    );
+    // Frames beyond what the page weighs: no frame of them is trusted.
+    assert.equal(
+      errorSource(PAGE, [
+        stackFrames(error('TypeError', 'x', ...Array(130).fill(BUNDLE))),
+      ]),
+      'unknown'
+    );
+    assert.equal(
+      stackFrames(error('TypeError', 'x', ...Array(400).fill(BUNDLE))),
+      ''
+    );
+  });
+
+  test('take a WebAssembly frame, or the browser’s own code, as no one’s', () => {
+    for (const place of [
+      'wasm://wasm/00876543',
+      'wasm://wasm/00876543:wasm-function[12]:0x1a2b',
+    ]) {
+      assert.equal(errorSource(PAGE, [`    at f (${place})`]), 'unknown');
+      assert.equal(errorSource(PAGE, [`    at ${place}`]), 'unknown');
+      assert.equal(
+        errorSource(PAGE, [`    at f (${place})\n    at g (${BUNDLE}:1:1)`]),
+        'page'
+      );
+    }
+
+    for (const line of [
+      '<?>.wasm-function[3]@[wasm code]',
+      'wasm-stub@[wasm code]',
+      'forEach@[native code]',
+      '    at Array.forEach (<anonymous>)',
+      '    at new Promise (<anonymous>)',
+      `    at eval (eval at f (${BUNDLE}:1:1), <anonymous>:1:1)`,
+    ]) {
+      assert.equal(errorSource(PAGE, [line]), 'unknown', line);
+      assert.equal(
+        errorSource(PAGE, [`${line}\nf@${BUNDLE}:1:1`]),
+        'page',
+        line
+      );
+    }
   });
 
   test('read a stack only when it is text, and an error’s words only when they are', () => {
@@ -1532,10 +1651,14 @@ describe('the errors the page records', () => {
 
     assert.equal(errorTextOf([object, 42, null, Symbol('s')]), '');
     assert.equal(converted, 0);
+    // An error's message only: not its name.
     assert.equal(
       errorTextOf(['shader failed', new TypeError('bad')]),
-      'shader failed TypeError: bad'
+      'shader failed bad'
     );
+    assert.equal(uncaughtMessage('Uncaught TypeError: x is null'), 'x is null');
+    assert.equal(uncaughtMessage('Uncaught worker failed'), 'worker failed');
+    assert.equal(uncaughtMessage(undefined), '');
     assert.equal(errorTextOf(['x'.repeat(10_000)]).length, 300);
   });
 
@@ -1548,16 +1671,32 @@ describe('the errors the page records', () => {
       errorCode('error', 'TypeError: EXAMPLE', 'page', 'TypeError'),
       undefined
     );
-    // A message that only mentions a worker, a texture or WebGL.
+    // A message that only mentions a worker, a texture or WebGL, or says
+    // that one worked, also when an error of that message is logged or
+    // thrown: the error's name is not read.
     for (const text of [
       'background worker started',
       'service worker registered',
       'texture cache warmed up',
       'WebGL2 context created',
       'shader cache hit',
+      'shader compiled successfully',
+      'program linked',
       'framebuffer ready',
     ]) {
+      const error = new TypeError(text);
+
       assert.equal(errorCode('warn', text, 'page'), undefined, text);
+      assert.equal(
+        errorCode('warn', errorTextOf([error]), 'page', error.name),
+        undefined,
+        text
+      );
+      assert.equal(
+        errorCode('warn', `TypeError: ${text}`, 'page'),
+        undefined,
+        text
+      );
     }
 
     // A message that names the failure keeps its code.
@@ -1572,6 +1711,8 @@ describe('the errors the page records', () => {
       ['WebGL error: context limit', 'WebGL error'],
       ['shader compile failed', 'shader did not compile or link'],
       ['program link error', 'shader did not compile or link'],
+      ['the vertex shader did not compile', 'shader did not compile or link'],
+      ["the program couldn't link", 'shader did not compile or link'],
       ['framebuffer incomplete: missing attachment', 'framebuffer incomplete'],
       ['image failed to load', 'image did not load or decode'],
       ['failed to decode frame 3', 'image did not load or decode'],

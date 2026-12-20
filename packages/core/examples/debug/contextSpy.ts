@@ -13,6 +13,7 @@
  * not.
  */
 import { errorSourceOf, recordPageError } from './pageErrors';
+import { stackFrames } from './shared/reportFormat';
 
 type Recorded = { context: WeakRef<object>; at: number };
 
@@ -65,7 +66,7 @@ function wrap(prototype: {
     // Watched only when a frame of the page's own asks, past this wrapper.
     const webgl =
       (type === 'webgl2' || type === 'webgl') &&
-      errorSourceOf([new Error().stack], 1) === 'page';
+      errorSourceOf([stackFrames(new Error())], 1) === 'page';
     let refused = false;
     const onRefusal = () => {
       refused = true;

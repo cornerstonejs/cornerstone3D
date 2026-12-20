@@ -365,36 +365,35 @@ export type DebugReport = {
 // Errors
 
 /**
- * The words of an error's text that make it a recorded error, by code: each
- * names the operation that failed, so a message that only mentions a
- * worker, a texture or WebGL in passing is not one of them.
+ * The words of an error's message that make it a recorded error, by code:
+ * each names the operation and its failure, as a word of its own, so a
+ * message that only mentions a worker, a texture or a shader, or says that
+ * one worked, is not one of them, nor is a message that holds `Error` only
+ * as part of a name such as `TypeError`.
  */
 const ERROR_PATTERNS: Array<[RegExp, ErrorCode]> = [
   [/context (?:was )?lost|lost context|contextlost/i, 'WebGL context lost'],
-  [
-    /out of memory|allocation failed|array buffer allocation|\boom\b/i,
-    'out of memory',
-  ],
+  [/out of memory|allocation failed|\boom\b/i, 'out of memory'],
   // Before the shader's: a WebAssembly module compiles and links too.
   [
-    /(?:wasm|webassembly)\b.{0,40}\b(?:error|fail|abort|trap)|(?:error|fail|abort)\w*\b.{0,40}\b(?:wasm|webassembly)/i,
+    /\b(?:wasm|webassembly)\b.{0,40}\b(?:error|fail|abort|trap)|\b(?:error|fail|abort)\w*\b.{0,40}\b(?:wasm|webassembly)|\b(?:compile|link|runtime)error\b/i,
     'WebAssembly error',
   ],
   [
-    /shader\b.{0,40}\b(?:error|fail|compil|link)|(?:compil|link)\w*\b.{0,40}\b(?:error|fail)|(?:error|fail)\w*\b.{0,40}\b(?:compil|link)/i,
+    /\bshader\b.{0,40}\b(?:error|fail)|\b(?:compil|link)\w*\b.{0,40}\b(?:error|fail)|\b(?:error|fail)\w*\b.{0,40}\b(?:compil|link)|(?:\bnot|n't|\bcannot|\bunable to) (?:compile|link)\b/i,
     'shader did not compile or link',
   ],
   [
-    /framebuffer\b.{0,40}\b(?:incomplete|unsupported|error|fail)/i,
+    /\bframebuffer\b.{0,40}\b(?:incomplete|unsupported|error|fail)/i,
     'framebuffer incomplete',
   ],
-  [/render path\b.{0,40}\b(?:error|fail)/i, 'render path error'],
+  [/\brender path\b.{0,40}\b(?:error|fail)/i, 'render path error'],
   [
-    /gl_invalid|invalid_(?:enum|value|operation|framebuffer_operation)|webgl\b.{0,40}\b(?:error|fail)/i,
+    /gl_invalid|invalid_(?:enum|value|operation|framebuffer_operation)|\bwebgl\b.{0,40}\b(?:error|fail)/i,
     'WebGL error',
   ],
   [
-    /texture\b.{0,40}\b(?:error|fail|invalid|incomplete|too large|exceed)|(?:error|fail)\w*\b.{0,40}\btexture/i,
+    /\btexture\b.{0,40}\b(?:error|fail|invalid|incomplete|too large|exceed)|\b(?:error|fail)\w*\b.{0,40}\btexture/i,
     'texture error',
   ],
   [
@@ -415,7 +414,7 @@ const ERROR_PATTERNS: Array<[RegExp, ErrorCode]> = [
     'image did not load or decode',
   ],
   [
-    /worker\b.{0,40}\b(?:error|fail|terminat|crash)|(?:error|fail)\w*\b.{0,40}\bworker/i,
+    /\bworker\b.{0,40}\b(?:error|fail|terminat|crash)|\b(?:error|fail)\w*\b.{0,40}\bworker/i,
     'worker error',
   ],
   // Messages of the libraries the page draws with.
@@ -430,12 +429,12 @@ const CONTEXT_LOSS_CHECKS = ['quirks.contextLoss', 'cs.contextLoss'];
 export const ERROR_TEXT_MAX = 600;
 
 /**
- * The code of an error the page saw, from its text and the name of its
- * error, or undefined for an error the page does not record. Only the code
- * is kept, and only the first `ERROR_TEXT_MAX` characters are read. The
- * caller records only errors of the page's own scripts (`errorSource`); a
- * console message that names no failure is dropped, and the name of an
- * error stands in for its code only for an uncaught error or a rejection.
+ * The code of an error the page saw, from its message, or undefined for an
+ * error the page does not record. Only the code is kept, and only the first
+ * `ERROR_TEXT_MAX` characters are read. The caller records only errors of
+ * the page's own scripts (`errorSource`); a message that names no failed
+ * operation is dropped, and the name of an error stands in for its code
+ * only for an uncaught error or a rejection of the page's own.
  */
 export function errorCode(
   kind: ErrorKind,
@@ -464,16 +463,25 @@ export function errorCode(
     : undefined;
 }
 
-/** An address in a stack or a file name. */
-const ADDRESS = /\b[a-z][a-z\d+.-]{0,30}:\/\/[^\s)'"]{1,2000}/gi;
-/** The most of a stack the page reads, and the most addresses it weighs. */
-const STACK_MAX = 4000;
-const ADDRESSES_MAX = 40;
+/**
+ * The most of a stack's frames the page reads, and the most frames it
+ * weighs: Safari keeps up to 100 frames, V8 10.
+ */
+const STACK_MAX = 20_000;
+const FRAMES_MAX = 120;
+/** The longest message the page takes off the start of a stack. */
+const MESSAGE_MAX = 2000;
+/** The name of an error as V8 starts a stack with it, such as `TypeError`. */
+const ERROR_NAME_FORM = /^[A-Za-z_$][\w$.]{0,60}$/;
 
 /**
- * The frames of an error's stack, without its message: an address in the
- * message (a download that failed) says nothing of the script that threw.
- * Only a stack that is text counts, and only its start is read.
+ * The frames of an error's stack, without the name and message V8 starts it
+ * with (JavaScriptCore and Gecko start with the first frame): an address in
+ * the message (a download that failed) says nothing of the script that
+ * threw. The message is taken off whole, before any part of the stack is
+ * read. Only a stack that is text counts; one whose message is too long to
+ * take off, or whose frames are longer than the page reads, gives '', as
+ * does one with no frame: the page cannot tell where it comes from.
  */
 export function stackFrames(error: unknown): string {
   const { stack, message } = (
@@ -484,38 +492,43 @@ export function stackFrames(error: unknown): string {
     return '';
   }
 
-  const frames = stack.slice(0, STACK_MAX);
+  const text = typeof message === 'string' ? message : '';
 
-  return typeof message === 'string' && message
-    ? frames.replace(message, '')
-    : frames;
-}
+  if (text.length > MESSAGE_MAX) {
+    return '';
+  }
 
-/** The addresses of scripts that texts name, in order, at most 40. */
-function addressesIn(where: unknown[]): string[] {
-  const addresses: string[] = [];
+  let frames = stack;
+  const colon = stack.indexOf(': ');
+  const end = colon + 2 + text.length;
 
-  for (const text of where) {
-    if (typeof text !== 'string') {
-      continue;
-    }
+  if (
+    text &&
+    colon > 0 &&
+    ERROR_NAME_FORM.test(stack.slice(0, colon)) &&
+    stack.startsWith(text, colon + 2) &&
+    (end === stack.length || stack[end] === '\n')
+  ) {
+    // `TypeError: message`, then the frames.
+    frames = stack.slice(end);
+  } else if (!text) {
+    // `Error` alone, then the frames.
+    const line = stack.indexOf('\n');
 
-    for (const [address] of text.slice(0, STACK_MAX).matchAll(ADDRESS)) {
-      addresses.push(address);
-
-      if (addresses.length >= ADDRESSES_MAX) {
-        return addresses;
-      }
+    if (ERROR_NAME_FORM.test(line < 0 ? stack : stack.slice(0, line))) {
+      frames = line < 0 ? '' : stack.slice(line);
     }
   }
 
-  return addresses;
+  return frames.length > STACK_MAX ? '' : frames;
 }
 
 /**
  * The text of console arguments or of an error, read only to find its code:
- * strings, and the name and message of errors, each cut short. No other
- * value is turned into text, so no object's own `toString` runs.
+ * strings, and the message of errors, each cut short. An error's name is
+ * not read: a word of the name, such as the `Error` of `TypeError`, says
+ * nothing of what failed. No other value is turned into text, so no
+ * object's own `toString` runs.
  */
 export function errorTextOf(values: unknown[]): string {
   const part = (text: unknown, max: number) =>
@@ -524,51 +537,139 @@ export function errorTextOf(values: unknown[]): string {
   return values
     .slice(0, 8)
     .map((value) =>
-      value instanceof Error
-        ? `${part(value.name, 40)}: ${part(value.message, 300)}`
-        : part(value, 300)
+      value instanceof Error ? part(value.message, 300) : part(value, 300)
     )
     .filter(Boolean)
     .join(' ')
     .slice(0, ERROR_TEXT_MAX);
 }
 
-/** Whose script an address is: the page's own (`origin`), or another's. */
-function ownAddress(origin: string, address: string): boolean {
-  // The WebAssembly frames of the codecs are the page's own.
-  if (address.startsWith('wasm://')) {
-    return true;
+/**
+ * The message of an uncaught error event that holds no error, without the
+ * `Uncaught TypeError: ` the browser puts before it.
+ */
+export const uncaughtMessage = (message: unknown) =>
+  typeof message === 'string'
+    ? message
+        .slice(0, ERROR_TEXT_MAX)
+        .replace(/^Uncaught (?:[\w$.]{1,60}: )?/, '')
+    : '';
+
+/** An address with a scheme, as a file name or a frame of no function gives it. */
+const ADDRESS = /^[a-z][a-z\d+.-]{0,30}:\S*$/i;
+
+/**
+ * Where the code of a line of a stack is, as the line itself says it: V8's
+ * `at name (where)` or `at where`, a bare address, or JavaScriptCore's and
+ * Gecko's `name@where`. Undefined for a line of no frame: no part of a
+ * line that is not a frame, such as a message, is read as a place.
+ */
+function frameLocation(line: string): string | undefined {
+  const v8 = /^\s*at (.+)$/.exec(line);
+
+  if (v8) {
+    const inner = v8[1];
+
+    if (!inner.endsWith(')')) {
+      return inner.replace(/^(?:async |new )/, '');
+    }
+
+    // The bracket that opens the last one: `f (where)`, `eval (eval at f (where), …)`.
+    let depth = 0;
+
+    for (let i = inner.length - 1; i >= 0; i--) {
+      if (inner[i] === ')') {
+        depth++;
+      } else if (inner[i] === '(' && --depth === 0) {
+        return inner.slice(i + 1, -1);
+      }
+    }
+
+    return undefined;
+  }
+
+  const trimmed = line.trim();
+
+  if (ADDRESS.test(trimmed)) {
+    return trimmed;
+  }
+
+  const at = trimmed.indexOf('@');
+
+  return at >= 0 ? trimmed.slice(at + 1) : undefined;
+}
+
+/**
+ * Whose code a frame's place is: the page's own (`origin`), another's (a
+ * browser extension, another site), or `none` for code of no script either
+ * can name, which says nothing of whose it is: a WebAssembly module, the
+ * browser's own code, an evaluated string.
+ */
+function placeOf(origin: string, location: string): 'own' | 'other' | 'none' {
+  const address = location.replace(/(?::\d+){1,2}$/, '');
+
+  if (!/^[a-z][a-z\d+.-]{0,30}:/i.test(address) || /^wasm:/i.test(address)) {
+    return 'none';
   }
 
   try {
-    return new URL(address).origin === origin;
+    return new URL(address).origin === origin ? 'own' : 'other';
   } catch {
-    return false;
+    return 'other';
   }
 }
 
 /**
- * Where an error comes from, by the addresses of the scripts in its stack or
- * file name: `page` when at least one is the page's own (`origin`) and none
- * is another's, `other` when one is a browser extension's or another site's,
- * and `unknown` when none is named. The page records an error only when it
- * comes from the page: an error that names no script is not read further.
- * `skip` leaves out the first addresses, those of the page's own hook that
- * made the stack, so a call is the page's only when a frame of the page's
- * own calls it.
+ * Where an error comes from, by the frames of its stack (`stackFrames`) or
+ * its file name, each line read for the place of its code alone: `other`
+ * when one frame is another's (a browser extension, another site), `page`
+ * when one is the page's own (`origin`) and none another's, and `unknown`
+ * otherwise. A WebAssembly frame, or the browser's own code, says nothing
+ * of whose code ran: an error that names no script of the page's is
+ * `unknown`, as is a text that holds a line of no frame or more frames than
+ * the page weighs. The page records an error only when it comes from the
+ * page. `skip` leaves out the first frames, those of the page's own hook
+ * that made the stack, so a call is the page's only when a frame of the
+ * page's own calls it.
  */
 export function errorSource(
   origin: string,
   where: unknown[],
   skip = 0
 ): 'page' | 'other' | 'unknown' {
-  const addresses = addressesIn(where).slice(skip);
+  const places: Array<'own' | 'other' | 'none'> = [];
 
-  if (addresses.some((address) => !ownAddress(origin, address))) {
+  for (const text of where) {
+    if (typeof text !== 'string' || !text) {
+      continue;
+    }
+
+    if (text.length > STACK_MAX) {
+      return 'unknown';
+    }
+
+    for (const line of text.split('\n')) {
+      if (!line.trim()) {
+        continue;
+      }
+
+      const location = frameLocation(line);
+
+      if (location === undefined || places.length >= FRAMES_MAX) {
+        return 'unknown';
+      }
+
+      places.push(placeOf(origin, location));
+    }
+  }
+
+  const read = places.slice(skip);
+
+  if (read.includes('other')) {
     return 'other';
   }
 
-  return addresses.length ? 'page' : 'unknown';
+  return read.includes('own') ? 'page' : 'unknown';
 }
 
 /**
