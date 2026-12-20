@@ -67,6 +67,7 @@ import {
   isCheckErrorWords,
   probeVerdictsOf,
   reportMarkdown,
+  scenesOfSet,
   stackFrames,
   UNREADABLE_STACK,
   uncaughtMessage,
@@ -97,15 +98,15 @@ const SCENES = sceneCatalogOf(ALL_SCENARIOS, SERIES);
 const OPTIONS = { heavy: true, phone: true, cpu: false };
 
 /**
- * The results of a run on a phone with the heavy test, shortened: the first
- * check took the run's whole time, so most checks ran out of time, a few say
- * what a run says, and the heavy test met a limit of the device in the one
- * reload.
+ * The results of a run on a phone with the heavy test that the tests look
+ * at closely: what a few checks say, a format that reads wrong, a rendered
+ * scene, and the heavy test meeting a limit of the device in the one
+ * reload. Every other check of the run ran as `FILLER` gives it.
  */
 const DETAILED = {
   'device.browser': {
     status: 'passed',
-    ms: 240_000,
+    ms: 500,
     summary: 'Chrome 159, CPH2747, 8 or more logical processors, 8 GB',
     rows: [
       { name: 'Browser', value: 'Chrome 159' },
@@ -180,6 +181,9 @@ const DETAILED = {
     status: 'warning',
     ms: 1,
     summary: '0/0 NaN; textures keep NaN unclear',
+    warnings: [
+      'NaN and infinity in float textures reads right one way and wrong the other, so the page cannot tell which is at fault.',
+    ],
   },
   'cs.scenario.wholeBodyCtMpr': {
     status: 'passed',
@@ -204,10 +208,170 @@ const DETAILED = {
   memory: { status: 'passed', ms: 1, summary: 'heap not reported' },
 };
 
+/** A scene that rendered, as its check words it. */
+const RENDERED = {
+  status: 'passed',
+  ms: 3000,
+  summary: 'rendered',
+  rows: [{ name: 'Status', ok: true, value: 'rendered' }],
+};
+
+/** What every other check of the run says: as little as it writes. */
+const FILLER = {
+  'device.browser': DETAILED['device.browser'],
+  'device.isolation': {
+    status: 'passed',
+    ms: 2,
+    summary: 'isolated yes, shared memory yes',
+  },
+  'js.wasm': { status: 'passed', ms: 2, summary: '4/4 features; SIMD yes' },
+  'js.workers': { status: 'passed', ms: 30, summary: '7/7 ok' },
+  'js.apis': { status: 'passed', ms: 20, summary: '6/6 available' },
+  'webgl.limits': {
+    status: 'passed',
+    ms: 1,
+    summary: '2D 16384, 3D 2048, layers 2048, samples 4',
+    facts: { maxTextureSize: 16384, max3DTextureSize: 2048 },
+  },
+  'webgl.precision': {
+    status: 'passed',
+    ms: 1,
+    summary: 'fragment highp 23 bits',
+    facts: { fragmentHighPrecision: 23 },
+  },
+  'webgl.extensions': {
+    status: 'passed',
+    ms: 1,
+    summary: '8/10 of the extensions Cornerstone reads',
+  },
+  'textures.3d': { status: 'passed', ms: 40, summary: '6 formats ok' },
+  'textures.targets': { status: 'passed', ms: 20, summary: '14 targets ok' },
+  'quirks.lastVertex': {
+    status: 'passed',
+    ms: 5,
+    summary: 'reads all vertices',
+  },
+  'quirks.shaderMath': {
+    status: 'passed',
+    ms: 5,
+    summary: 'highp 24 bits, mediump 16 bits; product exact',
+    facts: { highBits: 24 },
+  },
+  'quirks.fragCoord': {
+    status: 'passed',
+    ms: 5,
+    summary: 'exact across 4096 px',
+  },
+  'quirks.discard': { status: 'passed', ms: 5, summary: 'ok' },
+  'quirks.unpack': { status: 'passed', ms: 5, summary: '11 cases ok' },
+  'quirks.floatTextures': {
+    status: 'passed',
+    ms: 5,
+    summary: 'large values exact; filter ~8 bits',
+  },
+  webgpu: {
+    status: 'skipped',
+    ms: 1,
+    summary: 'not supported',
+    facts: { available: false },
+  },
+  'cs.init': {
+    status: 'passed',
+    ms: 300,
+    summary: '6.0.0-beta.17; auto -> GPU',
+  },
+  'cs.selfTest': {
+    status: 'passed',
+    ms: 200,
+    summary: 'passed: R16_SNORM, R16, R32F',
+  },
+  'cs.planar': {
+    status: 'passed',
+    ms: 400,
+    summary: 'Axial (webgl): match 0.99',
+  },
+  'cs.reformat': {
+    status: 'passed',
+    ms: 300,
+    summary: 'Oblique 25° (webgl): match 0.98',
+  },
+  'cs.mip': { status: 'passed', ms: 300, summary: 'MIP (webgl): match 0.97' },
+  'cs.labelmap': {
+    status: 'passed',
+    ms: 300,
+    summary: 'Fill and outline: match 0.99',
+  },
+  'cs.fusion': {
+    status: 'passed',
+    ms: 300,
+    summary: 'Color over gray: match 0.99',
+  },
+  'cs.volume3d': { status: 'passed', ms: 300, summary: 'rendered in 25 ms' },
+  'bench.draw': {
+    status: 'passed',
+    ms: 600,
+    summary: 'Scroll webgl: median 3.0 ms',
+  },
+  'bench.reslice': {
+    status: 'passed',
+    ms: 200,
+    summary: '2.0 ms/MP wide, 3.0 ms/MP narrow (1.5x)',
+  },
+  'bench.upload': { status: 'passed', ms: 200, summary: '900 MB/s' },
+  'decode.reference': {
+    status: 'passed',
+    ms: 100,
+    summary: '262144 px, -1024..3071',
+  },
+  ...Object.fromEntries(
+    [
+      'jpeg',
+      'jpegls',
+      'j2k',
+      'htj2k',
+      'rle',
+      'deflate',
+      'jpegxl',
+      'others',
+    ].map((group) => [
+      `decode.${group}`,
+      { status: 'passed', ms: 100, summary: '1/1 ok' },
+    ])
+  ),
+  'bench.decode': { status: 'passed', ms: 300, summary: 'JPEG-LS 12 ms' },
+  'textures.size3d': {
+    status: 'passed',
+    ms: 900,
+    summary: 'max 256 MB (cap 512 MB), edge 2048 ok',
+  },
+  'quirks.contextLoss': {
+    status: 'passed',
+    ms: 100,
+    summary: 'lost, restored, redrew',
+  },
+  'cs.contextLoss': {
+    status: 'passed',
+    ms: 900,
+    summary: 'restored; auto-redraw yes; after: match 0.99',
+  },
+  'cs.scenario.wholeBodyPetMpr': RENDERED,
+  'cs.scenario.wholeBodyPetMip': RENDERED,
+  'cs.scenario.wholeBodyFusionMpr': RENDERED,
+  'cs.scenario.tmtv': RENDERED,
+  'cs.surface': {
+    status: 'passed',
+    ms: 1200,
+    summary: 'PolySeg 1200 ms; visible',
+  },
+  'cs.scenario.thinCtMpr': { ...RENDERED, ms: 60_000 },
+};
+
 /**
- * The results of every check of the run: those above, else out of time, as
- * the runner words it from the check's estimate and the time left of the
- * run's budget.
+ * The results of every check of a run, as the runner gives them: a heavy
+ * test the options leave out is skipped; a check whose estimate is more
+ * than the time left of the run's budget is skipped for time, in the
+ * runner's words; any other runs, and says what `detailed` or `FILLER`
+ * gives it.
  */
 function runResults(options = OPTIONS, detailed = DETAILED) {
   const budget =
@@ -218,14 +382,15 @@ function runResults(options = OPTIONS, detailed = DETAILED) {
   return Object.fromEntries(
     catalogOf(options).map((entry) => {
       const result =
-        detailed[entry.id] ??
-        (entry.heavy && !options.heavy
+        entry.heavy && !options.heavy
           ? { status: 'skipped', ms: 0, summary: 'heavy test unchecked' }
-          : {
-              status: 'skipped',
-              ms: 0,
-              summary: `out of time (needs ~${duration(entry.estimateMs)}, ${duration(Math.max(0, budget - spent))} left)`,
-            });
+          : !entry.always && entry.estimateMs > budget - spent
+            ? {
+                status: 'skipped',
+                ms: 0,
+                summary: `out of time (needs ~${duration(entry.estimateMs)}, ${duration(Math.max(0, budget - spent))} left)`,
+              }
+            : (detailed[entry.id] ?? FILLER[entry.id]);
 
       spent += result.ms;
 
@@ -2277,10 +2442,42 @@ describe('a report of version 3', () => {
   });
 
   test('takes skips, stops, reloads and limits only in their own shapes', () => {
-    const late = runResults(OPTIONS, {
+    // A run of one second: the checks that fit ran, every other was skipped
+    // for time with the time left when it came, as the runner gives it.
+    const SHORT_OPTIONS = { ...OPTIONS, heavy: false, budgetSeconds: 1 };
+    const shortResults = runResults(SHORT_OPTIONS, {
       ...DETAILED,
-      'device.browser': { ...DETAILED['device.browser'], ms: 3 },
+      'device.browser': { ...DETAILED['device.browser'], ms: 600 },
     });
+    const SHORT = {
+      ...REPORT,
+      options: SHORT_OPTIONS,
+      results: shortResults,
+      durationMs: durationOf(shortResults),
+      reloads: 0,
+      interrupted: [],
+      wakeLock: ['yes'],
+      errors: [],
+    };
+    const onShort = (id, edit) => {
+      const report = structuredClone(SHORT);
+
+      edit(report.results[id], report);
+      report.durationMs = durationOf(report.results);
+
+      return report;
+    };
+
+    assert.match(
+      SHORT.results['cs.selfTest'].summary,
+      /^out of time \(needs ~2\.5 s, \d+ ms left\)$/
+    );
+    assert.deepEqual(
+      JSON.parse(
+        JSON.stringify(cleanReport(structuredClone(SHORT), 'strict', SCENES))
+      ),
+      SHORT
+    );
 
     for (const [what, report] of [
       [
@@ -2303,15 +2500,15 @@ describe('a report of version 3', () => {
       ],
       [
         'a passed check with the words of a skip',
-        editResult('cs.selfTest', (x) => (x.status = 'passed')),
+        onShort('cs.selfTest', (x) => (x.status = 'passed')),
       ],
       [
         'a skip for time with rows',
-        editResult('cs.selfTest', (x) => (x.rows = SELF_TEST.rows)),
+        onShort('cs.selfTest', (x) => (x.rows = SELF_TEST.rows)),
       ],
       [
         'a skip for time that took time',
-        (r) => ((r.results['cs.selfTest'].ms = 5), (r.durationMs += 5), r),
+        onShort('cs.selfTest', (x) => (x.ms = 5)),
       ],
       [
         'the first check skipped for time with the whole run ahead',
@@ -2324,15 +2521,26 @@ describe('a report of version 3', () => {
         }),
       ],
       [
-        'skips for time with the time of the run left',
-        { ...REPORT, results: late, durationMs: durationOf(late) },
+        'skips for time with the time of a longer run left',
+        onShort('memory', (x, r) => (r.options.budgetSeconds = 100)),
       ],
       [
         'a skip for time with another estimate',
-        editResult(
+        onShort(
           'cs.selfTest',
-          (x) => (x.summary = 'out of time (needs ~2.0 s, 0 ms left)')
+          (x) => (x.summary = x.summary.replace('2.5 s', '2.0 s'))
         ),
+      ],
+      [
+        'a skip for time with another time left',
+        onShort(
+          'cs.selfTest',
+          (x) => (x.summary = 'out of time (needs ~2.5 s, 900 ms left)')
+        ),
+      ],
+      [
+        'a check that ran with no time left for it',
+        onShort('cs.init', (x) => Object.assign(x, FILLER['cs.init'])),
       ],
       [
         'a stop with rows',
@@ -2358,11 +2566,6 @@ describe('a report of version 3', () => {
       );
     }
 
-    // Each skip for time of the fixture names the estimate and no time left.
-    assert.match(
-      REPORT.results['cs.selfTest'].summary,
-      /^out of time \(needs ~2\.5 s, 0 ms left\)$/
-    );
     assert.ok(
       cleanReport(
         withResult('cs.selfTest', {
@@ -2613,13 +2816,22 @@ describe('a report of version 3', () => {
   });
 
   test('takes the heap limit and the texture memory in whole MB only', () => {
-    const browser = (value, heapLimitMB) =>
-      withResult('device.browser', {
+    // The memory check says the heap limit again, as the browser check.
+    const browser = (value, heapLimitMB) => {
+      const report = withResult('device.browser', {
         rows: DETAILED['device.browser'].rows.map((row) =>
           row.name === 'JS heap limit' ? { ...row, value } : row
         ),
         facts: { ...DETAILED['device.browser'].facts, heapLimitMB },
       });
+
+      report.results.memory = {
+        ...report.results.memory,
+        summary: 'heap 100 MB of 4295 MB',
+      };
+
+      return report;
+    };
     const settings = (value) =>
       withResult('cs.init', {
         status: 'passed',
@@ -2668,6 +2880,408 @@ describe('a report of version 3', () => {
         what
       );
     }
+  });
+});
+
+describe('one rule for every form of a result', () => {
+  const SCENE_ID = 'cs.scenario.wholeBodyCtMpr';
+  const LEFT_OUT = '(left out)';
+  /** A copy of the report changed by `edit`, its time the time of its checks. */
+  const changed = (edit, base = REPORT) => {
+    const report = structuredClone(base);
+
+    edit(report, report.results);
+    report.durationMs = durationOf(report.results);
+
+    return report;
+  };
+  const refused = (report, what) =>
+    assert.throws(
+      () => cleanReport(structuredClone(report), 'strict', SCENES),
+      ReportRefused,
+      what
+    );
+  const PRECISION = {
+    title: 'Reported shader precision',
+    header: ['Type', 'Range', 'Precision bits'],
+    rows: [['fragment high float', '2^-127 to 2^127', 23]],
+  };
+
+  test('takes a verdict from its outcome, never from words left out', () => {
+    for (const [what, report] of [
+      [
+        'a rendered scene marked failed, its summary left out',
+        changed((r, x) =>
+          Object.assign(x[SCENE_ID], { status: 'failed', summary: LEFT_OUT })
+        ),
+      ],
+      [
+        'a scene marked failed with its rendered Status row',
+        changed((r, x) => (x[SCENE_ID].status = 'failed')),
+      ],
+      [
+        'a scene with no Status row',
+        changed((r, x) => (x[SCENE_ID].rows = x[SCENE_ID].rows.slice(1))),
+      ],
+      [
+        'the mandatory memory check skipped, its summary left out',
+        changed((r, x) =>
+          Object.assign(x.memory, { status: 'skipped', summary: LEFT_OUT })
+        ),
+      ],
+      [
+        'the memory check failed with what it measured',
+        changed((r, x) => (x.memory.status = 'failed')),
+      ],
+      [
+        'a skip of no such scenario with a rendered result',
+        changed((r, x) =>
+          Object.assign(x[SCENE_ID], {
+            status: 'skipped',
+            summary: 'no such scenario',
+          })
+        ),
+      ],
+      [
+        'a skip without WebGL2 that keeps its limits',
+        changed((r, x) =>
+          Object.assign(x['webgl.limits'], {
+            status: 'skipped',
+            summary: 'no WebGL2',
+          })
+        ),
+      ],
+      [
+        'a passed check with the words of a skip',
+        changed((r, x) => (x['webgl.extensions'].summary = 'no WebGL2')),
+      ],
+      [
+        'a status its summary does not go with',
+        changed((r, x) => (x['quirks.nanInf'].status = 'passed')),
+      ],
+      [
+        'a warning status with no warning',
+        changed((r, x) => (x['js.apis'].status = 'warning')),
+      ],
+      [
+        'a passed check with a warning',
+        changed(
+          (r, x) =>
+            (x['js.apis'].warnings = ['IndexedDB failed: QuotaExceededError.'])
+        ),
+      ],
+    ]) {
+      refused(report, what);
+    }
+  });
+
+  test('takes each measurement once, in its producer’s range, with or without its fact', () => {
+    // A table with one row of each type, its bits as the fact.
+    assert.ok(
+      cleanReport(
+        changed((r, x) => (x['webgl.precision'].tables = [PRECISION])),
+        'strict',
+        SCENES
+      )
+    );
+
+    for (const [what, report] of [
+      [
+        'a limit row of another device on a scene that rendered',
+        changed((r, x) =>
+          x[SCENE_ID].rows.push({
+            name: 'Device',
+            value: 'CPH2747; no WebGL2',
+          })
+        ),
+      ],
+      [
+        'a model in a row and another in the summary, without the facts',
+        changed((r, x) => {
+          const browser = x['device.browser'];
+
+          delete browser.facts;
+          browser.rows.find(
+            (row) => row.name === 'Model reported by browser'
+          ).value = 'iPhone18,1';
+        }),
+      ],
+      [
+        'a second row of one precision type',
+        changed(
+          (r, x) =>
+            (x['webgl.precision'].tables = [
+              {
+                ...PRECISION,
+                rows: [
+                  ...PRECISION.rows,
+                  ['fragment high float', '2^-127 to 2^127', 8],
+                ],
+              },
+            ])
+        ),
+      ],
+      [
+        'a precision row of other bits than its fact',
+        changed(
+          (r, x) =>
+            (x['webgl.precision'].tables = [
+              {
+                ...PRECISION,
+                rows: [['fragment high float', '2^-127 to 2^127', 10]],
+              },
+            ])
+        ),
+      ],
+      [
+        'a texture size beyond its fact’s range, without the fact',
+        changed((r, x) => {
+          const limits = x['webgl.limits'];
+
+          delete limits.facts;
+          limits.summary = '2D 9999999, 3D 2048, layers 2048, samples 4';
+          limits.rows = [{ name: 'MAX_TEXTURE_SIZE', value: '9999999' }];
+        }),
+      ],
+      [
+        'a texture size in a row and not in its fact',
+        changed(
+          (r, x) =>
+            (x['webgl.limits'].rows = [
+              { name: 'MAX_TEXTURE_SIZE', value: '8192' },
+            ])
+        ),
+      ],
+      [
+        'a device limit of another device',
+        changed((r, x) =>
+          x['cs.scenario.thinCtMpr'].rows.push({
+            name: 'Device',
+            value:
+              'CPH2747; Android 17; Chrome 159; Adreno 840 · OpenGL ES (ANGLE); pixel ratio 2',
+          })
+        ),
+      ],
+      [
+        'a device limit with the timings of a scene that rendered',
+        changed((r, x) =>
+          x['cs.scenario.thinCtMpr'].rows.push(
+            { name: 'Status', ok: true, value: 'rendered' },
+            { name: 'Step median', value: 'scroll 17 ms' }
+          )
+        ),
+      ],
+      [
+        'a pixel ratio fact beyond 16 in its row',
+        changed((r, x) => {
+          x['device.screen'].rows[0].value = '16.5 (rounded to 0.25)';
+        }),
+      ],
+      [
+        'an embedded flag the page does not write',
+        changed((r, x) => (x['device.browser'].facts.embedded = false)),
+      ],
+      [
+        'the memory check with a heap limit the browser check does not give',
+        changed((r, x) => (x.memory.summary = 'heap 50 MB of 4295 MB')),
+      ],
+      [
+        'a count of rows that do not count so',
+        changed((r, x) => {
+          x['js.apis'].rows = [
+            { name: 'IndexedDB', ok: true, value: 'ok' },
+            { name: 'localStorage', ok: true, value: 'ok' },
+          ];
+        }),
+      ],
+    ]) {
+      refused(report, what);
+    }
+
+    // The page writes the summary its rows and facts give, never another.
+    const repaired = cleanReport(
+      changed((r, x) => {
+        x['js.apis'].rows = [
+          { name: 'IndexedDB', ok: true, value: 'ok' },
+          { name: 'localStorage', ok: false, value: 'SecurityError' },
+        ];
+        x['js.apis'].summary = '6/6 available';
+        x['device.browser'].summary = LEFT_OUT;
+      }),
+      'repair',
+      SCENES
+    );
+
+    assert.equal(repaired.results['js.apis'].summary, '1/2 available');
+    assert.equal(
+      repaired.results['device.browser'].summary,
+      DETAILED['device.browser'].summary
+    );
+  });
+
+  test('takes a check that started only when the runner let it start (seeded)', () => {
+    // Runs of every budget and first check, as the runner gives them, and
+    // each changed to start a check without the time for it, or to skip one
+    // that had the time.
+    let state = 1299709;
+    const random = () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 2 ** 32;
+    };
+    let runs = 0;
+    let timeLeft = 0;
+
+    for (let n = 0; n < 300; n++) {
+      const options = {
+        ...OPTIONS,
+        heavy: random() < 0.5,
+        budgetSeconds: 1 + Math.floor(random() * 200),
+      };
+      const first = Math.floor(random() * options.budgetSeconds * 1200);
+      const results = runResults(options, {
+        ...DETAILED,
+        'device.browser': { ...DETAILED['device.browser'], ms: first },
+        'cs.scenario.thinCtMpr': undefined,
+      });
+      const report = {
+        ...REPORT,
+        options,
+        results,
+        durationMs: durationOf(results),
+        reloads: 0,
+        interrupted: [],
+        wakeLock: ['yes'],
+        errors: [],
+      };
+
+      assert.ok(
+        cleanReport(structuredClone(report), 'strict', SCENES),
+        `run ${n} as the runner gives it`
+      );
+      runs++;
+
+      const skipped = Object.keys(results).filter((id) =>
+        results[id].summary.startsWith('out of time')
+      );
+      const budget =
+        options.budgetSeconds * 1000 + (options.heavy ? HEAVY_BUDGET_MS : 0);
+      const order = catalogOf(options).map((x) => x.id);
+      /** The time the run had left when this check was due. */
+      const leftAt = (id) =>
+        order
+          .slice(0, order.indexOf(id))
+          .reduce((left, other) => left - results[other].ms, budget);
+      // Checks that started with time to spare: a skip for time of one, in
+      // the words of the time really left, says only what was not so.
+      const started = Object.keys(results).filter(
+        (id) =>
+          !results[id].summary.startsWith('out of time') &&
+          results[id].status !== 'skipped' &&
+          id !== 'memory' &&
+          id !== 'device.browser' &&
+          catalogOf(options).find((x) => x.id === id).estimateMs <
+            leftAt(id) - 100
+      );
+
+      if (skipped.length) {
+        const id = skipped[Math.floor(random() * skipped.length)];
+
+        refused(
+          changed(
+            (r, x) => Object.assign(x[id], FILLER[id] ?? DETAILED[id]),
+            report
+          ),
+          `run ${n}: ${id} started without the time for it`
+        );
+      }
+
+      if (started.length) {
+        const id = started[Math.floor(random() * started.length)];
+        const entry = catalogOf(options).find((x) => x.id === id);
+
+        refused(
+          changed(
+            (r, x) =>
+              (x[id] = {
+                status: 'skipped',
+                ms: 0,
+                summary: `out of time (needs ~${duration(entry.estimateMs)}, ${duration(leftAt(id))} left)`,
+              }),
+            report
+          ),
+          `run ${n}: ${id} skipped for time with time left`
+        );
+        timeLeft++;
+      }
+    }
+
+    assert.equal(runs, 300);
+    assert.ok(timeLeft > 100, `${timeLeft} skips for time with time left`);
+  });
+
+  test('takes errors only of a check that ran, of a kind and code it records', () => {
+    const short = runResults(
+      { ...OPTIONS, heavy: false, budgetSeconds: 1 },
+      {
+        ...DETAILED,
+        'device.browser': { ...DETAILED['device.browser'], ms: 900 },
+      }
+    );
+    const report = {
+      ...REPORT,
+      options: { ...OPTIONS, heavy: false, budgetSeconds: 1 },
+      results: short,
+      durationMs: durationOf(short),
+      reloads: 0,
+      interrupted: [],
+      wakeLock: ['yes'],
+      errors: [],
+    };
+
+    assert.equal(short['cs.init'].status, 'skipped');
+
+    for (const [what, error] of [
+      [
+        'an error of a check that never ran',
+        { check: 'cs.init', kind: 'uncaught', code: 'TypeError', count: 1 },
+      ],
+      [
+        'a console warning with the name of an error',
+        { check: 'device.browser', kind: 'warn', code: 'TypeError', count: 1 },
+      ],
+      [
+        'a context refused by a console',
+        {
+          check: 'device.browser',
+          kind: 'error',
+          code: 'WebGL context refused',
+          count: 1,
+        },
+      ],
+    ]) {
+      refused({ ...report, errors: [error] }, what);
+    }
+
+    assert.ok(
+      cleanReport(
+        {
+          ...report,
+          errors: [
+            {
+              check: 'device.browser',
+              kind: 'uncaught',
+              code: 'TypeError',
+              count: 1,
+            },
+            { check: 'page', kind: 'warn', code: 'texture error', count: 2 },
+          ],
+        },
+        'strict',
+        SCENES
+      )
+    );
   });
 });
 
@@ -3866,10 +4480,16 @@ describe('a refused request', () => {
         post(
           form({
             pictures: zipOf(
-              Array.from({ length: 17 }, (_, index) => ({
-                name: `${DRAWN}${index}`,
-                data: PNG,
-              }))
+              Array.from(
+                {
+                  length:
+                    pictureNamesOf(SCENES, scenesOfSet(REPORT, 'all')).size + 1,
+                },
+                (_, index) => ({
+                  name: `${DRAWN}${index}`,
+                  data: PNG,
+                })
+              )
             ),
           })
         ),

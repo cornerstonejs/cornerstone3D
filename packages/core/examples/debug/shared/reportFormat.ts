@@ -1360,6 +1360,13 @@ source('FIXED2', '(?:0|[1-9]\\d{0,6})\\.\\d{2}');
 source('PERCENT', '\\d|[1-9]\\d|100');
 /** A screen's colour depth, as its fact takes it: 1 to 64 bits. */
 source('COLOR_DEPTH', '[1-9]|[1-5]\\d|6[0-4]');
+/** A texture size of WebGL, as its facts take it: 0 to 65536. */
+source(
+  'TEX_SIZE',
+  '\\d|[1-9]\\d{1,3}|[1-5]\\d{4}|6[0-4]\\d{3}|65[0-4]\\d\\d|655[0-2]\\d|6553[0-6]'
+);
+/** The JS heap limit in whole MB, as its fact takes it: 1 to 10,000,000. */
+source('HEAP_MB', '(?:[1-9]\\d{0,6}|10000000) MB');
 /** Bits of precision a GPU reports, as their facts take them: 0 to 64. */
 source('BITS', '\\d|[1-5]\\d|6[0-4]');
 oneOf('YESNO', ['yes', 'no', 'unknown']);
@@ -1464,8 +1471,8 @@ oneOf('PROCESSORS', PROCESSOR_WORDS);
 /** The memory a browser reports, in its own buckets of GB. */
 const MEMORY_GB = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
 oneOf('MEMORY_GB', MEMORY_GB.map(String));
-/** A pixel ratio rounded to the nearest 0.25, from 0.25 to 16. */
-source('QUARTER', '(?:[1-9]|1[0-6])(?:\\.(?:25|5|75))?|0\\.(?:25|5|75)');
+/** A pixel ratio rounded to the nearest 0.25, from 0.25 to 16, as its fact. */
+source('QUARTER', '(?:[1-9]|1[0-5])(?:\\.(?:25|5|75))?|16|0\\.(?:25|5|75)');
 
 /**
  * The logical processors a browser reports, as a bucket: the value says
@@ -1666,6 +1673,22 @@ export const glslWords = (value: string) =>
 /** What a check may write: each a list of templates of the grammar. */
 type CheckWords = {
   summary: string[];
+  /**
+   * The statuses the check gives a result it measured, as its code sets
+   * them; by default any of passed, warning and failed. A skip, a stop, a
+   * reload and a limit have statuses of their own.
+   */
+  statuses?: CheckStatus[];
+  /**
+   * The statuses some summaries go with, where the check gives more than
+   * one status besides passed: a result with such a summary has one of them.
+   */
+  verdicts?: Array<[summary: string, statuses: CheckStatus[]]>;
+  /**
+   * The statuses other than passed the check gives without a warning; any
+   * other result that did not pass has one, and one that passed has none.
+   */
+  quiet?: CheckStatus[];
   /** The summaries of a skip: a result is `skipped` with one, and only then. */
   skips?: string[];
   /** Each row: its label and the forms of its value. */
@@ -1863,12 +1886,23 @@ listOf('BROKEN_PATHS', 'BROKEN_PATH', '; ', 3);
 /** The words of the 2D or 3D format check. */
 function formatWords(dimension: '2D' | '3D'): CheckWords {
   return {
+    verdicts: [
+      ['context lost during {TEX_FORMAT}', ['failed']],
+      ['{UINT}/{UINT} failed: {TEX_FORMATS}', ['failed']],
+      ['{UINT}/{UINT} unclear: {TEX_FORMATS}', ['warning']],
+      // In 2D, a readback path that misreads warns too.
+      [
+        '{UINT} formats ok',
+        dimension === '2D' ? ['passed', 'warning'] : ['passed'],
+      ],
+    ],
+    // A context lost during a format says so in the summary alone.
+    quiet: ['failed'],
     summary: [
       'context lost during {TEX_FORMAT}',
       '{UINT}/{UINT} failed: {TEX_FORMATS}',
       '{UINT}/{UINT} unclear: {TEX_FORMATS}',
       '{UINT} formats ok',
-      'no WebGL2',
     ],
     rows: [
       STATE_ROW,
@@ -2153,6 +2187,7 @@ function pictureWords(
   listOf(`${name}_LIST`, name, ', ', labels.length + 2);
 
   return {
+    statuses: ['passed', 'failed'],
     summary: [
       `{UINT}/{UINT} failed: {${name}_LIST}`,
       ...[1, 2, 3].map((count) =>
@@ -2330,16 +2365,10 @@ listOf('DECODE_SPEEDS', 'DECODE_SPEED', ', ', 8);
 
 /** The words of a check of a group of transfer syntaxes. */
 const decodeWords = (): CheckWords => ({
-  summary: [
-    'reference failed to load: {FAILURE}',
-    '{UINT} failed: {SYNTAXES}',
-    '{UINT}/{UINT} ok',
-    'nothing downloaded',
-  ],
-  rows: [
-    ['{SYNTAX_ROW}', ['{SYNTAX_RESULT}']],
-    [REFERENCE_SYNTAX.name, ['{FAILURE}']],
-  ],
+  // Without the reference or any download, the check skips (`CHECK_SKIPS`).
+  summary: ['{UINT} failed: {SYNTAXES}', '{UINT}/{UINT} ok'],
+  statuses: ['passed', 'failed'],
+  rows: [['{SYNTAX_ROW}', ['{SYNTAX_RESULT}']]],
   warnings: [
     '{SYNTAX} does not decode: {FAILURE}.',
     '{SYNTAX} decodes with {UINT} of {UINT} values unlike the uncompressed image (largest difference {NUM}).',
@@ -2476,7 +2505,8 @@ oneOf('WEBGL_LIMIT', [
   'IMPLEMENTATION_COLOR_READ_TYPE',
 ]);
 rule('LIMIT_VALUE', '{UINT}', '{UINT} x {UINT}', 'unknown', '{ERR}');
-rule('LIMIT_NUMBER', '{UINT}', 'NaN');
+/** A texture size as the summary gives it: a number, or NaN for none. */
+rule('TEX_LIMIT', '{TEX_SIZE}', 'NaN');
 oneOf(
   'PRECISION_TYPE',
   ['vertex', 'fragment'].flatMap((shader) =>
@@ -2524,8 +2554,9 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       ['Embedded browser', ['yes']],
       ['Logical processors reported', ['{PROCESSORS}']],
       ['Device memory', ['{MEMORY_GB} GB (browser rounded)', 'not reported']],
-      ['JS heap limit', ['{WHOLE_MB}', 'not reported']],
+      ['JS heap limit', ['{HEAP_MB}', 'not reported']],
     ],
+    statuses: ['passed'],
   },
   'device.screen': {
     summary: [
@@ -2541,6 +2572,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       ['HDR', ['{YESNO}']],
       ['HDR video', ['{YESNO}']],
     ],
+    statuses: ['passed'],
   },
   'device.isolation': {
     summary: ['isolated {YESNO}, shared memory {YESNO}'],
@@ -2561,9 +2593,15 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     warnings: [
       'Page is not cross-origin isolated: {ISOLATION_CAUSE}. SharedArrayBuffer, multi-threaded decoding, and page memory measurement are disabled.',
     ],
+    statuses: ['passed', 'warning'],
   },
   'js.wasm': {
     summary: ['{UINT}/{UINT} features; SIMD {YESNO}', 'no WebAssembly'],
+    verdicts: [
+      ['no WebAssembly', ['failed']],
+      ['{UINT}/{UINT} features; SIMD yes', ['passed']],
+      ['{UINT}/{UINT} features; SIMD no', ['warning']],
+    ],
     rows: [
       [
         'SIMD (128-bit)',
@@ -2586,6 +2624,12 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   },
   'js.workers': {
     summary: ['{UINT}/{UINT} failed: {WORKER_ROWS}', '{UINT}/{UINT} ok'],
+    verdicts: [
+      ['{UINT}/{UINT} ok', ['passed']],
+      ['{UINT}/{UINT} failed: {WORKER_ROWS}', ['warning', 'failed']],
+    ],
+    // A worker feature other than the workers that fails warns of nothing.
+    quiet: ['warning'],
     rows: [['{WORKER_ROW}', ['{WORKER_VALUE}']]],
     warnings: [
       'Workers failed to start; Cornerstone decodes images in workers.',
@@ -2593,6 +2637,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   },
   'js.apis': {
     summary: ['{UINT}/{UINT} available'],
+    statuses: ['passed', 'warning'],
     rows: [['{API_ROW}', ['{API_VALUE}']]],
     warnings: [
       'createImageBitmap (PNG) failed: {ERR}.',
@@ -2617,17 +2662,23 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   },
   'webgl.limits': {
     summary: [
-      '2D {LIMIT_NUMBER}, 3D {LIMIT_NUMBER}, layers {LIMIT_VALUE}, samples {LIMIT_VALUE}',
-      'no WebGL2',
+      '2D {TEX_LIMIT}, 3D {TEX_LIMIT}, layers {LIMIT_VALUE}, samples {LIMIT_VALUE}',
     ],
-    rows: [['{WEBGL_LIMIT}', ['{LIMIT_VALUE}']]],
+    statuses: ['passed', 'warning'],
+    rows: [
+      // The two sizes the facts keep, in the facts' range.
+      ['MAX_TEXTURE_SIZE', ['{TEX_SIZE}', 'unknown', '{ERR}']],
+      ['MAX_3D_TEXTURE_SIZE', ['{TEX_SIZE}', 'unknown', '{ERR}']],
+      ['{WEBGL_LIMIT}', ['{LIMIT_VALUE}']],
+    ],
     warnings: [
-      'Max 3D texture is {UINT} px/side; larger volumes scale down or use 2D textures.',
-      'Max 2D texture is {UINT} px/side; larger images scale down.',
+      'Max 3D texture is {TEX_SIZE} px/side; larger volumes scale down or use 2D textures.',
+      'Max 2D texture is {TEX_SIZE} px/side; larger images scale down.',
     ],
   },
   'webgl.precision': {
-    summary: ['fragment highp {BITS} bits', 'no WebGL2'],
+    summary: ['fragment highp {BITS} bits'],
+    statuses: ['passed', 'warning'],
     tables: [
       {
         title: 'Reported shader precision',
@@ -2644,14 +2695,16 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'webgl.extensions': {
-    summary: ['{UINT}/{UINT} of the extensions Cornerstone reads', 'no WebGL2'],
+    summary: ['{UINT}/{UINT} of the extensions Cornerstone reads'],
+    statuses: ['passed', 'warning'],
     rows: [['{EXT}', ['loaded', 'listed but failed to load', 'not available']]],
     warnings: ['{UINT} WebGL2 extensions listed but failed to load: {EXTS}.'],
   },
   'textures.2d': formatWords('2D'),
   'textures.3d': formatWords('3D'),
   'textures.targets': {
-    summary: ['{UINT} failed: {TARGET_ROWS}', '{UINT} targets ok', 'no WebGL2'],
+    summary: ['{UINT} failed: {TARGET_ROWS}', '{UINT} targets ok'],
+    statuses: ['passed', 'failed'],
     rows: [STATE_ROW, ['{TARGET_ROW}', ['{TARGET_VALUE}']]],
     warnings: [
       'Render targets that do not take or keep a drawn value: {TARGET_ROWS}.',
@@ -2659,11 +2712,15 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     evidence: ['{TARGET_ROW}: {TARGET_VALUE}'],
   },
   'quirks.lastVertex': {
+    verdicts: [
+      ['reads all vertices', ['passed']],
+      ['drops last vertex; padding fixes it', ['warning']],
+      ['drops last vertex; padding not enough', ['failed']],
+    ],
     summary: [
       'reads all vertices',
       'drops last vertex; padding fixes it',
       'drops last vertex; padding not enough',
-      'no WebGL2',
     ],
     rows: [
       STATE_ROW,
@@ -2677,11 +2734,21 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     evidence: ['{LAYOUT_LETTER}: {LAYOUT_RESULT}'],
   },
   'quirks.shaderMath': {
+    verdicts: [
+      [
+        'highp {BITS} bits, mediump {BITS} bits; product exact',
+        ['passed', 'failed'],
+      ],
+      [
+        'highp {BITS} bits, mediump {BITS} bits; product {UNJUDGED}',
+        ['warning', 'failed'],
+      ],
+      ['highp {BITS} bits, mediump {BITS} bits; product wrong', ['failed']],
+    ],
     summary: [
       'highp {BITS} bits, mediump {BITS} bits; product exact',
       'highp {BITS} bits, mediump {BITS} bits; product {UNJUDGED}',
       'highp {BITS} bits, mediump {BITS} bits; product wrong',
-      'no WebGL2',
     ],
     rows: [
       STATE_ROW,
@@ -2705,12 +2772,17 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'quirks.nanInf': {
+    verdicts: [
+      ['0/0 {NUM}; textures keep NaN yes', ['passed']],
+      ['0/0 {NUM}; textures keep NaN no', ['warning']],
+      ['0/0 {NUM}; textures keep NaN {UNJUDGED}', ['warning']],
+    ],
     summary: [
       '0/0 {NUM}; textures keep NaN yes',
       '0/0 {NUM}; textures keep NaN no',
       '0/0 {NUM}; textures keep NaN {UNJUDGED}',
-      'no WebGL2',
     ],
+    statuses: ['passed', 'warning'],
     rows: [
       STATE_ROW,
       ['Shader 0 / 0', ['NaN', '{NUM} (NaN not supported)']],
@@ -2737,11 +2809,15 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'quirks.fragCoord': {
+    verdicts: [
+      ['{UINT}/{UINT} px off', ['failed']],
+      ['exact across {UINT} px', ['passed']],
+      ['{UNJUDGED}: the readbacks disagree', ['warning']],
+    ],
     summary: [
       '{UINT}/{UINT} px off',
       'exact across {UINT} px',
       '{UNJUDGED}: the readbacks disagree',
-      'no WebGL2',
     ],
     rows: [
       STATE_ROW,
@@ -2757,7 +2833,13 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     evidence: ['RGBA32UI: {X_WORDS}', '{WAY}: {X_WORDS}'],
   },
   'quirks.discard': {
-    summary: ['ok', '{UINT}/{UINT} px wrong', '{UNJUDGED}', 'no WebGL2'],
+    summary: ['ok', '{UINT}/{UINT} px wrong', '{UNJUDGED}'],
+    statuses: ['passed', 'warning'],
+    verdicts: [
+      ['ok', ['passed']],
+      ['{UINT}/{UINT} px wrong', ['warning']],
+      ['{UNJUDGED}', ['warning']],
+    ],
     rows: [
       STATE_ROW,
       ['dFdx/dFdy after discard (RGBA32UI)', ['{DERIVATIVE_WORDS}']],
@@ -2776,7 +2858,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'quirks.unpack': {
-    summary: ['{UINT}/{UINT} failed', '{UINT} cases ok', 'no WebGL2'],
+    summary: ['{UINT}/{UINT} failed', '{UINT} cases ok'],
+    statuses: ['passed', 'failed'],
     rows: [
       STATE_ROW,
       [
@@ -2803,8 +2886,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       'large values exact; filter ~{FILTER_BITS} bits',
       'large values changed; filter ~{FILTER_BITS} bits',
       'large values {UNJUDGED}; filter ~{FILTER_BITS} bits',
-      'no WebGL2',
     ],
+    statuses: ['passed', 'warning'],
     rows: [
       STATE_ROW,
       ['R32F large values (RGBA32UI)', ['{LARGE_WORDS}']],
@@ -2826,21 +2909,17 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   webgpu: {
-    summary: [
-      'not supported',
-      'no adapter: {ERR}',
-      'no adapter',
-      'device created',
-      'device failed: {ERR}',
-    ],
+    // Without WebGPU or an adapter, the check skips (`CHECK_SKIPS`).
+    summary: ['device created', 'device failed: {ERR}'],
+    statuses: ['passed'],
     rows: [
-      ['WebGPU', ['not supported', 'available']],
-      ['WebGPU adapter', ['{ERR}', 'none']],
+      ['WebGPU', ['available']],
       ['Device', ['created', 'failed: {ERR}']],
     ],
   },
   'cs.init': {
     summary: ['{VERSION}; {WHY}'],
+    statuses: ['passed', 'warning'],
     rows: [
       ['Version', ['{VERSION}']],
       ['Init time', ['{MS}']],
@@ -2889,6 +2968,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       'failed: {DATA_TYPES}',
       'failed: stopped with an error',
     ],
+    statuses: ['passed', 'failed'],
     rows: [
       [
         '{DATA_TYPE} as {TEXTURE_NAME} ({FILTER})',
@@ -2938,12 +3018,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   'cs.labelmap': pictureWords('Labelmap', ['Fill and outline', 'Smooth edges']),
   'cs.fusion': pictureWords('Fusion', ['Color over gray']),
   'cs.volume3d': {
-    summary: [
-      'rendered in {MS}',
-      'blank in {MS}',
-      'did not render',
-      'needs WebGL2',
-    ],
+    summary: ['rendered in {MS}', 'blank in {MS}', 'did not render'],
+    statuses: ['passed', 'failed'],
     rows: [
       ['Rendered', ['{MS}', 'no render event']],
       ['Non-blank', ['mean {R1} +/- {R1}']],
@@ -2967,8 +3043,6 @@ const CHECK_WORDS: Record<string, CheckWords> = {
         'restored; auto-redraw no; after: {SHORT_PICTURE}',
         'restored; auto-redraw yes; after: none',
         'restored; auto-redraw no; after: none',
-        'no GPU context',
-        'no WebGL context found',
       ],
       rows: [
         ['Before', ['{PICTURE_ROW}']],
@@ -2989,6 +3063,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   ),
   'bench.draw': {
     summary: ['{DRAW_SPEEDS}'],
+    statuses: ['passed'],
     rows: [
       ['Scroll {SCROLL_PANE} (30 steps)', ['{STEP_TIMES}']],
       ['MIP turn {SCROLL_PANE} (12 x 15°)', ['{STEP_TIMES}']],
@@ -2996,6 +3071,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   },
   'bench.reslice': {
     summary: ['{MS}/MP wide, {MS}/MP narrow ({FIXED1}x)'],
+    statuses: ['passed'],
     rows: [
       ['Oblique 256 x 256 (SIMD vector)', ['{MS}/plane, {MS}/MP']],
       ['Oblique 112 x 256 (scalar)', ['{MS}/plane, {MS}/MP']],
@@ -3003,7 +3079,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'bench.upload': {
-    summary: ['{UPLOAD_RATES}', 'no WebGL2'],
+    summary: ['{UPLOAD_RATES}'],
+    statuses: ['passed'],
     rows: [
       ['3D R16F', ['{UPLOAD}']],
       ['3D R16_SNORM (norm16)', ['{UPLOAD}']],
@@ -3011,14 +3088,14 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'decode.reference': {
-    summary: ['{UINT} px, {INT}..{INT}', 'download failed: {FAILURE}'],
+    summary: ['{UINT} px, {INT}..{INT}'],
+    statuses: ['passed'],
     rows: [
       [
         `${REFERENCE_SYNTAX.name} (${REFERENCE_SYNTAX.uid})`,
         ['{UINT} px ({INT}..{INT}); total {MS}; {UINT} KB'],
       ],
       ['Source', [`public test image ${REFERENCE_SYNTAX.file}`]],
-      ['Reference image', ['{FAILURE}']],
     ],
   },
   'decode.jpeg': decodeWords(),
@@ -3030,7 +3107,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   'decode.jpegxl': decodeWords(),
   'decode.others': decodeWords(),
   'bench.decode': {
-    summary: ['{DECODE_SPEEDS}', 'not measured (no downloads)'],
+    summary: ['{DECODE_SPEEDS}'],
+    statuses: ['passed'],
     rows: [
       [
         '{SYNTAX}',
@@ -3044,11 +3122,15 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'textures.size3d': {
+    verdicts: [
+      ['a 4x4x4 texture reads wrong: {VOLUME_TRY}', ['warning']],
+      ['max {MB} (cap {MB}), edge {UINT} ok', ['passed', 'warning']],
+      ['max {MB} (cap {MB}), edge {UINT} fail', ['failed']],
+    ],
     summary: [
       'a 4x4x4 texture reads wrong: {VOLUME_TRY}',
       'max {MB} (cap {MB}), edge {UINT} ok',
       'max {MB} (cap {MB}), edge {UINT} fail',
-      'no WebGL2',
     ],
     rows: [
       STATE_ROW,
@@ -3064,12 +3146,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     evidence: ['{SIZE3D_ROW}: {SIZE3D_VALUE}'],
   },
   'quirks.contextLoss': {
-    summary: [
-      'failed at: {CONTEXT_STEPS}',
-      'lost, restored, redrew',
-      'no WebGL2',
-      'WEBGL_lose_context unavailable',
-    ],
+    summary: ['failed at: {CONTEXT_STEPS}', 'lost, restored, redrew'],
+    statuses: ['passed', 'failed'],
     rows: [
       ['Draws before', ['ok']],
       ['Lost', ['{UINT} ms']],
@@ -3089,8 +3167,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       'no surface after {MS}',
       'PolySeg {MS}; visible',
       'PolySeg {MS}; not visible',
-      'needs WebGL2',
     ],
+    statuses: ['passed', 'failed'],
     rows: [
       [
         'PolySeg conversion',
@@ -3105,6 +3183,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   },
   memory: {
     summary: ['heap {WHOLE_MB} of {WHOLE_MB}', 'heap not reported'],
+    statuses: ['passed'],
     rows: [
       ['JS heap used', ['{WHOLE_MB}', 'not reported']],
       ['JS heap limit', ['{WHOLE_MB}', 'not reported']],
@@ -3242,9 +3321,7 @@ function sceneWords(scene: SceneCatalog[number]): CheckWords {
       '{SCENE_STATUS}, loaded {MS}',
       '{SCENE_STATUS}; first picture {MS}, loaded {MS}',
       'no result after {MS}',
-      'no such scenario',
     ],
-    skips: ['no such scenario'],
     rows: [
       ['Status', ['{SCENE_STATUS}']],
       ['Why', ['{SCENE_REASON}']],
@@ -3331,11 +3408,24 @@ const RUNNER_SKIPS = [
 ];
 
 /**
- * The summaries a check writes when it skips itself, by check: without
- * WebGL2, the reference image, downloads or the scene. Its result is then
- * `skipped`, as is no other result of the check but a skip of the runner.
+ * A skip a check writes of itself: its summary, and the rows and facts that
+ * skip holds, and no other. `echo`: the summary is `prefix` and the value
+ * of the row of `label`, one error's words written twice.
  */
-const CHECK_SKIPS: Record<string, string[]> = Object.assign(
+type SkipSpec = {
+  summary: string;
+  rows?: Array<[label: string, values: string[]]>;
+  facts?: Record<string, FactValue>;
+  echo?: { prefix: string; label: string };
+};
+
+/**
+ * The skips a check writes of itself, by check: without WebGL2, WebGPU, the
+ * reference image, downloads or the scene. Its result is then `skipped`, as
+ * is no other result of the check but a skip of the runner, and it holds
+ * only what its skip writes.
+ */
+const CHECK_SKIPS: Record<string, SkipSpec[]> = Object.assign(
   Object.create(null),
   {
     ...Object.fromEntries(
@@ -3355,20 +3445,87 @@ const CHECK_SKIPS: Record<string, string[]> = Object.assign(
         'quirks.discard',
         'quirks.unpack',
         'quirks.floatTextures',
-      ].map((id) => [id, ['no WebGL2']])
+      ].map((id) => [id, [{ summary: 'no WebGL2' }]])
     ),
-    'quirks.contextLoss': ['no WebGL2', 'WEBGL_lose_context unavailable'],
-    webgpu: ['not supported', 'no adapter: {ERR}', 'no adapter'],
-    'cs.volume3d': ['needs WebGL2'],
-    'cs.surface': ['needs WebGL2'],
-    'cs.contextLoss': ['no GPU context', 'no WebGL context found'],
-    'decode.reference': ['download failed: {FAILURE}'],
-    'bench.decode': ['not measured (no downloads)'],
+    'quirks.contextLoss': [
+      { summary: 'no WebGL2' },
+      { summary: 'WEBGL_lose_context unavailable' },
+    ],
+    webgpu: [
+      {
+        summary: 'not supported',
+        rows: [['WebGPU', ['not supported']]],
+        facts: { available: false },
+      },
+      {
+        summary: 'no adapter: {ERR}',
+        rows: [['WebGPU adapter', ['{ERR}']]],
+        facts: { available: true, device: 'no adapter' },
+        echo: { prefix: 'no adapter: ', label: 'WebGPU adapter' },
+      },
+      {
+        summary: 'no adapter',
+        rows: [['WebGPU adapter', ['none']]],
+        facts: { available: true, device: 'no adapter' },
+      },
+    ],
+    'cs.volume3d': [{ summary: 'needs WebGL2' }],
+    'cs.surface': [{ summary: 'needs WebGL2' }],
+    'cs.contextLoss': [
+      { summary: 'no GPU context' },
+      {
+        summary: 'no WebGL context found',
+        rows: [['Before', ['{PICTURE_ROW}']]],
+      },
+    ],
+    'decode.reference': [
+      {
+        summary: 'download failed: {FAILURE}',
+        rows: [['Reference image', ['{FAILURE}']]],
+        echo: { prefix: 'download failed: ', label: 'Reference image' },
+      },
+    ],
+    'bench.decode': [
+      {
+        summary: 'not measured (no downloads)',
+        rows: [
+          [
+            '{SYNTAX}',
+            [
+              'skipped: time',
+              'not measured: {FAILURE}',
+              'no decode time, total {MS} (median of 5); {FIXED1} MP/s',
+            ],
+          ],
+        ],
+      },
+    ],
     ...Object.fromEntries(
       Object.keys(SYNTAX_GROUPS).map((group) => [
         `decode.${group}`,
-        ['reference failed to load: {FAILURE}', 'nothing downloaded'],
+        [
+          {
+            summary: 'reference failed to load: {FAILURE}',
+            rows: [[REFERENCE_SYNTAX.name, ['{FAILURE}']]],
+            echo: {
+              prefix: 'reference failed to load: ',
+              label: REFERENCE_SYNTAX.name,
+            },
+          },
+          {
+            summary: 'nothing downloaded',
+            rows: [
+              ['{SYNTAX_ROW}', ['skipped: time', 'download failed: {FAILURE}']],
+            ],
+          },
+        ],
       ])
+    ),
+    // A scene the catalog does not have.
+    ...Object.fromEntries(
+      CATALOG.filter((entry) => entry.id.startsWith(SCENE_PREFIX)).map(
+        (entry) => [entry.id, [{ summary: 'no such scenario' }]]
+      )
     ),
   }
 );
@@ -3396,6 +3553,8 @@ function runnerWords(entry: CatalogEntry): CheckWords {
 
 type FactRule =
   | 'boolean'
+  /** A flag the check writes only when it holds. */
+  | 'true'
   | { integer: [min: number, max: number] }
   | { oneOf: readonly number[] }
   /** A number rounded to the nearest 0.25, as a pixel ratio. */
@@ -3414,7 +3573,7 @@ const FACTS: Record<string, Record<string, FactRule>> = Object.assign(
       logicalProcessors: { words: 'PROCESSORS', max: 30 },
       deviceMemoryGB: { oneOf: MEMORY_GB },
       heapLimitMB: { integer: [1, 10_000_000] },
-      embedded: 'boolean',
+      embedded: 'true',
     },
     'device.screen': {
       pixelRatio: 'quarter',
@@ -3516,11 +3675,10 @@ function insist(condition: boolean, mode: CleanMode, reason: string): void {
   }
 }
 
-/** The matchers of a check, from its words. */
-type Matchers = {
+/** The forms of one kind of a check's result: its words, rows and tables. */
+type FieldSet = {
+  /** Its summaries, without `(left out)`. */
   summary: RegExp;
-  /** The summaries of a skip, the runner's and the check's own. */
-  skips: RegExp;
   /** Labels with no hole, by their text. */
   labels: Map<string, RegExp>;
   /** Labels with holes: the label's matcher and its values'. */
@@ -3529,7 +3687,29 @@ type Matchers = {
   evidence: RegExp;
   notes: RegExp;
   tables: Array<{ title: string; header: string[]; cells: RegExp[] }>;
+};
+
+/**
+ * The matchers of a check, from its words: the forms of every kind of its
+ * result together (`cleanResult` keeps a text only in one of them), and
+ * each kind's own (`outcomeKind` keeps a result only in its kind's).
+ */
+type Matchers = FieldSet & {
   facts: Record<string, FactRule>;
+  /** What the check writes of a result it measured, or of its scene. */
+  measured: FieldSet;
+  /** What a limit of the device writes (`deviceLimitOutcome`). */
+  limit?: FieldSet;
+  /** What the runner writes: a stop and a reload. */
+  runner: FieldSet;
+  /** Each of the check's own skips, with what it holds. */
+  skips: Array<FieldSet & { spec: SkipSpec }>;
+  /** The statuses the check gives a result it measured. */
+  statuses: CheckStatus[];
+  /** The statuses some of its summaries go with. */
+  verdicts: Array<[RegExp, CheckStatus[]]>;
+  /** The statuses besides passed it gives without a warning. */
+  quiet: CheckStatus[];
 };
 
 /** A matcher of none of a list: a check that writes no such text. */
@@ -3537,10 +3717,8 @@ const NOTHING = /(?!)/;
 /** What a text says where the page left its words out: in every field. */
 const leftOut = escapeText(LEFT_OUT);
 
-function compile(
-  parts: CheckWords[],
-  facts: Record<string, FactRule>
-): Matchers {
+/** The forms of these parts of a check's words together. */
+function fieldSet(parts: Array<Partial<CheckWords>>): FieldSet {
   const all = (key: 'summary' | 'warnings' | 'evidence' | 'notes') =>
     parts.flatMap((part) => part[key] ?? []);
   const texts = (templates: string[]) =>
@@ -3564,11 +3742,8 @@ function compile(
     }
   }
 
-  const skips = parts.flatMap((part) => part.skips ?? []);
-
   return {
-    summary: new RegExp(`^(?:${any(...all('summary').map(words), leftOut)})$`),
-    skips: skips.length ? matcherOf(skips) : NOTHING,
+    summary: texts(all('summary')),
     labels,
     patterns,
     warnings: texts(all('warnings')),
@@ -3583,7 +3758,43 @@ function compile(
           (column) => new RegExp(`^(?:${any(...column.map(words), leftOut)})$`)
         ),
       })),
+  };
+}
+
+function compile(
+  measured: CheckWords | undefined,
+  skips: SkipSpec[],
+  limit: CheckWords | undefined,
+  runner: CheckWords,
+  facts: Record<string, FactRule>
+): Matchers {
+  const skipParts = skips.map((spec) => ({
+    summary: [spec.summary],
+    rows: spec.rows ?? [],
+  }));
+  const own = measured ? [measured] : [];
+  const parts = [...own, ...skipParts, ...(limit ? [limit] : []), runner];
+  const union = fieldSet(parts);
+  const summaries = parts.flatMap((part) => part.summary ?? []);
+
+  return {
+    ...union,
+    // Every kind's summaries, and `(left out)`: what a text may be.
+    summary: new RegExp(`^(?:${any(...summaries.map(words), leftOut)})$`),
     facts,
+    measured: fieldSet(own),
+    limit: limit && fieldSet([limit]),
+    runner: fieldSet([runner]),
+    skips: skips.map((spec, index) => ({
+      ...fieldSet([skipParts[index]]),
+      spec,
+    })),
+    statuses: measured?.statuses ?? ['passed', 'warning', 'failed'],
+    verdicts: (measured?.verdicts ?? []).map(([summary, statuses]) => [
+      matcherOf([summary]),
+      statuses,
+    ]),
+    quiet: measured?.quiet ?? [],
   };
 }
 
@@ -3604,18 +3815,17 @@ function matchersOf(scenes: SceneCatalog): Record<string, Matchers> {
       ? scenes.find(({ id }) => id === entry.id.slice(SCENE_PREFIX.length))
       : undefined;
     // A scene's words define its own rules: compiled before the next.
-    const parts = [
-      ...(Object.hasOwn(CHECK_WORDS, entry.id) ? [CHECK_WORDS[entry.id]] : []),
-      ...(Object.hasOwn(CHECK_SKIPS, entry.id)
-        ? [{ summary: [], skips: CHECK_SKIPS[entry.id] }]
-        : []),
-      ...(scene ? [sceneWords(scene)] : []),
-      ...(entry.deviceLimitOnStop ? [limitWords(entry, scene)] : []),
-      runnerWords(entry),
-    ];
+    const measured = Object.hasOwn(CHECK_WORDS, entry.id)
+      ? CHECK_WORDS[entry.id]
+      : scene
+        ? sceneWords(scene)
+        : undefined;
 
     byCheck[entry.id] = compile(
-      parts,
+      measured,
+      Object.hasOwn(CHECK_SKIPS, entry.id) ? CHECK_SKIPS[entry.id] : [],
+      entry.deviceLimitOnStop ? limitWords(entry, scene) : undefined,
+      runnerWords(entry),
       Object.hasOwn(FACTS, entry.id) ? FACTS[entry.id] : Object.create(null)
     );
   }
@@ -3811,6 +4021,8 @@ function cleanTable(
     return refuse(mode, 'a table header the check does not have');
   }
 
+  // Each row of a table once, by its first cell: one measurement each.
+  const keys = new Set<string>();
   const table: ReportTable = {
     title: spec.title,
     header: [...spec.header],
@@ -3833,6 +4045,18 @@ function cleanTable(
         : refuse(mode, 'a table row is not a row of the table')
     ) ?? []) as ReportTable['rows'],
   };
+
+  table.rows = (table.rows as Array<Array<string | number>>).filter((row) => {
+    const key = String(row[0]);
+
+    if (keys.has(key)) {
+      return refuse(mode, 'a table row is there twice') !== undefined;
+    }
+
+    keys.add(key);
+
+    return true;
+  });
 
   if (value.fold !== undefined) {
     const fold = cleanBoolean(value.fold, mode, 'a fold');
@@ -3868,6 +4092,11 @@ function cleanFacts(
 
     if (rule === 'boolean') {
       kept = cleanBoolean(fact, mode, 'a fact');
+    } else if (rule === 'true') {
+      kept =
+        fact === true
+          ? true
+          : refuse(mode, 'a fact is not one the report takes');
     } else if (rule === 'quarter') {
       kept = cleanNumber(fact, mode, 'a fact', { min: 0.25, max: 16 });
 
@@ -4165,220 +4394,961 @@ export const isWakeLockAnswer = (value: unknown, later = false) =>
   value.length <= LIMITS.wakeLockAnswer &&
   (later ? LATER_WAKE_LOCK : FIRST_WAKE_LOCK).test(value);
 
-/** The runner's skips, its stops, and a skip for time with its two times. */
-const RUNNER_SKIP = new RegExp(
-  `^(?:heavy test unchecked|out of time \\(needs ~(?:${RULES.DURATION}), (?:${RULES.DURATION}) left\\))$`
-);
+/** The runner's skip for time, with its two times. */
 const OUT_OF_TIME = new RegExp(
   `^out of time \\(needs ~(${RULES.DURATION}), (${RULES.DURATION}) left\\)$`
 );
 const STOPPED = new RegExp(`^stopped: (?:${RULES.ERR})$`);
-/** How far a time the runner words may be from the time of the report's checks. */
-const TIME_SLACK_MS = 1000;
 
-/** The ms of a time as `duration` words it. */
-function durationMs(text: string): number {
+/**
+ * The times `duration` words this way, as a range [from, to) in ms: what a
+ * skip for time can say of the time left.
+ */
+function durationRange(text: string): [number, number] | undefined {
   const ms = /^(\d+) ms$/.exec(text);
-  const seconds = /^(\d+\.\d) s$/.exec(text);
+  const seconds = /^(\d+)\.(\d) s$/.exec(text);
   const minutes = /^(\d+) min (\d+) s$/.exec(text);
 
-  return ms
-    ? Number(ms[1])
-    : seconds
-      ? Number(seconds[1]) * 1000
-      : minutes
-        ? (Number(minutes[1]) * 60 + Number(minutes[2])) * 1000
-        : NaN;
+  if (ms) {
+    const value = Number(ms[1]);
+
+    return [Math.max(0, value - 0.5), Math.min(1000, value + 0.5)];
+  }
+
+  if (seconds) {
+    const value = Number(seconds[1]) * 1000 + Number(seconds[2]) * 100;
+
+    return [Math.max(1000, value - 50), Math.min(59_500, value + 50)];
+  }
+
+  if (minutes) {
+    const value = (Number(minutes[1]) * 60 + Number(minutes[2])) * 1000;
+
+    return [Math.max(59_500, value - 500), value + 500];
+  }
+
+  return undefined;
 }
 
 /**
- * A scene's result as the page words it from the scene's own status: the
- * status of the check (`passed` for rendered, `warning` for partial,
- * `failed` for any other), its Status row and its warnings agree with the
- * status its summary names; a scene with no result is a failure that holds
- * nothing measured.
+ * Whether a skip for time says what the runner said at the check's start:
+ * its estimate, and a time left it had then (`left`, within `slack`), less
+ * than the estimate.
  */
-function checkSceneVerdict(
-  result: ReportResult,
-  holdsOnly: (...keys: string[]) => boolean,
-  mode: CleanMode
-): void {
-  const verdict = /^(rendered|partial|failed|stopped|skipped)(?:[;,]|$)/.exec(
-    result.summary
-  )?.[1];
+function saysTimeLeft(
+  summary: string,
+  entry: CatalogEntry,
+  left: number,
+  slack: number
+): boolean {
+  const [, needs, said] = OUT_OF_TIME.exec(summary) ?? [];
+  const range = said === undefined ? undefined : durationRange(said);
 
-  if (verdict) {
-    const row = result.rows?.find((entry) => entry.name === 'Status');
-
-    insist(
-      result.status ===
-        (verdict === 'rendered'
-          ? 'passed'
-          : verdict === 'partial'
-            ? 'warning'
-            : 'failed') &&
-        (!row ||
-          row.value === LEFT_OUT ||
-          (row.value === verdict && row.ok === (verdict === 'rendered'))) &&
-        (result.status !== 'passed' || !result.warnings?.length),
-      mode,
-      "a scene's status is not its verdict"
-    );
+  if (needs !== duration(entry.estimateMs) || !range) {
+    return false;
   }
 
-  insist(
-    !/^no result after /.test(result.summary) ||
-      (result.status === 'failed' && holdsOnly('warnings', 'wasHidden')),
-    mode,
-    'a scene with no result holds what a scene measures'
+  // The time left the runner may have had, as it words it: never below 0.
+  const from = Math.max(range[0], Math.max(0, left - slack));
+  const to = Math.min(range[1], entry.estimateMs);
+
+  return from <= Math.max(0, left + slack) && from < to;
+}
+
+/** What a result is, by its status and the form of its words. */
+type OutcomeKind =
+  | 'heavy'
+  | 'time'
+  | 'skip'
+  | 'stop'
+  | 'reload'
+  | 'limit'
+  | 'no result'
+  | 'scene'
+  | 'measured';
+
+/** The fields of a result that hold more than its status, time and summary. */
+const FIELDS = [
+  'rows',
+  'tables',
+  'warnings',
+  'evidence',
+  'notes',
+  'facts',
+  'wasHidden',
+] as const;
+
+type Field = (typeof FIELDS)[number];
+
+/** True for a row of a label and value of these forms. */
+function rowOf(set: FieldSet, row: ReportRow): boolean {
+  const values =
+    set.labels.get(row.name) ??
+    set.patterns.find(([pattern]) => pattern.test(row.name))?.[1];
+
+  return (
+    !!values &&
+    (row.value === undefined ||
+      row.value === LEFT_OUT ||
+      values.test(String(row.value)))
   );
 }
 
 /**
- * What a check shows again of its facts, as the page writes it from them:
- * the value of a row by its label (null for a row the facts leave out), and
- * its summary or how the summary starts. An undefined value says nothing.
+ * Keeps only the fields a kind of result holds, each row, text and table in
+ * the kind's forms: another field, row, text or table is refused, or left
+ * out in `repair` mode. An empty list holds nothing.
+ */
+function holdsOnly(
+  result: ReportResult,
+  set: FieldSet,
+  allowed: readonly Field[],
+  mode: CleanMode,
+  what: string
+): void {
+  for (const field of FIELDS) {
+    const value = result[field];
+
+    if (
+      value === undefined ||
+      (Array.isArray(value) && !value.length) ||
+      (field === 'facts' && !Object.keys(value as object).length)
+    ) {
+      continue;
+    }
+
+    if (!allowed.includes(field)) {
+      refuse(mode, `${what} holds what it does not write`);
+      delete result[field];
+      continue;
+    }
+
+    if (field === 'rows') {
+      result.rows = (result.rows ?? []).filter(
+        (row) =>
+          rowOf(set, row) ||
+          refuse(mode, `${what} holds a row it does not write`) !== undefined
+      );
+    } else if (field === 'tables') {
+      result.tables = (result.tables ?? []).filter(
+        (table) =>
+          set.tables.some((spec) => spec.title === table.title) ||
+          refuse(mode, `${what} holds a table it does not write`) !== undefined
+      );
+    } else if (
+      field === 'warnings' ||
+      field === 'evidence' ||
+      field === 'notes'
+    ) {
+      result[field] = (result[field] ?? []).filter(
+        (text) =>
+          set[field].test(text) ||
+          refuse(mode, `${what} holds a line it does not write`) !== undefined
+      );
+    }
+  }
+}
+
+/** The value of a row by its label, or undefined. */
+const rowValue = (result: ReportResult, name: string) =>
+  result.rows?.find((row) => row.name === name)?.value;
+
+/** True when a list holds exactly these texts, in order. */
+const exactly = (list: string[] | undefined, texts: string[]) =>
+  (list ?? []).length === texts.length &&
+  texts.every((text, index) => list?.[index] === text);
+
+/**
+ * The kind of a result by its status and the form of its words, never by
+ * words left out: a skip of the runner or of the check, a stop or a reload
+ * of the runner, a limit of the device, a scene with no result, a scene's
+ * own result, or a result the check measured. Each kind holds only what it
+ * writes: the fields, rows and texts of its own forms, and the status the
+ * kind gives.
+ */
+function outcomeKind(
+  entry: CatalogEntry,
+  result: ReportResult,
+  matchers: Matchers,
+  report: DebugReport,
+  scenes: SceneCatalog,
+  mode: CleanMode
+): OutcomeKind {
+  const { summary, status } = result;
+  const stopped = report.interrupted.includes(entry.id);
+  const scene = entry.id.startsWith(SCENE_PREFIX)
+    ? scenes.find(({ id }) => id === entry.id.slice(SCENE_PREFIX.length))
+    : undefined;
+  const runner =
+    summary === 'heavy test unchecked'
+      ? 'heavy'
+      : OUT_OF_TIME.test(summary)
+        ? 'time'
+        : undefined;
+  const skip = matchers.skips.find((set) => set.summary.test(summary));
+
+  // A check is skipped with the words of a skip, and only then.
+  insist(
+    (status === 'skipped') === (runner !== undefined || skip !== undefined),
+    mode,
+    status === 'skipped'
+      ? 'a check is skipped without the words of a skip'
+      : 'a check has the words of a skip and another status'
+  );
+  insist(
+    (runner === 'heavy') === (!!entry.heavy && !report.options.heavy),
+    mode,
+    'a heavy test is not as the options say'
+  );
+  insist(
+    !(entry.always && runner === 'time'),
+    mode,
+    'a check that always runs was skipped'
+  );
+  insist(
+    (status === 'limit') === (stopped && !!entry.deviceLimitOnStop),
+    mode,
+    'a device limit is not of an interrupted test of a large series'
+  );
+  insist(
+    !stopped ||
+      status === 'limit' ||
+      (status === 'failed' && summary === 'page reloaded during check'),
+    mode,
+    'an interrupted check has no result of a reload'
+  );
+  insist(
+    stopped || summary !== 'page reloaded during check',
+    mode,
+    'a check stopped by a reload is not interrupted'
+  );
+
+  if (runner) {
+    holdsOnly(result, matchers.runner, [], mode, 'a skip');
+    insist(result.ms === 0, mode, 'a skip holds what a check measures');
+    return runner;
+  }
+
+  if (skip) {
+    const { spec } = skip;
+
+    holdsOnly(
+      result,
+      skip,
+      spec.facts ? ['rows', 'facts', 'wasHidden'] : ['rows', 'wasHidden'],
+      mode,
+      'a skip'
+    );
+    insist(
+      !spec.facts ||
+        JSON.stringify(Object.entries(result.facts ?? {}).sort()) ===
+          JSON.stringify(Object.entries(spec.facts).sort()),
+      mode,
+      'a skip holds facts of another outcome'
+    );
+
+    if (spec.echo) {
+      const value = rowValue(result, spec.echo.label);
+
+      insist(
+        value === undefined ||
+          value === LEFT_OUT ||
+          summary === `${spec.echo.prefix}${value}`,
+        mode,
+        'a skip says two things of one error'
+      );
+    }
+
+    return 'skip';
+  }
+
+  if (status === 'limit') {
+    insist(
+      !!matchers.limit && matchers.limit.summary.test(summary),
+      mode,
+      'a device limit holds what a check measures'
+    );
+    holdsOnly(
+      result,
+      matchers.limit as FieldSet,
+      ['rows', 'warnings', 'evidence', 'notes'],
+      mode,
+      'a device limit'
+    );
+    limitShowsItsMark(result, report, mode);
+    return 'limit';
+  }
+
+  if (summary === 'page reloaded during check') {
+    holdsOnly(
+      result,
+      matchers.runner,
+      ['warnings', 'evidence'],
+      mode,
+      'a reload'
+    );
+    insist(
+      exactly(result.warnings, [
+        `Page reloaded during "${entry.title}" (likely browser tab crash or memory limit).`,
+      ]) &&
+        exactly(result.evidence, [
+          `the check had run ${duration(result.ms)} when the page loaded again`,
+        ]),
+      mode,
+      'a reload holds what a check measures'
+    );
+    return 'reload';
+  }
+
+  if (STOPPED.test(summary)) {
+    holdsOnly(
+      result,
+      matchers.runner,
+      ['warnings', 'wasHidden'],
+      mode,
+      'a stop'
+    );
+    insist(
+      status === 'failed' &&
+        exactly(result.warnings, [
+          `${entry.title} stopped: ${summary.slice('stopped: '.length)}`,
+        ]),
+      mode,
+      'a stop holds what a check measures'
+    );
+    return 'stop';
+  }
+
+  if (scene && /^no result after /.test(summary)) {
+    holdsOnly(
+      result,
+      matchers.measured,
+      ['warnings', 'wasHidden'],
+      mode,
+      'a scene with no result'
+    );
+    insist(
+      status === 'failed' &&
+        exactly(result.warnings, [`Scenario "${scene.title}" timed out.`]),
+      mode,
+      'a scene with no result holds what a scene measures'
+    );
+    return 'no result';
+  }
+
+  insist(
+    summary === LEFT_OUT || matchers.measured.summary.test(summary),
+    mode,
+    'a result has words of another outcome'
+  );
+
+  if (scene) {
+    holdsOnly(
+      result,
+      matchers.measured,
+      ['rows', 'warnings', 'wasHidden'],
+      mode,
+      'a scene'
+    );
+    sceneShowsItsVerdict(result, scene, mode);
+    return 'scene';
+  }
+
+  holdsOnly(result, matchers.measured, FIELDS, mode, 'a result');
+  // The verdict as the check's code gives it: one of its statuses, the one
+  // its summary goes with, and a warning exactly when it did not pass.
+  const verdict =
+    summary === LEFT_OUT
+      ? undefined
+      : matchers.verdicts.find(([words]) => words.test(summary))?.[1];
+
+  insist(
+    matchers.statuses.includes(status) &&
+      (!verdict || verdict.includes(status)),
+    mode,
+    'a check has a status its code does not give'
+  );
+  insist(
+    status === 'passed'
+      ? !result.warnings?.length
+      : !!result.warnings?.length || matchers.quiet.includes(status),
+    mode,
+    'a check says another verdict than its warnings'
+  );
+
+  const shown = Object.hasOwn(SHOWN, entry.id)
+    ? SHOWN[entry.id](result.facts ?? {}, report)
+    : undefined;
+  const fromRows = Object.hasOwn(SUMMARY_OF, entry.id)
+    ? SUMMARY_OF[entry.id](result)
+    : undefined;
+  // A summary its facts or rows give in the form is that summary: another
+  // one, or one left out, is refused, and in `repair` mode the page writes
+  // the one its validated values give, as its code does.
+  const given = [
+    typeof shown?.summary === 'string' ? shown.summary : undefined,
+    SUMMARY_STARTS.includes(entry.id) ? undefined : fromRows,
+  ].find((text) => text !== undefined);
+
+  if (
+    given !== undefined &&
+    given.length <= LIMITS.summary &&
+    matchers.measured.summary.test(given) &&
+    result.summary !== given
+  ) {
+    refuse(mode, 'a summary says another value than its facts or rows');
+    result.summary = given;
+  }
+
+  if (shown) {
+    showsItsFacts(result, shown, mode);
+  }
+
+  if (
+    fromRows !== undefined &&
+    result.summary !== LEFT_OUT &&
+    !(SUMMARY_STARTS.includes(entry.id)
+      ? result.summary.startsWith(fromRows)
+      : result.summary === fromRows)
+  ) {
+    refuse(mode, 'a summary says another value than its rows');
+    result.summary = LEFT_OUT;
+  }
+
+  return 'measured';
+}
+
+/**
+ * A scene's verdict from its own status, its Status row: the check's status
+ * (`passed` for rendered, `warning` for partial, `failed` for any other),
+ * the row's mark, the verdict its summary names and its one warning, which
+ * names the verdict and the reason its Why row gives.
+ */
+function sceneShowsItsVerdict(
+  result: ReportResult,
+  scene: SceneCatalog[number],
+  mode: CleanMode
+): void {
+  const row = result.rows?.find((entry) => entry.name === 'Status');
+  const verdict = row?.value;
+
+  insist(
+    typeof verdict === 'string' &&
+      ['rendered', 'partial', 'failed', 'stopped', 'skipped'].includes(verdict),
+    mode,
+    "a scene's result has no status of its own"
+  );
+
+  const passed = verdict === 'rendered';
+  const why = rowValue(result, 'Why');
+  // The times the summary gives again, as its Times row has them.
+  const times = rowValue(result, 'Times');
+
+  if (typeof times === 'string' && times !== LEFT_OUT) {
+    const first = /(?:^|, )first picture ([^,]+), /.exec(times)?.[1];
+    const loaded = /(?:^|, )loaded ([^,]+), /.exec(times)?.[1];
+    const expected = `${verdict}${first ? `; first picture ${first}` : ''}${loaded ? `, loaded ${loaded}` : ''}`;
+
+    if (result.summary !== expected) {
+      refuse(mode, "a scene's summary says other times than its Times row");
+      result.summary = expected;
+    }
+  }
+
+  const said = /^(rendered|partial|failed|stopped|skipped)(?:[;,]|$)/.exec(
+    result.summary
+  )?.[1];
+
+  insist(
+    result.status ===
+      (passed ? 'passed' : verdict === 'partial' ? 'warning' : 'failed') &&
+      row?.ok === passed &&
+      (result.summary === LEFT_OUT || said === verdict) &&
+      exactly(
+        result.warnings,
+        passed || why === LEFT_OUT
+          ? []
+          : [
+              `Scenario "${scene.title}": ${verdict}${why === undefined ? '' : ` (${why})`}`,
+            ]
+      ),
+    mode,
+    "a scene's status is not its verdict"
+  );
+}
+
+/**
+ * A limit of the device as `deviceLimitOutcome` writes it from the mark its
+ * scene left: the mark of the summary in its Progress row and evidence, the
+ * GPU ledger only of a mark, and the device as the report's facts give it.
+ */
+function limitShowsItsMark(
+  result: ReportResult,
+  report: DebugReport,
+  mode: CleanMode
+): void {
+  const mark = result.summary.slice('tab stopped: '.length);
+  const saved = mark !== 'before progress saved';
+  const progress = rowValue(result, 'Progress');
+  const ledger = rowValue(result, 'GPU ledger');
+  const browser = report.results['device.browser']?.facts ?? {};
+  const device: Record<string, string> = {
+    Device: deviceLine(report.results),
+    'Device memory':
+      browser.deviceMemoryGB === undefined
+        ? 'not reported'
+        : `${browser.deviceMemoryGB} GB`,
+    'Logical processors reported': String(
+      browser.logicalProcessors ?? 'unknown'
+    ),
+  };
+
+  // The device of the report: no other model, browser or GPU.
+  result.rows = (result.rows ?? []).filter(
+    (row) =>
+      !Object.hasOwn(device, row.name) ||
+      row.value === LEFT_OUT ||
+      row.value === device[row.name] ||
+      refuse(mode, 'a device limit shows another device') !== undefined
+  );
+
+  const progressWords =
+    typeof progress === 'string' && progress !== LEFT_OUT
+      ? progress
+      : undefined;
+  const evidence = result.evidence ?? [];
+  const progressLines = evidence.filter((text) =>
+    text.startsWith('progress: ')
+  );
+  const ledgerLines = evidence.filter((text) => text.startsWith('GPU ledger '));
+
+  insist(
+    saved
+      ? (progressWords === undefined ||
+          progressWords.startsWith(`${mark} (`)) &&
+          progressLines.every(
+            (text) =>
+              text.startsWith(`progress: ${mark} (`) &&
+              (progressWords === undefined ||
+                text === `progress: ${progressWords}`)
+          ) &&
+          (ledger === undefined ||
+            ledger === LEFT_OUT ||
+            ledgerLines.every((text) => text === `GPU ledger ${ledger}`))
+      : (progressWords === undefined ||
+          progressWords === 'not saved before reload') &&
+          ledger === undefined &&
+          !ledgerLines.length &&
+          progressLines.every(
+            (text) => text === 'progress: not saved before reload'
+          ) &&
+          !result.notes?.length &&
+          (result.warnings ?? []).every((text) =>
+            text.includes(', before progress was saved). ')
+          ),
+    mode,
+    'a device limit says two things of its progress'
+  );
+}
+
+/** The rows of a result, when each is whole: none left out. */
+const wholeRows = (result: ReportResult) =>
+  (result.rows ?? []).every((row) => row.value !== LEFT_OUT)
+    ? (result.rows ?? [])
+    : undefined;
+
+/** "n/m failed: a, b" or what a check says when none failed. */
+const failedOr = (failed: string[], total: number, none: string) =>
+  failed.length
+    ? `${failed.length}/${total} failed: ${failed.join(', ')}`
+    : none;
+
+/**
+ * The summary a check writes from its own rows, where its code writes it
+ * so: a count of its rows that held, the values of rows again. Undefined
+ * when its rows do not say, as when one is left out. A summary that says
+ * otherwise shows one measurement twice, two ways.
+ */
+const SUMMARY_OF: Record<string, (result: ReportResult) => string | undefined> =
+  Object.assign(Object.create(null), {
+    'device.isolation': (result: ReportResult) => {
+      const isolated = rowValue(result, 'Cross-origin isolated');
+      const shared = rowValue(result, 'SharedArrayBuffer');
+
+      return typeof isolated === 'string' &&
+        typeof shared === 'string' &&
+        isolated !== LEFT_OUT &&
+        shared !== LEFT_OUT
+        ? `isolated ${isolated}, shared memory ${shared}`
+        : undefined;
+    },
+    'js.wasm': (result: ReportResult) => {
+      const rows = wholeRows(result);
+      const simd = rows?.find((row) => row.name === 'SIMD (128-bit)');
+
+      return rows?.length && simd && rows.every((row) => row.ok !== undefined)
+        ? `${rows.filter((row) => row.ok).length}/${rows.length} features; SIMD ${simd.ok ? 'yes' : 'no'}`
+        : undefined;
+    },
+    'js.workers': (result: ReportResult) => {
+      const rows = wholeRows(result);
+
+      return rows?.length
+        ? failedOr(
+            rows.filter((row) => row.ok === false).map((row) => row.name),
+            rows.length,
+            `${rows.length}/${rows.length} ok`
+          )
+        : undefined;
+    },
+    'js.apis': (result: ReportResult) => {
+      const rows = wholeRows(result);
+
+      return rows?.length
+        ? `${rows.filter((row) => row.ok).length}/${rows.length} available`
+        : undefined;
+    },
+    'webgl.extensions': (result: ReportResult) => {
+      const rows = wholeRows(result);
+
+      return rows?.length
+        ? `${rows.filter((row) => row.ok).length}/${rows.length} of the extensions Cornerstone reads`
+        : undefined;
+    },
+    'webgl.limits': (result: ReportResult) => {
+      const rows = wholeRows(result);
+      const value = (name: string) =>
+        rows?.find((row) => row.name === name)?.value;
+      const [size, size3d, layers, samples] = [
+        'MAX_TEXTURE_SIZE',
+        'MAX_3D_TEXTURE_SIZE',
+        'MAX_ARRAY_TEXTURE_LAYERS',
+        'MAX_SAMPLES',
+      ].map(value);
+
+      return [size, size3d, layers, samples].every((part) => part !== undefined)
+        ? `2D ${Number(size)}, 3D ${Number(size3d)}, layers ${layers}, samples ${samples}`
+        : undefined;
+    },
+    'textures.targets': (result: ReportResult) => {
+      const rows = wholeRows(result);
+      const failed = rows?.filter((row) => row.ok === false) ?? [];
+
+      return rows?.length
+        ? failed.length
+          ? `${failed.length} failed: ${failed.map((row) => row.name).join(', ')}`
+          : `${rows.filter((row) => row.ok).length} targets ok`
+        : undefined;
+    },
+    'quirks.unpack': (result: ReportResult) => {
+      const rows = wholeRows(result)?.filter(
+        (row) => row.name !== 'State before the probe'
+      );
+      const failed = rows?.filter((row) => row.ok === false) ?? [];
+
+      return rows?.length
+        ? failed.length
+          ? `${failed.length}/${rows.length} failed`
+          : `${rows.length} cases ok`
+        : undefined;
+    },
+    'quirks.contextLoss': (result: ReportResult) => {
+      const rows = wholeRows(result);
+      const failed = rows?.filter((row) => row.ok === false) ?? [];
+
+      return rows?.length
+        ? failed.length
+          ? `failed at: ${failed.map((row) => row.name).join(', ')}`
+          : 'lost, restored, redrew'
+        : undefined;
+    },
+    'quirks.shaderMath': (result: ReportResult) => {
+      const words = (name: string) =>
+        /\((\d+) bits/.exec(String(rowValue(result, name) ?? ''))?.[1];
+      const high = words('highp smallest step at 1.0');
+      const medium = words('mediump smallest step at 1.0');
+
+      return high && medium
+        ? `highp ${high} bits, mediump ${medium} bits; `
+        : undefined;
+    },
+    memory: (result: ReportResult) => {
+      const used = rowValue(result, 'JS heap used');
+      const limit = rowValue(result, 'JS heap limit');
+
+      return used === 'not reported' && limit === 'not reported'
+        ? 'heap not reported'
+        : typeof used === 'string' &&
+            typeof limit === 'string' &&
+            used.endsWith(' MB') &&
+            limit.endsWith(' MB')
+          ? `heap ${used} of ${limit}`
+          : undefined;
+    },
+    ...Object.fromEntries(
+      Object.entries(SYNTAX_GROUPS).map(([group, syntaxes]) => [
+        `decode.${group}`,
+        (result: ReportResult) => {
+          const rows = wholeRows(result);
+          const failed = (rows ?? [])
+            .filter((row) => row.ok === false)
+            .map((row) => row.name.replace(/ \([\d.]+\)$/, ''));
+
+          return rows?.length
+            ? failed.length
+              ? `${failed.length} failed: ${failed.join(', ')}`
+              : `${rows.filter((row) => row.ok !== undefined).length}/${syntaxes.length} ok`
+            : undefined;
+        },
+      ])
+    ),
+  });
+
+/** Checks whose summary from their rows is how it starts, not all of it. */
+const SUMMARY_STARTS = ['quirks.shaderMath'];
+
+/**
+ * What a check shows again of its facts, as the page writes it from them,
+ * and only from them: a fact that is absent shows as absent. A row's value
+ * by its label: the text, a test of the text, null for no row (or one left
+ * out), undefined for a row the facts say nothing of. Its summary: the
+ * text, a test of it, or null when it must be left out. Its warnings,
+ * exactly, and its status, where the facts give them.
  */
 type Shown = {
-  rows?: Record<string, string | null | undefined>;
-  summary?: string;
-  summaryStart?: string;
+  rows?: Record<
+    string,
+    string | null | undefined | ((value: string) => boolean)
+  >;
+  summary?: string | null | ((summary: string) => boolean);
+  warnings?: string[];
+  status?: CheckStatus;
+  /** A cell of a table by its title, the first cell of its row and its column. */
+  cells?: Array<{
+    table: string;
+    key: string;
+    column: number;
+    is: (value: string) => boolean;
+  }>;
 };
 
 /** A fact as text, or undefined for no fact. */
 const shownFact = (value: FactValue | undefined) =>
   value === undefined ? undefined : String(value);
 
+/** A fact's text, or null where the fact is absent. */
+const factOrNone = (value: FactValue | undefined) =>
+  value === undefined ? null : String(value);
+
 /** The values each check shows again of its facts. */
-const SHOWN: Record<string, (facts: Record<string, FactValue>) => Shown> =
-  Object.assign(Object.create(null), {
-    'device.browser': (facts: Record<string, FactValue>): Shown => ({
-      rows: {
-        Browser: shownFact(facts.browser),
-        System: shownFact(facts.system) ?? 'unknown',
-        'Model reported by browser': shownFact(facts.model) ?? 'not reported',
-        'Embedded browser': facts.embedded === true ? 'yes' : null,
-        'Logical processors reported': shownFact(facts.logicalProcessors),
-        'Device memory':
-          facts.deviceMemoryGB === undefined
-            ? 'not reported'
-            : `${facts.deviceMemoryGB} GB (browser rounded)`,
-        'JS heap limit':
-          facts.heapLimitMB === undefined
-            ? 'not reported'
-            : `${facts.heapLimitMB} MB`,
-      },
-      summary:
-        facts.browser === undefined || facts.logicalProcessors === undefined
-          ? undefined
-          : [
-              facts.browser,
-              facts.model,
-              `${facts.logicalProcessors} logical processors`,
-              facts.deviceMemoryGB !== undefined &&
-                `${facts.deviceMemoryGB} GB`,
-            ]
-              .filter(Boolean)
-              .join(', '),
-    }),
-    'device.screen': (facts: Record<string, FactValue>): Shown => ({
-      rows: {
-        'Pixel ratio':
-          facts.pixelRatio === undefined
-            ? undefined
-            : `${facts.pixelRatio} (rounded to 0.25)`,
-        'Color depth':
-          facts.colorDepth === undefined
-            ? undefined
-            : `${facts.colorDepth} bits`,
-        'Color gamut': shownFact(facts.gamut) ?? 'unknown',
-        HDR: shownFact(facts.hdr),
-        'HDR video': shownFact(facts.hdrVideo),
-      },
-      summary:
+const SHOWN: Record<
+  string,
+  (facts: Record<string, FactValue>, report: DebugReport) => Shown
+> = Object.assign(Object.create(null), {
+  'device.browser': (facts: Record<string, FactValue>): Shown => ({
+    rows: {
+      Browser: factOrNone(facts.browser),
+      System: shownFact(facts.system) ?? 'unknown',
+      'Model reported by browser': shownFact(facts.model) ?? 'not reported',
+      'Embedded browser': facts.embedded === true ? 'yes' : null,
+      'Logical processors reported': factOrNone(facts.logicalProcessors),
+      'Device memory':
+        facts.deviceMemoryGB === undefined
+          ? 'not reported'
+          : `${facts.deviceMemoryGB} GB (browser rounded)`,
+      'JS heap limit':
+        facts.heapLimitMB === undefined
+          ? 'not reported'
+          : `${facts.heapLimitMB} MB`,
+    },
+    summary:
+      facts.browser === undefined || facts.logicalProcessors === undefined
+        ? null
+        : [
+            facts.browser,
+            facts.model,
+            `${facts.logicalProcessors} logical processors`,
+            facts.deviceMemoryGB !== undefined && `${facts.deviceMemoryGB} GB`,
+          ]
+            .filter(Boolean)
+            .join(', '),
+  }),
+  'device.screen': (facts: Record<string, FactValue>): Shown => ({
+    rows: {
+      'Pixel ratio':
         facts.pixelRatio === undefined
-          ? undefined
-          : `pixel ratio ${facts.pixelRatio}, ${facts.gamut ?? 'unknown gamut'}`,
-    }),
-    'webgl.contexts': (facts: Record<string, FactValue>): Shown =>
-      facts.webgl2 === false
+          ? null
+          : `${facts.pixelRatio} (rounded to 0.25)`,
+      'Color depth':
+        facts.colorDepth === undefined ? null : `${facts.colorDepth} bits`,
+      'Color gamut': shownFact(facts.gamut) ?? 'unknown',
+      HDR: factOrNone(facts.hdr),
+      'HDR video': factOrNone(facts.hdrVideo),
+    },
+    summary:
+      facts.pixelRatio === undefined
+        ? null
+        : `pixel ratio ${facts.pixelRatio}, ${facts.gamut ?? 'unknown gamut'}`,
+  }),
+  'webgl.contexts': (facts: Record<string, FactValue>): Shown =>
+    facts.webgl2 === false
+      ? {
+          rows: {
+            WebGL2: (value) => value.startsWith('not available: '),
+            'Shading language': null,
+            Renderer: null,
+            'Software rasterizer': null,
+            'Major performance caveat': null,
+          },
+          summary: 'no WebGL2 (CPU fallback)',
+          status: 'failed',
+        }
+      : facts.webgl2 === true
         ? {
             rows: {
+              WebGL2: factOrNone(facts.version),
+              'WebGL 1': null,
+              'Shading language': factOrNone(facts.glsl),
+              Renderer: shownFact(facts.renderer) ?? 'hidden',
+              'Software rasterizer':
+                facts.software === undefined
+                  ? null
+                  : facts.software
+                    ? 'yes (slow)'
+                    : 'no',
+            },
+            summary: shownFact(facts.renderer) ?? 'WebGL2',
+            warnings: facts.software
+              ? [
+                  `WebGL uses software rendering (${facts.renderer}); drawing will be slow.`,
+                ]
+              : [],
+            status: facts.software ? 'warning' : 'passed',
+          }
+        : {
+            rows: {
+              WebGL2: null,
               'Shading language': null,
               Renderer: null,
               'Software rasterizer': null,
             },
-            summary: 'no WebGL2 (CPU fallback)',
-          }
-        : facts.webgl2 === true
-          ? {
-              rows: {
-                WebGL2: shownFact(facts.version),
-                'Shading language': shownFact(facts.glsl),
-                Renderer: shownFact(facts.renderer) ?? 'hidden',
-                'Software rasterizer':
-                  facts.software === undefined
-                    ? undefined
-                    : facts.software
-                      ? 'yes (slow)'
-                      : 'no',
-              },
-              summary: shownFact(facts.renderer) ?? 'WebGL2',
-            }
-          : {},
-    'webgl.limits': (facts: Record<string, FactValue>): Shown => ({
+            summary: null,
+          },
+  'webgl.limits': (facts: Record<string, FactValue>): Shown => {
+    const size = (fact: FactValue | undefined) =>
+      typeof fact === 'number' ? String(fact) : 'NaN';
+    const sizeRow = (fact: FactValue | undefined) =>
+      typeof fact === 'number'
+        ? String(fact)
+        : (value: string) => !/^\d/.test(value);
+    const max2d = facts.maxTextureSize as number | undefined;
+    const max3d = facts.max3DTextureSize as number | undefined;
+    const warnings = [
+      ...(max3d && max3d < 2048
+        ? [
+            `Max 3D texture is ${max3d} px/side; larger volumes scale down or use 2D textures.`,
+          ]
+        : []),
+      ...(max2d && max2d < 8192
+        ? [`Max 2D texture is ${max2d} px/side; larger images scale down.`]
+        : []),
+    ];
+
+    return {
       rows: {
-        MAX_TEXTURE_SIZE: shownFact(facts.maxTextureSize),
-        MAX_3D_TEXTURE_SIZE: shownFact(facts.max3DTextureSize),
+        MAX_TEXTURE_SIZE: sizeRow(max2d),
+        MAX_3D_TEXTURE_SIZE: sizeRow(max3d),
       },
-      summaryStart:
-        facts.maxTextureSize === undefined ||
-        facts.max3DTextureSize === undefined
-          ? undefined
-          : `2D ${facts.maxTextureSize}, 3D ${facts.max3DTextureSize}, `,
-    }),
-    'webgl.precision': (facts: Record<string, FactValue>): Shown => ({
-      summary:
-        facts.fragmentHighPrecision === undefined
-          ? undefined
-          : `fragment highp ${facts.fragmentHighPrecision} bits`,
-    }),
-    'quirks.shaderMath': (facts: Record<string, FactValue>): Shown =>
-      typeof facts.highBits === 'number'
-        ? {
-            rows: {
-              'highp smallest step at 1.0': `2^-${facts.highBits - 1} (${facts.highBits} bits)`,
+      summary: (summary) =>
+        summary.startsWith(`2D ${size(max2d)}, 3D ${size(max3d)}, `),
+      warnings,
+      status: warnings.length ? 'warning' : 'passed',
+    };
+  },
+  'webgl.precision': (facts: Record<string, FactValue>): Shown => {
+    const bits = facts.fragmentHighPrecision;
+
+    return typeof bits === 'number'
+      ? {
+          summary: `fragment highp ${bits} bits`,
+          cells: [
+            {
+              table: 'Reported shader precision',
+              key: 'fragment high float',
+              column: 2,
+              is: (value) =>
+                value === String(bits) || (bits === 0 && value === 'unknown'),
             },
-            summaryStart: `highp ${facts.highBits} bits, `,
-          }
-        : {},
-    'textures.2d': (facts: Record<string, FactValue>): Shown => ({
-      rows: {
-        'Integer output without highp': shownFact(
-          facts.integerOutputWithoutHighp
-        ),
-      },
-    }),
-    webgpu: (facts: Record<string, FactValue>): Shown =>
-      facts.available === false
-        ? {
-            rows: { WebGPU: 'not supported', Device: null },
-            summary: 'not supported',
-          }
-        : facts.device === 'no adapter'
-          ? { rows: { WebGPU: null, Device: null }, summaryStart: 'no adapter' }
-          : facts.device !== undefined
-            ? {
-                rows: { WebGPU: 'available', Device: String(facts.device) },
-                summary: `device ${facts.device}`,
-              }
-            : {},
-  });
+          ],
+          warnings:
+            bits >= 23
+              ? []
+              : [
+                  `Fragment highp float has ${bits} bits; 16-bit data will lose precision.`,
+                ],
+          status: bits >= 23 ? 'passed' : 'warning',
+        }
+      : { summary: null, warnings: [], status: 'passed' };
+  },
+  'quirks.shaderMath': (facts: Record<string, FactValue>): Shown => {
+    const bits = facts.highBits;
+
+    return typeof bits === 'number'
+      ? {
+          rows: {
+            'highp smallest step at 1.0': `2^-${bits - 1} (${bits} bits)`,
+          },
+          summary: (summary) => summary.startsWith(`highp ${bits} bits, `),
+        }
+      : { rows: { 'highp smallest step at 1.0': null }, summary: null };
+  },
+  'textures.2d': (facts: Record<string, FactValue>): Shown => ({
+    rows: {
+      'Integer output without highp': factOrNone(
+        facts.integerOutputWithoutHighp
+      ),
+    },
+  }),
+  webgpu: (facts: Record<string, FactValue>): Shown =>
+    facts.available === true && typeof facts.device === 'string'
+      ? {
+          rows: { WebGPU: 'available', Device: facts.device },
+          summary: `device ${facts.device}`,
+        }
+      : { rows: { WebGPU: null, Device: null }, summary: null },
+  // The heap and the device's memory again: as the browser check found them.
+  memory: (_facts: Record<string, FactValue>, report: DebugReport): Shown => {
+    const browser = report.results['device.browser'];
+    const facts = browser?.facts ?? {};
+    const measured =
+      !!browser && browser.status === 'passed' && !!browser.facts?.browser;
+
+    return measured
+      ? {
+          rows: {
+            'JS heap limit':
+              facts.heapLimitMB === undefined
+                ? 'not reported'
+                : `${facts.heapLimitMB} MB`,
+            'Device memory':
+              facts.deviceMemoryGB === undefined
+                ? 'not reported'
+                : `${facts.deviceMemoryGB} GB`,
+          },
+          summary: (summary) =>
+            facts.heapLimitMB === undefined
+              ? summary === 'heap not reported'
+              : summary.endsWith(` of ${facts.heapLimitMB} MB`),
+        }
+      : {};
+  },
+});
 
 /**
- * Keeps a check's rows and summary only where they show its facts as the
- * page writes them: another value of a fact is refused, or left out in
- * `repair` mode, as is a row the facts leave out.
+ * Keeps a check's rows, summary, cells, warnings and status only where they
+ * show its facts as the page writes them from them: another value is
+ * refused, or left out in `repair` mode, as is a row the facts leave out;
+ * a status or warnings the facts do not give are refused in both modes.
  */
 function showsItsFacts(
   result: ReportResult,
@@ -4395,21 +5365,48 @@ function showsItsFacts(
       return (
         expected === undefined ||
         row.value === LEFT_OUT ||
-        (expected !== null && String(row.value) === expected) ||
+        (typeof expected === 'function'
+          ? expected(String(row.value))
+          : expected !== null && String(row.value) === expected) ||
         refuse(mode, 'a row shows a fact as another value') !== undefined
       );
     });
   }
 
+  const { summary } = shown;
+
   if (
+    summary !== undefined &&
     result.summary !== LEFT_OUT &&
-    ((shown.summary !== undefined && result.summary !== shown.summary) ||
-      (shown.summaryStart !== undefined &&
-        !result.summary.startsWith(shown.summaryStart)))
+    (summary === null ||
+      (typeof summary === 'function'
+        ? !summary(result.summary)
+        : result.summary !== summary))
   ) {
     refuse(mode, 'a summary shows a fact as another value');
     result.summary = LEFT_OUT;
   }
+
+  for (const cell of shown.cells ?? []) {
+    const table = result.tables?.find((entry) => entry.title === cell.table);
+    const row = (
+      table?.rows as Array<Array<string | number>> | undefined
+    )?.find((entry) => entry[0] === cell.key);
+    const value = row?.[cell.column];
+
+    if (row && value !== LEFT_OUT && !cell.is(String(value))) {
+      refuse(mode, 'a cell shows a fact as another value');
+      row[cell.column] = LEFT_OUT;
+    }
+  }
+
+  insist(
+    (shown.warnings === undefined ||
+      exactly(result.warnings, shown.warnings)) &&
+      (shown.status === undefined || result.status === shown.status),
+    mode,
+    'a check says another verdict than its facts give'
+  );
 }
 
 const REPORT_KEYS = [
@@ -4588,112 +5585,63 @@ export function cleanReport(
   );
   report.interrupted = interrupted as string[];
 
-  // Skips, limits, stops and reloads as the runner gives them, each in its
-  // own shape; a skip for time only when the run's time was up for the
-  // check; a scene's status as its verdict says; and the values a check
-  // shows again of its facts, as it writes them from them. All before a
-  // count or a set of pictures is read of the report.
+  // Each result in the shape of its kind (`outcomeKind`): a skip, a stop, a
+  // reload or a limit as the runner gives it, a scene's status as its own
+  // Status row says, and the values a check shows again of its facts, as it
+  // writes them from them. Each start as the runner's budget allows it: a
+  // check runs when its estimate fits the time left, the budget less the
+  // time of the checks before it, which the runner sums of their times
+  // within half a ms of each one's whole ms, and rounds once more at each
+  // reload; a check that started may run past it. All before a count or a
+  // set of pictures is read of the report.
   const budget =
     (report.options.budgetSeconds
       ? report.options.budgetSeconds * 1000
       : BUDGET_MS) + (report.options.heavy ? HEAVY_BUDGET_MS : 0);
   let spentBefore = 0;
+  let ranBefore = 0;
+  /** The checks that ran: only they, and the page around them, see errors. */
+  const ran = new Set<string>();
 
   for (const entry of checks) {
     const result = report.results[entry.id];
-    const { summary, status } = result;
-    const stopped = report.interrupted.includes(entry.id);
-    const heavySkip =
-      status === 'skipped' && summary === 'heavy test unchecked';
-    const fields = Object.keys(result);
-    const holdsOnly = (...keys: string[]) =>
-      fields.every((key) => ['status', 'ms', 'summary', ...keys].includes(key));
+    const kind = outcomeKind(
+      entry,
+      result,
+      matchers[entry.id],
+      report,
+      scenes,
+      mode
+    );
+    const left = budget - spentBefore;
+    const slack = 0.5 * (ranBefore + reloads) + 1e-6;
 
-    insist(
-      heavySkip === (!!entry.heavy && !report.options.heavy),
-      mode,
-      'a heavy test is not as the options say'
-    );
-    insist(
-      !(entry.always && summary.startsWith('out of time')),
-      mode,
-      'a check that always runs was skipped'
-    );
-    insist(
-      (status === 'limit') === (stopped && !!entry.deviceLimitOnStop),
-      mode,
-      'a device limit is not of an interrupted test of a large series'
-    );
-    insist(
-      !stopped ||
-        status === 'limit' ||
-        (status === 'failed' && summary === 'page reloaded during check'),
-      mode,
-      'an interrupted check has no result of a reload'
-    );
-    insist(
-      stopped || summary !== 'page reloaded during check',
-      mode,
-      'a check stopped by a reload is not interrupted'
-    );
-    // A check is skipped with the words of a skip, and only then: a skip of
-    // the runner holds nothing measured, nor does a stop or a reload.
-    insist(
-      summary === LEFT_OUT ||
-        (status === 'skipped') === matchers[entry.id].skips.test(summary),
-      mode,
-      'a check is skipped without the words of a skip'
-    );
-    insist(
-      !RUNNER_SKIP.test(summary) || (result.ms === 0 && holdsOnly()),
-      mode,
-      'a skip holds what a check measures'
-    );
-    insist(
-      summary !== 'page reloaded during check' ||
-        holdsOnly('warnings', 'evidence'),
-      mode,
-      'a reload holds what a check measures'
-    );
-    insist(
-      !STOPPED.test(summary) ||
-        (status === 'failed' && holdsOnly('warnings', 'wasHidden')),
-      mode,
-      'a stop holds what a check measures'
-    );
-    insist(
-      status !== 'limit' ||
-        (/^tab stopped: /.test(summary) &&
-          holdsOnly('rows', 'warnings', 'evidence', 'notes')),
-      mode,
-      'a device limit holds what a check measures'
-    );
-
-    // A skip for time says the check's estimate and the time left then.
-    const outOfTime = OUT_OF_TIME.exec(summary);
-
-    if (outOfTime) {
-      const said = durationMs(outOfTime[2]);
-
+    if (kind === 'time') {
       insist(
-        outOfTime[1] === duration(entry.estimateMs) &&
-          said < entry.estimateMs + TIME_SLACK_MS &&
-          Math.abs(said - Math.max(0, budget - spentBefore)) <= TIME_SLACK_MS,
+        entry.estimateMs > left - slack &&
+          saysTimeLeft(result.summary, entry, left, slack),
         mode,
         'a check was skipped for time with time left'
       );
+    } else if (kind !== 'heavy' && !entry.always) {
+      insist(
+        entry.estimateMs <= left + slack,
+        mode,
+        'a check started without the time for it'
+      );
+    }
+
+    if (kind !== 'heavy' && kind !== 'time') {
+      ranBefore++;
+      ran.add(entry.id);
     }
 
     spentBefore += result.ms;
-
-    if (entry.id.startsWith(SCENE_PREFIX)) {
-      checkSceneVerdict(result, holdsOnly, mode);
-    }
-
-    if (Object.hasOwn(SHOWN, entry.id) && result.facts) {
-      showsItsFacts(result, SHOWN[entry.id](result.facts), mode);
-    }
   }
+
+  // A run that has not finished runs its next check now: it may have seen
+  // errors already.
+  const next = unfinished ? catalog[checks.length]?.id : undefined;
 
   // The version that ran the checks is the one Cornerstone's init found.
   const init = report.results['cs.init'];
@@ -4753,7 +5701,12 @@ export function cleanReport(
     }
   }
 
-  const errorChecks = new Set(['page', 'between checks', ...listed]);
+  const errorChecks = new Set([
+    'page',
+    'between checks',
+    ...ran,
+    ...(next ? [next] : []),
+  ]);
   const errors =
     cleanList(value.errors, LIMITS.errors, mode, 'errors', (entry) =>
       cleanError(entry, errorChecks, mode)

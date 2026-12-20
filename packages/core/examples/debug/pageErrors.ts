@@ -29,6 +29,7 @@ import {
   errorCode,
   errorSource,
   errorTextOf,
+  isErrorOf,
   stackFrames,
   uncaughtMessage,
 } from './shared/reportFormat';
@@ -65,8 +66,16 @@ const inFrame = (() => {
 export const errorSourceOf = (where: unknown[], skip = 0) =>
   errorSource(location.origin, where, skip);
 
-/** Adds one error, by its code, to the check that runs now. */
+/**
+ * Adds one error, by its code, to the check that runs now: only a kind and
+ * code the page records during that check (`isErrorOf`), the rule a report
+ * and a saved run are held to, so no error the page keeps can refuse them.
+ */
 function recordCode(kind: ErrorKind, code: ErrorCode): void {
+  if (!inFrame && !isErrorOf(check, kind, code)) {
+    return;
+  }
+
   if (inFrame) {
     window.parent.postMessage(
       { cs3dDebugError: { kind, code } },
@@ -125,7 +134,10 @@ export function restorePageErrors(saved: PageError[] = []): void {
   entries.clear();
 
   for (const entry of saved) {
-    if (CODES.includes(entry.code)) {
+    if (
+      CODES.includes(entry.code) &&
+      isErrorOf(entry.check, entry.kind, entry.code)
+    ) {
       entries.set(`${entry.check}|${entry.kind}|${entry.code}`, { ...entry });
     }
   }
@@ -217,6 +229,7 @@ export function installPageErrors(): void {
         ERROR_KINDS.includes(sent?.kind as ErrorKind) &&
         CODES.includes(sent?.code as string)
       ) {
+        // Checked against the check that runs now, in `recordCode`.
         recordCode(sent.kind as ErrorKind, sent.code as ErrorCode);
       }
     });
