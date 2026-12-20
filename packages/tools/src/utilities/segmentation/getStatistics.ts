@@ -331,9 +331,12 @@ function getSphereStats(testMax, radiusIJK, segData, imageVoxels, spacing) {
     return;
   }
 
+  // Keep the sphere inside the image: the voxel manager reads a flat index,
+  // so a column or row outside the image reads the neighbouring row or slice.
+  const { dimensions } = imageVoxels;
   const boundsIJK = centerIJK.map((ijk, idx) => [
-    ijk - radiusIJK[idx],
-    ijk + radiusIJK[idx],
+    Math.max(0, ijk - radiusIJK[idx]),
+    Math.min(dimensions[idx] - 1, ijk + radiusIJK[idx]),
   ]);
   const testFunction = (_pointLPS, pointIJK) => {
     const i = (pointIJK[0] - centerIJK[0]) / radiusIJK[0];
