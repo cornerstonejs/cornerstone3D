@@ -588,9 +588,10 @@ export async function runScenarioPage(
   const stoppedAt = stoppedStage(own, runId, spec.id, attempt);
 
   // This tab's attempt of the list got to its end before the tab loaded
-  // again: it does not run again, and the tab goes on with its queue.
+  // again: it does not run again, and the tab goes on with its queue. Its
+  // mark says when the browser refused its result, and so does the end.
   if (listRun && mine && !stoppedAt) {
-    await leaveTest(params, spec, true, endTurn);
+    await leaveTest(params, spec, true, endTurn, !(own && isUnsaved(own)));
     return;
   }
 
