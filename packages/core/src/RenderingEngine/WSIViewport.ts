@@ -612,6 +612,9 @@ class WSIViewport extends Viewport {
       bindings: {},
     });
 
+    // Clear "Loading" first: render() can attach the map synchronously, and
+    // setting innerText afterwards would remove it.
+    this.microscopyElement.innerText = '';
     // Render viewer instance in the "viewport" HTML element
     viewer.render({ container: this.microscopyElement });
 
@@ -620,7 +623,6 @@ class WSIViewport extends Viewport {
     this.map = viewer.getMap();
     this.map.on(EVENT_POSTRENDER, this.postrender);
     this.resize();
-    this.microscopyElement.innerText = '';
     Object.assign(this.microscopyElement.style, {
       '--ol-partial-background-color': 'rgba(127, 127, 127, 0.7)',
       '--ol-foreground-color': '#000000',

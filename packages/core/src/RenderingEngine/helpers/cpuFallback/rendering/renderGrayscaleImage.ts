@@ -7,8 +7,68 @@ import getLut from './getLut';
 import doesImageNeedToBeRendered from './doesImageNeedToBeRendered';
 import initializeRenderCanvas from './initializeRenderCanvas';
 import saveLastRendered from './saveLastRendered';
-import type { IImage, CPUFallbackEnabledElement } from '../../../../types';
+import getVOILut from './getVOILut';
+import type {
+  IImage,
+  CPUFallbackEnabledElement,
+  CPUFallbackViewport,
+} from '../../../../types';
 import { createCanvas } from '../../getOrCreateCanvas';
+
+/**
+ * Gets the function that maps a prescaled (floating point) value to a display
+ * value from 0 to 255. It uses the same curve as the GPU path: the linear
+ * ramp, the exact ramp, the sigmoid, or the VOI LUT Sequence of the viewport.
+ * The caller writes the result into a Uint8ClampedArray, which rounds it.
+ */
+export function getPreScaledVOIFunction(
+  viewport: CPUFallbackViewport
+): (value: number) => number {
+  const { windowWidth, windowCenter, voiLUTFunction } = viewport.voi;
+  const voiFunction = getVOILut(
+    windowWidth,
+    windowCenter,
+    viewport.voiLUT,
+    voiLUTFunction
+  );
+
+  return viewport.invert ? (value) => 255 - voiFunction(value) : voiFunction;
+}
+
+/**
+ * Writes the display values of a grayscale image into an RGBA buffer, with
+ * no canvas. With useAlphaChannel, the buffer must be white before the call,
+ * and only the alpha channel gets the value.
+ */
+export function fillGrayscaleImageData(
+  image: IImage,
+  viewport: CPUFallbackViewport,
+  invalidated: boolean,
+  data: Uint8ClampedArray,
+  useAlphaChannel = true
+): void {
+  image.stats = image.stats || {};
+  // If modality is 'PT' and the image is scaled then the results are floating points,
+  // and we cannot create a lut for it (cannot have float indices). Therefore,
+  // we use a mapping function to get the voiLUT from the values by applying
+  // the windowLevel and windowWidth.
+  if (viewport.modality === 'PT' && image.isPreScaled) {
+    storedPixelDataToCanvasImageDataPET(
+      image,
+      getPreScaledVOIFunction(viewport),
+      data
+    );
+  } else {
+    // Get the lut to use
+    const lut = getLut(image, viewport, invalidated);
+
+    if (useAlphaChannel) {
+      storedPixelDataToCanvasImageData(image, lut, data);
+    } else {
+      storedPixelDataToCanvasImageDataRGBA(image, lut, data);
+    }
+  }
+}
 
 /**
  * Returns an appropriate canvas to render the Image. If the canvas available in the cache is appropriate
@@ -62,45 +122,13 @@ function getRenderCanvas(
   let start = now();
   image.stats.lastLutGenerateTime = now() - start;
 
-  const { viewport } = enabledElement;
-
-  // If modality is 'PT' and the image is scaled then the results are floating points,
-  // and we cannot create a lut for it (cannot have float indices). Therefore,
-  // we use a mapping function to get the voiLUT from the values by applying
-  // the windowLevel and windowWidth.
-  if (viewport.modality === 'PT' && image.isPreScaled) {
-    const { windowWidth, windowCenter } = viewport.voi;
-    const minimum = windowCenter - windowWidth / 2;
-    const maximum = windowCenter + windowWidth / 2;
-    const range = maximum - minimum;
-    const collectedMultiplierTerms = 255.0 / range;
-
-    let petVOILutFunction;
-
-    if (viewport.invert) {
-      petVOILutFunction = (value) =>
-        255 - (value - minimum) * collectedMultiplierTerms;
-    } else {
-      // Note, don't need to math.floor, that is dealt with by setting the value in the Uint8Array.
-      petVOILutFunction = (value) =>
-        (value - minimum) * collectedMultiplierTerms;
-    }
-
-    storedPixelDataToCanvasImageDataPET(
-      image,
-      petVOILutFunction,
-      renderCanvasData.data
-    );
-  } else {
-    // Get the lut to use
-    const lut = getLut(image, viewport, invalidated);
-
-    if (useAlphaChannel) {
-      storedPixelDataToCanvasImageData(image, lut, renderCanvasData.data);
-    } else {
-      storedPixelDataToCanvasImageDataRGBA(image, lut, renderCanvasData.data);
-    }
-  }
+  fillGrayscaleImageData(
+    image,
+    enabledElement.viewport,
+    invalidated,
+    renderCanvasData.data,
+    useAlphaChannel
+  );
 
   start = now();
   renderCanvasContext.putImageData(renderCanvasData, 0, 0);

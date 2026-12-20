@@ -1,7 +1,7 @@
-import { utilities } from 'dcmjs';
+import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoords } from '../helpers';
+import { toScoords, toNumericValue } from '../helpers';
 
 const { CobbAngle: TID300CobbAngle } = utilities.TID300;
 
@@ -21,7 +21,7 @@ class CobbAngle extends BaseAdapter3D {
     const {
       state,
       NUMGroup,
-      referencedImageId,
+      statsTargetId,
       worldCoords,
       ReferencedFrameNumber,
     } = MeasurementReport.getSetupMeasurementData(
@@ -44,10 +44,12 @@ class CobbAngle extends BaseAdapter3D {
       },
       frameNumber: ReferencedFrameNumber,
     };
-    if (referencedImageId) {
+    if (statsTargetId) {
       state.annotation.data.cachedStats = {
-        [`imageId:${referencedImageId}`]: {
-          angle: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : null,
+        [statsTargetId]: {
+          angle: NUMGroup
+            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
+            : null,
         },
       };
     }
@@ -72,7 +74,7 @@ class CobbAngle extends BaseAdapter3D {
     // Using image coordinates for 2D points
     const [point1, point2, point3, point4] = points;
 
-    const { angle } = cachedStats[`imageId:${referencedImageId}`] || {};
+    const { angle } = super.getCachedStats(cachedStats, metadata);
 
     return {
       point1,

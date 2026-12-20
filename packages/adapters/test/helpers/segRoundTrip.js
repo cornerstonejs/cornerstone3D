@@ -6,10 +6,9 @@
  *
  * Not a test file — jest only collects test/**\/*.jest.js.
  */
-const { data: dcmjsData } = require('dcmjs');
+const { DicomMetaDictionary } = require('@dcmjs-org/core');
+const { DicomDict } = require('@dcmjs-org/legacy');
 const { vec3 } = require('gl-matrix');
-
-const { DicomMetaDictionary, DicomDict } = dcmjsData;
 
 const CT_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.2';
 const LABELMAP_SEG_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.66.7';
@@ -310,6 +309,124 @@ function sampleSegFrame(
   return { rows, columns, values, origin };
 }
 
+const MULTIFRAME_SOP_INSTANCE_UID = '1.2.826.0.1.3680043.8.498.200';
+const ENHANCED_CT_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.2.1';
+const SECONDARY_CAPTURE_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.7';
+
+const MULTIFRAME_IMAGE_IDS = {
+  wadors: (frame) =>
+    `wadors:https://x/studies/1/series/2/instances/${MULTIFRAME_SOP_INSTANCE_UID}/frames/${frame}`,
+  wadouri: (frame) => `wadouri:https://x/mf.dcm?frame=${frame}`,
+  custom: (frame) => `custom:mf-${frame}`,
+};
+
+/**
+ * A source for the SEG round trip, built on {@link makeReferencedStack}.
+ *
+ * - `layout`: `'stack'` (one single-frame instance per slice) or `'multiframe'`
+ *   (one instance; slice i is frame i + 1).
+ * - `scheme`: for a multiframe, `'wadors'` (the default, `/frames/N`),
+ *   `'wadouri'` (`?frame=N`) or `'custom'` (the frame number only in the frame
+ *   module). For a stack, `'wadors'` gives `…/frames/1` imageIds; the default
+ *   is `ctstack:` imageIds with no frame number.
+ * - `order`: `'frame'`, or `'reversed'` for a stack in reverse frame order.
+ * - `plane`: `false` gives a secondary capture with no plane and no Frame of
+ *   Reference.
+ * - `frameModuleFrame(slice)`: overrides the frame module frame number, for a
+ *   data source that does not give the true frame.
+ *
+ * `sliceIds[i]` is the imageId of slice i; `imageIds` is in stack order.
+ */
+function makeReferencedSource(sliceCount, options = {}) {
+  const {
+    layout = 'stack',
+    scheme,
+    order = 'frame',
+    plane = true,
+    frameModuleFrame = (slice) => slice + 1,
+  } = options;
+  const base = makeReferencedStack(sliceCount);
+  const multiframe = layout === 'multiframe';
+  const sliceIds = base.imageIds.map((imageId, slice) => {
+    if (multiframe) {
+      return MULTIFRAME_IMAGE_IDS[scheme ?? 'wadors'](slice + 1);
+    }
+    return scheme === 'wadors'
+      ? `wadors:https://x/studies/1/series/2/instances/${sopInstanceUidForSlice(slice)}/frames/1`
+      : imageId;
+  });
+
+  const metadataProvider = {
+    get(type, imageId) {
+      const slice = sliceIds.indexOf(imageId);
+      if (slice === -1) {
+        return undefined;
+      }
+      const value = base.metadataProvider.get(type, base.imageIds[slice]);
+      if (!plane) {
+        if (type === 'imagePlaneModule') {
+          return undefined;
+        }
+        if (type === 'instance' || type === 'ImageData') {
+          const {
+            ImagePositionPatient,
+            ImageOrientationPatient,
+            FrameOfReferenceUID,
+            PixelSpacing,
+            SliceThickness,
+            ...rest
+          } = value;
+          return {
+            ...rest,
+            SOPClassUID: SECONDARY_CAPTURE_SOP_CLASS_UID,
+            Modality: 'OT',
+          };
+        }
+      }
+      if (!multiframe) {
+        return value;
+      }
+      if (type === 'generalImageModule') {
+        return { sopInstanceUID: MULTIFRAME_SOP_INSTANCE_UID };
+      }
+      if (type === 'instance' || type === 'ImageData') {
+        return {
+          ...value,
+          SOPInstanceUID: MULTIFRAME_SOP_INSTANCE_UID,
+          SOPClassUID: plane
+            ? ENHANCED_CT_SOP_CLASS_UID
+            : SECONDARY_CAPTURE_SOP_CLASS_UID,
+          NumberOfFrames: sliceCount,
+        };
+      }
+      if (type === 'frameModule') {
+        return {
+          frameNumber: frameModuleFrame(slice),
+          numberOfFrames: sliceCount,
+        };
+      }
+      return value;
+    },
+  };
+
+  const imageIds = order === 'reversed' ? [...sliceIds].reverse() : sliceIds;
+  const toImage = (imageId) => ({
+    imageId,
+    voxelManager: {
+      getScalarData: () => new Uint16Array(PIXELS_PER_SLICE),
+    },
+  });
+
+  return {
+    sliceIds,
+    imageIds,
+    sliceImages: sliceIds.map(toImage),
+    metadataProvider,
+    sopInstanceUid: (slice) =>
+      multiframe ? MULTIFRAME_SOP_INSTANCE_UID : sopInstanceUidForSlice(slice),
+  };
+}
+
 /** First item whether the attribute is a single item or an item array. */
 function firstItem(sequence) {
   return Array.isArray(sequence) ? sequence[0] : sequence;
@@ -336,6 +453,7 @@ module.exports = {
   sopInstanceUidForSlice,
   imageIdForSlice,
   makeReferencedStack,
+  makeReferencedSource,
   buildLabelmap3D,
   datasetToPart10Buffer,
   firstItem,

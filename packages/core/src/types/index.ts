@@ -5,7 +5,7 @@ import type ICamera from './ICamera';
 import type IEnabledElement from './IEnabledElement';
 import type ICache from './ICache';
 import type { IVolume } from './IVolume';
-import type { VOI, VOIRange } from './voi';
+import type { VOI, VOIRange, VOILUTState } from './voi';
 import type DisplayArea from './displayArea';
 import type ImageLoaderFn from './ImageLoaderFn';
 import type IImageVolume from './IImageVolume';
@@ -177,7 +177,10 @@ import type JumpToSliceOptions from './JumpToSliceOptions';
 import type GeometryLoaderFn from './GeometryLoaderFn';
 
 import type { RenderingEngineModeType } from './RenderingEngineMode';
-import type { VtkOffscreenMultiRenderWindow } from './VtkOffscreenMultiRenderWindow';
+import type {
+  OffscreenCanvasContainer,
+  VtkOffscreenMultiRenderWindow,
+} from './VtkOffscreenMultiRenderWindow';
 import type { ViewportDataReference } from '../RenderingEngine/GenericViewport';
 import type { ResetCameraOptions, SetAspectRatioOptions } from './ICamera';
 import type {
@@ -216,10 +219,12 @@ import type {
   ViewportFidelityCause,
   ViewportFidelityState,
   ViewportFidelityShownState,
+  FidelityIssue,
 } from './ViewportFidelity';
 
 export type * from './MetadataModuleTypes';
 export type * from './InstanceTypes';
+export type * from './GpuMemory';
 
 export type {
   // config
@@ -303,6 +308,7 @@ export type {
   WSIViewportProperties,
   VOIRange,
   VOI,
+  VOILUTState,
   DisplayArea,
   FlipDirection,
   ICachedImage,
@@ -395,6 +401,7 @@ export type {
   RLEVoxelMap,
   RenderingEngineModeType,
   VtkOffscreenMultiRenderWindow,
+  OffscreenCanvasContainer,
   ViewportDataReference,
   ViewportType,
   ViewportTypeRegistry,
@@ -420,6 +427,7 @@ export type {
   ViewportFidelityCause,
   ViewportFidelityState,
   ViewportFidelityShownState,
+  FidelityIssue,
 };
 
 export { ActorRenderMode };

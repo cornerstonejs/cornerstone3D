@@ -966,6 +966,130 @@ describe('renderingCore -- Stack', () => {
         .catch(done.fail);
     });
 
+    // Regression guard for the reset order of #2856. It does not reach the
+    // matched-colormap branch of _resetProperties.
+    it('Should keep a MONOCHROME1 image inverted after resetProperties (#2856 guard)', function (done) {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+
+      const imageId = testUtils.encodeImageIdInfo({
+        loader: 'fakeImageLoader',
+        name: 'imageURI',
+        rows: 64,
+        columns: 64,
+        barStart: 20,
+        barWidth: 5,
+        xSpacing: 1,
+        ySpacing: 1,
+        sliceIndex: 0,
+      });
+
+      // The fake loader only describes MONOCHROME2 images
+      metaData.addProvider((type, id) => {
+        if (type === 'imagePixelModule' && id === imageId) {
+          return {
+            ...fakeMetaDataProvider(type, id),
+            photometricInterpretation: 'MONOCHROME1',
+          };
+        }
+      }, 20000);
+
+      const vp = renderingEngine.getViewport(viewportId);
+      // Displayed color, 0-255, of the window edges: MONOCHROME1 shows low values white
+      const getWindowEdgeColors = () => {
+        const { lower, upper } = vp.getProperties().voiRange;
+        const transferFunction = vp
+          .getDefaultActor()
+          .actor.getProperty()
+          .getRGBTransferFunction(0);
+
+        return [lower, upper].map((value) => {
+          const rgb = [];
+          transferFunction.getColor(value, rgb);
+          return rgb.map((channel) => Math.round(channel * 255));
+        });
+      };
+      const inverted = [
+        [255, 255, 255],
+        [0, 0, 0],
+      ];
+
+      vp.setStack([imageId], 0)
+        .then(() => {
+          expect(vp.getProperties().invert).withContext('loaded').toBe(true);
+          expect(getWindowEdgeColors()).withContext('loaded').toEqual(inverted);
+
+          vp.resetProperties();
+
+          expect(vp.getProperties().invert).withContext('reset').toBe(true);
+          expect(getWindowEdgeColors()).withContext('reset').toEqual(inverted);
+        })
+        .then(done)
+        .catch(done.fail);
+    });
+
+    it('Should remove a colormap recorded on another frame on resetProperties', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+
+      const imageInfo = {
+        loader: 'fakeImageLoader',
+        name: 'resetColormap',
+        rows: 64,
+        columns: 64,
+        barStart: 20,
+        barWidth: 5,
+        xSpacing: 1,
+        ySpacing: 1,
+        sliceIndex: 0,
+      };
+      const imageIds = [0, 1].map((sliceIndex) =>
+        encodeImageIdInfo({ ...imageInfo, sliceIndex })
+      );
+      metaData.addProvider((type, id) => {
+        if (type === 'imagePixelModule' && imageIds.includes(id)) {
+          return {
+            ...fakeMetaDataProvider(type, id),
+            photometricInterpretation: 'MONOCHROME1',
+          };
+        }
+      }, 20000);
+      const [, image2] = await Promise.all(
+        imageIds.map((imageId) => imageLoader.loadAndCacheImage(imageId))
+      );
+      image2.voiLUTFunction = Enums.VOILUTFunctionType.SAMPLED_SIGMOID;
+
+      const vp = renderingEngine.getViewport(viewportId);
+      await vp.setStack(imageIds, 0);
+      vp.resetProperties();
+      vp.setProperties({ colormap: { name: 'hsv' } });
+      // The new VOI LUT Function records the hsv nodes as the initial nodes
+      await vp.setImageIdIndex(1);
+      vp.resetProperties();
+
+      const transferFunction = vp
+        .getDefaultActor()
+        .actor.getProperty()
+        .getRGBTransferFunction(0);
+      const nodes =
+        transferFunctionUtils.getTransferFunctionNodes(transferFunction);
+      const { lower, upper } = vp.getProperties().voiRange;
+
+      expect(vp.getProperties().colormap).toBeUndefined();
+      expect(
+        nodes.every(([, red, green, blue]) => red === green && green === blue)
+      )
+        .withContext('grey')
+        .toBe(true);
+      expect(transferFunction.getRedValue(lower))
+        .withContext('MONOCHROME1 inverted')
+        .toBeGreaterThan(transferFunction.getRedValue(upper));
+    });
+
     it('Should be able to resetProperties API', function (done) {
       const element = testUtils.createViewports(renderingEngine, {
         viewportId,
@@ -1038,6 +1162,328 @@ describe('renderingCore -- Stack', () => {
       } catch (e) {
         done.fail(e);
       }
+    });
+  });
+
+  describe('VOI LUT Sequence state', function () {
+    it('rebuilds for a different LUT with the same input range', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const imageInfo = {
+        loader: 'fakeImageLoader',
+        name: 'voiLUT',
+        rows: 16,
+        columns: 16,
+        barStart: 4,
+        barWidth: 4,
+        xSpacing: 1,
+        ySpacing: 1,
+        sliceIndex: 0,
+      };
+      const imageId1 = encodeImageIdInfo(imageInfo);
+      const imageId2 = encodeImageIdInfo({ ...imageInfo, sliceIndex: 1 });
+      const [image1, image2] = await Promise.all([
+        imageLoader.loadAndCacheImage(imageId1),
+        imageLoader.loadAndCacheImage(imageId2),
+      ]);
+
+      image1.voiLUT = {
+        firstValueMapped: 0,
+        numBitsPerEntry: 8,
+        lut: [0, 64, 255],
+      };
+      image2.voiLUT = {
+        firstValueMapped: 0,
+        numBitsPerEntry: 8,
+        lut: [0, 192, 255],
+      };
+
+      const viewport = renderingEngine.getViewport(viewportId);
+      await viewport.setStack([imageId1, imageId2], 0);
+      const firstTransferFunction = viewport.getTransferFunction();
+
+      await viewport.setImageIdIndex(1);
+
+      expect(viewport.getTransferFunction()).not.toBe(firstTransferFunction);
+      expect(viewport.voiLUTSequenceApplied).toBe(true);
+
+      // The two LUTs map the input 1 to 64 and to 192
+      const rgb = [0, 0, 0];
+      firstTransferFunction.getColor(1, rgb);
+      expect(rgb[0]).toBeCloseTo(64 / 255, 2);
+      viewport.getTransferFunction().getColor(1, rgb);
+      expect(rgb[0]).toBeCloseTo(192 / 255, 2);
+    });
+
+    it('clears the VOI LUT Sequence decision state for a new stack', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const imageInfo = {
+        loader: 'fakeImageLoader',
+        name: 'voiState',
+        rows: 16,
+        columns: 16,
+        barStart: 4,
+        barWidth: 4,
+        xSpacing: 1,
+        ySpacing: 1,
+        sliceIndex: 0,
+      };
+      const imageId1 = encodeImageIdInfo(imageInfo);
+      const imageId2 = encodeImageIdInfo({ ...imageInfo, sliceIndex: 1 });
+      const viewport = renderingEngine.getViewport(viewportId);
+
+      await viewport.setStack([imageId1], 0);
+      viewport.setProperties({ useVOILUTSequence: false });
+      viewport.voiLUTSequenceApplied = true;
+
+      await viewport.setStack([imageId2], 0);
+
+      expect(viewport.getProperties().useVOILUTSequence).toBeUndefined();
+      expect(viewport.voiLUTSequenceApplied).toBe(false);
+    });
+
+    it('does not retry an unbuildable LUT for an unchanged range', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const imageId = encodeImageIdInfo({
+        loader: 'fakeImageLoader',
+        name: 'emptyVOILUT',
+        rows: 16,
+        columns: 16,
+        barStart: 4,
+        barWidth: 4,
+        xSpacing: 1,
+        ySpacing: 1,
+      });
+      const image = await imageLoader.loadAndCacheImage(imageId);
+      image.voiLUT = {
+        firstValueMapped: 0,
+        numBitsPerEntry: 8,
+        lut: [0, 0, 0],
+      };
+
+      const viewport = renderingEngine.getViewport(viewportId);
+      await viewport.setStack([imageId], 0);
+      const createTransferFunction = spyOn(
+        viewport,
+        '_createVOITransferFunction'
+      ).and.callThrough();
+      const { voiRange } = viewport.getProperties();
+
+      viewport.setProperties({ voiRange });
+      viewport.setProperties({ voiRange });
+
+      expect(createTransferFunction).not.toHaveBeenCalled();
+      expect(viewport.voiLUTSequenceApplied).toBe(false);
+    });
+
+    it('does not let resetProperties record a colormap for a grey ramp', async function () {
+      // findMatchingColormap compares the colors of the nodes only, so the grey
+      // ramp of a plain window matched the vtk.js `Grayscale` preset and
+      // resetProperties recorded a colormap that no person selected. setVOIGPU
+      // reads a colormap as a display choice and stops the VOI LUT Sequence and
+      // the sigmoid, and nothing clears this.colormap again. Thus one reset made
+      // both permanently inert on that viewport.
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const imageInfo = {
+        loader: 'fakeImageLoader',
+        name: 'resetColormap',
+        rows: 16,
+        columns: 16,
+        barStart: 4,
+        barWidth: 4,
+        xSpacing: 1,
+        ySpacing: 1,
+        sliceIndex: 0,
+      };
+      const plainImageId = encodeImageIdInfo(imageInfo);
+      const voiLUTImageId = encodeImageIdInfo({ ...imageInfo, sliceIndex: 1 });
+      const [, voiLUTImage] = await Promise.all([
+        imageLoader.loadAndCacheImage(plainImageId),
+        imageLoader.loadAndCacheImage(voiLUTImageId),
+      ]);
+
+      voiLUTImage.voiLUT = {
+        firstValueMapped: 0,
+        numBitsPerEntry: 8,
+        lut: [0, 64, 255],
+      };
+
+      const viewport = renderingEngine.getViewport(viewportId);
+      await viewport.setStack([plainImageId, voiLUTImageId], 0);
+
+      viewport.resetProperties();
+
+      expect(viewport.getProperties().colormap).toBeUndefined();
+
+      // The next image of the stack still gets its curve
+      await viewport.setImageIdIndex(1);
+
+      expect(viewport.voiLUTSequenceApplied).toBe(true);
+    });
+
+    it('keeps a sigmoid after resetProperties', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const imageId = encodeImageIdInfo({
+        loader: 'fakeImageLoader',
+        name: 'resetSigmoid',
+        rows: 16,
+        columns: 16,
+        barStart: 4,
+        barWidth: 4,
+        xSpacing: 1,
+        ySpacing: 1,
+      });
+      await imageLoader.loadAndCacheImage(imageId);
+
+      const viewport = renderingEngine.getViewport(viewportId);
+      await viewport.setStack([imageId], 0);
+
+      viewport.resetProperties();
+      viewport.setProperties({
+        VOILUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
+      });
+
+      expect(viewport.getProperties().VOILUTFunction).toBe(
+        Enums.VOILUTFunctionType.SAMPLED_SIGMOID
+      );
+      // A sigmoid holds hundreds of nodes; a linear window holds two. A
+      // colormap that the reset recorded suppressed the rebuild, so the ramp
+      // stayed and the sigmoid never reached the actor.
+      expect(viewport.getTransferFunction().getSize()).toBeGreaterThan(2);
+    });
+
+    it('removes a sigmoid that the user selected on resetProperties', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+      const imageId = encodeImageIdInfo({
+        loader: 'fakeImageLoader',
+        name: 'resetUserSigmoid',
+        rows: 16,
+        columns: 16,
+        barStart: 4,
+        barWidth: 4,
+        xSpacing: 1,
+        ySpacing: 1,
+      });
+      await imageLoader.loadAndCacheImage(imageId);
+
+      const viewport = renderingEngine.getViewport(viewportId);
+      await viewport.setStack([imageId], 0);
+      viewport.setProperties({
+        VOILUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
+      });
+
+      viewport.resetProperties();
+
+      expect(viewport.getProperties().VOILUTFunction).toBe(
+        Enums.VOILUTFunctionType.LINEAR
+      );
+      expect(viewport.getTransferFunction().getSize()).toBe(2);
+    });
+
+    // Both GPU navigation paths: actor reuse (same size), new actor (new size)
+    [16, 32].forEach((rows) => {
+      it(`keeps an application VOI LUT Function across frames (${rows} rows)`, async function () {
+        testUtils.createViewports(renderingEngine, {
+          viewportId,
+          orientation: Enums.OrientationAxis.AXIAL,
+        });
+        const imageInfo = {
+          loader: 'fakeImageLoader',
+          name: `appFunction${rows}`,
+          rows: 16,
+          columns: 16,
+          barStart: 4,
+          barWidth: 4,
+          xSpacing: 1,
+          ySpacing: 1,
+          sliceIndex: 0,
+        };
+        const imageId1 = encodeImageIdInfo(imageInfo);
+        const imageId2 = encodeImageIdInfo({
+          ...imageInfo,
+          rows,
+          sliceIndex: 1,
+        });
+        const [, image2] = await Promise.all([
+          imageLoader.loadAndCacheImage(imageId1),
+          imageLoader.loadAndCacheImage(imageId2),
+        ]);
+        image2.voiLUT = {
+          firstValueMapped: 0,
+          numBitsPerEntry: 8,
+          lut: [0, 192, 255],
+        };
+
+        const viewport = renderingEngine.getViewport(viewportId);
+        await viewport.setStack([imageId1, imageId2], 0);
+        viewport.setProperties({
+          VOILUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
+        });
+
+        await viewport.setImageIdIndex(1);
+
+        expect(viewport.getProperties().VOILUTFunction).toBe(
+          Enums.VOILUTFunctionType.SAMPLED_SIGMOID
+        );
+        expect(viewport.voiLUTSequenceApplied).toBe(false);
+        expect(viewport.getTransferFunction().getSize()).toBeGreaterThan(2);
+      });
+
+      it(`uses the function of each frame without an application value (${rows} rows)`, async function () {
+        testUtils.createViewports(renderingEngine, {
+          viewportId,
+          orientation: Enums.OrientationAxis.AXIAL,
+        });
+        const imageInfo = {
+          loader: 'fakeImageLoader',
+          name: `frameFunction${rows}`,
+          rows: 16,
+          columns: 16,
+          barStart: 4,
+          barWidth: 4,
+          xSpacing: 1,
+          ySpacing: 1,
+          sliceIndex: 0,
+        };
+        const imageId1 = encodeImageIdInfo(imageInfo);
+        const imageId2 = encodeImageIdInfo({
+          ...imageInfo,
+          rows,
+          sliceIndex: 1,
+        });
+        const [, image2] = await Promise.all([
+          imageLoader.loadAndCacheImage(imageId1),
+          imageLoader.loadAndCacheImage(imageId2),
+        ]);
+        image2.voiLUTFunction = Enums.VOILUTFunctionType.SAMPLED_SIGMOID;
+
+        const viewport = renderingEngine.getViewport(viewportId);
+        await viewport.setStack([imageId1, imageId2], 0);
+
+        await viewport.setImageIdIndex(1);
+
+        expect(viewport.getProperties().VOILUTFunction).toBe(
+          Enums.VOILUTFunctionType.SAMPLED_SIGMOID
+        );
+        expect(viewport.getTransferFunction().getSize()).toBeGreaterThan(2);
+      });
     });
   });
 

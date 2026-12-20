@@ -759,9 +759,20 @@ class HeightTool extends AnnotationTool {
       const index1 = transformWorldToIndex(imageData, worldPos1);
       const index2 = transformWorldToIndex(imageData, worldPos2);
       const handles = [index1, index2];
-      const { scale, unit } = getCalibratedLengthUnitsAndScale(image, handles);
+      const calibrate = getCalibratedLengthUnitsAndScale(image, handles);
+      const { unit } = calibrate;
 
-      const height = this._calculateHeight(worldPos1, worldPos2) / scale;
+      // Move worldPos1 along the measured world axis (Y when axial, else Z),
+      // then measure that segment in index space, as the other tools do.
+      const worldHeight = this._calculateHeight(worldPos1, worldPos2);
+      const heightEnd = [...worldPos1] as Types.Point3;
+      heightEnd[worldPos1[2] === worldPos2[2] ? 1 : 2] += worldHeight;
+      const height =
+        worldHeight &&
+        HeightTool.calculateLengthInIndex(calibrate, [
+          imageData.worldToIndex(worldPos1),
+          imageData.worldToIndex(heightEnd),
+        ]);
 
       const outside = this._isInsideVolume(index1, index2, dimensions);
       this.isHandleOutsideImage = outside;

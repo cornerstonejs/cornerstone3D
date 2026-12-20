@@ -172,7 +172,9 @@ A value is used where a definition needs a value and not a boolean.
 A template substitutes and does nothing else. It has no arithmetic and no
 expression syntax, so a template can never become a route to evaluated code.
 `\{` escapes a literal brace. A placeholder with no value gives an empty
-string. A placeholder can be a path with one field: `{timeClusters.first}`.
+string, and the text of the template is trimmed, so a placeholder with no
+value at the start or the end leaves no space. A placeholder can be a path
+with one field: `{timeClusters.first}`.
 
 :::note A template can read every attribute
 A template, and a template literal in an expression, can read any attribute
@@ -214,6 +216,7 @@ recursive-descent parser read it (`safeFunctions/expression`).
     `undefined`.
 
   A template literal or `{ "template": "{Rows}x{Columns}" }` also builds text.
+  A template literal is not trimmed, as in JavaScript; a `{ template }` is.
 
 - **Identifiers**: the compiler resolves a name against the parameters first,
   and then against the fields of the _implicit scope_. The implicit scope is

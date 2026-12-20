@@ -215,10 +215,10 @@ overrides:
   canvas: 3.2.0
   tar-fs: 2.1.4
   body-parser: 1.20.9
-  ws: 8.21.0
+  ws: 8.23.0
   qs: 6.14.1
   lodash: 4.18.1
-  tar: 7.5.22
+  tar: 8.0.2
   shelljs: 0.10.0
   rollup: 3.30.0
   serialize-javascript: 7.0.4
@@ -231,21 +231,20 @@ overrides:
   tmp: 0.2.7
   webpack: 5.105.0
   mdast-util-to-hast: 13.2.1
-  '@remix-run/router': 1.23.2
   '@types/minimatch': 3.0.5
   shell-quote: 1.12.0
   minimatch@<3.1.4: 3.1.5
   minimatch@>=10.0.0 <10.2.3: 10.2.5
   form-data: 4.0.6
   vite: 8.1.6
-  websocket-driver: 0.7.5
+  websocket-driver: 0.8.2
   adm-zip@<0.6.1: 0.6.1
   brace-expansion@<1.1.20: 1.1.20
   brace-expansion@>=2.0.0 <2.1.6: 2.1.6
   brace-expansion@>=3.0.0 <3.0.6: 3.0.6
   brace-expansion@>=4.0.0 <5.0.11: 5.0.11
   joi@>=17.2.0 <17.13.9: 17.13.9
-  engine.io@>=6.6.0 <6.6.10: 6.6.10
+  engine.io@>=6.6.0 <6.6.12: 6.6.13
   js-yaml@>=3.0.0 <3.15.2: 3.15.2
   js-yaml@>=4.0.0 <4.3.2: 4.3.2
   linkify-it@<=5.0.1: 5.0.2
@@ -261,10 +260,13 @@ overrides:
   launch-editor@<2.14.2: 2.14.2
   markdown-it@>=14.1.0 <14.3.3: 14.3.3
   '@cornerstonejs/codec-charls': 1.2.7
-  '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.7
+  '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.8
+  '@cornerstonejs/codec-libjxl': 1.2.1
   '@cornerstonejs/codec-openjpeg': 1.3.6
-  '@cornerstonejs/codec-openjph': 2.4.11
+  '@cornerstonejs/codec-openjph': 2.4.12
   mermaid: 11.17.2
+  cross-spawn: 7.1.2
+  http-proxy-middleware@>=0.8.0 <2.0.12: 2.0.12
 
 importers:
   .:
@@ -609,8 +611,8 @@ importers:
   addOns/externals/dicom-microscopy-viewer:
     dependencies:
       dicom-microscopy-viewer:
-        specifier: 0.48.6
-        version: 0.48.6
+        specifier: 0.52.2
+        version: 0.52.2
 
   packages/adapters:
     dependencies:
@@ -620,9 +622,6 @@ importers:
       buffer:
         specifier: 6.0.3
         version: 6.0.3
-      dcmjs:
-        specifier: 0.52.0
-        version: 0.52.0
       gl-matrix:
         specifier: 3.4.3
         version: 3.4.3
@@ -631,14 +630,23 @@ importers:
         version: 1.0.19
     devDependencies:
       '@cornerstonejs/core':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../core
       '@cornerstonejs/metadata':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../metadata
       '@cornerstonejs/tools':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../tools
+      '@dcmjs-org/core':
+        specifier: 1.1.1
+        version: 1.1.1
+      '@dcmjs-org/dcmjs':
+        specifier: 1.1.1
+        version: 1.1.1
+      '@dcmjs-org/legacy':
+        specifier: 1.1.1
+        version: 1.1.1
 
   packages/ai:
     dependencies:
@@ -648,9 +656,6 @@ importers:
       buffer:
         specifier: 6.0.3
         version: 6.0.3
-      dcmjs:
-        specifier: 0.52.0
-        version: 0.52.0
       gl-matrix:
         specifier: 3.4.3
         version: 3.4.3
@@ -668,10 +673,10 @@ importers:
         version: 1.17.1
     devDependencies:
       '@cornerstonejs/core':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../core
       '@cornerstonejs/tools':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../tools
 
   packages/codemods: {}
@@ -679,7 +684,7 @@ importers:
   packages/core:
     dependencies:
       '@cornerstonejs/utils':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../utils
       '@kitware/vtk.js':
         specifier: 36.4.1
@@ -695,7 +700,7 @@ importers:
         version: 1.9.2
     devDependencies:
       '@cornerstonejs/metadata':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../metadata
 
   packages/dicomImageLoader:
@@ -704,17 +709,17 @@ importers:
         specifier: 1.2.7
         version: 1.2.7
       '@cornerstonejs/codec-libjpeg-turbo-8bit':
-        specifier: 1.2.7
-        version: 1.2.7
+        specifier: 1.2.8
+        version: 1.2.8
       '@cornerstonejs/codec-libjxl':
-        specifier: 1.1.1
-        version: 1.1.1
+        specifier: 1.2.1
+        version: 1.2.1
       '@cornerstonejs/codec-openjpeg':
         specifier: 1.3.6
         version: 1.3.6
       '@cornerstonejs/codec-openjph':
-        specifier: 2.4.11
-        version: 2.4.11
+        specifier: 2.4.12
+        version: 2.4.12
       '@cornerstonejs/jpeg-lossless-decoder-js':
         specifier: 2.2.1
         version: 2.2.1
@@ -732,10 +737,10 @@ importers:
         version: 9.0.1
     devDependencies:
       '@cornerstonejs/core':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../core
       '@cornerstonejs/metadata':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../metadata
 
   packages/docs:
@@ -794,9 +799,6 @@ importers:
       react-resize-detector:
         specifier: 11.0.1
         version: 11.0.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      react-router-dom:
-        specifier: 6.23.1
-        version: 6.23.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       typedoc-plugin-markdown:
         specifier: 4.2.9
         version: 4.2.9(typedoc@0.26.10(typescript@5.5.4))
@@ -836,10 +838,10 @@ importers:
         version: 1.0.0-b.165(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
     devDependencies:
       '@cornerstonejs/core':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../core
       '@cornerstonejs/tools':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../tools
 
   packages/metadata:
@@ -848,14 +850,21 @@ importers:
         specifier: 1.0.3
         version: 1.0.3
       '@cornerstonejs/utils':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../utils
-      dcmjs:
-        specifier: 0.52.0
-        version: 0.52.0
       gl-matrix:
         specifier: 3.4.3
         version: 3.4.3
+      loglevel:
+        specifier: 1.9.2
+        version: 1.9.2
+    devDependencies:
+      '@dcmjs-org/core':
+        specifier: 1.1.1
+        version: 1.1.1
+      '@dcmjs-org/legacy':
+        specifier: 1.1.1
+        version: 1.1.1
 
   packages/nifti-volume-loader:
     dependencies:
@@ -864,7 +873,7 @@ importers:
         version: 0.6.9
     devDependencies:
       '@cornerstonejs/core':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../core
 
   packages/polymorphic-segmentation:
@@ -877,10 +886,10 @@ importers:
         version: 36.4.1(autoprefixer@10.4.21(postcss@8.5.26))(wslink@2.5.0)
     devDependencies:
       '@cornerstonejs/core':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../core
       '@cornerstonejs/tools':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../tools
 
   packages/tools:
@@ -917,17 +926,20 @@ importers:
         version: 4.4.2
     devDependencies:
       '@cornerstonejs/core':
-        specifier: 5.18.3
+        specifier: 5.29.8
         version: link:../core
       canvas:
         specifier: 3.2.0
         version: 3.2.0
 
   packages/utils:
-    dependencies:
-      dcmjs:
-        specifier: 0.52.0
-        version: 0.52.0
+    devDependencies:
+      '@dcmjs-org/core':
+        specifier: 1.1.1
+        version: 1.1.1
+      loglevel:
+        specifier: 1.9.2
+        version: 1.9.2
 
 packages:
   '@algolia/abtesting@1.18.1':
@@ -2309,17 +2321,17 @@ packages:
       }
     engines: { node: '>=0.14' }
 
-  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.7':
+  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.8':
     resolution:
       {
-        integrity: sha512-TINxDtm+RQuMvWNyNR6z8lCkqDKguZBMrPJ3+oAvLc1XQ3tQsIGIIUWzveedpyr8gp7DYsQqoPLhCl2mYTSv3w==,
+        integrity: sha512-qggTc0EAso+FAB4aND1wufjY/FnaVXKaJ/PAiabSksaAgf8jhCew+K3R4e3QWJI8SqcYczZFkhpVdFVwXG9ZgQ==,
       }
     engines: { node: '>=0.14' }
 
-  '@cornerstonejs/codec-libjxl@1.1.1':
+  '@cornerstonejs/codec-libjxl@1.2.1':
     resolution:
       {
-        integrity: sha512-Gp5AXNDuqX9CggJ6VJzjEuPowL2IsKGkvUPo3I7ZmCaY1vNDTwOdJUFrHACl3RIMDm+EL9EUw0Lhsmbs5b0fvA==,
+        integrity: sha512-5Cguk8XqaDLdkeWP3sBduDxIdeJ091oEIsJnsW1yWe1hilfTeKA/y+PdECmw4xu8k9RJAjoY/Lrqoiwl81rQ+g==,
       }
     engines: { node: '>=24' }
 
@@ -2330,10 +2342,10 @@ packages:
       }
     engines: { node: '>=0.14' }
 
-  '@cornerstonejs/codec-openjph@2.4.11':
+  '@cornerstonejs/codec-openjph@2.4.12':
     resolution:
       {
-        integrity: sha512-NzwCYevGSj2JOuP7BztxrOd5WnJ86gOGLv3sq36jZxxHUXoDo1YhzizHiYz+T7GQqkzbfaQcwSyxsRogzGFIPQ==,
+        integrity: sha512-CS+iceDg+BrzfWanLmjHQCIfZlu4KXr3zVEmOLW4eRV9QmW5I3ht3ZgHATVLfymNjp5mgrS3fD0DptTb9hOgMQ==,
       }
     engines: { node: '>=0.14' }
 
@@ -3104,6 +3116,61 @@ packages:
     peerDependencies:
       postcss: 8.5.26
 
+  '@dcmjs-org/core@1.1.1':
+    resolution:
+      {
+        integrity: sha512-etMJFV25hAPDasKYudHg2Aj5SG3wK19QrQ18SkLAibE/adhbizevVVcYEvGu/R4d2vVv4ATiuGcmsOrzKWGfIQ==,
+      }
+
+  '@dcmjs-org/dcmjs@1.1.1':
+    resolution:
+      {
+        integrity: sha512-M1hLnSUIEarEk4Mk5Jc43FnX1z3fN/RQ3cdUAyvLFt/vc36XnwnRdXeveyLY57Cg5J+Qa155ZDkgcezrmF59PA==,
+      }
+    engines: { node: '>=22.13' }
+
+  '@dcmjs-org/dicomdir@1.1.1':
+    resolution:
+      {
+        integrity: sha512-j6XGv2fOe54VtwdbygkWkfWcNvX2wcGA8c6JTJQN6WlW2zTXqD4TdXA8ioLz9wrwL/KQxntEG/3GXHtga2T+SA==,
+      }
+
+  '@dcmjs-org/encapsulated@1.1.1':
+    resolution:
+      {
+        integrity: sha512-G2NinyEWcxNbTSP4RNUgImMSvb/SJ4vr+zjaBwKiV1olFfq9nczXCHjsdW135ajR/wiHZNBgA6wyNigL+KBoBg==,
+      }
+
+  '@dcmjs-org/imaging@1.1.1':
+    resolution:
+      {
+        integrity: sha512-SIFvHQtDTusvKtokuRvI7BuscE4pkmyvtm6GNFmT5udFbVC7o27CJJ2GZaFC4ktIEj3r5RpAOpd/j2N4IwE6PQ==,
+      }
+
+  '@dcmjs-org/legacy@1.1.1':
+    resolution:
+      {
+        integrity: sha512-saOps/MTaqNlCM8pVuWL9gq7Sp4OCCofwaT6viFk8hRckFT3IxQo4lMr1dc9bi0K222N8UqMmN4Juf7ROzuyNQ==,
+      }
+
+  '@dcmjs-org/media@1.1.1':
+    resolution:
+      {
+        integrity: sha512-IzQZ61Wq+MTr/z46xQ8bkQyQi8HXKVXf9embLOK6EgipLlMOtEBEpL1lLxOrlMrczDBogL4ZvX7DJdahTWiRcQ==,
+      }
+
+  '@dcmjs-org/parser@1.1.1':
+    resolution:
+      {
+        integrity: sha512-+Az/hX5HmRYdJOFk6+cVt1X7/0I7Ryvbw2BF5WnhPLOc7I3b5TKnewYzmhrZH1Nqmh9pChYClWhAU0FygDjnLw==,
+      }
+
+  '@dcmjs-org/video@1.1.1':
+    resolution:
+      {
+        integrity: sha512-vfvB9slxRWqMGc30DJbJUMIjKusXlBm67BBZhoiwlkxUv+YNiKsh/fkK/WVwrRZFx9XwnTorUzqP2ff2835iuw==,
+      }
+
   '@discoveryjs/json-ext@0.5.7':
     resolution:
       {
@@ -3463,6 +3530,13 @@ packages:
       }
     engines: { node: '>=0.14' }
 
+  '@imagingdatacommons/dicomicc@0.2.3':
+    resolution:
+      {
+        integrity: sha512-gHRHIct+5kyTqONASiuGgjlZVEaawpwqSxfBbltLwhTVYedcA7hs0TPYJk3uR1P5RvvC2fC1lPJ0c8jhkGxtNA==,
+      }
+    engines: { node: '>=0.14' }
+
   '@ipld/car@5.4.6':
     resolution:
       {
@@ -3507,13 +3581,6 @@ packages:
         integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==,
       }
     engines: { node: '>=12' }
-
-  '@isaacs/fs-minipass@4.0.1':
-    resolution:
-      {
-        integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==,
-      }
-    engines: { node: '>=18.0.0' }
 
   '@istanbuljs/load-nyc-config@1.1.0':
     resolution:
@@ -4526,13 +4593,6 @@ packages:
         integrity: sha512-edgyN2pP07uXiP4tJs0s8KVmU8M8i60YPbbI0/WDeok1mIJHRXz+CgD8I0nelwDkoCh3EWL/G5kGfbuHjsdbvw==,
       }
     engines: { node: '>=18' }
-
-  '@remix-run/router@1.23.2':
-    resolution:
-      {
-        integrity: sha512-Ic6m2U/rMjTkhERIa/0ZtXJP17QUi2CbWE7cqx4J58M8aA3QTfW+2UlQ4psvTX9IO1RfNVhK3pcpdjej7L+t2w==,
-      }
-    engines: { node: '>=14.0.0' }
 
   '@rolldown/binding-android-arm64@1.1.5':
     resolution:
@@ -6641,13 +6701,6 @@ packages:
       }
     engines: { node: '>= 10.0.0' }
 
-  adm-zip@0.6.1:
-    resolution:
-      {
-        integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==,
-      }
-    engines: { node: '>=14.0' }
-
   agent-base@6.0.2:
     resolution:
       {
@@ -7557,13 +7610,6 @@ packages:
         integrity: sha512-jJ0bqzaylmJtVnNgzTeSOs8DPavpbYgEr/b0YL8/2GO3xJEhInFmhKMUnEJQjZumK7KXGFhUy89PrsJWlakBVg==,
       }
 
-  chownr@3.0.0:
-    resolution:
-      {
-        integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==,
-      }
-    engines: { node: '>=18' }
-
   chrome-trace-event@1.0.4:
     resolution:
       {
@@ -8107,10 +8153,10 @@ packages:
         integrity: sha512-lvb1SBsI0Z7GDwmuid+mU3kWVBwTVUbe7S0H52yaaAdQOXq2YktTCZdlAcNKFzE6QtRz0snpw9bNiPeOIkkQvw==,
       }
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     resolution:
       {
-        integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==,
+        integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==,
       }
     engines: { node: '>= 8' }
 
@@ -8648,18 +8694,11 @@ packages:
         integrity: sha512-QDTCU0M0MxR3hQfnlDJfwekQiaanm1ubOD231u73WBckQ/fsamwRLiE2GBz6D3a/xF1NgfiDLJjXBa1hYOYTtQ==,
       }
 
-  dcmjs@0.41.0:
+  dcmjs@1.1.1:
     resolution:
       {
-        integrity: sha512-kr46REomItFeWz+0ck4Wif4uS5VVDWVlwdh5GGaCtTYHWfNQmrcCSiQOkrShc7Dc5zP8vNKrHEdORlZXenlg3w==,
+        integrity: sha512-KcGI5FZbDlSl+GEsP5oMnCyAomk+LbjTJrZMU+ul6tJExl7mpzU7076uIdLNdKlK3We4UR2x9QcDesQfdSlJgg==,
       }
-
-  dcmjs@0.52.0:
-    resolution:
-      {
-        integrity: sha512-0/mT9NACKnwnOnkUx7JAqmWxRcUr7HiCoptw1KhN2StNYE0Hy6+tmpI7CU+lJuBc4rFpcMCalvI8QO6JkJ+7Fg==,
-      }
-    engines: { node: '>=22.13' }
 
   debounce@1.2.1:
     resolution:
@@ -9002,10 +9041,10 @@ packages:
         integrity: sha512-uJaamHkagcZtHPqCIHZxnFrXlunQXgBOsZSUOWwFw31QJCAbyTBoHMW75YOTur5ZNx8pIeAKgf6GWIgaqqiLhA==,
       }
 
-  dicom-microscopy-viewer@0.48.6:
+  dicom-microscopy-viewer@0.52.2:
     resolution:
       {
-        integrity: sha512-cTQ14qE3zqzlH0QOIhxbrIOsLVNCV6/i9qDrIiOnmD3I1R2W6cwRN4iMgQ0c6zas/9+o645Tu37FA6BqQ3fIlg==,
+        integrity: sha512-KT23XrsbiK7ctwwwqv+n5j0D0IcX+Gd6EmZXrWLtNyNJhFH69yBKo6Y73tSZYhqqLdMQyyHop1OF1jQiD1/YxA==,
       }
 
   dicom-parser@1.8.21:
@@ -9014,23 +9053,16 @@ packages:
         integrity: sha512-lYCweHQDsC8UFpXErPlg86Px2A8bay0HiUY+wzoG3xv5GzgqVHU3lziwSc/Gzn7VV7y2KeP072SzCviuOoU02w==,
       }
 
-  dicomicc@0.1.0:
-    resolution:
-      {
-        integrity: sha512-kZejPGjLQ9NsgovSyVsiAuCpq6LofNR9Erc8Tt/vQAYGYCoQnTyWDlg5D0TJJQATKul7cSr9k/q0TF8G9qdDkQ==,
-      }
-    engines: { node: '>=0.14' }
-
-  dicomweb-client@0.10.4:
-    resolution:
-      {
-        integrity: sha512-TEt26c0JI37IGmSqoj1k1/Y/ZIyq33/ysVaUwE0/Haosn2IBM55NEIPkT+AnhFss2nFAMVtKKWKWLox4luthVw==,
-      }
-
   dicomweb-client@0.11.2:
     resolution:
       {
         integrity: sha512-HsjQtmw4XY35ZyrhW5WY7P5ZgGIrY1M1jfLeq2IKANDIqfWoE4QW496VcsbuX4qnTNoeHBauei73vU0WwMYrYg==,
+      }
+
+  dicomweb-client@0.12.0:
+    resolution:
+      {
+        integrity: sha512-/YopLtpujdhA+ZHKkk+aoCDAYHL4Nk94fC/qBjkWIMOF/warKZyQfzx5vBdEAoLsAFXpaaGCh4U+P226RkQQpA==,
       }
 
   diff-sequences@29.6.3:
@@ -9291,10 +9323,10 @@ packages:
       }
     engines: { node: '>=10.0.0' }
 
-  engine.io@6.6.10:
+  engine.io@6.6.13:
     resolution:
       {
-        integrity: sha512-9/lX2bdlizlCXMHRMOIm03VBQHQYC7VvydcxtTAUJRxNW1QzM/2PMFSmr6h/lCiMHcyCP6abK+t9Q+j4vekk8Q==,
+        integrity: sha512-KoGsH77uceU1N1dyTEYgHTsEk9aEpwraBlzGtgph/OiCX5v3S27h/uwqKi8K2QLxWNoHDKWE/jW0bWbQrwwSmQ==,
       }
     engines: { node: '>=10.2.0' }
 
@@ -10927,10 +10959,10 @@ packages:
       }
     engines: { node: '>= 14' }
 
-  http-proxy-middleware@2.0.9:
+  http-proxy-middleware@2.0.12:
     resolution:
       {
-        integrity: sha512-c1IyJYLYppU574+YI7R4QyX2ystMtVXZwIdzazUIPIJsHuWNd+mho2j+bKoHftndicGj9yh+xjd+l0yj7VeT1Q==,
+        integrity: sha512-XlshaD1JTph+1Itj2B+m+zrVaMKmdYkE+452U+scHCsQgL2eXpjGliTmHLZi8Ly5/w86IC9ZGrOYTuzTyUMxAg==,
       }
     engines: { node: '>=12.0.0' }
     peerDependencies:
@@ -13459,13 +13491,6 @@ packages:
       }
     engines: { node: '>=16 || 14 >=14.17' }
 
-  minizlib@3.1.0:
-    resolution:
-      {
-        integrity: sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==,
-      }
-    engines: { node: '>= 18' }
-
   mkdirp-classic@0.5.3:
     resolution:
       {
@@ -15740,16 +15765,6 @@ packages:
     peerDependencies:
       react: '>=15'
 
-  react-router-dom@6.23.1:
-    resolution:
-      {
-        integrity: sha512-utP+K+aSTtEdbWpC+4gxhdlPFwuEfDKq8ZrPFU65bbRJY+l706qjR7yaidBpo3MSeA/fzwbXWbKBI6ftOnP3OQ==,
-      }
-    engines: { node: '>=14.0.0' }
-    peerDependencies:
-      react: '>=16.8'
-      react-dom: '>=16.8'
-
   react-router@5.3.4:
     resolution:
       {
@@ -15757,15 +15772,6 @@ packages:
       }
     peerDependencies:
       react: '>=15'
-
-  react-router@6.23.1:
-    resolution:
-      {
-        integrity: sha512-fzcOaRF69uvqbbM7OhvQyBTFDVrrGlsFdS3AL+1KfIBtGETibHzi3FkoTRyiDJnWNc2VxrfvR+657ROHjaNjqQ==,
-      }
-    engines: { node: '>=14.0.0' }
-    peerDependencies:
-      react: '>=16.8'
 
   react@18.3.1:
     resolution:
@@ -17224,12 +17230,12 @@ packages:
       }
     engines: { node: '>=6' }
 
-  tar@7.5.22:
+  tar@8.0.2:
     resolution:
       {
-        integrity: sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA==,
+        integrity: sha512-1keL/dBVXwzliTinVjILeV/qZ2K3NNVFpg4JM1h3REOUJFamSLZmzVbCJXS6mF91//NwSaCbQ0gqmNwzE+ExCA==,
       }
-    engines: { node: '>=18' }
+    engines: { node: '>=22' }
 
   temp-dir@3.0.0:
     resolution:
@@ -18317,19 +18323,19 @@ packages:
     peerDependencies:
       webpack: 5.105.0
 
-  websocket-driver@0.7.5:
+  websocket-driver@0.8.2:
     resolution:
       {
-        integrity: sha512-ZL2+3c7kMBdIRCMz6l8jQMHyGVxj+UL+xVk74Ombiciboca8rHa15L86B19E5oh1pL9Ii/uj54gtsIrZGMo6zA==,
+        integrity: sha512-ibgpDbtuNYeh1AAm5iJvtGDMKMFGytmQ5wT7Ti6idUI/qbuITYxkyrHVEYNpl58VBbjvlGz3eNFKStiuZGuLNg==,
       }
-    engines: { node: '>=0.8.0' }
+    engines: { node: '>=0.10.0' }
 
-  websocket-extensions@0.1.4:
+  websocket-extensions@0.3.0:
     resolution:
       {
-        integrity: sha512-OqedPIGOfsDlo31UNwYbCFMSaO9m9G/0faIHj5/dZFDMFqPTcx6UwqyOy3COEaEOg/9VsGIpdqn62W5KhoKSpg==,
+        integrity: sha512-BPYQfFy0QTIibncavBZWTnHn1SpJzq1f+2u6qPN6SnoaTwKNV5U/PKhgddcmGdPZuPnXXw41AYi0u8BqOkbEbA==,
       }
-    engines: { node: '>=0.8.0' }
+    engines: { node: '>=0.10.0' }
 
   webworker-promise@0.5.0:
     resolution:
@@ -18461,10 +18467,10 @@ packages:
       }
     engines: { node: ^14.17.0 || ^16.13.0 || >=18.0.0 }
 
-  ws@8.21.0:
+  ws@8.23.0:
     resolution:
       {
-        integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==,
+        integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==,
       }
     engines: { node: '>=10.0.0' }
     peerDependencies:
@@ -18587,13 +18593,6 @@ packages:
       {
         integrity: sha512-3wdGidZyq5PB084XLES5TpOSRA3wjXAlIWMhum2kRcv/41Sn2emQ0dycQW4uZXLejwKvg6EsvbdlVL+FYEct7A==,
       }
-
-  yallist@5.0.0:
-    resolution:
-      {
-        integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==,
-      }
-    engines: { node: '>=18' }
 
   yaml@1.10.3:
     resolution:
@@ -20580,13 +20579,13 @@ snapshots:
 
   '@cornerstonejs/codec-charls@1.2.7': {}
 
-  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.7': {}
+  '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.8': {}
 
-  '@cornerstonejs/codec-libjxl@1.1.1': {}
+  '@cornerstonejs/codec-libjxl@1.2.1': {}
 
   '@cornerstonejs/codec-openjpeg@1.3.6': {}
 
-  '@cornerstonejs/codec-openjph@2.4.11': {}
+  '@cornerstonejs/codec-openjph@2.4.12': {}
 
   '@cornerstonejs/jpeg-lossless-decoder-js@2.2.1': {}
 
@@ -21089,6 +21088,61 @@ snapshots:
   '@csstools/utilities@2.0.0(postcss@8.5.26)':
     dependencies:
       postcss: 8.5.26
+
+  '@dcmjs-org/core@1.1.1':
+    dependencies:
+      loglevel: 1.9.2
+      pako: 2.1.0
+
+  '@dcmjs-org/dcmjs@1.1.1':
+    dependencies:
+      '@babel/runtime-corejs3': 7.29.2
+      '@dcmjs-org/core': 1.1.1
+      '@dcmjs-org/encapsulated': 1.1.1
+      '@dcmjs-org/imaging': 1.1.1
+      '@dcmjs-org/media': 1.1.1
+      '@dcmjs-org/parser': 1.1.1
+      '@dcmjs-org/video': 1.1.1
+      gl-matrix: 3.4.4
+      lodash.clonedeep: 4.5.0
+      loglevel: 1.9.2
+      ndarray: 1.0.19
+      pako: 2.1.0
+
+  '@dcmjs-org/dicomdir@1.1.1':
+    dependencies:
+      '@dcmjs-org/core': 1.1.1
+
+  '@dcmjs-org/encapsulated@1.1.1':
+    dependencies:
+      '@dcmjs-org/core': 1.1.1
+
+  '@dcmjs-org/imaging@1.1.1':
+    dependencies:
+      '@dcmjs-org/core': 1.1.1
+
+  '@dcmjs-org/legacy@1.1.1':
+    dependencies:
+      '@dcmjs-org/core': 1.1.1
+      pako: 2.1.0
+
+  '@dcmjs-org/media@1.1.1':
+    dependencies:
+      '@dcmjs-org/dicomdir': 1.1.1
+      '@dcmjs-org/encapsulated': 1.1.1
+      '@dcmjs-org/imaging': 1.1.1
+      '@dcmjs-org/video': 1.1.1
+
+  '@dcmjs-org/parser@1.1.1':
+    dependencies:
+      '@dcmjs-org/core': 1.1.1
+      pako: 2.1.0
+
+  '@dcmjs-org/video@1.1.1':
+    dependencies:
+      '@dcmjs-org/core': 1.1.1
+      '@dcmjs-org/imaging': 1.1.1
+      '@dcmjs-org/parser': 1.1.1
 
   '@discoveryjs/json-ext@0.5.7': {}
 
@@ -22090,6 +22144,8 @@ snapshots:
 
   '@icr/polyseg-wasm@0.4.0': {}
 
+  '@imagingdatacommons/dicomicc@0.2.3': {}
+
   '@ipld/car@5.4.6':
     dependencies:
       '@ipld/dag-cbor': 10.0.1
@@ -22135,10 +22191,6 @@ snapshots:
       wrap-ansi: 8.1.0
       wrap-ansi-cjs: wrap-ansi@7.0.0
 
-  '@isaacs/fs-minipass@4.0.1':
-    dependencies:
-      minipass: 7.1.3
-
   '@istanbuljs/load-nyc-config@1.1.0':
     dependencies:
       camelcase: 5.3.1
@@ -22161,7 +22213,7 @@ snapshots:
       decompress: 4.2.1
       files-from-path: 1.1.4
       ipfs-car: 1.2.0
-      tar: 7.5.22
+      tar: 8.0.2
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -22884,8 +22936,6 @@ snapshots:
     dependencies:
       tinyexec: 1.2.4
 
-  '@remix-run/router@1.23.2': {}
-
   '@rolldown/binding-android-arm64@1.1.5':
     optional: true
 
@@ -23053,10 +23103,10 @@ snapshots:
     dependencies:
       '@rspack/core': 1.6.0
       chokidar: 3.6.0
-      http-proxy-middleware: 2.0.9(@types/express@4.17.25)(debug@4.4.3(supports-color@7.2.0))
+      http-proxy-middleware: 2.0.12(@types/express@4.17.25)(debug@4.4.3(supports-color@7.2.0))
       p-retry: 6.2.1
       webpack-dev-server: 5.2.2(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(tslib@2.8.1)(webpack-cli@5.1.4)(webpack@5.105.0)
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - '@types/express'
       - bufferutil
@@ -23908,7 +23958,7 @@ snapshots:
       sirv: 3.0.2
       tinyrainbow: 3.1.0
       vitest: 4.1.10(@types/node@20.17.24)(@vitest/browser-playwright@4.1.10)(jsdom@26.1.0(canvas@3.2.0)(supports-color@7.2.0))(vite@8.1.6(@types/node@20.17.24)(jiti@1.21.7)(terser@5.48.0)(yaml@2.9.0))
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -24100,8 +24150,6 @@ snapshots:
   actor@2.3.1: {}
 
   address@1.2.2: {}
-
-  adm-zip@0.6.1: {}
 
   agent-base@6.0.2(supports-color@7.2.0):
     dependencies:
@@ -24773,8 +24821,6 @@ snapshots:
 
   chownr@1.1.4: {}
 
-  chownr@3.0.0: {}
-
   chrome-trace-event@1.0.4: {}
 
   ci-info@3.9.0: {}
@@ -25070,7 +25116,7 @@ snapshots:
 
   cross-env@7.0.3:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
 
   cross-fetch@3.1.5(encoding@0.1.13):
     dependencies:
@@ -25078,7 +25124,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -25452,25 +25498,9 @@ snapshots:
 
   dayjs@1.11.23: {}
 
-  dcmjs@0.41.0:
+  dcmjs@1.1.1:
     dependencies:
-      '@babel/runtime-corejs3': 7.26.10
-      adm-zip: 0.6.1
-      gl-matrix: 3.4.3
-      lodash.clonedeep: 4.5.0
-      loglevel: 1.9.2
-      ndarray: 1.0.19
-      pako: 2.1.0
-
-  dcmjs@0.52.0:
-    dependencies:
-      '@babel/runtime-corejs3': 7.29.2
-      adm-zip: 0.6.1
-      gl-matrix: 3.4.4
-      lodash.clonedeep: 4.5.0
-      loglevel: 1.9.2
-      ndarray: 1.0.19
-      pako: 2.1.0
+      '@dcmjs-org/dcmjs': 1.1.1
 
   debounce@1.2.1: {}
 
@@ -25685,16 +25715,17 @@ snapshots:
 
   di@0.0.1: {}
 
-  dicom-microscopy-viewer@0.48.6:
+  dicom-microscopy-viewer@0.52.2:
     dependencies:
       '@cornerstonejs/codec-charls': 1.2.7
-      '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.7
+      '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.8
+      '@cornerstonejs/codec-libjxl': 1.2.1
       '@cornerstonejs/codec-openjpeg': 1.3.6
-      '@cornerstonejs/codec-openjph': 2.4.11
+      '@cornerstonejs/codec-openjph': 2.4.12
+      '@imagingdatacommons/dicomicc': 0.2.3
       colormap: 2.3.2
-      dcmjs: 0.41.0
-      dicomicc: 0.1.0
-      dicomweb-client: 0.10.4
+      dcmjs: 1.1.1
+      dicomweb-client: 0.12.0
       image-type: 4.1.0
       mathjs: 11.12.0
       ol: 10.9.0
@@ -25702,11 +25733,9 @@ snapshots:
 
   dicom-parser@1.8.21: {}
 
-  dicomicc@0.1.0: {}
-
-  dicomweb-client@0.10.4: {}
-
   dicomweb-client@0.11.2: {}
+
+  dicomweb-client@0.12.0: {}
 
   diff-sequences@29.6.3: {}
 
@@ -25845,7 +25874,7 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.10(supports-color@7.2.0):
+  engine.io@6.6.13(supports-color@7.2.0):
     dependencies:
       '@types/cors': 2.8.19
       '@types/node': 20.17.24
@@ -25855,7 +25884,7 @@ snapshots:
       cors: 2.8.6
       debug: 4.4.3(supports-color@7.2.0)
       engine.io-parser: 5.2.3
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -26112,7 +26141,7 @@ snapshots:
 
   execa@5.1.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 6.0.1
       human-signals: 2.1.0
       is-stream: 2.0.1
@@ -26124,7 +26153,7 @@ snapshots:
 
   execa@7.2.0:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 6.0.1
       human-signals: 4.3.1
       is-stream: 3.0.0
@@ -26282,7 +26311,7 @@ snapshots:
 
   faye-websocket@0.11.4:
     dependencies:
-      websocket-driver: 0.7.5
+      websocket-driver: 0.8.2
 
   fb-watchman@2.0.2:
     dependencies:
@@ -26442,12 +26471,12 @@ snapshots:
 
   foreground-child@2.0.0:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       signal-exit: 3.0.7
 
   foreground-child@3.3.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       signal-exit: 4.1.0
 
   fork-ts-checker-webpack-plugin@6.5.3(typescript@5.5.4)(webpack@5.105.0):
@@ -26981,7 +27010,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  http-proxy-middleware@2.0.9(@types/express@4.17.25)(debug@4.4.3(supports-color@7.2.0)):
+  http-proxy-middleware@2.0.12(@types/express@4.17.25)(debug@4.4.3(supports-color@7.2.0)):
     dependencies:
       '@types/http-proxy': 1.17.17
       http-proxy: 1.18.1(debug@4.4.3(supports-color@7.2.0))
@@ -26993,7 +27022,7 @@ snapshots:
     transitivePeerDependencies:
       - debug
 
-  http-proxy-middleware@2.0.9(@types/express@4.17.25)(debug@4.4.3(supports-color@8.1.1)):
+  http-proxy-middleware@2.0.12(@types/express@4.17.25)(debug@4.4.3(supports-color@8.1.1)):
     dependencies:
       '@types/http-proxy': 1.17.17
       http-proxy: 1.18.1(debug@4.4.3(supports-color@8.1.1))
@@ -27362,7 +27391,7 @@ snapshots:
   istanbul-lib-processinfo@2.0.3:
     dependencies:
       archy: 1.0.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       istanbul-lib-coverage: 3.2.2
       p-map: 3.0.0
       rimraf: 3.0.2
@@ -27921,7 +27950,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.21.0
+      ws: 8.23.0
       xml-name-validator: 5.0.0
     optionalDependencies:
       canvas: 3.2.0
@@ -28998,10 +29027,6 @@ snapshots:
 
   minipass@7.1.3: {}
 
-  minizlib@3.1.0:
-    dependencies:
-      minipass: 7.1.3
-
   mkdirp-classic@0.5.3: {}
 
   mkdirp@0.5.6:
@@ -29478,7 +29503,7 @@ snapshots:
       '@yarnpkg/lockfile': 1.1.0
       chalk: 4.1.2
       ci-info: 3.9.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       find-yarn-workspace-root: 2.0.0
       fs-extra: 9.1.0
       json-stable-stringify: 1.3.0
@@ -30378,7 +30403,7 @@ snapshots:
       rimraf: 3.0.2
       tar-fs: 2.1.4
       unbzip2-stream: 1.4.3
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - encoding
@@ -30435,7 +30460,7 @@ snapshots:
       address: 1.2.2
       browserslist: 4.28.7
       chalk: 4.1.2
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       detect-port-alt: 1.1.6(supports-color@8.1.1)
       escape-string-regexp: 4.0.0
       filesize: 8.0.7
@@ -30527,13 +30552,6 @@ snapshots:
       tiny-invariant: 1.3.3
       tiny-warning: 1.0.3
 
-  react-router-dom@6.23.1(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
-    dependencies:
-      '@remix-run/router': 1.23.2
-      react: 18.3.1
-      react-dom: 18.3.1(react@18.3.1)
-      react-router: 6.23.1(react@18.3.1)
-
   react-router@5.3.4(react@18.3.1):
     dependencies:
       '@babel/runtime': 7.26.10
@@ -30546,11 +30564,6 @@ snapshots:
       react-is: 16.13.1
       tiny-invariant: 1.3.3
       tiny-warning: 1.0.3
-
-  react-router@6.23.1(react@18.3.1):
-    dependencies:
-      '@remix-run/router': 1.23.2
-      react: 18.3.1
 
   react@18.3.1:
     dependencies:
@@ -31261,7 +31274,7 @@ snapshots:
   socket.io-adapter@2.5.7(supports-color@7.2.0):
     dependencies:
       debug: 4.4.3(supports-color@7.2.0)
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -31280,7 +31293,7 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.6
       debug: 4.4.3(supports-color@7.2.0)
-      engine.io: 6.6.10(supports-color@7.2.0)
+      engine.io: 6.6.13(supports-color@7.2.0)
       socket.io-adapter: 2.5.7(supports-color@7.2.0)
       socket.io-parser: 4.2.7(supports-color@7.2.0)
     transitivePeerDependencies:
@@ -31292,7 +31305,7 @@ snapshots:
     dependencies:
       faye-websocket: 0.11.4
       uuid: 8.3.2
-      websocket-driver: 0.7.5
+      websocket-driver: 0.8.2
 
   sort-css-media-queries@2.2.0: {}
 
@@ -31647,13 +31660,7 @@ snapshots:
       inherits: 2.0.4
       readable-stream: 3.6.2
 
-  tar@7.5.22:
-    dependencies:
-      '@isaacs/fs-minipass': 4.0.1
-      chownr: 3.0.0
-      minipass: 7.1.3
-      minizlib: 3.1.0
-      yallist: 5.0.0
+  tar@8.0.2: {}
 
   temp-dir@3.0.0: {}
 
@@ -32182,7 +32189,7 @@ snapshots:
       opener: 1.5.2
       picocolors: 1.1.1
       sirv: 2.0.4
-      ws: 8.21.0
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -32195,7 +32202,7 @@ snapshots:
       '@webpack-cli/serve': 2.0.5(webpack-cli@5.1.4)(webpack-dev-server@5.2.2)(webpack@5.105.0)
       colorette: 2.0.20
       commander: 10.0.1
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       envinfo: 7.21.0
       fastest-levenshtein: 1.0.16
       import-local: 3.2.0
@@ -32239,7 +32246,7 @@ snapshots:
       express: 4.22.2(supports-color@8.1.1)
       graceful-fs: 4.2.11
       html-entities: 2.6.0
-      http-proxy-middleware: 2.0.9(@types/express@4.17.25)(debug@4.4.3(supports-color@8.1.1))
+      http-proxy-middleware: 2.0.12(@types/express@4.17.25)(debug@4.4.3(supports-color@8.1.1))
       ipaddr.js: 2.4.0
       launch-editor: 2.14.2
       open: 8.4.2
@@ -32251,7 +32258,7 @@ snapshots:
       sockjs: 0.3.24
       spdy: 4.0.2(supports-color@8.1.1)
       webpack-dev-middleware: 7.4.6(tslib@2.8.1)(webpack@5.105.0)
-      ws: 8.21.0
+      ws: 8.23.0
     optionalDependencies:
       webpack: 5.105.0(@swc/core@1.15.33)(@swc/html@1.15.33)(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.26))(csso@5.0.5)(esbuild@0.14.54)(html-minifier-terser@7.2.0)(lightningcss@1.32.0)(postcss@8.5.26)(webpack-cli@5.1.4)
       webpack-cli: 5.1.4(webpack-bundle-analyzer@4.10.2)(webpack-dev-server@5.2.2)(webpack@5.105.0)
@@ -32280,7 +32287,7 @@ snapshots:
       connect-history-api-fallback: 2.0.0
       express: 4.22.2(supports-color@7.2.0)
       graceful-fs: 4.2.11
-      http-proxy-middleware: 2.0.9(@types/express@4.17.25)(debug@4.4.3(supports-color@7.2.0))
+      http-proxy-middleware: 2.0.12(@types/express@4.17.25)(debug@4.4.3(supports-color@7.2.0))
       ipaddr.js: 2.4.0
       launch-editor: 2.14.2
       open: 10.2.0
@@ -32291,7 +32298,7 @@ snapshots:
       sockjs: 0.3.24
       spdy: 4.0.2(supports-color@7.2.0)
       webpack-dev-middleware: 7.4.6(tslib@2.8.1)(webpack@5.105.0)
-      ws: 8.21.0
+      ws: 8.23.0
     optionalDependencies:
       webpack: 5.105.0(@swc/core@1.15.33)(@swc/html@1.15.33)(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.26))(csso@5.0.5)(esbuild@0.14.54)(html-minifier-terser@7.2.0)(lightningcss@1.32.0)(postcss@8.5.26)(webpack-cli@5.1.4)
       webpack-cli: 5.1.4(webpack-bundle-analyzer@4.10.2)(webpack-dev-server@5.2.2)(webpack@5.105.0)
@@ -32320,7 +32327,7 @@ snapshots:
       connect-history-api-fallback: 2.0.0
       express: 4.22.2(supports-color@8.1.1)
       graceful-fs: 4.2.11
-      http-proxy-middleware: 2.0.9(@types/express@4.17.25)(debug@4.4.3(supports-color@8.1.1))
+      http-proxy-middleware: 2.0.12(@types/express@4.17.25)(debug@4.4.3(supports-color@8.1.1))
       ipaddr.js: 2.4.0
       launch-editor: 2.14.2
       open: 10.2.0
@@ -32331,7 +32338,7 @@ snapshots:
       sockjs: 0.3.24
       spdy: 4.0.2(supports-color@8.1.1)
       webpack-dev-middleware: 7.4.6(tslib@2.8.1)(webpack@5.105.0)
-      ws: 8.21.0
+      ws: 8.23.0
     optionalDependencies:
       webpack: 5.105.0(@swc/core@1.15.33)(@swc/html@1.15.33)(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.26))(csso@5.0.5)(esbuild@0.14.54)(html-minifier-terser@7.2.0)(lightningcss@1.32.0)(postcss@8.5.26)(webpack-cli@5.1.4)
       webpack-cli: 5.1.4(webpack-bundle-analyzer@4.10.2)(webpack-dev-server@5.2.2)(webpack@5.105.0)
@@ -32425,13 +32432,13 @@ snapshots:
       webpack: 5.105.0(@swc/core@1.15.33)(@swc/html@1.15.33)(clean-css@5.3.3)(cssnano@6.1.2(postcss@8.5.26))(csso@5.0.5)(esbuild@0.14.54)(html-minifier-terser@7.2.0)(lightningcss@1.32.0)(postcss@8.5.26)(webpack-cli@5.1.4)
       wrap-ansi: 7.0.0
 
-  websocket-driver@0.7.5:
+  websocket-driver@0.8.2:
     dependencies:
       http-parser-js: 0.5.10
       safe-buffer: 5.2.1
-      websocket-extensions: 0.1.4
+      websocket-extensions: 0.3.0
 
-  websocket-extensions@0.1.4: {}
+  websocket-extensions@0.3.0: {}
 
   webworker-promise@0.5.0: {}
 
@@ -32520,7 +32527,7 @@ snapshots:
       imurmurhash: 0.1.4
       signal-exit: 4.1.0
 
-  ws@8.21.0: {}
+  ws@8.23.0: {}
 
   wsl-utils@0.1.0:
     dependencies:
@@ -32569,8 +32576,6 @@ snapshots:
   yallist@3.1.1: {}
 
   yallist@4.0.0: {}
-
-  yallist@5.0.0: {}
 
   yaml@1.10.3: {}
 

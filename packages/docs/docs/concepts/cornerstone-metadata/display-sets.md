@@ -866,6 +866,11 @@ changes the threshold.
 `"label": "SCOUT"` is a compile error, because `SCOUT` is not a name. The
 message names the template form.
 
+A name with no value gives no text, and each template (in `attributes` and in
+`context`) trims its text. `{SeriesDescription} b={DiffusionBValue}` without a
+description gives `b=0`, not `' b=0'`. The trimmed text of a `context`
+template is also the value that `groupBy`, `matches` and `sortBy` see.
+
 #### The series and the display set
 
 A bare name always means the value of the series. A value of the display set
@@ -914,13 +919,13 @@ does not change the split: groups and split keys stay per rule id.
 entries, over the entries of `defaultMetadataContext`. OHIF reads the map from
 the `metadataContext` customization. Each entry has one of five forms:
 
-| Form                                                     | Meaning                                                                                               |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| a number, a boolean, `null` or an array                  | a fixed value; a site changes it with `$set`                                                          |
-| a string                                                 | an expression; a name or a path (`"timeClusters.start"`) is the simplest expression                   |
-| `{ "attribute": "00191010", "vr"?, "vm"? }`              | a declaration: reads one attribute of the instance that the dictionary does not hold                  |
-| `{ "template": "{SeriesDescription} +{sweepOffset} s" }` | text; each `{name}` gives the value of a name or a path                                               |
-| `{ "function": "timeClusters", "args": {...} }`          | a group: one call of a series function; each argument is a fixed value or an expression of the series |
+| Form                                                     | Meaning                                                                                                                                                                         |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a number, a boolean, `null` or an array                  | a fixed value; a site changes it with `$set`                                                                                                                                    |
+| a string                                                 | an expression; a name or a path (`"timeClusters.start"`) is the simplest expression                                                                                             |
+| `{ "attribute": "00191010", "creator"?, "vr"?, "vm"? }`  | a declaration: reads one attribute of the instance that the dictionary does not hold; with `creator`, reads the private tag in the block of that creator (`getPrivateTagValue`) |
+| `{ "template": "{SeriesDescription} +{sweepOffset} s" }` | text; each `{name}` gives the value of a name or a path                                                                                                                         |
+| `{ "function": "timeClusters", "args": {...} }`          | a group: one call of a series function; each argument is a fixed value or an expression of the series                                                                           |
 
 The rules:
 
@@ -1288,6 +1293,7 @@ and its place.
 | Id                       | What it does                                                                                                                                                           | Change to the rules                                                                                       |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `dwiByBValue`            | One display set for each `DiffusionBValue` of a single-frame DWI series. Localizer images stay with the `localizer` rule, and multi-frame instances with `multiFrame`. | new rule, before `mixedDimensionalityBValue`                                                              |
+| `dtiByDirection`         | One display set for each `DiffusionBValue` and `DiffusionGradientOrientation` of a single-frame DTI series, for tests.                                                 | new rule, before `multiFrame`                                                                             |
 | `multiEchoByEchoTime`    | One display set for each `EchoTime` of a single-frame MR series. Localizer images stay with the `localizer` rule.                                                      | new rule, before `volume3d`                                                                               |
 | `singleImageSeriesStack` | One stack for each CR, DX or MG series, sorted by `ImageLaterality`, `ViewPosition`, `InstanceNumber`. CR and DX only up to `singleImageSeriesMaxImages` (9) images.   | new rule, before `singleImageModality`                                                                    |
 | `volumePositionOrder`    | The instances of `volume3d`, with the slices in position order (`sliceDistance`).                                                                                      | `$set` of `volume3d.sortBy`                                                                               |

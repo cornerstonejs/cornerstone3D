@@ -20,6 +20,12 @@ import updateContourPolyline from '../../utilities/contours/updateContourPolylin
 import getContourHolesDataCanvas from '../../utilities/contours/getContourHolesDataCanvas';
 import type { ContourWindingDirection } from '../../types/ContourAnnotation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { vec3 } from 'gl-matrix';
+import * as math from '../../utilities/math';
+import {
+  getCalibratedLengthUnitsAndScale,
+  getCalibratedWorldArea,
+} from '../../utilities/getCalibratedUnits';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.base.ContourBaseTool'
@@ -32,6 +38,74 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 abstract class ContourBaseTool extends AnnotationTool {
   constructor(toolProps: PublicToolProps, defaultToolProps: ToolProps) {
     super(toolProps, defaultToolProps);
+  }
+
+  /**
+   * Gets the calibration of a contour on one target image.
+   *
+   * The calibration comes from the index bounding box of the contour. An
+   * ultrasound region is a rectangle on the index axes, so a region that
+   * holds the two corners of this box holds every point of the contour, at
+   * any rotation of the viewport. Each region thus needs only two tests.
+   *
+   * @param points - the contour polyline, in world coordinates
+   * @returns the result of `getCalibratedLengthUnitsAndScale` for the
+   *   bounding box of the contour
+   */
+  protected getContourCalibration(
+    image: Types.IImageData | Types.CPUIImageData,
+    points: Types.Point3[]
+  ) {
+    const { imageData } = image;
+    const { minX, minY, maxX, maxY } = math.polyline.getAABB(
+      points.map((point) => imageData.worldToIndex(point) as Types.Point3)
+    );
+    return getCalibratedLengthUnitsAndScale(image, [
+      [minX, minY],
+      [maxX, maxY],
+    ]);
+  }
+
+  /**
+   * Gets the calibration and the area of a closed contour on one target image.
+   *
+   * The area is in the `areaUnit` of the calibration, for example cm² inside
+   * an ultrasound region or after a user calibration. The conversion is the
+   * same one that `calculateLengthInIndex` applies to lengths, so the area
+   * agrees with the perimeter and with the areas of the other ROI tools.
+   * See `getContourCalibration` for the choice of the calibration region.
+   *
+   * @param points - the contour polyline, in world coordinates
+   * @returns the result of `getContourCalibration`, and the calibrated area
+   */
+  protected getCalibratedContourArea(
+    viewport: Types.IViewport,
+    image: Types.IImageData | Types.CPUIImageData,
+    points: Types.Point3[]
+  ) {
+    const calibrate = this.getContourCalibration(image, points);
+
+    const canvasCoordinates = points.map((point) =>
+      viewport.worldToCanvas(point)
+    );
+
+    // The world size of one canvas pixel, at the first point of the contour.
+    const [x, y] = canvasCoordinates[0];
+    const worldPoint = viewport.canvasToWorld([x, y]);
+    const deltaInX = vec3.distance(
+      worldPoint,
+      viewport.canvasToWorld([x + 1, y])
+    );
+    const deltaInY = vec3.distance(
+      worldPoint,
+      viewport.canvasToWorld([x, y + 1])
+    );
+    const worldArea =
+      math.polyline.getArea(canvasCoordinates) * deltaInX * deltaInY;
+
+    const area = getCalibratedWorldArea(image, calibrate, worldArea);
+
+    return { calibrate, area };
   }
 
   static getContourSequence(toolData, metadataProvider) {

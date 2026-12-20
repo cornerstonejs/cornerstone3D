@@ -1,8 +1,11 @@
 import { eventTarget, imageLoader, triggerEvent } from '@cornerstonejs/core';
 import { utilities as cstUtils } from '@cornerstonejs/tools';
-import { data as dcmjsData, normalizers } from 'dcmjs';
+import { normalizers } from '@dcmjs-org/dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
+import { DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
 import checkOrientation from '../../helpers/checkOrientation';
+import { toArray } from '../../helpers/toArray';
 import {
   createDecodeImageDataFromMultiframe,
   getSegNumberOfFramesFromDataset,
@@ -12,14 +15,16 @@ import {
   alignPixelDataWithSourceData,
   calculateCentroid,
   findReferenceSourceImageId,
-  getImageIdOfSourceImageBySourceImageSequence,
   getSegmentIndex,
   getSegmentMetadata,
   getValidOrientations,
   readFromUnpackedChunks,
 } from '../../Cornerstone/Segmentation_4X';
 import { compactMergeSegmentDataWithoutInformationLoss } from './compactMergeSegData';
-import { normalizeSharedFunctionalGroupsSequence } from './perFrameFunctionalGroups';
+import {
+  buildSopUIDImageIdIndexMap,
+  normalizeSharedFunctionalGroupsSequence,
+} from './perFrameFunctionalGroups';
 import { Events } from '../../enums';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -27,7 +32,6 @@ const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
   'Cornerstone3D.Segmentation.labelmapImagesFromBuffer'
 );
 
-const { DicomMessage, DicomMetaDictionary } = dcmjsData;
 const { Normalizer } = normalizers;
 const LABELMAP_SEG_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.66.7';
 const BUFFER_SEG_IMAGE_ID = 'cornerstone-adapters-buffer-seg:0';
@@ -125,38 +129,6 @@ function isPseudoBinaryFractionalFromChunks(
     }
   }
   return true;
-}
-
-/**
- * Builds a `SOP Instance UID → source imageId` lookup for a referenced (source)
- * stack, so the per-frame loop does not have to call `metadataProvider.get()`
- * for every imageId repeatedly.
- *
- * The stored value is the *frame-qualified* imageId (e.g. `…?frame=1`,
- * `…/frames/1`), NOT a frame-stripped base. A multiframe source series shares a
- * single SOP Instance UID across all of its frames, so the first frame's fully
- * qualified id is stored and {@link getImageIdOfSourceImageBySourceImageSequence}
- * rewrites the frame number from each SEG frame's `ReferencedFrameNumber`.
- * Storing a stripped base breaks that rewrite for the `?frame=`/`&frame=`
- * schemes (wadouri / dicomfile) — the regex has nothing to replace, so every SEG
- * frame collapses onto frame 1 and overlapping segments are dropped. (wadors is
- * unaffected because the base is re-appended with `/frames/N`.)
- */
-function buildSopUIDImageIdIndexMap(referencedImageIds, metadataProvider) {
-  return referencedImageIds.reduce((acc, imageId) => {
-    const { sopInstanceUID } =
-      metadataProvider.get('generalImageModule', imageId) ?? {};
-
-    if (!sopInstanceUID) {
-      return acc;
-    }
-
-    if (!acc[sopInstanceUID]) {
-      acc[sopInstanceUID] = imageId;
-    }
-
-    return acc;
-  }, {});
 }
 
 /**
@@ -675,67 +647,6 @@ const updateSegmentsPixelIndices = ({
   segmentsPixelIndices.set(segmentIndex, segmentIndexObject);
 };
 
-const extractInfoFromPerFrameFunctionalGroups = ({
-  PerFrameFunctionalGroups,
-  sequenceIndex,
-  sopUIDImageIdIndexMap,
-  multiframe,
-}) => {
-  const derivationImageSequence =
-    PerFrameFunctionalGroups?.DerivationImageSequence;
-  const normalizedDerivationImageSequence = Array.isArray(
-    derivationImageSequence
-  )
-    ? derivationImageSequence[0]
-    : derivationImageSequence;
-  const sourceImageSequence =
-    normalizedDerivationImageSequence?.SourceImageSequence;
-  const normalizedSourceImageSequence = Array.isArray(sourceImageSequence)
-    ? sourceImageSequence[0]
-    : sourceImageSequence;
-  const referencedSOPInstanceUid =
-    normalizedSourceImageSequence?.ReferencedSOPInstanceUID;
-  const referencedImageId =
-    referencedSOPInstanceUid && normalizedSourceImageSequence
-      ? getImageIdOfSourceImageBySourceImageSequence(
-          normalizedSourceImageSequence,
-          sopUIDImageIdIndexMap
-        )
-      : undefined;
-  const segmentIndex = getSegmentIndex(multiframe, sequenceIndex);
-
-  return { referencedSOPInstanceUid, referencedImageId, segmentIndex };
-};
-
-const getReferencedImageIdFromPerFrameGroup = ({
-  perFrameFunctionalGroup,
-  sopUIDImageIdIndexMap,
-}) => {
-  const derivationImageSequence =
-    perFrameFunctionalGroup?.DerivationImageSequence;
-  const normalizedDerivationImageSequence = Array.isArray(
-    derivationImageSequence
-  )
-    ? derivationImageSequence[0]
-    : derivationImageSequence;
-  const sourceImageSequence =
-    normalizedDerivationImageSequence?.SourceImageSequence;
-  const normalizedSourceImageSequence = Array.isArray(sourceImageSequence)
-    ? sourceImageSequence[0]
-    : sourceImageSequence;
-  const referencedSOPInstanceUID =
-    normalizedSourceImageSequence?.ReferencedSOPInstanceUID;
-
-  if (!referencedSOPInstanceUID || !normalizedSourceImageSequence) {
-    return;
-  }
-
-  return getImageIdOfSourceImageBySourceImageSequence(
-    normalizedSourceImageSequence,
-    sopUIDImageIdIndexMap
-  );
-};
-
 /**
  * Creates labelmap images from a SEG instance using per-frame imageIds and a decode callback.
  * This is the primary entry point for OHIF and other hosts that load pixels via imageLoader.
@@ -797,16 +708,21 @@ async function createLabelmapsFromSegImageIds(
     cs3dLogger.warn('Insufficient metadata, imagePlaneModule missing.');
   }
 
-  const ImageOrientationPatient = Array.isArray(imagePlaneModule.rowCosines)
-    ? [...imagePlaneModule.rowCosines, ...imagePlaneModule.columnCosines]
-    : [
-        imagePlaneModule.rowCosines.x,
-        imagePlaneModule.rowCosines.y,
-        imagePlaneModule.rowCosines.z,
-        imagePlaneModule.columnCosines.x,
-        imagePlaneModule.columnCosines.y,
-        imagePlaneModule.columnCosines.z,
-      ];
+  const { rowCosines, columnCosines } = imagePlaneModule ?? {};
+  // A source with no plane (for example a secondary capture) gets the identity
+  // orientation: its SEG frames are on the source pixel grid (PS3.3 A.51.5.1).
+  const ImageOrientationPatient = !rowCosines
+    ? [1, 0, 0, 0, 1, 0]
+    : Array.isArray(rowCosines)
+      ? [...rowCosines, ...columnCosines]
+      : [
+          rowCosines.x,
+          rowCosines.y,
+          rowCosines.z,
+          columnCosines.x,
+          columnCosines.y,
+          columnCosines.z,
+        ];
 
   // Get IOP from ref series, compute supported orientations:
   const validOrientations = getValidOrientations(ImageOrientationPatient);
@@ -871,8 +787,8 @@ async function createLabelmapsFromSegImageIds(
     multiframe,
     validOrientations,
     [
-      imagePlaneModule.rows,
-      imagePlaneModule.columns,
+      imagePlaneModule?.rows ?? multiframe.Rows,
+      imagePlaneModule?.columns ?? multiframe.Columns,
       referencedImageIds.length,
     ],
     tolerance
@@ -1034,16 +950,12 @@ export function insertPixelDataPlanar({
       ) {
         const PerFrameFunctionalGroups = PerFrameFunctionalGroupsSequence[i];
 
+        // A frame with no orientation is on the source pixel grid (PS3.3 A.51.5.1).
         const ImageOrientationPatientI =
           sharedImageOrientationPatient ||
           PerFrameFunctionalGroups?.PlaneOrientationSequence
-            ?.ImageOrientationPatient;
-
-        if (!ImageOrientationPatientI) {
-          throw new Error(
-            `SEG frame ${i + 1} is missing ImageOrientationPatient in per-frame and shared functional groups.`
-          );
-        }
+            ?.ImageOrientationPatient ||
+          validOrientations[0];
 
         const view = readFromUnpackedChunks(
           pixelDataChunks,
@@ -1259,13 +1171,6 @@ export function insertPixelDataPlanar({
           sopUIDImageIdIndexMap
         );
         if (!imageId) {
-          imageId = getReferencedImageIdFromPerFrameGroup({
-            perFrameFunctionalGroup: PerFrameFunctionalGroups,
-            sopUIDImageIdIndexMap,
-          });
-        }
-
-        if (!imageId) {
           cs3dLogger.warn(
             `Image not present in stack, can't import frame : ${i}.`
           );
@@ -1383,7 +1288,9 @@ const getAlignedPixelData = ({
 }) => {
   const ImageOrientationPatientI =
     sharedImageOrientationPatient ||
-    PerFrameFunctionalGroups.PlaneOrientationSequence.ImageOrientationPatient;
+    PerFrameFunctionalGroups?.PlaneOrientationSequence
+      ?.ImageOrientationPatient ||
+    validOrientations[0];
 
   const view = readFromUnpackedChunks(
     pixelDataChunks,
@@ -1515,6 +1422,18 @@ export function insertOverlappingPixelDataPlanar({
           .ImageOrientationPatient
       : undefined;
   const sliceLength = Columns * Rows;
+  // The same rules as the non-overlapping path, one time for each SEG frame.
+  const frameSourceImageIds = PerFrameFunctionalGroupsSequence.map(
+    (_group, frameIndex) =>
+      findReferenceSourceImageId(
+        multiframe,
+        frameIndex,
+        referencedImageIds,
+        metadataProvider,
+        tolerance,
+        sopUIDImageIdIndexMap
+      )
+  );
 
   const arrayOfSegmentData = getArrayOfSegmentData({
     sliceLength,
@@ -1528,7 +1447,7 @@ export function insertOverlappingPixelDataPlanar({
     pixelDataChunks,
     PerFrameFunctionalGroupsSequence,
     labelMapImages,
-    sopUIDImageIdIndexMap,
+    frameSourceImageIds,
     multiframe,
     sharedImageOrientationPatient,
     segmentsPixelIndices,
@@ -1558,13 +1477,13 @@ const getArrayOfSegmentData = ({
   pixelDataChunks,
   PerFrameFunctionalGroupsSequence,
   labelMapImages,
-  sopUIDImageIdIndexMap,
+  frameSourceImageIds,
   multiframe,
   sharedImageOrientationPatient,
   segmentsPixelIndices,
 }) => {
   const arrayOfSegmentData = [];
-  const numberOfSegments = multiframe.SegmentSequence.length;
+  const numberOfSegments = toArray(multiframe.SegmentSequence).length;
   for (
     let currentSegmentIndex = 1;
     currentSegmentIndex <= numberOfSegments;
@@ -1573,7 +1492,7 @@ const getArrayOfSegmentData = ({
     const segmentData = getSegmentData({
       PerFrameFunctionalGroupsSequence,
       labelMapImages,
-      sopUIDImageIdIndexMap,
+      frameSourceImageIds,
       multiframe,
       segmentIndex: currentSegmentIndex,
       sliceLength,
@@ -1601,7 +1520,7 @@ const getArrayOfSegmentData = ({
 const getSegmentData = ({
   PerFrameFunctionalGroupsSequence,
   labelMapImages,
-  sopUIDImageIdIndexMap,
+  frameSourceImageIds,
   multiframe,
   segmentIndex,
   sliceLength,
@@ -1628,23 +1547,9 @@ const getSegmentData = ({
 
     const PerFrameFunctionalGroupsIndex =
       PerFrameFunctionalGroupsSequence.findIndex(
-        (PerFrameFunctionalGroups, currentSequenceIndex) => {
-          const {
-            segmentIndex: groupsSegmentIndex,
-            referencedImageId: groupsReferenceImageId,
-          } = extractInfoFromPerFrameFunctionalGroups({
-            PerFrameFunctionalGroups,
-            sequenceIndex: currentSequenceIndex,
-            sopUIDImageIdIndexMap,
-            multiframe,
-          });
-
-          const isCorrectPerFrameFunctionalGroup =
-            groupsSegmentIndex === segmentIndex &&
-            groupsReferenceImageId === currentLabelMapImage.referencedImageId;
-
-          return isCorrectPerFrameFunctionalGroup;
-        }
+        (_group, frameIndex) =>
+          getSegmentIndex(multiframe, frameIndex) === segmentIndex &&
+          frameSourceImageIds[frameIndex] === referencedImageId
       );
 
     if (PerFrameFunctionalGroupsIndex === -1) {

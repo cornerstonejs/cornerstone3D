@@ -13,6 +13,7 @@ import { MetadataModules, RequestType } from '../enums';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 import renderToCanvasGPU from './renderToCanvasGPU';
 import renderToCanvasCPU from './renderToCanvasCPU';
+import markImagePreScaled from './markImagePreScaled';
 import cache from '../cache/cache';
 import { coreLog } from './logger';
 
@@ -138,7 +139,7 @@ export default function loadImageToCanvas(
       const image = !isVolume && (imageOrVolume as IImage);
       const volume = isVolume && (imageOrVolume as IVolume);
       if (image) {
-        image.isPreScaled = image.isPreScaled || image.preScale?.scaled;
+        markImagePreScaled(image, true);
       }
 
       if (thumbnail) {

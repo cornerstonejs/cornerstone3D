@@ -25,11 +25,15 @@ import type {
   Point3,
   ReferenceCompatibleOptions,
   VOIRange,
+  VOILUTState,
   ViewReference,
   ViewReferenceSpecifier,
   ViewportContentMode,
 } from '../../../types';
 import { isImageActor } from '../../../utilities/actorCheck';
+import { getValidVOILUTFunction } from '../../../utilities/voiLUTFunction';
+import { isRenderableVOILUT } from '../../../utilities/createVOILUTSequenceTransferFunction';
+import { resolveVOILUTSequenceToApply } from '../../helpers/planarImageRendering';
 import cache from '../../../cache/cache';
 import type { PlaneRestriction } from '../../../types/IViewport';
 import type ViewportInputOptions from '../../../types/ViewportInputOptions';
@@ -782,15 +786,25 @@ class PlanarViewport extends GenericViewport<
    */
   protected notifyDataPresentationModified(
     displaySetId: string,
-    props: Partial<PlanarDataPresentation>
+    props: Partial<PlanarDataPresentation>,
+    previousPresentation?: PlanarDataPresentation
   ): void {
     if (this.suppressEvents) {
       return;
     }
 
-    const voiTouched =
-      'voiRange' in props || 'invert' in props || 'voiLUTFunction' in props;
     const colormapTouched = 'colormap' in props;
+    // A colormap replaces the VOI LUT Sequence: report the change in VOI_MODIFIED.
+    const sequenceToggled =
+      colormapTouched &&
+      this.getVOILUTState(displaySetId, previousPresentation ?? {})
+        .voiLUTSequenceApplied !==
+        this.getVOILUTState(displaySetId).voiLUTSequenceApplied;
+    const voiTouched =
+      'voiRange' in props ||
+      'invert' in props ||
+      'voiLUTFunction' in props ||
+      sequenceToggled;
 
     if (!voiTouched && !colormapTouched) {
       return;
@@ -815,7 +829,7 @@ class PlanarViewport extends GenericViewport<
           viewportId: this.id,
           range,
           volumeId,
-          VOILUTFunction: props.voiLUTFunction ?? presentation?.voiLUTFunction,
+          ...this.getVOILUTState(displaySetId, { ...presentation, ...props }),
           invert: props.invert ?? presentation?.invert,
           colormap: presentation?.colormap,
         });
@@ -833,6 +847,36 @@ class PlanarViewport extends GenericViewport<
 
   getDefaultVOIRange(dataId?: string): VOIRange | undefined {
     return this.mountedData.getDefaultVOIRange(dataId);
+  }
+
+  /**
+   * The VOI LUT Function in effect for a display set, and whether its VOI LUT
+   * Sequence draws it, with the rule of the stack viewport: the application
+   * value, else the value of the file, else LINEAR. A colormap replaces the
+   * sequence. An application converts the range with this function.
+   */
+  getVOILUTState(
+    dataId: string,
+    presentation:
+      | PlanarDataPresentation
+      | undefined = this.getDisplaySetPresentation(dataId)
+  ): VOILUTState {
+    const shape = this.mountedData.getDefaultVOIShape(dataId);
+    const voiLUT =
+      presentation?.colormap?.name === undefined
+        ? resolveVOILUTSequenceToApply({
+            defaultVOILUT: shape.voiLUT,
+            defaultVOILUTFunction: shape.voiLUTFunction,
+            props: presentation,
+          })
+        : undefined;
+
+    return {
+      VOILUTFunction: getValidVOILUTFunction(
+        presentation?.voiLUTFunction ?? shape.voiLUTFunction
+      ),
+      voiLUTSequenceApplied: isRenderableVOILUT(voiLUT),
+    };
   }
 
   /**
@@ -2039,6 +2083,9 @@ class PlanarViewport extends GenericViewport<
         this.mountedData.findDataIdByVolumeId(volumeId),
       getBindingActor: (dataId) => this.mountedData.getBindingActor(dataId),
       getDefaultVOIRange: (dataId) => this.getDefaultVOIRange(dataId),
+      getVOILUTState: (dataId) => this.getVOILUTState(dataId),
+      getDefaultVOILUTFunction: (dataId) =>
+        this.mountedData.getDefaultVOIShape(dataId).voiLUTFunction,
       getImageCount: () => this.getImageIds().length,
       getMaxImageIdIndex: () => this.getMaxImageIdIndex(),
     };

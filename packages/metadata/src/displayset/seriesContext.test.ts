@@ -99,6 +99,28 @@ describe('the display set context over a split', () => {
       ['irregularImages', ['low', 'mid'], 'AX (other images)'],
     ]);
   });
+
+  it('trims a context template, so the trimmed text is the value that groupBy and matches see', () => {
+    // 'AX ' and ' AX' before the trim: one group, and both match 'AX'.
+    const instances = [
+      slice('a', 0, { ProtocolName: 'AX' }),
+      slice('b', 1, { SeriesDescription: 'AX' }),
+    ];
+    const rules = createDisplaySetSplitRules([
+      {
+        id: 'byName',
+        context: { name: { template: '{ProtocolName} {SeriesDescription}' } },
+        matches: { name: 'AX' },
+        groupBy: ['SeriesInstanceUID', 'name'],
+      },
+    ]);
+    expect(
+      groupInstancesBySplitRules(instances, rules).map((group) => [
+        group.matchedRule.id,
+        group.instances.map((i) => i.SOPInstanceUID),
+      ])
+    ).toEqual([['byName', ['a', 'b']]]);
+  });
 });
 
 describe('series functions in the series and in one display set', () => {

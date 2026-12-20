@@ -10,6 +10,9 @@ import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import { GEOMETRY_TOLERANCE } from './sourceFrame';
 
 const { MetadataModules } = Enums;
+const cs3dLogger = utilities.logger.adaptersLog.getLogger(
+  'Cornerstone3D.perFrameFunctionalGroups'
+);
 
 /**
  * Resolves the 1-based DICOM frame number referenced by an imageId.
@@ -31,12 +34,85 @@ export function getReferencedFrameNumber(imageId, metadata) {
   }
 
   const providerFrame = metadata?.getFrameInformationFromURL?.(imageId);
-  const frameNumber =
+  let frameNumber =
     providerFrame != null
       ? Number(providerFrame)
       : utilities.FrameRange.imageIdToFrameStart(imageId);
 
+  // A scheme with no frame in the imageId: the frame module, for a multi-frame
+  // instance. The instance NumberOfFrames comes first, because OHIF's frame
+  // module reports numberOfFrames 1 for a naturalized instance.
+  if (!Number.isFinite(frameNumber)) {
+    const frameModule = metadata?.get?.(MetadataModules.FRAME_MODULE, imageId);
+    const numberOfFrames =
+      metadata?.get?.('instance', imageId)?.NumberOfFrames ??
+      frameModule?.numberOfFrames;
+
+    if (Number(numberOfFrames) > 1) {
+      frameNumber = Number(frameModule?.frameNumber);
+    }
+  }
+
   return Number.isFinite(frameNumber) ? frameNumber : undefined;
+}
+
+/**
+ * Builds a `SOP Instance UID → source imageId[]` lookup for a referenced
+ * (source) stack, so the per-frame loop does not call `metadataProvider.get()`
+ * for every imageId repeatedly.
+ *
+ * Each list holds the frame-qualified imageIds (e.g. `…?frame=1`, `…/frames/1`)
+ * of one instance. When {@link getReferencedFrameNumber} resolves the frame
+ * number of an imageId, the imageId is stored at `frameNumber - 1`, so the list
+ * is in frame order whatever the stack order is. Other imageIds are appended.
+ *
+ * When two imageIds of one instance give the same frame number, or an instance
+ * with several imageIds has an imageId with no frame number, the frame
+ * numbers are not reliable. The list of that instance is then in stack order,
+ * and has the non-enumerable flag `framesUnreliable`, so that the reader does
+ * not use a list index as a frame number.
+ */
+export function buildSopUIDImageIdIndexMap(
+  referencedImageIds,
+  metadataProvider
+) {
+  const map = {};
+  const inStackOrder = {};
+  const unreliable = new Set();
+  const withoutFrame = new Set();
+
+  referencedImageIds.forEach((imageId) => {
+    const { sopInstanceUID } =
+      metadataProvider.get('generalImageModule', imageId) ?? {};
+
+    if (!sopInstanceUID) {
+      return;
+    }
+
+    (inStackOrder[sopInstanceUID] ||= []).push(imageId);
+    const list = (map[sopInstanceUID] ||= []);
+    const frameNumber = getReferencedFrameNumber(imageId, metadataProvider);
+    if (!(frameNumber > 0)) {
+      withoutFrame.add(sopInstanceUID);
+      list.push(imageId);
+    } else if (list[frameNumber - 1] && list[frameNumber - 1] !== imageId) {
+      unreliable.add(sopInstanceUID);
+    } else {
+      list[frameNumber - 1] = imageId;
+    }
+  });
+
+  // Several imageIds and a missing frame number: a list index is not a frame.
+  withoutFrame.forEach((uid) => {
+    if (inStackOrder[uid].length > 1) {
+      unreliable.add(uid);
+    }
+  });
+  unreliable.forEach((uid) => {
+    map[uid] = inStackOrder[uid];
+    Object.defineProperty(map[uid], 'framesUnreliable', { value: true });
+  });
+  return map;
 }
 
 /**
@@ -65,6 +141,57 @@ export function getReferencedSourceImageSequenceItem(image, metadata) {
   }
 
   return item;
+}
+
+/**
+ * Builds the SourceImageSequence item of each image, as
+ * {@link getReferencedSourceImageSequenceItem} does.
+ *
+ * When two different imageIds of one SOP instance give the same frame number,
+ * the metadata provider does not give the true frames (for example, a data
+ * source that registers no frame number gets frame 1 for every frame). The
+ * items of that instance then get no `ReferencedFrameNumber`, so that the
+ * reader uses the plane positions, and a warning is logged.
+ *
+ * @param {Array<{ imageId?: string }>} images
+ * @param {object} metadata - metadata provider
+ * @returns {Array<object>} One item for each image, in the same order.
+ */
+export function getReferencedSourceImageSequenceItems(images, metadata) {
+  const items = images.map((image) =>
+    getReferencedSourceImageSequenceItem(image, metadata)
+  );
+  const imageIdByFrame = new Map();
+  const unreliable = new Set();
+
+  items.forEach((item, index) => {
+    if (item.ReferencedFrameNumber === undefined) {
+      return;
+    }
+    const key = `${item.ReferencedSOPInstanceUID}#${item.ReferencedFrameNumber}`;
+    const imageId = images[index]?.imageId;
+    if (!imageIdByFrame.has(key)) {
+      imageIdByFrame.set(key, imageId);
+    } else if (imageIdByFrame.get(key) !== imageId) {
+      unreliable.add(item.ReferencedSOPInstanceUID);
+    }
+  });
+
+  if (unreliable.size) {
+    cs3dLogger.warn(
+      `Different source imageIds give the same frame number for SOP instances ` +
+        `${[...unreliable].join(', ')}. The SEG references these instances ` +
+        `with no ReferencedFrameNumber. Check that the data source gives the ` +
+        `frame number of each imageId.`
+    );
+    items.forEach((item) => {
+      if (unreliable.has(item.ReferencedSOPInstanceUID)) {
+        delete item.ReferencedFrameNumber;
+      }
+    });
+  }
+
+  return items;
 }
 
 export function normalizeSharedFunctionalGroupsSequence(dataset) {

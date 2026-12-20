@@ -10,7 +10,9 @@ import type {
 import singleRetrieveStages from './configuration/singleRetrieve';
 import sequentialRetrieveStages from './configuration/sequentialRetrieve';
 import interleavedRetrieveStages from './configuration/interleavedRetrieve';
-import coarseInterleavedRetrieveStages from './configuration/coarseInterleavedRetrieve';
+import coarseInterleavedRetrieveStages, {
+  replicateDistanceOf,
+} from './configuration/coarseInterleavedRetrieve';
 import { loadAndCacheImage } from './imageLoader';
 import triggerEvent from '../utilities/triggerEvent';
 import ProgressiveIterator from '../utilities/ProgressiveIterator';
@@ -113,6 +115,9 @@ export class ProgressiveRetrieveImages
   public static coarseInterleavedRetrieveStages = {
     stages: coarseInterleavedRetrieveStages,
   };
+
+  /** The distance of a replicate from its source, from its quality. */
+  public static replicateDistanceOf = replicateDistanceOf;
 
   public static singleRetrieveStages = {
     stages: singleRetrieveStages,

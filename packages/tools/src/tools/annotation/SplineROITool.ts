@@ -6,7 +6,6 @@ import {
   getEnabledElementByViewportId,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { vec3 } from 'gl-matrix';
 import {
   addAnnotation,
   getChildAnnotations,
@@ -36,7 +35,6 @@ import type {
 import * as math from '../../utilities/math';
 import throttle from '../../utilities/throttle';
 import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
-import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import getMouseModifierKey from '../../eventDispatchers/shared/getMouseModifier';
 
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
@@ -848,6 +846,41 @@ class SplineROITool extends ContourSegmentationBaseTool {
   }
 
   /**
+   * The recompute gate of the spline stats (see statsNeedUpdate).  A spline
+   * has no intensity statistics, so a complete entry needs its area only.
+   */
+  protected updateCachedStats(
+    annotation: SplineROIAnnotation,
+    targetId: string,
+    enabledElement: Types.IEnabledElement
+  ): void {
+    const { data } = annotation;
+    const { element } = enabledElement.viewport;
+    const statsNeedUpdate = () =>
+      this.statsNeedUpdate(data.cachedStats[targetId], 'areaUnit', ['area']);
+
+    if (statsNeedUpdate()) {
+      const wasInvalidated = annotation.invalidated;
+      data.cachedStats[targetId] = {
+        Modality: null,
+        area: null,
+        areaUnit: null,
+      };
+
+      this._calculateCachedStats(annotation, element);
+      if (!wasInvalidated && !statsNeedUpdate()) {
+        this.triggerAnnotationModified(
+          annotation,
+          enabledElement,
+          ChangeTypes.StatsUpdated
+        );
+      }
+    } else if (annotation.invalidated) {
+      this._throttledCalculateCachedStats(annotation, element);
+    }
+  }
+
+  /**
    * Render an annotation instance
    * @param renderContext - Render context that contains the annotation, enabledElement, etc.
    * @returns True if the annotation is rendered or false otherwise
@@ -922,22 +955,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     // Let the base class render the contour
     super.renderAnnotationInstance(renderContext);
 
-    // If cachedStats does not exist, or the areaUnit is missing (as part of
-    // import/hydration etc.), force to recalculate the stats from the points
-    if (
-      !data.cachedStats[targetId] ||
-      data.cachedStats[targetId].areaUnit == null
-    ) {
-      data.cachedStats[targetId] = {
-        Modality: null,
-        area: null,
-        areaUnit: null,
-      };
-
-      this._calculateCachedStats(annotation, element);
-    } else if (annotation.invalidated) {
-      this._throttledCalculateCachedStats(annotation, element);
-    }
+    this.updateCachedStats(annotation, targetId, enabledElement);
 
     let activeHandleCanvasCoords;
 
@@ -1359,60 +1377,16 @@ class SplineROITool extends ContourSegmentationBaseTool {
       }
 
       const { metadata } = image;
-      const canvasCoordinates = points.map((p) => viewport.worldToCanvas(p));
-
-      // Using an arbitrary start point (canvasPoint), calculate the
-      // mm spacing for the canvas in the X and Y directions.
-      const canvasPoint = canvasCoordinates[0];
-      const originalWorldPoint = viewport.canvasToWorld(canvasPoint);
-      const deltaXPoint = viewport.canvasToWorld([
-        canvasPoint[0] + 1,
-        canvasPoint[1],
-      ]);
-      const deltaYPoint = viewport.canvasToWorld([
-        canvasPoint[0],
-        canvasPoint[1] + 1,
-      ]);
-
-      const deltaInX = vec3.distance(originalWorldPoint, deltaXPoint);
-      const deltaInY = vec3.distance(originalWorldPoint, deltaYPoint);
-
-      const { imageData } = image;
-      const { areaUnit } = getCalibratedLengthUnitsAndScale(image, () => {
-        const {
-          maxX: canvasMaxX,
-          maxY: canvasMaxY,
-          minX: canvasMinX,
-          minY: canvasMinY,
-        } = math.polyline.getAABB(canvasCoordinates);
-
-        const topLeftBBWorld = viewport.canvasToWorld([canvasMinX, canvasMinY]);
-
-        const topLeftBBIndex = utilities.transformWorldToIndex(
-          imageData,
-          topLeftBBWorld
-        );
-
-        const bottomRightBBWorld = viewport.canvasToWorld([
-          canvasMaxX,
-          canvasMaxY,
-        ]);
-
-        const bottomRightBBIndex = utilities.transformWorldToIndex(
-          imageData,
-          bottomRightBBWorld
-        );
-
-        return [topLeftBBIndex, bottomRightBBIndex];
-      });
-      // Convert from canvas_pixels ^2 to mm^2
-      const area =
-        math.polyline.getArea(canvasCoordinates) * deltaInX * deltaInY;
+      const { calibrate, area } = this.getCalibratedContourArea(
+        viewport,
+        image,
+        points
+      );
 
       cachedStats[targetId] = {
         Modality: metadata.Modality,
         area,
-        areaUnit,
+        areaUnit: calibrate.areaUnit,
       };
     }
 

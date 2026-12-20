@@ -1,9 +1,16 @@
 import cache from '../../../cache/cache';
 import type BlendModes from '../../../enums/BlendModes';
 import { Events } from '../../../enums';
+import type { VOILUTFunctionType } from '../../../enums';
 import { ActorRenderMode } from '../../../types';
-import type { ActorEntry, ColormapPublic, IVolumeInput } from '../../../types';
+import type {
+  ActorEntry,
+  ColormapPublic,
+  IVolumeInput,
+  VOILUTState,
+} from '../../../types';
 import triggerEvent from '../../../utilities/triggerEvent';
+import { getValidVOILUTFunction } from '../../../utilities/voiLUTFunction';
 import {
   findMatchingColormap,
   getMaxOpacity,
@@ -60,6 +67,8 @@ export type PlanarLegacyCompatibilityHost = {
   getDefaultVOIRange(
     dataId: string
   ): { lower: number; upper: number } | undefined;
+  getVOILUTState(dataId: string): VOILUTState;
+  getDefaultVOILUTFunction(dataId: string): VOILUTFunctionType | undefined;
   getImageCount(): number;
   getMaxImageIdIndex(): number;
 };
@@ -201,8 +210,9 @@ class PlanarLegacyCompatibilityController {
       return;
     }
 
+    const previousProperties = this.properties.get(targetDataId) || {};
     const nextProperties = mergePlanarLegacyProperties(
-      this.properties.get(targetDataId) || {},
+      previousProperties,
       properties
     );
 
@@ -213,6 +223,9 @@ class PlanarLegacyCompatibilityController {
       mergePlanarLegacyProperties(properties, currentDefaults)
     );
 
+    const wasSequenceApplied =
+      properties.colormap !== undefined &&
+      this.host.getVOILUTState(targetDataId).voiLUTSequenceApplied;
     this.properties.set(targetDataId, nextProperties);
 
     if (properties.orientation !== undefined) {
@@ -226,7 +239,31 @@ class PlanarLegacyCompatibilityController {
       toPlanarDataPresentation(nextProperties)
     );
 
-    if (!suppressEvents && properties.colormap !== undefined) {
+    // Stack callers pass suppressEvents second, volume callers third.
+    if (suppressEvents || volumeIdOrSuppressEvents === true) {
+      return;
+    }
+
+    // A colormap replaces the VOI LUT Sequence: report the change in VOI_MODIFIED.
+    const sequenceToggled =
+      properties.colormap !== undefined &&
+      this.host.getVOILUTState(targetDataId).voiLUTSequenceApplied !==
+        wasSequenceApplied;
+
+    if (
+      properties.voiRange !== undefined ||
+      properties.invert !== undefined ||
+      sequenceToggled
+    ) {
+      this.emitVOIModified(
+        targetDataId,
+        volumeId,
+        properties.invert !== undefined &&
+          !!properties.invert !== !!previousProperties.invert
+      );
+    }
+
+    if (properties.colormap !== undefined) {
       this.emitColormapModified(targetDataId, volumeId);
     }
   }
@@ -329,6 +366,18 @@ class PlanarLegacyCompatibilityController {
       if (defaultVOIRange) {
         merged.voiRange = { ...defaultVOIRange };
       }
+    }
+
+    if (targetDataId) {
+      // As on the stack viewport: set by the user only when the function in
+      // effect is different from the function of the file.
+      const { VOILUTFunction } = this.host.getVOILUTState(targetDataId);
+      merged.voiLUTFunctionSetByUser ??=
+        VOILUTFunction !==
+        getValidVOILUTFunction(
+          this.host.getDefaultVOILUTFunction(targetDataId)
+        );
+      merged.VOILUTFunction = VOILUTFunction;
     }
 
     return merged;
@@ -578,13 +627,17 @@ class PlanarLegacyCompatibilityController {
         const actor = this.host.getBindingActor(dataId);
 
         if (actor && volumeInput.callback) {
+          const transferFunctionBefore = getActorTransferFunctionState(actor);
+
           volumeInput.callback({
             volumeActor: actor as never,
             volumeId: volumeInput.volumeId,
           });
 
-          const volumePresentation =
-            this.buildVolumePresentationFromActor(dataId);
+          const volumePresentation = this.buildVolumePresentationFromActor(
+            dataId,
+            transferFunctionBefore
+          );
 
           if (volumePresentation) {
             this.applyVolumePresentation(dataId, volumePresentation);
@@ -672,6 +725,35 @@ class PlanarLegacyCompatibilityController {
     }
 
     return this.host.getActiveDataId() || this.host.getFirstBoundDataId();
+  }
+
+  /**
+   * Sends VOI_MODIFIED with the same detail fields as the legacy viewports and
+   * the native planar event. A change of `invert` alone has no stored range, so
+   * the event gives the default range. `invertStateChanged` lets the VOI
+   * synchronizer copy the invert state, as from the legacy volume viewport.
+   */
+  private emitVOIModified(
+    dataId: string,
+    requestedVolumeId?: string,
+    invertStateChanged = false
+  ): void {
+    const properties = this.properties.get(dataId);
+    const range = properties?.voiRange ?? this.host.getDefaultVOIRange(dataId);
+
+    if (!range) {
+      return;
+    }
+
+    triggerEvent(this.host.getElement(), Events.VOI_MODIFIED, {
+      viewportId: this.host.getViewportId(),
+      volumeId: requestedVolumeId || this.resolveVolumeIdForDataId(dataId),
+      range,
+      ...this.host.getVOILUTState(dataId),
+      invert: properties?.invert,
+      invertStateChanged,
+      colormap: properties?.colormap,
+    });
   }
 
   private emitColormapModified(
@@ -784,8 +866,15 @@ class PlanarLegacyCompatibilityController {
     return Object.keys(matchedColormap).length ? matchedColormap : undefined;
   }
 
+  /**
+   * The presentation that a legacy volume callback put on the actor. The VOI
+   * range is read only when the callback changed the transfer function: the
+   * default transfer function of a SIGMOID volume spans about c +/- 1.733 w,
+   * and that span is not the window of the file.
+   */
   private buildVolumePresentationFromActor(
-    dataId: string
+    dataId: string,
+    transferFunctionBefore?: ReturnType<typeof getActorTransferFunctionState>
   ): PlanarLegacyViewportProperties | undefined {
     const actor = this.host.getBindingActor(dataId) as
       | {
@@ -796,6 +885,7 @@ class PlanarLegacyCompatibilityController {
           getProperty?: () => {
             getRGBTransferFunction?: (index: number) => {
               getRange?: () => [number, number];
+              getMTime?: () => number;
             };
           };
         }
@@ -814,7 +904,12 @@ class PlanarLegacyCompatibilityController {
       volumePresentation.colormap = volumeColormap;
     }
 
-    if (range && range[1] > range[0]) {
+    const transferFunctionChanged =
+      !transferFunctionBefore ||
+      transferFunctionBefore.transferFunction !== transferFunction ||
+      transferFunctionBefore.mTime !== getMTime(transferFunction);
+
+    if (transferFunctionChanged && range && range[1] > range[0]) {
       volumePresentation.voiRange = {
         lower: range[0],
         upper: range[1],
@@ -907,6 +1002,26 @@ class PlanarLegacyCompatibilityController {
       }
     }
   }
+}
+
+type TransferFunctionLike = { getMTime?: () => number } | undefined;
+
+function getMTime(transferFunction: TransferFunctionLike): number | undefined {
+  return transferFunction?.getMTime?.();
+}
+
+function getActorTransferFunctionState(actor: unknown) {
+  const transferFunction = (
+    actor as {
+      getProperty?: () => {
+        getRGBTransferFunction?: (index: number) => TransferFunctionLike;
+      };
+    }
+  )
+    ?.getProperty?.()
+    .getRGBTransferFunction?.(0);
+
+  return { transferFunction, mTime: getMTime(transferFunction) };
 }
 
 export default PlanarLegacyCompatibilityController;

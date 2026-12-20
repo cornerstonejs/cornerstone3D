@@ -4,10 +4,10 @@ import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
 import vtkPoints from '@kitware/vtk.js/Common/Core/Points';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
-import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
-import { Enums } from '@cornerstonejs/core';
+import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import type { Types } from '@cornerstonejs/core';
 import vtkAnnotatedRhombicuboctahedronActor from '../AnnotatedRhombicuboctahedronActor';
+import { BOUNDING_RADIUS } from '../RhombicuboctahedronSource';
 import { beginOwnedDrag, endOwnedDrag } from '../../interactionDragCoordinator';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -48,6 +48,8 @@ export interface PickResult {
 export interface PositionConfig {
   position: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
   size: number;
+  /** Clear space in CSS pixels between the controller and the viewport edges. */
+  margin?: number;
 }
 
 export interface MouseHandlersCallbacks {
@@ -56,20 +58,14 @@ export interface MouseHandlersCallbacks {
 }
 
 export class vtkOrientationControllerWidget {
+  /** Unique, because two widgets can share a viewport. */
+  private overlaySuffix = `orientation-controller-${cornerstoneUtilities.uuidv4()}`;
   private actors = new Map<string, vtkActor[]>();
   private pickers = new Map<string, vtkCellPicker>();
-  private overlayRenderers = new Map<
+  private overlayRenderers = new Map<string, vtkRenderer>();
+  private multiRenderWindows = new Map<
     string,
-    ReturnType<typeof vtkRenderer.newInstance>
-  >();
-  private renderWindows = new Map<
-    string,
-    {
-      addRenderer(r: unknown): void;
-      removeRenderer(r: unknown): void;
-      setNumberOfLayers(n: number): void;
-      getNumberOfLayers(): number;
-    }
+    Types.VtkOffscreenMultiRenderWindow
   >();
   private highlightedFace: {
     actor: vtkActor;
@@ -195,7 +191,6 @@ export class vtkOrientationControllerWidget {
   /**
    * Adds orientation controller actors to a dedicated overlay renderer (layer 1)
    * so they always render on top of the volume and other scene actors.
-   * This follows the same pattern as vtkOrientationMarkerWidget.
    */
   addActorsToViewport(
     viewportId: string,
@@ -207,10 +202,10 @@ export class vtkOrientationControllerWidget {
       this.removeActorsFromViewport(viewportId, viewport);
     }
 
-    const renderWindow = (viewport as Types.IViewport)
+    const multiRenderWindow = (viewport as Types.IViewport)
       .getRenderingEngine()
-      .getOffscreenMultiRenderWindow(viewport.id)
-      .getRenderWindow();
+      .getOffscreenMultiRenderWindow(viewport.id);
+    const renderWindow = multiRenderWindow.getRenderWindow();
 
     const mainRenderer =
       (viewport as Types.IViewport)
@@ -218,13 +213,6 @@ export class vtkOrientationControllerWidget {
         ?.getRenderer(viewportId) ?? viewport.getRenderer();
 
     const vtkMainRenderer = mainRenderer as vtkRenderer;
-    const overlayRenderer = vtkRenderer.newInstance();
-    overlayRenderer.setLayer(1);
-    overlayRenderer.setInteractive(false);
-    overlayRenderer.setPreserveColorBuffer(true);
-
-    overlayRenderer.setActiveCamera(vtkMainRenderer.getActiveCamera());
-
     // Match the main renderer's viewport region within the shared render window
     // so the overlay only draws in this viewport's canvas area.
     const vp = vtkMainRenderer.getViewport() as [
@@ -233,12 +221,17 @@ export class vtkOrientationControllerWidget {
       number,
       number,
     ];
-    overlayRenderer.setViewport(...vp);
 
     if (renderWindow.getNumberOfLayers() < 2) {
       renderWindow.setNumberOfLayers(2);
     }
-    renderWindow.addRenderer(overlayRenderer);
+    const overlayRendererId = this.getOverlayRendererId(viewportId);
+    multiRenderWindow.addRenderer({ id: overlayRendererId, viewport: vp });
+    const overlayRenderer = multiRenderWindow.getRenderer(overlayRendererId);
+    overlayRenderer.setLayer(1);
+    overlayRenderer.setInteractive(false);
+    overlayRenderer.setPreserveColorBuffer(true);
+    overlayRenderer.setActiveCamera(vtkMainRenderer.getActiveCamera());
 
     actors.forEach((actor) => {
       overlayRenderer.addActor(actor);
@@ -246,7 +239,24 @@ export class vtkOrientationControllerWidget {
 
     this.actors.set(viewportId, actors);
     this.overlayRenderers.set(viewportId, overlayRenderer);
-    this.renderWindows.set(viewportId, renderWindow);
+    this.multiRenderWindows.set(viewportId, multiRenderWindow);
+  }
+
+  /** The engine finds the overlays of a viewport by the id `viewportId::suffix`. */
+  private getOverlayRendererId(viewportId: string): string {
+    return `${viewportId}::${this.overlaySuffix}`;
+  }
+
+  private removeOverlayRenderer(viewportId: string): void {
+    const multiRenderWindow = this.multiRenderWindows.get(viewportId);
+
+    // The engine can be destroyed before this cleanup runs.
+    if (multiRenderWindow && !multiRenderWindow.isDeleted()) {
+      multiRenderWindow.removeRenderer(this.getOverlayRendererId(viewportId));
+    }
+
+    this.overlayRenderers.delete(viewportId);
+    this.multiRenderWindows.delete(viewportId);
   }
 
   removeActorsFromViewport(
@@ -255,21 +265,15 @@ export class vtkOrientationControllerWidget {
   ): void {
     const actors = this.actors.get(viewportId);
     const overlayRenderer = this.overlayRenderers.get(viewportId);
-    const renderWindow = this.renderWindows.get(viewportId);
 
     if (actors && overlayRenderer) {
       actors.forEach((actor) => {
         overlayRenderer.removeActor(actor);
       });
-      if (renderWindow) {
-        renderWindow.removeRenderer(overlayRenderer);
-      }
-      overlayRenderer.delete();
     }
 
+    this.removeOverlayRenderer(viewportId);
     this.actors.delete(viewportId);
-    this.overlayRenderers.delete(viewportId);
-    this.renderWindows.delete(viewportId);
   }
 
   setupPicker(viewportId: string, actors: vtkActor[]): vtkCellPicker {
@@ -350,10 +354,17 @@ export class vtkOrientationControllerWidget {
     return null;
   }
 
+  /**
+   * Gets the world position of the controller center. The center is
+   * `margin` pixels plus the bounding radius of the controller from the two
+   * edges of the corner, so no orientation of the controller touches an edge.
+   * The offset is clamped so the center stays inside the viewport.
+   */
   calculateMarkerPosition(
     viewport: Types.IVolumeViewport,
     position: PositionConfig['position'],
-    screenSizePixels: number
+    screenSizePixels: number,
+    margin = 0
   ): [number, number, number] | null {
     const canvas = viewport.canvas;
     if (!canvas) {
@@ -365,39 +376,31 @@ export class vtkOrientationControllerWidget {
     const canvasHeight =
       canvas.clientHeight || canvas.height / devicePixelRatio;
 
-    // We want the distance between the controller and the viewport border
-    // to scale with the controller size.
-    //
-    // We clamp the margin so the controller stays fully within the viewport
-    // even when the size is large.
-    const marginRatio =
-      viewport.type === Enums.ViewportType.VOLUME_3D ? 1.3 : 1.1;
-    const marginPxRaw = marginRatio * screenSizePixels;
-    const halfPx = screenSizePixels * 0.5;
-
-    const maxMarginX = Math.max(0, (canvasWidth - screenSizePixels) / 2);
-    const maxMarginY = Math.max(0, (canvasHeight - screenSizePixels) / 2);
-    const marginPx = Math.min(marginPxRaw, maxMarginX, maxMarginY);
+    const offset = Math.min(
+      BOUNDING_RADIUS * screenSizePixels + Math.max(0, margin),
+      canvasWidth / 2,
+      canvasHeight / 2
+    );
 
     let canvasX: number;
     let canvasY: number;
 
     switch (position) {
       case 'top-left':
-        canvasX = marginPx + halfPx;
-        canvasY = marginPx + halfPx;
+        canvasX = offset;
+        canvasY = offset;
         break;
       case 'top-right':
-        canvasX = canvasWidth - marginPx - halfPx;
-        canvasY = marginPx + halfPx;
+        canvasX = canvasWidth - offset;
+        canvasY = offset;
         break;
       case 'bottom-left':
-        canvasX = marginPx + halfPx;
-        canvasY = canvasHeight - marginPx - halfPx;
+        canvasX = offset;
+        canvasY = canvasHeight - offset;
         break;
       default: // bottom-right
-        canvasX = canvasWidth - marginPx - halfPx;
-        canvasY = canvasHeight - marginPx - halfPx;
+        canvasX = canvasWidth - offset;
+        canvasY = canvasHeight - offset;
     }
 
     const canvasPos: Types.Point2 = [canvasX, canvasY];
@@ -455,7 +458,8 @@ export class vtkOrientationControllerWidget {
       const worldPos = this.calculateMarkerPosition(
         viewport,
         config.position,
-        screenSizePixels
+        screenSizePixels,
+        config.margin
       );
       if (!worldPos) {
         cs3dLogger.warn(
@@ -1143,33 +1147,16 @@ export class vtkOrientationControllerWidget {
         this.mouseHandlers.delete(viewportId);
       }
 
-      const overlayRenderer = this.overlayRenderers.get(viewportId);
-      const renderWindow = this.renderWindows.get(viewportId);
-      if (overlayRenderer) {
-        if (renderWindow) {
-          renderWindow.removeRenderer(overlayRenderer);
-        }
-        overlayRenderer.delete();
-      }
-
+      this.removeOverlayRenderer(viewportId);
       this.actors.delete(viewportId);
       this.pickers.delete(viewportId);
-      this.overlayRenderers.delete(viewportId);
-      this.renderWindows.delete(viewportId);
     } else {
       this.mouseHandlers.forEach((handler) => handler.cleanup());
       this.mouseHandlers.clear();
 
-      this.overlayRenderers.forEach((overlayRenderer, vpId) => {
-        const renderWindow = this.renderWindows.get(vpId);
-        if (renderWindow) {
-          renderWindow.removeRenderer(overlayRenderer);
-        }
-        overlayRenderer.delete();
-      });
-      this.overlayRenderers.clear();
-      this.renderWindows.clear();
-
+      [...this.overlayRenderers.keys()].forEach((vpId) =>
+        this.removeOverlayRenderer(vpId)
+      );
       this.actors.clear();
       this.pickers.clear();
     }

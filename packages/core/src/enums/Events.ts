@@ -8,8 +8,9 @@ enum Events {
   ERROR_EVENT = 'CORNERSTONE_ERROR',
 
   /**
-   * Error that is thrown when the ImageCache exceeds its max cache size.
-   * This can happen for both volumes and stack images.
+   * Fired when an image does not fit in the ImageCache. This can happen for
+   * both volumes and stack images. `putImageSync` also throws an error with
+   * this message.
    */
   CACHE_SIZE_EXCEEDED = 'CACHE_SIZE_EXCEEDED',
   /**
@@ -347,6 +348,42 @@ enum Events {
    * restored by the browser. Detail: `{ renderingEngineId, contextIndex }`.
    */
   WEBGL_CONTEXT_RESTORED = 'CORNERSTONE_WEBGL_CONTEXT_RESTORED',
+
+  /**
+   * Triggers on the eventTarget when a large GPU allocation fails: a context
+   * loss, a tab that stopped (found at the next start), or `OUT_OF_MEMORY`.
+   * The detail holds the failure, the record and a suggested limit, which
+   * Cornerstone3D does not apply. See `GpuMemoryFailureEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
+   */
+  GPU_MEMORY_FAILURE = 'CORNERSTONE_GPU_MEMORY_FAILURE',
+
+  /**
+   * Triggers on the eventTarget when `setGpuMemoryLimit` or
+   * `resetGpuMemoryLimit` runs. `VOLUME_TEXTURE_LIMITS_CHANGED` follows.
+   * See `GpuMemoryLimitChangedEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
+   */
+  GPU_MEMORY_LIMIT_CHANGED = 'CORNERSTONE_GPU_MEMORY_LIMIT_CHANGED',
+
+  /**
+   * Triggers on the eventTarget when a calibration run ends with a result.
+   * See `GpuMemoryCalibratedEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
+   */
+  GPU_MEMORY_CALIBRATED = 'CORNERSTONE_GPU_MEMORY_CALIBRATED',
+
+  /**
+   * Triggers on the eventTarget when new WebGL contexts and large GPU
+   * allocations start to wait, and again when the wait ends, in every open
+   * tab of the site. See `WebGLAvailabilityChangedEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
+   */
+  WEBGL_AVAILABILITY_CHANGED = 'CORNERSTONE_WEBGL_AVAILABILITY_CHANGED',
 
   /**
    * Triggers on the eventTarget when a GenericViewport render path throws
