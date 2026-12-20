@@ -11,9 +11,11 @@
  * - the zip of a submission: the scenes' pictures alone.
  *
  * None holds the run's ID, the page's address, a clock time or the text of
- * an error. Each picture in either zip is one of the scenes' by its exact
- * name, and a whole PNG of the check's size with only its pixels and how
- * to show them (`shared/pictureFiles.ts`): no text, EXIF or other chunk.
+ * an error. Each picture in either zip is one the report says its scene
+ * drew, by its exact name, and a whole PNG of the check's size with only its
+ * header, pixels, end and sRGB (`shared/pictureFiles.ts`): no text, EXIF or
+ * other chunk. Each zip counts once each picture the report names that it
+ * does not hold.
  */
 import type { DeviceSummary } from '../renderingCheck/deviceInfo';
 import { loadResult } from '../renderingCheck/protocol';
@@ -31,14 +33,13 @@ import {
   PAGE_LABEL,
   REPORT_KIND,
   REPORT_VERSION,
-  SCENE_PREFIX,
   catalogOf,
   cleanReport,
   reportFacts,
   sceneCatalogOf,
 } from './shared/reportFormat';
 import type { DebugReport, ReportResult } from './shared/reportFormat';
-import { pictureNamesOf, strippedPng } from './shared/pictureFiles';
+import { drawnPictureNamesOf, strippedPng } from './shared/pictureFiles';
 import { sceneRecordOf } from './sceneRecord';
 import type { RunRecord } from './types';
 
@@ -165,44 +166,20 @@ function deviceOf(report: DebugReport): DeviceSummary {
   };
 }
 
-/** The verdicts of a pane's picture check that a drawn picture goes with. */
-const DRAWN = ['match', 'weak', 'mismatch', 'blank', 'flat'];
-
-/**
- * The pictures a scene drew, as its result in the report says: a drawn and
- * an expected picture of each pane checked against its expected picture,
- * and of the pane's oblique plane. None for a scene that failed before it
- * drew, or that the report does not say.
- */
-function picturesDrawnOf(result: ReportResult | undefined): number {
-  return (result?.rows ?? [])
-    .filter((row) => row.name.startsWith('Pane '))
-    .reduce((sum, row) => {
-      const [plane, oblique] = String(row.value).split('; oblique ');
-      const drawn = (words?: string) =>
-        !!words && DRAWN.includes(words.split(' ')[0]);
-
-      return sum + (drawn(plane) ? 2 : 0) + (drawn(oblique) ? 2 : 0);
-    }, 0);
-}
-
 /**
  * The rendering check's report of some scenes of a run: the version and day
  * the run tested, and each scene's result rebuilt from the properties the
  * device check keeps (`sceneRecordOf`). Only the day of the save is today's.
- * With it, `lost`: the pictures of the scenes whose result this browser no
- * longer has, which the report says they drew.
  */
 function scenesReport(
   record: RunRecord,
   report: DebugReport,
   scenes: string[]
-): { report: Report; lost: number } {
+): Report {
   // The comparison of reports reads a day; a day in UTC says no time zone.
   const today = new Date().toISOString().slice(0, 10);
-  let lost = 0;
 
-  const kept: Report = {
+  return {
     kind: 'cornerstone-rendering-check',
     schema: 2,
     checkVersion: CHECK_VERSION,
@@ -223,49 +200,43 @@ function scenesReport(
           record.cornerstone
         );
 
-        if (!result) {
-          lost += picturesDrawnOf(report.results[`${SCENE_PREFIX}${spec.id}`]);
-        }
-
         return result
           ? { ...result, runId: RUN_LABEL }
           : { scenarioId: spec.id, title: spec.title, status: 'not run' };
       }
     ),
   };
-
-  return { report: kept, lost };
 }
 
 /**
- * What a zip of these scenes keeps of a picture: one of theirs by its exact
- * name, a whole PNG stripped of every chunk but its pixels and colour.
+ * What a zip of these scenes keeps of a picture: one the report says they
+ * drew (`drawnPictureNamesOf`), by its exact name, a whole PNG stripped of
+ * every chunk but its header, pixels, end and sRGB.
  */
-function picturesOf(scenes: string[]): CleanPicture {
-  const names = pictureNamesOf(SCENES, scenes);
-
+function picturesOf(names: Set<string>): CleanPicture {
   return (path, bytes) => (names.has(path) ? strippedPng(bytes) : undefined);
 }
 
 /**
  * The zip that Download images saves, of the scenes given, with the count of
- * the pictures this browser no longer has: of the scenes whose result it
- * has, and of those whose result it lost.
+ * the pictures the report says they drew that it does not hold, each once:
+ * gone from this browser, never kept (a result stored without its
+ * pictures), of a scene whose result it lost, or not decoding whole.
  */
 export async function picturesDownload(
   record: RunRecord,
   report: DebugReport,
   scenes: string[]
 ) {
-  const { report: kept, lost } = scenesReport(record, report, scenes);
-  const zip = await reportZip(kept, {
+  const names = drawnPictureNamesOf(SCENES, report.results, scenes);
+  const zip = await reportZip(scenesReport(record, report, scenes), {
     pictureRunId: record.runId,
     modified: FIXED_ZIP_DATE,
     name: DOWNLOAD_NAME,
-    clean: picturesOf(scenes),
+    clean: picturesOf(names),
   });
 
-  return { ...zip, missing: zip.missing + lost };
+  return { ...zip, missing: names.size - zip.pictures };
 }
 
 /** A zip of pictures, with the count of its files and of those missing. */
@@ -273,20 +244,19 @@ export type PictureZip = { blob: Blob; files: number; missing: number };
 
 /**
  * The zip of a submission: the PNG pictures of the scenes given, alone,
- * with the count of the pictures this browser no longer has or that do not
- * decode whole: those their results name, and those of scenes whose result
- * it lost, which the report says they drew.
+ * with the count of the pictures the report says they drew that it does
+ * not hold, each once, as Download images counts them.
  */
 export async function submissionPictures(
   record: RunRecord,
   report: DebugReport,
   scenes: string[]
 ): Promise<PictureZip> {
-  const { report: kept, lost } = scenesReport(record, report, scenes);
-  const { files, missing } = await pictureFiles(
-    kept,
+  const names = drawnPictureNamesOf(SCENES, report.results, scenes);
+  const { files } = await pictureFiles(
+    scenesReport(record, report, scenes),
     record.runId,
-    picturesOf(scenes)
+    picturesOf(names)
   );
 
   return {
@@ -295,6 +265,6 @@ export async function submissionPictures(
       FIXED_ZIP_DATE
     ),
     files: files.size,
-    missing: missing + lost,
+    missing: names.size - files.size,
   };
 }

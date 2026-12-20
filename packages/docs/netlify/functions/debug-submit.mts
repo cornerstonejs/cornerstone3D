@@ -9,11 +9,12 @@
  * - the Markdown of that report, which it builds itself, with the submission
  *   ID: no Markdown of the page is kept;
  * - the pictures of the rendering check's scenes: each file of the page's
- *   zip must be a picture of a scene of the set the page names, by its exact
- *   name, and a whole PNG of the check's size in full colour or grey, whose
- *   pixels it decodes within fixed bounds, as the page does, and encodes
- *   again, so the stored zip holds the pixels and how to show them and
- *   nothing else;
+ *   zip must be a picture the report says a scene of the set the page names
+ *   drew, by its exact name, all of them unless the set says some were
+ *   missing, and a whole PNG of the check's size in full colour or grey,
+ *   whose pixels it decodes within fixed bounds, as the page does, and
+ *   encodes again, so the stored zip holds the pixels and that they are sRGB
+ *   and nothing else;
  * - a device name the person may type, checked against the page's rules
  *   again (packages/core/examples/debug/shared/deviceName.ts).
  *
@@ -37,7 +38,7 @@ import {
 import {
   MAX_PICTURES,
   MAX_PICTURE_BYTES,
-  pictureNamesOf,
+  drawnPictureNamesOf,
   reencodedPng,
 } from '../../../core/examples/debug/shared/pictureFiles.ts';
 import type { Zlib } from '../../../core/examples/debug/shared/pictureFiles.ts';
@@ -360,9 +361,11 @@ export default async function debugSubmit(
     return refuse(400, 'pictures do not match their set');
   }
 
-  // The names of the pictures the set may hold, exactly.
-  const pictureNames = pictureNamesOf(
+  // The names of the pictures the set may hold, exactly: those the report
+  // says its scenes drew.
+  const pictureNames = drawnPictureNamesOf(
     SCENES,
+    report.results,
     scenesOfSet(report, pictureSet as PictureSet)
   );
   const sendsPictures = pictureNames.size > 0;
@@ -392,6 +395,14 @@ export default async function debugSubmit(
 
     if (!kept.length) {
       return refuse(400, 'no picture the server takes');
+    }
+
+    // Every picture the scenes drew, unless the set says some were missing.
+    if (
+      (kept.length === pictureNames.size) ===
+      (pictureSet as string).endsWith(':partial')
+    ) {
+      return refuse(400, 'pictures do not match their set');
     }
 
     pictures = await (await writeZip(kept, FIXED_ZIP_DATE)).arrayBuffer();

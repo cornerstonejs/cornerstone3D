@@ -1,8 +1,8 @@
 /**
  * The pictures a run of the device check may save or send: the exact names
  * of its scenes' pictures, and each picture checked whole as a PNG, its
- * pixels decoded within fixed bounds, and rebuilt with only its pixels and
- * the chunks that say how to show them.
+ * pixels decoded within fixed bounds, and rebuilt with only its header, its
+ * pixels, its end and that it is sRGB, nothing else.
  *
  * Both decode a picture the same way (`decodedPng`, with this file's own
  * zlib inflate): the page keeps in both its zips, Download images and a
@@ -21,7 +21,7 @@
 /** The scenes as the report's catalog names them, in the check's order. */
 export type PictureScenes = ReadonlyArray<{
   id: string;
-  panes: ReadonlyArray<{ id: string }>;
+  panes: ReadonlyArray<{ id: string; label?: string }>;
   /** The pane the scene turns to oblique planes: it has two pictures more. */
   reformatPane?: string;
 }>;
@@ -58,6 +58,69 @@ export function pictureNamesOf(
       for (const plane of planes) {
         for (const kind of ['drawn', 'expected']) {
           names.add(`${folder}/${pane.id}${plane}-${kind}.png`);
+        }
+      }
+    }
+  });
+
+  return names;
+}
+
+/** The verdicts of a pane's picture check that a drawn picture goes with. */
+const DRAWN = ['match', 'weak', 'mismatch', 'blank', 'flat'];
+
+/**
+ * The names of the pictures these scenes drew, as their results in the
+ * report say: a drawn and an expected picture of each pane whose check has
+ * the verdict of a drawn picture (its `Pane <label>` row), and of the pane
+ * the scene turns to an oblique plane when its oblique check has one. None
+ * of a scene that failed before it drew, or whose result names no pane. A
+ * zip of these scenes holds these pictures and no other, and counts each
+ * of them it lacks once.
+ */
+export function drawnPictureNamesOf(
+  scenes: PictureScenes,
+  results: Readonly<
+    Record<
+      string,
+      { rows?: ReadonlyArray<{ name: string; value?: unknown }> } | undefined
+    >
+  >,
+  sceneIds: readonly string[]
+): Set<string> {
+  const names = new Set<string>();
+  const drew = (words: string | undefined) =>
+    !!words && DRAWN.includes(words.split(' ')[0]);
+
+  scenes.forEach((scene, index) => {
+    if (!sceneIds.includes(scene.id)) {
+      return;
+    }
+
+    const folder = `pictures/${index + 1}-${scene.id}`;
+    const rows =
+      (Object.hasOwn(results, `cs.scenario.${scene.id}`)
+        ? results[`cs.scenario.${scene.id}`]?.rows
+        : undefined) ?? [];
+
+    for (const pane of scene.panes) {
+      const value = rows.find(
+        (row) => row.name === `Pane ${pane.label}`
+      )?.value;
+
+      if (typeof value !== 'string') {
+        continue;
+      }
+
+      const [plane, oblique] = value.split('; oblique ');
+
+      for (const [kind, words] of [
+        ['', plane],
+        ['-oblique', pane.id === scene.reformatPane ? oblique : undefined],
+      ] as const) {
+        if (drew(words)) {
+          names.add(`${folder}/${pane.id}${kind}-drawn.png`);
+          names.add(`${folder}/${pane.id}${kind}-expected.png`);
         }
       }
     }
@@ -107,13 +170,14 @@ const CHANNELS: Readonly<Record<number, number>> = {
   6: 4, // RGBA
 };
 /**
- * The chunks a picture keeps besides its pixels, in the order it writes
- * them: how to show the pixels, of fixed sizes and no text. A palette a
- * full-colour picture suggests is left out, as are an ICC profile, EXIF,
- * text and times; a transparency key, of a colour a pixel need not have,
- * refuses the picture.
+ * The one chunk a picture keeps besides its header, pixels and end: that
+ * its pixels are sRGB, with one of the four rendering intents, as a browser
+ * writes it. Every other ancillary chunk is left out, whatever it holds:
+ * chromaticities and gamma (any bytes of their sizes), a palette a
+ * full-colour picture suggests, an ICC profile, EXIF, text and times. A
+ * transparency key, of a colour a pixel need not have, refuses the picture.
  */
-const COLOUR_CHUNKS = ['cHRM', 'gAMA', 'sRGB'] as const;
+const COLOUR_CHUNKS = ['sRGB'] as const;
 /** The most chunks a picture may have: a browser writes a handful. */
 const MAX_CHUNKS = 2000;
 
@@ -139,26 +203,19 @@ const u32 = (data: Uint8Array, at: number) =>
 const typeOf = (data: Uint8Array, at: number) =>
   String.fromCharCode(data[at], data[at + 1], data[at + 2], data[at + 3]);
 
-/** True for a chunk's data of the size its type has. */
+/** True for an sRGB chunk of one byte, a rendering intent from 0 to 3. */
 function isColourChunk(type: ColourChunk, data: Uint8Array): boolean {
-  switch (type) {
-    case 'cHRM':
-      return data.length === 32;
-    case 'gAMA':
-      return data.length === 4 && u32(data, 0) > 0;
-    case 'sRGB':
-      return data.length === 1 && data[0] <= 3;
-  }
+  return type === 'sRGB' && data.length === 1 && data[0] <= 3;
 }
 
 /**
  * A PNG checked whole, or undefined: the signature, every chunk's length and
  * CRC, a header of at most `MAX_PICTURE_EDGE` pixels a side at 8 bits a
- * channel, in full colour or grey with no interlace, the colour chunks
- * before the pixels, one run of IDAT chunks, and the end chunk last with
- * nothing after it. A chunk a decoder needs and this does not know
+ * channel, in full colour or grey with no interlace, an sRGB chunk at most
+ * once before the pixels, one run of IDAT chunks, and the end chunk last
+ * with nothing after it. A chunk a decoder needs and this does not know
  * (critical), a palette for its pixels or a transparency key refuses the
- * picture; a palette it only suggests and other chunks are left out.
+ * picture; a palette it only suggests and every other chunk are left out.
  */
 function pngOf(bytes: Uint8Array): Png | undefined {
   if (

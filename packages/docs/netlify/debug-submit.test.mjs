@@ -33,6 +33,7 @@ import {
 } from '../../core/examples/debug/shared/deviceName.ts';
 import {
   MAX_PICTURES,
+  drawnPictureNamesOf,
   inflateExact,
   pictureNamesOf,
   reencodedPng,
@@ -192,6 +193,12 @@ const DETAILED = {
     rows: [
       { name: 'Status', ok: true, value: 'rendered' },
       { name: 'Pane CT axial', ok: true, value: 'match 0.989' },
+      {
+        name: 'Pane CT sagittal',
+        ok: true,
+        value: 'match 0.99; oblique weak 0.91',
+      },
+      { name: 'Pane CT coronal', ok: true, value: 'match 0.98' },
     ],
   },
   'cs.scenario.thinCtMpr': {
@@ -1080,13 +1087,44 @@ function zipOf(entries, { comment = '', time = 0x6b52, day = 0x5b8c } = {}) {
   );
 }
 
-/** The pictures of the page's zip: a scene that ran, a WebKit picture. */
+/**
+ * The pictures of the page's zip: every picture the scene that ran drew, as
+ * its Pane rows say, one of them as WebKit writes it.
+ */
 const KEPT = [
   { name: DRAWN, data: PNG },
   { name: EXPECTED, data: WEBKIT_PNG },
+  ...['wb_ct_sagittal', 'wb_ct_sagittal-oblique', 'wb_ct_coronal'].flatMap(
+    (pane) =>
+      ['drawn', 'expected'].map((kind) => ({
+        name: `pictures/10-wholeBodyCtMpr/${pane}-${kind}.png`,
+        data: PNG,
+      }))
+  ),
 ];
 /** The page's zip. */
 const ZIP = zipOf(KEPT);
+
+/**
+ * The report with a scene that failed, with the two pictures of the pane it
+ * drew: the scenes that did not pass hold pictures. A device limit draws
+ * none: its tab stopped before it saved any.
+ */
+const PET = SCENES.find((scene) => scene.id === 'wholeBodyPetMpr');
+const FAILED_SCENE_REPORT = withResult('cs.scenario.wholeBodyPetMpr', {
+  status: 'failed',
+  ms: 3000,
+  summary: 'failed',
+  rows: [
+    { name: 'Status', ok: false, value: 'failed' },
+    { name: `Pane ${PET.panes[0].label}`, ok: false, value: 'mismatch 0.2' },
+  ],
+  warnings: [`Scenario "${PET.title}": failed`],
+});
+const NOT_PASSED = ['drawn', 'expected'].map((kind) => ({
+  name: `pictures/11-wholeBodyPetMpr/${PET.panes[0].id}-${kind}.png`,
+  data: PNG,
+}));
 /**
  * Files a zip of the page never holds, each refused: not a picture of a
  * scene of the set, packed, or not a whole PNG of the check.
@@ -1114,6 +1152,13 @@ const NOT_TAKEN_FILES = [
     'an oblique picture of a pane the scene does not turn',
     {
       name: 'pictures/10-wholeBodyCtMpr/wb_ct_axial-oblique-drawn.png',
+      data: PNG,
+    },
+  ],
+  [
+    'a picture of a scene that ran but drew none',
+    {
+      name: 'pictures/11-wholeBodyPetMpr/wb_pt_axial-drawn.png',
       data: PNG,
     },
   ],
@@ -3495,10 +3540,14 @@ describe('the pictures of a submission, one by one', () => {
           width: 7,
           height: 3,
           colourType: 2,
-          before: [chunk('gAMA', Buffer.from([0, 0, 0xb1, 0x8f])), ...markers],
+          before: [
+            chunk('gAMA', Buffer.from([0, 0, 0xb1, 0x8f])),
+            chunk('cHRM', Buffer.alloc(32, 1)),
+            ...markers,
+          ],
           after: markers,
         }),
-        ['gAMA'],
+        [],
       ],
       [
         'a full-colour picture that suggests a palette',
@@ -3559,6 +3608,188 @@ describe('the pictures of a submission, one by one', () => {
         assert.ok(!Buffer.from(kept).includes(WEBKIT_EXIF), `${what}: ${how}`);
       }
     }
+  });
+
+  test('keeps no ancillary chunk but a valid sRGB, whatever it holds or where it is (seeded)', () => {
+    // Pictures with ancillary chunks of every kind, size, content and place,
+    // each with a marker: whatever both encoders keep holds no marker, the
+    // same pixels, and only IHDR, IDAT, IEND and sRGB with a valid intent.
+    let state = 1_500_000;
+    const random = () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 2 ** 32;
+    };
+    const pick = (list) => list[Math.floor(random() * list.length)];
+    const TYPES = [
+      'gAMA',
+      'cHRM',
+      'sRGB',
+      'iCCP',
+      'tEXt',
+      'iTXt',
+      'zTXt',
+      'eXIf',
+      'pHYs',
+      'sBIT',
+      'bKGD',
+      'hIST',
+      'sPLT',
+      'tIME',
+      'prVt',
+      'zzZz',
+      'cICP',
+      'mDCv',
+      'cLLi',
+    ];
+    let kept = 0;
+    let refused = 0;
+
+    for (let n = 0; n < 1500; n++) {
+      const marker = Buffer.from(`FUZZ-${n}-MARKER`);
+      const ancillary = () => {
+        const type = pick(TYPES);
+        const size = pick([0, 1, 4, 32, 100]);
+        const data =
+          type === 'sRGB' && random() < 0.5
+            ? Buffer.from([Math.floor(random() * 6)])
+            : Buffer.concat([
+                marker,
+                Buffer.alloc(Math.max(0, size - marker.length), 0x41),
+              ]).subarray(
+                0,
+                Math.max(size, random() < 0.5 ? marker.length : 0)
+              );
+
+        return { type, data, bytes: chunk(type, data) };
+      };
+      const before = Array.from(
+        { length: Math.floor(random() * 4) },
+        ancillary
+      );
+      const after = Array.from({ length: Math.floor(random() * 3) }, ancillary);
+      const sent = png({
+        width: 1 + Math.floor(random() * 9),
+        height: 1 + Math.floor(random() * 5),
+        colourType: pick([0, 2, 4, 6]),
+        before: before.map((entry) => entry.bytes),
+        after: after.map((entry) => entry.bytes),
+      });
+      // What a picture may keep: one sRGB of a valid intent, before its
+      // pixels; another sRGB, or one after them, refuses it.
+      const srgbs = [...before, ...after].filter(
+        (entry) => entry.type === 'sRGB'
+      );
+      const valid =
+        srgbs.length <= 1 &&
+        srgbs.every(
+          (entry) =>
+            before.includes(entry) &&
+            entry.data.length === 1 &&
+            entry.data[0] <= 3
+        );
+
+      for (const [how, result] of [
+        ['stripped', strippedPng(new Uint8Array(sent))],
+        ['encoded again', reencodedPng(new Uint8Array(sent), ZLIB)],
+      ]) {
+        if (!result) {
+          refused++;
+          assert.ok(!valid, `case ${n} (${how}) refused a picture it may keep`);
+          continue;
+        }
+
+        kept++;
+
+        const read = decoded(result);
+
+        assert.ok(valid, `case ${n} (${how}) kept a picture it refuses`);
+        assert.deepEqual(
+          read.chunks,
+          ['IHDR', ...(srgbs.length ? ['sRGB'] : []), 'IDAT', 'IEND'],
+          `case ${n} (${how})`
+        );
+        assert.ok(
+          read.pixels.equals(decoded(sent).pixels),
+          `case ${n} (${how})`
+        );
+        assert.ok(
+          !Buffer.from(result).includes(marker),
+          `case ${n} (${how}) kept a marker`
+        );
+      }
+    }
+
+    assert.ok(kept > 1000 && refused > 100, `${kept} kept, ${refused} refused`);
+  });
+
+  test('names the pictures a scene drew, as its Pane rows say, each once', () => {
+    const scene = SCENES.find((entry) => entry.id === 'wholeBodyCtMpr');
+    const folder = `pictures/${SCENES.indexOf(scene) + 1}-wholeBodyCtMpr`;
+    const rows = (axial, sagittal) => ({
+      'cs.scenario.wholeBodyCtMpr': {
+        rows: [
+          { name: 'Status', value: 'failed' },
+          { name: 'Pane CT axial', value: axial },
+          { name: 'Pane CT sagittal', value: sagittal },
+        ],
+      },
+    });
+
+    assert.deepEqual(
+      [
+        ...drawnPictureNamesOf(
+          SCENES,
+          rows('match 0.99', 'blank; oblique flat'),
+          ['wholeBodyCtMpr']
+        ),
+      ].sort(),
+      [
+        `${folder}/wb_ct_axial-drawn.png`,
+        `${folder}/wb_ct_axial-expected.png`,
+        `${folder}/wb_ct_sagittal-drawn.png`,
+        `${folder}/wb_ct_sagittal-expected.png`,
+        `${folder}/wb_ct_sagittal-oblique-drawn.png`,
+        `${folder}/wb_ct_sagittal-oblique-expected.png`,
+      ].sort()
+    );
+    // A pane with no canvas, no check or words left out drew nothing; a scene
+    // that failed before it drew, or another scene, has no picture.
+    assert.equal(
+      drawnPictureNamesOf(
+        SCENES,
+        rows('noCanvas', 'no check; oblique noCanvas'),
+        ['wholeBodyCtMpr']
+      ).size,
+      0
+    );
+    assert.equal(
+      drawnPictureNamesOf(SCENES, rows('(left out)', '(left out)'), [
+        'wholeBodyCtMpr',
+      ]).size,
+      0
+    );
+    assert.equal(
+      drawnPictureNamesOf(
+        SCENES,
+        { 'cs.scenario.wholeBodyCtMpr': { rows: [] } },
+        ['wholeBodyCtMpr']
+      ).size,
+      0
+    );
+    assert.equal(
+      drawnPictureNamesOf(SCENES, rows('match', 'match'), ['wholeBodyPetMpr'])
+        .size,
+      0
+    );
+    // An oblique of a pane the scene does not turn is no picture.
+    assert.equal(
+      drawnPictureNamesOf(SCENES, rows('match; oblique match', 'no check'), [
+        'wholeBodyCtMpr',
+      ]).size,
+      2
+    );
   });
 
   test("refuses what is not a whole PNG of the check's size", () => {
@@ -4056,23 +4287,24 @@ describe('a submission', () => {
   });
 
   test('takes the sets of the pictures the page could send', async () => {
-    const notPassed = {
-      name: 'pictures/8-thinCtMpr/thin_sagittal-oblique-drawn.png',
-      data: PNG,
-    };
+    const failed = FAILED_SCENE_REPORT;
+    const notPassed = NOT_PASSED;
 
-    for (const [set, pictures, words] of [
+    for (const [set, pictures, words, report] of [
       ['all:partial', zipOf(KEPT.slice(0, 1)), PICTURE_SETS['all:partial']],
-      ['not-passed', zipOf([notPassed]), PICTURE_SETS['not-passed']],
+      ['not-passed', zipOf(notPassed), PICTURE_SETS['not-passed'], failed],
       [
         'not-passed:partial',
-        zipOf([notPassed]),
+        zipOf(notPassed.slice(0, 1)),
         PICTURE_SETS['not-passed:partial'],
+        failed,
       ],
       ['none:unavailable', undefined, PICTURE_SETS['none:unavailable']],
       ['none:zip-failed', undefined, PICTURE_SETS['none:zip-failed']],
     ]) {
-      const id = await stored(post(form({ pictures, pictureSet: set })));
+      const id = await stored(
+        post(form({ pictures, pictureSet: set, ...(report ? { report } : {}) }))
+      );
       const { data } = await store.getWithMetadata(`${id}/report.json`, {
         type: 'json',
       });
@@ -4434,7 +4666,18 @@ describe('a refused request', () => {
     ...NOT_TAKEN_FILES.map(([what, file]) => [
       `pictures with ${what}`,
       400,
-      () => post(form({ pictures: zipOf([...KEPT, file]) })),
+      // In the place of a kept picture: of its name, else the last.
+      () =>
+        post(
+          form({
+            pictures: zipOf([
+              ...(KEPT.some((entry) => entry.name === file.name)
+                ? KEPT.filter((entry) => entry.name !== file.name)
+                : KEPT.slice(0, -1)),
+              file,
+            ]),
+          })
+        ),
       'a picture the server does not take',
     ]),
     [
@@ -4443,17 +4686,24 @@ describe('a refused request', () => {
       () =>
         post(
           form({
+            report: FAILED_SCENE_REPORT,
             pictureSet: 'not-passed',
-            pictures: zipOf([
-              {
-                name: 'pictures/8-thinCtMpr/thin_axial-drawn.png',
-                data: PNG,
-              },
-              { name: DRAWN, data: PNG },
-            ]),
+            pictures: zipOf([NOT_PASSED[0], { name: DRAWN, data: PNG }]),
           })
         ),
       'a picture the server does not take',
+    ],
+    [
+      'every picture the scenes drew, sent as some missing',
+      400,
+      () => post(form({ pictureSet: 'all:partial' })),
+      'pictures do not match their set',
+    ],
+    [
+      'some pictures the scenes drew, sent as all of them',
+      400,
+      () => post(form({ pictures: zipOf(KEPT.slice(1)) })),
+      'pictures do not match their set',
     ],
     [
       'pictures with a set that this browser had none',

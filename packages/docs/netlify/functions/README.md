@@ -56,25 +56,30 @@ store `debug-submissions`:
   which the function rebuilds from the page's zip
   (`packages/core/examples/debug/shared/pictureFiles.ts`). The page's zip
   must be in the form the page writes, read within bounds: no more files
-  than the set has pictures, each stored and named exactly as a drawn or
-  expected picture of a pane of a scene of the set (and of the pane the
-  scene turns to an oblique plane), with no comment, gap or second name.
-  Each picture must be a whole PNG of at most 200 pixels a side, 8 bits a
-  channel and 1.5 MB, in full colour or grey with no palette or
-  transparency key; the function decodes its pixels within those bounds,
-  with the decoder the page uses (`inflateExact`), as one zlib stream with
-  nothing after it, and encodes them again, keeping only the chunks that
-  say how to show them (sRGB, gamma, chromaticities): no text, EXIF, ICC
-  profile or time. Any other file refuses the submission. Each picture is
-  dated 1980-01-01. The page keeps in both its zips only the pictures that
-  decode whole, and counts the others, with the pictures of a scene whose
-  result the browser lost, as missing. It sends the pictures of every
-  scene that ran, or, when they do not fit in 4 MB, only those of the
-  scenes that did not pass; `received.pictures` says which, and whether
-  some pictures were missing in the browser. When no picture is left to
-  send, the page sends none and says why: too large, none in the browser,
-  no scene ran, or the zip could not be built. A zip with no picture is
-  refused.
+  than the set has pictures, each stored and named exactly as a picture
+  the report says a scene of the set drew (the drawn and expected picture
+  of each pane whose `Pane <label>` row has the verdict of a drawn picture,
+  and of the oblique plane of the pane the scene turns), with no comment,
+  gap or second name; all of them, unless the set says some were missing,
+  and then not all. Each picture must be a whole PNG of at most 200 pixels
+  a side, 8 bits a channel and 1.5 MB, in full colour or grey with no
+  palette or transparency key; the function decodes its pixels within
+  those bounds, with the decoder the page uses (`inflateExact`), as one
+  zlib stream with nothing after it, and encodes them again with its
+  header, its pixels, its end and, when it had one, an sRGB chunk of one
+  of the four rendering intents: no gamma, chromaticities, text, EXIF, ICC
+  profile, time or other chunk. Any other file refuses the submission.
+  Each picture is dated 1980-01-01. The page keeps in both its zips only
+  the pictures the report says the scenes drew that decode whole, rebuilt
+  the same way, and counts each other picture the report names once as
+  missing: gone from the browser, stored without its pictures, of a scene
+  whose result the browser lost, or not decoding whole. It sends the
+  pictures of every scene that ran, or, when they do not fit in 4 MB, only
+  those of the scenes that did not pass; `received.pictures` says which,
+  and whether some pictures were missing in the browser. When no picture
+  is left to send, the page sends none and says why: too large, none in
+  the browser, no scene ran, or the zip could not be built. A zip with no
+  picture is refused.
 
 The function stores no IP address, request header, cookie or location: it
 does not read them. Its log lines give fixed reasons only, never a value of a

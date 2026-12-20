@@ -36,7 +36,7 @@ export type SubmitOutcome =
 /**
  * The pictures that fit in `room` bytes, and which they are: of every scene
  * that ran, or of those that did not pass, with `:partial` when some that
- * their results name are missing. A zip of no picture is not sent: of
+ * the report says they drew are missing. A zip of no picture is not sent: of
  * every scene, the set says this browser had none; of those that did not
  * pass, that the pictures of all were too large.
  */
