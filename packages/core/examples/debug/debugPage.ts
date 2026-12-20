@@ -29,18 +29,15 @@ import { picturesDownload, reportOf, submissionPictures } from './report';
 import { newRecord } from './runRecord';
 import {
   EARLIER_SHOWN,
-  adoptSubmission,
-  claimRun,
   dismissEarlierId,
   earlierIds,
   earlierKeyChanged,
   isEarlierKey,
-  isRunKey,
   letRunGo,
   openRun,
-  runEnded,
   saveRun,
   saveState,
+  startRun,
 } from './runStore';
 import { checkDeviceName, DEVICE_NAME_REFUSED } from './shared/deviceName';
 import { FRESH_RUN, reportMarkdown } from './shared/reportFormat';
@@ -429,17 +426,12 @@ function budgetOf(record: RunRecord): number {
   );
 }
 
-/**
- * Runs every check that has no result yet, in order, within the budget.
- * Stops, writing nothing more, once the page no longer has this run
- * (`isCurrent`). True when the run ended.
- */
+/** Runs every check that has no result yet, in order, within the budget. */
 async function runChecks(
   record: RunRecord,
   view: View,
-  keeper: ScreenKeeper,
-  isCurrent: () => boolean
-): Promise<boolean> {
+  keeper: ScreenKeeper
+): Promise<void> {
   const budget = budgetOf(record);
   const showBanner = (current?: Check) => {
     view.now.textContent = [
@@ -475,10 +467,6 @@ async function runChecks(
     } else {
       await waitUntilVisible(view);
 
-      if (!isCurrent()) {
-        return false;
-      }
-
       const left = budget - record.spentMs;
 
       if (!check.always && check.estimateMs > left) {
@@ -497,11 +485,6 @@ async function runChecks(
       saveRun(record);
       showBanner(check);
       result = await runOne(check, record, view);
-
-      if (!isCurrent()) {
-        return false;
-      }
-
       delete record.current;
       record.spentMs += result.ms;
     }
@@ -520,8 +503,6 @@ async function runChecks(
   record.errors = pageErrors();
   saveRun(record);
   await keeper.stop();
-
-  return true;
 }
 
 /**
@@ -994,9 +975,7 @@ export async function runDebugPage(): Promise<void> {
       resumeNote.hidden = true;
     }
 
-    // The run of this call alone: once the page has another, it stops.
     const run = record;
-    const isCurrent = () => record === run;
 
     setScenarioRunId(run.runId);
     // The run's own mode, not the address's: a reload goes on as it began.
@@ -1012,23 +991,12 @@ export async function runDebugPage(): Promise<void> {
     const screenKept = keeper.start(inTap);
 
     if (starting) {
-      // Held before its record is first written: no other tab finds it
-      // unheld and takes it up.
-      await claimRun(run.runId);
-
-      if (!isCurrent()) {
-        return;
-      }
+      startRun(run);
     }
 
     saveRun(run);
     startPageMemoryMeasurement();
     await screenKept;
-
-    if (!isCurrent()) {
-      return;
-    }
-
     keepWakeLock(run, keeper);
 
     // Idle callbacks before the first check, outside every timed one; a
@@ -1036,33 +1004,16 @@ export async function runDebugPage(): Promise<void> {
     if (!run.frameRate && !run.reloads) {
       now.textContent = 'Starting...';
 
-      const band = await sampleFrameBand();
-
-      if (!isCurrent()) {
-        return;
-      }
-
-      run.frameRate = { start: band };
+      run.frameRate = { start: await sampleFrameBand() };
       saveRun(run);
     }
 
-    if (!(await runChecks(run, view, keeper, isCurrent))) {
-      return;
-    }
+    await runChecks(run, view, keeper);
 
     if (run.frameRate && !run.reloads) {
-      const band = await sampleFrameBand();
-
-      if (!isCurrent()) {
-        return;
-      }
-
-      run.frameRate.end = band;
+      run.frameRate.end = await sampleFrameBand();
       saveRun(run);
     }
-
-    // The run ended: from now on this page shows it, as other tabs may.
-    runEnded(run.runId);
 
     const allPassed = showReport(run, view);
     document.body.dataset.debugCheck = 'done';
@@ -1120,12 +1071,6 @@ export async function runDebugPage(): Promise<void> {
     const run = record;
 
     if (!run?.finishedAt || run.submission) {
-      return;
-    }
-
-    // Another tab sent this run: its ID is shown, the run not sent again.
-    if (adoptSubmission(run)) {
-      showSubmission(view, run);
       return;
     }
 
@@ -1276,19 +1221,11 @@ export async function runDebugPage(): Promise<void> {
   }
 
   // What a page of an earlier version in another tab changes: its earlier
-  // IDs and dismissals, and a submission of this run.
+  // IDs and dismissals.
   addEventListener('storage', (event) => {
     if (isEarlierKey(event.key)) {
       earlierKeyChanged(event.key);
       showEarlierIds();
-    }
-
-    if (
-      record?.finishedAt &&
-      isRunKey(event.key, record.runId) &&
-      adoptSubmission(record)
-    ) {
-      showSubmission(view, record);
     }
   });
 
@@ -1307,17 +1244,16 @@ export async function runDebugPage(): Promise<void> {
 
   if (settled.older) {
     intro.prepend(olderNote);
+  } else if (settled.tabRunGone) {
+    // Said before the page shows another run, or none.
+    banner.before(
+      element('p', {
+        className: 'dbg-resume',
+        id: 'dbg-tab-run-gone',
+        textContent: `The run this tab had is no longer kept in this browser.${record ? ' Below is the latest run kept here.' : ''}`,
+      })
+    );
   }
-
-  // The other runs no tab holds go in the background: the IDs they kept
-  // show once kept.
-  void settled.swept.then((older) => {
-    showEarlierIds();
-
-    if (older && !settled.older) {
-      intro.prepend(olderNote);
-    }
-  });
 
   render(record);
   document.body.dataset.debugCheck = 'idle';
