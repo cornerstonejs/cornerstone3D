@@ -19,6 +19,10 @@
  * (`takeTurn`), in any tab, so one attempt of a run is live at a time: only
  * it writes progress and stores a result. A list starts a test, or lets a
  * run go, only while no test of the run is live (`testIsLive`).
+ *
+ * A page that opens a test writes the test's mark first, as opening
+ * (`markOpening`), and the test takes that mark up when it starts: a test
+ * counts as live from the moment it is opened, before its tab has loaded.
  */
 import type { DeviceInfo } from './deviceInfo';
 import type { ScenarioResult, UserAnswer } from './types';
@@ -323,6 +327,46 @@ export const isFresh = (mark: ActiveScenario) =>
   typeof mark.heartbeatAt === 'number' &&
   Math.abs(Date.now() - mark.heartbeatAt) < FRESH_MS;
 
+/** The stage of the mark of a test that a page opened, until the test starts. */
+const OPENING = 'opening';
+/** How long an opened test may take to start: a slow connection loads its page. */
+const OPENING_MS = 60000;
+
+/** Whether a mark is of a test that a page opened and that has not started. */
+export const isOpening = (mark: ActiveScenario) =>
+  mark.stage === `${attemptOf(mark)}:${OPENING}`;
+
+/** Whether an opened test may still start: it was opened in the last minute. */
+export const opensNow = (mark: ActiveScenario) =>
+  isOpening(mark) &&
+  typeof mark.heartbeatAt === 'number' &&
+  Math.abs(Date.now() - mark.heartbeatAt) < OPENING_MS;
+
+/** Whether the test of a mark may run now: opened, or marked in the last seconds. */
+export const mayRun = (mark: ActiveScenario) => opensNow(mark) || isFresh(mark);
+
+/**
+ * Marks an attempt of a scene as opened, before the page opens its tab: the
+ * test takes the mark up when it starts. False when the browser refuses:
+ * then nothing opens, as no list could tell that the test runs.
+ */
+export function markOpening(
+  runId: string,
+  scenarioId: string,
+  attempt: string
+): boolean {
+  const now = Date.now();
+
+  return setActive({
+    runId,
+    scenarioId,
+    startedAt: now,
+    heartbeatAt: now,
+    visible: true,
+    stage: `${attempt}:${OPENING}`,
+  });
+}
+
 /**
  * Lets a run of `owner` go, while none of its scenarios runs: the check
  * page's pointer to it when it is its current run, then its results and its
@@ -439,12 +483,13 @@ export async function takeTurn(
 }
 
 /**
- * Whether a test of the run may be live: a mark of it written in the last
- * seconds, or its turn held or asked for in any tab. While one is, a list
- * starts no test, which would take the test tab away, and lets no run go.
+ * Whether a test of the run may be live: one opened that has not started
+ * yet, a mark of it written in the last seconds, or its turn held or asked
+ * for in any tab. While one is, a list starts no test, which would take the
+ * test tab away, and lets no run go.
  */
 export async function testIsLive(runId: string): Promise<boolean> {
-  if (marksOf(runId).some(({ mark }) => isFresh(mark))) {
+  if (marksOf(runId).some(({ mark }) => mayRun(mark))) {
     return true;
   }
 

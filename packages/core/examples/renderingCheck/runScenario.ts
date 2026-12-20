@@ -47,10 +47,13 @@ import {
   emptyResult,
   getMark,
   isFresh,
+  isOpening,
   isResultOf,
   isoTime,
   loadResult,
   loadRun,
+  markOpening,
+  opensNow,
   post,
   removeMark,
   saveAnswer,
@@ -68,7 +71,7 @@ import type {
   StepStats,
   UserAnswer,
 } from './types';
-import { scenarioUrl, listUrl } from './urls';
+import { listUrl, newAttempt, scenarioUrl } from './urls';
 
 const { ViewportType, OrientationAxis, BlendModes } = Enums;
 
@@ -521,14 +524,12 @@ export async function runScenarioPage(
         )
       );
   const endTurn = turn ?? (() => {});
+  // A test of a check page's run, which the list opened.
+  const listRun = !params.forDeviceCheck && /^[\da-f]{12}$/.test(runId);
 
-  // A test of a check page's run runs only while that run is the page's
-  // current one: one that was started again stores nothing more.
-  if (
-    !params.forDeviceCheck &&
-    /^[\da-f]{12}$/.test(runId) &&
-    loadRun()?.runId !== runId
-  ) {
+  // It runs only while that run is the page's current one: one that was
+  // started again stores nothing more.
+  if (listRun && loadRun()?.runId !== runId) {
     say(
       'This test’s run was started again on the check page, so it does not run. Close this tab, or run it from the check page.'
     );
@@ -538,12 +539,39 @@ export async function runScenarioPage(
 
   waiting?.remove();
 
-  // This attempt's own mark, of a start of before.
+  // This attempt's own mark: the list's, written when it opened the test,
+  // or the test's own, of a start of before.
   let own = getMark(runId, attempt);
+  // This tab took the attempt up before: the tab was reloaded, or the
+  // browser restored or copied it.
+  const mine = tabAttempt() === attempt;
+
+  // A test of the list runs once, when the list opened it: one this tab
+  // never took up runs or ran in another tab, or is of an address opened
+  // again later.
+  if (
+    listRun &&
+    !(own && opensNow(own)) &&
+    (!mine || (own && isOpening(own)))
+  ) {
+    say(
+      own && !isOpening(own)
+        ? 'This test runs, or ran, in another tab of this browser, so it does not run here. Run it from the check page.'
+        : 'The check page did not open this test just now, so it does not run. Run it from the check page.'
+    );
+    endTurn();
+    return;
+  }
 
   // Without locks, a copy of this tab (the same address) is told from a
   // reload by the mark: a live test still writes it every second.
-  if (!turn && !params.forDeviceCheck && own && isFresh(own)) {
+  if (
+    !turn &&
+    !params.forDeviceCheck &&
+    own &&
+    !isOpening(own) &&
+    isFresh(own)
+  ) {
     const heartbeat = own.heartbeatAt;
 
     await sleep(2500);
@@ -557,9 +585,17 @@ export async function runScenarioPage(
 
   const stoppedAt = stoppedStage(own, runId, spec.id, attempt);
 
+  // This tab's attempt of the list got to its end before the tab loaded
+  // again: it does not run again, and the tab goes on with its queue.
+  if (listRun && mine && !stoppedAt) {
+    await leaveTest(params, spec, true, endTurn);
+    return;
+  }
+
   // The mark of this very attempt is still there: the browser reloaded the
   // tab while the test ran, which is what a tab that stopped looks like. It
-  // is stored only when no later attempt of the scene stored a result.
+  // is stored only when no result of this attempt, or of a later one of the
+  // scene, is stored.
   if (stoppedAt) {
     const stopped = emptyResult(runId, spec.id, spec.title, location.href);
     const at = (own as ActiveScenario).startedAt;
@@ -569,16 +605,15 @@ export async function runScenarioPage(
     stopped.reason = `The tab stopped during "${stoppedAt}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
     stopped.startedAt = isoTime(at) ?? stopped.startedAt;
 
-    if (!(Date.parse(stored?.startedAt ?? '') > at)) {
+    if (!(Date.parse(stored?.startedAt ?? '') >= at)) {
       saveResult(lessToStore(stopped));
     }
 
     post({ type: 'result', runId, scenarioId: spec.id });
-    await leaveTest(params, spec, 'stopped', at, true, endTurn);
+    await leaveTest(params, spec, true, endTurn);
     return;
   }
 
-  const layout = buildLayout(spec);
   const result = emptyResult(runId, spec.id, spec.title, location.href);
   const started = performance.now();
   const startedAt = Date.now();
@@ -608,6 +643,24 @@ export async function runScenarioPage(
       cacheBytes: bytes(cache.getCacheSize()),
       gpuLedgerBytes: bytes(getGpuMemoryTotal()),
     });
+
+  // The first mark takes up the list's. A test whose mark the browser
+  // refuses does not run, as no list could tell that it runs: the list's
+  // mark goes, and the tab says why.
+  if (!mark() && listRun) {
+    removeMark(runId, attempt);
+    say(
+      'This browser’s storage for this site is full, so the test cannot start. Clear this site’s data to fix it.'
+    );
+    endTurn();
+    return;
+  }
+
+  if (listRun) {
+    keepTabAttempt(attempt);
+  }
+
+  const layout = buildLayout(spec);
   const setStage = (name: string, detail = '') => {
     layout.status.textContent = `${spec.title}: ${name}${detail ? ` (${detail})` : ''}`;
     // The next heartbeat writes it, so a tab that stops says how far it got.
@@ -663,7 +716,6 @@ export async function runScenarioPage(
   const nativeError =
     (consoleError as { native?: typeof console.error }).native ?? consoleError;
 
-  mark();
   window.addEventListener('error', onWindowError);
   window.addEventListener('unhandledrejection', onRejection);
   document.addEventListener('visibilitychange', onVisibility);
@@ -760,7 +812,7 @@ export async function runScenarioPage(
 
   const leave = async () => {
     stopMarking();
-    await leaveTest(params, spec, result.status, startedAt, false, endTurn);
+    await leaveTest(params, spec, false, endTurn);
   };
 
   if (params.auto) {
@@ -1723,35 +1775,31 @@ export function statusWords(status: string): string {
 }
 
 /**
- * This tab leaves a test, which ended (`status`): the next test of the
- * queue takes the tab, and the test's mark, written now as finished, says
- * the tab is busy until that test writes its own; at the end of the queue
- * the mark goes, and so does the turn.
+ * This tab leaves a test that ended, and its mark goes. The next test of the
+ * queue takes the tab, its mark written first as opened, so that no list
+ * takes the tab while it loads; the turn goes once the tab has left.
  */
 async function leaveTest(
   params: RunParams,
   spec: ScenarioSpec,
-  status: string,
-  startedAt: unknown,
   replaceNow: boolean,
   endTurn: () => void
 ): Promise<void> {
-  const { runId, attempt } = params;
+  const { runId, attempt, queue } = params;
+  const next = queue.length ? newAttempt() : undefined;
+  const opened = !next || markOpening(runId, queue[0], next);
 
-  if (params.queue.length) {
-    setActive({
-      runId,
-      scenarioId: spec.id,
-      startedAt: typeof startedAt === 'number' ? startedAt : Date.now(),
-      heartbeatAt: Date.now(),
-      visible: !document.hidden,
-      stage: `${attempt}:finished: ${status}`,
-    });
+  removeMark(runId, attempt);
+
+  if (opened) {
+    await goNext(params, spec, replaceNow, next);
   } else {
-    removeMark(runId, attempt);
+    showEnd(
+      params,
+      'This browser’s storage for this site is full, so the next test cannot start. Clear this site’s data to fix it.'
+    );
   }
 
-  await goNext(params, spec, replaceNow);
   endTurn();
 }
 
@@ -1759,7 +1807,8 @@ async function leaveTest(
 async function goNext(
   params: RunParams,
   spec: ScenarioSpec,
-  replaceNow: boolean
+  replaceNow: boolean,
+  attempt: string | undefined
 ): Promise<void> {
   const [next, ...rest] = params.queue;
 
@@ -1771,6 +1820,7 @@ async function goNext(
     location.replace(
       scenarioUrl(next, {
         runId: params.runId,
+        attempt,
         queue: rest,
         auto: params.auto,
         cpu: params.cpu,
@@ -1786,12 +1836,20 @@ async function goNext(
     return;
   }
 
+  showEnd(
+    params,
+    `That was the last test (${spec.title}). The results are on the check page.`
+  );
+}
+
+/** Ends the tests of this tab with a few words, and a way back to the list. */
+function showEnd(params: RunParams, text: string): void {
   const panel = document.getElementById('rc-panel') ?? document.body;
   const end = document.createElement('p');
   const back = document.createElement('button');
 
   end.className = 'rc-verdict';
-  end.textContent = `That was the last test (${spec.title}). The results are on the check page.`;
+  end.textContent = text;
   back.textContent = 'Close this tab';
   back.onclick = () => {
     window.close();
@@ -1799,4 +1857,25 @@ async function goNext(
     setTimeout(() => location.replace(listUrl(params.runId, params)), 300);
   };
   panel.replaceChildren(end, back);
+}
+
+/** Where a tab keeps the attempt it took up last: its own sessionStorage. */
+const TAB_ATTEMPT_KEY = 'cs3dRenderingCheck:tabAttempt';
+
+/** The attempt this tab took up last, if any. */
+function tabAttempt(): string | null {
+  try {
+    return window.sessionStorage.getItem(TAB_ATTEMPT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the attempt this tab takes up, for a reload, a restore or a copy. */
+function keepTabAttempt(attempt: string): void {
+  try {
+    window.sessionStorage.setItem(TAB_ATTEMPT_KEY, attempt);
+  } catch {
+    // Without it, a reload of this tab takes its own mark for another tab's.
+  }
 }

@@ -10,7 +10,17 @@ export type QueueOptions = {
   /** Ask for 3D textures, as 5.x drew a reformat (`?textureMode=3d`). */
   texture3d: boolean;
   returnToList: boolean;
+  /** The attempt of the scenario (`newAttempt`); a new one when not given. */
+  attempt?: string;
 };
+
+/**
+ * A new attempt of a scenario: every start gets one, so a reload of a test's
+ * address is told apart from a new start of the same scenario, also of two
+ * starts in the same millisecond. Digits, as a mark's stage names its attempt.
+ */
+export const newAttempt = () =>
+  `${Date.now()}${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`;
 
 function pageUrl(params: Record<string, string>): string {
   const url = new URL(location.href);
@@ -25,10 +35,7 @@ export function scenarioUrl(scenarioId: string, options: QueueOptions): string {
   return pageUrl({
     scenario: scenarioId,
     run: options.runId,
-    // A new attempt for every start, so a reload of this address is told
-    // apart from a new start of the same scenario, also of two starts in
-    // the same millisecond: digits, as a mark's stage names its attempt.
-    attempt: `${Date.now()}${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`,
+    attempt: options.attempt ?? newAttempt(),
     ...(options.queue.length && { queue: options.queue.join(',') }),
     ...(options.auto && { auto: '1' }),
     ...(options.cpu && { cpu: '1' }),

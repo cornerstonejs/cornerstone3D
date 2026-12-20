@@ -16,14 +16,17 @@ import {
   clearRun,
   emptyResult,
   getActive,
-  isFresh,
+  isOpening,
   isProtocolKey,
   isoTime,
   listen,
   loadResult,
   loadRun,
+  markOpening,
   marksOf,
+  mayRun,
   newRunId,
+  opensNow,
   removeMark,
   saveOwnRun,
   saveResult,
@@ -46,7 +49,7 @@ import {
   summaryText,
 } from './report';
 import { SCENARIOS, downloadOf, voxelMemoryOf } from './scenarios';
-import { scenarioUrl } from './urls';
+import { newAttempt, scenarioUrl } from './urls';
 
 /** A test tab that has not answered for this long, while shown, stopped. */
 const SILENT_LIMIT_MS = 90000;
@@ -328,10 +331,10 @@ export async function runCheckPage(): Promise<void> {
 
   /**
    * Whether a test of the current run may be live now: as last read, or by
-   * a mark written in the last seconds, read now.
+   * its mark, read now: one opened, or written in the last seconds.
    */
   const testIsLiveNow = () =>
-    live || (!!run && marksOf(run.runId).some(({ mark }) => isFresh(mark)));
+    live || (!!run && marksOf(run.runId).some(({ mark }) => mayRun(mark)));
 
   /**
    * The run a test starts in: the current run as stored now, with the tests
@@ -366,19 +369,26 @@ export async function runCheckPage(): Promise<void> {
   /**
    * Opens the first test in the test tab; that tab runs the rest. Nothing
    * starts while a test of the current run may be live: it would take the
-   * test tab away from it.
+   * test tab away from it. The test's mark is written first, as opened, so
+   * that every list counts the test as live before its tab has loaded.
    */
   function start(ids: string[], sameTab = false): void {
     const current = ids.length && !testIsLiveNow() ? ensureRun(ids) : undefined;
+    const [first, ...queue] = ids;
+    const attempt = newAttempt();
 
-    if (!current) {
+    if (!current || !markOpening(current.runId, first, attempt)) {
+      if (current) {
+        testsNote.textContent = STORAGE_FULL;
+      }
+
       refresh();
       return;
     }
 
-    const [first, ...queue] = ids;
     const queueOptions = {
       runId: current.runId,
+      attempt,
       queue,
       auto: current.options.auto,
       cpu: current.options.cpu,
@@ -406,10 +416,12 @@ export async function runCheckPage(): Promise<void> {
    * Lets the current run go, with its results, marks and pictures, holding
    * its turn so that no test of it starts meanwhile, and not when the
    * device check names a run of the same ID. False, and nothing goes, while
-   * a test of it may be live.
+   * a test of it may be live: its marks are read again in the turn, as a
+   * list may have opened one since.
    */
   async function letCurrentRunGo(): Promise<boolean> {
     const gone = loadRun();
+    let went = false;
 
     if (!gone) {
       return true;
@@ -420,6 +432,12 @@ export async function runCheckPage(): Promise<void> {
     }
 
     const letGo = async () => {
+      if (marksOf(gone.runId).some(({ mark }) => mayRun(mark))) {
+        return;
+      }
+
+      went = true;
+
       if (
         clearRun(
           gone.runId,
@@ -430,14 +448,13 @@ export async function runCheckPage(): Promise<void> {
         await deletePictures(gone.runId);
       }
     };
-    const outcome = await whenIdle(gone.runId, letGo);
 
     // Without locks: no mark of the run was written in the last seconds.
-    if (outcome === 'unsettled') {
+    if ((await whenIdle(gone.runId, letGo)) === 'unsettled') {
       await letGo();
     }
 
-    return outcome !== 'busy';
+    return went;
   }
 
   runButton.onclick = () =>
@@ -526,30 +543,41 @@ export async function runCheckPage(): Promise<void> {
   let noting = false;
 
   /**
-   * Marks each test whose tab stopped answering while it was in front, once
-   * no scenario of the run runs in any tab, its marks read again then: each
-   * attempt of the run that stored no result is stored as stopped, unless a
-   * later attempt of its scene stored one, and its mark goes.
+   * Settles each test whose tab is gone, its marks read again then. With
+   * locks that is every test of the run once no tab holds the run's turn: a
+   * tab that crashed or was closed lets its turn go, and one the browser
+   * only paused, in front or not, keeps it. Without locks it is a test whose
+   * tab stopped answering while it was in front. A test that stored no
+   * result is stored as stopped, unless a later attempt of its scene stored
+   * one, and its mark goes; so does the mark of a test that was opened and
+   * did not start within its minute.
    */
   async function noteSilentTabs(): Promise<void> {
     const runId = run?.runId;
     const silent = (mark: ActiveScenario) =>
-      mark.runId === runId &&
       mark.visible === true &&
       typeof mark.heartbeatAt === 'number' &&
       Date.now() - mark.heartbeatAt >= SILENT_LIMIT_MS;
 
-    if (noting || !runId || !marksOf(runId).some(({ mark }) => silent(mark))) {
+    if (
+      noting ||
+      !runId ||
+      marksOf(runId).every(({ mark }) => opensNow(mark))
+    ) {
       return;
     }
 
-    const note = () => {
+    // `gone`: whether the tab of a mark is gone, as far as this page knows.
+    const note = (gone: (mark: ActiveScenario) => boolean) => {
       for (const { attempt, mark } of marksOf(runId)) {
-        if (!silent(mark)) {
+        if (isOpening(mark) ? opensNow(mark) : !gone(mark)) {
           continue;
         }
 
-        if (unanswered(mark, loadResult(runId, mark.scenarioId))) {
+        if (
+          !isOpening(mark) &&
+          unanswered(mark, loadResult(runId, mark.scenarioId))
+        ) {
           const scenario = SCENARIOS.find(({ id }) => id === mark.scenarioId);
           const stopped = emptyResult(
             runId,
@@ -571,8 +599,8 @@ export async function runCheckPage(): Promise<void> {
     noting = true;
 
     try {
-      if ((await whenIdle(runId, note)) === 'unsettled') {
-        note();
+      if ((await whenIdle(runId, () => note(() => true))) === 'unsettled') {
+        note(silent);
       }
     } finally {
       noting = false;
