@@ -581,6 +581,12 @@ export async function runCheckPage(): Promise<void> {
   /** Whether a mark's attempt is newer than the scene's stored result. */
   const unanswered = (mark: ActiveScenario, result?: { startedAt?: string }) =>
     !result || !(Date.parse(result.startedAt ?? '') >= mark.startedAt);
+  /**
+   * Whether a later attempt of a mark's scene stored a result: not the
+   * mark's own, of the same start, whose test may wait for its answer.
+   */
+  const replaced = (mark: ActiveScenario, result?: { startedAt?: string }) =>
+    Date.parse(result?.startedAt ?? '') > mark.startedAt;
 
   // The settling under way, which a second call waits for.
   let noting: Promise<void> | undefined;
@@ -620,14 +626,17 @@ export async function runCheckPage(): Promise<void> {
     // `gone`: whether the tab of a mark is gone, as far as this page knows.
     const note = (gone: (mark: ActiveScenario) => boolean) => {
       for (const { attempt, mark } of marksOf(runId)) {
-        const open = unanswered(mark, loadResult(runId, mark.scenarioId));
+        const result = loadResult(runId, mark.scenarioId);
+        const open = unanswered(mark, result);
         const running = !isOpening(mark) && !isUnsaved(mark);
 
         // A test that ran is settled once its tab is gone, or once a later
-        // attempt of its scene stored a result and its tab went quiet.
+        // attempt of its scene stored a result and its tab went quiet. A
+        // quiet test with its own result stored may wait for its answer in
+        // a tab the browser only paused: its mark stays.
         if (
           !settles(mark) ||
-          (running && !gone(mark) && (open || isFresh(mark)))
+          (running && !gone(mark) && (!replaced(mark, result) || isFresh(mark)))
         ) {
           continue;
         }
