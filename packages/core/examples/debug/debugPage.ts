@@ -220,7 +220,12 @@ type View = {
 const SAVE_NOTES = {
   kept: '',
   refused: 'Storage unavailable: reloading restarts the run.',
+  unkept: 'This browser cannot keep the run, so reloading restarts it.',
 } as const;
+
+/** What a tab says while the check is open in another tab. */
+const ELSEWHERE =
+  'The device check is open in another tab of this browser. Use that tab, or close it and reload this one.';
 
 /** The hint for a known value read back differently: on the page only. */
 const RETRY_HINT =
@@ -591,8 +596,17 @@ export async function runDebugPage(): Promise<void> {
   const cpu = params.get('cpu') === '1';
   // A phone leaves out the checks that are not for phones (TMTV).
   const phone = isPhone();
-  // Which run this page holds is settled before it offers any control.
+  // Which tab acts, and the run it holds, is settled before the page offers
+  // any control.
   const opening = openRun();
+
+  // A page the browser kept in its back-forward cache may have lost the
+  // page's lock meanwhile: it loads again, and asks again.
+  addEventListener('pageshow', (event) => {
+    if ((event as PageTransitionEvent).persisted) {
+      location.reload();
+    }
+  });
   let record: RunRecord | undefined;
   let opened = false;
 
@@ -843,6 +857,12 @@ export async function runDebugPage(): Promise<void> {
     sentId,
     sentNote,
   };
+  const heavyOption = element(
+    'label',
+    { className: 'dbg-option' },
+    heavy,
+    ' Include heavy test: 1,232-slice full-body CT (~200 MB download, ~650 MB memory; adds ~10 s on desktop, up to ~2 min on a slow phone).'
+  );
   const intro = element(
     'section',
     { className: 'dbg-box' },
@@ -854,12 +874,7 @@ export async function runDebugPage(): Promise<void> {
       textContent:
         'Downloads: ~5 MB of test images (raw.githubusercontent.com) and a ~53 MB whole-body PET/CT (d14fa38qiwhyfd.cloudfront.net; up to ~160 MB if uncached). The heavy test adds ~200 MB.',
     }),
-    element(
-      'label',
-      { className: 'dbg-option' },
-      heavy,
-      ' Include heavy test: 1,232-slice full-body CT (~200 MB download, ~650 MB memory; adds ~10 s on desktop, up to ~2 min on a slow phone).'
-    ),
+    heavyOption,
     start
   );
   // The submission IDs of runs let go, apart from any run of this page: each
@@ -906,8 +921,6 @@ export async function runDebugPage(): Promise<void> {
         : [])
     );
   };
-
-  showEarlierIds();
 
   document
     .getElementById('content')
@@ -1242,9 +1255,28 @@ export async function runDebugPage(): Promise<void> {
 
   render(undefined);
 
-  // What another tab changes: its earlier IDs and dismissals, and a
-  // submission of this run, which this page then shows rather than send
-  // the run again.
+  // The run this page holds, read again once it holds it: one that did not
+  // finish runs here, one that did is shown.
+  const settled = await opening;
+
+  if (settled.mode === 'elsewhere') {
+    // Another tab acts: this one only says so, and reads and writes nothing.
+    heavyOption.hidden = true;
+    start.hidden = true;
+    list.hidden = true;
+    intro.append(
+      element('p', {
+        className: 'dbg-resume',
+        id: 'dbg-elsewhere',
+        textContent: ELSEWHERE,
+      })
+    );
+    document.body.dataset.debugCheck = 'elsewhere';
+    return;
+  }
+
+  // What a page of an earlier version in another tab changes: its earlier
+  // IDs and dismissals, and a submission of this run.
   addEventListener('storage', (event) => {
     if (isEarlierKey(event.key)) {
       earlierKeyChanged(event.key);
@@ -1259,11 +1291,6 @@ export async function runDebugPage(): Promise<void> {
       showSubmission(view, record);
     }
   });
-
-  // The run this page holds, read again once it holds it: one that did not
-  // finish runs here alone, one that did is shown. A run another tab runs is
-  // left as it is.
-  const settled = await opening;
 
   record = settled.record;
   opened = true;
@@ -1291,16 +1318,6 @@ export async function runDebugPage(): Promise<void> {
       intro.prepend(olderNote);
     }
   });
-
-  if (settled.otherTab) {
-    intro.prepend(
-      element(
-        'p',
-        { className: 'dbg-resume', id: 'dbg-other-tab' },
-        'The check is running in another tab of this browser. Go back to that tab, or start a new check here.'
-      )
-    );
-  }
 
   render(record);
   document.body.dataset.debugCheck = 'idle';

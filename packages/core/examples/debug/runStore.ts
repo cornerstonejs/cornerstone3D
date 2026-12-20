@@ -1,8 +1,11 @@
 /**
  * What the device check keeps of its runs in this browser, and what one page
  * may change of it. Several tabs of the page share one `localStorage` and one
- * IndexedDB, so each run has keys of its own and no two pages write one
- * record in turn:
+ * IndexedDB, so one tab acts at a time: the tab that holds the page's lock
+ * (`cs3dDebug:page`) for as long as it is open. Another tab only says that
+ * the check is open elsewhere, and reads and writes nothing. Where the
+ * browser has no locks, a page keeps no run and lets nothing go but its own
+ * run's results and pictures. Each run has keys of its own:
  *
  * - Each run has a record of its own (`cs3dDebug:run:<runId>`), written only
  *   by a page that holds the run.
@@ -73,6 +76,8 @@ type Submission = { id: string; pictures: PictureSet };
 const unkept = new Set<string>();
 /** Whether the last save of the record was refused by the browser. */
 let refused = false;
+/** Whether this page keeps its run at all: not where the browser has no locks. */
+let keeps = true;
 
 /** The key of the record of a run. */
 const runKey = (runId: string) => `${RUN_PREFIX}${runId}`;
@@ -244,6 +249,7 @@ type LockManager = {
     options: { mode: LockMode; ifAvailable: boolean },
     callback: (lock: unknown) => unknown
   ): Promise<unknown>;
+  query(): Promise<{ held?: Array<{ name?: string }> }>;
 };
 
 /** What asking for a lock gave: held, held by another page, or not known. */
@@ -322,6 +328,65 @@ async function ask(
     }
 
     await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+/** The lock of the page that acts, held for as long as that page is open. */
+const PAGE_LOCK = 'cs3dDebug:page';
+
+/**
+ * Holds the page's lock for as long as this page is open, asking again
+ * every 250 ms for up to `waitMs`: a reload of this tab lets the lock of
+ * the page before go in a moment. `busy` when another tab holds it.
+ */
+async function holdPage(waitMs: number): Promise<Settled> {
+  const locks = lockManager();
+
+  if (!locks) {
+    return 'unsettled';
+  }
+
+  const end = Date.now() + waitMs;
+
+  for (;;) {
+    const got = await new Promise<Settled>((resolve) => {
+      try {
+        locks
+          .request(
+            PAGE_LOCK,
+            { mode: 'exclusive', ifAvailable: true },
+            (lock) => {
+              resolve(lock ? 'held' : 'busy');
+
+              // Never let go: the browser does when the page goes.
+              return lock ? new Promise(() => {}) : undefined;
+            }
+          )
+          .catch(() => resolve('unsettled'));
+      } catch {
+        resolve('unsettled');
+      }
+    });
+
+    if (got !== 'busy' || Date.now() >= end) {
+      return got;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+/**
+ * Whether a page of an earlier version of the check, which takes no page
+ * lock, runs or shows a run now: it holds a lock of that run.
+ */
+async function earlierPageOpen(): Promise<boolean> {
+  try {
+    const { held = [] } = (await lockManager()?.query()) ?? {};
+
+    return held.some(({ name }) => /^cs3dDebug:(?:run|show):/.test(name ?? ''));
+  } catch {
+    return false;
   }
 }
 
@@ -803,6 +868,13 @@ async function moveLegacyRun(): Promise<boolean> {
 /** What a page opens with: the run it holds now, and what it left. */
 export type Opened = {
   /**
+   * `acts`: this page holds the page's lock and keeps its run. `elsewhere`:
+   * another tab acts, or a page of an earlier version runs or shows a run,
+   * and this page reads and writes nothing. `unkept`: the browser has no
+   * locks, so this page keeps no run and reads none.
+   */
+  mode: 'acts' | 'elsewhere' | 'unkept';
+  /**
    * The run this page holds now: it goes on with one that has not finished,
    * which it runs alone, and shows one that has, with the other pages that
    * show it.
@@ -810,8 +882,6 @@ export type Opened = {
   record?: RunRecord;
   /** A run this page could not restore was let go. */
   older: boolean;
-  /** A run that has not finished runs in another tab, left as it is. */
-  otherTab: boolean;
   /**
    * The other runs no page runs or shows, let go in the background
    * (`sweep`): true when one was a record this page could not restore.
@@ -854,10 +924,6 @@ async function settle(
       // It finished while this page waited: it is shown as finished.
       if (!finished && now.kind === 'whole' && now.record.finishedAt) {
         continue;
-      }
-
-      if (first.kind === 'whole' && !finished) {
-        opened.otherTab = true;
       }
 
       return undefined;
@@ -966,8 +1032,12 @@ async function sweep(keep: string | undefined): Promise<boolean> {
 }
 
 /**
- * The run this page opens with, settled before the page offers any control
- * (`settle`): the run this tab names, which a reload goes on with, waiting
+ * Whether this page acts, and the run it opens with, settled before the page
+ * offers any control. A page acts once it holds the page's lock, which a
+ * reload of this tab lets go in a moment; while another tab holds it, or a
+ * page of an earlier version runs or shows a run, this page reads and writes
+ * nothing; without locks, it keeps no run. The run a page that acts opens
+ * with (`settle`): the run this tab names, which a reload goes on with, waiting
  * for this tab's earlier page to let it go; else a run that did not finish
  * and no page runs, newest first, which the page goes on with; else the
  * latest finished run, which it shows. The other runs no page holds are
@@ -976,10 +1046,24 @@ async function sweep(keep: string | undefined): Promise<boolean> {
  */
 export async function openRun(): Promise<Opened> {
   const opened: Opened = {
+    mode: 'acts',
     older: false,
-    otherTab: false,
     swept: Promise.resolve(false),
   };
+  const page = await holdPage(RELOAD_WAIT_MS);
+
+  if (page === 'unsettled') {
+    // No locks: nothing tells this page from another tab's, so it keeps no
+    // run, reads none and lets none go.
+    keeps = false;
+    opened.mode = 'unkept';
+    return opened;
+  }
+
+  if (page === 'busy' || (await earlierPageOpen())) {
+    opened.mode = 'elsewhere';
+    return opened;
+  }
 
   try {
     restoreUnkept();
@@ -1057,6 +1141,15 @@ export function runEnded(runId: string): void {
  * refuses its record. True when it wrote.
  */
 export function saveRun(record: RunRecord): boolean {
+  if (!keeps) {
+    // No record of the run: its submission ID alone is kept.
+    if (record.submission) {
+      keepEarlierId(record.submission.id);
+    }
+
+    return false;
+  }
+
   const now = storedSubmission(record.runId);
 
   if (now.id && now.id !== record.submission?.id) {
@@ -1099,7 +1192,10 @@ export function adoptSubmission(record: RunRecord): boolean {
   return true;
 }
 
-/** Whether the record of this page's run is kept: `refused` when not. */
-export function saveState(): 'kept' | 'refused' {
-  return refused ? 'refused' : 'kept';
+/**
+ * Whether the record of this page's run is kept: `refused` when the browser
+ * refused it, `unkept` where it has no locks and the page keeps none.
+ */
+export function saveState(): 'kept' | 'refused' | 'unkept' {
+  return !keeps ? 'unkept' : refused ? 'refused' : 'kept';
 }
