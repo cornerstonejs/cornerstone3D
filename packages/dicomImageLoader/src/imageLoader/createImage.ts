@@ -171,12 +171,40 @@ async function createImage(
           }
 
           const TypedArrayConstructor = typedArrayConstructors[type];
+          const decodedPixelData = imageFrame.pixelData;
+
+          // The worker writes into the target type only when the scaled values
+          // fit it. Otherwise it returns them in a type that holds them, in a
+          // new array.
+          const range = [
+            imageFrame.smallestPixelValue,
+            imageFrame.largestPixelValue,
+          ];
+          const fitsTargetType =
+            decodedPixelData.constructor === TypedArrayConstructor ||
+            TypedArrayConstructor === Float32Array ||
+            (!(decodedPixelData instanceof Float32Array) &&
+              Array.from(new TypedArrayConstructor(range)).every(
+                (value, index) => value === range[index]
+              ));
 
           // TypedArray.Set is api level and ~50x faster than copying elements even for
           // Arrays of different types, which aren't simply memcpy ops.
-          const typedArray = arrayBuffer
-            ? new TypedArrayConstructor(arrayBuffer, offset, length)
-            : new TypedArrayConstructor(imageFrame.pixelData);
+          let typedArray;
+          if (arrayBuffer) {
+            typedArray = new TypedArrayConstructor(arrayBuffer, offset, length);
+            // The worker did not write into this buffer when it returned
+            // another array, so copy the values in.
+            if (decodedPixelData.buffer !== arrayBuffer) {
+              typedArray.set(decodedPixelData);
+            }
+          } else if (fitsTargetType) {
+            typedArray = new TypedArrayConstructor(decodedPixelData);
+          } else {
+            // Converting would wrap or truncate the values, so keep the type
+            // the worker chose.
+            typedArray = decodedPixelData;
+          }
 
           if (length !== imageFrame.pixelDataLength) {
             throw new Error(
