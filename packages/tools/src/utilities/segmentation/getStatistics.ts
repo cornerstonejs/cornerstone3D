@@ -1,4 +1,7 @@
 import { utilities, getWebWorkerManager } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
+import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import {
   triggerWorkerProgress,
   getSegmentationDataForWorker,
@@ -198,12 +201,21 @@ const updateStatsArray = (stats, newStat) => {
   }
 };
 
+/**
+ * Gets the IJK rounded radius, not using less than 1, and using the
+ * radius for the spacing given the desired mm spacing of 10
+ * Add 10% to the radius to account for whole pixel in/out issues
+ */
+const getRadiusIJK = (spacing) =>
+  spacing.map((s) => Math.max(1, Math.round((1.1 * radiusForVol1) / s)));
+
 const processSegmentationStatistics = ({
   stats,
   unit,
   spacing,
-  segmentationImageData,
-  imageVoxelManager,
+  segmentationImageData = undefined,
+  imageVoxelManager = undefined,
+  getSphereData = undefined,
 }) => {
   stats.mean.unit = unit;
   stats.max.unit = unit;
@@ -213,19 +225,21 @@ const processSegmentationStatistics = ({
     return stats;
   }
 
-  // Get the IJK rounded radius, not using less than 1, and using the
-  // radius for the spacing given the desired mm spacing of 10
-  // Add 10% to the radius to account for whole pixel in/out issues
-  const radiusIJK = spacing.map((s) =>
-    Math.max(1, Math.round((1.1 * radiusForVol1) / s))
-  );
+  const radiusIJK = getRadiusIJK(spacing);
 
   for (const testMax of stats.maxIJKs) {
+    // A stack gives the image of each maximum, the others share one volume
+    const sphereData = getSphereData
+      ? getSphereData(testMax)
+      : { radiusIJK, segmentationImageData, imageVoxelManager };
+    if (!sphereData) {
+      continue;
+    }
     const testStats = getSphereStats(
       testMax,
-      radiusIJK,
-      segmentationImageData,
-      imageVoxelManager,
+      sphereData.radiusIJK,
+      sphereData.segmentationImageData,
+      sphereData.imageVoxelManager,
       spacing
     );
     if (!testStats) {
@@ -294,16 +308,15 @@ async function calculateStackStatistics({ segImageIds, indices, unit, mode }) {
   triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
 
   const spacing = segmentationInfo[0].spacing;
-  const segmentationImageData = segmentationInfo[0];
-  const imageVoxelManager = imageInfo[0].voxelManager;
+  const getSphereData = (testMax) =>
+    getStackSphereData(testMax, segmentationInfo, imageInfo);
 
   if (mode === 'collective') {
     return processSegmentationStatistics({
       stats,
       unit,
       spacing,
-      segmentationImageData,
-      imageVoxelManager,
+      getSphereData,
     });
   } else {
     const finalStats = {};
@@ -312,12 +325,80 @@ async function calculateStackStatistics({ segImageIds, indices, unit, mode }) {
         stats: stat,
         unit,
         spacing,
-        segmentationImageData,
-        imageVoxelManager,
+        getSphereData,
       });
     });
     return finalStats;
   }
+}
+
+/**
+ * Gets the image data and pixels of the image of a stack that holds a
+ * maximum, for the peak sphere around it. The worker gives the maximum the
+ * IJK of its image (k = 0) and its LPS, so the image is the one whose plane
+ * holds that LPS point at that IJK. The images of a stack need not form a
+ * volume, so the sphere is measured in the plane of that image only.
+ */
+function getStackSphereData(testMax, segmentationInfo, imageInfo) {
+  const { pointIJK, pointLPS } = testMax;
+  if (!pointIJK || !pointLPS) {
+    return;
+  }
+
+  let sliceIndex = -1;
+  let closestDistance = Infinity;
+  segmentationInfo.forEach(({ origin, direction, spacing }, index) => {
+    const offset = [0, 1, 2].map((axis) => pointLPS[axis] - origin[axis]);
+    const along = (start) =>
+      offset[0] * direction[start] +
+      offset[1] * direction[start + 1] +
+      offset[2] * direction[start + 2];
+    if (
+      Math.round(along(0) / spacing[0]) !== pointIJK[0] ||
+      Math.round(along(3) / spacing[1]) !== pointIJK[1]
+    ) {
+      return;
+    }
+    const distance = Math.abs(along(6));
+    if (distance < closestDistance) {
+      closestDistance = distance;
+      sliceIndex = index;
+    }
+  });
+
+  const segInfo = segmentationInfo[sliceIndex];
+  const imgInfo = imageInfo[sliceIndex];
+  if (!segInfo || !imgInfo) {
+    return;
+  }
+
+  const dimensions = [segInfo.dimensions[0], segInfo.dimensions[1], 1];
+  const segmentationImageData = vtkImageData.newInstance();
+  segmentationImageData.setDimensions(dimensions);
+  segmentationImageData.setOrigin(segInfo.origin);
+  segmentationImageData.setDirection(segInfo.direction);
+  segmentationImageData.setSpacing(segInfo.spacing);
+  segmentationImageData.getPointData().setScalars(
+    vtkDataArray.newInstance({
+      numberOfComponents: 1,
+      values: segInfo.scalarData,
+    })
+  );
+
+  const imageVoxelManager =
+    utilities.VoxelManager.createScalarVolumeVoxelManager({
+      dimensions: dimensions as Types.Point3,
+      scalarData: imgInfo.scalarData,
+    });
+
+  // One pixel out of the plane, which is outside the image
+  const [radiusI, radiusJ] = getRadiusIJK(segInfo.spacing);
+
+  return {
+    radiusIJK: [radiusI, radiusJ, 1],
+    segmentationImageData,
+    imageVoxelManager,
+  };
 }
 
 /**
