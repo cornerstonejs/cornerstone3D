@@ -179,59 +179,118 @@ export type ReadEntry = {
 };
 
 /**
- * Every entry of a zip, each checked against its local header; undefined
- * for bytes that are not a whole zip. No zip64, as `writeZip` writes none.
+ * Every entry of a zip in the form `writeZip` writes, for a zip that comes
+ * from elsewhere, such as a submission's; undefined for any other. Each
+ * bound is checked before what it bounds is read: at most `maxEntries`
+ * entries, names of at most `maxNameBytes` bytes, the end record last with
+ * no comment and one disk, the directory right before it, each local header
+ * the same as its entry in the directory (the name's bytes, flags, method,
+ * CRC and sizes) with no extra field, and the entries one after the other
+ * from the start of the file, with no gap, overlap or second name. No
+ * encryption, data descriptor or zip64. A zip that a user made again from
+ * an unzipped download is read by `readZipFile`, which this does not bound.
  */
-export function readZipEntries(data: Uint8Array): ReadEntry[] | undefined {
+export function readZipEntries(
+  data: Uint8Array,
+  { maxEntries, maxNameBytes }: { maxEntries: number; maxNameBytes: number }
+): ReadEntry[] | undefined {
+  if (data.length < END_RECORD_SIZE) {
+    return undefined;
+  }
+
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const end = data.length - END_RECORD_SIZE;
+  const count = view.getUint16(end + 10, true);
+  const directoryAt = view.getUint32(end + 16, true);
+
+  if (
+    view.getUint32(end, true) !== END_SIGNATURE ||
+    // One disk, and the entries of this disk are all the entries.
+    view.getUint16(end + 4, true) !== 0 ||
+    view.getUint16(end + 6, true) !== 0 ||
+    view.getUint16(end + 8, true) !== count ||
+    // No comment after the end record.
+    view.getUint16(end + 20, true) !== 0 ||
+    count > maxEntries ||
+    directoryAt + view.getUint32(end + 12, true) !== end
+  ) {
+    return undefined;
+  }
+
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const entries: ReadEntry[] = [];
+  const names = new Set<string>();
+  let at = directoryAt;
+  // Where the next entry's local header must start.
+  let next = 0;
+
   try {
-    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    const decoder = new TextDecoder('utf-8', { fatal: true });
-    // The end record closes the file, unless a comment follows it.
-    let end = data.length - END_RECORD_SIZE;
-
-    while (end >= 0 && view.getUint32(end, true) !== END_SIGNATURE) {
-      end--;
-    }
-
-    if (end < 0) {
-      return undefined;
-    }
-
-    const count = view.getUint16(end + 10, true);
-    const entries: ReadEntry[] = [];
-    let at = view.getUint32(end + 16, true);
-
     for (let index = 0; index < count; index++) {
-      if (view.getUint32(at, true) !== CENTRAL_SIGNATURE) {
+      if (
+        at + CENTRAL_HEADER_SIZE > end ||
+        view.getUint32(at, true) !== CENTRAL_SIGNATURE
+      ) {
         return undefined;
       }
 
+      const needs = view.getUint16(at + 6, true);
+      const flags = view.getUint16(at + 8, true);
       const method = view.getUint16(at + 10, true);
       const crc = view.getUint32(at + 16, true);
       const packedSize = view.getUint32(at + 20, true);
       const size = view.getUint32(at + 24, true);
       const nameLength = view.getUint16(at + 28, true);
+      const nameAt = at + CENTRAL_HEADER_SIZE;
       const localAt = view.getUint32(at + 42, true);
-      const nameStart = at + CENTRAL_HEADER_SIZE;
-      const name = decoder.decode(
-        data.subarray(nameStart, nameStart + nameLength)
-      );
-      const localNameLength = view.getUint16(localAt + 26, true);
-      const start =
-        localAt +
-        LOCAL_HEADER_SIZE +
-        localNameLength +
-        view.getUint16(localAt + 28, true);
+      const start = localAt + LOCAL_HEADER_SIZE + nameLength;
 
       if (
-        view.getUint32(localAt, true) !== LOCAL_SIGNATURE ||
-        view.getUint16(localAt + 8, true) !== method ||
-        localNameLength !== nameLength ||
-        start + packedSize > data.length
+        needs > ZIP_VERSION ||
+        // Only the flag of UTF-8 names: no encryption, no data descriptor.
+        (flags & ~UTF8_NAMES) !== 0 ||
+        (method !== STORED && method !== DEFLATED) ||
+        (method === STORED && packedSize !== size) ||
+        nameLength < 1 ||
+        nameLength > maxNameBytes ||
+        // No extra field, comment or other disk.
+        view.getUint16(at + 30, true) !== 0 ||
+        view.getUint16(at + 32, true) !== 0 ||
+        view.getUint16(at + 34, true) !== 0 ||
+        nameAt + nameLength > end ||
+        localAt !== next ||
+        start + packedSize > directoryAt
       ) {
         return undefined;
       }
 
+      if (
+        view.getUint32(localAt, true) !== LOCAL_SIGNATURE ||
+        view.getUint16(localAt + 4, true) > ZIP_VERSION ||
+        view.getUint16(localAt + 6, true) !== flags ||
+        view.getUint16(localAt + 8, true) !== method ||
+        view.getUint32(localAt + 14, true) !== crc ||
+        view.getUint32(localAt + 18, true) !== packedSize ||
+        view.getUint32(localAt + 22, true) !== size ||
+        view.getUint16(localAt + 26, true) !== nameLength ||
+        view.getUint16(localAt + 28, true) !== 0
+      ) {
+        return undefined;
+      }
+
+      const nameBytes = data.subarray(nameAt, nameAt + nameLength);
+      const localName = data.subarray(localAt + LOCAL_HEADER_SIZE, start);
+
+      if (nameBytes.some((byte, place) => byte !== localName[place])) {
+        return undefined;
+      }
+
+      const name = decoder.decode(nameBytes);
+
+      if (names.has(name)) {
+        return undefined;
+      }
+
+      names.add(name);
       entries.push({
         name,
         method,
@@ -239,18 +298,16 @@ export function readZipEntries(data: Uint8Array): ReadEntry[] | undefined {
         size,
         packed: data.subarray(start, start + packedSize),
       });
-      at =
-        nameStart +
-        nameLength +
-        view.getUint16(at + 30, true) +
-        view.getUint16(at + 32, true);
+      next = start + packedSize;
+      at = nameAt + nameLength;
     }
-
-    return entries;
   } catch {
-    // An offset outside the bytes, or a name that is not UTF-8.
+    // A name that is not UTF-8.
     return undefined;
   }
+
+  // The entries fill the file up to the directory, which ends at the end record.
+  return next === directoryAt && at === end ? entries : undefined;
 }
 
 /**

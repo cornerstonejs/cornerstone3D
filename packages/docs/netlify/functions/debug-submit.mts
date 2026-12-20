@@ -8,8 +8,11 @@
  * - the report it accepted, with what it adds under `received`;
  * - the Markdown of that report, which it builds itself, with the submission
  *   ID: no Markdown of the page is kept;
- * - the pictures of the rendering check's scenes, which it rebuilds from the
- *   PNG files of the page's zip that it accepts, by name and size;
+ * - the pictures of the rendering check's scenes: each file of the page's
+ *   zip must be a picture of a scene of the set the page names, by its exact
+ *   name, and a whole PNG of the check's size, whose pixels it decodes within
+ *   fixed bounds and encodes again, so the stored zip holds the pixels and
+ *   how to show them and nothing else;
  * - a device name the person may type, checked against the page's rules
  *   again (packages/core/examples/debug/shared/deviceName.ts).
  *
@@ -24,6 +27,7 @@
  * stores none, and its log lines give fixed reasons only. Netlify applies
  * the rate limit of `config` before the function runs.
  */
+import { deflateSync, inflateSync } from 'node:zlib';
 import { getStore } from '@netlify/blobs';
 import {
   DEVICE_NAME_REFUSED,
@@ -32,17 +36,20 @@ import {
 import {
   MAX_PICTURES,
   MAX_PICTURE_BYTES,
+  pictureNamesOf,
+  reencodedPng,
+} from '../../../core/examples/debug/shared/pictureFiles.ts';
+import type { Zlib } from '../../../core/examples/debug/shared/pictureFiles.ts';
+import {
   PICTURE_SETS,
-  PNG_SIGNATURE,
   REFRESH_MESSAGE,
   ReportRefused,
-  SCENE_PREFIX,
   cleanReport,
   counts,
-  isPicturePath,
+  isPictureSetOf,
   reportMarkdown,
   sceneCatalogOf,
-  scenesThatRan,
+  scenesOfSet,
 } from '../../../core/examples/debug/shared/reportFormat.ts';
 import type {
   DebugReport,
@@ -85,29 +92,23 @@ const PARTS: Record<string, { file: boolean; required: boolean }> = {
   deviceName: { file: false, required: false },
   pictures: { file: true, required: false },
 };
-const NOT_PASSED = new Set(['failed', 'warning', 'limit']);
-
 /**
- * Whether the picture set agrees with the report: no scene ran exactly for
- * `none:no-scenes`, and only the scenes that did not pass are sent when some
- * passed and some did not.
+ * Node's zlib for the pictures: an inflate bounded to the size of the
+ * picture its header gives, which takes one whole stream and nothing after.
  */
-function setAgrees(report: DebugReport, set: PictureSet): boolean {
-  const ran = Object.entries(report.results).filter(
-    ([id, result]) => id.startsWith(SCENE_PREFIX) && result.status !== 'skipped'
-  );
-  const notPassed = ran.filter(([, result]) => NOT_PASSED.has(result.status));
+const ZLIB: Zlib = {
+  inflate(data, limit) {
+    const { buffer, engine } = inflateSync(data, {
+      info: true,
+      maxOutputLength: limit + 1,
+    }) as unknown as { buffer: Uint8Array; engine: { bytesWritten: number } };
 
-  if (set === 'none:no-scenes') {
-    return !ran.length;
-  }
-
-  if (set === 'not-passed') {
-    return notPassed.length > 0 && notPassed.length < ran.length;
-  }
-
-  return ran.length > 0;
-}
+    return engine.bytesWritten === data.length
+      ? new Uint8Array(buffer)
+      : undefined;
+  },
+  deflate: (data) => new Uint8Array(deflateSync(data, { level: 9 })),
+};
 
 export const config = {
   path: '/api/debug-submit',
@@ -195,42 +196,52 @@ async function textOf(value: FormDataEntryValue | null) {
 }
 
 /**
- * The pictures to keep: the stored PNG files of the zip whose names are the
- * pictures of a scene that ran, each whole and of a bounded size, at most
- * `MAX_PICTURES`. Every other entry is dropped, with any comment of the zip.
- * Undefined when the bytes are not a zip.
+ * The pictures to keep, each encoded again (`reencodedPng`); `refused` when
+ * the zip holds anything else: a file of another name than a picture of a
+ * scene of the set, a packed or broken file, or one that is not a whole PNG
+ * of the check's size. Undefined when the bytes are not a zip in the form
+ * the page writes, read within the bounds of the set's pictures.
  */
 function picturesOf(
   bytes: Uint8Array,
-  report: DebugReport
-): Array<{ name: string; data: Uint8Array }> | undefined {
-  const entries = readZipEntries(bytes);
+  names: Set<string>
+): Array<{ name: string; data: Uint8Array }> | 'refused' | undefined {
+  const entries = readZipEntries(bytes, {
+    maxEntries: Math.min(names.size, MAX_PICTURES),
+    maxNameBytes: Math.max(0, ...[...names].map((name) => name.length)),
+  });
 
   if (!entries) {
     return undefined;
   }
 
-  const scenes = scenesThatRan(report);
-  const kept = new Map<string, Uint8Array>();
-
-  for (const entry of entries) {
-    const data = entry.packed;
-
-    if (
-      kept.size < MAX_PICTURES &&
-      !kept.has(entry.name) &&
-      entry.method === 0 &&
-      entry.size === data.length &&
-      data.length <= MAX_PICTURE_BYTES &&
-      isPicturePath(entry.name, scenes) &&
-      PNG_SIGNATURE.every((byte, index) => data[index] === byte) &&
-      crc32(data) === entry.crc
-    ) {
-      kept.set(entry.name, data);
-    }
+  // Every file first by its name and size, so a bad one costs no decoding.
+  if (
+    entries.some(
+      (entry) =>
+        !names.has(entry.name) ||
+        entry.method !== 0 ||
+        entry.packed.length !== entry.size ||
+        entry.size > MAX_PICTURE_BYTES
+    ) ||
+    entries.some((entry) => crc32(entry.packed) !== entry.crc)
+  ) {
+    return 'refused';
   }
 
-  return [...kept].map(([name, data]) => ({ name, data }));
+  const kept: Array<{ name: string; data: Uint8Array }> = [];
+
+  for (const entry of entries) {
+    const data = reencodedPng(entry.packed, ZLIB);
+
+    if (!data) {
+      return 'refused';
+    }
+
+    kept.push({ name: entry.name, data });
+  }
+
+  return kept;
 }
 
 /**
@@ -353,12 +364,17 @@ export default async function debugSubmit(
     return refuse(400, 'unknown picture set');
   }
 
-  if (!setAgrees(report, pictureSet as PictureSet)) {
+  if (!isPictureSetOf(report, pictureSet as PictureSet)) {
     return refuse(400, 'pictures do not match their set');
   }
 
+  // The names of the pictures the set may hold, exactly.
+  const pictureNames = pictureNamesOf(
+    SCENES,
+    scenesOfSet(report, pictureSet as PictureSet)
+  );
+  const sendsPictures = pictureNames.size > 0;
   const picturesField = form.get('pictures');
-  const sendsPictures = pictureSet === 'all' || pictureSet === 'not-passed';
   let pictures: ArrayBuffer | undefined;
 
   if (sendsPictures !== (picturesField !== null)) {
@@ -369,10 +385,17 @@ export default async function debugSubmit(
     const kept =
       typeof picturesField === 'string'
         ? undefined
-        : picturesOf(new Uint8Array(await picturesField.arrayBuffer()), report);
+        : picturesOf(
+            new Uint8Array(await picturesField.arrayBuffer()),
+            pictureNames
+          );
 
     if (!kept) {
       return refuse(400, 'pictures are not a zip');
+    }
+
+    if (kept === 'refused') {
+      return refuse(400, 'a picture the server does not take');
     }
 
     if (!kept.length) {

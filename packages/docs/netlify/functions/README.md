@@ -32,11 +32,23 @@ store `debug-submissions`:
   with the page's code, with a Submission ID row that the page's copy does
   not have. No Markdown the page sends is kept.
 - `<ID>/pictures.zip`: the PNG pictures of the rendering check's scenes,
-  which the function rebuilds from the page's zip: only the files named as
-  the pictures of a scene that ran, stored, whole and under 1.5 MB, at most
-  160, each dated 1980-01-01. The page keeps a submission under 4 MB: when
-  the pictures of every scene do not fit, it sends only the scenes that did
-  not pass, and when those do not fit either, none.
+  which the function rebuilds from the page's zip
+  (`packages/core/examples/debug/shared/pictureFiles.ts`). The page's zip
+  must be in the form the page writes, read within bounds: no more files
+  than the set has pictures, each stored and named exactly as a drawn or
+  expected picture of a pane of a scene of the set (and of the pane the
+  scene turns to an oblique plane), with no comment, gap or second name.
+  Each picture must be a whole PNG of at most 200 pixels a side, 8 bits a
+  channel and 1.5 MB; the function decodes its pixels within those bounds
+  and encodes them again, keeping only the chunks that say how to show them
+  (palette, transparency, sRGB, gamma, chromaticities): no text, EXIF, ICC
+  profile or time. Any other file refuses the submission. Each picture is
+  dated 1980-01-01. The page sends the pictures of every scene that ran, or,
+  when they do not fit in 4 MB, only those of the scenes that did not pass;
+  `received.pictures` says which, and whether some pictures were missing in
+  the browser. When no picture is left to send, the page sends none and
+  says why: too large, none in the browser, no scene ran, or the zip could
+  not be built. A zip with no picture is refused.
 
 The function stores no IP address, request header, cookie or location: it
 does not read them. Its log lines give fixed reasons only, never a value of a
@@ -137,6 +149,7 @@ node --test packages/docs/netlify/debug-submit.test.mjs
 ```
 
 It runs the function against a local Blobs server: a submission is stored
-with the right ID, files and metadata, its zip keeps only the pictures it may,
-device names follow the page's rules, no IP address, header, cookie or
-refused value is kept or logged, and every refusal stores nothing.
+with the right ID, files and metadata, its zip holds only the pictures it
+may, encoded again, device names follow the page's rules, no IP address,
+header, cookie or refused value is kept or logged, and every refusal stores
+nothing.

@@ -11,13 +11,16 @@
  * - the zip of a submission: the scenes' pictures alone.
  *
  * None holds the run's ID, the page's address, a clock time or the text of
- * an error.
+ * an error. Each picture in either zip is one of the scenes' by its exact
+ * name, and a whole PNG of the check's size with only its pixels and how
+ * to show them (`shared/pictureFiles.ts`): no text, EXIF or other chunk.
  */
 import type { DeviceSummary } from '../renderingCheck/deviceInfo';
 import { loadResult } from '../renderingCheck/protocol';
 import type { NotRun, Report } from '../renderingCheck/report';
 import type { ScenarioResult } from '../renderingCheck/types';
 import { pictureFiles, reportZip } from '../renderingCheck/report';
+import type { CleanPicture } from '../renderingCheck/report';
 import {
   ALL_SCENARIOS,
   CHECK_VERSION,
@@ -34,6 +37,7 @@ import {
   sceneCatalogOf,
 } from './shared/reportFormat';
 import type { DebugReport, ReportResult } from './shared/reportFormat';
+import { pictureNamesOf, strippedPng } from './shared/pictureFiles';
 import { sceneRecordOf } from './sceneRecord';
 import type { RunRecord } from './types';
 
@@ -197,6 +201,16 @@ function scenesReport(
   };
 }
 
+/**
+ * What a zip of these scenes keeps of a picture: one of theirs by its exact
+ * name, a whole PNG stripped of every chunk but its pixels and colour.
+ */
+function picturesOf(scenes: string[]): CleanPicture {
+  const names = pictureNamesOf(SCENES, scenes);
+
+  return (path, bytes) => (names.has(path) ? strippedPng(bytes) : undefined);
+}
+
 /** The zip that Download images saves, of the scenes given. */
 export function picturesDownload(
   record: RunRecord,
@@ -207,24 +221,35 @@ export function picturesDownload(
     pictureRunId: record.runId,
     modified: FIXED_ZIP_DATE,
     name: DOWNLOAD_NAME,
+    clean: picturesOf(scenes),
   });
 }
 
-/** The zip of a submission: the PNG pictures of the scenes given, alone. */
+/** A zip of pictures, with the count of its files and of those missing. */
+export type PictureZip = { blob: Blob; files: number; missing: number };
+
+/**
+ * The zip of a submission: the PNG pictures of the scenes given, alone,
+ * with the count of the pictures their results name that this browser no
+ * longer has or that are not whole PNG files of the check.
+ */
 export async function submissionPictures(
   record: RunRecord,
   report: DebugReport,
   scenes: string[]
-): Promise<Blob> {
-  const files = await pictureFiles(
+): Promise<PictureZip> {
+  const { files, missing } = await pictureFiles(
     scenesReport(record, report, scenes),
-    record.runId
+    record.runId,
+    picturesOf(scenes)
   );
 
-  return writeZip(
-    [...files]
-      .filter(([name]) => name.endsWith('.png'))
-      .map(([name, data]) => ({ name, data })),
-    FIXED_ZIP_DATE
-  );
+  return {
+    blob: await writeZip(
+      [...files].map(([name, data]) => ({ name, data })),
+      FIXED_ZIP_DATE
+    ),
+    files: files.size,
+    missing,
+  };
 }

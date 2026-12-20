@@ -10,14 +10,13 @@
  * Netlify takes at most 6 MB a request and base64-encodes a binary body on
  * the way in, so a submission stays under 4 MB: when the pictures of every
  * scene do not fit, only the scenes that did not pass are sent, and when
- * those do not fit either, no pictures.
+ * those do not fit either, no pictures. The set sent says which, and
+ * whether some pictures were missing in this browser; a zip with no
+ * picture is never sent.
  */
-import { SCENE_PREFIX } from './shared/reportFormat';
-import type {
-  CheckStatus,
-  DebugReport,
-  PictureSet,
-} from './shared/reportFormat';
+import type { PictureZip } from './report';
+import { scenesOfSet } from './shared/reportFormat';
+import type { DebugReport, PictureSet } from './shared/reportFormat';
 
 /** Root-relative, so the page's base address (/live-examples/) does not apply. */
 const SUBMIT_URL = '/api/debug-submit';
@@ -29,31 +28,24 @@ const FORM_OVERHEAD = 2000;
 const ANSWER_WITHIN_MS = 120_000;
 /** An ID as the function makes it: the UTC date and six characters. */
 const ID = /^\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
-const NOT_PASSED: CheckStatus[] = ['failed', 'warning', 'limit'];
 
 export type SubmitOutcome =
   | { ok: true; id: string; pictures: PictureSet }
   | { ok: false; reason: string };
 
-/** The scenes of the run that drew pictures, or those with these statuses. */
-function scenesOf(report: DebugReport, statuses?: CheckStatus[]): string[] {
-  return Object.entries(report.results)
-    .filter(
-      ([id, result]) =>
-        id.startsWith(SCENE_PREFIX) &&
-        result.status !== 'skipped' &&
-        (!statuses || statuses.includes(result.status))
-    )
-    .map(([id]) => id.slice(SCENE_PREFIX.length));
-}
-
-/** The pictures that fit in `room` bytes, and which they are. */
-async function picturesWithin(
+/**
+ * The pictures that fit in `room` bytes, and which they are: of every scene
+ * that ran, or of those that did not pass, with `:partial` when some that
+ * their results name are missing. A zip of no picture is not sent: of
+ * every scene, the set says this browser had none; of those that did not
+ * pass, that the pictures of all were too large.
+ */
+export async function picturesWithin(
   room: number,
   report: DebugReport,
-  zipOf: (scenes: string[]) => Promise<Blob>
+  zipOf: (scenes: string[]) => Promise<PictureZip>
 ): Promise<{ pictures?: Blob; set: PictureSet }> {
-  const scenes = scenesOf(report);
+  const scenes = scenesOfSet(report, 'all');
 
   if (!scenes.length) {
     return { set: 'none:no-scenes' };
@@ -62,17 +54,24 @@ async function picturesWithin(
   try {
     const all = await zipOf(scenes);
 
-    if (all.size <= room) {
-      return { pictures: all, set: 'all' };
+    if (!all.files) {
+      return { set: 'none:unavailable' };
     }
 
-    const notPassed = scenesOf(report, NOT_PASSED);
+    if (all.blob.size <= room) {
+      return { pictures: all.blob, set: all.missing ? 'all:partial' : 'all' };
+    }
+
+    const notPassed = scenesOfSet(report, 'not-passed');
 
     if (notPassed.length && notPassed.length < scenes.length) {
       const some = await zipOf(notPassed);
 
-      if (some.size <= room) {
-        return { pictures: some, set: 'not-passed' };
+      if (some.files && some.blob.size <= room) {
+        return {
+          pictures: some.blob,
+          set: some.missing ? 'not-passed:partial' : 'not-passed',
+        };
       }
     }
 
@@ -94,7 +93,7 @@ export async function submitRun({
 }: {
   report: DebugReport;
   deviceName?: string;
-  zipOf: (scenes: string[]) => Promise<Blob>;
+  zipOf: (scenes: string[]) => Promise<PictureZip>;
 }): Promise<SubmitOutcome> {
   const json = new Blob([JSON.stringify(report)], {
     type: 'application/json',

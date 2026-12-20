@@ -335,10 +335,14 @@ function readbackMismatch(record: RunRecord): boolean {
 
 /** What a submission left out of the pictures, in a few words. */
 const PICTURES_LEFT_OUT: Partial<Record<PictureSet, string>> = {
+  'all:partial': 'Some pictures were missing in this browser and not sent.',
   'not-passed':
     'Pictures sent only of the scenes that did not pass: all were too large.',
+  'not-passed:partial':
+    'Pictures sent only of the scenes that did not pass: all were too large. Some were missing in this browser.',
   'none:too-large': 'Pictures left out: too large to send.',
   'none:zip-failed': 'Pictures left out: the zip could not be built.',
+  'none:unavailable': 'No pictures sent: this browser had none of them.',
 };
 
 /** Shows Submit, or the ID of the submission once the run is sent. */
@@ -1218,7 +1222,9 @@ export async function runDebugPage(): Promise<void> {
       actionNote.replaceChildren(
         'Saved ',
         element('a', { href: url, download: zip.name, textContent: zip.name }),
-        ` (${(zip.blob.size / 1e6).toFixed(1)} MB, ${zip.pictures} images).`
+        ` (${(zip.blob.size / 1e6).toFixed(1)} MB, ${zip.pictures} images${
+          zip.missing ? `; ${zip.missing} missing in this browser` : ''
+        }).`
       );
     } catch (error) {
       actionNote.textContent = `Zip failed: ${errorText(error)}`;

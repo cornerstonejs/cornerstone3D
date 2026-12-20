@@ -513,15 +513,30 @@ export function summaryFileText(report: Report): string {
 }
 
 /**
+ * What a zip keeps of a picture: its bytes as they are, or as `clean` gives
+ * them back; undefined leaves the picture out.
+ */
+export type CleanPicture = (
+  path: string,
+  bytes: Uint8Array
+) => Uint8Array | undefined;
+
+/**
  * The report with each picture as a file of the zip, and the files. A
  * picture comes from IndexedDB, or from the result itself where the test
- * could not use IndexedDB. A picture that is gone loses its name too, so
- * the report names only files that the zip holds.
+ * could not use IndexedDB. A picture that is gone, or that `clean` leaves
+ * out, loses its name too, so the report names only files that the zip
+ * holds; `missing` counts them.
  */
-async function withPictures(report: Report, pictureRunId = report.runId) {
+async function withPictures(
+  report: Report,
+  pictureRunId = report.runId,
+  clean?: CleanPicture
+) {
   const stored = await loadPictures(pictureRunId).catch(
     () => new Map<string, Uint8Array>()
   );
+  const inResults = new Map<string, Uint8Array>();
   const files = new Map<string, Uint8Array>();
   let missing = 0;
   const keep = (check?: PictureCheck): PictureCheck | undefined => {
@@ -533,7 +548,9 @@ async function withPictures(report: Report, pictureRunId = report.runId) {
 
     (['drawnFile', 'expectedFile'] as const).forEach((field) => {
       const path = kept[field];
-      const bytes = path && (files.get(path) ?? stored.get(path));
+      const found =
+        path && (files.get(path) ?? inResults.get(path) ?? stored.get(path));
+      const bytes = found && (clean ? clean(path, found) : found);
 
       if (bytes) {
         files.set(path, bytes);
@@ -551,7 +568,7 @@ async function withPictures(report: Report, pictureRunId = report.runId) {
     }
 
     const named = withPictureFiles(entry, (path, bytes) =>
-      files.set(path, bytes)
+      inResults.set(path, bytes)
     );
 
     return {
@@ -568,21 +585,26 @@ async function withPictures(report: Report, pictureRunId = report.runId) {
 }
 
 /**
- * The pictures of the tests of a report, by their path in the zip. The
+ * The pictures of the tests of a report, by their path in the zip, and the
+ * count of those it names that are gone or that `clean` left out. The
  * device check keeps them under its run's ID, which its report does not
  * name: `pictureRunId` says where they are.
  */
 export async function pictureFiles(
   report: Report,
-  pictureRunId = report.runId
-): Promise<Map<string, Uint8Array>> {
-  return (await withPictures(report, pictureRunId)).files;
+  pictureRunId = report.runId,
+  clean?: CleanPicture
+): Promise<{ files: Map<string, Uint8Array>; missing: number }> {
+  const { files, missing } = await withPictures(report, pictureRunId, clean);
+
+  return { files, missing };
 }
 
 /**
  * The zip that a user downloads: the summary, the report and the pictures.
  * The device check gives the run its pictures are under, a date for the
- * entries that says nothing of when the zip was made, and a name.
+ * entries that says nothing of when the zip was made, a name, and what it
+ * keeps of each picture.
  */
 export async function reportZip(
   report: Report,
@@ -590,7 +612,13 @@ export async function reportZip(
     pictureRunId = report.runId,
     modified,
     name,
-  }: { pictureRunId?: string; modified?: Date; name?: string } = {}
+    clean,
+  }: {
+    pictureRunId?: string;
+    modified?: Date;
+    name?: string;
+    clean?: CleanPicture;
+  } = {}
 ): Promise<{
   name: string;
   blob: Blob;
@@ -601,7 +629,7 @@ export async function reportZip(
     report: full,
     files,
     missing,
-  } = await withPictures(report, pictureRunId);
+  } = await withPictures(report, pictureRunId, clean);
   const encoder = new TextEncoder();
   const summary = encoder.encode(summaryFileText(full));
   const json = encoder.encode(JSON.stringify(full, null, 1));

@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync, inflateSync } from 'node:zlib';
 import { getStore } from '@netlify/blobs';
 import { BlobsServer } from '@netlify/blobs/server';
 import {
@@ -26,12 +26,23 @@ import {
   checkDeviceName,
 } from '../../core/examples/debug/shared/deviceName.ts';
 import {
+  MAX_PICTURES,
+  pictureNamesOf,
+  reencodedPng,
+  strippedPng,
+} from '../../core/examples/debug/shared/pictureFiles.ts';
+import {
   ALL_SCENARIOS,
   SERIES,
 } from '../../core/examples/renderingCheck/scenarios.ts';
 import {
+  readZipEntries,
+  writeZip,
+} from '../../core/examples/renderingCheck/zip.ts';
+import {
   CheckError,
   FRESH_RUN,
+  PICTURE_SETS,
   REFRESH_MESSAGE,
   ReportRefused,
   catalogOf,
@@ -648,33 +659,186 @@ test('the device name rules refuse identifiers in the digits of any script and k
   }
 });
 
-/** A whole PNG of a grey pixel. */
-function png() {
-  const chunk = (type, data) => {
-    const length = Buffer.alloc(4);
-    const crc = Buffer.alloc(4);
-    const typed = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+/** The channels of each colour type at 8 bits. */
+const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 
-    length.writeUInt32BE(data.length);
-    crc.writeUInt32BE(crc32(typed));
+/** A chunk of a PNG, with its length and CRC. */
+function chunk(type, data) {
+  const length = Buffer.alloc(4);
+  const crc = Buffer.alloc(4);
+  const typed = Buffer.concat([Buffer.from(type, 'latin1'), data]);
 
-    return Buffer.concat([length, typed, crc]);
-  };
-  const header = Buffer.alloc(13);
+  length.writeUInt32BE(data.length);
+  crc.writeUInt32BE(crc32(typed));
 
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
-  header[8] = 8;
+  return Buffer.concat([length, typed, crc]);
+}
+
+/**
+ * A PNG of `width` x `height` pixels of a colour type at 8 bits: `pixels`,
+ * or a pattern, each row with `filter` (the data as it is for 0), with the
+ * chunks `before` and `after` the pixels and bytes after its end.
+ */
+function png({
+  width = 1,
+  height = 1,
+  colourType = 0,
+  pixels,
+  filter = 0,
+  before = [],
+  after = [],
+  idat,
+  header,
+  tail = Buffer.alloc(0),
+} = {}) {
+  const row = width * CHANNELS[colourType];
+  const data =
+    pixels ??
+    Buffer.from(
+      Array.from({ length: row * height }, (_, index) =>
+        colourType === 3 ? index % 2 : (index * 37) % 256
+      )
+    );
+  const raw = Buffer.alloc((row + 1) * height);
+
+  for (let y = 0; y < height; y++) {
+    raw[y * (row + 1)] = filter;
+    data.copy(raw, y * (row + 1) + 1, y * row, (y + 1) * row);
+  }
+
+  const ihdr = Buffer.alloc(13);
+
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = colourType;
 
   return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', header),
-    chunk('IDAT', deflateSync(Buffer.from([0, 128]))),
+    PNG_SIGNATURE,
+    chunk('IHDR', header ?? ihdr),
+    ...before,
+    chunk('IDAT', idat ?? deflateSync(raw)),
+    ...after,
     chunk('IEND', Buffer.alloc(0)),
+    tail,
   ]);
 }
 
-const PNG = png();
+/** The chunks and pixels of a PNG, read by this test's own decoder. */
+function decoded(bytes) {
+  const file = Buffer.from(bytes);
+  const chunks = [];
+  const idat = [];
+  let at = 8;
+  let header;
+
+  assert.ok(file.subarray(0, 8).equals(PNG_SIGNATURE));
+
+  while (at < file.length) {
+    const length = file.readUInt32BE(at);
+    const type = file.toString('latin1', at + 4, at + 8);
+    const data = file.subarray(at + 8, at + 8 + length);
+
+    assert.equal(
+      file.readUInt32BE(at + 8 + length),
+      crc32(file.subarray(at + 4, at + 8 + length)),
+      `the CRC of ${type}`
+    );
+    chunks.push(type);
+
+    if (type === 'IHDR') {
+      header = data;
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    }
+
+    at += 12 + length;
+  }
+
+  const width = header.readUInt32BE(0);
+  const height = header.readUInt32BE(4);
+  const bpp = CHANNELS[header[9]];
+  const row = width * bpp;
+  const raw = inflateSync(Buffer.concat(idat));
+  const pixels = Buffer.alloc(row * height);
+
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (row + 1)];
+
+    for (let x = 0; x < row; x++) {
+      const left = x >= bpp ? pixels[y * row + x - bpp] : 0;
+      const up = y ? pixels[(y - 1) * row + x] : 0;
+      const upLeft = y && x >= bpp ? pixels[(y - 1) * row + x - bpp] : 0;
+      const estimate = left + up - upLeft;
+      const near = [left, up, upLeft].map((value) =>
+        Math.abs(estimate - value)
+      );
+      const paeth =
+        near[0] <= near[1] && near[0] <= near[2]
+          ? left
+          : near[1] <= near[2]
+            ? up
+            : upLeft;
+      const predicted = [0, left, up, (left + up) >> 1, paeth][filter];
+
+      pixels[y * row + x] = (raw[y * (row + 1) + 1 + x] + predicted) & 255;
+    }
+  }
+
+  return { chunks, width, height, colourType: header[9], pixels };
+}
+
+/** The data of a PNG's IDAT chunks, one after the other. */
+function decodedIdat(bytes) {
+  const file = Buffer.from(bytes);
+  const parts = [];
+
+  for (let at = 8; at < file.length; ) {
+    const length = file.readUInt32BE(at);
+
+    if (file.toString('latin1', at + 4, at + 8) === 'IDAT') {
+      parts.push(file.subarray(at + 8, at + 8 + length));
+    }
+
+    at += 12 + length;
+  }
+
+  return Buffer.concat(parts);
+}
+
+/** Node's zlib as the function passes it. */
+const ZLIB = {
+  inflate(data, limit) {
+    const { buffer, engine } = inflateSync(data, {
+      info: true,
+      maxOutputLength: limit + 1,
+    });
+
+    return engine.bytesWritten === data.length
+      ? new Uint8Array(buffer)
+      : undefined;
+  },
+  deflate: (data) => new Uint8Array(deflateSync(data, { level: 9 })),
+};
+
+/** The EXIF chunk of WebKit's PNG files: sRGB, width 182 and height 200. */
+const WEBKIT_EXIF = Buffer.from(
+  '4d4d002a00000008000187690004000000010000001a000000000003a00100030000000100010000a002000400000001000000b6a003000400000001000000c800000000',
+  'hex'
+);
+/** A picture as WebKit writes it: RGBA with sRGB and that EXIF chunk. */
+const WEBKIT_PNG = png({
+  width: 6,
+  height: 5,
+  colourType: 6,
+  before: [chunk('sRGB', Buffer.from([0])), chunk('eXIf', WEBKIT_EXIF)],
+});
+
+/** A picture as Chromium writes it, small: RGBA and nothing else. */
+const PNG = png({ width: 4, height: 3, colourType: 6 });
 const DRAWN = 'pictures/10-wholeBodyCtMpr/wb_ct_axial-drawn.png';
 const EXPECTED = 'pictures/10-wholeBodyCtMpr/wb_ct_axial-expected.png';
 
@@ -734,32 +898,81 @@ function zipOf(entries, { comment = '', time = 0x6b52, day = 0x5b8c } = {}) {
   );
 }
 
-/** What the zip of a stored submission must hold, and nothing else. */
+/** The pictures of the page's zip: a scene that ran, a WebKit picture. */
 const KEPT = [
   { name: DRAWN, data: PNG },
-  { name: EXPECTED, data: PNG },
+  { name: EXPECTED, data: WEBKIT_PNG },
 ];
-/** The page's zip, with entries a stored zip never keeps. */
-const ZIP = zipOf(
+/** The page's zip. */
+const ZIP = zipOf(KEPT);
+/**
+ * Files a zip of the page never holds, each refused: not a picture of a
+ * scene of the set, packed, or not a whole PNG of the check.
+ */
+const NOT_TAKEN_FILES = [
+  ['a summary', { name: 'summary.txt', data: Buffer.from('text') }],
   [
-    ...KEPT,
-    { name: 'summary.txt', data: Buffer.from('text the page wrote') },
+    'a report',
     { name: 'report.json', data: Buffer.from('{"userAgent":"UA-MARKER"}') },
-    { name: '../outside.png', data: PNG },
+  ],
+  ['a path out of the folder', { name: '../outside.png', data: PNG }],
+  [
+    'a picture of a scene that did not run',
     { name: 'pictures/7-tmtv/t_mip-drawn.png', data: PNG },
-    { name: 'pictures/10-wholeBodyCtMpr/x-drawn.png.txt', data: PNG },
+  ],
+  [
+    'a pane the scene does not have',
+    { name: 'pictures/10-wholeBodyCtMpr/x_axial-drawn.png', data: PNG },
+  ],
+  [
+    'a scene in another folder',
+    { name: 'pictures/99-wholeBodyCtMpr/wb_ct_axial-drawn.png', data: PNG },
+  ],
+  [
+    'an oblique picture of a pane the scene does not turn',
+    {
+      name: 'pictures/10-wholeBodyCtMpr/wb_ct_axial-oblique-drawn.png',
+      data: PNG,
+    },
+  ],
+  ['a name with more after it', { name: `${DRAWN}.txt`, data: PNG }],
+  [
+    'a JPEG name',
+    {
+      name: 'pictures/10-wholeBodyCtMpr/wb_ct_axial-drawn.jpg',
+      data: PNG,
+    },
+  ],
+  [
+    'text that is not a PNG',
     {
       name: 'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-drawn.png',
       data: Buffer.from('not a png'),
     },
+  ],
+  [
+    'a PNG signature alone',
+    {
+      name: 'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-drawn.png',
+      data: PNG_SIGNATURE,
+    },
+  ],
+  [
+    'a PNG with data after its end',
+    {
+      name: 'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-drawn.png',
+      data: Buffer.concat([PNG, Buffer.from('APPENDED-MARKER')]),
+    },
+  ],
+  [
+    'a packed PNG',
     {
       name: 'pictures/10-wholeBodyCtMpr/wb_ct_coronal-drawn.png',
       data: PNG,
       deflate: true,
     },
   ],
-  { comment: 'COMMENT-MARKER' }
-);
+];
 
 /** The entries of a zip as the function wrote it. */
 function readZip(bytes) {
@@ -793,6 +1006,116 @@ function readZip(bytes) {
 
   return entries;
 }
+
+/**
+ * A zip of stored entries as `zipOf` writes it, built from parts that a
+ * test may change first (`change`): each entry's local and directory
+ * fields, its offset, a gap after it or no local header at all, and the end
+ * record's counts, disk, directory and comment.
+ */
+function zipWith(entries, change = () => {}) {
+  const zip = {
+    parts: entries.map(({ name, data }) => {
+      const field = (value) => ({ local: value, central: value });
+
+      return {
+        name: field(Buffer.from(name)),
+        needs: field(20),
+        flags: field(0x0800),
+        method: field(0),
+        crc: field(crc32(data)),
+        packed: field(data.length),
+        size: field(data.length),
+        extra: field(Buffer.alloc(0)),
+        data: Buffer.from(data),
+        gap: Buffer.alloc(0),
+        offset: undefined,
+        noLocal: false,
+      };
+    }),
+    disk: 0,
+    diskCount: undefined,
+    count: undefined,
+    directorySize: undefined,
+    directoryOffset: undefined,
+    comment: Buffer.alloc(0),
+    tail: Buffer.alloc(0),
+  };
+
+  change(zip);
+
+  const locals = [];
+  const centrals = [];
+  let at = 0;
+
+  for (const part of zip.parts) {
+    const offset = part.offset ?? at;
+
+    if (!part.noLocal) {
+      const local = Buffer.alloc(30);
+
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(part.needs.local, 4);
+      local.writeUInt16LE(part.flags.local, 6);
+      local.writeUInt16LE(part.method.local, 8);
+      local.writeUInt32LE(part.crc.local, 14);
+      local.writeUInt32LE(part.packed.local, 18);
+      local.writeUInt32LE(part.size.local, 22);
+      local.writeUInt16LE(part.name.local.length, 26);
+      local.writeUInt16LE(part.extra.local.length, 28);
+      locals.push(
+        local,
+        part.name.local,
+        part.extra.local,
+        part.data,
+        part.gap
+      );
+      at +=
+        30 +
+        part.name.local.length +
+        part.extra.local.length +
+        part.data.length +
+        part.gap.length;
+    }
+
+    const central = Buffer.alloc(46);
+
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(part.needs.central, 6);
+    central.writeUInt16LE(part.flags.central, 8);
+    central.writeUInt16LE(part.method.central, 10);
+    central.writeUInt32LE(part.crc.central, 16);
+    central.writeUInt32LE(part.packed.central, 20);
+    central.writeUInt32LE(part.size.central, 24);
+    central.writeUInt16LE(part.name.central.length, 28);
+    central.writeUInt16LE(part.extra.central.length, 30);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, part.name.central, part.extra.central);
+  }
+
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(zip.disk, 4);
+  end.writeUInt16LE(zip.diskCount ?? zip.parts.length, 8);
+  end.writeUInt16LE(zip.count ?? zip.parts.length, 10);
+  end.writeUInt32LE(zip.directorySize ?? directory.length, 12);
+  end.writeUInt32LE(zip.directoryOffset ?? at, 16);
+  end.writeUInt16LE(zip.comment.length, 20);
+
+  return new Uint8Array(
+    Buffer.concat([...locals, directory, end, zip.comment, zip.tail])
+  );
+}
+
+/** A zip whose second entry in the directory points at the first's data. */
+const sharedOffsets = () =>
+  zipWith(KEPT, (zip) => {
+    zip.parts[1].offset = 0;
+    zip.parts[1].noLocal = true;
+  });
 
 /** The form the page sends; a field set to undefined is left out. */
 function form(fields = {}) {
@@ -1564,6 +1887,410 @@ describe('what the page keeps of a check between page loads', () => {
   });
 });
 
+describe('the pictures of a submission, one by one', () => {
+  test('are named exactly by the scenes of their set', () => {
+    const named = (...ids) => [...pictureNamesOf(SCENES, ids)].sort();
+
+    assert.deepEqual(named('wholeBodyCtMpr'), [
+      'pictures/10-wholeBodyCtMpr/wb_ct_axial-drawn.png',
+      'pictures/10-wholeBodyCtMpr/wb_ct_axial-expected.png',
+      'pictures/10-wholeBodyCtMpr/wb_ct_coronal-drawn.png',
+      'pictures/10-wholeBodyCtMpr/wb_ct_coronal-expected.png',
+      'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-drawn.png',
+      'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-expected.png',
+      'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-oblique-drawn.png',
+      'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-oblique-expected.png',
+    ]);
+    assert.equal(named('tmtv').length, 22);
+    assert.ok(
+      named('tmtv').every((name) => name.startsWith('pictures/7-tmtv/'))
+    );
+    assert.deepEqual(named('nothing'), []);
+    assert.ok(named(...SCENES.map(({ id }) => id)).length <= MAX_PICTURES);
+    // The scenes of a run of the device check on a computer: 64 pictures.
+    assert.equal(
+      named(
+        'wholeBodyCtMpr',
+        'wholeBodyPetMpr',
+        'wholeBodyPetMip',
+        'wholeBodyFusionMpr',
+        'tmtv',
+        'thinCtMpr'
+      ).length,
+      64
+    );
+  });
+
+  test('keeps a whole PNG with its pixels and how to show them, nothing else', () => {
+    const markers = [
+      chunk('tEXt', Buffer.from('Comment\0TEXT-MARKER')),
+      chunk('iTXt', Buffer.from('XML:com.adobe.xmp\0\0\0\0\0ITXT-MARKER')),
+      chunk(
+        'zTXt',
+        Buffer.concat([Buffer.from('Author\0\0'), deflateSync('ZTXT-MARKER')])
+      ),
+      chunk('tIME', Buffer.from([7, 234, 12, 20, 10, 0, 0])),
+      chunk('pHYs', Buffer.from([0, 0, 11, 19, 0, 0, 11, 19, 1])),
+      chunk(
+        'iCCP',
+        Buffer.concat([Buffer.from('ICC-MARKER\0\0'), deflateSync('profile')])
+      ),
+      chunk('prVt', Buffer.from('PRIVATE-MARKER')),
+    ];
+
+    for (const [what, sent, colour] of [
+      ['Chromium', PNG, []],
+      ['WebKit', WEBKIT_PNG, ['sRGB']],
+      [
+        'one with text, times, a profile and a private chunk',
+        png({
+          width: 7,
+          height: 3,
+          colourType: 2,
+          before: [chunk('gAMA', Buffer.from([0, 0, 0xb1, 0x8f])), ...markers],
+          after: markers,
+        }),
+        ['gAMA'],
+      ],
+      [
+        'a palette with transparency',
+        png({
+          width: 5,
+          height: 4,
+          colourType: 3,
+          before: [
+            chunk('PLTE', Buffer.from([0, 0, 0, 255, 255, 255])),
+            chunk('tRNS', Buffer.from([0])),
+          ],
+        }),
+        ['PLTE', 'tRNS'],
+      ],
+      [
+        'grey with alpha, of the largest size',
+        png({ width: 200, height: 200, colourType: 4 }),
+        [],
+      ],
+      [
+        'pixels of every row filter',
+        png({ width: 9, height: 2, colourType: 6, filter: 4 }),
+        [],
+      ],
+      [
+        'its pixels in many IDAT chunks',
+        (() => {
+          const whole = png({ width: 8, height: 8, colourType: 2 });
+          const one = decodedIdat(whole);
+
+          return Buffer.concat([
+            whole.subarray(0, 33),
+            ...Array.from({ length: Math.ceil(one.length / 7) }, (_, index) =>
+              chunk('IDAT', one.subarray(index * 7, index * 7 + 7))
+            ),
+            chunk('IEND', Buffer.alloc(0)),
+          ]);
+        })(),
+        [],
+      ],
+    ]) {
+      const again = reencodedPng(new Uint8Array(sent), ZLIB);
+      const stripped = strippedPng(new Uint8Array(sent));
+
+      for (const [how, kept] of [
+        ['encoded again', again],
+        ['stripped', stripped],
+      ]) {
+        assert.ok(kept, `${what}: ${how}`);
+
+        const before = decoded(sent);
+        const after = decoded(kept);
+
+        assert.ok(after.pixels.equals(before.pixels), `${what}: ${how}`);
+        assert.deepEqual(
+          after.chunks,
+          ['IHDR', ...colour, 'IDAT', 'IEND'],
+          `${what}: ${how}`
+        );
+        assert.ok(!Buffer.from(kept).includes('MARKER'), `${what}: ${how}`);
+        assert.ok(!Buffer.from(kept).includes(WEBKIT_EXIF), `${what}: ${how}`);
+      }
+    }
+  });
+
+  test("refuses what is not a whole PNG of the check's size", () => {
+    const idat = (raw) => ({ idat: deflateSync(raw) });
+    const structure = [
+      ['nothing', Buffer.alloc(0)],
+      ['the signature alone', PNG_SIGNATURE],
+      ['data after its end', Buffer.concat([PNG, Buffer.from('APPENDED')])],
+      [
+        'a chunk after its end',
+        Buffer.concat([PNG, chunk('tEXt', Buffer.from('a\0b'))]),
+      ],
+      ['no end', PNG.subarray(0, PNG.length - 12)],
+      ['a cut end', PNG.subarray(0, PNG.length - 1)],
+      [
+        'a wrong CRC',
+        (() => {
+          const copy = Buffer.from(PNG);
+
+          copy[copy.length - 13] ^= 1;
+          return copy;
+        })(),
+      ],
+      ['a width over 200', png({ width: 201, height: 1 })],
+      ['a height over 200', png({ width: 1, height: 201 })],
+      [
+        'no width',
+        png({ header: Buffer.from([0, 0, 0, 0, 0, 0, 0, 1, 8, 0, 0, 0, 0]) }),
+      ],
+      [
+        '16 bits a channel',
+        png({ header: Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 16, 0, 0, 0, 0]) }),
+      ],
+      [
+        'an interlace',
+        png({ header: Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 1]) }),
+      ],
+      [
+        'a colour type of no PNG',
+        png({ header: Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 5, 0, 0, 0]) }),
+      ],
+      ['a palette picture with no palette', png({ colourType: 3 })],
+      [
+        'a palette on grey',
+        png({ before: [chunk('PLTE', Buffer.from([0, 0, 0]))] }),
+      ],
+      [
+        'transparency of RGBA',
+        png({ colourType: 6, before: [chunk('tRNS', Buffer.from([0, 0]))] }),
+      ],
+      [
+        'a colour chunk twice',
+        png({
+          before: [
+            chunk('sRGB', Buffer.from([0])),
+            chunk('sRGB', Buffer.from([0])),
+          ],
+        }),
+      ],
+      [
+        'a colour chunk after the pixels',
+        png({ after: [chunk('sRGB', Buffer.from([0]))] }),
+      ],
+      [
+        'an sRGB of no intent',
+        png({ before: [chunk('sRGB', Buffer.from([9]))] }),
+      ],
+      [
+        'a critical chunk of no PNG',
+        png({ before: [chunk('ABCD', Buffer.from('x'))] }),
+      ],
+      [
+        'pixels split by another chunk',
+        (() => {
+          const one = decodedIdat(PNG);
+
+          return Buffer.concat([
+            PNG.subarray(0, 33),
+            chunk('IDAT', one.subarray(0, 2)),
+            chunk('teXt', Buffer.from('a')),
+            chunk('IDAT', one.subarray(2)),
+            chunk('IEND', Buffer.alloc(0)),
+          ]);
+        })(),
+      ],
+      [
+        'no pixels',
+        Buffer.concat([PNG.subarray(0, 33), chunk('IEND', Buffer.alloc(0))]),
+      ],
+      [
+        'over the size of a picture',
+        png({ before: [chunk('teXt', Buffer.alloc(1_500_001))] }),
+      ],
+    ];
+    const pixels = [
+      ['pixels that do not inflate', { idat: Buffer.from('not zlib') }],
+      [
+        "data after the pixels' stream",
+        {
+          idat: Buffer.concat([
+            deflateSync(Buffer.from([0, 1])),
+            Buffer.from('EXTRA'),
+          ]),
+        },
+      ],
+      ['fewer pixels than the header', idat(Buffer.from([0]))],
+      ['more pixels than the header', idat(Buffer.alloc(3))],
+      ['a stream of a million zeros', idat(Buffer.alloc(1_000_000))],
+      ['a row filter of no type', { filter: 5 }],
+      [
+        'a palette index outside the palette',
+        {
+          colourType: 3,
+          pixels: Buffer.from([2]),
+          before: [chunk('PLTE', Buffer.from([0, 0, 0, 255, 255, 255]))],
+        },
+      ],
+    ].map(([what, options]) => [what, png(options)]);
+
+    for (const [what, bytes] of structure) {
+      assert.equal(strippedPng(new Uint8Array(bytes)), undefined, what);
+      assert.equal(reencodedPng(new Uint8Array(bytes), ZLIB), undefined, what);
+    }
+
+    for (const [what, bytes] of pixels) {
+      assert.equal(reencodedPng(new Uint8Array(bytes), ZLIB), undefined, what);
+    }
+  });
+
+  test('reads a zip only in the form the page writes it', async () => {
+    const limits = { maxEntries: 16, maxNameBytes: 80 };
+    const page = new Uint8Array(
+      await (
+        await writeZip(
+          KEPT.map(({ name, data }) => ({ name, data: new Uint8Array(data) }))
+        )
+      ).arrayBuffer()
+    );
+
+    assert.deepEqual(
+      readZipEntries(page, limits)?.map(({ name }) => name),
+      KEPT.map(({ name }) => name)
+    );
+    assert.deepEqual(
+      readZipEntries(zipWith(KEPT), limits)?.map(({ name }) => name),
+      KEPT.map(({ name }) => name)
+    );
+    assert.deepEqual(readZipEntries(zipWith([]), limits), []);
+
+    const other = (name) => Buffer.from(name.replace('axial', 'AXIAL'));
+
+    for (const [what, bytes, bounds = limits] of [
+      [
+        'more entries than its bound',
+        zipWith(KEPT),
+        { ...limits, maxEntries: 1 },
+      ],
+      [
+        'a name longer than its bound',
+        zipWith(KEPT),
+        { ...limits, maxNameBytes: 20 },
+      ],
+      ['a comment', zipWith(KEPT, (zip) => (zip.comment = Buffer.from('x')))],
+      [
+        'bytes after its end',
+        zipWith(KEPT, (zip) => (zip.tail = Buffer.from('x'))),
+      ],
+      [
+        'a gap after an entry',
+        zipWith(KEPT, (zip) => (zip.parts[0].gap = Buffer.from('GAP'))),
+      ],
+      ['two entries of one data', sharedOffsets()],
+      [
+        'an entry inside another',
+        zipWith(KEPT, (zip) => {
+          zip.parts[1].offset = 10;
+          zip.parts[1].noLocal = true;
+        }),
+      ],
+      [
+        'a local name of other bytes',
+        zipWith(KEPT, (zip) => (zip.parts[0].name.local = other(KEPT[0].name))),
+      ],
+      [
+        'local flags of their own',
+        zipWith(KEPT, (zip) => (zip.parts[0].flags.local = 0)),
+      ],
+      [
+        'a data descriptor',
+        zipWith(
+          KEPT,
+          (zip) => (zip.parts[0].flags = { local: 0x0808, central: 0x0808 })
+        ),
+      ],
+      [
+        'encryption',
+        zipWith(
+          KEPT,
+          (zip) => (zip.parts[0].flags = { local: 0x0801, central: 0x0801 })
+        ),
+      ],
+      [
+        'a local method of its own',
+        zipWith(KEPT, (zip) => (zip.parts[0].method.local = 8)),
+      ],
+      [
+        'a method of no zip',
+        zipWith(
+          KEPT,
+          (zip) => (zip.parts[0].method = { local: 12, central: 12 })
+        ),
+      ],
+      [
+        'a local CRC of its own',
+        zipWith(KEPT, (zip) => (zip.parts[0].crc.local ^= 1)),
+      ],
+      [
+        'a local size of its own',
+        zipWith(KEPT, (zip) => (zip.parts[0].size.local += 1)),
+      ],
+      [
+        'a stored entry of two sizes',
+        zipWith(KEPT, (zip) => {
+          zip.parts[0].size.local += 1;
+          zip.parts[0].size.central += 1;
+        }),
+      ],
+      [
+        'a local extra field',
+        zipWith(KEPT, (zip) => (zip.parts[0].extra.local = Buffer.alloc(4))),
+      ],
+      [
+        'an extra field',
+        zipWith(KEPT, (zip) => (zip.parts[0].extra.central = Buffer.alloc(4))),
+      ],
+      [
+        'zip64',
+        zipWith(
+          KEPT,
+          (zip) => (zip.parts[0].needs = { local: 45, central: 45 })
+        ),
+      ],
+      [
+        'a directory away from the end',
+        zipWith(KEPT, (zip) => (zip.directorySize = 1)),
+      ],
+      [
+        'a directory at another place',
+        zipWith(KEPT, (zip) => (zip.directoryOffset = 0)),
+      ],
+      ['counts of two disks', zipWith(KEPT, (zip) => (zip.diskCount = 1))],
+      ['another disk', zipWith(KEPT, (zip) => (zip.disk = 1))],
+      [
+        'more entries than the directory',
+        zipWith(KEPT, (zip) => (zip.count = 3)),
+      ],
+      [
+        'one name twice',
+        zipWith(KEPT, (zip) => (zip.parts[1].name = { ...zip.parts[0].name })),
+      ],
+      [
+        'a name of no UTF-8',
+        zipWith(KEPT, (zip) => {
+          zip.parts[0].name = {
+            local: Buffer.from([0xff, 0xfe]),
+            central: Buffer.from([0xff, 0xfe]),
+          };
+        }),
+      ],
+      ['no end record', zipWith(KEPT).subarray(0, -1)],
+      ['nothing', new Uint8Array()],
+    ]) {
+      assert.equal(readZipEntries(bytes, bounds), undefined, what);
+    }
+  });
+});
+
 describe('a submission', () => {
   test('is stored under a new ID with the report, its Markdown and the pictures', async () => {
     const id = await stored(post(form({ deviceName: '  OnePlus   15  ' })));
@@ -1608,7 +2335,7 @@ describe('a submission', () => {
     assert.ok(!reportMarkdown(REPORT).includes('Submission ID'));
   });
 
-  test('keeps only the named PNG pictures of the scenes that ran, at a fixed date', async () => {
+  test('keeps each picture encoded again, its pixels and colour only, at a fixed date', async () => {
     const id = await stored(post(form()));
     const entries = readZip(
       await store.get(`${id}/pictures.zip`, { type: 'arrayBuffer' })
@@ -1619,20 +2346,69 @@ describe('a submission', () => {
       KEPT.map(({ name }) => name)
     );
 
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
+      const sent = decoded(KEPT[index].data);
+      const kept = decoded(entry.data);
+
       assert.equal(entry.method, 0);
       // 1980-01-01 00:00: the zip says nothing of when or where it was made.
       assert.deepEqual(entry.times, [0, 0]);
       assert.deepEqual(entry.days, [33, 33]);
-      assert.deepEqual(new Uint8Array(entry.data), new Uint8Array(PNG));
+      assert.ok(kept.pixels.equals(sent.pixels), entry.name);
+      assert.deepEqual(
+        [kept.width, kept.height, kept.colourType],
+        [sent.width, sent.height, sent.colourType]
+      );
+      // WebKit's colour space stays; its EXIF does not.
+      assert.deepEqual(
+        kept.chunks,
+        sent.chunks.includes('sRGB')
+          ? ['IHDR', 'sRGB', 'IDAT', 'IEND']
+          : ['IHDR', 'IDAT', 'IEND']
+      );
     }
 
     const bytes = Buffer.from(
       await store.get(`${id}/pictures.zip`, { type: 'arrayBuffer' })
     );
 
-    for (const marker of ['COMMENT-MARKER', 'UA-MARKER', 'text the page']) {
-      assert.ok(!bytes.includes(marker), `the zip holds ${marker}`);
+    assert.ok(!bytes.includes(WEBKIT_EXIF));
+    assert.ok(!bytes.includes('eXIf'));
+  });
+
+  test('takes the sets of the pictures the page could send', async () => {
+    const notPassed = {
+      name: 'pictures/8-thinCtMpr/thin_sagittal-oblique-drawn.png',
+      data: PNG,
+    };
+
+    for (const [set, pictures, words] of [
+      ['all:partial', zipOf(KEPT.slice(0, 1)), PICTURE_SETS['all:partial']],
+      ['not-passed', zipOf([notPassed]), PICTURE_SETS['not-passed']],
+      [
+        'not-passed:partial',
+        zipOf([notPassed]),
+        PICTURE_SETS['not-passed:partial'],
+      ],
+      ['none:unavailable', undefined, PICTURE_SETS['none:unavailable']],
+      ['none:zip-failed', undefined, PICTURE_SETS['none:zip-failed']],
+    ]) {
+      const id = await stored(post(form({ pictures, pictureSet: set })));
+      const { data } = await store.getWithMetadata(`${id}/report.json`, {
+        type: 'json',
+      });
+
+      assert.equal(data.received.pictures, words, set);
+      assert.equal(data.received.picturesLeftOut, !pictures, set);
+      assert.deepEqual(
+        await keys(`${id}/`),
+        [
+          ...(pictures ? [`${id}/pictures.zip`] : []),
+          `${id}/report.json`,
+          `${id}/report.md`,
+        ],
+        set
+      );
     }
   });
 
@@ -1971,17 +2747,68 @@ describe('a refused request', () => {
       () => post(form({ pictures: 'PK\u0003\u0004' })),
     ],
     [
-      'pictures with none of the pictures the server takes',
+      'an empty zip of pictures',
+      400,
+      () => post(form({ pictures: zipOf([]) })),
+      'no picture the server takes',
+    ],
+    ...NOT_TAKEN_FILES.map(([what, file]) => [
+      `pictures with ${what}`,
+      400,
+      () => post(form({ pictures: zipOf([...KEPT, file]) })),
+      'a picture the server does not take',
+    ]),
+    [
+      'the picture of a scene that passed, sent as of those that did not',
       400,
       () =>
         post(
           form({
+            pictureSet: 'not-passed',
             pictures: zipOf([
-              { name: 'summary.txt', data: Buffer.from('x') },
-              { name: 'pictures/7-tmtv/t_mip-drawn.png', data: PNG },
+              {
+                name: 'pictures/8-thinCtMpr/thin_axial-drawn.png',
+                data: PNG,
+              },
+              { name: DRAWN, data: PNG },
             ]),
           })
         ),
+      'a picture the server does not take',
+    ],
+    [
+      'pictures with a set that this browser had none',
+      400,
+      () => post(form({ pictureSet: 'none:unavailable' })),
+      'pictures do not match their set',
+    ],
+    [
+      'pictures in a zip with a comment',
+      400,
+      () => post(form({ pictures: zipOf(KEPT, { comment: 'COMMENT' }) })),
+      'pictures are not a zip',
+    ],
+    [
+      'pictures in a zip whose two entries share their data',
+      400,
+      () => post(form({ pictures: sharedOffsets() })),
+      'pictures are not a zip',
+    ],
+    [
+      'more files than the set has pictures',
+      400,
+      () =>
+        post(
+          form({
+            pictures: zipOf(
+              Array.from({ length: 17 }, (_, index) => ({
+                name: `${DRAWN}${index}`,
+                data: PNG,
+              }))
+            ),
+          })
+        ),
+      'pictures are not a zip',
     ],
     [
       'pictures with a set that has none',

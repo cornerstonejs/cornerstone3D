@@ -2734,23 +2734,30 @@ export type SceneCatalog = ReadonlyArray<{
   title: string;
   panes: ReadonlyArray<{ id: string; label: string }>;
   seriesLabels: readonly string[];
+  /** The pane the scene turns to oblique planes, which has more pictures. */
+  reformatPane?: string;
 }>;
 
-/** The catalog of the scenes, from the scenarios and series of the check. */
+/**
+ * The catalog of the scenes, from the scenarios and series of the check, in
+ * their order: a scene's place numbers the folder of its pictures.
+ */
 export function sceneCatalogOf(
   scenarios: ReadonlyArray<{
     id: string;
     title: string;
     panes: ReadonlyArray<{ id: string; label: string }>;
     series: readonly string[];
+    reformatPane?: string;
   }>,
   series: Readonly<Record<string, { label: string }>>
 ): SceneCatalog {
-  return scenarios.map(({ id, title, panes, series: keys }) => ({
+  return scenarios.map(({ id, title, panes, series: keys, reformatPane }) => ({
     id,
     title,
     panes: panes.map((pane) => ({ id: pane.id, label: pane.label })),
     seriesLabels: keys.map((key) => series[key]?.label ?? key),
+    ...(reformatPane ? { reformatPane } : {}),
   }));
 }
 
@@ -3898,50 +3905,68 @@ export function counts(results: Array<{ status: CheckStatus }>) {
 // ---------------------------------------------------------------------------
 // The pictures of a submission
 
-/** The most pictures a submission holds: 64 in a full run on a computer. */
-export const MAX_PICTURES = 160;
-/** The largest picture a submission holds; a pane's PNG is about 20 KB. */
-export const MAX_PICTURE_BYTES = 1_500_000;
-/** The first bytes of a PNG file. */
-export const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-/** `pictures/7-wholeBodyCtMpr/wb_ct_axial-oblique-drawn.png` */
-const PICTURE_PATH =
-  /^pictures\/\d{1,2}-([A-Za-z\d]{1,40})\/[a-z\d_]{1,40}(?:-oblique)?-(?:drawn|expected)\.png$/;
+/**
+ * Which pictures a submission holds, in the words of its record: every
+ * scene that ran, or only those that did not pass (the pictures of all were
+ * too large to send), each with or without some pictures this browser no
+ * longer had; or none, and why.
+ */
+export const PICTURE_SETS = {
+  all: 'all scenes',
+  'all:partial': 'all scenes, without some pictures this browser no longer had',
+  'not-passed': 'only the scenes that did not pass: all of them were too large',
+  'not-passed:partial':
+    'only the scenes that did not pass, without some pictures this browser no longer had: all of them were too large',
+  'none:too-large': 'left out: too large',
+  'none:no-scenes': 'none: no scene ran',
+  'none:zip-failed': 'left out: the page could not build them',
+  'none:unavailable': 'none: this browser had no picture of the scenes',
+} as const;
+
+export type PictureSet = keyof typeof PICTURE_SETS;
+
+const NOT_PASSED: readonly CheckStatus[] = ['failed', 'warning', 'limit'];
 
 /**
- * True for the path of a picture of one of these scenes in the zip of a
- * submission: the only entries the stored zip keeps.
+ * The scenes whose pictures a set may hold: the scenes that ran, or those of
+ * them that did not pass; none for a set without pictures.
  */
-export function isPicturePath(name: string, scenes: string[]): boolean {
-  const match = PICTURE_PATH.exec(name);
+export function scenesOfSet(report: DebugReport, set: PictureSet): string[] {
+  const notPassed = set === 'not-passed' || set === 'not-passed:partial';
 
-  return !!match && scenes.includes(match[1] ?? '');
-}
+  if (!notPassed && set !== 'all' && set !== 'all:partial') {
+    return [];
+  }
 
-/** The scenes of a report that ran, whose pictures a submission may hold. */
-export function scenesThatRan(report: DebugReport): string[] {
   return Object.entries(report.results)
     .filter(
       ([id, result]) =>
-        id.startsWith(SCENE_PREFIX) && result.status !== 'skipped'
+        id.startsWith(SCENE_PREFIX) &&
+        result.status !== 'skipped' &&
+        (!notPassed || NOT_PASSED.includes(result.status))
     )
     .map(([id]) => id.slice(SCENE_PREFIX.length));
 }
 
 /**
- * Which pictures a submission holds, in the words of its record: every scene
- * that ran, only those that did not pass (all of them were too large to
- * send), or none.
+ * Whether a set agrees with the report: no scene ran exactly for
+ * `none:no-scenes`, and only the scenes that did not pass are sent when
+ * some passed and some did not.
  */
-export const PICTURE_SETS = {
-  all: 'all scenes',
-  'not-passed': 'only the scenes that did not pass: all of them were too large',
-  'none:too-large': 'left out: too large',
-  'none:no-scenes': 'none: no scene ran',
-  'none:zip-failed': 'left out: the page could not build them',
-} as const;
+export function isPictureSetOf(report: DebugReport, set: PictureSet): boolean {
+  const ran = scenesOfSet(report, 'all').length;
+  const notPassed = scenesOfSet(report, 'not-passed').length;
 
-export type PictureSet = keyof typeof PICTURE_SETS;
+  if (set === 'none:no-scenes') {
+    return !ran;
+  }
+
+  if (set === 'not-passed' || set === 'not-passed:partial') {
+    return notPassed > 0 && notPassed < ran;
+  }
+
+  return ran > 0;
+}
 
 // ---------------------------------------------------------------------------
 // The Markdown of a report
