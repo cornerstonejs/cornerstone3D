@@ -87,6 +87,14 @@ class ETDRSGridTool extends AnnotationTool {
     }
   ) {
     super(toolProps, defaultToolProps);
+
+    // deepMerge keeps a default element when the configured value is found
+    // elsewhere in the default array ([2, 6, 12] would become [2, 3, 12]),
+    // so configured diameters replace the defaults as a whole.
+    const diameters = toolProps.configuration?.diameters;
+    if (Array.isArray(diameters)) {
+      this.configuration.diameters = [...diameters];
+    }
   }
 
   /**

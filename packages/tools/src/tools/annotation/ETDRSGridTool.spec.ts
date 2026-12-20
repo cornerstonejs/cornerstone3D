@@ -204,4 +204,26 @@ describe('ETDRSGridTool', () => {
     expect(radii[1]).toBeCloseTo(15, 4);
     expect(radii[2]).toBeCloseTo(30, 4);
   });
+
+  it('keeps configured diameters that share values with the defaults', () => {
+    // BaseTool merges arrays element by element and keeps a default element
+    // when the configured value appears elsewhere in the defaults.
+    const viewport = createViewport({
+      pixelsPerMm,
+      origin,
+      right: [1, 0, 0],
+      down: [0, 1, 0],
+    });
+    const tool = new ETDRSGridTool({
+      configuration: { diameters: [2, 6, 12] },
+    });
+
+    expect(tool.configuration.diameters).toEqual([2, 6, 12]);
+    renderGrid(tool, viewport, center);
+
+    const radii = drawnRingRadiiInMm(pixelsPerMm);
+    expect(radii[0]).toBeCloseTo(1, 4);
+    expect(radii[1]).toBeCloseTo(3, 4);
+    expect(radii[2]).toBeCloseTo(6, 4);
+  });
 });
