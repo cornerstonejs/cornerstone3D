@@ -198,18 +198,24 @@ export async function loadPictures(
   return pictures;
 }
 
-/** Removes the pictures of every run but `keepRunId`; of all without it. */
-export function clearPictures(keepRunId?: string): Promise<void> {
+/** A run's ID as `newRunId` makes it, and as a key's prefix names it. */
+const RUN_ID = /^[A-Za-z\d_-]{1,64}$/;
+
+/**
+ * Removes the pictures of one run: the keys of its prefix, the range that
+ * `loadPictures` reads, and no other. The check page and the device check
+ * share the store, so a page removes the runs it made and no one else's;
+ * an ID of no run's form removes nothing.
+ */
+export function deletePictures(runId: string): Promise<void> {
+  if (typeof runId !== 'string' || !RUN_ID.test(runId)) {
+    return Promise.resolve();
+  }
+
+  const prefix = `${runId}/`;
+
   return inStore('readwrite', (store) => {
-    if (!keepRunId) {
-      store.clear();
-      return;
-    }
-
-    const keep = `${keepRunId}/`;
-
-    store.delete(IDBKeyRange.upperBound(keep, true));
-    store.delete(IDBKeyRange.lowerBound(`${keep}\uffff`, true));
+    store.delete(IDBKeyRange.bound(prefix, `${prefix}\uffff`));
   }).catch(() => undefined);
 }
 

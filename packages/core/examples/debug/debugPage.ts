@@ -8,7 +8,7 @@
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
 import { isPhone } from '../renderingCheck/deviceInfo';
-import { clearPictures } from '../renderingCheck/pictures';
+import { deletePictures } from '../renderingCheck/pictures';
 import { clearRun, newRunId } from '../renderingCheck/protocol';
 import { saveFile } from '../renderingCheck/report';
 import {
@@ -55,9 +55,27 @@ const SCENE_IDS = CHECKS.filter((check) =>
 ).map((check) => check.id.replace('cs.scenario.', ''));
 
 /**
- * Lets a run that an older page saved go, with its scenes' results and
- * pictures: it holds what this page no longer records (the user agent, the
- * text of errors). Its submission ID stays, to be shown.
+ * The submission ID of an older page's run, once read: shown from here even
+ * where the browser refuses to keep it.
+ */
+let earlierId: string | undefined;
+
+/** Keeps the ID in this browser; false when the browser refuses. */
+function keepEarlierId(id: string): boolean {
+  try {
+    localStorage.setItem(EARLIER_ID_KEY, id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lets a run that an older page saved go, with its scenes' results and its
+ * own pictures, and no other run's: it holds what this page no longer
+ * records (the user agent, the text of errors). Its submission ID stays, to
+ * be shown until the person dismisses it: in memory first, then in this
+ * browser, tried again once the old run has made room.
  */
 function forgetOlderRun(saved: {
   runId?: unknown;
@@ -65,42 +83,57 @@ function forgetOlderRun(saved: {
 }): void {
   const id = saved.submission?.id;
 
-  try {
-    if (typeof id === 'string' && SUBMISSION_ID.test(id)) {
-      localStorage.setItem(EARLIER_ID_KEY, id);
-    }
+  if (typeof id === 'string' && SUBMISSION_ID.test(id)) {
+    earlierId = id;
+  }
 
+  const kept = !!earlierId && keepEarlierId(earlierId);
+
+  // Apart from the ID: a full storage must not keep the old run.
+  try {
     localStorage.removeItem(RUN_KEY);
   } catch {
     // Nothing kept, nothing to clear.
   }
 
-  if (typeof saved.runId === 'string') {
+  if (typeof saved.runId === 'string' && saved.runId) {
     clearRun(saved.runId, SCENE_IDS);
-    void clearPictures(saved.runId);
+    void deletePictures(saved.runId);
+  }
+
+  if (earlierId && !kept) {
+    keepEarlierId(earlierId);
   }
 }
 
-/** Lets the kept ID go, once this page sent a run of its own. */
-function forgetEarlierSubmission(): void {
+/** Lets the earlier ID go, when the person dismisses it. */
+function dismissEarlierSubmission(): void {
+  earlierId = undefined;
+
   try {
     localStorage.removeItem(EARLIER_ID_KEY);
   } catch {
     // Nothing kept, nothing to clear.
   }
 
-  document.getElementById('dbg-older-run')?.remove();
+  document.getElementById('dbg-earlier-id')?.remove();
 }
 
 /** The ID of a submission of an older page's run, if one was kept. */
 function earlierSubmissionId(): string | undefined {
+  if (earlierId) {
+    return earlierId;
+  }
+
   try {
     const id = localStorage.getItem(EARLIER_ID_KEY) ?? '';
 
-    return SUBMISSION_ID.test(id) ? id : undefined;
+    earlierId = SUBMISSION_ID.test(id) ? id : undefined;
   } catch {
-    return undefined;
+    earlierId = undefined;
   }
+
+  return earlierId;
 }
 
 /**
@@ -933,29 +966,34 @@ export async function runDebugPage(): Promise<void> {
     ),
     start
   );
-  const earlierId = earlierSubmissionId();
-
-  // A run an older page saved was let go: its submission ID is still shown.
-  if (loaded.older || earlierId) {
+  // A run an older page saved was let go.
+  if (loaded.older) {
     intro.prepend(
       element(
         'p',
         { className: 'dbg-resume', id: 'dbg-older-run' },
-        loaded.older
-          ? 'Results saved by an older version of this page were cleared. Run the check again to see a report.'
-          : '',
-        ...(earlierId
-          ? [
-              ' Your earlier submission ID: ',
-              element('strong', {
-                className: 'dbg-id',
-                textContent: earlierId,
-              }),
-            ]
-          : [])
+        'Results saved by an older version of this page were cleared. Run the check again to see a report.'
       )
     );
   }
+
+  const earlier = earlierSubmissionId();
+  // Its submission ID, apart from any run of this page, until dismissed.
+  const earlierBox = earlier
+    ? element(
+        'p',
+        { className: 'dbg-resume', id: 'dbg-earlier-id' },
+        'Your earlier submission ID: ',
+        element('strong', { className: 'dbg-id', textContent: earlier }),
+        ' ',
+        element('button', {
+          className: 'dbg-secondary',
+          id: 'dbg-dismiss-earlier-id',
+          textContent: 'Dismiss',
+          onclick: dismissEarlierSubmission,
+        })
+      )
+    : undefined;
 
   document
     .getElementById('content')
@@ -963,6 +1001,7 @@ export async function runDebugPage(): Promise<void> {
       element(
         'div',
         { className: 'dbg-page' },
+        ...(earlierBox ? [earlierBox] : []),
         intro,
         resumeNote,
         banner,
@@ -997,13 +1036,9 @@ export async function runDebugPage(): Promise<void> {
     if (record) {
       // The errors of the run before belong to its report, not to the next.
       restorePageErrors([]);
-      clearRun(
-        record.runId,
-        CHECKS.filter((check) => check.id.startsWith('cs.scenario.')).map(
-          (check) => check.id.replace('cs.scenario.', '')
-        )
-      );
-      void clearPictures(record.runId);
+      clearRun(record.runId, SCENE_IDS);
+      // This run's pictures alone: the check page's stay.
+      void deletePictures(record.runId);
     }
 
     clearRecord();
@@ -1153,7 +1188,6 @@ export async function runDebugPage(): Promise<void> {
       saveRecord(run);
       copyIdNote.textContent = '';
       deviceName.value = '';
-      forgetEarlierSubmission();
     }
 
     // A run started meanwhile has its own report.

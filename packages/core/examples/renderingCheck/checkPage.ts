@@ -10,7 +10,7 @@ import {
   describeDevice,
   prefersLightRun,
 } from './deviceInfo';
-import { clearPictures } from './pictures';
+import { deletePictures } from './pictures';
 import type { RunState } from './protocol';
 import {
   clearRun,
@@ -307,14 +307,20 @@ export async function runCheckPage(): Promise<void> {
 
   function ensureRun(picked: string[]): RunState {
     if (!run) {
+      const earlier = loadRun();
+
       run = {
         runId: newRunId(),
         createdAt: new Date().toISOString(),
         options: optionsChosen(),
         picked: [],
       };
-      // Only the current run can be downloaded: earlier pictures go.
-      void clearPictures(run.runId);
+
+      // Only the current run can be downloaded: the pictures of the run of
+      // this page it replaces go. Those of the device check stay.
+      if (earlier?.runId && earlier.runId !== run.runId) {
+        void deletePictures(earlier.runId);
+      }
     }
 
     run.options = optionsChosen();
@@ -370,9 +376,10 @@ export async function runCheckPage(): Promise<void> {
         run.runId,
         SCENARIOS.map(({ id }) => id)
       );
+      // This run's pictures alone: the device check's stay.
+      void deletePictures(run.runId);
     }
 
-    void clearPictures();
     run = undefined;
     downloadNote.replaceChildren();
     refresh();
