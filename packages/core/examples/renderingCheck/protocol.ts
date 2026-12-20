@@ -175,24 +175,40 @@ export function saveAnswer(
   }
 }
 
-/** Where the device check keeps its run (`debug/debugPage.ts`). */
-const DEVICE_CHECK_RUN_KEY = 'cs3dDebug:run';
+/**
+ * Where the device check keeps the record of each run (`debug/runStore.ts`),
+ * and the one record its pages of before kept.
+ */
+const DEVICE_CHECK_RUN_PREFIX = 'cs3dDebug:run:';
+const DEVICE_CHECK_LEGACY_KEY = 'cs3dDebug:run';
 
 /** The page that keeps a run: this check page, or the device check. */
 export type RunOwner = 'check page' | 'device check';
 
 /**
- * Whether the other page's current run has this ID. The two pages share the
+ * Whether the other page keeps a run of this ID: the check page's current
+ * run, or a run the device check has a record of. The two pages share the
  * stored results and pictures by run ID, so a run that both name belongs to
  * neither alone: neither page lets its results or pictures go.
  */
 export function claimedByOtherPage(runId: string, owner: RunOwner): boolean {
-  const other =
-    owner === 'check page'
-      ? read<{ runId?: unknown } | null>(DEVICE_CHECK_RUN_KEY)?.runId
-      : loadRun()?.runId;
+  if (owner === 'device check') {
+    return loadRun()?.runId === runId;
+  }
 
-  return other === runId;
+  try {
+    if (
+      window.localStorage.getItem(`${DEVICE_CHECK_RUN_PREFIX}${runId}`) !== null
+    ) {
+      return true;
+    }
+  } catch {
+    // Nothing kept where storage is refused.
+  }
+
+  return (
+    read<{ runId?: unknown } | null>(DEVICE_CHECK_LEGACY_KEY)?.runId === runId
+  );
 }
 
 /**

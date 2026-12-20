@@ -1,28 +1,32 @@
 /**
- * What the device check keeps of its runs in this browser, and what one tab
- * may change of it. Several tabs of the page share one `localStorage` and
- * one IndexedDB, so each writes and removes only what is its own, read
- * again at the time it writes:
+ * What the device check keeps of its runs in this browser, and what one page
+ * may change of it. Several tabs of the page share one `localStorage` and one
+ * IndexedDB, so each run has keys of its own and no two pages write one
+ * record in turn:
  *
- * - The record of the run (`cs3dDebug:run`) belongs to the tab that started
- *   or restored that run. A tab writes it only while the stored record is
- *   empty, unreadable or of its own run, and removes it only while it is of
- *   its own run. Starting a run is the one write that takes the place of
- *   another run's record: that run's submission ID is kept first, and its
- *   results and pictures stay, as another tab may still show them.
- * - A submission ID is never lost to another tab's write: a record of the
- *   same run that holds one this tab never showed gives it to this tab; one
- *   that another write would replace becomes an earlier ID.
- * - A run that has not finished is run by one tab at a time: that tab holds
- *   the run's lock (`navigator.locks`) until the run ends, and another tab
- *   that finds the run while the lock is held leaves it alone.
- * - The earlier submission IDs, of runs let go, have a key each
- *   (`cs3dDebug:earlierId:<ID>`), added and removed alone, so no tab
- *   rewrites another's. The page shows some of them and counts the rest;
- *   none is dropped to keep the list short. An ID the browser refuses to
- *   keep stays in memory for this page.
+ * - Each run has a record of its own (`cs3dDebug:run:<runId>`), written only
+ *   by a page that holds the run.
+ * - A page holds a run through the run's lock (`navigator.locks`): the page
+ *   that runs a run that has not finished holds it alone, and the pages that
+ *   show a finished run hold it together. A run (its record, its scenes'
+ *   results and its pictures) is let go only by a page that holds it alone,
+ *   so never while another page runs or shows it. A page settles which run
+ *   it holds before it offers a control, goes on with a run or lets one go,
+ *   and reads the record again once it holds the run.
+ * - Each tab names the run it runs or shows in its own `sessionStorage`
+ *   (`cs3dDebug:tabRun`), which a reload of the tab keeps, also when the
+ *   browser stopped the tab: the page goes on with that run. A page that
+ *   names no run of its own goes on with a run that did not finish and that
+ *   no page holds (its tab was closed, or lost its name), or else shows the
+ *   latest finished run; without locks it takes up no other tab's run.
+ * - A submission ID is never lost to a run let go: the IDs of a run are kept
+ *   as earlier IDs first, apart from the one the page showed as its own.
+ * - The earlier submission IDs have a key each (`cs3dDebug:earlierId:<ID>`),
+ *   added and removed alone, so no tab rewrites another's. The page shows
+ *   some of them and counts the rest; none is dropped to keep the list
+ *   short. An ID the browser refuses to keep stays in memory for this page.
  *
- * DOM-free apart from `localStorage` and `navigator.locks`.
+ * DOM-free apart from `localStorage`, `sessionStorage` and `navigator.locks`.
  */
 import { deletePictures } from '../renderingCheck/pictures';
 import { clearRun } from '../renderingCheck/protocol';
@@ -30,7 +34,12 @@ import { SUBMISSION_ID, restoredRecord, storedRecord } from './runRecord';
 import { CATALOG, PICTURE_SETS, SCENE_PREFIX } from './shared/reportFormat';
 import type { PictureSet, RunRecord } from './types';
 
-export const RUN_KEY = 'cs3dDebug:run';
+/** The record of a run: one key a run. */
+const RUN_PREFIX = 'cs3dDebug:run:';
+/** The one record a page of before kept, of the last run it started. */
+const LEGACY_RUN_KEY = 'cs3dDebug:run';
+/** The run this tab runs or shows, in the tab's own `sessionStorage`. */
+const TAB_RUN_KEY = 'cs3dDebug:tabRun';
 /** One key for each earlier submission ID, its value the time it was kept. */
 const EARLIER_PREFIX = 'cs3dDebug:earlierId:';
 /**
@@ -42,7 +51,7 @@ const LEGACY_EARLIER_KEY = 'cs3dDebug:earlierSubmission';
 const LEGACY_MAX = 64_000;
 /** The earlier IDs the page shows at once; the others are counted. */
 export const EARLIER_SHOWN = 20;
-/** How long a page waits for the lock of a run a reload let go. */
+/** How long a page waits for the lock of its run that a reload let go. */
 export const RELOAD_WAIT_MS = 2000;
 
 const RUN_ID = /^[\da-f]{12}$/;
@@ -52,44 +61,54 @@ const SCENE_IDS = CATALOG.filter((entry) =>
 
 type Submission = { id: string; pictures: PictureSet };
 
-/**
- * What a stored record says of whose run it is, and its submission: whole,
- * to show, and its ID alone, to keep.
- */
-type Stored = {
-  raw: string | null;
-  runId?: string;
-  submission?: Submission;
-  submissionId?: string;
-};
-
 /** Earlier IDs this browser refused to keep, shown from here. */
 const unkept = new Set<string>();
 /** Whether the last save of the record was refused by the browser. */
 let refused = false;
-/** Whether another tab's run took the place of this tab's record. */
-let displaced = false;
 
-function getItem(key: string): string | null {
+/** The key of the record of a run. */
+const runKey = (runId: string) => `${RUN_PREFIX}${runId}`;
+
+/** True for the key of the record of this run, for the `storage` event. */
+export const isRunKey = (key: string | null, runId: string) =>
+  key === null || key === runKey(runId);
+
+type Area = 'local' | 'tab';
+
+/** This origin's storage, or this tab's; undefined where it is refused. */
+function storageOf(area: Area): Storage | undefined {
   try {
-    return localStorage.getItem(key);
+    return area === 'local'
+      ? localStorage
+      : (globalThis as { sessionStorage?: Storage }).sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function getItem(key: string, area: Area = 'local'): string | null {
+  try {
+    return storageOf(area)?.getItem(key) ?? null;
   } catch {
     return null;
   }
 }
 
-function setItem(key: string, value: string): boolean {
+function setItem(key: string, value: string, area: Area = 'local'): boolean {
   try {
-    localStorage.setItem(key, value);
-    return true;
+    const storage = storageOf(area);
+
+    storage?.setItem(key, value);
+
+    return !!storage;
   } catch {
     return false;
   }
 }
 
-function removeItem(key: string): void {
+function removeItem(key: string, area: Area = 'local'): void {
   try {
-    localStorage.removeItem(key);
+    storageOf(area)?.removeItem(key);
   } catch {
     // Nothing kept, nothing to remove.
   }
@@ -119,34 +138,272 @@ function submissionOf(value: unknown): Submission | undefined {
     : undefined;
 }
 
-/** The stored record as it is now: its run and its submission, if any. */
-function stored(): Stored {
-  const raw = getItem(RUN_KEY);
+/** A value of storage read as JSON, or undefined. */
+function parsed(raw: string | null): unknown {
+  try {
+    return raw === null ? undefined : JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The submission a stored record holds: whole, and its ID alone. */
+function storedSubmission(runId: string): {
+  submission?: Submission;
+  id?: string;
+} {
+  const value = parsed(getItem(runKey(runId)));
+
+  return isObject(value)
+    ? {
+        submission: submissionOf(value.submission),
+        id: submissionIdOf(value.submission),
+      }
+    : {};
+}
+
+/**
+ * The record of a run as stored now: `missing`, `whole` (one the page can
+ * show or go on with, `restoredRecord`) or `refused` (an older page's, one
+ * of another form or one that is not whole), with what it holds.
+ */
+type Read =
+  | { kind: 'missing' }
+  | { kind: 'whole'; raw: string; record: RunRecord }
+  | { kind: 'refused'; raw: string; saved: unknown };
+
+function readRun(runId: string): Read {
+  const raw = getItem(runKey(runId));
 
   if (raw === null) {
-    return { raw };
+    return { kind: 'missing' };
+  }
+
+  const saved = parsed(raw);
+  const record = restoredRecord(saved);
+
+  return record && record.runId === runId
+    ? { kind: 'whole', raw, record }
+    : { kind: 'refused', raw, saved };
+}
+
+/** The runs with a record in this browser. */
+function storedRunIds(): string[] {
+  const ids: string[] = [];
+
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      const runId = key?.startsWith(RUN_PREFIX)
+        ? key.slice(RUN_PREFIX.length)
+        : undefined;
+
+      if (runId && RUN_ID.test(runId)) {
+        ids.push(runId);
+      }
+    }
+  } catch {
+    // A browser that refuses storage keeps none.
+  }
+
+  return ids;
+}
+
+/** The run this tab names, if any. */
+function tabRun(): string | undefined {
+  const runId = getItem(TAB_RUN_KEY, 'tab');
+
+  return runId !== null && RUN_ID.test(runId) ? runId : undefined;
+}
+
+/** Names the run this tab runs or shows; none lets the name go. */
+function nameTabRun(runId: string | undefined): void {
+  if (runId) {
+    setItem(TAB_RUN_KEY, runId, 'tab');
+  } else {
+    removeItem(TAB_RUN_KEY, 'tab');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The locks of a run
+
+type LockMode = 'exclusive' | 'shared';
+
+type LockManager = {
+  request(
+    name: string,
+    options: { mode: LockMode; ifAvailable: boolean },
+    callback: (lock: unknown) => unknown
+  ): Promise<unknown>;
+};
+
+/** What asking for a lock gave: held, held by another page, or not known. */
+type Settled = 'held' | 'busy' | 'unsettled';
+
+/**
+ * The lock the page that runs a run holds alone, as pages of before held
+ * it: no other page goes on with the run meanwhile.
+ */
+const runLock = (runId: string) => `cs3dDebug:run:${runId}`;
+/**
+ * The lock every page that runs or shows a run holds, shared: a page lets
+ * the run go only when it can hold this alone.
+ */
+const showLock = (runId: string) => `cs3dDebug:show:${runId}`;
+
+/** The locks this page holds of each run it runs or shows. */
+const holds = new Map<string, { show?: () => void; run?: () => void }>();
+
+function lockManager(): LockManager | undefined {
+  try {
+    const locks = (globalThis.navigator as { locks?: LockManager } | undefined)
+      ?.locks;
+
+    return typeof locks?.request === 'function' ? locks : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Asks for a lock while `end` is ahead, again every 250 ms while another
+ * page holds it: how to let it go once granted, `busy` when another page
+ * still holds it, `unsettled` when the browser has no locks or refuses them
+ * to this page.
+ */
+async function ask(
+  name: string,
+  mode: LockMode,
+  end: number
+): Promise<(() => void) | 'busy' | 'unsettled'> {
+  const locks = lockManager();
+
+  if (!locks) {
+    return 'unsettled';
+  }
+
+  for (;;) {
+    const got = await new Promise<(() => void) | 'busy' | 'unsettled'>(
+      (resolve) => {
+        let release = () => {};
+        const holding = new Promise<void>((done) => {
+          release = done;
+        });
+
+        try {
+          locks
+            .request(name, { mode, ifAvailable: true }, (lock) => {
+              if (!lock) {
+                resolve('busy');
+                return undefined;
+              }
+
+              resolve(release);
+              return holding;
+            })
+            .catch(() => resolve('unsettled'));
+        } catch {
+          resolve('unsettled');
+        }
+      }
+    );
+
+    if (got !== 'busy' || Date.now() >= end) {
+      return got;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
+/** Lets go of every lock this page holds of a run. */
+function release(runId: string): void {
+  const held = holds.get(runId);
+
+  holds.delete(runId);
+  held?.run?.();
+  held?.show?.();
+}
+
+/**
+ * Holds a run, waiting up to `waitMs` while another page holds it: shown,
+ * with the other pages that show it, and with `alone` also run, by this
+ * page alone.
+ */
+async function hold(
+  runId: string,
+  alone: boolean,
+  waitMs = 0
+): Promise<Settled> {
+  const end = Date.now() + waitMs;
+  const held = holds.get(runId) ?? {};
+
+  if (!held.show) {
+    const show = await ask(showLock(runId), 'shared', end);
+
+    if (typeof show !== 'function') {
+      return show;
+    }
+
+    held.show = show;
+    holds.set(runId, held);
+  }
+
+  if (alone && !held.run) {
+    const run = await ask(runLock(runId), 'exclusive', end);
+
+    if (typeof run !== 'function') {
+      release(runId);
+      return run;
+    }
+
+    held.run = run;
+  }
+
+  return 'held';
+}
+
+/**
+ * Runs `act` while this page holds a run alone, when no other page runs or
+ * shows it, asking again for up to `waitMs`, and holds it until `act` is
+ * done: `done`, `busy` (another page holds it; nothing ran) or `unsettled`
+ * (no locks; nothing ran).
+ */
+async function whenFree(
+  runId: string,
+  act: () => void | Promise<void>,
+  waitMs = 0
+): Promise<'done' | 'busy' | 'unsettled'> {
+  const end = Date.now() + waitMs;
+  const show = await ask(showLock(runId), 'exclusive', end);
+
+  if (typeof show !== 'function') {
+    return show;
   }
 
   try {
-    const value: unknown = JSON.parse(raw);
+    // A page of before holds only this one while it runs the run.
+    const run = await ask(runLock(runId), 'exclusive', end);
 
-    if (!isObject(value)) {
-      return { raw };
+    if (typeof run !== 'function') {
+      return run;
     }
 
-    return {
-      raw,
-      runId:
-        typeof value.runId === 'string' && RUN_ID.test(value.runId)
-          ? value.runId
-          : undefined,
-      submission: submissionOf(value.submission),
-      submissionId: submissionIdOf(value.submission),
-    };
-  } catch {
-    return { raw };
+    try {
+      await act();
+    } finally {
+      run();
+    }
+
+    return 'done';
+  } finally {
+    show();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Earlier submission IDs
 
 /** The earlier IDs stored in keys of their own, with when each was kept. */
 function storedEarlier(): Map<string, number> {
@@ -267,118 +524,427 @@ export function dismissEarlierId(id: string): void {
 export const isEarlierKey = (key: string | null) =>
   key === null || key === LEGACY_EARLIER_KEY || key.startsWith(EARLIER_PREFIX);
 
+// ---------------------------------------------------------------------------
+// Letting a run go
+
 /**
- * Lets the run of a record this page cannot restore go: its submission ID
- * kept first, then the record only while it is the one read, and its
- * scenes' results and pictures unless the check page names the run. An ID
+ * Lets a run go while this page holds it alone, or as the run of this tab
+ * where the browser has no locks: the submission IDs of its record and
+ * `alsoId` kept as earlier IDs first, apart from `shownId`, which this page
+ * showed as its own; then its record, while it is the one read, and its
+ * scenes' results and pictures, unless the check page names the run. An ID
  * the full storage refused is tried again once the record made room.
  */
-function forgetOlderRun(saved: Record<string, unknown>, raw: string): void {
-  const id = submissionIdOf(saved.submission);
-  const kept = id === undefined || keepEarlierId(id);
+async function letGo(
+  runId: string,
+  read: Read,
+  shownId?: string,
+  alsoId?: string
+): Promise<void> {
+  const saved =
+    read.kind === 'whole'
+      ? read.record
+      : read.kind === 'refused'
+        ? read.saved
+        : undefined;
+  const ids = [
+    ...new Set(
+      [
+        submissionIdOf(isObject(saved) ? saved.submission : undefined),
+        alsoId,
+      ].filter((id): id is string => !!id && id !== shownId)
+    ),
+  ];
+  const refusedIds = ids.filter((id) => !keepEarlierId(id));
 
-  // Another tab wrote since: that record is not this page's to let go.
-  if (getItem(RUN_KEY) !== raw) {
-    return;
+  if (read.kind !== 'missing' && getItem(runKey(runId)) === read.raw) {
+    removeItem(runKey(runId));
   }
 
-  removeItem(RUN_KEY);
-
-  if (
-    typeof saved.runId === 'string' &&
-    RUN_ID.test(saved.runId) &&
-    clearRun(saved.runId, SCENE_IDS, 'device check')
-  ) {
-    void deletePictures(saved.runId);
+  if (clearRun(runId, SCENE_IDS, 'device check')) {
+    await deletePictures(runId);
   }
 
-  if (!kept) {
-    keepEarlierId(id as string);
-  }
+  refusedIds.forEach((id) => keepEarlierId(id));
 }
 
 /**
- * The run this browser keeps, when it is whole, of this revision and one the
- * page can show or go on with (`restoredRecord`): any other, an older page's,
- * one of another form or one that is not whole, is let go before the page
- * shows, resumes, copies or sends anything of it, its submission ID kept.
- * Nothing of it throws.
+ * Lets this page's run go, when the person runs the check again or starts a
+ * new one: this tab no longer names it and the page lets its locks go; then
+ * the run, its record, scenes' results and pictures, go once no page runs or
+ * shows it, with its submission IDs kept first (`letGo`). A run another page
+ * runs or shows stays as it is. Where the browser has no locks, the run is
+ * let go as the run of this tab.
  */
-export function loadRun(): { record?: RunRecord; older: boolean } {
-  moveLegacyIds();
+export async function letRunGo(
+  record: RunRecord,
+  shownId?: string
+): Promise<void> {
+  const { runId } = record;
+  const ownId = record.submission?.id;
 
-  const raw = getItem(RUN_KEY);
-
-  if (raw === null) {
-    return { older: false };
+  if (tabRun() === runId) {
+    nameTabRun(undefined);
   }
 
-  let saved: unknown;
+  release(runId);
 
-  try {
-    saved = JSON.parse(raw);
-  } catch {
-    // Not JSON: nothing of it can be read, and no tab can hold it.
-    if (getItem(RUN_KEY) === raw) {
-      removeItem(RUN_KEY);
-    }
+  // A moment for the browser to let go of this page's own locks.
+  const outcome = await whenFree(
+    runId,
+    () => letGo(runId, readRun(runId), shownId, ownId),
+    600
+  );
 
-    return { older: false };
+  if (outcome === 'unsettled') {
+    await letGo(runId, readRun(runId), shownId, ownId);
+  } else if (
+    outcome === 'busy' &&
+    ownId &&
+    ownId !== shownId &&
+    storedSubmission(runId).id !== ownId
+  ) {
+    // Another page holds the run, whose record lacks this page's ID.
+    keepEarlierId(ownId);
   }
+}
 
-  if (!isObject(saved) || saved.kind !== 'cornerstone-debug-run') {
-    return { older: false };
+// ---------------------------------------------------------------------------
+// The run a page holds
+
+/**
+ * Moves the record a page of before kept in its one key into the key of its
+ * run, once no page holds the run: a page of before that runs it keeps it
+ * as it is, and so does a browser without locks while the run has not
+ * finished. A record this page cannot restore is let go, its submission ID
+ * kept: then the page says so (true).
+ */
+async function moveLegacyRun(): Promise<boolean> {
+  const raw = getItem(LEGACY_RUN_KEY);
+  const saved = parsed(raw);
+
+  if (
+    raw === null ||
+    !isObject(saved) ||
+    saved.kind !== 'cornerstone-debug-run'
+  ) {
+    // Not a record of this page: nothing of it is read.
+    return false;
   }
 
   const record = restoredRecord(saved);
+  const runId =
+    typeof saved.runId === 'string' && RUN_ID.test(saved.runId)
+      ? saved.runId
+      : undefined;
+  let older = false;
+  const move = async () => {
+    // Another page wrote since: it is the one of the run.
+    if (getItem(LEGACY_RUN_KEY) !== raw) {
+      return;
+    }
 
-  if (record) {
-    return { record, older: false };
+    if (record && runId && getItem(runKey(runId)) === null) {
+      if (setItem(runKey(runId), raw)) {
+        removeItem(LEGACY_RUN_KEY);
+      }
+
+      return;
+    }
+
+    // Not restorable, or moved before: its submission ID is kept.
+    const id = submissionIdOf(saved.submission);
+    const kept = id === undefined || keepEarlierId(id);
+
+    removeItem(LEGACY_RUN_KEY);
+
+    if (runId && !record && clearRun(runId, SCENE_IDS, 'device check')) {
+      await deletePictures(runId);
+    }
+
+    if (!kept) {
+      keepEarlierId(id as string);
+    }
+
+    older = !record;
+  };
+  const outcome = runId ? await whenFree(runId, move) : 'unsettled';
+
+  if (outcome === 'unsettled' && (!record || record.finishedAt)) {
+    await move();
   }
 
-  forgetOlderRun(saved, raw);
+  return older;
+}
 
-  return { older: true };
+/** What a page opens with: the run it holds now, and what it left. */
+export type Opened = {
+  /**
+   * The run this page holds now: it goes on with one that has not finished,
+   * which it runs alone, and shows one that has, with the other pages that
+   * show it.
+   */
+  record?: RunRecord;
+  /** A run this page could not restore was let go. */
+  older: boolean;
+  /** A run that has not finished runs in another tab, left as it is. */
+  otherTab: boolean;
+  /**
+   * The other runs no page runs or shows, let go in the background
+   * (`sweep`): true when one was a record this page could not restore.
+   */
+  swept: Promise<boolean>;
+};
+
+/**
+ * Holds a run as its record stands now, then reads the record again: a run
+ * that finished meanwhile is held and shown as finished, one let go
+ * meanwhile is none. A run that has not finished is run by this page alone,
+ * once no other page runs it, waiting up to `waitMs`; a finished one is
+ * shown with the other pages that show it. `own` is the run this tab names,
+ * which settles whose it is where the browser has no locks; without locks no
+ * other run that has not finished is taken up. A record this page cannot
+ * restore is let go when this page holds it alone.
+ */
+async function settle(
+  runId: string,
+  waitMs: number,
+  own: boolean,
+  opened: Opened
+): Promise<RunRecord | undefined> {
+  const end = Date.now() + waitMs;
+
+  // A record changes from not finished to finished once at most.
+  for (let turn = 0; turn < 3; turn++) {
+    const first = readRun(runId);
+
+    if (first.kind === 'missing') {
+      return undefined;
+    }
+
+    const finished = first.kind === 'whole' && !!first.record.finishedAt;
+    const settled = await hold(runId, !finished, Math.max(0, end - Date.now()));
+
+    if (settled === 'busy') {
+      const now = readRun(runId);
+
+      // It finished while this page waited: it is shown as finished.
+      if (!finished && now.kind === 'whole' && now.record.finishedAt) {
+        continue;
+      }
+
+      if (first.kind === 'whole' && !finished) {
+        opened.otherTab = true;
+      }
+
+      return undefined;
+    }
+
+    if (settled === 'unsettled' && !finished && !own) {
+      return undefined;
+    }
+
+    // This page holds the run now (or names it, without locks): as it is now.
+    const now = readRun(runId);
+
+    if (now.kind === 'missing') {
+      release(runId);
+      return undefined;
+    }
+
+    if (now.kind === 'refused') {
+      release(runId);
+
+      // Let go alone: no page that shows it, nor one of before that runs it.
+      const outcome = await whenFree(
+        runId,
+        () => letGo(runId, readRun(runId)),
+        600
+      );
+
+      if (outcome === 'unsettled' && own) {
+        await letGo(runId, readRun(runId));
+      }
+
+      opened.older ||= outcome === 'done' || (outcome === 'unsettled' && own);
+
+      return undefined;
+    }
+
+    if (!!now.record.finishedAt !== finished) {
+      // It finished while this page asked: held again as finished.
+      release(runId);
+      continue;
+    }
+
+    if (finished && holds.get(runId)?.run) {
+      // Shown, not run: other pages may show it too.
+      holds.get(runId)?.run?.();
+      delete holds.get(runId)?.run;
+    }
+
+    return now.record;
+  }
+
+  release(runId);
+
+  return undefined;
+}
+
+/** A newer record first: by when it finished, or started. */
+const newestFirst =
+  (by: 'finishedAt' | 'startedAt') =>
+  (a: RunRecord, b: RunRecord): number =>
+    (b[by] ?? '').localeCompare(a[by] ?? '') || b.runId.localeCompare(a.runId);
+
+/**
+ * Lets go every run no page runs or shows that has finished, or that this
+ * page cannot restore, its submission ID kept (`letGo`), apart from `keep`,
+ * the run of this page: a run that did not finish stays for its tab to go
+ * on with. Without locks, no run of another tab is let go. True when one
+ * was a record this page could not restore. Never throws.
+ */
+async function sweep(keep: string | undefined): Promise<boolean> {
+  let older = false;
+
+  if (!lockManager()) {
+    return older;
+  }
+
+  try {
+    for (const runId of storedRunIds()) {
+      const read = readRun(runId);
+
+      if (
+        runId === keep ||
+        holds.has(runId) ||
+        (read.kind === 'whole' && !read.record.finishedAt)
+      ) {
+        continue;
+      }
+
+      await whenFree(runId, async () => {
+        const now = readRun(runId);
+
+        if (now.kind === 'refused') {
+          older = true;
+        }
+
+        if (now.kind !== 'whole' || now.record.finishedAt) {
+          await letGo(runId, now);
+        }
+      });
+    }
+  } catch {
+    // What could not be read is left as it is.
+  }
+
+  return older;
 }
 
 /**
- * Keeps what recovery needs of this tab's run (`storedRecord`), and gives
- * the record a submission of its run another tab made. Writes only while
- * the stored record is empty, unreadable or of this run; `start`, for a run
- * that starts now, takes the place of another run's record, whose
- * submission ID it keeps first. A submission of this run that the stored
- * record would lose becomes an earlier ID, as does this run's own when its
- * record cannot be written. True when it wrote.
+ * The run this page opens with, settled before the page offers any control
+ * (`settle`): the run this tab names, which a reload goes on with, waiting
+ * for this tab's earlier page to let it go; else a run that did not finish
+ * and no page runs, newest first, which the page goes on with; else the
+ * latest finished run, which it shows. The other runs no page holds are
+ * then let go in the background (`sweep`), so the page waits for no
+ * picture store. Records of a page of before are moved first. Never throws.
  */
-export function saveRun(
-  record: RunRecord,
-  { start = false }: { start?: boolean } = {}
-): boolean {
-  const now = stored();
+export async function openRun(): Promise<Opened> {
+  const opened: Opened = {
+    older: false,
+    otherTab: false,
+    swept: Promise.resolve(false),
+  };
 
-  if (now.runId && now.runId !== record.runId) {
-    if (!start) {
-      displaced = true;
+  try {
+    moveLegacyIds();
+    opened.older = await moveLegacyRun();
 
-      if (record.submission) {
-        keepEarlierId(record.submission.id);
-      }
+    const own = tabRun();
 
-      return false;
+    if (own) {
+      opened.record = await settle(own, RELOAD_WAIT_MS, true, opened);
     }
+
+    if (!opened.record) {
+      const records = storedRunIds()
+        .map((runId) => readRun(runId))
+        .flatMap((read) => (read.kind === 'whole' ? [read.record] : []));
+      const candidates = [
+        ...records
+          .filter((record) => !record.finishedAt)
+          .sort(newestFirst('startedAt')),
+        ...records
+          .filter((record) => record.finishedAt)
+          .sort(newestFirst('finishedAt')),
+      ];
+
+      for (const candidate of candidates) {
+        if (candidate.runId !== own) {
+          opened.record = await settle(candidate.runId, 0, false, opened);
+        }
+
+        if (opened.record) {
+          break;
+        }
+      }
+    }
+
+    nameTabRun(opened.record?.runId);
+    opened.swept = sweep(opened.record?.runId);
+  } catch {
+    // What could not be read is left as it is.
   }
 
-  if (now.submissionId && now.submissionId !== record.submission?.id) {
-    if (now.runId === record.runId && now.submission && !record.submission) {
+  return opened;
+}
+
+/**
+ * Holds a new run of this page alone before its record is first written, so
+ * no other page finds it unheld, and names it as this tab's run. False when
+ * another page holds it.
+ */
+export async function claimRun(runId: string): Promise<boolean> {
+  const settled = await hold(runId, true);
+
+  nameTabRun(runId);
+
+  return settled !== 'busy';
+}
+
+/**
+ * The run of this page ended: from now on the page only shows it, with the
+ * other pages that show it.
+ */
+export function runEnded(runId: string): void {
+  const held = holds.get(runId);
+
+  held?.run?.();
+  delete held?.run;
+}
+
+/**
+ * Keeps what recovery needs of this page's run (`storedRecord`) in the
+ * run's own record, with a submission of the run another page made and the
+ * stored record holds; a different submission the stored record holds is
+ * kept as an earlier ID first, and so is the run's own when the browser
+ * refuses its record. True when it wrote.
+ */
+export function saveRun(record: RunRecord): boolean {
+  const now = storedSubmission(record.runId);
+
+  if (now.id && now.id !== record.submission?.id) {
+    if (now.submission && !record.submission) {
       record.submission = { ...now.submission };
     } else {
-      keepEarlierId(now.submissionId);
+      keepEarlierId(now.id);
     }
   }
 
-  if (setItem(RUN_KEY, JSON.stringify(storedRecord(record)))) {
+  if (setItem(runKey(record.runId), JSON.stringify(storedRecord(record)))) {
     refused = false;
-    displaced = false;
 
     return true;
   }
@@ -393,14 +959,14 @@ export function saveRun(
 }
 
 /**
- * Gives the record a submission of its run that another tab made and the
+ * Gives the record a submission of its run that another page made and the
  * stored record holds: the page then shows it rather than send the run
  * again. True when it gave one.
  */
 export function adoptSubmission(record: RunRecord): boolean {
-  const now = stored();
+  const now = storedSubmission(record.runId);
 
-  if (record.submission || now.runId !== record.runId || !now.submission) {
+  if (record.submission || !now.submission) {
     return false;
   }
 
@@ -409,124 +975,7 @@ export function adoptSubmission(record: RunRecord): boolean {
   return true;
 }
 
-/**
- * Lets this tab's run go, when the person runs the check again or a new run
- * starts: the record only while it is of this run; then the run's scenes'
- * results and pictures, unless the check page names the run. A record of
- * another run stays. A submission ID of the run that this tab did not show
- * the person (`shownId`), its own or one another tab saved, is kept as an
- * earlier ID first.
- */
-export function letRunGo(record: RunRecord, shownId?: string): void {
-  const now = stored();
-
-  if (record.submission && record.submission.id !== shownId) {
-    keepEarlierId(record.submission.id);
-  }
-
-  if (now.runId === record.runId) {
-    if (now.submissionId && now.submissionId !== shownId) {
-      keepEarlierId(now.submissionId);
-    }
-
-    removeItem(RUN_KEY);
-  }
-
-  if (clearRun(record.runId, SCENE_IDS, 'device check')) {
-    void deletePictures(record.runId);
-  }
-}
-
-/**
- * Whether the record of this tab's run is kept: `refused` when the browser
- * refused the last save, `displaced` when another tab's run took its place.
- */
-export function saveState(): 'kept' | 'refused' | 'displaced' {
-  return refused ? 'refused' : displaced ? 'displaced' : 'kept';
-}
-
-// ---------------------------------------------------------------------------
-// One tab runs a run
-
-type LockManager = {
-  request(
-    name: string,
-    options: { ifAvailable: boolean },
-    callback: (lock: unknown) => unknown
-  ): Promise<unknown>;
-};
-
-/** The lock this page holds, with how to let it go. */
-let held: { runId: string; release: () => void } | undefined;
-
-const lockName = (runId: string) => `cs3dDebug:run:${runId}`;
-
-/** The lock of a run if it is free now: how to let it go, else undefined. */
-function tryLock(
-  locks: LockManager,
-  runId: string
-): Promise<(() => void) | undefined> {
-  return new Promise((resolve) => {
-    let release = () => {};
-    const holding = new Promise<void>((done) => {
-      release = done;
-    });
-
-    locks
-      .request(lockName(runId), { ifAvailable: true }, (lock) => {
-        if (!lock) {
-          resolve(undefined);
-          return undefined;
-        }
-
-        resolve(release);
-        return holding;
-      })
-      // A browser that refuses locks to this page: as a page alone.
-      .catch(() => resolve(() => {}));
-  });
-}
-
-/**
- * Holds the lock of a run while this page runs it, so another tab leaves
- * the run alone; waits up to `waitMs` for a page this tab reloaded to let
- * it go. False when another tab holds it. A browser without locks is taken
- * as one tab, as before.
- */
-export async function holdRun(runId: string, waitMs = 0): Promise<boolean> {
-  if (held?.runId === runId) {
-    return true;
-  }
-
-  releaseRun();
-
-  const locks = (globalThis.navigator as { locks?: LockManager } | undefined)
-    ?.locks;
-
-  if (typeof locks?.request !== 'function') {
-    return true;
-  }
-
-  const end = Date.now() + waitMs;
-
-  for (;;) {
-    const release = await tryLock(locks, runId);
-
-    if (release) {
-      held = { runId, release };
-      return true;
-    }
-
-    if (Date.now() >= end) {
-      return false;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
-
-/** Lets the lock of the run go: the run ended, or the page let it go. */
-export function releaseRun(): void {
-  held?.release();
-  held = undefined;
+/** Whether the record of this page's run is kept: `refused` when not. */
+export function saveState(): 'kept' | 'refused' {
+  return refused ? 'refused' : 'kept';
 }
