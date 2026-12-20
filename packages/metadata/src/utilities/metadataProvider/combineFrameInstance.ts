@@ -119,13 +119,17 @@ const frameOptions = { frameAttributes, frameProperties, privateMacros: true };
  * (for example Philips `00211001`) is merged too (`privateMacros: true`). The
  * view is cached on the instance, and the instance is not changed.
  * `frameNumber` is a non-enumerable property of the view.
- * An instance with fewer than 2 frames comes back unchanged, also with
- * functional groups. An undefined or 0 frame is frame 1. A frame string such as
+ * An instance with fewer than 2 frames and no per-frame functional groups
+ * comes back unchanged; a single-frame enhanced instance gives the view of its
+ * frame. An undefined or 0 frame is frame 1. A frame string such as
  * '2,3' gives frame 2. A frame number that is not valid for the instance logs
  * a warning and gives the instance.
  */
 export const combineFrameInstance = (frame, instance) => {
-  if (!(Number(instance.NumberOfFrames) >= 2)) {
+  if (
+    !(Number(instance.NumberOfFrames) >= 2) &&
+    !instance.PerFrameFunctionalGroupsSequence
+  ) {
     return instance;
   }
   const frameNumber = Number.parseInt(frame) || 1;
