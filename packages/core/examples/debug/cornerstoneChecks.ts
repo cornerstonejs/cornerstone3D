@@ -53,6 +53,7 @@ import {
 } from './synthetic';
 import type { CheckContext, CheckOutcome, Row } from './types';
 import {
+  CheckError,
   errorText,
   megabytes,
   milliseconds,
@@ -158,7 +159,7 @@ function ensureVolumes(): Promise<number> {
     }
 
     if (!loaded()) {
-      throw new Error('the synthetic volumes did not finish loading');
+      throw new CheckError('the synthetic volumes did not finish loading');
     }
 
     // The last image lands a few microtasks after the event; one task more.
@@ -669,8 +670,11 @@ export async function checkSelfTest(): Promise<CheckOutcome> {
     { name: 'Time', value: milliseconds(result.durationMs) }
   );
 
-  if (result.error) {
-    rows.push({ name: 'Error', ok: false, value: result.error });
+  // The library's error message is not kept: it is an exception's text.
+  const stopped = result.error ? 'stopped with an error' : '';
+
+  if (stopped) {
+    rows.push({ name: 'Error', ok: false, value: stopped });
   }
 
   const failed = result.cases.filter((testCase) => !testCase.passed);
@@ -679,12 +683,12 @@ export async function checkSelfTest(): Promise<CheckOutcome> {
     status: result.passed ? 'passed' : 'failed',
     summary: result.passed
       ? `passed: ${result.cases.map((testCase) => testCase.textureFormat).join(', ')}`
-      : `failed: ${failed.map((testCase) => testCase.dataType).join(', ') || result.error}`,
+      : `failed: ${failed.map((testCase) => testCase.dataType).join(', ') || stopped}`,
     rows,
     warnings: result.passed
       ? []
       : [
-          `Cornerstone draw self-test failed${failed.length ? ` (${failed.map((testCase) => `${testCase.dataType} ${testCase.textureFormat}`).join(', ')})` : ''}${result.error ? `: ${result.error}` : ''}.`,
+          `Cornerstone draw self-test failed${failed.length ? ` (${failed.map((testCase) => `${testCase.dataType} ${testCase.textureFormat}`).join(', ')})` : ''}${stopped ? `: ${stopped}` : ''}.`,
         ],
     facts: { passed: result.passed },
   };

@@ -36,6 +36,15 @@ const dot = (a: number[], b: number[]) =>
 const round = (value: number | undefined, digits = 2) =>
   value === undefined ? undefined : Number(value.toFixed(digits));
 
+/** An error in words of this page, which a report keeps (by its name). */
+function ownError(message: string): Error {
+  const error = new Error(message);
+
+  error.name = 'CheckError';
+
+  return error;
+}
+
 /**
  * The Part 10 bytes of the one instance that a WADO-RS answer holds. The
  * server answers `multipart/related` without a boundary in the header, so
@@ -55,7 +64,7 @@ function part10Of(
   const headerEnd = head.indexOf('\r\n\r\n');
 
   if (!boundary.startsWith('--') || headerEnd === -1) {
-    throw new Error('The SEG answer holds no multipart header.');
+    throw ownError('The SEG answer holds no multipart header.');
   }
 
   // The closing boundary, and the line end before it, belong to the envelope.
@@ -85,7 +94,7 @@ export async function loadDicomSeg(
   );
 
   if (!response.ok) {
-    throw new Error(`The SEG did not download (HTTP ${response.status}).`);
+    throw ownError(`The SEG did not download (HTTP ${response.status}).`);
   }
 
   const part10 = part10Of(

@@ -5,8 +5,13 @@
  * which cannot carry a file through a link.
  */
 import { version } from '@cornerstonejs/core';
-import { describeBrowser, describeDevice, deviceTag } from './deviceInfo';
-import type { DeviceInfo } from './deviceInfo';
+import {
+  describeBrowser,
+  describeDevice,
+  deviceTag,
+  isDeviceSummary,
+} from './deviceInfo';
+import type { DeviceInfo, DeviceSummary } from './deviceInfo';
 import {
   PICTURE_FOLDER,
   loadPictures,
@@ -18,6 +23,7 @@ import { loadResult } from './protocol';
 import { ALL_SCENARIOS, CHECK_VERSION } from './scenarios';
 import type { PaneResult, PictureCheck, ScenarioResult } from './types';
 import { isZip, readZipFile, writeZip } from './zip';
+import type { ZipEntry } from './zip';
 
 export type NotRun = {
   scenarioId: string;
@@ -35,7 +41,8 @@ export type Report = {
   savedAt: string;
   page: string;
   options: RunOptions;
-  device?: DeviceInfo;
+  /** The device, or for the device check's download its summary. */
+  device?: DeviceInfo | DeviceSummary;
   scenarios: Array<ScenarioResult | NotRun>;
 };
 
@@ -269,9 +276,18 @@ function answerWords(entry: ScenarioResult, options: RunOptions): string {
   return options.auto ? 'not asked (the tests ran on their own)' : 'no answer';
 }
 
-function deviceLines(device?: DeviceInfo): string[] {
+function deviceLines(device?: DeviceInfo | DeviceSummary): string[] {
   if (!device) {
     return ['- Not read: the page saved the report before it read the device.'];
+  }
+
+  if (isDeviceSummary(device)) {
+    return [
+      device.model && `- Model reported by browser: ${device.model}`,
+      device.system && `- System: ${device.system}`,
+      `- Browser: ${device.browser ?? 'unknown'}`,
+      `- ${device.hardwareConcurrency ?? '?'} CPU cores, ${device.deviceMemoryGB ? `${device.deviceMemoryGB} GB of memory (as the browser rounds it)` : 'memory not shown by this browser'}${device.pixelRatio ? `, pixel ratio ${device.pixelRatio}` : ''}`,
+    ].filter((line): line is string => !!line);
   }
 
   const { screen, connection, userAgentData } = device;
@@ -301,16 +317,32 @@ function deviceLines(device?: DeviceInfo): string[] {
   return lines;
 }
 
-function gpuLines(device?: DeviceInfo, facts?: CornerstoneFacts): string[] {
-  const webgl = device?.webgl2;
-  const webgpu = device?.webgpu;
+function gpuLines(
+  device?: DeviceInfo | DeviceSummary,
+  facts?: CornerstoneFacts
+): string[] {
+  if (device && isDeviceSummary(device)) {
+    const webgl = device.webgl2;
+    const lines = webgl.available
+      ? [
+          `- WebGL2: ${webgl.renderer}`,
+          `- Limits: texture ${webgl.maxTextureSize}, 3D texture ${webgl.max3DTextureSize}, as the device check read them`,
+        ]
+      : ['- WebGL2: not available'];
+
+    return facts ? [...lines, backendLine(facts)] : lines;
+  }
+
+  const info = device as DeviceInfo | undefined;
+  const webgl = info?.webgl2;
+  const webgpu = info?.webgpu;
   const lines = webgl?.available
     ? [
         `- WebGL2: ${webgl.unmaskedRenderer || webgl.renderer} (${webgl.unmaskedVendor || webgl.vendor})`,
         `- Limits: texture ${webgl.maxTextureSize}, 3D texture ${webgl.max3DTextureSize}, texture layers ${webgl.maxArrayTextureLayers}, render buffer ${webgl.maxRenderbufferSize}, texture units ${webgl.maxTextureImageUnits}`,
         `- Float filtering ${yesNo(webgl.floatLinear)}, float render targets ${yesNo(webgl.colorBufferFloat)}, 16-bit textures ${yesNo(webgl.norm16)}`,
       ]
-    : [device ? '- WebGL2: not available' : '- WebGL2: not read'];
+    : [info ? '- WebGL2: not available' : '- WebGL2: not read'];
 
   if (webgpu) {
     const name = [webgpu.vendor, webgpu.architecture, webgpu.description]
@@ -323,12 +355,15 @@ function gpuLines(device?: DeviceInfo, facts?: CornerstoneFacts): string[] {
   }
 
   if (facts) {
-    lines.push(
-      `- Cornerstone's render backend: ${facts.effectiveRenderBackend} (asked: ${facts.renderBackend ?? 'default'}), texture mode ${facts.textureMode ?? 'default'}${facts.capabilities?.softwareRasterizer ? ', on a software rasterizer' : ''}`
-    );
+    lines.push(backendLine(facts));
   }
 
   return lines;
+}
+
+/** Cornerstone's render backend and texture mode, in one line. */
+function backendLine(facts: CornerstoneFacts): string {
+  return `- Cornerstone's render backend: ${facts.effectiveRenderBackend} (asked: ${facts.renderBackend ?? 'default'}), texture mode ${facts.textureMode ?? 'default'}${facts.capabilities?.softwareRasterizer ? ', on a software rasterizer' : ''}`;
 }
 
 /** The DICOM SEG of a test: its import, and its places that are wrong. */
@@ -481,8 +516,8 @@ export function summaryFileText(report: Report): string {
  * could not use IndexedDB. A picture that is gone loses its name too, so
  * the report names only files that the zip holds.
  */
-async function withPictures(report: Report) {
-  const stored = await loadPictures(report.runId).catch(
+async function withPictures(report: Report, pictureRunId = report.runId) {
+  const stored = await loadPictures(pictureRunId).catch(
     () => new Map<string, Uint8Array>()
   );
   const files = new Map<string, Uint8Array>();
@@ -530,24 +565,57 @@ async function withPictures(report: Report) {
   return { report: { ...report, scenarios }, files, missing };
 }
 
-/** The zip that a user downloads: the summary, the report and the pictures. */
-export async function reportZip(report: Report): Promise<{
+/**
+ * The pictures of the tests of a report, by their path in the zip. The
+ * device check keeps them under its run's ID, which its report does not
+ * name: `pictureRunId` says where they are.
+ */
+export async function pictureFiles(
+  report: Report,
+  pictureRunId = report.runId
+): Promise<Map<string, Uint8Array>> {
+  return (await withPictures(report, pictureRunId)).files;
+}
+
+/**
+ * The zip that a user downloads: the summary, the report and the pictures.
+ * The device check gives the run its pictures are under, a date for the
+ * entries that says nothing of when the zip was made, and a name.
+ */
+export async function reportZip(
+  report: Report,
+  {
+    pictureRunId = report.runId,
+    modified,
+    name,
+  }: { pictureRunId?: string; modified?: Date; name?: string } = {}
+): Promise<{
   name: string;
   blob: Blob;
   pictures: number;
   missing: number;
 }> {
-  const { report: full, files, missing } = await withPictures(report);
+  const {
+    report: full,
+    files,
+    missing,
+  } = await withPictures(report, pictureRunId);
   const encoder = new TextEncoder();
   const summary = encoder.encode(summaryFileText(full));
   const json = encoder.encode(JSON.stringify(full, null, 1));
-  const blob = await writeZip([
+  const entries: ZipEntry[] = [
     { name: SUMMARY_FILE, data: summary, compress: DEFLATE_TEXT },
     { name: REPORT_FILE, data: json, compress: DEFLATE_TEXT },
-    ...[...files].map(([name, data]) => ({ name, data })),
-  ]);
+    ...[...files].map(([path, data]) => ({ name: path, data })),
+  ];
+  const blob = await writeZip(entries, modified);
 
-  return { name: reportFileName(full), blob, pictures: files.size, missing };
+  return {
+    name: name ?? reportFileName(full),
+    blob,
+    pictures: files.size,
+    missing,
+  };
 }
 
 /** Saves a file through the browser's download; gives its address for a link. */

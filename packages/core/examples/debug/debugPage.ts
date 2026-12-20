@@ -7,10 +7,10 @@
  * heavy test, TMTV), and after a tap goes on with the next one.
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
-import { collectDeviceInfo, isPhone } from '../renderingCheck/deviceInfo';
+import { isPhone } from '../renderingCheck/deviceInfo';
 import { clearPictures } from '../renderingCheck/pictures';
 import { clearRun, newRunId } from '../renderingCheck/protocol';
-import { buildReport, reportZip, saveFile } from '../renderingCheck/report';
+import { saveFile } from '../renderingCheck/report';
 import {
   BUDGET_MS,
   CHECKS,
@@ -22,9 +22,12 @@ import {
 import { setCpuAsked, setScenarioRunId } from './cornerstoneChecks';
 import { deviceLimitOutcome } from './deviceLimits';
 import { releaseProbeGl } from './gl';
-import { buildMarkdown, counts, duration, GITHUB_LIMIT } from './markdown';
+import { counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
 import { pageErrors, restorePageErrors, setErrorCheck } from './pageErrors';
+import { picturesDownload, reportOf, submissionPictures } from './report';
+import { checkDeviceName, DEVICE_NAME_REFUSED } from './shared/deviceName';
+import { reportMarkdown } from './shared/reportFormat';
 import { submitRun } from './submit';
 import type {
   Check,
@@ -35,19 +38,83 @@ import type {
   RunOptions,
   RunRecord,
 } from './types';
-import { errorText, sleep, withTimeout } from './util';
+import { errorName, errorText, sleep, withTimeout } from './util';
 
 const RUN_KEY = 'cs3dDebug:run';
+/** The submission ID of a run that an older page saved, kept to be shown. */
+const EARLIER_ID_KEY = 'cs3dDebug:earlierSubmission';
+/** A submission ID as the function makes it: the UTC date and six characters. */
+const SUBMISSION_ID = /^\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
+const SCENE_IDS = CHECKS.filter((check) =>
+  check.id.startsWith('cs.scenario.')
+).map((check) => check.id.replace('cs.scenario.', ''));
 
-function loadRecord(): RunRecord | undefined {
+/**
+ * Lets a run that an older page saved go, with its scenes' results and
+ * pictures: it holds what this page no longer records (the user agent, the
+ * text of errors). Its submission ID stays, to be shown.
+ */
+function forgetOlderRun(saved: {
+  runId?: unknown;
+  submission?: { id?: unknown };
+}): void {
+  const id = saved.submission?.id;
+
   try {
-    const record = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
+    if (typeof id === 'string' && SUBMISSION_ID.test(id)) {
+      localStorage.setItem(EARLIER_ID_KEY, id);
+    }
 
-    return record?.kind === 'cornerstone-debug-run' && record.schema === 1
-      ? record
-      : undefined;
+    localStorage.removeItem(RUN_KEY);
+  } catch {
+    // Nothing kept, nothing to clear.
+  }
+
+  if (typeof saved.runId === 'string') {
+    clearRun(saved.runId, SCENE_IDS);
+    void clearPictures(saved.runId);
+  }
+}
+
+/** Lets the kept ID go, once this page sent a run of its own. */
+function forgetEarlierSubmission(): void {
+  try {
+    localStorage.removeItem(EARLIER_ID_KEY);
+  } catch {
+    // Nothing kept, nothing to clear.
+  }
+
+  document.getElementById('dbg-older-run')?.remove();
+}
+
+/** The ID of a submission of an older page's run, if one was kept. */
+function earlierSubmissionId(): string | undefined {
+  try {
+    const id = localStorage.getItem(EARLIER_ID_KEY) ?? '';
+
+    return SUBMISSION_ID.test(id) ? id : undefined;
   } catch {
     return undefined;
+  }
+}
+
+function loadRecord(): { record?: RunRecord; older: boolean } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
+
+    if (saved?.kind !== 'cornerstone-debug-run') {
+      return { older: false };
+    }
+
+    if (saved.schema === 2) {
+      return { record: saved, older: false };
+    }
+
+    forgetOlderRun(saved);
+
+    return { older: true };
+  } catch {
+    return { older: false };
   }
 }
 
@@ -153,7 +220,8 @@ class ScreenKeeper {
         this.detail = 'yes';
       } catch (error) {
         this.status = 'no: keep it on yourself';
-        this.detail = `no (refused: ${errorText(error)})`;
+        // The name of the refusal only; its message is the browser's text.
+        this.detail = `no (refused: ${errorName(error)})`;
       }
     }
 
@@ -278,7 +346,7 @@ function showResult(view: View, result: CheckResult): void {
 function newRecord(options: RunOptions): RunRecord {
   return {
     kind: 'cornerstone-debug-run',
-    schema: 1,
+    schema: 2,
     runId: newRunId(),
     startedAt: new Date().toISOString(),
     options,
@@ -365,12 +433,21 @@ async function runOne(
   }
 }
 
-/** The time of a run; `?budget=<seconds>` shortens it to try the skips. */
+/** `?budget=<seconds>` shortens a run, to try the skips. */
+function budgetAsked(): number | undefined {
+  const asked = Math.round(
+    Number(new URLSearchParams(location.search).get('budget'))
+  );
+
+  return asked > 0 && asked <= 3600 ? asked : undefined;
+}
+
+/** The time of a run in ms, with the heavy test's when it is ticked. */
 function budgetOf(record: RunRecord): number {
-  const asked = Number(new URLSearchParams(location.search).get('budget'));
+  const asked = record.options.budgetSeconds;
 
   return (
-    (asked > 0 ? asked * 1000 : BUDGET_MS) +
+    (asked ? asked * 1000 : BUDGET_MS) +
     (record.options.heavy ? HEAVY_BUDGET_MS : 0)
   );
 }
@@ -461,7 +538,8 @@ async function runChecks(
  * the counts and the report. Returns whether every check that ran passed.
  */
 function showReport(record: RunRecord, view: View): boolean {
-  const markdown = buildMarkdown(record);
+  const report = reportOf(record, !storageWorks);
+  const markdown = reportMarkdown(report);
   const results = Object.values(record.results);
   const total = counts(results);
   const allPassed = !total.failed && !total.warning && !total.limit;
@@ -483,6 +561,7 @@ function showReport(record: RunRecord, view: View): boolean {
   showSubmission(view, record);
   (window as unknown as { cs3dDebug?: unknown }).cs3dDebug = {
     record,
+    report,
     markdown,
   };
 
@@ -499,7 +578,8 @@ export async function runDebugPage(): Promise<void> {
   const cpu = params.get('cpu') === '1';
   // A phone leaves out the checks that are not for phones (TMTV).
   const phone = isPhone();
-  let record = loadRecord();
+  const loaded = loadRecord();
+  let record = loaded.record;
 
   setCpuAsked(cpu);
 
@@ -602,16 +682,23 @@ export async function runDebugPage(): Promise<void> {
   });
   const reportHelp = element('p', {
     className: 'dbg-small',
-    textContent: 'Paste into a GitHub issue. No personal data.',
+    textContent:
+      'Review the report before posting it publicly. If you submitted it, sharing just the ID is enough.',
   });
   // Submit is the way to send a run; the report and pictures stay a tap away.
+  // No length cap on the field: a name too long is refused whole, never cut.
   const deviceName = element('input', {
     id: 'dbg-device-name',
     type: 'text',
-    maxLength: 100,
-    placeholder: 'e.g. OnePlus 15, iPhone 15 Pro',
+    placeholder: 'e.g. OnePlus 15, iPhone 15 Pro, MacBook Air M3',
     autocomplete: 'off',
     spellcheck: false,
+  });
+  const deviceNameNote = element('p', {
+    className: 'dbg-small dbg-error',
+    id: 'dbg-device-name-note',
+    hidden: true,
+    textContent: DEVICE_NAME_REFUSED,
   });
   const submitButton = element('button', {
     id: 'dbg-submit',
@@ -631,11 +718,17 @@ export async function runDebugPage(): Promise<void> {
       'Device name (optional)',
       deviceName
     ),
+    element('p', {
+      className: 'dbg-small',
+      textContent:
+        'Enter the make and model only. Leave out personal names, serial numbers, contact details and patient information.',
+    }),
+    deviceNameNote,
     submitButton,
     element('p', {
       className: 'dbg-small',
       textContent:
-        'Sends this report (check results and device facts such as model, browser and GPU) and pictures of our public test scans, not yours. Nothing personal is recorded: no photos, files, location, contacts or IP address.',
+        'Submit sends the Cornerstone team your report and any device model you enter. We include pictures of our public test scans when they fit. The check doesn’t use your own scans.',
     }),
     submitNote
   );
@@ -707,7 +800,7 @@ export async function runDebugPage(): Promise<void> {
     { className: 'dbg-box' },
     element('p', {
       textContent:
-        'Collects: browser, OS, phone model (if reported), GPU and its limits, screen, CPU cores, memory, battery, network, storage quota, errors the page saw, and check results and times. No IP, location, or personal data. Stays local until you submit, copy the report or download the images.',
+        'The check runs in this browser and saves results and test pictures here when possible. The report includes device details, errors and timings. GitHub and Amazon CloudFront receive your IP address when your browser downloads the public test scans. Sending results is optional.',
     }),
     element('p', {
       textContent:
@@ -721,6 +814,29 @@ export async function runDebugPage(): Promise<void> {
     ),
     start
   );
+  const earlierId = earlierSubmissionId();
+
+  // A run an older page saved was let go: its submission ID is still shown.
+  if (loaded.older || earlierId) {
+    intro.prepend(
+      element(
+        'p',
+        { className: 'dbg-resume', id: 'dbg-older-run' },
+        loaded.older
+          ? 'Results saved by an older version of this page were cleared. Run the check again to see a report.'
+          : '',
+        ...(earlierId
+          ? [
+              ' Your earlier submission ID: ',
+              element('strong', {
+                className: 'dbg-id',
+                textContent: earlierId,
+              }),
+            ]
+          : [])
+      )
+    );
+  }
 
   document
     .getElementById('content')
@@ -778,7 +894,12 @@ export async function runDebugPage(): Promise<void> {
   const begin = async (fresh: boolean, inTap: boolean) => {
     if (fresh || !record) {
       forget();
-      record = newRecord({ heavy: heavy.checked, phone });
+      record = newRecord({
+        heavy: heavy.checked,
+        phone,
+        cpu,
+        budgetSeconds: budgetAsked(),
+      });
       // What the page saw before the start stays: it may explain a failure.
       record.errors = pageErrors();
       resumeNote.hidden = true;
@@ -807,6 +928,8 @@ export async function runDebugPage(): Promise<void> {
   start.onclick = () => void begin(true, true);
   again.onclick = () => {
     forget();
+    deviceName.value = '';
+    deviceNameNote.hidden = true;
     render(undefined);
     reportBox.hidden = true;
     intro.hidden = false;
@@ -839,30 +962,9 @@ export async function runDebugPage(): Promise<void> {
         : 'Selected. Copy using your keyboard or menu.';
     }
   };
-  /** The pictures zip of the given scenes of a run. */
-  const picturesZip = async (
-    run: RunRecord,
-    picked: string[],
-    forSubmission = false
-  ) => {
-    const device = await collectDeviceInfo();
-
-    // A submission says nothing personal is recorded: not the language either.
-    if (forSubmission) {
-      delete device.language;
-    }
-
-    return reportZip(
-      buildReport({
-        runId: run.runId,
-        createdAt: run.startedAt,
-        options: { cpu, auto: true },
-        picked,
-        device,
-      })
-    );
+  deviceName.oninput = () => {
+    deviceNameNote.hidden = true;
   };
-
   submitButton.onclick = async () => {
     const run = record;
 
@@ -870,20 +972,32 @@ export async function runDebugPage(): Promise<void> {
       return;
     }
 
+    // The same rules as the function's: a name that breaks them is not sent.
+    const name = checkDeviceName(deviceName.value);
+
+    deviceNameNote.hidden = name.kind !== 'invalid';
+
+    if (name.kind === 'invalid') {
+      deviceName.focus();
+      return;
+    }
+
     submitButton.disabled = true;
     submitButton.textContent = 'Sending...';
+    deviceName.readOnly = true;
     again.disabled = true;
     submitNote.className = 'dbg-small';
     submitNote.textContent = '';
 
+    const report = reportOf(run, !storageWorks);
     const outcome = await submitRun({
-      record: run,
-      markdown: buildMarkdown(run),
-      deviceName: deviceName.value,
-      zipOf: async (scenes) => (await picturesZip(run, scenes, true)).blob,
+      report,
+      deviceName: name.kind === 'valid' ? name.name : undefined,
+      zipOf: (scenes) => submissionPictures(run, report, scenes),
     });
 
     again.disabled = false;
+    deviceName.readOnly = false;
 
     if (outcome.ok) {
       run.submission = {
@@ -893,6 +1007,8 @@ export async function runDebugPage(): Promise<void> {
       };
       saveRecord(run);
       copyIdNote.textContent = '';
+      deviceName.value = '';
+      forgetEarlierSubmission();
     }
 
     // A run started meanwhile has its own report.
@@ -949,7 +1065,11 @@ export async function runDebugPage(): Promise<void> {
             record.results[check.id]?.status !== 'skipped'
         )
         .map((check) => check.id.replace('cs.scenario.', ''));
-      const zip = await picturesZip(record, picked);
+      const zip = await picturesDownload(
+        record,
+        reportOf(record, !storageWorks),
+        picked
+      );
       const url = saveFile(zip.blob, zip.name);
 
       actionNote.replaceChildren(

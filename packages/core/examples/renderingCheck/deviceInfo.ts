@@ -48,6 +48,34 @@ export type DeviceInfo = {
   webgpu?: Record<string, unknown>;
 };
 
+/**
+ * The device as the device check's download (`/debug`) names it, from its
+ * cleaned report: the browser and system in words, a model code, the
+ * processors and memory the browser reports, the pixel ratio and the GPU.
+ * No user agent string and no screen or window size.
+ */
+export type DeviceSummary = {
+  browser?: string;
+  system?: string;
+  model?: string;
+  hardwareConcurrency?: number;
+  deviceMemoryGB?: number;
+  pixelRatio?: number;
+  webgl2: {
+    available: boolean;
+    renderer?: string;
+    maxTextureSize?: number;
+    max3DTextureSize?: number;
+  };
+};
+
+/** True for the device of a device check's download. */
+export function isDeviceSummary(
+  device: DeviceInfo | DeviceSummary
+): device is DeviceSummary {
+  return !('userAgent' in device);
+}
+
 /** Reads the WebGL2 limits and the GPU name from a context of its own. */
 export function readWebGLInfo(): WebGLInfo {
   let gl: WebGL2RenderingContext | null = null;
@@ -265,7 +293,19 @@ export function prefersLightRun(): boolean {
 }
 
 /** A one-line name of the device for the report summary. */
-export function describeDevice(info: DeviceInfo): string {
+export function describeDevice(info: DeviceInfo | DeviceSummary): string {
+  if (isDeviceSummary(info)) {
+    return [
+      info.model,
+      info.browser,
+      info.system,
+      info.webgl2.renderer ?? 'no WebGL2',
+      info.pixelRatio && `at ${info.pixelRatio}x`,
+    ]
+      .filter(Boolean)
+      .join(', ');
+  }
+
   const gpu =
     info.webgl2.unmaskedRenderer || info.webgl2.renderer || 'no WebGL2';
   const model = info.userAgentData?.model
@@ -282,9 +322,13 @@ const UNKNOWN_BROWSER = 'an unknown browser';
  * A short tag of the device for a file name, such as `macos-chrome-147`,
  * `iphone-safari-18` or, where Chromium names the phone, `pixel-7-chrome-131`.
  */
-export function deviceTag(info?: DeviceInfo): string {
+export function deviceTag(info?: DeviceInfo | DeviceSummary): string {
   if (!info) {
     return 'unknown-device';
+  }
+
+  if (isDeviceSummary(info)) {
+    return 'device-check';
   }
 
   const model = info.userAgentData?.model;

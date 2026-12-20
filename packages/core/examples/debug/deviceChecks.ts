@@ -4,10 +4,11 @@
  * asks for the location, the camera, a persistent storage grant or anything
  * the user would have to answer.
  */
-import { describeBrowser } from '../renderingCheck/deviceInfo';
+import { browserWords, hintsFor, modelCode, systemWords } from './browserFacts';
+import type { Brand } from './browserFacts';
 import type { CheckOutcome, Row, Table } from './types';
 import {
-  code,
+  CheckError,
   errorText,
   firstMatch,
   matches,
@@ -37,7 +38,7 @@ type NavigatorExtras = Navigator & {
     saveData?: boolean;
   };
   userAgentData?: {
-    brands?: Array<{ brand: string; version: string }>;
+    brands?: Brand[];
     mobile?: boolean;
     platform?: string;
     getHighEntropyValues?: (
@@ -62,14 +63,6 @@ type GpuAdapter = {
 };
 
 const nav = () => navigator as NavigatorExtras;
-
-/** Brands as `Chromium 159.0.8154.109`, without the made-up "Not A Brand". */
-function brandWords(brands?: Array<{ brand: string; version: string }>) {
-  return (brands ?? [])
-    .filter(({ brand }) => !/not.?a.?brand/i.test(brand))
-    .map(({ brand, version }) => `${brand} ${version}`)
-    .join(', ');
-}
 
 /** The battery as the browser gives it without a prompt (Chromium only). */
 async function batteryWords(): Promise<string | undefined> {
@@ -97,72 +90,36 @@ async function batteryWords(): Promise<string | undefined> {
     .join(', ');
 }
 
-/** The browser, the system and the device as the browser names them. */
+/**
+ * The browser, the system and the device as the browser names them: the
+ * browser and its major version, the system with a version only where it is
+ * reliable, and a model code the browser reports. The user agent string is
+ * read for these words and not kept.
+ */
 export async function checkBrowser(): Promise<CheckOutcome> {
   const navigatorExtras = nav();
   const data = navigatorExtras.userAgentData;
-  // Every high-entropy hint: the browser answers without a prompt.
-  const hints = await settle(
-    data?.getHighEntropyValues?.([
-      'architecture',
-      'bitness',
-      'model',
-      'platformVersion',
-      'fullVersionList',
-      'wow64',
-      'formFactors',
-    ]),
-    2000
+  const userAgent = navigator.userAgent;
+  // Only the hints these words need: no build, brand list or architecture.
+  const asked = hintsFor(data?.platform);
+  const hints = asked.length
+    ? await settle(data?.getHighEntropyValues?.(asked), 2000)
+    : undefined;
+  const browser = browserWords(userAgent, data?.brands);
+  const system = systemWords(
+    userAgent,
+    data?.platform,
+    hints?.platformVersion as string | undefined
   );
-  const fullVersions = brandWords(
-    hints?.fullVersionList as Array<{ brand: string; version: string }>
-  );
+  const model = modelCode(userAgent, hints?.model as string | undefined);
   const heapLimit = (
     performance as Performance & { memory?: { jsHeapSizeLimit: number } }
   ).memory?.jsHeapSizeLimit;
   const battery = await batteryWords();
-  const formFactors = Array.isArray(hints?.formFactors)
-    ? (hints.formFactors as string[]).join(', ') || 'none'
-    : undefined;
   const rows: Row[] = [
-    { name: 'Browser', value: describeBrowser(navigator.userAgent) },
-    { name: 'User agent', value: code(navigator.userAgent) },
-    {
-      name: 'Client hints',
-      ok: !!data,
-      value: data ? 'available' : 'not supported',
-    },
-  ];
-
-  if (data) {
-    rows.push(
-      { name: 'Brands', value: brandWords(data.brands) || 'none' },
-      { name: 'Full version list', value: fullVersions || 'not given' },
-      { name: 'Mobile', value: yesNo(data.mobile) },
-      { name: 'Platform', value: data.platform || 'unknown' },
-      {
-        name: 'Platform version',
-        value: (hints?.platformVersion as string) || 'not given',
-      },
-      {
-        name: 'Model',
-        value: (hints?.model as string) || 'not reported',
-      },
-      {
-        name: 'Architecture',
-        value: (hints?.architecture as string) || 'not given',
-      },
-      {
-        name: 'Bitness',
-        value: hints?.bitness ? `${hints.bitness}-bit` : 'not given',
-      },
-      { name: 'WoW64', value: yesNo(hints?.wow64) },
-      { name: 'Form factors', value: formFactors ?? 'not given' }
-    );
-  }
-
-  rows.push(
-    { name: 'Legacy platform string', value: navigator.platform || 'empty' },
+    { name: 'Browser', value: browser },
+    { name: 'System', value: system ?? 'unknown' },
+    { name: 'Model reported by browser', value: model ?? 'not reported' },
     { name: 'CPU cores', value: navigator.hardwareConcurrency ?? 'unknown' },
     {
       name: 'Device memory',
@@ -175,14 +132,13 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       value: heapLimit ? megabytes(heapLimit) : 'not reported',
     },
     { name: 'Battery', value: battery ?? 'not reported' },
-    { name: 'Automated browser', value: yesNo(navigator.webdriver) }
-  );
+  ];
 
   return {
     status: 'passed',
     summary: [
-      describeBrowser(navigator.userAgent),
-      hints?.model,
+      browser,
+      model,
       `${navigator.hardwareConcurrency ?? '?'} cores`,
       navigatorExtras.deviceMemory && `${navigatorExtras.deviceMemory} GB`,
     ]
@@ -190,17 +146,9 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       .join(', '),
     rows,
     facts: {
-      userAgent: navigator.userAgent,
-      model: hints?.model,
-      platform: data?.platform,
-      platformVersion: hints?.platformVersion,
-      mobile: data?.mobile,
-      fullVersions: fullVersions || brandWords(data?.brands),
-      architecture: hints?.architecture,
-      bitness: hints?.bitness,
-      wow64: hints?.wow64,
-      formFactors,
-      legacyPlatform: navigator.platform,
+      browser,
+      system,
+      model,
       cores: navigator.hardwareConcurrency,
       deviceMemoryGB: navigatorExtras.deviceMemory,
       heapLimitBytes: heapLimit,
@@ -520,8 +468,8 @@ function workerAnswer(
     new Promise((resolve, reject) => {
       worker = new Worker(url, options);
       worker.onmessage = (event) => resolve(event.data);
-      worker.onerror = (event) =>
-        reject(new Error(event.message || 'worker failed to start'));
+      // The event's message can name the script's address: not kept.
+      worker.onerror = () => reject(new CheckError('worker failed to start'));
       worker.postMessage(message);
     }),
     ms,
@@ -542,7 +490,7 @@ self.onmessage = () => {
     context.fillRect(0, 0, 4, 4);
     answer.twoD = Array.from(context.getImageData(1, 1, 1, 1).data);
   } catch (error) {
-    answer.twoDError = String(error && error.message || error);
+    answer.twoDError = (error && error.name) || 'Error';
   }
   try {
     const gl = new OffscreenCanvas(4, 4).getContext('webgl2');
@@ -559,7 +507,7 @@ self.onmessage = () => {
       answer.webgl2 = null;
     }
   } catch (error) {
-    answer.webglError = String(error && error.message || error);
+    answer.webglError = (error && error.name) || 'Error';
   }
   self.postMessage(answer);
 };`;
@@ -582,7 +530,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     );
 
     if (answer !== 42) {
-      throw new Error(`answered ${String(answer)}`);
+      throw new CheckError(`answered ${String(answer)}`);
     }
 
     return 'answered';
@@ -595,7 +543,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     );
 
     if (answer !== 42) {
-      throw new Error(`answered ${String(answer)}`);
+      throw new CheckError(`answered ${String(answer)}`);
     }
 
     return 'answered';
@@ -642,7 +590,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
       const value = Atomics.load(new Int32Array(shared), 0);
 
       if (value !== 7) {
-        throw new Error(`read ${value}`);
+        throw new CheckError(`read ${value}`);
       }
 
       return 'ok (worker wrote, page read)';
@@ -651,7 +599,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
 
   await tryRow('BroadcastChannel', async () => {
     if (typeof BroadcastChannel === 'undefined') {
-      throw new Error('missing');
+      throw new CheckError('missing');
     }
 
     const name = `cs3d-debug-probe-${Math.random()}`;
@@ -682,7 +630,7 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     );
 
     if (buffer.byteLength !== 0 || copy.buffer.byteLength !== 16) {
-      throw new Error('buffer did not transfer');
+      throw new CheckError('buffer did not transfer');
     }
 
     return 'ok';
@@ -744,7 +692,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
     bitmap.close?.();
 
     if (pixel[2] !== 255) {
-      throw new Error(`read rgba(${Array.from(pixel).join(', ')})`);
+      throw new CheckError(`read rgba(${Array.from(pixel).join(', ')})`);
     }
 
     return 'ok';
@@ -753,7 +701,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
   for (const format of ['gzip', 'deflate', 'deflate-raw'] as const) {
     await tryRow(`CompressionStream ${format}`, async () => {
       if (typeof CompressionStream === 'undefined') {
-        throw new Error('missing');
+        throw new CheckError('missing');
       }
 
       const text = 'cornerstone '.repeat(64);
@@ -767,7 +715,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       ).text();
 
       if (back !== text) {
-        throw new Error('round-trip mismatch');
+        throw new CheckError('round-trip mismatch');
       }
 
       return `${text.length} B -> ${compressed.byteLength} B -> ok`;
@@ -839,7 +787,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       });
 
       if ((value as Uint16Array)?.[2] !== 3) {
-        throw new Error('readback mismatch');
+        throw new CheckError('readback mismatch');
       }
     } finally {
       database.close();
@@ -855,7 +803,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
     localStorage.removeItem(key);
 
     if (back !== 'x') {
-      throw new Error('readback mismatch');
+      throw new CheckError('readback mismatch');
     }
 
     return 'ok';

@@ -155,11 +155,13 @@ export type ScenarioResult = {
   status: ScenarioStatus;
   /** One sentence when the scenario did not render. */
   reason?: string;
-  startedAt: string;
+  /** When the test started; not in a device check's download. */
+  startedAt?: string;
   durationMs: number;
   /** The tab went to the background: its timings are not comparable. */
   wasHidden: boolean;
-  url: string;
+  /** The address of the test; not in a device check's download. */
+  url?: string;
   cornerstone?: Record<string, unknown>;
   timings: Record<string, number | undefined>;
   network?: {

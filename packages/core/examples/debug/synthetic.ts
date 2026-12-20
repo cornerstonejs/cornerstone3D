@@ -7,6 +7,7 @@
  */
 import { imageLoader, metaData, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import { CheckError } from './util';
 
 export const SYNTHETIC_SCHEME = 'cs3dDebugSynthetic';
 const FRAME_OF_REFERENCE = '1.2.826.0.1.3680043.8.498.99001';
@@ -163,7 +164,7 @@ function loadSyntheticImage(imageId: string) {
   const info = infoOf(imageId);
 
   if (!info) {
-    throw new Error(`not a synthetic image: ${imageId}`);
+    throw new CheckError(`not a synthetic image: ${imageId}`);
   }
 
   const spec = SYNTHETIC[info.kind];

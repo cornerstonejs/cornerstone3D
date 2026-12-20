@@ -27,6 +27,12 @@ import {
   petPresentation,
   petColorMapPresentation,
 } from '../../../../utils/demo/helpers/volumePresentationRecipes';
+import {
+  errorCode,
+  fromOtherScript,
+  stackFrames,
+} from '../debug/shared/reportFormat';
+import type { ErrorKind } from '../debug/shared/reportFormat';
 import type { PaneReference, ReferenceLayer } from './pictureCheck';
 import { checkPicture } from './pictureCheck';
 import { storePictures } from './pictures';
@@ -141,6 +147,42 @@ function stepStats(times: number[], noRender: number): StepStats {
     totalMs: round(times.reduce((sum, time) => sum + time, 0)),
     noRender,
   };
+}
+
+const ERROR_WORDS: Partial<Record<ErrorKind, string>> = {
+  error: 'console error',
+  uncaught: 'uncaught error',
+  rejection: 'unhandled rejection',
+};
+
+/**
+ * An error of the test as a fixed code, such as `uncaught error: WebGL
+ * error`, or undefined for an error of another script (a browser extension)
+ * or of no known kind. Its text and stack are read for the code and never
+ * kept: they can name files, addresses and identifiers.
+ */
+function errorEntry(
+  kind: ErrorKind,
+  text: string,
+  name: string | undefined,
+  where: unknown[]
+): string | undefined {
+  if (fromOtherScript(location.origin, ...where)) {
+    return undefined;
+  }
+
+  const code = errorCode(kind, text, '', name);
+
+  return code && `${ERROR_WORDS[kind] ?? kind}: ${code}`;
+}
+
+/** What the page says of an error it caught: its own words, else its name. */
+function errorWords(error: unknown): string {
+  const { name, message } = (error ?? {}) as Error;
+
+  return name === 'CheckError'
+    ? String(message)
+    : (errorCode('uncaught', '', '', name) ?? 'Error');
 }
 
 /** Rotates a vector about a unit axis (Rodrigues), the angle in degrees. */
@@ -350,16 +392,26 @@ export async function runScenarioPage(
     post({ type: 'progress', runId, scenarioId: spec.id, stage: name });
   };
   const heartbeat = setInterval(mark, 1000);
-  const recordError = (text: string) => {
-    if (result.errors.length < 30) {
-      result.errors.push(text.slice(0, 300));
+  const recordError = (entry: string | undefined) => {
+    if (entry && result.errors.length < 30) {
+      result.errors.push(entry);
     }
   };
   const onWindowError = (event: ErrorEvent) =>
-    recordError(`error: ${event.message}`);
+    recordError(
+      errorEntry('uncaught', String(event.message), event.error?.name, [
+        event.filename,
+        stackFrames(event.error),
+      ])
+    );
   const onRejection = (event: PromiseRejectionEvent) =>
     recordError(
-      `unhandled rejection: ${String(event.reason?.message ?? event.reason)}`
+      errorEntry(
+        'rejection',
+        String(event.reason?.message ?? event.reason),
+        event.reason?.name,
+        [stackFrames(event.reason)]
+      )
     );
   // A hidden tab may be paused by the browser: the mark says so at once, so
   // the check page does not take the silence for a crash.
@@ -378,8 +430,15 @@ export async function runScenarioPage(
   document.addEventListener('visibilitychange', onVisibility);
   onVisibility();
   console.error = (...args: unknown[]) => {
+    const error = args.find((arg) => arg instanceof Error) as Error | undefined;
+
     recordError(
-      `console: ${args.map((arg) => String((arg as Error)?.message ?? arg)).join(' ')}`
+      errorEntry(
+        'error',
+        args.map((arg) => String((arg as Error)?.message ?? arg)).join(' '),
+        error?.name,
+        [new Error().stack]
+      )
     );
     consoleError.apply(console, args);
   };
@@ -403,8 +462,15 @@ export async function runScenarioPage(
     }
   } catch (error) {
     result.status = 'failed';
-    result.reason = `The test threw during "${stage}": ${(error as Error)?.message ?? error}`;
-    recordError(`thrown: ${(error as Error)?.stack ?? error}`);
+    result.reason = `The test threw during "${stage}": ${errorWords(error)}`;
+    recordError(
+      errorEntry(
+        'uncaught',
+        String((error as Error)?.message ?? error),
+        (error as Error)?.name,
+        []
+      )
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -486,8 +552,14 @@ async function runSelfTest(
     max3DTextureSize: selfTest.max3DTextureSize,
     screenCopy: selfTest.screenCopy,
     // Each case without the details of its single draws.
-    cases: selfTest.cases.map(({ draws: _draws, ...testCase }) => testCase),
-    error: selfTest.error,
+    cases: selfTest.cases.map(
+      ({ draws: _draws, error: caseError, ...testCase }) => ({
+        ...testCase,
+        ...(caseError ? { error: 'stopped with an error' } : {}),
+      })
+    ),
+    // The library's error message is an exception's text: not kept.
+    error: selfTest.error ? 'stopped with an error' : undefined,
   };
   result.timings.selfTestMs = round(selfTest.durationMs);
   result.status = selfTest.passed ? 'rendered' : 'failed';
@@ -497,7 +569,7 @@ async function runSelfTest(
       .filter((testCase) => !testCase.passed)
       .map((testCase) => testCase.dataType);
     result.reason = selfTest.error
-      ? `The self-test failed: ${selfTest.error}`
+      ? 'The self-test stopped with an error.'
       : `The GPU drew these test images wrong: ${failed.join(', ') || 'the screen copy'}.`;
   }
 }
@@ -553,7 +625,7 @@ async function runLayout(
       (event) =>
         events.renderPathErrors.length < 10 &&
         events.renderPathErrors.push(
-          `${event.detail?.viewportId}: ${String(event.detail?.error?.message ?? event.detail?.error).slice(0, 200)}`
+          `${event.detail?.viewportId}: ${errorWords(event.detail?.error)}`
         ),
     ],
     [

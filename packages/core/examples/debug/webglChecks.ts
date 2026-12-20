@@ -89,13 +89,17 @@ export function angleParts(renderer?: string) {
   };
 }
 
-/** Why the browser refuses a WebGL2 context, in its own words. */
+/**
+ * Why the browser refuses a WebGL2 context. Its own message can name the
+ * GPU's numeric IDs and the driver's state, so only whether it blocked WebGL
+ * is kept.
+ */
 function webgl2Refusal(): string {
   const canvas = document.createElement('canvas');
-  let message = '';
+  let message: string | undefined;
 
   canvas.addEventListener('webglcontextcreationerror', (event) => {
-    message = (event as WebGLContextEvent).statusMessage;
+    message = (event as WebGLContextEvent).statusMessage ?? '';
   });
 
   try {
@@ -103,10 +107,16 @@ function webgl2Refusal(): string {
 
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch (error) {
-    message = errorText(error);
+    return errorText(error);
   }
 
-  return message || 'the browser gave no reason';
+  if (message === undefined) {
+    return 'the browser gave no reason';
+  }
+
+  return /blocked/i.test(message)
+    ? 'the browser blocked WebGL'
+    : 'the browser refused it';
 }
 
 /** The contexts this browser gives and the GPU behind them. */

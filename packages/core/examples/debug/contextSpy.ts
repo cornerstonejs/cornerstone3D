@@ -6,11 +6,11 @@
  *
  * It also reports to the page's error record a context that is lost without
  * being asked (the browser's limit of contexts, a GPU reset) and one that
- * could not be made, with the browser's message. A loss asked for through
- * `WEBGL_lose_context`, as the page and the library do to give a context
- * back, is not an error.
+ * could not be made. A loss asked for through `WEBGL_lose_context`, as the
+ * page and the library do to give a context back, is not an error, and a
+ * context that another script (a browser extension) makes is not watched.
  */
-import { recordPageError } from './pageErrors';
+import { fromOtherScript, recordPageError } from './pageErrors';
 
 type Recorded = { context: WeakRef<object>; at: number };
 
@@ -20,7 +20,6 @@ const seen = new WeakSet<object>();
 const asked = new WeakSet<object>();
 const patchedExtensions = new WeakSet<object>();
 let installed = false;
-let made = 0;
 
 type LoseContext = { loseContext: () => void };
 type Context = { getExtension: (name: string) => unknown };
@@ -61,10 +60,12 @@ function wrap(prototype: {
     // A context asked to fail on a slow GPU is a test whose refusal is an answer.
     const caveatTest = (args[1] as WebGLContextAttributes | undefined)
       ?.failIfMajorPerformanceCaveat;
-    const webgl = type === 'webgl2' || type === 'webgl';
-    let refusal = '';
-    const onRefusal = (event: Event) => {
-      refusal = (event as WebGLContextEvent).statusMessage || 'no message';
+    const webgl =
+      (type === 'webgl2' || type === 'webgl') &&
+      !fromOtherScript(new Error().stack);
+    let refused = false;
+    const onRefusal = () => {
+      refused = true;
     };
 
     if (webgl) {
@@ -76,35 +77,21 @@ function wrap(prototype: {
     if (webgl) {
       this.removeEventListener('webglcontextcreationerror', onRefusal);
 
-      if (!context && refusal && !caveatTest) {
-        recordPageError(
-          'context',
-          `${String(type)} context refused: ${refusal}`
-        );
+      if (!context && refused && !caveatTest) {
+        recordPageError('context', 'refused');
       }
     }
 
     if (context && webgl && !seen.has(context as object)) {
-      const number = ++made;
-
       seen.add(context as object);
       recorded.push({
         context: new WeakRef(context as object),
         at: performance.now(),
       });
       watchAskedLoss(context as Context);
-      this.addEventListener('webglcontextlost', (event) => {
+      this.addEventListener('webglcontextlost', () => {
         if (!asked.has(context as object)) {
-          // The canvas keeps its size; a lost context reports 0 x 0.
-          const { width, height } = this as unknown as {
-            width: number;
-            height: number;
-          };
-
-          recordPageError(
-            'context',
-            `${String(type)} context ${number} (${width} x ${height}) lost without being asked${(event as WebGLContextEvent).statusMessage ? `: ${(event as WebGLContextEvent).statusMessage}` : ''}`
-          );
+          recordPageError('context', 'lost without being asked');
         }
       });
     }

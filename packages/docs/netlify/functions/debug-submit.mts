@@ -1,44 +1,73 @@
 /**
  * Takes one finished run of the device check at /debug and keeps it for the
- * Cornerstone team: the run record, the Markdown report, the pictures zip
- * when the page sends one, and a device name the person may type. Each
+ * Cornerstone team. The page sends its report in the format both share
+ * (packages/core/examples/debug/shared/reportFormat.ts), version 2. This
+ * function checks every field of it against that format and keeps:
+ *
+ * - the report it accepted, with what it adds under `received`;
+ * - the Markdown of that report, which it builds itself: no Markdown of the
+ *   page is kept;
+ * - the pictures of the rendering check's scenes, which it rebuilds from the
+ *   PNG files of the page's zip that it accepts, by name and size;
+ * - a device name the person may type, checked against the page's rules
+ *   again (packages/core/examples/debug/shared/deviceName.ts).
+ *
+ * A report of another version is refused before anything is stored. Each
  * submission gets an ID such as `261219-K7QX4M` (the UTC date and six random
  * characters), which the page shows so the person can name it in an issue.
  * Nothing reads submissions back over the web: the team finds them in the
  * Netlify UI or with the CLI (see README.md next to this file).
  *
  * The function reads no IP address, header value, cookie or location, so it
- * stores none. Netlify applies the rate limit of `config` before the function
- * runs.
+ * stores none, and its log lines give fixed reasons only. Netlify applies
+ * the rate limit of `config` before the function runs.
  */
 import { getStore } from '@netlify/blobs';
+import {
+  DEVICE_NAME_REFUSED,
+  checkDeviceName,
+} from '../../../core/examples/debug/shared/deviceName.ts';
+import {
+  MAX_PICTURES,
+  MAX_PICTURE_BYTES,
+  PICTURE_SETS,
+  PNG_SIGNATURE,
+  REFRESH_MESSAGE,
+  ReportRefused,
+  cleanReport,
+  counts,
+  isPicturePath,
+  reportMarkdown,
+  scenesThatRan,
+} from '../../../core/examples/debug/shared/reportFormat.ts';
+import type {
+  DebugReport,
+  PictureSet,
+} from '../../../core/examples/debug/shared/reportFormat.ts';
+import {
+  FIXED_ZIP_DATE,
+  crc32,
+  readZipEntries,
+  writeZip,
+} from '../../../core/examples/renderingCheck/zip.ts';
 
 /** A site-wide store: every deploy of the site, previews too, writes here. */
 const STORE = 'debug-submissions';
 /** The page keeps a submission under about 4 MB; Netlify refuses over 6 MB. */
 const MAX_BODY_BYTES = 5_000_000;
-/** The largest real report is about 51,000 characters. */
+/** The largest real report is about 60,000 characters. */
 const MAX_REPORT_BYTES = 500_000;
-const MAX_NAME_LENGTH = 100;
 /** Crockford's base32: no I, L, O or U, so an ID reads back without doubt. */
 const ID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const ID_TRIES = 5;
-/** The first bytes of a zip file, `PK\x03\x04`. */
-const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04];
 /** The pages that may send: the docs site, its deploys, a local server. */
 const ALLOWED_ORIGINS = [
   /^https:\/\/(www\.)?cornerstonejs\.org$/,
   /^https:\/\/([a-z0-9-]+--)?cornerstone-3d-docs\.netlify\.app$/,
   /^http:\/\/localhost:\d{1,5}$/,
 ];
-/** What the page says it did with the pictures, as the team reads it. */
-const PICTURE_SETS: Record<string, string> = {
-  all: 'all scenes',
-  'not-passed': 'only the scenes that did not pass: all of them were too large',
-  'none:too-large': 'left out: too large',
-  'none:no-scenes': 'none: no scene ran',
-  'none:zip-failed': 'left out: the page could not build them',
-};
+/** What a report that breaks the format gets; the log says what broke. */
+const NOT_TAKEN = 'the report holds a value the server does not take';
 
 export const config = {
   path: '/api/debug-submit',
@@ -47,14 +76,12 @@ export const config = {
   // The docs deploy packs functions with packages/docs as their base and
   // follows imports only inside it, while the workspace keeps @netlify/blobs
   // in the root node_modules: named here, relative to this folder, it ships.
+  // The page's modules above are bundled into the function.
   includedFiles: ['../../../../node_modules/@netlify/blobs/**'],
 };
 
 /** The part of Netlify's context this function reads: the deploy that ran it. */
 type DeployContext = { deploy?: { context?: string; id?: string } };
-
-type Facts = Record<string, unknown>;
-type Result = { status?: unknown; facts?: Facts; rows?: unknown };
 
 function answer(status: number, body: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
@@ -67,8 +94,9 @@ function answer(status: number, body: Record<string, string>): Response {
   });
 }
 
-function refuse(status: number, error: string): Response {
-  console.log(`debug-submit refused: ${status} ${error}`);
+/** Refuses with `error`; the log line gives `reason`, a fixed text too. */
+function refuse(status: number, error: string, reason = error): Response {
+  console.log(`debug-submit refused: ${status} ${reason}`);
 
   return answer(status, { error });
 }
@@ -126,92 +154,59 @@ async function textOf(value: FormDataEntryValue | null) {
   return typeof value === 'string' ? value : value.text();
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/** A record of the device check: the page writes these fields first. */
-function isRun(record: unknown): record is { results: Record<string, Result> } {
-  return (
-    isObject(record) &&
-    record.kind === 'cornerstone-debug-run' &&
-    record.schema === 1 &&
-    isObject(record.results)
-  );
-}
-
 /**
- * The name the person typed: whitespace made single spaces, control and
- * direction characters removed, at most 100 characters.
+ * The pictures to keep: the stored PNG files of the zip whose names are the
+ * pictures of a scene that ran, each whole and of a bounded size, at most
+ * `MAX_PICTURES`. Every other entry is dropped, with any comment of the zip.
+ * Undefined when the bytes are not a zip.
  */
-function cleanName(value: string | undefined): string | undefined {
-  const name = Array.from(
-    (value ?? '')
-      .replace(/\s+/g, ' ')
-      .replace(/[\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
-      .trim()
-  )
-    .slice(0, MAX_NAME_LENGTH)
-    .join('')
-    .trim();
+function picturesOf(
+  bytes: Uint8Array,
+  report: DebugReport
+): Array<{ name: string; data: Uint8Array }> | undefined {
+  const entries = readZipEntries(bytes);
 
-  return name || undefined;
-}
-
-/** Text cut to at most `bytes` bytes of UTF-8, whole characters only. */
-function clip(value: unknown, bytes: number): string | undefined {
-  if (typeof value !== 'string' || !value) {
+  if (!entries) {
     return undefined;
   }
 
-  const encoder = new TextEncoder();
-  let text = '';
+  const scenes = scenesThatRan(report);
+  const kept = new Map<string, Uint8Array>();
 
-  for (const character of value) {
-    if (encoder.encode(text + character).length > bytes) {
-      break;
+  for (const entry of entries) {
+    const data = entry.packed;
+
+    if (
+      kept.size < MAX_PICTURES &&
+      !kept.has(entry.name) &&
+      entry.method === 0 &&
+      entry.size === data.length &&
+      data.length <= MAX_PICTURE_BYTES &&
+      isPicturePath(entry.name, scenes) &&
+      PNG_SIGNATURE.every((byte, index) => data[index] === byte) &&
+      crc32(data) === entry.crc
+    ) {
+      kept.set(entry.name, data);
     }
-
-    text += character;
   }
 
-  return text;
-}
-
-/** The value of a row of a check, such as the browser in "Chrome 147". */
-function rowValue(result: Result | undefined, name: string): unknown {
-  const rows = Array.isArray(result?.rows) ? result.rows : [];
-  const row = rows.find((entry) => isObject(entry) && entry.name === name);
-
-  return isObject(row) ? row.value : undefined;
+  return [...kept].map(([name, data]) => ({ name, data }));
 }
 
 /**
- * What the Netlify UI and the CLI show of a submission without opening it.
- * Netlify keeps up to 2 KB of metadata a blob: every text is cut short.
+ * What the Netlify UI and the CLI show of a submission without opening it:
+ * the UTC day it came and its counts of results, nothing of the device.
  */
-function metadataOf(
-  results: Record<string, Result>,
-  receivedAt: string,
-  deviceName: string | undefined
-) {
-  const browser = results['device.browser'];
-  const webgl = results['webgl.contexts']?.facts ?? {};
-  const count = (status: string) =>
-    Object.values(results).filter(
-      (result) => isObject(result) && result.status === status
-    ).length;
+function metadataOf(report: DebugReport, day: string) {
+  const total = counts(Object.values(report.results));
 
   return {
-    receivedAt,
-    deviceName: clip(deviceName, 400),
-    model: clip(browser?.facts?.model, 80),
-    browser: clip(rowValue(browser, 'Browser'), 80),
-    gpu: clip(webgl.unmaskedRenderer ?? webgl.renderer, 200),
-    passed: count('passed'),
-    warnings: count('warning'),
-    failed: count('failed'),
-    deviceLimits: count('limit'),
-    skipped: count('skipped'),
+    receivedDay: day,
+    passed: total.passed,
+    warnings: total.warning,
+    failed: total.failed,
+    deviceLimits: total.limit,
+    skipped: total.skipped,
   };
 }
 
@@ -259,47 +254,73 @@ export default async function debugSubmit(
     return refuse(400, 'not a form');
   }
 
-  let record: unknown;
+  // An older page sends a run record and its Markdown: refused, unread.
+  const text = await textOf(form.get('report'));
 
-  try {
-    record = JSON.parse((await textOf(form.get('record'))) ?? '');
-  } catch {
-    record = undefined;
+  if (typeof text !== 'string' || form.has('record')) {
+    return refuse(400, REFRESH_MESSAGE, 'not a report of version 2');
   }
 
-  if (!isRun(record)) {
-    return refuse(400, 'not a device check run');
-  }
-
-  const report = await textOf(form.get('report'));
-
-  if (typeof report !== 'string' || !report) {
-    return refuse(400, 'no report');
-  }
-
-  if (new TextEncoder().encode(report).length > MAX_REPORT_BYTES) {
+  if (new TextEncoder().encode(text).length > MAX_REPORT_BYTES) {
     return refuse(400, 'report too large');
   }
 
-  const picturesField = form.get('pictures');
-  let pictures: ArrayBuffer | undefined;
+  let report: DebugReport;
 
-  if (picturesField !== null) {
-    pictures =
-      typeof picturesField === 'string'
-        ? undefined
-        : await picturesField.arrayBuffer();
-    const start = new Uint8Array(pictures ?? new ArrayBuffer(0), 0);
+  try {
+    report = cleanReport(JSON.parse(text), 'strict');
+  } catch (error) {
+    // The reasons are fixed words; a value of the report is never logged.
+    const reason = error instanceof ReportRefused ? error.message : 'not JSON';
 
-    if (!ZIP_SIGNATURE.every((byte, index) => start[index] === byte)) {
-      return refuse(400, 'pictures are not a zip');
-    }
+    return reason === REFRESH_MESSAGE || reason === 'not JSON'
+      ? refuse(400, REFRESH_MESSAGE, `not a report of version 2 (${reason})`)
+      : refuse(400, NOT_TAKEN, reason);
   }
 
-  const deviceName = cleanName(await textOf(form.get('deviceName')));
+  const deviceField = form.get('deviceName');
+  const name =
+    typeof deviceField === 'string' || deviceField === null
+      ? checkDeviceName(deviceField ?? undefined)
+      : ({ kind: 'invalid' } as const);
+
+  if (name.kind === 'invalid') {
+    // Neither echoed nor logged.
+    return refuse(400, DEVICE_NAME_REFUSED, 'a device name the rules refuse');
+  }
+
   const pictureSet = (await textOf(form.get('pictureSet'))) ?? '';
+
+  if (!Object.hasOwn(PICTURE_SETS, pictureSet)) {
+    return refuse(400, 'unknown picture set');
+  }
+
+  const picturesField = form.get('pictures');
+  const sendsPictures = pictureSet === 'all' || pictureSet === 'not-passed';
+  let pictures: ArrayBuffer | undefined;
+
+  if (sendsPictures !== (picturesField !== null)) {
+    return refuse(400, 'pictures do not match their set');
+  }
+
+  if (picturesField !== null) {
+    const kept =
+      typeof picturesField === 'string'
+        ? undefined
+        : picturesOf(new Uint8Array(await picturesField.arrayBuffer()), report);
+
+    if (!kept) {
+      return refuse(400, 'pictures are not a zip');
+    }
+
+    if (!kept.length) {
+      return refuse(400, 'no picture the server takes');
+    }
+
+    pictures = await (await writeZip(kept, FIXED_ZIP_DATE)).arrayBuffer();
+  }
+
   const store = getStore(STORE);
-  const bytes = (text: string) => new TextEncoder().encode(text).length;
 
   try {
     for (let attempt = 0; attempt < ID_TRIES; attempt++) {
@@ -307,18 +328,17 @@ export default async function debugSubmit(
       const id = newId(now);
       const receivedAt = now.toISOString();
       const json = JSON.stringify({
-        ...record,
+        ...report,
         received: {
           id,
           at: receivedAt,
-          deviceName: deviceName ?? null,
+          deviceName: name.kind === 'valid' ? name.name : null,
           deploy: {
             context: context?.deploy?.context ?? null,
             id: context?.deploy?.id ?? null,
           },
           picturesLeftOut: !pictures,
-          pictures:
-            PICTURE_SETS[pictureSet] ?? (pictures ? 'sent' : 'left out'),
+          pictures: PICTURE_SETS[pictureSet as PictureSet],
         },
       });
       // An ID taken already gets another. The read skips the edge cache, so
@@ -332,11 +352,11 @@ export default async function debugSubmit(
       }
 
       await store.set(`${id}/report.json`, json, {
-        metadata: metadataOf(record.results, receivedAt, deviceName),
+        metadata: metadataOf(report, receivedAt.slice(0, 10)),
       });
 
       try {
-        await store.set(`${id}/report.md`, report);
+        await store.set(`${id}/report.md`, reportMarkdown(report));
 
         if (pictures) {
           await store.set(`${id}/pictures.zip`, pictures);
@@ -350,16 +370,11 @@ export default async function debugSubmit(
         throw error;
       }
 
-      console.log(
-        `debug-submit ${id}: record ${bytes(json)} B, report ${bytes(report)} B, pictures ${pictures?.byteLength ?? 0} B`
-      );
-
       return answer(201, { id });
     }
-  } catch (error) {
-    console.log(
-      `debug-submit failed: ${error instanceof Error ? error.message : 'unknown error'}`
-    );
+  } catch {
+    // The error's own message can hold the store's addresses: not logged.
+    console.log('debug-submit failed: the store refused a write');
 
     return answer(500, { error: 'could not store it; try again' });
   }

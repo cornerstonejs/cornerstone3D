@@ -32,7 +32,7 @@ import {
   wordToFloat,
 } from './gl';
 import type { CheckOutcome, Row } from './types';
-import { errorText, sleep, withTimeout } from './util';
+import { CheckError, errorText, sleep, withTimeout } from './util';
 
 /** Runs a probe with the shared probe context, from a state it resets. */
 async function withGl(
@@ -366,7 +366,7 @@ void main() { color = vec4(uv, 0.0, 1.0); }`;
       gl.linkProgram(program);
 
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        throw new Error(gl.getProgramInfoLog(program) ?? 'link failed');
+        throw new CheckError(gl.getProgramInfoLog(program) ?? 'link failed');
       }
 
       return program;

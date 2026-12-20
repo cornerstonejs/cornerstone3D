@@ -33,7 +33,7 @@ import {
   wordToFloat,
 } from './gl';
 import type { CheckOutcome, Row } from './types';
-import { errorText, isPhoneLike, megabytes } from './util';
+import { CheckError, errorText, isPhoneLike, megabytes } from './util';
 
 type Kind = 'float' | 'int' | 'uint';
 
@@ -510,7 +510,7 @@ function sampleWords(
     const error = gl.getError();
 
     if (error !== gl.NO_ERROR) {
-      throw new Error(`GL error ${glErrorName(gl, error)} at the draw`);
+      throw new CheckError(`GL error ${glErrorName(gl, error)} at the draw`);
     }
 
     return Array.from({ length: samples * rows }, (_, index) =>

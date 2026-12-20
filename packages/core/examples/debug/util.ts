@@ -1,4 +1,21 @@
 /** Small helpers shared by the checks of the debug page. */
+import { ERROR_NAMES } from './shared/reportFormat';
+
+export { code, megabytes } from './shared/reportFormat';
+
+/**
+ * An error a check throws with words of its own, such as "readback
+ * mismatch" or the values it read: the report keeps its message. The report
+ * keeps only the name of any other error, as its message can hold addresses,
+ * file names or what another script did.
+ */
+export class CheckError extends Error {
+  constructor(message: string) {
+    super(message);
+    // By name, which holds however the class is compiled.
+    this.name = 'CheckError';
+  }
+}
 
 export const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -18,7 +35,7 @@ export function withTimeout<T>(
     promise.finally(() => clearTimeout(timer)),
     new Promise<T>((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error(`${what} did not answer within ${ms} ms`)),
+        () => reject(new CheckError(`${what} did not answer within ${ms} ms`)),
         ms
       );
     }),
@@ -40,11 +57,6 @@ export function settle<T>(
 export const yesNo = (value: unknown) =>
   value === undefined || value === null ? 'unknown' : value ? 'yes' : 'no';
 
-export const megabytes = (bytes?: number) =>
-  bytes === undefined || Number.isNaN(bytes)
-    ? 'unknown'
-    : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
-
 export const milliseconds = (ms?: number) =>
   ms === undefined
     ? 'unknown'
@@ -52,10 +64,23 @@ export const milliseconds = (ms?: number) =>
       ? `${ms.toFixed(1)} ms`
       : `${Math.round(ms)} ms`;
 
+/** The name of an error, where it is one the report may name. */
+export function errorName(error: unknown): string {
+  const name = (error as Error)?.name;
+
+  return (ERROR_NAMES as readonly string[]).includes(name) ? name : 'Error';
+}
+
+/**
+ * What a check says of an error: the words of a `CheckError`, or only the
+ * name of any other error.
+ */
 export const errorText = (error: unknown) =>
-  String((error as Error)?.message ?? error)
-    .replace(/\s+/g, ' ')
-    .slice(0, 240);
+  (error as Error)?.name === 'CheckError'
+    ? String((error as Error).message)
+        .replace(/\s+/g, ' ')
+        .slice(0, 240)
+    : errorName(error);
 
 /** The median and 95th percentile of times, in ms. */
 export function timeStats(times: number[]) {
@@ -109,26 +134,4 @@ export function isPhoneLike(): boolean {
     /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ||
     (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))
   );
-}
-
-/** A value in a code span: it shows as typed and never turns into a link. */
-export function code(value: unknown): string {
-  const text = String(value ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    // A tag would read as HTML in a checker; the sign looks the same.
-    .replace(/</g, '‹');
-
-  if (!text) {
-    return '';
-  }
-
-  const longest = Math.max(
-    0,
-    ...(text.match(/`+/g) ?? []).map((run) => run.length)
-  );
-  const fence = '`'.repeat(longest + 1);
-  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
-
-  return `${fence}${pad}${text}${pad}${fence}`;
 }

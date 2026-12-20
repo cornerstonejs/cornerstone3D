@@ -16,15 +16,25 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { crc32 } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 import { getStore } from '@netlify/blobs';
 import { BlobsServer } from '@netlify/blobs/server';
+import {
+  DEVICE_NAME_REFUSED,
+  checkDeviceName,
+} from '../../core/examples/debug/shared/deviceName.ts';
+import {
+  REFRESH_MESSAGE,
+  cleanReport,
+  reportMarkdown,
+} from '../../core/examples/debug/shared/reportFormat.ts';
 
 const STORE = 'debug-submissions';
 const ID = /^(\d{6})-[0-9A-HJKMNP-TV-Z]{6}$/;
 const BLOBS = { siteID: 'test-site', token: 'test-token' };
+const NOT_TAKEN = 'the report holds a value the server does not take';
 /** What Netlify would know of the person: none of it may be stored. */
 const IP = '198.51.100.23';
 const PRIVATE = [
@@ -41,120 +51,241 @@ const CONTEXT = {
   cookies: { get: () => 'COOKIE-MARKER' },
 };
 
-const RECORD = {
-  kind: 'cornerstone-debug-run',
-  schema: 1,
-  runId: 'test-run',
-  startedAt: '2026-12-19T10:00:00.000Z',
-  options: { heavy: false, phone: true },
+/** A report of version 2 as the page sends it, cleaned already. */
+const REPORT = {
+  kind: 'cornerstone-device-check',
+  version: 2,
+  cornerstone: '6.0.0-beta.17',
+  options: { heavy: true, phone: true, cpu: false },
+  durationMs: 61000,
+  finished: true,
+  reloads: 1,
+  interrupted: ['cs.scenario.thinCtMpr'],
+  wakeLock: ['yes', 'no (refused: NotAllowedError) (no tap)'],
   results: {
     'device.browser': {
-      id: 'device.browser',
       status: 'passed',
-      summary: 'Chrome 147, CPH2747',
       ms: 3,
+      summary: 'Chrome 159, CPH2747',
       rows: [
-        { name: 'Browser', value: 'Chrome 147' },
-        { name: 'Model', value: 'CPH2747' },
+        { name: 'Browser', value: 'Chrome 159' },
+        { name: 'System', value: 'Android 17' },
+        { name: 'Model reported by browser', value: 'CPH2747' },
       ],
-      facts: { model: 'CPH2747' },
+      facts: { browser: 'Chrome 159', system: 'Android 17', model: 'CPH2747' },
     },
     'webgl.contexts': {
-      id: 'webgl.contexts',
       status: 'passed',
-      summary: 'WebGL2',
       ms: 5,
+      summary: 'ANGLE (Qualcomm, Adreno (TM) 840, OpenGL ES 3.2)',
+      rows: [{ name: 'WebGL2', ok: true, value: 'WebGL 2.0' }],
       facts: {
-        unmaskedRenderer: 'ANGLE (Qualcomm, Adreno (TM) 840, OpenGL ES 3.2)',
+        webgl2: true,
+        renderer: 'ANGLE (Qualcomm, Adreno (TM) 840, OpenGL ES 3.2)',
       },
     },
-    'textures.2d': { id: 'textures.2d', status: 'failed', summary: '', ms: 1 },
-    'quirks.nanInf': {
-      id: 'quirks.nanInf',
-      status: 'warning',
-      summary: '',
+    'textures.2d': {
+      status: 'failed',
       ms: 1,
+      summary: '1 failed: R16F',
+      warnings: ['2D formats that read wrong every way: R16F.'],
+      evidence: ['R16F: texelFetch drew 0.5, read 0'],
+    },
+    'quirks.nanInf': { status: 'warning', ms: 1, summary: 'NaN altered' },
+    'cs.scenario.wholeBodyCtMpr': {
+      status: 'passed',
+      ms: 20000,
+      summary: 'rendered; first picture 2.1 s',
     },
     'cs.scenario.thinCtMpr': {
-      id: 'cs.scenario.thinCtMpr',
       status: 'limit',
-      summary: '',
-      ms: 1,
+      ms: 30000,
+      summary: 'tab stopped: loading',
     },
     'cs.scenario.tmtv': {
-      id: 'cs.scenario.tmtv',
       status: 'skipped',
-      summary: '',
       ms: 0,
+      summary: 'out of time',
     },
   },
-  spentMs: 1000,
-  reloads: 0,
-  interrupted: [],
-  finishedAt: '2026-12-19T10:04:00.000Z',
+  errors: [
+    {
+      check: 'cs.contextLoss',
+      kind: 'warn',
+      code: 'context lost during context-loss test',
+      count: 1,
+    },
+  ],
 };
-const REPORT =
-  '# Cornerstone3D device check\n\n| | |\n|---|---|\n| Result | ✓ 2 passed, ✗ 1 failed, ⚠ 1 warning |\n';
 
-/** A zip of one stored file, like the pictures zip of the page. */
-function tinyZip() {
-  const name = Buffer.from('summary.txt');
-  const data = Buffer.from('the pictures would be here\n');
-  const crc = crc32(data);
-  const local = Buffer.alloc(30);
-  const central = Buffer.alloc(46);
-  const end = Buffer.alloc(22);
+/** A whole PNG of a grey pixel. */
+function png() {
+  const chunk = (type, data) => {
+    const length = Buffer.alloc(4);
+    const crc = Buffer.alloc(4);
+    const typed = Buffer.concat([Buffer.from(type, 'latin1'), data]);
 
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt32LE(crc, 14);
-  local.writeUInt32LE(data.length, 18);
-  local.writeUInt32LE(data.length, 22);
-  local.writeUInt16LE(name.length, 26);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(20, 4);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt32LE(crc, 16);
-  central.writeUInt32LE(data.length, 20);
-  central.writeUInt32LE(data.length, 24);
-  central.writeUInt16LE(name.length, 28);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(central.length + name.length, 12);
-  end.writeUInt32LE(local.length + name.length + data.length, 16);
+    length.writeUInt32BE(data.length);
+    crc.writeUInt32BE(crc32(typed));
 
-  return new Uint8Array(Buffer.concat([local, name, data, central, name, end]));
+    return Buffer.concat([length, typed, crc]);
+  };
+  const header = Buffer.alloc(13);
+
+  header.writeUInt32BE(1, 0);
+  header.writeUInt32BE(1, 4);
+  header[8] = 8;
+
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.from([0, 128]))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
-const ZIP = tinyZip();
+const PNG = png();
+const DRAWN = 'pictures/10-wholeBodyCtMpr/wb_ct_axial-drawn.png';
+const EXPECTED = 'pictures/10-wholeBodyCtMpr/wb_ct_axial-expected.png';
+
+/**
+ * A zip of these entries, stored unless `deflate`, dated `time` and `day`
+ * as the zip format keeps them, with an optional comment.
+ */
+function zipOf(entries, { comment = '', time = 0x6b52, day = 0x5b8c } = {}) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+
+  for (const { name, data, deflate = false } of entries) {
+    const nameBytes = Buffer.from(name);
+    const packed = deflate ? deflateRawSync(data) : data;
+    const local = Buffer.alloc(30);
+    const central = Buffer.alloc(46);
+
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(deflate ? 8 : 0, 8);
+    local.writeUInt16LE(time, 10);
+    local.writeUInt16LE(day, 12);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(deflate ? 8 : 0, 10);
+    central.writeUInt16LE(time, 12);
+    central.writeUInt16LE(day, 14);
+    central.writeUInt32LE(crc32(data), 16);
+    central.writeUInt32LE(packed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBytes, packed);
+    centrals.push(central, nameBytes);
+    offset += 30 + nameBytes.length + packed.length;
+  }
+
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  const commentBytes = Buffer.from(comment);
+
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(commentBytes.length, 20);
+
+  return new Uint8Array(
+    Buffer.concat([...locals, directory, end, commentBytes])
+  );
+}
+
+/** What the zip of a stored submission must hold, and nothing else. */
+const KEPT = [
+  { name: DRAWN, data: PNG },
+  { name: EXPECTED, data: PNG },
+];
+/** The page's zip, with entries a stored zip never keeps. */
+const ZIP = zipOf(
+  [
+    ...KEPT,
+    { name: 'summary.txt', data: Buffer.from('text the page wrote') },
+    { name: 'report.json', data: Buffer.from('{"userAgent":"UA-MARKER"}') },
+    { name: '../outside.png', data: PNG },
+    { name: 'pictures/7-tmtv/t_mip-drawn.png', data: PNG },
+    { name: 'pictures/10-wholeBodyCtMpr/x-drawn.png.txt', data: PNG },
+    {
+      name: 'pictures/10-wholeBodyCtMpr/wb_ct_sagittal-drawn.png',
+      data: Buffer.from('not a png'),
+    },
+    {
+      name: 'pictures/10-wholeBodyCtMpr/wb_ct_coronal-drawn.png',
+      data: PNG,
+      deflate: true,
+    },
+  ],
+  { comment: 'COMMENT-MARKER' }
+);
+
+/** The entries of a zip as the function wrote it. */
+function readZip(bytes) {
+  const zip = Buffer.from(bytes);
+  const end = zip.length - 22;
+  const entries = [];
+
+  assert.equal(
+    zip.readUInt32LE(end),
+    0x06054b50,
+    'the zip ends with no comment'
+  );
+
+  let at = zip.readUInt32LE(end + 16);
+
+  for (let index = 0; index < zip.readUInt16LE(end + 10); index++) {
+    const nameLength = zip.readUInt16LE(at + 28);
+    const localAt = zip.readUInt32LE(at + 42);
+    const size = zip.readUInt32LE(at + 20);
+    const start = localAt + 30 + zip.readUInt16LE(localAt + 26);
+
+    entries.push({
+      name: zip.toString('utf8', at + 46, at + 46 + nameLength),
+      method: zip.readUInt16LE(at + 10),
+      times: [zip.readUInt16LE(at + 12), zip.readUInt16LE(localAt + 10)],
+      days: [zip.readUInt16LE(at + 14), zip.readUInt16LE(localAt + 12)],
+      data: zip.subarray(start, start + size),
+    });
+    at += 46 + nameLength;
+  }
+
+  return entries;
+}
 
 /** The form the page sends; a field set to undefined is left out. */
 function form(fields = {}) {
-  const { record, report, deviceName, pictures, pictureSet } = {
-    record: RECORD,
+  const { report, record, deviceName, pictures, pictureSet } = {
     report: REPORT,
     pictures: ZIP,
     pictureSet: 'all',
     ...fields,
   };
   const body = new FormData();
-  const json = typeof record === 'string' ? record : JSON.stringify(record);
-
-  if (record !== undefined) {
-    body.append(
-      'record',
-      new Blob([json], { type: 'application/json' }),
-      'record.json'
-    );
-  }
 
   if (report !== undefined) {
     body.append(
       'report',
-      new Blob([report], { type: 'text/markdown' }),
-      'report.md'
+      new Blob([typeof report === 'string' ? report : JSON.stringify(report)], {
+        type: 'application/json',
+      }),
+      'report.json'
     );
+  }
+
+  if (record !== undefined) {
+    body.append('record', new Blob([JSON.stringify(record)]), 'record.json');
   }
 
   if (deviceName !== undefined) {
@@ -186,10 +317,19 @@ function post(body, headers = { origin: 'https://cornerstonejs.org' }) {
   });
 }
 
+/** The report with one result changed. */
+const withResult = (id, result) => ({
+  ...REPORT,
+  results: { ...REPORT.results, [id]: result },
+});
+
 let server;
 let directory;
 let store;
 let invoke;
+let blobsUrl;
+const logs = [];
+const log = console.log;
 
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'debug-submit-blobs-'));
@@ -200,41 +340,64 @@ before(async () => {
   });
 
   const { port } = await server.start();
-  const url = `http://localhost:${port}`;
+
+  blobsUrl = `http://localhost:${port}`;
+
+  const blobsContext = (url) =>
+    Buffer.from(
+      JSON.stringify({
+        deployID: '0',
+        edgeURL: url,
+        uncachedEdgeURL: url,
+        primaryRegion: 'dev',
+        ...BLOBS,
+      })
+    ).toString('base64');
 
   // As `netlify dev` hands a function its local Blobs server.
-  process.env.NETLIFY_BLOBS_CONTEXT = Buffer.from(
-    JSON.stringify({
-      deployID: '0',
-      edgeURL: url,
-      uncachedEdgeURL: url,
-      primaryRegion: 'dev',
-      ...BLOBS,
-    })
-  ).toString('base64');
+  process.env.NETLIFY_BLOBS_CONTEXT = blobsContext(blobsUrl);
   store = getStore({
     name: STORE,
-    edgeURL: url,
-    uncachedEdgeURL: url,
+    edgeURL: blobsUrl,
+    uncachedEdgeURL: blobsUrl,
     consistency: 'strong',
     ...BLOBS,
   });
 
+  // Every line the function logs, to check what it says.
+  console.log = (...values) => {
+    logs.push(values.join(' '));
+    log(...values);
+  };
+
   if (process.env.DEBUG_SUBMIT_INVOKE) {
     const way = await import(process.env.DEBUG_SUBMIT_INVOKE);
 
-    invoke = (request, context = CONTEXT) =>
+    invoke = (request, context = CONTEXT, url = blobsUrl) =>
       way.invoke(request, context, { url, ...BLOBS });
   } else {
     const { default: submit } = await import('./functions/debug-submit.mts');
 
-    invoke = (request, context = CONTEXT) => submit(request, context);
+    invoke = async (request, context = CONTEXT, url = blobsUrl) => {
+      process.env.NETLIFY_BLOBS_CONTEXT = blobsContext(url);
+
+      try {
+        return await submit(request, context);
+      } finally {
+        process.env.NETLIFY_BLOBS_CONTEXT = blobsContext(blobsUrl);
+      }
+    };
   }
 });
 
 after(async () => {
+  console.log = log;
   await server?.stop();
   await rm(directory, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  logs.length = 0;
 });
 
 const keys = async (prefix) =>
@@ -253,9 +416,13 @@ async function stored(request, context) {
   return body.id;
 }
 
+test('the report of the tests is one the page could send', () => {
+  assert.deepEqual(cleanReport(structuredClone(REPORT), 'strict'), REPORT);
+});
+
 describe('a submission', () => {
-  test('is stored under a new ID with the record, the report and the pictures', async () => {
-    const id = await stored(post(form({ deviceName: '  OnePlus 15  ' })));
+  test('is stored under a new ID with the report, its Markdown and the pictures', async () => {
+    const id = await stored(post(form({ deviceName: '  OnePlus   15  ' })));
     const today = new Date().toISOString().slice(2, 10).replaceAll('-', '');
 
     assert.equal(ID.exec(id)[1], today);
@@ -267,13 +434,11 @@ describe('a submission', () => {
 
     const { data, metadata } = await store.getWithMetadata(
       `${id}/report.json`,
-      {
-        type: 'json',
-      }
+      { type: 'json' }
     );
-    const { received, ...record } = data;
+    const { received, ...report } = data;
 
-    assert.deepEqual(record, RECORD);
+    assert.deepEqual(report, REPORT);
     assert.equal(received.id, id);
     assert.ok(Date.now() - Date.parse(received.at) < 60_000);
     assert.equal(received.deviceName, 'OnePlus 15');
@@ -281,24 +446,42 @@ describe('a submission', () => {
     assert.equal(received.picturesLeftOut, false);
     assert.equal(received.pictures, 'all scenes');
     assert.deepEqual(metadata, {
-      receivedAt: received.at,
-      deviceName: 'OnePlus 15',
-      model: 'CPH2747',
-      browser: 'Chrome 147',
-      gpu: 'ANGLE (Qualcomm, Adreno (TM) 840, OpenGL ES 3.2)',
-      passed: 2,
+      receivedDay: new Date().toISOString().slice(0, 10),
+      passed: 3,
       warnings: 1,
       failed: 1,
       deviceLimits: 1,
       skipped: 1,
     });
-    assert.equal(await store.get(`${id}/report.md`), REPORT);
-    assert.deepEqual(
-      new Uint8Array(
-        await store.get(`${id}/pictures.zip`, { type: 'arrayBuffer' })
-      ),
-      ZIP
+    assert.equal(await store.get(`${id}/report.md`), reportMarkdown(REPORT));
+  });
+
+  test('keeps only the named PNG pictures of the scenes that ran, at a fixed date', async () => {
+    const id = await stored(post(form()));
+    const entries = readZip(
+      await store.get(`${id}/pictures.zip`, { type: 'arrayBuffer' })
     );
+
+    assert.deepEqual(
+      entries.map(({ name }) => name),
+      KEPT.map(({ name }) => name)
+    );
+
+    for (const entry of entries) {
+      assert.equal(entry.method, 0);
+      // 1980-01-01 00:00: the zip says nothing of when or where it was made.
+      assert.deepEqual(entry.times, [0, 0]);
+      assert.deepEqual(entry.days, [33, 33]);
+      assert.deepEqual(new Uint8Array(entry.data), new Uint8Array(PNG));
+    }
+
+    const bytes = Buffer.from(
+      await store.get(`${id}/pictures.zip`, { type: 'arrayBuffer' })
+    );
+
+    for (const marker of ['COMMENT-MARKER', 'UA-MARKER', 'text the page']) {
+      assert.ok(!bytes.includes(marker), `the zip holds ${marker}`);
+    }
   });
 
   test('keeps no IP address, header, cookie or location', async () => {
@@ -327,6 +510,13 @@ describe('a submission', () => {
         assert.ok(!text.includes(value), `${key} holds ${value}`);
       }
     }
+
+    for (const value of [...PRIVATE, 'Pixel 7', id]) {
+      assert.ok(
+        !logs.some((line) => line.includes(value)),
+        `a log line holds ${value}`
+      );
+    }
   });
 
   test('without pictures or a name says so', async () => {
@@ -335,9 +525,7 @@ describe('a submission', () => {
     );
     const { data, metadata } = await store.getWithMetadata(
       `${id}/report.json`,
-      {
-        type: 'json',
-      }
+      { type: 'json' }
     );
 
     assert.deepEqual(await keys(`${id}/`), [
@@ -350,39 +538,41 @@ describe('a submission', () => {
     assert.equal(metadata.deviceName, undefined);
   });
 
-  test('cleans the device name and cuts it to 100 characters', async () => {
-    const id = await stored(
-      post(
-        form({
-          deviceName: `\u202EOne\u0007Plus\n\t15 ${'x'.repeat(150)}`,
-        })
-      )
-    );
-    const { data } = await store.getWithMetadata(`${id}/report.json`, {
-      type: 'json',
-    });
+  test('keeps the device names the page keeps, as the page writes them', async () => {
+    for (const [typed, kept] of [
+      ['OnePlus 15', 'OnePlus 15'],
+      ['iPhone 15 Pro', 'iPhone 15 Pro'],
+      ['MacBook Air M3', 'MacBook Air M3'],
+      ['Pixel 8 Pro', 'Pixel 8 Pro'],
+      ['Galaxy S24+', 'Galaxy S24+'],
+      ['MacBook Pro (M4 Max)', 'MacBook Pro (M4 Max)'],
+      ['Galaxy Z Fold7', 'Galaxy Z Fold7'],
+      ['Xperia 1 VI', 'Xperia 1 VI'],
+      ['  Pixel   9  ', 'Pixel 9'],
+      ['', null],
+      ['   ', null],
+    ]) {
+      const id = await stored(
+        post(
+          form({
+            deviceName: typed,
+            pictures: undefined,
+            pictureSet: 'none:too-large',
+          })
+        )
+      );
+      const { data, metadata } = await store.getWithMetadata(
+        `${id}/report.json`,
+        { type: 'json' }
+      );
 
-    assert.equal(data.received.deviceName, `OnePlus 15 ${'x'.repeat(89)}`);
-    assert.equal([...data.received.deviceName].length, 100);
-  });
-
-  test('keeps the metadata under Netlify’s 2 KB with long values', async () => {
-    const results = structuredClone(RECORD.results);
-
-    results['device.browser'].facts.model = 'M'.repeat(500);
-    results['device.browser'].rows[0].value = 'B'.repeat(500);
-    results['webgl.contexts'].facts.unmaskedRenderer = 'G'.repeat(2000);
-
-    const id = await stored(
-      post(
-        form({ record: { ...RECORD, results }, deviceName: '📱'.repeat(100) })
-      )
-    );
-    const { metadata } = await store.getWithMetadata(`${id}/report.json`);
-
-    assert.equal(metadata.deviceName, '📱'.repeat(100));
-    assert.equal(metadata.model.length, 80);
-    assert.equal(metadata.gpu.length, 200);
+      assert.equal(data.received.deviceName, kept, JSON.stringify(typed));
+      assert.equal(JSON.stringify(metadata).includes(kept ?? '@@'), false);
+      assert.equal(
+        (await store.get(`${id}/report.md`)).includes(kept ?? '@@'),
+        false
+      );
+    }
   });
 
   test('gets another ID when the first one is taken', async (t) => {
@@ -434,6 +624,25 @@ describe('a submission', () => {
 
     // A request without an Origin header, as from a script.
     await stored(post(form(), {}));
+  });
+
+  test('that the store refuses leaves nothing behind and logs a fixed line', async () => {
+    const before = await keys();
+    // A port of this test's range that nothing listens on.
+    const response = await invoke(
+      post(form({ deviceName: 'Galaxy S24+' })),
+      CONTEXT,
+      'http://localhost:4189'
+    );
+    const body = await response.json();
+
+    assert.equal(response.status, 500);
+    assert.equal(body.error, 'could not store it; try again');
+    assert.deepEqual(await keys(), before);
+    assert.deepEqual(
+      logs.filter((line) => line.startsWith('debug-submit')),
+      ['debug-submit failed: the store refused a write']
+    );
   });
 });
 
@@ -487,41 +696,276 @@ describe('a refused request', () => {
       'JSON instead of a form',
       400,
       () =>
-        post(JSON.stringify(RECORD), {
+        post(JSON.stringify(REPORT), {
           origin: 'https://cornerstonejs.org',
           'content-type': 'application/json',
         }),
     ],
-    ['no record', 400, () => post(form({ record: undefined }))],
     [
-      'a record that is not JSON',
-      400,
-      () => post(form({ record: '{"kind":' })),
-    ],
-    [
-      'a record of another kind',
+      'the run record and Markdown of an older page',
       400,
       () =>
         post(
-          form({ record: { ...RECORD, kind: 'cornerstone-rendering-check' } })
+          form({
+            report: '# Cornerstone3D device check',
+            record: { kind: 'cornerstone-debug-run', schema: 1, results: {} },
+          })
         ),
+      REFRESH_MESSAGE,
     ],
     [
-      'a record of schema 2',
+      'no report',
       400,
-      () => post(form({ record: { ...RECORD, schema: 2 } })),
+      () => post(form({ report: undefined })),
+      REFRESH_MESSAGE,
     ],
     [
-      'a record without results',
+      'a report that is not JSON',
       400,
-      () => post(form({ record: { ...RECORD, results: [] } })),
+      () => post(form({ report: '{"kind":' })),
+      REFRESH_MESSAGE,
     ],
-    ['no report', 400, () => post(form({ report: undefined }))],
     [
-      'a report over 500 KB',
+      'a report of another kind',
       400,
-      () => post(form({ report: 'x'.repeat(500_001) })),
+      () =>
+        post(form({ report: { ...REPORT, kind: 'cornerstone-debug-run' } })),
+      REFRESH_MESSAGE,
     ],
+    [
+      'a report of version 1',
+      400,
+      () => post(form({ report: { ...REPORT, version: 1 } })),
+      REFRESH_MESSAGE,
+    ],
+    [
+      'a report of version 3',
+      400,
+      () => post(form({ report: { ...REPORT, version: 3 } })),
+      REFRESH_MESSAGE,
+    ],
+    [
+      'a report with a field it may not have',
+      400,
+      () => post(form({ report: { ...REPORT, runId: 'b5de3c2c6e0a' } })),
+      NOT_TAKEN,
+    ],
+    [
+      'a report with a start time',
+      400,
+      () =>
+        post(
+          form({ report: { ...REPORT, startedAt: '2026-12-19T10:00:00Z' } })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a result of no check',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.secret', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a user agent in a row',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.browser', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              rows: [
+                {
+                  name: 'Browser',
+                  value:
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/159.0.0.0',
+                },
+              ],
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a row of the user agent',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.browser', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              rows: [{ name: 'User agent', value: 'K' }],
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a user agent in a summary',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.browser', {
+              status: 'passed',
+              ms: 1,
+              summary: 'Chrome/159.0.0.0 Mobile Safari/537.36',
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a user agent among the facts',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.browser', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              facts: { userAgent: 'K' },
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a model that is not a model code',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.browser', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              facts: { model: 'Sam phone' },
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'an address in an evidence line',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('textures.2d', {
+              status: 'failed',
+              ms: 1,
+              summary: '',
+              evidence: ['see https://example.test/a?run=1'],
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a line break in a summary',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('textures.2d', {
+              status: 'failed',
+              ms: 1,
+              summary: 'one\ntwo',
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'the text of an error',
+      400,
+      () =>
+        post(
+          form({
+            report: {
+              ...REPORT,
+              errors: [
+                {
+                  check: 'page',
+                  kind: 'error',
+                  code: 'WebGL error',
+                  count: 1,
+                  text: 'at chrome-extension://abc/x.js',
+                },
+              ],
+            },
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'an error of no known code',
+      400,
+      () =>
+        post(
+          form({
+            report: {
+              ...REPORT,
+              errors: [
+                { check: 'page', kind: 'error', code: 'my text', count: 1 },
+              ],
+            },
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a wake lock answer with the browser’s words',
+      400,
+      () =>
+        post(
+          form({
+            report: {
+              ...REPORT,
+              wakeLock: ['no (refused: Wake Lock permission request denied)'],
+            },
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    ...[
+      'Sam’s iPhone',
+      "Sam's iPhone",
+      'john@example.com',
+      'example.com',
+      'https://x.io/a',
+      '+1 555 123 4567',
+      '550e8400-e29b-41d4-a716-446655440000',
+      'Serial C02XK0Q0JG5H',
+      'IMEI 356938035643809',
+      'Asset tag 12345',
+      '12345678',
+      '!!!',
+      'x'.repeat(61),
+      'Pixel\u202E8',
+      'Pixel\u00078',
+      'iPhone\u200B15',
+    ].map((name) => [
+      `the device name ${JSON.stringify(name)}`,
+      400,
+      () => post(form({ deviceName: name })),
+      DEVICE_NAME_REFUSED,
+      name,
+    ]),
     [
       'pictures that are not a zip',
       400,
@@ -532,9 +976,37 @@ describe('a refused request', () => {
       400,
       () => post(form({ pictures: 'PK\u0003\u0004' })),
     ],
+    [
+      'pictures with none of the pictures the server takes',
+      400,
+      () =>
+        post(
+          form({
+            pictures: zipOf([
+              { name: 'summary.txt', data: Buffer.from('x') },
+              { name: 'pictures/7-tmtv/t_mip-drawn.png', data: PNG },
+            ]),
+          })
+        ),
+    ],
+    [
+      'pictures with a set that has none',
+      400,
+      () => post(form({ pictureSet: 'none:too-large' })),
+    ],
+    [
+      'a set of pictures without them',
+      400,
+      () => post(form({ pictures: undefined, pictureSet: 'all' })),
+    ],
+    [
+      'a set of pictures of no known name',
+      400,
+      () => post(form({ pictureSet: 'some' })),
+    ],
   ];
 
-  for (const [name, status, request] of cases) {
+  for (const [name, status, request, error, secret] of cases) {
     test(`${name}: ${status}, nothing stored`, async () => {
       const before = await keys();
       const response = await invoke(request());
@@ -545,8 +1017,28 @@ describe('a refused request', () => {
       assert.ok(body.error.length > 0 && body.error.length < 60);
       assert.deepEqual(await keys(), before);
 
+      if (error) {
+        assert.equal(body.error, error);
+      }
+
       if (status === 405) {
         assert.equal(response.headers.get('allow'), 'POST');
+      }
+
+      // A refused value is neither answered nor logged.
+      if (secret) {
+        assert.ok(!JSON.stringify(body).includes(secret));
+        assert.ok(!logs.some((line) => line.includes(secret)));
+        assert.equal(checkDeviceName(secret).kind, 'invalid');
+      }
+
+      for (const line of logs.filter((entry) =>
+        entry.startsWith('debug-submit')
+      )) {
+        assert.match(line, /^debug-submit refused: \d{3} [^\n]{1,80}$/);
+        assert.ok(
+          !/Mozilla|example\.|chrome-extension|b5de3c2c6e0a/.test(line)
+        );
       }
     });
   }

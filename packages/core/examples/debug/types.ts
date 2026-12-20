@@ -1,14 +1,18 @@
 /**
  * The records of the debug page. A run is stored as JSON after every check,
- * so a reload of the tab loses at most the check that was running.
+ * so a reload of the tab loses at most the check that was running. The
+ * record stays in this browser; what leaves it is the report that
+ * `report.ts` builds from it.
  */
+import type {
+  CatalogEntry,
+  CheckStatus,
+  ErrorCode,
+  ErrorKind,
+  PictureSet,
+} from './shared/reportFormat';
 
-/**
- * How a check ended. A check that waits or runs has no result yet. `limit`:
- * the browser stopped the tab during a check that holds a large series, a
- * limit of the device rather than a failure.
- */
-export type CheckStatus = 'passed' | 'warning' | 'failed' | 'skipped' | 'limit';
+export type { CheckStatus, PictureSet };
 
 /** What the live list shows for a check. */
 export type ListStatus = CheckStatus | 'waiting' | 'running';
@@ -75,25 +79,12 @@ export type CheckContext = {
 /** What a check returns; the runner adds the id and the time. */
 export type CheckOutcome = Omit<CheckResult, 'id' | 'ms'>;
 
-export type Check = {
-  id: string;
-  group: string;
-  title: string;
+/** A check of the report's list, with how to run it. */
+export type Check = CatalogEntry & {
   /** About how long the check takes on a mid-range phone, in ms. */
   estimateMs: number;
   /** The check is stopped after this, in ms. */
   timeoutMs: number;
-  /** Runs only when the heavy tests are ticked. */
-  heavy?: boolean;
-  /** Neither run nor listed on a phone. */
-  notOnPhones?: boolean;
-  /**
-   * Holds a large series: a stop of the tab during it is reported as a limit
-   * of the device, not as a failure.
-   */
-  deviceLimitOnStop?: boolean;
-  /** Runs even when the time is up, as the last word of the report. */
-  always?: boolean;
   run: (context: CheckContext) => Promise<CheckOutcome>;
 };
 
@@ -102,11 +93,16 @@ export type RunOptions = {
   heavy: boolean;
   /** The device is a phone: the checks marked `notOnPhones` are left out. */
   phone: boolean;
+  /** Cornerstone draws with the CPU (`?cpu=1`). */
+  cpu?: boolean;
+  /** The run was shortened with `?budget=<seconds>`. */
+  budgetSeconds?: number;
 };
 
 export type RunRecord = {
   kind: 'cornerstone-debug-run';
-  schema: 1;
+  /** 2: errors are codes, and the record holds no user agent. */
+  schema: 2;
   runId: string;
   startedAt: string;
   options: RunOptions;
@@ -131,25 +127,14 @@ export type RunRecord = {
 };
 
 /**
- * Which pictures a submission holds: every scene that ran, only those that
- * did not pass (all of them were too large to send), or none.
- */
-export type PictureSet =
-  | 'all'
-  | 'not-passed'
-  | 'none:too-large'
-  | 'none:no-scenes'
-  | 'none:zip-failed';
-
-/**
- * An error the page saw during a check: a `console.error` or
- * `console.warn` call, an uncaught error or rejection, a WebGL context lost
- * without being asked, or one that could not be made. Repeats count up.
+ * An error the page saw during a check, as a fixed code: a `console.error`
+ * or `console.warn` call, an uncaught error or rejection, a WebGL context
+ * lost without being asked, or one that could not be made. Repeats count up.
  */
 export type PageError = {
   /** The check that ran, or `page` before the run. */
   check: string;
-  kind: 'error' | 'warn' | 'uncaught' | 'rejection' | 'context';
-  text: string;
+  kind: ErrorKind;
+  code: ErrorCode;
   count: number;
 };

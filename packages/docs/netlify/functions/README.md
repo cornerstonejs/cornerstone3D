@@ -6,27 +6,36 @@ folder with `--functions`, previews included.
 
 ## What one submission holds
 
-Each submission gets an ID such as `261219-K7QX4M` (the UTC date and six
-random characters) and up to three files in the site-wide Netlify Blobs store
+The page sends the report of a run in the format that the page and the
+function share, version 2
+(`packages/core/examples/debug/shared/reportFormat.ts`). The function checks
+every field against it and refuses a report of another version before it
+stores anything, with "Refresh the page and run the check again." Each
+submission gets an ID such as `261219-K7QX4M` (the UTC date and six random
+characters) and up to three files in the site-wide Netlify Blobs store
 `debug-submissions`:
 
-- `<ID>/report.json`: the run record of the page, with `received` added by the
-  function: the ID, the time, the device name the person typed, the deploy that
-  took it (context and ID), and which pictures were sent. Its metadata, shown
-  without opening the file: the time, the device name, the model, the browser,
-  the GPU, and the numbers of checks passed, with warnings, failed, at a device
-  limit and skipped.
-- `<ID>/report.md`: the Markdown report as the page shows it.
-- `<ID>/pictures.zip`: the pictures of the rendering check's scenes, as
-  **Download images** saves them, with `summary.txt` to read first. The page
-  keeps a submission under 4 MB: when the pictures of every scene do not fit,
-  it sends only the scenes that did not pass, and when those do not fit
-  either, none.
+- `<ID>/report.json`: the report the function accepted, with `received`
+  added by the function: the ID, the time, the device name the person typed
+  (only when it passes the rules of `shared/deviceName.ts`, which the page
+  applies first), the deploy that took it (context and ID), and which
+  pictures were sent. Its metadata, shown without opening the file: the UTC
+  day it came and the numbers of checks passed, with warnings, failed, at a
+  device limit and skipped.
+- `<ID>/report.md`: the Markdown of that report, which the function builds
+  with the page's code. No Markdown the page sends is kept.
+- `<ID>/pictures.zip`: the PNG pictures of the rendering check's scenes,
+  which the function rebuilds from the page's zip: only the files named as
+  the pictures of a scene that ran, stored, whole and under 1.5 MB, at most
+  160, each dated 1980-01-01. The page keeps a submission under 4 MB: when
+  the pictures of every scene do not fit, it sends only the scenes that did
+  not pass, and when those do not fit either, none.
 
 The function stores no IP address, request header, cookie or location: it
-does not read them. Its log lines give only the ID and the sizes. Netlify
-applies the rate limit in its `config` (5 a minute per IP) before the function
-runs. Nothing reads submissions back over the web.
+does not read them. Its log lines give fixed reasons only, never a value of a
+report, a device name or an ID. Netlify applies the rate limit in its
+`config` (5 a minute per IP) before the function runs. Nothing reads
+submissions back over the web.
 
 ## Finding one
 
@@ -108,5 +117,6 @@ node --test packages/docs/netlify/debug-submit.test.mjs
 ```
 
 It runs the function against a local Blobs server: a submission is stored
-with the right ID, files and metadata, no IP address, header or cookie value
-is kept, and every refusal stores nothing.
+with the right ID, files and metadata, its zip keeps only the pictures it may,
+device names follow the page's rules, no IP address, header, cookie or
+refused value is kept or logged, and every refusal stores nothing.

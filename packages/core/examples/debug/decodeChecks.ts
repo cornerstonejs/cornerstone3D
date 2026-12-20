@@ -214,11 +214,12 @@ function failure(error: unknown): { network: boolean; text: string } {
     return { network: true, text: `HTTP ${error.status || 'error'}` };
   }
 
-  const text = errorText(error);
+  // The message is read to tell a download from a decode, and not kept.
+  const message = String((error as Error)?.message ?? error);
 
   return {
-    network: /did not answer|failed to fetch|network/i.test(text),
-    text,
+    network: /did not answer|failed to fetch|network/i.test(message),
+    text: errorText(error),
   };
 }
 
@@ -448,7 +449,7 @@ export async function checkReferenceImage(): Promise<CheckOutcome> {
           ok: true,
           value: `${decoded.pixels.length} px (${minimum}..${maximum}); total ${milliseconds(decoded.wallMs)}; ${REFERENCE.kilobytes} KB`,
         },
-        { name: 'Source', value: `${TEST_IMAGES}${REFERENCE.file}` },
+        { name: 'Source', value: `public test image ${REFERENCE.file}` },
       ],
     };
   } catch (error) {

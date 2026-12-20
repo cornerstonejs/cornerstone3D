@@ -1,16 +1,23 @@
 /**
  * Sends a finished run to the Cornerstone team in one request to the docs
- * site's function (packages/docs/netlify/functions/debug-submit.mts): the run
- * record, the Markdown report, the device name the person may type, and the
- * pictures of the rendering check's scenes. The answer is a submission ID the
- * team can look up.
+ * site's function (packages/docs/netlify/functions/debug-submit.mts): the
+ * run's cleaned report (`report.ts`), a device name the person typed that
+ * passed the page's rules, and the PNG pictures of the rendering check's
+ * scenes alone. The function checks each field again, builds the stored
+ * Markdown from the report itself, and answers with a submission ID the team
+ * can look up.
  *
  * Netlify takes at most 6 MB a request and base64-encodes a binary body on
  * the way in, so a submission stays under 4 MB: when the pictures of every
  * scene do not fit, only the scenes that did not pass are sent, and when
  * those do not fit either, no pictures.
  */
-import type { CheckStatus, PictureSet, RunRecord } from './types';
+import { SCENE_PREFIX } from './shared/reportFormat';
+import type {
+  CheckStatus,
+  DebugReport,
+  PictureSet,
+} from './shared/reportFormat';
 
 /** Root-relative, so the page's base address (/live-examples/) does not apply. */
 const SUBMIT_URL = '/api/debug-submit';
@@ -22,7 +29,6 @@ const FORM_OVERHEAD = 2000;
 const ANSWER_WITHIN_MS = 120_000;
 /** An ID as the function makes it: the UTC date and six characters. */
 const ID = /^\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
-const SCENE = 'cs.scenario.';
 const NOT_PASSED: CheckStatus[] = ['failed', 'warning', 'limit'];
 
 export type SubmitOutcome =
@@ -30,24 +36,24 @@ export type SubmitOutcome =
   | { ok: false; reason: string };
 
 /** The scenes of the run that drew pictures, or those with these statuses. */
-function scenesOf(record: RunRecord, statuses?: CheckStatus[]): string[] {
-  return Object.values(record.results)
+function scenesOf(report: DebugReport, statuses?: CheckStatus[]): string[] {
+  return Object.entries(report.results)
     .filter(
-      (result) =>
-        result.id.startsWith(SCENE) &&
+      ([id, result]) =>
+        id.startsWith(SCENE_PREFIX) &&
         result.status !== 'skipped' &&
         (!statuses || statuses.includes(result.status))
     )
-    .map((result) => result.id.slice(SCENE.length));
+    .map(([id]) => id.slice(SCENE_PREFIX.length));
 }
 
 /** The pictures that fit in `room` bytes, and which they are. */
 async function picturesWithin(
   room: number,
-  record: RunRecord,
+  report: DebugReport,
   zipOf: (scenes: string[]) => Promise<Blob>
 ): Promise<{ pictures?: Blob; set: PictureSet }> {
-  const scenes = scenesOf(record);
+  const scenes = scenesOf(report);
 
   if (!scenes.length) {
     return { set: 'none:no-scenes' };
@@ -60,7 +66,7 @@ async function picturesWithin(
       return { pictures: all, set: 'all' };
     }
 
-    const notPassed = scenesOf(record, NOT_PASSED);
+    const notPassed = scenesOf(report, NOT_PASSED);
 
     if (notPassed.length && notPassed.length < scenes.length) {
       const some = await zipOf(notPassed);
@@ -77,38 +83,35 @@ async function picturesWithin(
 }
 
 /**
- * Sends the run; never throws. `zipOf` builds the pictures zip of the given
+ * Sends the run; never throws. `deviceName` is a name that passed the
+ * page's rules, or undefined. `zipOf` builds the pictures zip of the given
  * scenes.
  */
 export async function submitRun({
-  record,
-  markdown,
+  report,
   deviceName,
   zipOf,
 }: {
-  record: RunRecord;
-  markdown: string;
-  deviceName: string;
+  report: DebugReport;
+  deviceName?: string;
   zipOf: (scenes: string[]) => Promise<Blob>;
 }): Promise<SubmitOutcome> {
-  const json = new Blob([JSON.stringify(record)], { type: 'application/json' });
-  const report = new Blob([markdown], { type: 'text/markdown' });
-  const name = deviceName.trim();
+  const json = new Blob([JSON.stringify(report)], {
+    type: 'application/json',
+  });
   const room =
     SUBMIT_LIMIT -
     FORM_OVERHEAD -
     json.size -
-    report.size -
-    new Blob([name]).size;
-  const { pictures, set } = await picturesWithin(room, record, zipOf);
+    new Blob([deviceName ?? '']).size;
+  const { pictures, set } = await picturesWithin(room, report, zipOf);
   const form = new FormData();
 
-  form.append('record', json, 'record.json');
-  form.append('report', report, 'report.md');
+  form.append('report', json, 'report.json');
   form.append('pictureSet', set);
 
-  if (name) {
-    form.append('deviceName', name);
+  if (deviceName) {
+    form.append('deviceName', deviceName);
   }
 
   if (pictures) {

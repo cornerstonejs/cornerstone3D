@@ -81,6 +81,13 @@ async function deflate(data: Uint8Array): Promise<Uint8Array | undefined> {
   }
 }
 
+/**
+ * A date for the entries of a zip that says nothing of when or where it was
+ * made: the zip format keeps local time, which next to a UTC time would give
+ * the clock's offset away.
+ */
+export const FIXED_ZIP_DATE = new Date(1980, 0, 1, 0, 0, 0);
+
 /** The date and the time of an entry as the zip format keeps them. */
 function dosDateTime(date: Date): { time: number; day: number } {
   return {
@@ -158,6 +165,92 @@ export function isZip(data: Uint8Array): boolean {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
 
   return data.length >= 4 && view.getUint32(0, true) === LOCAL_SIGNATURE;
+}
+
+/** An entry of a zip as `readZipEntries` finds it. */
+export type ReadEntry = {
+  name: string;
+  method: number;
+  crc: number;
+  /** The size of the data once unpacked. */
+  size: number;
+  /** The data as it is in the zip: packed when `method` is not 0. */
+  packed: Uint8Array;
+};
+
+/**
+ * Every entry of a zip, each checked against its local header; undefined
+ * for bytes that are not a whole zip. No zip64, as `writeZip` writes none.
+ */
+export function readZipEntries(data: Uint8Array): ReadEntry[] | undefined {
+  try {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    // The end record closes the file, unless a comment follows it.
+    let end = data.length - END_RECORD_SIZE;
+
+    while (end >= 0 && view.getUint32(end, true) !== END_SIGNATURE) {
+      end--;
+    }
+
+    if (end < 0) {
+      return undefined;
+    }
+
+    const count = view.getUint16(end + 10, true);
+    const entries: ReadEntry[] = [];
+    let at = view.getUint32(end + 16, true);
+
+    for (let index = 0; index < count; index++) {
+      if (view.getUint32(at, true) !== CENTRAL_SIGNATURE) {
+        return undefined;
+      }
+
+      const method = view.getUint16(at + 10, true);
+      const crc = view.getUint32(at + 16, true);
+      const packedSize = view.getUint32(at + 20, true);
+      const size = view.getUint32(at + 24, true);
+      const nameLength = view.getUint16(at + 28, true);
+      const localAt = view.getUint32(at + 42, true);
+      const nameStart = at + CENTRAL_HEADER_SIZE;
+      const name = decoder.decode(
+        data.subarray(nameStart, nameStart + nameLength)
+      );
+      const localNameLength = view.getUint16(localAt + 26, true);
+      const start =
+        localAt +
+        LOCAL_HEADER_SIZE +
+        localNameLength +
+        view.getUint16(localAt + 28, true);
+
+      if (
+        view.getUint32(localAt, true) !== LOCAL_SIGNATURE ||
+        view.getUint16(localAt + 8, true) !== method ||
+        localNameLength !== nameLength ||
+        start + packedSize > data.length
+      ) {
+        return undefined;
+      }
+
+      entries.push({
+        name,
+        method,
+        crc,
+        size,
+        packed: data.subarray(start, start + packedSize),
+      });
+      at =
+        nameStart +
+        nameLength +
+        view.getUint16(at + 30, true) +
+        view.getUint16(at + 32, true);
+    }
+
+    return entries;
+  } catch {
+    // An offset outside the bytes, or a name that is not UTF-8.
+    return undefined;
+  }
 }
 
 /**

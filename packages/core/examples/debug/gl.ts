@@ -9,6 +9,7 @@
  * output without highp loses its upper half there.
  */
 import type { Row } from './types';
+import { CheckError, errorText } from './util';
 
 export type Gl = WebGL2RenderingContext;
 
@@ -96,7 +97,7 @@ export function compileProgram(
     gl.compileShader(shader);
 
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error(
+      throw new CheckError(
         `shader: ${(gl.getShaderInfoLog(shader) ?? '').trim().slice(0, 200)}`
       );
     }
@@ -107,7 +108,7 @@ export function compileProgram(
   gl.linkProgram(program);
 
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    throw new Error(
+    throw new CheckError(
       `link: ${(gl.getProgramInfoLog(program) ?? '').trim().slice(0, 200)}`
     );
   }
@@ -174,7 +175,7 @@ export function createUintTarget(gl: Gl, width: number, height: number) {
   );
 
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-    throw new Error('the RGBA32UI target is not complete');
+    throw new CheckError('the RGBA32UI target is not complete');
   }
 
   gl.viewport(0, 0, width, height);
@@ -487,7 +488,9 @@ export function createTarget(
 
   if (status !== gl.FRAMEBUFFER_COMPLETE) {
     deleteTarget(gl, { framebuffer, texture, width, height });
-    throw new Error(`the target is not complete: ${glStatusName(gl, status)}`);
+    throw new CheckError(
+      `the target is not complete: ${glStatusName(gl, status)}`
+    );
   }
 
   gl.viewport(0, 0, width, height);
@@ -593,7 +596,7 @@ export function readbackPaths(gl: Gl): ReadbackPaths {
     try {
       return run();
     } catch (error) {
-      return { ok: false, detail: String((error as Error)?.message ?? error) };
+      return { ok: false, detail: errorText(error) };
     } finally {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
