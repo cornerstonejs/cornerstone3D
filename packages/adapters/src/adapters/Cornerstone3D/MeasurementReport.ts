@@ -666,7 +666,12 @@ export default class MeasurementReport {
       derivationSourceDatasets.push(derivationSourceDataset);
     }
 
-    const frameNumber = metadataProvider.get('frameNumber', effectiveImageId);
+    // The providers that the image loaders register do not answer
+    // 'frameNumber'. The uriModule reads the frame from the imageId.
+    const frameNumber =
+      metadataProvider.get('frameNumber', effectiveImageId) ??
+      metadataProvider.get(MetadataModules.URI_MODULE, effectiveImageId)
+        ?.frameNumber;
 
     const ReferencedSOPSequence = {
       ReferencedSOPClassUID: sopClassUID,
