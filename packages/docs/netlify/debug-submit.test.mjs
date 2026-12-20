@@ -68,6 +68,7 @@ import {
   probeVerdictsOf,
   reportMarkdown,
   stackFrames,
+  UNREADABLE_STACK,
   uncaughtMessage,
 } from '../../core/examples/debug/shared/reportFormat.ts';
 
@@ -1607,8 +1608,194 @@ describe('the errors the page records', () => {
     );
     assert.equal(
       stackFrames(error('TypeError', 'x', ...Array(400).fill(BUNDLE))),
-      ''
+      UNREADABLE_STACK
     );
+  });
+
+  test('cap a stack before any search, and take one it cannot read as unknown, whatever its file', () => {
+    const own = `    at f (${BUNDLE}:2:1)`;
+    const foreign =
+      '    at g (chrome-extension://abcdefghijklmnop/content.js:1:1)';
+    const searched = [];
+    const methods = ['indexOf', 'startsWith', 'split', 'slice', 'trim'];
+    const originals = methods.map((name) => String.prototype[name]);
+
+    // A stack longer than a header, its message and the frames the page
+    // reads is not searched at all.
+    try {
+      methods.forEach((name, index) => {
+        String.prototype[name] = function (...args) {
+          if (this.length > 30_000) {
+            searched.push(`${name} ${this.length}`);
+          }
+
+          return originals[index].apply(this, args);
+        };
+      });
+
+      for (const size of [22_064, 262_144, 1_048_576, 4_194_304]) {
+        for (const message of ['', 'short']) {
+          const stack = `TypeError: ${message}\n${own}\n${foreign.repeat(Math.ceil(size / foreign.length))}`;
+
+          assert.equal(stackFrames({ stack, message }), UNREADABLE_STACK);
+          assert.equal(
+            errorSource(PAGE, [BUNDLE, stackFrames({ stack, message })]),
+            'unknown'
+          );
+        }
+      }
+    } finally {
+      methods.forEach((name, index) => {
+        String.prototype[name] = originals[index];
+      });
+    }
+
+    assert.deepEqual(searched, []);
+
+    // A message too long to take off: unreadable, never the page's.
+    const long = 'x'.repeat(2001);
+
+    assert.equal(
+      stackFrames({
+        stack: `TypeError: ${long}\n${own}\n${foreign}`,
+        message: long,
+      }),
+      UNREADABLE_STACK
+    );
+    assert.equal(
+      errorSource(PAGE, [
+        BUNDLE,
+        stackFrames({
+          stack: `TypeError: ${long}\n${own}\n${foreign}`,
+          message: long,
+        }),
+      ]),
+      'unknown'
+    );
+    // No stack at all: the file the browser names decides.
+    assert.equal(
+      errorSource(PAGE, [BUNDLE, stackFrames({ message: 'x' })]),
+      'page'
+    );
+    assert.equal(errorSource(PAGE, [BUNDLE, stackFrames(undefined)]), 'page');
+    // A field whose reading throws: unreadable, and nothing throws.
+    const throwing = {
+      get stack() {
+        throw new Error('trap');
+      },
+    };
+    const proxy = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('trap');
+        },
+      }
+    );
+
+    assert.equal(stackFrames(throwing), UNREADABLE_STACK);
+    assert.equal(stackFrames(proxy), UNREADABLE_STACK);
+    assert.equal(errorSource(PAGE, [BUNDLE, stackFrames(proxy)]), 'unknown');
+    assert.equal(errorWords(proxy), 'Error');
+  });
+
+  test('attribute an error to the page only for a whole stack with a frame of the page and no other’s (seeded)', () => {
+    // Stacks of known frames: the page's, another's, no one's (WebAssembly,
+    // the browser's code), in V8's and WebKit's forms, of every length up
+    // to well past the page's limits, with and without a file.
+    let state = 20261220;
+    const random = () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 2 ** 32;
+    };
+    const pick = (list) => list[Math.floor(random() * list.length)];
+    const OWN = [BUNDLE, `${PAGE}/debug`, `${PAGE}/live-examples/debug.js?v=1`];
+    const OTHER = [
+      'chrome-extension://abcdefghijklmnop/content.js',
+      'https://cdn.example.com/lib.js',
+      'http://cornerstonejs.org/live-examples/debug.js',
+    ];
+    const NONE = [
+      'wasm://wasm/00a1b2c3',
+      'wasm://wasm/00a1b2c3:wasm-function[2]:0x1f',
+    ];
+    let cases = 0;
+    let page = 0;
+
+    for (let n = 0; n < 3000; n++) {
+      const count = Math.floor(random() ** 3 * 600);
+      const kinds = Array.from({ length: count }, () =>
+        pick(['own', 'other', 'none', 'own', 'none'])
+      );
+      const padding =
+        random() < 0.1 ? 'p'.repeat(Math.floor(random() * 40_000)) : '';
+      const place = (kind) =>
+        kind === 'own'
+          ? `${pick(OWN)}${padding ? `#${padding}` : ''}`
+          : kind === 'other'
+            ? pick(OTHER)
+            : pick(NONE);
+      const webkitForm = random() < 0.5;
+      const lines = kinds.map((kind, i) =>
+        webkitForm
+          ? `f${i}@${place(kind)}:1:${i + 1}`
+          : `    at f${i} (${place(kind)}:1:${i + 1})`
+      );
+      const message =
+        random() < 0.3 ? 'm'.repeat(Math.floor(random() * 3000)) : 'short';
+      const stack =
+        random() < 0.1
+          ? undefined
+          : webkitForm
+            ? lines.join('\n')
+            : [`TypeError: ${message}`, ...lines].join('\n');
+      const file = pick(['', BUNDLE, OTHER[0]]);
+      const frames = stackFrames({ stack, message });
+      const source = errorSource(PAGE, [file, frames]);
+      // What may be the page's: a stack read whole (or none) of a frame or
+      // file of the page's own, no other's, within the frames the page weighs.
+      const readable =
+        stack === undefined ||
+        (message.length <= 2000 &&
+          (webkitForm ? stack.length : stack.length - message.length - 11) <=
+            20_000);
+      const places = [
+        file && (file === BUNDLE ? 'own' : 'other'),
+        ...(stack === undefined ? [] : kinds),
+      ].filter(Boolean);
+      const truth =
+        readable &&
+        places.length <= 120 &&
+        !places.includes('other') &&
+        places.includes('own');
+
+      cases++;
+
+      if (source === 'page') {
+        page++;
+        assert.ok(
+          truth,
+          `case ${n}: attributed without a whole stack of the page's own`
+        );
+      } else if (truth) {
+        assert.fail(
+          `case ${n}: a whole stack of the page's own was not attributed`
+        );
+      }
+
+      if (!readable) {
+        assert.equal(
+          frames === UNREADABLE_STACK || stack === undefined,
+          true,
+          `case ${n}`
+        );
+      }
+    }
+
+    assert.equal(cases, 3000);
+    assert.ok(page > 50, `${page} attributed`);
   });
 
   test('take a WebAssembly frame, or the browser’s own code, as no one’s', () => {

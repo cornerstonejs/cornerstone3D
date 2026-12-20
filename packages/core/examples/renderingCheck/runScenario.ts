@@ -289,6 +289,18 @@ function errorEntry(
   return code && `${ERROR_WORDS[kind] ?? kind}: ${code}`;
 }
 
+/**
+ * The entry of an error event or a caught error, or undefined when reading
+ * its fields throws: such an error is not read.
+ */
+function entryOf(read: () => string | undefined): string | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 /** Rotates a vector about a unit axis (Rodrigues), the angle in degrees. */
 function rotate(
   vector: Types.Point3,
@@ -542,18 +554,22 @@ export async function runScenarioPage(
   };
   const onWindowError = (event: ErrorEvent) =>
     recordError(
-      errorEntry(
-        'uncaught',
-        [event.error ?? uncaughtMessage(event.message)],
-        event.error?.name,
-        [event.filename, stackFrames(event.error)]
+      entryOf(() =>
+        errorEntry(
+          'uncaught',
+          [event.error ?? uncaughtMessage(event.message)],
+          event.error?.name,
+          [event.filename, stackFrames(event.error)]
+        )
       )
     );
   const onRejection = (event: PromiseRejectionEvent) =>
     recordError(
-      errorEntry('rejection', [event.reason], event.reason?.name, [
-        stackFrames(event.reason),
-      ])
+      entryOf(() =>
+        errorEntry('rejection', [event.reason], event.reason?.name, [
+          stackFrames(event.reason),
+        ])
+      )
     );
   // A hidden tab may be paused by the browser: the mark says so at once, so
   // the check page does not take the silence for a crash.
@@ -610,9 +626,11 @@ export async function runScenarioPage(
     result.status = 'failed';
     result.reason = `The test threw during "${stage}": ${errorWords(error)}`;
     recordError(
-      errorEntry('uncaught', [error], (error as Error)?.name, [
-        stackFrames(error),
-      ])
+      entryOf(() =>
+        errorEntry('uncaught', [error], (error as Error)?.name, [
+          stackFrames(error),
+        ])
+      )
     );
   } finally {
     clearTimeout(timer);

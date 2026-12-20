@@ -10,8 +10,9 @@
  * stack frames or file name the page's scripts and no other's, each frame
  * read apart from the error's message. An error of a browser extension or
  * another site, one that names no script (a WebAssembly frame alone names
- * none), one whose stack cannot be read whole, and one of no known kind are
- * dropped before they are read. A console call keeps a code only for a
+ * none), one whose stack cannot be read whole (whatever its file name
+ * says), one whose fields throw when read, and one of no known kind are
+ * dropped before they are read. Every length is checked before a search. A console call keeps a code only for a
  * message that names a failure; the name of an error stands for its code
  * only for an uncaught error or a rejection. A repeat counts up.
  *
@@ -161,24 +162,38 @@ export function installPageErrors(): void {
   }
 
   addEventListener('error', (event) => {
-    if (errorSourceOf([event.filename, stackFrames(event.error)]) === 'page') {
-      recordPageError(
-        'uncaught',
-        errorTextOf([event.error ?? uncaughtMessage(event.message)]),
-        event.error?.name
-      );
+    try {
+      if (
+        errorSourceOf([event.filename, stackFrames(event.error)]) === 'page'
+      ) {
+        const name: unknown = event.error?.name;
+
+        recordPageError(
+          'uncaught',
+          errorTextOf([event.error ?? uncaughtMessage(event.message)]),
+          typeof name === 'string' ? name : undefined
+        );
+      }
+    } catch {
+      // An error whose fields throw when read is not read.
     }
   });
   addEventListener('unhandledrejection', (event) => {
-    const reason = event.reason as { name?: unknown } | undefined;
+    try {
+      const reason = event.reason as { name?: unknown } | undefined;
 
-    // A rejection that names no script of the page's is not read.
-    if (errorSourceOf([stackFrames(reason)]) === 'page') {
-      recordPageError(
-        'rejection',
-        errorTextOf([reason]),
-        typeof reason?.name === 'string' ? reason.name : undefined
-      );
+      // A rejection that names no script of the page's is not read.
+      if (errorSourceOf([stackFrames(reason)]) === 'page') {
+        const name = reason?.name;
+
+        recordPageError(
+          'rejection',
+          errorTextOf([reason]),
+          typeof name === 'string' ? name : undefined
+        );
+      }
+    } catch {
+      // A reason whose fields throw when read is not read.
     }
   });
 

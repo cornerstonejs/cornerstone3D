@@ -680,20 +680,39 @@ const FRAMES_MAX = 120;
 const MESSAGE_MAX = 2000;
 /** The name of an error as V8 starts a stack with it, such as `TypeError`. */
 const ERROR_NAME_FORM = /^[A-Za-z_$][\w$.]{0,60}$/;
+/** The longest name and `: ` before a message, as `ERROR_NAME_FORM` takes it. */
+const HEADER_MAX = 63;
+
+/**
+ * What `stackFrames` gives for a stack the page cannot read whole: one
+ * longer than a header and the frames it reads, one whose message is too
+ * long to take off, or one whose reading throws. Unlike '' (no stack), it
+ * makes the error's source unknown, whatever else says where it is from.
+ */
+export const UNREADABLE_STACK: unique symbol = Symbol('unreadable stack');
 
 /**
  * The frames of an error's stack, without the name and message V8 starts it
  * with (JavaScriptCore and Gecko start with the first frame): an address in
  * the message (a download that failed) says nothing of the script that
- * threw. The message is taken off whole, before any part of the stack is
- * read. Only a stack that is text counts; one whose message is too long to
- * take off, or whose frames are longer than the page reads, gives '', as
- * does one with no frame: the page cannot tell where it comes from.
+ * threw. The lengths are checked before any search: a stack longer than a
+ * header, its message and the frames the page reads is `UNREADABLE_STACK`
+ * unread, as is one whose message is too long to take off or whose frames
+ * are longer than the page reads. A value with no stack text gives '', as
+ * does a stack of no frame.
  */
-export function stackFrames(error: unknown): string {
-  const { stack, message } = (
-    typeof error === 'object' && error !== null ? error : {}
-  ) as { stack?: unknown; message?: unknown };
+export function stackFrames(error: unknown): string | typeof UNREADABLE_STACK {
+  let stack: unknown;
+  let message: unknown;
+
+  try {
+    ({ stack, message } = (
+      typeof error === 'object' && error !== null ? error : {}
+    ) as { stack?: unknown; message?: unknown });
+  } catch {
+    // A getter that throws: nothing of it can be read.
+    return UNREADABLE_STACK;
+  }
 
   if (typeof stack !== 'string') {
     return '';
@@ -701,8 +720,11 @@ export function stackFrames(error: unknown): string {
 
   const text = typeof message === 'string' ? message : '';
 
-  if (text.length > MESSAGE_MAX) {
-    return '';
+  if (
+    text.length > MESSAGE_MAX ||
+    stack.length > HEADER_MAX + text.length + STACK_MAX
+  ) {
+    return UNREADABLE_STACK;
   }
 
   let frames = stack;
@@ -727,7 +749,7 @@ export function stackFrames(error: unknown): string {
     }
   }
 
-  return frames.length > STACK_MAX ? '' : frames;
+  return frames.length > STACK_MAX ? UNREADABLE_STACK : frames;
 }
 
 /**
@@ -834,10 +856,11 @@ function placeOf(origin: string, location: string): 'own' | 'other' | 'none' {
  * otherwise. A WebAssembly frame, or the browser's own code, says nothing
  * of whose code ran: an error that names no script of the page's is
  * `unknown`, as is a text that holds a line of no frame or more frames than
- * the page weighs. The page records an error only when it comes from the
- * page. `skip` leaves out the first frames, those of the page's own hook
- * that made the stack, so a call is the page's only when a frame of the
- * page's own calls it.
+ * the page weighs, and any error with a stack the page could not read
+ * (`UNREADABLE_STACK`), whatever its file name says. The page records an
+ * error only when it comes from the page. `skip` leaves out the first
+ * frames, those of the page's own hook that made the stack, so a call is
+ * the page's only when a frame of the page's own calls it.
  */
 export function errorSource(
   origin: string,
@@ -847,6 +870,11 @@ export function errorSource(
   const places: Array<'own' | 'other' | 'none'> = [];
 
   for (const text of where) {
+    // A stack the page could not read could hold another's frames.
+    if (text === UNREADABLE_STACK) {
+      return 'unknown';
+    }
+
     if (typeof text !== 'string' || !text) {
       continue;
     }
@@ -972,15 +1000,20 @@ export class CheckError extends Error {
  * names, a driver's log or what another script did.
  */
 export function errorWords(error: unknown): string {
-  if (error instanceof CheckError && isCheckErrorWords(error.message)) {
-    return error.message;
-  }
+  try {
+    if (error instanceof CheckError && isCheckErrorWords(error.message)) {
+      return error.message;
+    }
 
-  return errorNameOf(
-    typeof error === 'object' && error !== null
-      ? (error as { name?: unknown }).name
-      : undefined
-  );
+    return errorNameOf(
+      typeof error === 'object' && error !== null
+        ? (error as { name?: unknown }).name
+        : undefined
+    );
+  } catch {
+    // An error whose fields throw when read: its name alone, unread.
+    return 'Error';
+  }
 }
 
 // ---------------------------------------------------------------------------
