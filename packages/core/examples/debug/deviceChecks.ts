@@ -1,12 +1,13 @@
 /**
  * The checks of the device, the browser, JavaScript, WebAssembly and WebGPU.
- * Each reads what the browser gives without a permission prompt: no check
- * asks for the location, the camera, a persistent storage grant or anything
- * the user would have to answer.
+ * Each reads what the browser gives without a permission prompt, and only
+ * what explains how the page draws: no check reads the battery, the network,
+ * the storage quota, the accessibility settings or anything the user would
+ * have to answer.
  */
 import { browserWords, hintsFor, modelCode, systemWords } from './browserFacts';
 import type { Brand } from './browserFacts';
-import type { CheckOutcome, Row, Table } from './types';
+import type { CheckOutcome, Row } from './types';
 import {
   CheckError,
   errorText,
@@ -19,24 +20,8 @@ import {
 } from './util';
 import { WASM_FEATURES, hasWasmFeature } from './wasmFeatures';
 
-type Battery = {
-  level: number;
-  charging: boolean;
-  chargingTime: number;
-  dischargingTime: number;
-};
-
 type NavigatorExtras = Navigator & {
   deviceMemory?: number;
-  getBattery?: () => Promise<Battery>;
-  connection?: {
-    type?: string;
-    effectiveType?: string;
-    downlink?: number;
-    downlinkMax?: number;
-    rtt?: number;
-    saveData?: boolean;
-  };
   userAgentData?: {
     brands?: Brand[];
     mobile?: boolean;
@@ -47,48 +32,14 @@ type NavigatorExtras = Navigator & {
   };
   gpu?: {
     requestAdapter: (options?: unknown) => Promise<GpuAdapter | null>;
-    getPreferredCanvasFormat?: () => string;
-    wgslLanguageFeatures?: Iterable<string>;
   };
-  wakeLock?: unknown;
 };
 
 type GpuAdapter = {
-  info?: Record<string, unknown>;
-  requestAdapterInfo?: () => Promise<Record<string, unknown>>;
-  features: Iterable<string>;
-  limits: Record<string, number>;
-  isFallbackAdapter?: boolean;
   requestDevice: () => Promise<{ destroy: () => void }>;
 };
 
 const nav = () => navigator as NavigatorExtras;
-
-/** The battery as the browser gives it without a prompt (Chromium only). */
-async function batteryWords(): Promise<string | undefined> {
-  const battery = await settle(nav().getBattery?.(), 1000);
-
-  if (!battery) {
-    return undefined;
-  }
-
-  const time = (seconds: number) =>
-    Number.isFinite(seconds) && seconds > 0
-      ? `${Math.round(seconds / 60)} min`
-      : undefined;
-  const until = battery.charging
-    ? time(battery.chargingTime) && `full in ${time(battery.chargingTime)}`
-    : time(battery.dischargingTime) &&
-      `empty in ${time(battery.dischargingTime)}`;
-
-  return [
-    `${Math.round(battery.level * 100)}%`,
-    battery.charging ? 'charging' : 'not charging',
-    until,
-  ]
-    .filter(Boolean)
-    .join(', ');
-}
 
 /**
  * The browser, the system and the device as the browser names them: the
@@ -115,7 +66,6 @@ export async function checkBrowser(): Promise<CheckOutcome> {
   const heapLimit = (
     performance as Performance & { memory?: { jsHeapSizeLimit: number } }
   ).memory?.jsHeapSizeLimit;
-  const battery = await batteryWords();
   const rows: Row[] = [
     { name: 'Browser', value: browser },
     { name: 'System', value: system ?? 'unknown' },
@@ -131,7 +81,6 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       name: 'JS heap limit',
       value: heapLimit ? megabytes(heapLimit) : 'not reported',
     },
-    { name: 'Battery', value: battery ?? 'not reported' },
   ];
 
   return {
@@ -152,144 +101,42 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       cores: navigator.hardwareConcurrency,
       deviceMemoryGB: navigatorExtras.deviceMemory,
       heapLimitBytes: heapLimit,
-      battery,
     },
   };
 }
 
-/** The screen, its colours, and the ways to point at it. */
+/** A copy of the pixel ratio for the report, to the nearest 0.25. */
+export const roundedPixelRatio = (ratio: number) => Math.round(ratio * 4) / 4;
+
+/**
+ * The screen's pixel ratio and colours: what changes how a canvas is sized
+ * and how its colours are drawn. Not its size, nor the ways to point at it.
+ */
 export async function checkScreen(): Promise<CheckOutcome> {
   const gamut = firstMatch('color-gamut', ['rec2020', 'p3', 'srgb']);
-  const pointer = [
-    matches('(pointer: coarse)') && 'coarse',
-    matches('(pointer: fine)') && 'fine',
-    matches('(pointer: none)') && 'none',
-  ]
-    .filter(Boolean)
-    .join(', ');
-  const anyPointer = [
-    matches('(any-pointer: coarse)') && 'coarse',
-    matches('(any-pointer: fine)') && 'fine',
-  ]
-    .filter(Boolean)
-    .join(', ');
+  const pixelRatio = roundedPixelRatio(devicePixelRatio);
+  const hdr = matches('(dynamic-range: high)');
   const rows: Row[] = [
-    { name: 'Screen', value: `${screen.width} x ${screen.height} CSS px` },
-    {
-      name: 'Available screen',
-      value: `${screen.availWidth} x ${screen.availHeight}`,
-    },
-    { name: 'Window', value: `${innerWidth} x ${innerHeight}` },
-    { name: 'Pixel ratio', value: devicePixelRatio },
-    {
-      name: 'Physical pixels',
-      value: `${Math.round(screen.width * devicePixelRatio)} x ${Math.round(screen.height * devicePixelRatio)}`,
-    },
+    { name: 'Pixel ratio', value: `${pixelRatio} (rounded to 0.25)` },
     { name: 'Color depth', value: `${screen.colorDepth} bits` },
-    { name: 'Orientation', value: screen.orientation?.type ?? 'unknown' },
     { name: 'Color gamut', value: gamut ?? 'unknown' },
-    {
-      name: 'HDR',
-      ok: matches('(dynamic-range: high)'),
-      value: yesNo(matches('(dynamic-range: high)')),
-    },
+    { name: 'HDR', ok: hdr, value: yesNo(hdr) },
     {
       name: 'HDR video',
       ok: matches('(video-dynamic-range: high)'),
       value: yesNo(matches('(video-dynamic-range: high)')),
     },
-    { name: 'Touch points', value: navigator.maxTouchPoints ?? 0 },
-    { name: 'Primary pointer', value: pointer || 'unknown' },
-    { name: 'Any pointer', value: anyPointer || 'unknown' },
-    { name: 'Hover', value: yesNo(matches('(hover: hover)')) },
-    {
-      name: 'Reduced motion',
-      value: yesNo(matches('(prefers-reduced-motion: reduce)')),
-    },
-    {
-      name: 'More contrast',
-      value: yesNo(matches('(prefers-contrast: more)')),
-    },
-    {
-      name: 'Forced colors',
-      value: yesNo(matches('(forced-colors: active)')),
-    },
   ];
 
   return {
     status: 'passed',
-    summary: `${screen.width}x${screen.height} at ${devicePixelRatio}x, ${gamut ?? 'unknown gamut'}, ${navigator.maxTouchPoints ?? 0} touch`,
+    summary: `pixel ratio ${pixelRatio}, ${gamut ?? 'unknown gamut'}`,
     rows,
     facts: {
-      screen: `${screen.width}x${screen.height}`,
-      window: `${innerWidth}x${innerHeight}`,
-      devicePixelRatio,
+      pixelRatio,
       gamut,
-      hdr: matches('(dynamic-range: high)'),
+      hdr,
       colorDepth: screen.colorDepth,
-      touchPoints: navigator.maxTouchPoints ?? 0,
-    },
-  };
-}
-
-/** The network as the browser reports it, and the storage of this site. */
-export async function checkNetworkAndStorage(): Promise<CheckOutcome> {
-  const connection = nav().connection;
-  const estimate = await settle(navigator.storage?.estimate?.(), 2000);
-  // `persisted()` only reads; `persist()` could show a prompt, so it is not called.
-  const persisted = await settle(navigator.storage?.persisted?.(), 2000);
-  const rows: Row[] = connection
-    ? [
-        { name: 'Connection type', value: connection.type ?? 'not reported' },
-        {
-          name: 'Effective type',
-          value: connection.effectiveType ?? 'unknown',
-        },
-        {
-          name: 'Downlink',
-          value:
-            connection.downlink === undefined
-              ? 'unknown'
-              : `${connection.downlink} Mbit/s (rounded)`,
-        },
-        {
-          name: 'Round trip',
-          value:
-            connection.rtt === undefined ? 'unknown' : `${connection.rtt} ms`,
-        },
-        { name: 'Save-Data', value: yesNo(connection.saveData) },
-      ]
-    : [{ name: 'Network information', value: 'not supported' }];
-
-  rows.push(
-    { name: 'Online', value: yesNo(navigator.onLine) },
-    { name: 'Storage quota', value: megabytes(estimate?.quota) },
-    { name: 'Storage used', value: megabytes(estimate?.usage) },
-    {
-      name: 'Persistent storage',
-      value:
-        persisted === undefined
-          ? 'unknown'
-          : persisted
-            ? 'yes'
-            : 'no (may be cleared)',
-    }
-  );
-
-  return {
-    status: 'passed',
-    summary: connection
-      ? `${connection.effectiveType ?? '?'}${connection.saveData ? ', save data' : ''}; quota ${megabytes(estimate?.quota)}`
-      : `quota ${megabytes(estimate?.quota)}`,
-    rows,
-    facts: {
-      type: connection?.type,
-      effectiveType: connection?.effectiveType,
-      downlink: connection?.downlink,
-      rtt: connection?.rtt,
-      saveData: connection?.saveData,
-      quotaBytes: estimate?.quota,
-      usageBytes: estimate?.usage,
     },
   };
 }
@@ -307,19 +154,25 @@ async function isolationHeaders() {
     );
 
     return {
-      opener: response.headers.get('cross-origin-opener-policy') ?? 'none',
-      embedder: response.headers.get('cross-origin-embedder-policy') ?? 'none',
+      opener: response.headers.get('cross-origin-opener-policy'),
+      embedder: response.headers.get('cross-origin-embedder-policy'),
     };
   } catch (error) {
     return { error: errorText(error) };
   }
 }
 
-/** Cross-origin isolation, shared memory and the state of the page. */
+/** A header as the report words it: expected, missing, or another value. */
+function headerWords(value: string | null, expected: RegExp): string {
+  if (value === null) {
+    return 'missing';
+  }
+
+  return expected.test(value) ? 'expected' : 'other';
+}
+
+/** Cross-origin isolation, shared memory, and a tab the browser discarded. */
 export async function checkIsolationAndPage(): Promise<CheckOutcome> {
-  const navigation = performance.getEntriesByType?.('navigation')?.[0] as
-    | PerformanceNavigationTiming
-    | undefined;
   let sharedMemory = false;
 
   try {
@@ -330,11 +183,16 @@ export async function checkIsolationAndPage(): Promise<CheckOutcome> {
     sharedMemory = false;
   }
 
-  const documentExtras = document as Document & {
-    wasDiscarded?: boolean;
-    prerendering?: boolean;
-  };
+  const documentExtras = document as Document & { wasDiscarded?: boolean };
   const headers = await isolationHeaders();
+  const opener =
+    'error' in headers
+      ? `not read: ${headers.error}`
+      : headerWords(headers.opener, /^same-origin$/);
+  const embedder =
+    'error' in headers
+      ? `not read: ${headers.error}`
+      : headerWords(headers.embedder, /^(require-corp|credentialless)$/);
   const rows: Row[] = [
     {
       name: 'Cross-origin isolated',
@@ -347,34 +205,21 @@ export async function checkIsolationAndPage(): Promise<CheckOutcome> {
       ok: window.isSecureContext,
       value: yesNo(window.isSecureContext),
     },
-    { name: 'Visibility', value: document.visibilityState },
-    {
-      name: 'Lifecycle events (freeze/resume)',
-      value: yesNo('onfreeze' in document),
-    },
     {
       name: 'Tab previously discarded',
       value: yesNo(documentExtras.wasDiscarded),
     },
-    { name: 'Navigation type', value: navigation?.type ?? 'unknown' },
-    {
-      name: 'Cross-Origin-Opener-Policy sent',
-      value: 'error' in headers ? `not read: ${headers.error}` : headers.opener,
-    },
-    {
-      name: 'Cross-Origin-Embedder-Policy sent',
-      value:
-        'error' in headers ? `not read: ${headers.error}` : headers.embedder,
-    },
+    { name: 'Cross-Origin-Opener-Policy sent', value: opener },
+    { name: 'Cross-Origin-Embedder-Policy sent', value: embedder },
   ];
-  // Isolation needs both headers: name the one that is missing.
+  // Isolation needs both headers: name the one that is wrong.
   const cause =
     'error' in headers
       ? `the headers could not be read (${headers.error})`
-      : headers.opener !== 'same-origin'
-        ? `the server sent Cross-Origin-Opener-Policy ${headers.opener}, not same-origin`
-        : !/require-corp|credentialless/.test(headers.embedder)
-          ? `the server sent Cross-Origin-Embedder-Policy ${headers.embedder}, not require-corp`
+      : opener !== 'expected'
+        ? `the server sent Cross-Origin-Opener-Policy ${opener === 'missing' ? 'not at all' : 'with another value'}, not same-origin`
+        : embedder !== 'expected'
+          ? `the server sent Cross-Origin-Embedder-Policy ${embedder === 'missing' ? 'not at all' : 'with another value'}, not require-corp`
           : 'the headers are right, so the browser or a frame around the page keeps it from isolation';
   const warnings = window.crossOriginIsolated
     ? []
@@ -391,7 +236,10 @@ export async function checkIsolationAndPage(): Promise<CheckOutcome> {
   };
 }
 
-/** WebAssembly and each of its features, validated, not assumed. */
+/**
+ * The features of WebAssembly that the codecs and the volume reslicer use,
+ * each validated, not assumed.
+ */
 export async function checkWasm(): Promise<CheckOutcome> {
   if (typeof WebAssembly !== 'object') {
     return {
@@ -430,11 +278,6 @@ export async function checkWasm(): Promise<CheckOutcome> {
       name: 'Streaming compile',
       ok: typeof WebAssembly.instantiateStreaming === 'function',
       value: yesNo(typeof WebAssembly.instantiateStreaming === 'function'),
-    },
-    {
-      name: 'JS promise integration',
-      ok: 'Suspending' in WebAssembly,
-      value: yesNo('Suspending' in WebAssembly),
     }
   );
 
@@ -500,7 +343,6 @@ self.onmessage = () => {
       const pixel = new Uint8Array(4);
       gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
       answer.webgl2 = Array.from(pixel);
-      answer.renderer = gl.getParameter(gl.RENDERER);
       const lose = gl.getExtension('WEBGL_lose_context');
       if (lose) lose.loseContext();
     } else {
@@ -552,7 +394,6 @@ export async function checkWorkers(): Promise<CheckOutcome> {
   let offscreen: {
     twoD?: number[];
     webgl2?: number[] | null;
-    renderer?: string;
     twoDError?: string;
     webglError?: string;
   } = {};
@@ -650,11 +491,14 @@ export async function checkWorkers(): Promise<CheckOutcome> {
     warnings: workersFailed
       ? ['Workers failed to start; Cornerstone decodes images in workers.']
       : [],
-    facts: { offscreenRenderer: offscreen.renderer },
   };
 }
 
-/** Browser APIs that the library or a viewer uses, each tried where it can be. */
+/**
+ * Browser APIs that the page and the library use, each tried: pictures,
+ * deflate (DICOM's deflated syntax and the report's zip), storage and
+ * canvases.
+ */
 export async function checkBrowserApis(): Promise<CheckOutcome> {
   const rows: Row[] = [];
   const tryRow = async (name: string, test: () => Promise<string>) => {
@@ -664,13 +508,6 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       rows.push({ name, ok: false, value: errorText(error) });
     }
   };
-  const has = (name: string, present: boolean, whyNot = '') =>
-    rows.push({
-      name,
-      ok: present,
-      value: present ? 'yes' : `no${whyNot}`,
-    });
-
   await tryRow('createImageBitmap (PNG)', async () => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 2;
@@ -698,7 +535,7 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
     return 'ok';
   });
 
-  for (const format of ['gzip', 'deflate', 'deflate-raw'] as const) {
+  for (const format of ['deflate', 'deflate-raw'] as const) {
     await tryRow(`CompressionStream ${format}`, async () => {
       if (typeof CompressionStream === 'undefined') {
         throw new CheckError('missing');
@@ -721,45 +558,6 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
       return `${text.length} B -> ${compressed.byteLength} B -> ok`;
     });
   }
-
-  const imageDecoder = (
-    window as unknown as {
-      ImageDecoder?: { isTypeSupported: (type: string) => Promise<boolean> };
-    }
-  ).ImageDecoder;
-
-  if (imageDecoder) {
-    const types = [
-      'image/jpeg',
-      'image/png',
-      'image/webp',
-      'image/avif',
-      'image/gif',
-      'image/bmp',
-      'image/jxl',
-    ];
-    const answers = await Promise.all(
-      types.map((type) => settle(imageDecoder.isTypeSupported(type), 2000))
-    );
-
-    rows.push({
-      name: 'WebCodecs ImageDecoder',
-      ok: true,
-      value: types
-        .map(
-          (type, index) => `${type.slice(6)} ${answers[index] ? 'yes' : 'no'}`
-        )
-        .join(', '),
-    });
-  } else {
-    has('WebCodecs ImageDecoder', false);
-  }
-
-  has(
-    'WebCodecs VideoDecoder',
-    typeof (window as unknown as { VideoDecoder?: unknown }).VideoDecoder ===
-      'function'
-  );
 
   await tryRow('IndexedDB', async () => {
     const name = `cs3dDebugProbe${Date.now()}`;
@@ -828,35 +626,6 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
     value: offscreenMain,
   });
 
-  const entryTypes =
-    (PerformanceObserver as unknown as { supportedEntryTypes?: string[] })
-      .supportedEntryTypes ?? [];
-
-  has('Long animation frames', entryTypes.includes('long-animation-frame'));
-  has('Long tasks', entryTypes.includes('longtask'));
-  has(
-    'Page memory API',
-    typeof (
-      performance as unknown as { measureUserAgentSpecificMemory?: unknown }
-    ).measureUserAgentSpecificMemory === 'function',
-    // Chromium hides it on a page that is not isolated.
-    window.crossOriginIsolated ? '' : ' (needs isolation)'
-  );
-  has('requestIdleCallback', typeof window.requestIdleCallback === 'function');
-  has(
-    'scheduler.yield',
-    typeof (window as unknown as { scheduler?: { yield?: unknown } }).scheduler
-      ?.yield === 'function'
-  );
-  has('Screen wake lock', !!nav().wakeLock);
-  has('Web Share', typeof navigator.share === 'function');
-  has('Clipboard write', typeof navigator.clipboard?.writeText === 'function');
-  has(
-    'Float16Array',
-    typeof (globalThis as unknown as { Float16Array?: unknown })
-      .Float16Array === 'function'
-  );
-
   const failed = rows.filter(
     (row) =>
       row.ok === false &&
@@ -871,7 +640,11 @@ export async function checkBrowserApis(): Promise<CheckOutcome> {
   };
 }
 
-/** WebGPU: the adapter, its features and its limits. Nothing is drawn. */
+/**
+ * WebGPU: whether the browser has it and makes a device. Nothing is drawn
+ * with it, so neither the adapter's names nor its features and limits are
+ * kept.
+ */
 export async function checkWebGpu(): Promise<CheckOutcome> {
   const gpu = nav().gpu;
 
@@ -880,22 +653,20 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
       status: 'skipped',
       summary: 'not supported',
       rows: [{ name: 'WebGPU', ok: false, value: 'not supported' }],
+      facts: { available: false },
     };
   }
 
   let adapter: GpuAdapter | null | undefined;
 
   try {
-    adapter = (await withTimeout(
-      gpu.requestAdapter(),
-      5000,
-      'requestAdapter'
-    )) as unknown as GpuAdapter | null;
+    adapter = await withTimeout(gpu.requestAdapter(), 5000, 'requestAdapter');
   } catch (error) {
     return {
       status: 'skipped',
       summary: `no adapter: ${errorText(error)}`,
       rows: [{ name: 'WebGPU adapter', ok: false, value: errorText(error) }],
+      facts: { available: true, device: 'no adapter' },
     };
   }
 
@@ -904,23 +675,11 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
       status: 'skipped',
       summary: 'no adapter',
       rows: [{ name: 'WebGPU adapter', ok: false, value: 'none' }],
+      facts: { available: true, device: 'no adapter' },
     };
   }
 
-  const info =
-    adapter.info ?? (await settle(adapter.requestAdapterInfo?.(), 3000)) ?? {};
-  const features = [...adapter.features].sort();
-  const limits: Array<[string, number]> = [];
-
-  for (const key in adapter.limits) {
-    const value = adapter.limits[key];
-
-    if (typeof value === 'number') {
-      limits.push([key, value]);
-    }
-  }
-
-  let device = 'not tried';
+  let device: string;
 
   try {
     const created = await withTimeout(
@@ -934,80 +693,13 @@ export async function checkWebGpu(): Promise<CheckOutcome> {
     device = `failed: ${errorText(error)}`;
   }
 
-  const fallback = adapter.isFallbackAdapter ?? info.isFallbackAdapter;
-  const name =
-    [info.vendor, info.architecture, info.device, info.description]
-      .filter(Boolean)
-      .join(' ') || 'unnamed adapter';
-  const given = (value: unknown) =>
-    value === undefined || value === '' ? 'not given' : String(value);
-  // The limits that size what a viewer can hold, of all the adapter gives.
-  const mainLimits = [
-    'maxTextureDimension2D',
-    'maxTextureDimension3D',
-    'maxBufferSize',
-    'maxStorageBufferBindingSize',
-    'maxComputeWorkgroupStorageSize',
-    'maxComputeInvocationsPerWorkgroup',
-    'maxBindGroups',
-  ];
-  const rows: Row[] = [
-    { name: 'WebGPU', ok: true, value: 'available' },
-    { name: 'Vendor', value: given(info.vendor) },
-    { name: 'Architecture', value: given(info.architecture) },
-    { name: 'Adapter device', value: given(info.device) },
-    { name: 'Description', value: given(info.description) },
-    { name: 'Software adapter', value: yesNo(fallback) },
-    {
-      name: 'Subgroup sizes',
-      value:
-        info.subgroupMinSize !== undefined
-          ? `${info.subgroupMinSize} to ${info.subgroupMaxSize}`
-          : 'not given',
-    },
-    { name: 'Device', ok: device === 'created', value: device },
-    {
-      name: 'Canvas format',
-      value: gpu.getPreferredCanvasFormat?.() ?? 'unknown',
-    },
-    {
-      name: 'WGSL features',
-      value: gpu.wgslLanguageFeatures
-        ? [...gpu.wgslLanguageFeatures].sort().join(', ') || 'none'
-        : 'unknown',
-    },
-    ...mainLimits.map((key) => ({
-      name: key,
-      value: given(adapter.limits[key]),
-    })),
-  ];
-  const tables: Table[] = [
-    {
-      title: `WebGPU features (${features.length})`,
-      header: ['Feature'],
-      rows: features.map((feature) => [feature]),
-      fold: true,
-    },
-    {
-      title: `WebGPU limits (${limits.length})`,
-      header: ['Limit', 'Value'],
-      rows: limits.map(([key, value]) => [key, value]),
-      fold: true,
-    },
-  ];
-
   return {
     status: 'passed',
-    summary: `${name}; ${features.length} features; device ${device}`,
-    rows,
-    tables,
-    facts: {
-      adapter: name,
-      vendor: info.vendor,
-      architecture: info.architecture,
-      device: info.device,
-      description: info.description,
-      fallback,
-    },
+    summary: `device ${device}`,
+    rows: [
+      { name: 'WebGPU', ok: true, value: 'available' },
+      { name: 'Device', ok: device === 'created', value: device },
+    ],
+    facts: { available: true, device },
   };
 }

@@ -51,6 +51,7 @@ button.dbg-start[hidden], button.dbg-primary[hidden] { display: none; }
 .dbg-now { margin: 0 0 6px; font-size: 14px; color: #123f8c; overflow-wrap: anywhere; }
 .dbg-list tr { scroll-margin-bottom: 62vh; }
 .dbg-buttons { display: flex; flex-wrap: wrap; }
+.dbg-view-report summary { cursor: pointer; font-size: 14px; margin: 6px 0; color: #2f5fb3; }
 #dbg-markdown { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; overflow: auto; }
 @media (max-width: 700px) {
   .dbg-list tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid #e3e7eb; }

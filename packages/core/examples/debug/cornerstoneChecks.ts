@@ -553,7 +553,6 @@ export async function checkCornerstoneInit(
       ok: capabilities.webgl,
       value: String(capabilities.webgl),
     },
-    { name: 'Renderer', value: capabilities.renderer || 'hidden' },
     {
       name: 'Software rasterizer',
       ok: !capabilities.softwareRasterizer,
@@ -603,7 +602,7 @@ export async function checkCornerstoneInit(
   if (stored) {
     rows.push({
       name: 'Cached capabilities',
-      value: `v${stored.probeVersion}, ${stored.probeMs ? milliseconds(stored.probeMs) : 'time unknown'}; edge ${stored.edge?.reliable?.value ?? 'none'}${stored.edge?.failed ? `, failed ${stored.edge.failed.value}` : ''}`,
+      value: `v${stored.probeVersion}; edge ${stored.edge?.reliable?.value ?? 'none'}${stored.edge?.failed ? `, failed ${stored.edge.failed.value}` : ''}`,
     });
   }
 
@@ -642,6 +641,9 @@ export async function checkCornerstoneInit(
   };
 }
 
+/** A number to three significant figures, as the report gives an error. */
+const significant = (value: number) => Number(value.toPrecision(3));
+
 /** The library's own draw self-test of its texture formats. */
 export async function checkSelfTest(): Promise<CheckOutcome> {
   await ensureCornerstone();
@@ -651,8 +653,8 @@ export async function checkSelfTest(): Promise<CheckOutcome> {
     name: `${testCase.dataType} as ${testCase.textureFormat} (${testCase.filter})`,
     ok: testCase.passed,
     value: testCase.passed
-      ? `ok (max err ${testCase.maxError})`
-      : `${testCase.pixelsOff}/${testCase.pixelsChecked} px off, max err ${testCase.maxError}${testCase.note ? `; ${testCase.note}` : ''}`,
+      ? `ok (max err ${significant(testCase.maxError)})`
+      : `${testCase.pixelsOff}/${testCase.pixelsChecked} px off, max err ${significant(testCase.maxError)}${testCase.note ? `; ${testCase.note}` : ''}`,
   }));
 
   rows.push(

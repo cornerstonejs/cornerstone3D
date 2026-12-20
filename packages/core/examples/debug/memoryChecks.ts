@@ -11,19 +11,19 @@ import {
 import type { CheckContext, CheckOutcome, Row } from './types';
 import { errorText, megabytes, settle } from './util';
 
+/** Heap and page memory in whole megabytes: finer says nothing more. */
+const wholeMegabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+
 type MemoryPerformance = Performance & {
   memory?: {
     usedJSHeapSize: number;
     totalJSHeapSize: number;
     jsHeapSizeLimit: number;
   };
-  measureUserAgentSpecificMemory?: () => Promise<{
-    bytes: number;
-    breakdown?: Array<{ bytes: number; types: string[] }>;
-  }>;
+  measureUserAgentSpecificMemory?: () => Promise<{ bytes: number }>;
 };
 
-type PageMemory = { bytes: number; breakdown?: unknown[] } | Error;
+type PageMemory = { bytes: number } | Error;
 
 let pageMemory: Promise<PageMemory | undefined> | undefined;
 
@@ -66,11 +66,11 @@ export async function checkMemory(
   rows.push(
     {
       name: 'JS heap used',
-      value: heap ? megabytes(heap.usedJSHeapSize) : 'not reported',
+      value: heap ? wholeMegabytes(heap.usedJSHeapSize) : 'not reported',
     },
     {
       name: 'JS heap limit',
-      value: heap ? megabytes(heap.jsHeapSizeLimit) : 'not reported',
+      value: heap ? wholeMegabytes(heap.jsHeapSizeLimit) : 'not reported',
     },
     {
       name: 'Device memory',
@@ -107,7 +107,7 @@ export async function checkMemory(
         measured instanceof Error
           ? errorText(measured)
           : measured
-            ? `${megabytes(measured.bytes)}${measured.breakdown ? ` (${measured.breakdown.length} parts)` : ''}`
+            ? wholeMegabytes(measured.bytes)
             : 'timed out waiting for GC',
     });
   }
@@ -162,7 +162,7 @@ export async function checkMemory(
   return {
     status: 'passed',
     summary: heap
-      ? `heap ${megabytes(heap.usedJSHeapSize)} of ${megabytes(heap.jsHeapSizeLimit)}`
+      ? `heap ${wholeMegabytes(heap.usedJSHeapSize)} of ${wholeMegabytes(heap.jsHeapSizeLimit)}`
       : 'heap not reported',
     rows,
   };

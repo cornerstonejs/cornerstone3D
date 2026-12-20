@@ -440,7 +440,8 @@ describe('a submission', () => {
 
     assert.deepEqual(report, REPORT);
     assert.equal(received.id, id);
-    assert.ok(Date.now() - Date.parse(received.at) < 60_000);
+    assert.equal(received.day, new Date().toISOString().slice(0, 10));
+    assert.equal(received.at, undefined);
     assert.equal(received.deviceName, 'OnePlus 15');
     assert.deepEqual(received.deploy, { context: 'dev', id: 'test-deploy' });
     assert.equal(received.picturesLeftOut, false);
@@ -838,6 +839,59 @@ describe('a refused request', () => {
               ms: 1,
               summary: '',
               facts: { userAgent: 'K' },
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    ...[
+      ['the battery', { name: 'Battery', value: '77%, charging' }],
+      ['the storage quota', { name: 'Storage quota', value: '10739 MB' }],
+      ['the touch points', { name: 'Touch points', value: 5 }],
+      ['the window', { name: 'Window', value: '1914 x 1469' }],
+    ].map(([what, row]) => [
+      `a row of ${what}`,
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.screen', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              rows: [row],
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ]),
+    [
+      'a screen size among the facts',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.screen', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              facts: { screen: '3840x1620' },
+            }),
+          })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a pixel ratio finer than a quarter',
+      400,
+      () =>
+        post(
+          form({
+            report: withResult('device.screen', {
+              status: 'passed',
+              ms: 1,
+              summary: '',
+              facts: { pixelRatio: 2.625 },
             }),
           })
         ),

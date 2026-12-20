@@ -326,12 +326,14 @@ export default async function debugSubmit(
     for (let attempt = 0; attempt < ID_TRIES; attempt++) {
       const now = new Date();
       const id = newId(now);
-      const receivedAt = now.toISOString();
+      // The UTC day only: a time to the second would say more than a
+      // maintainer needs to find a submission, which its ID does.
+      const day = now.toISOString().slice(0, 10);
       const json = JSON.stringify({
         ...report,
         received: {
           id,
-          at: receivedAt,
+          day,
           deviceName: name.kind === 'valid' ? name.name : null,
           deploy: {
             context: context?.deploy?.context ?? null,
@@ -352,7 +354,7 @@ export default async function debugSubmit(
       }
 
       await store.set(`${id}/report.json`, json, {
-        metadata: metadataOf(report, receivedAt.slice(0, 10)),
+        metadata: metadataOf(report, day),
       });
 
       try {

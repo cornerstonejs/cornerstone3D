@@ -1074,11 +1074,19 @@ function tryLinear(
   }
 }
 
+/** The extensions the probes read; no other is loaded or listed. */
+const PROBE_EXTENSIONS = [
+  NORM16,
+  'OES_texture_float_linear',
+  'EXT_color_buffer_float',
+  'EXT_color_buffer_half_float',
+  'EXT_float_blend',
+];
+
+/** Those of the probes' extensions that this context loads. */
 function loadedExtensions(gl: Gl): Set<string> {
   return new Set(
-    (gl.getSupportedExtensions() ?? []).filter(
-      (name) => gl.getExtension(name) !== null
-    )
+    PROBE_EXTENSIONS.filter((name) => gl.getExtension(name) !== null)
   );
 }
 

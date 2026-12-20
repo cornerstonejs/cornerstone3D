@@ -32,7 +32,6 @@ import {
   checkBrowser,
   checkBrowserApis,
   checkIsolationAndPage,
-  checkNetworkAndStorage,
   checkScreen,
   checkWasm,
   checkWebGpu,
@@ -79,11 +78,6 @@ export { GROUPS };
 const RUNS: Record<string, Pick<Check, 'estimateMs' | 'timeoutMs' | 'run'>> = {
   'device.browser': { estimateMs: 500, timeoutMs: 5000, run: checkBrowser },
   'device.screen': { estimateMs: 100, timeoutMs: 3000, run: checkScreen },
-  'device.network': {
-    estimateMs: 500,
-    timeoutMs: 6000,
-    run: checkNetworkAndStorage,
-  },
   'device.isolation': {
     estimateMs: 50,
     timeoutMs: 3000,

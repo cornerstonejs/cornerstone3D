@@ -65,8 +65,7 @@ const [, , , , , , CORNERSTONE, DECODING, BENCHMARKS, MEMORY] = GROUPS;
 /** Every check, in the order it runs. */
 export const CATALOG: CatalogEntry[] = [
   { id: 'device.browser', group: DEVICE, title: 'Browser and OS' },
-  { id: 'device.screen', group: DEVICE, title: 'Screen and input' },
-  { id: 'device.network', group: DEVICE, title: 'Network and storage' },
+  { id: 'device.screen', group: DEVICE, title: 'Screen' },
   {
     id: 'device.isolation',
     group: DEVICE,
@@ -480,7 +479,7 @@ export function unsafeText(text: string): boolean {
 
 /** Row names of what the page no longer records: a report never has them. */
 const REMOVED_ROWS =
-  /^(?:user agent|language|locale|time ?zone|ip address|location)$/i;
+  /^(?:user agent|language|locale|time ?zone|ip address|location|battery|storage quota|storage used|persistent storage|connection type|effective type|downlink|round trip|save-data|online|network information|screen|available screen|window|physical pixels|orientation|touch points|primary pointer|any pointer|hover|reduced motion|more contrast|forced colors|automated browser|brands|full version list|architecture|bitness|wow64|form factors|legacy platform string|vendor|unmasked vendor|unmasked renderer|context attributes|high-performance context|adapter device|description|subgroup sizes|wgsl features)$/i;
 
 /** A browser family and its major version, as the page names it. */
 const BROWSER =
@@ -517,6 +516,8 @@ type FactRule =
   | 'boolean'
   | 'integer'
   | 'number'
+  /** A number rounded to the nearest 0.25, as a pixel ratio. */
+  | { quarter: true }
   | { text: number; test?: (value: string) => boolean };
 
 /** The values of each check the report keeps for its summary at the top. */
@@ -528,30 +529,16 @@ const FACTS: Record<string, Record<string, FactRule>> = {
     cores: 'integer',
     deviceMemoryGB: 'number',
     heapLimitBytes: 'integer',
-    battery: { text: 60 },
   },
   'device.screen': {
-    screen: { text: 20 },
-    window: { text: 20 },
-    devicePixelRatio: 'number',
-    gamut: { text: 10 },
+    pixelRatio: { quarter: true },
+    gamut: { text: 10, test: (value) => /^(?:srgb|p3|rec2020)$/.test(value) },
     hdr: 'boolean',
     colorDepth: 'integer',
-    touchPoints: 'integer',
-  },
-  'device.network': {
-    type: { text: 20 },
-    effectiveType: { text: 20 },
-    downlink: 'number',
-    rtt: 'number',
-    quotaBytes: 'number',
   },
   'webgl.contexts': {
     webgl2: 'boolean',
     renderer: { text: 200 },
-    unmaskedRenderer: { text: 200 },
-    unmaskedVendor: { text: 120 },
-    angleBackend: { text: 40 },
     software: 'boolean',
     version: { text: 80 },
     glsl: { text: 80 },
@@ -560,7 +547,10 @@ const FACTS: Record<string, Record<string, FactRule>> = {
   'webgl.precision': { fragmentHighPrecision: 'integer' },
   'quirks.shaderMath': { highBits: 'integer' },
   'textures.2d': { integerOutputWithoutHighp: { text: 80 } },
-  webgpu: { adapter: { text: 200 }, fallback: 'boolean' },
+  webgpu: {
+    available: 'boolean',
+    device: { text: 60, test: (value) => !unsafeText(value) },
+  },
 };
 
 /** The facts a check keeps in a report, for the page that builds one. */
@@ -836,11 +826,24 @@ function cleanFacts(
               integer: rule === 'integer',
               min: 0,
             })
-          : cleanText(fact, rule.text, mode, 'a fact');
+          : 'quarter' in rule
+            ? cleanNumber(fact, mode, 'a fact', { min: 0, max: 16 })
+            : cleanText(fact, rule.text, mode, 'a fact');
+
+    if (
+      typeof kept === 'number' &&
+      typeof rule === 'object' &&
+      'quarter' in rule &&
+      kept * 4 !== Math.round(kept * 4)
+    ) {
+      refuse(mode, 'a fact is finer than the report takes');
+      continue;
+    }
 
     if (
       typeof kept === 'string' &&
       typeof rule === 'object' &&
+      'test' in rule &&
       rule.test &&
       !rule.test(kept)
     ) {
@@ -1375,10 +1378,8 @@ export function deviceLine(results: FactsByCheck): string {
     browser.model,
     browser.system,
     browser.browser,
-    webgl.unmaskedRenderer ??
-      webgl.renderer ??
-      (webgl.webgl2 === false ? 'no WebGL2' : undefined),
-    screen.screen && `${screen.screen} at ${screen.devicePixelRatio}x`,
+    webgl.renderer ?? (webgl.webgl2 === false ? 'no WebGL2' : undefined),
+    screen.pixelRatio && `pixel ratio ${screen.pixelRatio}`,
   ]
     .filter(Boolean)
     .join('; ');
@@ -1393,7 +1394,6 @@ function hostRows(report: DebugReport): Array<[string, string]> {
   const { results } = report;
   const browser = factsOf(results, 'device.browser');
   const screen = factsOf(results, 'device.screen');
-  const network = factsOf(results, 'device.network');
   const webgl = factsOf(results, 'webgl.contexts');
   const limits = factsOf(results, 'webgl.limits');
   const precision = factsOf(results, 'webgl.precision');
@@ -1409,8 +1409,7 @@ function hostRows(report: DebugReport): Array<[string, string]> {
         browser.deviceMemoryGB ? `${browser.deviceMemoryGB} GB memory` : '',
         browser.heapLimitBytes
           ? `JS heap limit ${megabytes(browser.heapLimitBytes as number)}`
-          : '',
-        browser.battery ? `battery ${browser.battery}` : ''
+          : ''
       ),
     ],
     ['System', String(browser.system ?? '')],
@@ -1418,15 +1417,11 @@ function hostRows(report: DebugReport): Array<[string, string]> {
     [
       'GPU',
       known(
-        webgl.unmaskedRenderer
-          ? code(webgl.unmaskedRenderer)
-          : webgl.renderer
-            ? code(webgl.renderer)
-            : webgl.webgl2 === false
-              ? 'no WebGL2'
-              : '',
-        webgl.unmaskedVendor ? `vendor ${code(webgl.unmaskedVendor)}` : '',
-        webgl.angleBackend ? `ANGLE on ${webgl.angleBackend}` : '',
+        webgl.renderer
+          ? code(webgl.renderer)
+          : webgl.webgl2 === false
+            ? 'no WebGL2'
+            : '',
         webgl.software ? 'software rasterizer' : ''
       ),
     ],
@@ -1448,32 +1443,21 @@ function hostRows(report: DebugReport): Array<[string, string]> {
     ],
     [
       'WebGPU',
-      gpu.adapter
-        ? known(code(gpu.adapter), gpu.fallback ? 'fallback adapter' : '')
-        : (results.webgpu?.summary ?? ''),
+      gpu.available === undefined
+        ? ''
+        : gpu.available
+          ? `available; device ${gpu.device ?? 'not tried'}`
+          : 'not supported',
     ],
     [
       'Screen',
-      screen.screen
-        ? known(
-            `${screen.screen} at ${screen.devicePixelRatio}x`,
-            screen.window ? `window ${screen.window}` : '',
-            screen.gamut,
-            screen.hdr === undefined ? '' : screen.hdr ? 'HDR' : 'no HDR',
-            `${screen.touchPoints} touch point${screen.touchPoints === 1 ? '' : 's'}`
-          )
-        : '',
-    ],
-    [
-      'Network',
       known(
-        network.type,
-        network.effectiveType,
-        network.downlink !== undefined ? `${network.downlink} Mbit/s` : '',
-        network.rtt !== undefined ? `${network.rtt} ms` : '',
-        network.quotaBytes
-          ? `storage quota ${megabytes(network.quotaBytes as number)}`
-          : ''
+        screen.pixelRatio !== undefined
+          ? `pixel ratio ${screen.pixelRatio}`
+          : '',
+        screen.gamut,
+        screen.colorDepth ? `${screen.colorDepth}-bit colour` : '',
+        screen.hdr === undefined ? '' : screen.hdr ? 'HDR' : 'no HDR'
       ),
     ],
   ];

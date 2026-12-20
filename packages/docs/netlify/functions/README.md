@@ -16,7 +16,7 @@ characters) and up to three files in the site-wide Netlify Blobs store
 `debug-submissions`:
 
 - `<ID>/report.json`: the report the function accepted, with `received`
-  added by the function: the ID, the time, the device name the person typed
+  added by the function: the ID, the UTC day, the device name the person typed
   (only when it passes the rules of `shared/deviceName.ts`, which the page
   applies first), the deploy that took it (context and ID), and which
   pictures were sent. Its metadata, shown without opening the file: the UTC

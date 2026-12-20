@@ -117,9 +117,7 @@ function deviceOf(report: DebugReport): DeviceSummary {
   const screen = facts('device.screen');
   const webgl = facts('webgl.contexts');
   const limits = facts('webgl.limits');
-  const renderer = (webgl.unmaskedRenderer ?? webgl.renderer) as
-    | string
-    | undefined;
+  const renderer = webgl.renderer as string | undefined;
 
   return {
     browser: browser.browser as string | undefined,
@@ -127,7 +125,7 @@ function deviceOf(report: DebugReport): DeviceSummary {
     model: browser.model as string | undefined,
     hardwareConcurrency: browser.cores as number | undefined,
     deviceMemoryGB: browser.deviceMemoryGB as number | undefined,
-    pixelRatio: screen.devicePixelRatio as number | undefined,
+    pixelRatio: screen.pixelRatio as number | undefined,
     webgl2: {
       available: webgl.webgl2 !== false && !!renderer,
       renderer,

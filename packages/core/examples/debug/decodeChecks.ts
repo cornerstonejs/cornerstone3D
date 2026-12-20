@@ -250,18 +250,6 @@ async function ensureReference(): Promise<Decoded> {
   return reference;
 }
 
-async function sha256(pixels: Decoded['pixels']): Promise<string> {
-  const view = pixels as unknown as ArrayBufferView;
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
-  );
-
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
-}
-
 /** How a decoded image compares with the uncompressed one. */
 function compare(pixels: Decoded['pixels'], expected: Decoded['pixels']) {
   if (pixels.length !== expected.length) {
@@ -378,7 +366,6 @@ export function decodeCheck(group: string) {
       }
 
       const result = compare(decoded.pixels, expected.pixels);
-      const hash = await sha256(decoded.pixels);
       const times = `${decoded.decodeMs !== undefined ? `decode ${milliseconds(decoded.decodeMs)}, ` : ''}total ${milliseconds(decoded.wallMs)}`;
       let ok: boolean;
       let value: string;
@@ -406,7 +393,7 @@ export function decodeCheck(group: string) {
       rows.push({
         name: `${syntax.name} (${syntax.uid})`,
         ok,
-        value: `${value}; ${times}; ${syntax.kilobytes} KB; SHA-256 ${hash.slice(0, 12)}`,
+        value: `${value}; ${times}; ${syntax.kilobytes} KB`,
       });
     }
 

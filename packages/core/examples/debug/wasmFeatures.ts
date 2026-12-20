@@ -31,6 +31,10 @@ export type WasmFeature = {
   bytes: number[];
 };
 
+/**
+ * The features the codecs and the volume reslicer use. The check adds shared
+ * memory and streaming compilation, which it tries directly.
+ */
 export const WASM_FEATURES: WasmFeature[] = [
   {
     name: 'SIMD (128-bit)',
@@ -40,16 +44,6 @@ export const WASM_FEATURES: WasmFeature[] = [
       ...resultType(0x7b),
       ...ONE_FUNCTION,
       ...code([...V128_ZERO]),
-    ],
-  },
-  {
-    name: 'Relaxed SIMD',
-    bytes: [
-      ...HEADER,
-      ...resultType(0x7b),
-      ...ONE_FUNCTION,
-      // i8x16.relaxed_swizzle of two constants.
-      ...code([...V128_ZERO, ...V128_ZERO, 0xfd, 0x80, 0x02]),
     ],
   },
   {
@@ -68,110 +62,6 @@ export const WASM_FEATURES: WasmFeature[] = [
       0x01,
       // i32.atomic.load of address 0, dropped.
       ...code([0x41, 0x00, 0xfe, 0x10, 0x02, 0x00, 0x1a]),
-    ],
-  },
-  {
-    name: 'Bulk memory',
-    bytes: [
-      ...HEADER,
-      ...VOID_TYPE,
-      ...ONE_FUNCTION,
-      0x05,
-      0x03,
-      0x01,
-      0x00,
-      0x01,
-      // memory.copy of nothing.
-      ...code([0x41, 0x00, 0x41, 0x00, 0x41, 0x00, 0xfc, 0x0a, 0x00, 0x00]),
-    ],
-  },
-  {
-    name: 'Exceptions (try and catch)',
-    bytes: [
-      ...HEADER,
-      ...VOID_TYPE,
-      ...ONE_FUNCTION,
-      ...code([0x06, 0x40, 0x19, 0x0b]),
-    ],
-  },
-  {
-    name: 'Exceptions with exnref (try_table)',
-    bytes: [
-      ...HEADER,
-      ...VOID_TYPE,
-      ...ONE_FUNCTION,
-      ...code([0x1f, 0x40, 0x00, 0x0b]),
-    ],
-  },
-  {
-    name: 'Tail calls',
-    bytes: [...HEADER, ...VOID_TYPE, ...ONE_FUNCTION, ...code([0x12, 0x00])],
-  },
-  {
-    name: 'Garbage collection (structs)',
-    // A type section that declares one empty struct.
-    bytes: [...HEADER, 0x01, 0x03, 0x01, 0x5f, 0x00],
-  },
-  {
-    name: 'Memory64',
-    bytes: [...HEADER, 0x05, 0x03, 0x01, 0x04, 0x01],
-  },
-  {
-    name: 'Multiple memories',
-    bytes: [...HEADER, 0x05, 0x05, 0x02, 0x00, 0x01, 0x00, 0x01],
-  },
-  {
-    name: 'Multi-value results',
-    bytes: [
-      ...HEADER,
-      ...resultType(0x7f, 0x7f),
-      ...ONE_FUNCTION,
-      ...code([0x41, 0x00, 0x41, 0x00]),
-    ],
-  },
-  {
-    name: 'Reference types',
-    bytes: [
-      ...HEADER,
-      ...resultType(0x6f),
-      ...ONE_FUNCTION,
-      ...code([0xd0, 0x6f]),
-    ],
-  },
-  {
-    name: 'Sign extension',
-    bytes: [
-      ...HEADER,
-      ...resultType(0x7f),
-      ...ONE_FUNCTION,
-      ...code([0x41, 0x00, 0xc0]),
-    ],
-  },
-  {
-    name: 'Saturating float to int',
-    bytes: [
-      ...HEADER,
-      ...resultType(0x7f),
-      ...ONE_FUNCTION,
-      ...code([0x43, 0x00, 0x00, 0x00, 0x00, 0xfc, 0x00]),
-    ],
-  },
-  {
-    name: 'Extended constant expressions',
-    // A global initialised by i32.add of two constants.
-    bytes: [
-      ...HEADER,
-      0x06,
-      0x09,
-      0x01,
-      0x7f,
-      0x00,
-      0x41,
-      0x01,
-      0x41,
-      0x02,
-      0x6a,
-      0x0b,
     ],
   },
 ];

@@ -159,6 +159,24 @@ const STATUS_TEXT: Record<ListStatus, string> = {
   limit: 'Device limit',
 };
 
+/** What the page says of the data it sends and keeps, in its own section. */
+const PRIVACY = [
+  'The Cornerstone team at OHIF stores submissions in Netlify Blobs to debug rendering. We keep test results, errors, timings, browser, system, graphics and display details, processor and memory estimates, a model code when available, any model you enter and any test pictures sent. We add a submission ID, receipt date and build details.',
+  'Web hosts receive standard browser headers and your IP address. Netlify uses the address to limit requests. We don’t add it to the report. Device details can be distinctive.',
+  'There’s no automatic expiry yet. Keep your submission ID so you can ask the Cornerstone team to delete its copy.',
+];
+
+/**
+ * A link to the privacy section of this page. The page has a base address
+ * (/live-examples/), against which `#…` alone would lead to another page.
+ */
+function privacyLink(): HTMLAnchorElement {
+  return element('a', {
+    href: new URL('#dbg-privacy', location.href).href,
+    textContent: 'Privacy and deletion',
+  });
+}
+
 type WakeLockSentinel = { release: () => Promise<void>; released?: boolean };
 
 /**
@@ -259,8 +277,10 @@ type View = {
   stage: HTMLElement;
   stageBox: HTMLElement;
   report: HTMLTextAreaElement;
+  /** View report: the report, folded when every check passed. */
+  reportView: HTMLDetailsElement;
   reportBox: HTMLElement;
-  /** What to do with the report; shown only when a check did not pass. */
+  /** What to keep in mind before posting the report, by Copy report. */
   reportHelp: HTMLElement;
   reportNote: HTMLElement;
   zipButton: HTMLButtonElement;
@@ -534,8 +554,9 @@ async function runChecks(
 
 /**
  * Shows the end of a run. When every check that ran passed, the page says only
- * that, and the report stays a tap away under "Copy report"; otherwise it shows
- * the counts and the report. Returns whether every check that ran passed.
+ * that, and the report stays a tap away under View report and Copy report;
+ * otherwise it shows the counts and the report. Returns whether every check
+ * that ran passed.
  */
 function showReport(record: RunRecord, view: View): boolean {
   const report = reportOf(record, !storageWorks);
@@ -545,8 +566,7 @@ function showReport(record: RunRecord, view: View): boolean {
   const allPassed = !total.failed && !total.warning && !total.limit;
 
   view.report.value = markdown;
-  view.report.hidden = allPassed;
-  view.reportHelp.hidden = allPassed;
+  view.reportView.open = !allPassed;
   view.reportBox.hidden = false;
   view.reportNote.className = allPassed ? 'dbg-all-passed' : 'dbg-small';
   view.reportNote.textContent = allPassed
@@ -661,6 +681,13 @@ export async function runDebugPage(): Promise<void> {
     rows: 16,
     spellcheck: false,
   });
+  // What leaves the page, a tap away even when every check passed.
+  const reportView = element(
+    'details',
+    { className: 'dbg-view-report', id: 'dbg-view-report' },
+    element('summary', { textContent: 'View report' }),
+    report
+  );
   const copy = element('button', {
     id: 'dbg-copy',
     className: 'dbg-secondary',
@@ -725,11 +752,12 @@ export async function runDebugPage(): Promise<void> {
     }),
     deviceNameNote,
     submitButton,
-    element('p', {
-      className: 'dbg-small',
-      textContent:
-        'Submit sends the Cornerstone team your report and any device model you enter. We include pictures of our public test scans when they fit. The check doesn’t use your own scans.',
-    }),
+    element(
+      'p',
+      { className: 'dbg-small' },
+      'Submit sends the Cornerstone team your report and any device model you enter. We include pictures of our public test scans when they fit. The check doesn’t use your own scans. ',
+      privacyLink()
+    ),
     submitNote
   );
   const sentId = element('strong', {
@@ -776,7 +804,21 @@ export async function runDebugPage(): Promise<void> {
     reportHelp,
     element('div', { className: 'dbg-buttons' }, copy, zipButton, again),
     actionNote,
-    report
+    reportView,
+    // Outside the Submit box, so it stays once the run is sent.
+    element(
+      'p',
+      { className: 'dbg-small', id: 'dbg-privacy-link' },
+      privacyLink()
+    )
+  );
+  const privacy = element(
+    'section',
+    { className: 'dbg-box', id: 'dbg-privacy' },
+    element('h2', { textContent: 'Privacy and deletion' }),
+    ...PRIVACY.map((text) =>
+      element('p', { className: 'dbg-small', textContent: text })
+    )
   );
   const view: View = {
     rows,
@@ -784,6 +826,7 @@ export async function runDebugPage(): Promise<void> {
     stage,
     stageBox,
     report,
+    reportView,
     reportBox,
     reportHelp,
     reportNote,
@@ -849,7 +892,8 @@ export async function runDebugPage(): Promise<void> {
         banner,
         list,
         stageBox,
-        reportBox
+        reportBox,
+        privacy
       )
     );
 
@@ -943,8 +987,8 @@ export async function runDebugPage(): Promise<void> {
       actionNote.textContent = 'Copied.';
     } catch {
       // The clipboard needs a secure page and a gesture: select instead, in
-      // the report's box, which an all-passed run keeps hidden until then.
-      report.hidden = false;
+      // View report, which an all-passed run keeps folded until then.
+      reportView.open = true;
       report.focus();
       report.select();
       report.setSelectionRange(0, report.value.length);
