@@ -35,6 +35,7 @@ import {
   REFRESH_MESSAGE,
   ReportRefused,
   catalogOf,
+  checkResultOf,
   cleanReport,
   counts,
   sceneCatalogOf,
@@ -1443,6 +1444,122 @@ describe('a report of version 3', () => {
       'unknown',
     ]) {
       assert.equal(line(renderer), renderer);
+    }
+  });
+
+  test('takes the heap limit and the texture memory in whole MB only', () => {
+    const browser = (value, heapLimitMB) =>
+      withResult('device.browser', {
+        rows: DETAILED['device.browser'].rows.map((row) =>
+          row.name === 'JS heap limit' ? { ...row, value } : row
+        ),
+        facts: { ...DETAILED['device.browser'].facts, heapLimitMB },
+      });
+    const settings = (value) =>
+      withResult('cs.init', {
+        rows: [{ name: 'GPU settings', value }],
+      });
+
+    assert.equal(
+      cleanReport(browser('4295 MB', 4295), 'strict', SCENES).results[
+        'device.browser'
+      ].facts.heapLimitMB,
+      4295
+    );
+    assert.ok(
+      cleanReport(
+        settings(
+          'id auto, maxTextureEdge 16384, textureMemory 1074 MB, speed 1'
+        ),
+        'strict',
+        SCENES
+      )
+    );
+
+    for (const [what, report] of [
+      ['a heap limit in bytes', browser('4294705152 B', undefined)],
+      ['a heap limit to the kB', browser('4294.705 MB', undefined)],
+      ['a heap limit fact in bytes', browser('4295 MB', 4294705152)],
+      ['a heap limit fact to the kB', browser('4295 MB', 4294.705)],
+      [
+        'a texture memory in bytes',
+        settings(
+          'id auto, maxTextureEdge 16384, textureMemory 1073741824, speed 1'
+        ),
+      ],
+      [
+        'a texture memory to the kB',
+        settings(
+          'id auto, maxTextureEdge 16384, textureMemory 1073.742 MB, speed 1'
+        ),
+      ],
+    ]) {
+      assert.throws(
+        () => cleanReport(report, 'strict', SCENES),
+        ReportRefused,
+        what
+      );
+    }
+  });
+});
+
+describe('what the page keeps of a check between page loads', () => {
+  test('keeps a result only as the report takes it, its time in whole ms', () => {
+    const result = DETAILED['device.browser'];
+    const kept = checkResultOf(
+      'device.browser',
+      {
+        ...structuredClone(result),
+        id: 'device.browser',
+        pageNote: 'shown on the page only',
+        ms: 3.4,
+        userAgent: 'UA-MARKER',
+        evidence: ['UA-MARKER'],
+        rows: [
+          ...result.rows,
+          { name: 'User agent', value: 'UA-MARKER' },
+          { name: 'System', value: 'Android 17 UA-MARKER' },
+        ],
+        facts: {
+          ...result.facts,
+          userAgent: 'UA-MARKER',
+          heapLimit: 4294705152,
+          gpu: null,
+        },
+      },
+      SCENES
+    );
+
+    assert.deepEqual(kept, {
+      ...result,
+      ms: 3,
+      evidence: [],
+      rows: [...result.rows, { name: 'System', value: '(left out)' }],
+    });
+    assert.ok(!JSON.stringify(kept).includes('MARKER'));
+  });
+
+  test('keeps every result of a report as it is', () => {
+    for (const [id, result] of Object.entries(REPORT.results)) {
+      assert.deepEqual(
+        checkResultOf(id, structuredClone(result), SCENES),
+        result,
+        id
+      );
+    }
+  });
+
+  test('keeps nothing of a result of no form', () => {
+    for (const [id, result] of [
+      ['cs.unknown', DETAILED['device.browser']],
+      ['__proto__', DETAILED['device.browser']],
+      ['toString', DETAILED['device.browser']],
+      ['device.browser', 'passed'],
+      ['device.browser', null],
+      ['device.browser', [DETAILED['device.browser']]],
+      ['device.browser', { ...DETAILED['device.browser'], status: 'fine' }],
+    ]) {
+      assert.equal(checkResultOf(id, result, SCENES), undefined, id);
     }
   });
 });

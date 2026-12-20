@@ -20,7 +20,6 @@ import {
   errorText,
   firstMatch,
   matches,
-  megabytes,
   settle,
   withTimeout,
   yesNo,
@@ -80,6 +79,8 @@ export async function checkBrowser(): Promise<CheckOutcome> {
   const heapLimit = (
     performance as Performance & { memory?: { jsHeapSizeLimit: number } }
   ).memory?.jsHeapSizeLimit;
+  // Whole megabytes, as recorded and shown: the exact bytes say no more.
+  const heapLimitMB = heapLimit ? Math.round(heapLimit / 1e6) : undefined;
   const rows: Row[] = [
     { name: 'Browser', value: browser },
     { name: 'System', value: system ?? 'unknown' },
@@ -94,7 +95,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     },
     {
       name: 'JS heap limit',
-      value: heapLimit ? megabytes(heapLimit) : 'not reported',
+      value: heapLimitMB ? `${heapLimitMB} MB` : 'not reported',
     },
   ];
 
@@ -116,7 +117,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       embedded: embedded || undefined,
       logicalProcessors: processors,
       deviceMemoryGB: navigatorExtras.deviceMemory,
-      heapLimitBytes: heapLimit,
+      heapLimitMB,
     },
   };
 }

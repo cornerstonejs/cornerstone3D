@@ -50,6 +50,7 @@ if (scenario) {
     cpu: params.get('cpu') === '1',
     texture3d: params.get('textureMode') === '3d',
     returnToList: false,
+    forDeviceCheck: true,
   });
 } else {
   addStyles();

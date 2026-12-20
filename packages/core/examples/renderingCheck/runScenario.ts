@@ -72,7 +72,100 @@ export type RunParams = {
   texture3d: boolean;
   /** Go back to the check page in this tab at the end of the queue. */
   returnToList: boolean;
+  /**
+   * A scene of the device check, in a frame of its page: the result keeps
+   * only what the device check reads (`lessToStore`).
+   */
+  forDeviceCheck?: boolean;
 };
+
+/** The scenes of this page run for the device check (`RunParams`). */
+let forDeviceCheck = false;
+
+/** The flags and limits of Cornerstone's capabilities the device check reads. */
+const CAPABILITY_KEYS = [
+  'webgl',
+  'maxTextureSize',
+  'max3DTextureSize',
+  'softwareRasterizer',
+  'webglBlocked',
+  'webglCanvasCopy',
+  'norm16',
+  'norm16Linear',
+  'unorm16',
+  'unorm16Linear',
+  'float',
+  'floatLinear',
+  'halfFloat',
+  'halfFloatLinear',
+];
+
+/** Bytes to whole megabytes, still in bytes. */
+const toWholeMegabytes = (bytes: unknown) =>
+  typeof bytes === 'number' && Number.isFinite(bytes)
+    ? Math.round(bytes / 1e6) * 1e6
+    : undefined;
+
+/**
+ * What a scene of the device check stores in this browser: no address of the
+ * scene or start time, Cornerstone's choices without the renderer's name or
+ * the GPU's settings, and memory in whole megabytes without the ledger's
+ * parts. The check page keeps its own results whole.
+ */
+function lessToStore(result: ScenarioResult): ScenarioResult {
+  if (!forDeviceCheck) {
+    return result;
+  }
+
+  const {
+    url: _url,
+    startedAt: _startedAt,
+    cornerstone,
+    memory,
+    ...rest
+  } = result;
+  const capabilities = (cornerstone?.capabilities ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const moments = Object.fromEntries(
+    Object.entries(memory ?? {}).map(([moment, value]) => {
+      if (value && typeof value === 'object') {
+        const at = value as Record<string, unknown>;
+
+        return [
+          moment,
+          {
+            gpuLedgerBytes: toWholeMegabytes(at.gpuLedgerBytes),
+            cacheBytes: toWholeMegabytes(at.cacheBytes),
+            jsHeapUsedBytes: toWholeMegabytes(at.jsHeapUsedBytes),
+            jsHeapLimitBytes: toWholeMegabytes(at.jsHeapLimitBytes),
+          },
+        ];
+      }
+
+      return [moment, toWholeMegabytes(value)];
+    })
+  );
+
+  return {
+    ...rest,
+    cornerstone: cornerstone && {
+      version: cornerstone.version,
+      renderBackend: cornerstone.renderBackend,
+      effectiveRenderBackend: cornerstone.effectiveRenderBackend,
+      textureMode: cornerstone.textureMode,
+      renderingEngineMode: cornerstone.renderingEngineMode,
+      capabilities: Object.fromEntries(
+        CAPABILITY_KEYS.filter((key) => key in capabilities).map((key) => [
+          key,
+          capabilities[key],
+        ])
+      ),
+    },
+    memory: moments,
+  };
+}
 
 type LivePane = {
   spec: PaneSpec;
@@ -335,6 +428,8 @@ export async function runScenarioPage(
 ): Promise<void> {
   const { runId, attempt } = params;
 
+  forDeviceCheck = !!params.forDeviceCheck;
+
   setTitleAndDescription(`Rendering check: ${spec.title}`, spec.proves);
 
   const previous = getActive();
@@ -349,7 +444,7 @@ export async function runScenarioPage(
     const stopped = emptyResult(runId, spec.id, spec.title, location.href);
     stopped.status = 'stopped';
     stopped.reason = `The tab stopped during "${previous.stage.slice(attempt.length + 1)}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
-    saveResult(stopped);
+    saveResult(lessToStore(stopped));
     setActive(undefined);
     post({ type: 'result', runId, scenarioId: spec.id });
     await goNext(params, spec, true);
@@ -484,7 +579,7 @@ export async function runScenarioPage(
   document.removeEventListener('visibilitychange', onVisibility);
   clearInterval(heartbeat);
 
-  const stored = await storePictures(result);
+  const stored = lessToStore(await storePictures(result));
 
   if (!saveResult(stored)) {
     // Pictures that stayed in the result (no IndexedDB) can fill the storage.
@@ -1311,7 +1406,7 @@ function addPageMemoryLater(runId: string, scenarioId: string): void {
 
       if (stored) {
         stored.memory = { ...stored.memory, pageBytes: bytes };
-        saveResult(stored);
+        saveResult(lessToStore(stored));
         post({ type: 'result', runId, scenarioId });
       }
     })

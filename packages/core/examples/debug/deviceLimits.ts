@@ -14,6 +14,7 @@ import {
   voxelMemoryOf,
 } from '../renderingCheck/scenarios';
 import { markWords } from './cornerstoneChecks';
+import { sceneMarkOf } from './sceneRecord';
 import { deviceLine, duration } from './markdown';
 import type { Check, CheckOutcome, Row, RunRecord } from './types';
 import { megabytes } from './util';
@@ -28,13 +29,10 @@ export function deviceLimitOutcome(
   record: RunRecord
 ): CheckOutcome {
   const scenario = getScenario(check.id.replace('cs.scenario.', ''));
-  const active = getActive();
-  const mark =
-    scenario &&
-    active?.runId === record.runId &&
-    active.scenarioId === scenario.id
-      ? active
-      : undefined;
+  // The mark only of this run's scene, rebuilt from its known fields.
+  const mark = scenario
+    ? sceneMarkOf(getActive(), record.runId, scenario.id)
+    : undefined;
 
   if (mark) {
     setActive(undefined);

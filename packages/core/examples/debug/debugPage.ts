@@ -27,6 +27,12 @@ import { counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
 import { pageErrors, restorePageErrors, setErrorCheck } from './pageErrors';
 import { picturesDownload, reportOf, submissionPictures } from './report';
+import {
+  SUBMISSION_ID,
+  newRecord,
+  restoredRecord,
+  storedRecord,
+} from './runRecord';
 import { checkDeviceName, DEVICE_NAME_REFUSED } from './shared/deviceName';
 import { FRESH_RUN, reportMarkdown } from './shared/reportFormat';
 import type { DebugReport } from './shared/reportFormat';
@@ -37,7 +43,6 @@ import type {
   CheckResult,
   ListStatus,
   PictureSet,
-  RunOptions,
   RunRecord,
 } from './types';
 import { errorName, errorText, sleep, withTimeout } from './util';
@@ -45,8 +50,6 @@ import { errorName, errorText, sleep, withTimeout } from './util';
 const RUN_KEY = 'cs3dDebug:run';
 /** The submission ID of a run that an older page saved, kept to be shown. */
 const EARLIER_ID_KEY = 'cs3dDebug:earlierSubmission';
-/** A submission ID as the function makes it: the UTC date and six characters. */
-const SUBMISSION_ID = /^\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
 const SCENE_IDS = CHECKS.filter((check) =>
   check.id.startsWith('cs.scenario.')
 ).map((check) => check.id.replace('cs.scenario.', ''));
@@ -100,31 +103,43 @@ function earlierSubmissionId(): string | undefined {
   }
 }
 
+/**
+ * The run this browser keeps, when it is whole and of this revision
+ * (`restoredRecord`): any other, an older page's or one of another form, is
+ * let go before the page shows, resumes, copies or sends anything of it.
+ */
 function loadRecord(): { record?: RunRecord; older: boolean } {
+  let saved: unknown;
+
   try {
-    const saved = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
-
-    if (saved?.kind !== 'cornerstone-debug-run') {
-      return { older: false };
-    }
-
-    if (saved.schema === 2) {
-      return { record: saved, older: false };
-    }
-
-    forgetOlderRun(saved);
-
-    return { older: true };
+    saved = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null');
   } catch {
+    // Not JSON: nothing of it can be read, so nothing of it is kept.
+    clearRecord();
     return { older: false };
   }
+
+  if ((saved as { kind?: unknown })?.kind !== 'cornerstone-debug-run') {
+    return { older: false };
+  }
+
+  const record = restoredRecord(saved);
+
+  if (record) {
+    return { record, older: false };
+  }
+
+  forgetOlderRun(saved as { runId?: unknown; submission?: { id?: unknown } });
+
+  return { older: true };
 }
 
 let storageWorks = true;
 
+/** Keeps what recovery needs of the run (`storedRecord`), nothing more. */
 function saveRecord(record: RunRecord): void {
   try {
-    localStorage.setItem(RUN_KEY, JSON.stringify(record));
+    localStorage.setItem(RUN_KEY, JSON.stringify(storedRecord(record)));
     storageWorks = true;
   } catch {
     storageWorks = false;
@@ -395,21 +410,6 @@ function showResult(view: View, result: CheckResult): void {
     note ? `${result.summary}. ${note}` : result.summary,
     result.ms
   );
-}
-
-/** The options of a new run from the page. */
-function newRecord(options: RunOptions): RunRecord {
-  return {
-    kind: 'cornerstone-debug-run',
-    schema: 2,
-    runId: newRunId(),
-    startedAt: new Date().toISOString(),
-    options,
-    results: {},
-    spentMs: 0,
-    reloads: 0,
-    interrupted: [],
-  };
 }
 
 /** Waits while the page is hidden: a hidden page is slowed or paused. */
@@ -1010,7 +1010,7 @@ export async function runDebugPage(): Promise<void> {
   const begin = async (fresh: boolean, inTap: boolean) => {
     if (fresh || !record) {
       forget();
-      record = newRecord({
+      record = newRecord(newRunId(), {
         heavy: heavy.checked,
         phone,
         cpu,
@@ -1022,6 +1022,8 @@ export async function runDebugPage(): Promise<void> {
     }
 
     setScenarioRunId(record.runId);
+    // The run's own mode, not the address's: a reload goes on as it began.
+    setCpuAsked(!!record.options.cpu);
     heavy.checked = record.options.heavy;
     heavy.disabled = true;
     // The run needs the room on a phone: the list and what is drawn.
@@ -1143,11 +1145,7 @@ export async function runDebugPage(): Promise<void> {
     deviceName.readOnly = false;
 
     if (outcome.ok) {
-      run.submission = {
-        id: outcome.id,
-        sentAt: new Date().toISOString(),
-        pictures: outcome.pictures,
-      };
+      run.submission = { id: outcome.id, pictures: outcome.pictures };
       saveRecord(run);
       copyIdNote.textContent = '';
       deviceName.value = '';
@@ -1303,6 +1301,7 @@ export async function runDebugPage(): Promise<void> {
   }
 
   if (record?.finishedAt && params.get('auto') !== '1') {
+    setCpuAsked(!!record.options.cpu);
     heavy.checked = record.options.heavy;
     showReport(record, view);
     intro.hidden = true;

@@ -105,10 +105,19 @@ export type RunOptions = {
 
 export type RunRecord = {
   kind: 'cornerstone-debug-run';
-  /** 2: errors are codes, and the record holds no user agent. */
-  schema: 2;
+  /**
+   * 3: the tested versions and the day are kept, and each check's result
+   * only as the report takes it (`runRecord.ts`).
+   */
+  schema: 3;
   runId: string;
   startedAt: string;
+  /** The UTC day the run started, which its downloads give. */
+  day: string;
+  /** The version of Cornerstone3D that ran the checks. */
+  cornerstone: string;
+  /** The version of the rendering check's scenes that ran. */
+  checkVersion: number;
   options: RunOptions;
   results: Record<string, CheckResult>;
   /** The check that runs now, written before it starts. */
@@ -129,7 +138,7 @@ export type RunRecord = {
   frameRate?: { start?: FrameBand; end?: FrameBand };
   finishedAt?: string;
   /** The run as sent to the Cornerstone team: one submission a run. */
-  submission?: { id: string; sentAt: string; pictures: PictureSet };
+  submission?: { id: string; pictures: PictureSet };
 };
 
 /**

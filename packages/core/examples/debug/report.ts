@@ -13,17 +13,16 @@
  * None holds the run's ID, the page's address, a clock time or the text of
  * an error.
  */
-import { version } from '@cornerstonejs/core';
 import type { DeviceSummary } from '../renderingCheck/deviceInfo';
 import { loadResult } from '../renderingCheck/protocol';
 import type { NotRun, Report } from '../renderingCheck/report';
+import type { ScenarioResult } from '../renderingCheck/types';
 import { pictureFiles, reportZip } from '../renderingCheck/report';
 import {
   ALL_SCENARIOS,
   CHECK_VERSION,
   SERIES,
 } from '../renderingCheck/scenarios';
-import type { ScenarioResult } from '../renderingCheck/types';
 import { FIXED_ZIP_DATE, writeZip } from '../renderingCheck/zip';
 import {
   PAGE_LABEL,
@@ -35,6 +34,7 @@ import {
   sceneCatalogOf,
 } from './shared/reportFormat';
 import type { DebugReport, ReportResult } from './shared/reportFormat';
+import { sceneRecordOf } from './sceneRecord';
 import type { RunRecord } from './types';
 
 /** The scenes of the rendering check, which the report's words name. */
@@ -84,7 +84,8 @@ export function reportOf(record: RunRecord, saveFailed = false): DebugReport {
     {
       kind: REPORT_KIND,
       version: REPORT_VERSION,
-      cornerstone: version,
+      // The version that ran the checks, which a later page keeps.
+      cornerstone: record.cornerstone,
       options: {
         heavy: record.options.heavy,
         phone: record.options.phone,
@@ -155,113 +156,42 @@ function deviceOf(report: DebugReport): DeviceSummary {
   };
 }
 
-/** A byte count to whole megabytes, still in bytes. */
-const toMegabyte = (bytes: unknown) =>
-  typeof bytes === 'number' ? Math.round(bytes / 1e6) * 1e6 : undefined;
-
-/** Memory to whole megabytes, without the ledger's parts. */
-function memoryOf(memory: ScenarioResult['memory']) {
-  const rounded: Record<string, unknown> = {};
-
-  for (const [moment, value] of Object.entries(memory ?? {})) {
-    if (typeof value === 'number') {
-      rounded[moment] = toMegabyte(value);
-    } else if (value && typeof value === 'object') {
-      const { gpuLedgerBytes, cacheBytes, jsHeapUsedBytes, jsHeapLimitBytes } =
-        value as Record<string, unknown>;
-
-      rounded[moment] = {
-        gpuLedgerBytes: toMegabyte(gpuLedgerBytes),
-        cacheBytes: toMegabyte(cacheBytes),
-        jsHeapUsedBytes: toMegabyte(jsHeapUsedBytes),
-        jsHeapLimitBytes: toMegabyte(jsHeapLimitBytes),
-      };
-    }
-  }
-
-  return rounded;
-}
-
-/** What the summary reads of Cornerstone's choices, without the GPU's names. */
-function cornerstoneOf(facts: ScenarioResult['cornerstone']) {
-  if (!facts) {
-    return undefined;
-  }
-
-  const {
-    version: library,
-    renderBackend,
-    effectiveRenderBackend,
-    textureMode,
-    renderingEngineMode,
-    capabilities,
-  } = facts as Record<string, unknown>;
-
-  return {
-    version: library,
-    renderBackend,
-    effectiveRenderBackend,
-    textureMode,
-    renderingEngineMode,
-    // Its flags and limits; the renderer's name is not repeated.
-    capabilities: Object.fromEntries(
-      Object.entries((capabilities as Record<string, unknown>) ?? {}).filter(
-        ([, value]) => typeof value === 'boolean' || typeof value === 'number'
-      )
-    ),
-  };
-}
-
 /**
- * A scene's result as the download holds it: no address of the scene, run
- * ID, start time, GPU objects, byte counts or answer.
+ * The rendering check's report of some scenes of a run: the version and day
+ * the run tested, and each scene's result rebuilt from the properties the
+ * device check keeps (`sceneRecordOf`). Only the day of the save is today's.
  */
-function sceneOf(result: ScenarioResult): ScenarioResult {
-  const {
-    url: _url,
-    startedAt: _startedAt,
-    answer: _answer,
-    runId: _runId,
-    cornerstone,
-    memory,
-    ...rest
-  } = result;
-
-  return {
-    ...rest,
-    runId: RUN_LABEL,
-    cornerstone: cornerstoneOf(cornerstone),
-    memory: memoryOf(memory),
-  };
-}
-
-/** The rendering check's report of some scenes of a run. */
 function scenesReport(
   record: RunRecord,
   report: DebugReport,
   scenes: string[]
 ): Report {
   // The comparison of reports reads a day; a day in UTC says no time zone.
-  const day = new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
 
   return {
     kind: 'cornerstone-rendering-check',
     schema: 2,
     checkVersion: CHECK_VERSION,
-    cornerstoneVersion: version,
+    cornerstoneVersion: record.cornerstone,
     runId: RUN_LABEL,
-    createdAt: day,
-    savedAt: day,
+    createdAt: record.day,
+    savedAt: today,
     page: PAGE_LABEL,
     options: { cpu: report.options.cpu, auto: true },
     device: deviceOf(report),
     scenarios: ALL_SCENARIOS.filter(({ id }) => scenes.includes(id)).map(
-      ({ id, title }): ScenarioResult | NotRun => {
-        const result = loadResult(record.runId, id);
+      (spec): ScenarioResult | NotRun => {
+        const result = sceneRecordOf(
+          loadResult(record.runId, spec.id),
+          record.runId,
+          spec,
+          SCENES
+        );
 
         return result
-          ? sceneOf(result)
-          : { scenarioId: id, title, status: 'not run' };
+          ? { ...result, runId: RUN_LABEL }
+          : { scenarioId: spec.id, title: spec.title, status: 'not run' };
       }
     ),
   };

@@ -1806,14 +1806,9 @@ oneOf('PRESET', [
   'high-texture-4096',
 ]);
 rule(
-  'GPU_SETTING',
-  'id {PRESET}',
-  'maxTextureEdge {UINT}',
-  'textureMemoryBytes {UINT}',
-  'speed {NUM}',
-  'internal {TF}'
+  'GPU_SETTINGS',
+  'id {PRESET}, maxTextureEdge {UINT}, textureMemory {WHOLE_MB}, speed {NUM}'
 );
-listOf('GPU_SETTINGS', 'GPU_SETTING', ', ', 8);
 oneOf('LIMIT_SOURCE', ['hardConfig', 'hardUser', 'user', 'config', 'start']);
 oneOf('CS_FORMAT', [
   'norm16 (R16_SNORM)',
@@ -2120,7 +2115,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       ['Embedded browser', ['yes']],
       ['Logical processors reported', ['{PROCESSORS}']],
       ['Device memory', ['{MEMORY_GB} GB (browser rounded)', 'not reported']],
-      ['JS heap limit', ['{MB}', 'not reported']],
+      ['JS heap limit', ['{WHOLE_MB}', 'not reported']],
     ],
   },
   'device.screen': {
@@ -2902,7 +2897,7 @@ const FACTS: Record<string, Record<string, FactRule>> = Object.assign(
       model: { words: 'MODEL', max: 40 },
       logicalProcessors: { words: 'PROCESSORS', max: 30 },
       deviceMemoryGB: { oneOf: MEMORY_GB },
-      heapLimitBytes: { integer: [1, 1e13] },
+      heapLimitMB: { integer: [1, 10_000_000] },
       embedded: 'boolean',
     },
     'device.screen': {
@@ -3532,6 +3527,95 @@ const LATER_WAKE_LOCK = new RegExp(
 );
 const VERSION_WORDS = new RegExp(`^(?:${RULES.VERSION})$`);
 
+/** True for a version of Cornerstone3D as a report gives it. */
+export const isVersionWords = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length <= LIMITS.version &&
+  VERSION_WORDS.test(value);
+
+/** True for what a check says of an error: a name or a check's own words. */
+export const isErrorWords = (value: unknown): value is string =>
+  (ERROR_NAMES as readonly unknown[]).includes(value) ||
+  isCheckErrorWords(value);
+
+/**
+ * True when a check may write this text as the value of a row of this
+ * label: the words a page keeps of a stored result, as a scene's reason.
+ */
+export function acceptsRow(
+  checkId: string,
+  label: string,
+  text: string,
+  scenes: SceneCatalog
+): boolean {
+  const matchers = Object.hasOwn(matchersOf(scenes), checkId)
+    ? matchersOf(scenes)[checkId]
+    : undefined;
+  const values = matchers && rowMatcher(label, matchers);
+
+  return (
+    !!values &&
+    text.length <= LIMITS.rowValue &&
+    text !== LEFT_OUT &&
+    !CONTROL.test(text) &&
+    values.test(text)
+  );
+}
+
+/**
+ * The result of one check as a report holds it: only the words and facts
+ * the report takes, times in whole ms. What the page keeps of a check in
+ * this browser after its verdict, so a reload goes on from it; undefined
+ * for a result of no form the check has.
+ */
+export function checkResultOf(
+  checkId: string,
+  result: unknown,
+  scenes: SceneCatalog
+): ReportResult | undefined {
+  const matchers = Object.hasOwn(matchersOf(scenes), checkId)
+    ? matchersOf(scenes)[checkId]
+    : undefined;
+
+  if (!matchers || !isObject(result)) {
+    return undefined;
+  }
+
+  const kept = Object.hasOwn(FACTS, checkId) ? Object.keys(FACTS[checkId]) : [];
+  const facts = isObject(result.facts)
+    ? Object.fromEntries(
+        Object.entries(result.facts).filter(
+          ([key, value]) =>
+            kept.includes(key) && value !== undefined && value !== null
+        )
+      )
+    : {};
+  const { id: _id, pageNote: _note, ...rest } = result;
+
+  try {
+    return cleanResult(
+      {
+        ...rest,
+        ms: typeof rest.ms === 'number' ? Math.round(rest.ms) : rest.ms,
+        ...(Object.keys(facts).length ? { facts } : { facts: undefined }),
+      },
+      matchers,
+      'repair'
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * True for the browser's answer to keeping the screen on as the page keeps
+ * it: of the first page load, or of a load after a reload (`later`).
+ */
+export const isWakeLockAnswer = (value: unknown, later = false) =>
+  typeof value === 'string' &&
+  value.length <= LIMITS.wakeLockAnswer &&
+  (later ? LATER_WAKE_LOCK : FIRST_WAKE_LOCK).test(value);
+
 const REPORT_KEYS = [
   'kind',
   'version',
@@ -4096,9 +4180,7 @@ function hostRows(report: DebugReport): Array<[string, string]> {
           ? `logical processors reported ${browser.logicalProcessors}`
           : '',
         browser.deviceMemoryGB ? `${browser.deviceMemoryGB} GB memory` : '',
-        browser.heapLimitBytes
-          ? `JS heap limit ${megabytes(browser.heapLimitBytes as number)}`
-          : ''
+        browser.heapLimitMB ? `JS heap limit ${browser.heapLimitMB} MB` : ''
       ),
     ],
     ['System', String(browser.system ?? '')],

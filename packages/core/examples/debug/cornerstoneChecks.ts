@@ -46,6 +46,8 @@ import type { PictureCheck } from '../renderingCheck/types';
 import { scenarioUrl } from '../renderingCheck/urls';
 import { liveContextsSince } from './contextSpy';
 import { setReportingFrame } from './pageErrors';
+import { SCENES } from './report';
+import { sceneMarkOf, sceneRecordOf } from './sceneRecord';
 import {
   SYNTHETIC,
   registerSyntheticSeries,
@@ -583,11 +585,17 @@ export async function checkCornerstoneInit(
     },
     { name: 'WebGL crash block', value: String(blocked) },
     {
+      // The named decisions, the texture memory in whole MB: the exact
+      // configured budget is a setting, not a measure of this device.
       name: 'GPU settings',
-      value: Object.entries(settings ?? {})
-        .filter(([, value]) => typeof value !== 'object')
-        .map(([key, value]) => `${key} ${value}`)
-        .join(', '),
+      value: settings
+        ? [
+            `id ${String(settings.id)}`,
+            `maxTextureEdge ${Number(settings.maxTextureEdge)}`,
+            `textureMemory ${Math.round(Number(settings.textureMemoryBytes) / 1e6)} MB`,
+            `speed ${Number(settings.speed)}`,
+          ].join(', ')
+        : '',
     },
   ];
 
@@ -1504,15 +1512,19 @@ export function scenarioCheck(scenarioId: string) {
     setReportingFrame(frame);
 
     const started = performance.now();
-    let result = loadResult(runId, scenario.id);
+    // The stored result rebuilt from what the check keeps of it, and only
+    // the result of this run's scene: anything else of it is not read.
+    const read = () =>
+      sceneRecordOf(loadResult(runId, scenario.id), runId, scenario, SCENES);
+    let result = read();
 
     while (!result && context.timeLeft() > 1000) {
       await sleep(500);
-      result = loadResult(runId, scenario.id);
+      result = read();
 
-      const active = getActive();
+      const active = sceneMarkOf(getActive(), runId, scenario.id);
 
-      if (active?.scenarioId === scenario.id && active.runId === runId) {
+      if (active) {
         context.progress(markWords(active));
       }
     }
