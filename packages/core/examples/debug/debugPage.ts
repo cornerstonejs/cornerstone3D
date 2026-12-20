@@ -538,8 +538,12 @@ function reportOrNothing(record: RunRecord): DebugReport | undefined {
 function showReport(record: RunRecord, view: View): boolean {
   const report = reportOrNothing(record);
 
-  // A run the browser could not keep is gone once the page reloads.
-  view.storageFull.hidden = saveState() !== 'refused';
+  // A run the browser could not keep, as its storage is full or it keeps
+  // none, is gone once the page reloads: the report says so too.
+  const saved = saveState();
+
+  view.storageFull.textContent = SAVE_NOTES[saved];
+  view.storageFull.hidden = saved === 'kept';
 
   if (!report) {
     view.report.value = '';
@@ -1258,15 +1262,26 @@ export async function runDebugPage(): Promise<void> {
   start.disabled = false;
   showEarlierIds();
 
-  // A saved run this page does not show or go on with was let go: one of an
-  // earlier version, or one that is not whole.
+  // A saved run this page does not show or go on with: one of an earlier
+  // version, cleared or kept only as its submission ID's one copy, or one
+  // of this version that is not whole.
   const olderNote = element(
     'p',
     { className: 'dbg-resume', id: 'dbg-older-run' },
-    'The saved run could not be restored, so it was cleared. Run the check again to see a report.'
+    [
+      settled.older &&
+        'The run saved by an earlier version of this page was cleared.',
+      settled.olderKept &&
+        'A run saved by an earlier version of this page cannot be shown; its submission ID is listed here.',
+      settled.damaged &&
+        'The saved run could not be restored, so it was cleared.',
+      'Run the check again to see a report.',
+    ]
+      .filter(Boolean)
+      .join(' ')
   );
 
-  if (settled.older) {
+  if (settled.older || settled.olderKept || settled.damaged) {
     intro.prepend(olderNote);
   } else if (settled.tabRunGone) {
     // Said before the page shows another run, or none.

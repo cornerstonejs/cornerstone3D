@@ -193,6 +193,9 @@ function lockManager(): LockManager | undefined {
   }
 }
 
+/** Lets go of the page's lock while this page holds it; else undefined. */
+let letPageGo: (() => void) | undefined;
+
 /**
  * Holds the page's lock for as long as this page is open, asking again
  * every 250 ms for up to `waitMs`: a reload of this tab lets the lock of
@@ -217,8 +220,13 @@ async function holdPage(
           .request(PAGE_LOCK, { ifAvailable: true }, (lock) => {
             resolve(lock ? 'held' : 'busy');
 
-            // Never let go: the browser does when the page goes.
-            return lock ? new Promise(() => {}) : undefined;
+            // Held until the page goes, when the browser lets it go, or
+            // until the page gives way to a page of an earlier version.
+            return lock
+              ? new Promise<void>((release) => {
+                  letPageGo = release;
+                })
+              : undefined;
           })
           .catch(() => resolve('unsettled'));
       } catch {
@@ -371,15 +379,18 @@ function keepListedIds(): void {
  * only then the record goes. While the full storage refuses the ID, a
  * record of an earlier version stays as the ID's one copy, which the page
  * shows; a record of this page's own key goes, as its ID got a key of its
- * own when its run was sent. True when it was a record of the page: the
- * page says it was cleared.
+ * own when its run was sent. `cleared` when a record of the page went,
+ * `kept` when it stays as its ID's one copy, and undefined when the key
+ * held no record of the page: the page says which.
  */
-async function letRecordGo(key: string): Promise<boolean> {
+async function letRecordGo(
+  key: string
+): Promise<'cleared' | 'kept' | undefined> {
   const saved = parsed(getItem(key));
 
   if (!isObject(saved) || saved.kind !== 'cornerstone-debug-run') {
     // Not a record of this page: nothing of it is read.
-    return false;
+    return undefined;
   }
 
   if (
@@ -394,9 +405,10 @@ async function letRecordGo(key: string): Promise<boolean> {
 
   if (id === undefined || keepEarlierId(id) || key === RUN_KEY) {
     removeItem(key);
+    return 'cleared';
   }
 
-  return true;
+  return 'kept';
 }
 
 /** What a page opens with: whether it acts, and the run it holds. */
@@ -405,7 +417,8 @@ export type Opened = {
    * `acts`: this page holds the page's lock and keeps the run. `elsewhere`:
    * another tab acts, or a page of an earlier version runs or shows a run,
    * and this page reads and writes nothing. `unkept`: the browser has no
-   * locks, so this page keeps no run and reads none.
+   * locks, or blocks this site's storage, so this page keeps no run and
+   * reads none.
    */
   mode: 'acts' | 'elsewhere' | 'unkept';
   /**
@@ -413,11 +426,34 @@ export type Opened = {
    * finish, and shows it when it did.
    */
   record?: RunRecord;
-  /** A record this page does not show or go on with was let go. */
+  /** A run saved by an earlier version of the page was cleared. */
   older: boolean;
+  /**
+   * A run saved by an earlier version stays, as the one copy of its
+   * submission ID, which the page lists: its report is not shown.
+   */
+  olderKept: boolean;
+  /** The run this page's own key held could not be restored: it went. */
+  damaged: boolean;
   /** The run this tab named before is kept no more. */
   tabRunGone: boolean;
 };
+
+/**
+ * Whether this site's storage can be read at all: some browsers block it
+ * (the `localStorage` getter throws), while their Web Locks work.
+ */
+function storageReadable(): boolean {
+  try {
+    const storage = storageOf('local');
+
+    storage?.getItem(PAGE_LOCK);
+
+    return !!storage;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether this page acts, and the run it opens with, settled before the
@@ -429,7 +465,13 @@ export type Opened = {
  * the run the browser keeps, when it can restore it. Never throws.
  */
 export async function openRun(): Promise<Opened> {
-  const opened: Opened = { mode: 'acts', older: false, tabRunGone: false };
+  const opened: Opened = {
+    mode: 'acts',
+    older: false,
+    olderKept: false,
+    damaged: false,
+    tabRunGone: false,
+  };
   const page = await holdPage(RELOAD_WAIT_MS);
 
   if (page === 'unsettled') {
@@ -441,8 +483,27 @@ export async function openRun(): Promise<Opened> {
     return opened;
   }
 
-  if (page === 'busy' || (await earlierPageOpen())) {
+  if (page === 'busy') {
     opened.mode = 'elsewhere';
+    return opened;
+  }
+
+  if (await earlierPageOpen()) {
+    // A page of an earlier version takes no page lock: this page lets its
+    // own go, or it would keep every page out, that page too once it is
+    // reloaded with this version.
+    letPageGo?.();
+    letPageGo = undefined;
+    opened.mode = 'elsewhere';
+    return opened;
+  }
+
+  if (!storageReadable()) {
+    // The browser blocks this site's storage: the page acts, as it holds
+    // the page's lock, but keeps no run, as without locks, and says so
+    // instead of calling the storage full.
+    keeps = false;
+    opened.mode = 'unkept';
     return opened;
   }
 
@@ -450,7 +511,10 @@ export async function openRun(): Promise<Opened> {
     keepListedIds();
 
     for (const key of oldRecordKeys()) {
-      opened.older = (await letRecordGo(key)) || opened.older;
+      const outcome = await letRecordGo(key);
+
+      opened.older = opened.older || outcome === 'cleared';
+      opened.olderKept = opened.olderKept || outcome === 'kept';
     }
 
     const record = restoredRecord(parsed(getItem(RUN_KEY)));
@@ -459,7 +523,7 @@ export async function openRun(): Promise<Opened> {
       opened.record = record;
       kept = record.runId;
     } else {
-      opened.older = (await letRecordGo(RUN_KEY)) || opened.older;
+      opened.damaged = (await letRecordGo(RUN_KEY)) !== undefined;
     }
 
     const named = tabRun();
