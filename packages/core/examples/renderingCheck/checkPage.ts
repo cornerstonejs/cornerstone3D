@@ -335,6 +335,8 @@ export async function runCheckPage(): Promise<void> {
   /** What the list says of its runs: a live test, or a full storage. */
   const LIVE_NOTE =
     'A test of this run is running or waiting for your answer in the test tab. Run and Start again work again once it ends.';
+  const QUIET_NOTE =
+    'A test of this run stopped answering in its tab, which this browser may only have paused. Start again works once it ends, or once that test is run again.';
   const STORAGE_FULL =
     'This browser’s storage for this site is full, so the test cannot start. Clear this site’s data to fix it.';
   const RESULT_NOT_KEPT =
@@ -424,11 +426,34 @@ export async function runCheckPage(): Promise<void> {
   }
 
   /**
+   * Whether the tab of a test in front stopped answering: without locks, the
+   * one sign that the tab is gone, as the browser pauses no tab in front.
+   */
+  const silent = (mark: ActiveScenario) =>
+    mark.visible === true &&
+    typeof mark.heartbeatAt === 'number' &&
+    Date.now() - mark.heartbeatAt >= SILENT_LIMIT_MS;
+  // The marks (by stage) of tests whose stop the browser refused to store.
+  const unkept = new Set<string>();
+  /**
+   * Whether a test ran from this mark that this page has not settled yet:
+   * without locks one that went quiet may only be paused, so Start again
+   * waits for it to end or to be settled.
+   */
+  const unsettled = (mark: ActiveScenario) =>
+    !isOpening(mark) &&
+    !isUnsaved(mark) &&
+    !silent(mark) &&
+    !unkept.has(mark.stage);
+
+  /**
    * Lets the current run go, with its results, marks and pictures, holding
    * its turn so that no test of it starts meanwhile, and not when the
    * device check names a run of the same ID. False, and nothing goes, while
    * a test of it may be live: its marks are read again in the turn, as a
-   * list may have opened one since.
+   * list may have opened one since. Without locks a test that went silent
+   * may only be paused, so every test that ran must have ended or been
+   * settled first.
    */
   async function letCurrentRunGo(): Promise<boolean> {
     const gone = loadRun();
@@ -446,8 +471,11 @@ export async function runCheckPage(): Promise<void> {
       return false;
     }
 
-    const letGo = async () => {
-      if (marksOf(gone.runId).some(({ mark }) => mayRun(mark))) {
+    const letGo = async (locked: boolean) => {
+      const live = ({ mark }: { mark: ActiveScenario }) =>
+        mayRun(mark) || (!locked && unsettled(mark));
+
+      if (marksOf(gone.runId).some(live)) {
         return;
       }
 
@@ -464,9 +492,8 @@ export async function runCheckPage(): Promise<void> {
       }
     };
 
-    // Without locks: no mark of the run was written in the last seconds.
-    if ((await whenIdle(gone.runId, letGo)) === 'unsettled') {
-      await letGo();
+    if ((await whenIdle(gone.runId, () => letGo(true))) === 'unsettled') {
+      await letGo(false);
     }
 
     return went;
@@ -557,8 +584,6 @@ export async function runCheckPage(): Promise<void> {
 
   // The settling under way, which a second call waits for.
   let noting: Promise<void> | undefined;
-  // The marks (by stage) of tests whose stop the browser refused to store.
-  const unkept = new Set<string>();
 
   /**
    * Settles each test whose tab is gone, its marks read again then. With
@@ -568,16 +593,13 @@ export async function runCheckPage(): Promise<void> {
    * tab stopped answering while it was in front. A test that stored no
    * result is stored as stopped, unless a later attempt of its scene stored
    * one, and its mark goes; so does the mark of a test that was opened and
-   * did not start within its minute. The mark of a test whose result or
-   * stop the browser refused stays, the list says so, and a stop is stored
-   * once there is room; until a later attempt of its scene stores a result.
+   * did not start within its minute, and of a test that a later attempt of
+   * its scene replaced. The mark of a test whose result or stop the browser
+   * refused stays, the list says so, and a stop is stored once there is
+   * room; until a later attempt of its scene stores a result.
    */
   function noteSilentTabs(): Promise<void> {
     const runId = run?.runId;
-    const silent = (mark: ActiveScenario) =>
-      mark.visible === true &&
-      typeof mark.heartbeatAt === 'number' &&
-      Date.now() - mark.heartbeatAt >= SILENT_LIMIT_MS;
     // A mark this page may settle: not of a test opened that may still
     // start, nor of one whose result was refused while no later one came,
     // or that its tab wrote in the last seconds.
@@ -599,15 +621,18 @@ export async function runCheckPage(): Promise<void> {
     const note = (gone: (mark: ActiveScenario) => boolean) => {
       for (const { attempt, mark } of marksOf(runId)) {
         const open = unanswered(mark, loadResult(runId, mark.scenarioId));
+        const running = !isOpening(mark) && !isUnsaved(mark);
 
+        // A test that ran is settled once its tab is gone, or once a later
+        // attempt of its scene stored a result and its tab went quiet.
         if (
           !settles(mark) ||
-          (!isOpening(mark) && !isUnsaved(mark) && !gone(mark))
+          (running && !gone(mark) && (open || isFresh(mark)))
         ) {
           continue;
         }
 
-        if (!isOpening(mark) && !isUnsaved(mark) && open) {
+        if (running && open) {
           const scenario = SCENARIOS.find(({ id }) => id === mark.scenarioId);
           const stopped = emptyResult(
             runId,
@@ -661,12 +686,19 @@ export async function runCheckPage(): Promise<void> {
         }
 
         live = now;
-        [...runButtons, newRunButton].forEach(
-          (button) => (button.disabled = live)
-        );
 
-        if (live || testsNote.textContent === LIVE_NOTE) {
-          testsNote.textContent = live ? LIVE_NOTE : '';
+        // Start again waits too for a test that went quiet and that this
+        // list could not settle: a browser without locks may only have
+        // paused its tab.
+        const waits =
+          !!runId && marksOf(runId).some(({ mark }) => unsettled(mark));
+        const said = live ? LIVE_NOTE : waits ? QUIET_NOTE : '';
+
+        runButtons.forEach((button) => (button.disabled = live));
+        newRunButton.disabled = live || waits;
+
+        if (said || [LIVE_NOTE, QUIET_NOTE].includes(testsNote.textContent)) {
+          testsNote.textContent = said;
         }
       });
 

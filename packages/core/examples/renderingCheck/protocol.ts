@@ -375,8 +375,7 @@ export function markUnsaved(
 }
 
 /** Whether the test of a mark may run now: opened, or marked in the last seconds. */
-export const mayRun = (mark: ActiveScenario) =>
-  opensNow(mark) || (!isUnsaved(mark) && isFresh(mark));
+export const mayRun = (mark: ActiveScenario) => opensNow(mark) || isFresh(mark);
 
 /**
  * Marks an attempt of a scene as opened, before the page opens its tab: the

@@ -40,7 +40,7 @@ import {
 import type { ErrorKind } from '../debug/shared/reportFormat';
 import type { PaneReference, ReferenceLayer } from './pictureCheck';
 import { checkPicture } from './pictureCheck';
-import { storePictures } from './pictures';
+import { deletePictures, storePictures } from './pictures';
 import { checkSegPlaces, loadDicomSeg } from './segCheck';
 import {
   DEVICE_CHECK_SCENE_REVISION,
@@ -528,42 +528,12 @@ export async function runScenarioPage(
   const endTurn = turn ?? (() => {});
   // A test of a check page's run, which the list opened.
   const listRun = !params.forDeviceCheck && /^[\da-f]{12}$/.test(runId);
-
-  // It runs only while that run is the page's current one: one that was
-  // started again stores nothing more.
-  if (listRun && loadRun()?.runId !== runId) {
-    say(
-      'This test’s run was started again on the check page, so it does not run. Close this tab, or run it from the check page.'
-    );
-    endTurn();
-    return;
-  }
-
-  waiting?.remove();
-
   // This attempt's own mark: the list's, written when it opened the test,
   // or the test's own, of a start of before.
   let own = getMark(runId, attempt);
   // This tab took the attempt up before: the tab was reloaded, or the
   // browser restored or copied it.
   const mine = tabAttempt() === attempt;
-
-  // A test of the list runs once, when the list opened it: one this tab
-  // never took up runs or ran in another tab, or is of an address opened
-  // again later.
-  if (
-    listRun &&
-    !(own && opensNow(own)) &&
-    (!mine || (own && isOpening(own)))
-  ) {
-    say(
-      own && !isOpening(own)
-        ? 'This test runs, or ran, in another tab of this browser, so it does not run here. Run it from the check page.'
-        : 'The check page did not open this test just now, so it does not run. Run it from the check page.'
-    );
-    endTurn();
-    return;
-  }
 
   // Without locks, a copy of this tab (the same address) is told from a
   // reload by the mark: a live test still writes it every second.
@@ -583,6 +553,35 @@ export async function runScenarioPage(
       say('This test is running in another tab of this browser.');
       return;
     }
+  }
+
+  // It runs only while that run is the page's current one, read after the
+  // last wait: one that was started again stores nothing more.
+  if (listRun && loadRun()?.runId !== runId) {
+    say(
+      'This test’s run was started again on the check page, so it does not run. Close this tab, or run it from the check page.'
+    );
+    endTurn();
+    return;
+  }
+
+  waiting?.remove();
+
+  // A test of the list runs once, when the list opened it: one this tab
+  // never took up runs or ran in another tab, or is of an address opened
+  // again later.
+  if (
+    listRun &&
+    !(own && opensNow(own)) &&
+    (!mine || (own && isOpening(own)))
+  ) {
+    say(
+      own && !isOpening(own)
+        ? 'This test runs, or ran, in another tab of this browser, so it does not run here. Run it from the check page.'
+        : 'The check page did not open this test just now, so it does not run. Reload the check page, and run it from there.'
+    );
+    endTurn();
+    return;
   }
 
   const stoppedAt = stoppedStage(own, runId, spec.id, attempt);
@@ -641,8 +640,15 @@ export async function runScenarioPage(
   // A scene of the device check keeps its memory in whole megabytes here too.
   const bytes = (value: number) =>
     forDeviceCheck ? toWholeMegabytes(value) : value;
-  const mark = () =>
-    marking &&
+  // This attempt is still this tab's to write: its run is the list's current
+  // one, and its mark the one this tab wrote. A list that started the run
+  // again, or settled the test while this tab did not answer, took it away,
+  // and this tab writes nothing more of it.
+  const ours = () =>
+    !listRun ||
+    (loadRun()?.runId === runId &&
+      getMark(runId, attempt)?.startedAt === startedAt);
+  const write = () =>
     setActive({
       runId,
       scenarioId: spec.id,
@@ -654,11 +660,12 @@ export async function runScenarioPage(
       cacheBytes: bytes(cache.getCacheSize()),
       gpuLedgerBytes: bytes(getGpuMemoryTotal()),
     });
+  const mark = () => marking && ours() && write();
 
   // The first mark takes up the list's. A test whose mark the browser
   // refuses does not run, as no list could tell that it runs: the list's
   // mark goes, and the tab says why.
-  if (!mark() && listRun) {
+  if (!write() && listRun) {
     removeMark(runId, attempt);
     say(
       'This browser’s storage for this site is full, so the test cannot start. Clear this site’s data to fix it.'
@@ -793,7 +800,33 @@ export async function runScenarioPage(
     stopMarking();
   }
 
-  const stored = lessToStore(await storePictures(result));
+  // A test that is this tab's no more stores no pictures and no result:
+  // read before the pictures and again before the result, as the pictures
+  // take a while. Pictures stored for a run that went meanwhile go again.
+  const lost = async () => {
+    stopMarking();
+
+    if (loadRun()?.runId !== runId) {
+      await deletePictures(runId);
+    }
+
+    showEnd(params, notOurs(runId));
+    endTurn();
+  };
+
+  if (!ours()) {
+    await lost();
+    return;
+  }
+
+  const pictured = await storePictures(result);
+
+  if (!ours()) {
+    await lost();
+    return;
+  }
+
+  const stored = lessToStore(pictured);
   // Only this attempt's own: where the browser has no locks to take turns,
   // a later attempt of the scene may have stored its result first.
   const later =
@@ -826,9 +859,16 @@ export async function runScenarioPage(
     releaseScene(layout);
   }
 
+  // A test that is this tab's no more goes on with nothing of its run.
   const leave = async () => {
     stopMarking();
-    await leaveTest(params, spec, false, endTurn, kept);
+
+    if (ours()) {
+      await leaveTest(params, spec, false, endTurn, kept);
+    } else {
+      showEnd(params, notOurs(runId));
+      endTurn();
+    }
   };
   const notKept = kept ? undefined : RESULT_NOT_KEPT;
 
@@ -840,11 +880,15 @@ export async function runScenarioPage(
     return;
   }
 
-  addPageMemoryLater(runId, spec.id, result.startedAt);
+  addPageMemoryLater(runId, spec.id, result.startedAt, ours);
   showAnswerPanel(layout.panel, result, notKept, async (answer) => {
     // Into this attempt's result only, not a later attempt's. An answer the
     // browser refuses is said, and the tab stays until the person skips.
     if (answer && kept) {
+      if (!ours()) {
+        return notOurs(runId);
+      }
+
       if (!saveAnswer(runId, spec.id, answer, result.startedAt)) {
         return ANSWER_NOT_KEPT;
       }
@@ -855,6 +899,16 @@ export async function runScenarioPage(
     await leave();
   });
 }
+
+/**
+ * What a test says that is its tab's no more: its run was started again on
+ * the check page, or the check page took it for stopped while its tab did
+ * not answer.
+ */
+const notOurs = (runId: string) =>
+  loadRun()?.runId === runId
+    ? 'The check page took this test for stopped while this tab did not answer, so its result is not kept. Run it again from the check page.'
+    : 'This test’s run was started again on the check page, so its result is not kept. Run it from the check page.';
 
 /** What a test says when the browser refused to store what it measured. */
 const RESULT_NOT_KEPT =
@@ -1698,7 +1752,8 @@ function memoryOf(): Record<string, unknown> {
 function addPageMemoryLater(
   runId: string,
   scenarioId: string,
-  startedAt: string
+  startedAt: string,
+  ours: () => boolean
 ): void {
   const perf = performance as MemoryPerformance;
 
@@ -1711,8 +1766,9 @@ function addPageMemoryLater(
     .then(({ bytes }) => {
       const stored = loadResult(runId, scenarioId);
 
-      // The result of this attempt, not of a later one.
-      if (isResultOf(stored, startedAt)) {
+      // The result of this attempt, not of a later one, while it is this
+      // tab's.
+      if (isResultOf(stored, startedAt) && ours()) {
         stored.memory = { ...stored.memory, pageBytes: bytes };
         saveResult(lessToStore(stored));
         post({ type: 'result', runId, scenarioId });
