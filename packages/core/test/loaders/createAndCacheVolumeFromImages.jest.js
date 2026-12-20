@@ -161,6 +161,50 @@ describe('createAndCacheVolumeFromImages with images in the cache', () => {
     );
   });
 
+  it('reads every sample of an RGB slice in each plane', () => {
+    const imageIds = addSeries('rgb');
+
+    const volume = createAndCacheVolumeFromImagesSync('rgb-slices', imageIds);
+    const { voxelManager } = volume;
+    const rgbAt = (i, j, k) => Array.from(voxelManager.getAtIJK(i, j, k));
+
+    // XY: the whole image of the slice.
+    const lastImage = Array.from(
+      cache.getImage(volume.imageIds[depth - 1]).getPixelData()
+    );
+    expect(
+      Array.from(
+        voxelManager.getSliceData({ sliceIndex: depth - 1, slicePlane: 2 })
+      )
+    ).toEqual(lastImage);
+    expect(Array.from(voxelManager.getMiddleSliceData())).toEqual(
+      Array.from(
+        cache.getImage(volume.imageIds[Math.floor(depth / 2)]).getPixelData()
+      )
+    );
+
+    // XZ at j = 1 and YZ at i = 2, as RGB triples in slice order.
+    const xz = [];
+    for (let k = 0; k < depth; k++) {
+      for (let i = 0; i < width; i++) {
+        xz.push(...rgbAt(i, 1, k));
+      }
+    }
+    expect(
+      Array.from(voxelManager.getSliceData({ sliceIndex: 1, slicePlane: 1 }))
+    ).toEqual(xz);
+
+    const yz = [];
+    for (let k = 0; k < depth; k++) {
+      for (let j = 0; j < height; j++) {
+        yz.push(...rgbAt(2, j, k));
+      }
+    }
+    expect(
+      Array.from(voxelManager.getSliceData({ sliceIndex: 2, slicePlane: 0 }))
+    ).toEqual(yz);
+  });
+
   it('keeps a single-component volume at one component (guard)', () => {
     const imageIds = addSeries('mono');
 

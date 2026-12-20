@@ -993,6 +993,9 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     const [width, height, depth] = this.dimensions;
     const frameSize = width * height;
     const startIndex = sliceIndex * frameSize;
+    // setSliceDataValue writes every sample of a voxel, so an RGB slice
+    // holds numberOfComponents values per voxel.
+    const numberOfComponents = this.numberOfComponents || 1;
 
     let sliceSize: number;
     const SliceDataConstructor = this.getConstructor();
@@ -1013,7 +1016,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     switch (slicePlane) {
       case 0: // YZ plane
         sliceSize = height * depth;
-        sliceData = new SliceDataConstructor(sliceSize);
+        sliceData = new SliceDataConstructor(sliceSize * numberOfComponents);
         for (let i = 0; i < height; i++) {
           for (let j = 0; j < depth; j++) {
             const index = sliceIndex + i * width + j * frameSize;
@@ -1023,7 +1026,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         break;
       case 1: // XZ plane
         sliceSize = width * depth;
-        sliceData = new SliceDataConstructor(sliceSize);
+        sliceData = new SliceDataConstructor(sliceSize * numberOfComponents);
         for (let i = 0; i < width; i++) {
           for (let j = 0; j < depth; j++) {
             const index = i + sliceIndex * width + j * frameSize;
@@ -1033,7 +1036,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         break;
       case 2: // XY plane
         sliceSize = width * height;
-        sliceData = new SliceDataConstructor(sliceSize);
+        sliceData = new SliceDataConstructor(sliceSize * numberOfComponents);
         for (let i = 0; i < sliceSize; i++) {
           this.setSliceDataValue(sliceData, i, this._get(startIndex + i));
         }
