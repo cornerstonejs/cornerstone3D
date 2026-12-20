@@ -5,7 +5,13 @@
  * the storage quota, the accessibility settings or anything the user would
  * have to answer.
  */
-import { browserWords, hintsFor, modelCode, systemWords } from './browserFacts';
+import {
+  browserWords,
+  hintsFor,
+  isEmbeddedBrowser,
+  modelCode,
+  systemWords,
+} from './browserFacts';
 import { logicalProcessorWords } from './shared/reportFormat';
 import type { Brand } from './browserFacts';
 import type { CheckOutcome, Row } from './types';
@@ -64,6 +70,8 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     hints?.platformVersion as string | undefined
   );
   const model = modelCode(userAgent, hints?.model as string | undefined);
+  // A web view or an app's browser, where the browser says so; no app name.
+  const embedded = isEmbeddedBrowser(userAgent, data?.brands);
   // Safari, and every browser on iOS, reports only 4 or 8.
   const processors = logicalProcessorWords(
     navigator.hardwareConcurrency,
@@ -76,6 +84,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
     { name: 'Browser', value: browser },
     { name: 'System', value: system ?? 'unknown' },
     { name: 'Model reported by browser', value: model ?? 'not reported' },
+    ...(embedded ? [{ name: 'Embedded browser', value: 'yes' }] : []),
     { name: 'Logical processors reported', value: processors },
     {
       name: 'Device memory',
@@ -104,6 +113,7 @@ export async function checkBrowser(): Promise<CheckOutcome> {
       browser,
       system,
       model,
+      embedded: embedded || undefined,
       logicalProcessors: processors,
       deviceMemoryGB: navigatorExtras.deviceMemory,
       heapLimitBytes: heapLimit,

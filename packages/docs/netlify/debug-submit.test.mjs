@@ -62,6 +62,7 @@ const REPORT = {
   reloads: 1,
   interrupted: ['cs.scenario.thinCtMpr'],
   wakeLock: ['yes', 'no (refused: NotAllowedError) (no tap)'],
+  frameRate: { start: '45 to under 75', end: '75+' },
   results: {
     'device.browser': {
       status: 'passed',
@@ -76,6 +77,7 @@ const REPORT = {
         browser: 'Chrome 159',
         system: 'Android 17',
         model: 'CPH2747',
+        embedded: true,
         logicalProcessors: '8 or more',
         deviceMemoryGB: 8,
       },
@@ -918,6 +920,15 @@ describe('a refused request', () => {
               facts: { pixelRatio: 2.625 },
             }),
           })
+        ),
+      NOT_TAKEN,
+    ],
+    [
+      'a frame rate as a number',
+      400,
+      () =>
+        post(
+          form({ report: { ...REPORT, frameRate: { start: 60, end: 59.94 } } })
         ),
       NOT_TAKEN,
     ],

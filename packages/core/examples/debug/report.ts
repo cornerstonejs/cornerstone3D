@@ -98,6 +98,15 @@ export function reportOf(record: RunRecord, saveFailed = false): DebugReport {
         ),
       ],
       ...(saveFailed ? { saveFailed: true } : {}),
+      // Not across a reload: the two samples would be of different pages.
+      ...(record.frameRate && !record.reloads
+        ? {
+            frameRate: {
+              start: record.frameRate.start ?? 'unknown',
+              end: record.frameRate.end ?? 'unknown',
+            },
+          }
+        : {}),
       results,
       errors: (record.errors ?? []).map(({ check, kind, code, count }) => ({
         check,

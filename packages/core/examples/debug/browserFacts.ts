@@ -106,6 +106,33 @@ export function systemWords(
   return system;
 }
 
+/**
+ * Explicit marks of a web view or an app's own browser: Android's `; wv`,
+ * the Android WebView brand of the client hints, and the tokens apps add to
+ * the user agent. Nothing is guessed from a token that is missing.
+ */
+const EMBEDDED = [
+  /; wv\)/,
+  /\b(?:FBAN|FBAV|FB_IAB|FBIOS)\//,
+  /\bInstagram\b/,
+  /\bLine\//,
+  /\bMicroMessenger\//,
+  /\bGSA\//,
+  /\bSnapchat\b/,
+  /\bmusical_ly\b|\bBytedanceWebview\b/,
+];
+
+/** True only where the browser marks itself as embedded in an app. */
+export function isEmbeddedBrowser(
+  userAgent: string,
+  brands?: Brand[]
+): boolean {
+  return (
+    !!brands?.some((entry) => entry.brand === 'Android WebView') ||
+    EMBEDDED.some((pattern) => pattern.test(userAgent))
+  );
+}
+
 /** The hints a system needs: its version on Android and macOS, the model on Android. */
 export function hintsFor(platform?: string): string[] {
   if (platform === 'Android') {

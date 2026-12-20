@@ -21,6 +21,7 @@ import {
 } from './checks';
 import { setCpuAsked, setScenarioRunId } from './cornerstoneChecks';
 import { deviceLimitOutcome } from './deviceLimits';
+import { sampleFrameBand } from './frameRate';
 import { releaseProbeGl } from './gl';
 import { counts, duration, GITHUB_LIMIT } from './markdown';
 import { startPageMemoryMeasurement } from './memoryChecks';
@@ -283,6 +284,8 @@ type View = {
   /** What to keep in mind before posting the report, by Copy report. */
   reportHelp: HTMLElement;
   reportNote: HTMLElement;
+  /** The retry hint, shown once on the page and kept nowhere. */
+  retryHint: HTMLElement;
   zipButton: HTMLButtonElement;
   /** The device name, Submit and what it sends; until the run is sent. */
   submitBox: HTMLElement;
@@ -293,6 +296,26 @@ type View = {
   sentId: HTMLElement;
   sentNote: HTMLElement;
 };
+
+/** The hint for a known value read back differently: on the page only. */
+const RETRY_HINT =
+  'Some test pixels came back differently. If you’re comfortable, try the check again in a regular browser window and compare.';
+
+/**
+ * Whether a texture check read back a known value other than it drew, with
+ * no GL error: the case for the retry hint. Not a GL error, a format the
+ * device lacks, a scene's picture, nor what an output without highp keeps.
+ */
+function readbackMismatch(record: RunRecord): boolean {
+  return ['textures.2d', 'textures.3d'].some((id) =>
+    (record.results[id]?.rows ?? []).some(
+      (row) =>
+        row.name.startsWith('Readback: ') &&
+        row.ok === false &&
+        String(row.value).startsWith('drew ')
+    )
+  );
+}
 
 /** What a submission left out of the pictures, in a few words. */
 const PICTURES_LEFT_OUT: Partial<Record<PictureSet, string>> = {
@@ -564,7 +587,6 @@ async function runChecks(
   record.errors = pageErrors();
   saveRecord(record);
   await keeper.stop();
-  document.body.dataset.debugCheck = 'done';
 }
 
 /**
@@ -581,6 +603,7 @@ function showReport(record: RunRecord, view: View): boolean {
   const allPassed = !total.failed && !total.warning && !total.limit;
 
   view.report.value = markdown;
+  view.retryHint.hidden = !readbackMismatch(record);
   view.reportView.open = !allPassed;
   view.reportBox.hidden = false;
   view.reportNote.className = allPassed ? 'dbg-all-passed' : 'dbg-small';
@@ -718,6 +741,12 @@ export async function runDebugPage(): Promise<void> {
     className: 'dbg-small',
     id: 'dbg-report-note',
   });
+  const retryHint = element('p', {
+    className: 'dbg-resume',
+    id: 'dbg-retry-hint',
+    hidden: true,
+    textContent: RETRY_HINT,
+  });
   const actionNote = element('p', {
     className: 'dbg-small',
     id: 'dbg-action-note',
@@ -814,6 +843,7 @@ export async function runDebugPage(): Promise<void> {
     { className: 'dbg-box', id: 'dbg-report', hidden: true },
     element('h2', { textContent: 'Report' }),
     reportNote,
+    retryHint,
     submitBox,
     sentBox,
     reportHelp,
@@ -845,6 +875,7 @@ export async function runDebugPage(): Promise<void> {
     reportBox,
     reportHelp,
     reportNote,
+    retryHint,
     zipButton,
     submitBox,
     submitButton,
@@ -977,8 +1008,24 @@ export async function runDebugPage(): Promise<void> {
     // Before any await, so that a tap still counts when the browser asks.
     await keeper.start(inTap);
     keepWakeLock(record, keeper);
+
+    // Idle callbacks before the first check, outside every timed one; a
+    // run the page reloaded in keeps no pair.
+    if (!record.frameRate && !record.reloads) {
+      now.textContent = 'Starting...';
+      record.frameRate = { start: await sampleFrameBand() };
+      saveRecord(record);
+    }
+
     await runChecks(record, view, keeper);
+
+    if (record.frameRate && !record.reloads) {
+      record.frameRate.end = await sampleFrameBand();
+      saveRecord(record);
+    }
+
     const allPassed = showReport(record, view);
+    document.body.dataset.debugCheck = 'done';
     heavy.disabled = false;
     banner.textContent = `Done in ${duration(record.spentMs)}. ${allPassed ? 'All checks passed.' : 'Report below.'}`;
     reportBox.scrollIntoView({ behavior: 'smooth', block: 'start' });

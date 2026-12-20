@@ -9,6 +9,7 @@ import type {
   CheckStatus,
   ErrorCode,
   ErrorKind,
+  FrameBand,
   PictureSet,
 } from './shared/reportFormat';
 
@@ -124,6 +125,8 @@ export type RunRecord = {
   wakeLockAfterReloads?: string[];
   /** The errors, warnings and lost contexts the page saw, by check. */
   errors?: PageError[];
+  /** Idle animation callbacks per second, before and after the checks. */
+  frameRate?: { start?: FrameBand; end?: FrameBand };
   finishedAt?: string;
   /** The run as sent to the Cornerstone team: one submission a run. */
   submission?: { id: string; sentAt: string; pictures: PictureSet };

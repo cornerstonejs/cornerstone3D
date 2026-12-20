@@ -317,6 +317,16 @@ export type ReportError = {
   count: number;
 };
 
+/** Idle animation callbacks per second, as the report gives them. */
+export const FRAME_BANDS = [
+  'under 45',
+  '45 to under 75',
+  '75+',
+  'unknown',
+] as const;
+
+export type FrameBand = (typeof FRAME_BANDS)[number];
+
 export type ReportOptions = {
   heavy: boolean;
   phone: boolean;
@@ -343,6 +353,11 @@ export type DebugReport = {
   wakeLock: string[];
   /** The results could not be saved in this browser. */
   saveFailed?: boolean;
+  /**
+   * Idle animation callbacks per second before the checks and after them;
+   * not for a run the page reloaded in.
+   */
+  frameRate?: { start: FrameBand; end: FrameBand };
   results: Record<string, ReportResult>;
   errors: ReportError[];
 };
@@ -647,6 +662,7 @@ const FACTS: Record<string, Record<string, FactRule>> = {
     },
     deviceMemoryGB: 'number',
     heapLimitBytes: 'integer',
+    embedded: 'boolean',
   },
   'device.screen': {
     pixelRatio: { quarter: true },
@@ -1110,6 +1126,7 @@ const REPORT_KEYS = [
   'interrupted',
   'wakeLock',
   'saveFailed',
+  'frameRate',
   'results',
   'errors',
 ];
@@ -1208,6 +1225,23 @@ export function cleanReport(value: unknown, mode: CleanMode): DebugReport {
     cleanBoolean(value.saveFailed, mode, 'saveFailed')
   ) {
     report.saveFailed = true;
+  }
+
+  if (value.frameRate !== undefined) {
+    const rate = isObject(value.frameRate) ? value.frameRate : {};
+    const band = (entry: unknown) =>
+      FRAME_BANDS.includes(entry as FrameBand)
+        ? (entry as FrameBand)
+        : refuse(mode, 'a frame rate is not a band the page gives');
+
+    onlyKeys(rate, ['start', 'end'], mode, 'the frame rate');
+
+    const start = band(rate.start);
+    const end = band(rate.end);
+
+    if (start && end) {
+      report.frameRate = { start, end };
+    }
   }
 
   if (!isObject(value.results)) {
@@ -1536,7 +1570,10 @@ function hostRows(report: DebugReport): Array<[string, string]> {
       ),
     ],
     ['System', String(browser.system ?? '')],
-    ['Browser', String(browser.browser ?? '')],
+    [
+      'Browser',
+      known(browser.browser, browser.embedded ? 'Embedded browser' : ''),
+    ],
     [
       'GPU',
       webgl.webgl2 === false
@@ -1700,6 +1737,11 @@ export function reportMarkdown(
       : []),
     `| Cornerstone3D | ${cell(code(report.cornerstone))} |`,
     ...hostRows(report).map(([name, value]) => `| ${name} | ${cell(value)} |`),
+    ...(report.frameRate
+      ? [
+          `| Idle animation callbacks | per second at the start: ${report.frameRate.start}; at the end: ${report.frameRate.end} |`,
+        ]
+      : []),
     `| Run | ${duration(report.durationMs)}${report.finished ? '' : '; incomplete'}${report.reloads ? `; ${report.reloads} reload${report.reloads === 1 ? '' : 's'}` : ''}${report.saveFailed ? '; results could not be saved in this browser' : ''} |`,
     `| Result | ${total.passed} passed, ${total.warning} warnings, ${total.failed} failed, ${total.skipped} skipped${total.limit ? `, ${total.limit} at a device limit` : ''} (${checks.length} total); ${errorCount ? `${errorCount} errors or warnings seen (${errors.length} different)` : 'no errors or warnings seen'} |`,
     `| Options | ${options.join('; ')} |`,
