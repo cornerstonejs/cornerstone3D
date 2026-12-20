@@ -1,6 +1,7 @@
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
 import type { WebWorkerDecodeConfig } from '../../types';
+import isSignedPixelData from './isSignedPixelData';
 
 const local = {
   DecoderClass: undefined,
@@ -57,6 +58,17 @@ async function decodeJPEGLossless(
     }
     // untested!
     imageFrame.pixelData = new Uint8Array(decompressedData.buffer);
+
+    return imageFrame;
+  }
+  if (imageFrame.bitsAllocated <= 8) {
+    // The decoder wrote one byte per sample, so read them as 8 bit samples.
+    imageFrame.pixelData = isSignedPixelData({
+      isSigned: imageFrame.pixelRepresentation,
+      componentCount: imageFrame.samplesPerPixel,
+    })
+      ? new Int8Array(decompressedData.buffer)
+      : new Uint8Array(decompressedData.buffer);
 
     return imageFrame;
   }
