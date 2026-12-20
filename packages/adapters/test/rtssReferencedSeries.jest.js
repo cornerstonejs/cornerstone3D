@@ -72,8 +72,15 @@ const segmentation = {
   representationData: {},
 };
 
-/** The SOP instance UIDs listed for each series, by series UID. */
+/**
+ * The SOP instance UIDs listed for each series, by series UID. Each series
+ * must have exactly one item, so a repeated item cannot hide in the lookup.
+ */
 function instancesBySeries(referencedSeriesSequence) {
+  const seriesUIDs = referencedSeriesSequence.map(
+    (series) => series.SeriesInstanceUID
+  );
+  expect(new Set(seriesUIDs).size).toBe(seriesUIDs.length);
   return Object.fromEntries(
     referencedSeriesSequence.map((series) => [
       series.SeriesInstanceUID,
