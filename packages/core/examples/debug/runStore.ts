@@ -27,6 +27,9 @@
  *   A record, or an old list of IDs, is removed only once each ID it holds
  *   is stored in a key of its own: where the full storage refuses, after the
  *   run's scenes made room, the copy stays.
+ * - The one record of pages up to 6.0.0-beta.17 (`cs3dDebug:run`) is never
+ *   shown or gone on with: its submission ID is kept as an earlier ID, then
+ *   it goes; while the full storage refuses the ID, it stays as its copy.
  * - The earlier submission IDs have a key each (`cs3dDebug:earlierId:<ID>`),
  *   added and removed alone, so no tab rewrites another's. The page shows
  *   some of them and counts the rest; none is dropped to keep the list
@@ -45,7 +48,10 @@ import type { PictureSet, RunRecord } from './types';
 
 /** The record of a run: one key a run. */
 const RUN_PREFIX = 'cs3dDebug:run:';
-/** The one record a page of before kept, of the last run it started. */
+/**
+ * The one record that pages up to 6.0.0-beta.17 kept, of the last run they
+ * started: let go once its submission ID is kept (`letLegacyRunGo`).
+ */
 const LEGACY_RUN_KEY = 'cs3dDebug:run';
 /** The run this tab runs or shows, in the tab's own `sessionStorage`. */
 const TAB_RUN_KEY = 'cs3dDebug:tabRun';
@@ -660,6 +666,18 @@ export function dismissEarlierId(id: string): void {
     }
   }
 
+  // The old record kept as the ID's one copy goes with it: else a later
+  // load would show the dismissed ID again.
+  if (
+    keeps &&
+    submissionIdOf(
+      (parsed(getItem(LEGACY_RUN_KEY)) as { submission?: unknown } | undefined)
+        ?.submission
+    ) === id
+  ) {
+    removeItem(LEGACY_RUN_KEY);
+  }
+
   storeUnkept();
 
   // Else a run let go later would keep the dismissed ID again.
@@ -794,13 +812,17 @@ export async function letRunGo(
 // The run a page holds
 
 /**
- * Moves the record a page of before kept in its one key into the key of its
- * run, once no page holds the run: a page of before that runs it keeps it
- * as it is, and so does a browser without locks while the run has not
- * finished. A record this page cannot restore is let go, its submission ID
- * kept: then the page says so (true).
+ * Lets go of the one record that pages up to 6.0.0-beta.17 kept
+ * (`cs3dDebug:run`), while this page holds the page's lock and no page of
+ * before runs or shows a run: its scenes' results and pictures first, which
+ * makes room, then its submission ID is kept as an earlier ID, and only
+ * then the record goes. The pages of those versions kept a record this page
+ * cannot restore, so it is never shown or gone on with. While the full
+ * storage refuses the ID, the record stays as the ID's one copy and the ID
+ * is shown. True when there was such a record: the page says it was
+ * cleared.
  */
-async function moveLegacyRun(): Promise<boolean> {
+async function letLegacyRunGo(): Promise<boolean> {
   const raw = getItem(LEGACY_RUN_KEY);
   const saved = parsed(raw);
 
@@ -813,56 +835,23 @@ async function moveLegacyRun(): Promise<boolean> {
     return false;
   }
 
-  const record = restoredRecord(saved);
-  const runId =
-    typeof saved.runId === 'string' && RUN_ID.test(saved.runId)
-      ? saved.runId
-      : undefined;
-  let older = false;
-  const move = async () => {
-    // Another page wrote since: it is the one of the run.
-    if (getItem(LEGACY_RUN_KEY) !== raw) {
-      return;
-    }
-
-    if (record && runId && getItem(runKey(runId)) === null) {
-      if (setItem(runKey(runId), raw)) {
-        removeItem(LEGACY_RUN_KEY);
-      }
-
-      return;
-    }
-
-    // Not restorable, or moved before: its submission ID is kept first.
-    const id = submissionIdOf(saved.submission);
-    let kept = id === undefined || storeEarlierId(id);
-
-    if (runId && !record && clearRun(runId, SCENE_IDS, 'device check')) {
-      await deletePictures(runId);
-    }
-
-    kept ||= storeEarlierId(id as string);
-
-    if (!kept) {
-      // The one copy of an ID the full storage refuses: the record stays.
-      remember(id as string);
-      return;
-    }
-
-    if (getItem(LEGACY_RUN_KEY) === raw) {
-      removeItem(LEGACY_RUN_KEY);
-      storeUnkept();
-    }
-
-    older = !record;
-  };
-  const outcome = runId ? await whenFree(runId, move) : 'unsettled';
-
-  if (outcome === 'unsettled' && (!record || record.finishedAt)) {
-    await move();
+  if (
+    typeof saved.runId === 'string' &&
+    RUN_ID.test(saved.runId) &&
+    clearRun(saved.runId, SCENE_IDS, 'device check')
+  ) {
+    await deletePictures(saved.runId);
   }
 
-  return older;
+  const id = submissionIdOf(saved.submission);
+
+  if (id !== undefined && !storeEarlierId(id)) {
+    remember(id);
+  } else {
+    removeItem(LEGACY_RUN_KEY);
+  }
+
+  return true;
 }
 
 /** What a page opens with: the run it holds now, and what it left. */
@@ -1042,7 +1031,8 @@ async function sweep(keep: string | undefined): Promise<boolean> {
  * and no page runs, newest first, which the page goes on with; else the
  * latest finished run, which it shows. The other runs no page holds are
  * then let go in the background (`sweep`), so the page waits for no
- * picture store. Records of a page of before are moved first. Never throws.
+ * picture store. The record of pages up to 6.0.0-beta.17 is let go first,
+ * its submission ID kept. Never throws.
  */
 export async function openRun(): Promise<Opened> {
   const opened: Opened = {
@@ -1068,7 +1058,7 @@ export async function openRun(): Promise<Opened> {
   try {
     restoreUnkept();
     moveLegacyIds();
-    opened.older = await moveLegacyRun();
+    opened.older = await letLegacyRunGo();
 
     const own = tabRun();
 
