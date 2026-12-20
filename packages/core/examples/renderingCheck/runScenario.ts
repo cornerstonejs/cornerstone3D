@@ -28,6 +28,7 @@ import {
   petColorMapPresentation,
 } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import {
+  SCENE_STAGES,
   errorCode,
   errorSource,
   errorTextOf,
@@ -41,6 +42,7 @@ import { checkPicture } from './pictureCheck';
 import { storePictures } from './pictures';
 import { checkSegPlaces, loadDicomSeg } from './segCheck';
 import {
+  DEVICE_CHECK_SCENE_REVISION,
   emptyResult,
   getActive,
   loadResult,
@@ -50,7 +52,7 @@ import {
   setActive,
 } from './protocol';
 import type { PaneSpec, ScenarioSpec, SeriesKey } from './scenarios';
-import { SERIES, WADO_RS_ROOT } from './scenarios';
+import { CHECK_VERSION, SERIES, WADO_RS_ROOT } from './scenarios';
 import type {
   PaneResult,
   PictureCheck,
@@ -111,7 +113,8 @@ const toWholeMegabytes = (bytes: unknown) =>
  * What a scene of the device check stores in this browser: no address of the
  * scene or start time, Cornerstone's choices without the renderer's name or
  * the GPU's settings, and memory in whole megabytes without the ledger's
- * parts. The check page keeps its own results whole.
+ * parts; with the revision of this form and the versions it tested. The
+ * check page keeps its own results whole.
  */
 function lessToStore(result: ScenarioResult): ScenarioResult {
   if (!forDeviceCheck) {
@@ -151,6 +154,11 @@ function lessToStore(result: ScenarioResult): ScenarioResult {
 
   return {
     ...rest,
+    deviceCheck: {
+      revision: DEVICE_CHECK_SCENE_REVISION,
+      cornerstone: version,
+      checkVersion: CHECK_VERSION,
+    },
     cornerstone: cornerstone && {
       version: cornerstone.version,
       renderBackend: cornerstone.renderBackend,
@@ -420,6 +428,42 @@ function buildLayout(spec: ScenarioSpec) {
 }
 
 /**
+ * The stage of this very attempt of a scenario that the browser stopped, by
+ * the mark it left; undefined for no mark of it. The mark comes from this
+ * browser's storage: it is read only when it is of this run, scenario and
+ * attempt and names a stage the page marks.
+ */
+function stoppedStage(
+  mark: unknown,
+  runId: string,
+  scenarioId: string,
+  attempt: string
+): string | undefined {
+  const {
+    runId: run,
+    scenarioId: scenario,
+    stage,
+  } = (typeof mark === 'object' && mark !== null ? mark : {}) as {
+    runId?: unknown;
+    scenarioId?: unknown;
+    stage?: unknown;
+  };
+
+  if (
+    run !== runId ||
+    scenario !== scenarioId ||
+    typeof stage !== 'string' ||
+    !stage.startsWith(`${attempt}:`)
+  ) {
+    return undefined;
+  }
+
+  const name = stage.slice(attempt.length + 1);
+
+  return (SCENE_STAGES as readonly string[]).includes(name) ? name : undefined;
+}
+
+/**
  * Runs one scenario in this tab, stores its result and goes on to the next
  * scenario of the queue.
  */
@@ -433,18 +477,14 @@ export async function runScenarioPage(
 
   setTitleAndDescription(`Rendering check: ${spec.title}`, spec.proves);
 
-  const previous = getActive();
+  const stoppedAt = stoppedStage(getActive(), runId, spec.id, attempt);
 
   // The mark of this very attempt is still there: the browser reloaded the
   // tab while the test ran, which is what a tab that stopped looks like.
-  if (
-    previous?.runId === runId &&
-    previous.scenarioId === spec.id &&
-    previous.stage.startsWith(`${attempt}:`)
-  ) {
+  if (stoppedAt) {
     const stopped = emptyResult(runId, spec.id, spec.title, location.href);
     stopped.status = 'stopped';
-    stopped.reason = `The tab stopped during "${previous.stage.slice(attempt.length + 1)}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
+    stopped.reason = `The tab stopped during "${stoppedAt}" and the browser reloaded it. A tab that runs out of memory stops this way.`;
     saveResult(lessToStore(stopped));
     setActive(undefined);
     post({ type: 'result', runId, scenarioId: spec.id });
@@ -459,6 +499,9 @@ export async function runScenarioPage(
   let stage = 'start';
   let stageDetail = '';
   let running = true;
+  // A scene of the device check keeps its memory in whole megabytes here too.
+  const bytes = (value: number) =>
+    forDeviceCheck ? toWholeMegabytes(value) : value;
   const mark = () =>
     running &&
     setActive({
@@ -469,8 +512,8 @@ export async function runScenarioPage(
       visible: !document.hidden,
       stage: `${attempt}:${stage}`,
       detail: stageDetail,
-      cacheBytes: cache.getCacheSize(),
-      gpuLedgerBytes: getGpuMemoryTotal(),
+      cacheBytes: bytes(cache.getCacheSize()),
+      gpuLedgerBytes: bytes(getGpuMemoryTotal()),
     });
   const setStage = (name: string, detail = '') => {
     layout.status.textContent = `${spec.title}: ${name}${detail ? ` (${detail})` : ''}`;

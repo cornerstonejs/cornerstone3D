@@ -55,6 +55,14 @@ export const DOWNLOAD_NAME = 'cornerstone-device-check-pictures.zip';
  * `saveFailed`: the page could not save the run in this browser.
  */
 export function reportOf(record: RunRecord, saveFailed = false): DebugReport {
+  return cleanReport(reportInputOf(record, saveFailed), 'repair', SCENES);
+}
+
+/**
+ * The report of a run before it is cleaned: what `reportOf` cleans, and
+ * what the page checks of a run it keeps before it shows or goes on with it.
+ */
+export function reportInputOf(record: RunRecord, saveFailed = false): unknown {
   const checks = catalogOf(record.options).filter(
     (entry) => record.results[entry.id]
   );
@@ -84,55 +92,51 @@ export function reportOf(record: RunRecord, saveFailed = false): DebugReport {
     };
   }
 
-  return cleanReport(
-    {
-      kind: REPORT_KIND,
-      version: REPORT_VERSION,
-      // The version that ran the checks, which a later page keeps.
-      cornerstone: record.cornerstone,
-      options: {
-        heavy: record.options.heavy,
-        phone: record.options.phone,
-        cpu: !!record.options.cpu,
-        ...(record.options.budgetSeconds
-          ? { budgetSeconds: record.options.budgetSeconds }
-          : {}),
-      },
-      durationMs: Math.round(
-        Object.values(results).reduce((sum, result) => sum + result.ms, 0)
-      ),
-      finished: !!record.finishedAt,
-      reloads: record.reloads,
-      interrupted: record.interrupted,
-      // One answer for each page load: a load that asked nothing has none.
-      wakeLock: [
-        record.wakeLock ?? 'not asked',
-        ...Array.from(
-          { length: record.reloads },
-          (_, index) => record.wakeLockAfterReloads?.[index] ?? 'not asked'
-        ),
-      ],
-      ...(saveFailed ? { saveFailed: true } : {}),
-      // Not across a reload: the two samples would be of different pages.
-      ...(record.frameRate && !record.reloads
-        ? {
-            frameRate: {
-              start: record.frameRate.start ?? 'unknown',
-              end: record.frameRate.end ?? 'unknown',
-            },
-          }
+  return {
+    kind: REPORT_KIND,
+    version: REPORT_VERSION,
+    // The version that ran the checks, which a later page keeps.
+    cornerstone: record.cornerstone,
+    options: {
+      heavy: record.options.heavy,
+      phone: record.options.phone,
+      cpu: !!record.options.cpu,
+      ...(record.options.budgetSeconds
+        ? { budgetSeconds: record.options.budgetSeconds }
         : {}),
-      results,
-      errors: (record.errors ?? []).map(({ check, kind, code, count }) => ({
-        check,
-        kind,
-        code,
-        count,
-      })),
     },
-    'repair',
-    SCENES
-  );
+    durationMs: Math.round(
+      Object.values(results).reduce((sum, result) => sum + result.ms, 0)
+    ),
+    finished: !!record.finishedAt,
+    reloads: record.reloads,
+    interrupted: record.interrupted,
+    // One answer for each page load: a load that asked nothing has none.
+    wakeLock: [
+      record.wakeLock ?? 'not asked',
+      ...Array.from(
+        { length: record.reloads },
+        (_, index) => record.wakeLockAfterReloads?.[index] ?? 'not asked'
+      ),
+    ],
+    ...(saveFailed ? { saveFailed: true } : {}),
+    // Not across a reload: the two samples would be of different pages.
+    ...(record.frameRate && !record.reloads
+      ? {
+          frameRate: {
+            start: record.frameRate.start ?? 'unknown',
+            end: record.frameRate.end ?? 'unknown',
+          },
+        }
+      : {}),
+    results,
+    errors: (record.errors ?? []).map(({ check, kind, code, count }) => ({
+      check,
+      kind,
+      code,
+      count,
+    })),
+  };
 }
 
 /** The device of the download, from the report's facts only. */
@@ -190,7 +194,8 @@ function scenesReport(
           loadResult(record.runId, spec.id),
           record.runId,
           spec,
-          SCENES
+          SCENES,
+          record.cornerstone
         );
 
         return result

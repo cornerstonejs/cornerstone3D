@@ -1513,9 +1513,16 @@ export function scenarioCheck(scenarioId: string) {
 
     const started = performance.now();
     // The stored result rebuilt from what the check keeps of it, and only
-    // the result of this run's scene: anything else of it is not read.
+    // the result of this run's scene, stored by a frame of this version:
+    // anything else of it is not read.
     const read = () =>
-      sceneRecordOf(loadResult(runId, scenario.id), runId, scenario, SCENES);
+      sceneRecordOf(
+        loadResult(runId, scenario.id),
+        runId,
+        scenario,
+        SCENES,
+        version
+      );
     let result = read();
 
     while (!result && context.timeLeft() > 1000) {

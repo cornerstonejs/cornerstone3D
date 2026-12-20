@@ -4,23 +4,26 @@
  * needs and no more: the run's ID and its times to go on, the options, the
  * tested versions and day, and each check's result only as the report takes
  * it, after its verdict: its words and the facts of the report, its time in
- * whole ms. A stored record is read back only when it is whole and of this
- * revision: any other is let go, so an older page's data never reaches the
- * page, a copy, a download or a submission.
+ * whole ms. Until Cornerstone's init has run, it also keeps the page's
+ * verdicts of the four 3D formats init compares with its own probe; they
+ * are not part of a report. A stored record is read back only when it is
+ * whole, of this revision and a run the page can show or go on with: any
+ * other is let go, so an older page's data never reaches the page, a copy,
+ * a download or a submission.
  */
 import { version } from '@cornerstonejs/core';
 import { CHECK_VERSION } from '../renderingCheck/scenarios';
-import { SCENES } from './report';
+import { SCENES, reportInputOf } from './report';
 import {
-  ERROR_KINDS,
   FRAME_BANDS,
   PICTURE_SETS,
-  ERROR_CODES,
-  ERROR_NAMES,
   catalogOf,
   checkResultOf,
+  cleanReport,
+  isErrorOf,
   isVersionWords,
   isWakeLockAnswer,
+  probeVerdictsOf,
 } from './shared/reportFormat';
 import type {
   CheckResult,
@@ -36,7 +39,6 @@ export const RUN_SCHEMA = 3;
 export const SUBMISSION_ID = /^\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
 const RUN_ID = /^[\da-f]{12}$/;
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
-const CODES: readonly string[] = [...ERROR_CODES, ...ERROR_NAMES];
 
 /** A new run, with the versions it tests and the UTC day it starts. */
 export function newRecord(runId: string, options: RunOptions): RunRecord {
@@ -80,10 +82,16 @@ export function storedRecord(record: RunRecord): RunRecord {
     }
   }
 
+  // Until init compares them with its own probe, after a reload too.
+  const probeVerdicts = record.results['cs.init']
+    ? undefined
+    : probeVerdictsOf(record.results['textures.3d']?.facts?.verdicts);
+
   return {
     ...record,
     spentMs: Math.round(record.spentMs),
     results,
+    ...(probeVerdicts ? { probeVerdicts } : {}),
     ...(record.submission
       ? {
           submission: {
@@ -105,10 +113,22 @@ const isCount = (value: unknown, max: number) =>
 
 /**
  * A stored record, when it is whole: of this revision and of the scenes'
- * version, each field of its form, and each check's result one the report
- * takes as it is. Undefined for any other, which the page lets go.
+ * version, each field of its form, each check's result one the report takes
+ * as it is, and the run one the page can show or go on with. A finished run
+ * has a result of every check and makes a report; a run that has not
+ * finished was made by this version, has results of its first checks in
+ * order, and runs next the check after them. Undefined for any other, which
+ * the page lets go. It never throws.
  */
 export function restoredRecord(value: unknown): RunRecord | undefined {
+  try {
+    return restored(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function restored(value: unknown): RunRecord | undefined {
   if (
     !isObject(value) ||
     value.kind !== 'cornerstone-debug-run' ||
@@ -190,8 +210,7 @@ export function restoredRecord(value: unknown): RunRecord | undefined {
           entry.check === 'between checks' ||
           checks.includes(entry.check as string)
         ) ||
-        !ERROR_KINDS.includes(entry.kind as (typeof ERROR_KINDS)[number]) ||
-        !CODES.includes(entry.code as string) ||
+        !isErrorOf(entry.check as string, entry.kind, entry.code) ||
         !(isCount(entry.count, 1_000_000) && (entry.count as number) > 0) ||
         Object.keys(entry).length !== 4
     ) ||
@@ -213,12 +232,49 @@ export function restoredRecord(value: unknown): RunRecord | undefined {
       (!isObject(submission) ||
         typeof submission.id !== 'string' ||
         !SUBMISSION_ID.test(submission.id) ||
-        !Object.hasOwn(PICTURE_SETS, submission.pictures as string)))
+        typeof submission.pictures !== 'string' ||
+        !Object.hasOwn(PICTURE_SETS, submission.pictures) ||
+        Object.keys(submission).length !== 2))
   ) {
     return undefined;
   }
 
-  return {
+  // A run that finished runs no check; one that did not runs next the
+  // first check of the run with no result, and goes on only with this
+  // version, whose scenes and checks it would mix with its own otherwise.
+  const next = checks.find((id) => !Object.hasOwn(results, id));
+
+  if (
+    value.finishedAt !== undefined
+      ? current !== undefined
+      : value.cornerstone !== version ||
+        (current !== undefined && (current as Loose).id !== next)
+  ) {
+    return undefined;
+  }
+
+  // The page's verdicts of the formats init compares, until init has run.
+  const probeVerdicts = value.probeVerdicts;
+
+  if (probeVerdicts !== undefined) {
+    const kept = probeVerdictsOf(probeVerdicts);
+
+    if (
+      !kept ||
+      JSON.stringify(kept) !== JSON.stringify(probeVerdicts) ||
+      !results['textures.3d'] ||
+      results['cs.init']
+    ) {
+      return undefined;
+    }
+
+    results['textures.3d'] = {
+      ...results['textures.3d'],
+      facts: { ...results['textures.3d'].facts, verdicts: kept },
+    };
+  }
+
+  const record: RunRecord = {
     kind: 'cornerstone-debug-run',
     schema: RUN_SCHEMA,
     runId: value.runId,
@@ -281,4 +337,12 @@ export function restoredRecord(value: unknown): RunRecord | undefined {
         }
       : {}),
   };
+
+  // What the run holds makes a report: of every check when it finished,
+  // else of the checks that ran, each in the shape and order of a run.
+  cleanReport(reportInputOf(record), 'repair', SCENES, {
+    unfinished: !record.finishedAt,
+  });
+
+  return record;
 }

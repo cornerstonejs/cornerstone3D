@@ -2,14 +2,19 @@
  * The stored result of a scene of the rendering check, as the device check
  * reads it, and the mark its frame writes while it runs. Both come from this
  * browser's storage, where an older page, another run or another script may
- * have left other fields: the device check rebuilds each from the properties
- * it names, each of a known form, and uses nothing else. A text is kept only
- * in closed words: the scene's reason as the report takes it, its errors as
- * codes. Memory comes in whole megabytes, and the scene's address, start
- * time, renderer string and the parts of its GPU ledger are not kept.
+ * have left other fields: the device check reads a result only of its own
+ * revision and of the versions the run tests, and rebuilds each from the
+ * properties it names, each of a known form, and uses nothing else. A text
+ * is kept only in closed words: the scene's reason as the report takes it,
+ * its errors as codes, the display sets, roles and issues the scene has.
+ * Memory comes in whole megabytes, times in whole ms, and the scene's
+ * address, start time, renderer string and the parts of its GPU ledger are
+ * not kept.
  */
 import type { ActiveScenario } from '../renderingCheck/protocol';
+import { DEVICE_CHECK_SCENE_REVISION } from '../renderingCheck/protocol';
 import { pictureFolder } from '../renderingCheck/pictures';
+import { CHECK_VERSION, SERIES } from '../renderingCheck/scenarios';
 import type { ScenarioSpec } from '../renderingCheck/scenarios';
 import type {
   PaneFidelity,
@@ -23,6 +28,7 @@ import {
   ERROR_CODES,
   ERROR_NAMES,
   SCENE_PREFIX,
+  SCENE_STAGES,
   acceptsRow,
   isErrorWords,
   isVersionWords,
@@ -46,6 +52,15 @@ function numberOf(value: unknown, min = 0, max = 1e12): number | undefined {
 
 const booleanOf = (value: unknown) =>
   typeof value === 'boolean' ? value : undefined;
+
+/** A time or count that the frame rounds, whole and within bounds. */
+function wholeOf(value: unknown, max = 3_600_000): number | undefined {
+  return Number.isInteger(value) &&
+    (value as number) >= 0 &&
+    (value as number) <= max
+    ? (value as number)
+    : undefined;
+}
 
 /** A text that is one of these, or undefined. */
 function oneOf<T extends string>(value: unknown, texts: readonly T[]) {
@@ -132,24 +147,16 @@ const CAPABILITIES = [
   'halfFloat',
   'halfFloatLinear',
 ];
-const STAGES = [
-  'start',
-  'init',
-  'self-test',
-  'metadata',
-  'mount',
-  'first picture',
-  'loading',
-  'labelmap',
-  'DICOM SEG',
-  'settle',
-  'check',
-  'SEG places',
-  'scroll',
-  'reformat',
-  'rotate MIP',
-  ...STATUSES.map((status) => `finished: ${status}`),
-];
+const STAGES: readonly string[] = SCENE_STAGES;
+/** The display sets a scene draws: its series, and the labelmap of one. */
+const DISPLAY_SET = new RegExp(
+  `^renderingCheck:(?:${Object.keys(SERIES).join('|')}|labelmap-Labelmap-renderingCheck:labelmap-storage-\\d{1,3})$`
+);
+const ROLES = ['source', 'overlay'] as const;
+/** The issues of a picture that Cornerstone names (`fidelityIssues.ts`). */
+const ISSUES = ['unknownVOILUTFunction'] as const;
+/** The flags of Cornerstone's capabilities, and its limits, by their type. */
+const CAPABILITY_LIMITS = ['maxTextureSize', 'max3DTextureSize'];
 
 const escape = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 const CODES = [...ERROR_CODES, ...ERROR_NAMES].map(escape).join('|');
@@ -248,13 +255,11 @@ function planLayerOf(value: unknown): PlanLayer | undefined {
     // The scene's own display sets: a series or a labelmap made of one.
     displaySetId:
       typeof value.displaySetId === 'string' &&
-      /^renderingCheck:[\w:-]{1,100}$/.test(value.displaySetId)
+      value.displaySetId.length <= 120 &&
+      DISPLAY_SET.test(value.displaySetId)
         ? value.displaySetId
         : 'unknown',
-    role:
-      typeof value.role === 'string' && /^[a-z]{1,20}$/i.test(value.role)
-        ? value.role
-        : 'unknown',
+    role: oneOf(value.role, ROLES) ?? 'unknown',
     reslice,
     slab: numberOf(value.slab, 0, 100000) ?? 0,
     draw,
@@ -292,10 +297,7 @@ function fidelityOf(value: unknown): PaneFidelity | undefined {
     issues: Array.isArray(value.issues)
       ? value.issues
           .slice(0, 10)
-          .filter(
-            (code): code is string =>
-              typeof code === 'string' && /^[A-Za-z\d_-]{1,40}$/.test(code)
-          )
+          .filter((code): code is string => !!oneOf(code, ISSUES))
       : undefined,
   });
 }
@@ -310,7 +312,7 @@ function paneOf(
   return defined({
     id: spec.id,
     label: spec.label,
-    firstRenderMs: numberOf(pane.firstRenderMs, 0, 3_600_000),
+    firstRenderMs: wholeOf(pane.firstRenderMs),
     renderPlan: Array.isArray(pane.renderPlan)
       ? pane.renderPlan
           .slice(0, 8)
@@ -325,19 +327,24 @@ function paneOf(
   });
 }
 
+/** Step times as the frame rounds them, in whole ms; none of another form. */
 function stepsOf(value: unknown): StepStats | undefined {
   if (!isObject(value)) {
     return undefined;
   }
 
-  return {
-    steps: numberOf(value.steps, 0, 100000) ?? 0,
-    medianMs: numberOf(value.medianMs, 0, 3_600_000) ?? 0,
-    p95Ms: numberOf(value.p95Ms, 0, 3_600_000) ?? 0,
-    maxMs: numberOf(value.maxMs, 0, 3_600_000) ?? 0,
-    totalMs: numberOf(value.totalMs, 0, 3_600_000) ?? 0,
-    noRender: numberOf(value.noRender, 0, 100000) ?? 0,
+  const steps = {
+    steps: wholeOf(value.steps, 100000),
+    medianMs: wholeOf(value.medianMs),
+    p95Ms: wholeOf(value.p95Ms),
+    maxMs: wholeOf(value.maxMs),
+    totalMs: wholeOf(value.totalMs),
+    noRender: wholeOf(value.noRender, 100000),
   };
+
+  return Object.values(steps).every((entry) => entry !== undefined)
+    ? (steps as StepStats)
+    : undefined;
 }
 
 function memoryOf(value: unknown): Record<string, unknown> {
@@ -382,11 +389,13 @@ function cornerstoneOf(value: unknown): Record<string, unknown> | undefined {
       'tiled',
       'contextPool',
     ] as const),
+    // Each flag a boolean, each limit a whole number of pixels.
     capabilities: Object.fromEntries(
       CAPABILITIES.map((key) => [key, capabilities[key]]).filter(
-        ([, entry]) =>
-          typeof entry === 'boolean' ||
-          (typeof entry === 'number' && Number.isFinite(entry))
+        ([key, entry]) =>
+          CAPABILITY_LIMITS.includes(key as string)
+            ? wholeOf(entry, 65536) !== undefined
+            : typeof entry === 'boolean'
       )
     ),
   });
@@ -408,19 +417,30 @@ const textsOf = (value: unknown, pattern: RegExp, max: number) =>
 /**
  * A scene's stored result rebuilt from the properties the device check
  * names, or undefined when it is not one of this run's scene: of another
- * run, another scene, or of no known status.
+ * run, another scene, of no known status, or not stored by a frame of the
+ * device check of this revision (`deviceCheck`) for the versions the run
+ * tests: `cornerstone`, and the scenes' own. The rebuilt result is of the
+ * rendering check's own form, which its comparison reads.
  */
 export function sceneRecordOf(
   value: unknown,
   runId: string,
   spec: ScenarioSpec,
-  scenes: SceneCatalog
+  scenes: SceneCatalog,
+  cornerstone: string
 ): ScenarioResult | undefined {
   if (
     !isObject(value) ||
     value.schema !== 2 ||
     value.runId !== runId ||
-    value.scenarioId !== spec.id
+    value.scenarioId !== spec.id ||
+    !isObject(value.deviceCheck) ||
+    value.deviceCheck.revision !== DEVICE_CHECK_SCENE_REVISION ||
+    value.deviceCheck.cornerstone !== cornerstone ||
+    value.deviceCheck.checkVersion !== CHECK_VERSION ||
+    (isObject(value.cornerstone) &&
+      value.cornerstone.version !== undefined &&
+      value.cornerstone.version !== cornerstone)
   ) {
     return undefined;
   }
@@ -450,11 +470,11 @@ export function sceneRecordOf(
     title: spec.title,
     status,
     reason,
-    durationMs: numberOf(value.durationMs, 0, 3_600_000) ?? 0,
+    durationMs: wholeOf(value.durationMs) ?? 0,
     wasHidden: booleanOf(value.wasHidden) ?? false,
     cornerstone: cornerstoneOf(value.cornerstone),
     timings: Object.fromEntries(
-      TIMINGS.map((key) => [key, numberOf(timings[key], 0, 3_600_000)]).filter(
+      TIMINGS.map((key) => [key, wholeOf(timings[key])]).filter(
         ([, entry]) => entry !== undefined
       )
     ),

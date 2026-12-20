@@ -170,9 +170,11 @@ function earlierSubmissionIds(): string[] {
 }
 
 /**
- * The run this browser keeps, when it is whole and of this revision
- * (`restoredRecord`): any other, an older page's or one of another form, is
- * let go before the page shows, resumes, copies or sends anything of it.
+ * The run this browser keeps, when it is whole, of this revision and one the
+ * page can show or go on with (`restoredRecord`): any other, an older page's,
+ * one of another form or one that is not whole, is let go before the page
+ * shows, resumes, copies or sends anything of it, its submission ID kept.
+ * Nothing of it throws.
  */
 function loadRecord(): { record?: RunRecord; older: boolean } {
   let saved: unknown;
@@ -185,7 +187,11 @@ function loadRecord(): { record?: RunRecord; older: boolean } {
     return { older: false };
   }
 
-  if ((saved as { kind?: unknown })?.kind !== 'cornerstone-debug-run') {
+  if (
+    typeof saved !== 'object' ||
+    saved === null ||
+    (saved as { kind?: unknown }).kind !== 'cornerstone-debug-run'
+  ) {
     return { older: false };
   }
 
@@ -195,7 +201,18 @@ function loadRecord(): { record?: RunRecord; older: boolean } {
     return { record, older: false };
   }
 
-  forgetOlderRun(saved as { runId?: unknown; submission?: { id?: unknown } });
+  const { runId, submission } = saved as {
+    runId?: unknown;
+    submission?: unknown;
+  };
+
+  forgetOlderRun({
+    runId,
+    submission:
+      typeof submission === 'object' && submission !== null
+        ? { id: (submission as { id?: unknown }).id }
+        : undefined,
+  });
 
   return { older: true };
 }
@@ -1000,13 +1017,14 @@ export async function runDebugPage(): Promise<void> {
     ),
     start
   );
-  // A run an older page saved was let go.
+  // A saved run that could not be restored was let go: an older page's, or
+  // one that is not whole.
   if (loaded.older) {
     intro.prepend(
       element(
         'p',
         { className: 'dbg-resume', id: 'dbg-older-run' },
-        'Results saved by an older version of this page were cleared. Run the check again to see a report.'
+        'The saved run could not be restored, so it was cleared. Run the check again to see a report.'
       )
     );
   }

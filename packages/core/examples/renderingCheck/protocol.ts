@@ -22,6 +22,13 @@ const ACTIVE_KEY = `${PREFIX}active`;
 const resultKey = (runId: string, scenarioId: string) =>
   `${PREFIX}result:${runId}:${scenarioId}`;
 
+/**
+ * The revision of what a scene of the device check stores with its result
+ * (`deviceCheck`), which the device check reads only of its own revision
+ * (`debug/sceneRecord.ts`).
+ */
+export const DEVICE_CHECK_SCENE_REVISION = 1;
+
 export type RunOptions = {
   /** Draw with the CPU (`?cpu=1`). */
   cpu: boolean;

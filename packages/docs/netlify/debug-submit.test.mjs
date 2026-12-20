@@ -58,6 +58,7 @@ import {
   errorTextOf,
   errorWords,
   isCheckErrorWords,
+  probeVerdictsOf,
   reportMarkdown,
   stackFrames,
   uncaughtMessage,
@@ -2482,6 +2483,95 @@ describe('a report of version 3', () => {
         ReportRefused,
         what
       );
+    }
+  });
+});
+
+describe('what the page checks of a run it keeps', () => {
+  test('takes a run that has not finished only with the results of its first checks, in order', () => {
+    const results = runResults();
+    const ids = catalogOf(OPTIONS).map((entry) => entry.id);
+    const firstChecks = (count) =>
+      Object.fromEntries(ids.slice(0, count).map((id) => [id, results[id]]));
+    const unfinished = (partial) => ({
+      ...REPORT,
+      finished: false,
+      reloads: 0,
+      interrupted: [],
+      wakeLock: ['yes'],
+      results: partial,
+      durationMs: durationOf(partial),
+    });
+
+    for (const count of [0, 1, 5, 20]) {
+      assert.ok(
+        cleanReport(unfinished(firstChecks(count)), 'repair', SCENES, {
+          unfinished: true,
+        }),
+        String(count)
+      );
+    }
+
+    // A result after a check of none, or the report of a finished run.
+    const gap = firstChecks(5);
+
+    delete gap[ids[2]];
+
+    for (const [what, report, options] of [
+      ['a result after a check of none', unfinished(gap), { unfinished: true }],
+      ['a finished run as one that has not', REPORT, { unfinished: true }],
+      [
+        'a run that has not finished as a finished one',
+        unfinished(firstChecks(5)),
+        {},
+      ],
+    ]) {
+      assert.throws(
+        () => cleanReport(structuredClone(report), 'repair', SCENES, options),
+        { message: FRESH_RUN },
+        what
+      );
+    }
+
+    // The function takes finished runs only.
+    assert.throws(
+      () => cleanReport(unfinished(firstChecks(5)), 'strict', SCENES),
+      ReportRefused
+    );
+  });
+
+  test('keeps the page’s verdicts of the four formats init compares, in the words of the check', () => {
+    assert.deepEqual(
+      probeVerdictsOf({
+        R8: 'passed',
+        R16_SNORM: 'failed: LINEAR wrong',
+        R16: 'warning: reads disagree, cannot tell',
+        'R16F (half)': 'passed',
+        R32F: 'EXAMPLE',
+        R16I: 'failed: upload refused',
+      }),
+      {
+        R16_SNORM: 'failed: LINEAR wrong',
+        R16: 'warning: reads disagree, cannot tell',
+        'R16F (half)': 'passed',
+      }
+    );
+
+    for (const value of [undefined, null, 'passed', [], { R8: 'passed' }]) {
+      assert.equal(probeVerdictsOf(value), undefined);
+    }
+  });
+
+  test('names the sizes of each scene as its catalog counts them', async () => {
+    const { downloadOf, voxelMemoryOf } = await import(
+      '../../core/examples/renderingCheck/scenarios.ts'
+    );
+
+    for (const scenario of ALL_SCENARIOS) {
+      const scene = SCENES.find(({ id }) => id === scenario.id);
+
+      assert.equal(scene.memoryMB, voxelMemoryOf(scenario), scenario.id);
+      assert.equal(scene.downloadMB, downloadOf(scenario), scenario.id);
     }
   });
 });

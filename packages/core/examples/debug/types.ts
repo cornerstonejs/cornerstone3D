@@ -137,6 +137,12 @@ export type RunRecord = {
   finishedAt?: string;
   /** The run as sent to the Cornerstone team: one submission a run. */
   submission?: { id: string; pictures: PictureSet };
+  /**
+   * Stored only, until Cornerstone's init has run: the page's verdicts of
+   * the 3D formats init compares with its own probe, which a restored run
+   * gives back to the 3D format check's result. Never in a report.
+   */
+  probeVerdicts?: Record<string, string>;
 };
 
 /**

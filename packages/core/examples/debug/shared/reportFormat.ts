@@ -2185,6 +2185,37 @@ rule(
   'warning: {FORMAT_CAUSE}',
   'failed: {FORMAT_CAUSE}'
 );
+const PROBE_FORMATS = ['R16_SNORM', 'R16', 'R16F (half)', 'R32F'];
+const PAGE_VERDICT = new RegExp(`^(?:${RULES.PAGE_VERDICT})$`);
+
+/**
+ * The page's verdicts of the 3D formats that Cornerstone's own probe tests,
+ * which its init compares, from the 3D format check's verdicts of every
+ * format: only those four, each in the words the check gives it. Undefined
+ * for none.
+ */
+export function probeVerdictsOf(
+  value: unknown
+): Record<string, string> | undefined {
+  if (!isObject(value)) {
+    return undefined;
+  }
+
+  const verdicts = Object.fromEntries(
+    PROBE_FORMATS.filter((name) => {
+      const verdict = Object.hasOwn(value, name) ? value[name] : undefined;
+
+      return (
+        typeof verdict === 'string' &&
+        verdict.length <= 120 &&
+        PAGE_VERDICT.test(verdict)
+      );
+    }).map((name) => [name, value[name] as string])
+  );
+
+  return Object.keys(verdicts).length ? verdicts : undefined;
+}
+
 rule(
   'PROBE_DIFFER',
   "{PROBE_FORMAT}: Cornerstone's probe finds it working ({PROBE_FLAG}), the page's {PAGE_VERDICT}",
@@ -2286,8 +2317,8 @@ const decodeWords = (): CheckWords => ({
 
 // The scenes of the rendering check, in frames of the page.
 oneOf('SCENE_STATUS', ['rendered', 'partial', 'failed', 'stopped', 'skipped']);
-rule(
-  'STAGE',
+/** The stages of a scene, as its frame marks them; then `finished: <status>`. */
+export const SCENE_STAGES = [
   'start',
   'init',
   'self-test',
@@ -2303,8 +2334,8 @@ rule(
   'scroll',
   'reformat',
   'rotate MIP',
-  'finished: {SCENE_STATUS}'
-);
+] as const;
+rule('STAGE', ...SCENE_STAGES, 'finished: {SCENE_STATUS}');
 source(
   'MARK',
   `(?:${RULES.STAGE})` +
@@ -4374,12 +4405,15 @@ const REPORT_KEYS = [
  * run, a coherent set of skips, reloads and limits) is refused in both
  * modes: the page then needs a new run. A report of another kind or version
  * is refused in both. `scenes` names the scenes of the rendering check
- * (`sceneCatalogOf`).
+ * (`sceneCatalogOf`). `unfinished` checks the report of a run that has not
+ * finished, as a page reloaded in the middle of it holds: the results of
+ * its first checks, in order, each as a finished run would hold it.
  */
 export function cleanReport(
   value: unknown,
   mode: CleanMode,
-  scenes: SceneCatalog
+  scenes: SceneCatalog,
+  { unfinished = false }: { unfinished?: boolean } = {}
 ): DebugReport {
   if (
     !isObject(value) ||
@@ -4411,7 +4445,7 @@ export function cleanReport(
     mode,
     'an option is not true or false'
   );
-  insist(value.finished === true, mode, 'the run did not finish');
+  insist(value.finished === !unfinished, mode, 'the run did not finish');
 
   insist(
     Number.isInteger(value.reloads) &&
@@ -4432,7 +4466,7 @@ export function cleanReport(
       cpu: options.cpu as boolean,
     },
     durationMs: 0,
-    finished: true,
+    finished: !unfinished,
     reloads,
     interrupted: [],
     wakeLock: [],
@@ -4452,9 +4486,10 @@ export function cleanReport(
     }
   }
 
-  // Every check of the run has a result, and no other check has one.
-  const checks = catalogOf(report.options);
-  const listed = new Set(checks.map((entry) => entry.id));
+  // Every check of the run has a result, and no other check has one; a run
+  // that has not finished has results of its first checks, in order.
+  const catalog = catalogOf(report.options);
+  const listed = new Set(catalog.map((entry) => entry.id));
   const results = isObject(value.results) ? value.results : undefined;
 
   insist(!!results, mode, 'the results are not an object');
@@ -4464,6 +4499,19 @@ export function cleanReport(
       refuse(mode, 'a result is not of a check of the run');
     }
   }
+
+  const first = catalog.findIndex(
+    (entry) => !Object.hasOwn(results as object, entry.id)
+  );
+  const checks = unfinished && first >= 0 ? catalog.slice(0, first) : catalog;
+
+  insist(
+    catalog
+      .slice(checks.length)
+      .every((entry) => !Object.hasOwn(results as object, entry.id)),
+    mode,
+    'a result comes after a check of the run with none'
+  );
 
   const matchers = matchersOf(scenes);
 
@@ -4499,7 +4547,9 @@ export function cleanReport(
   insist(
     interrupted.length <= reloads &&
       new Set(interrupted).size === interrupted.length &&
-      interrupted.every((id) => typeof id === 'string' && listed.has(id)),
+      interrupted.every(
+        (id) => typeof id === 'string' && Object.hasOwn(report.results, id)
+      ),
     mode,
     'an interrupted check is not a check of the run'
   );

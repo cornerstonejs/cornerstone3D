@@ -192,4 +192,9 @@ export type ScenarioResult = {
   /** The places of a DICOM SEG, for a test that loads one. */
   segPlaces?: SegPlacesCheck;
   answer?: UserAnswer;
+  /**
+   * A scene of the device check, as its frame stores it in this browser: the
+   * revision of what it stores, and the versions it tested. Not in a report.
+   */
+  deviceCheck?: { revision: number; cornerstone: string; checkVersion: number };
 };
