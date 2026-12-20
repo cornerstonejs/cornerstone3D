@@ -2027,13 +2027,28 @@ describe('the errors the page records', () => {
       'wasm://wasm/00a1b2c3',
       'wasm://wasm/00a1b2c3:wasm-function[2]:0x1f',
     ];
+    // Places of scripts of an origin the page cannot tell.
+    const UNTOLD = [
+      'lodash.templateSources[0]',
+      'view.js',
+      '/assets/widget.js',
+      '<anonymous>',
+    ];
     let cases = 0;
     let page = 0;
 
     for (let n = 0; n < 3000; n++) {
       const count = Math.floor(random() ** 3 * 600);
       const kinds = Array.from({ length: count }, () =>
-        pick(['own', 'other', 'none', 'own', 'none'])
+        pick([
+          'own',
+          'other',
+          'none',
+          'own',
+          'none',
+          'engine',
+          ...(random() < 0.3 ? ['untold'] : []),
+        ])
       );
       const padding =
         random() < 0.1 ? 'p'.repeat(Math.floor(random() * 40_000)) : '';
@@ -2042,12 +2057,19 @@ describe('the errors the page records', () => {
           ? `${pick(OWN)}${padding ? `#${padding}` : ''}`
           : kind === 'other'
             ? pick(OTHER)
-            : pick(NONE);
+            : kind === 'untold'
+              ? pick(UNTOLD)
+              : pick(NONE);
       const webkitForm = random() < 0.5;
+      // The engine's own frames name no line.
       const lines = kinds.map((kind, i) =>
-        webkitForm
-          ? `f${i}@${place(kind)}:1:${i + 1}`
-          : `    at f${i} (${place(kind)}:1:${i + 1})`
+        kind === 'engine'
+          ? webkitForm
+            ? `f${i}@[native code]`
+            : `    at f${i} (<anonymous>)`
+          : webkitForm
+            ? `f${i}@${place(kind)}:1:${i + 1}`
+            : `    at f${i} (${place(kind)}:1:${i + 1})`
       );
       const message =
         random() < 0.3 ? 'm'.repeat(Math.floor(random() * 3000)) : 'short';
@@ -2075,6 +2097,7 @@ describe('the errors the page records', () => {
         readable &&
         places.length <= 120 &&
         !places.includes('other') &&
+        !places.includes('untold') &&
         places.includes('own');
 
       cases++;
@@ -2123,6 +2146,9 @@ describe('the errors the page records', () => {
       'forEach@[native code]',
       '    at Array.forEach (<anonymous>)',
       '    at new Promise (<anonymous>)',
+      '    at async Promise.all (index 0)',
+      '    at Array.map (native)',
+      'map@self-hosted:221:47',
     ]) {
       assert.equal(errorSource(PAGE, [line]), 'unknown', line);
       assert.equal(
@@ -2139,6 +2165,70 @@ describe('the errors the page records', () => {
       ]),
       'page'
     );
+  });
+
+  test('take a frame of a script of an origin it cannot tell as unknown, also between frames of the page (Lodash’s _.template)', () => {
+    const own = 'http://127.0.0.1:4171';
+    const dispatcher = `${own}/dispatcher.js`;
+    // Chromium 147 and WebKit 26.4, for a greeting that Lodash 4.18.1
+    // compiled with `_.template` in a script of another origin (4172), and
+    // the page's dispatcher called with a null user.
+    const message = "Cannot read properties of null (reading 'name')";
+    const chromium = {
+      name: 'TypeError',
+      message,
+      stack: `TypeError: ${message}\n    at eval (lodash.templateSources[0]:9:16)\n    at dispatch (${dispatcher}:1:107)`,
+    };
+    const webkit = {
+      name: 'TypeError',
+      message: "null is not an object (evaluating 'user.name')",
+      stack: `@\ndispatch@${dispatcher}:1:107`,
+    };
+
+    // The uncaught error, with the file the browser names, and the rejection.
+    assert.equal(
+      errorSource(own, ['lodash.templateSources[0]', stackFrames(chromium)]),
+      'unknown'
+    );
+    assert.equal(errorSource(own, [stackFrames(chromium)]), 'unknown');
+    assert.equal(errorSource(own, ['', stackFrames(webkit)]), 'unknown');
+    assert.equal(errorSource(own, [stackFrames(webkit)]), 'unknown');
+
+    // The same code of the page's own script stays the page's.
+    assert.equal(
+      errorSource(own, [
+        dispatcher,
+        stackFrames({
+          ...chromium,
+          stack: `TypeError: ${message}\n    at window.own (${dispatcher}:1:44)\n    at dispatch (${dispatcher}:1:107)`,
+        }),
+      ]),
+      'page'
+    );
+
+    // Every other place of a script without an address: code another script
+    // named, a relative name, an address that a `(` cut, nothing, or what
+    // a browser gives for a frame it cannot read.
+    for (const frame of [
+      '    at eval (lodash.templateSources[0]:9:16)',
+      '    at eval (view.js:3:8)',
+      '    at eval (/assets/widget.js:3:8)',
+      '    at eval (test-script.js:3:8)',
+      '    at normal (http://127.0.0.1:4172/lib(test.js:5:26)',
+      '    at normal (http://127.0.0.1:4172/widget.js?q=(:5:26)',
+      '    at <anonymous>:1:7',
+      '    at @',
+      '    at (unreadable)',
+      'f@lodash.templateSources[0]:9:16',
+    ]) {
+      assert.equal(
+        errorSource(own, [
+          `TypeError\n${frame}\n    at dispatch (${dispatcher}:1:107)`,
+        ]),
+        'unknown',
+        frame
+      );
+    }
   });
 
   test('read a stack only when it is text, and an error’s words only when they are', () => {

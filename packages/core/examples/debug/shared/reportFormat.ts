@@ -888,15 +888,37 @@ function frameLocations(line: string): string[] | typeof AMBIGUOUS | undefined {
 }
 
 /**
- * Whose code a frame's place is: the page's own (`origin`), another's (a
- * browser extension, another site), or `none` for code of no script either
- * can name, which says nothing of whose it is: a WebAssembly module, the
- * browser's own code, an evaluated string.
+ * The places of code that no script holds, which say nothing of whose code
+ * ran: the browser's own functions (V8's `<anonymous>` and `native`,
+ * JavaScriptCore's `[native code]`), V8's bookkeeping of `Promise.all`
+ * (`index 0`), WebAssembly (`[wasm code]`) and Gecko's self-hosted code.
  */
-function placeOf(origin: string, location: string): 'own' | 'other' | 'none' {
+const ENGINE_PLACE =
+  /^(?:<anonymous>|native|\[native code\]|\[wasm code\]|index \d{1,9}|self-hosted(?::\d{1,9}){0,2})$/;
+
+/**
+ * Whose code a frame's place is: the page's own (`origin`), another's (a
+ * browser extension, another site), `none` for the engine's own code or a
+ * WebAssembly module, which say nothing of whose code ran, and `AMBIGUOUS`
+ * for any other place without an address: a script of an origin the page
+ * cannot tell, such as code another script named (`lodash.templateSources[0]`),
+ * a relative name, or an address a bracket cut.
+ */
+function placeOf(
+  origin: string,
+  location: string
+): 'own' | 'other' | 'none' | typeof AMBIGUOUS {
+  if (ENGINE_PLACE.test(location)) {
+    return 'none';
+  }
+
   const address = location.replace(/(?::\d+){1,2}$/, '');
 
-  if (!/^[a-z][a-z\d+.-]{0,30}:/i.test(address) || /^wasm:/i.test(address)) {
+  if (!SCHEME.test(address)) {
+    return AMBIGUOUS;
+  }
+
+  if (/^wasm:/i.test(address)) {
     return 'none';
   }
 
@@ -915,12 +937,13 @@ function placeOf(origin: string, location: string): 'own' | 'other' | 'none' {
  * otherwise. A WebAssembly frame, or the browser's own code, says nothing
  * of whose code ran: an error that names no script of the page's is
  * `unknown`, as is a text that holds a line of no frame, a frame whose
- * place cannot be told (`frameLocations`) or more places than the page
- * weighs, and any error with a stack the page could not read
- * (`UNREADABLE_STACK`), whatever its file name says. The page records an
- * error only when it comes from the page. `skip` leaves out the first
- * frames, those of the page's own hook that made the stack, so a call is
- * the page's only when a frame of the page's own calls it.
+ * place cannot be told (`frameLocations`, `placeOf`: also a script of an
+ * origin the page cannot tell) or more places than the page weighs, and any
+ * error with a stack the page could not read (`UNREADABLE_STACK`), whatever
+ * its file name says. The page records an error only when it comes from the
+ * page. `skip` leaves out the first frames, those of the page's own hook
+ * that made the stack, so a call is the page's only when a frame of the
+ * page's own calls it.
  */
 export function errorSource(
   origin: string,
@@ -958,7 +981,15 @@ export function errorSource(
         return 'unknown';
       }
 
-      places.push(...locations.map((location) => placeOf(origin, location)));
+      for (const location of locations) {
+        const place = placeOf(origin, location);
+
+        if (place === AMBIGUOUS) {
+          return 'unknown';
+        }
+
+        places.push(place);
+      }
     }
   }
 
