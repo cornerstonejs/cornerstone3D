@@ -30,7 +30,8 @@
  *   submission ID has a key, its scenes and pictures first. While the full
  *   storage refuses the ID, the record stays as the ID's one copy and the
  *   ID is shown; so are the IDs a tab of 6.0.0-beta.18 kept in its
- *   `sessionStorage` (`cs3dDebug:unkeptIds`).
+ *   `sessionStorage` (`cs3dDebug:unkeptIds`). A page without locks keeps
+ *   and shows their IDs too, and lets no record go.
  *
  * DOM-free apart from `localStorage`, `sessionStorage` and `navigator.locks`.
  */
@@ -298,19 +299,20 @@ function oldRecordKeys(): string[] {
 
 /**
  * The copies of earlier versions that hold an ID, each with how to let it
- * go: a record kept as its one copy, which a page without locks leaves to
- * the tab that acts, and the list of this tab of 6.0.0-beta.18.
+ * go: a record kept as its one copy, which a page without locks reads but
+ * never lets go, as another tab may show its run, and the list of this tab
+ * of 6.0.0-beta.18.
  */
 function oldCopies(): Map<string, Array<() => void>> {
   const copies = new Map<string, Array<() => void>>();
   const add = (id: string, letGo: () => void) =>
     copies.set(id, [...(copies.get(id) ?? []), letGo]);
 
-  for (const key of keeps ? oldRecordKeys() : []) {
+  for (const key of oldRecordKeys()) {
     const id = idOfRecord(parsed(getItem(key)));
 
     if (id) {
-      add(id, () => removeItem(key));
+      add(id, keeps ? () => removeItem(key) : () => {});
     }
   }
 
@@ -496,10 +498,15 @@ export async function openRun(): Promise<Opened> {
 
   if (page === 'unsettled') {
     // No locks: nothing tells this page from another tab's, so it keeps no
-    // run, reads none and lets none go.
+    // run, shows none and lets none go. The IDs of the records of earlier
+    // versions get keys of their own all the same, the records left where
+    // they are.
     keeps = false;
     opened.mode = 'unkept';
     keepListedIds();
+    oldRecordKeys().forEach((key) =>
+      keepEarlierId(idOfRecord(parsed(getItem(key))) ?? '')
+    );
     return opened;
   }
 
