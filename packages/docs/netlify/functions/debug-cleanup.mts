@@ -7,10 +7,12 @@
  *
  * The age is that of the UTC date an ID starts with: `261219-K7QX4M`,
  * received on 19 Dec 2026, goes in the run of 20 Mar 2027, 91 days later.
- * The run deletes every file under such an ID, its metadata with it, and
- * touches no key of another form. It lists the store again to check,
- * deletes what is still there up to twice more, and logs counts, never an
- * ID. It sends nothing anywhere but to the store.
+ * The run deletes every file under such an ID, its metadata with it, when
+ * each name under the ID is a plain name, and touches no key of another
+ * form. A key under an ID with any other name is left for a look by hand.
+ * It lists the store again to check, deletes what is still there up to
+ * twice more, and logs counts, never a key. It sends nothing anywhere but to
+ * the store.
  */
 import { getStore } from '@netlify/blobs';
 import type { Store } from '@netlify/blobs';
@@ -21,14 +23,22 @@ const STORE = 'debug-submissions';
 const KEEP_DAYS = 90;
 const DAY_MS = 86_400_000;
 /**
- * A file of a submission: its ID (the UTC date as YYMMDD, a dash and six
- * characters of Crockford's base32, as debug-submit.mts makes it), a slash
- * and a name.
+ * The start of a submission's key: its ID (the UTC date as YYMMDD, a dash and
+ * six characters of Crockford's base32, as debug-submit.mts makes it) and a
+ * slash.
  */
-const SUBMISSION_FILE =
-  /^(\d\d)(\d\d)(\d\d)-[0-9A-HJKMNP-TV-Z]{6}\/[^/]+(?:\/[^/]+)*$/;
+const SUBMISSION_ID = /^(\d\d)(\d\d)(\d\d)-[0-9A-HJKMNP-TV-Z]{6}\//;
 /** `261219-K7QX4M`. */
 const ID_LENGTH = 13;
+/**
+ * A plain name under an ID: letters, digits, `_`, `.` and `-`, and not only
+ * dots. The Blobs client puts a key into a URL as it is, so `.`, `..`, `%2e`,
+ * `\`, `?`, `#`, a space or a control character could name another key there.
+ */
+const PLAIN_NAME = /^[A-Za-z0-9_.-]{1,200}$/;
+const ONLY_DOTS = /^\.+$/;
+/** The longest key Netlify Blobs takes. */
+const MAX_KEY_LENGTH = 600;
 /** One round of deletes, then up to two more for what a new list shows. */
 const ROUNDS = 3;
 const PARALLEL_DELETES = 8;
@@ -52,19 +62,24 @@ type Sorted = {
   expired: string[];
   /** Files of newer submissions: kept. */
   kept: string[];
+  /** Keys under an ID with a name that is not plain: left for a look. */
+  unusual: number;
   /** Keys that are not a submission's file: left alone. */
   other: number;
 };
 
-/** The UTC day (days since 1970) of a submission's file, if it is one. */
-function dayOf(key: string): number | undefined {
-  const match = SUBMISSION_FILE.exec(key);
+/**
+ * The UTC day (days since 1970) of a key under a submission's ID, and whether
+ * every name under the ID is plain. Undefined for any other key.
+ */
+function placeOf(key: string): { day: number; plain: boolean } | undefined {
+  const match = SUBMISSION_ID.exec(key);
 
   if (!match) {
     return undefined;
   }
 
-  const [year, month, day] = match.slice(1).map(Number);
+  const [year, month, day] = match.slice(1, 4).map(Number);
   const date = new Date(Date.UTC(2000 + year, month - 1, day));
 
   // A real date only: `261340-…` or `270229-…` is no ID.
@@ -72,19 +87,28 @@ function dayOf(key: string): number | undefined {
     return undefined;
   }
 
-  return date.getTime() / DAY_MS;
+  const plain =
+    key.length <= MAX_KEY_LENGTH &&
+    key
+      .slice(ID_LENGTH + 1)
+      .split('/')
+      .every((name) => PLAIN_NAME.test(name) && !ONLY_DOTS.test(name));
+
+  return { day: date.getTime() / DAY_MS, plain };
 }
 
 async function listKeys(store: Store, today: number): Promise<Sorted> {
   const { blobs } = await store.list();
-  const sorted: Sorted = { expired: [], kept: [], other: 0 };
+  const sorted: Sorted = { expired: [], kept: [], unusual: 0, other: 0 };
 
   for (const { key } of blobs) {
-    const day = dayOf(key);
+    const place = placeOf(key);
 
-    if (day === undefined) {
+    if (place === undefined) {
       sorted.other++;
-    } else if (today - day > KEEP_DAYS) {
+    } else if (!place.plain) {
+      sorted.unusual++;
+    } else if (today - place.day > KEEP_DAYS) {
       sorted.expired.push(key);
     } else {
       sorted.kept.push(key);
@@ -163,7 +187,7 @@ export default async function debugCleanup(): Promise<void> {
     return;
   }
 
-  const { expired, kept, other } = sorted;
+  const { expired, kept, unusual, other } = sorted;
   const failures = new Map<string, number>();
   let left = expired;
   let rounds = 0;
@@ -212,9 +236,15 @@ export default async function debugCleanup(): Promise<void> {
     `left ${plural(other, 'other key')} alone`
   );
 
+  if (unusual > 0) {
+    parts.push(
+      `left ${plural(unusual, 'key')} under submission IDs with a name that is not plain, for a look by hand`
+    );
+  }
+
   const line = `debug-cleanup: ${parts.join('; ')}`;
 
-  if (unchecked || left.length > 0) {
+  if (unchecked || left.length > 0 || unusual > 0) {
     console.error(line);
   } else {
     console.log(line);

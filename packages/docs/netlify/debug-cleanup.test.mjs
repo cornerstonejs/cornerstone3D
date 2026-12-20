@@ -295,6 +295,68 @@ test('a key that is not a file under a well-formed ID is left alone', async (t) 
   }
 });
 
+test('a key under an old ID with a name that is not plain gets no delete, only a count for a look', async (t) => {
+  const old = '260101-A0000Q';
+  // The Blobs client puts a key into a URL as it is. There each of these
+  // could address another key, so the run must send no delete for them.
+  const unusual = [
+    `${old}/`,
+    `${old}/.`,
+    `${old}/..`,
+    `${old}/...`,
+    `${old}/../260101-A0000R/report.json`,
+    `${old}/./report.json`,
+    `${old}//report.json`,
+    `${old}/report.json/`,
+    `${old}/%2e%2e/report.json`,
+    `${old}/report%2Ejson`,
+    `${old}/a\\b`,
+    `${old}/report.json?x=1`,
+    `${old}/report.json#x`,
+    `${old}/report json`,
+    `${old}/report\u0000.json`,
+    `${old}/r\u00e9port.json`,
+    `${old}/${'a'.repeat(201)}`,
+  ];
+  const deletes = [];
+
+  await submit(old);
+
+  const lines = await runAt(t, RUN, async (url, init, fetch) => {
+    if (isDelete(init)) {
+      deletes.push(url.pathname);
+    }
+
+    const response = await fetch(url, init);
+
+    if (!isList(url, init)) {
+      return response;
+    }
+
+    // Each list shows the unusual keys too, as a store holding them would.
+    const body = await response.json();
+
+    body.blobs.push(...unusual.map((key) => ({ key, etag: '"0"' })));
+
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+
+  assert.deepEqual(
+    deletes.map((path) => path.slice(path.indexOf(`/${old}/`) + 1)).sort(),
+    filesOf(old)
+  );
+  assert.deepEqual(lines, [
+    {
+      level: 'error',
+      line: `debug-cleanup: removed 3 files of 1 submission older than 90 days; kept 0 files of 0 submissions; left 0 other keys alone; left ${unusual.length} keys under submission IDs with a name that is not plain, for a look by hand`,
+    },
+  ]);
+  assert.deepEqual(await keys(), []);
+});
+
 test('a delete that fails is tried again in the next round', async (t) => {
   const id = '261219-A00001';
   // The client tries each request six times; all six fail once.
