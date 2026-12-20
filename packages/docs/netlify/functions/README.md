@@ -12,12 +12,18 @@ function share, version 3
 report is one the page writes: for each check, the format gives the labels
 of its rows and the exact form of each value, summary, warning and line of
 evidence, of fixed words and typed values (numbers, GL names, error names,
-the names of formats, panes and checks). The function checks every field
-against it, and the run as a whole (every check of the run has a result,
-skips, reloads and device limits agree with the options), and refuses a
-report of another version, or a form with a part of another name or a part
-twice, before it stores anything, with "Refresh the page and run the check
-again." Each submission gets an ID such as `261219-K7QX4M` (the UTC date and
+the names of formats, panes and checks). Each measurement has the precision
+and range its check writes, wherever it appears; only the values a GL read
+gave are kept exact. The function checks every field against it, and the
+run as a whole: every check of the run has a result, each row once; a value
+a check shows again of its facts is that fact; skips, stops, reloads and
+device limits agree with the options and hold nothing measured, and a skip
+for time names the check's estimate and the time left of the run; an error
+is of a kind and code the page records; a scene's status is its verdict;
+and the version is the one Cornerstone's init found. It refuses a report of
+another version, or a form with a part of another name or a part twice,
+before it stores anything, with "Refresh the page and run the check again."
+Each submission gets an ID such as `261219-K7QX4M` (the UTC date and
 six random characters) and up to three files in the site-wide Netlify Blobs
 store `debug-submissions`:
 

@@ -57,105 +57,254 @@ export type CatalogEntry = {
   deviceLimitOnStop?: boolean;
   /** Runs even when the time is up, as the last word of the report. */
   always?: boolean;
+  /**
+   * About how long the check takes on a mid-range phone, in ms: a check
+   * that needs more than the time left of the run is skipped.
+   */
+  estimateMs: number;
 };
+
+/** The time of a run without the heavy test, in ms: about two minutes. */
+export const BUDGET_MS = 120000;
+/**
+ * The time the heavy test adds when it is ticked: its estimate, so that it
+ * runs whenever the checks before it kept to their time.
+ */
+export const HEAVY_BUDGET_MS = 120000;
 
 const [DEVICE, JS, WEBGL, TEXTURES, QUIRKS, WEBGPU] = GROUPS;
 const [, , , , , , CORNERSTONE, DECODING, BENCHMARKS, MEMORY] = GROUPS;
 
 /** Every check, in the order it runs. */
 export const CATALOG: CatalogEntry[] = [
-  { id: 'device.browser', group: DEVICE, title: 'Browser and OS' },
-  { id: 'device.screen', group: DEVICE, title: 'Screen' },
+  {
+    id: 'device.browser',
+    group: DEVICE,
+    title: 'Browser and OS',
+    estimateMs: 500,
+  },
+  { id: 'device.screen', group: DEVICE, title: 'Screen', estimateMs: 100 },
   {
     id: 'device.isolation',
     group: DEVICE,
     title: 'Isolation, shared memory, page state',
+    estimateMs: 50,
   },
-  { id: 'js.wasm', group: JS, title: 'WebAssembly features' },
-  { id: 'js.workers', group: JS, title: 'Workers and OffscreenCanvas' },
-  { id: 'js.apis', group: JS, title: 'Browser APIs' },
-  { id: 'webgl.contexts', group: WEBGL, title: 'WebGL and GPU' },
-  { id: 'webgl.limits', group: WEBGL, title: 'WebGL2 limits' },
-  { id: 'webgl.precision', group: WEBGL, title: 'Shader precision' },
-  { id: 'webgl.extensions', group: WEBGL, title: 'WebGL extensions' },
-  { id: 'textures.2d', group: TEXTURES, title: '2D texture formats' },
-  { id: 'textures.3d', group: TEXTURES, title: '3D texture formats' },
-  { id: 'textures.targets', group: TEXTURES, title: 'Render targets' },
+  { id: 'js.wasm', group: JS, title: 'WebAssembly features', estimateMs: 100 },
+  {
+    id: 'js.workers',
+    group: JS,
+    title: 'Workers and OffscreenCanvas',
+    estimateMs: 1500,
+  },
+  { id: 'js.apis', group: JS, title: 'Browser APIs', estimateMs: 1000 },
+  {
+    id: 'webgl.contexts',
+    group: WEBGL,
+    title: 'WebGL and GPU',
+    estimateMs: 400,
+  },
+  { id: 'webgl.limits', group: WEBGL, title: 'WebGL2 limits', estimateMs: 150 },
+  {
+    id: 'webgl.precision',
+    group: WEBGL,
+    title: 'Shader precision',
+    estimateMs: 100,
+  },
+  {
+    id: 'webgl.extensions',
+    group: WEBGL,
+    title: 'WebGL extensions',
+    estimateMs: 300,
+  },
+  {
+    id: 'textures.2d',
+    group: TEXTURES,
+    title: '2D texture formats',
+    estimateMs: 1500,
+  },
+  {
+    id: 'textures.3d',
+    group: TEXTURES,
+    title: '3D texture formats',
+    estimateMs: 1000,
+  },
+  {
+    id: 'textures.targets',
+    group: TEXTURES,
+    title: 'Render targets',
+    estimateMs: 800,
+  },
   {
     id: 'quirks.lastVertex',
     group: QUIRKS,
     title: 'Last vertex fetch (Galaxy S24 bug)',
+    estimateMs: 300,
   },
-  { id: 'quirks.shaderMath', group: QUIRKS, title: 'Shader float precision' },
-  { id: 'quirks.nanInf', group: QUIRKS, title: 'NaN, infinity, tiny floats' },
-  { id: 'quirks.fragCoord', group: QUIRKS, title: 'gl_FragCoord precision' },
-  { id: 'quirks.discard', group: QUIRKS, title: 'Derivatives after discard' },
-  { id: 'quirks.unpack', group: QUIRKS, title: 'Odd-width row uploads' },
+  {
+    id: 'quirks.shaderMath',
+    group: QUIRKS,
+    title: 'Shader float precision',
+    estimateMs: 200,
+  },
+  {
+    id: 'quirks.nanInf',
+    group: QUIRKS,
+    title: 'NaN, infinity, tiny floats',
+    estimateMs: 300,
+  },
+  {
+    id: 'quirks.fragCoord',
+    group: QUIRKS,
+    title: 'gl_FragCoord precision',
+    estimateMs: 300,
+  },
+  {
+    id: 'quirks.discard',
+    group: QUIRKS,
+    title: 'Derivatives after discard',
+    estimateMs: 200,
+  },
+  {
+    id: 'quirks.unpack',
+    group: QUIRKS,
+    title: 'Odd-width row uploads',
+    estimateMs: 300,
+  },
   {
     id: 'quirks.floatTextures',
     group: QUIRKS,
     title: 'Float range and linear filtering',
+    estimateMs: 300,
   },
-  { id: 'webgpu', group: WEBGPU, title: 'WebGPU' },
-  { id: 'cs.init', group: CORNERSTONE, title: 'Cornerstone init' },
-  { id: 'cs.selfTest', group: CORNERSTONE, title: 'Draw self-test' },
-  { id: 'cs.planar', group: CORNERSTONE, title: 'Planar viewport' },
-  { id: 'cs.reformat', group: CORNERSTONE, title: 'Oblique reformat' },
-  { id: 'cs.mip', group: CORNERSTONE, title: 'Slab and MIP' },
-  { id: 'cs.labelmap', group: CORNERSTONE, title: 'Labelmap' },
-  { id: 'cs.fusion', group: CORNERSTONE, title: 'Fusion' },
-  { id: 'cs.volume3d', group: CORNERSTONE, title: '3D viewport' },
-  { id: 'bench.draw', group: BENCHMARKS, title: 'Scroll and MIP speed' },
-  { id: 'bench.reslice', group: BENCHMARKS, title: 'Volume reslicer speed' },
-  { id: 'bench.upload', group: BENCHMARKS, title: 'Texture upload speed' },
+  { id: 'webgpu', group: WEBGPU, title: 'WebGPU', estimateMs: 1500 },
+  {
+    id: 'cs.init',
+    group: CORNERSTONE,
+    title: 'Cornerstone init',
+    estimateMs: 2500,
+  },
+  {
+    id: 'cs.selfTest',
+    group: CORNERSTONE,
+    title: 'Draw self-test',
+    estimateMs: 2500,
+  },
+  {
+    id: 'cs.planar',
+    group: CORNERSTONE,
+    title: 'Planar viewport',
+    estimateMs: 4000,
+  },
+  {
+    id: 'cs.reformat',
+    group: CORNERSTONE,
+    title: 'Oblique reformat',
+    estimateMs: 2500,
+  },
+  { id: 'cs.mip', group: CORNERSTONE, title: 'Slab and MIP', estimateMs: 3000 },
+  {
+    id: 'cs.labelmap',
+    group: CORNERSTONE,
+    title: 'Labelmap',
+    estimateMs: 4000,
+  },
+  { id: 'cs.fusion', group: CORNERSTONE, title: 'Fusion', estimateMs: 2500 },
+  {
+    id: 'cs.volume3d',
+    group: CORNERSTONE,
+    title: '3D viewport',
+    estimateMs: 3000,
+  },
+  {
+    id: 'bench.draw',
+    group: BENCHMARKS,
+    title: 'Scroll and MIP speed',
+    estimateMs: 5000,
+  },
+  {
+    id: 'bench.reslice',
+    group: BENCHMARKS,
+    title: 'Volume reslicer speed',
+    estimateMs: 1500,
+  },
+  {
+    id: 'bench.upload',
+    group: BENCHMARKS,
+    title: 'Texture upload speed',
+    estimateMs: 1500,
+  },
   {
     id: 'decode.reference',
     group: DECODING,
     title: 'Uncompressed reference',
+    estimateMs: 2000,
   },
   {
     id: 'decode.jpeg',
     group: DECODING,
     title: 'JPEG: baseline, extended, lossless',
+    estimateMs: 3000,
   },
-  { id: 'decode.jpegls', group: DECODING, title: 'JPEG-LS' },
-  { id: 'decode.j2k', group: DECODING, title: 'JPEG 2000' },
-  { id: 'decode.htj2k', group: DECODING, title: 'HTJ2K' },
-  { id: 'decode.rle', group: DECODING, title: 'RLE' },
-  { id: 'decode.deflate', group: DECODING, title: 'Deflate' },
-  { id: 'decode.jpegxl', group: DECODING, title: 'JPEG XL' },
-  { id: 'bench.decode', group: BENCHMARKS, title: 'Decode speed' },
+  { id: 'decode.jpegls', group: DECODING, title: 'JPEG-LS', estimateMs: 2000 },
+  { id: 'decode.j2k', group: DECODING, title: 'JPEG 2000', estimateMs: 2500 },
+  { id: 'decode.htj2k', group: DECODING, title: 'HTJ2K', estimateMs: 1500 },
+  { id: 'decode.rle', group: DECODING, title: 'RLE', estimateMs: 1000 },
+  { id: 'decode.deflate', group: DECODING, title: 'Deflate', estimateMs: 1500 },
+  { id: 'decode.jpegxl', group: DECODING, title: 'JPEG XL', estimateMs: 1500 },
+  {
+    id: 'bench.decode',
+    group: BENCHMARKS,
+    title: 'Decode speed',
+    estimateMs: 4000,
+  },
   {
     id: 'decode.others',
     group: DECODING,
     title: 'Uncompressed variants and retired JPEG',
+    estimateMs: 3000,
   },
-  { id: 'textures.size3d', group: TEXTURES, title: '3D texture size limit' },
-  { id: 'quirks.contextLoss', group: QUIRKS, title: 'WebGL context loss' },
+  {
+    id: 'textures.size3d',
+    group: TEXTURES,
+    title: '3D texture size limit',
+    estimateMs: 5000,
+  },
+  {
+    id: 'quirks.contextLoss',
+    group: QUIRKS,
+    title: 'WebGL context loss',
+    estimateMs: 1500,
+  },
   {
     id: 'cs.contextLoss',
     group: CORNERSTONE,
     title: 'Cornerstone context loss',
+    estimateMs: 4000,
   },
   {
     id: 'cs.scenario.wholeBodyCtMpr',
     group: CORNERSTONE,
     title: 'Whole-body CT MPR (49 MB)',
+    estimateMs: 30000,
   },
   {
     id: 'cs.scenario.wholeBodyPetMpr',
     group: CORNERSTONE,
     title: 'Whole-body PET MPR (3.6 MB)',
+    estimateMs: 10000,
   },
   {
     id: 'cs.scenario.wholeBodyPetMip',
     group: CORNERSTONE,
     title: 'Whole-body PET MPR + MIP (3.6 MB)',
+    estimateMs: 10000,
   },
   {
     id: 'cs.scenario.wholeBodyFusionMpr',
     group: CORNERSTONE,
     title: 'Whole-body PET/CT fusion (53 MB)',
+    estimateMs: 30000,
   },
   {
     id: 'cs.scenario.tmtv',
@@ -163,20 +312,28 @@ export const CATALOG: CatalogEntry[] = [
     title: 'Whole-body TMTV, 10 panes (53 MB)',
     notOnPhones: true,
     deviceLimitOnStop: true,
+    estimateMs: 45000,
   },
-  { id: 'cs.surface', group: CORNERSTONE, title: 'PolySeg 3D surface' },
+  {
+    id: 'cs.surface',
+    group: CORNERSTONE,
+    title: 'PolySeg 3D surface',
+    estimateMs: 15000,
+  },
   {
     id: 'cs.scenario.thinCtMpr',
     group: CORNERSTONE,
     title: 'Full-body CT MPR, 1,232 slices (~650 MB, heavy)',
     heavy: true,
     deviceLimitOnStop: true,
+    estimateMs: 120000,
   },
   {
     id: 'memory',
     group: MEMORY,
     title: 'Memory and GPU ledger',
     always: true,
+    estimateMs: 2000,
   },
 ];
 
@@ -305,7 +462,12 @@ export type ErrorCode =
   | (typeof ERROR_CODES)[number]
   | (typeof ERROR_NAMES)[number];
 
-const ALL_ERROR_CODES: readonly string[] = [...ERROR_CODES, ...ERROR_NAMES];
+/** The codes of a lost or refused context, which only the context record writes. */
+const CONTEXT_CODES: readonly string[] = [
+  'WebGL context lost',
+  'context lost during context-loss test',
+  'WebGL context refused',
+];
 
 /** An error the page saw during a check, counted. */
 export type ReportError = {
@@ -424,6 +586,51 @@ const ERROR_PATTERNS: Array<[RegExp, ErrorCode]> = [
 
 /** The checks that lose a context on purpose. */
 const CONTEXT_LOSS_CHECKS = ['quirks.contextLoss', 'cs.contextLoss'];
+
+/**
+ * True for a kind and code of an error that the page records during this
+ * check (`errorCode`): a lost or refused context from the context record,
+ * a code of a failure from a console call, and an error's name only for an
+ * uncaught error or a rejection. A context is lost on purpose only in the
+ * context loss checks, which name every loss so.
+ */
+export function isErrorOf(
+  check: string,
+  kind: unknown,
+  code: unknown
+): boolean {
+  if (typeof code !== 'string') {
+    return false;
+  }
+
+  const onPurpose = CONTEXT_LOSS_CHECKS.includes(check);
+
+  if (
+    (code === 'context lost during context-loss test' && !onPurpose) ||
+    (code === 'WebGL context lost' && onPurpose)
+  ) {
+    return false;
+  }
+
+  switch (kind) {
+    case 'context':
+      return CONTEXT_CODES.includes(code);
+    case 'error':
+    case 'warn':
+      return (
+        code !== 'WebGL context refused' &&
+        (ERROR_CODES as readonly string[]).includes(code)
+      );
+    case 'uncaught':
+    case 'rejection':
+      return (
+        code !== 'WebGL context refused' &&
+        [...ERROR_CODES, ...ERROR_NAMES].includes(code as ErrorCode)
+      );
+    default:
+      return false;
+  }
+}
 
 /** The most of an error's text the page reads to find its code. */
 export const ERROR_TEXT_MAX = 600;
@@ -1069,20 +1276,59 @@ function listOf(name: string, item: string, separator: string, max: number) {
 const matcherOf = (templates: readonly string[]) =>
   new RegExp(`^(?:${any(...templates.map(words))})$`);
 
-// Numbers, as the page writes them: whole, as `toFixed` and `toPrecision`
-// give them, NaN and the infinities. At most 17 digits after the point.
-source('UINT', '0|[1-9]\\d{0,14}');
-source('INT', '-?(?:0|[1-9]\\d{0,14})');
+// Numbers, each as its producer writes it. Counts and sizes are whole, of
+// at most seven digits. `NUM` is a value a GL read gave, or a pixel value,
+// kept exact to explain a pixel that reads wrong (`short` in gl.ts gives
+// most): it alone may be negative, fractional to many digits, NaN or
+// infinite. Each measurement has its own precision and range below, the
+// same wherever it appears.
+source('UINT', '0|[1-9]\\d{0,6}');
+source('INT', '-?(?:0|[1-9]\\d{0,6})');
 source(
   'NUM',
   '-?(?:0|[1-9]\\d{0,20})(?:\\.\\d{1,17})?(?:e[+-]?\\d{1,3})?|NaN|[-+]?Infinity|-?Inf'
 );
 source('HEX8', '0x[\\dA-F]{8}');
 source('HEXN', '0x[\\da-f]{1,8}');
-rule('MS', '{NUM} ms');
-source('DURATION', '\\d{1,4} ms|\\d{1,6}\\.\\d s|\\d{1,6} min \\d{1,2} s');
-source('MB', '\\d{1,9}(?:\\.\\d)? MB|unknown|Infinity MB');
-source('WHOLE_MB', '\\d{1,9} MB');
+/** A time as `milliseconds` in util.ts gives it: tenths under 10 ms, else whole. */
+source('MS', '(?:\\d\\.\\d|10\\.0|[1-9]\\d{1,7}) ms|unknown');
+/** A time in whole ms, as a scene rounds its step times. */
+source('WHOLE_MS', '0|[1-9]\\d{0,7}');
+/** A time as `duration` gives it. */
+source(
+  'DURATION',
+  '(?:\\d|[1-9]\\d{1,2}|1000) ms|(?:[1-9]|[1-5]\\d|60)\\.\\d s|[1-9]\\d{0,5} min (?:\\d|[1-5]\\d) s'
+);
+/** Bytes as `megabytes` gives them: tenths under 10 MB, else whole. */
+source('MB', '(?:\\d|10)\\.\\d MB|[1-9]\\d{1,8} MB|unknown|Infinity MB');
+source('WHOLE_MB', '(?:0|[1-9]\\d{0,8}) MB');
+/** A number to three significant figures, as `Number(x.toPrecision(3))`. */
+source(
+  'SIG3',
+  [
+    '0',
+    '[1-9](?:\\d?[1-9])?0{0,18}',
+    '[1-9]\\.\\d?[1-9]',
+    '[1-9]\\d\\.[1-9]',
+    '0\\.0{0,5}[1-9](?:\\d?[1-9])?',
+    '[1-9](?:\\.\\d?[1-9])?e(?:-(?:[7-9]|[1-9]\\d|[12]\\d\\d|3[0-2]\\d)|\\+(?:2[1-9]|[3-9]\\d|[12]\\d\\d|30[0-8]))',
+  ].join('|')
+);
+/** A share or a correlation as `Number(x.toFixed(3))` gives it, from -1 to 1. */
+source('CORR3', '-?(?:0\\.\\d{0,2}[1-9]|1)|0');
+/** A correlation as `x.toFixed(4)` gives it, from -1 to 1. */
+source('CORR4', '-?(?:0\\.\\d{4}|1\\.0000)');
+/** A small measure as `Number(x.toFixed(1))` gives it, not negative. */
+source('R1', '(?:0|[1-9]\\d{0,6})(?:\\.[1-9])?');
+/** Ratios and rates as `x.toFixed(1)` and `x.toFixed(2)` give them. */
+source('FIXED1', '(?:0|[1-9]\\d{0,6})\\.\\d');
+source('FIXED2', '(?:0|[1-9]\\d{0,6})\\.\\d{2}');
+/** A whole percentage. */
+source('PERCENT', '\\d|[1-9]\\d|100');
+/** A screen's colour depth, as its fact takes it: 1 to 64 bits. */
+source('COLOR_DEPTH', '[1-9]|[1-5]\\d|6[0-4]');
+/** Bits of precision a GPU reports, as their facts take them: 0 to 64. */
+source('BITS', '\\d|[1-5]\\d|6[0-4]');
 oneOf('YESNO', ['yes', 'no', 'unknown']);
 oneOf('TF', ['true', 'false']);
 oneOf('ERROR_NAME', ERROR_NAMES);
@@ -1387,6 +1633,8 @@ export const glslWords = (value: string) =>
 /** What a check may write: each a list of templates of the grammar. */
 type CheckWords = {
   summary: string[];
+  /** The summaries of a skip: a result is `skipped` with one, and only then. */
+  skips?: string[];
   /** Each row: its label and the forms of its value. */
   rows?: Array<[label: string, values: string[]]>;
   warnings?: string[];
@@ -1432,7 +1680,7 @@ rule(
   'STATE_ITEM',
   '{STATE_FLAG}',
   'sampler on unit {UINT}',
-  '{PIXEL_STORE} {NUM}',
+  '{PIXEL_STORE} {INT}',
   '{PIXEL_STORE} {TF}'
 );
 listOf('STATE_ITEMS', 'STATE_ITEM', ', ', 64);
@@ -1789,9 +2037,11 @@ listOf('UNPACK_CAUSES', 'UNPACK_CAUSE', '; ', 5);
 rule('LARGE_MISS', '{NUM}: read {NUM}, not {NUM}');
 listOf('LARGE_MISSES', 'LARGE_MISS', '; ', 3);
 rule('LARGE_WORDS', 'exact', '{LARGE_MISSES}');
+/** Bits of a filter's weight, from a GL read: below 0 when it reads far off. */
+source('FILTER_BITS', '-?(?:0|[1-9]\\d{0,2})|-Infinity');
 rule(
   'FILTER_WORDS',
-  '~{NUM} bits (max err {NUM} over 0..{UINT}, at t {NUM}: read {NUM}, not {NUM})'
+  '~{FILTER_BITS} bits (max err {NUM} over 0..{UINT}, at t {NUM}: read {NUM}, not {NUM})'
 );
 oneOf('CONTEXT_STEP', [
   'Draws before',
@@ -1833,12 +2083,14 @@ rule('PLAN', '{RESLICE}/{DRAW}', '{RESLICE}/{DRAW} ({PLAN_REASON})');
 listOf('PLANS', 'PLAN', ', ', 16);
 rule('BACKENDS', '{DRAW}', '{DRAW}, {DRAW}', 'nothing drawn');
 oneOf('VERDICT', ['match', 'weak', 'mismatch', 'blank', 'flat', 'noCanvas']);
+// A picture check's numbers as `checkPicture` rounds them: the correlation
+// and the labelmap's overlap to three places, the mean error to one.
 source(
   'PICTURE_WORDS',
   `(?:${RULES.VERDICT})` +
-    maybe(`, correlation (?:${RULES.NUM})`) +
-    maybe(`, mean error (?:${RULES.NUM})`) +
-    maybe(`, labelmap overlap (?:${RULES.NUM})`)
+    maybe(`, correlation (?:${RULES.CORR3})`) +
+    maybe(`, mean error (?:${RULES.R1})`) +
+    maybe(`, labelmap overlap (?:${RULES.CORR3})`)
 );
 rule(
   'PICTURE_ROW',
@@ -1850,11 +2102,11 @@ rule(
 source(
   'SHORT_PICTURE',
   `(?:${RULES.VERDICT})` +
-    maybe(` (?:${RULES.NUM})`) +
-    maybe(`, mean error (?:${RULES.NUM})`) +
-    maybe(`, overlap (?:${RULES.NUM})`)
+    maybe(` (?:${RULES.CORR3})`) +
+    maybe(`, mean error (?:${RULES.R1})`) +
+    maybe(`, overlap (?:${RULES.CORR3})`)
 );
-rule('PARITY', 'corr {NUM}, mean diff {NUM}/255, {UINT}% >16 apart');
+rule('PARITY', 'corr {CORR3}, mean diff {R1}/255, {PERCENT}% >16 apart');
 
 /** The words of a check of pictures, by `outcomeOf` in cornerstoneChecks. */
 function pictureWords(
@@ -1898,6 +2150,8 @@ rule(
   'auto -> GPU',
   'auto -> GPU (software)'
 );
+/** The speed of a GPU preset of Cornerstone, a whole number. */
+source('GPU_SPEED', '0|[1-9]\\d{0,2}');
 oneOf('PRESET', [
   'auto',
   'low-tablet',
@@ -1908,7 +2162,7 @@ oneOf('PRESET', [
 ]);
 rule(
   'GPU_SETTINGS',
-  'id {PRESET}, maxTextureEdge {UINT}, textureMemory {WHOLE_MB}, speed {NUM}'
+  'id {PRESET}, maxTextureEdge {UINT}, textureMemory {WHOLE_MB}, speed {GPU_SPEED}'
 );
 oneOf('LIMIT_SOURCE', ['hardConfig', 'hardUser', 'user', 'config', 'start']);
 oneOf('CS_FORMAT', [
@@ -1997,7 +2251,7 @@ rule(
   'DECODE_VALUE',
   'exact match',
   '{UINT}/{UINT} px differ (max {NUM})',
-  'lossy (corr {NUM})'
+  'lossy (corr {CORR4})'
 );
 rule('DECODE_TIMES', 'decode {MS}, total {MS}', 'total {MS}');
 rule(
@@ -2025,7 +2279,7 @@ const decodeWords = (): CheckWords => ({
   warnings: [
     '{SYNTAX} does not decode: {FAILURE}.',
     '{SYNTAX} decodes with {UINT} of {UINT} values unlike the uncompressed image (largest difference {NUM}).',
-    '{SYNTAX} decodes with a correlation of {NUM} to the uncompressed image, under 0.98.',
+    '{SYNTAX} decodes with a correlation of {CORR4} to the uncompressed image, under 0.98.',
   ],
   evidence: ['{SYNTAX_ROW}: {SYNTAX_RESULT}'],
 });
@@ -2065,35 +2319,25 @@ source(
     maybe(`self-test (?:${RULES.MS}), `) +
     `whole (?:${RULES.MS})`
 );
+// A scene's step times in whole ms, as its frame rounds them.
 source(
   'STEP_MEDIANS',
   any(
     'none',
-    `scroll (?:${RULES.NUM}) ms` +
-      maybe(`, oblique (?:${RULES.NUM}) ms`) +
-      maybe(`, MIP turn (?:${RULES.NUM}) ms`),
-    `oblique (?:${RULES.NUM}) ms` + maybe(`, MIP turn (?:${RULES.NUM}) ms`),
-    `MIP turn (?:${RULES.NUM}) ms`
+    `scroll (?:${RULES.WHOLE_MS}) ms` +
+      maybe(`, oblique (?:${RULES.WHOLE_MS}) ms`) +
+      maybe(`, MIP turn (?:${RULES.WHOLE_MS}) ms`),
+    `oblique (?:${RULES.WHOLE_MS}) ms` +
+      maybe(`, MIP turn (?:${RULES.WHOLE_MS}) ms`),
+    `MIP turn (?:${RULES.WHOLE_MS}) ms`
   )
 );
-rule(
-  'PANE_CHECK',
-  '{VERDICT}',
-  '{VERDICT} {NUM}',
-  'no check',
-  'no check {NUM}'
-);
+rule('PANE_CHECK', '{VERDICT}', '{VERDICT} {CORR3}', 'no check');
 rule(
   'PANE_VALUE',
   '{PANE_CHECK}',
   '{PANE_CHECK}; oblique {VERDICT}',
-  '{PANE_CHECK}; oblique {VERDICT} {NUM}'
-);
-rule(
-  'SERIES_WORDS',
-  'a large series',
-  '{UINT} series (~{UINT} MB decoded)',
-  'a series (~{UINT} MB decoded)'
+  '{PANE_CHECK}; oblique {VERDICT} {CORR3}'
 );
 
 // Devices, workers, APIs and WebGL (deviceChecks.ts, webglChecks.ts).
@@ -2228,7 +2472,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
     rows: [
       ['Pixel ratio', ['{QUARTER} (rounded to 0.25)']],
-      ['Color depth', ['{UINT} bits']],
+      ['Color depth', ['{COLOR_DEPTH} bits']],
       ['Color gamut', ['srgb', 'p3', 'rec2020', 'unknown']],
       ['HDR', ['{YESNO}']],
       ['HDR video', ['{YESNO}']],
@@ -2319,7 +2563,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'webgl.precision': {
-    summary: ['fragment highp {UINT} bits', 'no WebGL2'],
+    summary: ['fragment highp {BITS} bits', 'no WebGL2'],
     tables: [
       {
         title: 'Reported shader precision',
@@ -2327,12 +2571,12 @@ const CHECK_WORDS: Record<string, CheckWords> = {
         cells: [
           ['{PRECISION_TYPE}'],
           ['2^-{UINT} to 2^{UINT}', 'unknown'],
-          ['{UINT}', 'unknown'],
+          ['{BITS}', 'unknown'],
         ],
       },
     ],
     warnings: [
-      'Fragment highp float has {UINT} bits; 16-bit data will lose precision.',
+      'Fragment highp float has {BITS} bits; 16-bit data will lose precision.',
     ],
   },
   'webgl.extensions': {
@@ -2370,29 +2614,29 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   },
   'quirks.shaderMath': {
     summary: [
-      'highp {UINT} bits, mediump {UINT} bits; product exact',
-      'highp {UINT} bits, mediump {UINT} bits; product {UNJUDGED}',
-      'highp {UINT} bits, mediump {UINT} bits; product wrong',
+      'highp {BITS} bits, mediump {BITS} bits; product exact',
+      'highp {BITS} bits, mediump {BITS} bits; product {UNJUDGED}',
+      'highp {BITS} bits, mediump {BITS} bits; product wrong',
       'no WebGL2',
     ],
     rows: [
       STATE_ROW,
-      ['highp smallest step at 1.0', ['2^-{UINT} ({UINT} bits)']],
+      ['highp smallest step at 1.0', ['2^-{BITS} ({BITS} bits)']],
       [
         'mediump smallest step at 1.0',
-        ['2^-{UINT} ({UINT} bits)', '2^-{UINT} ({UINT} bits, lower precision)'],
+        ['2^-{BITS} ({BITS} bits)', '2^-{BITS} ({BITS} bits, lower precision)'],
       ],
       ['highp 4095 x 4097 = 16777215 (RGBA32UI)', ['exact', 'read {NUM}']],
       ['highp 4095 x 4097 = 16777215 ({WAY})', ['exact', 'read {NUM}']],
       READBACK_CHECK_ROW,
     ],
     warnings: [
-      'Fragment highp float changes 1.0 only by 2^-{UINT} or more ({UINT} bits, not 24): 16-bit data and coordinates lose precision.',
+      'Fragment highp float changes 1.0 only by 2^-{BITS} or more ({BITS} bits, not 24): 16-bit data and coordinates lose precision.',
       'A highp product of two exact floats comes out wrong: highp math loses precision.',
       ...unjudged('The 4095 x 4097 product'),
     ],
     evidence: [
-      'highp 1.0 + 2^-k differs from 1.0 up to k = {UINT}; mediump up to k = {UINT}',
+      'highp 1.0 + 2^-k differs from 1.0 up to k = {BITS}; mediump up to k = {BITS}',
       '4095 x 4097 read {NUM} through RGBA32UI and {NUM} through {WAY}, not 16777215',
     ],
   },
@@ -2492,9 +2736,9 @@ const CHECK_WORDS: Record<string, CheckWords> = {
   },
   'quirks.floatTextures': {
     summary: [
-      'large values exact; filter ~{NUM} bits',
-      'large values changed; filter ~{NUM} bits',
-      'large values {UNJUDGED}; filter ~{NUM} bits',
+      'large values exact; filter ~{FILTER_BITS} bits',
+      'large values changed; filter ~{FILTER_BITS} bits',
+      'large values {UNJUDGED}; filter ~{FILTER_BITS} bits',
       'no WebGL2',
     ],
     rows: [
@@ -2509,7 +2753,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     warnings: [
       'R32F textures change large values ({LARGE_MISSES}): such float data draws wrong.',
       ...unjudged('Large R32F values'),
-      'Linear filtering keeps about {NUM} bits of weight: interpolated images may show steps.',
+      'Linear filtering keeps about {FILTER_BITS} bits of weight: interpolated images may show steps.',
       ...unjudged('The linear filter weight'),
     ],
     evidence: [
@@ -2585,9 +2829,9 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       [
         '{DATA_TYPE} as {TEXTURE_NAME} ({FILTER})',
         [
-          'ok (max err {NUM})',
-          '{UINT}/{UINT} px off, max err {NUM}',
-          '{UINT}/{UINT} px off, max err {NUM}; right values, not smoothed on this device, because it cannot filter float textures',
+          'ok (max err {SIG3})',
+          '{UINT}/{UINT} px off, max err {SIG3}',
+          '{UINT}/{UINT} px off, max err {SIG3}; right values, not smoothed on this device, because it cannot filter float textures',
         ],
       ],
       [
@@ -2638,7 +2882,7 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
     rows: [
       ['Rendered', ['{MS}', 'no render event']],
-      ['Non-blank', ['mean {NUM} +/- {NUM}']],
+      ['Non-blank', ['mean {R1} +/- {R1}']],
     ],
     warnings: ['3D viewport failed to draw; volume rendering unavailable.'],
   },
@@ -2687,11 +2931,11 @@ const CHECK_WORDS: Record<string, CheckWords> = {
     ],
   },
   'bench.reslice': {
-    summary: ['{MS}/MP wide, {MS}/MP narrow ({NUM}x)'],
+    summary: ['{MS}/MP wide, {MS}/MP narrow ({FIXED1}x)'],
     rows: [
       ['Oblique 256 x 256 (SIMD vector)', ['{MS}/plane, {MS}/MP']],
       ['Oblique 112 x 256 (scalar)', ['{MS}/plane, {MS}/MP']],
-      ['Scalar / vector ratio', ['{NUM}x', '{NUM}x (no speedup)']],
+      ['Scalar / vector ratio', ['{FIXED2}x', '{FIXED2}x (no speedup)']],
     ],
   },
   'bench.upload': {
@@ -2727,8 +2971,8 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       [
         '{SYNTAX}',
         [
-          'decode {MS}, total {MS} (median of 5); {NUM} MP/s',
-          'no decode time, total {MS} (median of 5); {NUM} MP/s',
+          'decode {MS}, total {MS} (median of 5); {FIXED1} MP/s',
+          'no decode time, total {MS} (median of 5); {FIXED1} MP/s',
           'skipped: time',
           'not measured: {FAILURE}',
         ],
@@ -2837,6 +3081,9 @@ export type SceneCatalog = ReadonlyArray<{
   seriesLabels: readonly string[];
   /** The pane the scene turns to oblique planes, which has more pictures. */
   reformatPane?: string;
+  /** Its voxels in MB and its download in MB, as `scenarios.ts` counts them. */
+  memoryMB: number;
+  downloadMB: number;
 }>;
 
 /**
@@ -2850,16 +3097,49 @@ export function sceneCatalogOf(
     panes: ReadonlyArray<{ id: string; label: string }>;
     series: readonly string[];
     reformatPane?: string;
+    dicomSeg?: { series: string; downloadMB: number };
   }>,
-  series: Readonly<Record<string, { label: string }>>
+  series: Readonly<
+    Record<
+      string,
+      {
+        label: string;
+        modality?: string;
+        slices?: number;
+        rows?: number;
+        columns?: number;
+        downloadMB?: number;
+      }
+    >
+  >
 ): SceneCatalog {
-  return scenarios.map(({ id, title, panes, series: keys, reformatPane }) => ({
-    id,
-    title,
-    panes: panes.map((pane) => ({ id: pane.id, label: pane.label })),
-    seriesLabels: keys.map((key) => series[key]?.label ?? key),
-    ...(reformatPane ? { reformatPane } : {}),
-  }));
+  const voxels = (key: string) =>
+    (series[key]?.slices ?? 0) *
+    (series[key]?.rows ?? 0) *
+    (series[key]?.columns ?? 0);
+
+  return scenarios.map(
+    ({ id, title, panes, series: keys, reformatPane, dicomSeg }) => ({
+      id,
+      title,
+      panes: panes.map((pane) => ({ id: pane.id, label: pane.label })),
+      seriesLabels: keys.map((key) => series[key]?.label ?? key),
+      ...(reformatPane ? { reformatPane } : {}),
+      // As `voxelMemoryOf` and `downloadOf` in scenarios.ts count them.
+      memoryMB: Math.round(
+        keys.reduce(
+          (total, key) =>
+            total +
+            (voxels(key) * (series[key]?.modality === 'PT' ? 4 : 2)) / 1e6,
+          (dicomSeg ? voxels(dicomSeg.series) : 0) / 1e6
+        )
+      ),
+      downloadMB: keys.reduce(
+        (total, key) => total + (series[key]?.downloadMB ?? 0),
+        dicomSeg?.downloadMB ?? 0
+      ),
+    })
+  );
 }
 
 const quoted = (source: string) => `"(?:${source})"`;
@@ -2870,7 +3150,7 @@ function sceneWords(scene: SceneCatalog[number]): CheckWords {
   const paneId = any(...scene.panes.map((pane) => escapeText(pane.id)));
   const describe =
     `(?:${paneLabel}) \\((?:after the oblique turn, )?(?:${RULES.VERDICT}|no check)` +
-    `${maybe(`, correlation (?:${RULES.NUM})`)}\\)`;
+    `${maybe(`, correlation (?:${RULES.CORR3})`)}\\)`;
   const problem = any(
     `(?:${RULES.UINT}) of (?:${RULES.UINT}) panes did not match the expected picture: ${describe}(?:; ${describe}){0,11}\\.`,
     `The WebGL context was lost (?:${RULES.UINT}) times\\.`,
@@ -2900,6 +3180,7 @@ function sceneWords(scene: SceneCatalog[number]): CheckWords {
       'no result after {MS}',
       'no such scenario',
     ],
+    skips: ['no such scenario'],
     rows: [
       ['Status', ['{SCENE_STATUS}']],
       ['Why', ['{SCENE_REASON}']],
@@ -2932,11 +3213,24 @@ function limitWords(
   entry: CatalogEntry,
   scene: SceneCatalog[number] | undefined
 ): CheckWords {
+  // The scene's series and sizes, as `deviceLimitOutcome` words them.
   source(
     'LIMIT_SERIES',
     scene
-      ? `${escapeText(scene.seriesLabels.join('; '))} \\(~(?:${RULES.UINT}) MB memory, (?:${RULES.NUM}) MB download\\)`
+      ? escapeText(
+          `${scene.seriesLabels.join('; ')} (~${scene.memoryMB} MB memory, ${scene.downloadMB} MB download)`
+        )
       : '(?!)'
+  );
+  source(
+    'SCENE_SERIES',
+    scene
+      ? escapeText(
+          scene.seriesLabels.length > 1
+            ? `${scene.seriesLabels.length} series (~${scene.memoryMB} MB decoded)`
+            : `a series (~${scene.memoryMB} MB decoded)`
+        )
+      : 'a large series'
   );
 
   return {
@@ -2951,9 +3245,9 @@ function limitWords(
       ['Logical processors reported', ['{PROCESSORS}']],
     ],
     warnings: [
-      `Browser stopped the tab during "${entry.title}" (holding {MB} of {SERIES_WORDS}). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
-      `Browser stopped the tab during "${entry.title}" (holding {MB} of {SERIES_WORDS} ({UINT} of {UINT} images)). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
-      `Browser stopped the tab during "${entry.title}" (loading {SERIES_WORDS}, before progress was saved). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
+      `Browser stopped the tab during "${entry.title}" (holding {MB} of {SCENE_SERIES}). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
+      `Browser stopped the tab during "${entry.title}" (holding {MB} of {SCENE_SERIES} ({UINT} of {UINT} images)). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
+      `Browser stopped the tab during "${entry.title}" (loading {SCENE_SERIES}, before progress was saved). Likely exceeded the tab memory limit (device limit, not a Cornerstone bug).`,
     ],
     evidence: [
       'progress: {MARK} ({DURATION} elapsed)',
@@ -2966,6 +3260,55 @@ function limitWords(
   };
 }
 
+/** The runner's skips: the heavy test left out, a check out of time. */
+const RUNNER_SKIPS = [
+  'heavy test unchecked',
+  'out of time (needs ~{DURATION}, {DURATION} left)',
+];
+
+/**
+ * The summaries a check writes when it skips itself, by check: without
+ * WebGL2, the reference image, downloads or the scene. Its result is then
+ * `skipped`, as is no other result of the check but a skip of the runner.
+ */
+const CHECK_SKIPS: Record<string, string[]> = Object.assign(
+  Object.create(null),
+  {
+    ...Object.fromEntries(
+      [
+        'webgl.limits',
+        'webgl.precision',
+        'webgl.extensions',
+        'textures.2d',
+        'textures.3d',
+        'textures.targets',
+        'textures.size3d',
+        'bench.upload',
+        'quirks.lastVertex',
+        'quirks.shaderMath',
+        'quirks.nanInf',
+        'quirks.fragCoord',
+        'quirks.discard',
+        'quirks.unpack',
+        'quirks.floatTextures',
+      ].map((id) => [id, ['no WebGL2']])
+    ),
+    'quirks.contextLoss': ['no WebGL2', 'WEBGL_lose_context unavailable'],
+    webgpu: ['not supported', 'no adapter: {ERR}', 'no adapter'],
+    'cs.volume3d': ['needs WebGL2'],
+    'cs.surface': ['needs WebGL2'],
+    'cs.contextLoss': ['no GPU context', 'no WebGL context found'],
+    'decode.reference': ['download failed: {FAILURE}'],
+    'bench.decode': ['not measured (no downloads)'],
+    ...Object.fromEntries(
+      Object.keys(SYNTAX_GROUPS).map((group) => [
+        `decode.${group}`,
+        ['reference failed to load: {FAILURE}', 'nothing downloaded'],
+      ])
+    ),
+  }
+);
+
 /** The words the runner writes of any check: a skip, a stop, a reload. */
 function runnerWords(entry: CatalogEntry): CheckWords {
   return {
@@ -2975,6 +3318,7 @@ function runnerWords(entry: CatalogEntry): CheckWords {
       'stopped: {ERR}',
       'page reloaded during check',
     ],
+    skips: RUNNER_SKIPS,
     warnings: [
       `${entry.title} stopped: {ERR}`,
       `Page reloaded during "${entry.title}" (likely browser tab crash or memory limit).`,
@@ -3111,6 +3455,8 @@ function insist(condition: boolean, mode: CleanMode, reason: string): void {
 /** The matchers of a check, from its words. */
 type Matchers = {
   summary: RegExp;
+  /** The summaries of a skip, the runner's and the check's own. */
+  skips: RegExp;
   /** Labels with no hole, by their text. */
   labels: Map<string, RegExp>;
   /** Labels with holes: the label's matcher and its values'. */
@@ -3154,8 +3500,11 @@ function compile(
     }
   }
 
+  const skips = parts.flatMap((part) => part.skips ?? []);
+
   return {
     summary: new RegExp(`^(?:${any(...all('summary').map(words), leftOut)})$`),
+    skips: skips.length ? matcherOf(skips) : NOTHING,
     labels,
     patterns,
     warnings: texts(all('warnings')),
@@ -3193,6 +3542,9 @@ function matchersOf(scenes: SceneCatalog): Record<string, Matchers> {
     // A scene's words define its own rules: compiled before the next.
     const parts = [
       ...(Object.hasOwn(CHECK_WORDS, entry.id) ? [CHECK_WORDS[entry.id]] : []),
+      ...(Object.hasOwn(CHECK_SKIPS, entry.id)
+        ? [{ summary: [], skips: CHECK_SKIPS[entry.id] }]
+        : []),
       ...(scene ? [sceneWords(scene)] : []),
       ...(entry.deviceLimitOnStop ? [limitWords(entry, scene)] : []),
       runnerWords(entry),
@@ -3533,18 +3885,47 @@ function cleanResult(
   };
 
   if (result.rows !== undefined) {
-    cleaned.rows = cleanList(result.rows, LIMITS.rows, mode, 'rows', (entry) =>
-      cleanRow(entry, matchers, mode)
+    const labels = new Set<string>();
+
+    // Each row once: the page writes each label of a check once.
+    cleaned.rows = cleanList(
+      result.rows,
+      LIMITS.rows,
+      mode,
+      'rows',
+      (entry) => {
+        const row = cleanRow(entry, matchers, mode);
+
+        if (row && labels.has(row.name)) {
+          return refuse(mode, 'a row is there twice');
+        }
+
+        labels.add(row?.name as string);
+
+        return row;
+      }
     );
   }
 
   if (result.tables !== undefined) {
+    const titles = new Set<string>();
+
     cleaned.tables = cleanList(
       result.tables,
       LIMITS.tables,
       mode,
       'tables',
-      (entry) => cleanTable(entry, matchers, mode)
+      (entry) => {
+        const table = cleanTable(entry, matchers, mode);
+
+        if (table && titles.has(table.title)) {
+          return refuse(mode, 'a table is there twice');
+        }
+
+        titles.add(table?.title as string);
+
+        return table;
+      }
     );
   }
 
@@ -3596,11 +3977,7 @@ function cleanError(
   if (
     typeof check !== 'string' ||
     !checks.has(check) ||
-    !ERROR_KINDS.includes(kind as ErrorKind) ||
-    !ALL_ERROR_CODES.includes(code as string) ||
-    // The page loses a context on purpose only in the context loss checks.
-    (code === 'context lost during context-loss test' &&
-      !CONTEXT_LOSS_CHECKS.includes(check))
+    !isErrorOf(check, kind, code)
   ) {
     return refuse(mode, 'an error is not one the page records');
   }
@@ -3723,6 +4100,253 @@ export const isWakeLockAnswer = (value: unknown, later = false) =>
   typeof value === 'string' &&
   value.length <= LIMITS.wakeLockAnswer &&
   (later ? LATER_WAKE_LOCK : FIRST_WAKE_LOCK).test(value);
+
+/** The runner's skips, its stops, and a skip for time with its two times. */
+const RUNNER_SKIP = new RegExp(
+  `^(?:heavy test unchecked|out of time \\(needs ~(?:${RULES.DURATION}), (?:${RULES.DURATION}) left\\))$`
+);
+const OUT_OF_TIME = new RegExp(
+  `^out of time \\(needs ~(${RULES.DURATION}), (${RULES.DURATION}) left\\)$`
+);
+const STOPPED = new RegExp(`^stopped: (?:${RULES.ERR})$`);
+/** How far a time the runner words may be from the time of the report's checks. */
+const TIME_SLACK_MS = 1000;
+
+/** The ms of a time as `duration` words it. */
+function durationMs(text: string): number {
+  const ms = /^(\d+) ms$/.exec(text);
+  const seconds = /^(\d+\.\d) s$/.exec(text);
+  const minutes = /^(\d+) min (\d+) s$/.exec(text);
+
+  return ms
+    ? Number(ms[1])
+    : seconds
+      ? Number(seconds[1]) * 1000
+      : minutes
+        ? (Number(minutes[1]) * 60 + Number(minutes[2])) * 1000
+        : NaN;
+}
+
+/**
+ * A scene's result as the page words it from the scene's own status: the
+ * status of the check (`passed` for rendered, `warning` for partial,
+ * `failed` for any other), its Status row and its warnings agree with the
+ * status its summary names; a scene with no result is a failure that holds
+ * nothing measured.
+ */
+function checkSceneVerdict(
+  result: ReportResult,
+  holdsOnly: (...keys: string[]) => boolean,
+  mode: CleanMode
+): void {
+  const verdict = /^(rendered|partial|failed|stopped|skipped)(?:[;,]|$)/.exec(
+    result.summary
+  )?.[1];
+
+  if (verdict) {
+    const row = result.rows?.find((entry) => entry.name === 'Status');
+
+    insist(
+      result.status ===
+        (verdict === 'rendered'
+          ? 'passed'
+          : verdict === 'partial'
+            ? 'warning'
+            : 'failed') &&
+        (!row ||
+          row.value === LEFT_OUT ||
+          (row.value === verdict && row.ok === (verdict === 'rendered'))) &&
+        (result.status !== 'passed' || !result.warnings?.length),
+      mode,
+      "a scene's status is not its verdict"
+    );
+  }
+
+  insist(
+    !/^no result after /.test(result.summary) ||
+      (result.status === 'failed' && holdsOnly('warnings', 'wasHidden')),
+    mode,
+    'a scene with no result holds what a scene measures'
+  );
+}
+
+/**
+ * What a check shows again of its facts, as the page writes it from them:
+ * the value of a row by its label (null for a row the facts leave out), and
+ * its summary or how the summary starts. An undefined value says nothing.
+ */
+type Shown = {
+  rows?: Record<string, string | null | undefined>;
+  summary?: string;
+  summaryStart?: string;
+};
+
+/** A fact as text, or undefined for no fact. */
+const shownFact = (value: FactValue | undefined) =>
+  value === undefined ? undefined : String(value);
+
+/** The values each check shows again of its facts. */
+const SHOWN: Record<string, (facts: Record<string, FactValue>) => Shown> =
+  Object.assign(Object.create(null), {
+    'device.browser': (facts: Record<string, FactValue>): Shown => ({
+      rows: {
+        Browser: shownFact(facts.browser),
+        System: shownFact(facts.system) ?? 'unknown',
+        'Model reported by browser': shownFact(facts.model) ?? 'not reported',
+        'Embedded browser': facts.embedded === true ? 'yes' : null,
+        'Logical processors reported': shownFact(facts.logicalProcessors),
+        'Device memory':
+          facts.deviceMemoryGB === undefined
+            ? 'not reported'
+            : `${facts.deviceMemoryGB} GB (browser rounded)`,
+        'JS heap limit':
+          facts.heapLimitMB === undefined
+            ? 'not reported'
+            : `${facts.heapLimitMB} MB`,
+      },
+      summary:
+        facts.browser === undefined || facts.logicalProcessors === undefined
+          ? undefined
+          : [
+              facts.browser,
+              facts.model,
+              `${facts.logicalProcessors} logical processors`,
+              facts.deviceMemoryGB !== undefined &&
+                `${facts.deviceMemoryGB} GB`,
+            ]
+              .filter(Boolean)
+              .join(', '),
+    }),
+    'device.screen': (facts: Record<string, FactValue>): Shown => ({
+      rows: {
+        'Pixel ratio':
+          facts.pixelRatio === undefined
+            ? undefined
+            : `${facts.pixelRatio} (rounded to 0.25)`,
+        'Color depth':
+          facts.colorDepth === undefined
+            ? undefined
+            : `${facts.colorDepth} bits`,
+        'Color gamut': shownFact(facts.gamut) ?? 'unknown',
+        HDR: shownFact(facts.hdr),
+        'HDR video': shownFact(facts.hdrVideo),
+      },
+      summary:
+        facts.pixelRatio === undefined
+          ? undefined
+          : `pixel ratio ${facts.pixelRatio}, ${facts.gamut ?? 'unknown gamut'}`,
+    }),
+    'webgl.contexts': (facts: Record<string, FactValue>): Shown =>
+      facts.webgl2 === false
+        ? {
+            rows: {
+              'Shading language': null,
+              Renderer: null,
+              'Software rasterizer': null,
+            },
+            summary: 'no WebGL2 (CPU fallback)',
+          }
+        : facts.webgl2 === true
+          ? {
+              rows: {
+                WebGL2: shownFact(facts.version),
+                'Shading language': shownFact(facts.glsl),
+                Renderer: shownFact(facts.renderer) ?? 'hidden',
+                'Software rasterizer':
+                  facts.software === undefined
+                    ? undefined
+                    : facts.software
+                      ? 'yes (slow)'
+                      : 'no',
+              },
+              summary: shownFact(facts.renderer) ?? 'WebGL2',
+            }
+          : {},
+    'webgl.limits': (facts: Record<string, FactValue>): Shown => ({
+      rows: {
+        MAX_TEXTURE_SIZE: shownFact(facts.maxTextureSize),
+        MAX_3D_TEXTURE_SIZE: shownFact(facts.max3DTextureSize),
+      },
+      summaryStart:
+        facts.maxTextureSize === undefined ||
+        facts.max3DTextureSize === undefined
+          ? undefined
+          : `2D ${facts.maxTextureSize}, 3D ${facts.max3DTextureSize}, `,
+    }),
+    'webgl.precision': (facts: Record<string, FactValue>): Shown => ({
+      summary:
+        facts.fragmentHighPrecision === undefined
+          ? undefined
+          : `fragment highp ${facts.fragmentHighPrecision} bits`,
+    }),
+    'quirks.shaderMath': (facts: Record<string, FactValue>): Shown =>
+      typeof facts.highBits === 'number'
+        ? {
+            rows: {
+              'highp smallest step at 1.0': `2^-${facts.highBits - 1} (${facts.highBits} bits)`,
+            },
+            summaryStart: `highp ${facts.highBits} bits, `,
+          }
+        : {},
+    'textures.2d': (facts: Record<string, FactValue>): Shown => ({
+      rows: {
+        'Integer output without highp': shownFact(
+          facts.integerOutputWithoutHighp
+        ),
+      },
+    }),
+    webgpu: (facts: Record<string, FactValue>): Shown =>
+      facts.available === false
+        ? {
+            rows: { WebGPU: 'not supported', Device: null },
+            summary: 'not supported',
+          }
+        : facts.device === 'no adapter'
+          ? { rows: { WebGPU: null, Device: null }, summaryStart: 'no adapter' }
+          : facts.device !== undefined
+            ? {
+                rows: { WebGPU: 'available', Device: String(facts.device) },
+                summary: `device ${facts.device}`,
+              }
+            : {},
+  });
+
+/**
+ * Keeps a check's rows and summary only where they show its facts as the
+ * page writes them: another value of a fact is refused, or left out in
+ * `repair` mode, as is a row the facts leave out.
+ */
+function showsItsFacts(
+  result: ReportResult,
+  shown: Shown,
+  mode: CleanMode
+): void {
+  if (result.rows) {
+    result.rows = result.rows.filter((row) => {
+      const expected =
+        shown.rows && Object.hasOwn(shown.rows, row.name)
+          ? shown.rows[row.name]
+          : undefined;
+
+      return (
+        expected === undefined ||
+        row.value === LEFT_OUT ||
+        (expected !== null && String(row.value) === expected) ||
+        refuse(mode, 'a row shows a fact as another value') !== undefined
+      );
+    });
+  }
+
+  if (
+    result.summary !== LEFT_OUT &&
+    ((shown.summary !== undefined && result.summary !== shown.summary) ||
+      (shown.summaryStart !== undefined &&
+        !result.summary.startsWith(shown.summaryStart)))
+  ) {
+    refuse(mode, 'a summary shows a fact as another value');
+    result.summary = LEFT_OUT;
+  }
+}
 
 const REPORT_KEYS = [
   'kind',
@@ -3881,12 +4505,26 @@ export function cleanReport(
   );
   report.interrupted = interrupted as string[];
 
-  // Skips, limits and reloads as the runner gives them.
+  // Skips, limits, stops and reloads as the runner gives them, each in its
+  // own shape; a skip for time only when the run's time was up for the
+  // check; a scene's status as its verdict says; and the values a check
+  // shows again of its facts, as it writes them from them. All before a
+  // count or a set of pictures is read of the report.
+  const budget =
+    (report.options.budgetSeconds
+      ? report.options.budgetSeconds * 1000
+      : BUDGET_MS) + (report.options.heavy ? HEAVY_BUDGET_MS : 0);
+  let spentBefore = 0;
+
   for (const entry of checks) {
     const result = report.results[entry.id];
+    const { summary, status } = result;
     const stopped = report.interrupted.includes(entry.id);
     const heavySkip =
-      result.status === 'skipped' && result.summary === 'heavy test unchecked';
+      status === 'skipped' && summary === 'heavy test unchecked';
+    const fields = Object.keys(result);
+    const holdsOnly = (...keys: string[]) =>
+      fields.every((key) => ['status', 'ms', 'summary', ...keys].includes(key));
 
     insist(
       heavySkip === (!!entry.heavy && !report.options.heavy),
@@ -3894,35 +4532,100 @@ export function cleanReport(
       'a heavy test is not as the options say'
     );
     insist(
-      !(entry.always && result.summary.startsWith('out of time')),
+      !(entry.always && summary.startsWith('out of time')),
       mode,
       'a check that always runs was skipped'
     );
     insist(
-      (result.status === 'limit') === (stopped && !!entry.deviceLimitOnStop),
+      (status === 'limit') === (stopped && !!entry.deviceLimitOnStop),
       mode,
       'a device limit is not of an interrupted test of a large series'
     );
     insist(
       !stopped ||
-        result.status === 'limit' ||
-        (result.status === 'failed' &&
-          result.summary === 'page reloaded during check'),
+        status === 'limit' ||
+        (status === 'failed' && summary === 'page reloaded during check'),
       mode,
       'an interrupted check has no result of a reload'
     );
     insist(
-      stopped || result.summary !== 'page reloaded during check',
+      stopped || summary !== 'page reloaded during check',
       mode,
       'a check stopped by a reload is not interrupted'
     );
+    // A check is skipped with the words of a skip, and only then: a skip of
+    // the runner holds nothing measured, nor does a stop or a reload.
     insist(
-      !result.summary.startsWith('out of time (') ||
-        result.status === 'skipped',
+      summary === LEFT_OUT ||
+        (status === 'skipped') === matchers[entry.id].skips.test(summary),
       mode,
-      'a check out of time was not skipped'
+      'a check is skipped without the words of a skip'
     );
+    insist(
+      !RUNNER_SKIP.test(summary) || (result.ms === 0 && holdsOnly()),
+      mode,
+      'a skip holds what a check measures'
+    );
+    insist(
+      summary !== 'page reloaded during check' ||
+        holdsOnly('warnings', 'evidence'),
+      mode,
+      'a reload holds what a check measures'
+    );
+    insist(
+      !STOPPED.test(summary) ||
+        (status === 'failed' && holdsOnly('warnings', 'wasHidden')),
+      mode,
+      'a stop holds what a check measures'
+    );
+    insist(
+      status !== 'limit' ||
+        (/^tab stopped: /.test(summary) &&
+          holdsOnly('rows', 'warnings', 'evidence', 'notes')),
+      mode,
+      'a device limit holds what a check measures'
+    );
+
+    // A skip for time says the check's estimate and the time left then.
+    const outOfTime = OUT_OF_TIME.exec(summary);
+
+    if (outOfTime) {
+      const said = durationMs(outOfTime[2]);
+
+      insist(
+        outOfTime[1] === duration(entry.estimateMs) &&
+          said < entry.estimateMs + TIME_SLACK_MS &&
+          Math.abs(said - Math.max(0, budget - spentBefore)) <= TIME_SLACK_MS,
+        mode,
+        'a check was skipped for time with time left'
+      );
+    }
+
+    spentBefore += result.ms;
+
+    if (entry.id.startsWith(SCENE_PREFIX)) {
+      checkSceneVerdict(result, holdsOnly, mode);
+    }
+
+    if (Object.hasOwn(SHOWN, entry.id) && result.facts) {
+      showsItsFacts(result, SHOWN[entry.id](result.facts), mode);
+    }
   }
+
+  // The version that ran the checks is the one Cornerstone's init found.
+  const init = report.results['cs.init'];
+  const versionRow = init?.rows?.find((row) => row.name === 'Version');
+
+  insist(
+    !init ||
+      ((!versionRow ||
+        versionRow.value === LEFT_OUT ||
+        versionRow.value === report.cornerstone) &&
+        (!/^\d/.test(init.summary) ||
+          init.summary.startsWith(`${report.cornerstone}; `))),
+    mode,
+    'the version is not the one that ran the checks'
+  );
 
   const wakeLock = Array.isArray(value.wakeLock)
     ? (value.wakeLock as unknown[])

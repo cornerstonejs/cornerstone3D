@@ -40,8 +40,10 @@ import {
   writeZip,
 } from '../../core/examples/renderingCheck/zip.ts';
 import {
+  BUDGET_MS,
   CheckError,
   FRESH_RUN,
+  HEAVY_BUDGET_MS,
   PICTURE_SETS,
   REFRESH_MESSAGE,
   ReportRefused,
@@ -49,6 +51,7 @@ import {
   checkResultOf,
   cleanReport,
   counts,
+  duration,
   sceneCatalogOf,
   errorCode,
   errorSource,
@@ -85,14 +88,15 @@ const SCENES = sceneCatalogOf(ALL_SCENARIOS, SERIES);
 const OPTIONS = { heavy: true, phone: true, cpu: false };
 
 /**
- * The results of a run on a phone with the heavy test, shortened: most
- * checks ran out of time, a few say what a run says, and the heavy test met
- * a limit of the device in the one reload.
+ * The results of a run on a phone with the heavy test, shortened: the first
+ * check took the run's whole time, so most checks ran out of time, a few say
+ * what a run says, and the heavy test met a limit of the device in the one
+ * reload.
  */
 const DETAILED = {
   'device.browser': {
     status: 'passed',
-    ms: 3,
+    ms: 240_000,
     summary: 'Chrome 159, CPH2747, 8 or more logical processors, 8 GB',
     rows: [
       { name: 'Browser', value: 'Chrome 159' },
@@ -191,20 +195,33 @@ const DETAILED = {
   memory: { status: 'passed', ms: 1, summary: 'heap not reported' },
 };
 
-/** The results of every check of the run: those above, else out of time. */
+/**
+ * The results of every check of the run: those above, else out of time, as
+ * the runner words it from the check's estimate and the time left of the
+ * run's budget.
+ */
 function runResults(options = OPTIONS, detailed = DETAILED) {
+  const budget =
+    (options.budgetSeconds ? options.budgetSeconds * 1000 : BUDGET_MS) +
+    (options.heavy ? HEAVY_BUDGET_MS : 0);
+  let spent = 0;
+
   return Object.fromEntries(
-    catalogOf(options).map((entry) => [
-      entry.id,
-      detailed[entry.id] ??
+    catalogOf(options).map((entry) => {
+      const result =
+        detailed[entry.id] ??
         (entry.heavy && !options.heavy
           ? { status: 'skipped', ms: 0, summary: 'heavy test unchecked' }
           : {
               status: 'skipped',
               ms: 0,
-              summary: 'out of time (needs ~2.0 s, 1.2 s left)',
-            }),
-    ])
+              summary: `out of time (needs ~${duration(entry.estimateMs)}, ${duration(Math.max(0, budget - spent))} left)`,
+            });
+
+      spent += result.ms;
+
+      return [entry.id, result];
+    })
   );
 }
 
@@ -1827,6 +1844,505 @@ describe('a report of version 3', () => {
     }
   });
 
+  /** Results that write each measurement as their producers do. */
+  const INIT = {
+    status: 'passed',
+    ms: 10,
+    summary: '6.0.0-beta.17; auto -> GPU',
+    rows: [
+      { name: 'Version', value: '6.0.0-beta.17' },
+      { name: 'Init time', value: '123 ms' },
+    ],
+  };
+  const SELF_TEST = {
+    status: 'passed',
+    ms: 10,
+    summary: 'passed: R16_SNORM',
+    rows: [
+      {
+        name: 'Int16 as R16_SNORM (linear)',
+        ok: true,
+        value: 'ok (max err 0.123)',
+      },
+    ],
+  };
+  const SCENE = DETAILED['cs.scenario.wholeBodyCtMpr'];
+  const withRow = (id, base, name, value) =>
+    withResult(id, {
+      ...base,
+      rows: [
+        ...(base.rows ?? []).filter((row) => row.name !== name),
+        { name, value },
+      ],
+    });
+
+  test('takes each measurement in the precision and range its producer gives it, wherever it appears', () => {
+    // What the producers write.
+    for (const report of [
+      ...[
+        '0',
+        '0.123',
+        '0.0123',
+        '0.00000123',
+        '1.23e-7',
+        '1.2',
+        '12.3',
+        '123',
+        '1230',
+        '1.23e+21',
+      ].map((value) =>
+        withRow(
+          'cs.selfTest',
+          SELF_TEST,
+          'Int16 as R16_SNORM (linear)',
+          `ok (max err ${value})`
+        )
+      ),
+      ...['0.4 ms', '9.9 ms', '10.0 ms', '10 ms', '12345 ms', 'unknown'].map(
+        (value) => withRow('cs.init', INIT, 'Init time', value)
+      ),
+      ...[
+        'scroll 0 ms',
+        'scroll 12 ms, oblique 30 ms',
+        'MIP turn 1500 ms',
+        'none',
+      ].map((value) =>
+        withRow('cs.scenario.wholeBodyCtMpr', SCENE, 'Step median', value)
+      ),
+      ...[1, 24, 30, 48, 64].map((depth) =>
+        withResult('device.screen', {
+          rows: [{ name: 'Color depth', value: `${depth} bits` }],
+          facts: { ...DETAILED['device.screen'].facts, colorDepth: depth },
+        })
+      ),
+    ]) {
+      assert.ok(cleanReport(structuredClone(report), 'strict', SCENES));
+    }
+
+    // Another precision, sign, infinity or range of the same measurement.
+    for (const [what, report] of [
+      ...[
+        '0.12345678901234567',
+        '0.1234',
+        '1.234',
+        '1234',
+        '-0.5',
+        'NaN',
+        'Infinity',
+        '1.230',
+      ].map((value) => [
+        `a self-test error of ${value}`,
+        withRow(
+          'cs.selfTest',
+          SELF_TEST,
+          'Int16 as R16_SNORM (linear)',
+          `ok (max err ${value})`
+        ),
+      ]),
+      ...[
+        '6.12345678901234567 ms',
+        '9.99 ms',
+        '12.5 ms',
+        '-1 ms',
+        'Infinity ms',
+        '010 ms',
+      ].map((value) => [
+        `an init time of ${value}`,
+        withRow('cs.init', INIT, 'Init time', value),
+      ]),
+      ...[
+        'scroll -Infinity ms',
+        'scroll 12.5 ms',
+        'scroll -1 ms',
+        'oblique NaN ms',
+      ].map((value) => [
+        `a step median of ${value}`,
+        withRow('cs.scenario.wholeBodyCtMpr', SCENE, 'Step median', value),
+      ]),
+      ...['4294967296 bits', '0 bits', '65 bits', '24.5 bits'].map((value) => [
+        `a colour depth row of ${value}`,
+        withRow(
+          'device.screen',
+          DETAILED['device.screen'],
+          'Color depth',
+          value
+        ),
+      ]),
+      [
+        'a parity of more places',
+        withRow(
+          'cs.planar',
+          { status: 'passed', ms: 1, summary: 'Axial (webgl): match 0.99' },
+          'Backend vs CPU parity',
+          'corr 0.99876, mean diff 1.25/255, 3% >16 apart'
+        ),
+      ],
+    ]) {
+      repairThenCheck(report, what);
+    }
+  });
+
+  test('takes each row and table of a check once', () => {
+    const browser = DETAILED['device.browser'];
+
+    repairThenCheck(
+      withResult('device.browser', {
+        rows: [
+          ...browser.rows,
+          { name: 'Model reported by browser', value: 'CPH2747' },
+          { name: 'Model reported by browser', value: 'iPhone18,1' },
+        ],
+      }),
+      'two more model codes'
+    );
+    repairThenCheck(
+      withResult('device.browser', {
+        rows: [...browser.rows, browser.rows[0]],
+      }),
+      'a row twice, of the same value'
+    );
+  });
+
+  test('takes a value a check shows again of its facts only as the fact', () => {
+    const browser = DETAILED['device.browser'];
+    const screen = DETAILED['device.screen'];
+
+    for (const [what, report] of [
+      [
+        'a model row other than the model fact',
+        withRow(
+          'device.browser',
+          browser,
+          'Model reported by browser',
+          'RMX3741'
+        ),
+      ],
+      [
+        'a model row with no model fact',
+        withResult('device.browser', {
+          facts: { ...browser.facts, model: undefined },
+          summary: 'Chrome 159, 8 or more logical processors, 8 GB',
+        }),
+      ],
+      [
+        'a browser summary with another model',
+        withResult('device.browser', {
+          summary: 'Chrome 159, RMX3741, 8 or more logical processors, 8 GB',
+        }),
+      ],
+      [
+        'an embedded row of no embedded fact',
+        withResult('device.browser', {
+          facts: { ...browser.facts, embedded: undefined },
+        }),
+      ],
+      [
+        'a colour depth row other than its fact',
+        withResult('device.screen', {
+          rows: [...screen.rows, { name: 'Color depth', value: '30 bits' }],
+        }),
+      ],
+      [
+        'a pixel ratio summary other than its fact',
+        withResult('device.screen', { summary: 'pixel ratio 2, srgb' }),
+      ],
+      [
+        'a renderer row other than the GPU fact',
+        withRow(
+          'webgl.contexts',
+          DETAILED['webgl.contexts'],
+          'Renderer',
+          'Adreno 750 · OpenGL ES (ANGLE)'
+        ),
+      ],
+      [
+        'a WebGPU device row other than its fact',
+        withResult('webgpu', {
+          status: 'passed',
+          ms: 1,
+          summary: 'device created',
+          rows: [
+            { name: 'WebGPU', ok: true, value: 'available' },
+            { name: 'Device', ok: false, value: 'failed: OperationError' },
+          ],
+          facts: { available: true, device: 'created' },
+        }),
+      ],
+    ]) {
+      repairThenCheck(report, what);
+    }
+
+    // As the page writes them, they pass.
+    assert.ok(
+      cleanReport(
+        withResult('webgpu', {
+          status: 'passed',
+          ms: 1,
+          summary: 'device created',
+          rows: [
+            { name: 'WebGPU', ok: true, value: 'available' },
+            { name: 'Device', ok: true, value: 'created' },
+          ],
+          facts: { available: true, device: 'created' },
+        }),
+        'strict',
+        SCENES
+      )
+    );
+  });
+
+  test('takes skips, stops, reloads and limits only in their own shapes', () => {
+    const late = runResults(OPTIONS, {
+      ...DETAILED,
+      'device.browser': { ...DETAILED['device.browser'], ms: 3 },
+    });
+
+    for (const [what, report] of [
+      [
+        'an unchecked heavy test with its rows and time',
+        (() => {
+          const r = structuredClone(REPORT);
+
+          r.options = { ...r.options, heavy: false };
+          Object.assign(r.results['cs.scenario.thinCtMpr'], {
+            status: 'skipped',
+            summary: 'heavy test unchecked',
+          });
+          r.interrupted = [];
+          return r;
+        })(),
+      ],
+      [
+        'a check that always runs, skipped with its measurements',
+        editResult('memory', (x) => (x.status = 'skipped')),
+      ],
+      [
+        'a passed check with the words of a skip',
+        editResult('cs.selfTest', (x) => (x.status = 'passed')),
+      ],
+      [
+        'a skip for time with rows',
+        editResult('cs.selfTest', (x) => (x.rows = SELF_TEST.rows)),
+      ],
+      [
+        'a skip for time that took time',
+        (r) => ((r.results['cs.selfTest'].ms = 5), (r.durationMs += 5), r),
+      ],
+      [
+        'the first check skipped for time with the whole run ahead',
+        withResult('device.browser', {
+          status: 'skipped',
+          ms: 0,
+          summary: 'out of time (needs ~500 ms, 2 min 0 s left)',
+          rows: undefined,
+          facts: undefined,
+        }),
+      ],
+      [
+        'skips for time with the time of the run left',
+        { ...REPORT, results: late, durationMs: durationOf(late) },
+      ],
+      [
+        'a skip for time with another estimate',
+        editResult(
+          'cs.selfTest',
+          (x) => (x.summary = 'out of time (needs ~2.0 s, 0 ms left)')
+        ),
+      ],
+      [
+        'a stop with rows',
+        withResult('cs.selfTest', {
+          status: 'failed',
+          ms: 5,
+          summary: 'stopped: TimeoutError',
+          rows: SELF_TEST.rows,
+          warnings: ['Draw self-test stopped: TimeoutError'],
+        }),
+      ],
+      [
+        'a device limit with facts',
+        editResult(
+          'cs.scenario.thinCtMpr',
+          (x) => (x.facts = { status: 'limit' })
+        ),
+      ],
+    ]) {
+      repairThenCheck(
+        typeof report === 'function' ? report(structuredClone(REPORT)) : report,
+        what
+      );
+    }
+
+    // Each skip for time of the fixture names the estimate and no time left.
+    assert.match(
+      REPORT.results['cs.selfTest'].summary,
+      /^out of time \(needs ~2\.5 s, 0 ms left\)$/
+    );
+    assert.ok(
+      cleanReport(
+        withResult('cs.selfTest', {
+          status: 'failed',
+          ms: 5,
+          summary: 'stopped: TimeoutError',
+          warnings: ['Draw self-test stopped: TimeoutError'],
+        }),
+        'strict',
+        SCENES
+      )
+    );
+  });
+
+  test('takes an error only of a kind and code the page records', () => {
+    for (const [what, error] of [
+      [
+        'a warning named after an exception',
+        { check: 'page', kind: 'warn', code: 'TypeError', count: 1 },
+      ],
+      [
+        'a console error named after an exception',
+        { check: 'page', kind: 'error', code: 'RangeError', count: 1 },
+      ],
+      [
+        'a context that fails a texture',
+        { check: 'page', kind: 'context', code: 'texture error', count: 1 },
+      ],
+      [
+        'a refused context from the console',
+        {
+          check: 'page',
+          kind: 'error',
+          code: 'WebGL context refused',
+          count: 1,
+        },
+      ],
+      [
+        'a context lost by chance in the context loss check',
+        {
+          check: 'cs.contextLoss',
+          kind: 'context',
+          code: 'WebGL context lost',
+          count: 1,
+        },
+      ],
+      [
+        'a context lost on purpose elsewhere',
+        {
+          check: 'cs.planar',
+          kind: 'context',
+          code: 'context lost during context-loss test',
+          count: 1,
+        },
+      ],
+    ]) {
+      repairThenCheck({ ...REPORT, errors: [...REPORT.errors, error] }, what);
+    }
+
+    for (const error of [
+      { check: 'page', kind: 'uncaught', code: 'TypeError', count: 1 },
+      { check: 'page', kind: 'rejection', code: 'NotAllowedError', count: 2 },
+      { check: 'page', kind: 'warn', code: 'texture error', count: 1 },
+      {
+        check: 'cs.planar',
+        kind: 'context',
+        code: 'WebGL context refused',
+        count: 1,
+      },
+      {
+        check: 'cs.planar',
+        kind: 'error',
+        code: 'WebGL context lost',
+        count: 1,
+      },
+    ]) {
+      assert.ok(
+        cleanReport({ ...REPORT, errors: [error] }, 'strict', SCENES),
+        JSON.stringify(error)
+      );
+    }
+  });
+
+  test('takes a scene’s status only as its verdict, before a picture is picked', () => {
+    for (const [what, edit] of [
+      ['a rendered scene marked failed', (x) => (x.status = 'failed')],
+      ['a rendered scene marked warning', (x) => (x.status = 'warning')],
+      [
+        'a partial scene marked passed',
+        (x) => (x.summary = 'partial; first picture 2100 ms, loaded 3000 ms'),
+      ],
+      [
+        'a Status row of another verdict',
+        (x) => (x.rows = [{ name: 'Status', ok: true, value: 'failed' }]),
+      ],
+      [
+        'a Status row that does not mark a rendered scene',
+        (x) => (x.rows = [{ name: 'Status', ok: false, value: 'rendered' }]),
+      ],
+      [
+        'a passed scene with a warning',
+        (x) =>
+          (x.warnings = [
+            `Scenario "${SCENES.find(({ id }) => id === 'wholeBodyCtMpr').title}": partial`,
+          ]),
+      ],
+      [
+        'a scene with no result that holds rows',
+        (x) =>
+          Object.assign(x, {
+            status: 'failed',
+            summary: 'no result after 180000 ms',
+          }),
+      ],
+    ]) {
+      const report = editResult(
+        'cs.scenario.wholeBodyCtMpr',
+        edit
+      )(structuredClone(REPORT));
+
+      repairThenCheck(report, what);
+    }
+
+    assert.ok(
+      cleanReport(
+        editResult('cs.scenario.wholeBodyCtMpr', (x) =>
+          Object.assign(x, {
+            status: 'warning',
+            summary: 'partial; first picture 2100 ms, loaded 3000 ms',
+            rows: [{ name: 'Status', ok: false, value: 'partial' }],
+            warnings: [
+              `Scenario "${SCENES.find(({ id }) => id === 'wholeBodyCtMpr').title}": partial`,
+            ],
+          })
+        )(structuredClone(REPORT)),
+        'strict',
+        SCENES
+      )
+    );
+  });
+
+  test('takes the version only as the one Cornerstone’s init found', () => {
+    assert.ok(cleanReport(withResult('cs.init', INIT), 'strict', SCENES));
+
+    for (const [what, report] of [
+      [
+        'a report of another version than init',
+        { ...withResult('cs.init', INIT), cornerstone: '5.0.0' },
+      ],
+      [
+        'an init summary of another version',
+        withResult('cs.init', {
+          ...INIT,
+          summary: '6.0.0-beta.9; auto -> GPU',
+        }),
+      ],
+      [
+        'a version row of another version',
+        withRow('cs.init', INIT, 'Version', '6.0.0-beta.9'),
+      ],
+    ]) {
+      repairThenCheck(report, what);
+    }
+  });
+
   test('passes every repair it makes, whatever value of the report changed', () => {
     const paths = [];
     const walk = (value, path) => {
@@ -1921,6 +2437,9 @@ describe('a report of version 3', () => {
       });
     const settings = (value) =>
       withResult('cs.init', {
+        status: 'passed',
+        ms: 1,
+        summary: '6.0.0-beta.17; auto -> GPU',
         rows: [{ name: 'GPU settings', value }],
       });
 
@@ -1994,11 +2513,11 @@ describe('what the page keeps of a check between page loads', () => {
       SCENES
     );
 
+    // A row of no label, and a second row of a label, are left out whole.
     assert.deepEqual(kept, {
       ...result,
       ms: 3,
       evidence: [],
-      rows: [...result.rows, { name: 'System', value: '(left out)' }],
     });
     assert.ok(!JSON.stringify(kept).includes('MARKER'));
   });

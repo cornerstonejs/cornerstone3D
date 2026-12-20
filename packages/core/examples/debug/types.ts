@@ -85,8 +85,6 @@ export type CheckOutcome = Omit<CheckResult, 'id' | 'ms'> & {
 
 /** A check of the report's list, with how to run it. */
 export type Check = CatalogEntry & {
-  /** About how long the check takes on a mid-range phone, in ms. */
-  estimateMs: number;
   /** The check is stopped after this, in ms. */
   timeoutMs: number;
   run: (context: CheckContext) => Promise<CheckOutcome>;
