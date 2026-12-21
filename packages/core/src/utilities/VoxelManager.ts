@@ -1868,8 +1868,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * The result is an `IVoxelManager` and not an `IVolumeVoxelManager`. This
    * factory installs `getRange`, `getCompleteScalarDataArray`,
    * `setCompleteScalarDataArray` and `invalidateCache`; each one acts on the
-   * active dimension group only. `dataType` is the array type of every
-   * dimension group, as in `createImageVolumeVoxelManager`.
+   * active dimension group only. `getScalarDataLength` is the length of one
+   * dimension group on the grid, whether or not any of its images has
+   * arrived. `dataType` is the array type of every dimension group, as in
+   * `createImageVolumeVoxelManager`.
    */
   public static createScalarDynamicVolumeVoxelManager({
     imageIdGroups,
@@ -1932,9 +1934,13 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       voxelGroups.forEach(promoteVolumeToFloat);
     });
 
-    voxelManager.getScalarDataLength = () => {
-      return voxelGroups[activeDimensionGroup].getScalarDataLength();
-    };
+    // Every dimension group lies on the grid of the volume, so the length is
+    // the grid's, whatever group is active and whether its images have
+    // arrived. A caller that reads other groups (a sum of groups, a mask's
+    // values over the groups) sizes its buffer by this length, and the active
+    // group alone reports 0 until its first slice arrives.
+    voxelManager.getScalarDataLength = () =>
+      dimensions[0] * dimensions[1] * dimensions[2] * numberOfComponents;
 
     voxelManager.getConstructor = () => {
       return voxelGroups[activeDimensionGroup].getConstructor();

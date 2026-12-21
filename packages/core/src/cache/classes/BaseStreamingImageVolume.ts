@@ -876,7 +876,12 @@ export class BaseStreamingImageVolume
 
     const requests = this.getImageLoadRequests(5);
 
-    requests.reverse().forEach((request) => {
+    // The pool consumes requests FIFO. Dynamic requests already start with
+    // the displayed group, then alternate its neighbours by distance.
+    if (!this.isDynamicVolume()) {
+      requests.reverse();
+    }
+    requests.forEach((request) => {
       if (!request) {
         // there is a cached image for the imageId and no requests will fire
         return;

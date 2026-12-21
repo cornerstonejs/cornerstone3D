@@ -38,6 +38,11 @@ export default class StreamingDynamicImageVolume
     this.numDimensionGroups = this._imageIdGroups.length;
   }
 
+  /** Only the slices of a single dimension group occupy the grid. */
+  public get numFrames(): number {
+    return this.dimensions[2];
+  }
+
   private _getImageIdsToLoad(): string[] {
     const imageIdGroups = this._imageIdGroups;
     const initialImageIdGroupIndex = this._dimensionGroupNumber - 1;
@@ -138,7 +143,7 @@ export default class StreamingDynamicImageVolume
   public flatImageIdIndexToDimensionGroupNumber(
     flatImageIdIndex: number
   ): number {
-    return Math.floor(flatImageIdIndex / this._imageIdGroups[0].length) + 1;
+    return Math.floor(flatImageIdIndex / this.numFrames) + 1;
   }
 
   protected isInCurrentDimensionGroup(flatImageIdIndex: number): boolean {
@@ -149,7 +154,7 @@ export default class StreamingDynamicImageVolume
   }
 
   public flatImageIdIndexToImageIdIndex(flatImageIdIndex: number): number {
-    return flatImageIdIndex % this._imageIdGroups[0].length;
+    return this.imageIdIndexToFrameIndex(flatImageIdIndex);
   }
 
   /**

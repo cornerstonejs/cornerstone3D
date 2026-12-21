@@ -49,8 +49,6 @@ export default class StreamingImageVolume extends BaseStreamingImageVolume {
   }
 
   public getImageIdsToLoad = () => {
-    const { imageIds } = this;
-    this.numFrames = imageIds.length;
-    return imageIds;
+    return this.imageIds;
   };
 }

@@ -166,7 +166,6 @@ export class ImageVolume {
   /** The number of components of one voxel, which gives the cost of a texture. */
   private _numberOfComponents: number;
 
-  numFrames = null as number;
   suppressWarnings: boolean;
 
   constructor(props: ImageVolumeProps) {
@@ -257,7 +256,6 @@ export class ImageVolume {
 
     this.imageData = imageData;
 
-    this.numFrames = this._getNumFrames();
     this._reprocessImageIds();
 
     if (scaling) {
@@ -752,8 +750,6 @@ export class ImageVolume {
   public modified() {
     this.imageData.modified();
     this.markAllTexturesDirty();
-
-    this.numFrames = this._getNumFrames();
   }
 
   public removeFromCache() {
@@ -764,18 +760,9 @@ export class ImageVolume {
     return this.voxelManager.getScalarDataLength();
   }
 
-  /**
-   * Returns the number of frames stored in a scalarData object. The number of
-   * frames is equal to the number of images for 3D volumes or the number of
-   * frames per dimension group for 4D volumes.
-   * @returns number of frames per volume
-   */
-  private _getNumFrames(): number {
-    if (!this.isDynamicVolume()) {
-      return this.imageIds.length;
-    }
-
-    return this.numDimensionGroups;
+  /** The number of spatial frames in the volume's grid. */
+  public get numFrames(): number {
+    return this.imageIds.length;
   }
 
   /**
