@@ -8,6 +8,19 @@ body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; ma
 .dbg-box { border: 1px solid #d5dbe1; border-radius: 6px; padding: 10px 12px; margin: 10px 0; }
 .dbg-box h2 { font-size: 17px; margin: 0 0 6px; }
 .dbg-small { font-size: 13px; color: #555f69; overflow-wrap: anywhere; }
+.dbg-privacy-lead { font-size: 14px; margin: 0 0 10px; }
+.dbg-privacy-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 6px 32px; }
+.dbg-box h3 { font-size: 15px; margin: 2px 0 6px; }
+.dbg-privacy-list { list-style: none; margin: 0; padding: 0; }
+.dbg-privacy-list li { display: grid; grid-template-columns: 22px 1fr; gap: 0 8px; align-items: start; font-size: 14px; line-height: 1.4; padding: 4px 0; overflow-wrap: anywhere; }
+.dbg-mark { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; }
+.dbg-holds .dbg-mark { color: #0b5d1e; background: #d9f2df; }
+.dbg-never .dbg-mark { color: #c62828; background: #fde0e0; font-size: 16px; line-height: 1; }
+.dbg-note { display: block; font-size: 13px; color: #555f69; margin-top: 1px; }
+.dbg-privacy-after { margin: 6px 0 0 30px; }
+.dbg-privacy-more { margin-top: 12px; padding-top: 8px; border-top: 1px solid #e3e7eb; }
+.dbg-privacy-more p { margin: 4px 0; }
+.dbg-privacy-more strong { color: #1d2329; }
 .dbg-all-passed { font-size: 18px; font-weight: 600; color: #0b5d1e; margin: 6px 0 10px; }
 .dbg-option { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 14px; }
 .dbg-option input { margin-top: 3px; }

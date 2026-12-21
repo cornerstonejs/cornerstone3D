@@ -74,14 +74,137 @@ const STATUS_TEXT: Record<ListStatus, string> = {
   limit: 'Device limit',
 };
 
-/** What the page says of the data it sends and keeps, in its own section. */
-const PRIVACY = [
-  'The Cornerstone team at OHIF stores submissions in Netlify Blobs to debug rendering. We keep the Cornerstone3D version, test options, results, error codes and timings. When available, timings include ranges for how many animation callbacks the browser ran per second before and after the tests. We also record reloads, interrupted checks, whether the browser agreed to keep the screen on and whether it could save the results here.',
-  'We keep browser, system, graphics and display details, processor and memory estimates, a model code when available, any model you enter and any test pictures sent. We add a submission ID, receipt date, build details and a note about which pictures were included.',
-  'Web hosts receive standard browser headers and your IP address. Netlify uses the address to limit requests. We don’t add it to the report. Device details can be distinctive.',
-  'There’s no automatic expiry yet. Keep your submission ID so you can ask the Cornerstone team to delete its copy.',
-  'When you dismiss an earlier submission ID, this browser keeps a small marker with the full ID so that the ID stays hidden. Clearing this site’s data removes the marker.',
+/** A line of the privacy section, with a note under it in grey. */
+type PrivacyLine = { text: string; note?: string };
+
+/**
+ * What a submission holds: the report `report.ts` builds, its pictures, and
+ * what the docs site's function adds (debug-submit.mts).
+ */
+const SUBMISSION_HOLDS: PrivacyLine[] = [
+  {
+    text: 'Test results, error codes and timings, the Cornerstone3D version and the test options',
+  },
+  { text: 'Frames per second before and after the tests, as ranges' },
+  {
+    text: 'Reloads, interrupted checks, whether the browser kept the screen on and whether it could save results here',
+  },
+  { text: 'Browser and system, with versions' },
+  { text: 'Graphics chip name and its WebGL and WebGPU support' },
+  { text: 'Screen pixel ratio, color depth, color range and HDR support' },
+  { text: 'Processor count and memory, as the browser estimates them' },
+  { text: 'The model code some browsers report, and any model you type' },
+  { text: 'Pictures the check drew of our public test scans' },
+  {
+    text: 'A submission ID, the day it arrived and which build of this site ran the check',
+  },
 ];
+
+/**
+ * What a submission never holds: neither the page nor the function reads
+ * these, and the function's tests check that no request value is kept.
+ */
+const SUBMISSION_NEVER_HOLDS: PrivacyLine[] = [
+  {
+    text: 'Your IP address',
+    note: 'Netlify, which hosts this site, sees it like any web host and uses it to stop floods of submissions.',
+  },
+  { text: 'Your location' },
+  {
+    text: 'Your name, email or any account',
+    note: 'The check never asks for them.',
+  },
+  { text: 'Cookies or tracking IDs' },
+  {
+    text: 'Your screen size, language, time zone or full user agent string',
+  },
+  { text: 'The time of day you ran or sent it' },
+  { text: 'Your own scans or files' },
+];
+
+/** A list of the privacy section, each line with a check mark or a cross. */
+function privacyList(lines: PrivacyLine[], holds: boolean): HTMLUListElement {
+  return element(
+    'ul',
+    { className: `dbg-privacy-list ${holds ? 'dbg-holds' : 'dbg-never'}` },
+    ...lines.map(({ text, note }) => {
+      // The list's heading says what the mark means, so a screen reader
+      // skips the mark. The cross is the multiplication sign, which every
+      // text font has: a symbol cross falls back to fonts that draw it thin
+      // in Chromium and at half size in Safari.
+      const mark = element('span', {
+        className: 'dbg-mark',
+        textContent: holds ? '✓' : '×',
+      });
+
+      mark.setAttribute('aria-hidden', 'true');
+
+      return element(
+        'li',
+        {},
+        mark,
+        element(
+          'span',
+          {},
+          text,
+          ...(note
+            ? [element('span', { className: 'dbg-note', textContent: note })]
+            : [])
+        )
+      );
+    })
+  );
+}
+
+/** What the page says of the data it sends and keeps, in its own section. */
+function privacySection(): HTMLElement {
+  return element(
+    'section',
+    { className: 'dbg-box', id: 'dbg-privacy' },
+    element('h2', { textContent: 'Privacy and deletion' }),
+    element('p', {
+      className: 'dbg-privacy-lead',
+      textContent:
+        'Nothing about your run leaves this browser until you press Submit results. The Cornerstone team at OHIF keeps submissions in Netlify Blobs to debug rendering.',
+    }),
+    element(
+      'div',
+      { className: 'dbg-privacy-lists' },
+      element(
+        'div',
+        {},
+        element('h3', { textContent: 'A submission includes' }),
+        privacyList(SUBMISSION_HOLDS, true),
+        element('p', {
+          className: 'dbg-small dbg-privacy-after',
+          textContent: 'Together, device details can be distinctive.',
+        })
+      ),
+      element(
+        'div',
+        {},
+        element('h3', { textContent: 'A submission never includes' }),
+        privacyList(SUBMISSION_NEVER_HOLDS, false)
+      )
+    ),
+    element(
+      'div',
+      { className: 'dbg-privacy-more' },
+      element(
+        'p',
+        { className: 'dbg-small' },
+        element('strong', { textContent: 'Kept only in this browser:' }),
+        ' your latest run and its pictures, so a reload can show them, and a small marker for each earlier submission ID you dismiss. Clearing this site’s data removes them.'
+      ),
+      element(
+        'p',
+        { className: 'dbg-small' },
+        element('strong', { textContent: 'Deletion:' }),
+        ' there’s no automatic expiry yet. Keep your submission ID so you can ask the Cornerstone team to delete its copy.'
+      )
+    )
+  );
+}
 
 /**
  * A link to the privacy section of this page. The page has a base address
@@ -858,14 +981,7 @@ export async function runDebugPage(): Promise<void> {
       privacyLink()
     )
   );
-  const privacy = element(
-    'section',
-    { className: 'dbg-box', id: 'dbg-privacy' },
-    element('h2', { textContent: 'Privacy and deletion' }),
-    ...PRIVACY.map((text) =>
-      element('p', { className: 'dbg-small', textContent: text })
-    )
-  );
+  const privacy = privacySection();
   const view: View = {
     rows,
     now,

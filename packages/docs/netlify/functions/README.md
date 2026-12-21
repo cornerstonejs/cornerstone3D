@@ -148,8 +148,9 @@ has it, once 6.0 is on `main` and `build-docs.yml` has deployed it.
   It is an error line when files are still there, the store could not be
   listed, or a key under an ID has a name that is not plain.
 
-The device check says "There’s no automatic expiry yet" until a run of the
-production deploy is seen here. To check that it ran:
+The device check's privacy section says "Deletion: there’s no automatic
+expiry yet" until a run of the production deploy is seen here. To check that
+it ran:
 
 - **Netlify UI:** project `cornerstone-3d-docs` > Cloud compute > Functions >
   `debug-cleanup`: a **Scheduled** badge with the next run, and a log, kept
