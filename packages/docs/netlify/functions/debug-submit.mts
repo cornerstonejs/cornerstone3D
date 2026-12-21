@@ -19,7 +19,9 @@
  *   again (packages/core/examples/debug/shared/deviceName.ts).
  *
  * A report of another version, or a form with a part of another name or a
- * part twice, is refused before anything is stored. Each
+ * part twice, is refused before anything is stored; so is a report that
+ * holds words a page of an earlier version wrote and this version no longer
+ * takes, which is asked to refresh in the same words. Each
  * submission gets an ID such as `261219-K7QX4M` (the UTC date and six random
  * characters), which the page shows so the person can name it in an issue.
  * Nothing reads submissions back over the web: the team finds them in the
@@ -43,6 +45,7 @@ import {
 } from '../../../core/examples/debug/shared/pictureFiles.ts';
 import type { Zlib } from '../../../core/examples/debug/shared/pictureFiles.ts';
 import {
+  EARLIER_PAGE,
   PICTURE_SETS,
   REFRESH_MESSAGE,
   ReportRefused,
@@ -332,9 +335,13 @@ export default async function debugSubmit(
     // The reasons are fixed words; a value of the report is never logged.
     const reason = error instanceof ReportRefused ? error.message : 'not JSON';
 
+    // A page opened before the site was updated, whose words this version
+    // no longer takes, is asked to refresh as a page of another version.
     return reason === REFRESH_MESSAGE || reason === 'not JSON'
       ? refuse(400, REFRESH_MESSAGE, `not a report of version 3 (${reason})`)
-      : refuse(400, NOT_TAKEN, reason);
+      : reason === EARLIER_PAGE
+        ? refuse(400, REFRESH_MESSAGE, reason)
+        : refuse(400, NOT_TAKEN, reason);
   }
 
   const deviceField = form.get('deviceName');

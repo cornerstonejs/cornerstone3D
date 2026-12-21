@@ -50,6 +50,11 @@ import { setReportingFrame } from './pageErrors';
 import { SCENES } from './report';
 import { sceneMarkOf, sceneRecordOf } from './sceneRecord';
 import {
+  PROBE_PAIRS,
+  probeAgreement,
+  probeLinearDisagreement,
+} from './shared/reportFormat';
+import {
   SYNTHETIC,
   registerSyntheticSeries,
   syntheticImageIds,
@@ -461,12 +466,15 @@ export function ledgersWithDraws() {
  * Cornerstone's own probe of its texture formats (a 3D texture sampled with
  * `texture()` into an RGBA8 target) against the page's 3D format check: a
  * format one finds working and the other not points at a fault of one probe,
- * which the rows of both name.
+ * which the rows of both name. A format the page failed for LINEAR alone,
+ * which Cornerstone's probe reads right without filtering and does not pass
+ * with linear filtering (`floatLinear` false for R32F), is one both probes
+ * read alike: they agree, and the row says so.
  */
 function compareWithPageProbes(
   capabilities: ReturnType<typeof getRenderingCapabilities>,
   results: CheckContext['results']
-): Row | undefined {
+): { row: Row; disagreements: string[] } | undefined {
   const verdicts = results['textures.3d']?.facts?.verdicts as
     | Record<string, string>
     | undefined;
@@ -475,25 +483,44 @@ function compareWithPageProbes(
     return undefined;
   }
 
-  const pairs: Array<[string, boolean, string]> = [
-    ['R16_SNORM', capabilities.norm16, 'norm16'],
-    ['R16', capabilities.unorm16, 'unorm16'],
-    ['R16F (half)', capabilities.halfFloat, 'halfFloat'],
-    ['R32F', capabilities.float, 'float'],
-  ];
-  const differ = pairs
-    .filter(([name]) => verdicts[name])
-    .filter(([name, works]) => works !== verdicts[name].startsWith('passed'))
-    .map(
-      ([name, works, flag]) =>
-        `${name}: Cornerstone's probe ${works ? 'finds it working' : 'does not use it'} (${flag}), the page's ${verdicts[name]}`
-    );
+  const flags = capabilities as unknown as Record<string, boolean>;
+  const disagreements: string[] = [];
+  const linearAgreements: string[] = [];
+
+  for (const [name, flag, linearFlag] of PROBE_PAIRS) {
+    const verdict = verdicts[name];
+    const works = !!flags[flag];
+
+    if (!verdict) {
+      continue;
+    }
+
+    if (verdict === 'failed: LINEAR wrong' && works) {
+      // Both read it right without filtering; only linear filtering is in
+      // question, which Cornerstone's profile says whether it uses.
+      if (flags[linearFlag]) {
+        disagreements.push(probeLinearDisagreement(name, linearFlag));
+      } else {
+        linearAgreements.push(probeAgreement(name, flag, linearFlag));
+      }
+    } else if (works !== verdict.startsWith('passed')) {
+      disagreements.push(
+        `${name}: Cornerstone's probe ${works ? 'finds it working' : 'does not use it'} (${flag}), the page's ${verdict}`
+      );
+    }
+  }
 
   return {
-    name: "Cornerstone's probe vs the page's 3D formats",
-    ok: differ.length ? undefined : true,
-    warn: differ.length > 0 || undefined,
-    value: differ.length ? differ.join('; ') : 'agree',
+    row: {
+      name: "Cornerstone's probe vs the page's 3D formats",
+      ok: disagreements.length ? undefined : true,
+      warn: disagreements.length > 0 || undefined,
+      value: [
+        disagreements.length ? disagreements.join('; ') : 'agree',
+        ...linearAgreements,
+      ].join('; '),
+    },
+    disagreements,
   };
 }
 
@@ -606,7 +633,7 @@ export async function checkCornerstoneInit(
       : undefined;
 
   if (compared) {
-    rows.push(compared);
+    rows.push(compared.row);
   }
 
   if (stored) {
@@ -628,7 +655,8 @@ export async function checkCornerstoneInit(
     );
   }
 
-  if (compared?.warn) {
+  // Real disagreements only: a format both probes read alike is none.
+  if (compared?.disagreements.length) {
     warnings.push(
       "Cornerstone's own texture probe and the page's 3D format check disagree; one of the two probes is at fault, and their rows say how each read."
     );
@@ -639,7 +667,9 @@ export async function checkCornerstoneInit(
     summary: `${version}; ${why}`,
     rows,
     warnings,
-    evidence: compared?.warn ? [String(compared.value)] : undefined,
+    evidence: compared?.disagreements.length
+      ? [compared.disagreements.join('; ')]
+      : undefined,
     facts: {
       version,
       asked,

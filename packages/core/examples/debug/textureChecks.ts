@@ -1141,6 +1141,13 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
 
   const failed = trials.filter(([, trial]) => trial.status === 'failed');
   const warned = trials.filter(([, trial]) => trial.status === 'warning');
+  // A format that failed only with LINEAR reads right without filtering.
+  const linearOnly = failed.filter(
+    ([, trial]) => trial.cause === 'LINEAR wrong'
+  );
+  const unfiltered = failed.filter(
+    ([, trial]) => trial.cause !== 'LINEAR wrong'
+  );
   const dimension = three ? '3D' : '2D';
   // Formats with one cause share a line: the first one's numbers stand for all.
   const byCause = new Map<string, Array<[FormatSpec, FormatTrial]>>();
@@ -1188,10 +1195,17 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
           ? `${warned.length}/${tried} unclear: ${warned.map(([spec]) => spec.name).join(', ')}`
           : `${tried} formats ok`,
     rows,
+    // What the page read, and no more: the check runs before Cornerstone
+    // starts and knows nothing of what it draws.
     warnings: [
-      ...(failed.length
+      ...(unfiltered.length
         ? [
-            `${dimension} formats that read wrong every way, so Cornerstone draws them wrong: ${failed.map(([spec]) => spec.name).join(', ')}.`,
+            `${dimension} formats that fail even without filtering: ${unfiltered.map(([spec]) => spec.name).join(', ')}.`,
+          ]
+        : []),
+      ...(linearOnly.length
+        ? [
+            `${dimension} formats that read right without filtering and wrong with linear filtering: ${linearOnly.map(([spec]) => spec.name).join(', ')}.`,
           ]
         : []),
       ...(warned.length

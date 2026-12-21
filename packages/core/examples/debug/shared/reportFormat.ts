@@ -2009,8 +2009,12 @@ function formatWords(dimension: '2D' | '3D'): CheckWords {
         ]
       ),
     ],
+    // A format that failed fails without filtering, or reads right without
+    // filtering and wrong only with it; the check runs before Cornerstone
+    // starts, so it says nothing of what Cornerstone draws.
     warnings: [
-      `${dimension} formats that read wrong every way, so Cornerstone draws them wrong: {TEX_FORMATS}.`,
+      `${dimension} formats that fail even without filtering: {TEX_FORMATS}.`,
+      `${dimension} formats that read right without filtering and wrong with linear filtering: {TEX_FORMATS}.`,
       `${dimension} formats the page cannot judge: {TEX_FORMATS}.`,
       'A readback path misreads known words ({BROKEN_PATHS}); the probes judge by the paths that read right.',
     ],
@@ -2338,8 +2342,28 @@ oneOf('CS_FORMAT', [
   'half float (R16F)',
   'half float linear',
 ]);
-oneOf('PROBE_FORMAT', ['R16_SNORM', 'R16', 'R16F (half)', 'R32F']);
-oneOf('PROBE_FLAG', ['norm16', 'unorm16', 'halfFloat', 'float']);
+/**
+ * The four 3D formats that Cornerstone's own probe tests and its init
+ * compares with the page's 3D format check: the format as the check names
+ * it shortly, and the flags of Cornerstone's profile that say whether its
+ * probe read it right without filtering and with linear filtering.
+ */
+export const PROBE_PAIRS: ReadonlyArray<
+  readonly [format: string, flag: string, linearFlag: string]
+> = [
+  ['R16_SNORM', 'norm16', 'norm16Linear'],
+  ['R16', 'unorm16', 'unorm16Linear'],
+  ['R16F (half)', 'halfFloat', 'halfFloatLinear'],
+  ['R32F', 'float', 'floatLinear'],
+];
+oneOf(
+  'PROBE_FORMAT',
+  PROBE_PAIRS.map(([format]) => format)
+);
+oneOf(
+  'PROBE_FLAG',
+  PROBE_PAIRS.map(([, flag]) => flag)
+);
 rule(
   'PAGE_VERDICT',
   'passed',
@@ -2348,7 +2372,7 @@ rule(
   'warning: {FORMAT_CAUSE}',
   'failed: {FORMAT_CAUSE}'
 );
-const PROBE_FORMATS = ['R16_SNORM', 'R16', 'R16F (half)', 'R32F'];
+const PROBE_FORMATS = PROBE_PAIRS.map(([format]) => format);
 const PAGE_VERDICT = new RegExp(`^(?:${RULES.PAGE_VERDICT})$`);
 
 /**
@@ -2379,12 +2403,43 @@ export function probeVerdictsOf(
   return Object.keys(verdicts).length ? verdicts : undefined;
 }
 
+/**
+ * A format whose reads without filtering both probes find right, and whose
+ * linear filtering both find wrong: the page's check failed it for LINEAR
+ * alone, and Cornerstone's probe did not pass it with linear filtering.
+ * Each format with its own two flags.
+ */
+export const probeAgreement = (
+  format: string,
+  flag: string,
+  linearFlag: string
+) =>
+  `${format}: both read it right without filtering and wrong with linear filtering (${flag}, ${linearFlag})`;
+
+/**
+ * A format that both probes read right without filtering, where
+ * Cornerstone's probe finds its linear filtering working and the page's
+ * check reads it wrong: a real disagreement, of linear filtering.
+ */
+export const probeLinearDisagreement = (format: string, linearFlag: string) =>
+  `${format}: Cornerstone's probe finds its linear filtering working (${linearFlag}), the page's failed: LINEAR wrong`;
+
 rule(
   'PROBE_DIFFER',
   "{PROBE_FORMAT}: Cornerstone's probe finds it working ({PROBE_FLAG}), the page's {PAGE_VERDICT}",
-  "{PROBE_FORMAT}: Cornerstone's probe does not use it ({PROBE_FLAG}), the page's {PAGE_VERDICT}"
+  "{PROBE_FORMAT}: Cornerstone's probe does not use it ({PROBE_FLAG}), the page's {PAGE_VERDICT}",
+  ...PROBE_PAIRS.map(([format, , linearFlag]) =>
+    probeLinearDisagreement(format, linearFlag)
+  )
 );
 listOf('PROBE_DIFFERS', 'PROBE_DIFFER', '; ', 4);
+rule(
+  'PROBE_AGREE',
+  ...PROBE_PAIRS.map(([format, flag, linearFlag]) =>
+    probeAgreement(format, flag, linearFlag)
+  )
+);
+listOf('PROBE_AGREES', 'PROBE_AGREE', '; ', 4);
 oneOf('DATA_TYPE', ['Int16', 'Uint16', 'Float32']);
 listOf('DATA_TYPES', 'DATA_TYPE', ', ', 3);
 oneOf('TEXTURE_NAME', ['R16_SNORM', 'R16', 'R32F', 'R16F', 'R8', 'unknown']);
@@ -3038,7 +3093,13 @@ const CHECK_WORDS: Record<string, CheckWords> = {
       ['GPU settings', ['{GPU_SETTINGS}', '']],
       [
         "Cornerstone's probe vs the page's 3D formats",
-        ['agree', '{PROBE_DIFFERS}'],
+        [
+          'agree',
+          '{PROBE_DIFFERS}',
+          // Formats whose linear filtering both probes read wrong agree.
+          'agree; {PROBE_AGREES}',
+          '{PROBE_DIFFERS}; {PROBE_AGREES}',
+        ],
       ],
       [
         'Cached capabilities',
@@ -3732,6 +3793,14 @@ const LIMITS = {
   wakeLockAnswer: 80,
 };
 
+/**
+ * Why a report is refused that holds words a page of an earlier version
+ * wrote (`EARLIER_WORDS`): the function asks that page to refresh, as it
+ * asks a page of an earlier report version.
+ */
+export const EARLIER_PAGE =
+  'words of a page opened before the site was updated';
+
 /** Why a report was refused; the words are fixed, so they can be logged. */
 export class ReportRefused extends Error {
   constructor(reason: string) {
@@ -3805,7 +3874,29 @@ type Matchers = FieldSet & {
   verdicts: Array<[RegExp, CheckStatus[]]>;
   /** The statuses besides passed it gives without a warning. */
   quiet: CheckStatus[];
+  /** Warnings that pages of earlier versions wrote (`EARLIER_WORDS`). */
+  earlier: RegExp;
 };
+
+/**
+ * Warnings that pages of earlier versions wrote and this version no longer
+ * takes, by check. From 6.0.0-beta.18 to 6.0.0-beta.21 the format checks
+ * said that a format failing only with linear filtering reads wrong every
+ * way and that Cornerstone draws it wrong, which was not true. The page
+ * writes none of them and does not restore a run that holds one; the
+ * function asks a page that sends one to refresh (`EARLIER_PAGE`).
+ */
+const EARLIER_WORDS: Record<string, string[]> = Object.assign(
+  Object.create(null),
+  {
+    'textures.2d': [
+      '2D formats that read wrong every way, so Cornerstone draws them wrong: {TEX_FORMATS}.',
+    ],
+    'textures.3d': [
+      '3D formats that read wrong every way, so Cornerstone draws them wrong: {TEX_FORMATS}.',
+    ],
+  }
+);
 
 /** A matcher of none of a list: a check that writes no such text. */
 const NOTHING = /(?!)/;
@@ -3861,7 +3952,8 @@ function compile(
   skips: SkipSpec[],
   limit: CheckWords | undefined,
   runner: CheckWords,
-  facts: Record<string, FactRule>
+  facts: Record<string, FactRule>,
+  earlier: string[]
 ): Matchers {
   const skipParts = skips.map((spec) => ({
     summary: [spec.summary],
@@ -3890,6 +3982,7 @@ function compile(
       statuses,
     ]),
     quiet: measured?.quiet ?? [],
+    earlier: earlier.length ? matcherOf(earlier) : NOTHING,
   };
 }
 
@@ -3921,7 +4014,8 @@ function matchersOf(scenes: SceneCatalog): Record<string, Matchers> {
       Object.hasOwn(CHECK_SKIPS, entry.id) ? CHECK_SKIPS[entry.id] : [],
       entry.deviceLimitOnStop ? limitWords(entry, scene) : undefined,
       runnerWords(entry),
-      Object.hasOwn(FACTS, entry.id) ? FACTS[entry.id] : Object.create(null)
+      Object.hasOwn(FACTS, entry.id) ? FACTS[entry.id] : Object.create(null),
+      Object.hasOwn(EARLIER_WORDS, entry.id) ? EARLIER_WORDS[entry.id] : []
     );
   }
 
@@ -4324,6 +4418,20 @@ function cleanResult(
   ] as const) {
     if (result[key] !== undefined) {
       cleaned[key] = cleanList(result[key], max, mode, key, (entry) => {
+        // Words of a page opened before the site was updated: the function
+        // asks it to refresh, as a page of an earlier report version.
+        if (
+          mode === 'strict' &&
+          key === 'warnings' &&
+          typeof entry === 'string' &&
+          entry.length <= length &&
+          !CONTROL.test(entry) &&
+          !matcher.test(entry) &&
+          matchers.earlier.test(entry)
+        ) {
+          throw new ReportRefused(EARLIER_PAGE);
+        }
+
         const text = cleanText(entry, length, matcher, mode, key);
 
         // A line of no form of the check is left out whole.

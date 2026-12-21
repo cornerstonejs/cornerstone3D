@@ -50,9 +50,11 @@ import {
 import {
   BUDGET_MS,
   CheckError,
+  EARLIER_PAGE,
   FRESH_RUN,
   HEAVY_BUDGET_MS,
   PICTURE_SETS,
+  PROBE_PAIRS,
   REFRESH_MESSAGE,
   ReportRefused,
   catalogOf,
@@ -66,6 +68,8 @@ import {
   errorTextOf,
   errorWords,
   isCheckErrorWords,
+  probeAgreement,
+  probeLinearDisagreement,
   probeVerdictsOf,
   reportMarkdown,
   scenesOfSet,
@@ -172,7 +176,7 @@ const DETAILED = {
       },
     ],
     warnings: [
-      '2D formats that read wrong every way, so Cornerstone draws them wrong: R16F (half float data).',
+      '2D formats that fail even without filtering: R16F (half float data).',
     ],
     evidence: [
       'R16F (half): sampling wrong, stored values right; read [0] for [0.5]',
@@ -3671,6 +3675,284 @@ describe('what the page keeps of a check between page loads', () => {
     ]) {
       assert.equal(checkResultOf(id, result, SCENES), undefined, id);
     }
+  });
+});
+
+/** Why the function refuses a report, or undefined when it takes it. */
+function refusedFor(report) {
+  try {
+    cleanReport(structuredClone(report), 'strict', SCENES);
+  } catch (error) {
+    assert.ok(error instanceof ReportRefused);
+    return error.message;
+  }
+
+  return undefined;
+}
+
+describe("what the format checks and Cornerstone's init say", () => {
+  const S24_LINEAR =
+    'LINEAR 3/3 wrong: read [-1024, 3071.5, 3071.5] for [-0.125, 1023.8, 2047.6]; LINEAR via RGBA8 3/3 wrong: read [-1024, 3071.5, 3071.5] for [-0.125, 1023.8, 2047.6]';
+  const UNFILTERED_RIGHT =
+    'upload ok; stored right; texelFetch right; texture() right; via RGBA8 right; texImage via RGBA8 right';
+  /**
+   * The 2D and 3D format checks of the Galaxy S24 (261221-JCX11C), whose
+   * formats read right without filtering and wrong with LINEAR alone, in
+   * the words of this version.
+   */
+  const S24 = {
+    'textures.2d': {
+      status: 'failed',
+      ms: 808,
+      summary: '3/10 failed: R32F, RG32F, RGBA32F',
+      rows: [
+        {
+          name: 'R32F: float (PET/scaled)',
+          ok: false,
+          value: `${UNFILTERED_RIGHT}; ${S24_LINEAR}`,
+        },
+      ],
+      warnings: [
+        '2D formats that read right without filtering and wrong with linear filtering: R32F, RG32F, RGBA32F.',
+      ],
+      evidence: [
+        'R32F, RG32F, RGBA32F: LINEAR wrong; R32F: read [-1024, 3071.5, 3071.5] for [-0.125, 1023.8, 2047.6]',
+      ],
+    },
+    'textures.3d': {
+      status: 'failed',
+      ms: 209,
+      summary: '1/5 failed: R32F',
+      rows: [
+        {
+          name: 'R32F: float (PET/scaled)',
+          ok: false,
+          value: `${UNFILTERED_RIGHT}; ${S24_LINEAR}`,
+        },
+      ],
+      warnings: [
+        '3D formats that read right without filtering and wrong with linear filtering: R32F.',
+      ],
+      evidence: [
+        'R32F: LINEAR wrong; read [-1024, 3071.5, 3071.5] for [-0.125, 1023.8, 2047.6]',
+      ],
+    },
+  };
+  /** The sentence the format checks wrote up to 6.0.0-beta.21. */
+  const OLD = (dimension, names) =>
+    `${dimension} formats that read wrong every way, so Cornerstone draws them wrong: ${names}.`;
+  const withResults = (results) => {
+    const merged = { ...REPORT.results, ...results };
+
+    return { ...REPORT, results: merged, durationMs: durationOf(merged) };
+  };
+
+  test('say which formats fail even without filtering, and which read wrong only with linear filtering', () => {
+    for (const [what, report] of [
+      ['the S24', withResults(S24)],
+      [
+        'formats of both kinds',
+        withResult('textures.2d', {
+          ...S24['textures.2d'],
+          summary: '4/10 failed: R16F (half float data), R32F, RG32F, RGBA32F',
+          warnings: [
+            '2D formats that fail even without filtering: R16F (half float data).',
+            '2D formats that read right without filtering and wrong with linear filtering: R32F, RG32F, RGBA32F.',
+          ],
+        }),
+      ],
+    ]) {
+      assert.deepEqual(
+        cleanReport(structuredClone(report), 'strict', SCENES),
+        report,
+        what
+      );
+    }
+
+    // The words say nothing of Cornerstone, which the check runs before.
+    for (const result of Object.values(S24)) {
+      assert.ok(!result.warnings.join(' ').includes('Cornerstone'));
+    }
+  });
+
+  test('take the words pages wrote up to 6.0.0-beta.21 as of a page to refresh, and the page restores no result with them', () => {
+    for (const [id, dimension, names] of [
+      ['textures.2d', '2D', 'R32F, RG32F, RGBA32F'],
+      ['textures.3d', '3D', 'R32F'],
+    ]) {
+      const report = withResults({
+        ...S24,
+        [id]: { ...S24[id], warnings: [OLD(dimension, names)] },
+      });
+
+      assert.equal(refusedFor(report), EARLIER_PAGE, id);
+
+      // The page leaves the words out of its own report, which the function
+      // then takes.
+      const repaired = cleanReport(structuredClone(report), 'repair', SCENES);
+
+      assert.deepEqual(repaired.results[id].warnings, [], id);
+      assert.deepEqual(
+        cleanReport(structuredClone(repaired), 'strict', SCENES),
+        repaired,
+        id
+      );
+      // What the page keeps of a result between page loads is not the
+      // result: a run that holds the words is not restored.
+      assert.notDeepEqual(
+        checkResultOf(id, structuredClone(report.results[id]), SCENES),
+        report.results[id],
+        id
+      );
+    }
+
+    // The old words where a check never wrote them, or of the other
+    // dimension, are refused as any other words.
+    for (const [id, words] of [
+      ['textures.targets', OLD('2D', 'R32F')],
+      ['textures.3d', OLD('2D', 'R32F')],
+    ]) {
+      const reason = refusedFor(
+        withResult(id, {
+          status: 'failed',
+          ms: 20,
+          summary:
+            id === 'textures.targets' ? '1 failed: R32F' : '1/5 failed: R32F',
+          warnings: [words],
+        })
+      );
+
+      assert.ok(reason && reason !== EARLIER_PAGE, `${id}: ${reason}`);
+    }
+  });
+
+  test('asks a page opened before the site was updated to refresh, and stores nothing of it', async () => {
+    const before = await keys();
+    const response = await invoke(
+      post(
+        form({
+          report: withResults({
+            ...S24,
+            'textures.2d': {
+              ...S24['textures.2d'],
+              warnings: [OLD('2D', 'R32F, RG32F, RGBA32F')],
+            },
+          }),
+        })
+      )
+    );
+
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: REFRESH_MESSAGE });
+    assert.ok(logs.includes(`debug-submit refused: 400 ${EARLIER_PAGE}`));
+    assert.deepEqual(await keys(), before);
+
+    // In the words of this version, the S24's run is stored.
+    const id = await stored(post(form({ report: withResults(S24) })));
+    const markdown = await store.get(`${id}/report.md`);
+
+    assert.ok(
+      markdown.includes(
+        '2D formats that read right without filtering and wrong with linear filtering: R32F, RG32F, RGBA32F.'
+      )
+    );
+    assert.ok(!markdown.includes('every way'));
+  });
+
+  test("take Cornerstone's init to agree on a format both probes read wrong only with linear filtering, and to disagree otherwise", () => {
+    const ROW = "Cornerstone's probe vs the page's 3D formats";
+    const DISAGREE =
+      "Cornerstone's own texture probe and the page's 3D format check disagree; one of the two probes is at fault, and their rows say how each read.";
+    const init = (value, warn) =>
+      withResult('cs.init', {
+        status: warn ? 'warning' : 'passed',
+        ms: 300,
+        summary: '6.0.0-beta.17; auto -> GPU',
+        rows: [
+          { name: 'Version', value: '6.0.0-beta.17' },
+          {
+            name: ROW,
+            ...(warn ? { warn: true } : { ok: true }),
+            value,
+          },
+        ],
+        ...(warn ? { warnings: [DISAGREE], evidence: [warn] } : {}),
+      });
+    const agreeR32F = probeAgreement('R32F', 'float', 'floatLinear');
+
+    assert.equal(
+      agreeR32F,
+      'R32F: both read it right without filtering and wrong with linear filtering (float, floatLinear)'
+    );
+
+    const disagreeR16F =
+      "R16F (half): Cornerstone's probe finds it working (halfFloat), the page's failed: every read wrong";
+
+    for (const [what, report] of [
+      ['the S24: agreement, in words', init(`agree; ${agreeR32F}`)],
+      [
+        'two formats both probes read alike',
+        init(
+          `agree; ${agreeR32F}; ${probeAgreement('R16F (half)', 'halfFloat', 'halfFloatLinear')}`
+        ),
+      ],
+      [
+        'a real disagreement next to an agreement',
+        init(`${disagreeR16F}; ${agreeR32F}`, disagreeR16F),
+      ],
+      [
+        'a disagreement of linear filtering',
+        init(
+          probeLinearDisagreement('R32F', 'floatLinear'),
+          probeLinearDisagreement('R32F', 'floatLinear')
+        ),
+      ],
+      // A report of a page of beta.21, whose S24 said they disagree.
+      [
+        'the S24 as beta.21 compared it',
+        init(
+          "R32F: Cornerstone's probe finds it working (float), the page's failed: LINEAR wrong",
+          "R32F: Cornerstone's probe finds it working (float), the page's failed: LINEAR wrong"
+        ),
+      ],
+    ]) {
+      assert.deepEqual(
+        cleanReport(structuredClone(report), 'strict', SCENES),
+        report,
+        what
+      );
+    }
+
+    for (const [what, report] of [
+      [
+        'an agreement with the flags of another format',
+        init(
+          'agree; R32F: both read it right without filtering and wrong with linear filtering (halfFloat, halfFloatLinear)'
+        ),
+      ],
+      ['an agreement with a warning', init(`agree; ${agreeR32F}`, agreeR32F)],
+      [
+        'an agreement as the evidence of a disagreement',
+        init(`${disagreeR16F}; ${agreeR32F}`, agreeR32F),
+      ],
+    ]) {
+      assert.ok(refusedFor(report), what);
+    }
+
+    // Each format of Cornerstone's probe with its own two flags.
+    assert.deepEqual(
+      PROBE_PAIRS.map(([format, flag, linearFlag]) => [
+        format,
+        flag,
+        linearFlag,
+      ]),
+      [
+        ['R16_SNORM', 'norm16', 'norm16Linear'],
+        ['R16', 'unorm16', 'unorm16Linear'],
+        ['R16F (half)', 'halfFloat', 'halfFloatLinear'],
+        ['R32F', 'float', 'floatLinear'],
+      ]
+    );
   });
 });
 
