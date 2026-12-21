@@ -123,6 +123,23 @@ describe('cache.setPartialImage', () => {
     expect(cache.getImage(imageId)).toBe(lossy);
   });
 
+  it('stops copying if a delivery cancels the load', () => {
+    const controller = new AbortController();
+    const ids = [id('first'), id('second')];
+    const nearbyRequests = ids.map((itemId) => ({
+      itemId,
+      imageQualityStatus: ADJACENT_REPLICATE,
+    }));
+    fillNearbyFrames(
+      { successCallback: () => controller.abort() },
+      { nearbyRequests },
+      partial(id('source'), LOSSY),
+      controller.signal
+    );
+    expect(cache.getImage(ids[0])).toBeDefined();
+    expect(cache.getImage(ids[1])).toBeUndefined();
+  });
+
   it('lets fillNearbyFrames deliver a copy only where the cache took it', () => {
     const source = id('fill-source');
     const better = id('fill-better');

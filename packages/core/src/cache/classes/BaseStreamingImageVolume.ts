@@ -62,6 +62,7 @@ export class BaseStreamingImageVolume
   private markOnImageCached: ((event) => void) | null = null;
   /** Increments for each load, so the batches of an older load stop. */
   private takeInGeneration = 0;
+  private progressiveLoad?: AbortController;
   /** True while an IMAGE_VOLUME_MODIFIED waits for its microtask. */
   private volumeModifiedPending = false;
 
@@ -158,6 +159,7 @@ export class BaseStreamingImageVolume
     // Set to not loading.
     loadStatus.loading = false;
     loadStatus.cancelled = true;
+    this.progressiveLoad?.abort();
     this.stopListeningForCachedImages();
 
     // Remove all the callback listeners
@@ -519,6 +521,7 @@ export class BaseStreamingImageVolume
 
     // A loaded volume receives no more images, so only a load listens. The
     // listener otherwise keeps the volume alive after the cache removes it.
+    loadStatus.cancelled = false;
     this.listenForCachedImages();
 
     if (callback) {
@@ -620,6 +623,7 @@ export class BaseStreamingImageVolume
   }
 
   destroy(): void {
+    this.progressiveLoad?.abort();
     this.stopListeningForCachedImages();
     super.destroy();
   }
@@ -917,9 +921,15 @@ export class BaseStreamingImageVolume
 
     this.totalNumFrames = this.imageIds.length;
 
-    return this.imagesLoader.loadImages(imageIds, this).catch((e) => {
-      log.debug('progressive loading failed to complete', e);
-    });
+    // A restarted volume can use the same ids while an earlier decode is
+    // still in flight. Each progressive retrieval owns its own cancellation.
+    this.progressiveLoad =
+      this.imagesLoader === this ? undefined : new AbortController();
+    return this.imagesLoader
+      .loadImages(imageIds, this, this.progressiveLoad?.signal)
+      .catch((e) => {
+        log.debug('progressive loading failed to complete', e);
+      });
   }
 
   private _addScalingToVolume(suvFactor: ScalingParameters) {
