@@ -73,6 +73,13 @@ export type CheckContext = {
   progress: (text: string) => void;
   /** The time left for this check before it is stopped, in ms. */
   timeLeft: () => number;
+  /**
+   * Saves the step the check starts now in the run this browser keeps, so a
+   * reload during it names the step: fixed words of the check's own list
+   * (`isStepOf` in the shared format). Never throws, never stops the check;
+   * a save the full storage refuses lets the run go, as any save does.
+   */
+  step: (words: string) => void;
   /** The element where a check may show what it draws. */
   stage: HTMLElement;
 };
@@ -118,8 +125,11 @@ export type RunRecord = {
   checkVersion: number;
   options: RunOptions;
   results: Record<string, CheckResult>;
-  /** The check that runs now, written before it starts. */
-  current?: { id: string; startedAt: string };
+  /**
+   * The check that runs now, written before it starts, and the step of it
+   * that runs, written before the step starts (`CheckContext.step`).
+   */
+  current?: { id: string; startedAt: string; step?: string };
   /** The time spent in checks, for the time budget. */
   spentMs: number;
   /** Reloads of the page during the run. */

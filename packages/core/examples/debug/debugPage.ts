@@ -3,8 +3,9 @@
  * nothing; a live list shows each check; the end says whether every check
  * passed, with a Markdown report to copy. Every result is stored as it
  * comes, so a reload of the tab (a phone out of memory) names the check that
- * was running, a limit of the device during a test of a large series (the
- * heavy test, TMTV), and after a tap goes on with the next one.
+ * was running, and in a low-level GPU probe the step of it, or a limit of the
+ * device during a test of a large series (the heavy test, TMTV), and after a
+ * tap goes on with the next one.
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
 import { isPhone } from '../renderingCheck/deviceInfo';
@@ -39,7 +40,12 @@ import {
   startRun,
 } from './runStore';
 import { checkDeviceName, DEVICE_NAME_REFUSED } from './shared/deviceName';
-import { FRESH_RUN, reportMarkdown } from './shared/reportFormat';
+import {
+  FRESH_RUN,
+  isStepOf,
+  reloadWarning,
+  reportMarkdown,
+} from './shared/reportFormat';
 import type { DebugReport } from './shared/reportFormat';
 import { submitRun } from './submit';
 import type {
@@ -509,6 +515,9 @@ async function runOne(
 ): Promise<CheckResult> {
   const started = performance.now();
   let hidden = document.visibilityState === 'hidden';
+  // Set once the runner has this check's result, also when it stopped the
+  // check: a check that goes on after it was stopped saves no step.
+  let settled = false;
   const onVisibility = () => {
     hidden ||= document.visibilityState === 'hidden';
   };
@@ -519,6 +528,29 @@ async function runOne(
     progress: (text) =>
       setRow(view, check.id, 'running', text, performance.now() - started),
     timeLeft: () => check.timeoutMs - (performance.now() - started),
+    step: (words) => {
+      const current = record.current;
+
+      if (settled || current?.id !== check.id || current.step === words) {
+        return;
+      }
+
+      // Only words of the check's own steps: other words would keep a step
+      // that a reload cannot name, so the run keeps none then.
+      if (isStepOf(check.id, words)) {
+        current.step = words;
+      } else {
+        delete current.step;
+      }
+
+      try {
+        // As every save: a write the full storage refuses lets the run go,
+        // which the page says; the check goes on either way.
+        saveRun(record);
+      } catch {
+        // Nothing of a step stops its check.
+      }
+    },
   };
 
   document.addEventListener('visibilitychange', onVisibility);
@@ -554,6 +586,7 @@ async function runOne(
       wasHidden: hidden || undefined,
     };
   } finally {
+    settled = true;
     document.removeEventListener('visibilitychange', onVisibility);
     // A check that ran out of time may still hold a frame or panes here.
     view.stage.replaceChildren();
@@ -1461,7 +1494,7 @@ export async function runDebugPage(): Promise<void> {
 
       // A stop during a check of a large series (the heavy test, TMTV) is
       // most likely the browser's memory limit; during any other check it is
-      // a failure.
+      // a failure, which names the step that ran when the run kept it.
       record.results[current.id] = stopped?.deviceLimitOnStop
         ? { id: current.id, ms, ...deviceLimitOutcome(stopped, record) }
         : {
@@ -1470,7 +1503,7 @@ export async function runDebugPage(): Promise<void> {
             summary: 'page reloaded during check',
             ms,
             warnings: [
-              `Page reloaded during "${stopped?.title ?? current.id}" (likely browser tab crash or memory limit).`,
+              reloadWarning(stopped?.title ?? current.id, current.step),
             ],
             evidence: [
               `the check had run ${duration(ms)} when the page loaded again`,
@@ -1491,7 +1524,7 @@ export async function runDebugPage(): Promise<void> {
       ? 'Page reloaded during run.'
       : stopped.deviceLimitOnStop
         ? `Page reloaded during "${stopped.title}" (likely memory limit). Recorded under device limits.`
-        : `Page reloaded during "${stopped.title}". Marked as failed.`;
+        : `Page reloaded during "${stopped.title}"${current?.step ? ` at "${current.step}"` : ''}. Marked as failed.`;
 
     if (params.get('auto') === '1') {
       // Nobody to tap: go on, though Safari then lets the screen go off.

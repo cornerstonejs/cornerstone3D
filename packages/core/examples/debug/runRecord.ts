@@ -4,7 +4,9 @@
  * needs and no more: the run's ID and its times to go on, the options, the
  * tested versions and day, and each check's result only as the report takes
  * it, after its verdict: its words and the facts of the report, its time in
- * whole ms. Until Cornerstone's init has run, it also keeps the page's
+ * whole ms. While a check runs, it keeps which check it is, and for a probe
+ * that saves its steps, the step that runs, so a reload names both. Until
+ * Cornerstone's init has run, it also keeps the page's
  * verdicts of the four 3D formats init compares with its own probe; they
  * are not part of a report. A stored record is read back only when it is
  * whole, of this revision and a run the page can show or go on with: any
@@ -24,6 +26,7 @@ import {
   cleanReport,
   isErrorOf,
   isPictureSetOf,
+  isStepOf,
   isVersionWords,
   isWakeLockAnswer,
   probeVerdictsOf,
@@ -63,11 +66,36 @@ export function newRecord(runId: string, options: RunOptions): RunRecord {
   };
 }
 
+/**
+ * What the record keeps of each result the page saved, by the result: a
+ * result is never changed once a check gave it, only replaced, and the page
+ * saves the run before each step of a probe (`CheckContext.step`), which
+ * must not check every result again each time.
+ */
+const keptResults = new WeakMap<
+  object,
+  { id: string; kept: CheckResult | undefined }
+>();
+
 /** A check's result as the record keeps it, or undefined for none. */
 function storedResult(id: string, result: unknown): CheckResult | undefined {
-  const kept = checkResultOf(id, result, SCENES);
+  const known =
+    typeof result === 'object' && result !== null
+      ? keptResults.get(result)
+      : undefined;
 
-  return kept && { id, ...kept };
+  if (known?.id === id) {
+    return known.kept;
+  }
+
+  const checked = checkResultOf(id, result, SCENES);
+  const kept = checked && { id, ...checked };
+
+  if (typeof result === 'object' && result !== null) {
+    keptResults.set(result, { id, kept });
+  }
+
+  return kept;
 }
 
 /**
@@ -140,7 +168,9 @@ const canonical = (value: unknown): string =>
  *   of pictures its report allows;
  * - a run that has not finished was made by this version, has results of
  *   its first checks in order, no submission, and runs next the check after
- *   them, only where the runner starts that check.
+ *   them, only where the runner starts that check; the step of that check
+ *   that ran, when the run kept one, is one of the check's own steps, and a
+ *   run that kept none, as of a check that saves no steps, is taken without.
  *
  * Undefined for any other, which the page lets go, keeping its submission
  * ID apart. It never throws.
@@ -246,11 +276,14 @@ function restored(value: unknown): RunRecord | undefined {
             band !== undefined &&
             !FRAME_BANDS.includes(band as (typeof FRAME_BANDS)[number])
         ))) ||
+    // The step that ran, when the check saves its steps: of its own words.
     (current !== undefined &&
       (!isObject(current) ||
         !checks.includes(current.id as string) ||
         typeof current.startedAt !== 'string' ||
-        !TIME.test(current.startedAt))) ||
+        !TIME.test(current.startedAt) ||
+        (current.step !== undefined &&
+          !isStepOf(current.id as string, current.step)))) ||
     (value.finishedAt !== undefined &&
       (typeof value.finishedAt !== 'string' || !TIME.test(value.finishedAt))) ||
     (submission !== undefined &&
@@ -364,6 +397,9 @@ function restored(value: unknown): RunRecord | undefined {
           current: {
             id: (current as Loose).id as string,
             startedAt: (current as Loose).startedAt as string,
+            ...((current as Loose).step !== undefined
+              ? { step: (current as Loose).step as string }
+              : {}),
           },
         }
       : {}),

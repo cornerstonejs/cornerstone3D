@@ -581,11 +581,24 @@ function wordsCheck(read: ArrayLike<number>, error: number, gl: Gl) {
 }
 
 /**
+ * Saves the step a probe starts in the run the page keeps, so a reload
+ * during it names it (`CheckContext.step`): the probes' own words only.
+ */
+export type StepSaver = (words: string) => void;
+
+/** A probe run on its own, as in a test, saves no step. */
+export const NO_STEPS: StepSaver = () => undefined;
+
+/**
  * Draws known values through each readback path once per context: a probe
  * whose path fails here cannot judge the device, and the default precision
- * row shows what an output without highp keeps on this GPU.
+ * row shows what an output without highp keeps on this GPU. Each path is a
+ * step of the probe that draws it first, named as its row.
  */
-export function readbackPaths(gl: Gl): ReadbackPaths {
+export function readbackPaths(
+  gl: Gl,
+  step: StepSaver = NO_STEPS
+): ReadbackPaths {
   const known = pathsByContext.get(gl);
 
   if (known) {
@@ -620,7 +633,9 @@ void main() { result = ${constant}; }`,
 
       return { ...checked, read };
     });
+  step('Readback: RGBA32UI target, highp output');
   const uint = uintPath('precision highp int;\nout highp uvec4 result;');
+  step('Integer output without highp');
   const fallback = uintPath('out uvec4 result;') as PathCheck & {
     read?: Uint32Array;
   };
@@ -634,6 +649,7 @@ void main() { result = ${constant}; }`,
         : WORDS.every((word, i) => read[i] === Math.min(word, 0xffff))
           ? 'clamped'
           : undefined;
+  step('Readback: RGBA8 target, bytes packed');
   const rgba8 = attempt(() => {
     const target = drawProgram(
       gl,
@@ -673,6 +689,7 @@ void main() {
   };
 
   if (gl.getExtension('EXT_color_buffer_float')) {
+    step('Readback: RGBA32F target');
     paths.float = attempt(() => {
       const target = drawProgram(
         gl,

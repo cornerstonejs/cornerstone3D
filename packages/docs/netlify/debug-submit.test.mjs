@@ -57,6 +57,7 @@ import {
   PROBE_PAIRS,
   REFRESH_MESSAGE,
   ReportRefused,
+  STEP_MAX,
   catalogOf,
   checkResultOf,
   cleanReport,
@@ -68,10 +69,13 @@ import {
   errorTextOf,
   errorWords,
   isCheckErrorWords,
+  isStepOf,
   probeAgreement,
   probeLinearDisagreement,
   probeVerdictsOf,
+  reloadWarning,
   reportMarkdown,
+  safe,
   scenesOfSet,
   stackFrames,
   UNREADABLE_STACK,
@@ -3953,6 +3957,251 @@ describe("what the format checks and Cornerstone's init say", () => {
         ['R32F', 'float', 'floatLinear'],
       ]
     );
+  });
+});
+
+describe('a reload during a probe that saves its steps', () => {
+  /** The report with one more reload, during `id`, whose result says `warning`. */
+  const reloadedDuring = (id, warning, ms = 12000) => {
+    const results = {
+      ...REPORT.results,
+      [id]: {
+        status: 'failed',
+        ms,
+        summary: 'page reloaded during check',
+        warnings: [warning],
+        evidence: [
+          `the check had run ${duration(ms)} when the page loaded again`,
+        ],
+      },
+    };
+
+    return {
+      ...REPORT,
+      reloads: REPORT.reloads + 1,
+      interrupted: [...REPORT.interrupted, id],
+      wakeLock: [...REPORT.wakeLock, 'yes (from tap)'],
+      results,
+      durationMs: durationOf(results),
+    };
+  };
+
+  test('takes a reload that names the check and the step that ran, in the words of that check alone', () => {
+    const named = reloadedDuring(
+      'textures.3d',
+      reloadWarning('3D texture formats', 'R32F: LINEAR')
+    );
+
+    assert.equal(
+      named.results['textures.3d'].warnings[0],
+      'Page reloaded during "3D texture formats" at "R32F: LINEAR" (likely browser tab crash or memory limit).'
+    );
+    assert.equal(
+      named.results['textures.3d'].evidence[0],
+      'the check had run 12.0 s when the page loaded again'
+    );
+
+    for (const [id, title, step] of [
+      ['textures.3d', '3D texture formats', 'R32F: LINEAR'],
+      ['textures.3d', '3D texture formats', undefined],
+      [
+        'textures.2d',
+        '2D texture formats',
+        'Readback: RGBA8 target, bytes packed',
+      ],
+      ['textures.2d', '2D texture formats', 'R16UI: texImage via RGBA8'],
+      ['textures.2d', '2D texture formats', 'RG32F: LINEAR via RGBA8'],
+      [
+        'textures.targets',
+        'Render targets',
+        'Translucency MRT (RGBA16F, R16F, DEPTH32F)',
+      ],
+      [
+        'textures.size3d',
+        '3D texture size limit',
+        'R16F 512 x 512 x 512 (268 MB)',
+      ],
+      ['textures.size3d', '3D texture size limit', 'R8 depth 2048 (limit)'],
+      [
+        'quirks.lastVertex',
+        'Last vertex fetch (Galaxy S24 bug)',
+        'E: interleaved uv+pos, uv @0, pos @8, stride 20, 120 B',
+      ],
+      ['quirks.unpack', 'Odd-width row uploads', 'RGB8, width 5, alignment 1'],
+      [
+        'quirks.nanInf',
+        'NaN, infinity, tiny floats',
+        'R16F infinity and NaN (RGBA8 bytes)',
+      ],
+      [
+        'quirks.floatTextures',
+        'Float range and linear filtering',
+        'LINEAR weight bits (R32F, 1024 steps, RGBA32UI)',
+      ],
+      ['quirks.contextLoss', 'WebGL context loss', 'Restored'],
+      // A check that saves no step says the check alone.
+      ['js.workers', 'Workers and OffscreenCanvas', undefined],
+    ]) {
+      const report = reloadedDuring(id, reloadWarning(title, step));
+
+      assert.deepEqual(
+        cleanReport(structuredClone(report), 'strict', SCENES),
+        report,
+        `${id} at ${step}`
+      );
+      // As the Markdown writes any line: `@0` as code, never a mention.
+      assert.ok(
+        reportMarkdown(report).includes(safe(reloadWarning(title, step))),
+        `${id} at ${step}: the Markdown`
+      );
+    }
+
+    for (const [what, id, warning] of [
+      [
+        'a step of another check',
+        'textures.2d',
+        reloadWarning('2D texture formats', 'Lost'),
+      ],
+      [
+        'a format the 3D check does not try',
+        'textures.3d',
+        reloadWarning('3D texture formats', 'RG8: upload'),
+      ],
+      [
+        'LINEAR of an integer format',
+        'textures.2d',
+        reloadWarning('2D texture formats', 'R16I: LINEAR'),
+      ],
+      [
+        'a step of no list',
+        'textures.2d',
+        reloadWarning('2D texture formats', 'R32F: EXAMPLE'),
+      ],
+      [
+        'a step of a check that saves none',
+        'js.workers',
+        reloadWarning('Workers and OffscreenCanvas', 'R32F: LINEAR'),
+      ],
+      [
+        'the title of another check',
+        'textures.2d',
+        reloadWarning('3D texture formats', 'R32F: LINEAR'),
+      ],
+      [
+        'a step with quotes in it',
+        'textures.2d',
+        'Page reloaded during "2D texture formats" at "R32F: LINEAR" at "R8: upload" (likely browser tab crash or memory limit).',
+      ],
+    ]) {
+      const report = reloadedDuring(id, warning);
+
+      assert.ok(refusedFor(report), what);
+      // The page leaves the line out, and a reload without its warning
+      // asks for a new run.
+      assert.throws(
+        () => cleanReport(structuredClone(report), 'repair', SCENES),
+        { message: FRESH_RUN },
+        what
+      );
+    }
+
+    // One warning only, the step's or the check's.
+    const twice = reloadedDuring(
+      'textures.2d',
+      reloadWarning('2D texture formats', 'R32F: LINEAR')
+    );
+
+    twice.results['textures.2d'].warnings.push(
+      reloadWarning('2D texture formats')
+    );
+    assert.ok(refusedFor(twice), 'two warnings');
+  });
+
+  test('take as a step only the fixed words of the check, within their length', () => {
+    const formats2d = [
+      ['R8', true],
+      ['RG8', true],
+      ['RGBA8', true],
+      ['R16_SNORM (norm16)', true],
+      ['R16 (norm16)', true],
+      ['RGBA16 (norm16)', true],
+      ['R16F (half float data)', true],
+      ['R16F (float data)', true],
+      ['R32F', true],
+      ['RG32F', true],
+      ['RGBA32F', true],
+      ['R16I', false],
+      ['R16UI', false],
+    ];
+    const in3d = [
+      'R8',
+      'RGBA8',
+      'R16_SNORM (norm16)',
+      'R16 (norm16)',
+      'R16F (half float data)',
+      'R32F',
+      'R16I',
+    ];
+    const reads = [
+      'upload',
+      'stored',
+      'texelFetch',
+      'texture()',
+      'via RGBA8',
+      'texImage via RGBA8',
+    ];
+    const linear = ['LINEAR', 'LINEAR via RGBA8'];
+
+    for (const [name, filters] of formats2d) {
+      for (const read of [...reads, ...linear]) {
+        const filtered = linear.includes(read);
+
+        assert.equal(
+          isStepOf('textures.2d', `${name}: ${read}`),
+          !filtered || filters,
+          `2D ${name}: ${read}`
+        );
+        assert.equal(
+          isStepOf('textures.3d', `${name}: ${read}`),
+          in3d.includes(name) && (!filtered || filters),
+          `3D ${name}: ${read}`
+        );
+      }
+    }
+
+    for (const [id, words, taken] of [
+      ['textures.2d', 'Readback: RGBA32UI target, highp output', true],
+      ['textures.3d', 'Integer output without highp', true],
+      ['textures.size3d', 'Readback: RGBA32F target', true],
+      ['textures.targets', 'Readback: RGBA32F target', false],
+      ['textures.size3d', 'Control: R16F 4 x 4 x 4', true],
+      ['textures.size3d', 'R16F 512 x 512 x 99999999 (1 MB)', false],
+      ['textures.targets', 'Float render targets', false],
+      ['quirks.contextLoss', 'Loss and restore', false],
+      ['quirks.discard', 'dFdx/dFdy, no discard (RGBA32UI)', true],
+      ['quirks.fragCoord', 'gl_FragCoord.x (16384 px, RGBA8 bytes)', true],
+      ['quirks.shaderMath', 'highp 4095 x 4097 = 16777215 (RGBA32UI)', false],
+      ['quirks.shaderMath', 'highp 4095 x 4097 = 16777215 (RGBA32F)', true],
+      ['cs.init', 'R32F: LINEAR', false],
+      ['cs.scenario.thinCtMpr', 'loading', false],
+      ['__proto__', 'R32F: LINEAR', false],
+      ['textures.2d', 'R32F: LINEAR\n', false],
+      ['textures.2d', ' R32F: LINEAR', false],
+      ['textures.2d', 7, false],
+      ['textures.2d', undefined, false],
+    ]) {
+      assert.equal(isStepOf(id, words), taken, `${id}: ${String(words)}`);
+    }
+
+    // Every step a check saves fits the bound, which a stored run checks.
+    const longest = [
+      ...formats2d.map(([name]) => `${name}: texImage via RGBA8`),
+      'E: interleaved uv+pos, uv @0, pos @8, stride 20, 120 B',
+      'Translucency MRT (RGBA16F, R16F, DEPTH32F)',
+    ].reduce((max, words) => Math.max(max, words.length), 0);
+
+    assert.ok(longest < STEP_MAX, `longest ${longest}`);
+    assert.equal(isStepOf('textures.2d', 'R'.repeat(STEP_MAX + 1)), false);
   });
 });
 

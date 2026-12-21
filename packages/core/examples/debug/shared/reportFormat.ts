@@ -1868,21 +1868,24 @@ const READBACK_ROWS: Array<[string, string[]]> = [
   ['Integer output without highp', ['{HIGHP_OUTPUT}']],
 ];
 
-// The texture formats and targets (textureChecks.ts).
-const TEXTURE_FORMATS: Array<[name: string, use: string, in3d: boolean]> = [
-  ['R8', 'labelmaps, 8-bit', true],
-  ['RG8', '2-channel', false],
-  ['RGBA8', 'color images', true],
-  ['R16_SNORM (norm16)', 'signed 16-bit (CT)', true],
-  ['R16 (norm16)', 'unsigned 16-bit (MR)', true],
-  ['RGBA16 (norm16)', '16-bit color', false],
-  ['R16F (half float data)', '16-bit fallback', true],
-  ['R16F (float data)', '16-bit from float32', false],
-  ['R32F', 'float (PET/scaled)', true],
-  ['RG32F', '2-channel float', false],
-  ['RGBA32F', 'color float, LUTs', false],
-  ['R16I', 'exact signed 16-bit', true],
-  ['R16UI', 'exact unsigned 16-bit', false],
+// The texture formats and targets (textureChecks.ts). `filters`: the
+// format is tried with LINEAR filtering too; integer formats cannot be.
+const TEXTURE_FORMATS: Array<
+  [name: string, use: string, in3d: boolean, filters: boolean]
+> = [
+  ['R8', 'labelmaps, 8-bit', true, true],
+  ['RG8', '2-channel', false, true],
+  ['RGBA8', 'color images', true, true],
+  ['R16_SNORM (norm16)', 'signed 16-bit (CT)', true, true],
+  ['R16 (norm16)', 'unsigned 16-bit (MR)', true, true],
+  ['RGBA16 (norm16)', '16-bit color', false, true],
+  ['R16F (half float data)', '16-bit fallback', true, true],
+  ['R16F (float data)', '16-bit from float32', false, true],
+  ['R32F', 'float (PET/scaled)', true, true],
+  ['RG32F', '2-channel float', false, true],
+  ['RGBA32F', 'color float, LUTs', false, true],
+  ['R16I', 'exact signed 16-bit', true, false],
+  ['R16UI', 'exact unsigned 16-bit', false, false],
 ];
 const shortFormat = (name: string) =>
   name.replace(' (norm16)', '').replace(' float data)', ')');
@@ -1897,6 +1900,17 @@ oneOf(
   TEXTURE_FORMATS.map(([name]) => shortFormat(name))
 );
 listOf('TEX_SHORTS', 'TEX_SHORT', ', ', 13);
+/** The reads of a format, in the order the check makes them. */
+const FORMAT_READS = [
+  'upload',
+  'stored',
+  'texelFetch',
+  'texture()',
+  'via RGBA8',
+  'texImage via RGBA8',
+];
+/** The reads of a format with LINEAR filtering, after the others. */
+const LINEAR_READS = ['LINEAR', 'LINEAR via RGBA8'];
 oneOf('EXT', [
   'EXT_texture_norm16',
   'OES_texture_float_linear',
@@ -1910,16 +1924,7 @@ oneOf('EXT', [
   'KHR_parallel_shader_compile',
 ]);
 listOf('EXTS', 'EXT', ', ', 10);
-oneOf('STEP_NAME', [
-  'upload',
-  'stored',
-  'texelFetch',
-  'texture()',
-  'via RGBA8',
-  'texImage via RGBA8',
-  'LINEAR',
-  'LINEAR via RGBA8',
-]);
+oneOf('STEP_NAME', [...FORMAT_READS, ...LINEAR_READS]);
 listOf('NUMS3', 'NUM', ', ', 3);
 rule('SHORT_LIST', '[{NUMS3}]');
 rule('MISMATCH', 'read {SHORT_LIST} for {SHORT_LIST}');
@@ -3686,6 +3691,126 @@ const CHECK_SKIPS: Record<string, SkipSpec[]> = Object.assign(
   }
 );
 
+// ---------------------------------------------------------------------------
+// The steps a check saves, so a reload names the one that ran
+
+/**
+ * The first steps of a probe on a new context: the readback check of known
+ * words (`readbackPaths` in gl.ts), each named as its row.
+ */
+const READBACK_STEPS = [
+  'Readback: RGBA32UI target, highp output',
+  'Integer output without highp',
+  'Readback: RGBA8 target, bytes packed',
+  'Readback: RGBA32F target',
+];
+
+/** Each read of each format of the 2D or 3D format check, as `R32F: LINEAR`. */
+const formatSteps = (dimension: '2D' | '3D') =>
+  TEXTURE_FORMATS.filter(([, , in3d]) => dimension === '2D' || in3d).flatMap(
+    ([name, , , filters]) =>
+      [...FORMAT_READS, ...(filters ? LINEAR_READS : [])].map(
+        (read) => `${name}: ${read}`
+      )
+  );
+
+oneOf('READBACK_STEP', READBACK_STEPS);
+oneOf('FORMAT_STEP_2D', formatSteps('2D'));
+oneOf('FORMAT_STEP_3D', formatSteps('3D'));
+
+/**
+ * The steps of the low-level GPU probes that try several things in a row,
+ * by check: before each, the page saves the step it starts in the run it
+ * keeps (`step` of a check's context), so that a reload during it names
+ * the check and the step. Fixed words of the checks' own lists only, as
+ * their rows name them: a format and its read, a size, a target, a layout,
+ * a case. Cornerstone's own checks and its scenes save none.
+ */
+const CHECK_STEPS: Record<string, string[]> = Object.assign(
+  Object.create(null),
+  {
+    'textures.2d': ['{READBACK_STEP}', '{FORMAT_STEP_2D}'],
+    'textures.3d': ['{READBACK_STEP}', '{FORMAT_STEP_3D}'],
+    'textures.targets': [
+      '{TARGET}',
+      'RGBA16F blend',
+      'RGBA32F blend',
+      'Translucency MRT (RGBA16F, R16F, DEPTH32F)',
+    ],
+    'quirks.lastVertex': ['{LAYOUT}'],
+    'quirks.shaderMath': [
+      '{READBACK_STEP}',
+      'highp smallest step at 1.0',
+      'highp 4095 x 4097 = 16777215 ({WAY})',
+    ],
+    'quirks.nanInf': [
+      '{READBACK_STEP}',
+      'Shader 0 / 0',
+      'R32F NaN and infinities ({ANY_WAY})',
+      'R16F infinity and NaN ({ANY_WAY})',
+      'RGBA32F target NaN/inf',
+    ],
+    'quirks.fragCoord': [
+      '{READBACK_STEP}',
+      'gl_FragCoord.x ({UINT} px, {ANY_WAY})',
+    ],
+    'quirks.discard': [
+      '{READBACK_STEP}',
+      'dFdx/dFdy after discard ({ANY_WAY})',
+      'dFdx/dFdy, no discard ({ANY_WAY})',
+    ],
+    'quirks.unpack': ['{UNPACK_CASE}'],
+    'quirks.floatTextures': [
+      '{READBACK_STEP}',
+      'R32F large values ({ANY_WAY})',
+      'LINEAR weight bits (R32F, {UINT} steps, RGBA32UI)',
+      'LINEAR weight bits (R16F, {UINT} steps, RGBA32UI)',
+      'LINEAR weight bits ({WAY})',
+    ],
+    'textures.size3d': ['{READBACK_STEP}', '{SIZE3D_ROW}'],
+    'quirks.contextLoss': ['Draws before', 'Lost', 'Restored', 'Draws after'],
+  }
+);
+
+/** The longest step a check names. */
+export const STEP_MAX = 120;
+
+/** The rule of each check's steps, by its id. */
+const STEP_RULES: Record<string, string> = Object.create(null);
+
+for (const [id, templates] of Object.entries(CHECK_STEPS)) {
+  STEP_RULES[id] = `STEPS_${id.toUpperCase().replace(/\W+/g, '_')}`;
+  rule(STEP_RULES[id], ...templates);
+}
+
+const STEP_MATCHERS: Record<string, RegExp> = Object.fromEntries(
+  Object.entries(STEP_RULES).map(([id, name]) => [
+    id,
+    new RegExp(`^(?:${RULES[name]})$`),
+  ])
+);
+
+/**
+ * True for the words of a step this check saves (`CHECK_STEPS`): what a
+ * stored run may name as the step that ran, and a reload may name.
+ */
+export function isStepOf(checkId: string, words: unknown): words is string {
+  return (
+    typeof words === 'string' &&
+    words.length <= STEP_MAX &&
+    Object.hasOwn(STEP_MATCHERS, checkId) &&
+    !CONTROL.test(words) &&
+    STEP_MATCHERS[checkId].test(words)
+  );
+}
+
+/**
+ * The warning of a check the page stopped in by reloading: with the step
+ * that ran, when the run kept it (`isStepOf`).
+ */
+export const reloadWarning = (title: string, step?: string) =>
+  `Page reloaded during "${title}"${step ? ` at "${step}"` : ''} (likely browser tab crash or memory limit).`;
+
 /** The words the runner writes of any check: a skip, a stop, a reload. */
 function runnerWords(entry: CatalogEntry): CheckWords {
   return {
@@ -3698,10 +3823,42 @@ function runnerWords(entry: CatalogEntry): CheckWords {
     skips: RUNNER_SKIPS,
     warnings: [
       `${entry.title} stopped: {ERR}`,
-      `Page reloaded during "${entry.title}" (likely browser tab crash or memory limit).`,
+      reloadWarning(entry.title),
+      // The title as it is, the step as a hole of the check's steps.
+      ...(Object.hasOwn(STEP_RULES, entry.id)
+        ? [reloadWarning(entry.title, `{${STEP_RULES[entry.id]}}`)]
+        : []),
     ],
     evidence: ['the check had run {DURATION} when the page loaded again'],
   };
+}
+
+/** The warning of a reload that names its step, by check, compiled once. */
+const reloadAtMatchers = new Map<string, RegExp>();
+
+/**
+ * True for the one warning of a reload during this check: the runner's,
+ * with the step the run kept or without one.
+ */
+function isReloadWarning(entry: CatalogEntry, text: string): boolean {
+  if (text === reloadWarning(entry.title)) {
+    return true;
+  }
+
+  if (!Object.hasOwn(STEP_RULES, entry.id)) {
+    return false;
+  }
+
+  let matcher = reloadAtMatchers.get(entry.id);
+
+  if (!matcher) {
+    matcher = matcherOf([
+      reloadWarning(entry.title, `{${STEP_RULES[entry.id]}}`),
+    ]);
+    reloadAtMatchers.set(entry.id, matcher);
+  }
+
+  return matcher.test(text);
 }
 
 // ---------------------------------------------------------------------------
@@ -4890,10 +5047,10 @@ function outcomeKind(
       mode,
       'a reload'
     );
+    // One warning, which names the step that ran when the run kept it.
     insist(
-      exactly(result.warnings, [
-        `Page reloaded during "${entry.title}" (likely browser tab crash or memory limit).`,
-      ]) &&
+      result.warnings?.length === 1 &&
+        isReloadWarning(entry, result.warnings[0]) &&
         exactly(result.evidence, [
           `the check had run ${duration(result.ms)} when the page loaded again`,
         ]),

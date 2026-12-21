@@ -6,8 +6,9 @@
  * renderable): a fault both ways is the device's, a difference between them
  * is a fault of one way that the page cannot pin down, and says so.
  */
-import type { Gl, ReadbackPaths, Target } from './gl';
+import type { Gl, ReadbackPaths, StepSaver, Target } from './gl';
 import {
+  NO_STEPS,
   PACK_WORD,
   clearErrors,
   compileProgram,
@@ -31,7 +32,7 @@ import {
   stateRow,
   wordToFloat,
 } from './gl';
-import type { CheckOutcome, Row } from './types';
+import type { CheckContext, CheckOutcome, Row } from './types';
 import { CheckError, errorText, sleep, withTimeout } from './util';
 
 /** Runs a probe with the shared probe context, from a state it resets. */
@@ -317,7 +318,11 @@ export function vertexVerdict(ok: Record<string, boolean>): string {
  * as zeros for an attribute that does not start at byte 0, which breaks
  * layout A; padding the buffer (B) avoids it.
  */
-export async function checkLastVertex(): Promise<CheckOutcome> {
+export async function checkLastVertex(
+  context?: CheckContext
+): Promise<CheckOutcome> {
+  const step: StepSaver = context?.step ?? NO_STEPS;
+
   return withGl((gl) => {
     const corners = [
       [-1, -1, 0, 0],
@@ -433,6 +438,8 @@ void main() { uv = position.xy * 0.5 + 0.5; gl_Position = vec4(position, 1.0); }
     const rows: Row[] = [];
 
     for (const [name, layout] of LAYOUTS) {
+      // Each layout is a step, named as its row.
+      step(`${name}: ${layout}`);
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
       setups[name]();
@@ -514,15 +521,20 @@ void main() { uv = position.xy * 0.5 + 0.5; gl_Position = vec4(position, 1.0); }
  * bits of a float, read two ways. The message names the condition that
  * failed, with the values read.
  */
-export async function checkShaderMath(): Promise<CheckOutcome> {
+export async function checkShaderMath(
+  context?: CheckContext
+): Promise<CheckOutcome> {
+  const step: StepSaver = context?.step ?? NO_STEPS;
+
   return withGl((gl) => {
-    const paths = readbackPaths(gl);
+    const paths = readbackPaths(gl, step);
     const uniforms = (program: WebGLProgram) => {
       gl.uniform1f(gl.getUniformLocation(program, 'one'), 1);
       gl.uniform1f(gl.getUniformLocation(program, 'oneMedium'), 1);
       gl.uniform1f(gl.getUniformLocation(program, 'a'), 4095);
       gl.uniform1f(gl.getUniformLocation(program, 'b'), 4097);
     };
+    step('highp smallest step at 1.0');
     const words = drawWords(
       gl,
       `#version 300 es
@@ -546,6 +558,7 @@ void main() {
       uniforms
     );
     const way = secondWay(paths);
+    step(`highp 4095 x 4097 = 16777215 (${WAY_NAME[way]})`);
     const product2 = drawValues(
       gl,
       way,
@@ -655,11 +668,17 @@ function changedSpecials(
  * each read two ways; small floats kept. The message names the values that
  * changed and the way they were read.
  */
-export async function checkNanInf(): Promise<CheckOutcome> {
+export async function checkNanInf(
+  context?: CheckContext
+): Promise<CheckOutcome> {
+  const step: StepSaver = context?.step ?? NO_STEPS;
+
   return withGl((gl) => {
-    const paths = readbackPaths(gl);
+    const paths = readbackPaths(gl, step);
     const way = secondWay(paths);
     const rows: Row[] = [];
+
+    step('Shader 0 / 0');
     const words = drawWords(
       gl,
       `#version 300 es
@@ -692,13 +711,16 @@ void main() {
       { name: 'isinf(1/0)', value: words[3] ? 'true' : 'false' }
     );
 
-    // Values stored in a float texture and read back exactly, both ways.
+    // Values stored in a float texture and read back exactly, both ways:
+    // each way a step, named as its row (`label`).
     const stored = (
+      label: string,
       internalFormat: number,
       type: number,
       data: ArrayBufferView,
       count: number
     ) => {
+      step(`${label} (${WAY_NAME.uint})`);
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texStorage2D(gl.TEXTURE_2D, 1, internalFormat, count, 1);
@@ -707,6 +729,7 @@ void main() {
 
       try {
         return (['uint', way] as Way[]).map((readWay) => {
+          step(`${label} (${WAY_NAME[readWay]})`);
           gl.bindTexture(gl.TEXTURE_2D, texture);
           const read = drawValues(
             gl,
@@ -724,12 +747,14 @@ void main() {
       }
     };
     const [fromFloat, fromFloat2] = stored(
+      'R32F NaN and infinities',
       gl.R32F,
       gl.FLOAT,
       new Float32Array([NaN, Infinity, -Infinity, 1e-40]),
       4
     );
     const [fromHalf, fromHalf2] = stored(
+      'R16F infinity and NaN',
       gl.R16F,
       gl.HALF_FLOAT,
       new Uint16Array([0x0001, 0x03ff, 0x7c00, 0x7e00]),
@@ -796,6 +821,7 @@ void main() {
     );
 
     if (gl.getExtension('EXT_color_buffer_float')) {
+      step('RGBA32F target NaN/inf');
       const target = drawValues(
         gl,
         'float',
@@ -854,9 +880,13 @@ void main() {
  * x + 0.5, exactly; low precision shifts or bands large canvases. Read two
  * ways, with the first mismatches named.
  */
-export async function checkFragCoord(): Promise<CheckOutcome> {
+export async function checkFragCoord(
+  context?: CheckContext
+): Promise<CheckOutcome> {
+  const step: StepSaver = context?.step ?? NO_STEPS;
+
   return withGl((gl) => {
-    const paths = readbackPaths(gl);
+    const paths = readbackPaths(gl, step);
     const way = secondWay(paths);
     const limits = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
     const width = Math.min(
@@ -865,8 +895,10 @@ export async function checkFragCoord(): Promise<CheckOutcome> {
       16384
     );
     const expected = Array.from({ length: width }, (_, x) => x + 0.5);
-    const read = (readWay: Way) =>
-      drawValues(
+    const read = (readWay: Way) => {
+      step(`gl_FragCoord.x (${width} px, ${WAY_NAME[readWay]})`);
+
+      return drawValues(
         gl,
         readWay,
         '',
@@ -874,6 +906,7 @@ export async function checkFragCoord(): Promise<CheckOutcome> {
         width,
         1
       );
+    };
     const first = read('uint');
     const second = read(way);
     const x1 = misses(
@@ -943,14 +976,23 @@ export async function checkFragCoord(): Promise<CheckOutcome> {
  * some do not, and code that relies on it draws seams. The same shader
  * without the discard tells a fault of the discard from one of derivatives.
  */
-export async function checkDerivativesAfterDiscard(): Promise<CheckOutcome> {
+export async function checkDerivativesAfterDiscard(
+  context?: CheckContext
+): Promise<CheckOutcome> {
+  const saveStep: StepSaver = context?.step ?? NO_STEPS;
+
   return withGl((gl) => {
-    const paths = readbackPaths(gl);
+    const paths = readbackPaths(gl, saveStep);
     const way = secondWay(paths);
     const width = 64;
     const height = 8;
     const step = 1 / 64;
     const read = (readWay: Way, discard: boolean) => {
+      saveStep(
+        discard
+          ? `dFdx/dFdy after discard (${WAY_NAME[readWay]})`
+          : `dFdx/dFdy, no discard (${WAY_NAME[readWay]})`
+      );
       const values = drawValues(
         gl,
         readWay,
@@ -1093,7 +1135,11 @@ function storedIntegers(
  * wrong is read again through a framebuffer, without sampling, to tell a
  * fault of the upload from one of sampling.
  */
-export async function checkUnpackAlignment(): Promise<CheckOutcome> {
+export async function checkUnpackAlignment(
+  context?: CheckContext
+): Promise<CheckOutcome> {
+  const step: StepSaver = context?.step ?? NO_STEPS;
+
   return withGl((gl) => {
     const rows: Row[] = [];
     const evidence: string[] = [];
@@ -1147,6 +1193,8 @@ export async function checkUnpackAlignment(): Promise<CheckOutcome> {
     const height = 3;
 
     for (const test of cases) {
+      // Each case is a step, named as its row.
+      step(test.name);
       const channels = test.format === gl.RGB_INTEGER ? 3 : 1;
       const elementBytes = test.bytesPerTexel / channels;
       const rowBytes = test.width * test.bytesPerTexel;
@@ -1306,13 +1354,19 @@ void main() { result = texelFetch(source, ivec2(gl_FragCoord.xy), 0); }`,
  * largest error says how many bits the GPU gives the filter weight. Both
  * are read two ways.
  */
-export async function checkFloatTextures(): Promise<CheckOutcome> {
+export async function checkFloatTextures(
+  context?: CheckContext
+): Promise<CheckOutcome> {
+  const step: StepSaver = context?.step ?? NO_STEPS;
+
   return withGl((gl) => {
-    const paths = readbackPaths(gl);
+    const paths = readbackPaths(gl, step);
     const way = secondWay(paths);
     const rows: Row[] = [];
     const values = [65504, 65520, 1e6, 16777216, 3.4e38, -3071.75];
     const expectedValues = values.map((value) => Math.fround(value));
+
+    step(`R32F large values (${WAY_NAME.uint})`);
     const texture = gl.createTexture();
 
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -1331,6 +1385,7 @@ export async function checkFloatTextures(): Promise<CheckOutcome> {
     useNearest(gl);
 
     const large = (['uint', way] as Way[]).map((readWay) => {
+      step(`R32F large values (${WAY_NAME[readWay]})`);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       const read = drawValues(
         gl,
@@ -1365,6 +1420,15 @@ export async function checkFloatTextures(): Promise<CheckOutcome> {
     const floatLinear = !!gl.getExtension('OES_texture_float_linear');
     const span = floatLinear ? 65536 : 2048;
     const steps = 1024;
+    // Each way of the filter weight is a step, named as its row.
+    const filterStep = (readWay: Way) =>
+      step(
+        readWay === 'uint'
+          ? `LINEAR weight bits (${floatLinear ? 'R32F' : 'R16F'}, ${steps} steps, RGBA32UI)`
+          : `LINEAR weight bits (${WAY_NAME[readWay]})`
+      );
+
+    filterStep('uint');
     const pair = gl.createTexture();
 
     gl.bindTexture(gl.TEXTURE_2D, pair);
@@ -1386,6 +1450,7 @@ export async function checkFloatTextures(): Promise<CheckOutcome> {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
     const filters = (['uint', way] as Way[]).map((readWay) => {
+      filterStep(readWay);
       gl.bindTexture(gl.TEXTURE_2D, pair);
       const read = drawValues(
         gl,
@@ -1494,7 +1559,9 @@ export async function checkFloatTextures(): Promise<CheckOutcome> {
  * Loses a context of its own with WEBGL_lose_context, restores it, draws
  * again and reads the drawing back.
  */
-export async function checkRawContextLoss(): Promise<CheckOutcome> {
+export async function checkRawContextLoss(
+  context?: CheckContext
+): Promise<CheckOutcome> {
   const made = createGl(8, 8);
 
   if (!made) {
@@ -1504,15 +1571,17 @@ export async function checkRawContextLoss(): Promise<CheckOutcome> {
   const { gl, canvas } = made;
 
   try {
-    return await lossAndRestore(gl, canvas);
+    return await lossAndRestore(gl, canvas, context?.step ?? NO_STEPS);
   } finally {
     releaseGl(gl);
   }
 }
 
+/** Each part is a step of the check, named as its row. */
 async function lossAndRestore(
   gl: Gl,
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  step: StepSaver
 ): Promise<CheckOutcome> {
   const lose = gl.getExtension('WEBGL_lose_context');
 
@@ -1545,10 +1614,12 @@ async function lossAndRestore(
       ms,
       type
     );
+  step('Draws before');
   const rows: Row[] = [{ name: 'Draws before', ok: drawGreen(), value: 'ok' }];
   const started = performance.now();
 
   try {
+    step('Lost');
     const lost = event('webglcontextlost', 3000);
     lose.loseContext();
     await lost;
@@ -1559,6 +1630,7 @@ async function lossAndRestore(
     });
     await sleep(300);
 
+    step('Restored');
     const restoredAt = performance.now();
     const restored = event('webglcontextrestored', 5000);
     lose.restoreContext();
@@ -1570,6 +1642,7 @@ async function lossAndRestore(
     });
 
     // A restored context has lost every object: make a program again.
+    step('Draws after');
     compileProgram(
       gl,
       '#version 300 es\nvoid main() { gl_Position = vec4(0.0); }',

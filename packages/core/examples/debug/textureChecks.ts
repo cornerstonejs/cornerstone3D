@@ -7,8 +7,9 @@
  * texels, and each render target is drawn into and read back. The 3D size
  * test allocates real textures up to a memory cap, which is lower on a phone.
  */
-import type { Gl, ReadbackPaths, Target } from './gl';
+import type { Gl, ReadbackPaths, StepSaver, Target } from './gl';
 import {
+  NO_STEPS,
   PACK_WORD,
   cachedProgram,
   clearErrors,
@@ -32,7 +33,7 @@ import {
   stateRow,
   wordToFloat,
 } from './gl';
-import type { CheckOutcome, Row } from './types';
+import type { CheckContext, CheckOutcome, Row } from './types';
 import { CheckError, errorText, isPhoneLike, megabytes } from './util';
 
 type Kind = 'float' | 'int' | 'uint';
@@ -757,23 +758,27 @@ type FormatTrial = {
  * framebuffer, `texelFetch` and `texture()` into the RGBA32UI target, and
  * `texture()` into an RGBA8 target (Cornerstone's way). A format fails only
  * when independent ways agree that it reads wrong; when they disagree, the
- * page cannot tell and warns.
+ * page cannot tell and warns. Before each read the page saves it as the
+ * step that runs, as `R32F: LINEAR`.
  */
 function tryFormat(
   gl: Gl,
   spec: FormatSpec,
   three: boolean,
   extensions: Set<string>,
-  paths: ReadbackPaths
+  paths: ReadbackPaths,
+  saveStep: StepSaver
 ): FormatTrial {
   const values = patternOf(spec, three);
   const size: Size = [spec.values.length / spec.channels, 1, three ? 2 : 1];
   const steps: Array<[string, Step]> = [];
+  const step = (name: string) => saveStep(`${spec.name}: ${name}`);
   let texture: WebGLTexture | undefined;
 
   clearErrors(gl);
 
   try {
+    step('upload');
     texture = makeTexture(gl, spec, three, size, values, gl.NEAREST);
     const uploadError = gl.getError();
 
@@ -799,6 +804,7 @@ function tryFormat(
 
     const made = texture;
 
+    step('stored');
     steps.push([
       'stored',
       attempt(() =>
@@ -811,6 +817,7 @@ function tryFormat(
       ['texture()', 'nearest', 'uint'],
       ['via RGBA8', 'nearest', 'rgba8'],
     ] as const) {
+      step(name);
       gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, made);
       steps.push([
         name,
@@ -825,6 +832,7 @@ function tryFormat(
     }
 
     // The same values uploaded as Cornerstone's own probe uploads them.
+    step('texImage via RGBA8');
     steps.push([
       'texImage via RGBA8',
       attempt(() => {
@@ -873,7 +881,7 @@ function tryFormat(
   }
 
   if (!spec.noLinear) {
-    steps.push(...tryLinear(gl, spec, three, extensions));
+    steps.push(...tryLinear(gl, spec, three, extensions, step));
   }
 
   return judge(steps, paths);
@@ -999,7 +1007,8 @@ function tryLinear(
   gl: Gl,
   spec: FormatSpec,
   three: boolean,
-  extensions: Set<string>
+  extensions: Set<string>,
+  step: (name: string) => void
 ): Array<[string, Step]> {
   const legal = !spec.linearNeeds || extensions.has(spec.linearNeeds);
   // Two texels with the first channel set; along x in 2D and along z in 3D,
@@ -1022,12 +1031,14 @@ function tryLinear(
   clearErrors(gl);
 
   try {
+    step('LINEAR');
     texture = makeTexture(gl, spec, three, size, pair, gl.LINEAR);
 
     return [
       ['LINEAR', 'uint'],
       ['LINEAR via RGBA8', 'rgba8'],
     ].map(([name, output]) => {
+      step(name);
       gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, texture);
 
       return [
@@ -1100,7 +1111,10 @@ function stepWords(steps: Array<[string, Step]>): string {
 }
 
 /** One check of every format in 2D or in 3D. */
-async function checkFormats(three: boolean): Promise<CheckOutcome> {
+async function checkFormats(
+  three: boolean,
+  step: StepSaver = NO_STEPS
+): Promise<CheckOutcome> {
   const probe = probeGl();
 
   if (!probe) {
@@ -1109,7 +1123,7 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
 
   const { gl } = probe;
   const left = resetProbeState(gl);
-  const paths = readbackPaths(gl);
+  const paths = readbackPaths(gl, step);
   const extensions = loadedExtensions(gl);
   const rows: Row[] = [stateRow(left), ...readbackRows(paths)];
   const trials: Array<[FormatSpec, FormatTrial]> = [];
@@ -1123,7 +1137,7 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
       continue;
     }
 
-    const trial = tryFormat(gl, spec, three, extensions, paths);
+    const trial = tryFormat(gl, spec, three, extensions, paths, step);
 
     trials.push([spec, trial]);
     rows.push({
@@ -1235,8 +1249,10 @@ async function checkFormats(three: boolean): Promise<CheckOutcome> {
   };
 }
 
-export const checkTextures2d = () => checkFormats(false);
-export const checkTextures3d = () => checkFormats(true);
+export const checkTextures2d = (context?: CheckContext) =>
+  checkFormats(false, context?.step);
+export const checkTextures3d = (context?: CheckContext) =>
+  checkFormats(true, context?.step);
 
 type TargetSpec = {
   name: string;
@@ -1571,8 +1587,13 @@ function tryTranslucencyTargets(gl: Gl): Tried {
   }
 }
 
-/** Every render target format: complete or not, drawn into, read back. */
-export async function checkRenderTargets(): Promise<CheckOutcome> {
+/**
+ * Every render target format: complete or not, drawn into, read back. Each
+ * target is a step of the check, named as its row.
+ */
+export async function checkRenderTargets(
+  context?: CheckContext
+): Promise<CheckOutcome> {
   const probe = probeGl();
 
   if (!probe) {
@@ -1580,6 +1601,7 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
   }
 
   const { gl } = probe;
+  const step = context?.step ?? NO_STEPS;
   const left = resetProbeState(gl);
   const extensions = loadedExtensions(gl);
   const rows: Row[] = TARGETS.map((spec) => {
@@ -1587,6 +1609,7 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
       return { name: spec.name, value: `not renderable without ${spec.needs}` };
     }
 
+    step(spec.name);
     const tried = tryTarget(gl, spec);
 
     return { name: spec.name, ok: tried.ok, value: tried.value };
@@ -1594,6 +1617,7 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
   const floatTargets = extensions.has('EXT_color_buffer_float');
 
   if (floatTargets) {
+    step('RGBA16F blend');
     const half = tryFloatBlend(gl, gl.RGBA16F);
     rows.push({
       name: 'RGBA16F blend',
@@ -1601,6 +1625,7 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
       value: half.value,
     });
 
+    step('RGBA32F blend');
     const full = tryFloatBlend(gl, gl.RGBA32F);
     rows.push({
       name: 'RGBA32F blend',
@@ -1610,6 +1635,7 @@ export async function checkRenderTargets(): Promise<CheckOutcome> {
         : `${full.value} (no EXT_float_blend; expected)`,
     });
 
+    step('Translucency MRT (RGBA16F, R16F, DEPTH32F)');
     const translucency = tryTranslucencyTargets(gl);
     rows.push({
       name: 'Translucency MRT (RGBA16F, R16F, DEPTH32F)',
@@ -1765,10 +1791,9 @@ function tryVolume(
  * then 2-byte volumes of growing size up to a cap (see `volumeCapBytes`),
  * stopping at the first that fails.
  */
-export async function checkVolumeTextureSizes(context?: {
-  progress: (text: string) => void;
-  timeLeft: () => number;
-}): Promise<CheckOutcome> {
+export async function checkVolumeTextureSizes(
+  context?: Pick<CheckContext, 'progress' | 'timeLeft' | 'step'>
+): Promise<CheckOutcome> {
   const probe = probeGl();
 
   if (!probe) {
@@ -1776,8 +1801,10 @@ export async function checkVolumeTextureSizes(context?: {
   }
 
   const { gl } = probe;
+  // Each size tried is a step of the check, named as its row.
+  const step = context?.step ?? NO_STEPS;
   const left = resetProbeState(gl);
-  const paths = readbackPaths(gl);
+  const paths = readbackPaths(gl, step);
   const max3d = gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) as number;
   const cap = volumeCapBytes();
   // The integer target where it reads known words right, else RGBA8 bytes.
@@ -1819,6 +1846,7 @@ void main() {
   ];
 
   for (const [name, [internalFormat, format, type]] of controls) {
+    step(name);
     const tried = tryVolume(
       gl,
       internalFormat,
@@ -1839,6 +1867,7 @@ void main() {
     [`R8 width ${max3d} (limit)`, [max3d, 1, 1]],
   ] as Array<[string, [number, number, number]]>) {
     context?.progress(name);
+    step(name);
     const tried = tryVolume(gl, ...r8, size, program, target, readWord);
     rows.push({ name, ok: tried.ok, value: tried.value });
   }
@@ -1883,6 +1912,7 @@ void main() {
     }
 
     context?.progress(label);
+    step(label);
     const tried = tryVolume(gl, ...r16f, size, program, target, readWord);
     rows.push({ name: label, ok: tried.ok, value: tried.value });
 
