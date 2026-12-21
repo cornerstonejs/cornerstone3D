@@ -124,11 +124,53 @@ a `%`, `\`, `?`, `#`, space or control character) could address another key
 once it is put into a URL: look at it in the Netlify UI before deleting
 anything. The daily cleanup leaves such keys alone too, and counts them.
 
+If the submission has a review entry (next section), delete it too:
+
+```sh
+npx -y netlify-cli@27.5.2 blobs:delete debug-reviews "$ID" --filter docs --force
+```
+
+## Marking one reviewed
+
+A second store, `debug-reviews`, records which submissions the team has
+looked at. The function never reads or writes it, and the daily cleanup does
+not touch it. Its key is the submission ID, and its value is JSON:
+
+```json
+{
+  "id": "261219-K7QX4M",
+  "reviewed": "2026-12-21",
+  "verdict": "green",
+  "cornerstone": "6.0.0-beta.22",
+  "device": "Chrome 159 · Android 14 · SM-S921B · Samsung · Vulkan (ANGLE)",
+  "summary": "All 53 checks passed.",
+  "followUp": null
+}
+```
+
+- `verdict`: `green` when every check that ran passed, `yellow` for warnings
+  or device limits only, `red` when a check failed or the page reloaded.
+- `device`: the browser, system, model code and GPU line the page recorded.
+  Never the device name the person typed.
+- `followUp`: what is left to do, such as a bug number or a rerun, or `null`.
+
+The new submissions are the IDs in `debug-submissions` with no entry in
+`debug-reviews`. Compare the two lists, read each new report, then write its
+entry:
+
+```sh
+npx -y netlify-cli@27.5.2 blobs:list debug-submissions --filter docs --json
+npx -y netlify-cli@27.5.2 blobs:list debug-reviews --filter docs --json
+npx -y netlify-cli@27.5.2 blobs:set debug-reviews 261219-K7QX4M --input review.json --filter docs
+```
+
 ## Retention
 
-`debug-cleanup.mts` deletes submissions more than 90 days old. Netlify runs
-it every day at 00:00 UTC (`schedule: '@daily'`), on the published production
-deploy only: deploy previews carry it but never run it on schedule. The store
+`debug-cleanup.mts` deletes submissions more than 90 days old; it does not
+touch `debug-reviews`, so the review entries of removed submissions stay until
+someone deletes them. Netlify runs it every day at 00:00 UTC
+(`schedule: '@daily'`), on the published production deploy only: deploy
+previews carry it but never run it on schedule. The store
 is site-wide, so that run also takes the submissions of previews and those
 kept before the job existed. It starts with the first production deploy that
 has it, once 6.0 is on `main` and `build-docs.yml` has deployed it.
