@@ -62,13 +62,23 @@ function scheduleSegmentationDataModifiedAfterRender(segmentationId: string) {
       Events.SEGMENTATION_RENDERED,
       onSegmentationRendered as EventListener
     );
+    eventTarget.removeEventListener(
+      Events.SEGMENTATION_REMOVED,
+      onSegmentationRendered as EventListener
+    );
     pendingRenderTriggers.delete(segmentationId);
 
-    triggerSegmentationDataModified(segmentationId);
+    if (event.type === Events.SEGMENTATION_RENDERED) {
+      triggerSegmentationDataModified(segmentationId);
+    }
   };
 
   eventTarget.addEventListener(
     Events.SEGMENTATION_RENDERED,
+    onSegmentationRendered as EventListener
+  );
+  eventTarget.addEventListener(
+    Events.SEGMENTATION_REMOVED,
     onSegmentationRendered as EventListener
   );
 }
