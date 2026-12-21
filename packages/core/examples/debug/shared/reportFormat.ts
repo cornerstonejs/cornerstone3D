@@ -1625,11 +1625,16 @@ const GPU_FAMILIES = [
   'Apple (?:M\\d{1,2}(?: Pro| Max| Ultra)?|A\\d{1,2}(?: Pro| X| Z| Bionic)?|GPU|Paravirtual device)',
   'Adreno \\d{3,4}',
   '(?:Mali|Immortalis)-[GT]\\d{2,4}(?:-Immortalis)?(?: M[CP]\\d{1,2})?',
-  'PowerVR (?:Rogue [A-Z]{2}\\d{4}|[A-E]-Series [A-E]X[A-Z]-\\d{1,3}-\\d{1,4}|SGX ?\\d{3,4}[A-Z]{0,3})',
+  // Volcanic names have three or four letters (DXT, CXTP); under Vulkan the
+  // driver adds the core count (MC1).
+  'PowerVR (?:Rogue [A-Z]{2}\\d{4}|[A-E]-Series [A-E]X[A-Z]{1,2}-\\d{1,3}-\\d{1,4}(?: MC\\d{1,2})?|SGX ?\\d{3,4}[A-Z]{0,3})',
   '(?:Samsung )?Xclipse \\d{3,4}',
   'NVIDIA (?:GeForce (?:RTX|GTX|GT|MX) ?\\d{2,4}[A-Z]{0,2}(?: Ti)?(?: SUPER)?(?: \\d{1,2}GB)?(?: Laptop GPU)?|(?:RTX|Quadro|Tesla|TITAN) [A-Z]{0,2}\\d{1,5}[A-Z]{0,3}(?: Ada Generation| Laptop GPU)?|TITAN (?:RTX|Xp|V|X)|Tegra(?: X1| K1| Orin)?)',
   '(?:AMD )?Radeon(?: (?:RX|Pro|R[579]|HD|Vega))?(?: \\d{1,4}[A-Z]{0,3})?(?: XTX| XT| Series)?(?: Graphics)?',
-  '(?:Mesa )?Intel (?:(?:UHD|HD|Iris(?: Xe| Plus| Pro)?(?: Max)?) Graphics(?: \\d{3,4})?|Arc(?: [AB]\\d{3}M?)?(?: Graphics)?|Graphics)(?: \\([A-Z]{2,4}(?: GT\\d)?\\))?',
+  // Mesa (Linux, ChromeOS) ends each name with its chip code, as `(ADL-N)`,
+  // `(ADL-S GT0.5)`, `(BMG G21)`, `(GLK 2)` or `(DG2)`; Windows names the
+  // GPU's memory on some Arc parts, as `Arc 140V GPU (16GB)`.
+  '(?:Mesa )?Intel (?:(?:UHD |HD |Iris (?:Xe (?:MAX |Max )?|Plus |Pro )?|Xe )?Graphics(?: P?\\d{3,4}(?:/P?\\d{3,4})?)?|Arc(?: Pro)?(?: [AB]?\\d{2,3}[A-Z]?(?:/[AB]\\d{2,3})?)?(?: Graphics| GPU(?: \\(\\d{1,2}GB\\))?)?|Data Center GPU (?:Flex|Max) \\d{3,4}[A-Z]?)(?: \\([A-Z]{2,4}\\d?(?:-[A-Z]{1,3})?(?: GT\\d(?:\\.\\d)?[A-Z]?| G\\d{2}| \\d)?\\))?',
   'SwiftShader Device(?: \\((?:LLVM \\d{1,2}\\.\\d{1,2}\\.\\d{1,2}|Subzero)\\))?',
   'llvmpipe(?: \\(LLVM \\d{1,2}\\.\\d{1,2}\\.\\d{1,2}, \\d{3} bits\\))?',
   'softpipe',
@@ -1689,9 +1694,14 @@ function angleParts(inner: string): string[] {
   return parts;
 }
 
-/** The device of a renderer, without the words around its name. */
+/**
+ * The device of a renderer, without the words around its name. Samsung's
+ * own ANGLE, under Chrome's, names its GPU as `ANGLE ((Samsung Xclipse 940)
+ * on Vulkan 1.3.279)`.
+ */
 const deviceName = (device: string) =>
   device
+    .replace(/^ANGLE \(\((.*)\) on Vulkan [\d.]+\)$/, '$1')
     .replace(/^ANGLE \w+ Renderer: /, '')
     .replace(/^Vulkan [\d.]+ \((.*)\)$/, '$1')
     .replace(/\s+Direct3D ?\d+.*$/i, '')

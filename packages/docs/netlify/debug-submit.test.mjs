@@ -68,6 +68,7 @@ import {
   errorSource,
   errorTextOf,
   errorWords,
+  gpuLine,
   isCheckErrorWords,
   isStepOf,
   probeAgreement,
@@ -3056,9 +3057,60 @@ describe('a report of version 3', () => {
       'Radeon R9 200 Series, or similar',
       'SwiftShader Device (Subzero) · Vulkan (ANGLE) · software',
       'Intel · Direct3D 11 (ANGLE)',
+      'Samsung Xclipse 940 · Vulkan (ANGLE)',
+      'PowerVR C-Series CXTP-48-1536 MC1 · Vulkan (ANGLE)',
+      'Intel Graphics (ADL-N) · Vulkan (ANGLE)',
+      'Mesa Intel UHD Graphics (ADL-S GT0.5) · OpenGL ES (ANGLE)',
       'unknown',
     ]) {
       assert.equal(line(renderer), renderer);
+    }
+  });
+
+  test('names the GPU model of the renderers phones and Chromebooks sent', () => {
+    // Renderer strings as browsers gave them: a Galaxy S24 (Samsung's own
+    // ANGLE under Chrome's), Pixel 11 and 10 under Vulkan, an Intel N100
+    // Chromebook under Vulkan, and Mesa and Windows names of Intel parts.
+    for (const [renderer, expected] of [
+      [
+        'ANGLE (Samsung Electronics Co. Ltd., ANGLE ((Samsung Xclipse 940) on Vulkan 1.3.279), OpenGL ES 3.2)',
+        'Samsung Xclipse 940 · Vulkan (ANGLE)',
+      ],
+      [
+        'ANGLE (Imagination Technologies, Vulkan 1.4.317 (PowerVR C-Series CXTP-48-1536 MC1 (0x70061042)), PowerVR C-Series Vulkan Driver-1.662.3024)',
+        'PowerVR C-Series CXTP-48-1536 MC1 · Vulkan (ANGLE)',
+      ],
+      [
+        'ANGLE (Imagination Technologies, Vulkan 1.4.344 (PowerVR D-Series DXT-48-1536 MC1 (0x71061212)), PowerVR D-Series Vulkan Driver)',
+        'PowerVR D-Series DXT-48-1536 MC1 · Vulkan (ANGLE)',
+      ],
+      [
+        'ANGLE (Intel, Vulkan 1.3.289 (Intel(R) Graphics (ADL-N) (0x000046D1)), Intel open-source Mesa driver-24.1.0)',
+        'Intel Graphics (ADL-N) · Vulkan (ANGLE)',
+      ],
+      [
+        'ANGLE (Intel, Mesa Intel(R) Arc(tm) A770 Graphics (DG2), OpenGL ES 3.2)',
+        'Mesa Intel Arc A770 Graphics (DG2) · OpenGL ES (ANGLE)',
+      ],
+      [
+        'ANGLE (Intel, Mesa Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL ES 3.2)',
+        'Mesa Intel UHD Graphics 770 (ADL-S GT1) · OpenGL ES (ANGLE)',
+      ],
+      [
+        'ANGLE (Intel, Intel(R) Arc(TM) 140V GPU (16GB) (0x000064A0) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+        'Intel Arc 140V GPU (16GB) · Direct3D 11 (ANGLE)',
+      ],
+      // Another name inside the same forms still gives only the vendor.
+      [
+        'ANGLE (Samsung Electronics Co. Ltd., ANGLE ((EXAMPLE GPU 9000) on Vulkan 1.3.279), OpenGL ES 3.2)',
+        'Samsung · Vulkan (ANGLE)',
+      ],
+      [
+        'ANGLE (Intel, Vulkan 1.3.289 (Intel(R) Graphics (EXAMPLE) (0x000046D1)), Intel open-source Mesa driver)',
+        'Intel · Vulkan (ANGLE)',
+      ],
+    ]) {
+      assert.equal(gpuLine(renderer), expected, renderer);
     }
   });
 
