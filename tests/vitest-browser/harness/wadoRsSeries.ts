@@ -1,0 +1,215 @@
+import { Enums, metaData, type Types } from '@cornerstonejs/core';
+import {
+  init as initDicomImageLoader,
+  wadors,
+} from '../../../packages/dicomImageLoader/src';
+
+// A series that the real WADO-RS loader fetches, parses and decodes. Each frame
+// request waits until the test answers it, so the order of the deliveries is
+// the one that the test says.
+
+const ROWS = 32;
+/** Millimetres from slice to slice, so a pixel of a pane lies in one slice. */
+export const SLICE_SPACING = 4;
+const BOUNDARY = 'frame-boundary';
+const { MetadataModules } = Enums;
+
+/** One frame request of the loader. */
+export interface FrameRequest {
+  slice: number;
+  /** Whether the reduced rendition of the frame was asked for. */
+  lossy: boolean;
+}
+
+export interface WadoRsSeries {
+  imageIds: string[];
+  /** The requests that the loader sent so far, in order. */
+  sent: FrameRequest[];
+  /** The requests that wait for an answer. */
+  waiting: () => FrameRequest[];
+  /** Answers the waiting requests that match, all of them by default. */
+  answer: (
+    matches?: (request: FrameRequest) => boolean,
+    status?: 'ok' | 'error'
+  ) => Promise<void>;
+  /** Answers the requests as they come, until the loader sends no more. */
+  finish: (status?: 'ok' | 'error') => Promise<void>;
+  /** Answers every request at once from now on, or lets them wait again. */
+  answerAtOnce: (atOnce: boolean) => void;
+  unregister: () => Promise<void>;
+}
+
+/** The retrieve option that asks for the reduced rendition of a frame. */
+export const LOSSY_RENDITION = {
+  framesPath: '/lossy/',
+  imageQualityStatus: Enums.ImageQualityStatus.LOSSY,
+};
+
+/** Lets the answers go through the loader, its workers and the cache. */
+export const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
+
+function multipart(value: number): Blob {
+  const pixels = new Int16Array(ROWS * ROWS).fill(value);
+
+  return new Blob(
+    [
+      `--${BOUNDARY}\r\nContent-Type: application/octet-stream; transfer-syntax=1.2.840.10008.1.2.1\r\n\r\n`,
+      pixels,
+      `\r\n--${BOUNDARY}--`,
+    ],
+    {
+      type: `multipart/related; type="application/octet-stream"; boundary=${BOUNDARY}`,
+    }
+  );
+}
+
+/**
+ * @param value - the grey of a slice, `lossyValue` the one of its reduced
+ *   rendition
+ */
+export function registerWadoRsSeries({
+  name,
+  slices,
+  value,
+  lossyValue,
+}: {
+  name: string;
+  slices: number;
+  value: (slice: number) => number;
+  lossyValue: (slice: number) => number;
+}): WadoRsSeries {
+  const root = `https://pacs.invalid/${name}`;
+  const imageIds = Array.from(
+    { length: slices },
+    (_, slice) => `wadors:${root}/instances/${slice}/frames/1`
+  );
+  const sent: FrameRequest[] = [];
+  const held = new Map<FrameRequest, (status: 'ok' | 'error') => void>();
+  const urls: string[] = [];
+  let atOnce = false;
+
+  function requestOf(url: string): FrameRequest {
+    return {
+      slice: Number(url.split('/instances/')[1].split('/')[0]),
+      lossy: url.includes('/lossy/'),
+    };
+  }
+
+  function respond(xhr: XMLHttpRequest, request: FrameRequest, status: string) {
+    const url = URL.createObjectURL(
+      multipart((request.lossy ? lossyValue : value)(request.slice))
+    );
+
+    if (status === 'error') {
+      // The request of a url that is gone ends with a network error.
+      URL.revokeObjectURL(url);
+    } else {
+      urls.push(url);
+    }
+    xhr.open('get', url, true);
+    xhr.responseType = 'arraybuffer';
+  }
+
+  const requests = new WeakMap<XMLHttpRequest, FrameRequest>();
+
+  initDicomImageLoader({
+    maxWebWorkers: 2,
+    open: (xhr: XMLHttpRequest, url: string) => {
+      const request = requestOf(url);
+
+      sent.push(request);
+      requests.set(xhr, request);
+      xhr.open('get', 'about:blank', true);
+    },
+    beforeSend: async (xhr: XMLHttpRequest) => {
+      const request = requests.get(xhr);
+      const status = atOnce
+        ? 'ok'
+        : await new Promise<'ok' | 'error'>((resolve) =>
+            held.set(request, resolve)
+          );
+
+      respond(xhr, request, status);
+      return {};
+    },
+  });
+  wadors.register();
+
+  const provider = (type: string, imageId: unknown) => {
+    if (typeof imageId !== 'string' || !imageId.startsWith(`wadors:${root}/`)) {
+      return;
+    }
+
+    const { slice } = requestOf(imageId);
+
+    return {
+      [MetadataModules.IMAGE_PLANE]: {
+        frameOfReferenceUID: `${name}-frame`,
+        rows: ROWS,
+        columns: ROWS,
+        rowCosines: [1, 0, 0] as Types.Point3,
+        columnCosines: [0, 1, 0] as Types.Point3,
+        imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+        imagePositionPatient: [0, 0, slice * SLICE_SPACING] as Types.Point3,
+        pixelSpacing: [1, 1],
+        rowPixelSpacing: 1,
+        columnPixelSpacing: 1,
+        sliceThickness: SLICE_SPACING,
+      },
+      [MetadataModules.IMAGE_PIXEL]: {
+        rows: ROWS,
+        columns: ROWS,
+        bitsAllocated: 16,
+        bitsStored: 16,
+        highBit: 15,
+        samplesPerPixel: 1,
+        pixelRepresentation: 1,
+        photometricInterpretation: 'MONOCHROME2',
+      },
+      [MetadataModules.GENERAL_SERIES]: {
+        modality: 'MR',
+        seriesInstanceUID: name,
+      },
+      [MetadataModules.MODALITY_LUT]: { rescaleSlope: 1, rescaleIntercept: 0 },
+      [MetadataModules.VOI_LUT]: { windowCenter: [128], windowWidth: [256] },
+    }[type];
+  };
+
+  metaData.addProvider(provider, 20000);
+
+  async function answer(
+    matches: (request: FrameRequest) => boolean = () => true,
+    status: 'ok' | 'error' = 'ok'
+  ) {
+    for (const [request, resolve] of [...held]) {
+      if (matches(request)) {
+        held.delete(request);
+        resolve(status);
+      }
+    }
+    await settle();
+  }
+
+  return {
+    imageIds,
+    sent,
+    waiting: () => [...held.keys()],
+    answer,
+    finish: async (status = 'ok') => {
+      for (let quiet = 0; quiet < 3; ) {
+        quiet = held.size ? 0 : quiet + 1;
+        await answer(undefined, status);
+      }
+    },
+    answerAtOnce: (next) => {
+      atOnce = next;
+    },
+    unregister: async () => {
+      // The loader still decodes the last answers.
+      atOnce = true;
+      await answer();
+      metaData.removeProvider(provider);
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    },
+  };
+}

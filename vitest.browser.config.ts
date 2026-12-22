@@ -16,6 +16,15 @@ export default defineConfig({
       '@kitware/vtk.js/Rendering/OpenGL/OrderIndependentTranslucentPass',
       'itk-wasm',
       '@itk-wasm/morphological-contour-interpolation',
+      // The decoders of the DICOM image loader and of its worker.
+      '@cornerstonejs/codec-charls/decodewasmjs',
+      '@cornerstonejs/codec-libjpeg-turbo-8bit/decodewasmjs',
+      '@cornerstonejs/codec-libjxl/decodewasmjs',
+      '@cornerstonejs/codec-openjpeg/decodewasmjs',
+      '@cornerstonejs/codec-openjph/wasmjs',
+      '@cornerstonejs/jpeg-lossless-decoder-js',
+      'dicom-parser',
+      'pako',
     ],
   },
   resolve: {
