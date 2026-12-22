@@ -173,5 +173,8 @@ export function timeSecondsToFrameNumber(
   timeSeconds: number,
   fps: number
 ): number {
-  return 1 + Math.round(Math.max(0, timeSeconds) * Math.max(1, fps));
+  // A frame occupies the interval from its timestamp up to the next one.
+  // Preserve exact frame seeks that round down in the division by fps.
+  const position = Math.max(0, timeSeconds) * Math.max(1, fps);
+  return 1 + Math.floor(position + Number.EPSILON * position);
 }

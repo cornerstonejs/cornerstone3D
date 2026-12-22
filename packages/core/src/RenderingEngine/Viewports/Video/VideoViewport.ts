@@ -490,6 +490,11 @@ class VideoViewport extends BaseViewport<
     return this.getSourceBinding() ? 'video' : 'empty';
   }
 
+  /** The video whose frames and appearance the viewport controls. */
+  getSourceDisplaySetId(): string | undefined {
+    return this.getCurrentBinding()?.data.id;
+  }
+
   /**
    * The view reference of a frame, with the camera of the view: the focal
    * point, the view plane normal and the view up. The area tools read the
@@ -877,7 +882,7 @@ class VideoViewport extends BaseViewport<
    */
   pause(): void {
     this.getVideoElement()?.pause();
-    this.syncCameraCurrentTimeFromElement();
+    this.syncPausedFrame();
   }
 
   /**
@@ -937,14 +942,15 @@ class VideoViewport extends BaseViewport<
    * @param playbackRate - Playback rate to apply to the active dataset.
    */
   setPlaybackRate(playbackRate: number): void {
-    const displaySetId = this.getCurrentBinding()?.data.id;
+    const displaySetId = this.getSourceDisplaySetId();
 
     if (!displaySetId) {
       return;
     }
 
     this.setDisplaySetAppearance(displaySetId, {
-      playbackRate,
+      // HTML media elements can reject rates outside this range.
+      playbackRate: Math.min(16, Math.max(1 / 16, playbackRate)),
     });
   }
 
@@ -1426,6 +1432,18 @@ class VideoViewport extends BaseViewport<
     };
   }
 
+  /** A pause can land on a frame that the playback animation has not yet visited. */
+  private syncPausedFrame(): void {
+    const video = this.getVideoElement();
+    if (!video?.paused || video.seeking || this.isDestroyed) {
+      return;
+    }
+    this.syncCameraCurrentTimeFromElement();
+    if (this.getFrameNumber() !== this.lastFrameEventNumber) {
+      this.triggerFrameEvents();
+    }
+  }
+
   private trackVideoElement(): void {
     const element = this.getVideoElement();
 
@@ -1439,6 +1457,7 @@ class VideoViewport extends BaseViewport<
     const syncCurrentTime = () => {
       this.syncCameraCurrentTimeFromElement();
     };
+    const onPause = () => this.syncPausedFrame();
     const onSeeked = () => {
       this.frameScalarData = undefined;
       this.triggerFrameEvents();
@@ -1448,6 +1467,7 @@ class VideoViewport extends BaseViewport<
     element.addEventListener('seeked', syncCurrentTime);
     element.addEventListener('seeked', onSeeked);
     element.addEventListener('timeupdate', syncCurrentTime);
+    element.addEventListener('pause', onPause);
 
     this.trackedVideoElement = element;
     this.cleanupTrackedVideoElement = () => {
@@ -1455,6 +1475,7 @@ class VideoViewport extends BaseViewport<
       element.removeEventListener('seeked', syncCurrentTime);
       element.removeEventListener('seeked', onSeeked);
       element.removeEventListener('timeupdate', syncCurrentTime);
+      element.removeEventListener('pause', onPause);
     };
 
     syncCurrentTime();

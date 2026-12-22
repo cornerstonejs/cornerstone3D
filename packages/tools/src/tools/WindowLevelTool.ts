@@ -53,7 +53,12 @@ class WindowLevelTool extends BaseTool {
     // gentle fixed-width PT path (5/clientHeight) instead of the aggressive
     // dynamic-range multiplier.
     const volumeId = getVolumeIdOnDisplay(viewport);
-    const descriptor = utilities.getScalingDescriptor(viewport, volumeId);
+    // The browser has already decoded a video to eight-bit color. Dragging
+    // should not read a whole frame back through a canvas on every move.
+    const descriptor =
+      getViewportDrawing(viewport) === 'video'
+        ? undefined
+        : utilities.getScalingDescriptor(viewport, volumeId);
     modality = descriptor?.modality;
     isPreScaled = !!descriptor?.isPreScaled;
 
@@ -160,7 +165,9 @@ class WindowLevelTool extends BaseTool {
   _getMultiplierFromDynamicRange(viewport, volumeId) {
     let imageDynamicRange;
 
-    if (volumeId) {
+    if (getViewportDrawing(viewport) === 'video') {
+      imageDynamicRange = 256;
+    } else if (volumeId) {
       const imageVolume = cache.getVolume(volumeId);
 
       const { voxelManager } = viewport.getImageData();
@@ -337,6 +344,9 @@ function getViewportVOIProperties(viewport): ViewportVOIProperties | undefined {
   }
 
   return {
+    ...(getViewportDrawing(viewport) === 'video' && {
+      voiRange: { lower: 0, upper: 255 },
+    }),
     ...(target.viewport.getEffectiveDisplaySetAppearance?.(
       target.displaySetId
     ) ?? {}),

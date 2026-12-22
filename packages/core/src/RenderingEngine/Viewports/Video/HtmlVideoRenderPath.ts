@@ -15,7 +15,10 @@ import type {
   VideoProperties,
   VideoStreamPayload,
 } from './VideoViewportTypes';
-import { normalizeVideoPlaybackInfo } from '../../../utilities/VideoUtilities';
+import {
+  normalizeVideoPlaybackInfo,
+  timeSecondsToFrameNumber,
+} from '../../../utilities/VideoUtilities';
 import {
   getVideoRotationPivot,
   resolveVideoCanvasMapping,
@@ -179,12 +182,17 @@ export class HtmlVideoRenderPath
 
     element.style.transform = `rotate(${rotation}deg)`;
 
+    const target = videoCamera.currentTimeSeconds;
+    // Allow small clock drift during playback. A paused step into the
+    // next frame must always seek, even just before the frame boundary.
     if (
-      typeof videoCamera.currentTimeSeconds === 'number' &&
-      Math.abs(element.currentTime - videoCamera.currentTimeSeconds) >
-        0.5 / Math.max(1, data.fps)
+      typeof target === 'number' &&
+      (Math.abs(element.currentTime - target) > 0.5 / Math.max(1, data.fps) ||
+        (element.paused &&
+          timeSecondsToFrameNumber(element.currentTime, data.fps) !==
+            timeSecondsToFrameNumber(target, data.fps)))
     ) {
-      setVideoTime(element, videoCamera.currentTimeSeconds, data.fps);
+      setVideoTime(element, target, data.fps);
     }
   }
 

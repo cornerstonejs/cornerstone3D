@@ -1,6 +1,7 @@
 import { viewportKey } from './viewportKey';
 import { finishInput } from '../eventListeners/interactionHistory';
 import { releaseDisplay } from '../display';
+import { stopClip } from '../utilities/cine/playClip';
 import type { Types } from '@cornerstonejs/core';
 import { getEnabledElement } from '@cornerstonejs/core';
 import {
@@ -45,6 +46,7 @@ function removeEnabledElement(
   const { element, viewportId } = elementDisabledEvt.detail;
 
   const viewport = getEnabledElement(element)?.viewport;
+  stopClip(element, { stopDynamicCine: false });
   finishInput(element);
   releaseDisplay(viewport, true);
   _resetSvgNodeCache(element);

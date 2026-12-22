@@ -7,6 +7,10 @@ import {
   jest,
 } from '@jest/globals';
 import VideoViewport from '../src/RenderingEngine/Viewports/Video/VideoViewport';
+import {
+  frameNumberToTimeSeconds,
+  timeSecondsToFrameNumber,
+} from '../src/utilities/VideoUtilities';
 import { Enums, metaData, utilities, viewportProjection } from '../src/index';
 
 const WIDTH = 400;
@@ -178,6 +182,53 @@ describe('Next video viewport', () => {
     expect(viewport.getNumberOfSlices()).toBe(FRAMES);
     expect(typeof viewport.getCurrentImageId()).toBe('string');
     expect(stackNewImage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the frame that spans the current time until the following frame starts', () => {
+    expect(timeSecondsToFrameNumber(0.945, 8)).toBe(8);
+    expect(timeSecondsToFrameNumber(1, 8)).toBe(9);
+    for (const fps of [24, 29.97, 30]) {
+      for (const frame of [2, 12, 32, 64, 1234]) {
+        const time = frameNumberToTimeSeconds(frame, fps);
+        expect(timeSecondsToFrameNumber(time, fps)).toBe(frame);
+      }
+    }
+  });
+
+  it('steps across a frame boundary even when less than half a frame remains', () => {
+    video.currentTime = 0.895;
+    viewport.scroll(1);
+    expect(video.currentTime).toBe(0.9);
+    expect(viewport.getFrameNumber()).toBe(10);
+    viewport.scroll(-1);
+    expect(video.currentTime).toBe(0.8);
+  });
+
+  it('reports the paused frame once even between animation frames', async () => {
+    await viewport.play();
+    const indices = [];
+    element.addEventListener(Enums.Events.NEW_IMAGE, (event) =>
+      indices.push(event.detail.sliceIndex)
+    );
+    video.currentTime = 0.895;
+    viewport.pause();
+    expect(viewport.getFrameNumber()).toBe(9);
+    expect(indices).toEqual([8]);
+    video.dispatchEvent(new Event('pause'));
+    expect(indices).toEqual([8]);
+    video.currentTime = 1.1;
+    video.dispatchEvent(new Event('pause'));
+    expect(indices).toEqual([8, 11]);
+  });
+
+  it('applies playback rates within the range of the media element', () => {
+    expect(viewport.getSourceDisplaySetId()).toBe(VIDEO_ID);
+    viewport.setPlaybackRate(0.01);
+    expect(video.playbackRate).toBe(1 / 16);
+    viewport.setPlaybackRate(30);
+    expect(video.playbackRate).toBe(16);
+    viewport.setPlaybackRate(1.5);
+    expect(video.playbackRate).toBe(1.5);
   });
 
   it('does not expose or cache the previous pixels under a pending seek target', () => {

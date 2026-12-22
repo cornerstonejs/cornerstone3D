@@ -5,7 +5,7 @@ import {
   Enums,
 } from '@cornerstonejs/core';
 
-import type { Types } from '@cornerstonejs/core';
+import type { Types, VideoViewport } from '@cornerstonejs/core';
 import CINE_EVENTS from './events';
 import { addToolState, getToolState } from './state';
 import type { CINETypes } from '../../types';
@@ -24,7 +24,11 @@ const debounced = true;
 // replacement with the same ID cannot inherit a running clock.
 export const playing = new Map<
   CINETypes.ToolData,
-  { viewport: Types.IViewport; sharedVolume?: Types.IDynamicImageVolume }
+  {
+    viewport: Types.IViewport;
+    sharedVolume?: Types.IDynamicImageVolume;
+    stopVideo?: () => void;
+  }
 >();
 
 type StopClipOptions = {
@@ -34,8 +38,8 @@ type StopClipOptions = {
 
 /**
  * Starts playing a clip or adjusts the frame rate of an already playing clip.  framesPerSecond is
- * optional and defaults to 30 if not specified.  A negative framesPerSecond will play the clip in reverse.
- * The element must be a stack of images
+ * optional and defaults to a video's own rate or 30 for a stack of images.
+ * A negative framesPerSecond plays the clip in reverse.
  * @param element - HTML Element
  * @param framesPerSecond - Number of frames per second
  */
@@ -170,7 +174,20 @@ function playClip(
     }
   };
 
-  if (playClipContext.play) {
+  if (
+    getViewportDrawing(viewport) === 'video' &&
+    !playClipData.reverse &&
+    !playClipData.bounce
+  ) {
+    // Forward playback belongs to the decoder. A seek on each timer tick
+    // interrupts playback before the next frame can be presented.
+    playVideo(
+      element,
+      viewport as VideoViewport,
+      playClipData,
+      playClipOptions
+    );
+  } else if (playClipContext.play) {
     playClipData.framesPerSecond = playClipContext.play(
       playClipOptions.framesPerSecond
     );
@@ -207,6 +224,43 @@ function playClip(
   };
 
   triggerEvent(element, CINE_EVENTS.CLIP_STARTED, eventDetail);
+}
+
+function playVideo(
+  element: HTMLDivElement,
+  video: VideoViewport,
+  data: CINETypes.ToolData,
+  options: CINETypes.PlayClipOptions
+) {
+  const clip = playing.get(data);
+  const nativeRate = video.getFrameRate();
+  const source = video.getSourceDisplaySetId();
+  data.framesPerSecond = options.framesPerSecond || nativeRate;
+  if (nativeRate > 0) {
+    video.setPlaybackRate(data.framesPerSecond / nativeRate);
+  }
+  if (options.loop !== undefined) {
+    video.setDisplaySetAppearance(source, { loop: options.loop });
+  }
+  // A frame step, the end of the stream or a failed play request can
+  // pause the media independently of stopClip. Ignore an older request
+  // that settled after a speed change or a restart.
+  const onPause = () => {
+    if (playing.get(data) === clip && !video.isPlaying()) {
+      _stopClipWithData(data);
+      triggerEvent(element, CINE_EVENTS.CLIP_STOPPED, { element });
+    }
+  };
+  element.addEventListener('pause', onPause, true);
+  element.addEventListener(Enums.Events.DISPLAY_SETS_CHANGED, onPause);
+  clip.stopVideo = () => {
+    element.removeEventListener('pause', onPause, true);
+    element.removeEventListener(Enums.Events.DISPLAY_SETS_CHANGED, onPause);
+    if (video.getSourceDisplaySetId() === source && video.isPlaying()) {
+      video.pause();
+    }
+  };
+  void video.play().then(onPause);
 }
 
 /**
@@ -297,7 +351,9 @@ function _getPlayClipTimeouts(vector: number[], speed: number) {
  * @param playClipData - The data from playClip that needs to be stopped.
  */
 function _stopClipWithData(playClipData) {
+  const clip = playing.get(playClipData);
   playing.delete(playClipData);
+  clip?.stopVideo?.();
   const id = playClipData.intervalId;
 
   if (typeof id !== 'undefined') {

@@ -8,6 +8,7 @@ jest.mock('@cornerstonejs/core', () => {
 
   return {
     Enums: {
+      Events: { DISPLAY_SETS_CHANGED: 'displaySetsChanged' },
       ViewportStatus: { RENDERED: 'rendered' },
     },
     cache: {
@@ -27,6 +28,7 @@ jest.mock('@cornerstonejs/core', () => {
 
 import { cache, getEnabledElement, utilities } from '@cornerstonejs/core';
 import { playClip, stopClip } from './playClip';
+import CINE_EVENTS from './events';
 
 const getVolumeMock = cache.getVolume as jest.Mock;
 const getEnabledElementMock = getEnabledElement as jest.Mock;
@@ -109,6 +111,53 @@ describe('playClip on next viewports', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+  });
+
+  it('lets the video stream play at the requested rate and pauses it on stop', () => {
+    const pane = {
+      ...makeViewport({ id: 'video', mode: 'video' }),
+      getFrameRate: () => 8,
+      getSourceDisplaySetId: () => 'source',
+      play: jest.fn().mockResolvedValue(undefined),
+      pause: jest.fn(),
+      setPlaybackRate: jest.fn(),
+      isPlaying: () => true,
+    };
+    const element = mountViewport(pane);
+    playClip(element, { framesPerSecond: 16 });
+    jest.advanceTimersByTime(500);
+    expect(pane.setPlaybackRate).toHaveBeenCalledWith(2);
+    expect(pane.play).toHaveBeenCalledTimes(1);
+    expect(scrollMock).not.toHaveBeenCalled();
+    stopClip(element);
+    expect(pane.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases native playback on a media pause and can restart on the same pane', () => {
+    const pane = {
+      ...makeViewport({ id: 'video', mode: 'video' }),
+      getFrameRate: () => 8,
+      getSourceDisplaySetId: () => 'source',
+      play: jest.fn().mockResolvedValue(undefined),
+      pause: jest.fn(),
+      setPlaybackRate: jest.fn(),
+      isPlaying: jest.fn(() => false),
+    };
+    const element = mountViewport(pane);
+    playClip(element, {});
+    expect(pane.setPlaybackRate).toHaveBeenCalledWith(1);
+    element.dispatchEvent(new Event('pause'));
+    expect(utilities.triggerEvent).toHaveBeenLastCalledWith(
+      element,
+      CINE_EVENTS.CLIP_STOPPED,
+      { element }
+    );
+    expect(pane.pause).not.toHaveBeenCalled();
+    pane.isPlaying.mockReturnValue(true);
+    playClip(element, {});
+    expect(pane.pause).not.toHaveBeenCalled();
+    stopClip(element);
+    expect(pane.pause).toHaveBeenCalledTimes(1);
   });
 
   afterEach(() => {
