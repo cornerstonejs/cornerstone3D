@@ -12,7 +12,7 @@ import {
 } from '../../stateManagement/annotation/measurementValues';
 import { markMeasured } from '../../stateManagement/annotation/resultFreshness';
 import {
-  sliceAxis,
+  voxelSliceAxis,
   sliceCoordinate,
   placeRangeHandles,
   updateThresholdProjections,
@@ -671,7 +671,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       const worldPos1 = topLeftWorld;
       const worldPos2 = bottomRightWorld;
 
-      const { dimensions, imageData, voxelManager } = imageVolume;
+      const { dimensions, direction, imageData, voxelManager } = imageVolume;
 
       const worldPos1Index = transformWorldToIndex(imageData, worldPos1);
 
@@ -680,7 +680,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
         centerWorld
       );
 
-      const indexOfProjection = sliceAxis(viewPlaneNormal);
+      const indexOfProjection = voxelSliceAxis(direction, viewPlaneNormal);
 
       worldPos1Index[0] = Math.floor(worldPos1Index[0]);
       worldPos1Index[1] = Math.floor(worldPos1Index[1]);

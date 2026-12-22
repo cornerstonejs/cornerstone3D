@@ -12,7 +12,7 @@ import {
 } from '../../stateManagement/annotation/measurementValues';
 import { markMeasured } from '../../stateManagement/annotation/resultFreshness';
 import {
-  sliceAxis,
+  voxelSliceAxis,
   sliceCoordinate,
   placeRangeHandles,
   updateThresholdProjections,
@@ -430,7 +430,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
       const projectionPoint = projectionPoints[i][0];
 
-      const { dimensions, imageData, voxelManager } = imageVolume;
+      const { dimensions, direction, imageData, voxelManager } = imageVolume;
 
       const worldPos1Index = transformWorldToIndex(imageData, worldPos1);
       //We only need to change the Z of our bounds so we are getting the Z from the current projection point
@@ -439,7 +439,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
         projectionPoint
       );
 
-      const indexOfProjection = sliceAxis(viewPlaneNormal);
+      const indexOfProjection = voxelSliceAxis(direction, viewPlaneNormal);
 
       worldPos1Index[0] = Math.floor(worldPos1Index[0]);
       worldPos1Index[1] = Math.floor(worldPos1Index[1]);

@@ -21,6 +21,7 @@ import type {
 
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import getViewportICamera from '../../utilities/getViewportICamera';
+import { voxelSliceAxis } from '../../utilities/planar/thresholdProjection';
 import { growCut } from '../../utilities/segmentation';
 import type { GrowCutBoundingBoxOptions } from '../../utilities/segmentation/growCut';
 import type {
@@ -311,14 +312,21 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
     vecDirection: Types.Point3
   ) {
     const volume = this._getViewportVolume(viewport);
-    const { dimensions } = volume;
+    const { dimensions, direction } = volume;
     const ijkPoint: Types.Point3 = transformWorldToIndex(
       volume.imageData,
       worldEdgePoint
     );
-    const axis = vecDirection.findIndex((n) => csUtils.isEqual(Math.abs(n), 1));
+    const axis = voxelSliceAxis(direction, vecDirection);
+    const voxelDirection = direction.slice(axis * 3, axis * 3 + 3);
+    const isAlong = (cosine: number) => csUtils.isEqual(Math.abs(cosine), 1);
 
-    if (axis === -1) {
+    // The box follows the voxel axes. An oblique view has no box, but a view
+    // along a patient axis of a slightly tilted series still has one.
+    if (
+      !vecDirection.some(isAlong) &&
+      !isAlong(vec3.dot(vecDirection, voxelDirection as Types.Point3))
+    ) {
       throw new Error('Non-orthogonal direction vector');
     }
 
@@ -407,14 +415,14 @@ class WholeBodySegmentTool extends GrowCutBaseTool {
   ): [Types.Point3, Types.Point3] {
     const { viewport } = enabledElement;
     const volume = this._getViewportVolume(viewport);
-    const { dimensions } = volume;
+    const { dimensions, direction } = volume;
     const ijkPoint: Types.Point3 = transformWorldToIndex(
       volume.imageData,
       worldPoint
     );
     const { viewUp, viewPlaneNormal } = getViewportICamera(viewport);
     const vecRow = vec3.cross(vec3.create(), viewUp, viewPlaneNormal);
-    const axis = vecRow.findIndex((n) => csUtils.isEqual(Math.abs(n), 1));
+    const axis = voxelSliceAxis(direction, vecRow);
     const ijkLineP1: Types.Point3 = [...ijkPoint];
     const ijkLineP2: Types.Point3 = [...ijkPoint];
 

@@ -15,6 +15,22 @@ export function sliceAxis(normal: Types.Point3) {
   return axes.indexOf(Math.max(...axes));
 }
 
+/**
+ * The voxel axis of a volume that lies closest to a view normal. It differs
+ * from the patient axis of `sliceAxis` when the series is not axial: the slices
+ * of a coronal series are stacked along voxel axis 2 and patient axis 1.
+ */
+export function voxelSliceAxis(
+  direction: ArrayLike<number>,
+  normal: ArrayLike<number>
+) {
+  return sliceAxis(
+    [0, 1, 2].map((axis) =>
+      [0, 1, 2].reduce((dot, i) => dot + direction[axis * 3 + i] * normal[i], 0)
+    ) as Types.Point3
+  );
+}
+
 export function sliceCoordinate(value: Boundary, normal: Types.Point3): number {
   return typeof value === 'number' ? value : value?.[sliceAxis(normal)];
 }
