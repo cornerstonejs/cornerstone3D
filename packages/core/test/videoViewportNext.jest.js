@@ -180,6 +180,40 @@ describe('Next video viewport', () => {
     expect(stackNewImage).not.toHaveBeenCalled();
   });
 
+  it('does not expose or cache the previous pixels under a pending seek target', () => {
+    Object.defineProperty(video, 'seeking', { value: false, writable: true });
+    const read = jest.fn(() => ({
+      data: new Uint8ClampedArray(VIDEO_WIDTH * VIDEO_HEIGHT * 4).fill(
+        video.seeking ? 17 : 82
+      ),
+    }));
+    const canvas = jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({
+        drawImage: jest.fn(),
+        getImageData: read,
+      });
+    try {
+      // A browser reports the target time before it decodes that frame.
+      video.currentTime = 2;
+      video.seeking = true;
+      const pending = viewport.getImageData();
+      expect(pending.scalarData).toHaveLength(0);
+      expect(pending.voxelManager).toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+
+      video.seeking = false;
+      video.dispatchEvent(new Event('seeked'));
+      const decoded = viewport.getImageData();
+      expect(decoded.scalarData[0]).toBe(82);
+      expect(decoded.voxelManager).toBeDefined();
+      expect(viewport.getImageData().scalarData).toBe(decoded.scalarData);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      canvas.mockRestore();
+    }
+  });
+
   it('fires NEW_IMAGE once after a seek, and no STACK_NEW_IMAGE', () => {
     const newImage = jest.fn();
     const stackNewImage = jest.fn();

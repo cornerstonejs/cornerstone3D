@@ -1440,6 +1440,7 @@ class VideoViewport extends BaseViewport<
       this.syncCameraCurrentTimeFromElement();
     };
     const onSeeked = () => {
+      this.frameScalarData = undefined;
       this.triggerFrameEvents();
     };
 
@@ -1467,24 +1468,30 @@ class VideoViewport extends BaseViewport<
 
   /**
    * Reads the pixels of the frame on display through a canvas, once per
-   * frame number. Before the video has a frame the data is empty.
+   * frame number. During a seek the media time already names the new
+   * frame while drawImage can still return the old one. Publish no pixels
+   * or voxel manager until the browser has the requested frame.
    */
   private getFrameScalarData(): FrameScalarData {
-    const frameNumber = this.getFrameNumber();
-
-    if (this.frameScalarData?.frameNumber === frameNumber) {
-      return this.frameScalarData;
-    }
-
     const element = this.getVideoElement();
 
-    if (!element?.videoWidth || !element.videoHeight) {
+    if (
+      !element?.videoWidth ||
+      !element.videoHeight ||
+      element.seeking ||
+      element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
+    ) {
       const emptyData = new Uint8ClampedArray() as FrameScalarData;
 
       emptyData.getRange = () => [0, 255];
       emptyData.frameNumber = -1;
 
       return emptyData;
+    }
+
+    const frameNumber = this.getFrameNumber();
+    if (this.frameScalarData?.frameNumber === frameNumber) {
+      return this.frameScalarData;
     }
 
     const canvas = document.createElement('canvas');
