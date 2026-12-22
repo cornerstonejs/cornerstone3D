@@ -8,6 +8,9 @@ type Reach = { low: number; high: number };
 // On an oblique ray a voxel centre can fall between samples. Limit the
 // peak error on a linear ramp to 1/16 of the change across a voxel.
 export const OBLIQUE_SAMPLES_PER_VOXEL = 8;
+// A rotating MIP samples twice per voxel until the view settles. The
+// standing shader and the CPU sampler always use the full density above.
+export const INTERACTIVE_MIP_SAMPLES_PER_VOXEL = 2;
 export const RAY_AXIS_TOLERANCE = 1e-5;
 export const SLAB_ENDPOINT_TOLERANCE = 1e-5;
 const MAX_SAMPLES_PER_SIDE = 1_048_576;

@@ -176,6 +176,8 @@ export type PlanarCanvasCpuSliceRendering = MountedRendering<{
  * the current render camera focal point and view-plane normal.
  */
 export type PlanarVtkGpuVolumeSliceRendering = MountedRendering<{
+  /** Signals motion of the source to its slab sampler. */
+  onInteraction?: () => void;
   renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE;
   actorEntryUID: string;
   actor: vtkImageSlice;

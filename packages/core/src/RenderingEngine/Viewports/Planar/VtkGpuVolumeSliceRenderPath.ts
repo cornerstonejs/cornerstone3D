@@ -73,6 +73,7 @@ import {
   getPlanarOverlayFrameState,
 } from './planarOverlayFrames';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
+import { createMipInteraction } from './planarMipInteraction';
 import { createPlanarLoadingUpdates } from './planarLoadingUpdates';
 import { getShownVolume } from '../volumeDimensionGroup';
 
@@ -226,10 +227,14 @@ export class VtkGpuVolumeSliceRenderPath
       renderingEngineId: ctx.renderingEngineId,
       excludeFromFidelity: isSegmentationOverlay,
       fullGrid: imageVolume.voxelGrid,
-      // A slice samples no ray, so it has no interactive sample reduction.
+      sampleDistanceIdle: 1,
       sampleDistanceLod: 1,
     };
     rendering.refreshFidelity = () => lifecycle.refreshFidelity(rendering);
+    const interaction = createMipInteraction(rendering, () =>
+      ctx.display.requestRender()
+    );
+    rendering.onInteraction = interaction.request;
 
     this.provisionStrategies(rendering, 'initial');
     this.applyStrategy(rendering);
@@ -301,6 +306,7 @@ export class VtkGpuVolumeSliceRenderPath
       }
     );
     rendering.removeStreamingSubscriptions = () => {
+      interaction.cancel();
       loadingUpdates.cancel();
 
       if (deferredProjectionRenderTimer !== null) {
@@ -316,6 +322,7 @@ export class VtkGpuVolumeSliceRenderPath
     const attachment: RenderPathAttachment<PlanarDisplaySetAppearance> = {
       rendering,
       updateAppearance: (props) => {
+        interaction.onAppearanceChange(props);
         this.updateAppearance(ctx, rendering, props, data.id);
       },
       applyViewState: (camera) => {

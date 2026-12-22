@@ -74,6 +74,12 @@ drawn from a 2D texture. Deeper slabs (such as a thick maximum intensity
 projection) switch to a 3D texture for fast GPU projection whenever the device
 can hold the full volume without downsampling.
 
+When you rotate a maximum intensity projection (MIP) with the wheel or by
+dragging, each pixel can require thousands of samples through the volume.
+For a continuous rotation, the GPU previews oblique views with fewer samples
+along each ray. It redraws the final angle at full quality once motion stops.
+A single wheel step uses full quality from the start.
+
 ```ts
 // Default: 2D slice textures, 3D only for deep slabs
 setTextureMode('auto');

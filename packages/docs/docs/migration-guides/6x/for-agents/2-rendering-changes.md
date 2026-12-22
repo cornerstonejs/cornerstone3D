@@ -4843,6 +4843,13 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   world width keeps the ratio of the viewport. The legacy loupe and glass
   dropped it: on a legacy stack viewport with `setAspectRatio([2, 1])` they
   showed the image unstretched.
+- **`VolumeRotateTool` requests an interactive render** on planar viewports.
+  During repeated rotation of an oblique GPU MIP, the source samples twice
+  per voxel. After 150 ms without another step, it requests a redraw at the
+  usual eight samples per voxel. A single step, an axis-aligned view and
+  segmentation overlays keep their usual sampling. For a screenshot, let
+  the rotation settle and check the final render. Normal `viewport.render()`
+  calls do not start a preview.
 - **`MIPJumpToClickTool` works where the clicked viewport cuts its slice
   from a volume,** as a MIP slab does, and moves every planar viewport among
   its targets to the brightest point. Clicked where the viewport draws its

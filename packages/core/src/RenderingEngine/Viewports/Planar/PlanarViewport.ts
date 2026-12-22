@@ -3982,8 +3982,12 @@ class PlanarViewport extends BaseViewport<
    * draws wait for the image, so a scroll gives one draw with the new image.
    * A GPU path renders through the rendering engine, which draws once in a
    * frame.
+   *
+   * @param options.interactive - A tool is moving the view. A GPU maximum
+   * intensity projection can preview a run of rotations, then redraw at the
+   * full sample density when the tool stops.
    */
-  render(): void {
+  render(options?: { interactive?: boolean }): void {
     if (this.isDestroyed) {
       return;
     }
@@ -3997,6 +4001,12 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
+    if (options?.interactive) {
+      const rendering = this.getCurrentPlanarRendering();
+      if (rendering?.renderMode === PlanarRenderModeId.VTK_GPU_VOLUME_SLICE) {
+        rendering.onInteraction?.();
+      }
+    }
     this.setNeedsRender();
     if (this.viewportStatus === ViewportStatus.LOADING) {
       return;

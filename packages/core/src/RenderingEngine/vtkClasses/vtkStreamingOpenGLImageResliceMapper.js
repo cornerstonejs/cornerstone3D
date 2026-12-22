@@ -311,6 +311,12 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       }
       program.setUniformi('nearestInputMask', nearest);
     }
+    if (program.isUniformUsed('interactiveMIP')) {
+      program.setUniformi(
+        'interactiveMIP',
+        model.renderable.getReferenceByName('interactiveMIP') ? 1 : 0
+      );
+    }
     if (program.isUniformUsed('slabValueOffset')) {
       const shifts = [0, 0, 0, 0];
       for (let c = 0; c < model.numberOfComponents; ++c) {

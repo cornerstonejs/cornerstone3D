@@ -272,6 +272,43 @@ describe('Planar slab thickness against the legacy volume viewport -- ', () => {
     }
   }, 60000);
 
+  it('refines an interactive MIP to the same pixels as a still view', async function () {
+    await drawNextSlab(
+      next,
+      displaySetId,
+      BlendModes.MAXIMUM_INTENSITY_BLEND,
+      30
+    );
+    next.setViewReference({
+      ...next.getViewReference(),
+      viewPlaneNormal: [0.8, 0, 0.6],
+      viewUp: [0, -1, 0],
+    });
+    await renderAndWait(next);
+    expect(next.getRenderPlan()[0].reslice).toBe('texture3d');
+    const still = readPixels(next);
+    const sampleDistance = () => next.getFidelityLines()[0].sampleDistanceLod;
+    const rendered = () =>
+      new Promise((resolve) => {
+        next.element.addEventListener(Events.IMAGE_RENDERED, resolve, {
+          once: true,
+        });
+      });
+
+    const preview = rendered();
+    next.render({ interactive: true });
+    expect(sampleDistance()).toBe(1);
+    next.render({ interactive: true });
+    await preview;
+    expect(sampleDistance()).toBeGreaterThan(1);
+    expect(getLargestDifference(still, readPixels(next))).toBeGreaterThan(0);
+
+    // No more input. The last rotation must schedule the full-quality draw.
+    await rendered();
+    expect(sampleDistance()).toBe(1);
+    expect(getLargestDifference(still, readPixels(next))).toBe(0);
+  });
+
   it('measures a composite slab of 20 against the legacy viewport', async function () {
     const nextValue = await drawNextSlab(
       next,

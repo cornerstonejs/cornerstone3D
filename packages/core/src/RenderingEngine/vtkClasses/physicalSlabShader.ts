@@ -1,6 +1,7 @@
 import { beforeClipping } from './pixelCenterShader';
 import {
   OBLIQUE_SAMPLES_PER_VOXEL,
+  INTERACTIVE_MIP_SAMPLES_PER_VOXEL,
   RAY_AXIS_TOLERANCE,
   SLAB_ENDPOINT_TOLERANCE,
 } from '../../utilities/slabSampling';
@@ -88,7 +89,7 @@ function physicalSlabShader(fragment: string): string {
   }
   const declarations = withNearestSampling(fragment.slice(0, start)).replace(
     'uniform float slabThickness;',
-    'uniform float slabThickness;\nuniform vec4 slabValueOffset;'
+    'uniform float slabThickness;\nuniform vec4 slabValueOffset;\nuniform bool interactiveMIP;'
   );
   return (
     declarations +
@@ -101,8 +102,11 @@ function physicalSlabShader(fragment: string): string {
     vec3 stepIJK = abs(deltaTC * dims);
     float fastest = max(stepIJK.x, max(stepIJK.y, stepIJK.z));
     float other = stepIJK.x + stepIJK.y + stepIJK.z - fastest;
+    float obliqueSamples = interactiveMIP
+      ? ${INTERACTIVE_MIP_SAMPLES_PER_VOXEL.toFixed(1)}
+      : ${OBLIQUE_SAMPLES_PER_VOXEL.toFixed(1)};
     float samplesPerVoxel = other > fastest * ${RAY_AXIS_TOLERANCE}
-      ? ${OBLIQUE_SAMPLES_PER_VOXEL.toFixed(1)} : 1.0;
+      ? obliqueSamples : 1.0;
     float scaling = 1.0 / (fastest * samplesPerVoxel);
     float halfDepth = slabThickness * 0.5;
     int numSlices = 1;
