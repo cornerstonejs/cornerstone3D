@@ -1,5 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
-import type { Annotation } from '../../types';
+import { Enums, type Types } from '@cornerstonejs/core';
+import type { Annotation, Contour } from '../../types';
 
 type RtContour =
   Types.RtssModule['ROIContourSequence'][number]['ContourSequence'][number];
@@ -15,6 +15,25 @@ export function decimalString(value: number): string {
   return text;
 }
 
+/** An imported marker or open line keeps its type, unless an edit closed it or
+ * added points to a marker. */
+function contourType(contour: Contour): Enums.ContourType {
+  const { polyline, holes, closed, geometricType } = contour;
+  const { ContourType } = Enums;
+  const marker = polyline.length === 1;
+  if (
+    closed === false &&
+    geometricType &&
+    (marker || geometricType !== ContourType.POINT)
+  )
+    return geometricType;
+  if (marker) return ContourType.POINT;
+  if (closed === false) return ContourType.OPEN_PLANAR;
+  return holes?.length
+    ? ContourType.CLOSEDPLANAR_XOR
+    : ContourType.CLOSED_PLANAR;
+}
+
 /** One item per boundary. Preserve CLOSED_PLANAR keyholes as a single ring. */
 export function contourSequence(
   annotation: Annotation,
@@ -25,12 +44,7 @@ export function contourSequence(
     referencedImageId &&
     metadataProvider.get('ImageSopInstanceReference', referencedImageId);
   const { polyline, holes, closed } = annotation.data.contour;
-  const type =
-    closed === false
-      ? 'OPEN_PLANAR'
-      : holes?.length
-        ? 'CLOSEDPLANAR_XOR'
-        : 'CLOSED_PLANAR';
+  const type = contourType(annotation.data.contour);
   const sequence = [polyline, ...(holes ?? []).map((h) => h.polyline)].map(
     (points) => {
       if (!points.length) throw new Error('Empty contour');

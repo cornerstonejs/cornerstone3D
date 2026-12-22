@@ -337,7 +337,7 @@ function roundTripRoi(shapes, edit) {
         ids[
           Number(
             asArray(shape.ContourImageSequence)[0]
-              .ReferencedSOPInstanceUID.split('.')
+              ?.ReferencedSOPInstanceUID.split('.')
               .at(-1)
           )
         ],
@@ -351,6 +351,68 @@ function roundTripRoi(shapes, edit) {
       .filter((a) => a.data.segmentation.segmentationId === 'second'),
   };
 }
+it('round trips markers and open lines through DICOM Part 10', () => {
+  const { POINT, OPEN_PLANAR, OPEN_NONPLANAR, CLOSED_PLANAR } =
+    Enums.ContourType;
+  const path = [
+    [1.25, 1, 0],
+    [5, 4.5, 1],
+    [9, 9, 2],
+    [12, 9, 1.75],
+  ];
+  const shapes = [
+    { type: POINT, points: [[3.25, 4.5, 1]], referencedImageId: ids[1] },
+    { type: OPEN_PLANAR, points: lines(0), referencedImageId: ids[0] },
+    // The first point is on the last one. The line stays open all the same.
+    {
+      type: OPEN_PLANAR,
+      points: [...lines(2), lines(2)[0]],
+      referencedImageId: ids[2],
+    },
+    { type: OPEN_NONPLANAR, points: path, referencedImageId: undefined },
+    // The image that a file names stays, although the line leaves it.
+    { type: OPEN_NONPLANAR, points: path, referencedImageId: ids[1] },
+    { type: CLOSED_PLANAR, points: lines(1), referencedImageId: ids[1] },
+  ];
+  const { rings, records } = roundTripRoi(shapes);
+  expect(rings).toEqual(shapes);
+  expect(records.map((r) => r.data.contour)).toEqual(
+    shapes.map(({ type, points }) =>
+      type === CLOSED_PLANAR
+        ? { closed: true, polyline: points }
+        : { closed: false, geometricType: type, polyline: points }
+    )
+  );
+});
+it('writes a marker that came as a closed contour as a point', () => {
+  const { rings } = roundTripRoi([
+    { points: [[3, 4, 1]], referencedImageId: ids[1] },
+  ]);
+  expect(rings).toEqual([
+    {
+      type: Enums.ContourType.POINT,
+      points: [[3, 4, 1]],
+      referencedImageId: ids[1],
+    },
+  ]);
+});
+it.each([Enums.ContourType.POINT, Enums.ContourType.OPEN_NONPLANAR])(
+  'refuses to write a %s and a hole in one ROI',
+  (type) => {
+    const points = type === 'POINT' ? [[3, 4, 1]] : lines(1);
+    const shapes = [
+      { type, points, referencedImageId: ids[1] },
+      { points: box(0, 10), referencedImageId: ids[0] },
+    ];
+    const cut = (records) => {
+      const { contour } = records.find((r) => r.data.contour.closed).data;
+      contour.holes = [{ holeId: 'h', polyline: box(2, 8) }];
+    };
+    expect(() => roundTripRoi(shapes, cut)).toThrow(
+      'Cannot export markers or open lines and XOR contours in the same ROI'
+    );
+  }
+);
 it('round trips nested XOR rings, a filled island and a plain slice through DICOM Part 10', () => {
   const type = Enums.ContourType.CLOSEDPLANAR_XOR;
   const { rings, records } = roundTripRoi(

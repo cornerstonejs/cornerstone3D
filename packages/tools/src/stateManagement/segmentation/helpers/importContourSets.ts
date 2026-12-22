@@ -19,6 +19,9 @@ import { combineCoplanarContours } from './combineCoplanarContours';
 import { registerAnnotation } from '../../annotationStore';
 import { getEntry } from '../../records';
 
+const { CLOSED_PLANAR, CLOSEDPLANAR_XOR, OPEN_NONPLANAR, OPEN_PLANAR, POINT } =
+  Enums.ContourType;
+
 const log = utilities.logger.toolsLog.getLogger('importContourSets');
 
 // Report positions in the original input. Image IDs can contain private
@@ -165,14 +168,18 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       const points = item.points.map((p) => [...p] as Types.Point3);
       if (!points.length) continue;
       const viewPlaneNormal = contourNormal(points);
-      const parity = item.type === Enums.ContourType.CLOSEDPLANAR_XOR;
-      // The explicit reference on a coplanar outer ring is more reliable
-      // than a nearest-image guess for a small (possibly rounded) hole.
-      const referencedImageId = item.referencedImageId
-        ? verifyReference(item.referencedImageId, points)
-        : parity
-          ? undefined
-          : closest(points[0], viewPlaneNormal);
+      const parity = item.type === CLOSEDPLANAR_XOR;
+      const open = [POINT, OPEN_PLANAR, OPEN_NONPLANAR].includes(item.type);
+      let { referencedImageId } = item;
+      // A non-planar line crosses slices, so no image contains all of it.
+      if (item.type !== OPEN_NONPLANAR) {
+        if (referencedImageId)
+          referencedImageId = verifyReference(referencedImageId, points);
+        // The explicit reference on a coplanar outer ring is more reliable
+        // than a nearest-image guess for a small (possibly rounded) hole.
+        else if (!parity)
+          referencedImageId = closest(points[0], viewPlaneNormal);
+      }
       const dimensionGroupNumber = requestedGroup ?? groupOf(referencedImageId);
       if (encodings.has(segmentIndex) && encodings.get(segmentIndex) !== parity)
         throw new Error(
@@ -185,11 +192,13 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
         collectionId: mask.collectionId,
         data: {
           contour: {
-            closed: item.type !== Enums.ContourType.OPEN_PLANAR,
+            closed: !open,
+            ...(open && { geometricType: item.type }),
             polyline: points,
           },
           segmentation: { segmentationId: mask.segmentationId, segmentIndex },
-          handles: {},
+          // An open contour draws the end that is active.
+          handles: open ? { activeHandleIndex: null } : {},
         },
         highlighted: false,
         invalidated: false,
@@ -208,7 +217,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
         continue;
       }
       // Every other geometric type keeps the coordinates of the file.
-      if (item.type === Enums.ContourType.CLOSED_PLANAR)
+      if (item.type === CLOSED_PLANAR)
         settle(record, slicePlane(referencedImageId));
       records.push(record);
     }

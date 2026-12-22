@@ -1,4 +1,4 @@
-import type { Types } from '@cornerstonejs/core';
+import type { Enums, Types } from '@cornerstonejs/core';
 
 /** Options shared by the tool hydration helpers. An explicit image wins
  * over the displayed slice. Otherwise the world points locate the image. */
@@ -200,6 +200,9 @@ export type Contour = {
   pointsManager?: Types.IPointsManager<Types.Point3>;
   /** boolean indicating if the contour is closed */
   closed?: boolean;
+  /** The RTSTRUCT type of an imported marker or open line, for the export. A
+   * closed contour has none. */
+  geometricType?: Enums.ContourType;
 };
 
 /** Array of annotations */

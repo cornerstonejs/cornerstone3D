@@ -334,7 +334,7 @@ export function generateRTSSFromRepresentation(
 }
 
 // PS3.3 C.8.8.6: XOR applies to the entire ROI, including disjoint islands
-// and slices without a hole. Open lines cannot participate in a planar XOR.
+// and slices without a hole. Markers and open lines cannot take part in it.
 function normalizeContourTypes(dataset: RtssModule) {
   for (const { ContourSequence: items } of dataset.ROIContourSequence) {
     if (!items.some((c) => c.ContourGeometricType === 'CLOSEDPLANAR_XOR'))
@@ -344,7 +344,7 @@ function normalizeContourTypes(dataset: RtssModule) {
         !['CLOSED_PLANAR', 'CLOSEDPLANAR_XOR'].includes(c.ContourGeometricType)
       )
         throw new Error(
-          'Cannot export open lines and XOR contours in the same ROI'
+          'Cannot export markers or open lines and XOR contours in the same ROI'
         );
       c.ContourGeometricType = 'CLOSEDPLANAR_XOR';
     }
