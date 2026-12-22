@@ -1,6 +1,5 @@
 import type {
   IBaseStreamingImageVolume,
-  ICache,
   IImage,
   IGeometry,
   IImageLoadObject,
@@ -210,6 +209,10 @@ class Cache {
     const { volumeLoadObject, volume } = cachedVolume;
 
     if (!volume) {
+      // The loader can still be constructing the volume. Retire the entry
+      // now so a new request for the same key can start immediately.
+      this._volumeCache.delete(volumeId);
+      volumeLoadObject.cancelFn?.();
       return;
     }
 
@@ -261,8 +264,6 @@ class Cache {
       }
 
       this.removeImageLoadObject(imageId, { force: true });
-
-      triggerEvent(eventTarget, Events.IMAGE_CACHE_IMAGE_REMOVED, { imageId });
     }
   };
 
@@ -281,35 +282,14 @@ class Cache {
       }
 
       this.removeVolumeLoadObject(volumeId);
-
-      triggerEvent(eventTarget, Events.VOLUME_CACHE_VOLUME_REMOVED, {
-        volumeId,
-      });
     }
   };
 
   /**
-   * Purges the cache if necessary based on the requested number of bytes
+   * Free space in least recently used order. If a volume supplies its image
+   * IDs, evict unrelated frames first. Pinned frames stay in the cache.
    *
-   * 1) it sorts the volatile (image) cache based on the most recent used images
-   * and starts purging from the oldest ones.
-   * Note: for a volume, if the volume-related image Ids is provided, it starts
-   * by purging the none-related image Ids (those that are not related to the
-   * current volume)
-   * 2) For a volume, if we purge all images that won't be included in this volume and still
-   * don't have enough unallocated space, purge images that will be included
-   * in this volume until we have enough space. These will need to be
-   * re-fetched, but we must do this not to straddle over the given memory
-   * limit, even for a short time, as this may crash the application.
-   *
-   * fires Events.IMAGE_CACHE_IMAGE_REMOVED
-   *
-   * @param numBytes - Number of bytes for the image/volume that is
-   * going to be stored inside the cache
-   * @param volumeImageIds - list of imageIds that correspond to the
-   * volume whose numberOfBytes we want to store in the cache.
-   * @returns bytesAvailable or undefined in purging cache
-   * does not successfully make enough space for the requested number of bytes
+   * @returns Available bytes, or undefined if eviction could not make room.
    */
   public decacheIfNecessaryUntilBytesAvailable(
     numBytes: number,
@@ -322,66 +302,41 @@ class Cache {
       return bytesAvailable;
     }
 
-    const cachedImages = Array.from(this._imageCache.values()).filter(
-      (cachedImage) => !cachedImage.sharedCacheKey
+    // A pending request has no bytes to reclaim. In particular, it may
+    // be the request for which we are currently making room.
+    const candidates = Array.from(this._imageCache.values()).filter(
+      (entry) => !entry.sharedCacheKey && entry.sizeInBytes > 0
     );
-
-    // Cache size has been exceeded, create list of images sorted by timeStamp
-    // So we can purge the least recently used image
-    function compare(a, b) {
-      if (a.timeStamp > b.timeStamp) {
-        return 1;
+    // Prefer unrelated images, then use the least recently used order
+    // within each group. Each candidate can be removed at most once.
+    const requested = volumeImageIds?.length
+      ? new Set(volumeImageIds)
+      : undefined;
+    candidates.sort((a, b) => {
+      if (requested) {
+        const group =
+          Number(requested.has(a.imageId)) - Number(requested.has(b.imageId));
+        if (group) {
+          return group;
+        }
       }
-      if (a.timeStamp < b.timeStamp) {
-        return -1;
+      return a.timeStamp - b.timeStamp;
+    });
+
+    for (const entry of candidates) {
+      // A synchronous removal listener may have replaced or pinned a frame.
+      if (
+        this._imageCache.get(entry.imageId) !== entry ||
+        entry.sharedCacheKey
+      ) {
+        continue;
       }
-
-      return 0;
-    }
-
-    cachedImages.sort(compare);
-    const cachedImageIds = cachedImages.map((im) => im.imageId);
-
-    let imageIdsToPurge = cachedImageIds;
-
-    // if we are making space for a volume, we start by purging the imageIds
-    // that are not related to the volume
-    if (volumeImageIds) {
-      imageIdsToPurge = cachedImageIds.filter(
-        (id) => !volumeImageIds.includes(id)
-      );
-    }
-
-    // Remove images (that are not related to the volume) from volatile cache
-    // until the requested number of bytes become available
-    for (const imageId of imageIdsToPurge) {
-      this.removeImageLoadObject(imageId);
-
-      triggerEvent(eventTarget, Events.IMAGE_CACHE_IMAGE_REMOVED, { imageId });
-
+      this.removeImageLoadObject(entry.imageId);
       bytesAvailable = this.getBytesAvailable();
       if (bytesAvailable >= numBytes) {
         return bytesAvailable;
       }
     }
-
-    // Remove the imageIds (both volume related and not related)
-    // Remove volume-image Ids from volatile cache until the requested number of bytes
-    // become available
-    for (const imageId of cachedImageIds) {
-      this.removeImageLoadObject(imageId);
-
-      triggerEvent(eventTarget, Events.IMAGE_CACHE_IMAGE_REMOVED, { imageId });
-
-      bytesAvailable = this.getBytesAvailable();
-      if (bytesAvailable >= numBytes) {
-        return bytesAvailable;
-      }
-    }
-
-    // Technically we should not reach here, since isCacheable will throw an
-    // error if unallocated + volatile (image) cache cannot fit the upcoming
-    // number of bytes
   }
 
   /**
@@ -396,7 +351,7 @@ class Cache {
     image: IImage,
     cachedImage: ICachedImage
   ): void {
-    if (!this._imageCache.has(imageId)) {
+    if (this._imageCache.get(imageId) !== cachedImage) {
       log.warn(
         'The image was purged from the cache before it completed loading.'
       );
@@ -429,6 +384,11 @@ class Cache {
 
     // if there is, decache if necessary
     this.decacheIfNecessaryUntilBytesAvailable(image.sizeInBytes);
+    // Eviction notifies listeners synchronously. A listener can end the
+    // session or replace this entry before the allocation is committed.
+    if (this._imageCache.get(imageId) !== cachedImage) {
+      return;
+    }
 
     cachedImage.loaded = true;
 
@@ -720,7 +680,7 @@ class Cache {
     volume: IImageVolume,
     cachedVolume: ICachedVolume
   ): void {
-    if (!this._volumeCache.get(volumeId)) {
+    if (this._volumeCache.get(volumeId) !== cachedVolume) {
       log.warn(
         'The volume was purged from the cache before it completed loading.'
       );
@@ -842,12 +802,16 @@ class Cache {
           this._putVolumeCommon(volumeId, volume, cachedVolume);
         } catch (error) {
           log.error(`Error in _putVolumeCommon for volume ${volumeId}:`, error);
-          this._volumeCache.delete(volumeId); // Clean up the cache if an error occurs
+          if (this._volumeCache.get(volumeId) === cachedVolume) {
+            this._volumeCache.delete(volumeId);
+          }
         }
       })
       .catch(() => {
         // Callers already get load errors from volumeLoadObject.promise.
-        this._volumeCache.delete(volumeId);
+        if (this._volumeCache.get(volumeId) === cachedVolume) {
+          this._volumeCache.delete(volumeId);
+        }
       });
   }
 
@@ -888,7 +852,7 @@ class Cache {
     geometry: IGeometry,
     cachedGeometry: ICachedGeometry
   ): void {
-    if (!this._geometryCache.get(geometryId)) {
+    if (this._geometryCache.get(geometryId) !== cachedGeometry) {
       log.warn(
         'The geometry was purged from the cache before it completed loading.'
       );
@@ -921,6 +885,9 @@ class Cache {
 
     // if there is, decache if necessary
     this.decacheIfNecessaryUntilBytesAvailable(geometry.sizeInBytes);
+    if (this._geometryCache.get(geometryId) !== cachedGeometry) {
+      return;
+    }
 
     cachedGeometry.loaded = true;
     cachedGeometry.geometry = geometry;
@@ -1028,7 +995,9 @@ class Cache {
       })
       .catch((error) => {
         log.debug(`Error caching geometry ${geometryId}:`, error);
-        this._geometryCache.delete(geometryId);
+        if (this._geometryCache.get(geometryId) === cachedGeometry) {
+          this._geometryCache.delete(geometryId);
+        }
         throw error;
       });
   };
