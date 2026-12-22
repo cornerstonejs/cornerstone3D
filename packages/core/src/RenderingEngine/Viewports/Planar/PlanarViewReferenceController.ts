@@ -43,6 +43,11 @@ import {
   hasNonFiniteViewReferenceGeometry,
   isPlanarPlaneViewable,
 } from './planarViewReference';
+import {
+  getOrientationOfReference,
+  getPlaneNormalOfRestriction,
+  isPlaneRestrictionInPlane,
+} from './planarReferenceOrientation';
 import { resolvePlanarViewportView } from './PlanarResolvedView';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import type {
@@ -1050,15 +1055,8 @@ class PlanarViewReferenceController {
     );
     const viewStatePatch: Partial<PlanarViewState> = {};
 
-    if (shouldReorient && refViewPlaneNormal) {
-      viewStatePatch.orientation = {
-        viewPlaneNormal: [...refViewPlaneNormal] as Point3,
-        ...(normalizedViewRef.viewUp
-          ? {
-              viewUp: [...normalizedViewRef.viewUp] as Point3,
-            }
-          : {}),
-      };
+    if (shouldReorient) {
+      viewStatePatch.orientation = getOrientationOfReference(normalizedViewRef);
     }
 
     const sliceWorldPoint =
@@ -1087,121 +1085,44 @@ class PlanarViewReferenceController {
     return true;
   }
 
+  /**
+   * A reference with the view plane normal of its plane restriction when it
+   * names none: that of the view on display when it holds the restriction, so
+   * the view does not turn, else that of the plane of the restriction. The
+   * directions of a restriction are those of a drawn shape, so none of them
+   * becomes the view up.
+   */
   private normalizeVolumeViewReference(
     referenceContext: PlanarReferenceContext,
     viewRef: ViewReference
   ): ViewReference {
-    if (!viewRef.planeRestriction || viewRef.viewPlaneNormal) {
+    const { planeRestriction } = viewRef;
+
+    if (!planeRestriction || viewRef.viewPlaneNormal) {
       return viewRef;
     }
 
-    const orientation = this.deriveOrientationFromPlaneRestriction(
-      referenceContext,
-      viewRef.planeRestriction
-    );
-
-    return {
-      ...viewRef,
-      cameraFocalPoint:
-        viewRef.cameraFocalPoint ?? viewRef.planeRestriction.point,
-      ...orientation,
-    };
-  }
-
-  private deriveOrientationFromPlaneRestriction(
-    referenceContext: PlanarReferenceContext,
-    planeRestriction: PlaneRestriction
-  ): Pick<ViewReference, 'viewPlaneNormal' | 'viewUp'> {
-    const resolvedView = this.host
+    const currentViewPlaneNormal = this.host
       .getResolvedView({
         frameOfReferenceUID: referenceContext.frameOfReferenceUID,
       })
-      ?.toICamera();
-    const currentViewPlaneNormal = resolvedView?.viewPlaneNormal as
-      | Point3
-      | undefined;
-    const currentViewUp = resolvedView?.viewUp as Point3 | undefined;
-    const { inPlaneVector1, inPlaneVector2 } = planeRestriction;
-    const result: Pick<ViewReference, 'viewPlaneNormal' | 'viewUp'> = {};
+      ?.toICamera().viewPlaneNormal as Point3 | undefined;
+    const direction = referenceContext.data.imageVolume?.direction;
 
-    if (
-      currentViewPlaneNormal &&
-      this.isPlaneRestrictionCompatibleWithNormal(
-        planeRestriction,
-        currentViewPlaneNormal
-      )
-    ) {
-      result.viewPlaneNormal = [...currentViewPlaneNormal] as Point3;
-      if (inPlaneVector1) {
-        result.viewUp = [...inPlaneVector1] as Point3;
-      } else if (currentViewUp) {
-        result.viewUp = [...currentViewUp] as Point3;
-      }
-
-      return result;
-    }
-
-    let derivedViewPlaneNormal: Point3 | undefined;
-
-    if (inPlaneVector1 && inPlaneVector2) {
-      const cross = vec3.cross(
-        vec3.create(),
-        inPlaneVector2 as unknown as vec3,
-        inPlaneVector1 as unknown as vec3
-      );
-
-      if (vec3.length(cross) > 0) {
-        vec3.normalize(cross, cross);
-        derivedViewPlaneNormal = [...cross] as Point3;
-      }
-    } else if (inPlaneVector1 && currentViewPlaneNormal) {
-      const cross = vec3.cross(
-        vec3.create(),
-        currentViewPlaneNormal as unknown as vec3,
-        inPlaneVector1 as unknown as vec3
-      );
-
-      if (vec3.length(cross) > 0) {
-        vec3.normalize(cross, cross);
-        derivedViewPlaneNormal = [...cross] as Point3;
-      }
-    }
-
-    if (derivedViewPlaneNormal) {
-      result.viewPlaneNormal = derivedViewPlaneNormal;
-    }
-
-    if (inPlaneVector1) {
-      result.viewUp = [...inPlaneVector1] as Point3;
-    } else if (currentViewUp) {
-      result.viewUp = [...currentViewUp] as Point3;
-    }
-
-    return result;
-  }
-
-  private isPlaneRestrictionCompatibleWithNormal(
-    planeRestriction: PlaneRestriction,
-    viewPlaneNormal: Point3
-  ): boolean {
-    return (
-      (!planeRestriction.inPlaneVector1 ||
-        isEqual(
-          0,
-          vec3.dot(
-            viewPlaneNormal as unknown as vec3,
-            planeRestriction.inPlaneVector1 as unknown as vec3
-          )
-        )) &&
-      (!planeRestriction.inPlaneVector2 ||
-        isEqual(
-          0,
-          vec3.dot(
-            viewPlaneNormal as unknown as vec3,
-            planeRestriction.inPlaneVector2 as unknown as vec3
-          )
-        ))
-    );
+    return {
+      ...viewRef,
+      cameraFocalPoint: viewRef.cameraFocalPoint ?? planeRestriction.point,
+      viewPlaneNormal:
+        currentViewPlaneNormal &&
+        isPlaneRestrictionInPlane(planeRestriction, currentViewPlaneNormal)
+          ? currentViewPlaneNormal
+          : getPlaneNormalOfRestriction(
+              planeRestriction,
+              direction
+                ? ([...acquisitionNormal(direction)] as Point3)
+                : undefined
+            ),
+    };
   }
 
   /**

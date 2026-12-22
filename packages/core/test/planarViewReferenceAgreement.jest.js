@@ -230,6 +230,7 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
       if (kind === OTHER_PLANE) {
         expect(viewport.getViewState().orientation).toEqual({
           viewPlaneNormal: reference.viewPlaneNormal,
+          viewUp: [0, 0, 1],
         });
         expect(viewport.getCurrentMode()).toBe('stack');
         expect(viewport.canRenderOrientation('sagittal')).toBe(true);
@@ -258,6 +259,7 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
 
         expect(viewport.getViewState().orientation).toEqual({
           viewPlaneNormal: reference.viewPlaneNormal,
+          viewUp: [0, 0, 1],
         });
 
         return;

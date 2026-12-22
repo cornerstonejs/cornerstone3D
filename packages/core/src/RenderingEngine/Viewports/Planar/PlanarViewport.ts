@@ -189,6 +189,7 @@ import {
   isSameRenderPlanLayer,
 } from './planarRenderPlan';
 import PlanarViewReferenceController from './PlanarViewReferenceController';
+import { getOrientationOfReference } from './planarReferenceOrientation';
 import {
   getPlanarImageReferenceForStack,
   getPlanarReferenceForViewableCheck,
@@ -3619,12 +3620,7 @@ class PlanarViewport extends BaseViewport<
       return false;
     }
 
-    this.setViewState({
-      orientation: {
-        viewPlaneNormal: [...viewRef.viewPlaneNormal] as Point3,
-        ...(viewRef.viewUp ? { viewUp: [...viewRef.viewUp] as Point3 } : {}),
-      },
-    });
+    this.setViewState({ orientation: getOrientationOfReference(viewRef) });
 
     return true;
   }

@@ -1560,7 +1560,7 @@ describe('PlanarViewReferenceController', () => {
       });
     });
 
-    it('derives a new orientation from an incompatible planeRestriction via the cross product of its in-plane vectors', () => {
+    it('turns to the standard view of the plane of an incompatible planeRestriction, whatever its in-plane vectors', () => {
       const { harness, volume } = createHarness();
 
       harness.controller.setViewReference({
@@ -1576,10 +1576,10 @@ describe('PlanarViewReferenceController', () => {
 
       const patch = harness.setViewState.mock.calls[0][0];
 
-      expect(patch.orientation.viewPlaneNormal[0]).toBeCloseTo(-1, 5);
-      expect(patch.orientation.viewPlaneNormal[1]).toBeCloseTo(0, 5);
-      expect(patch.orientation.viewPlaneNormal[2]).toBeCloseTo(0, 5);
-      expect(patch.orientation.viewUp).toEqual([0, 1, 0]);
+      expect(patch.orientation).toEqual({
+        viewPlaneNormal: [1, 0, 0],
+        viewUp: [0, 0, 1],
+      });
       expect(patch.slice).toEqual({
         kind: 'volumePoint',
         sliceWorldPoint: [0, 0, 0],
