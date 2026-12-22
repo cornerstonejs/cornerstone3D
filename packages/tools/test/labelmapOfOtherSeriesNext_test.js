@@ -148,6 +148,29 @@ describe('The labelmap of another series on a pane that draws its images -- ', (
     });
   });
 
+  it('draws the mask on a second reconstruction with identical planes and different image IDs', async function () {
+    const viewport = createNextPlanarViewport(
+      renderingEngine,
+      'sameGeometry',
+      Enums.OrientationAxis.ACQUISITION
+    );
+    const source = createImageIds('original', FINE_POSITIONS, 64, 1);
+    const other = createImageIds('reconstruction', FINE_POSITIONS, 64, 1);
+    const index = FINE_POSITIONS.indexOf(LABELLED_Z);
+    await testUtils.setStackOnNextViewport(viewport, other, index);
+    await settle();
+    addFineSegmentation(source);
+    await addLabelmapAndWaitForRender(viewport);
+    await settle();
+
+    expect(viewport.getCurrentImageId()).toBe(other[index]);
+    expect(labelmapActors(viewport).length).toBe(1);
+    expect(isLabelled(colourAtSquare(viewport))).toBe(true);
+    await viewport.setImageIdIndex(index + 1);
+    await settle();
+    expect(isLabelled(colourAtSquare(viewport))).toBe(false);
+  });
+
   it('is drawn cut at the plane of the image on display, as a 2D image, and the pane stays on its images', async function () {
     const viewport = createNextPlanarViewport(
       renderingEngine,

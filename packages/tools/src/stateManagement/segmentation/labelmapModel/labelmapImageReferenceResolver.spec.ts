@@ -40,6 +40,7 @@ jest.mock('./labelmapPrimaryLayerFields', () => ({
 }));
 
 import LabelmapImageReferenceResolver from './labelmapImageReferenceResolver';
+import { StackLabelmapImageReferences } from './stackLabelmapImageReferences';
 
 const { cache, getEnabledElementByViewportId, metaData } = jest.requireMock(
   '@cornerstonejs/core'
@@ -115,6 +116,25 @@ function makeStackViewport(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+it('uses coincident planes only when the labelmap has no known sources', () => {
+  const stack = ['ref-0', 'ref-1'];
+  const layer = {
+    labelmapId: 'layerA',
+    storageKind: 'stack' as const,
+    imageIds: ['lm-a-0', 'lm-a-1'],
+    labelToSegmentIndex: { 1: 1 },
+  };
+  const onStack = (referencedImageIds?: string[]) =>
+    new StackLabelmapImageReferences(stack, [
+      { ...layer, referencedImageIds },
+    ]).isMadeOnStack();
+
+  expect(onStack()).toBe(true);
+  expect(onStack(['ref-1', 'ref-0'])).toBe(true);
+  expect(onStack(['other-0', 'other-1'])).toBe(false);
+  expect(onStack(['other-0', undefined])).toBe(false);
+});
 
 describe('LabelmapImageReferenceResolver', () => {
   let getSegmentation: jest.Mock;

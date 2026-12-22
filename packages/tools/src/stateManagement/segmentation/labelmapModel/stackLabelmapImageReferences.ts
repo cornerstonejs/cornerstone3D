@@ -222,26 +222,37 @@ export class StackLabelmapImageReferences {
   }
 
   /**
-   * Whether the labelmap is made on images of the stack, so that its images
-   * pair with them: a labelmap image references an image of the stack, can
-   * lie on one (a candidate with a plane, `OverlayImageCandidates`), or has
-   * neither a reference nor a plane and pairs by its index. A labelmap of
-   * other images, as the segmentation of another series, is none of these.
-   * It is read once for the image ids of the stack and of the layers.
+   * Two reconstructions can have identical planes but distinct source images.
+   * Match known sources by image ID, just as the overlay compatibility check
+   * does. Only infer the source by plane or index if no references are known.
    */
   isMadeOnStack(): boolean {
-    this.madeOnStack ??= this.layers.some((layer, layerIndex) => {
+    this.madeOnStack ??= this.matchesStack();
+    return this.madeOnStack;
+  }
+
+  private matchesStack(): boolean {
+    let hasSource = false;
+    for (const [layerIndex, layer] of this.layers.entries()) {
       const references = this.getReferences(layerIndex);
+      if (this.stackImageIds.some((imageId) => references.has(imageId))) {
+        return true;
+      }
+
+      hasSource ||= (layer.imageIds ?? []).some(
+        (id, index) => id && !!getLabelmapImageReference(layer, index)
+      );
+    }
+
+    if (hasSource) {
+      return false;
+    }
+
+    return this.layers.some((layer, layerIndex) => {
       const labelmapImageIds = layer.imageIds ?? [];
 
       return (
-        this.stackImageIds.some((imageId) => references.has(imageId)) ||
-        labelmapImageIds.some(
-          (labelmapImageId, imageIndex) =>
-            labelmapImageId &&
-            !getLabelmapImageReference(layer, imageIndex) &&
-            !hasPlane(labelmapImageId)
-        ) ||
+        labelmapImageIds.some((id) => id && !hasPlane(id)) ||
         this.stackImageIds.some((imageId) =>
           this.getCandidates(layerIndex)
             .getCandidatePositions(imageId)
@@ -249,8 +260,6 @@ export class StackLabelmapImageReferences {
         )
       );
     });
-
-    return this.madeOnStack;
   }
 
   /**

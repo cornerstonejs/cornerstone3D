@@ -61,11 +61,9 @@ function isPlanarImagesViewport(viewport: Types.IViewport): boolean {
  * labelmap of a segmentation cut out of the labelmap volume at the plane of
  * the image on display, as a viewport that draws its source from a volume
  * does (`createPlanarSliceImageData`: a copy of a slice of voxels, else the
- * nearest voxel): the labelmap is of other images, as the segmentation of
- * another series of the frame of reference, none of whose images is made
- * on, lies on, or pairs by index with an image of the viewport
- * (`StackLabelmapImageReferences.isMadeOnStack`). A labelmap made on the
- * images of the viewport keeps the pairing of its images with them.
+ * nearest voxel). A labelmap referencing another series takes this path
+ * even if both reconstructions have identical planes. Only a labelmap made
+ * on these images keeps its frame pairing (see `isMadeOnStack`).
  */
 export function cutsLabelmapOfOtherImages(
   viewport: Types.IViewport,
