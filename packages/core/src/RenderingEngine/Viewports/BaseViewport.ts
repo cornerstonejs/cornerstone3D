@@ -387,8 +387,9 @@ abstract class BaseViewport<
    * ones bound: an add made while a `setDisplaySets` loads adds to its
    * result. A `setDisplaySets` or a `destroy` that starts while the call
    * waits or mounts ends it, as a newer `setDisplaySets` ends an older one:
-   * the call resolves at once, binds nothing and fires nothing. `add` gets
-   * the check of that end and its signal, which aborts at that moment.
+   * the call resolves at once, binds nothing and fires nothing, also when its
+   * load fails later. `add` gets the check of that end and its signal, which
+   * aborts at that moment.
    */
   protected queueAddDisplaySet(
     displaySetId: DisplaySetId,
@@ -405,6 +406,11 @@ abstract class BaseViewport<
       : this.pendingAddDisplaySet;
     const run = settledOrAborted(earlierCalls, signal)
       .then(() => (isSuperseded() ? undefined : add(isSuperseded, signal)))
+      .catch((error) => {
+        if (!isSuperseded()) {
+          throw error;
+        }
+      })
       .finally(() => {
         this.queuedAdds.delete(request);
       });

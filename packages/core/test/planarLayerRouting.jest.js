@@ -265,15 +265,10 @@ describe('slab routing of each layer of a fusion viewport', () => {
             ? PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
             : PlanarRenderModeId.VTK_CPU_SLICE
         );
-        const clear = jest.spyOn(volume.voxelManager, 'clear');
         volume.destroy();
-        expect(clear).toHaveBeenCalledTimes(1);
-        // The dynamic volume owns a separate group manager. A static
-        // volume clears the individual frames still present in the cache.
-        if (!dynamic) {
-          for (const frame of images.values()) {
-            expect(frame.voxelManager.clear).toHaveBeenCalledTimes(1);
-          }
+        // The frames belong to the cache, where a stack can show them.
+        for (const frame of images.values()) {
+          expect(frame.voxelManager.clear).not.toHaveBeenCalled();
         }
       } finally {
         metaData.removeProvider(provider);

@@ -342,13 +342,21 @@ class VolumeViewport3D extends BaseViewport<
     for (const { displaySetId, options = {} } of entries) {
       const descriptor = overlayDescriptor(displaySetId, options);
       const renderMode = this.resolveRenderMode(displaySetId, descriptor);
-      const data = await this.dataProvider.load(displaySetId, {
-        ...(descriptor && { descriptor }),
-        renderMode,
-        volumeId: options.volumeId,
-      });
+      const data = await this.dataProvider
+        .load(displaySetId, {
+          ...(descriptor && { descriptor }),
+          renderMode,
+          volumeId: options.volumeId,
+        })
+        .catch((error) => {
+          // Nobody waits for the data of a call that a newer one or a destroy
+          // stopped, as when the study left the cache with its viewport.
+          if (!isStale()) {
+            throw error;
+          }
+        });
 
-      if (isStale()) {
+      if (!data || isStale()) {
         return;
       }
 

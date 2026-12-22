@@ -1008,9 +1008,15 @@ class PlanarViewport extends BaseViewport<
             entries[index].options ?? options,
             options.role
           ),
+        }).catch((error) => {
+          // Nobody waits for the data of a call that a newer one or a destroy
+          // stopped, as when the study left the cache with its viewport.
+          if (!isStale()) {
+            throw error;
+          }
         });
 
-        if (isStale()) {
+        if (!load || isStale()) {
           return;
         }
 

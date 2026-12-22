@@ -399,20 +399,33 @@ export function createAndCacheDerivedImages(
       'createAndCacheDerivedImages: parameter imageIds must be list of image Ids'
     );
   }
-  const derivedImageIds = [];
-  const images = referencedImageIds.map((referencedImageId, index) => {
-    const newOptions: DerivedImageOptions = {
-      imageId:
-        options?.getDerivedImageId?.(referencedImageId) ||
-        `derived:${uuidv4()}`,
-      ...options,
-    };
-    derivedImageIds.push(newOptions.imageId);
-    return createAndCacheDerivedImage(referencedImageId, {
-      ...newOptions,
-      instanceNumber: index + 1,
+  const images: IImage[] = [];
+
+  try {
+    referencedImageIds.forEach((referencedImageId, index) => {
+      const newOptions: DerivedImageOptions = {
+        imageId:
+          options?.getDerivedImageId?.(referencedImageId) ||
+          `derived:${uuidv4()}`,
+        ...options,
+      };
+      images.push(
+        createAndCacheDerivedImage(referencedImageId, {
+          ...newOptions,
+          instanceNumber: index + 1,
+        })
+      );
     });
-  });
+  } catch (error) {
+    // The cache does not evict a derived image, and the caller gets no ids, so
+    // take back the images of a call that failed, as in a full cache.
+    images
+      .filter(({ imageId }) => cache.getImageLoadObject(imageId))
+      .forEach(({ imageId }) =>
+        cache.removeImageLoadObject(imageId, { force: true })
+      );
+    throw error;
+  }
 
   return images;
 }

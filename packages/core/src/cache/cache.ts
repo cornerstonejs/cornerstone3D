@@ -38,8 +38,15 @@ class Cache {
   private readonly _volumeCache = new Map<string, ICachedVolume>();
   // used to store the reverse lookup from imageIds to volumeId
   private readonly _imageIdsToVolumeIdCache = new Map<string, string>();
-  // used to store the reverse lookup from referencedImageIds to imageIds
-  private readonly _referencedImageIdToImageIdCache = new Map<string, string>();
+  // used to store the reverse lookup from referencedImageIds to the ids of the
+  // cached images derived from them, the newest one last
+  private readonly _derivedImageIds = new Map<string, Set<string>>();
+  // the images that setImageSharedCacheKey gave to a volume
+  private readonly _claimedImageIds = new Map<string, Set<string>>();
+  // what else keeps images in the cache, see addImageRetainer
+  private readonly _imageRetainers = new Set<() => Iterable<string>>();
+  // the volumes that left the cache, or that it dropped before they were made
+  private readonly _removedVolumes = new WeakSet<object>();
   // Todo: contour for now, but will be used for surface, etc.
   private readonly _geometryCache = new Map<string, ICachedGeometry>();
 
@@ -101,7 +108,7 @@ class Cache {
    * Determines if the cache can accommodate the requested byte size.
    *
    * This method calculates the available space by considering both unallocated space
-   * and the potential space that can be freed by purging non-shared images.
+   * and the potential space that can be freed by evicting images (`isImageEvictable`).
    * It returns true if this available space exceeds the requested byteLength.
    *
    * @param byteLength - The number of bytes to be cached.
@@ -114,21 +121,96 @@ class Cache {
       return true;
     }
 
-    const purgableImageBytes = Array.from(this._imageCache.values()).reduce(
-      (total, image) => {
-        if (!image.sharedCacheKey) {
-          return total + image.sizeInBytes;
-        }
-        return total;
-      },
-      0
-    );
+    const retained = this._retainedImageIds();
+    let evictableBytes = 0;
 
-    const availableSpaceWithoutSharedCacheKey =
-      bytesAvailable + purgableImageBytes;
+    for (const entry of this._imageCache.values()) {
+      if (isEvictable(entry, retained)) {
+        evictableBytes += entry.sizeInBytes;
+      }
+    }
 
-    return availableSpaceWithoutSharedCacheKey >= byteLength;
+    return bytesAvailable + evictableBytes >= byteLength;
   };
+
+  /**
+   * Whether the cache may evict an image to make room. It keeps an image that a
+   * cached volume contains, a derived image that nobody released
+   * (`releaseImages`), and an image that a retainer names (`addImageRetainer`).
+   * An explicit `removeImageLoadObject` or `purgeCache` is not an eviction.
+   */
+  public isImageEvictable(imageId: string): boolean {
+    const entry = this._imageCache.get(imageId);
+
+    return !!entry && isEvictable(entry, this._retainedImageIds());
+  }
+
+  /**
+   * Lets the cache evict derived images again. The cache keeps a derived image
+   * because no loader can bring its voxels back, so the code that no longer
+   * needs one says so here, or removes it with `removeImageLoadObject`. The
+   * image stays cached until its space is needed, and while a cached volume or
+   * a retainer holds it.
+   *
+   * @param imageIds - the ids of the images; an id that is not cached is ignored
+   */
+  public releaseImages(imageIds: Iterable<string>): void {
+    for (const imageId of imageIds) {
+      const entry = this._imageCache.get(imageId);
+
+      if (entry) {
+        entry.pinned = false;
+      }
+    }
+  }
+
+  /**
+   * Registers an owner of images outside the cache, such as the segmentations.
+   * The cache asks it for its images when it needs room, and evicts none of
+   * them, so the owner reports no change of its list.
+   *
+   * @param getImageIds - gives the ids of the images that the owner needs now
+   * @returns a function that ends the registration
+   */
+  public addImageRetainer(getImageIds: () => Iterable<string>): () => void {
+    this._imageRetainers.add(getImageIds);
+
+    return () => {
+      this._imageRetainers.delete(getImageIds);
+    };
+  }
+
+  private _retainedImageIds(): Set<string> {
+    const retained = new Set<string>();
+
+    for (const getImageIds of this._imageRetainers) {
+      for (const imageId of getImageIds()) {
+        retained.add(imageId);
+      }
+    }
+
+    return retained;
+  }
+
+  /** The id of the volume that keeps an image, see `ICachedImage`. */
+  private _findSharedCacheKey(
+    imageId: string,
+    image?: IImage
+  ): string | undefined {
+    for (const { volumeId, volume } of this._volumeCache.values()) {
+      if (volume && containsImage(volume, imageId)) {
+        return volumeId;
+      }
+    }
+
+    for (const [volumeId, imageIds] of this._claimedImageIds) {
+      if (imageIds.has(imageId)) {
+        return volumeId;
+      }
+    }
+
+    return image?.sharedCacheKey;
+  }
 
   /**
    * Returns maximum CacheSize allowed
@@ -174,12 +256,7 @@ class Cache {
 
     const { imageLoadObject } = cachedImage;
 
-    // Remove from referencedImageId map if needed
-    if (cachedImage.image?.referencedImageId) {
-      this._referencedImageIdToImageIdCache.delete(
-        cachedImage.image.referencedImageId
-      );
-    }
+    this._forgetDerivedImage(imageId, cachedImage.image?.referencedImageId);
 
     // Cancel any in-progress loading
     if (imageLoadObject?.cancelFn) {
@@ -193,8 +270,22 @@ class Cache {
     this._imageCache.delete(imageId);
   };
 
+  /** Drops one image from the lookup of the images derived from a source. */
+  private _forgetDerivedImage(
+    imageId: string,
+    referencedImageId?: string
+  ): void {
+    const derived = this._derivedImageIds.get(referencedImageId);
+
+    if (derived?.delete(imageId) && !derived.size) {
+      this._derivedImageIds.delete(referencedImageId);
+    }
+  }
+
   /**
-   * Deletes the volumeId from the volume cache and removes shared cache keys for its images
+   * Deletes the volumeId from the volume cache. An image that another cached
+   * volume contains goes over to that volume, and the others lose their shared
+   * cache key. A removed volume starts no load any more (`isVolumeRemoved`).
    *
    * @param volumeId - volumeId
    *
@@ -216,6 +307,9 @@ class Cache {
       return;
     }
 
+    // First, so a listener of the cancellation cannot start the load again.
+    this._removedVolumes.add(volume);
+
     if (volume.cancelLoading) {
       volume.cancelLoading();
     }
@@ -229,16 +323,33 @@ class Cache {
       volumeLoadObject.cancelFn();
     }
 
-    // Remove shared cache keys for the volume's images, the reduced slices that
-    // are not in volume.imageIds included
-    for (const cachedImage of this._imageCache.values()) {
-      if (cachedImage.sharedCacheKey === volumeId) {
-        cachedImage.sharedCacheKey = undefined;
-      }
+    // A listener of the cancellation may have put another volume here.
+    if (this._volumeCache.get(volumeId) === cachedVolume) {
+      this._volumeCache.delete(volumeId);
+      this._claimedImageIds.delete(volumeId);
     }
 
-    this._volumeCache.delete(volumeId);
+    // The images of the volume, the reduced slices that are not in
+    // volume.imageIds included
+    for (const [imageId, cachedImage] of this._imageCache) {
+      if (cachedImage.sharedCacheKey === volumeId) {
+        cachedImage.sharedCacheKey = this._findSharedCacheKey(
+          imageId,
+          cachedImage.image
+        );
+      }
+    }
   };
+
+  /**
+   * Whether a volume left the cache, or was dropped before its loader had made
+   * it. Such a volume must not start a load: nothing can cancel that load, and
+   * nothing keeps its images. A volume that the cache never held gives false,
+   * and so does a volume that was put into the cache again.
+   */
+  public isVolumeRemoved(volume: IImageVolume): boolean {
+    return this._removedVolumes.has(volume);
+  }
 
   /**
    * Deletes all the images and volumes in the cache
@@ -287,7 +398,8 @@ class Cache {
 
   /**
    * Free space in least recently used order. If a volume supplies its image
-   * IDs, evict unrelated frames first. Pinned frames stay in the cache.
+   * IDs, evict unrelated frames first. An image that a volume, a retainer or
+   * nobody but the cache has stays (`isImageEvictable`).
    *
    * @returns Available bytes, or undefined if eviction could not make room.
    */
@@ -303,9 +415,14 @@ class Cache {
     }
 
     // A pending request has no bytes to reclaim. In particular, it may
-    // be the request for which we are currently making room.
+    // be the request for which we are currently making room. A partial image
+    // whose load ended counts no bytes either, but it keeps pixels alive, so
+    // it goes in its turn.
+    const retained = this._retainedImageIds();
     const candidates = Array.from(this._imageCache.values()).filter(
-      (entry) => !entry.sharedCacheKey && entry.sizeInBytes > 0
+      (entry) =>
+        isEvictable(entry, retained) &&
+        (entry.sizeInBytes > 0 || (entry.image && !entry.imageLoadObject))
     );
     // Prefer unrelated images, then use the least recently used order
     // within each group. Each candidate can be removed at most once.
@@ -327,7 +444,7 @@ class Cache {
       // A synchronous removal listener may have replaced or pinned a frame.
       if (
         this._imageCache.get(entry.imageId) !== entry ||
-        entry.sharedCacheKey
+        !isEvictable(entry, retained)
       ) {
         continue;
       }
@@ -360,6 +477,7 @@ class Cache {
 
     if (!image) {
       log.warn('Image is undefined');
+      this._dropFailedRequest(imageId, cachedImage);
       return;
     }
 
@@ -396,21 +514,22 @@ class Cache {
     this._imageGeneration++;
     cachedImage.sizeInBytes = image.sizeInBytes;
     this.incrementImageCacheSize(cachedImage.sizeInBytes);
+    // A volume that contains the image has set the key already.
+    cachedImage.sharedCacheKey ??= image.sharedCacheKey;
     const eventDetails: EventTypes.ImageCacheImageAddedEventDetail = {
       image: cachedImage,
     };
 
     // Add to referencedImageId map if it exists
     if (image.referencedImageId) {
-      this._referencedImageIdToImageIdCache.set(
-        image.referencedImageId,
-        imageId
-      );
+      const derived =
+        this._derivedImageIds.get(image.referencedImageId) ?? new Set();
+
+      derived.add(imageId);
+      this._derivedImageIds.set(image.referencedImageId, derived);
     }
 
     triggerEvent(eventTarget, Events.IMAGE_CACHE_IMAGE_ADDED, eventDetails);
-
-    cachedImage.sharedCacheKey = image.sharedCacheKey;
   }
 
   /**
@@ -426,6 +545,9 @@ class Cache {
    *
    * fires Events.IMAGE_CACHE_IMAGE_ADDED
    * fires Events.CACHE_SIZE_EXCEEDED if the cache size exceeds the maximum
+   *
+   * When the request fails, or its image does not fit, a partial image that an
+   * earlier stage left stays, and the next request can run.
    *
    * The returned promise rejects only for invalid arguments. Load errors reach
    * callers through imageLoadObject.promise, and caching errors are logged.
@@ -475,7 +597,7 @@ class Cache {
       ...alreadyCached,
       loaded: false,
       imageId,
-      sharedCacheKey: undefined,
+      sharedCacheKey: this._findSharedCacheKey(imageId),
       imageLoadObject,
       timeStamp: Date.now(),
       sizeInBytes: 0,
@@ -491,31 +613,39 @@ class Cache {
         } catch (error) {
           // Callers do not await this promise, so log instead of re-throwing.
           log.warn(`Error in _putImageCommon for image ${imageId}:`, error);
-          this._removeImageEntryIfCurrent(imageId, cachedImage);
+          this._dropFailedRequest(imageId, cachedImage);
         }
       })
       .catch((error) => {
         // Callers already get load errors from imageLoadObject.promise.
         log.debug(`Error caching image ${imageId}:`, error);
-        this._removeImageEntryIfCurrent(imageId, cachedImage);
+        this._dropFailedRequest(imageId, cachedImage);
       });
   }
 
   /**
-   * Removes the entry for imageId only if it is still cachedImage. A
-   * CACHE_SIZE_EXCEEDED listener or a newer load may have replaced it.
+   * Drops a request that gave no image, only if the entry for imageId is still
+   * cachedImage. A CACHE_SIZE_EXCEEDED listener or a newer load may have
+   * replaced it. The partial image of an earlier stage stays in the entry.
    */
-  private _removeImageEntryIfCurrent(
-    imageId: string,
-    cachedImage: ICachedImage
-  ): void {
-    if (this._imageCache.get(imageId) === cachedImage) {
+  private _dropFailedRequest(imageId: string, cachedImage: ICachedImage): void {
+    if (this._imageCache.get(imageId) !== cachedImage) {
+      return;
+    }
+
+    if (cachedImage.image) {
+      cachedImage.imageLoadObject = null;
+    } else {
       this._imageCache.delete(imageId);
     }
   }
 
   /**
-   * Puts a new image directly into the cache (synchronous version)
+   * Puts a new image directly into the cache (synchronous version).
+   *
+   * The cache keeps a derived image (one with a `referencedImageId`) until
+   * `releaseImages` or `removeImageLoadObject`, because no loader can bring its
+   * voxels back.
    *
    * @param imageId - ImageId for the image
    * @param image - The loaded image
@@ -532,7 +662,8 @@ class Cache {
     const cachedImage: ICachedImage = {
       loaded: false,
       imageId,
-      sharedCacheKey: undefined,
+      sharedCacheKey: this._findSharedCacheKey(imageId),
+      pinned: !!image?.referencedImageId,
       imageLoadObject: {
         promise: Promise.resolve(image),
       },
@@ -545,7 +676,7 @@ class Cache {
     try {
       this._putImageCommon(imageId, image, cachedImage);
     } catch (error) {
-      this._removeImageEntryIfCurrent(imageId, cachedImage);
+      this._dropFailedRequest(imageId, cachedImage);
       throw error;
     }
   }
@@ -655,7 +786,8 @@ class Cache {
   /**
    * Gives a cached image to the volume that now uses it, so the image stays out
    * of the eviction until that volume leaves the cache. The newest volume takes
-   * over the key, as `_putVolumeCommon` does for the frames of a volume.
+   * over the key, as `_putVolumeCommon` does for the frames of a volume, and
+   * gives it back to a remaining one when it leaves.
    *
    * @param imageId - the image id of the cached image
    * @param sharedCacheKey - the id of the volume that uses the image
@@ -664,6 +796,10 @@ class Cache {
     const cachedImage = this._imageCache.get(imageId);
 
     if (cachedImage) {
+      const claimed = this._claimedImageIds.get(sharedCacheKey) ?? new Set();
+
+      claimed.add(imageId);
+      this._claimedImageIds.set(sharedCacheKey, claimed);
       cachedImage.sharedCacheKey = sharedCacheKey;
     }
   }
@@ -684,11 +820,15 @@ class Cache {
       log.warn(
         'The volume was purged from the cache before it completed loading.'
       );
+      if (volume && this._volumeCache.get(volumeId)?.volume !== volume) {
+        this._removedVolumes.add(volume);
+      }
       return;
     }
 
     cachedVolume.loaded = true;
     cachedVolume.volume = volume;
+    this._removedVolumes.delete(volume);
 
     // If the volume has image IDs, we need to make sure that they are not getting
     // deleted automatically.  Mark the imageIds somehow so that they are discernable from the others.
@@ -1109,17 +1249,18 @@ class Cache {
   };
 
   /**
-   * Find the image that has the referenced ImageId
+   * Finds the newest cached image that was derived from an image
+   *
+   * @param referencedImageId - the id of the image that it was derived from
    */
   public getImageByReferencedImageId = (
     referencedImageId: string
   ): IImage | undefined => {
-    const imageId =
-      this._referencedImageIdToImageIdCache.get(referencedImageId);
-    if (imageId) {
-      return this._imageCache.get(imageId)?.image;
-    }
-    return undefined;
+    const newest = Array.from(
+      this._derivedImageIds.get(referencedImageId) ?? []
+    ).pop();
+
+    return newest ? this._imageCache.get(newest)?.image : undefined;
   };
 
   /**
@@ -1190,6 +1331,7 @@ class Cache {
         this._imageCache.set(imageId, {
           image: partialImage,
           imageId,
+          sharedCacheKey: this._findSharedCacheKey(imageId, partialImage),
           loaded: false,
           timeStamp: Date.now(),
           sizeInBytes: 0,
@@ -1270,8 +1412,8 @@ class Cache {
 
     if (!cachedVolume) {
       return allowPartialMatch
-        ? [...this._volumeCache.values()].find((cv) =>
-            cv.volumeId.includes(volumeId)
+        ? [...this._volumeCache.values()].find(
+            (cv) => cv.volume && cv.volumeId.includes(volumeId)
           )?.volume
         : undefined;
     }
@@ -1282,13 +1424,15 @@ class Cache {
   };
 
   /**
-   * Retrieves an array of image volumes from the cache.
+   * Retrieves an array of image volumes from the cache. A volume that its
+   * loader still makes is not in it.
    * @returns An array of image volumes.
    */
   public getVolumes = (): IImageVolume[] => {
-    const cachedVolumes = Array.from(this._volumeCache.values());
-
-    return cachedVolumes.map((cachedVolume) => cachedVolume.volume);
+    return Array.from(
+      this._volumeCache.values(),
+      (cachedVolume) => cachedVolume.volume
+    ).filter(Boolean);
   };
 
   /**
@@ -1409,6 +1553,18 @@ class Cache {
 
     return cachedGeometry.geometryLoadObject;
   };
+}
+
+/** Whether nothing holds an image, see `Cache.isImageEvictable`. */
+function isEvictable(entry: ICachedImage, retained: Set<string>): boolean {
+  return !entry.sharedCacheKey && !entry.pinned && !retained.has(entry.imageId);
+}
+
+/** Whether a volume reads its voxels from the cached image of an id. */
+function containsImage(volume: IImageVolume, imageId: string): boolean {
+  return volume.getImageIdIndex
+    ? volume.getImageIdIndex(imageId) >= 0
+    : !!volume.imageIds?.includes(imageId);
 }
 
 /**

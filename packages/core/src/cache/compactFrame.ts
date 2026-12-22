@@ -60,7 +60,7 @@ export function widenFrame(
     if (
       cache.getBytesAvailable() < extraBytes &&
       cache.isCacheable(
-        extraBytes + (entry.sharedCacheKey ? 0 : entry.sizeInBytes)
+        extraBytes + (cache.isImageEvictable(imageId) ? entry.sizeInBytes : 0)
       )
     ) {
       cache.decacheIfNecessaryUntilBytesAvailable(extraBytes, [imageId]);

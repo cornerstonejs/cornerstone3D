@@ -8,6 +8,7 @@ import type VoxelManagerEnum from '../enums/VoxelManagerEnum';
 import eventTarget from '../eventTarget';
 import triggerEvent from '../utilities/triggerEvent';
 import { deepClone } from '../utilities/deepClone';
+import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 
 import uuidv4 from '../utilities/uuidv4';
 import VoxelManager from '../utilities/VoxelManager';
@@ -100,7 +101,7 @@ function loadVolumeFromVolumeLoader(
     );
   }
 
-  const volumeLoadObject = loader(volumeId, options);
+  const volumeLoadObject = withCancel(volumeId, loader(volumeId, options));
 
   // Broadcast a volume loaded event once the image is loaded
   volumeLoadObject.promise.then(
@@ -118,6 +119,41 @@ function loadVolumeFromVolumeLoader(
   );
 
   return volumeLoadObject;
+}
+
+/**
+ * Lets the cache end the request of a volume that it drops while the loader
+ * still makes it (`cancelFn`). The request rejects at once with an `AbortError`,
+ * so nobody gets a volume that the cache does not know, and the images that the
+ * loader queued to read their headers do not load.
+ */
+function withCancel(
+  volumeId: string,
+  volumeLoadObject: IVolumeLoadObject
+): IVolumeLoadObject {
+  let reject: (error: Error) => void;
+  const promise = new Promise<IImageVolume>((resolve, onError) => {
+    reject = onError;
+    volumeLoadObject.promise.then(resolve, onError);
+  });
+
+  return {
+    ...volumeLoadObject,
+    promise,
+    cancelFn: () => {
+      volumeLoadObject.cancelFn?.();
+      imageLoadPoolManager.filterRequests(
+        ({ additionalDetails }) => additionalDetails?.volumeId !== volumeId
+      );
+      // Does nothing once the volume is there.
+      reject(
+        Object.assign(
+          new Error(`Volume ${volumeId} left the cache before it was created`),
+          { name: 'AbortError' }
+        )
+      );
+    },
+  };
 }
 
 /**
@@ -153,6 +189,9 @@ export function loadVolume(
 /**
  * Loads an image given an volumeId and optional priority and returns a promise which will resolve to
  * the loaded image object or fail if an error occurred. The image is stored in the cache.
+ *
+ * The promise rejects with an `AbortError` when the volume is removed from the
+ * cache, for example by `cache.purgeCache()`, before its loader has made it.
  *
  * @param volumeId - A Cornerstone Image Object's volumeId
  * @param options - Options to be passed to the Volume Loader
@@ -234,22 +273,27 @@ export function createAndCacheDerivedVolume(
 
   const derivedVolumeImageIds = derivedImages.map((image) => image.imageId);
 
-  const derivedVolume = new ImageVolume({
-    volumeId,
-    dataType,
-    metadata: deepClone(metadata),
-    dimensions: [dimensions[0], dimensions[1], dimensions[2]],
-    spacing,
-    origin,
-    direction,
-    referencedVolumeId,
-    imageIds: derivedVolumeImageIds,
-    referencedImageIds,
-  }) as IImageVolume;
+  try {
+    const derivedVolume = new ImageVolume({
+      volumeId,
+      dataType,
+      metadata: deepClone(metadata),
+      dimensions: [dimensions[0], dimensions[1], dimensions[2]],
+      spacing,
+      origin,
+      direction,
+      referencedVolumeId,
+      imageIds: derivedVolumeImageIds,
+      referencedImageIds,
+    }) as IImageVolume;
 
-  cache.putVolumeSync(volumeId, derivedVolume);
+    cache.putVolumeSync(volumeId, derivedVolume);
 
-  return derivedVolume;
+    return derivedVolume;
+  } finally {
+    // The images live as long as the volume, which keeps them from here on.
+    cache.releaseImages(derivedVolumeImageIds);
+  }
 }
 
 export async function createAndCacheVolumeFromImages(
@@ -415,6 +459,11 @@ export function createLocalVolume(
       referencedImageId: referencedImageIds?.[i],
       targetBuffer: { type: dataType },
     });
+
+    if (!preventCache) {
+      // The slices live as long as the volume, which keeps them.
+      cache.releaseImages([imageId]);
+    }
 
     derivedImages.push(derivedImage);
   }

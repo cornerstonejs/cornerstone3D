@@ -721,19 +721,45 @@ export class ImageVolume {
   }
 
   /**
-   * destroy the volume and make it unusable
+   * Destroys the volume and makes it unusable. The images of the volume belong
+   * to the cache, where a stack or another volume may use them, so they keep
+   * their voxels. The textures go too, unless another volume has taken over the
+   * id of this one.
    */
   destroy(): void {
-    this.imageData.delete();
+    this.imageData?.delete();
     this.imageData = null;
-    this.voxelManager.clear();
+    this.releaseVoxels();
     // The alternate representations hold their own voxels, and nothing else
     // refers to them, so the discard of the composite releases that memory.
     this.resetCompositeVoxelManager();
 
-    // Every texture set of this volume, and not one texture. The eviction
-    // releases the graphics resources of each member.
-    volumeTextureStore.evictVolume(this.volumeId);
+    // The store knows the sets by volume id only.
+    const cachedVolume = cache.getVolume(this.volumeId);
+
+    if (!cachedVolume || cachedVolume === (this as unknown)) {
+      // Every texture set of this volume, and not one texture. The eviction
+      // releases the graphics resources of each member.
+      volumeTextureStore.evictVolume(this.volumeId);
+    }
+  }
+
+  /**
+   * Lets go of the voxels. A voxel manager that resolves its slices from the
+   * images of the cache (it has `invalidateSlice`) forgets those images. Any
+   * other one holds the voxels of this volume itself, and clears them.
+   */
+  private releaseVoxels(): void {
+    const { voxelManager } = this;
+
+    if (!voxelManager.invalidateSlice) {
+      voxelManager.clear();
+      return;
+    }
+
+    for (let slice = 0; slice < this.dimensions[2]; slice++) {
+      voxelManager.invalidateSlice(slice);
+    }
   }
 
   public invalidate() {
