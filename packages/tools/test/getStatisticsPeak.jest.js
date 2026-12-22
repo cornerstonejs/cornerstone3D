@@ -69,16 +69,21 @@ describe('the SUV peak near the border of a volume', () => {
     expect(workerTasks()).toEqual(['calculateSegmentsStatisticsVolume']);
   });
 
-  it('reads no voxel of the opposite side of the image', async () => {
-    const positions = [0, 3, 6, 9, 12];
-    const value = (_k, i) => (i < 3 ? 10 : 0);
-    const ids = await createSeries('pet', positions, {
+  // Beyond a column lies the next row in memory, and beyond a row the next
+  // slice. The three lines at the border are hot, the opposite side is cold.
+  it.each([
+    ['left', [0, 4], (i) => i < 3],
+    ['right', [7, 4], (i) => i > 4],
+    ['top', [4, 0], (_i, j) => j < 3],
+    ['bottom', [4, 7], (_i, j) => j > 4],
+  ])('reads nothing beyond the %s border', async (_name, [i, j], isHot) => {
+    const ids = await createSeries('pet', [0, 3, 6, 9, 12], {
       ...PET,
       spacing: [4, 4],
       size: 8,
-      value,
+      value: (_k, x, y) => (isHot(x, y) ? 10 : 0),
     });
-    createMask('seg', ids, at(0, 4, 2));
+    createMask('seg', ids, at(i, j, 2));
     expect(await peakOf()).toBeCloseTo(10, 6);
   });
 
