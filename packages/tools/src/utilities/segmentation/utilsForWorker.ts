@@ -137,6 +137,20 @@ export const prepareImageInfo = (imageVoxelManager, imageData) => {
 };
 
 /**
+ * Gets the thickness of the slice of one image of a stack, as for a volume of
+ * that single image: the slice thickness, else the spacing between slices,
+ * else the pixel spacing, else 1 mm.
+ * @param imageId - The image ID
+ * @returns The slice thickness in mm
+ */
+const getSliceThickness = (imageId: string): number => {
+  if (!metaData.get('imagePlaneModule', imageId)) {
+    return 1;
+  }
+  return utilities.calculateSpacingBetweenImageIds([imageId]);
+};
+
+/**
  * Prepare stack data for worker tasks
  * @param segImageIds - The segmentation image IDs
  * @returns The segmentation and image info arrays
@@ -152,16 +166,23 @@ export const prepareStackDataForWorker = (segImageIds) => {
     const { origin, direction, spacing, dimensions } =
       utilities.getImageDataMetadata(segImage);
 
+    const refImageId = segImage.referencedImageId;
+
     segmentationInfo.push({
       scalarData: segPixelData,
       dimensions,
-      spacing,
+      // getImageDataMetadata gives a stack image a z spacing of EPSILON,
+      // which would make the segment volume a thousandth of its size
+      spacing: [
+        spacing[0],
+        spacing[1],
+        getSliceThickness(refImageId ?? segImageId),
+      ],
       origin,
       direction,
     });
 
     // Add image info if referenced image exists
-    const refImageId = segImage.referencedImageId;
     if (refImageId) {
       const refImage = cache.getImage(refImageId);
 
