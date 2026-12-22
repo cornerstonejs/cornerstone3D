@@ -1,9 +1,18 @@
 import type { Types } from '@cornerstonejs/core';
 import { cache, Enums } from '@cornerstonejs/core';
-import * as NIFTICONSTANTS from './niftiConstants';
+import { getArrayConstructor } from './dataTypeCodeHelper';
+import type { ScaledArrayType } from './scaledArrayType';
+import {
+  SCALED_ARRAYS,
+  describeArrayType,
+  getRescale,
+  getScaledArrayType,
+} from './scaledArrayType';
+
 /**
- * Given a pixel array, rescale the pixel values using the rescale slope and
- * intercept
+ * Reads the voxels of a NIfTI file and scales them with its slope and
+ * intercept. `getScaledArrayType` chooses the type of the array, so that no
+ * scaled value wraps, loses its fraction or is rounded to another stored value.
  *
  * Todo: add the scaling of PT and SUV
  * @param niftiHeader- The header of nifti file
@@ -17,152 +26,69 @@ export default function modalityScaleNifti(
   scalarData: Types.PixelDataTypedArray;
   pixelRepresentation: number;
 } {
-  const { datatypeCode, scl_slope, scl_inter } = niftiHeader;
+  const { slope, inter } = getRescale(niftiHeader);
+  const storedValues = readStoredValues(niftiHeader, niftiImageBuffer);
+  const arrayType = getScaledArrayType(niftiHeader, storedValues);
+  const scalarData = allocateScalarData(arrayType, storedValues.length);
 
-  let slope = scl_slope;
-  let inter = scl_inter;
-  if (!scl_slope || scl_slope === 0 || Number.isNaN(scl_slope)) {
-    slope = 1;
-  }
-  if (!scl_inter || Number.isNaN(scl_inter)) {
-    inter = 0;
-  }
-  const hasNegativeRescale = inter < 0 || slope < 0;
-  const hasFloatRescale = inter % 1 !== 0 || slope % 1 !== 0;
-  let niiBuffer;
-  let scalarData;
-  let pixelRepresentation = 1;
-  switch (datatypeCode) {
-    case NIFTICONSTANTS.NIFTI_TYPE_UINT8:
-      niiBuffer = new Uint8Array(niftiImageBuffer);
-      if (hasFloatRescale) {
-        scalarData = allocateScalarData('Float32Array', niiBuffer);
-      } else if (hasNegativeRescale) {
-        scalarData = allocateScalarData('Int16Array', niiBuffer);
-      } else {
-        pixelRepresentation = 0;
-        scalarData = allocateScalarData('Uint8Array', niiBuffer);
-      }
-      break;
-    case NIFTICONSTANTS.NIFTI_TYPE_INT16:
-      niiBuffer = new Int16Array(niftiImageBuffer);
-      if (hasFloatRescale) {
-        scalarData = allocateScalarData('Float32Array', niiBuffer);
-      } else {
-        scalarData = allocateScalarData('Int16Array', niiBuffer);
-      }
-      break;
-    case NIFTICONSTANTS.NIFTI_TYPE_INT32:
-      niiBuffer = new Int32Array(niftiImageBuffer);
-      scalarData = allocateScalarData('Float32Array', niiBuffer);
-      break;
-    case NIFTICONSTANTS.NIFTI_TYPE_FLOAT32: {
-      niiBuffer = new Float32Array(niftiImageBuffer);
-      scalarData = allocateScalarData('Float32Array', niiBuffer);
-      break;
-    }
-    case NIFTICONSTANTS.NIFTI_TYPE_INT8:
-      niiBuffer = new Int8Array(niftiImageBuffer);
-      if (hasFloatRescale) {
-        scalarData = allocateScalarData('Float32Array', niiBuffer);
-      } else {
-        scalarData = allocateScalarData('Int8Array', niiBuffer);
-      }
-      break;
-    case NIFTICONSTANTS.NIFTI_TYPE_UINT16:
-      niiBuffer = new Uint16Array(niftiImageBuffer);
-      if (hasFloatRescale || hasNegativeRescale) {
-        scalarData = allocateScalarData('Float32Array', niiBuffer);
-      } else {
-        pixelRepresentation = 0;
-        scalarData = allocateScalarData('Uint16Array', niiBuffer);
-      }
-      break;
-    case NIFTICONSTANTS.NIFTI_TYPE_UINT32:
-      niiBuffer = new Uint32Array(niftiImageBuffer);
-      scalarData = allocateScalarData('Float32Array', niiBuffer);
-      break;
-    case NIFTICONSTANTS.NIFTI_TYPE_FLOAT64:
-      niiBuffer = new Float64Array(niftiImageBuffer);
-      scalarData = allocateScalarData('Float64Array', niiBuffer);
-      break;
-    default:
-      throw new Error(
-        `NIFTI datatypeCode ${datatypeCode} is not yet supported`
-      );
-  }
-  const nVox = scalarData.length;
-  if (slope !== 1 && inter !== 0) {
-    for (let i = 0; i < nVox; i++) {
-      scalarData[i] = intensityRaw2Scaled(scalarData[i], slope, inter);
+  if (slope === 1 && inter === 0) {
+    scalarData.set(storedValues);
+  } else {
+    for (let i = 0; i < storedValues.length; i++) {
+      scalarData[i] = storedValues[i] * slope + inter;
     }
   }
-  niftiHeader.numBitsPerVoxel = (scalarData.byteLength / scalarData.length) * 8;
+
+  const { bitsAllocated, pixelRepresentation } = describeArrayType(arrayType);
+  niftiHeader.numBitsPerVoxel = bitsAllocated;
+
   return {
     scalarData,
     pixelRepresentation,
   };
 }
 
-function intensityRaw2Scaled(
-  raw: number,
-  scl_slope: number,
-  scl_inter: number
-): number {
-  return raw * scl_slope + scl_inter;
-}
+/**
+ * The voxels as the file stores them. A typed array reads the byte order of
+ * the device, which is little-endian wherever a browser runs, so the bytes of
+ * a big-endian file are swapped first.
+ */
+function readStoredValues(
+  { datatypeCode, littleEndian },
+  niftiImageBuffer: ArrayBuffer
+): Types.PixelDataTypedArray {
+  const StoredArray = getArrayConstructor(datatypeCode);
+  const size = StoredArray.BYTES_PER_ELEMENT;
 
-function checkCacheAvailable(bitsAllocated: number, length: number): number {
-  const sizeInBytes: number = (bitsAllocated / 8) * length;
-  const isCacheable = cache.isCacheable(sizeInBytes);
-  if (!isCacheable) {
-    throw new Error(Enums.Events.CACHE_SIZE_EXCEEDED);
+  if (littleEndian !== false || size === 1) {
+    return new StoredArray(niftiImageBuffer);
   }
-  cache.decacheIfNecessaryUntilBytesAvailable(sizeInBytes);
-  return sizeInBytes;
+
+  const bytes = new Uint8Array(niftiImageBuffer.slice(0));
+
+  for (let start = 0; start < bytes.length; start += size) {
+    for (let i = start, j = start + size - 1; i < j; i++, j--) {
+      const byte = bytes[i];
+      bytes[i] = bytes[j];
+      bytes[j] = byte;
+    }
+  }
+
+  return new StoredArray(bytes.buffer);
 }
 
 function allocateScalarData(
-  types: Types.PixelDataTypedArrayString,
-  niiBuffer: Types.PixelDataTypedArray
+  arrayType: ScaledArrayType,
+  length: number
 ): Types.PixelDataTypedArray {
-  let bitsAllocated;
-  let scalarData;
-  const nVox = niiBuffer.length;
-  switch (types) {
-    case 'Float32Array':
-      bitsAllocated = 32;
-      checkCacheAvailable(bitsAllocated, nVox);
-      scalarData = new Float32Array(nVox);
-      break;
-    case 'Int16Array':
-      bitsAllocated = 16;
-      checkCacheAvailable(bitsAllocated, nVox);
-      scalarData = new Int16Array(nVox);
-      break;
-    case 'Int8Array':
-      bitsAllocated = 8;
-      checkCacheAvailable(bitsAllocated, nVox);
-      scalarData = new Int16Array(nVox);
-      break;
-    case 'Uint16Array':
-      bitsAllocated = 16;
-      checkCacheAvailable(bitsAllocated, nVox);
-      scalarData = new Uint16Array(nVox);
-      break;
-    case 'Uint8Array':
-      bitsAllocated = 8;
-      checkCacheAvailable(bitsAllocated, nVox);
-      scalarData = new Uint8Array(nVox);
-      break;
-    case 'Float64Array':
-      bitsAllocated = 64;
-      checkCacheAvailable(bitsAllocated, nVox);
-      scalarData = new Float64Array(nVox);
-      break;
-    default:
-      throw new Error(`TypedArray ${types} is not yet supported`);
+  const ScaledArray = SCALED_ARRAYS[arrayType];
+  const sizeInBytes = length * ScaledArray.BYTES_PER_ELEMENT;
+
+  if (!cache.isCacheable(sizeInBytes)) {
+    throw new Error(Enums.Events.CACHE_SIZE_EXCEEDED);
   }
-  scalarData.set(niiBuffer);
-  return scalarData;
+
+  cache.decacheIfNecessaryUntilBytesAvailable(sizeInBytes);
+
+  return new ScaledArray(length);
 }

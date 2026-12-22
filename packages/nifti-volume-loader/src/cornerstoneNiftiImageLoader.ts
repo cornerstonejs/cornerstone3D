@@ -15,24 +15,19 @@ import {
 import * as NiftiReader from 'nifti-reader-js';
 import { Events } from './enums';
 import { modalityScaleNifti } from './helpers';
+import { readNiftiHeader } from './helpers/readNiftiHeader';
+import type { ScaledArrayType } from './helpers/scaledArrayType';
+import { describeArrayType } from './helpers/scaledArrayType';
 import { getOptions } from './internal';
 
 const cs3dLogger = utilities.logger.niftiVolumeLoaderLog.getLogger(
   'cornerstoneNiftiImageLoader'
 );
 
-type NiftiDataFetchState =
-  | {
-      status: 'fetching';
-    }
-  | {
-      status: 'fetched';
-      scalarData: Types.PixelDataTypedArray;
-    };
+/** The scaled voxels of each file that images of the cache came from. */
+const scalarDataByUrl = new Map<string, Promise<Types.PixelDataTypedArray>>();
 
-const dataFetchStateMap: Map<string, NiftiDataFetchState> = new Map();
-
-function fetchArrayBuffer({
+async function fetchArrayBuffer({
   url,
   signal,
   onload,
@@ -41,30 +36,26 @@ function fetchArrayBuffer({
   signal?: AbortSignal;
   onload?: () => void;
 }): Promise<ArrayBuffer> {
-  return new Promise(async (resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('GET', url, true);
+  const xhr = new XMLHttpRequest();
+  xhr.open('GET', url, true);
 
-    const defaultHeaders = {} as Record<string, string>;
-    const options = getOptions();
+  const defaultHeaders = {} as Record<string, string>;
+  const options = getOptions();
 
-    const beforeSendHeaders = await options.beforeSend(
-      xhr,
-      defaultHeaders,
-      url
-    );
+  const beforeSendHeaders = await options.beforeSend(xhr, defaultHeaders, url);
 
-    const headers = Object.assign({}, defaultHeaders, beforeSendHeaders);
+  const headers = Object.assign({}, defaultHeaders, beforeSendHeaders);
 
-    xhr.responseType = 'arraybuffer';
+  xhr.responseType = 'arraybuffer';
 
-    Object.keys(headers).forEach(function (key) {
-      if (headers[key] === null) {
-        return;
-      }
-      xhr.setRequestHeader(key, headers[key]);
-    });
+  Object.keys(headers).forEach(function (key) {
+    if (headers[key] === null) {
+      return;
+    }
+    xhr.setRequestHeader(key, headers[key]);
+  });
 
+  return new Promise((resolve, reject) => {
     const onLoadHandler = function (e) {
       if (onload && typeof onload === 'function') {
         onload();
@@ -73,6 +64,12 @@ function fetchArrayBuffer({
       // Remove event listener for 'abort'
       if (signal) {
         signal.removeEventListener('abort', onAbortHandler);
+      }
+
+      // A URL that is not HTTP, such as a blob, has the status 0.
+      if (xhr.status >= 400) {
+        reject(new Error(`HTTP error! status: ${xhr.status} (${url})`));
+        return;
       }
 
       resolve(xhr.response);
@@ -88,6 +85,9 @@ function fetchArrayBuffer({
     };
 
     xhr.addEventListener('load', onLoadHandler);
+    xhr.addEventListener('error', () =>
+      reject(new Error(`The request of ${url} failed`))
+    );
 
     const onProgress = (loaded, total) => {
       const data = { url, loaded, total };
@@ -125,108 +125,63 @@ export default function cornerstoneNiftiImageLoader(
     imageId
   ) as Types.ImagePlaneModule;
 
-  const promise = new Promise<Types.IImage>((resolve, reject) => {
-    if (!dataFetchStateMap.get(url)) {
-      dataFetchStateMap.set(url, { status: 'fetching' });
-      fetchAndProcessNiftiData(
+  const promise = getScalarData(url).then(
+    (scalarData) =>
+      createImage(
         imageId,
-        url,
         sliceIndex,
         imagePixelModule,
-        imagePlaneModule
-      )
-        .then(resolve)
-        .catch(reject);
-    } else {
-      waitForNiftiData(
-        imageId,
-        url,
-        sliceIndex,
-        imagePixelModule,
-        imagePlaneModule
-      )
-        .then(resolve)
-        .catch(reject);
-    }
-  });
+        imagePlaneModule,
+        scalarData
+      ) as unknown as Types.IImage
+  );
 
   return {
-    promise: promise as Promise<Types.IImage>,
+    promise,
     cancelFn: undefined, // TODO: add proper cancel function
     decache: () => {
-      dataFetchStateMap.delete(url);
+      scalarDataByUrl.delete(url);
     },
   };
 }
 
-async function fetchAndProcessNiftiData(
-  imageId: string,
-  url: string,
-  sliceIndex: number,
-  imagePixelModule: Types.ImagePixelModule,
-  imagePlaneModule: Types.ImagePlaneModule
-): Promise<Types.IImage> {
+/** The voxels of a file, which its first slice loads for all of them. */
+function getScalarData(url: string): Promise<Types.PixelDataTypedArray> {
+  let scalarData = scalarDataByUrl.get(url);
+
+  if (!scalarData) {
+    scalarData = fetchScalarData(url);
+    scalarDataByUrl.set(url, scalarData);
+    // Every slice that waits gets the error, and the next request tries again.
+    scalarData.catch(() => {
+      if (scalarDataByUrl.get(url) === scalarData) {
+        scalarDataByUrl.delete(url);
+      }
+    });
+  }
+
+  return scalarData;
+}
+
+async function fetchScalarData(
+  url: string
+): Promise<Types.PixelDataTypedArray> {
   let niftiBuffer = await fetchArrayBuffer({ url });
-  let niftiHeader = null;
-  let niftiImage = null;
 
   if (NiftiReader.isCompressed(niftiBuffer)) {
     niftiBuffer = NiftiReader.decompress(niftiBuffer);
   }
 
-  if (NiftiReader.isNIFTI(niftiBuffer)) {
-    niftiHeader = NiftiReader.readHeader(niftiBuffer);
-    niftiImage = NiftiReader.readImage(niftiHeader, niftiBuffer);
-  } else {
+  if (!NiftiReader.isNIFTI(niftiBuffer)) {
     const errorMessage = 'The provided buffer is not a valid NIFTI file.';
     cs3dLogger.warn(errorMessage);
     throw new Error(errorMessage);
   }
 
-  const { scalarData } = modalityScaleNifti(niftiHeader, niftiImage);
-  dataFetchStateMap.set(url, { status: 'fetched', scalarData });
+  const niftiHeader = readNiftiHeader(niftiBuffer);
+  const niftiImage = NiftiReader.readImage(niftiHeader, niftiBuffer);
 
-  return createImage(
-    imageId,
-    sliceIndex,
-    imagePixelModule,
-    imagePlaneModule,
-    scalarData
-  ) as unknown as Types.IImage;
-}
-
-function waitForNiftiData(
-  imageId,
-  url: string,
-  sliceIndex: number,
-  imagePixelModule: Types.ImagePixelModule,
-  imagePlaneModule: Types.ImagePlaneModule
-): Promise<Types.IImage> {
-  return new Promise((resolve, reject) => {
-    const intervalId = setInterval(() => {
-      const dataFetchState = dataFetchStateMap.get(url);
-
-      if (!dataFetchState) {
-        clearInterval(intervalId);
-        reject(
-          `dataFetchState for ${url} is not found. The cache was purged before it completed loading.`
-        );
-      }
-
-      if (dataFetchState?.status === 'fetched') {
-        clearInterval(intervalId);
-        resolve(
-          createImage(
-            imageId,
-            sliceIndex,
-            imagePixelModule,
-            imagePlaneModule,
-            dataFetchState.scalarData
-          ) as unknown as Types.IImage
-        );
-      }
-    }, 10);
-  });
+  return modalityScaleNifti(niftiHeader, niftiImage).scalarData;
 }
 
 function createImage(
@@ -253,22 +208,19 @@ function createImage(
     scalarData: pixelData,
   });
 
-  let minPixelValue = pixelData[0];
-  let maxPixelValue = pixelData[0];
-  for (let i = 1; i < pixelData.length; i++) {
-    const pixelValue = pixelData[i];
-    if (pixelValue < minPixelValue) {
-      minPixelValue = pixelValue;
-    }
-    if (pixelValue > maxPixelValue) {
-      maxPixelValue = pixelValue;
-    }
-  }
+  const { minPixelValue, maxPixelValue } = getPixelRange(pixelData);
+  const dataType = niftiScalarData.constructor.name as ScaledArrayType;
+
+  // The header alone could only tell a type that is wide enough. Describe the
+  // voxels as they are, for a volume that is made from now on.
+  utilities.genericMetadataProvider.add(imageId, {
+    type: Enums.MetadataModules.IMAGE_PIXEL,
+    metadata: { ...imagePixelModule, ...describeArrayType(dataType) },
+  });
 
   return {
     imageId,
-    dataType: niftiScalarData.constructor
-      .name as Types.PixelDataTypedArrayString,
+    dataType,
     columnPixelSpacing: imagePlaneModule.columnPixelSpacing,
     columns: imagePlaneModule.columns,
     height: imagePlaneModule.rows,
@@ -279,9 +231,34 @@ function createImage(
     width: imagePlaneModule.columns,
     getPixelData: () => voxelManager.getScalarData(),
     getCanvas: undefined,
-    numberOfComponents: undefined,
+    numberOfComponents: 1,
     voxelManager,
     minPixelValue,
     maxPixelValue,
   };
+}
+
+/**
+ * The lowest and the highest value of an image. The background of a map is
+ * often NaN, which is no value that a window can start or end at.
+ */
+function getPixelRange(pixelData: Types.PixelDataTypedArray): {
+  minPixelValue: number;
+  maxPixelValue: number;
+} {
+  let minPixelValue = Infinity;
+  let maxPixelValue = -Infinity;
+
+  for (let i = 0; i < pixelData.length; i++) {
+    const value = pixelData[i];
+
+    if (Number.isFinite(value)) {
+      minPixelValue = Math.min(minPixelValue, value);
+      maxPixelValue = Math.max(maxPixelValue, value);
+    }
+  }
+
+  return minPixelValue <= maxPixelValue
+    ? { minPixelValue, maxPixelValue }
+    : { minPixelValue: 0, maxPixelValue: 0 };
 }
