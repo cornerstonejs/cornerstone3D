@@ -650,13 +650,26 @@ describe('projectTo2D', () => {
     ]);
   });
 
-  it('throws when no shared dimension can be found (oblique plane)', () => {
-    const oblique = [
-      [0, 0, 0],
-      [1, 1, 1],
-      [2, 0, 3],
-    ];
-    expect(() => projectTo2D(oblique)).toThrow();
+  it('drops the dimension closest to the normal of an oblique plane', () => {
+    // The plane z = x / 2 + y / 4, seen from above, and turned on its side.
+    const at = ([x, y]) => [x, y, x / 2 + y / 4];
+    const turn = ([x, y, z]) => [z, x, y];
+    const oblique = square.map(at);
+    expect(projectTo2D(oblique)).toEqual({
+      sharedDimensionIndex: 2,
+      projectedPolyline: square,
+    });
+    expect(projectTo2D(oblique.map(turn)).sharedDimensionIndex).toBe(0);
+    for (const [point, inside] of [
+      [[5, 5], true],
+      [[11, 5], false],
+      [[5, -1], false],
+    ]) {
+      expect(isPointInsidePolyline3D(at(point), oblique)).toBe(inside);
+      expect(isPointInsidePolyline3D(turn(at(point)), oblique.map(turn))).toBe(
+        inside
+      );
+    }
   });
 });
 

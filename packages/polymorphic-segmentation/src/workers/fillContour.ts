@@ -4,7 +4,11 @@ import transformWorldToIndex from '@cornerstonejs/core/utilities/transformWorldT
 import { getBoundingBoxAroundShapeWorld } from '@cornerstonejs/tools/utilities/boundingBox/getBoundingBoxAroundShape';
 import containsPoint from '@cornerstonejs/tools/utilities/math/polyline/containsPoint';
 import isClosed from '@cornerstonejs/tools/utilities/math/polyline/isClosed';
-import { projectTo2D } from '@cornerstonejs/tools/utilities/math/polyline/projectTo2D';
+import getNormal3 from '@cornerstonejs/tools/utilities/math/polyline/getNormal3';
+import {
+  getSharedDimensionIndex,
+  projectTo2D,
+} from '@cornerstonejs/tools/utilities/math/polyline/projectTo2D';
 import { createGrid, getAxes, type Axis } from './grid';
 import { readRing, type Contour } from './contourData';
 
@@ -127,6 +131,36 @@ function spans(
   }
 }
 
+/** Visit the runs of samples inside a ring, row by row. `skip` marks the samples
+ * of the row that lie in a hole. Holes form a union. */
+function scanRing(
+  ring: Ring,
+  holes: Ring[],
+  x: Axis,
+  y: Axis,
+  [first, end]: number[],
+  [top, bottom]: number[],
+  paint: (row: number, a: number, b: number, skip?: Uint8Array) => void
+) {
+  const outline = crossings(ring, x, y, top, bottom);
+  const interiors = holes.map((hole) => crossings(hole, x, y, top, bottom));
+  const skip = interiors.length
+    ? new Uint8Array(x.positions.length)
+    : undefined;
+  for (let j = top; j < bottom; j++) {
+    if (!outline[j]) {
+      continue;
+    }
+    if (skip) {
+      skip.fill(0, first, end);
+      for (const hole of interiors) {
+        spans(hole[j], first, end, (a, b) => skip.fill(1, a, b));
+      }
+    }
+    spans(outline[j], first, end, (a, b) => paint(j, a, b, skip));
+  }
+}
+
 function fillRows(
   axes: Axis[],
   normal: number,
@@ -150,44 +184,107 @@ function fillRows(
     }
     return [lo, hi];
   });
-  const [first, end] = ranges[(normal + 1) % 3];
-  const [top, bottom] = ranges[(normal + 2) % 3];
+  const columns = ranges[(normal + 1) % 3];
+  const rows = ranges[(normal + 2) % 3];
   const [near, far] = ranges[normal];
-  if (first >= end || top >= bottom || near >= far) {
+  if (columns[0] >= columns[1] || rows[0] >= rows[1] || near >= far) {
     return;
   }
 
-  const outline = crossings(ring, x, y, top, bottom);
-  const interiors = holes.map((hole) => crossings(hole, x, y, top, bottom));
-  // Holes form a union. Leave existing labels inside them untouched.
-  const skip = interiors.length
-    ? new Uint8Array(x.positions.length)
-    : undefined;
-  for (let j = top; j < bottom; j++) {
-    if (!outline[j]) {
-      continue;
-    }
-    if (skip) {
-      skip.fill(0, first, end);
-      for (const hole of interiors) {
-        spans(hole[j], first, end, (a, b) => skip.fill(1, a, b));
-      }
-    }
-    spans(outline[j], first, end, (a, b) => {
-      for (let k = near; k < far; k++) {
-        const base = offset + k * z.stride + j * y.stride;
-        if (!skip && x.stride === 1) {
-          data.fill(label, base + a, base + b);
-        } else {
-          for (let i = a; i < b; i++) {
-            if (!skip?.[i]) {
-              data[base + i * x.stride] = label;
-            }
+  // Leave existing labels inside holes untouched.
+  scanRing(ring, holes, x, y, columns, rows, (j, a, b, skip) => {
+    for (let k = near; k < far; k++) {
+      const base = offset + k * z.stride + j * y.stride;
+      if (!skip && x.stride === 1) {
+        data.fill(label, base + a, base + b);
+      } else {
+        for (let i = a; i < b; i++) {
+          if (!skip?.[i]) {
+            data[base + i * x.stride] = label;
           }
         }
       }
-    });
-  }
+    }
+  });
+}
+
+// Coordinates of an RTSTRUCT are often rounded to hundredths of a millimetre.
+const ROUNDING_MM = 0.01;
+
+/**
+ * Fills the contours of planes that no world axis is perpendicular to, such as
+ * the slices of a tilted series. It works on voxel indices, where a slice of
+ * the grid is flat. A contour covers the voxels nearest to its plane, one for
+ * each column along the axis of the grid that is closest to the normal.
+ */
+function createObliqueFiller(
+  imageData,
+  dimensions: Types.Point3,
+  spacing: Types.Point3,
+  write: (offset: number, label: number) => void
+) {
+  const strides = [1, dimensions[0], dimensions[0] * dimensions[1]];
+  const axes = strides.map(
+    (stride, dimension): Axis => ({
+      dimension,
+      positions: Float64Array.from(
+        { length: dimensions[dimension] },
+        (_, i) => i
+      ),
+      stride,
+    })
+  );
+  // A contour that runs through voxel centres, as 5.x traced a mask, must not
+  // win or lose single voxels to its rounded coordinates.
+  const tolerance = spacing.map((mm) => Math.min(ROUNDING_MM / mm, 0.05));
+  const toIndex = (point: Types.Point3) =>
+    (imageData.worldToIndex(point) as Types.Point3).map((value, axis) => {
+      const nearest = Math.round(value);
+      return Math.abs(value - nearest) <= tolerance[axis] ? nearest : value;
+    }) as Types.Point3;
+
+  return (ring: Types.Point3[], holes: Types.Point3[][], label: number) => {
+    const points = ring.map(toIndex);
+    const normal = getNormal3(points);
+    const [d] = [0, 1, 2].sort(
+      (a, b) => Math.abs(normal[b]) - Math.abs(normal[a])
+    );
+    // The ring is a line and has no inside.
+    if (!normal[d]) return;
+    const u = (d + 1) % 3;
+    const v = (d + 2) % 3;
+    const flatten = (p: Types.Point3): Types.Point2 => [p[u], p[v]];
+    const depths = points.map((p) => p[d]);
+    const mean = (axis: number) =>
+      points.reduce((sum, p) => sum + p[axis], 0) / points.length;
+    const centre = [mean(0), mean(1), mean(2)];
+    // On a slice of the grid, rounding must not spread the voxels over two.
+    const parallel =
+      depths.reduce((a, b) => Math.max(a, b)) -
+        depths.reduce((a, b) => Math.min(a, b)) <
+      0.1;
+    const slopeU = parallel ? 0 : normal[u] / normal[d];
+    const slopeV = parallel ? 0 : normal[v] / normal[d];
+
+    scanRing(
+      points.map(flatten),
+      holes.map((hole) => hole.map(toIndex).map(flatten)),
+      axes[u],
+      axes[v],
+      [0, dimensions[u]],
+      [0, dimensions[v]],
+      (j, a, b, skip) => {
+        for (let i = a; i < b; i++) {
+          if (skip?.[i]) continue;
+          const k = Math.round(
+            centre[d] - slopeU * (i - centre[u]) - slopeV * (j - centre[v])
+          );
+          if (k >= 0 && k < dimensions[d])
+            write(k * strides[d] + j * strides[v] + i * strides[u], label);
+        }
+      }
+    );
+  };
 }
 
 /** Share the grid across all annotations on one volume or stack image. */
@@ -214,8 +311,31 @@ export async function createContourFiller({
         await import('@cornerstonejs/core/utilities/VoxelManager')
       ).default.createScalarVolumeVoxelManager({ dimensions, scalarData });
 
+  let fillOblique: ReturnType<typeof createObliqueFiller>;
+
   return ({ polyline: ring, holesPolyline }: Contour, label: number) => {
     const polyline = readRing(ring);
+    if (
+      polyline.length > 2 &&
+      getSharedDimensionIndex(polyline) === undefined
+    ) {
+      fillOblique ??= createObliqueFiller(
+        imageData,
+        dimensions,
+        spacing,
+        manager
+          ? (offset, value) => manager.setAtIndex(offset, value)
+          : (offset, value) => {
+              scalarData[offset] = value;
+            }
+      );
+      fillOblique(
+        polyline,
+        holesPolyline?.length ? holesPolyline.map(readRing) : [],
+        label
+      );
+      return;
+    }
     const bounds = getBoundingBoxAroundShapeWorld(polyline);
     const min = transformWorldToIndex(
       imageData,

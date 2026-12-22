@@ -38,6 +38,7 @@ const orientations = {
   sagittal: orient([0, 1, 0], [0, 0, -1]),
   coronal: orient([1, 0, 0], [0, 0, -1]),
   'tilted by 3 degrees': tilt(3),
+  'tilted by 25 degrees': tilt(25),
 };
 
 let provider;
@@ -313,9 +314,7 @@ describe.each([
       );
       importContours(rois, mask);
       expect(covered(mask)).toEqual(before);
-      // The slice filler supports the planes along the patient axes.
-      if (direction !== orientations['tilted by 3 degrees'])
-        expect(await fill(mask)).toEqual(before);
+      expect(await fill(mask)).toEqual(before);
       // The export reads the mask. It must never clear the border of it.
       expect(mask.pixels.map((data) => [...data])).toEqual(before);
     }
