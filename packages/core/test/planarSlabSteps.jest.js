@@ -21,8 +21,11 @@ import {
 } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import {
   VtkCpuSliceRenderPath,
+  refreshCpuSliceFidelity,
   reportSamplingState,
 } from '../src/RenderingEngine/Viewports/Planar/VtkCpuSliceRenderPath';
+import { buildViewportFidelityState } from '../src/RenderingEngine/helpers/fidelityIndicator/buildViewportFidelityState';
+import { fidelityLinesFromBindings } from '../src/RenderingEngine/helpers/fidelityIndicator/collectFidelityLines';
 import {
   CPU_SLICE_REST_DELAY_MS,
   scheduleCpuSliceRestWork,
@@ -464,6 +467,135 @@ describe('a slab sampled in steps', () => {
     expect(drawn.length).toBe(1);
     expect(drawn[0].sampledFor.slab).toEqual(inputs.slab);
     expect(sampler.hasPendingSteps()).toBe(false);
+  });
+});
+
+describe('a slab at rest on a canvas larger than the volume', () => {
+  // At one pixel per millimetre the pixels on the volume take 1.5 to 2.6
+  // million samples. The whole canvas would take 9 million or more.
+  const maxSlabSamples = 3_000_000;
+  const outsideValue = -1000;
+  const inputs = slabInputs(
+    BlendModes.MAXIMUM_INTENSITY_BLEND,
+    InterpolationType.LINEAR,
+    10
+  );
+  const { focalPoint, viewUp } = CAMERAS.oblique;
+
+  /** Shows the slab at a number of millimetres per pixel, and starts the work at rest. */
+  function rest({ canvas: [canvasWidth, canvasHeight], spacing = 1, ...view }) {
+    const volume = createVolume();
+    const camera = {
+      ...CAMERAS.oblique,
+      ...view,
+      parallelScale: (canvasHeight * spacing) / 2,
+    };
+    const screen = getScreenSliceGeometry({
+      camera,
+      canvasWidth,
+      canvasHeight,
+    });
+    const sampler = new PlanarSliceSampler({
+      sampleSlabsInSteps: true,
+      maxSlabSamples,
+      outsideValue,
+    });
+
+    sampler.sample(volume, camera, inputs, screen);
+    finishSteps(sampler, volume);
+    sampler.sampleFiner(volume, camera, inputs, screen);
+
+    /** What the viewport reports of this layer, for a volume that is loaded. */
+    const fidelity = () => {
+      const grid = { spacing: [1, 1, 1], dimensions: DIMENSIONS };
+      const voxelQuality = {
+        grid,
+        reduction: 'none',
+        source: 'directLoad',
+        status: 8,
+        lowest: 8,
+        missing: 0,
+        voxels: 1,
+      };
+      const rendering = {
+        imageVolume: { voxelGrid: grid, getVoxelQuality: () => voxelQuality },
+      };
+
+      refreshCpuSliceFidelity(rendering, sampler);
+
+      const { shownState, cause, transient } = buildViewportFidelityState(
+        fidelityLinesFromBindings(undefined, [
+          {
+            record: rendering.voxelQuality,
+            fullGrid: rendering.fullGrid,
+            qualityPending: rendering.qualityPending,
+          },
+        ])
+      );
+
+      return { shownState, cause, transient };
+    };
+
+    return { volume, screen, sampler, fidelity };
+  }
+
+  it.each([
+    ['a tall canvas', { canvas: [200, 600] }],
+    [
+      'a wide canvas, with the view turned in its plane',
+      {
+        canvas: [700, 200],
+        viewUp: viewUp.map(
+          (up, axis) => up * Math.cos(0.3) + (axis === 0 ? Math.sin(0.3) : 0)
+        ),
+      },
+    ],
+    [
+      'the volume panned out of the canvas',
+      {
+        canvas: [200, 600],
+        focalPoint: [focalPoint[0] + 400, ...focalPoint.slice(1)],
+      },
+    ],
+  ])(
+    'samples each pixel on the volume, and is then done: %s',
+    (_name, view) => {
+      const { volume, screen, sampler, fidelity } = rest(view);
+      const options = {
+        volume,
+        geometry: screen,
+        interpolationType: InterpolationType.LINEAR,
+        outsideValue,
+        slab: inputs.slab,
+      };
+
+      expect(
+        sampleVolumeSliceModule.getVolumeSliceSampleCount(options)
+      ).toBeGreaterThan(maxSlabSamples);
+      expect(sampler.isSlabTooLarge()).toBe(false);
+      expect(fidelity()).toEqual({
+        shownState: 'loading',
+        cause: 'incompleteLoad',
+        transient: true,
+      });
+
+      const { slice } = finishSteps(sampler, volume);
+      const whole = sampleVolumeSliceModule.sampleVolumeSlice(options);
+
+      expect([slice.width, slice.height]).toEqual(view.canvas);
+      expect([slice.min, slice.max]).toEqual([whole.min, whole.max]);
+      expect(Array.from(slice.pixelData)).toEqual(Array.from(whole.pixelData));
+      expect(fidelity()).toEqual({ shownState: 'done' });
+    }
+  );
+
+  it('stays unfinished where the volume alone needs more than the limit', () => {
+    const { sampler, fidelity } = rest({ canvas: [400, 600], spacing: 0.5 });
+
+    expect(sampler.isSlabTooLarge()).toBe(true);
+    expect(sampler.hasPendingSteps()).toBe(false);
+    expect(sampler.getSlice().width).toBeLessThan(400);
+    expect(fidelity().shownState).not.toBe('done');
   });
 });
 

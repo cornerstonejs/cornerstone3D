@@ -102,6 +102,14 @@ type SlicePlan = {
   round: boolean;
 };
 
+/** A rectangle of pixels of the grid of a slice. */
+type SliceGridPart = {
+  column: number;
+  row: number;
+  width: number;
+  height: number;
+};
+
 /** The range of layer offsets that can reach the volume. */
 type LayerReach = {
   low: number;
@@ -480,6 +488,64 @@ function getVolumeSliceSampleCount(options: SampleVolumeSliceOptions): number {
   const { width, height } = options.geometry;
 
   return width * height * planVolumeSlice(options).offsets.length;
+}
+
+/**
+ * Returns the smallest rectangle of the grid of a slice that holds every pixel
+ * whose point on the plane lies on a voxel (`isIndexInsideVolume`).
+ * sampleVolumeSlice gives every other pixel the outside value, whatever its
+ * slab crosses, so a caller can leave those pixels out. The edge is widened by
+ * the tolerance of that rule once more, so that rounding leaves out no pixel
+ * that the rule accepts. A grid beside the volume gives an empty rectangle.
+ */
+function getVolumeSlicePart(
+  volume: IImageVolume,
+  geometry: VolumeSliceGeometry
+): SliceGridPart {
+  const { startIndex, columnStep, rowStep } = getSliceGrid(volume, geometry);
+  const { width, height } = geometry;
+  const lowest = -0.5 - 2 * SOURCE_SLICE_INDEX_TOLERANCE;
+  let left = width;
+  let right = -1;
+  let top = height;
+  let bottom = -1;
+
+  for (let row = 0; row < height; row++) {
+    let first = 0;
+    let last = width - 1;
+
+    for (let axis = 0; axis < 3; axis++) {
+      const start = startIndex[axis] + row * rowStep[axis];
+      const highest = volume.dimensions[axis] - 1 - lowest;
+      const step = columnStep[axis];
+
+      if (step !== 0) {
+        const low = (lowest - start) / step;
+        const high = (highest - start) / step;
+
+        first = Math.max(first, Math.ceil(Math.min(low, high)));
+        last = Math.min(last, Math.floor(Math.max(low, high)));
+      } else if (start < lowest || start > highest) {
+        last = -1;
+      }
+    }
+
+    if (first <= last) {
+      left = Math.min(left, first);
+      right = Math.max(right, last);
+      top = Math.min(top, row);
+      bottom = row;
+    }
+  }
+
+  return bottom < 0
+    ? { column: 0, row: 0, width: 0, height: 0 }
+    : {
+        column: left,
+        row: top,
+        width: right - left + 1,
+        height: bottom - top + 1,
+      };
 }
 
 /**
@@ -2540,5 +2606,11 @@ export {
   getNumberOfComponents,
   getVolumeSliceArrayType,
   getVolumeSliceSampleCount,
+  getVolumeSlicePart,
 };
-export type { SampleVolumeSliceOptions, SampledVolumeSlice, VolumeSliceSlab };
+export type {
+  SampleVolumeSliceOptions,
+  SampledVolumeSlice,
+  SliceGridPart,
+  VolumeSliceSlab,
+};

@@ -24,12 +24,14 @@ import {
   getVolumeSliceArrayType,
   getVolumeSliceFrameRows,
   getVolumeSliceFrameSpan,
+  getVolumeSlicePart,
   sampleVolumeSlice,
 } from '../../../utilities/sampleVolumeSlice';
 import { getFrameArray } from '../../../utilities/sampleVolumeGrid';
 import type {
   SampleVolumeSliceOptions,
   SampledVolumeSlice,
+  SliceGridPart,
   VolumeSliceSlab,
 } from '../../../utilities/sampleVolumeSlice';
 import type { PlanarDisplaySetAppearance } from './PlanarViewportTypes';
@@ -134,10 +136,12 @@ const SLAB_STEP_SAMPLES = 50_000;
  * sampled by `sampleVolumeSlice` on the part of the geometry that it covers,
  * straight into its part of the pixel array. `fine` marks a slab of the screen
  * grid (`sampleFiner`), `coarse` a slab coarser than the slab of the view
- * (`PlanarCpuSlice.coarse`).
+ * (`PlanarCpuSlice.coarse`). The bands cover `part` of the grid, and every
+ * pixel outside it holds the outside value from the start.
  */
 type SlabSteps = {
   geometry: VolumeSliceGeometry;
+  part: SliceGridPart;
   inputs: SampledInputs;
   generation: number;
   fine: boolean;
@@ -147,6 +151,7 @@ type SlabSteps = {
   pixelData: PixelDataTypedArray;
   numberOfComponents: number;
   rowsPerStep: number;
+  /** The next row to sample, counted from the first row of `part`. */
   nextRow: number;
   min: number;
   max: number;
@@ -695,7 +700,11 @@ export class PlanarSliceSampler {
    * the screen grid times the slab samples of each pixel), the limit that the
    * render path decision uses for a slab; the coarse slice then stays on
    * screen. A plain slice of a canvas of up to 5 million device pixels
-   * (2236 x 2236) is within that limit. The new slice replaces the kept one.
+   * (2236 x 2236) is within that limit. A slab sampled in steps has the limit
+   * MAX_CPU_SLAB_SAMPLES, for the pixels that lie on the volume only
+   * (`getVolumeSlicePart`): the rest of the canvas takes no sample, so a
+   * canvas much larger than the volume does not make the slab too large. The
+   * new slice replaces the kept one.
    *
    * @returns the slice of the screen grid, or undefined when none was sampled
    */
@@ -750,13 +759,20 @@ export class PlanarSliceSampler {
     const sampleCount = getSampleCount(volume, geometry, inputs);
 
     if (this.sampleSlabsInSteps && inputs.slab) {
-      this.slabTooLarge = sampleCount > this.maxSlabSamples;
-
-      if (this.slabTooLarge) {
-        return;
-      }
+      this.slabTooLarge = false;
 
       if (sampleCount > MAX_SLAB_SAMPLES_AT_ONCE) {
+        const part = getVolumeSlicePart(volume, geometry);
+
+        if (
+          sampleCount > this.maxSlabSamples &&
+          getSampleCount(volume, getPartGeometry(geometry, part), inputs) >
+            this.maxSlabSamples
+        ) {
+          this.slabTooLarge = true;
+          return;
+        }
+
         if (
           !this.steps?.fine ||
           !isSameScreenGrid(this.steps.geometry, geometry)
@@ -765,7 +781,8 @@ export class PlanarSliceSampler {
             volume,
             { geometry, inputs, tooLarge: false },
             true,
-            false
+            false,
+            part
           );
         }
 
@@ -866,33 +883,54 @@ export class PlanarSliceSampler {
     }
 
     const start = performance.now();
-    const { geometry, numberOfComponents } = steps;
+    const { geometry, numberOfComponents, part, pixelData } = steps;
     const rowLength = geometry.width * numberOfComponents;
+    const bandLength = part.width * numberOfComponents;
 
-    do {
-      const rows = Math.min(steps.rowsPerStep, geometry.height - steps.nextRow);
-      const target = steps.pixelData.subarray(
-        steps.nextRow * rowLength,
-        (steps.nextRow + rows) * rowLength
-      ) as PixelDataTypedArray;
+    while (steps.nextRow < part.height) {
+      const rows = Math.min(steps.rowsPerStep, part.height - steps.nextRow);
+      const firstRow = part.row + steps.nextRow;
+      const firstPixel =
+        firstRow * rowLength + part.column * numberOfComponents;
+      // A single row or a band of whole rows is contiguous in the destination.
+      const target =
+        rows === 1 || bandLength === rowLength
+          ? (pixelData.subarray(
+              firstPixel,
+              firstPixel + rows * bandLength
+            ) as PixelDataTypedArray)
+          : undefined;
       const band = sampleVolumeSlice({
         ...steps.options,
-        geometry: getRowBand(geometry, steps.nextRow, rows),
+        geometry: getPartGeometry(geometry, {
+          ...part,
+          row: firstRow,
+          height: rows,
+        }),
         pixelData: target,
       });
 
       if (band.pixelData !== target) {
-        target.set(band.pixelData);
+        for (let row = 0; row < rows; row++) {
+          pixelData.set(
+            band.pixelData.subarray(row * bandLength, (row + 1) * bandLength),
+            firstPixel + row * rowLength
+          );
+        }
       }
 
       steps.min = Math.min(steps.min, band.min);
       steps.max = Math.max(steps.max, band.max);
       steps.nextRow += rows;
-    } while (steps.nextRow < geometry.height && performance.now() < deadline);
+
+      if (performance.now() >= deadline) {
+        break;
+      }
+    }
 
     steps.ms += performance.now() - start;
 
-    if (steps.nextRow < geometry.height) {
+    if (steps.nextRow < part.height) {
       return;
     }
 
@@ -905,7 +943,7 @@ export class PlanarSliceSampler {
         volume,
         geometry,
         steps.inputs,
-        steps.pixelData,
+        pixelData,
         steps.min,
         steps.max,
         steps.insideVolume
@@ -1405,12 +1443,21 @@ export class PlanarSliceSampler {
     this.dropPreview();
   }
 
-  /** Prepares the steps of the slab of a request (`continueSampling`). */
+  /**
+   * Prepares the steps of the slab of a request (`continueSampling`), for the
+   * part of its grid that they sample, the whole grid by default.
+   */
   private createSlabSteps(
     volume: IImageVolume,
     request: SliceRequest,
     fine: boolean,
-    insideVolume: boolean
+    insideVolume: boolean,
+    part: SliceGridPart = {
+      column: 0,
+      row: 0,
+      width: request.geometry.width,
+      height: request.geometry.height,
+    }
   ): SlabSteps {
     const { geometry, inputs } = request;
     const options = this.getSampleOptions(volume, geometry, inputs);
@@ -1427,8 +1474,15 @@ export class PlanarSliceSampler {
 
     this.countAllocation(pixelData, spare);
 
+    const cropped =
+      part.width < geometry.width || part.height < geometry.height;
+    if (cropped) {
+      pixelData.fill(options.outsideValue ?? 0);
+    }
+
     return {
       geometry,
+      part,
       inputs,
       generation: this.generation,
       fine,
@@ -1439,11 +1493,12 @@ export class PlanarSliceSampler {
       numberOfComponents,
       rowsPerStep: Math.max(
         1,
-        Math.floor(SLAB_STEP_SAMPLES / (geometry.width * slabSamples))
+        Math.floor(SLAB_STEP_SAMPLES / Math.max(1, part.width * slabSamples))
       ),
       nextRow: 0,
-      min: Infinity,
-      max: -Infinity,
+      // Use the value after conversion to the pixel array's data type.
+      min: cropped ? pixelData[0] : Infinity,
+      max: cropped ? pixelData[0] : -Infinity,
       ms: 0,
     };
   }
@@ -1890,25 +1945,26 @@ export function getScreenSliceGeometry(args: {
 }
 
 /**
- * The part of a geometry that holds `rows` rows from row `firstRow` on: its
- * first pixel moves along the rows, everything else stays, so every pixel
- * keeps its world position.
+ * The geometry of a part of a grid: its first pixel moves along the rows and
+ * the columns, everything else stays, so every pixel keeps its world position.
  */
-function getRowBand(
+function getPartGeometry(
   geometry: VolumeSliceGeometry,
-  firstRow: number,
-  rows: number
+  part: SliceGridPart
 ): VolumeSliceGeometry {
-  const step = firstRow * geometry.spacing[1];
+  const { origin, xDirection, yDirection, spacing } = geometry;
+  const stepX = part.column * spacing[0];
+  const stepY = part.row * spacing[1];
 
   return {
     ...geometry,
     origin: [
-      geometry.origin[0] + geometry.yDirection[0] * step,
-      geometry.origin[1] + geometry.yDirection[1] * step,
-      geometry.origin[2] + geometry.yDirection[2] * step,
+      origin[0] + yDirection[0] * stepY + xDirection[0] * stepX,
+      origin[1] + yDirection[1] * stepY + xDirection[1] * stepX,
+      origin[2] + yDirection[2] * stepY + xDirection[2] * stepX,
     ],
-    height: rows,
+    width: part.width,
+    height: part.height,
   };
 }
 
