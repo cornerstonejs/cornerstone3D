@@ -303,15 +303,6 @@ export function createAndCacheDerivedImage(
     skipCreateBuffer || isRleRepresentation ? 1 : length
   );
   const derivedImageId = imageId;
-  const referencedImagePlaneMetadata = metaData.get(
-    MetadataModules.IMAGE_PLANE,
-    referencedImageId
-  );
-
-  genericMetadataProvider.add(derivedImageId, {
-    type: MetadataModules.IMAGE_PLANE,
-    metadata: referencedImagePlaneMetadata,
-  });
 
   const referencedImageGeneralSeriesMetadata = metaData.get(
     MetadataModules.GENERAL_SERIES,
@@ -363,6 +354,15 @@ export function createAndCacheDerivedImage(
     direction: imagePlaneModule.imageOrientationPatient,
     frameOfReferenceUID: imagePlaneModule.frameOfReferenceUID,
     referencedImageId: referencedImageId,
+  });
+
+  // createAndCacheLocalImage stores a plane module built only from the geometry
+  // passed to it. Store the plane of the source after it, so that the derived
+  // image keeps the slice thickness and the spacing between slices: a volume of
+  // a single image takes its depth from them.
+  genericMetadataProvider.add(derivedImageId, {
+    type: MetadataModules.IMAGE_PLANE,
+    metadata: imagePlaneModule,
   });
 
   localImage.referencedImageId = referencedImageId;
