@@ -649,6 +649,72 @@ describe('contourCuts', () => {
     ).toEqual([3, 2, 1]);
   });
 
+  describe('after a turn that no new slice announces', () => {
+    const cuts = () =>
+      (polySeg.clipAndCacheSurfacesForViewport as jest.Mock).mock.calls.length;
+    let viewport;
+    let render;
+    beforeEach(async () => {
+      addSegmentation('turn', { 1: [AXIAL] });
+      viewport = addViewport('turning', SAGITTAL);
+      await updateContourCuts(viewport as never, 'turn');
+      [, render] = viewport.element.addEventListener.mock.calls.find(
+        ([eventName]) => eventName === 'IMAGE_RENDERED'
+      );
+      expect(cuts()).toBe(1);
+      jest.useFakeTimers();
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+      removeContourCuts(viewport as never, 'turn');
+    });
+    const turn = (viewPlaneNormal) => {
+      viewport.getViewReference = () => ({ viewPlaneNormal });
+      render();
+    };
+    /** One frame of a loading volume arrives every 30 ms. */
+    const load = async (ms) => {
+      for (let t = 0; t < ms; t += 30) {
+        await jest.advanceTimersByTimeAsync(30);
+        render();
+      }
+    };
+
+    it('cuts soon, however often the viewport renders meanwhile', async () => {
+      turn(CORONAL);
+      await load(120);
+      expect(cuts()).toBe(1);
+      await load(60);
+      expect(cuts()).toBe(2);
+      expect(getViewportContourCutsState(viewport.id, 'turn')).toBe('complete');
+      await load(3000);
+      expect(cuts()).toBe(2);
+    });
+
+    it('waits for the last plane of a rotation', async () => {
+      for (let angle = 1; angle <= 20; angle++) {
+        turn([Math.cos(angle / 20), Math.sin(angle / 20), 0]);
+        await jest.advanceTimersByTimeAsync(100);
+      }
+      expect(cuts()).toBe(1);
+      await load(180);
+      expect(cuts()).toBe(2);
+      // Another turn starts a wait of its own.
+      turn(CORONAL);
+      await load(180);
+      expect(cuts()).toBe(3);
+    });
+
+    it('keeps the cut when the viewport turns back in time', async () => {
+      turn(CORONAL);
+      await jest.advanceTimersByTimeAsync(100);
+      turn(SAGITTAL);
+      await load(300);
+      expect(cuts()).toBe(1);
+      expect(projectedContours(viewport as never, 'contour')).toHaveLength(1);
+    });
+  });
+
   it('reports a segment with contours on planes that are not parallel once, and does not convert it', async () => {
     addSegmentation('mixed', { 1: [AXIAL, CORONAL] });
 

@@ -23,7 +23,12 @@ import {
   setProjectedContours,
 } from '../../../display/projectedContours';
 import { matchAnnotation, scopeContext } from '../../../display/scope';
-import { annotationEntry } from '../../../stateManagement/records';
+import {
+  annotationEntry,
+  segmentationEntry,
+} from '../../../stateManagement/records';
+import { shownContours } from '../../../stateManagement/segmentation/contourSource';
+import { contourPhaseReader } from '../../../utilities/contourSegmentation/contourPhases';
 import { eyesOpen } from '../../../display/settings';
 import type { Annotation } from '../../../types/AnnotationTypes';
 import type { ContourSegmentationAnnotation } from '../../../types/ContourSegmentationAnnotation';
@@ -110,13 +115,15 @@ type SegmentationCuts = {
 
 /**
  * The cut that a viewport shows of each segmentation, the listener that
- * follows its slice and its plane, and the timer of a pending change of plane.
+ * follows its slice and its plane, and the timer of a pending change of plane
+ * with the plane that it waits for.
  */
 type ViewportCuts = {
   element: HTMLDivElement;
   planeCuts: Map<string, PlaneCut>;
   onViewChanged: () => void;
   timer?: ReturnType<typeof setTimeout>;
+  settlingPlane?: string;
 };
 
 /** The events after which a viewport may show another slice or plane. */
@@ -282,7 +289,8 @@ function releaseViewportCuts(
  * After a change of the camera or a render of a viewport. On the plane of its
  * cuts (a scroll, a pan, a zoom) it shows the cut of the slice on display,
  * from the kept cut. On another plane it cuts again once the plane stays the
- * same for `PLANE_SETTLE_DELAY`.
+ * same for `PLANE_SETTLE_DELAY`. More renders of that plane do not restart the
+ * wait: while a volume loads, each frame that arrives renders the viewport.
  */
 function onViewChanged(viewport: Types.IViewport): void {
   const viewportCuts = cutsByViewport.get(viewport);
@@ -309,7 +317,15 @@ function onViewChanged(viewport: Types.IViewport): void {
     return;
   }
 
+  if (
+    viewportCuts.timer !== undefined &&
+    viewportCuts.settlingPlane === planeKey
+  ) {
+    return;
+  }
+
   clearTimeout(viewportCuts.timer);
+  viewportCuts.settlingPlane = planeKey;
   viewportCuts.timer = setTimeout(() => {
     viewportCuts.timer = undefined;
     [...viewportCuts.planeCuts.keys()].forEach((segmentationId) =>
@@ -1150,9 +1166,16 @@ async function convertSegment(
 }
 
 /** Compute membership before conversion. A plane may legitimately contain
- * contours at different positions. The slice is applied after the cut. */
+ * contours at different positions. The slice is applied after the cut. The
+ * contours of a 4D series are those of one phase: a scope that shows every
+ * phase must not join them into one surface. */
 function contourInputs(viewport: Types.IViewport, segmentationId: string) {
   const context = scopeContext(viewport);
+  const owner = segmentationEntry(segmentationId);
+  const phase = owner && shownContours(owner, viewport).phase;
+  const phaseOf = contourPhaseReader();
+  const inPhase = ({ metadata }: Annotation) =>
+    phase === undefined || [undefined, phase].includes(phaseOf(metadata));
   const inputs = new Map<number, Set<string>>();
   const completeSegments = new Set<number>();
   const all =
@@ -1165,6 +1188,7 @@ function contourInputs(viewport: Types.IViewport, segmentationId: string) {
       const entry = annotationEntry(id);
       if (
         annotation &&
+        inPhase(annotation) &&
         (!entry || eyesOpen(viewport, entry)) &&
         matchAnnotation(context, annotation).allowed
       )
