@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/ai",
-  "version": "6.0.0-beta.29",
+  "version": "6.0.0-beta.30",
   "description": "AI and ML Interfaces for Cornerstone3D",
   "files": [
     "dist"
@@ -62,11 +62,11 @@
     "onnxruntime-web": "1.17.1"
   },
   "devDependencies": {
-    "@cornerstonejs/core": "6.0.0-beta.29",
-    "@cornerstonejs/tools": "6.0.0-beta.29"
+    "@cornerstonejs/core": "6.0.0-beta.30",
+    "@cornerstonejs/tools": "6.0.0-beta.30"
   },
   "peerDependencies": {
-    "@cornerstonejs/core": "6.0.0-beta.29",
-    "@cornerstonejs/tools": "6.0.0-beta.29"
+    "@cornerstonejs/core": "6.0.0-beta.30",
+    "@cornerstonejs/tools": "6.0.0-beta.30"
   }
 }
