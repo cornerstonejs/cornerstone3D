@@ -22,3 +22,13 @@ make it again with newer code: it shows how old files look.
   it began to trace. So segments 1, 2, 3 and 6 are `OPEN_PLANAR` pieces that join
   end to start, and `shown` has fewer voxels than `mask`. All contours of a segment
   name the image of its first slice, also those of segments 1 and 2 on slice 2.
+
+# rtstruct-5.29.8-tilted
+
+`rtstruct-5.29.8-tilted.dcm` was written in the same way, from a series tilted by
+3 degrees: three images of 14 x 14 pixels with the same pixel spacing, slices 2 mm
+apart, rows along `[0.99863, 0, 0.05234]` and columns along `[0, 1, 0]`. Slices 1
+and 2 have a disc that the last row cuts. 5.x rounded its points to hundredths of a
+millimetre, so they lie up to 0.005 mm off their slice.
+
+- SHA-256: `02a5f2248533d75566918eb14216bad1fcbfbd1a755eebc9027fa8cd912ec5b9`

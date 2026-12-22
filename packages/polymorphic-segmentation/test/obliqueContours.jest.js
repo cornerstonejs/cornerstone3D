@@ -1,4 +1,5 @@
 import { createContourFiller } from '../src/workers/fillContour';
+import { layerOf } from './layerOracle';
 
 // Contours on planes that no patient axis is perpendicular to: the slices of a
 // tilted series, and an oblique view of an ordinary one.
@@ -126,27 +127,27 @@ describe.each(Object.entries(tilts))('on a series with %s', (_, direction) => {
   });
 });
 
-it('fills the voxels nearest to an oblique view of an axial series', async () => {
+it('fills the voxels that an oblique view of an axial series goes through', async () => {
   const at = world(axial);
-  // The plane k = 1 + i / 4 + j / 11, which crosses the slices.
-  const plane = (i, j) => 1.01 + i / 4 + j / 11;
-  const place = ([x, y]) => at([x, y, plane(x, y)]);
-  const voxels = await fillGrid(axial, [
-    [
-      {
-        polyline: box([0.5, 12.5], [1.5, 10.5], place),
-        holesPolyline: [box([3.5, 6.5], [4.5, 7.5], place)],
-      },
-      7,
-    ],
-  ]);
-  const expected = [];
-  for (let j = 2; j <= 10; j++)
-    for (let i = 1; i <= 12; i++)
-      if (!(i >= 4 && i <= 6 && j >= 5 && j <= 7))
-        expected.push([i, j, Math.round(plane(i, j)), 7]);
-  expect(voxels).toHaveLength(expected.length);
-  expect(new Set(voxels.map(String))).toEqual(new Set(expected.map(String)));
-  // One sheet across several slices, without a gap from slice to slice.
-  expect(new Set(voxels.map(([, , k]) => k)).size).toBeGreaterThan(3);
+  // The plane k = 1.01 + i / 4 + j / 11, which crosses the slices.
+  const depth = (i, j) => 1.01 + i / 4 + j / 11;
+  const place = ([x, y]) => at([x, y, depth(x, y)]);
+  const contour = {
+    polyline: box([0.5, 12.5], [1.5, 10.5], place),
+    holesPolyline: [box([3.5, 6.5], [4.5, 7.5], place)],
+  };
+  const normal = cross(
+    ...[1, 3].map((n) =>
+      contour.polyline[n].map((v, c) => v - contour.polyline[0][c])
+    )
+  );
+  const grid = { dimensions, spacing, origin, direction: axial };
+  const { voxels, close } = layerOf(grid, contour, normal, 1e-6);
+  expect(close).toEqual([]);
+  const filled = await fillGrid(axial, [[contour, 7]]);
+  expect(
+    filled.map(([i, j, k]) => i + dimensions[0] * (j + dimensions[1] * k))
+  ).toEqual(voxels);
+  // One layer across several slices.
+  expect(new Set(filled.map(([, , k]) => k)).size).toBeGreaterThan(3);
 });

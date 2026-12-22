@@ -668,3 +668,105 @@ test('fills the border pieces of a 5.29.8 file on screen, and no line', async ()
   await wait(() => expect(fills()).toHaveLength(onSlice.length));
   expect(fills().filter((opacity) => opacity === 0)).toHaveLength(1);
 }, 30000);
+
+test('a contour on an axial pane of a tilted series covers that plane alone', async () => {
+  // Rows along x, and slices tilted by 10 degrees about them.
+  const [cos, sin] = [Math.cos, Math.sin].map((f) => f(Math.PI / 18));
+  const direction = [1, 0, 0, 0, cos, sin, 0, -sin, cos] as Types.Mat3;
+  const [size, count, step] = [64, 40, 1.5];
+  const ids = Array.from({ length: count }, (_, k) => 'tilted:' + k);
+  const origin = (k: number) =>
+    [-32, -30, 100].map((v, i) => v + k * step * direction[6 + i]);
+  const provider = (type: string, id: string) => {
+    const k = ids.indexOf(id);
+    if (k < 0) return;
+    if (type === 'imagePlaneModule')
+      return {
+        frameOfReferenceUID: '1.2.3',
+        imagePositionPatient: origin(k),
+        rowCosines: direction.slice(0, 3),
+        columnCosines: direction.slice(3, 6),
+        imageOrientationPatient: direction.slice(0, 6),
+        columnPixelSpacing: 1,
+        rowPixelSpacing: 1,
+        pixelSpacing: [1, 1],
+        rows: size,
+        columns: size,
+      };
+    if (type === 'generalSeriesModule')
+      return { modality: 'CT', seriesInstanceUID: '2' };
+  };
+  metaData.addProvider(provider, 1e6);
+  cleanups.push(() => metaData.removeProvider(provider));
+  ids.forEach((id, k) =>
+    imageLoader.createAndCacheLocalImage(id, {
+      dimensions: [size, size],
+      spacing: [1, 1],
+      origin: origin(k) as Types.Point3,
+      direction,
+      frameOfReferenceUID: '1.2.3',
+      scalarData: new Uint8Array(size * size).fill(100),
+    })
+  );
+  const displaySetId = 'tilted';
+  displaySetRegistry.add(displaySetId, { imageIds: ids });
+  const orientation = Core.OrientationAxis.AXIAL;
+  ctx = await setupTools({
+    tools: [Freehand],
+    viewport: { skipDisplaySets: true, width: 256, height: 256, orientation },
+  });
+  usePolySeg();
+  const { viewport } = ctx;
+  await viewport.setDisplaySets({ displaySetId, options: { orientation } });
+  await viewport.ensureVolume();
+  await renderAndWait(ctx.element, viewport);
+
+  const [x, y, z] = viewport.getViewReference().cameraFocalPoint;
+  segmentation.addSegmentations([
+    {
+      segmentationId: 'rt',
+      segments: { 1: { color: RED } },
+      source: { FrameOfReferenceUID: '1.2.3', displaySetId },
+      representation: { type: Contour },
+    },
+  ]);
+  const half = 14.2;
+  draw(
+    'rt',
+    [
+      [-half, -half],
+      [half, -half],
+      [half, half],
+      [-half, half],
+    ].map(([a, b]) => [x + a, y + b, z] as Types.Point3),
+    { FrameOfReferenceUID: '1.2.3', displaySetId }
+  );
+  segmentation
+    .get('rt')
+    .display.forViewport(viewport)
+    .setRepresentation(Labelmap);
+  /** The part of the points in or around the contour that is red. */
+  const red = (isInside: boolean) => {
+    const depth = viewport.getViewReference().cameraFocalPoint[2];
+    const points: Types.Point3[] = [];
+    for (let a = -20.05; a < 21; a += 1.9)
+      for (let b = -20.05; b < 21; b += 1.9) {
+        const reach = Math.max(Math.abs(a), Math.abs(b));
+        if (isInside ? reach < half - 1 : reach > half + 1)
+          points.push([x + a, y + b, depth]);
+      }
+    const colors = points.map((point) => colorAt(viewport as never, point));
+    return colors.filter((color) => color === 'red').length / points.length;
+  };
+  await wait(() => expect(red(true)).toBe(1));
+  expect(red(false)).toBe(0);
+  for (const slices of [1, 1, 1, -4, -1, -1]) {
+    await viewport.scroll(slices);
+    await renderAndWait(ctx.element, viewport);
+    const { cameraFocalPoint } = viewport.getViewReference();
+    expect(Math.abs(cameraFocalPoint[2] - z)).toBeGreaterThan(1);
+    expect([red(true), red(false)]).toEqual([0, 0]);
+  }
+  await viewport.scroll(3);
+  await wait(() => expect(red(true)).toBe(1));
+}, 30000);

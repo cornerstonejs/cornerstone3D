@@ -24,11 +24,18 @@ const { segmentation } = tools;
 const { CLOSED_PLANAR, OPEN_PLANAR } = Enums.ContourType;
 const asArray = (value) => (Array.isArray(value) ? value : [value]);
 
-const [rows, columns] = [12, 16];
 const fixtureSpacing = [0.6, 1.1];
+const axial = {
+  rows: 12,
+  columns: 16,
+  direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+  first: [-41.3, 12.7, 905.625],
+};
+let series = axial;
 let spacing;
-const origin = (k) => [-41.3, 12.7, 905.625 + 2 * k];
-const direction = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+/** The world position of the first voxel of a slice. */
+const origin = (k) =>
+  series.first.map((v, i) => v + 2 * k * series.direction[6 + i]);
 const ids = ['border:0', 'border:1', 'border:2'];
 const provider = (type, id) => {
   const k = ids.indexOf(id);
@@ -36,24 +43,28 @@ const provider = (type, id) => {
     return {
       frameOfReferenceUID: '1.2.3',
       imagePositionPatient: origin(k),
-      rowCosines: [1, 0, 0],
-      columnCosines: [0, 1, 0],
+      rowCosines: series.direction.slice(0, 3),
+      columnCosines: series.direction.slice(3, 6),
       columnPixelSpacing: spacing[0],
       rowPixelSpacing: spacing[1],
-      rows,
-      columns,
+      rows: series.rows,
+      columns: series.columns,
     };
 };
 /** The world position of a voxel, as 5.x wrote it, or of any other point. */
 const at = (x, y, k = 0, digits = 2) =>
-  [x * spacing[0], y * spacing[1], 0].map((v, i) =>
-    Number((origin(k)[i] + v).toFixed(digits))
+  origin(k).map((v, i) =>
+    Number(
+      (
+        v +
+        x * spacing[0] * series.direction[i] +
+        y * spacing[1] * series.direction[3 + i]
+      ).toFixed(digits)
+    )
   );
 
-function readFixture() {
-  const bytes = fs.readFileSync(
-    path.join(__dirname, 'fixtures/rtstruct-5.29.8.dcm')
-  );
+function readFixture(name = 'rtstruct-5.29.8.dcm') {
+  const bytes = fs.readFileSync(path.join(__dirname, 'fixtures', name));
   const { dict } = DicomMessage.readFile(new Uint8Array(bytes).buffer);
   const report = DicomMetaDictionary.naturalizeDataset(dict);
   const rois = asArray(report.ROIContourSequence).map((roi) => ({
@@ -109,8 +120,8 @@ function unload() {
 }
 
 const draw = (pixels) =>
-  Array.from({ length: rows }, (_, y) =>
-    Array.from(pixels.slice(y * columns, (y + 1) * columns))
+  Array.from({ length: series.rows }, (_, y) =>
+    Array.from(pixels.slice(y * series.columns, (y + 1) * series.columns))
       .map((v) => v || '.')
       .join('')
   );
@@ -120,6 +131,7 @@ const count = (slices) => slices.flat().join('').replaceAll('.', '').length;
 /** Fill the images of the series, or one volume of all slices. */
 async function fill(data, target = 'images') {
   const indices = [...data.annotationUIDsMap.keys()];
+  const { rows, columns, direction } = series;
   if (target === 'volume') {
     const pixels = await convertContourToLabelmap(data, indices, {
       dimensions: [columns, rows, ids.length],
@@ -150,6 +162,7 @@ async function fill(data, target = 'images') {
 
 let sent;
 beforeEach(() => {
+  series = axial;
   spacing = fixtureSpacing;
   metaData.addProvider(provider, 1e6);
   sent = [];
@@ -241,6 +254,96 @@ describe('the border segments of a 5.29.8 file', () => {
     expect(await fill(contours)).toEqual(shown);
     await convertContourToSurface(contours, 1);
     expect([...sent.at(-1).numPointsArray]).not.toContain(line.length);
+  });
+});
+
+describe('the border segments of 5.29.8 on a tilted or turned series', () => {
+  /** An axial series, turned about the patient axes one after the other. */
+  const turned = (...degrees) => {
+    const direction = [...axial.direction];
+    degrees.forEach((angle, axis) => {
+      const [c, s] = [Math.cos, Math.sin].map((f) =>
+        f((angle * Math.PI) / 180)
+      );
+      for (const n of [0, 3, 6]) {
+        const [u, v] = [n + ((axis + 1) % 3), n + ((axis + 2) % 3)];
+        const [a, b] = [direction[u], direction[v]];
+        [direction[u], direction[v]] = [c * a - s * b, s * a + c * b];
+      }
+    });
+    return direction;
+  };
+  const targets = ['images', 'volume'];
+
+  it('fill the slices of the file from a tilted series', async () => {
+    const { report, rois } = readFixture('rtstruct-5.29.8-tilted.dcm');
+    expect(asArray(report.SoftwareVersions)).toEqual(['5.29.8']);
+    series = {
+      ...axial,
+      rows: 14,
+      columns: 14,
+      direction: turned(0, -3),
+    };
+    // 5.x broke the outline of a disc at the last row. So a diagonal cuts it, as
+    // for the same mask on a straight series.
+    const blank = '.'.repeat(14);
+    const disc = [
+      ...Array(8).fill(blank),
+      '.....1111.....',
+      '......1111....',
+      '.......1111...',
+      '........111...',
+      '.........11...',
+      blank,
+    ];
+    const contours = load(rois);
+    for (const target of targets)
+      expect(await fill(contours, target)).toEqual([
+        Array(14).fill(blank),
+        disc,
+        disc,
+      ]);
+  });
+
+  it.each([
+    ['tilted by 3 degrees', turned(0, -3)],
+    ['tilted by 25 degrees', turned(25)],
+    ['turned within the slice', turned(0, 0, 18)],
+    ['turned about every axis', turned(17, -23, 31)],
+  ])('are the same as on a straight one: %s', async (_, direction) => {
+    // As voxel indices, which the rounded coordinates of the file stand for.
+    const { rois } = readFixture();
+    const outlines = rois.map(({ segmentIndex, contours }) => ({
+      segmentIndex,
+      contours: contours.map(({ type, points }) => ({
+        type,
+        points: points.map((p) =>
+          [...spacing, 2].map((size, i) =>
+            Math.round((p[i] - axial.first[i]) / size)
+          )
+        ),
+      })),
+    }));
+    const place = () =>
+      load(
+        outlines.map(({ segmentIndex, contours }) => ({
+          segmentIndex,
+          contours: contours.map(({ type, points }) => ({
+            type,
+            points: points.map((p) => at(...p)),
+            referencedImageId: ids[points[0][2]],
+          })),
+        }))
+      );
+    // Whole numbers have no rounding that could decide about a voxel.
+    [series, spacing] = [{ ...axial, first: [0, 0, 0] }, [1, 1]];
+    const expected = await fill(place());
+    expect(count(expected)).toBe(39);
+    unload();
+    [series, spacing] = [{ ...axial, direction }, fixtureSpacing];
+    const contours = place();
+    for (const target of targets)
+      expect(await fill(contours, target)).toEqual(expected);
   });
 });
 
