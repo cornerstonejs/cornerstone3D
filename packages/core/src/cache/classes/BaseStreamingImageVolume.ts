@@ -21,12 +21,12 @@ import { boundsOfFrame } from '../../utilities/voxelGrid';
 import cache from '../cache';
 import {
   canStreamCTAsInt16,
-  ctFrameOverflows,
   decodedCTFitsInt16,
   fitsCTFrame,
   getVolumeTextureDataType,
+  widenDataTypeForFrame,
 } from '../volumeDataType';
-import { promoteVolumeToFloat, setCTTextureType } from '../compactFrame';
+import { promoteVolume, setVolumeTextureType } from '../compactFrame';
 import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
 import getScalingParameters from '../../utilities/getScalingParameters';
@@ -96,15 +96,13 @@ export class BaseStreamingImageVolume
   }
 
   private checkFrameStorage(imageId: string, image: IImage) {
-    if (
-      this.metadata.Modality === 'CT' &&
-      this.voxelManager.numberOfComponents === 1 &&
-      ctFrameOverflows(image, this.dataType)
-    ) {
-      promoteVolumeToFloat(this.voxelManager);
-      this.dataType = 'Float32Array';
-      setCTTextureType(this, 'Float32Array');
-      return;
+    if (this.voxelManager.numberOfComponents === 1) {
+      const dataType = widenDataTypeForFrame(this.dataType, image);
+
+      if (dataType !== this.dataType) {
+        promoteVolume(this, dataType);
+        return;
+      }
     }
     if (
       this.dataType === 'Float32Array' &&
@@ -112,7 +110,7 @@ export class BaseStreamingImageVolume
       image &&
       !fitsCTFrame(image, getScalingParameters(imageId))
     ) {
-      setCTTextureType(this, 'Float32Array');
+      setVolumeTextureType(this, 'Float32Array');
     }
   }
 
@@ -214,7 +212,7 @@ export class BaseStreamingImageVolume
         metadata.BitsAllocated === 16 &&
         this.imageData
       ) {
-        setCTTextureType(
+        setVolumeTextureType(
           this,
           decodedCTFitsInt16(this.imageIds) ? 'Int16Array' : 'Float32Array'
         );

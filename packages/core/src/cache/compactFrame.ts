@@ -1,25 +1,42 @@
 import type {
   IImage,
   PixelDataTypedArray,
+  PixelDataTypedArrayString,
   IVoxelManager,
   IImageVolume,
 } from '../types';
 import cache from './cache';
 import { getVolumeTextureDataType } from './volumeDataType';
 import { refreshTextureCosts } from './volumeTextureStore';
+import { getConstructorFromType } from '../utilities/getBufferConfiguration';
 import getMinMax from '../utilities/getMinMax';
 
-// A late CT frame can invalidate the integer type chosen before decoding.
-// Update readers in place so tools retaining a manager or a dimension
-// group keep working. This hook stays internal to image-backed volumes.
-const promotions = new WeakMap<object, () => void>();
+type Promote = (type: PixelDataTypedArrayString) => void;
 
-export function onVolumePromotion(manager: object, promote: () => void) {
+// A late frame or a write can invalidate the integer type chosen before
+// decoding. Update readers in place so tools retaining a manager or a dimension
+// group keep working. This hook stays internal to image-backed volumes.
+const promotions = new WeakMap<object, Promote>();
+
+export function onVolumePromotion(manager: object, promote: Promote) {
   promotions.set(manager, promote);
 }
 
-export function promoteVolumeToFloat(manager: object) {
-  promotions.get(manager)?.();
+export function promoteVoxelManager(
+  manager: object,
+  type: PixelDataTypedArrayString
+) {
+  promotions.get(manager)?.(type);
+}
+
+/** Gives a volume a wider type: its readers, its own type and its texture. */
+export function promoteVolume(
+  volume: IImageVolume,
+  type: PixelDataTypedArrayString
+) {
+  promoteVoxelManager(volume.voxelManager, type);
+  volume.dataType = type;
+  setVolumeTextureType(volume, type);
 }
 
 // A full-resolution CT can be much smaller than its declared Float32 volume.
@@ -45,14 +62,17 @@ export function fitsCompactFrame(
   return data instanceof Float32Array || data instanceof Float64Array;
 }
 
+/** Copies a frame into a wider array, and keeps the image, the cache and the
+ * textures of the volumes over it in step. */
 export function widenFrame(
   imageId: string,
   manager: IVoxelManager<number>,
-  pixels: PixelDataTypedArray
+  pixels: PixelDataTypedArray,
+  type: PixelDataTypedArrayString = 'Float32Array'
 ) {
   const image = cache.getImage(imageId);
-  const extraBytes =
-    pixels.length * Float32Array.BYTES_PER_ELEMENT - pixels.byteLength;
+  const data = new (getConstructorFromType(type, false))(pixels.length);
+  const extraBytes = data.byteLength - pixels.byteLength;
   const entry = cache.getCachedImageBasedOnImageURI(imageId);
   if (extraBytes > 0 && entry?.loaded && entry.image === image) {
     // The frame being written can itself be an eviction candidate if the
@@ -66,7 +86,7 @@ export function widenFrame(
       cache.decacheIfNecessaryUntilBytesAvailable(extraBytes, [imageId]);
     }
   }
-  const data = new Float32Array(pixels);
+  data.set(pixels);
   manager.setScalarData(data);
   if (image?.voxelManager !== manager) {
     return;
@@ -77,7 +97,7 @@ export function widenFrame(
   if (image.imageFrame) {
     image.imageFrame.pixelData = data;
   }
-  image.dataType = 'Float32Array';
+  image.dataType = type;
   image.sizeInBytes += extraBytes;
   if (
     entry?.image === image &&
@@ -86,6 +106,10 @@ export function widenFrame(
   ) {
     entry.sizeInBytes += extraBytes;
     cache.incrementImageCacheSize(extraBytes);
+  }
+
+  if (type !== 'Float32Array') {
+    return;
   }
 
   // A frame can be shared by more than one streamed volume. Both mappers
@@ -98,15 +122,15 @@ export function widenFrame(
     ) {
       continue;
     }
-    setCTTextureType(volume, 'Float32Array');
+    setVolumeTextureType(volume, 'Float32Array');
   }
 }
 
 /** Both VTK mappers reallocate storage on a type change. Mark every
  * slice for re-upload and keep the budget for live and idle sets accurate. */
-export function setCTTextureType(
+export function setVolumeTextureType(
   volume: IImageVolume,
-  dataType: 'Float32Array' | 'Int16Array'
+  dataType: PixelDataTypedArrayString
 ) {
   if (!volume.imageData || getVolumeTextureDataType(volume) === dataType)
     return;

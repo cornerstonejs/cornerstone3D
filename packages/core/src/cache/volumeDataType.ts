@@ -15,7 +15,8 @@ import { coreLog } from '../utilities/logger';
 
 const log = coreLog.getLogger('cache', 'volumeDataType');
 
-// Integer types selected by typeFromSeries for monochrome images.
+// Integer types selected by typeFromSeries for monochrome images, from the
+// narrowest to the widest.
 const integerRanges: Partial<
   Record<PixelDataTypedArrayString, [number, number]>
 > = {
@@ -35,6 +36,80 @@ export function getVolumeTextureDataType(
   return upload?.dataType ?? volume.dataType;
 }
 
+/** The values that a volume has to hold. */
+type ValueRange = {
+  min: number;
+  max: number;
+  /** Whether a value between the two has a fraction. */
+  fractional?: boolean;
+};
+
+/**
+ * The narrowest type that holds every value of a type and the given values as
+ * well. It is the type itself when nothing wider is needed, as for any float.
+ */
+export function widenDataType(
+  type: PixelDataTypedArrayString,
+  { min, max, fractional }: ValueRange
+): PixelDataTypedArrayString {
+  const range = integerRanges[type];
+
+  if (!range) {
+    return type;
+  }
+
+  if (fractional || !Number.isInteger(min) || !Number.isInteger(max)) {
+    return 'Float32Array';
+  }
+
+  const holds = (candidate: [number, number]) =>
+    candidate[0] <= Math.min(min, range[0]) &&
+    candidate[1] >= Math.max(max, range[1]);
+  const types = Object.keys(integerRanges) as PixelDataTypedArrayString[];
+
+  return types.find((name) => holds(integerRanges[name])) ?? 'Float32Array';
+}
+
+/**
+ * The type that a volume of the given type needs to hold a decoded frame. The
+ * header of a series does not always describe its pixels: a CT can hold values
+ * above its stored bits, and a loader can scale the pixels itself. The frame
+ * reports its array and its extrema, so this costs constant time, even when
+ * only a part of the series has been decoded.
+ */
+export function widenDataTypeForFrame(
+  type: PixelDataTypedArrayString,
+  image: IImage | undefined
+): PixelDataTypedArrayString {
+  const stored =
+    image?.dataType ??
+    (image?.voxelManager?.getWritableScalarData?.()?.constructor
+      .name as PixelDataTypedArrayString);
+  let needed = type;
+
+  if (stored === 'Float64Array') {
+    needed = stored;
+  } else if (integerRanges[type] && image) {
+    const { minPixelValue: min, maxPixelValue: max } = image;
+
+    // Both extrema can be whole numbers while a value between them is not, so
+    // a float frame counts as fractional.
+    if (stored === 'Float32Array') {
+      needed = stored;
+    } else if (Number.isFinite(min) && Number.isFinite(max)) {
+      needed = widenDataType(type, { min, max });
+    }
+  }
+
+  if (needed !== type) {
+    log.warn(
+      `Decoded range [${image.minPixelValue}, ${image.maxPixelValue}] in a ${stored} exceeds the ${type} selected from the header. Using ${needed} for the volume.`
+    );
+  }
+
+  return needed;
+}
+
 /**
  * Choose a type that covers the scaled range of every frame. For an
  * integer CT whose metadata would require a float, use the measured
@@ -50,34 +125,15 @@ export function getVolumeDataType(
   volumeMetadata: Metadata
 ): PixelDataTypedArrayString {
   const type = typeFromSeries(imageIds, volumeMetadata);
+  if ((volumeMetadata.SamplesPerPixel ?? 1) !== 1) {
+    return type;
+  }
   // A cached frame is readable before load() and a synchronous volume
-  // never receives a streaming callback. Check its decoded extrema now.
-  if (
-    volumeMetadata.Modality === 'CT' &&
-    (volumeMetadata.SamplesPerPixel ?? 1) === 1 &&
-    integerRanges[type] &&
-    imageIds.some((id) => ctFrameOverflows(cache.getImage(id), type))
-  ) {
-    return 'Float32Array';
-  }
-  return type;
-}
-
-/** The decoder reports the scaled extrema. Checking them costs constant
- * time per frame, even when only part of the series has been decoded. */
-export function ctFrameOverflows(
-  image: IImage | undefined,
-  type: PixelDataTypedArrayString
-): boolean {
-  const range = integerRanges[type];
-  if (!image || !range) return false;
-  if (image.minPixelValue < range[0] || image.maxPixelValue > range[1]) {
-    log.warn(
-      `Decoded CT range [${image.minPixelValue}, ${image.maxPixelValue}] exceeds the ${type} range selected from the header. Using Float32Array for the volume.`
-    );
-    return true;
-  }
-  return false;
+  // never receives a streaming callback. Check its decoded values now.
+  return imageIds.reduce<PixelDataTypedArrayString>(
+    (widest, id) => widenDataTypeForFrame(widest, cache.getImage(id)),
+    type
+  );
 }
 
 function typeFromSeries(

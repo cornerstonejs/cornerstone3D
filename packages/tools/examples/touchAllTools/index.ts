@@ -815,9 +815,6 @@ async function run() {
   });
   ctVolume = volume;
 
-  // Note: do NOT read volume.sizeInBytes here - on an image-backed volume it
-  // dereferences slice 0's image, which is not cached yet, and the throw
-  // (VoxelManager.bytePerVoxel on null) aborts the rest of the setup.
   console.log('diag volume dimensions:', volume.dimensions);
 
   const renderingEngine = new RenderingEngine(renderingEngineId);
