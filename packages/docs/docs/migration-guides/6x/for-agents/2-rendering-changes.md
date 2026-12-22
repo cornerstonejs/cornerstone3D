@@ -315,9 +315,10 @@ handles set `slabThickness` in the appearance of the other viewports, and
 the slab lines show it. With `autoPan` it pans a viewport whose centre would
 leave the canvas. Against the legacy volume viewport:
 
-- The tool sets no blend mode. Set `blendMode` in the appearance of each
-  display set, for example `Enums.BlendModes.MAXIMUM_INTENSITY_BLEND` for a
-  MIP slab. The configuration `slabThicknessBlendMode` is gone.
+- A slab of the handles is a maximum intensity projection, as before, or
+  what the configuration `slabThicknessBlendMode` names. A display set whose
+  appearance names a `blendMode` keeps it, where the legacy tool replaced
+  it. When the slab goes, so does the blend mode that the tool gave.
 - The handles mark the two faces of the slab. A 10 mm slab reaches 5 mm
   on either side of the plane. Check saved widths against the intended
   physical depth when migrating from the legacy volume renderer.

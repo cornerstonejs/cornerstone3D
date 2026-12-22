@@ -49,9 +49,9 @@ const synchronizerId = 'SLAB_THICKNESS_SYNCHRONIZER_ID';
 const displaySetId = 'CT_DISPLAY_SET_ID';
 
 /**
- * The blend mode of the MIP slab that the square handles set. The crosshairs
- * set the slab thickness and not the blend mode, so the example sets it on the
- * display set of each viewport.
+ * The blend mode of the MIP slab that the square handles set, named on the
+ * display set of each viewport. The crosshairs keep a blend mode that a display
+ * set names.
  */
 const slabBlendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
 

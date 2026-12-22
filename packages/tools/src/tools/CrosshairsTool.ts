@@ -178,6 +178,11 @@ class CrosshairsTool extends AnnotationTool {
   _toolGroupViewportAddedListener: EventListener | null = null;
   _toolGroupViewportRemovedListener: EventListener | null = null;
   _ignoreFiredEvents = false;
+  /** Only modes assigned by this tool may be cleared with the slab. */
+  private readonly _slabBlendModes = new WeakMap<
+    Types.IViewport,
+    Map<string, Enums.BlendModes>
+  >();
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -228,6 +233,8 @@ class CrosshairsTool extends AnnotationTool {
         // display set ids or volume ids of the display sets whose slab the slab
         // handles set; if empty, every display set of the viewport gets it
         filterActorUIDsToSetSlabThickness: [],
+        // Default for images without an explicit blend mode.
+        slabThicknessBlendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
         centerPoint: {
           enabled: false,
           color: 'rgba(255, 255, 0, 0.5)',
@@ -2612,6 +2619,8 @@ class CrosshairsTool extends AnnotationTool {
   /**
    * Sets the full depth of the display sets controlled by this line.
    * The handles lie at half that distance on either side of the plane.
+   * Image slabs default to a maximum intensity projection. Preserve the
+   * projection set by the application and each segmentation's own style.
    *
    * @param viewport - The viewport of the line.
    * @param slabThickness - The slab thickness, in mm.
@@ -2621,11 +2630,53 @@ class CrosshairsTool extends AnnotationTool {
       return;
     }
 
+    const hasSlab =
+      slabThickness > 2 * RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS;
+    const images = new Set(
+      viewport
+        .getDisplaySets({ includeSegmentations: false })
+        .map(({ displaySetId }) => displaySetId)
+    );
+
     this._getSlabDisplaySetIds(viewport).forEach((displaySetId) => {
       viewport.setDisplaySetAppearance(displaySetId, {
         slabThickness,
+        ...(images.has(displaySetId) && {
+          blendMode: this._updateSlabBlendMode(viewport, displaySetId, hasSlab),
+        }),
       });
     });
+  }
+
+  /**
+   * Core averages a slab with no blend mode. Give an image the tool's
+   * default until the slab is cleared or the application chooses a mode.
+   */
+  private _updateSlabBlendMode(
+    viewport: Types.IViewport,
+    displaySetId: string,
+    hasSlab: boolean
+  ): Enums.BlendModes | undefined {
+    const { blendMode } = (viewport.getDisplaySetAppearance(displaySetId) ??
+      {}) as { blendMode?: Enums.BlendModes };
+    let given = this._slabBlendModes.get(viewport);
+    if (blendMode !== undefined && blendMode !== given?.get(displaySetId)) {
+      given?.delete(displaySetId);
+      return blendMode;
+    }
+
+    if (!hasSlab) {
+      given?.delete(displaySetId);
+      return undefined;
+    }
+
+    if (!given) {
+      given = new Map();
+      this._slabBlendModes.set(viewport, given);
+    }
+    const mode = this.configuration.slabThicknessBlendMode;
+    given.set(displaySetId, mode);
+    return mode;
   }
 
   /**
@@ -2671,6 +2722,9 @@ class CrosshairsTool extends AnnotationTool {
       if (appearance?.slabThickness !== undefined) {
         viewport.setDisplaySetAppearance(displaySetId, {
           slabThickness: undefined,
+          ...(this._slabBlendModes.get(viewport)?.has(displaySetId) && {
+            blendMode: this._updateSlabBlendMode(viewport, displaySetId, false),
+          }),
         });
       }
     });

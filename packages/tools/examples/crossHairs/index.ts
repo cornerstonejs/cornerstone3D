@@ -160,8 +160,8 @@ function getReferenceLineSlabThicknessControlsOn(viewportId) {
 
 /**
  * The blend mode that a slab of the viewports is drawn with. The crosshairs
- * set the slab thickness and not the blend mode, so the example sets it on
- * the display set of each viewport.
+ * keep a blend mode that a display set names, so the example sets the choice
+ * on the display set of each viewport.
  */
 let slabBlendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
 

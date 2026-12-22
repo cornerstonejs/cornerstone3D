@@ -2,10 +2,16 @@ import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnota
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { waitFor } from '../../core/test/utils/planarSeriesBothModes';
 
 const { utilities, Enums, volumeLoader, viewportProjection } = cornerstone3D;
-const { ViewportType, OrientationAxis } = Enums;
-const { CrosshairsTool, ToolGroupManager, Enums: csToolsEnums } = csTools3d;
+const { BlendModes, Events, ViewportType, OrientationAxis } = Enums;
+const {
+  CrosshairsTool,
+  ToolGroupManager,
+  segmentation,
+  Enums: csToolsEnums,
+} = csTools3d;
 const { Events: csToolsEvents } = csToolsEnums;
 
 const renderingEngineId = utilities.uuidv4();
@@ -35,6 +41,32 @@ const secondVolumeId = testUtils.encodeVolumeIdInfo({
   xSpacing: 1,
   ySpacing: 1,
   zSpacing: 1,
+});
+
+/**
+ * A volume of 0 with one bright plane, 3 mm in front of the slice that the
+ * coronal viewport starts on (row 31). A slab that reaches the plane is white
+ * as a maximum, dark as an average and black as a minimum or a plain slice.
+ */
+const brightPlaneVolumeId = testUtils.encodeVolumeIdInfo({
+  loader: 'fakeVolumeLoader',
+  name: 'volumeURIExact',
+  id: 'brightPlane',
+  rows: 64,
+  columns: 64,
+  slices: 64,
+  xSpacing: 1,
+  ySpacing: 1,
+  zSpacing: 1,
+  exactRegion: {
+    startRow: 34,
+    endRow: 35,
+    startColumn: 0,
+    endColumn: 64,
+    startSlice: 0,
+    endSlice: 64,
+    value: 255,
+  },
 });
 
 /**
@@ -392,6 +424,71 @@ async function dragCoronalSlabHandle(renderingEngine, elements) {
   return { handle, target };
 }
 
+/**
+ * Drags the first slab handle of the coronal line in the axial viewport in one
+ * gesture through a list of distances from the line, in canvas pixels (4 for
+ * each mm), and calls `onStep` with the index of each distance it reaches. The
+ * viewports show no slab yet, so the handle starts on the line.
+ */
+async function dragCoronalSlabThrough(
+  renderingEngine,
+  elements,
+  distances,
+  onStep
+) {
+  const axial = renderingEngine.getViewport('AXIAL');
+  const [handleWorld] = getAxialAnnotation(
+    elements[0]
+  ).data.handles.slabThicknessPoints.find(
+    ([, otherViewport]) => otherViewport.id === 'CORONAL'
+  );
+  const [x, y] = getClientPoint(elements[0], axial.worldToCanvas(handleWorld));
+
+  elements[0].dispatchEvent(
+    new MouseEvent('mousedown', {
+      buttons: 1,
+      clientX: x,
+      clientY: y,
+      bubbles: true,
+    })
+  );
+
+  for (const [index, distance] of distances.entries()) {
+    document.dispatchEvent(
+      new MouseEvent('mousemove', {
+        buttons: 1,
+        clientX: x,
+        clientY: y - distance,
+      })
+    );
+    await onStep(index);
+  }
+
+  document.dispatchEvent(
+    new MouseEvent('mouseup', {
+      clientX: x,
+      clientY: y - distances[distances.length - 1],
+    })
+  );
+}
+
+/** Renders a viewport and gives the grey of its middle pixel. */
+async function getMiddleGrey(viewport) {
+  await new Promise((resolve) => {
+    viewport.element.addEventListener(Events.IMAGE_RENDERED, resolve, {
+      once: true,
+    });
+    viewport.render();
+  });
+
+  const source = viewport.getCanvas();
+  const pixel = document.createElement('canvas').getContext('2d');
+
+  pixel.drawImage(source, -source.width / 2, -source.height / 2);
+
+  return pixel.getImageData(0, 0, 1, 1).data[0];
+}
+
 describe('The handles of CrosshairsTool on direct next planar viewports in volume mode -- ', () => {
   let renderingEngine;
 
@@ -575,12 +672,14 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
       2 * legacy.afterSlabDrag.coronalSlabThickness,
       4
     );
-    expect(coronal.blendMode).toBeUndefined();
+    expect(coronal.blendMode).toBe(BlendModes.MAXIMUM_INTENSITY_BLEND);
     ['AXIAL', 'SAGITTAL'].forEach((viewportId) => {
-      expect(
-        getSourcePresentation(renderingEngine.getViewport(viewportId))
-          .slabThickness
-      ).toBeUndefined();
+      const { slabThickness, blendMode } = getSourcePresentation(
+        renderingEngine.getViewport(viewportId)
+      );
+
+      expect(slabThickness).toBeUndefined();
+      expect(blendMode).toBeUndefined();
     });
     expectClose(
       getAxialCoronalSlabLineRows(elements[0]),
@@ -608,8 +707,101 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
           .slabThickness
       )
     ).toBeUndefined();
+    expect(
+      getSourcePresentation(renderingEngine.getViewport('CORONAL')).blendMode
+    ).toBeUndefined();
     expect(getAxialCoronalSlabLineRows(elements[0])).toEqual(
       legacy.startSlabLineRows
+    );
+  });
+
+  it('draw the slab of a slab handle as the maximum at each step of a drag, and the plain slice while the handle is on the line, as the legacy volume viewport did', async function () {
+    const elements = await mountViewports(renderingEngine, [
+      brightPlaneVolumeId,
+    ]);
+    const coronal = renderingEngine.getViewport('CORONAL');
+    const steps = [];
+
+    coronal.setDisplaySetAppearance(coronal.getSourceDisplaySetId(), {
+      voiRange: { lower: 0, upper: 255 },
+    });
+    expect(await getMiddleGrey(coronal)).toBe(0);
+
+    // Grow, grow more, shrink, clear on the line, grow again.
+    await dragCoronalSlabThrough(
+      renderingEngine,
+      elements,
+      [20, 40, 16, 0, 20],
+      async () => {
+        steps.push({
+          blendMode: getSourcePresentation(coronal).blendMode,
+          grey: await getMiddleGrey(coronal),
+        });
+      }
+    );
+
+    const maximum = {
+      blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      grey: 255,
+    };
+
+    expect(steps).toEqual([
+      maximum,
+      maximum,
+      maximum,
+      { blendMode: undefined, grey: 0 },
+      maximum,
+    ]);
+  });
+
+  [
+    BlendModes.MINIMUM_INTENSITY_BLEND,
+    BlendModes.AVERAGE_INTENSITY_BLEND,
+    BlendModes.MAXIMUM_INTENSITY_BLEND,
+  ].forEach((blendMode) => {
+    it(`keep the ${BlendModes[blendMode]} that the appearance names while the slab grows, clears and resets`, async function () {
+      const elements = await mountViewports(renderingEngine);
+      const coronal = renderingEngine.getViewport('CORONAL');
+      const seen = [];
+
+      coronal.setDisplaySetAppearance(coronal.getSourceDisplaySetId(), {
+        blendMode,
+      });
+      await dragCoronalSlabThrough(
+        renderingEngine,
+        elements,
+        [20, 0, 20],
+        () => {
+          seen.push(getSourcePresentation(coronal).blendMode);
+        }
+      );
+      getCrosshairs().resetCrosshairs();
+      seen.push(getSourcePresentation(coronal).blendMode);
+
+      expect(seen).toEqual([blendMode, blendMode, blendMode, blendMode]);
+    });
+  });
+
+  it('take the blend mode of a slab from slabThicknessBlendMode, also when it changes under a slab, as the legacy volume viewport did', async function () {
+    await mountViewports(renderingEngine);
+
+    const coronal = renderingEngine.getViewport('CORONAL');
+    const crosshairs = getCrosshairs();
+
+    crosshairs.setConfiguration({
+      slabThicknessBlendMode: BlendModes.MINIMUM_INTENSITY_BLEND,
+    });
+    crosshairs.setSlabThickness(coronal, 5);
+    expect(getSourcePresentation(coronal).blendMode).toBe(
+      BlendModes.MINIMUM_INTENSITY_BLEND
+    );
+
+    crosshairs.setConfiguration({
+      slabThicknessBlendMode: BlendModes.AVERAGE_INTENSITY_BLEND,
+    });
+    crosshairs.setSlabThickness(coronal, 6);
+    expect(getSourcePresentation(coronal).blendMode).toBe(
+      BlendModes.AVERAGE_INTENSITY_BLEND
     );
   });
 
@@ -618,20 +810,29 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
 
     const coronal = renderingEngine.getViewport('CORONAL');
     const crosshairs = getCrosshairs();
+    const getSlabs = () =>
+      coronal.getDisplaySets().map(({ displaySetId }) => {
+        const { slabThickness, blendMode } =
+          coronal.getDisplaySetAppearance(displaySetId);
+
+        return { slabThickness, blendMode };
+      });
+    const slab = {
+      slabThickness: 5,
+      blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+    };
+    const none = { slabThickness: undefined, blendMode: undefined };
     const countSlabbed = () =>
-      coronal
-        .getDisplaySets()
-        .filter(
-          ({ displaySetId }) =>
-            coronal.getDisplaySetAppearance(displaySetId)?.slabThickness === 5
-        ).length;
+      getSlabs().filter(({ slabThickness }) => slabThickness === 5).length;
 
     crosshairs.setSlabThickness(coronal, 5);
     const unfiltered = countSlabbed();
 
+    expect(getSlabs()).toEqual([slab, slab]);
     coronal.getDisplaySets().forEach(({ displaySetId }) => {
       coronal.setDisplaySetAppearance(displaySetId, {
         slabThickness: undefined,
+        blendMode: undefined,
       });
     });
     crosshairs.configuration.filterActorUIDsToSetSlabThickness = [
@@ -640,10 +841,60 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     crosshairs.setSlabThickness(coronal, 5);
     const filtered = countSlabbed();
 
+    expect(getSlabs()).toEqual([none, slab]);
     crosshairs.configuration.filterActorUIDsToSetSlabThickness = [];
 
     expect(coronal.getDisplaySets().length).toBe(2);
     expect({ unfiltered, filtered }).toEqual(LEGACY_SLAB_VOLUMES);
+  });
+
+  it('leave the blend mode of a labelmap over the slab to the style of its segmentation', async function () {
+    await mountViewports(renderingEngine);
+
+    const coronal = renderingEngine.getViewport('CORONAL');
+    const crosshairs = getCrosshairs();
+    const segmentationId = 'crosshairsHandlesLabelmap';
+    const getLabelmap = () => {
+      const labelmap = coronal
+        .getDisplaySets()
+        .find(({ displaySetId }) => displaySetId.startsWith(segmentationId));
+
+      return labelmap && coronal.getDisplaySetAppearance(labelmap.displaySetId);
+    };
+
+    volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
+      volumeId: segmentationId,
+    });
+    segmentation.addSegmentations([
+      {
+        segmentationId,
+        representation: {
+          type: csToolsEnums.SegmentationRepresentations.Labelmap,
+          data: { volumeId: segmentationId },
+        },
+      },
+    ]);
+    segmentation
+      .get(segmentationId)
+      .display.forViewport(coronal)
+      .setVisible(true);
+    await waitFor(() => getLabelmap());
+
+    // For a slab the labelmap is mounted again as a volume, which names that it
+    // is visible and the maximum of its style: the value that the tool gives.
+    crosshairs.setSlabThickness(coronal, 5);
+    await waitFor(() => getLabelmap()?.visible);
+
+    // An average of labels is the number of another segment.
+    crosshairs.setConfiguration({
+      slabThicknessBlendMode: BlendModes.AVERAGE_INTENSITY_BLEND,
+    });
+    crosshairs.setSlabThickness(coronal, 6);
+
+    expect(getSourcePresentation(coronal).blendMode).toBe(
+      BlendModes.AVERAGE_INTENSITY_BLEND
+    );
+    expect(getLabelmap().blendMode).toBe(BlendModes.MAXIMUM_INTENSITY_BLEND);
   });
 
   it('pan a viewport whose centre would leave the canvas when the centre moves, with autoPan on, as the legacy volume viewport did', async function () {

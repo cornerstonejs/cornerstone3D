@@ -61,8 +61,8 @@ const ptDisplaySetId = 'PET_CT_PT_DISPLAY_SET_ID';
 
 /**
  * The blend mode of the MIP slab that the square handles of the crosshairs
- * set on the CT and the PT. The crosshairs set the slab thickness and not the
- * blend mode, so the example sets it on the display sets of the slices.
+ * set on the CT and the PT, named on the display sets of the slices. The
+ * crosshairs keep a blend mode that a display set names.
  */
 const slabBlendMode = Enums.BlendModes.MAXIMUM_INTENSITY_BLEND;
 const ctToolGroupId = 'CT_TOOLGROUP_ID';
