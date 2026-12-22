@@ -7,12 +7,12 @@ jest.mock('comlink', () => ({
 
 import * as segmentation from '../src/stateManagement/segmentation';
 import { createMask, measure } from './statisticsSetup';
+import { niftiFile } from '../../nifti-volume-loader/test/niftiFile';
 import {
   imageIdsOf,
   loadImages,
-  niftiFile,
   setupNiftiLoader,
-} from '../../nifti-volume-loader/test/niftiFile';
+} from '../../nifti-volume-loader/test/niftiServer';
 
 // Statistics of segments on real NIfTI files, by the real loader and worker.
 

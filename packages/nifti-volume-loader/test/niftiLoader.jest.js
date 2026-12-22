@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import {
   cache,
@@ -7,14 +8,14 @@ import {
   volumeLoader,
 } from '@cornerstonejs/core';
 import { createNiftiImageIdsAndCacheMetadata, init } from '../src';
+import { niftiFile } from './niftiFile';
 import {
   imageIdsOf,
   loadImages,
-  niftiFile,
   replaceFile,
   serve,
   setupNiftiLoader,
-} from './niftiFile';
+} from './niftiServer';
 
 // Bytes of NIfTI files through the real loader, image cache and volume.
 
@@ -401,6 +402,39 @@ describe('the geometry of a NIfTI volume', () => {
   });
 });
 
+/** The bytes of a .nii.gz file. */
+function gzip(file) {
+  const bytes = gzipSync(new Uint8Array(file));
+  return new Uint8Array(bytes).buffer;
+}
+
+describe('a compressed NIfTI file', () => {
+  it.each([
+    ['of many chunks', [64, 64, 3]],
+    ['that is smaller than the longest header', [4, 4, 2]],
+  ])('opens a file %s', async (_name, dims) => {
+    // Noise, so that the compressed file is still long.
+    const raw = (i) => (i * 7919) % 65521;
+    const url = serve(gzip(niftiFile({ type: 'UINT16', raw, dims })), {
+      compressed: true,
+    });
+    const imageIds = await createNiftiImageIdsAndCacheMetadata({ url });
+    const images = await loadImages(imageIds);
+
+    expect(images).toHaveLength(dims[2]);
+    expect(images[1].getPixelData()[3]).toBe(raw(dims[0] * dims[1] + 3));
+  });
+
+  it('rejects the metadata when the download breaks off', async () => {
+    const file = gzip(niftiFile({ type: 'UINT16', raw: (i) => i }));
+    const url = serve(file.slice(0, 20), { compressed: true, breaks: true });
+
+    await expect(createNiftiImageIdsAndCacheMetadata({ url })).rejects.toThrow(
+      'connection lost'
+    );
+  });
+});
+
 describe('a NIfTI request that fails', () => {
   const metadataOf = (url) => createNiftiImageIdsAndCacheMetadata({ url });
   const file = niftiFile({ type: 'INT16', raw: (i) => i });
@@ -410,6 +444,11 @@ describe('a NIfTI request that fails', () => {
     ['the server has no file', () => serve(), /404/],
     ['it is no NIfTI file', () => serve(new ArrayBuffer(2000)), /not a NIfTI/],
     ['it ends in the header', () => serve(file.slice(0, 100)), /Not enough/],
+    [
+      'the download breaks off',
+      () => serve(file.slice(0, 100), { breaks: true }),
+      /connection lost/,
+    ],
     [
       'its voxels have an unknown type',
       () => {
