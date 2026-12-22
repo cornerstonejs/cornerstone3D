@@ -135,7 +135,7 @@ function isLabelmapImageMapperCamera(
   );
 }
 
-function isPoint3Like(value: unknown): value is ArrayLike<number> {
+function isPoint3Like(value: unknown): value is Types.Point3 {
   const candidate = value as ArrayLike<number> | undefined;
 
   return Boolean(
