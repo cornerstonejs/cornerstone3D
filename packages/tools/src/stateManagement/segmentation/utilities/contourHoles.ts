@@ -1,4 +1,4 @@
-import { utilities, type Types } from '@cornerstonejs/core';
+import { utilities } from '@cornerstonejs/core';
 import { segmentationPlace } from '../../../display/scope';
 import type { SegmentTarget, SegmentationTarget } from '../../../display/types';
 import type {
@@ -8,6 +8,7 @@ import type {
 } from '../../../types';
 import {
   contourPlane,
+  groupBySlice,
   ring,
 } from '../../../utilities/contourSegmentation/contourPlanes';
 import {
@@ -28,10 +29,10 @@ type Selection = { annotation: Contour; holeId: string };
 /** Explicit Fill Holes can also clean up old, unlinked outlines. Never infer
  * a cut during ordinary display, insertion or export. */
 function unlinked(records: Contour[]) {
-  const outlines = records.map((item) => {
-    const plane = contourPlane(item);
-    return ring(item.data.contour.polyline.map(plane.project));
-  });
+  const { project } = contourPlane(records[0]);
+  const outlines = records.map((item) =>
+    ring(item.data.contour.polyline.map(project))
+  );
   const byInner = new Map<number, number[]>();
   for (const { contourIndex, holeIndexes } of findContourHoles(outlines)) {
     for (const index of holeIndexes) {
@@ -47,15 +48,8 @@ function plan(records: Contour[], selection?: Selection) {
   const cuts: Cut[] = [];
   const updated: RegionChange[] = [];
   const removed = new Set<Contour>();
-  const planes = new Map<string, Contour[]>();
-  for (const record of records) {
-    if (!record.data.contour.closed) continue;
-    const key = contourPlane(record)?.key;
-    if (!key) continue;
-    if (!planes.has(key)) planes.set(key, []);
-    planes.get(key).push(record);
-  }
-  for (const items of planes.values()) {
+  const closed = records.filter((record) => record.data.contour.closed);
+  for (const items of groupBySlice(closed, (record) => record)) {
     if (selection && !items.includes(selection.annotation)) continue;
     if (!selection && !items.some((item) => item.data.contour.holes?.length)) {
       for (const [i, parents] of unlinked(items)) {

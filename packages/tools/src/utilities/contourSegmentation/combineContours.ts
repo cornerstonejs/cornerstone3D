@@ -1,7 +1,7 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation as Contour } from '../../types';
 import type { SegmentTarget } from '../../display/types';
-import { contourPlane } from './contourPlanes';
+import { contourPlane, groupBySlice } from './contourPlanes';
 import {
   applyBoolean,
   BooleanOp,
@@ -17,27 +17,22 @@ type Plane = {
   b: Contour[];
 };
 
-function groupByPlane(a: Contour[], b: Contour[]) {
-  const planes = new Map<string, Plane>();
-  const collect = (annotation: Contour, key: 'a' | 'b') => {
-    if (!annotation.data.contour.closed) return;
-    const chart = contourPlane(annotation);
-    if (!chart) return;
-    let plane = planes.get(chart.key);
-    if (!plane) {
-      plane = {
-        chart,
-        reference: getViewReferenceFromAnnotation(annotation),
-        a: [],
-        b: [],
-      };
-      planes.set(chart.key, plane);
-    }
-    plane[key].push(annotation);
-  };
-  for (const item of a) collect(item, 'a');
-  for (const item of b) collect(item, 'b');
-  return planes.values();
+function groupByPlane(a: Contour[], b: Contour[]): Plane[] {
+  const operands = [
+    ...a.map((contour) => ({ contour, side: 'a' })),
+    ...b.map((contour) => ({ contour, side: 'b' })),
+  ].filter(({ contour }) => contour.data.contour.closed);
+  return groupBySlice(operands, ({ contour }) => contour).map((items) => {
+    const [{ contour }] = items;
+    const on = (side: string) =>
+      items.filter((item) => item.side === side).map((item) => item.contour);
+    return {
+      chart: contourPlane(contour),
+      reference: getViewReferenceFromAnnotation(contour),
+      a: on('a'),
+      b: on('b'),
+    };
+  });
 }
 
 function polygons(

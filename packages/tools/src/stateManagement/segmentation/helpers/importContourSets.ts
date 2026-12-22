@@ -11,6 +11,10 @@ import { vec3 } from 'gl-matrix';
 import type { Annotation } from '../../../types/AnnotationTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import getNormal3 from '../../../utilities/math/polyline/getNormal3';
+import {
+  meanDistance,
+  PLANE_TOLERANCE_MM,
+} from '../../../utilities/contourSegmentation/contourPlanes';
 import { combineCoplanarContours } from './combineCoplanarContours';
 import { registerAnnotation } from '../../annotationStore';
 import { getEntry } from '../../records';
@@ -83,23 +87,16 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     utilities.getImageDimensionGroup(data.referencedImageIds, id);
   const requestedGroup =
     mask.source.dimensionGroupNumber ?? groupOf(mask.source.referencedImageId);
-  const candidates = new Map<
-    string,
-    {
-      normal: Types.Point3;
-      offset: number;
-      group?: number;
-    }
-  >();
-  for (const id of data.referencedImageIds ?? []) {
+  function slicePlane(id: string): SlicePlane | undefined {
     const plane = getPlane(id);
     const normal = imagePlaneNormal(plane);
-    if (!normal || !plane?.imagePositionPatient) continue;
-    candidates.set(id, {
-      normal,
-      offset: vec3.dot(normal, plane.imagePositionPatient),
-      group: groupOf(id),
-    });
+    if (!normal || !plane?.imagePositionPatient) return;
+    return { normal, offset: vec3.dot(normal, plane.imagePositionPatient) };
+  }
+  const candidates = new Map<string, SlicePlane & { group?: number }>();
+  for (const id of data.referencedImageIds ?? []) {
+    const plane = slicePlane(id);
+    if (plane) candidates.set(id, { ...plane, group: groupOf(id) });
   }
 
   // Two images from different phases can occupy the very same plane.
@@ -136,18 +133,13 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
   function verifyReference(id: string, points: Types.Point3[]) {
     const named = candidates.get(id);
     if (!named || points.length < 3) return id;
-    const contains = (plane: typeof named) =>
-      points.every(
-        (point) =>
-          Math.abs(vec3.dot(point, plane.normal) - plane.offset) <=
-          RT_PLANE_TOLERANCE_MM
-      );
-    if (contains(named)) return id;
+    if (contains(named, points)) return id;
     // A nearest neighbour is not evidence against an explicit reference.
     // Correct it only if *all* vertices fit exactly one same-phase plane.
     let replacement: string;
     for (const [candidateId, candidate] of candidates) {
-      if (candidate.group !== named.group || !contains(candidate)) continue;
+      if (candidate.group !== named.group || !contains(candidate, points))
+        continue;
       if (replacement) {
         replacement = undefined;
         break;
@@ -188,8 +180,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
         );
       encodings.set(segmentIndex, parity);
       if (parity && !xor.has(segmentIndex)) xor.set(segmentIndex, []);
-      const output = parity ? xor.get(segmentIndex) : records;
-      output.push({
+      const record: Annotation = {
         annotationUID: utilities.uuidv4(),
         collectionId: mask.collectionId,
         data: {
@@ -211,9 +202,18 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
           viewPlaneNormal,
           dimensionGroupNumber,
         },
-      });
+      };
+      if (parity) {
+        xor.get(segmentIndex).push(record);
+        continue;
+      }
+      // Every other geometric type keeps the coordinates of the file.
+      if (item.type === Enums.ContourType.CLOSED_PLANAR)
+        settle(record, slicePlane(referencedImageId));
+      records.push(record);
     }
   }
+  const settled = records.length;
   for (const rings of xor.values()) {
     // The usual fully referenced import needs no geometric search across
     // slices or phases. Still check plane membership within each image.
@@ -252,6 +252,8 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       }
     }
   }
+  for (const record of records.slice(settled))
+    settle(record, slicePlane(record.metadata.referencedImageId));
   if (corrected.length || unresolved.length) {
     const messages = ['Contours outside their referenced images.'];
     if (corrected.length)
@@ -277,12 +279,39 @@ function byReference(rings: Annotation[]) {
   return groups;
 }
 
+type SlicePlane = { normal: Types.Point3; offset: number };
+
+function contains({ normal, offset }: SlicePlane, points: Types.Point3[]) {
+  return points.every(
+    (p) => Math.abs(vec3.dot(normal, p) - offset) <= PLANE_TOLERANCE_MM
+  );
+}
+
+/** Put the rounded vertices of a closed contour exactly on their slice: on the
+ * plane of the image, or else on the plane measured from the contour. These
+ * are the copies that the import made. A ring that fits neither plane is not
+ * rounded but bent, or belongs elsewhere. Keep its coordinates. */
+function settle({ data, metadata }: Annotation, image?: SlicePlane) {
+  const { polyline, holes = [] } = data.contour;
+  if (polyline.length < 3) return;
+  const points = [polyline, ...holes.map((h) => h.polyline)].flat();
+  const normal = metadata.viewPlaneNormal;
+  const measured = normal && { normal, offset: meanDistance(polyline, normal) };
+  const plane = [image, measured].find((p) => p && contains(p, points));
+  if (!plane) return;
+  for (const p of points)
+    vec3.scaleAndAdd(
+      p,
+      p,
+      plane.normal,
+      plane.offset - vec3.dot(plane.normal, p)
+    );
+  metadata.viewPlaneNormal = displayNormal(plane.normal);
+}
+
 // RT coordinates rounded to hundredths of a millimetre give a small ring a
 // noisier normal than its enclosing contour. Test all vertices against one
-// measured plane. Keep this tolerance local to import, away from mesh cuts
-// and edits where a small gap can be intentional.
-const RT_PLANE_TOLERANCE_MM = 0.01;
-
+// measured plane.
 function xorPlanes(rings: Annotation[]) {
   const result: Annotation[][] = [];
   const planes: {
@@ -303,14 +332,10 @@ function xorPlanes(rings: Annotation[]) {
   for (const { ring, points } of ordered) {
     const normal = ring.metadata.viewPlaneNormal;
     if (!normal) throw new Error('Expected coplanar contour points');
-    const fits = (n: Types.Point3, offset: number) =>
-      points.every(
-        (p) => Math.abs(vec3.dot(n, p) - offset) <= RT_PLANE_TOLERANCE_MM
-      );
     const match = planes.find(
       (plane) =>
         Math.abs(vec3.dot(normal, plane.normal)) > 0.9999 &&
-        fits(plane.normal, plane.offset)
+        contains(plane, points)
     );
     if (match) {
       match.rings.push(ring);
@@ -319,16 +344,9 @@ function xorPlanes(rings: Annotation[]) {
     // A rounded vertex can be off the true plane in all three axes.
     // Average the projections to anchor the plane at the ring centroid
     // without widening the tolerance between distinct slices.
-    const offset =
-      points.reduce((sum, p) => sum + vec3.dot(normal, p), 0) / points.length;
-    if (!fits(normal, offset))
+    const offset = meanDistance(points, normal);
+    if (!contains({ normal, offset }, points))
       throw new Error('Expected coplanar contour points');
-    if (points.some((p) => Math.abs(vec3.dot(normal, p) - offset) > 0.001)) {
-      // These are the import's copies of the vertices, not the geometry.
-      for (const p of points) {
-        vec3.scaleAndAdd(p, p, normal, offset - vec3.dot(normal, p));
-      }
-    }
     const group = [ring];
     planes.push({ normal, offset, rings: group });
     result.push(group);
@@ -351,6 +369,12 @@ function contourNormal(points: Types.Point3[]): Types.Point3 | undefined {
   const [x, y, z] = getNormal3(points);
   const normal: Types.Point3 = [x, y, z];
   if (!vec3.length(normal)) return;
+  return displayNormal(normal);
+}
+
+/** Choose a consistent sign for rendering, but keep the measured plane. A
+ * small angular error can put distant vertices outside the region tolerance. */
+function displayNormal(normal: Types.Point3): Types.Point3 {
   const nearest = ['axial', 'sagittal', 'coronal']
     .map(
       (key): Types.Point3 => CONSTANTS.MPR_CAMERA_VALUES[key].viewPlaneNormal
@@ -358,8 +382,7 @@ function contourNormal(points: Types.Point3[]): Types.Point3 | undefined {
     .reduce((a, b) =>
       Math.abs(vec3.dot(a, normal)) > Math.abs(vec3.dot(b, normal)) ? a : b
     );
-  const dot = vec3.dot(nearest, normal);
-  // Choose a consistent sign for rendering, but keep the measured plane.
-  // A small angular error can put distant vertices outside the region tolerance.
-  return dot < 0 ? [-x, -y, -z] : normal;
+  if (vec3.dot(nearest, normal) >= 0) return normal;
+  const [x, y, z] = normal;
+  return [-x, -y, -z];
 }

@@ -1,7 +1,7 @@
 import { utilities } from '@cornerstonejs/core';
 import type { Annotation, Annotations } from '../../types';
 import { holeFromAnnotation } from '../../utilities/contours/region';
-import { contourPlane } from '../../utilities/contourSegmentation/contourPlanes';
+import { sameSliceAs } from '../../utilities/contourSegmentation/contourPlanes';
 import { assertId } from '../records';
 import type { AnnotationOptions } from '../annotationStore';
 import { addAnnotations, getAnnotation } from './annotationState';
@@ -88,12 +88,10 @@ export function importLegacyAnnotations(
 function assertSameRegion(parent: Annotation, child: Annotation) {
   const a = parent.data.segmentation as SegmentTarget,
     b = child.data.segmentation as SegmentTarget;
-  const plane = parent.data.contour && contourPlane(parent);
   if (
-    !plane ||
     !child.data.contour?.closed ||
-    !parent.data.contour.closed ||
-    plane.key !== contourPlane(child)?.key ||
+    !parent.data.contour?.closed ||
+    !sameSliceAs(parent)(child) ||
     parent.collectionId !== child.collectionId ||
     a?.segmentationId !== b?.segmentationId ||
     a?.segmentIndex !== b?.segmentIndex ||

@@ -2,7 +2,10 @@ import { utilities, getEnabledElements, type Types } from '@cornerstonejs/core';
 import { replaceContours } from '../../utilities/contourSegmentation/replaceContours';
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import { check } from '../../display/evaluation';
-import { contourPlane } from '../../utilities/contourSegmentation/contourPlanes';
+import {
+  contourPlane,
+  sameSliceAs,
+} from '../../utilities/contourSegmentation/contourPlanes';
 import { drawingViewport, queryRecords } from './annotationIndex';
 import { removeRecords } from './removeRecords';
 import {
@@ -107,14 +110,14 @@ export function liveContour(entry: Entry): LiveContour {
  * existing ROI remains independent. Do not guess between overlapping ROIs. */
 export function consumeRoiCut(source: Annotation) {
   const viewport = drawingViewport.get(source)?.deref();
-  const plane = contourPlane(source);
   const hole = holeFromAnnotation(source);
   if (
     !viewport ||
-    !plane ||
+    !contourPlane(source) ||
     annotationEntry(source.annotationUID)?.data() !== source
   )
     return false;
+  const onSlice = sameSliceAs(source);
   const candidates = queryRecords({
     collectionId: source.collectionId,
     toolName: source.metadata.toolName,
@@ -123,7 +126,7 @@ export function consumeRoiCut(source: Annotation) {
       item !== source &&
       !item.data.segmentation &&
       item.data.contour?.closed &&
-      contourPlane(item)?.key === plane.key &&
+      onSlice(item) &&
       check(viewport, 'edit', { annotationUID: item.annotationUID }).allowed &&
       validRegion(
         item,

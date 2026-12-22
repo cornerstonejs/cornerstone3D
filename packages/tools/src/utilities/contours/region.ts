@@ -1,6 +1,9 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { Annotation, Contour, ContourHole } from '../../types';
-import { contourPlane } from '../contourSegmentation/contourPlanes';
+import {
+  contourPlane,
+  PLANE_TOLERANCE_MM,
+} from '../contourSegmentation/contourPlanes';
 import containsPoint from '../math/polyline/containsPoint';
 import getSignedArea from '../math/polyline/getSignedArea';
 import areLineSegmentsIntersecting from '../math/polyline/areLineSegmentsIntersecting';
@@ -67,7 +70,7 @@ export function validRegion(
         (p) =>
           p?.length !== 3 ||
           !p.every(Number.isFinite) ||
-          plane.distanceToPlane(p) > 0.001
+          plane.distanceToPlane(p) > PLANE_TOLERANCE_MM
       )
     )
       return false;

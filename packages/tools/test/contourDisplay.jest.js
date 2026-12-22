@@ -138,14 +138,14 @@ afterEach(() => {
   displaySetRegistry.clear();
 });
 
-it('removes nested outlines only in the same slice, phase and source, including without a viewport', () => {
+it('removes nested outlines only in the same slice and phase, whichever series they were drawn on', () => {
   square('parent');
   square('unlinked', 2, 8);
   square('slice', 2, 8, { z: 6 });
   square('phase', 2, 8, { group: 20 });
   square('series', 2, 8, { set: 'other' });
   expect(removeContourHoles('mask', 1, save)).toBe(true);
-  expect(roots()).toEqual(['parent', 'phase', 'series', 'slice']);
+  expect(roots()).toEqual(['parent', 'phase', 'slice']);
   expect(history.undo()).toBe(true);
   expect(getAnnotation('unlinked')).toBeDefined();
   expect(history.redo()).toBe(true);

@@ -1,6 +1,6 @@
 import { utilities } from '@cornerstonejs/core';
 import { matchHoles } from '../contours/interpolation/matchHoles';
-import { contourPlane } from './contourPlanes';
+import { sameSliceAs } from './contourPlanes';
 import { replaceContours } from './replaceContours';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
 import { scopeContext, atContourSource } from '../../display/scope';
@@ -216,7 +216,7 @@ function collectSamePlaneSegmentTargets(
 ): ContourSegmentationAnnotation[] {
   const sourceUID = sourceAnnotation.annotationUID;
   const context = scopeContext(viewport);
-  const plane = contourPlane(sourceAnnotation);
+  const onSlice = sameSliceAs(sourceAnnotation);
   return getAllAnnotations().filter((candidate) => {
     if (!candidate.annotationUID || candidate.annotationUID === sourceUID) {
       return false;
@@ -233,9 +233,8 @@ function collectSamePlaneSegmentTargets(
       return false;
     }
     if (
-      !plane ||
-      contourPlane(candidate)?.key !== plane.key ||
       !candidate.data.contour.closed ||
+      !onSlice(candidate) ||
       !atContourSource(context, candidate, sourceAnnotation) ||
       !viewport.isReferenceViewable(candidate.metadata)
     ) {
