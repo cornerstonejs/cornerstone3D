@@ -533,6 +533,13 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
      * so the overlays cut out of their own volume take that plane.
      */
     notifySourceImagePlaced?(): void;
+    /**
+     * For a layer drawn from its images over a source that has not placed the
+     * image asked for last: resolves when that load ends, with whether the
+     * source shows the image. Undefined for the source itself, and for a
+     * source that shows what was asked for.
+     */
+    whenSourceImageShown?(displaySetId: string): Promise<boolean> | undefined;
     getViewState(): PlanarViewState;
     isCurrentDisplaySetId(displaySetId: string): boolean;
     getOverlayActors(): ActorEntry[];

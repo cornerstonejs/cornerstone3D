@@ -52,7 +52,9 @@ import { getImageDimensionGroup } from '../../../utilities/getViewportDimensionG
  * Returns the imageId that the viewport is currently displaying (or would
  * display at a given `sliceIndex` override).
  *
- * For image-based paths (cpuImage, vtkImage) this is a direct index lookup.
+ * For image-based paths (cpuImage, vtkImage) this is the image that is drawn:
+ * while the image of a scroll loads, and after its load failed, the one shown
+ * before.
  * For volume paths (cpuVolume, vtkVolume) the computed camera's focalPoint
  * and viewPlaneNormal are used to find the closest imageId in the volume's
  * imageId list (`getClosestImageIdOfVolume`).
@@ -97,20 +99,12 @@ export function getPlanarReferencedImageId(args: {
     rendering.renderMode === PlanarRenderModeId.CANVAS_FRAME ||
     rendering.renderMode === PlanarRenderModeId.VTK_FRAME
   ) {
+    // Not the index of the view state: it is the one asked for last, whose
+    // image can still load or have failed.
     const imageIdIndex =
-      typeof viewRefSpecifier?.sliceIndex === 'number'
-        ? Math.min(
-            Math.max(0, viewRefSpecifier.sliceIndex),
-            imageIds.length - 1
-          )
-        : args.viewState?.slice?.kind === 'stackIndex'
-          ? Math.min(
-              Math.max(0, args.viewState.slice.imageIdIndex),
-              imageIds.length - 1
-            )
-          : getCurrentSliceIndex(rendering);
+      viewRefSpecifier?.sliceIndex ?? getCurrentSliceIndex(rendering);
 
-    return imageIds[imageIdIndex];
+    return imageIds[Math.min(Math.max(0, imageIdIndex), imageIds.length - 1)];
   }
 
   const resolvedView = getPlanarResolvedViewForReference({

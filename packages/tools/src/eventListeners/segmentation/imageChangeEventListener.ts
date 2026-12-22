@@ -185,7 +185,6 @@ function _imageChangeEventListener(evt) {
       .filter((segmentation) =>
         canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)
       );
-    if (newPlane && !cuts.length) return;
     if (cuts.length) {
       labelmapRepresentations.forEach(({ segmentationId }) => {
         placeVolumeLabelmapImageMapperActors({
@@ -205,19 +204,24 @@ function _imageChangeEventListener(evt) {
       if (perViewportManualTriggers.get(viewport) !== key) {
         perViewportManualTriggers.set(viewport, key);
         triggerSegmentationRender(viewport);
-        return;
+        // The labelmaps made on the images change in the frame of the image.
+        if (!newPlane) return;
       }
 
-      if (newPlane || canRenderVolumeViewportLabelmapAsImage(viewport)) {
+      if (canRenderVolumeViewportLabelmapAsImage(viewport)) {
         return;
       }
     }
 
-    // A planar viewport fires CAMERA_MODIFIED when it scrolls, so the stack
-    // labelmap is synced here.
     const isPlanar = viewport.type === Enums.ViewportType.PLANAR;
     if (!isPlanar) {
       perViewportManualTriggers.delete(viewport);
+      return;
+    }
+
+    // A stack fires CAMERA_MODIFIED when an image is asked for and NEW_IMAGE
+    // when it is there. Until then the labelmap stays with the image before.
+    if (!newPlane && viewport.viewportStatus === Enums.ViewportStatus.LOADING) {
       return;
     }
 

@@ -12,6 +12,7 @@ import {
   ViewportType,
 } from '../../../enums';
 import { updateVTKImageDataWithCornerstoneImage } from '../../../utilities/updateVTKImageDataWithCornerstoneImage';
+import cache from '../../../cache/cache';
 import * as metaData from '../../../metaData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type { CPUIImageData, IImage, Point3 } from '../../../types';
@@ -291,7 +292,17 @@ export class VtkFrameRenderPath
     rendering.imageLoad = loadPlanarStackImage({
       imageIds,
       imageIdIndex: nextImageIdIndex,
-      onImage: (image) => {
+      onImage: async (image) => {
+        // A layer over the source changes its image together with the source.
+        const sourceShown = ctx.viewport.whenSourceImageShown?.(displaySetId);
+
+        if (sourceShown && !(await sourceShown)) {
+          if (requestId === rendering.loadRequestId) {
+            rendering.lastRequestedImageIdIndex = undefined;
+          }
+          return;
+        }
+
         if (requestId !== rendering.loadRequestId) {
           return;
         }
@@ -299,7 +310,8 @@ export class VtkFrameRenderPath
         return updateRenderedImage({
           ctx,
           displaySetId,
-          image,
+          // A better stage can have come while the layer waited.
+          image: (sourceShown && cache.getImage(image.imageId)) || image,
           rendering,
           imageIdIndex: nextImageIdIndex,
           numberOfSlices: imageIds.length,
@@ -364,6 +376,8 @@ export class VtkFrameRenderPath
   ): void {
     const { actor } = rendering;
 
+    // An image that is still loading belongs to the view that ends here.
+    rendering.loadRequestId++;
     ctx.vtk.renderer.removeActor(actor);
   }
 

@@ -589,26 +589,17 @@ class PlanarViewReferenceController {
   }
 
   /**
-   * The image index that a reference is checked against. For the source of a
-   * stack it is the requested index of the view state, as the legacy stack
-   * viewport checks against the index of the last request. For a volume it is
-   * the slice index of its view in the view state, as `getSliceIndex`
-   * answers. Otherwise it is the index that the rendering shows.
+   * The image index that a reference is checked against: that of the image on
+   * display. While a stack loads the image of a scroll it is the image drawn
+   * before, not the requested one, so the annotations over a picture are
+   * those of that picture. For a volume it is the slice index of its view in
+   * the view state, as `getSliceIndex` answers.
    */
   private getReferenceImageIdIndex(
     referenceContext: PlanarReferenceContext,
     view = this.resolveReferenceView(referenceContext)
   ): number {
-    const { slice } = this.host.getViewState();
     const { rendering } = referenceContext;
-
-    if (
-      slice?.kind === 'stackIndex' &&
-      referenceContext.displaySetId === this.host.getSourceDisplaySetId() &&
-      isImageRenderMode(rendering.renderMode)
-    ) {
-      return slice.imageIdIndex;
-    }
 
     if (
       isVolumeRenderMode(rendering.renderMode) &&

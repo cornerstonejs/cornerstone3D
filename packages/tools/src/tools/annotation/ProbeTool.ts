@@ -668,8 +668,7 @@ class ProbeTool extends AnnotationTool {
           ijk[2] =
             (annotation.metadata.referencedImageId
               ? undefined
-              : volumeSliceIndex(pane, imageId)) ??
-            pane.getCurrentImageIdIndex();
+              : volumeSliceIndex(pane, imageId)) ?? stackIndex(pane, imageId);
         }
 
         let value: number | number[];
@@ -738,6 +737,13 @@ class ProbeTool extends AnnotationTool {
 markAnyOrientation(ProbeTool);
 
 const volumeIndices = new WeakMap<string[], Map<string, number>>();
+
+function stackIndex(viewport: PlanarViewport, imageId: string) {
+  // Not the current index: while a stack loads it is that of the next image.
+  const index = viewport.getImageIds?.()?.indexOf(imageId) ?? -1;
+
+  return index >= 0 ? index : viewport.getCurrentImageIdIndex();
+}
 
 function volumeSliceIndex(viewport: PlanarViewport, imageId: string) {
   const ids = viewport.getImageIds?.();

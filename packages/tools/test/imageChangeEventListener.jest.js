@@ -9,6 +9,9 @@ jest.mock('@cornerstonejs/core', () => {
       ViewportType: {
         PLANAR: 'planar',
       },
+      ViewportStatus: {
+        LOADING: 'loading',
+      },
     },
     getEnabledElement: jest.fn(),
     getEnabledElementByIds: jest.fn(),
@@ -279,16 +282,17 @@ describe('segmentation imageChangeEventListener on a planar viewport that draws 
     cutsLabelmapOfOtherImages.mockReturnValue(false);
   });
 
-  it('cuts the labelmap again at the NEW_IMAGE of an image on another plane, and syncs only the labelmap made on its images at a scroll', () => {
+  it('cuts the labelmap again at the NEW_IMAGE of an image on another plane, and syncs the labelmap made on its images there, not while the image loads', () => {
     fire(Enums.Events.NEW_IMAGE);
 
     expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
+    expect(syncStackLabelmapActors.mock.calls).toEqual([[viewport, 'own']]);
 
+    viewport.viewportStatus = Enums.ViewportStatus.LOADING;
     fire(Enums.Events.CAMERA_MODIFIED);
 
     expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
     expect(syncStackLabelmapActors).toHaveBeenCalledTimes(1);
-    expect(syncStackLabelmapActors).toHaveBeenCalledWith(viewport, 'own');
 
     getVolumeViewportLabelmapImageMapperState.mockReturnValue({
       key: 'supported:images:0,0,1:13',
@@ -307,12 +311,15 @@ describe('segmentation imageChangeEventListener on a planar viewport that draws 
     });
   });
 
-  it('does nothing at a NEW_IMAGE when no labelmap is cut at the plane', () => {
+  it('only syncs the labelmaps made on the images at a NEW_IMAGE when none is cut at the plane', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
     cutsLabelmapOfOtherImages.mockReturnValue(false);
     fire(Enums.Events.NEW_IMAGE);
 
     expect(triggerSegmentationRender).not.toHaveBeenCalled();
-    expect(syncStackLabelmapActors).not.toHaveBeenCalled();
+    expect(syncStackLabelmapActors.mock.calls).toEqual([
+      [viewport, 'other'],
+      [viewport, 'own'],
+    ]);
   });
 });

@@ -381,6 +381,15 @@ abstract class BaseViewport<
   }
 
   /**
+   * How many `addDisplaySet` calls of this viewport wait or mount, or
+   * Infinity while a `setDisplaySets` runs: what `queueAddDisplaySet` would
+   * wait for now.
+   */
+  protected getQueuedMountCount(): number {
+    return this.pendingSetDisplaySets ? Infinity : this.queuedAdds.size;
+  }
+
+  /**
    * Runs one `addDisplaySet` after the `setDisplaySets` and the
    * `addDisplaySet` calls of this viewport that started before it, so that
    * the calls take effect in call order and each one sees what the earlier

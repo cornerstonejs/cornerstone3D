@@ -172,7 +172,9 @@ import {
   placePointOnGridSlice,
 } from './planarSliceBasis';
 import type {
+  PlanarCanvasFrameRendering,
   PlanarRendering,
+  PlanarVtkFrameRendering,
   PlanarVtkGpuVolumeSliceRendering,
 } from './planarRuntimeTypes';
 import type { FidelityDisplay } from '../../helpers/fidelityIndicator/displaySpacingOfViewport';
@@ -570,6 +572,10 @@ class PlanarViewport extends BaseViewport<
   private cpuDrawHeldByMount = false;
   /** Only the most recent request can release a pending frame. */
   private heldImageLoad?: Promise<void>;
+  /** The images of `addImages` that hold the draws until they are mounted. */
+  private heldLayerImages = 0;
+  /** The renderings of a source that a drawn frame showed. */
+  private readonly drawnRenderings = new WeakSet<PlanarRendering>();
   /** Gives the element and its canvas back the layers they had before. */
   private readonly restoreLayerStyles: () => void;
   /**
@@ -832,6 +838,8 @@ class PlanarViewport extends BaseViewport<
           this.setNeedsRender();
           this.applyViewStateToVolumeOverlays();
         },
+        whenSourceImageShown: (displaySetId) =>
+          this.whenSourceImageShown(displaySetId),
         getViewState: () => this.getViewState(),
         isCurrentDisplaySetId: (displaySetId) =>
           this.getCurrentBinding()?.data.id === displaySetId,
@@ -1719,6 +1727,12 @@ class PlanarViewport extends BaseViewport<
    * display set stays, so `DISPLAY_SETS_CHANGED` does not fire. The labelmap
    * of a stack is drawn this way, one display set for each labelmap layer
    * whose image follows the slice; a new id fires the event once.
+   *
+   * An image that replaces one is at hand, so with no other mount before it in
+   * the queue it is in place before the next frame, and the draws that are
+   * asked for meanwhile become one draw with it. A tool that changes a layer
+   * at the NEW_IMAGE of the source so never shows the layer of the slice
+   * before over the new image.
    */
   async addImages(stackInputs: IStackInput[]): Promise<void> {
     const rendering = this.getCurrentPlanarRendering();
@@ -1736,6 +1750,28 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
+    const holdsDraws =
+      stackInputs.some(({ displaySetId }) => this.bindings.has(displaySetId)) &&
+      this.getQueuedMountCount() === this.heldLayerImages;
+
+    if (holdsDraws) {
+      this.remountRenderHolds += 1;
+      this.heldLayerImages += stackInputs.length;
+    }
+
+    try {
+      await this.queueOverlayImages(stackInputs);
+      if (!this.isDestroyed) this.render();
+    } finally {
+      if (holdsDraws) {
+        this.heldLayerImages -= stackInputs.length;
+        this.releaseRemountRenderHold();
+      }
+    }
+  }
+
+  /** Mounts the images of `addImages`, each after the mounts before it. */
+  private async queueOverlayImages(stackInputs: IStackInput[]): Promise<void> {
     // Capture the descriptors before queueing. A representation UID can
     // legitimately refer to different slices in two viewports.
     await Promise.all(
@@ -1794,7 +1830,6 @@ class PlanarViewport extends BaseViewport<
         });
       })
     );
-    if (!this.isDestroyed) this.render();
   }
 
   /**
@@ -2121,6 +2156,8 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * Returns the current slice index for stack-like and slice-like workflows.
+   * On a stack it is the index that was asked for last, whose image can still
+   * load or have failed; `getCurrentImageId` names the image on display.
    *
    * @returns The current zero-based image index.
    */
@@ -2129,9 +2166,13 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Resolves the currently referenced image id from the active camera state.
+   * Returns the id of the image on display. While a stack loads the image of
+   * a scroll, and after that load failed, it is the image shown before. In a
+   * volume it is the image whose plane the view cuts along.
    *
-   * @returns The current image id, if one can be resolved.
+   * @param viewRefSpecifier - Names another image: that of a `sliceIndex`, or
+   * of the volume `volumeId`.
+   * @returns The image id, or undefined when the view shows no single image.
    */
   getCurrentImageId(
     viewRefSpecifier: ViewReferenceSpecifier = {}
@@ -2313,14 +2354,16 @@ class PlanarViewport extends BaseViewport<
 
     // A restore may reapply identical coordinates. Still update the bindings
     // and draw, but avoid a second navigation event or a synchronizer loop.
-    const changed =
-      startsVolumeMove ||
-      Object.keys(viewStatePatch).some(
-        (key) => !deepEqual(this.viewState[key], normalized[key])
-      );
+    const changedKeys = Object.keys(viewStatePatch).filter(
+      (key) => !deepEqual(this.viewState[key], normalized[key])
+    );
+    const changed = startsVolumeMove || changedKeys.length > 0;
     this.clearResolvedViewCache();
     this.viewState = normalized;
-    this.modified(changed ? previousCamera : undefined);
+    this.modified(
+      changed ? previousCamera : undefined,
+      'slice' in viewStatePatch && changedKeys.every((key) => key === 'slice')
+    );
 
     if (startsVolumeMove) {
       this.startRequestedVolumeMoves();
@@ -3834,19 +3877,15 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * The engine can schedule a frame directly, for example on resize. Keep
-   * the last image until the source catches up with the requested slice.
-   * An overlay draw alone must never signal that the new slice is editable.
+   * Marks the viewport as waiting for a draw. While the source loads the
+   * image of a scroll the status is LOADING, and LOAD_FAILED after that load
+   * failed: every draw then shows the image before, and the status tells the
+   * tools that no drawing can start on it.
    */
   override setNeedsRender(): void {
-    const rendering = this.getCurrentPlanarRendering();
-    if (
-      (rendering?.renderMode !== PlanarRenderModeId.CANVAS_FRAME &&
-        rendering?.renderMode !== PlanarRenderModeId.VTK_FRAME) ||
-      !rendering.imageLoad ||
-      rendering.lastRequestedImageIdIndex === undefined ||
-      rendering.lastRequestedImageIdIndex === rendering.currentImageIdIndex
-    ) {
+    const rendering = this.getSourceBehindItsRequest();
+
+    if (!rendering) {
       this.heldImageLoad = undefined;
       super.setNeedsRender();
       return;
@@ -3874,6 +3913,72 @@ class PlanarViewport extends BaseViewport<
         }
       });
     }
+  }
+
+  /** Remembers what the drawn frame shows, see `awaitsFirstImage`. */
+  override setRendered(): void {
+    const rendering = this.getCurrentPlanarRendering();
+
+    if (rendering) {
+      this.drawnRenderings.add(rendering);
+    }
+
+    super.setRendered();
+  }
+
+  /**
+   * The source while it is drawn from its images and does not show the image
+   * that was asked for last: its load is running, or it failed.
+   */
+  private getSourceBehindItsRequest():
+    | PlanarVtkFrameRendering
+    | PlanarCanvasFrameRendering
+    | undefined {
+    const rendering = this.getCurrentPlanarRendering();
+
+    return (rendering?.renderMode === PlanarRenderModeId.CANVAS_FRAME ||
+      rendering?.renderMode === PlanarRenderModeId.VTK_FRAME) &&
+      rendering.imageLoad &&
+      rendering.lastRequestedImageIdIndex !== undefined &&
+      rendering.lastRequestedImageIdIndex !== rendering.currentImageIdIndex
+      ? rendering
+      : undefined;
+  }
+
+  /**
+   * For the image of a layer that is drawn from its images over the source:
+   * resolves once the source shows the image that was asked for last (true)
+   * or its load ended without it (false). A pan draws the pane while the
+   * source still loads, and must not show the layer of the next slice over
+   * the picture of this one.
+   */
+  private whenSourceImageShown(
+    displaySetId: string
+  ): Promise<boolean> | undefined {
+    const source = this.getSourceBehindItsRequest();
+
+    if (!source || this.getCurrentBinding()?.data.id === displaySetId) {
+      return;
+    }
+
+    const { lastRequestedImageIdIndex } = source;
+
+    return source.imageLoad.then(
+      () => source.currentImageIdIndex === lastRequestedImageIdIndex
+    );
+  }
+
+  /**
+   * Whether the source loads an image and has drawn nothing since its mount,
+   * as a stack that opens on an `initialViewReference`: there is no picture
+   * to keep on display, and the image that the mount started with is not the
+   * one of the view.
+   */
+  private awaitsFirstImage(): boolean {
+    return (
+      this.viewportStatus === ViewportStatus.LOADING &&
+      !this.drawnRenderings.has(this.getCurrentPlanarRendering())
+    );
   }
 
   /**
@@ -4040,10 +4145,11 @@ class PlanarViewport extends BaseViewport<
    * mounts: the draws asked for meanwhile wait, and the viewport draws once
    * when the mount ends, so a mount gives one draw and one IMAGE_RENDERED, as
    * the legacy CPU stack viewport drew once in the frame of the rendering
-   * engine. The same holds while a stack loads the image of a scroll: the
-   * draws wait for the image, so a scroll gives one draw with the new image.
-   * A GPU path renders through the rendering engine, which draws once in a
-   * frame.
+   * engine. While a stack loads the image of a scroll it draws the image
+   * before, so a pan, a zoom, a window or a resize shows at once. The scroll
+   * itself asks for no draw until its image is there (`modified`), so it
+   * gives one draw with the new image. A GPU path renders through the
+   * rendering engine, which draws once in a frame.
    *
    * @param options.interactive - A tool is moving the view. A GPU maximum
    * intensity projection can preview a run of rotations, then redraw at the
@@ -4070,7 +4176,7 @@ class PlanarViewport extends BaseViewport<
       }
     }
     this.setNeedsRender();
-    if (this.viewportStatus === ViewportStatus.LOADING) {
+    if (this.awaitsFirstImage()) {
       return;
     }
     this.renderContext.cpu.composition.renderPassId += 1;
@@ -4288,13 +4394,31 @@ class PlanarViewport extends BaseViewport<
     this.renderContext.view.activeSourceICamera = undefined;
   }
 
-  protected override modified(previousCamera?: ICamera): void {
+  /**
+   * Gives the view state to the bindings and draws. A change of the slice
+   * alone (`onlyScrolls`) of a stack that still loads the new image changes
+   * nothing on the picture, so its draw waits for that image.
+   */
+  protected override modified(
+    previousCamera?: ICamera,
+    onlyScrolls = false
+  ): void {
     if (this.isDestroyed) {
       return;
     }
 
     this.updateBindingsCameraState();
-    this.render();
+
+    const waitsForImage =
+      onlyScrolls && Boolean(this.getSourceBehindItsRequest());
+
+    if (waitsForImage) {
+      this.setNeedsRender();
+    }
+
+    if (!waitsForImage || this.viewportStatus !== ViewportStatus.LOADING) {
+      this.render();
+    }
 
     if (previousCamera) {
       this.triggerCameraModifiedEvent(previousCamera);
@@ -4900,15 +5024,16 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * @internal Whether a remount pass holds the renders of this viewport. A
-   * rendering engine asks this before it draws a frame, because a frame it
-   * draws on its own (`renderViewports`, a resize) does not pass through
-   * `render`. A held viewport is left out of that frame and renders once by
-   * itself when the hold ends.
+   * @internal Whether a remount pass, or the load of the first image of a
+   * mount, holds the renders of this viewport. A rendering engine asks this
+   * before it draws a frame, because a frame it draws on its own
+   * (`renderViewports`, a resize) does not pass through `render`. A held
+   * viewport is left out of that frame and renders once by itself when the
+   * hold ends.
    */
   deferRenderWhileHeld(): boolean {
     if (!this.remountRenderHolds) {
-      return this.viewportStatus === ViewportStatus.LOADING;
+      return this.awaitsFirstImage();
     }
 
     this.renderHeldByRemount = true;

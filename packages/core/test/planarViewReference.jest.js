@@ -297,7 +297,7 @@ describe('planarViewReference', () => {
       ).toBe('stack:img-2');
     });
 
-    it('honors a stackIndex slice on the viewState when no specifier overrides it', () => {
+    it('names the image that is drawn, not the one that the view state asked for and that still loads', () => {
       const data = createStackData();
       const rendering = createStackRendering(0);
 
@@ -308,7 +308,7 @@ describe('planarViewReference', () => {
           rendering,
           renderContext,
         })
-      ).toBe('stack:img-2');
+      ).toBe('stack:img-0');
     });
 
     it('prefers the specifier sliceIndex over a conflicting viewState slice', () => {
