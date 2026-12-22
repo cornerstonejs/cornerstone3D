@@ -9,24 +9,27 @@ import type {
   EventTypes,
   SVGDrawingHelper,
 } from '../../types';
-import { triggerSegmentationModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getSegmentIndexAtWorldPoint } from '../../utilities/segmentation';
 import { state } from '../../store/state';
-import type { Segmentation } from '../../types/SegmentationStateTypes';
 import { drawTextBox as drawTextBoxSvg } from '../../drawingSvg';
 
+/** The place in a pane where the pointer rests. */
+type Hover = { viewport: PlanarViewport; canvas: Types.Point2 };
+
 /**
- * Represents a tool used for segment selection. It is used to select a segment
- * by hovering over it.
- *
+ * Shows the label of the segment under the resting pointer, in the pane of
+ * the pointer only. Each draw of that pane looks the segment up again, so the
+ * label follows a scroll and an edit.
  */
 class SegmentLabelTool extends BaseTool {
   static toolName;
   private hoverTimer: ReturnType<typeof setTimeout> | null;
+  private hover?: Hover;
+  /** Whether the last draw of the pane of the pointer had a label. */
+  private isLabelDrawn = false;
   private data;
-  private _editData;
 
   constructor(
     toolProps: PublicToolProps & Record<string, unknown> = {
@@ -72,123 +75,123 @@ class SegmentLabelTool extends BaseTool {
   }
 
   mouseMoveCallback = (evt: EventTypes.InteractionEventType): boolean => {
-    if (this.hoverTimer) {
-      clearTimeout(this.hoverTimer);
-    }
+    const { element, currentPoints } = evt.detail;
+
+    this._cancelHoverTimer();
+    // Registering the same listener again changes nothing.
+    element.addEventListener('mouseleave', this._onPointerLeave, {
+      once: true,
+    });
 
     this.hoverTimer = setTimeout(() => {
-      this._setHoveredSegment(evt);
       this.hoverTimer = null;
+
+      const viewport = getEnabledElement(element)?.viewport as PlanarViewport;
+
+      if (viewport && !state.isInteractingWithTool) {
+        this._setHover({ viewport, canvas: currentPoints.canvas });
+      }
     }, this.configuration.hoverTimeout);
 
     return true;
   };
 
+  // An enabled or disabled tool gets no pointer moves.
   onSetToolEnabled = (): void => {
-    this.onSetToolActive();
-  };
-
-  onSetToolActive = (): void => {
-    this.hoverTimer = null;
+    this._forgetPointer();
   };
 
   onSetToolDisabled = (): void => {
-    this.hoverTimer = null;
+    this._forgetPointer();
   };
 
-  _setHoveredSegment(evt = {} as EventTypes.InteractionEventType): void {
-    if (state.isInteractingWithTool) {
-      return;
+  private _onPointerLeave = ({ currentTarget }: MouseEvent): void => {
+    this._cancelHoverTimer();
+
+    if (this.hover?.viewport.element === currentTarget) {
+      this._setHover(undefined);
     }
+  };
 
-    const { element, currentPoints } = evt.detail;
-
-    const worldPoint = currentPoints.world;
-
-    const enabledElement = getEnabledElement(element);
-
-    if (!enabledElement) {
-      return;
-    }
-
-    const viewport = enabledElement.viewport as PlanarViewport;
-
-    const activeSegmentation = getActiveSegmentation(viewport);
-
-    if (!activeSegmentation) {
-      return;
-    }
-
-    this._setHoveredSegmentForType(activeSegmentation, worldPoint, viewport);
+  private _cancelHoverTimer(): void {
+    clearTimeout(this.hoverTimer);
+    this.hoverTimer = null;
   }
 
-  _setHoveredSegmentForType(
-    activeSegmentation: Segmentation,
-    worldPoint: Types.Point3,
-    viewport: PlanarViewport
-  ): void {
-    const imageDataInfo = viewport.getImageData();
+  private _forgetPointer(): void {
+    this._cancelHoverTimer();
+    this._setHover(undefined);
+  }
 
-    if (!imageDataInfo) {
+  /**
+   * Moves the pointer. The pane that it was in is drawn once more to lose its
+   * label, and the pane that it is in is drawn when it has a label to show.
+   */
+  private _setHover(hover: Hover | undefined): void {
+    const previous = this.isLabelDrawn ? this.hover?.viewport : undefined;
+
+    this.hover = hover;
+    this.isLabelDrawn = false;
+
+    if (previous) {
+      triggerAnnotationRender(previous);
+    }
+    if (hover && hover.viewport !== previous && this._getHoveredSegment()) {
+      triggerAnnotationRender(hover.viewport);
+    }
+  }
+
+  /** The segment of the active segmentation that is under the pointer now. */
+  private _getHoveredSegment():
+    | { label: string | undefined; color: Types.Color }
+    | undefined {
+    const { viewport, canvas } = this.hover;
+    const segmentation = getActiveSegmentation(viewport);
+
+    if (!segmentation || !viewport.getImageData()) {
       return;
     }
 
-    const { segmentationId } = activeSegmentation;
-
-    const hoveredSegmentIndex = getSegmentIndexAtWorldPoint(
+    const { segmentationId } = segmentation;
+    const segmentIndex = getSegmentIndexAtWorldPoint(
       segmentationId,
-      worldPoint,
-      {
-        viewport,
-      }
+      viewport.canvasToWorld(canvas),
+      { viewport }
     );
-    const segment = activeSegmentation.segments[hoveredSegmentIndex];
-    const color =
-      this.configuration.color ??
-      getSegmentColor(viewport, segmentationId, hoveredSegmentIndex);
-    const label = segment?.label;
-    const canvasCoordinates = viewport.worldToCanvas(worldPoint);
-    this._editData = {
-      hoveredSegmentIndex,
-      hoveredSegmentLabel: label,
-      canvasCoordinates,
-      color,
-    };
 
-    // No need to select background
-    if (!hoveredSegmentIndex || hoveredSegmentIndex === 0) {
+    if (!segmentIndex) {
       return;
     }
 
-    const renderingEngine = viewport.getRenderingEngine();
-    const viewports = renderingEngine.getViewports();
-
-    // update states
-    triggerSegmentationModified(segmentationId);
-    triggerAnnotationRender(viewports);
+    return {
+      label: segmentation.segments[segmentIndex]?.label,
+      color:
+        this.configuration.color ??
+        getSegmentColor(viewport, segmentationId, segmentIndex),
+    };
   }
 
   renderAnnotation(
     enabledElement: Types.IEnabledElement,
     svgDrawingHelper: SVGDrawingHelper
   ) {
-    if (!this._editData) {
-      return;
-    }
-
     const { viewport } = enabledElement;
 
-    const {
-      hoveredSegmentIndex,
-      hoveredSegmentLabel,
-      canvasCoordinates,
-      color,
-    } = this._editData;
-
-    if (!hoveredSegmentIndex) {
+    // The tool group can have other panes, which the pointer is not in.
+    if (viewport !== this.hover?.viewport) {
       return;
     }
 
+    const segment = this._getHoveredSegment();
+
+    this.isLabelDrawn = !!segment;
+
+    if (!segment) {
+      return;
+    }
+
+    const { label, color } = segment;
+    const canvasCoordinates = this.hover.canvas;
     const offset = -15;
     const textBoxPosition = [
       canvasCoordinates[0] + offset,
@@ -199,7 +202,7 @@ class SegmentLabelTool extends BaseTool {
       svgDrawingHelper,
       'segmentSelectLabelAnnotation',
       'segmentSelectLabelTextBox',
-      [hoveredSegmentLabel ?? '(unnamed segment)'],
+      [label ?? '(unnamed segment)'],
       textBoxPosition,
       {
         color: `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${color[3]})`,
