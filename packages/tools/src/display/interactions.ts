@@ -4,6 +4,7 @@ import { activeSegmentationEntry, check, segmentationOf } from './evaluation';
 import { scopeContext } from './scope';
 import { inputHeld } from '../eventListeners/pointerState';
 import { cancelDrafts, sessionFor, type LabelmapDraft } from './draft';
+import { cancelPending } from './proposals';
 import { acceptDrafts, rejectDrafts } from './commitDrafts';
 import { editing, modeFor } from './settings';
 import { outsideBatch } from '../stateManagement/batch';
@@ -75,22 +76,36 @@ export function getPreview(viewport: Viewport):
       reject(): boolean;
     }>
   | undefined {
-  const session = sessionFor(viewport);
-  if (!session) return;
+  const proposal = sessionFor(viewport);
+  if (!proposal) return;
   function current() {
     outsideBatch();
-    return !inputHeld() && sessionFor(viewport) === session;
+    return !inputHeld() && sessionFor(viewport) === proposal;
   }
   return {
-    accept: () => current() && acceptPreviews(viewport, [...session]),
+    accept() {
+      if (!current()) return false;
+      const { pending, strokes } = proposal;
+      return pending
+        ? rejectChange(
+            'maskPending',
+            pending.source.draft.options.target,
+            viewport
+          )
+        : acceptPreviews(viewport, [...strokes]);
+    },
     reject() {
       if (!current()) return false;
-      const { entry } = session.values().next().value;
+      const { pending, strokes, owner } = proposal;
+      const [{ entry } = pending.source.draft] = strokes;
       if (!editing(viewport))
         return rejectChange('editingDisabled', entry.target, viewport);
-      if (modeFor(viewport, entry.collectionId) !== 'edit')
+      if (modeFor(viewport, owner.collectionId) !== 'edit')
         return rejectChange('view', entry.target, viewport);
-      return rejectDrafts([...session], viewport);
+      // A request without a result has nothing to reject and leaves no step.
+      return strokes.size
+        ? rejectDrafts([...strokes], viewport)
+        : cancelPending(proposal);
     },
   };
 }

@@ -193,7 +193,6 @@ addButtonToToolbar({
         {
           ...growCutOptions,
           viewport,
-          recordHistory: true,
         }
       );
       statsElement.innerText = `Total time: ${(performance.now() - startTime).toFixed(2)} ms`;

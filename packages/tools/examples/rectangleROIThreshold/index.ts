@@ -162,7 +162,6 @@ addButtonToToolbar({
       ],
       {
         segmentationId,
-        recordHistory: true,
         numSlicesToProject,
         overwrite,
         overlapType,

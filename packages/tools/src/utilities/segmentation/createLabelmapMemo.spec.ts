@@ -80,6 +80,9 @@ describe('createLabelmapMemo', () => {
       memo.restoreMemo(false);
       expect(source.values).toEqual([1, 0, 1, 0]);
 
+      // History sends the event after it has moved, not during the restore.
+      expect(triggerSegmentationDataModified).not.toHaveBeenCalled();
+      memo.onRestored(false);
       expect(triggerSegmentationDataModified).toHaveBeenCalledWith(
         'segmentation',
         expect.any(Array)

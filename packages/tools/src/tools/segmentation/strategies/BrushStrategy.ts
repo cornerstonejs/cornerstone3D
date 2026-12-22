@@ -455,21 +455,14 @@ export default class BrushStrategy {
     // change) on the stroke's memo, so undo removes the private layer and
     // returns the segment to its previous layer, and redo replays the move.
     // The raw step doesn't fire events itself (keeps the labelmap model free
-    // of the event-layer import), so wrap it with the data-modified trigger.
+    // of the event-layer import), so add the data-modified trigger.
     const moveStep = initializedData.labelmapEditTransaction?.moveStep;
     if (moveStep && initializedData.memo) {
       const { segmentationId } = initializedData;
       (initializedData.memo.priorSteps ||= []).push({
         ...moveStep,
         segmentIndex: initializedData.segmentIndex,
-        undo: () => {
-          moveStep.undo();
-          triggerSegmentationDataModified(segmentationId);
-        },
-        redo: () => {
-          moveStep.redo();
-          triggerSegmentationDataModified(segmentationId);
-        },
+        onRestored: () => triggerSegmentationDataModified(segmentationId),
       });
     }
 

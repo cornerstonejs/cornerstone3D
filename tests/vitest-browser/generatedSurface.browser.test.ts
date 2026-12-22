@@ -203,7 +203,6 @@ test('refreshes a visible surface after accepting a preview, undo and redo but r
     setMask(() => block(6), {
       viewport: editor,
       preview: true,
-      recordHistory: true,
     });
   expect(await preview()).toBe(true);
   expect(segmentation.getPreview(editor).reject()).toBe(true);

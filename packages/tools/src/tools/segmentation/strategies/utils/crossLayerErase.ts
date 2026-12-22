@@ -65,14 +65,17 @@ function eraseCrossLayerOverwrites(data: InitializedOperationData): number[] {
   // painted layer. Every segment that lost a voxel guards the step.
   const replay = (undo: boolean) => {
     for (const runs of erased.values()) runs.apply(undo);
-    triggerSegmentationDataModified(segmentationId);
   };
+  const all = [...erased.values()];
   if (memo)
     [...segments].forEach((index, n) =>
       (memo.postSteps ||= []).push({
         segmentIndex: index,
+        canRestore: (undo) =>
+          (!n && all.some((runs) => runs.restorable(undo))) || 'superseded',
         undo: () => n || replay(true),
         redo: () => n || replay(false),
+        onRestored: () => n || triggerSegmentationDataModified(segmentationId),
       })
     );
   return [...slices];

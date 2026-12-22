@@ -96,7 +96,6 @@ class PaintFillTool extends BaseTool {
       viewport,
       volume,
       singleImage: volume ? undefined : { id: imageId },
-      recordHistory: true,
     });
     if (!edit) return false;
     const marks = sparseMarks(edit.frame.size, (visit) => {

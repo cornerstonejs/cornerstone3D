@@ -1,5 +1,5 @@
 import { frameMemos } from '../../internal/frameStroke';
-import { createVoxelReplay } from './voxelReplay';
+import { VoxelReplay } from './voxelReplay';
 import { coverPendingVoxels } from '../../display/draftProjection';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import {
@@ -8,6 +8,7 @@ import {
   segmentationEntry,
 } from '../../stateManagement/records';
 import { utilities } from '@cornerstonejs/core';
+import { combineStatus } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import type { Types } from '@cornerstonejs/core';
 import { getVoxelManagerDimensionGroup } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
@@ -23,6 +24,8 @@ const { VoxelManager, RLEVoxelMap } = utilities;
  */
 export type LabelmapRestoreStep = {
   canRestore?: Types.Memo['canRestore'];
+  /** Tell observers, after the whole stroke was restored. */
+  onRestored?: Types.Memo['onRestored'];
   segmentIndex?: number;
   /** Capture the layer after a composite stroke (and after reversing it). */
   commit?: () => void;
@@ -78,7 +81,8 @@ export function createLabelmapMemo<T>(
  */
 export function memoAsStep(memo: LabelmapMemo): LabelmapRestoreStep {
   return {
-    canRestore: memo.canRestore,
+    canRestore: (undo, presence) => memo.canRestore?.(undo, presence) ?? true,
+    onRestored: (undo) => memo.onRestored?.(undo),
     undo: () => memo.restoreMemo(true),
     redo: () => memo.restoreMemo(false),
   };
@@ -88,7 +92,8 @@ export function memoAsStep(memo: LabelmapMemo): LabelmapRestoreStep {
  * A restore memo function.  This restores the memo's own voxel changes plus
  * any recorded steps, in reverse-chronological order for undo and
  * chronological order for redo, so a stroke that moved a segment across
- * layers or erased other layers restores as one consistent unit.
+ * layers or erased other layers restores as one consistent unit. It sends no
+ * event. `onRestored` does, once history has moved.
  */
 export function restoreMemo(isUndo?: boolean) {
   const undo = isUndo !== false;
@@ -98,16 +103,15 @@ export function restoreMemo(isUndo?: boolean) {
   const restoreVoxelChanges = () => {
     const { segmentationVoxelManager, undoVoxelManager, redoVoxelManager } =
       this;
-    const useVoxelManager = undo ? undoVoxelManager : redoVoxelManager;
-    if (!useVoxelManager) {
+    this.restored = false;
+    if (!redoVoxelManager) {
       // Steps-only memo (no voxel writes of its own)
       return;
     }
-    const replay = (this.replay ??= createVoxelReplay());
-    let changed = false;
+    const replay: VoxelReplay = (this.replay ??= new VoxelReplay());
     redoVoxelManager.forEach(({ index, value }) => {
       if (
-        replay(
+        replay.write(
           segmentationVoxelManager,
           index,
           undoVoxelManager.getAtIndex(index) ?? 0,
@@ -115,20 +119,8 @@ export function restoreMemo(isUndo?: boolean) {
           undo
         )
       )
-        changed = true;
+        this.restored = true;
     });
-    if (!changed) return;
-    const slices = useVoxelManager.getArrayOfModifiedSlices();
-    const dimensionGroupNumber = getVoxelManagerDimensionGroup(
-      segmentationVoxelManager
-    );
-    if (dimensionGroupNumber) {
-      triggerSegmentationDataModified(this.segmentationId, slices, undefined, {
-        dimensionGroupNumber,
-      });
-    } else {
-      triggerSegmentationDataModified(this.segmentationId, slices);
-    }
   };
 
   if (undo) {
@@ -150,8 +142,40 @@ export function restoreMemo(isUndo?: boolean) {
       step.redo();
     }
   }
+}
 
-  // Event dispatch moved to historyMemo/index.ts
+/** One event for the voxels of this layer, and those of the recorded steps. */
+export function onRestored(undo: boolean) {
+  for (const step of [...(this.priorSteps ?? []), ...(this.postSteps ?? [])])
+    step.onRestored?.(undo);
+  if (!this.restored) return;
+  const pixels = undo ? this.undoVoxelManager : this.redoVoxelManager;
+  const slices = pixels.getArrayOfModifiedSlices();
+  const dimensionGroupNumber = getVoxelManagerDimensionGroup(
+    this.segmentationVoxelManager
+  );
+  if (dimensionGroupNumber) {
+    triggerSegmentationDataModified(this.segmentationId, slices, undefined, {
+      dimensionGroupNumber,
+    });
+  } else {
+    triggerSegmentationDataModified(this.segmentationId, slices);
+  }
+}
+
+/** Whether a voxel of this layer still holds what the stroke left there. */
+function restorable(memo, undo: boolean) {
+  const { segmentationVoxelManager, undoVoxelManager, redoVoxelManager } = memo;
+  const replay: VoxelReplay = (memo.replay ??= new VoxelReplay());
+  let found = false;
+  redoVoxelManager?.forEach(({ index, value }) => {
+    found ||= replay.owns(
+      segmentationVoxelManager,
+      index,
+      (undo ? value : undoVoxelManager.getAtIndex(index)) ?? 0
+    );
+  });
+  return found;
 }
 
 /**
@@ -173,6 +197,7 @@ export function createRleMemo<T>(
       map?.labelmaps?.[map.primaryLabelmapId]?.labelToSegmentIndex,
     segmentationId,
     restoreMemo,
+    onRestored,
     commitMemo,
     segmentationVoxelManager,
     voxelManager,
@@ -199,12 +224,8 @@ function commitMemo() {
   }
   const hasSteps = !!(this.priorSteps?.length || this.postSteps?.length);
   if (!this.voxelManager.modifiedSlices.size) {
-    const cover = coverPendingVoxels(
-      this.segmentationVoxelManager,
-      this,
-      undefined,
-      !hasSteps
-    );
+    // Erasing pending voxels alone is a step too. It changes no stored voxel.
+    const cover = coverPendingVoxels(this.segmentationVoxelManager, this);
     if (cover) (this.postSteps ??= []).push(cover);
     if (!cover && !hasSteps) return false;
     return finish(this, new Set());
@@ -238,8 +259,7 @@ function commitMemo() {
   const cover = coverPendingVoxels(
     segmentationVoxelManager,
     this,
-    redoVoxelManager,
-    !indices.size && !hasSteps
+    redoVoxelManager
   );
   if (!indices.size && !hasSteps && !cover) return false;
   if (cover) (this.postSteps ??= []).push(cover);
@@ -257,12 +277,13 @@ function finish(memo, indices: Set<number>) {
     step.commit?.();
     if (step.segmentIndex) indices.add(step.segmentIndex);
   }
-  memo.canRestore = (undo) => {
-    for (const step of steps) {
-      const result = step.canRestore?.(undo) ?? true;
-      if (result !== true) return result;
-    }
-    return true;
+  memo.canRestore = (undo, presence) => {
+    // The other members of a group can still change the voxels.
+    if (presence) return true;
+    const states = steps.map((step) => step.canRestore?.(undo) ?? true);
+    if (memo.redoVoxelManager)
+      states.push(restorable(memo, undo) || 'superseded');
+    return combineStatus(states);
   };
   if (memo.owner) {
     const affected = [...indices]

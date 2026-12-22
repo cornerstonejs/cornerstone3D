@@ -519,6 +519,7 @@ class BrushTool extends LabelmapBaseTool {
     if (memo) discardPendingTouches(memo);
     if (memo?.commitMemo?.()) {
       memo.restoreMemo(true);
+      memo.onRestored?.(true);
     }
     this.memo = null;
 

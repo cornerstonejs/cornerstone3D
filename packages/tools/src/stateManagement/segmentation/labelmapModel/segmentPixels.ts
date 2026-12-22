@@ -14,33 +14,70 @@ import {
 type Pixels = Types.IVoxelManager<number>;
 type Source = { pixels: Pixels; group?: number; current: () => boolean };
 
-/** Enumerate storage, independent of the viewport, the current phase or the
- * bounds of the last edit. A missing frame cannot be treated as empty. */
-export function pixelSources(layer: LabelmapLayer): Source[] | undefined {
-  const volume = layer.volumeId && cache.getVolume(layer.volumeId);
+/** The buffers of the images behind a volume. A volume without cached images,
+ * or with an array of its own, stores the voxels itself. */
+function framesBehind(
+  pixels: Pixels | undefined,
+  imageIds: readonly string[] | undefined
+): Pixels[] | undefined {
+  if (!imageIds?.length || pixels?.getWritableScalarData?.()) return;
+  const frames = imageIds.map(
+    (id) => cache.getImage(id)?.voxelManager as Pixels
+  );
+  return frames.every(Boolean) ? frames : undefined;
+}
+
+/**
+ * Enumerate storage, independent of the viewport, the current phase or the
+ * bounds of the last edit. A missing frame cannot be treated as empty. The
+ * images decide what a source is. A volume over them is only a view, which the
+ * library can drop and make again. `whole` keeps one source for each phase of
+ * a volume.
+ */
+export function pixelSources(
+  layer: LabelmapLayer,
+  whole = false
+): Source[] | undefined {
+  const { volumeId, imageIds, referencedImageIds } = layer;
+  const source = (pixels: Pixels, id: string, group?: number): Source => ({
+    pixels,
+    group,
+    current: () => cache.getImage(id)?.voxelManager === pixels,
+  });
+  const volume = volumeId && cache.getVolume(volumeId);
   if (volume) {
-    const current = () => cache.getVolume(layer.volumeId) === volume;
-    if (isDynamicLabelmapVolume(volume)) {
-      return getDynamicLabelmapGroups(volume).map((phase) => ({
-        pixels: phase.voxelManager,
-        group: phase.dimensionGroupNumber,
-        current,
-      }));
-    }
-    return [{ pixels: volume.voxelManager as Pixels, current }];
+    const phases = isDynamicLabelmapVolume(volume)
+      ? getDynamicLabelmapGroups(volume)
+      : [{ ...volumeFrames(volume), dimensionGroupNumber: undefined }];
+    return phases.flatMap(
+      ({ voxelManager, imageIds: ids, dimensionGroupNumber: group }) => {
+        const frames = whole ? undefined : framesBehind(voxelManager, ids);
+        return (
+          frames?.map((pixels, i) => source(pixels, ids[i], group)) ?? [
+            {
+              pixels: voxelManager,
+              group,
+              current: () => cache.getVolume(volumeId) === volume,
+            },
+          ]
+        );
+      }
+    );
   }
-  if (layer.volumeId && !layer.imageIds?.length) return;
+  if (volumeId && !imageIds?.length) return;
   const result: Source[] = [];
-  for (const [i, id] of (layer.imageIds ?? []).entries()) {
+  for (const [i, id] of (imageIds ?? []).entries()) {
     const pixels = cache.getImage(id)?.voxelManager as Pixels;
     if (!pixels) return;
-    result.push({
-      pixels,
-      current: () => cache.getImage(id)?.voxelManager === pixels,
-      group: labelmapFrameGroup(layer, layer.referencedImageIds?.[i]),
-    });
+    result.push(
+      source(pixels, id, labelmapFrameGroup(layer, referencedImageIds?.[i]))
+    );
   }
   return result;
+}
+
+function volumeFrames({ voxelManager, imageIds }: Types.IImageVolume) {
+  return { voxelManager: voxelManager as Pixels, imageIds };
 }
 
 /** Visit the full storage, including sparse layers whose modified bounds
@@ -128,8 +165,12 @@ export function captureSegmentPixels(
   const { labelmapId, labelValue } = binding;
   const layer = getLabelmapForSegment(mask, index);
   const sources = layer && pixelSources(layer);
-  const expected = sources?.map(({ pixels }) =>
-    empty ? [] : labelRuns(pixels, labelValue)
+  // The order of the images can change with the volume that shows them.
+  const expected = new Map(
+    sources?.map(({ pixels }) => [
+      pixels,
+      empty ? [] : labelRuns(pixels, labelValue),
+    ])
   );
   return (data: Segmentation) => {
     const current = getSegmentBinding(data, index);
@@ -142,10 +183,10 @@ export function captureSegmentPixels(
     const storage = getLabelmapForSegment(data, index);
     const parts = storage && pixelSources(storage);
     return (
-      parts?.length === sources.length &&
-      parts.every(({ pixels }, i) => {
-        if (sources[i].pixels !== pixels) return false;
-        const runs = expected[i];
+      parts?.length === expected.size &&
+      parts.every(({ pixels }) => {
+        const runs = expected.get(pixels);
+        if (!runs) return false;
         const now = labelRuns(pixels, labelValue);
         let n = 0;
         for (let j = 0; j < now.length; j += 2) {

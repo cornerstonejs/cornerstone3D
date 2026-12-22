@@ -22,7 +22,7 @@ function fill(points) {
   });
 }
 
-it('isolates region cleanup and accepts a real segment 255 without history', () => {
+it('isolates region cleanup and accepts a real segment 255 in one step', () => {
   const pixels = new Uint8Array(8);
   setup(pixels);
   const mask = fill([1, 2]);
@@ -32,16 +32,15 @@ it('isolates region cleanup and accepts a real segment 255 without history', () 
   const edit = volumeEdit({ segmentationId, segmentIndex: 255 });
   expect(commitRegion(edit, mask.indices())).toEqual(new Set([2, 3]));
   expect([...pixels]).toEqual([0, 0, 255, 255, 0, 0, 0, 0]);
+  expect(history.undo()).toBe(true);
+  expect(pixels.every((value) => !value)).toBe(true);
   expect(history.canUndo).toBe(false);
 });
 
 it('restores the actual label of every overwritten segment in one step', () => {
   const pixels = new Uint8Array([0, 2, 0, 0, 0, 0, 0, 0]);
   setup(pixels);
-  const edit = volumeEdit(
-    { segmentationId, segmentIndex: 255 },
-    { recordHistory: true }
-  );
+  const edit = volumeEdit({ segmentationId, segmentIndex: 255 });
   commitRegion(edit, fill([1, 2, 3]).indices());
   expect([...pixels]).toEqual([0, 255, 255, 255, 0, 0, 0, 0]);
   expect(history.undo()).toBe(true);
@@ -54,7 +53,7 @@ it('keeps original pixels and protected neighbors intact through a shrink and un
   setup(values);
   setReadOnly(sibling, true);
   setReadOnly({ segmentationId, segmentIndex: 255 }, true);
-  const edit = () => volumeEdit(target, { recordHistory: true });
+  const edit = () => volumeEdit(target);
   const last = commitRegion(edit(), fill([0, 1, 2, 3, 4]).indices());
   expect([...values]).toEqual([255, 1, 1, 1, 2, 0, 0, 0]);
   commitRegion(edit(), fill([3]).indices(), last);

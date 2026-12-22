@@ -1,16 +1,14 @@
-import { dependOn } from '../records';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
 import { utilities, type Types } from '@cornerstonejs/core';
 import { check } from '../../display/evaluation';
+import { recordEdit } from '../editHistory';
 import { syncSegments, validateSegmentOptions } from '../segmentationStore';
 import {
   attach,
-  canReattach,
   detach,
   getEntry,
   guard,
-  isCurrent,
-  protectedBy,
+  keepPlace,
   rejectChange,
   segmentationEntry,
   pendingSegment,
@@ -43,8 +41,10 @@ export function takeSegment(mask: Segmentation, index: number) {
 }
 
 /** While a first stroke is being planned, overlap handling may need a
- * binding. Publish the row only when at least one voxel actually changed. */
-export function prepareSelectedSegment(entry: Entry) {
+ * binding. Publish the row only when at least one voxel actually changed. The
+ * result tells whether there is a new row. Without `notify` the caller sends
+ * the event, for example after it recorded the step. */
+export function prepareSelectedSegment(entry: Entry, notify = true) {
   if (!pendingSegment(entry)) return;
   const { segmentationId, segmentIndex } = entry.target;
   const mask = entry.parent.data() as Segmentation;
@@ -58,11 +58,12 @@ export function prepareSelectedSegment(entry: Entry) {
   return (changed: boolean) => {
     if (!changed) {
       takeSegment(mask, segmentIndex);
-      return;
+      return false;
     }
     attach(entry);
     entry.parent.revision++;
-    triggerSegmentationModified(segmentationId);
+    if (notify) triggerSegmentationModified(segmentationId);
+    return true;
   };
 }
 
@@ -115,37 +116,33 @@ export function addSegment(
     insertSegment(current, record);
     if (options.select !== false) current.activeSegmentIndex = segmentIndex;
   }
-  function notify() {
-    parent.revision++;
-    triggerSegmentationModified(segmentationId);
-  }
-
   add();
   syncSegments(parent);
   const entry = getEntry(target);
   if (options.recordHistory && !record.locked) {
     const empty = captureSegmentPixels(mask, segmentIndex, true);
-    utilities.HistoryMemo.DefaultHistoryMemo.push(
-      dependOn<Types.Memo>(
+    keepPlace(entry);
+    recordEdit({
+      id: record.segmentUID,
+      operationType: 'segment',
+      item: { entry, added: true },
+      affected: [],
+      parts: [
         {
-          id: record.segmentUID,
-          operationType: 'segment',
-          canRestore(undo, presence) {
+          check(undo, presence) {
+            if (!undo) return true;
             if (
-              undo
-                ? !isCurrent(entry) ||
-                  [...entry.children].some(
-                    (child) => presence?.get(child) !== false
-                  )
-                : !canReattach(entry)
+              [...entry.children].some(
+                (child) => presence?.get(child) !== false
+              )
             )
               return 'retired';
-            if (undo && !empty(parent.data() as Segmentation)) return 'retired';
-            presence?.set(entry, !undo);
-            return !protectedBy(entry, 'readOnly');
+            // A later member of the same group can have painted it.
+            return (
+              !!presence || empty(parent.data() as Segmentation) || 'retired'
+            );
           },
-          onBlocked: () => rejectChange('readOnly', target),
-          restoreMemo(undo = true) {
+          replay(undo) {
             if (undo) {
               const current = parent.data() as Segmentation;
               const active = current.activeSegmentIndex === segmentIndex;
@@ -156,13 +153,14 @@ export function addSegment(
               add();
               attach(entry);
             }
-            notify();
+            parent.revision++;
           },
+          announce: () => triggerSegmentationModified(segmentationId),
         },
-        [entry]
-      )
-    );
+      ],
+    });
   }
-  notify();
+  parent.revision++;
+  triggerSegmentationModified(segmentationId);
   return segmentIndex;
 }

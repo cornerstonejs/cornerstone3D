@@ -17,7 +17,7 @@ import {
 
 const initial = () => new Uint8Array([0, 0, 2, 255, 0, 0, 0, 1]);
 const source = () => volume('scan', new Uint8Array([1, 2, 3, 4, 0, 5, 0, 0]));
-const options = { ...target, recordHistory: true, overwrite: false };
+const options = { ...target, overwrite: false };
 
 test('uses actual segment bindings, includes range endpoints and protects overwritten siblings during replay', () => {
   const values = initial();

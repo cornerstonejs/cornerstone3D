@@ -2,8 +2,8 @@ import { isShortcutEvent } from './keyboard/shortcutTarget';
 import { released } from '../display/lifetime';
 import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { utilities, type Types } from '@cornerstonejs/core';
-import { choosePreviewStep, clearPreviewSteps } from '../display/previewSteps';
-import { clearHover, discardStaleDrafts } from '../display/draft';
+import { clearHover, refreshDrafts } from '../display/draft';
+import { cancelLastPending, hasPending } from '../display/proposals';
 import { canMoveNode, clearNodeRedo, moveNode } from '../display/drawing';
 import { pauseOnPointer } from '../utilities/cine/pauseOnPointer';
 import { inputHeld } from './pointerState';
@@ -81,23 +81,20 @@ const lostFocus = () => finishInput();
 
 export function installInteractionHistory() {
   const dispose = timelineOf(history).connect({
-    available: (undo) => (inputHeld() ? false : canMoveNode(undo)),
+    available(undo) {
+      if (inputHeld()) return false;
+      return canMoveNode(undo) ?? ((undo && hasPending()) || undefined);
+    },
     move(undo) {
       if (inputHeld()) return false;
       flushInput();
       clearHover();
-      discardStaleDrafts();
-      return moveNode(undo);
+      refreshDrafts();
+      // Markers without a result are unfinished input, like an open drawing.
+      return moveNode(undo) ?? ((undo && cancelLastPending()) || undefined);
     },
-    choose: choosePreviewStep,
-    onPush() {
-      clearNodeRedo();
-      clearPreviewSteps(true);
-    },
-    onClear() {
-      clearHover();
-      clearPreviewSteps();
-    },
+    onPush: clearNodeRedo,
+    onClear: clearHover,
   });
   const reset = () => {
     clearMouseInput();

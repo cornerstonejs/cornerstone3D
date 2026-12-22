@@ -1,4 +1,5 @@
 import { HistoryMemo } from '../../src/utilities/historyMemo';
+import { timelineOf } from '../../src/utilities/historyMemo/bridge';
 import eventTarget from '../../src/eventTarget';
 
 describe('guarded history', () => {
@@ -143,5 +144,257 @@ describe('guarded history', () => {
     history.size = 0;
     history.push(step('a'));
     expect(history.canUndo).toBe(false);
+  });
+
+  describe('steps that lost their effect', () => {
+    it('skips a superseded step in the same call and forgets it', () => {
+      let left = 1;
+      history.push(step('a'));
+      history.push(step('b', () => (left ? true : 'superseded')));
+      left = 0;
+      expect(history.canUndo).toBe(true);
+      expect(history.undo()).toBe(true);
+      left = 1;
+      expect(history.redo(3)).toBe(true);
+      expect(calls).toEqual(['-a', '+a']);
+      expect(history.canRedo).toBe(false);
+    });
+
+    it('returns false when nothing is left to restore', () => {
+      history.push(step('a', () => 'superseded'));
+      expect(history.canUndo).toBe(false);
+      expect(history.undo()).toBe(false);
+      expect(calls).toEqual([]);
+    });
+
+    it('keeps a group while one member has an effect, and drops it as a whole', () => {
+      let first = 'superseded';
+      history.push(step('older'));
+      history.startGroupRecording();
+      history.push(step('a', () => first));
+      history.push(step('b'));
+      history.endGroupRecording();
+      expect(history.undo()).toBe(true);
+      expect(calls).toEqual(['-b', '-a']);
+      first = 'retired';
+      expect(history.canRedo).toBe(false);
+      expect(history.redo()).toBe(false);
+      expect(calls).toEqual(['-b', '-a']);
+      expect(history.undo()).toBe(true);
+      expect(calls.at(-1)).toBe('-older');
+    });
+  });
+
+  describe('checks of a group', () => {
+    it('asks each member again on the data that the members before it left', () => {
+      const data = new Set(['row', 'paint']);
+      history.push(step('older'));
+      history.startGroupRecording();
+      const add = (item, needs) => ({
+        canRestore: (undo, presence) =>
+          presence || !undo || !data.has(needs) || 'retired',
+        restoreMemo: (undo) => (undo ? data.delete(item) : data.add(item)),
+      });
+      history.push(add('row', 'paint'));
+      history.push(add('paint'));
+      history.endGroupRecording();
+      expect(history.undo()).toBe(true);
+      expect([...data]).toEqual([]);
+      expect(history.redo()).toBe(true);
+      expect([...data]).toEqual(['row', 'paint']);
+      expect(calls).toEqual([]);
+    });
+
+    it.each(['retired', 'superseded'])(
+      'takes a group back that turns out to be %s, and goes on to the next step',
+      (late) => {
+        const told = jest.fn();
+        history.push(step('older'));
+        history.startGroupRecording();
+        history.push({
+          canRestore: (_undo, presence) => !!presence || late,
+          restoreMemo: (undo) => calls.push(undo ? '-a' : '+a'),
+          onRestored: told,
+        });
+        history.push({
+          ...step(
+            'b',
+            (_undo, presence) => !!presence || late === 'retired' || late
+          ),
+          onRestored: told,
+        });
+        history.endGroupRecording();
+        expect(history.undo()).toBe(true);
+        expect(calls).toEqual(
+          late === 'retired' ? ['-b', '+b', '-older'] : ['-b', '-a', '-older']
+        );
+        expect(told).not.toHaveBeenCalled();
+        expect(history.canUndo).toBe(false);
+      }
+    );
+  });
+
+  describe('listeners of a replay', () => {
+    const observed = (id, onRestored) => ({ ...step(id), onRestored });
+
+    it('hear about a step after all of it is restored and history has moved', () => {
+      const seen = [];
+      const look = (undo) =>
+        seen.push([undo, [...calls], history.undo(), history.redo()]);
+      history.startGroupRecording();
+      history.push(observed('a', look));
+      history.push(observed('b', look));
+      history.endGroupRecording();
+      history.undo();
+      expect(seen).toEqual([
+        [true, ['-b', '-a'], false, false],
+        [true, ['-b', '-a'], false, false],
+      ]);
+      expect(history.canRedo).toBe(true);
+      history.redo();
+      expect(seen.at(-1)).toEqual([
+        false,
+        ['-b', '-a', '+a', '+b'],
+        false,
+        false,
+      ]);
+    });
+
+    it('can record an edit, which ends the redo and a counted undo', () => {
+      history.push(step('a'));
+      history.push(observed('b', () => history.push(step('new'))));
+      expect(history.undo(2)).toBe(true);
+      expect(calls).toEqual(['-b']);
+      expect(history.canRedo).toBe(false);
+      expect(history.undo(2)).toBe(true);
+      expect(calls).toEqual(['-b', '-new', '-a']);
+    });
+
+    it('cannot stop each other or the move with an error', () => {
+      const told = jest.fn();
+      history.startGroupRecording();
+      history.push(observed('a', told));
+      history.push(
+        observed('b', (undo) => {
+          if (undo) throw new Error('listener failed');
+        })
+      );
+      history.endGroupRecording();
+      expect(() => history.undo()).toThrow('listener failed');
+      expect(told).toHaveBeenCalledTimes(1);
+      expect(history.canUndo).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(calls).toEqual(['-b', '-a', '+a', '+b']);
+    });
+  });
+
+  describe('a change that nobody can see', () => {
+    let place;
+    /** Each move stores the data one place further. */
+    const move = () => {
+      place++;
+      timelineOf(history).amend({
+        canRestore: () => 'superseded',
+        restoreMemo(undo) {
+          place += undo ? -1 : 1;
+          calls.push(undo ? '-move' : '+move');
+        },
+      });
+    };
+    /** A step finds its data only in the place where it was made. */
+    const on = (id, made, status = () => true) =>
+      step(id, (_undo, presence) =>
+        presence || place === made ? status() : 'retired'
+      );
+    beforeEach(() => {
+      place = 0;
+    });
+
+    it('belongs to the step before it and takes no press of its own', () => {
+      move();
+      expect(history.canUndo).toBe(false);
+      history.push(on('a', 1));
+      move();
+      history.push(on('b', 2));
+      expect(history.undo(2)).toBe(true);
+      expect(calls).toEqual(['-b', '-move', '-a']);
+      expect(history.canUndo).toBe(false);
+      calls.length = 0;
+      expect(history.redo(2)).toBe(true);
+      expect(calls).toEqual(['+a', '+move', '+b']);
+      expect(history.canRedo).toBe(false);
+    });
+
+    it('is still taken back when nothing else is left of that step', () => {
+      history.push(on('a', 0));
+      history.push(on('b', 0, () => 'superseded'));
+      move();
+      expect(history.undo()).toBe(true);
+      expect(calls).toEqual(['-move', '-b', '-a']);
+      expect(history.canUndo).toBe(false);
+    });
+
+    it('leaves alone when only its own data is unloaded', () => {
+      history.push(on('a', 0));
+      move();
+      const owner = {};
+      timelineOf(history).amend({
+        dependencies: [owner],
+        canRestore: () => 'superseded',
+        restoreMemo: () => calls.push('unloaded'),
+      });
+      timelineOf(history).retire((memo) => memo.dependencies?.includes(owner));
+      expect(history.undo()).toBe(true);
+      expect(calls).toEqual(['-move', '-a']);
+    });
+
+    it('joins an open group', () => {
+      history.startGroupRecording();
+      history.push(on('a', 0));
+      move();
+      history.push(on('b', 1));
+      history.endGroupRecording();
+      expect(history.undo()).toBe(true);
+      expect(calls).toEqual(['-b', '-move', '-a']);
+      expect(history.canUndo).toBe(false);
+    });
+  });
+
+  it('a check that throws does not block the steps before it', () => {
+    history.push(step('a'));
+    history.push(
+      step('b', () => {
+        throw new Error('broken check');
+      })
+    );
+    expect(history.canUndo).toBe(true);
+    expect(() => history.undo()).toThrow('broken check');
+    expect(history.undo()).toBe(true);
+    expect(calls).toEqual(['-a']);
+  });
+
+  it('reports a late refusal after the group was taken back', () => {
+    const held = jest.fn(() => expect(calls).toEqual(['-b', '+b']));
+    history.startGroupRecording();
+    history.push({
+      ...step('a', (_undo, presence) => !!presence),
+      onBlocked: held,
+    });
+    history.push(step('b'));
+    history.endGroupRecording();
+    expect(history.undo()).toBe(false);
+    expect(held).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds no step beyond its size, and none of a replaced redo', () => {
+    const memos = Array.from({ length: 6 }, (_, n) => step(String(n)));
+    memos.forEach((memo) => history.push(memo));
+    history.undo(2);
+    history.push(step('new'));
+    calls.length = 0;
+    expect(history.undo(9)).toBe(true);
+    expect(calls).toEqual(['-new', '-3']);
+    for (const memo of [0, 1, 2, 4, 5].map((n) => memos[n]))
+      expect(history.discard(memo)).toBe(false);
   });
 });

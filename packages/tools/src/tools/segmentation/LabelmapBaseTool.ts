@@ -549,7 +549,6 @@ export default class LabelmapBaseTool extends BaseTool {
       viewport,
       volume: resolved.volume,
       singleImage: resolved.volume ? undefined : { id: resolved.imageId },
-      recordHistory: true,
     });
     if (!edit) return false;
     const { size } = edit.frame;

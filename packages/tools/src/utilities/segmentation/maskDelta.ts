@@ -39,7 +39,7 @@ function visitBits(
  * strokes keep their sparse maps. A prediction owns its rows, never the array
  * returned by the worker. */
 export class MaskDelta {
-  private readonly rows = new Map<number, Row>();
+  private rows = new Map<number, Row>();
   readonly slices = new Set<number>();
   size = 0;
   private readonly frame: number;
@@ -122,10 +122,33 @@ export class MaskDelta {
     }
   }
 
-  clear() {
-    this.size = 0;
-    this.rows.clear();
-    this.slices.clear();
+  /** The same voxels for the label that the segment has on another layer. */
+  relabel(label: number): MaskDelta {
+    const { width, frame, rows, slices, size } = this;
+    const copy = new MaskDelta(width, frame / width, label);
+    for (const [base, row] of rows)
+      copy.rows.set(base, row instanceof Uint32Array ? row.slice() : row);
+    for (const slice of slices) copy.slices.add(slice);
+    copy.size = size;
+    return copy;
+  }
+
+  /** Whether a replay would change a voxel. Stops at the first one. */
+  restorable(pixels: Pixels, undo: boolean): boolean {
+    const { label } = this;
+    for (const [base, row] of this.rows) {
+      let found = false;
+      const look = (x: number, paint: boolean) => {
+        found ||=
+          (pixels.getAtIndex(base + x) ?? 0) === (paint === undo ? label : 0);
+      };
+      if (row instanceof Uint32Array) visitBits(row, look);
+      else
+        for (let x = row.start; !found && x < row.end; x++)
+          look(x, row.code === PAINT);
+      if (found) return true;
+    }
+    return false;
   }
 
   // A request for a single late slice must not walk all earlier changes.

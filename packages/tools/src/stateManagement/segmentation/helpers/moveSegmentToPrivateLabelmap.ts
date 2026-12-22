@@ -1,10 +1,8 @@
-import { getEntry, guard, guardMemo } from '../../records';
-import { utilities } from '@cornerstonejs/core';
+import { recordEdit, recordStorage, type EditPart } from '../../editHistory';
+import { getEntry, guard } from '../../records';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
 import { moveSegmentToPrivateLabelmap as moveSegmentToPrivateLayer } from '../labelmapModel/privateLabelmap';
-
-const { DefaultHistoryMemo } = utilities.HistoryMemo;
 
 /**
  * Moves a segment to a new labelmap layer that holds only that segment. After
@@ -14,8 +12,10 @@ const { DefaultHistoryMemo } = utilities.HistoryMemo;
  *
  * @param segmentationId - The unique identifier of the segmentation.
  * @param segmentIndex - The index of the segment to move.
- * @param options - Optional. recordHistory: when true, record the move in
- * history, so that undo puts the segment back on its previous layer.
+ * @param options - Optional. recordHistory: when true, the move is a step of
+ * its own, so that undo puts the segment back on its previous layer. Otherwise
+ * it belongs to the latest step, because nothing on screen changes. Older
+ * steps then still find the voxels where they left them.
  * @returns The id of the layer that holds the segment, or undefined when the
  * segment has no layer. When the segment is already alone on its layer, the
  * segment stays on that layer.
@@ -34,28 +34,20 @@ export function moveSegmentToPrivateLabelmap(
 
   const layer = moveSegmentToPrivateLayer(segmentation, segmentIndex, {
     moveStepCallback: (step) => {
-      if (!options?.recordHistory) {
-        return;
-      }
-
-      DefaultHistoryMemo.push(
-        guardMemo(
-          {
-            id: segmentationId,
-            operationType: 'labelmap',
-            canRestore: step.canRestore,
-            restoreMemo: (undo) => {
-              if (undo) {
-                step.undo();
-              } else {
-                step.redo();
-              }
-              triggerSegmentationDataModified(segmentationId);
-            },
-          },
-          entry ? [entry] : []
-        )
-      );
+      const move: EditPart = {
+        // Other members of a group can still change the voxels.
+        check: (undo, presence) =>
+          !!presence || (step.canRestore?.(undo) ?? true),
+        replay: (undo) => (undo ? step.undo() : step.redo()),
+        announce: () => triggerSegmentationDataModified(segmentationId),
+      };
+      if (!options?.recordHistory) return recordStorage(entry, move);
+      recordEdit({
+        id: segmentationId,
+        operationType: 'labelmap',
+        affected: entry ? [entry] : [],
+        parts: [move],
+      });
     },
   });
 

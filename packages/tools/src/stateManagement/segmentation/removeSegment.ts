@@ -1,17 +1,17 @@
 import { outsideBatch } from '../batchScope';
-import { dependOn, retireActions } from '../records';
+import type { ReplayStatus } from '@cornerstonejs/core/utilities/historyMemo/bridge';
+import { performEdit, type Presence } from '../editHistory';
 import { cancelSegmentDrawing } from '../../display/drawing';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
-import { cache, utilities, type Types } from '@cornerstonejs/core';
+import { cache, utilities } from '@cornerstonejs/core';
 import {
   attach,
-  canReattach,
   detach,
   getEntry,
   guard,
   isCurrent,
-  protectedBy,
   rejectChange,
+  retireActions,
 } from '../records';
 import type { Annotation } from '../../types/AnnotationTypes';
 import { annotationPresence } from '../annotation/annotationPresence';
@@ -61,14 +61,9 @@ export function removeSegment(
 
   let restored: ReturnType<typeof captureSegmentPixels>;
   let active = false;
-  const memo: Types.Memo = {
-    id: segment.segmentUID ?? utilities.uuidv4(),
-    operationType: 'segmentation',
-    canRestore(undo, presence) {
-      if (undo ? !canReattach(entry) : !isCurrent(entry)) return 'retired';
-      if (pixels && !pixels.current()) return 'retired';
-      if (!undo && restored && !restored(getSegmentation(segmentationId)))
-        return 'retired';
+  const remove = {
+    check(undo: boolean, presence?: Presence): ReplayStatus {
+      if (pixels?.check(undo) === 'retired') return 'retired';
       if (
         !undo &&
         [...entry.children].some(
@@ -78,20 +73,22 @@ export function removeSegment(
         )
       )
         return 'retired';
-      if (undo && binding) {
-        const map = getSegmentation(segmentationId).representationData.Labelmap;
-        const occupant =
-          map?.labelmaps?.[binding.labelmapId]?.labelToSegmentIndex?.[
-            binding.labelValue
-          ];
-        if (!map || (occupant && occupant !== segmentIndex)) return 'retired';
+      // The other members of a group can still free the label or erase voxels.
+      if (!presence) {
+        const data = getSegmentation(segmentationId);
+        if (!undo && restored && !restored(data)) return 'retired';
+        if (undo && binding) {
+          const map = data.representationData.Labelmap;
+          const occupant =
+            map?.labelmaps?.[binding.labelmapId]?.labelToSegmentIndex?.[
+              binding.labelValue
+            ];
+          if (!map || (occupant && occupant !== segmentIndex)) return 'retired';
+        }
       }
-      presence?.set(entry, undo);
-      const status = annotations?.canRestore(undo, presence) ?? true;
-      return status === true ? !protectedBy(entry, 'readOnly') : status;
+      return annotations?.canRestore(undo, presence) ?? true;
     },
-    onBlocked: () => rejectChange('readOnly', target),
-    restoreMemo(undo = true) {
+    replay(undo: boolean) {
       const data = getSegmentation(segmentationId);
       const { segments, representationData } = data;
       const map = representationData.Labelmap;
@@ -109,12 +106,12 @@ export function removeSegment(
         // regenerated from the restored pixels or contours.
         if (geometry && !derived) surfaces?.set(segmentIndex, geometry);
         attach(entry);
-        pixels?.apply(true);
+        pixels?.replay(true);
         if (binding) restored = captureSegmentPixels(data, segmentIndex);
         annotations?.restoreMemo(true);
       } else {
         annotations?.restoreMemo(false);
-        pixels?.apply(false);
+        pixels?.replay(false);
         detach(entry, remember);
         active = data.activeSegmentIndex === segmentIndex;
         if (active) data.activeSegmentIndex = undefined;
@@ -141,9 +138,12 @@ export function removeSegment(
           const next = remaining[position] ?? remaining.at(-1);
           data.activeSegmentIndex = next;
         }
+        if (!remember) retireActions([entry]);
       }
       if (map) syncLegacyLabelmapData(data);
-      if (pixels?.changed) pixels.notify();
+    },
+    announce() {
+      if (pixels?.changed) pixels.announce();
       else
         triggerSegmentationDataModified(
           segmentationId,
@@ -153,9 +153,15 @@ export function removeSegment(
       triggerSegmentationModified(segmentationId);
     },
   };
-  memo.restoreMemo(false);
-  if (remember)
-    utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, [entry]));
-  else retireActions([entry]);
+  performEdit(
+    {
+      id: segment.segmentUID ?? utilities.uuidv4(),
+      operationType: 'segmentation',
+      item: { entry, added: false },
+      affected: [],
+      parts: [remove],
+    },
+    remember
+  );
   return true;
 }

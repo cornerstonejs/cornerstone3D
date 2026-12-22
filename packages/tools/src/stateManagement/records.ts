@@ -1,5 +1,8 @@
 import { outsideBatch } from './batchScope';
-import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
+import {
+  timelineOf,
+  type ReplayStatus,
+} from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { eventTarget, triggerEvent, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { Events } from '../enums';
@@ -118,14 +121,27 @@ const attaches = new Set<(entry: Entry) => void>();
 export function onAttach(callback: (entry: Entry) => void) {
   attaches.add(callback);
 }
-// Only history retains removed objects. A replacement also invalidates an
-// earlier delete step even if the replacement is itself removed later.
-const detached = new Map<string, WeakRef<Entry>>();
-// A discarded history step must not leave its UID in this map for the
-// rest of the session. A later lifetime can already own the same key.
-const forgotten = new FinalizationRegistry<string>((key) => {
-  if (!detached.get(key)?.deref()) detached.delete(key);
+/** The place that a recorded removal leaves free. Every removed item that a
+ * step can still bring back to this place shares it, so a new occupant that
+ * is itself a step does not end the older ones. */
+type Place = { readonly key: string };
+const places = new Map<string, WeakRef<Place>>();
+const removedFrom = new WeakMap<Entry, Place>();
+const taken = new WeakMap<Entry, Place>();
+// Only history retains removed items, and an item retains its place. A UID
+// must not stay in the map for the rest of the session.
+const unused = new FinalizationRegistry<string>((key) => {
+  if (!places.get(key)?.deref()) places.delete(key);
 });
+
+/** A new item took a place that steps want back. When adding it is a step too,
+ * Undo frees the place again before it reaches the older steps. Any other
+ * reuse ends them, even after the new item is gone. */
+export function keepPlace(entry: Entry) {
+  const place = taken.get(entry);
+  if (place && entries.get(entry.key) === entry)
+    places.set(entry.key, new WeakRef(place));
+}
 
 export function getEntry(target: DisplayTarget): Entry | undefined {
   return entries.get(targetKey(target));
@@ -158,9 +174,12 @@ export function canReattach(
   returning?: Entry | ReadonlySet<Entry>,
   presence?: ReadonlyMap<object, boolean>
 ): boolean {
+  const place = removedFrom.get(entry);
+  const occupant = entries.get(entry.key);
   return (
-    detached.get(entry.key)?.deref() === entry &&
-    !entries.has(entry.key) &&
+    !!place &&
+    places.get(entry.key)?.deref() === place &&
+    (!occupant || presence?.get(occupant) === false) &&
     (!entry.parent ||
       (presence?.get(entry.parent) ?? isCurrent(entry.parent)) ||
       entry.parent === returning ||
@@ -234,7 +253,11 @@ export function attach(entry: Entry) {
     selections.get(entry.parent)?.key === entry.key
   )
     clearSelection(entry.parent);
-  if (detached.delete(entry.key)) forgotten.unregister(entry);
+  const place = places.get(entry.key)?.deref();
+  if (place && removedFrom.get(entry) !== place) {
+    places.delete(entry.key);
+    taken.set(entry, place);
+  }
   entries.set(entry.key, entry);
   if (entry.target.segmentationId && entry.target.segmentIndex === undefined)
     masks.add(entry);
@@ -251,8 +274,13 @@ export function detach(entry: Entry, remember = false) {
   masks.delete(entry);
   entry.parent?.children.delete(entry);
   if (remember) {
-    detached.set(entry.key, new WeakRef(entry));
-    forgotten.register(entry, entry.key, entry);
+    let place = places.get(entry.key)?.deref();
+    if (!place) {
+      place = { key: entry.key };
+      places.set(entry.key, new WeakRef(place));
+      unused.register(place, entry.key);
+    }
+    removedFrom.set(entry, place);
   }
   entry.revision++;
   for (const cleanup of cleanups) cleanup(entry, remember);
@@ -277,7 +305,7 @@ export function accessChanged() {
 
 export function resetTargets() {
   for (const entry of entries.values()) detach(entry);
-  detached.clear();
+  places.clear();
   collection();
 }
 
@@ -400,7 +428,7 @@ export function retireActions(
 export function replayStatus(
   affected: readonly Entry[],
   presence?: ReadonlyMap<object, boolean>
-): boolean | 'retired' {
+): ReplayStatus {
   if (affected.some((entry) => !(presence?.get(entry) ?? isCurrent(entry))))
     return 'retired';
   return !affected.some((entry) => protectedBy(entry, 'readOnly'));
@@ -414,8 +442,11 @@ export function guardMemo<T extends Types.Memo>(
   dependOn(memo, affected);
   const original = memo.canRestore;
   memo.canRestore = (undo, presence) => {
-    const status = replayStatus(affected, presence);
-    return status === true ? (original?.(undo, presence) ?? true) : status;
+    const access = replayStatus(affected, presence);
+    if (access === 'retired') return access;
+    const status = original?.(undo, presence) ?? true;
+    // A lock holds only a step that still has something to restore.
+    return status === true ? access : status;
   };
   memo.onBlocked = () =>
     rejectChange(

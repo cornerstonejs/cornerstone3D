@@ -1,6 +1,8 @@
-import { createVoxelReplay } from '../../../utilities/segmentation/voxelReplay';
+import { VoxelReplay } from '../../../utilities/segmentation/voxelReplay';
 import { utilities } from '@cornerstonejs/core';
-import { getEntry, guard, guardMemo, rejectChange } from '../../records';
+import type { ReplayStatus } from '@cornerstonejs/core/utilities/historyMemo/bridge';
+import { performEdit, type EditPart } from '../../editHistory';
+import { getEntry, guard, rejectChange } from '../../records';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
 import {
@@ -20,28 +22,41 @@ export function planClear(mask: Segmentation, segmentIndex: number) {
   const binding = getSegmentBinding(mask, segmentIndex);
   const layer = getLabelmapForSegment(mask, segmentIndex);
   if (!binding || !layer) return;
-  const replay = createVoxelReplay();
+  const replay = new VoxelReplay();
   const sources = pixelSources(layer);
   if (!sources) return;
+  const { labelValue } = binding;
   const changes = sources
     .map(({ pixels, group }) => ({
       pixels,
       group,
-      runs: labelRuns(pixels, binding.labelValue),
+      runs: labelRuns(pixels, labelValue),
     }))
     .filter((item) => item.runs.length);
   const modified = new Set(changes.map((item) => item.group));
+  function restorable(undo: boolean) {
+    const left = undo ? 0 : labelValue;
+    return changes.some(({ pixels, runs }) => {
+      for (let n = 0; n < runs.length; n += 2)
+        for (let index = runs[n]; index < runs[n + 1]; index++)
+          if (replay.owns(pixels, index, left)) return true;
+      return false;
+    });
+  }
   return {
     changed: !!changes.length,
-    current: () => sources.every((item) => item.current()),
-    apply(undo: boolean) {
+    check(undo: boolean): ReplayStatus {
+      if (!sources.every((item) => item.current())) return 'retired';
+      return restorable(undo) || 'superseded';
+    },
+    replay(undo: boolean) {
       for (const { pixels, runs } of changes) {
         forEachIndex(runs, (index) =>
-          replay(pixels, index, binding.labelValue, 0, undo)
+          replay.write(pixels, index, labelValue, 0, undo)
         );
       }
     },
-    notify() {
+    announce() {
       for (const dimensionGroupNumber of modified) {
         triggerSegmentationDataModified(
           mask.segmentationId,
@@ -51,7 +66,7 @@ export function planClear(mask: Segmentation, segmentIndex: number) {
         );
       }
     },
-  };
+  } satisfies EditPart & { changed: boolean };
 }
 
 /** Clear all phases without changing the segment's label, color or binding. */
@@ -69,23 +84,14 @@ export function clearSegmentValue(
   const plan = planClear(mask, segmentIndex);
   if (!plan) return rejectChange('noTarget', target);
   if (!plan.changed) return false;
-  plan.apply(false);
-  if (options?.recordHistory) {
-    utilities.HistoryMemo.DefaultHistoryMemo.push(
-      guardMemo(
-        {
-          id: utilities.uuidv4(),
-          operationType: 'labelmap',
-          canRestore: () => (plan.current() ? true : 'retired'),
-          restoreMemo(undo = true) {
-            plan.apply(undo);
-            plan.notify();
-          },
-        },
-        [entry]
-      )
-    );
-  }
-  plan.notify();
+  performEdit(
+    {
+      id: utilities.uuidv4(),
+      operationType: 'labelmap',
+      affected: [entry],
+      parts: [plan],
+    },
+    !!options?.recordHistory
+  );
   return true;
 }

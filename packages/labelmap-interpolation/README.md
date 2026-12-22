@@ -15,7 +15,7 @@ const target = { segmentationId: 'liver', segmentIndex: 7 };
 const changed = await interpolate({ ...target, viewport });
 ```
 
-The viewport selects the phase and checks that this segment is editable. Omit the viewport for a data operation, and pass `dimensionGroupNumber` for a 4D segmentation. A successful edit is one undo step. Pass `recordHistory: false` to leave it out of history.
+The viewport selects the phase and checks that this segment is editable. Omit the viewport for a data operation, and pass `dimensionGroupNumber` for a 4D segmentation. A successful edit is always one undo step.
 
 The worker reads committed voxels of the selected segment. The result only fills empty voxels, so a segment between the drawn slices keeps its shape. It cannot overwrite a newer edit. A refused, stale, canceled or unchanged result returns `false`.
 

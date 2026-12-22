@@ -279,7 +279,7 @@ class GrowCutBaseTool extends BaseTool {
     const singleImage = imageId
       ? { id: imageId, volume: cache.getVolume(labelmapVolumeId) }
       : undefined;
-    return volumeEdit(target, { viewport, singleImage, recordHistory: true });
+    return volumeEdit(target, { viewport, singleImage });
   }
 
   protected getLabelmapSegmentationData(

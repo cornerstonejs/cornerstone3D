@@ -129,7 +129,7 @@ export class LabelmapFrame {
    * same images. Undefined when they have no voxel in common.
    */
   shiftOf(other: {
-    labelmapId: string;
+    labelmapId?: string;
     pixels: Pixels;
     imageId?: string;
     group?: number;

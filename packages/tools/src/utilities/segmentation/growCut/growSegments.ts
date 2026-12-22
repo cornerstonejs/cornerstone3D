@@ -47,10 +47,7 @@ function labelMarks(
 
 /** Propagate the seeds on the target segment's layer. A seed keeps its
  * original label. Protected segments participate as boundaries only. */
-export async function run(
-  target: SegmentTarget,
-  options: GrowCutOptions & { recordHistory?: boolean } = {}
-) {
+export async function run(target: SegmentTarget, options: GrowCutOptions = {}) {
   const { viewport } = options;
   const edit = volumeEdit(target, options);
   if (!edit) return false;

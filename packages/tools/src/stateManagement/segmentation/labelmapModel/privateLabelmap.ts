@@ -29,6 +29,7 @@ import {
   getDynamicLabelmapGroups,
   isDynamicLabelmapVolume,
 } from './dynamicLabelmapVolume';
+import { recordMove, recordMovedFrame } from './movedStorage';
 import type { LabelmapRestoreStep } from '../../../utilities/segmentation/createLabelmapMemo';
 
 // Work on the backing images of every phase, including when the volume
@@ -147,11 +148,18 @@ function moveSegmentToPrivateLabelmap(
     return sourceLabelmap;
   }
 
-  const sources = pixelSources(backingLayer(sourceLabelmap));
+  const backing = backingLayer(sourceLabelmap);
+  let sources = pixelSources(backing);
   if (!sources)
     throw new Error('Cannot move a segment with a missing source frame');
   const privateLabelmap = createPrivateLabelmap(segmentation, sourceLabelmap);
-  const targets = pixelSources(privateLabelmap);
+  let targets = pixelSources(privateLabelmap);
+  const frames = targets ?? [];
+  if (targets?.length !== sources.length) {
+    // One of the two volumes stores its voxels without images.
+    sources = pixelSources(backing, true);
+    targets = pixelSources(privateLabelmap, true);
+  }
   if (
     targets?.length !== sources.length ||
     sources.some(({ pixels }, i) =>
@@ -163,15 +171,23 @@ function moveSegmentToPrivateLabelmap(
     throw new Error('Missing or incompatible private labelmap frame');
   }
 
+  recordMove(
+    { layer: sourceLabelmap, label: binding.labelValue },
+    { layer: privateLabelmap, label: 1 }
+  );
+  frames.forEach(({ pixels }, i) =>
+    recordMovedFrame((sources[i] ?? sources[0]).pixels, pixels)
+  );
+
   // Collect all runs before changing one. Moving a voxel while visiting an
   // RLE row can split or remove the very run being visited.
-  const frames = sources.map((source, i) => {
+  const moves = sources.map((source, i) => {
     const moved = labelRuns(source.pixels, binding.labelValue);
     return { source, target: targets[i], moved, after: moved, before: moved };
   });
 
   function transfer(undo: boolean) {
-    for (const { source, target, moved } of frames) {
+    for (const { source, target, moved } of moves) {
       forEachIndex(moved, (index) => {
         target.pixels.setAtIndex(index, undo ? 0 : 1);
         source.pixels.setAtIndex(index, undo ? binding.labelValue : 0);
@@ -200,11 +216,11 @@ function moveSegmentToPrivateLabelmap(
     // The stroke can add pixels after moving, or start painting before it
     // decides to split. Check the state at the boundary of the entire step.
     commit() {
-      for (const frame of frames)
+      for (const frame of moves)
         frame.after = labelRuns(frame.target.pixels, 1);
     },
     afterUndo() {
-      for (const frame of frames)
+      for (const frame of moves)
         frame.before = labelRuns(
           frame.source.pixels,
           previousBinding.labelValue
@@ -229,7 +245,7 @@ function moveSegmentToPrivateLabelmap(
         getSegmentsOnLabelmap(mask, newBinding.labelmapId).length !== 1
       )
         return 'retired';
-      for (const { source, target, moved, before, after } of frames) {
+      for (const { source, target, moved, before, after } of moves) {
         if (!source.current() || !target.current()) return 'retired';
         if (
           !matchesLabelRuns(target.pixels, 1, undo ? after : [], true) ||

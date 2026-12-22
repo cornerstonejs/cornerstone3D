@@ -80,7 +80,7 @@ async function run() {
   });
 
   // This is the only edit. No surface conversion or refresh call is needed.
-  function apply(lower: number, upper: number, recordHistory = true) {
+  function apply(lower: number, upper: number) {
     toolUtilities.segmentation.thresholdVolumeByRange(
       mask,
       [{ volume: source, lower, upper }],
@@ -88,7 +88,6 @@ async function run() {
         segmentationId,
         segmentIndex: 1,
         overwrite: true,
-        recordHistory,
       }
     );
     updateCaption();
@@ -100,7 +99,7 @@ async function run() {
     );
     left.caption.textContent = 'Selected · ' + selected.join(', ');
   }
-  apply(100, 300, false);
+  apply(100, 300);
   // Prefer surfaces in the 3D view. It draws one generated from the labelmap
   // and updates it after each edit. The planar view keeps the labelmap.
   context.forViewport(viewport).configure({ defaultRepresentation: 'Surface' });

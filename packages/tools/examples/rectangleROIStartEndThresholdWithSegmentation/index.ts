@@ -373,7 +373,7 @@ addButtonToToolbar({
       annotationUIDs,
       labelmapVolume,
       [{ volume, lower, upper }],
-      { overwrite: true, segmentationId, recordHistory: true }
+      { overwrite: true, segmentationId }
     );
 
     // example calculate TMTV

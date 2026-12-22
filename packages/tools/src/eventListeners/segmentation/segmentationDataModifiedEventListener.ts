@@ -1,5 +1,5 @@
 import type { SegmentationDataModifiedEventType } from '../../types/EventTypes';
-import { discardStaleDrafts } from '../../display/draft';
+import { refreshDrafts } from '../../display/draft';
 import {
   triggerSegmentationRenderBySegmentationId,
   triggerSegmentationRenderForModified,
@@ -18,7 +18,7 @@ const onSegmentationDataModified = function (
   const { segmentationId } = evt.detail;
   const mask = getSegmentation(segmentationId);
   if (!mask) return;
-  if (!isPhaseChange(evt.detail)) discardStaleDrafts(segmentationId);
+  if (!isPhaseChange(evt.detail)) refreshDrafts(segmentationId);
   const { representationData } = mask;
 
   if (representationData.Labelmap) {

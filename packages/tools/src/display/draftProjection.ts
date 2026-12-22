@@ -1,4 +1,5 @@
 import { cache, utilities } from '@cornerstonejs/core';
+import type { ReplayStatus } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import type { Types } from '@cornerstonejs/core';
 import { MaskDelta } from '../utilities/segmentation/maskDelta';
 import { getDynamicLabelmapDimensionGroup } from '../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
@@ -40,13 +41,11 @@ export function discardPendingTouches(memo: object) {
 export function coverPendingVoxels(
   pixels: Pixels,
   memo: object,
-  writes?: Pixels,
-  previewOnly = false
+  writes?: Pixels
 ) {
   const extra = touched.get(memo);
   touched.delete(memo);
-  if (extra || writes)
-    return layers.get(pixels)?.cover(writes, extra, previewOnly);
+  if (extra || writes) return layers.get(pixels)?.cover(writes, extra);
 }
 
 function coverageStep(
@@ -57,7 +56,12 @@ function coverageStep(
       draft.deref()?.cover(indices, cover);
   };
   set(true);
-  return { undo: () => set(false), redo: () => set(true) };
+  return {
+    canRestore: (): ReplayStatus =>
+      covered.some(({ draft }) => draft.deref()) || 'superseded',
+    undo: () => set(false),
+    redo: () => set(true),
+  };
 }
 
 /** One render buffer per sampler, shared by all brush strokes and predictions.
@@ -199,13 +203,8 @@ class Layer {
     if (winner && !winner.draft.covered(index + winner.offset)) return winner;
   }
 
-  cover(
-    writes: Pixels | undefined,
-    extra: Set<number> | undefined,
-    previewOnly: boolean
-  ) {
+  cover(writes: Pixels | undefined, extra: Set<number> | undefined) {
     const covered = [];
-    let owner: DraftProjection;
     for (const { draft, offset } of this.sources) {
       const indices: number[] = [];
       const visit = (index: number) => {
@@ -216,17 +215,9 @@ class Layer {
       writes?.forEach(({ index }) => {
         if (!extra?.has(index)) visit(index);
       });
-      if (indices.length) {
-        covered.push({ draft: new WeakRef(draft), indices });
-        if (!owner || draft.order > owner.order) owner = draft;
-      }
+      if (indices.length) covered.push({ draft: new WeakRef(draft), indices });
     }
-    if (!owner) return;
-    const step = coverageStep(covered);
-    // If no stored pixel changed, the eraser belongs to the preview. A
-    // mixed stroke instead restores its pixels and intersections together.
-    if (previewOnly) owner.recordCorrection?.(step.undo, step.redo);
-    else return step;
+    if (covered.length) return coverageStep(covered);
   }
 
   private index(source: Source) {
@@ -306,36 +297,89 @@ class Layer {
   }
 }
 
+/** Where the marks of a projection are stored. */
+export type Placement = {
+  pixels: Pixels;
+  volume?: Types.IImageVolume;
+  /** Set for marks on a single image. */
+  imageId?: string;
+};
+
 /** Only touched slices need to be uploaded. The cached images, scalar arrays,
  * and readers used for measurements and export all keep the original pixels. */
 export class DraftProjection {
-  readonly order = ++nextOrder;
+  order = ++nextOrder;
   color?: { key: number; label: number };
-  /** A prediction that can still be recomputed stays below manual strokes,
-   * whatever their order. */
-  beneathStrokes = false;
   private manual?: Set<number>;
   /** Voxels that this proposal takes from segments on other layers. */
-  private readonly displaced: { part: DraftProjection; shift: number }[] = [];
-  private owner?: { draft: DraftProjection; shift: number };
+  private readonly displaced: DraftProjection[] = [];
+  private owner?: DraftProjection;
+  /** Leads from an index of the owner to this layer. */
+  shift = 0;
+  changes: ReadonlyMap<number, number> | MaskDelta;
+  private pixels: Pixels;
+  private volume?: Types.IImageVolume;
+  private imageIds: string[];
+  private frameSize: number;
+  private frameIndex: number;
+  private volumePixels?: Pixels;
+  private readonly bindings = new Map<
+    Pixels,
+    { layer: Layer; source: Source }
+  >();
+  private readonly dirty = new Set<number>();
+  private readonly touched = new Set<number>();
+
+  constructor(
+    placement: Placement,
+    changes: ReadonlyMap<number, number> | MaskDelta,
+    private readonly group?: number,
+    private readonly invalidate?: () => void,
+    /** A prediction that can still be recomputed stays below manual strokes,
+     * whatever their order. */
+    readonly beneathStrokes = false
+  ) {
+    this.place(placement, changes);
+  }
+
+  /** Store the marks somewhere else. Only while nothing is drawn. What the
+   * proposal takes from other layers has to be found again. */
+  place(
+    { pixels, volume, imageId }: Placement,
+    changes: ReadonlyMap<number, number> | MaskDelta
+  ) {
+    this.displaced.length = 0;
+    this.changes = changes;
+    this.pixels = pixels;
+    this.volume = volume;
+    const chosen = getDynamicLabelmapDimensionGroup(volume, this.group);
+    this.imageIds = chosen?.imageIds ?? volume?.imageIds ?? [];
+    this.volumePixels =
+      chosen?.voxelManager ?? (volume?.voxelManager as Pixels);
+    this.frameSize = pixels.dimensions[0] * pixels.dimensions[1];
+    this.frameIndex =
+      this.volumePixels !== pixels && imageId
+        ? this.imageIds.indexOf(imageId)
+        : -1;
+  }
 
   get hasCover(): boolean {
-    return this.owner ? this.owner.draft.hasCover : !!this.manual?.size;
+    return this.owner ? this.owner.hasCover : !!this.manual?.size;
   }
 
   /** A newer stored stroke won this voxel, so the proposal gives it up. */
   covered(index: number): boolean {
     const { owner } = this;
     return owner
-      ? owner.draft.covered(index - owner.shift)
+      ? owner.covered(index - this.shift)
       : !!this.manual?.has(index);
   }
 
   cover(indices: number[], cover: boolean) {
     const { owner } = this;
     if (owner) {
-      owner.draft.cover(
-        indices.map((i) => i - owner.shift),
+      owner.cover(
+        indices.map((i) => i - this.shift),
         cover
       );
       return;
@@ -345,7 +389,7 @@ export class DraftProjection {
       if (cover) this.manual.add(i);
       else this.manual.delete(i);
       this.markDirty(i);
-      for (const { part, shift } of this.displaced) part.markDirty(i + shift);
+      for (const part of this.displaced) part.markDirty(i + part.shift);
     }
     this.invalidate?.();
   }
@@ -362,9 +406,10 @@ export class DraftProjection {
   /** Show the loss of another segment as long as this proposal holds the
    * same voxel. `shift` leads from this grid to the grid of the other layer. */
   displace(part: DraftProjection, shift: number) {
-    part.owner = { draft: this, shift };
-    part.beneathStrokes = this.beneathStrokes;
-    this.displaced.push({ part, shift });
+    part.owner = this;
+    part.shift = shift;
+    part.order = this.order;
+    this.displaced.push(part);
   }
 
   above(other: DraftProjection) {
@@ -372,37 +417,6 @@ export class DraftProjection {
       return !this.beneathStrokes;
     return this.order >= other.order;
   }
-  private readonly bindings = new Map<
-    Pixels,
-    { layer: Layer; source: Source }
-  >();
-  private readonly dirty = new Set<number>();
-  private readonly touched = new Set<number>();
-  private readonly imageIds: string[];
-  private readonly frameSize: number;
-  private readonly frameIndex: number;
-  private readonly volumePixels?: Pixels;
-
-  constructor(
-    private readonly pixels: Pixels,
-    readonly changes: ReadonlyMap<number, number> | MaskDelta,
-    private readonly volume?: Types.IImageVolume,
-    imageId?: string,
-    group?: number,
-    private readonly invalidate?: () => void,
-    readonly recordCorrection?: (undo: () => void, redo: () => void) => void
-  ) {
-    const chosen = getDynamicLabelmapDimensionGroup(volume, group);
-    this.imageIds = chosen?.imageIds ?? volume?.imageIds ?? [];
-    this.volumePixels =
-      chosen?.voxelManager ?? (volume?.voxelManager as Pixels);
-    this.frameSize = pixels.dimensions[0] * pixels.dimensions[1];
-    this.frameIndex =
-      this.volumePixels !== pixels && imageId
-        ? this.imageIds.indexOf(imageId)
-        : -1;
-  }
-
   isSoleWriter() {
     return !this.hasCover && !!layers.get(this.pixels)?.isSoleWriter(this);
   }
@@ -441,7 +455,7 @@ export class DraftProjection {
 
   /** Attach a validated mask or a stroke reopened by Undo in one pass. */
   open(slices?: ReadonlySet<number>) {
-    for (const { part } of this.displaced) part.open();
+    for (const part of this.displaced) part.open();
     if (!this.changes.size) return;
     this.bind(this.pixels, 0);
     if (!this.volume) return;
@@ -476,7 +490,7 @@ export class DraftProjection {
   }
 
   flush() {
-    for (const { part } of this.displaced) part.flush();
+    for (const part of this.displaced) part.flush();
     if (!this.dirty.size) return;
     // The volume can be evicted before the segmentation releases its draft.
     const imageData = this.volume?.imageData;
@@ -488,7 +502,7 @@ export class DraftProjection {
   }
 
   close() {
-    for (const { part } of this.displaced) part.close();
+    for (const part of this.displaced) part.close();
     for (const { layer, source } of this.bindings.values())
       layer.remove(source);
     for (const z of this.touched) this.dirty.add(z);

@@ -67,7 +67,7 @@ describe('one segment', () => {
     expect(voxels()).toEqual({ 1: [0, 4, 20], 2: [2, 3] });
   });
 
-  it('records by default, sends one event after the step exists and can skip history', async () => {
+  it('is always a step, and sends one event after the step exists', async () => {
     openScene();
     let canUndo;
     changed.mockImplementationOnce(() => (canUndo = history.canUndo));
@@ -79,13 +79,16 @@ describe('one segment', () => {
       segmentIndex: 1,
       modifiedSlicesToUse: [0],
     });
+    // There is no way around history, also not with an unknown option.
     expect(
       await modifySegment(segment(1), 'add', strokeOf(5, 6), {
         recordHistory: false,
       })
     ).toBe(true);
     expect(history.undo()).toBe(true);
-    expect(voxels()).toEqual({ 1: [5] });
+    expect(voxels()).toEqual({ 1: [0, 1] });
+    expect(history.undo()).toBe(true);
+    expect(voxels()).toEqual({});
     expect(history.canUndo).toBe(false);
   });
 
@@ -745,16 +748,6 @@ describe('previews', () => {
     expect(preview.accept()).toBe(false);
     expect(segmentation.getPreview(viewport)).toBeUndefined();
     expect(voxels()).toEqual({});
-  });
-
-  it('is always a step', async () => {
-    openScene();
-    await expect(
-      modifySegment(segment(1), 'add', strokeOf(0, 1), {
-        preview: true,
-        recordHistory: false,
-      })
-    ).rejects.toThrow('history');
   });
 });
 

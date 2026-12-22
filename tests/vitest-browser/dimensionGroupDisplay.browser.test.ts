@@ -552,7 +552,6 @@ test('grows multiple seeds with WebGPU in the displayed group, preserving protec
   expect(
     await toolUtilities.segmentation.growCut.run(destination, {
       viewport: left,
-      recordHistory: true,
       windowSize: 3,
     })
   ).toBe(true);
@@ -571,7 +570,6 @@ test('grows multiple seeds with WebGPU in the displayed group, preserving protec
   expect(
     await toolUtilities.segmentation.growCut.run(destination, {
       viewport: left,
-      recordHistory: true,
       windowSize: 3,
     })
   ).toBe(true);
@@ -781,7 +779,6 @@ test('thresholds the displayed phase and keeps protected neighbors and the other
         segmentationId,
         viewport,
         overwrite,
-        recordHistory: true,
         boundsIJK: [
           [20, 21],
           [36, 36],

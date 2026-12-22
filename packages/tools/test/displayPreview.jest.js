@@ -350,7 +350,8 @@ describe('undo order of a preview', () => {
     ).toBe(true);
     const eraser = createPaintMemo('mask', vm);
     for (let i = 0; i < 66; i++) touchPendingVoxel(eraser, i);
-    expect(eraser.commitMemo()).toBe(false);
+    expect(eraser.commitMemo()).toBe(true);
+    history.push(eraser);
     expect(values()).toEqual(corrected);
     const stale = segmentation.getPreview(viewport);
     expect(stale.reject()).toBe(true);
@@ -499,7 +500,7 @@ describe('undo order of a preview', () => {
     expect([...original]).toEqual([1, 0, 2, 255]);
   });
 
-  it('keeps the other segment’s strokes and history after moving a segment to its own layer', () => {
+  it('keeps the strokes and history of both segments after moving one to its own layer', () => {
     cacheReference();
     draw(target, 1, 2);
     draw(vessel, 3, 1);
@@ -512,9 +513,18 @@ describe('undo order of a preview', () => {
     expect(segmentation.getPreview(peer).reject()).toBe(true);
     expect(history.undo()).toBe(true);
     expect(view()).toEqual([1, 0, 0, 1]);
+    // The application did not record the move, so it belongs to the step that
+    // was the latest one. Its Undo brings the segment back to this layer.
+    expect(history.undo()).toBe(true);
+    expect(segmentation.getPreview(peer)).toBeDefined();
+    expect([...original]).toEqual([1, 0, 2, 255]);
+    expect(view()).toEqual([1, 2, 2, 255]);
     expect(history.undo()).toBe(true);
     expect(view()).toEqual([...original]);
     expect(history.canUndo).toBe(false);
+    expect(history.redo(2)).toBe(true);
+    expect(segmentation.getPreview(peer)).toBeDefined();
+    expect(view()).toEqual([1, 0, 0, 1]);
   });
 
   it('retires a rejected draft if the same image gets a replacement voxel manager', () => {
@@ -671,7 +681,7 @@ describe('undo order of a preview', () => {
     expect(history.undo()).toBe(true);
     expect(restore).toHaveBeenCalledTimes(3);
   });
-  it('never gives hover a step, and gives a prediction one without ending a committed redo', () => {
+  it('never gives hover a step, and gives every prediction one that ends redo', () => {
     const restore = jest.fn();
     history.push({ restoreMemo: restore });
     const hover = draftFor({ viewport, target, pixels, imageId, hover: true });
@@ -681,11 +691,10 @@ describe('undo order of a preview', () => {
     expect(!!segmentation.getPreview(viewport)).toBe(false);
     expect(predict()).toBe(true);
     expect(history.canUndo).toBe(true);
-    expect(history.canRedo).toBe(true);
-    expect(history.redo()).toBe(true);
+    expect(history.canRedo).toBe(false);
+    expect(history.redo()).toBe(false);
     expect(segmentation.getPreview(viewport)).toBeDefined();
     expect(segmentation.getPreview(viewport).reject()).toBe(true);
-    expect(restore).toHaveBeenCalledTimes(2);
     expect(predict()).toBe(true);
     draw(target, 2, 0);
     expect(predict()).toBe(false);
@@ -693,7 +702,7 @@ describe('undo order of a preview', () => {
     expect(view()).toEqual([1, 2, 2, 255]);
     expect(history.undo()).toBe(true);
     expect(!!segmentation.getPreview(viewport)).toBe(false);
-    expect(restore).toHaveBeenCalledTimes(2);
+    expect(restore).toHaveBeenCalledTimes(1);
   });
   it('leaves unrecorded edits under a draft untouched and never redoes a rejected stroke', () => {
     const restore = jest.fn();

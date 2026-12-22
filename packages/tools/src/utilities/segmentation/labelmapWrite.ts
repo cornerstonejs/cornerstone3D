@@ -1,5 +1,6 @@
 import { outsideBatch } from '../../stateManagement/batchScope';
 import { cache, utilities, type Types } from '@cornerstonejs/core';
+import { performEdit } from '../../stateManagement/editHistory';
 import {
   capturePreviewSession,
   coverProposal,
@@ -11,7 +12,6 @@ import { check } from '../../display/evaluation';
 import type { SegmentTarget } from '../../display/types';
 import {
   editEntry,
-  guardMemo,
   checkWrite,
   isCurrent,
   rejectChange,
@@ -34,7 +34,7 @@ import {
 import { captureRevision } from '../captureRevision';
 import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
 import { GridMismatch, LabelmapFrame } from './labelmapFrame';
-import { announcePatch, createPatch } from './labelmapPatch';
+import { createPatch } from './labelmapPatch';
 import {
   resolveOverwritePolicy,
   type OverwriteMode,
@@ -53,7 +53,6 @@ export type LabelmapEditOptions = {
   /** The time point. The default is the one that the viewport shows. */
   dimensionGroupNumber?: number;
   overwriteMode?: OverwriteMode;
-  recordHistory?: boolean;
   preview?: boolean;
   /** Clears every segment under the marks, so each one must be editable. */
   everySegment?: boolean;
@@ -74,7 +73,9 @@ export type OpenLabelmapEdit = NonNullable<ReturnType<typeof openLabelmapEdit>>;
  * Bind the targets, the time point and the overwrite policy of one action.
  * This is the only way to write a labelmap from outside a draft. A worker
  * can keep the result across an await: `current` and every publication check
- * the targets, their access and their storage again.
+ * the targets, their access and their storage again. Every publication is one
+ * step in history. A caller that makes one action of several edits records
+ * them as a group.
  */
 export function openLabelmapEdit(
   targets: readonly Entry[],
@@ -83,7 +84,6 @@ export function openLabelmapEdit(
   outsideBatch();
   const {
     viewport,
-    recordHistory = false,
     preview = false,
     everySegment = false,
     dimensionGroupNumber: requestedGroup,
@@ -231,32 +231,20 @@ export function openLabelmapEdit(
     ];
   };
 
-  /** Store a plan as one history step, and announce it once. */
+  /** Store a plan as one history step, and announce it once. An open proposal
+   * gives up the voxels that this newer edit decides, in the same step. */
   function store(plan: LabelmapPlan) {
-    const stored = !plan.empty;
-    const patch = stored ? createPatch(owner, plan, targets) : undefined;
-    patch?.commit();
-    // An open proposal gives up the voxels that this newer edit decides.
-    const cover = coverProposal(owner, frame, direct, stored);
-    if (!patch) return !!cover;
-    const replayCover = typeof cover === 'function' ? cover : undefined;
-    if (recordHistory)
-      utilities.HistoryMemo.DefaultHistoryMemo.push(
-        guardMemo(
-          {
-            id: utilities.uuidv4(),
-            operationType: 'labelmap',
-            canRestore: (undo) => patch.canRestore(undo),
-            restoreMemo(undo = true) {
-              const changed = patch.restore(undo);
-              replayCover?.(undo);
-              if (changed) announcePatch(owner, patch, dimensionGroupNumber);
-            },
-          },
-          patch.affected
-        )
-      );
-    announcePatch(owner, patch, dimensionGroupNumber);
+    const patch = plan.empty
+      ? undefined
+      : createPatch(owner, plan, targets, { dimensionGroupNumber });
+    const cover = coverProposal(owner, frame, direct);
+    if (!patch && !cover) return false;
+    performEdit({
+      id: patch && utilities.uuidv4(),
+      operationType: patch ? 'labelmap' : 'preview',
+      affected: patch?.affected ?? targets,
+      parts: [...(patch ? [patch] : []), ...(cover ? [cover] : [])],
+    });
     return true;
   }
 
@@ -275,7 +263,6 @@ export function openLabelmapEdit(
             viewport,
             policy,
             displaced,
-            stores,
             volumeId: imageId ? undefined : stores[0].volume.volumeId,
             imageId,
           },

@@ -95,7 +95,7 @@ test('closing a preview after volume disposal releases its layer without request
     imageData,
     markFrameTexturesDirty: jest.fn(),
   };
-  const projection = new DraftProjection(pixels, new Map([[0, 1]]), volume);
+  const projection = new DraftProjection({ pixels, volume }, new Map([[0, 1]]));
   projection.open();
   projection.flush();
   expect(VoxelManager.forRender(pixels).getAtIndex(0)).toBe(1);
@@ -116,15 +116,15 @@ test('brush and mask share a render layer, independently of binding and removal 
     2,
     1
   );
-  const prediction = new DraftProjection(pixels, changes);
+  const prediction = new DraftProjection({ pixels }, changes);
   const brush = new DraftProjection(
-    pixels,
+    { pixels },
     new Map([
       [15, 7],
       [31, 0],
     ])
   );
-  const third = new DraftProjection(pixels, new Map([[15, 3]]));
+  const third = new DraftProjection({ pixels }, new Map([[15, 3]]));
   const read = () => VoxelManager.forRender(pixels).getScalarData();
   brush.open();
   prediction.open();

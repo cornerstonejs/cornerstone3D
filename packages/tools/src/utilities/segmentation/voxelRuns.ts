@@ -1,5 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
-import { createVoxelReplay } from './voxelReplay';
+import { VoxelReplay } from './voxelReplay';
 
 type Pixels = Types.IVoxelManager<number>;
 
@@ -7,7 +7,7 @@ type Pixels = Types.IVoxelManager<number>;
  * even for a full-volume threshold. Sparse changes need no full-volume copy. */
 export class VoxelRuns {
   private readonly runs: number[] = [];
-  private readonly replay = createVoxelReplay();
+  private readonly replay = new VoxelReplay();
   private conflicted = false;
 
   constructor(private pixels?: Pixels) {}
@@ -48,6 +48,25 @@ export class VoxelRuns {
     }
   }
 
+  /** Whether a replay would change a voxel. Stops at the first one. */
+  restorable(undo: boolean): boolean {
+    const { pixels, replay, runs } = this;
+    for (let n = 0; n < runs.length; n += 4) {
+      const left = undo ? runs[n + 3] : runs[n + 2];
+      for (let index = runs[n]; index < runs[n + 1]; index++)
+        if (replay.owns(pixels, index, left, this)) return true;
+    }
+    return false;
+  }
+
+  /** The voxels that a replay would leave to a later change. */
+  forEachConflict(undo: boolean, visit: (index: number) => void) {
+    this.forEach((index, before, after) => {
+      if (!this.replay.owns(this.pixels, index, undo ? after : before, this))
+        visit(index);
+    });
+  }
+
   /** Take back a write that stopped halfway. */
   revert() {
     this.forEach((index, before, after) => {
@@ -79,7 +98,7 @@ export class VoxelRuns {
       }
       for (; index < end; index++) {
         if (first) pixels.setAtIndex(index, after);
-        else if (!replay(pixels, index, before, after, undo, this)) {
+        else if (!replay.write(pixels, index, before, after, undo, this)) {
           this.conflicted = true;
           onConflict?.(index);
           continue;

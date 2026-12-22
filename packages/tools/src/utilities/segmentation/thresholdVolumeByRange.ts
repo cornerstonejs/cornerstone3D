@@ -15,7 +15,6 @@ export type ThresholdRangeOptions = {
   overlapType?: number;
   segmentIndex?: number;
   viewport?: Types.IViewport;
-  recordHistory?: boolean;
 };
 
 /** Both limits are inclusive. On a different grid, test the overlapping
@@ -67,8 +66,8 @@ function rangeTest(
   };
 }
 
-/** Threshold the selected layer and group. Refused and empty edits return
- * false. A successful call returns the volume containing the result. */
+/** Threshold the selected layer and group as one undo step. Refused and empty
+ * edits return false. A successful call returns the volume containing the result. */
 export default function thresholdVolumeByRange(
   segmentationVolume: Types.IImageVolume,
   ranges: ThresholdInformation[],
@@ -86,11 +85,7 @@ export default function thresholdVolumeByRange(
       'Provide at least one source volume with an ordered threshold range'
     );
   }
-  const edit = volumeEdit(target, {
-    viewport,
-    recordHistory: options.recordHistory,
-    everySegment: overwrite,
-  });
+  const edit = volumeEdit(target, { viewport, everySegment: overwrite });
   if (!edit) return false;
   const { volume } = edit;
   if (

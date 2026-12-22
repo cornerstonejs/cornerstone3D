@@ -1,18 +1,20 @@
-import { dependOn } from '../records';
+import { recordEdit } from '../editHistory';
 import { labelmapFrameGroup } from './labelmapModel/labelmapFrames';
-import { captureSegmentPixels } from './labelmapModel/segmentPixels';
+import {
+  captureSegmentPixels,
+  pixelSources,
+} from './labelmapModel/segmentPixels';
 import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { SegmentTarget, SegmentationTarget } from '../../display/types';
 import type { Entry } from '../records';
 import {
   attach,
-  canReattach,
   checkWrite,
   detach,
   getEntry,
   guard,
-  isCurrent,
+  keepPlace,
   protectedBy,
   rejectChange,
   segmentationEntry,
@@ -23,7 +25,7 @@ import { segmentationPlace } from '../../display/scope';
 import { syncSegments } from '../segmentationStore';
 import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
-import { createVoxelReplay } from '../../utilities/segmentation/voxelReplay';
+import { VoxelReplay } from '../../utilities/segmentation/voxelReplay';
 import {
   getDynamicLabelmapGroups,
   isDynamicLabelmapVolume,
@@ -224,17 +226,31 @@ function copyVoxels(
     throw error;
   }
   const label = getSegmentBinding(mask, index).labelValue;
-  const replay = createVoxelReplay();
+  const sources = pixelSources(getLabelmapForSegment(mask, index));
+  const replay = new VoxelReplay();
   function write(undo: boolean) {
     for (const { reference, indices } of plan.writes) {
       const { pixels, offset } = output.get(reference);
-      for (const i of indices) replay(pixels, i + offset, 0, label, undo);
+      for (const i of indices) replay.write(pixels, i + offset, 0, label, undo);
     }
+  }
+  function restorable(undo: boolean) {
+    return plan.writes.some(({ reference, indices }) => {
+      const { pixels, offset } = output.get(reference);
+      return indices.some((i) =>
+        replay.owns(pixels, i + offset, undo ? label : 0)
+      );
+    });
   }
   write(false);
   move?.commit?.();
   return {
-    canRestore: (undo) => move?.canRestore?.(undo) ?? true,
+    canRestore(undo, presence) {
+      if (!sources?.every((source) => source.current())) return 'retired';
+      if (presence) return true;
+      if (move) return move.canRestore?.(undo) ?? true;
+      return restorable(undo) || 'superseded';
+    },
     restoreMemo(undo = true) {
       if (!undo) move?.redo();
       write(undo);
@@ -357,21 +373,27 @@ export function copySegment(options: CopySegmentOptions): number | false {
   if (recordHistory) {
     let copied =
       !existing && maps ? captureSegmentPixels(mask, index) : undefined;
-    utilities.HistoryMemo.DefaultHistoryMemo.push(
-      dependOn<Types.Memo>(
+    if (!existing) keepPlace(entry);
+    recordEdit({
+      id: entry.key,
+      operationType: 'segment',
+      item: existing ? undefined : { entry, added: true },
+      affected: existing ? [entry] : [],
+      parts: [
         {
-          id: entry.key,
-          operationType: 'segment',
-          canRestore(undo) {
-            if (undo || existing ? !isCurrent(entry) : !canReattach(entry))
+          check(undo, presence) {
+            if (
+              undo &&
+              !presence &&
+              copied &&
+              !copied(parent.data() as Segmentation)
+            )
               return 'retired';
-            if (protectedBy(entry, 'readOnly')) return false;
-            if (undo && copied && !copied(parent.data() as Segmentation))
-              return 'retired';
-            return changes?.canRestore?.(undo) ?? true;
+            const status = changes?.canRestore?.(undo, presence) ?? true;
+            // The row itself comes and goes, whatever became of its voxels.
+            return status === 'superseded' && !existing ? true : status;
           },
-          onBlocked: () => rejectChange('readOnly', target),
-          restoreMemo(undo = true) {
+          replay(undo) {
             const current = parent.data() as Segmentation;
             if (!undo && !existing) {
               insertSegment(current, record);
@@ -384,12 +406,11 @@ export function copySegment(options: CopySegmentOptions): number | false {
               takeSegment(current, index);
               detach(entry, true);
             }
-            notify();
           },
+          announce: () => notify(),
         },
-        [entry]
-      )
-    );
+      ],
+    });
   }
   notify(true);
   return index;

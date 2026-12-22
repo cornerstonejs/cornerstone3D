@@ -1,4 +1,5 @@
-import type { Types } from '@cornerstonejs/core';
+import { utilities, type Types } from '@cornerstonejs/core';
+import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import {
   binaryImage,
   checkGrid,
@@ -48,8 +49,6 @@ export type ModifySegmentOptions = {
   overwriteMode?: OverwriteMode;
   /** Show the result until `getPreview(viewport)` accepts or rejects it. */
   preview?: boolean;
-  /** Defaults to true. Turn it off while an application builds a segmentation. */
-  recordHistory?: boolean;
 };
 
 export type SegmentEdit = { target: LiveSegment } & (
@@ -59,6 +58,14 @@ export type SegmentEdit = { target: LiveSegment } & (
     }
   | { operation: 'set'; input: SegmentImage | SegmentCalculation }
 );
+
+/** A listener can ask for an edit while Undo or Redo is changing data. The edit
+ * is a step of its own, so it starts when that replay is complete. */
+function replayEnds(): Promise<void> | undefined {
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  if (!timelineOf(history).replaying()) return;
+  return new Promise((resolve) => history.afterGroup(resolve, resolve));
+}
 
 /** Validate a finished region. Nothing has been written at this point. */
 function marksOf(
@@ -107,8 +114,8 @@ function calculate(
  * Change several segments of one segmentation and one time point as a single
  * action. All targets and inputs are checked before the first write. The
  * edits apply in order, so the last one wins a shared voxel under the
- * overwrite policy. The group has one undo step. With `preview` it is one
- * proposal, and a later Accept or Reject is a step of its own.
+ * overwrite policy. The group is always one undo step. With `preview` that
+ * step shows the proposal, and a later Accept or Reject is a step of its own.
  *
  * Start a slow calculation inside the call by passing a function. It runs on
  * the voxels of this moment. The result is refused when they change meanwhile.
@@ -120,9 +127,7 @@ export async function modifySegments(
   edits: readonly SegmentEdit[],
   options: ModifySegmentOptions = {}
 ): Promise<boolean> {
-  const { preview = false, recordHistory = true, viewport } = options;
-  if (preview && !recordHistory)
-    throw new Error('A preview is always recorded in history');
+  const { preview = false, viewport } = options;
   const targets = edits.map(({ target, operation }) => {
     const entry = entryOf(target);
     if (!entry?.target.segmentIndex)
@@ -136,11 +141,10 @@ export async function modifySegments(
   if (!targets.length) return false;
   if (targets.some(({ parent }) => parent !== targets[0].parent))
     throw new Error('A grouped edit belongs to one segmentation');
-  const edit = openLabelmapEdit(targets, {
-    ...options,
-    preview,
-    recordHistory,
-  });
+  const replay = replayEnds();
+  // Without one, a finished region is stored before this call returns.
+  if (replay) await replay;
+  const edit = openLabelmapEdit(targets, { ...options, preview });
   if (!edit) return false;
   if (
     edit.dimensionGroupNumber &&

@@ -62,23 +62,6 @@ describe('HistoryMemo', function () {
     expect(historyMemo.canRedo).toBe(false);
   });
 
-  it('rechecks an edit if cancelling a prediction changes access just before restore', () => {
-    let open = true;
-    let changes = 0;
-    timelineOf(historyMemo).connect({
-      available: () => undefined,
-      move: () => undefined,
-      beforeRestore: () => {
-        open = false;
-      },
-    });
-    historyMemo.push({ canRestore: () => open, restoreMemo: () => changes++ });
-    expect(historyMemo.undo()).toBe(false);
-    expect(changes).toBe(0);
-    open = true;
-    expect(historyMemo.canUndo).toBe(true);
-  });
-
   it('remembers state changes', () => {
     historyMemo.push(state);
     state.testState = 1;
@@ -234,52 +217,6 @@ it('repeats the interaction check on every press, including after a committed st
   expect(h.canUndo).toBe(true);
   expect(h.undo()).toBe(true);
   expect(calls.at(-1)).toBe('old');
-});
-
-it('interleaves pending work with committed groups without consuming their capacity', () => {
-  const h = new HistoryMemo('test', 1);
-  const calls = [];
-  let pending, reversed;
-  timelineOf(h).connect({
-    available: () => undefined,
-    move: () => undefined,
-    choose(undo, order) {
-      const stamp = undo ? pending : reversed;
-      if (stamp > order)
-        return {
-          allowed: true,
-          move() {
-            calls.push(undo ? 'draft' : 'put back');
-            if (undo) {
-              reversed = timelineOf(h).mark();
-              pending = undefined;
-            } else {
-              pending = timelineOf(h).mark();
-              reversed = undefined;
-            }
-            return true;
-          },
-        };
-    },
-    onPush() {
-      reversed = undefined;
-    },
-  });
-  h.push({ restoreMemo: (undo) => calls.push(undo ? 'old' : 'new') });
-  h.undo();
-  pending = timelineOf(h).mark(); // A suggestion leaves redo intact.
-  expect(h.canRedo).toBe(true);
-  expect(h.canUndo).toBe(true);
-  expect(h.redo()).toBe(true);
-  expect(h.undo(2)).toBe(true);
-  expect(h.redo(2)).toBe(true);
-  expect(calls).toEqual(['old', 'new', 'old', 'draft', 'put back', 'new']);
-  h.undo();
-  pending = timelineOf(h).mark(true); // An edit ends redo.
-  expect(h.canRedo).toBe(false);
-  expect(h.undo()).toBe(true);
-  h.push({ restoreMemo: () => {} });
-  expect(reversed).toBeUndefined();
 });
 
 it('keeps an installed handler through a competing registration and stale disposal', () => {
