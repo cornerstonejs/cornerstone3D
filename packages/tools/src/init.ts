@@ -25,7 +25,9 @@ import dynamicVolumeDimensionGroupChangedListener from './eventListeners/segment
 import { registerBuiltInSegmentationRepresentationDisplays } from './tools/displayTools/registerBuiltInSegmentationRepresentationDisplays';
 
 import { installInteractionHistory } from './eventListeners/interactionHistory';
+import { retainMaskImages } from './stateManagement/segmentation/labelmapModel/maskImageLifetime';
 let stopInteractionHistory: (() => void) | undefined;
+let stopRetainingMaskImages: (() => void) | undefined;
 let csToolsInitialized = false;
 
 /**
@@ -47,6 +49,7 @@ export function init(defaultConfiguration = {} as Config): void {
   _addCornerstoneToolsEventListeners();
 
   stopInteractionHistory = installInteractionHistory();
+  stopRetainingMaskImages = retainMaskImages();
   csToolsInitialized = true;
 }
 
@@ -72,6 +75,8 @@ export function destroy(): void {
   removeRecords(allRecords());
   const segmentationStateManager = defaultSegmentationStateManager;
   segmentationStateManager.resetState();
+  stopRetainingMaskImages?.();
+  stopRetainingMaskImages = undefined;
   resetDisplay();
   csToolsInitialized = false;
 }

@@ -76,6 +76,9 @@ function removeLabelmap(segmentation: Segmentation, labelmapId: string): void {
   if (layer?.geometryVolumeId && cache.getVolume(layer.geometryVolumeId)) {
     cache.removeVolumeLoadObject(layer.geometryVolumeId);
   }
+  // The layer is no part of the mask any more. A redo registers it again, and
+  // is refused when the cache needed the space of its images meanwhile.
+  cache.releaseImages(layer?.imageIds ?? []);
 
   delete labelmapState.labelmaps[labelmapId];
 }
@@ -258,12 +261,16 @@ function getOrCreateMergedStackLabelmapVolume(
 
   layer.geometryVolumeId = volumeId;
 
-  return tagLabelmapVolume(
-    volumeLoader.createAndCacheVolumeFromImagesSync(
-      volumeId,
-      mergedImages.map((image) => image.imageId)
-    )
+  const mergedImageIds = mergedImages.map((image) => image.imageId);
+  const mergedVolume = volumeLoader.createAndCacheVolumeFromImagesSync(
+    volumeId,
+    mergedImageIds
   );
+
+  // Copies of the mask images, which live as long as their volume.
+  cache.releaseImages(mergedImageIds);
+
+  return tagLabelmapVolume(mergedVolume);
 }
 
 function hasDuplicateReferencedImageIds(layer: LabelmapLayer): boolean {

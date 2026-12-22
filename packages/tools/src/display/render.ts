@@ -24,6 +24,7 @@ import {
   selectInitialSegmentation,
 } from './evaluation';
 import { observe, notifySurfaceRemoved } from './mounted';
+import { removeRetiredMaskVolumes } from '../stateManagement/segmentation/labelmapModel/maskImageLifetime';
 import { scopeContext } from './scope';
 import { getViewportDrawing } from '../internal/viewportDrawing';
 import {
@@ -169,6 +170,7 @@ export function bindDisplay(element: HTMLDivElement) {
         );
         if (item.type === Representation.Surface) notifySurfaceRemoved();
       }
+      removeRetiredMaskVolumes();
     },
     dispose() {
       for (const event of viewEvents)

@@ -10,6 +10,7 @@ jest.mock('@cornerstonejs/core', () => {
     cache: {
       getImage: jest.fn(),
       getVolume: jest.fn(),
+      releaseImages: jest.fn(),
       removeVolumeLoadObject: jest.fn(),
     },
     imageLoader: {
