@@ -227,6 +227,26 @@ describe('wadors metaDataProvider', () => {
       expect(result.usingDefaultValues).toBe(false);
     });
 
+    it('returns spacingBetweenSlices from the Spacing Between Slices tag', () => {
+      const metadata = buildCTMetadata();
+      delete metadata['00180050'];
+      metadata['00180088'] = { vr: 'DS', Value: ['2.5'] };
+      metaDataManager.add(CT_IMAGE_ID, metadata as any);
+
+      const result = metaDataProvider(MetadataModules.IMAGE_PLANE, CT_IMAGE_ID);
+
+      expect(result.sliceThickness).toBeUndefined();
+      expect(result.spacingBetweenSlices).toBe(2.5);
+    });
+
+    it('returns undefined spacingBetweenSlices when the tag is missing', () => {
+      metaDataManager.add(CT_IMAGE_ID, buildCTMetadata() as any);
+
+      const result = metaDataProvider(MetadataModules.IMAGE_PLANE, CT_IMAGE_ID);
+
+      expect(result.spacingBetweenSlices).toBeUndefined();
+    });
+
     it('defaults pixel spacing to 1/1 and flags usingDefaultValues when PixelSpacing is missing', () => {
       const metadata = buildCTMetadata();
       delete metadata['00280030'];

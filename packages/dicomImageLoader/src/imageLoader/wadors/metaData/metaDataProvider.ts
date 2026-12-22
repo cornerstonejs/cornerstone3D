@@ -197,6 +197,7 @@ function metaDataProvider(type, imageId) {
       columnCosines,
       imagePositionPatient,
       sliceThickness: getNumberValue(metaData['00180050']),
+      spacingBetweenSlices: getNumberValue(metaData['00180088']),
       sliceLocation: getNumberValue(metaData['00201041']),
       pixelSpacing,
       rowPixelSpacing,
