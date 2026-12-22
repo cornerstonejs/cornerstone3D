@@ -1,5 +1,4 @@
 import { setReadOnly } from '../src/stateManagement/records';
-import { display } from '../src/display';
 import { segmentation } from '../src';
 import {
   history,
@@ -10,12 +9,17 @@ import {
   volume,
 } from './labelmapEditSetup';
 
+/** Calculations that start inside modifySegment. */
+const edit = (compute) =>
+  segmentation.modifySegment(
+    segmentation.get(target.segmentationId).segment(target.segmentIndex),
+    'set',
+    compute
+  );
 function start(compute) {
   const values = new Uint8Array([0, 1, 2, 255, 0, 0, 0, 0]);
   setup(values);
-  const job = segmentation.editSegmentMask(target, compute, {
-    recordHistory: true,
-  });
+  const job = edit(compute);
   return { job, values };
 }
 test('gives the worker just one binary segment, protects other owners and supports a returned mask', async () => {
@@ -53,7 +57,7 @@ test('sees an unreported change on a different layer and discards the whole resu
   volume('other', other);
   const values = new Uint8Array(8);
   setup(values, undefined, true);
-  const job = segmentation.editSegmentMask(target, ({ mask }) => mask.fill(1));
+  const job = edit(({ mask }) => mask.fill(1));
   values[6] = 2;
   expect(await job).toBe(false);
   expect(other.every((v) => !v)).toBe(true);
@@ -61,9 +65,7 @@ test('sees an unreported change on a different layer and discards the whole resu
 test('undo during calculation invalidates a job even when a redo restores the original values', async () => {
   const { job } = start(({ mask }) => mask.fill(1));
   expect(await job).toBe(true);
-  const pending = segmentation.editSegmentMask(target, ({ mask }) =>
-    mask.fill(0)
-  );
+  const pending = edit(({ mask }) => mask.fill(0));
   expect(history.undo()).toBe(true);
   expect(history.redo()).toBe(true);
   expect(await pending).toBe(false);
@@ -104,15 +106,11 @@ test('never applies work after removal and ID reuse', async () => {
 test('refused, unchanged and malformed masks write nothing', async () => {
   const { job, values } = start(({ mask }) => mask);
   expect(await job).toBe(false);
-  await expect(
-    segmentation.editSegmentMask(target, () => new Uint8Array(2))
-  ).rejects.toThrow();
-  await expect(
-    segmentation.editSegmentMask(target, ({ mask }) => mask.fill(2))
-  ).rejects.toThrow();
+  await expect(edit(() => new Uint8Array(2))).rejects.toThrow();
+  await expect(edit(({ mask }) => mask.fill(2))).rejects.toThrow();
   setReadOnly(target, true);
   const compute = jest.fn();
-  expect(await segmentation.editSegmentMask(target, compute)).toBe(false);
+  expect(await edit(compute)).toBe(false);
   expect(compute).not.toHaveBeenCalled();
   expect(modified).not.toHaveBeenCalled();
   expect(history.canUndo).toBe(false);
@@ -124,7 +122,7 @@ test('builds a transferable input during the read of the original labels', async
   const source = setup(values, [2, 2, 2]);
   const read = jest.spyOn(source.voxelManager, 'getAtIndex');
   try {
-    const job = segmentation.editSegmentMask(target, ({ mask }) => {
+    const job = edit(({ mask }) => {
       expect([...mask]).toEqual([1, 0, 0, 0, 0, 1, 1, 0]);
       // The backing arrays supplied the input while fingerprinting.
       expect(read).not.toHaveBeenCalled();
@@ -144,7 +142,7 @@ test('falls back to logical voxel reads when no raw slice is available', async (
   const values = new Uint8Array([1, 0, 2, 0, 0, 255, 1, 0]);
   const source = setup(values, [2, 2, 2]);
   source.voxelManager._getWritableSlice = undefined;
-  const job = segmentation.editSegmentMask(target, ({ mask }) => {
+  const job = edit(({ mask }) => {
     expect([...mask]).toEqual([1, 0, 0, 0, 0, 0, 1, 0]);
     mask[0] = 0;
     return mask;

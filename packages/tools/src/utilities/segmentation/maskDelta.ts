@@ -8,8 +8,12 @@ type Row = Span | Uint32Array;
 // Store one span for filled rows. A fragmented row uses two bits per voxel,
 // one for each direction. Each set bit describes exactly one changed voxel,
 // including when a label is larger than 255.
-const ERASE = 1;
-const PAINT = 2;
+export enum MaskCode {
+  None,
+  Erase,
+  Paint,
+}
+const { Erase: ERASE, Paint: PAINT } = MaskCode;
 
 function expand(width: number, start: number, end: number, code: number) {
   const bits = new Uint32Array(Math.ceil(width / 16));
@@ -31,8 +35,9 @@ function visitBits(
   }
 }
 
-/** Differences from a binary segment mask. Brush strokes keep their sparse
- * maps. A prediction owns its rows, never the array returned by the worker. */
+/** The voxels that a prediction adds to a segment or takes from it. Brush
+ * strokes keep their sparse maps. A prediction owns its rows, never the array
+ * returned by the worker. */
 export class MaskDelta {
   private readonly rows = new Map<number, Row>();
   readonly slices = new Set<number>();
@@ -54,87 +59,32 @@ export class MaskDelta {
     this.frame = width * height;
   }
 
-  // Fast classification of four equal bytes at a time, including the
-  // unchanged background. Any mixed row still takes the validating path.
-  rowBuilder(before: Uint8Array, result: ArrayLike<number>) {
-    if (before.length !== result.length || before.length % this.frame !== 0)
-      throw new RangeError('Result dimensions must match the segment mask');
-    if (
-      !(result instanceof Uint8Array) ||
-      (this.width | before.byteOffset | result.byteOffset) & 3
-    ) {
-      return (base: number) => this.appendRow(before, result, base);
-    }
-
-    const source = new Uint32Array(
-      before.buffer,
-      before.byteOffset,
-      before.length / 4
-    );
-    const target = new Uint32Array(
-      result.buffer,
-      result.byteOffset,
-      result.length / 4
-    );
-    return (base: number) => {
-      const start = base / 4;
-      const end = start + this.width / 4;
-      let i = start;
-      if (source[i] === target[i]) {
-        while (i < end && source[i] === target[i]) i++;
-        if (i === end) return;
-      } else {
-        const from = source[i],
-          to = target[i];
-        if (
-          (from === 0 && to === 0x01010101) ||
-          (from === 0x01010101 && to === 0)
-        ) {
-          while (i < end && source[i] === from && target[i] === to) i++;
-          if (i === end) {
-            this.rows.set(base, {
-              start: 0,
-              end: this.width,
-              code: to ? PAINT : ERASE,
-            });
-            this.slices.add(Math.floor(base / this.frame));
-            this.size += this.width;
-            return;
-          }
-        }
-      }
-      this.appendRow(before, result, base);
-    };
+  /** Add the changes of one slice. Slices arrive in ascending order. */
+  appendSlice(base: number, codes: ArrayLike<MaskCode>) {
+    for (let row = 0; row < codes.length; row += this.width)
+      this.appendRow(base + row, codes, row);
   }
 
-  private appendRow(
-    before: Uint8Array,
-    result: ArrayLike<number>,
-    base: number
-  ) {
+  private appendRow(base: number, codes: ArrayLike<MaskCode>, offset: number) {
     const { width } = this;
-    let first = -1;
-    let end = 0;
-    let code = 0;
+    let x = 0;
+    while (x < width && !codes[offset + x]) x++;
+    if (x === width) return;
+    const start = x;
+    let end = x;
+    let code = codes[offset + x];
     let mixed: Uint32Array;
-    for (let x = 0; x < width; x++) {
-      const value = result[base + x];
-      if (value === before[base + x]) continue;
-      if (value !== 0 && value !== 1)
-        throw new RangeError('Expected a binary segment mask');
-      const next = value ? PAINT : ERASE;
-      if (first < 0) {
-        first = x;
-        code = next;
-      } else if (!mixed && (x !== end || code !== next)) {
-        mixed = expand(width, first, end, code);
-      }
+    for (; x < width; x++) {
+      const next = codes[offset + x];
+      if (!next) continue;
+      if (!mixed && (x !== end || code !== next))
+        mixed = expand(width, start, end, code);
       if (mixed) mixed[x >>> 4] |= next << (2 * (x & 15));
       end = x + 1;
+      code = next;
       this.size++;
     }
-    if (first < 0) return;
-    this.rows.set(base, mixed ?? { start: first, end, code });
+    this.rows.set(base, mixed ?? { start, end, code });
     this.slices.add(Math.floor(base / this.frame));
   }
 

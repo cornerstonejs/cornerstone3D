@@ -12,17 +12,17 @@ npm install @cornerstonejs/labelmap-interpolation
 import { interpolate } from '@cornerstonejs/labelmap-interpolation';
 
 const target = { segmentationId: 'liver', segmentIndex: 7 };
-const changed = await interpolate({ ...target, viewport, recordHistory: true });
+const changed = await interpolate({ ...target, viewport });
 ```
 
-The viewport selects the phase and checks that this segment is editable. Omit the viewport for a data operation on the volume's current group. Passing `recordHistory: true` makes a successful edit one undo step. The default is off.
+The viewport selects the phase and checks that this segment is editable. Omit the viewport for a data operation, and pass `dimensionGroupNumber` for a 4D segmentation. A successful edit is one undo step. Pass `recordHistory: false` to leave it out of history.
 
-The worker reads committed voxels of the selected segment. It cannot overwrite a protected neighbor or a newer edit. A refused, stale, canceled or unchanged result returns `false`.
+The worker reads committed voxels of the selected segment. The result only fills empty voxels, so a segment between the drawn slices keeps its shape. It cannot overwrite a newer edit. A refused, stale, canceled or unchanged result returns `false`.
 
 ## Review before applying
 
 ```ts
-import { display } from '@cornerstonejs/tools';
+import { segmentation } from '@cornerstonejs/tools';
 
 const ready = await interpolate({
   ...target,
@@ -32,7 +32,7 @@ const ready = await interpolate({
 });
 
 if (ready) {
-  const { preview } = display.forViewport(viewport);
+  const preview = segmentation.getPreview(viewport);
   acceptButton.onclick = () => preview.accept();
   rejectButton.onclick = () => preview.reject();
 }

@@ -3,31 +3,30 @@ import { trackInteraction } from '../../display/interactions';
 import { rejectChange } from '../../stateManagement/records';
 import { getLabelmaps } from '../../stateManagement/segmentation/labelmapModel';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
-import type { volumeEdit } from './labelmapWrite';
+import type { OpenLabelmapEdit } from './labelmapWrite';
 
 type Pixels = Types.IVoxelManager<number>;
-type Edit = NonNullable<ReturnType<typeof volumeEdit>>;
+/** A binary copy of one segment, filled while its stored voxels are read. */
+type Copy = { mask: Uint8Array; label: number };
 
 // Only background jobs pay for this check. Code outside the library can
 // write to cached pixels without publishing a data event. Compare each
 // backing buffer, including siblings that live on a private layer.
-function fingerprint(
-  pixels: Pixels,
-  input?: Map<ArrayLike<number>, Uint8Array>,
-  label?: number
-) {
+function fingerprint(pixels: Pixels, copies: readonly Copy[] = []) {
   const data = pixels.getWritableScalarData?.();
-  const binary = data && input?.get(data);
-  if (binary) input.delete(data);
   const length = data?.length ?? pixels.getScalarDataLength();
   let a = 0x811c9dc5,
     b = 0;
+  const [first] = copies;
   for (let i = 0; i < length; i++) {
     const value = data ? data[i] : (pixels.getAtIndex(i) ?? 0);
-    if (binary) binary[i] = value === label ? 1 : 0;
+    if (first) first.mask[i] = value === first.label ? 1 : 0;
     a = Math.imul(a ^ value, 16777619);
     b = (Math.imul(b, 31) + value) | 0;
   }
+  // A group can ask for several segments of the same layer.
+  for (const { mask, label } of copies.slice(1))
+    for (let i = 0; i < length; i++) mask[i] = data[i] === label ? 1 : 0;
   return `${length}:${a}:${b}`;
 }
 
@@ -107,31 +106,48 @@ function captureBinary(
 }
 
 function captureBuffers(
-  edit: Edit,
-  binary?: Uint8Array,
-  retainsBinaryInput = false
+  edit: OpenLabelmapEdit,
+  masks: readonly (Uint8Array | undefined)[] = [],
+  retainsMasks = false
 ) {
-  const planes = binary && maskPlanes(edit.pixels, binary);
-  const mask = edit.entry.parent.data() as Segmentation;
+  const segmentation = edit.entry.parent.data() as Segmentation;
+  // Each backing buffer supplies the matching part of every requested mask.
+  const parts = new Map<ArrayLike<number>, (Copy & { of: Uint8Array })[]>();
+  const missing = new Map<Uint8Array, number>();
+  masks.forEach((mask, n) => {
+    if (!mask) return;
+    const { labelmapId, labelValue: label } = edit.bindings[n];
+    const [store] = edit.frame.at(0, labelmapId);
+    const planes = maskPlanes(store.pixels, mask);
+    missing.set(mask, planes?.size ?? 1);
+    planes?.forEach((part, data) => {
+      const copies = parts.get(data) ?? [];
+      copies.push({ mask: part, label, of: mask });
+      parts.set(data, copies);
+    });
+  });
   const checks: Array<() => boolean> = [];
   const seen = new Set<Pixels>();
   function capture(read: () => Pixels) {
     const pixels = read();
     if (!pixels || seen.has(pixels)) return;
     seen.add(pixels);
-    if (retainsBinaryInput && planes) {
-      const data = pixels.getWritableScalarData?.();
-      const compare = captureBinary(pixels, planes.get(data), edit.label);
+    const data = pixels.getWritableScalarData?.();
+    const copies = (data && parts.get(data)) || [];
+    parts.delete(data);
+    for (const { of } of copies) missing.set(of, missing.get(of) - 1);
+    if (retainsMasks && copies.length < 2) {
+      const [copy] = copies;
+      const compare = captureBinary(pixels, copy?.mask, copy?.label);
       if (compare) {
-        planes.delete(data);
         checks.push(() => read() === pixels && compare());
         return;
       }
     }
-    const hash = fingerprint(pixels, planes, edit.label);
+    const hash = fingerprint(pixels, copies);
     checks.push(() => read() === pixels && fingerprint(pixels) === hash);
   }
-  for (const layer of getLabelmaps(mask)) {
+  for (const layer of getLabelmaps(segmentation)) {
     const volume = layer.volumeId && cache.getVolume(layer.volumeId);
     const ids = layer.imageIds ?? volume?.imageIds;
     if (ids?.length && ids.every((id) => cache.getImage(id)?.voxelManager)) {
@@ -145,27 +161,32 @@ function captureBuffers(
   }
   // RLE, scaled frames and externally supplied managers need the logical
   // voxel accessor. A partially matched fast path also comes through here.
-  if (binary && (!planes || planes.size)) {
-    for (let i = 0; i < binary.length; i++)
-      binary[i] = edit.pixels.getAtIndex(i) === edit.label ? 1 : 0;
-  }
+  masks.forEach((mask, n) => {
+    if (!mask || !missing.get(mask)) return;
+    const { labelmapId, labelValue } = edit.bindings[n];
+    const [{ pixels }] = edit.frame.at(0, labelmapId);
+    for (let i = 0; i < mask.length; i++)
+      mask[i] = pixels.getAtIndex(i) === labelValue ? 1 : 0;
+  });
   return () => checks.every((check) => check());
 }
 
 /** A job finishes in its own undo step. If an unrelated edit is still
  * open, defer the final checks and write together until that group ends. */
 export async function runLabelmapJob<T>(
-  edit: Edit,
+  edit: OpenLabelmapEdit,
   compute: (signal: AbortSignal) => T | Promise<T>,
   apply: (result: T) => boolean,
   {
     controller = new AbortController(),
-    binary,
-    retainsBinaryInput,
+    masks,
+    retainsMasks,
   }: {
     controller?: AbortController;
-    binary?: Uint8Array;
-    retainsBinaryInput?: boolean;
+    /** Filled with a binary copy of each target before `compute` starts. */
+    masks?: readonly (Uint8Array | undefined)[];
+    /** The caller keeps the copies unchanged until the job ends. */
+    retainsMasks?: boolean;
   } = {}
 ): Promise<boolean> {
   const { entry, viewport } = edit;
@@ -178,7 +199,7 @@ export async function runLabelmapJob<T>(
     () => {},
     () => controller.abort()
   );
-  const unchanged = captureBuffers(edit, binary, retainsBinaryInput);
+  const unchanged = captureBuffers(edit, masks, retainsMasks);
   const done = trackInteraction({
     entry,
     viewport,

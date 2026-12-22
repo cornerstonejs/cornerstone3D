@@ -106,8 +106,6 @@ class Layer {
     };
     const read = (index: number) => {
       const source = this.sourceAt(index);
-      if (source?.draft.backgroundOnly && pixels.getAtIndex(index))
-        return pixels.getAtIndex(index);
       const value = source?.draft.changes.get(index + source.offset);
       if (value === undefined) return pixels.getAtIndex(index);
       return render && value === source.draft.color?.label
@@ -128,16 +126,12 @@ class Layer {
             if (
               draft.changes instanceof MaskDelta &&
               !draft.hasCover &&
-              !draft.backgroundOnly &&
               !(render && draft.color)
             ) {
               draft.changes.project(values, offset);
             } else {
               this.visit(this.single, (index, value) => {
-                if (
-                  !draft.covered(index + offset) &&
-                  (!draft.backgroundOnly || !data[index])
-                )
+                if (!draft.covered(index + offset))
                   values[index] =
                     render && value === draft.color?.label
                       ? draft.color.key
@@ -260,14 +254,41 @@ class Layer {
     return this.single?.draft === draft;
   }
 
-  owns(draft: DraftProjection, index: number) {
-    return this.sourceAt(index)?.draft === draft;
+  /** The value without this draft: an older stroke or the stored voxel. */
+  beneath(draft: DraftProjection, index: number) {
+    let winner: Source;
+    for (const source of this.sources) {
+      if (
+        source.draft !== draft &&
+        source.draft.changes.has(index + source.offset) &&
+        !source.draft.covered(index + source.offset) &&
+        (!winner || source.draft.above(winner.draft))
+      )
+        winner = source;
+    }
+    return winner
+      ? winner.draft.changes.get(index + winner.offset)
+      : this.pixels.getAtIndex(index);
   }
 
   changed(source: Source, index: number) {
     if (this.single) return;
     const prior = this.top.get(index);
     if (!prior || source.draft.above(prior.draft)) this.top.set(index, source);
+  }
+
+  /** A source gave up one voxel. Reveal the next one down. */
+  dropped(source: Source, index: number) {
+    if (this.single || this.top.get(index) !== source) return;
+    this.top.delete(index);
+    for (const remaining of this.sources) {
+      if (
+        remaining !== source &&
+        !(remaining.draft.changes instanceof MaskDelta) &&
+        remaining.draft.changes.has(index + remaining.offset)
+      )
+        this.changed(remaining, index);
+    }
   }
 
   remove(source: Source) {
@@ -280,17 +301,7 @@ class Layer {
       this.top = undefined;
       this.masks = undefined;
     } else if (!this.masks?.delete(source)) {
-      this.visit(source, (index) => {
-        if (this.top.get(index) !== source) return;
-        this.top.delete(index);
-        for (const remaining of this.sources) {
-          if (
-            !(remaining.draft.changes instanceof MaskDelta) &&
-            remaining.draft.changes.has(index + remaining.offset)
-          )
-            this.changed(remaining, index);
-        }
-      });
+      this.visit(source, (index) => this.dropped(source, index));
     }
   }
 }
@@ -300,33 +311,65 @@ class Layer {
 export class DraftProjection {
   readonly order = ++nextOrder;
   color?: { key: number; label: number };
-  backgroundOnly = false;
+  /** A prediction that can still be recomputed stays below manual strokes,
+   * whatever their order. */
+  beneathStrokes = false;
   private manual?: Set<number>;
+  /** Voxels that this proposal takes from segments on other layers. */
+  private readonly displaced: { part: DraftProjection; shift: number }[] = [];
+  private owner?: { draft: DraftProjection; shift: number };
 
-  get hasCover() {
-    return !!this.manual?.size;
+  get hasCover(): boolean {
+    return this.owner ? this.owner.draft.hasCover : !!this.manual?.size;
   }
 
-  covered(index: number) {
-    return this.manual?.has(index);
+  /** A newer stored stroke won this voxel, so the proposal gives it up. */
+  covered(index: number): boolean {
+    const { owner } = this;
+    return owner
+      ? owner.draft.covered(index - owner.shift)
+      : !!this.manual?.has(index);
   }
 
   cover(indices: number[], cover: boolean) {
+    const { owner } = this;
+    if (owner) {
+      owner.draft.cover(
+        indices.map((i) => i - owner.shift),
+        cover
+      );
+      return;
+    }
     this.manual ??= new Set();
     for (const i of indices) {
       if (cover) this.manual.add(i);
       else this.manual.delete(i);
-      if (this.volume)
-        this.dirty.add(
-          this.frameIndex < 0 ? Math.floor(i / this.frameSize) : this.frameIndex
-        );
+      this.markDirty(i);
+      for (const { part, shift } of this.displaced) part.markDirty(i + shift);
     }
     this.invalidate?.();
   }
 
+  private markDirty(index: number) {
+    if (this.volume)
+      this.dirty.add(
+        this.frameIndex < 0
+          ? Math.floor(index / this.frameSize)
+          : this.frameIndex
+      );
+  }
+
+  /** Show the loss of another segment as long as this proposal holds the
+   * same voxel. `shift` leads from this grid to the grid of the other layer. */
+  displace(part: DraftProjection, shift: number) {
+    part.owner = { draft: this, shift };
+    part.beneathStrokes = this.beneathStrokes;
+    this.displaced.push({ part, shift });
+  }
+
   above(other: DraftProjection) {
-    if (this.backgroundOnly !== other.backgroundOnly)
-      return !this.backgroundOnly;
+    if (this.beneathStrokes !== other.beneathStrokes)
+      return !this.beneathStrokes;
     return this.order >= other.order;
   }
   private readonly bindings = new Map<
@@ -364,8 +407,11 @@ export class DraftProjection {
     return !this.hasCover && !!layers.get(this.pixels)?.isSoleWriter(this);
   }
 
-  owns(index: number) {
-    return layers.get(this.pixels)?.owns(this, index) ?? false;
+  beneath(index: number) {
+    return (
+      layers.get(this.pixels)?.beneath(this, index) ??
+      this.pixels.getAtIndex(index)
+    );
   }
 
   private bind(pixels: Pixels, offset: number, index?: number) {
@@ -395,6 +441,7 @@ export class DraftProjection {
 
   /** Attach a validated mask or a stroke reopened by Undo in one pass. */
   open(slices?: ReadonlySet<number>) {
+    for (const { part } of this.displaced) part.open();
     if (!this.changes.size) return;
     this.bind(this.pixels, 0);
     if (!this.volume) return;
@@ -419,7 +466,17 @@ export class DraftProjection {
       );
   }
 
+  /** The stroke put this voxel back to what was there before it. */
+  dropped(index: number) {
+    for (const [pixels, { layer, source }] of this.bindings) {
+      const i = index - source.offset;
+      if (i >= 0 && i < pixels.getScalarDataLength()) layer.dropped(source, i);
+    }
+    this.markDirty(index);
+  }
+
   flush() {
+    for (const { part } of this.displaced) part.flush();
     if (!this.dirty.size) return;
     // The volume can be evicted before the segmentation releases its draft.
     const imageData = this.volume?.imageData;
@@ -431,6 +488,7 @@ export class DraftProjection {
   }
 
   close() {
+    for (const { part } of this.displaced) part.close();
     for (const { layer, source } of this.bindings.values())
       layer.remove(source);
     for (const z of this.touched) this.dirty.add(z);

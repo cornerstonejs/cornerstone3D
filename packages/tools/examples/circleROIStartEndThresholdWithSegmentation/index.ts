@@ -121,8 +121,9 @@ addButtonToToolbar({
   title: 'Run Segmentation',
   onClick: async () => {
     const annotations = cornerstoneTools.annotation.state.getAllAnnotations();
-    await segmentation.editSegmentMask(
-      { segmentationId, segmentIndex: 1 },
+    await segmentation.modifySegment(
+      segmentation.get(segmentationId).segment(1),
+      'add',
       ({ mask }) => {
         for (const { metadata, data } of annotations) {
           // Cached indices address only the grid on which the ROI was measured.
@@ -136,8 +137,7 @@ addButtonToToolbar({
           }
         }
         return mask;
-      },
-      { recordHistory: true }
+      }
     );
   },
 });

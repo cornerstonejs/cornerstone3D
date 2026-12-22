@@ -1,0 +1,114 @@
+import {
+  bindingForEdit,
+  getSegmentBinding,
+} from '../../stateManagement/segmentation/labelmapModel';
+import { checkWrite, type Entry } from '../../stateManagement/records';
+import type { Segmentation } from '../../types/SegmentationStateTypes';
+import { replaces, type OverwritePolicy } from './overwritePolicy';
+
+/** What an edit of the target does with a voxel that holds another segment. */
+export enum Role {
+  /** The value belongs to no segment. The target can take its place. */
+  None,
+  Self,
+  /** Loses the voxel to the target. */
+  Replaced,
+  /** Keeps the voxel. The target needs a layer of its own there. */
+  Kept,
+  /** Blocks the mark in every mode. */
+  Locked,
+}
+
+type Roles = Uint8Array;
+
+/**
+ * The one place that decides which segments a mark can change. A brush, a
+ * preview, Accept and an application edit all ask the same rules. They map
+ * the stored labels of each layer to a role for one target.
+ */
+export class EditRules {
+  readonly labelmapId: string;
+  readonly label: number;
+  /** Other layers that a mark has to look at. */
+  readonly others: readonly string[];
+  readonly segments = new Map<string, Map<number, Entry>>();
+  private readonly roles = new Map<string, Roles>();
+
+  constructor(
+    readonly target: Entry,
+    readonly policy: OverwritePolicy
+  ) {
+    const owner = target.parent;
+    const mask = owner.data() as Segmentation;
+    const binding = bindingForEdit(mask, target.target.segmentIndex);
+    this.labelmapId = binding?.labelmapId;
+    this.label = binding?.labelValue ?? target.target.segmentIndex;
+    const relevant = new Set<string>();
+    this.assign(this.labelmapId, this.label, target, Role.Self);
+    for (const segment of owner.children) {
+      const { segmentIndex } = segment.target;
+      if (!segmentIndex || segment === target) continue;
+      const stored = getSegmentBinding(mask, segmentIndex);
+      if (!stored) continue;
+      const role = !checkWrite(segment).allowed
+        ? Role.Locked
+        : replaces(policy, segment)
+          ? Role.Replaced
+          : Role.Kept;
+      this.assign(stored.labelmapId, stored.labelValue, segment, role);
+      if (role !== Role.Kept && stored.labelmapId !== this.labelmapId)
+        relevant.add(stored.labelmapId);
+    }
+    this.others = [...relevant];
+  }
+
+  private assign(layer: string, label: number, segment: Entry, role: Role) {
+    let labels = this.segments.get(layer);
+    if (!labels) this.segments.set(layer, (labels = new Map()));
+    labels.set(label, segment);
+    let roles = this.roles.get(layer);
+    if (!roles || roles.length <= label) {
+      const wider = new Uint8Array(Math.max(256, label + 1));
+      if (roles) wider.set(roles);
+      this.roles.set(layer, (roles = wider));
+    }
+    roles[label] = role;
+  }
+
+  /** Index the result with a stored label. A label without a segment reads
+   * 0 or undefined. */
+  rolesOn(labelmapId: string): Roles {
+    return this.roles.get(labelmapId) ?? NO_ROLES;
+  }
+}
+
+const NO_ROLES = new Uint8Array(1);
+
+/** Bindings and protection of every segment. A plan made before an await is
+ * only valid while these are unchanged. */
+export function captureSegments(owner: Entry): () => boolean {
+  const read = () => {
+    const mask = owner.data() as Segmentation;
+    return [...owner.children]
+      .filter((child) => child.target.segmentIndex)
+      .map((segment) => {
+        const binding = getSegmentBinding(mask, segment.target.segmentIndex);
+        return {
+          segment,
+          writable: checkWrite(segment).allowed,
+          labelmapId: binding?.labelmapId,
+          labelValue: binding?.labelValue,
+        };
+      });
+  };
+  const before = read();
+  return () => {
+    const now = read();
+    return (
+      now.length === before.length &&
+      now.every((item, i) =>
+        Object.entries(item).every(([key, value]) => before[i][key] === value)
+      )
+    );
+  };
+}

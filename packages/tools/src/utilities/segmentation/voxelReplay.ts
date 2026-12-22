@@ -9,7 +9,7 @@ type Pixels = Types.IVoxelManager<number>;
  */
 export function createVoxelReplay() {
   const skipped = new WeakMap<
-    Pixels,
+    object,
     InstanceType<typeof utilities.RLEVoxelMap<number>>
   >();
   return (
@@ -17,15 +17,17 @@ export function createVoxelReplay() {
     index: number,
     before: number,
     after: number,
-    undo: boolean
+    undo: boolean,
+    /** Owner of the exclusions when the pixels can get a new view. */
+    key: object = pixels
   ) => {
-    let conflicts = skipped.get(pixels);
+    let conflicts = skipped.get(key);
     if (conflicts?.get(index)) return false;
     if ((pixels.getAtIndex(index) ?? 0) !== (undo ? after : before)) {
       if (!conflicts) {
         const [width, height, depth] = pixels.dimensions;
         conflicts = new utilities.RLEVoxelMap<number>(width, height, depth);
-        skipped.set(pixels, conflicts);
+        skipped.set(key, conflicts);
       }
       conflicts.set(index, 1);
       return false;

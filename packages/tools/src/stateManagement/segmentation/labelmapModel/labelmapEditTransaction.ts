@@ -585,6 +585,7 @@ export {
   getLockedVoxelsOnOtherLayers,
   getProtectedSegmentIndicesForLayer,
   hasProtectedSegmentOverwrite,
+  matchingFrames,
   resolveLabelmapLayerEditTarget,
 };
 export type {

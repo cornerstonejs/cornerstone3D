@@ -217,6 +217,11 @@ async function computeStatistics(
 }
 
 const handles = new WeakMap<Entry, Lockable>();
+const owners = new WeakMap<object, Entry>();
+/** The lifetime behind a live object. It never follows a reused ID. */
+export function entryOf(handle: object): Entry | undefined {
+  return owners.get(handle);
+}
 function live(entry?: Entry): Lockable | undefined {
   if (!entry) return;
   const existing = handles.get(entry);
@@ -288,6 +293,7 @@ function live(entry?: Entry): Lockable | undefined {
     };
   }
   handles.set(entry, dependOn(Object.freeze(handle), [entry]));
+  owners.set(handle, entry);
   return handle;
 }
 

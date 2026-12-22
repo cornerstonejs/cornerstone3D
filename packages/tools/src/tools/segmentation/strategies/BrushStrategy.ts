@@ -37,6 +37,7 @@ import {
 import type { LabelmapEditTransaction } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import { shouldUseLazyLabelmapEditing } from '../utils/shouldUseLazyLabelmapEditing';
 import type { BrushVoxelSlabFill } from './utils/brushVoxelSlab';
+import type { OverwritePolicy } from '../../../utilities/segmentation/overwritePolicy';
 
 function memoForFrame(
   stroke: LabelmapMemo,
@@ -134,6 +135,10 @@ export type InitializedOperationData = LabelmapToolOperationDataAny & {
   labelmapId?: string;
   labelToSegmentIndex?: Record<number, number>;
   overwriteSegmentIndices?: number[];
+  overwritePolicy?: OverwritePolicy;
+  /** Voxels of the edited layer that this fill claims for the segment, after
+   * the threshold and the locks, whether or not they changed. */
+  claimed?: Set<number>;
   imageId?: string;
   labelmapEditTransaction?: LabelmapEditTransaction;
 };

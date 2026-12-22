@@ -1030,10 +1030,15 @@ test('two previews on one segmentation keep distinct matching panes, undo and ha
   const history = utilities.HistoryMemo.DefaultHistoryMemo;
   history.clear();
   const show = (viewport) =>
-    segmentation.editSegmentMask(target, ({ mask }) => mask.fill(1), {
-      viewport,
-      preview: true,
-    });
+    segmentation.modifySegment(
+      segmentation.get(target.segmentationId).segment(target.segmentIndex),
+      'set',
+      ({ mask }) => mask.fill(1),
+      {
+        viewport,
+        preview: true,
+      }
+    );
   expect(await show(left)).toBe(true);
   const ten = segmentation.getPreview(left);
   expect(ten).toBeDefined();

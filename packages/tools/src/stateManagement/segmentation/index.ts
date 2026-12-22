@@ -1,5 +1,5 @@
 export { getPreview } from '../../display/interactions';
-export { editSegmentMask } from './editSegmentMask';
+export { modifySegment, modifySegments } from './modifySegments';
 export { addSegment } from './addSegment';
 export { updateSegment } from './updateSegment';
 import { addSegmentations } from './addSegmentations';

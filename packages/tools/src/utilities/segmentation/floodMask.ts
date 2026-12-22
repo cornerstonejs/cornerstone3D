@@ -1,4 +1,5 @@
-import type { volumeEdit } from './labelmapWrite';
+import { sparseMarks } from './editRegions';
+import type { OpenLabelmapEdit } from './labelmapWrite';
 import { utilities, type Types } from '@cornerstonejs/core';
 import {
   FLOOD_SLICE_FLAG_VISITED,
@@ -53,25 +54,21 @@ export function floodMask(
 /** Replace only the last fill of this interaction. Compute the full result
  * before clearing anything, and never claim pre-existing segment voxels. */
 export function commitRegion(
-  edit: NonNullable<ReturnType<typeof volumeEdit>>,
+  edit: OpenLabelmapEdit,
   indices: ReadonlySet<number>,
   previous?: ReadonlySet<number>
 ) {
-  const { pixels, label } = edit;
+  const { pixels, label, frame } = edit;
   const owned = new Set<number>();
-  const length = pixels.getScalarDataLength();
-  const changed = edit.commit((visit) => {
-    for (const index of previous ?? []) {
-      if (!indices.has(index) && pixels.getAtIndex(index) === label)
-        visit(0, index);
-    }
+  const marks = sparseMarks(frame.size, (visit) => {
+    for (const index of previous ?? [])
+      if (!indices.has(index)) visit(index, false);
     for (const index of indices) {
-      if (index >= length) continue; // padding slice of a non-reconstructable stack
-      if (pixels.getAtIndex(index) !== label) {
-        visit(label, index);
+      if (index >= frame.length) continue; // padding slice of a non-reconstructable stack
+      visit(index, true);
+      if (pixels.getAtIndex(index) !== label || previous?.has(index))
         owned.add(index);
-      } else if (previous?.has(index)) owned.add(index);
     }
   });
-  return changed ? owned : undefined;
+  return edit.commit([{ marks }]) ? owned : undefined;
 }

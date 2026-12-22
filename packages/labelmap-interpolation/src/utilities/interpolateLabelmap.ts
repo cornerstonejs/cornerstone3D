@@ -13,7 +13,7 @@ import {
 import { registerInterpolationWorker } from '../registerWorker';
 
 type InterpolationOptions = Types.SegmentTarget &
-  Types.SegmentMaskOptions & {
+  Types.ModifySegmentOptions & {
     configuration?: {
       axis?: number;
       noHeuristicAlignment?: boolean;
@@ -31,8 +31,12 @@ function progress(value: number) {
   });
 }
 
-/** Interpolate one segment on its committed phase. A stale, empty, canceled
- * or refused result returns false. A preview stays separate until acceptance. */
+/**
+ * Interpolate one segment on its committed phase. The result only fills empty
+ * voxels: a segment that lies between the drawn slices keeps its shape, as the
+ * filter keeps every other label of its input. A stale, empty, canceled or
+ * refused result returns false. A preview stays separate until acceptance.
+ */
 export default function interpolateLabelmap({
   segmentationId,
   segmentIndex,
@@ -44,18 +48,33 @@ export default function interpolateLabelmap({
       'Move preview beside segmentIndex and supply a viewport to preview interpolation'
     );
   }
-  return segmentation.editSegmentMask(
-    { segmentationId, segmentIndex },
-    async ({ mask, signal, ...geometry }) => {
+  const target = segmentation.get(segmentationId)?.segment(segmentIndex);
+  if (!target) return Promise.resolve(false);
+  return segmentation.modifySegment(
+    target,
+    'add',
+    async (
+      { mask, signal, dimensions, origin, spacing, direction },
+      otherSegments
+    ) => {
       registerInterpolationWorker();
       progress(0);
       try {
-        const data = await getWebWorkerManager().executeTask<Uint8Array>(
+        const filled = await getWebWorkerManager().executeTask<Uint8Array>(
           'interpolation',
           'interpolateLabelmap',
-          { mask, geometry, configuration }
+          {
+            mask,
+            geometry: { dimensions, origin, spacing, direction },
+            configuration,
+          }
         );
-        if (!signal.aborted) return data;
+        if (signal.aborted || !filled) return;
+        // The filter saw this segment alone and also fills its neighbors.
+        const occupied = otherSegments();
+        for (let i = 0; i < occupied.length; i++)
+          if (occupied[i]) filled[i] = 0;
+        return filled;
       } catch (error) {
         utilities.logger.labelmapInterpolationLog.warn(
           'Could not interpolate the segment',

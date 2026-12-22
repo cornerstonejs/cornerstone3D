@@ -27,6 +27,17 @@ import { setupTools, type ToolsContext } from './harness';
 
 const id = 'surface-source';
 const target = { segmentationId: id, segmentIndex: 1 };
+/** Replace the segment with the shape that a function returns. */
+const setMask = (
+  input: ToolTypes.SegmentCalculation,
+  options?: ToolTypes.ModifySegmentOptions
+) =>
+  segmentation.modifySegment(
+    segmentation.get(id).segment(1),
+    'set',
+    input,
+    options
+  );
 const { Labelmap, Surface } = Enums.SegmentationRepresentations;
 let ctx: ToolsContext;
 const cleanup: Array<() => void> = [];
@@ -145,7 +156,7 @@ test('rebuilds the surface on demand after the last viewer switches to Labelmap'
   const original = shape(surface());
   local.setRepresentation(Labelmap);
   await tick();
-  expect(await segmentation.editSegmentMask(target, () => block(6))).toBe(true);
+  expect(await setMask(() => block(6))).toBe(true);
   const reference = await polySeg.computeSurfaceData(id, {
     viewport: ctx.viewport,
   });
@@ -189,7 +200,7 @@ test('refreshes a visible surface after accepting a preview, undo and redo but r
   await tick();
   local.setVisible(true);
   const preview = () =>
-    segmentation.editSegmentMask(target, () => block(6), {
+    setMask(() => block(6), {
       viewport: editor,
       preview: true,
       recordHistory: true,
@@ -225,7 +236,7 @@ test('rebuilds on a new viewport after all panes displaying the mesh close', asy
   const { compute } = await start();
   const old = shape(surface());
   ctx.renderingEngine.disableElement(ctx.viewportId);
-  expect(await segmentation.editSegmentMask(target, () => block(6))).toBe(true);
+  expect(await setMask(() => block(6))).toBe(true);
   expect(surface()).toBeUndefined();
   const other = await peer('reopened');
   segmentation.get(id).display.forViewport(other).setRepresentation(Surface);
@@ -257,14 +268,14 @@ test('replaces the actual 3D actor after an edit, and removes it when the mask b
     parallelScale: 24,
   };
   three.setViewState(camera);
-  expect(await segmentation.editSegmentMask(target, () => block(6))).toBe(true);
+  expect(await setMask(() => block(6))).toBe(true);
   await wait(() => {
     expect(surface()).toBeDefined();
     expect(surface()).not.toBe(initial);
     expect(actorIds()).toEqual([surface()]);
   });
   expect(three.getViewState()).toMatchObject(camera);
-  expect(await segmentation.editSegmentMask(target, () => block(0))).toBe(true);
+  expect(await setMask(() => block(0))).toBe(true);
   await wait(() => expect(actorIds()).toEqual([]));
   expect(surface()).toBeUndefined();
 }, 18000);
@@ -302,8 +313,7 @@ async function dynamicStudy() {
     viewport.render();
   }
   const edit = (viewport: PlanarViewport, width: number) =>
-    segmentation.editSegmentMask(
-      target,
+    setMask(
       ({ dimensions }) => {
         expect(dimensions).toEqual([64, 64, 5]);
         return block(width).slice(0, 64 * 64 * 5);
@@ -427,16 +437,11 @@ test.each(['edit', 'hide', 'reset', 'unload', 'reuse', 'destroy'])(
     );
     let old: string;
     try {
-      expect(await segmentation.editSegmentMask(target, () => block(7))).toBe(
-        true
-      );
+      expect(await setMask(() => block(7))).toBe(true);
       await wait(() => expect(add).toHaveBeenCalled());
       old = add.mock.calls[0][0] as string;
       expect(old).not.toBe(first);
-      if (action === 'edit')
-        expect(await segmentation.editSegmentMask(target, () => block(5))).toBe(
-          true
-        );
+      if (action === 'edit') expect(await setMask(() => block(5))).toBe(true);
       if (action === 'hide') display.setVisible(false);
       // Back to the source type, a labelmap, which a 3D viewport does not
       // draw: the replacement surface is no longer wanted there.
@@ -706,9 +711,7 @@ test.each(['edit', 'reopen'])(
     let pane = open('stalled');
     await wait(() => expect(compute).toHaveBeenCalledTimes(1));
     if (action === 'edit') {
-      expect(await segmentation.editSegmentMask(target, () => block(5))).toBe(
-        true
-      );
+      expect(await setMask(() => block(5))).toBe(true);
     } else {
       ctx.renderingEngine.disableElement('stalled');
       pane = open('replacement');

@@ -1,6 +1,22 @@
 import { utilities, type Types } from '@cornerstonejs/core';
-import { triggerSegmentationDataModified } from '../stateManagement/segmentation/events/triggerSegmentationDataModified';
-import { planLabelmapWrite } from '../utilities/segmentation/planLabelmapWrite';
+import { sparseMarks, type Marks } from '../utilities/segmentation/editRegions';
+import {
+  GridMismatch,
+  LabelmapFrame,
+} from '../utilities/segmentation/labelmapFrame';
+import {
+  announcePatch,
+  createPatch,
+  patchFromMask,
+  type Conflict,
+  type LabelmapPatch,
+} from '../utilities/segmentation/labelmapPatch';
+import { MaskDelta } from '../utilities/segmentation/maskDelta';
+import {
+  planLabelmapWrite,
+  type FrameEdits,
+} from '../utilities/segmentation/planLabelmapWrite';
+import type { Segmentation } from '../types/SegmentationStateTypes';
 import type { LabelmapDraft } from './draft';
 import {
   checkWrite,
@@ -11,101 +27,144 @@ import {
   replayStatus,
 } from '../stateManagement/records';
 
-type Pixels = Types.IVoxelManager<number>;
-type Batch = {
-  draft: LabelmapDraft;
-  strokes: LabelmapDraft[];
-  patch?: ReturnType<typeof planLabelmapWrite>;
-};
+/** `shift` leads from an index of the draft to an index of the frame. */
+type Placed = { draft: LabelmapDraft; frame: LabelmapFrame; shift: number };
+
+function place(drafts: readonly LabelmapDraft[]): Placed[] {
+  const placed = new Map<LabelmapDraft, Placed>();
+  const frames: LabelmapFrame[] = [];
+  // A volume holds the frames of single images, never the other way round.
+  const wide = [...drafts].sort(
+    (a, b) => Number(!!a.options.imageId) - Number(!!b.options.imageId)
+  );
+  for (const draft of wide) {
+    let shift: number;
+    let frame = frames.find((item) => {
+      shift = item.shiftOf(draft.place);
+      return shift !== undefined;
+    });
+    if (!frame) {
+      shift = 0;
+      const { imageId, viewport } = draft.options;
+      frame = new LabelmapFrame(
+        draft.entry.parent.data() as Segmentation,
+        draft.labelmapId,
+        draft.pixels,
+        { volume: draft.cachedVolume, imageId, viewport },
+        draft.group
+      );
+      frames.push(frame);
+    }
+    placed.set(draft, { draft, frame, shift });
+  }
+  return drafts.map((draft) => placed.get(draft));
+}
+
+/** The marks of a stroke in the frame. A prediction can be large, so read its
+ * slices one at a time. */
+function marksOf({ draft, frame: { size }, shift }: Placed): Marks {
+  const { changes } = draft;
+  if (!(changes instanceof MaskDelta))
+    return sparseMarks(size, (visit) =>
+      draft.forEachMark((index, paints) => visit(index + shift, paints))
+    );
+  const first = shift / size;
+  return {
+    slices: new Set([...changes.slices].map((slice) => slice + first)),
+    visit(slice, { paint, erase }) {
+      const from = (slice - first) * size;
+      draft.forEachMark(
+        (index, paints) => (paints ? paint : erase)(index - from),
+        from,
+        from + size
+      );
+    },
+  };
+}
 
 /**
- * Plan final values once per target and buffer. A voxel belongs to the
- * last stroke over it, even when another segment was active before it.
- * The history entry keeps the individual strokes only for reopening.
+ * Store everything that the preview shows, as one decision. The strokes run
+ * again in order through the planner of a direct edit, each with the policy it
+ * started with. So a later stroke wins a voxel, a put-back voxel is no mark,
+ * and all segments that lose voxels are part of the same step.
  */
-export function commitDrafts(
+export function acceptDrafts(
   group: LabelmapDraft[],
-  preview: boolean,
   initiator?: Types.IViewport
 ) {
-  const batches: Batch[] = [];
-  const excluded = new Map<Pixels, Set<number>>();
-  const drafts = [...group].sort((a, b) => a.order - b.order);
+  const drafts = [...group].sort((a, b) => (a.above(b) ? 1 : -1));
   for (const draft of drafts) {
-    const {
-      entry,
-      pixels,
-      options: { target },
-    } = draft;
+    const { target } = draft.options;
     const viewport = initiator ?? draft.options.viewport;
     if (!draft.sameStorage())
       return rejectChange('changedWhileRunning', target, viewport);
     if (draft.prompts?.pending)
       return rejectChange('maskPending', target, viewport);
-    const decision = checkWrite(entry);
+    const decision = checkWrite(draft.entry);
     if ('reason' in decision)
       return rejectChange(decision.reason, target, viewport);
-    const existing = batches.find(
-      (b) => b.draft.entry === entry && b.draft.pixels === pixels
-    );
-    if (existing) existing.strokes.push(draft);
-    else batches.push({ draft, strokes: [draft] });
   }
+  const [{ entry, options }] = drafts;
+  const refuse = (reason: 'locked' | 'representation') =>
+    rejectChange(reason, options.target, initiator ?? options.viewport);
 
-  let blocked = false;
-  try {
-    for (const batch of batches) {
-      const {
-        entry,
-        pixels,
-        options: { imageId },
-        group: dimensionGroupNumber,
-      } = batch.draft;
-      const omit = (index: number, protectedPixel = false) => {
-        if (protectedPixel) blocked = true;
-        let skipped = excluded.get(pixels);
-        if (!skipped) excluded.set(pixels, (skipped = new Set()));
-        skipped.add(index);
-      };
-      batch.patch = planLabelmapWrite({
-        entry,
-        source: pixels,
-        viewport: initiator ?? batch.draft.options.viewport,
-        imageId,
-        dimensionGroupNumber,
-        omitted: preview ? omit : undefined,
-        delta:
-          preview && batch.strokes.length === 1
-            ? batch.draft.singleMask
-            : undefined,
-        scan(visit) {
-          for (const stroke of batch.strokes) {
-            stroke.changes.forEach((value, index) => {
-              if (!preview || stroke.owns(index, omit)) visit(value, index);
-            });
-          }
-        },
+  const placed = place(drafts);
+  const omitted = new Map<LabelmapDraft, Set<number>>();
+  const omit = (draft: LabelmapDraft, index: number) => {
+    let indices = omitted.get(draft);
+    if (!indices) omitted.set(draft, (indices = new Set()));
+    indices.add(index);
+  };
+  const [only] = placed;
+  const mask = placed.length === 1 ? only.draft.singleMask : undefined;
+  let patch = mask && patchFromMask(entry, only.draft.policy, only.frame, mask);
+  if (!patch) {
+    const frames = new Map<LabelmapFrame, FrameEdits>();
+    for (const item of placed) {
+      const { draft, frame, shift } = item;
+      let edits = frames.get(frame);
+      if (!edits) frames.set(frame, (edits = { frame, edits: [] }));
+      edits.edits.push({
+        target: draft.entry,
+        policy: draft.policy,
+        marks: marksOf(item),
+        onBlocked: (index) => omit(draft, index - shift),
       });
     }
-  } catch (error) {
-    for (const batch of [...batches].reverse()) batch.patch?.abort();
-    throw error;
+    try {
+      const plan = planLabelmapWrite([...frames.values()]);
+      if (!plan.empty)
+        patch = createPatch(entry.parent, plan, [
+          ...new Set(drafts.map((draft) => draft.entry)),
+        ]);
+    } catch (error) {
+      if (error instanceof GridMismatch) return refuse('representation');
+      throw error;
+    }
   }
-
-  const edits = batches.filter((b) => b.patch);
-  if (!edits.length && !drafts.some((d) => d.prompts)) {
-    if (!preview) return false;
-    if (blocked)
-      return rejectChange(
-        'locked',
-        drafts[0].options.target,
-        initiator ?? drafts[0].options.viewport
-      );
-    for (const draft of drafts) draft.cancel();
-    return false;
+  if (!patch) {
+    // Nothing can be stored. Keep the proposal while a lock is the reason.
+    if (omitted.size || drafts.some((draft) => draft.locked))
+      return refuse('locked');
+    // An unfinished gesture is no proposal, so there is nothing to decide.
+    if (!drafts.some((draft) => draft.published)) {
+      for (const draft of drafts) draft.cancel();
+      return false;
+    }
   }
-
-  return finishDrafts(drafts, preview ? 'accept' : 'commit', edits, excluded);
+  return decide(
+    drafts,
+    'accept',
+    patch,
+    (write, index) => {
+      // An application changed a stored voxel since. It leaves the proposal.
+      if (write.split) return;
+      for (const { draft, shift } of placed)
+        if (draft.labelmapId === write.labelmapId)
+          omit(draft, write.stores[0].single ? index : index - shift);
+    },
+    omitted
+  );
 }
 
 /** Explicit rejection has the same lifetime as acceptance, with no pixel
@@ -125,68 +184,37 @@ export function rejectDrafts(
   const published = group.filter((draft) => draft.published);
   for (const draft of group) if (!draft.published) draft.cancel();
   if (!published.length) return true;
-  return finishDrafts(published, 'reject', []);
+  return decide(published, 'reject');
 }
 
 /** Retain the result once. History owns it while closed and the segmentation
- * owns it while open. Replaying a decision never calls accept or reject. */
-function finishDrafts(
+ * owns it while open. Replaying a decision never calls accept or reject. A
+ * decision without a patch changes no voxel, so it sends no data event. */
+function decide(
   drafts: LabelmapDraft[],
-  action: 'commit' | 'accept' | 'reject',
-  edits: Batch[],
-  excluded?: Map<Pixels, Set<number>>
+  action: 'accept' | 'reject',
+  patch?: LabelmapPatch,
+  onConflict?: Conflict,
+  omitted?: ReadonlyMap<LabelmapDraft, ReadonlySet<number>>
 ) {
-  const preview = action !== 'commit';
-  const decided = preview ? new Set(drafts) : undefined;
+  const decided = new Set(drafts);
   const targets = new Set(drafts.map((draft) => draft.entry));
-  const affected = [
-    ...new Set([...targets, ...edits.flatMap(({ patch }) => patch.affected)]),
-  ];
-  const moved = new Set(
-    edits.filter(({ patch }) => patch.moved).map(({ draft }) => draft.entry)
-  );
-  function write(undo: boolean, first = false) {
-    const notifications = new Map<string, Map<number, typeof edits>>();
-    for (const edit of undo ? [...edits].reverse() : edits) {
-      if (!edit.patch.apply(undo, first)) continue;
-      const {
-        group,
-        options: {
-          target: { segmentationId },
-        },
-      } = edit.draft;
-      const groups = notifications.get(segmentationId) ?? new Map();
-      if (!groups.has(group)) groups.set(group, []);
-      groups.get(group).push(edit);
-      notifications.set(segmentationId, groups);
-    }
-    for (const [segmentationId, groups] of notifications) {
-      for (const [dimensionGroupNumber, changed] of groups) {
-        const slices = changed.some((item) => !item.patch.slices)
-          ? undefined
-          : [...new Set(changed.flatMap((item) => item.patch.slices))].sort(
-              (a, b) => a - b
-            );
-        const segment =
-          changed.length === 1 && changed[0].patch.affected.length === 1
-            ? changed[0].draft.options.target.segmentIndex
-            : undefined;
-        triggerSegmentationDataModified(segmentationId, slices, segment, {
-          dimensionGroupNumber,
-        });
-      }
-    }
-  }
+  const affected = [...new Set([...targets, ...(patch?.affected ?? [])])];
+  const [{ entry, group }] = drafts;
+  const notify = (changed: boolean) => {
+    if (changed) announcePatch(entry.parent, patch, group);
+    for (const { target } of targets) displayChanged(undefined, target);
+  };
 
-  function apply(undo: boolean, first = false) {
-    if (decided && !undo) for (const draft of decided) draft.suspend(true);
-    if (edits.length) write(undo, first);
-    if (decided && undo) {
+  function restore(undo: boolean) {
+    if (!undo) for (const draft of decided) draft.suspend(true);
+    const changed = !!patch?.restore(undo, onConflict);
+    if (undo) {
       for (const draft of decided) {
-        // Drop protected or subsequently replaced voxels from every stroke.
-        const skipped = excluded?.get(draft.pixels);
-        if (skipped && !draft.prompts) {
-          for (const index of skipped) draft.changes.delete(index);
+        // Leave protected or subsequently replaced voxels out of the stroke
+        // that claimed them. Voxels that Accept found unchanged stay.
+        if (!draft.prompts) {
+          omitted?.get(draft)?.forEach((index) => draft.omit(index));
           // A fully omitted stroke never reopens. Only the strokes that
           // actually reopened must still be live when we replay the decision.
           if (!draft.changes.size) {
@@ -197,47 +225,41 @@ function finishDrafts(
         draft.resume(true);
       }
     }
-    if (first)
-      utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, affected));
-    if (preview)
-      for (const entry of targets) displayChanged(undefined, entry.target);
+    notify(changed);
   }
+
   const memo: Types.Memo = {
     id: drafts[0].memo.id,
     operationType: action === 'reject' ? 'preview' : 'labelmap',
     canRestore(undo, presence) {
       const status = replayStatus(affected, presence);
       if (status !== true) return status;
-      for (const draft of decided ?? drafts) {
-        if (!draft.sameStorage(undo && moved.has(draft.entry)))
+      for (const draft of decided) {
+        if (!draft.sameStorage(undo && patch?.moved.has(draft.entry)))
           return 'retired';
-        if (preview && !undo && draft.suspended) return 'retired';
+        if (!undo && draft.suspended) return 'retired';
       }
       // All strokes in a decision belong to one segmentation and phase.
       // A grouped accept-and-advance removes its own carried prompts first.
-      if (decided) {
-        for (const other of drafts[0].session ?? []) {
-          if (
-            undo ? !(presence && other.prompts?.carried) : !decided.has(other)
-          )
-            return false;
-        }
+      for (const other of drafts[0].session ?? []) {
+        if (undo ? !(presence && other.prompts?.carried) : !decided.has(other))
+          return false;
       }
-      for (const { patch } of edits) {
-        const canRestore = patch.canRestore(undo);
-        if (canRestore !== true) return canRestore;
-      }
-      return true;
+      return patch?.canRestore(undo) ?? true;
     },
     onBlocked() {
       const blocked = affected.find((item) => protectedBy(item, 'readOnly'));
       rejectChange(
         blocked ? 'readOnly' : 'changedWhileRunning',
-        (blocked ?? drafts[0].entry).target
+        (blocked ?? entry).target
       );
     },
-    restoreMemo: (undo = true) => apply(undo),
+    restoreMemo: (undo = true) => restore(undo),
   };
-  apply(false, true);
+  const changed = !!patch?.commit();
+  for (const draft of decided) draft.suspend(true);
+  // Listeners run last. An undo from one of them then finds this step.
+  utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, affected));
+  notify(changed);
   return true;
 }

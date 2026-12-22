@@ -1,76 +1,81 @@
-import { createVoxelReplay } from '../../../../utilities/segmentation/voxelReplay';
-import { getSegmentation } from '../../../../stateManagement/segmentation/getSegmentation';
-import { triggerSegmentationDataModified } from '../../../../stateManagement/segmentation/triggerSegmentationEvents';
 import {
-  collectCrossLayerEraseBindings,
-  eraseLabelmapEditTransactionOverwrites,
-} from '../../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+  segmentationEntry,
+  editEntry,
+} from '../../../../stateManagement/records';
+import { triggerSegmentationDataModified } from '../../../../stateManagement/segmentation/triggerSegmentationEvents';
+import { getVoxelManagerDimensionGroup } from '../../../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import { cache, type Types } from '@cornerstonejs/core';
+import type { Segmentation } from '../../../../types/SegmentationStateTypes';
+import { EditRules, Role } from '../../../../utilities/segmentation/editRules';
+import { LabelmapFrame } from '../../../../utilities/segmentation/labelmapFrame';
+import { VoxelRuns } from '../../../../utilities/segmentation/voxelRuns';
 import type { InitializedOperationData } from '../BrushStrategy';
 
-function collectCrossLayerEraseBindingsForOperation(
-  operationData: InitializedOperationData
-): void {
-  const { segmentationId, labelmapId, overwriteSegmentIndices } = operationData;
-  const segmentation = getSegmentation(segmentationId);
-
-  operationData.crossLayerEraseBindings = segmentation
-    ? collectCrossLayerEraseBindings(
-        segmentation,
-        labelmapId,
-        overwriteSegmentIndices
-      )
-    : [];
-}
-
-function eraseCrossLayerOverwrites(
-  operationData: InitializedOperationData
-): number[] {
-  const segmentation = getSegmentation(operationData.segmentationId);
-
-  if (!segmentation) {
-    return [];
-  }
-
-  const { memo } = operationData;
-
-  return eraseLabelmapEditTransactionOverwrites(
-    segmentation,
-    operationData.labelmapEditTransaction,
+/**
+ * Take the voxels that this fill claimed from segments on other layers. The
+ * fill lists exactly the voxels that passed its shape, its threshold and every
+ * lock, including those that the segment already had. The whole shape would
+ * also erase labels where the brush painted nothing.
+ */
+function eraseCrossLayerOverwrites(data: InitializedOperationData): number[] {
+  const { segmentationId, segmentIndex, claimed, memo, viewport } = data;
+  if (!claimed?.size || !data.overwritePolicy) return [];
+  const target = editEntry({ segmentationId, segmentIndex });
+  if (!target) return [];
+  const rules = new EditRules(target, data.overwritePolicy);
+  if (!rules.others.length) return [];
+  const pixels = data.segmentationVoxelManager;
+  const volumeId = 'volumeId' in data ? data.volumeId : undefined;
+  const frame = new LabelmapFrame(
+    segmentationEntry(segmentationId).data() as Segmentation,
+    rules.labelmapId,
+    pixels,
     {
-      viewport: operationData.viewport,
-      preferVolume: 'volumeId' in operationData && !!operationData.volumeId,
-      referenceImageData: operationData.segmentationImageData,
-      isInObject: operationData.isInObject,
-      isInObjectBoundsIJK: operationData.isInObjectBoundsIJK,
-      imageId: operationData.imageId,
-      // Record every cross-layer erase on the stroke's memo so undo/redo
-      // restores the other layers too - these writes bypass the memo's own
-      // history voxel manager (they target other layers' voxel managers).
-      crossLayerEraseCallback: memo
-        ? ({ voxelManager, labelValue, indices, segmentIndex }) => {
-            const replay = createVoxelReplay();
-            (memo.postSteps ||= []).push({
-              segmentIndex,
-              undo: () => {
-                for (const index of indices) {
-                  replay(voxelManager, index, labelValue, 0, true);
-                }
-                triggerSegmentationDataModified(operationData.segmentationId);
-              },
-              redo: () => {
-                for (const index of indices) {
-                  replay(voxelManager, index, labelValue, 0, false);
-                }
-                triggerSegmentationDataModified(operationData.segmentationId);
-              },
-            });
-          }
-        : undefined,
-    }
+      volume: volumeId && cache.getVolume(volumeId),
+      imageId: volumeId ? undefined : data.imageId,
+      viewport,
+    },
+    getVoxelManagerDimensionGroup(pixels)
   );
+
+  const erased = new Map<Types.IVoxelManager<number>, VoxelRuns>();
+  const segments = new Set<number>();
+  const slices = new Set<number>();
+  for (const index of claimed) {
+    const slice = Math.floor(index / frame.size);
+    for (const id of rules.others) {
+      const roles = rules.rolesOn(id);
+      for (const store of frame.at(slice, id)) {
+        const at = store.offset + (index - slice * frame.size);
+        const label = store.pixels.getAtIndex(at);
+        if (roles[label] !== Role.Replaced) continue;
+        let runs = erased.get(store.pixels);
+        if (!runs)
+          erased.set(store.pixels, (runs = new VoxelRuns(store.pixels)));
+        runs.add(at, label, 0);
+        segments.add(rules.segments.get(id).get(label).target.segmentIndex);
+        slices.add(slice);
+      }
+    }
+  }
+  if (!slices.size) return [];
+  for (const runs of erased.values()) runs.apply(false, true);
+
+  // These writes bypass the memo's own voxel manager, which belongs to the
+  // painted layer. Every segment that lost a voxel guards the step.
+  const replay = (undo: boolean) => {
+    for (const runs of erased.values()) runs.apply(undo);
+    triggerSegmentationDataModified(segmentationId);
+  };
+  if (memo)
+    [...segments].forEach((index, n) =>
+      (memo.postSteps ||= []).push({
+        segmentIndex: index,
+        undo: () => n || replay(true),
+        redo: () => n || replay(false),
+      })
+    );
+  return [...slices];
 }
 
-export {
-  collectCrossLayerEraseBindingsForOperation as collectCrossLayerEraseBindings,
-  eraseCrossLayerOverwrites,
-};
+export { eraseCrossLayerOverwrites };

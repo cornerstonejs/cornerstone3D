@@ -1,5 +1,5 @@
 import { cache, utilities } from '@cornerstonejs/core';
-import { MaskDelta } from '../src/utilities/segmentation/maskDelta';
+import { MaskCode, MaskDelta } from '../src/utilities/segmentation/maskDelta';
 import { DraftProjection } from '../src/display/draftProjection';
 import { context, segmentation } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
@@ -9,8 +9,18 @@ const { VoxelManager } = utilities;
 
 function build(before, result, width, height, label) {
   const delta = new MaskDelta(width, height, label);
-  const append = delta.rowBuilder(before, result);
-  for (let i = 0; i < before.length; i += width) append(i);
+  const size = width * height;
+  for (let k = 0; k < before.length; k += size)
+    delta.appendSlice(
+      k,
+      Uint8Array.from({ length: size }, (_, i) =>
+        result[k + i] === before[k + i]
+          ? MaskCode.None
+          : result[k + i]
+            ? MaskCode.Paint
+            : MaskCode.Erase
+      )
+    );
   return delta;
 }
 
@@ -74,21 +84,6 @@ test.each([1, 3, 4, 15, 16, 17, 31, 32, 65, 512])(
 
 test('rejects invalid dimensions before preparing any rows', () => {
   expect(() => new MaskDelta(0, 2, 1)).toThrow(RangeError);
-  expect(() => build(new Uint8Array(5), new Uint8Array(5), 4, 1, 1)).toThrow(
-    RangeError
-  );
-});
-
-test('rejects invalid binary values on aligned and fallback inputs', () => {
-  const before = new Uint8Array(64);
-  for (const result of [
-    before.slice(),
-    new Uint8Array(65).subarray(1),
-    Array(64).fill(0),
-  ]) {
-    result[63] = 2;
-    expect(() => build(before, result, 32, 2, 1)).toThrow(/binary/);
-  }
 });
 
 test('closing a preview after volume disposal releases its layer without requesting another render', () => {
@@ -136,7 +131,7 @@ test('brush and mask share a render layer, independently of binding and removal 
   third.open();
   expect(read()[15]).toBe(3);
   expect(read()[31]).toBe(0);
-  expect(prediction.owns(32)).toBe(true);
+  expect(read()[32]).toBe(1);
   third.close();
   expect(read()[15]).toBe(7);
   brush.close();
@@ -157,10 +152,12 @@ const preview = (compute) => {
   context
     .forViewport(viewport)
     .configure({ activeSegmentationId: target.segmentationId });
-  return segmentation.editSegmentMask(target, compute, {
-    viewport,
-    preview: true,
-  });
+  return segmentation.modifySegment(
+    segmentation.get(target.segmentationId).segment(target.segmentIndex),
+    'set',
+    compute,
+    { viewport, preview: true }
+  );
 };
 
 test.each([false, true])(

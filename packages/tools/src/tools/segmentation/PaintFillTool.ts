@@ -4,7 +4,6 @@ import {
   type Types,
   type PlanarViewport,
 } from '@cornerstonejs/core';
-import { LabelmapDraft } from '../../display/draft';
 import { check } from '../../display/evaluation';
 import { rejectChange } from '../../stateManagement/records';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
@@ -16,7 +15,9 @@ import {
 } from '../../stateManagement/segmentation/labelmapModel';
 import { BaseTool } from '../base';
 import type { PublicToolProps, ToolProps, EventTypes } from '../../types';
+import { sparseMarks } from '../../utilities/segmentation/editRegions';
 import floodFill from '../../utilities/segmentation/floodFill';
+import { volumeEdit } from '../../utilities/segmentation/labelmapWrite';
 import getViewportICamera from '../../utilities/getViewportICamera';
 
 const logger = utilities.logger.toolsLog.getLogger(
@@ -91,14 +92,19 @@ class PaintFillTool extends BaseTool {
     };
     const label = getLabelValueForSegment(mask, segmentIndex);
     if (read(seed[u], seed[v]) === label) return false;
-    const changes = new Map<number, number>();
-    floodFill(read, [seed[u], seed[v]], {
-      onFlood: (x, y) => changes.set(index(x, y), label),
+    const edit = volumeEdit(target, {
+      viewport,
+      volume,
+      singleImage: volume ? undefined : { id: imageId },
+      recordHistory: true,
     });
-    return LabelmapDraft.commit(
-      { target, viewport, pixels, imageId, volumeId: volume?.volumeId },
-      changes
-    );
+    if (!edit) return false;
+    const marks = sparseMarks(edit.frame.size, (visit) => {
+      floodFill(read, [seed[u], seed[v]], {
+        onFlood: (x, y) => visit(index(x, y), true),
+      });
+    });
+    return edit.commit([{ marks }]);
   };
 }
 

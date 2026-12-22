@@ -10,7 +10,13 @@ export class VoxelRuns {
   private readonly replay = createVoxelReplay();
   private conflicted = false;
 
-  constructor(private readonly pixels: Pixels) {}
+  constructor(private pixels?: Pixels) {}
+
+  /** The layer can be planned first and created later. A helper volume over
+   * the same images can also be rebuilt between undo and redo. */
+  bind(pixels: Pixels) {
+    this.pixels = pixels;
+  }
 
   get empty() {
     return this.runs.length === 0;
@@ -42,6 +48,14 @@ export class VoxelRuns {
     }
   }
 
+  /** Take back a write that stopped halfway. */
+  revert() {
+    this.forEach((index, before, after) => {
+      if (this.pixels.getAtIndex(index) === after)
+        this.pixels.setAtIndex(index, before);
+    });
+  }
+
   apply(undo: boolean, first = false, onConflict?: (index: number) => void) {
     const { pixels, replay, runs } = this;
     let changed = false;
@@ -65,7 +79,7 @@ export class VoxelRuns {
       }
       for (; index < end; index++) {
         if (first) pixels.setAtIndex(index, after);
-        else if (!replay(pixels, index, before, after, undo)) {
+        else if (!replay(pixels, index, before, after, undo, this)) {
           this.conflicted = true;
           onConflict?.(index);
           continue;

@@ -200,6 +200,14 @@ export type {
 export type { AnnotationOptions } from '../stateManagement/annotationStore';
 export type { MeasurementResult } from './MeasurementResultTypes';
 export type {
+  ModifySegmentOptions,
+  SegmentCalculation,
+  SegmentEdit,
   SegmentMaskInput,
-  SegmentMaskOptions,
-} from '../stateManagement/segmentation/editSegmentMask';
+} from '../stateManagement/segmentation/modifySegments';
+export type {
+  SegmentGrid,
+  SegmentImage,
+  SegmentOperation,
+  SegmentStroke,
+} from '../utilities/segmentation/editRegions';

@@ -2,6 +2,7 @@ import { utilities, type Types } from '@cornerstonejs/core';
 import { rejectChange } from '../../stateManagement/records';
 import type { ThresholdInformation } from './utilities';
 import { getVoxelOverlap } from './utilities';
+import type { Marks } from './editRegions';
 import { volumeEdit } from './labelmapWrite';
 import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
 
@@ -85,9 +86,13 @@ export default function thresholdVolumeByRange(
       'Provide at least one source volume with an ordered threshold range'
     );
   }
-  const edit = volumeEdit(target, options);
+  const edit = volumeEdit(target, {
+    viewport,
+    recordHistory: options.recordHistory,
+    everySegment: overwrite,
+  });
   if (!edit) return false;
-  const { volume, label } = edit;
+  const { volume } = edit;
   if (
     segmentationVolume !== volume &&
     segmentationVolume !== getOrCreateSegmentationVolume(segmentationId)
@@ -112,30 +117,37 @@ export default function thresholdVolumeByRange(
     Math.min(size[i] - 1, Math.floor(max)),
   ]);
   if (x0 > x1 || y0 > y1 || z0 > z1) return false;
-  const [width, height, depth] = size;
-  const changed = edit.commit((visit) => {
-    for (let z = overwrite ? 0 : z0; z <= (overwrite ? depth - 1 : z1); z++) {
-      for (
-        let y = overwrite ? 0 : y0;
-        y <= (overwrite ? height - 1 : y1);
-        y++
-      ) {
-        const row = width * (z * height + y);
-        const inside = z >= z0 && z <= z1 && y >= y0 && y <= y1;
-        for (
-          let x = overwrite ? 0 : x0;
-          x <= (overwrite ? width - 1 : x1);
-          x++
-        ) {
-          const index = row + x;
-          let paint = inside && x >= x0 && x <= x1;
-          for (let i = 0; paint && i < tests.length; i++)
-            paint = tests[i](index, x, y, z);
-          if (paint || overwrite) visit(paint ? label : 0, index);
+  const [width] = size;
+  const inRange: Marks = {
+    slices: new Set(Array.from({ length: z1 - z0 + 1 }, (_, i) => z0 + i)),
+    visit(z, { paint }) {
+      const base = z * edit.frame.size;
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const offset = y * width + x;
+          if (tests.every((test) => test(base + offset, x, y, z)))
+            paint(offset);
         }
       }
-    }
-  });
+    },
+  };
+  const everything: Marks = {
+    visit(_z, { erase }) {
+      for (let i = 0; i < edit.frame.size; i++) erase(i);
+    },
+  };
+  const changed = edit.commit([
+    ...(overwrite
+      ? [
+          {
+            marks: everything,
+            policy: 'all' as const,
+            scope: 'everySegment' as const,
+          },
+        ]
+      : []),
+    { marks: inRange },
+  ]);
   return changed
     ? getOrCreateSegmentationVolume(segmentationId, segmentIndex)
     : false;

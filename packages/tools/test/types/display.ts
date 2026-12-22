@@ -287,10 +287,50 @@ const id = annotation.state.addAnnotation(record, { viewport });
 if (id) annotation.get(id)?.display.setVisible(true);
 const snapshot = annotation.state.save({ collectionId: 'r1' });
 annotation.state.restore(snapshot);
-segmentation.editSegmentMask(segment, ({ mask }) => mask, {
-  viewport,
-  preview: true,
-});
+declare const volume: Core.IImageVolume;
+const liver = segmentation.get('ct')?.segment(1);
+const spleen = segmentation.get('ct')?.segment(2);
+if (liver && spleen) {
+  const image: Types.SegmentImage = { grid: volume, data: new Uint8Array(8) };
+  const stroke: Types.SegmentStroke = { grid: volume, runs: [0, 4] };
+  const edited: Promise<boolean> = segmentation.modifySegment(
+    liver,
+    'add',
+    stroke
+  );
+  segmentation.modifySegment(liver, 'remove', stroke, {
+    dimensionGroupNumber: 2,
+  });
+  segmentation.modifySegment(liver, 'set', image, { overwriteMode: 'none' });
+  segmentation.modifySegment(liver, 'set', ({ mask }) => mask, {
+    preview: true,
+    viewport,
+  });
+  segmentation.modifySegment(liver, 'add', async (input, otherSegments) => {
+    const free = otherSegments();
+    return input.signal.aborted ? undefined : free;
+  });
+  segmentation.modifySegments(
+    [
+      { target: liver, operation: 'set', input: image },
+      { target: spleen, operation: 'remove', input: stroke },
+    ],
+    { preview: true }
+  );
+  edited.then((changed) => changed);
+  // @ts-expect-error A part of the grid is no complete shape.
+  segmentation.modifySegment(liver, 'set', stroke);
+  segmentation.modifySegments([
+    // @ts-expect-error Also inside a group.
+    { target: liver, operation: 'set', input: stroke },
+  ]);
+  // @ts-expect-error IDs can name another segment later. Pass the live one.
+  segmentation.modifySegment(segment, 'add', stroke);
+  // @ts-expect-error The operation is explicit.
+  segmentation.modifySegment(liver, image);
+  // @ts-expect-error A region needs its grid.
+  segmentation.modifySegment(liver, 'add', { data: new Uint8Array(8) });
+}
 interpolate({ ...segment, viewport, preview: true });
 
 // @ts-expect-error Access changes go through live lock methods.
@@ -299,8 +339,8 @@ drawing.setStyle({ locked: true });
 drawing.setStyle({ visibility: false });
 // @ts-expect-error Use the viewport or both ID components.
 context.forViewport('v');
-// @ts-expect-error A draft needs an originating pane.
-segmentation.editSegmentMask(segment, ({ mask }) => mask, { preview: true });
+// @ts-expect-error Replaced by modifySegment.
+segmentation.editSegmentMask(segment, ({ mask }) => mask);
 // @ts-expect-error One identifier per kind.
 display.inspect({ ...measure, ...segment });
 // @ts-expect-error Item controls are available through the live object.

@@ -145,6 +145,25 @@ export function activeSegmentationEntry(
   return context.active;
 }
 
+/** The segments that a pane may draw now, by scope and eyes. Read from the
+ * stored settings, so a change counts before the next render. */
+export function visibleSegments(
+  viewport: Viewport,
+  owner: Entry
+): ReadonlySet<Entry> {
+  const context = scopeContext(viewport);
+  const visible = new Set<Entry>();
+  for (const segment of owner.children) {
+    if (
+      segment.target.segmentIndex &&
+      eyesOpen(viewport, segment) &&
+      membership(context, segment).allowed
+    )
+      visible.add(segment);
+  }
+  return visible;
+}
+
 /** Count eligible masks before checking eyes and permissions. Never guess
  * between two masks or redirect an existing selection when an eye closes. */
 export function selectInitialSegmentation(viewport: Types.IViewport) {

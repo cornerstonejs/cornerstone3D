@@ -4,7 +4,7 @@ import { activeSegmentationEntry, check, segmentationOf } from './evaluation';
 import { scopeContext } from './scope';
 import { inputHeld } from '../eventListeners/pointerState';
 import { cancelDrafts, sessionFor, type LabelmapDraft } from './draft';
-import { commitDrafts, rejectDrafts } from './commitDrafts';
+import { acceptDrafts, rejectDrafts } from './commitDrafts';
 import { editing, modeFor } from './settings';
 import { outsideBatch } from '../stateManagement/batch';
 import {
@@ -62,7 +62,7 @@ export function acceptPreviews(viewport: Viewport, drafts: LabelmapDraft[]) {
     if ('reason' in decision)
       return rejectChange(decision.reason, entry.target, viewport);
   }
-  return commitDrafts(drafts, true, viewport);
+  return acceptDrafts(drafts, viewport);
 }
 
 /** Return the pending work for this pane's selected segmentation and phase.

@@ -615,8 +615,11 @@ describe('viewport display via the public API', () => {
           mouseDrag(element, [120, 200], [270, 200], { steps: 10 });
         } else {
           expect(
-            await segmentation.editSegmentMask(
-              target,
+            await segmentation.modifySegment(
+              segmentation
+                .get(target.segmentationId)
+                .segment(target.segmentIndex),
+              'set',
               ({ mask }) => mask.fill(1),
               { viewport, preview: true }
             )

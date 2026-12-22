@@ -1043,13 +1043,14 @@ async function addLabelmap(): Promise<void> {
       return mask;
     };
 
-  await segmentation.editSegmentMask(
-    { segmentationId: SEGMENTATION_ID, segmentIndex: 1 },
-    shell(0, 0.5)
-  );
-  await segmentation.editSegmentMask(
-    { segmentationId: SEGMENTATION_ID, segmentIndex: 2 },
-    shell(0.5, 1)
+  const mask = segmentation.get(SEGMENTATION_ID);
+
+  await segmentation.modifySegments(
+    [
+      { target: mask.segment(1), operation: 'set', input: shell(0, 0.5) },
+      { target: mask.segment(2), operation: 'set', input: shell(0.5, 1) },
+    ],
+    { recordHistory: false }
   );
 }
 

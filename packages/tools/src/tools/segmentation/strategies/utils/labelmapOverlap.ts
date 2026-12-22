@@ -6,7 +6,31 @@ import {
 } from '../../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import type { InitializedOperationData } from '../BrushStrategy';
 import { eraseCrossLayerOverwrites } from './crossLayerErase';
-import { resolveOverwriteSegmentIndices } from './overwritePolicy';
+import {
+  replaces,
+  resolveOverwritePolicy,
+} from '../../../../utilities/segmentation/overwritePolicy';
+import { segmentationEntry } from '../../../../stateManagement/records';
+
+/** Resolve the overwrite policy once per fill. The move to a private layer
+ * and the erase on other layers must follow the same choice. */
+function overwrittenSegments(operationData: InitializedOperationData) {
+  const { segmentationId, segmentIndex, viewport, segmentsLocked } =
+    operationData;
+  const owner = segmentationEntry(segmentationId);
+  if (!owner || !segmentIndex) return [];
+  const policy = resolveOverwritePolicy(owner, viewport);
+  operationData.overwritePolicy = policy;
+  return [...owner.children]
+    .filter(
+      (segment) =>
+        segment.target.segmentIndex &&
+        segment.target.segmentIndex !== segmentIndex &&
+        !segmentsLocked.includes(segment.target.segmentIndex) &&
+        replaces(policy, segment)
+    )
+    .map((segment) => segment.target.segmentIndex);
+}
 
 function prepareOverlapOperationData(
   operationData: InitializedOperationData
@@ -16,8 +40,7 @@ function prepareOverlapOperationData(
     return;
   }
 
-  operationData.overwriteSegmentIndices =
-    resolveOverwriteSegmentIndices(operationData);
+  operationData.overwriteSegmentIndices = overwrittenSegments(operationData);
 
   const preferVolume = 'volumeId' in operationData && !!operationData.volumeId;
   const transaction = beginLabelmapEditTransaction(segmentation, {

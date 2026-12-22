@@ -156,8 +156,9 @@ for (const [renderBackend, textureMode, fusion = false] of [
       await renderAndWait(ctx.element, v);
       expect(rendered()).toBe(false);
       expect(
-        await segmentation.editSegmentMask(
-          { segmentationId, segmentIndex: 1 },
+        await segmentation.modifySegment(
+          segmentation.get(segmentationId).segment(1),
+          'set',
           ({ mask: data }) => {
             const [x, y, z] = previewAt;
             for (let j = -2; j <= 2; j++) {

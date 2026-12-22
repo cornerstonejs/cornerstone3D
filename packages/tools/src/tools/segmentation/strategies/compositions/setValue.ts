@@ -58,7 +58,22 @@ export default {
     const active = segmentIndex === 0 ? 0 : (labelValue ?? segmentIndex);
     const value = centerSegmentIndexInfo?.segmentIndex ?? active;
     if (segmentsLocked?.includes(occupant)) return;
+    const paints = value !== 0 && value === active;
+    if (
+      paints &&
+      labelmapEditTransaction?.lockedVoxelsOnOtherLayers?.some(
+        ({ voxelManager, labelValues }) =>
+          labelValues.has(voxelManager.getAtIndex(index))
+      )
+    )
+      return;
     if (existing === value) {
+      // Painting where the segment already is can still take the voxel from
+      // a segment on another layer.
+      if (paints) {
+        if (data.draft) data.draft.claim(index);
+        else (data.claimed ??= new Set()).add(index);
+      }
       // A regular erase over an unaccepted prediction has no stored label
       // to change. Apply the same ownership and lock checks to the proposal.
       if (value !== 0 || data.draft) return;
@@ -78,14 +93,7 @@ export default {
       return;
     const owner = occupant > 0 && occupiedSegment(data, occupant);
     if (owner && !checkWrite(owner).allowed) return;
-    if (
-      value &&
-      labelmapEditTransaction?.lockedVoxelsOnOtherLayers?.some(
-        ({ voxelManager, labelValues }) =>
-          labelValues.has(voxelManager.getAtIndex(index))
-      )
-    )
-      return;
     memo.voxelManager.setAtIndex(index, value);
+    if (paints && !data.draft) (data.claimed ??= new Set()).add(index);
   },
 };

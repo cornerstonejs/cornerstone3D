@@ -325,10 +325,12 @@ describe('undo order of a preview', () => {
   };
   const view = () => Array.from(renderImage(image).getPixelData());
   const predict = () =>
-    LabelmapDraft.show(
-      { viewport, target, imageId, pixels },
-      new Map([[1, 2]])
-    );
+    LabelmapDraft.show([
+      {
+        options: { viewport, target, imageId, pixels },
+        changes: new Map([[1, 2]]),
+      },
+    ]);
   it('restores an erased 144-voxel prediction as exactly 78 editable voxels', () => {
     const data = new Uint8Array(144);
     const vm = utilities.VoxelManager.createImageVoxelManager({
@@ -342,7 +344,9 @@ describe('undo order of a preview', () => {
     const all = Array.from({ length: 144 }, (_, i) => [i, 2]);
     const corrected = all.map(([i]) => (i < 66 ? 0 : 2));
     expect(
-      LabelmapDraft.show({ viewport, target, pixels: vm }, new Map(all))
+      LabelmapDraft.show([
+        { options: { viewport, target, pixels: vm }, changes: new Map(all) },
+      ])
     ).toBe(true);
     const eraser = createPaintMemo('mask', vm);
     for (let i = 0; i < 66; i++) touchPendingVoxel(eraser, i);
@@ -750,7 +754,7 @@ describe('undo order of a preview', () => {
       });
     const a = marker('A');
     expect(!!segmentation.getPreview(viewport)).toBe(true);
-    expect(a.publish(new Set([0, 1, 2]))).toBe(true);
+    expect(a.publish(new Set([1, 2]))).toBe(true);
     expect(view()).toEqual([1, 2, 2, 255]);
     const b = marker('AB');
     expect(a.publish(new Set([3]))).toBe(false);
@@ -774,16 +778,48 @@ describe('undo order of a preview', () => {
     expect([...original]).toEqual([1, 2, 2, 255]);
     expect(!!segmentation.getPreview(viewport)).toBe(false);
   });
-  it('does not replace painted voxels when showing, filling holes in or accepting an AI mask', () => {
-    const prediction = prepareMask(viewport, source);
-    expect(prediction.publish(new Set([0, 1, 2, 3]))).toBe(true);
-    expect(view()).toEqual([1, 2, 2, 255]);
-    pixels.setAtIndex(1, 255);
-    expect(view()).toEqual([1, 255, 2, 255]);
-    pixels.setAtIndex(1, 0);
+  it.each(['all', 'none'])(
+    'an AI mask follows overwriteMode %s when shown and when accepted',
+    (overwriteMode) => {
+      const { getConfig, setConfig } = require('../src/config');
+      const prior = getConfig();
+      setConfig({ ...prior, segmentation: { overwriteMode } });
+      cacheReference();
+      try {
+        const prediction = prepareMask(viewport, source);
+        expect(prediction.publish(new Set([0, 1, 2, 3]))).toBe(true);
+        expect(view()).toEqual([2, 2, 2, 2]);
+        expect([...original]).toEqual([1, 0, 2, 255]);
+        expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
+        const binding = getSegmentBinding(masks.getSegmentation('mask'), 2);
+        if (overwriteMode === 'none') {
+          // The other segments keep their voxels, and 2 has its own layer.
+          expect([...original]).toEqual([1, 0, 0, 255]);
+          const [id] =
+            masks.getSegmentation('mask').representationData.Labelmap.labelmaps[
+              binding.labelmapId
+            ].imageIds;
+          expect([...cache.getImage(id).getPixelData()]).toEqual([1, 1, 1, 1]);
+        } else expect([...original]).toEqual([2, 2, 2, 2]);
+        expect(history.undo()).toBe(true);
+        expect([...original]).toEqual([1, 0, 2, 255]);
+        expect(view()).toEqual([2, 2, 2, 2]);
+      } finally {
+        setConfig(prior);
+      }
+    }
+  );
+  it('never shows or stores an AI mask on a locked segment', () => {
+    setReadOnly(vessel, true);
+    const first = prepareMask(viewport, source);
+    expect(first.publish(new Set([0, 1]))).toBe(true);
     expect(view()).toEqual([1, 2, 2, 255]);
     expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
     expect([...original]).toEqual([1, 2, 2, 255]);
+    // Nothing of this proposal can be stored, so it stays open.
+    expect(prepareMask(viewport, source).publish(new Set([0]))).toBe(true);
+    expect(segmentation.getPreview(viewport)?.accept()).toBe(false);
+    expect(segmentation.getPreview(viewport)).toBeDefined();
   });
   it('retries marker work on release, keeps manual fixes above later predictions and cancels late results', () => {
     const restore = jest.fn(),
@@ -808,7 +844,7 @@ describe('undo order of a preview', () => {
     expect(marker('A').publish(new Set([1]))).toBe(true);
     draw(vessel, 1, 1);
     draw(target, 2, 0);
-    expect(marker('AB').publish(new Set([0, 1, 2, 3]))).toBe(true);
+    expect(marker('AB').publish(new Set([1, 2]))).toBe(true);
     expect(view()).toEqual([1, 1, 0, 255]);
     const stale = marker('ABC');
     expect(segmentation.getPreview(viewport)?.reject()).toBe(true);

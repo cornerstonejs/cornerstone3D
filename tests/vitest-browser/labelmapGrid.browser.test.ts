@@ -1071,8 +1071,9 @@ test('replacing a mask volume under the same ID retires its preview only', async
   const history = utilities.HistoryMemo.DefaultHistoryMemo;
   history.clear();
   const predict = () =>
-    segmentation.editSegmentMask(
-      { segmentationId: 'mask', segmentIndex: 1 },
+    segmentation.modifySegment(
+      segmentation.get('mask').segment(1),
+      'set',
       ({ mask: pixels }) => {
         pixels[32 * 64 + 32] = 1;
         return pixels;
@@ -1112,8 +1113,9 @@ test.each(['accept', 'reject'] as const)(
     ctx.toolGroup.setActiveStrategy('paint', 'ERASE_INSIDE_CIRCLE');
     const world = await center([32, 32, 8]);
     const target = { segmentationId: 'mask', segmentIndex: 1 };
-    await segmentation.editSegmentMask(
-      target,
+    await segmentation.modifySegment(
+      segmentation.get(target.segmentationId).segment(target.segmentIndex),
+      'set',
       ({ mask: pixels }) => {
         for (let y = 25; y <= 39; y++)
           for (let x = 25; x <= 39; x++) pixels[8 * 64 * 64 + y * 64 + x] = 1;
@@ -1169,8 +1171,9 @@ test('erasing only pending voxels repaints peers and can be undone before accept
     });
     await renderAndWait(element, peer);
     const target = { segmentationId: 'mask', segmentIndex: 1 };
-    await segmentation.editSegmentMask(
-      target,
+    await segmentation.modifySegment(
+      segmentation.get(target.segmentationId).segment(target.segmentIndex),
+      'set',
       ({ mask: pixels }) => {
         for (let y = 25; y <= 39; y++)
           for (let x = 25; x <= 39; x++) pixels[8 * 64 * 64 + y * 64 + x] = 1;

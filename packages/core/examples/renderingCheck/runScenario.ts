@@ -1641,13 +1641,14 @@ async function fillEllipsoid(): Promise<void> {
       return mask;
     };
 
-  await segmentation.editSegmentMask(
-    { segmentationId: SEGMENTATION_ID, segmentIndex: 1 },
-    shell(0, 0.25)
-  );
-  await segmentation.editSegmentMask(
-    { segmentationId: SEGMENTATION_ID, segmentIndex: 2 },
-    shell(0.25, 0.5)
+  const mask = segmentation.get(SEGMENTATION_ID);
+
+  await segmentation.modifySegments(
+    [
+      { target: mask.segment(1), operation: 'set', input: shell(0, 0.25) },
+      { target: mask.segment(2), operation: 'set', input: shell(0.25, 0.5) },
+    ],
+    { recordHistory: false }
   );
 }
 
@@ -1656,15 +1657,17 @@ async function fillPetThreshold(series: SeriesKey): Promise<void> {
   const pet = cache.getVolume(volumeIdOf(series));
   const voxels = pet.voxelManager as Types.IVoxelManager<number>;
 
-  await segmentation.editSegmentMask(
-    { segmentationId: SEGMENTATION_ID, segmentIndex: 1 },
+  await segmentation.modifySegment(
+    segmentation.get(SEGMENTATION_ID).segment(1),
+    'set',
     ({ mask }) => {
       for (let index = 0; index < mask.length; index++) {
         mask[index] = Number(voxels.getAtIndex(index)) >= 2.5 ? 1 : 0;
       }
 
       return mask;
-    }
+    },
+    { recordHistory: false }
   );
 }
 

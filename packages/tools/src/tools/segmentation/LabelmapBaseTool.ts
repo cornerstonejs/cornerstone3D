@@ -8,9 +8,14 @@ import {
   prepareMask,
   type Prompts,
 } from '../../display/maskPreview';
-import { LabelmapDraft } from '../../display/draft';
+import type { LabelmapDraft } from '../../display/draft';
+import { sparseMarks } from '../../utilities/segmentation/editRegions';
+import {
+  volumeEdit,
+  type EditMarks,
+} from '../../utilities/segmentation/labelmapWrite';
 import { matchesStroke, strokeTarget } from './labelmapContourStroke';
-import { bindingForEdit } from '../../stateManagement/segmentation/labelmapModel';
+import { getSegmentsOnLabelmap } from '../../stateManagement/segmentation/labelmapModel';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getLockedSegmentIndices } from '../../stateManagement/segmentation/segmentLocking';
@@ -24,7 +29,11 @@ import { runEdit } from '../../display/runEdit';
 import { getPreview } from '../../display/interactions';
 import { getLabelmapReferenceVolume } from '../../utilities/segmentation/getReferenceVolumeForSegmentation';
 import { check } from '../../display/evaluation';
-import { getEntry, rejectChange } from '../../stateManagement/records';
+import {
+  editEntry,
+  getEntry,
+  rejectChange,
+} from '../../stateManagement/records';
 import * as LabelmapMemo from '../../utilities/segmentation/createLabelmapMemo';
 import { allRecords } from '../../stateManagement/annotation/annotationIndex';
 import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
@@ -536,7 +545,15 @@ export default class LabelmapBaseTool extends BaseTool {
       }
       return editable.get(index);
     };
-    const batches = new Map<number, Map<number, number>>();
+    const edit = volumeEdit(target, {
+      viewport,
+      volume: resolved.volume,
+      singleImage: resolved.volume ? undefined : { id: resolved.imageId },
+      recordHistory: true,
+    });
+    if (!edit) return false;
+    const { size } = edit.frame;
+    const edits: EditMarks[] = [];
     const camera = getViewportICamera(viewport);
     for (const annotation of viewAnnotations) {
       const { polyline } = annotation.data.contour;
@@ -558,12 +575,7 @@ export default class LabelmapBaseTool extends BaseTool {
       const from = layer.labelToSegmentIndex?.[start] ?? start;
       const paint = crosses ? !!start : !start;
       const index = paint && start && canPaint(from) ? from : segmentIndex;
-      const value = paint
-        ? (bindingForEdit(mask, index)?.labelValue ?? index)
-        : 0;
-      let changes = batches.get(index);
-      if (!changes) batches.set(index, (changes = new Map()));
-
+      const region = new Set<number>();
       for (const ijk of iterateContourFillVoxels({
         volume,
         holes: annotation.data.contour.holes?.map((h) => h.polyline),
@@ -573,35 +585,27 @@ export default class LabelmapBaseTool extends BaseTool {
       })) {
         const at = pixels.toIndex(ijk);
         const previous = pixels.getAtIndex(at);
-        if (
-          previous !== value &&
-          canPaint(layer.labelToSegmentIndex?.[previous] ?? previous)
-        ) {
-          changes.set(at, value);
-        }
+        if (canPaint(layer.labelToSegmentIndex?.[previous] ?? previous))
+          region.add(at);
       }
+      const mark = (segment: number, inside: boolean) =>
+        edits.push({
+          target: editEntry({ segmentationId, segmentIndex: segment }),
+          marks: sparseMarks(size, (visit) =>
+            region.forEach((at) => visit(at, inside))
+          ),
+        });
+      if (paint) mark(index, true);
+      // Clearing an area removes each editable segment of this layer there.
+      else
+        for (const segment of getSegmentsOnLabelmap(mask, layer.labelmapId))
+          if (canPaint(segment)) mark(segment, false);
     }
 
     const history = csUtils.HistoryMemo.DefaultHistoryMemo;
     history.startGroupRecording();
     try {
-      let changed = false;
-      for (const [index, changes] of batches) {
-        if (
-          changes.size &&
-          LabelmapDraft.commit(
-            {
-              viewport,
-              pixels,
-              target: { segmentationId, segmentIndex: index },
-              imageId: resolved.volume ? undefined : resolved.imageId,
-              volumeId: resolved.volume?.volumeId,
-            },
-            changes
-          )
-        )
-          changed = true;
-      }
+      const changed = edits.length > 0 && edit.commit(edits);
       if (changed && removeContours) {
         for (const item of viewAnnotations)
           removeAnnotation(item.annotationUID, { recordHistory: true });

@@ -156,8 +156,11 @@ for (const [shape, size, step] of cases) {
         await measure(
           'show',
           () =>
-            segmentation.editSegmentMask(
-              target,
+            segmentation.modifySegment(
+              segmentation
+                .get(target.segmentationId)
+                .segment(target.segmentIndex),
+              'set',
               ({ mask }) => {
                 if (step === 1) mask.fill(1, 0, size);
                 else for (let n = 0; n < size; n++) mask[n * step] = 1;
@@ -286,8 +289,11 @@ for (const count of large ? [1, 2, 4] : [2]) {
           await next();
           const start = performance.now();
           let middle: number;
-          const ok = await segmentation.editSegmentMask(
-            target,
+          const ok = await segmentation.modifySegment(
+            segmentation
+              .get(target.segmentationId)
+              .segment(target.segmentIndex),
+            'set',
             ({ mask }) => {
               middle = performance.now();
               expect(mask.length).toBe(side * side * imageIds.length);
