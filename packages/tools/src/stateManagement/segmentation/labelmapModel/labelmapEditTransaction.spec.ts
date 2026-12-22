@@ -31,7 +31,6 @@ import StrategyCallbacks from '../../../enums/StrategyCallbacks';
 import { getSegmentation } from '../getSegmentation';
 import {
   beginLabelmapEditTransaction,
-  eraseLabelmapEditTransactionOverwrites,
   getLockedVoxelsOnOtherLayers,
   getLabelmapLayerImageId,
 } from './labelmapEditTransaction';
@@ -230,7 +229,6 @@ describe('labelmap edit transactions', () => {
     expect(transaction.movedSegment).toBe(false);
     expect(transaction.activeLayer?.labelmapId).toBe('layerA');
     expect(transaction.labelmapId).toBe('layerA');
-    expect(transaction.crossLayerEraseBindings).toEqual([]);
     expect(transaction.protectedSegmentIndices).toEqual([]);
   });
 
@@ -337,91 +335,6 @@ describe('labelmap edit transactions', () => {
     expect(lockedVoxels).toHaveLength(1);
     expect(lockedVoxels[0].voxelManager).toBe(layerAImages['layerA-0']);
     expect([...lockedVoxels[0].labelValues]).toEqual([2]);
-  });
-
-  it('collects cross-layer erase bindings after a protected overwrite move', () => {
-    const segmentation = createSegmentation();
-    const segmentationVoxelManager = createVoxelManager([2]);
-    const privateLayer: LabelmapLayer = {
-      labelmapId: 'privateLayer',
-      storageKind: 'stack',
-      imageIds: ['private-image'],
-      labelToSegmentIndex: {
-        1: 1,
-      },
-    };
-
-    const transaction = beginLabelmapEditTransaction(segmentation, {
-      segmentIndex: 1,
-      overwriteSegmentIndices: [3],
-      segmentationVoxelManager,
-      segmentationImageData: imageData,
-      isInObject: () => true,
-      moveSegmentToPrivateLabelmap: (targetSegmentation) => {
-        registerLabelmap(targetSegmentation, privateLayer);
-        setSegmentBinding(targetSegmentation, 1, {
-          labelmapId: privateLayer.labelmapId,
-          labelValue: 1,
-        });
-
-        return privateLayer;
-      },
-    });
-
-    expect(transaction.movedSegment).toBe(true);
-    expect(transaction.crossLayerEraseBindings).toEqual([
-      {
-        labelmapId: 'layerB',
-        labelValue: 1,
-      },
-    ]);
-  });
-
-  it('erases cross-layer stack overwrites without brush tool setup', () => {
-    const segmentation = createSegmentation();
-    const layerBVoxelManager = createVoxelManager([1, 1, 0]);
-    const viewport = {
-      getCurrentImageId: () => 'ref-image',
-      getCurrentImageIdIndex: () => 0,
-      getImageIds: () => ['ref-image'],
-    } as Types.IViewport;
-
-    mockCache.getImage.mockImplementation((imageId: string) =>
-      imageId === 'layerB-image'
-        ? {
-            imageId,
-            voxelManager: layerBVoxelManager,
-          }
-        : undefined
-    );
-
-    const modifiedSlices = eraseLabelmapEditTransactionOverwrites(
-      segmentation,
-      {
-        segmentIndex: 1,
-        labelmapId: 'layerA',
-        labelValue: 1,
-        sourceLayer: segmentation.representationData.Labelmap.labelmaps.layerA,
-        activeLayer: segmentation.representationData.Labelmap.labelmaps.layerA,
-        overwriteSegmentIndices: [3],
-        protectedSegmentIndices: [],
-        crossLayerEraseBindings: [
-          {
-            labelmapId: 'layerB',
-            labelValue: 1,
-          },
-        ],
-        movedSegment: false,
-      },
-      {
-        viewport,
-        referenceImageData: imageData,
-        isInObject: (point) => point[0] === 0,
-      }
-    );
-
-    expect(layerBVoxelManager.values).toEqual([0, 1, 0]);
-    expect(modifiedSlices).toEqual([0]);
   });
 });
 

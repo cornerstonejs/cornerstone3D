@@ -58,7 +58,6 @@ function prepareOverlapOperationData(
   operationData.labelmapEditTransaction = transaction;
   operationData.labelValue = transaction.labelValue;
   operationData.labelmapId = transaction.labelmapId;
-  operationData.crossLayerEraseBindings = transaction.crossLayerEraseBindings;
 
   if (transaction.movedSegment && transaction.activeLayer) {
     const target = resolveLabelmapLayerEditTarget(transaction.activeLayer, {

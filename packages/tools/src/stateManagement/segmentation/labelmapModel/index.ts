@@ -41,8 +41,6 @@ export {
 } from './privateLabelmap';
 export {
   beginLabelmapEditTransaction,
-  collectCrossLayerEraseBindings,
-  eraseLabelmapEditTransactionOverwrites,
   getLabelmapLayerImageId,
   getLockedVoxelsOnOtherLayers,
   getProtectedSegmentIndicesForLayer,
@@ -50,7 +48,6 @@ export {
 } from './labelmapEditTransaction';
 export type {
   BeginLabelmapEditTransactionOptions,
-  EraseLabelmapEditTransactionOptions,
   LabelmapEditTransaction,
   LabelmapLayerEditTarget,
   LockedLabelmapVoxels,

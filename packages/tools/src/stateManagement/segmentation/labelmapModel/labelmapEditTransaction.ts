@@ -3,10 +3,7 @@ import { cache } from '@cornerstonejs/core';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
-import type {
-  LabelmapLayer,
-  SegmentLabelmapBindingState,
-} from '../../../types/LabelmapTypes';
+import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import { getLabelmap, getOrCreateLabelmapVolume } from './labelmapLayerStore';
 import {
   getIrregularLabelmapFrames,
@@ -20,15 +17,6 @@ import {
 } from './labelmapSegmentBindings';
 import { moveSegmentToPrivateLabelmap as defaultMoveSegmentToPrivateLabelmap } from './privateLabelmap';
 import type { LabelmapRestoreStep } from '../../../utilities/segmentation/createLabelmapMemo';
-
-/** A batch of cross-layer erases performed by one strategy fill call, with
- *  everything needed to reverse/replay it on undo/redo. */
-type CrossLayerEraseRecord = {
-  segmentIndex: number;
-  voxelManager: Types.IVoxelManager<number>;
-  labelValue: number;
-  indices: number[];
-};
 
 type MoveSegmentToPrivateLabelmap = (
   segmentation: Segmentation,
@@ -58,7 +46,6 @@ type LabelmapEditTransaction = {
   activeLayer?: LabelmapLayer;
   overwriteSegmentIndices: number[];
   protectedSegmentIndices: number[];
-  crossLayerEraseBindings: SegmentLabelmapBindingState[];
   movedSegment: boolean;
   /** Undo/redo step for a segment move performed by this transaction
    *  (layer registration + bulk voxel move + binding change), for recording
@@ -90,19 +77,6 @@ type LabelmapLayerEditTarget = {
   voxelManager?: Types.IVoxelManager<number>;
   volume?: Types.IImageVolume;
   image?: Types.IImage;
-};
-
-type EraseLabelmapEditTransactionOptions = {
-  sourceLayer?: LabelmapLayer;
-  preferVolume?: boolean;
-  viewport: Types.IViewport;
-  referenceImageData: vtkImageData;
-  isInObject: (point: Types.Point3) => boolean;
-  isInObjectBoundsIJK?: Types.BoundsIJK;
-  imageId?: string;
-  /** When provided, receives the erased voxels of each touched layer so the
-   *  caller can record them for undo/redo. */
-  crossLayerEraseCallback?: (record: CrossLayerEraseRecord) => void;
 };
 
 function getProtectedSegmentIndicesForLayer(
@@ -161,25 +135,6 @@ function hasProtectedSegmentOverwrite(
   return hasConflict;
 }
 
-function collectCrossLayerEraseBindings(
-  segmentation: Segmentation,
-  labelmapId: string | undefined,
-  overwriteSegmentIndices: number[] = []
-): SegmentLabelmapBindingState[] {
-  if (!labelmapId || !overwriteSegmentIndices.length) {
-    return [];
-  }
-
-  return overwriteSegmentIndices
-    .map((overwriteSegmentIndex) =>
-      getSegmentBinding(segmentation, overwriteSegmentIndex)
-    )
-    .filter(
-      (binding): binding is SegmentLabelmapBindingState =>
-        !!binding && binding.labelmapId !== labelmapId
-    );
-}
-
 function beginLabelmapEditTransaction(
   segmentation: Segmentation,
   options: BeginLabelmapEditTransactionOptions
@@ -193,7 +148,6 @@ function beginLabelmapEditTransaction(
       labelValue: 0,
       overwriteSegmentIndices,
       protectedSegmentIndices: [],
-      crossLayerEraseBindings: [],
       movedSegment: false,
     };
   }
@@ -209,7 +163,6 @@ function beginLabelmapEditTransaction(
       labelValue: segmentIndex,
       overwriteSegmentIndices,
       protectedSegmentIndices: [],
-      crossLayerEraseBindings: [],
       movedSegment: false,
     };
   }
@@ -278,11 +231,6 @@ function beginLabelmapEditTransaction(
     activeLayer,
     overwriteSegmentIndices,
     protectedSegmentIndices,
-    crossLayerEraseBindings: collectCrossLayerEraseBindings(
-      segmentation,
-      labelmapId,
-      overwriteSegmentIndices
-    ),
     movedSegment,
     moveStep,
   };
@@ -436,151 +384,8 @@ function resolveLabelmapLayerEditTarget(
   };
 }
 
-function eraseVolumeLayer(
-  layer: LabelmapLayer,
-  binding: SegmentLabelmapBindingState,
-  options: EraseLabelmapEditTransactionOptions,
-  modifiedSlices: Set<number>
-): void {
-  const volume = getOrCreateLabelmapVolume(layer, options.viewport);
-
-  if (!volume) {
-    return;
-  }
-
-  const erasedIndices: number[] = [];
-  const voxelManager = getLabelmapPixels(volume, options.viewport);
-  if (!voxelManager) return;
-  voxelManager.forEach(
-    ({ value, index, pointIJK }) => {
-      if (value !== binding.labelValue) {
-        return;
-      }
-
-      const worldPoint = volume.imageData.indexToWorld(
-        pointIJK as Types.Point3
-      ) as Types.Point3;
-      if (!options.isInObject(worldPoint)) {
-        return;
-      }
-
-      erasedIndices.push(index);
-    },
-    {
-      imageData: volume.imageData,
-      boundsIJK: options.isInObjectBoundsIJK,
-    }
-  );
-
-  if (erasedIndices.length) {
-    for (const index of erasedIndices) voxelManager.setAtIndex(index, 0);
-    options.crossLayerEraseCallback?.({
-      segmentIndex:
-        layer.labelToSegmentIndex?.[binding.labelValue] ?? binding.labelValue,
-      voxelManager,
-      labelValue: binding.labelValue,
-      indices: erasedIndices,
-    });
-  }
-
-  voxelManager
-    ?.getArrayOfModifiedSlices?.()
-    ?.forEach((sliceIndex) => modifiedSlices.add(sliceIndex));
-}
-
-function eraseStackLayer(
-  layer: LabelmapLayer,
-  binding: SegmentLabelmapBindingState,
-  options: EraseLabelmapEditTransactionOptions,
-  modifiedSlices: Set<number>
-): void {
-  const stackViewport = options.viewport as PlanarViewport;
-  const { image, voxelManager } = resolveLabelmapLayerEditTarget(
-    layer,
-    options
-  );
-
-  if (!image || !voxelManager) {
-    return;
-  }
-
-  const erasedIndices: number[] = [];
-  voxelManager.forEach(
-    ({ value, index, pointIJK }) => {
-      if (value !== binding.labelValue) {
-        return;
-      }
-
-      const worldPoint = options.referenceImageData.indexToWorld(
-        pointIJK as Types.Point3
-      ) as Types.Point3;
-      if (!options.isInObject(worldPoint)) {
-        return;
-      }
-
-      erasedIndices.push(index);
-    },
-    {
-      imageData: options.referenceImageData,
-      boundsIJK: options.isInObjectBoundsIJK,
-    }
-  );
-
-  if (erasedIndices.length) {
-    for (const index of erasedIndices) voxelManager.setAtIndex(index, 0);
-    options.crossLayerEraseCallback?.({
-      segmentIndex:
-        layer.labelToSegmentIndex?.[binding.labelValue] ?? binding.labelValue,
-      voxelManager,
-      labelValue: binding.labelValue,
-      indices: erasedIndices,
-    });
-  }
-
-  const currentSlice = stackViewport.getCurrentImageIdIndex?.();
-  if (typeof currentSlice === 'number') {
-    modifiedSlices.add(currentSlice);
-  }
-}
-
-function eraseLabelmapEditTransactionOverwrites(
-  segmentation: Segmentation,
-  transaction: LabelmapEditTransaction | undefined,
-  options: EraseLabelmapEditTransactionOptions
-): number[] {
-  if (!transaction?.crossLayerEraseBindings?.length) {
-    return [];
-  }
-
-  const modifiedSlices = new Set<number>();
-
-  transaction.crossLayerEraseBindings.forEach((binding) => {
-    const layer = getLabelmap(segmentation, binding.labelmapId);
-
-    if (!layer) {
-      return;
-    }
-
-    if (editsVolume(layer, options)) {
-      eraseVolumeLayer(layer, binding, options, modifiedSlices);
-      return;
-    }
-
-    eraseStackLayer(
-      layer,
-      binding,
-      { ...options, sourceLayer: transaction.activeLayer },
-      modifiedSlices
-    );
-  });
-
-  return Array.from(modifiedSlices);
-}
-
 export {
   beginLabelmapEditTransaction,
-  collectCrossLayerEraseBindings,
-  eraseLabelmapEditTransactionOverwrites,
   getLabelmapLayerImageId,
   getLockedVoxelsOnOtherLayers,
   getProtectedSegmentIndicesForLayer,
@@ -590,8 +395,6 @@ export {
 };
 export type {
   BeginLabelmapEditTransactionOptions,
-  CrossLayerEraseRecord,
-  EraseLabelmapEditTransactionOptions,
   LabelmapEditTransaction,
   LabelmapLayerEditTarget,
   LockedLabelmapVoxels,

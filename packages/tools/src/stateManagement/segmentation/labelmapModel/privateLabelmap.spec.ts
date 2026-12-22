@@ -34,14 +34,12 @@ import { moveSegmentToPrivateLabelmap } from './privateLabelmap';
 import { moveSegmentToPrivateLabelmap as moveSegmentToNewLayer } from '../helpers/moveSegmentToPrivateLabelmap';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
-import {
-  beginLabelmapEditTransaction,
-  eraseLabelmapEditTransactionOverwrites,
-} from './labelmapEditTransaction';
+import { beginLabelmapEditTransaction } from './labelmapEditTransaction';
 import { getLabelmap } from './labelmapLayerStore';
 import { getSegmentBinding } from './labelmapSegmentBindings';
 import { createLabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
 import type { LabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
+import { VoxelRuns } from '../../../utilities/segmentation/voxelRuns';
 
 const { cache: mockCache, imageLoader: mockImageLoader } = jest.requireMock(
   '@cornerstonejs/core'
@@ -316,52 +314,6 @@ describe('overlap undo/redo bookkeeping', () => {
     });
   });
 
-  describe('cross-layer erase recording', () => {
-    it('reports erased voxels through crossLayerEraseCallback so they can be restored', () => {
-      const segmentation = createSegmentation();
-      const layerBVoxels = createVoxelManager([1, 1, 0]);
-      wireImages({ 'layerB-image': layerBVoxels });
-
-      const viewport = {
-        getCurrentImageId: () => 'ref-image',
-        getCurrentImageIdIndex: () => 0,
-        getImageIds: () => ['ref-image'],
-      } as unknown as Types.IViewport;
-
-      const records = [];
-      const modifiedSlices = eraseLabelmapEditTransactionOverwrites(
-        segmentation,
-        {
-          segmentIndex: 2,
-          labelmapId: 'layerA',
-          labelValue: 2,
-          overwriteSegmentIndices: [3],
-          protectedSegmentIndices: [],
-          crossLayerEraseBindings: [{ labelmapId: 'layerB', labelValue: 1 }],
-          movedSegment: false,
-        },
-        {
-          viewport,
-          referenceImageData: imageData,
-          isInObject: ([i]) => i < 2,
-          crossLayerEraseCallback: (record) => records.push(record),
-        }
-      );
-
-      expect(modifiedSlices).toEqual([0]);
-      expect(layerBVoxels.values).toEqual([0, 0, 0]);
-      expect(records).toHaveLength(1);
-      expect(records[0].labelValue).toBe(1);
-      expect(records[0].indices).toEqual([0, 1]);
-
-      // undo semantics used by the strategy layer: write labelValue back
-      records[0].indices.forEach((index) =>
-        records[0].voxelManager.setAtIndex(index, records[0].labelValue)
-      );
-      expect(layerBVoxels.values).toEqual([1, 1, 0]);
-    });
-  });
-
   describe('full overlap stroke timeline', () => {
     it('round-trips two strokes where the second moves the segment and erases another layer', () => {
       const segmentation = createSegmentation();
@@ -371,11 +323,6 @@ describe('overlap undo/redo bookkeeping', () => {
         'layerA-image': layerAVoxels,
         'layerB-image': layerBVoxels,
       });
-      const viewport = {
-        getCurrentImageId: () => 'ref-image',
-        getCurrentImageIdIndex: () => 0,
-        getImageIds: () => ['ref-image'],
-      } as unknown as Types.IViewport;
 
       // --- stroke 1: segment 2 paints alone on the shared layer ---
       const memoA = createLabelmapMemo(
@@ -416,20 +363,14 @@ describe('overlap undo/redo bookkeeping', () => {
 
       // cross-layer erase of segment 3, recorded as a post step - the same
       // wiring crossLayerErase.ts performs
-      eraseLabelmapEditTransactionOverwrites(segmentation, transaction, {
-        viewport,
-        referenceImageData: imageData,
-        isInObject: ([i]) => i >= 2,
-        crossLayerEraseCallback: ({ voxelManager, labelValue, indices }) => {
-          (memoB.postSteps ||= []).push({
-            undo: () =>
-              indices.forEach((index) =>
-                voxelManager.setAtIndex(index, labelValue)
-              ),
-            redo: () =>
-              indices.forEach((index) => voxelManager.setAtIndex(index, 0)),
-          });
-        },
+      const erased = new VoxelRuns(
+        layerBVoxels as unknown as Types.IVoxelManager<number>
+      );
+      for (const index of [2, 3]) erased.add(index, 1, 0);
+      erased.apply(false, true);
+      (memoB.postSteps ||= []).push({
+        undo: () => erased.apply(true),
+        redo: () => erased.apply(false),
       });
       expect(layerBVoxels.values).toEqual([0, 0, 0, 0]);
       expect(memoB.commitMemo()).toBe(true);
