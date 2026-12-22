@@ -1,5 +1,10 @@
 export interface ImageLoadListener {
   /**
+   * The volume that the images are for. The volume cancels the queued requests
+   * that name it.
+   */
+  volumeId?: string;
+  /**
    * Called when an image is loaded.  May be called multiple times with increasing
    * status values.
    */

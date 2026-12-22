@@ -296,6 +296,15 @@ export function createAndCacheDerivedVolume(
   }
 }
 
+/**
+ * Creates and caches a volume of images. When every image is loaded, the volume
+ * reads them from the cache. Otherwise it is a streaming volume, and its `load`
+ * brings the images that are missing or partial.
+ *
+ * @param volumeId - the id of the volume
+ * @param imageIds - the ids of its images
+ * @returns the volume, or the cached one with this id
+ */
 export async function createAndCacheVolumeFromImages(
   volumeId: string,
   imageIds: string[]
@@ -318,8 +327,9 @@ export async function createAndCacheVolumeFromImages(
     return cachedVolume;
   }
 
-  // check if imageIds are already in the cache
-  const imageIdsToLoad = imageIds.filter((imageId) => !cache.getImage(imageId));
+  // A partial image, such as the copy of a neighbouring slice that a cancelled
+  // progressive load left, still has to load.
+  const imageIdsToLoad = imageIds.filter((imageId) => !cache.isLoaded(imageId));
 
   if (imageIdsToLoad.length === 0) {
     return createAndCacheVolumeFromImagesSync(volumeId, imageIds);

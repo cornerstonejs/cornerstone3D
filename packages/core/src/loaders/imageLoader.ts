@@ -4,6 +4,7 @@ import MetadataModules from '../enums/MetadataModules';
 import { ImageQualityStatus } from '../enums';
 import eventTarget from '../eventTarget';
 import genericMetadataProvider from '../utilities/genericMetadataProvider';
+import ProgressiveIterator from '../utilities/ProgressiveIterator';
 import { getBufferConfiguration } from '../utilities/getBufferConfiguration';
 import triggerEvent from '../utilities/triggerEvent';
 import uuidv4 from '../utilities/uuidv4';
@@ -24,6 +25,7 @@ import type {
   RetrieveOptions,
 } from '../types';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
+import { expectedImageQuality } from './retrieveQuality';
 import * as metaData from '../metaData';
 import VoxelManagerEnum from '../enums/VoxelManagerEnum';
 import { getConfiguration } from '../init';
@@ -84,6 +86,87 @@ function getRequestedImageQualityStatus(
 }
 
 /**
+ * The quality that each request ends with. Consumers share the request of an
+ * image, and one of them can be a reduced stage of a progressive load, which
+ * never becomes the full image that another consumer needs.
+ */
+const expectedQualities = new WeakMap<IImageLoadObject, ImageQualityStatus>();
+
+/**
+ * Loads an image with `load`, after the request of another consumer that asks
+ * for a lower quality than these options. The cache holds one request for each
+ * image, so the better one waits for it. The reduced image is delivered
+ * meanwhile, as a step of the iterator of the promise.
+ *
+ * @param signal - once aborted, no better request starts
+ */
+function loadAtRequestedQuality(
+  imageId: string,
+  options: ImageLoaderOptions,
+  load: () => Promise<IImage>,
+  signal?: AbortSignal
+): Promise<IImage> {
+  const quality = expectedImageQuality(options.retrieveOptions);
+  const reduced = options.ignoreCache
+    ? undefined
+    : cache.getImageLoadObject(imageId);
+
+  if (
+    !reduced ||
+    (expectedQualities.get(reduced) ?? ImageQualityStatus.FULL_RESOLUTION) >=
+      quality
+  ) {
+    return load();
+  }
+
+  const endReducedRequest = () => {
+    if (
+      cache.getImageLoadObject(imageId) === reduced &&
+      !(cache.isLoaded(imageId) && cache.getImage(imageId, quality))
+    ) {
+      cache.setPartialImage(imageId, undefined, true);
+    }
+  };
+
+  if (cache.isLoaded(imageId)) {
+    endReducedRequest();
+    return load();
+  }
+
+  const iterator = new ProgressiveIterator<IImage>('requested quality');
+
+  iterator.generate(async (it) => {
+    let failure: unknown;
+    const image = await reduced.promise.catch((error) => {
+      failure = error;
+      return undefined;
+    });
+
+    if (signal?.aborted) {
+      if (!image) {
+        throw failure;
+      }
+      it.add(image, true);
+      return;
+    }
+
+    if (image?.imageQualityStatus < quality) {
+      it.add(image);
+    }
+    endReducedRequest();
+    it.add(await loadAtRequestedQuality(imageId, options, load, signal), true);
+  });
+
+  const promise = iterator.getDonePromise();
+
+  // A consumer of the iterator learns of a failure there, and leaves this
+  // promise alone.
+  promise.catch(() => undefined);
+
+  return promise;
+}
+
+/**
  * Loads an image using a registered Cornerstone Image Loader.
  *
  * The image loader that is used will be
@@ -122,6 +205,10 @@ function loadImageFromImageLoader(
       promise: Promise.resolve(cachedImage),
     };
 
+    expectedQualities.set(
+      imageLoadObject,
+      expectedImageQuality(options.retrieveOptions)
+    );
     handleImageLoadPromise(imageLoadObject.promise, imageId);
 
     return imageLoadObject;
@@ -139,6 +226,10 @@ function loadImageFromImageLoader(
 
   // Load the image using the selected loader
   const imageLoadObject = loader(imageId, options);
+  expectedQualities.set(
+    imageLoadObject,
+    expectedImageQuality(options.retrieveOptions)
+  );
   handleImageLoadPromise(imageLoadObject.promise, imageId);
 
   return imageLoadObject;
@@ -184,6 +275,8 @@ function ensureVoxelManager(image: IImage): void {
  * which will resolve to the loaded image object or fail if an error occurred.
  * The loaded image is not stored in the cache.
  *
+ * When another consumer has a request of a lower quality in flight, the promise
+ * waits for the quality that these options ask for (`loadAndCacheImage`).
  *
  * @param imageId - A Cornerstone Image Object's imageId
  * @param options - Options to be passed to the Image Loader
@@ -198,7 +291,11 @@ export function loadImage(
     throw new Error('loadImage: parameter imageId must not be undefined');
   }
 
-  return loadImageFromImageLoader(imageId, options).promise;
+  return loadAtRequestedQuality(
+    imageId,
+    options,
+    () => loadImageFromImageLoader(imageId, options).promise
+  );
 }
 
 /**
@@ -206,28 +303,46 @@ export function loadImage(
  * which will resolve to the loaded image object or fail if an error occurred.
  * The image is stored in the cache.
  *
+ * Consumers share one request for each image. When the one in flight asks for a
+ * lower quality than these options, such as the lossy stage of a progressive
+ * load, the image is asked for again after it, and the promise resolves with
+ * the better image. Its iterator (`ProgressiveIterator.as`) delivers the reduced
+ * image first.
+ *
  * @param imageId -  A Cornerstone Image Object's imageId
  * @param options - Options to be passed to the Image Loader
+ * @param signal - once aborted, no request starts after the one in flight
  *
  * @returns Image Loader Object
  */
 export function loadAndCacheImage(
   imageId: string,
-  options: ImageLoaderOptions = { priority: 0, requestType: 'prefetch' }
+  options: ImageLoaderOptions = { priority: 0, requestType: 'prefetch' },
+  signal?: AbortSignal
 ): Promise<IImage> {
   if (imageId === undefined) {
     throw new Error(
       'loadAndCacheImage: parameter imageId must not be undefined'
     );
   }
-  const imageLoadObject = loadImageFromImageLoader(imageId, options);
 
-  // if not inside cache, store it
-  if (!cache.getImageLoadObject(imageId)) {
-    cache.putImageLoadObject(imageId, imageLoadObject).catch(() => undefined);
-  }
+  return loadAtRequestedQuality(
+    imageId,
+    options,
+    () => {
+      const imageLoadObject = loadImageFromImageLoader(imageId, options);
 
-  return imageLoadObject.promise;
+      // if not inside cache, store it
+      if (!cache.getImageLoadObject(imageId)) {
+        cache
+          .putImageLoadObject(imageId, imageLoadObject)
+          .catch(() => undefined);
+      }
+
+      return imageLoadObject.promise;
+    },
+    signal
+  );
 }
 
 /**
