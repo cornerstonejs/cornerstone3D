@@ -700,12 +700,15 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     }
     const { imageData } = viewport.getImageData() || {};
     if (imageData) {
-      const fanCenter = viewport.worldToCanvas(
-        imageData.indexToWorld(this.configuration.center)
+      // startAngle and endAngle are image (index) space angles, so measure the
+      // point there too: canvas angles change with rotation, flips and
+      // non-square pixel spacing.
+      const { center } = this.configuration;
+      const indexPoint = imageData.worldToIndex(point);
+      const angle = angleFromCenter(
+        [center[0], center[1]],
+        [indexPoint[0], indexPoint[1]]
       );
-
-      const canvasCoordinates = viewport.worldToCanvas(point);
-      const angle = angleFromCenter(fanCenter, canvasCoordinates);
       return (
         angle >= this.configuration.startAngle &&
         angle <= this.configuration.endAngle
