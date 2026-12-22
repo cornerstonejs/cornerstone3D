@@ -115,6 +115,7 @@ export class VtkFrameRenderPath
       imageQualityStatus: imageQualityStatusOf(payload.image),
       fidelityIssues: fidelityIssuesOfImage(payload.image),
       excludeFromFidelity: isSegmentationOverlay,
+      isSegmentationOverlay,
       mapper,
       imageData,
       sliceSourceGrid: payload.useWorldCoordinateImageData
@@ -138,20 +139,23 @@ export class VtkFrameRenderPath
         rendering.qualityPending = rendering.currentImage.imageQualityPending;
       },
     };
-    const unsubscribeStages = subscribeToBetterImageStages(
-      rendering,
-      () => rendering.currentImage.imageId,
-      (image) =>
-        void updateRenderedImage({
-          ctx,
-          displaySetId: data.id,
-          image,
+    // A mask that is cut out of a volume names the image under it, whose
+    // better stages are not its own.
+    const unsubscribeStages = isSegmentationOverlay
+      ? undefined
+      : subscribeToBetterImageStages(
           rendering,
-          imageIdIndex: rendering.currentImageIdIndex,
-          numberOfSlices: payload.imageIds.length,
-          appearance: rendering.appearance,
-        })
-    );
+          () => rendering.currentImage.imageId,
+          (image) =>
+            void updateRenderedImage({
+              ctx,
+              displaySetId: data.id,
+              image,
+              rendering,
+              imageIdIndex: rendering.currentImageIdIndex,
+              numberOfSlices: payload.imageIds.length,
+            })
+        );
 
     // NEW_IMAGE drives the source slice scrollbar/thumb. Only the source
     // binding represents a displayed-slice change; overlays (e.g. a segmentation
@@ -191,7 +195,7 @@ export class VtkFrameRenderPath
         this.resize(ctx, rendering, data.id);
       },
       removeData: () => {
-        unsubscribeStages();
+        unsubscribeStages?.();
         this.removeData(ctx, rendering);
       },
     };
@@ -210,17 +214,7 @@ export class VtkFrameRenderPath
         appearance
       );
     }
-    applyPlanarImageAppearance({
-      actor: rendering.actor,
-      defaultVOIRange: rendering.defaultVOIRange,
-      defaultVOILUTFunction: rendering.defaultVOILUTFunction,
-      defaultVOILUT: rendering.defaultVOILUT,
-      defaultInvert: rendering.defaultInvert,
-      props: {
-        interpolationType: InterpolationType.LINEAR,
-        ...appearance,
-      },
-    });
+    applyFrameAppearance(rendering);
   }
 
   private applyViewState(
@@ -315,7 +309,6 @@ export class VtkFrameRenderPath
           rendering,
           imageIdIndex: nextImageIdIndex,
           numberOfSlices: imageIds.length,
-          appearance: rendering.appearance,
         });
       },
       onError: () => {
@@ -457,6 +450,34 @@ export class VtkFramePath
   }
 }
 
+/**
+ * Gives the actor the appearance of its display set. A mask has its colours,
+ * its opacities and its interpolation from the style of its segmentation,
+ * which the window of an image would replace: the appearance only hides it
+ * and dims it.
+ */
+function applyFrameAppearance(rendering: PlanarVtkFrameRendering): void {
+  const { actor, appearance } = rendering;
+
+  if (rendering.isSegmentationOverlay) {
+    actor.setVisibility(appearance?.visible !== false);
+    actor.getProperty().setOpacity(appearance?.opacity ?? 1);
+    return;
+  }
+
+  applyPlanarImageAppearance({
+    actor,
+    defaultVOIRange: rendering.defaultVOIRange,
+    defaultVOILUTFunction: rendering.defaultVOILUTFunction,
+    defaultVOILUT: rendering.defaultVOILUT,
+    defaultInvert: rendering.defaultInvert,
+    props: {
+      interpolationType: InterpolationType.LINEAR,
+      ...appearance,
+    },
+  });
+}
+
 async function updateRenderedImage(args: {
   ctx: PlanarVtkImageAdapterContext;
   displaySetId: string;
@@ -464,17 +485,9 @@ async function updateRenderedImage(args: {
   rendering: PlanarVtkFrameRendering;
   imageIdIndex: number;
   numberOfSlices: number;
-  appearance?: PlanarDisplaySetAppearance;
 }): Promise<void> {
-  const {
-    ctx,
-    displaySetId,
-    image,
-    rendering,
-    imageIdIndex,
-    numberOfSlices,
-    appearance,
-  } = args;
+  const { ctx, displaySetId, image, rendering, imageIdIndex, numberOfSlices } =
+    args;
   const camera = ctx.viewport.getViewState();
   const { actor, mapper } = rendering;
 
@@ -529,18 +542,7 @@ async function updateRenderedImage(args: {
     actor.getProperty().setIndependentComponents(false);
   }
 
-  applyPlanarImageAppearance({
-    actor,
-    defaultVOIRange: rendering.defaultVOIRange,
-    defaultVOILUTFunction: rendering.defaultVOILUTFunction,
-    defaultVOILUT: rendering.defaultVOILUT,
-    defaultInvert: rendering.defaultInvert,
-    props: {
-      interpolationType:
-        appearance?.interpolationType ?? InterpolationType.LINEAR,
-      ...appearance,
-    },
-  });
+  applyFrameAppearance(rendering);
 
   const projection = resolvePlanarRenderPathProjection({
     ctx,

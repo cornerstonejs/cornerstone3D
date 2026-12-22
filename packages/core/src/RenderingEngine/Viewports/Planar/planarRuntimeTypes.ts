@@ -72,6 +72,8 @@ export type PlanarVtkFrameRendering = MountedRendering<{
   defaultVOILUTFunction?: VOILUTFunctionType;
   defaultVOILUT?: CPUFallbackLUT;
   appearance?: PlanarDisplaySetAppearance;
+  /** Whether it is a mask, whose colours the style of its segmentation sets. */
+  isSegmentationOverlay?: boolean;
   loadRequestId: number;
   // Target index of the most recent applyViewState request. Used by the
   // dedup check to avoid re-loading on no-op camera changes while still

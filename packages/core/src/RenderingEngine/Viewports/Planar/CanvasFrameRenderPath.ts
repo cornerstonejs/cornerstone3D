@@ -213,20 +213,24 @@ export class CanvasFrameRenderPath
         maxSliceSize: MAX_CPU_CANVAS_SLICE_SIZE,
       }),
     };
-    const unsubscribeStages = subscribeToBetterImageStages(
-      rendering,
-      () => rendering.enabledElement.image?.imageId,
-      (image) =>
-        void updateRenderedImage({
-          ctx,
-          displaySetId: data.id,
-          image,
-          imageIdIndex: rendering.currentImageIdIndex,
-          numberOfSlices: payload.imageIds.length,
-          props: rendering.appearance,
+    // A mask that is cut out of a volume names the image under it, whose
+    // better stages are not its own.
+    const unsubscribeStages = isLabelmap
+      ? undefined
+      : subscribeToBetterImageStages(
           rendering,
-        })
-    );
+          () => rendering.enabledElement.image?.imageId,
+          (image) =>
+            void updateRenderedImage({
+              ctx,
+              displaySetId: data.id,
+              image,
+              imageIdIndex: rendering.currentImageIdIndex,
+              numberOfSlices: payload.imageIds.length,
+              props: rendering.appearance,
+              rendering,
+            })
+        );
 
     if (options.role !== 'overlay') {
       triggerPlanarNewImage(ctx, {
@@ -260,13 +264,7 @@ export class CanvasFrameRenderPath
       },
       render: () => {
         if (isLabelmap) {
-          drawWithPlanarCrop(ctx.cpu.context, true, () =>
-            compatibilityActor.render(
-              undefined as never,
-              ctx.cpu.context,
-              ctx.cpu.getSourceFrameData
-            )
-          );
+          this.drawLabelmap(ctx, rendering);
           return;
         }
         this.render(mount, data.id);
@@ -275,8 +273,8 @@ export class CanvasFrameRenderPath
         this.resize(ctx, rendering, data.id);
       },
       removeData: () => {
-        unsubscribeStages();
-        this.removeData(mount);
+        unsubscribeStages?.();
+        this.removeData(mount, data.id);
       },
     };
   }
@@ -477,6 +475,29 @@ export class CanvasFrameRenderPath
   }
 
   /**
+   * Draws the labels of a mask over the image, in the colours of its
+   * segmentation. The appearance of its display set hides and dims it, as on
+   * the GPU.
+   */
+  private drawLabelmap(
+    ctx: PlanarCpuImageAdapterContext,
+    { appearance, compatibilityActor }: PlanarCanvasFrameRendering
+  ): void {
+    if (appearance?.visible === false) {
+      return;
+    }
+
+    const { context, getSourceFrameData } = ctx.cpu;
+
+    context.save();
+    context.globalAlpha = Math.min(Math.max(appearance?.opacity ?? 1, 0), 1);
+    drawWithPlanarCrop(context, true, () =>
+      compatibilityActor.render(undefined as never, context, getSourceFrameData)
+    );
+    context.restore();
+  }
+
+  /**
    * Draws the image over the background of the viewport. The slice comes
    * from the sampler, which copies the image for a new image, plane or input
    * and keeps it otherwise; a slice of the screen grid sampled at rest is
@@ -602,7 +623,7 @@ export class CanvasFrameRenderPath
     });
   }
 
-  private removeData(mount: CpuImageSliceMount): void {
+  private removeData(mount: CpuImageSliceMount, displaySetId: string): void {
     const { ctx, rendering } = mount;
     const { enabledElement } = rendering;
 
@@ -615,14 +636,23 @@ export class CanvasFrameRenderPath
     mount.shownSlice = undefined;
     mount.sampledFor = undefined;
 
-    ctx.cpu.context.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.cpu.context.clearRect(
-      0,
-      0,
-      ctx.cpu.canvas.width,
-      ctx.cpu.canvas.height
-    );
     enabledElement.image = undefined;
+
+    // The display sets of the pane share the canvas. While another one is on
+    // it, the picture stays until the next draw, which clears for itself and
+    // can wait for an image or a mount.
+    if (
+      ctx.viewport.isCurrentDisplaySetId(displaySetId) &&
+      !ctx.viewport.getOverlayActors().length
+    ) {
+      ctx.cpu.context.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.cpu.context.clearRect(
+        0,
+        0,
+        ctx.cpu.canvas.width,
+        ctx.cpu.canvas.height
+      );
+    }
   }
 }
 

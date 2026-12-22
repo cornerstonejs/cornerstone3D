@@ -283,6 +283,15 @@ highp vec4 cs3dLabel(highp sampler2D image, highp vec2 uv) {
 }
 `;
 
+// vtk.js gives the outline of a label its own opacity only, so an image that
+// is dimmed or has an opacity of 0 kept it at full strength.
+const LABEL_OUTLINE_OPACITY =
+  'float outlineOpacity = texture2D(labelOutlineOpacityTexture1, vec2(textureCoordinate, 0.5)).r;';
+const LABEL_OUTLINE_OPACITY_OF_IMAGE = LABEL_OUTLINE_OPACITY.replace(
+  '.r;',
+  '.r * opacity;'
+);
+
 const LABEL_OUTLINE_NEIGHBOR_READ =
   'float value = texture2D(texture1, getSliceCoords(neighborPosIS, sliceAxis)).r;';
 
@@ -487,6 +496,10 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
       );
     }
 
+    shaders.Fragment = shaders.Fragment.replace(
+      LABEL_OUTLINE_OPACITY,
+      LABEL_OUTLINE_OPACITY_OF_IMAGE
+    );
     if (drawsLabelOutlineAtImageEdges(model.renderable)) {
       shaders.Fragment = shaders.Fragment.replace(
         LABEL_OUTLINE_NEIGHBOR_READ,

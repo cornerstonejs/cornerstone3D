@@ -4,7 +4,7 @@ import { segmentColor } from '../../../display/colors';
 import { styleFor, renderInactive } from '../../../display/settings';
 import { getEntry, segmentationEntry } from '../../../stateManagement/records';
 import { uniqueViewport } from '../../../display/mounted';
-import type { Types } from '@cornerstonejs/core';
+import { utilities, type Types } from '@cornerstonejs/core';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
@@ -208,9 +208,11 @@ function setLabelmapColorAndOpacity(
     }
   });
 
+  // The application can hide the display set of the mask on its own.
   const visible =
     segmentationRepresentation.visible !== false &&
-    (isActiveLabelmap || renderInactiveSegmentations);
+    (isActiveLabelmap || renderInactiveSegmentations) &&
+    !isHiddenByAppearance(viewport, labelmapActorEntry);
 
   const useImageSliceProperties = labelmapActor.isA('vtkImageSlice');
 
@@ -312,6 +314,23 @@ function setLabelmapColorAndOpacity(
   } else {
     lastAppliedLabelmapStyle.delete(labelmapActor);
   }
+}
+
+function isHiddenByAppearance(
+  viewport: Types.IViewport,
+  { displaySetId, representationUID }: Types.ActorEntry
+): boolean {
+  const id = displaySetId ?? representationUID;
+
+  if (!id || !utilities.viewportSupportsDisplaySetAppearance(viewport)) {
+    return false;
+  }
+
+  const appearance = viewport.getEffectiveDisplaySetAppearance(id) as
+    | { visible?: boolean }
+    | undefined;
+
+  return appearance?.visible === false;
 }
 
 function getOrCreateTransferFunctions(

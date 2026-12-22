@@ -2,6 +2,7 @@
 // viewport shows while the image of a scroll is on its way.
 
 import {
+  Enums,
   imageLoader,
   metaData,
   utilities,
@@ -16,6 +17,8 @@ export interface HeldStackOptions {
   /** Rows and columns. An even number puts the centre between two slices. */
   size?: number;
   modality?: string;
+  /** How the pixels are stored: 8 bit unsigned, or 16 bit signed. */
+  pixelType?: Uint8ArrayConstructor | Int16ArrayConstructor;
   /** The stored value of a pixel. */
   value?: (slice: number, column: number, row: number) => number;
   /** The position of an image along z, or undefined for an image without. */
@@ -32,12 +35,13 @@ export interface HeldImageStack {
   unregister(): void;
 }
 
-/** Registers one stack of 8 bit images, 1 mm apart unless `position` says otherwise. */
+/** Registers one stack of images, 1 mm apart unless `position` says otherwise. */
 export function registerHeldImageStack({
   name = 'held',
   sliceCount = 10,
   size = 32,
   modality = 'CT',
+  pixelType = Uint8Array,
   value = (slice) => 20 * (slice + 1),
   position = (slice) => slice,
 }: HeldStackOptions = {}): HeldImageStack {
@@ -45,14 +49,17 @@ export function registerHeldImageStack({
     { length: sliceCount },
     (_, slice) => `${SCHEME}:${name}:${slice}`
   );
+  const bits = 8 * pixelType.BYTES_PER_ELEMENT;
   const gates = new Map<
     number,
     { promise: Promise<void>; open(): void; fail(): void }
   >();
 
-  const loadImage = (imageId: string) => {
+  const loadImage: LoadImage = (imageId, options) => {
     const slice = imageIds.indexOf(imageId);
-    const scalarData = Uint8Array.from({ length: size * size }, (_, index) =>
+    // The first stage of `sequentialRetrieveStages` is lossy and never waits.
+    const lossy = options?.retrieveType === 'singleFast';
+    const scalarData = new pixelType(size * size).map((_, index) =>
       value(slice, index % size, Math.floor(index / size))
     );
     const voxelManager = utilities.VoxelManager.createImageVoxelManager({
@@ -78,22 +85,21 @@ export function registerHeldImageStack({
       rowPixelSpacing: 1,
       columnPixelSpacing: 1,
       getPixelData: () => voxelManager.getScalarData(),
-      sizeInBytes: size * size,
+      sizeInBytes: scalarData.byteLength,
       imageFrame: { photometricInterpretation: 'MONOCHROME2' },
+      imageQualityStatus: lossy
+        ? Enums.ImageQualityStatus.LOSSY
+        : Enums.ImageQualityStatus.FULL_RESOLUTION,
     } as unknown as Types.IImage;
+    const gate = lossy ? undefined : gates.get(slice)?.promise;
 
-    return {
-      promise: (gates.get(slice)?.promise ?? Promise.resolve()).then(
-        () => image
-      ),
-    };
+    return { promise: (gate ?? Promise.resolve()).then(() => image) };
   };
 
   // Several stacks share the scheme, each with its own name.
   stacks.set(name, loadImage);
-  imageLoader.registerImageLoader(SCHEME, (imageId: string) =>
-    stacks.get(imageId.split(':')[1])(imageId)
-  );
+  imageLoader.registerImageLoader(SCHEME, ((imageId, options) =>
+    stacks.get(imageId.split(':')[1])(imageId, options)) as LoadImage);
 
   const provider = (type: string, imageId: string) => {
     const slice = imageIds.indexOf(imageId);
@@ -111,10 +117,10 @@ export function registerHeldImageStack({
           rows: size,
           columns: size,
           samplesPerPixel: 1,
-          bitsAllocated: 8,
-          bitsStored: 8,
-          highBit: 7,
-          pixelRepresentation: 0,
+          bitsAllocated: bits,
+          bitsStored: bits,
+          highBit: bits - 1,
+          pixelRepresentation: pixelType === Int16Array ? 1 : 0,
         };
       case 'generalSeriesModule':
         return { modality, seriesInstanceUID: `series-${name}` };
@@ -175,10 +181,12 @@ export function registerHeldImageStack({
   };
 }
 
-const stacks = new Map<
-  string,
-  (imageId: string) => { promise: Promise<Types.IImage> }
->();
+type LoadImage = (
+  imageId: string,
+  options?: { retrieveType?: string }
+) => { promise: Promise<Types.IImage> };
+
+const stacks = new Map<string, LoadImage>();
 
 /** The grey of the picture of a viewport at a part of its width and height. */
 export function greyAt(
