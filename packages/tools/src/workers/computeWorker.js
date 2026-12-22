@@ -6,13 +6,10 @@ import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getDeduplicatedVTKPolyDataPoints } from '../utilities/contours/getDeduplicatedVTKPolyDataPoints';
 import { findContoursFromReducedSet } from '../utilities/contours/contourFinder';
+import { processContourHoles } from '../utilities/contours/detectContourHoles';
+import { volumePlanes } from '../utilities/contours/volumePlanes';
 import { createBidirectionalForSlice } from '../utilities/segmentation/findLargestBidirectional';
 import { createIsInSegmentMetadata } from '../utilities/segmentation/isLineInSegment';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'workers.computeWorker'
-);
 
 const { VoxelManager } = utilities;
 
@@ -94,48 +91,33 @@ const computeWorker = {
       }
     );
   },
-  performMarchingSquares: (
-    imageData,
-    sliceIndex = null,
-    slicingMode = null,
-    contourValue = 1
-  ) => {
-    const options = {};
-
-    if (sliceIndex !== null) {
-      options.slice = sliceIndex;
-    }
-
-    if (slicingMode !== null) {
-      options.slicingMode = slicingMode;
-    }
-
-    const mSquares = vtkImageMarchingSquares.newInstance(options);
-
-    // Connect pipeline
+  // Trace the boundary halfway between foreground and background voxels.
+  performMarchingSquares: (imageData) => {
+    const mSquares = vtkImageMarchingSquares.newInstance({
+      slice: 0,
+      slicingMode: 2,
+    });
     mSquares.setInputData(imageData);
-    mSquares.setContourValues([contourValue]);
+    mSquares.setContourValues([0.5]);
     mSquares.setMergePoints(false);
-
-    // Perform marching squares
     return mSquares.getOutputData();
   },
   createContoursFromPolyData: (msOutput, sliceIndex = null) => {
     // Clean up output from marching squares
     const reducedSet = getDeduplicatedVTKPolyDataPoints(msOutput);
     if (reducedSet.points?.length) {
-      const contours = findContoursFromReducedSet(reducedSet.lines);
-
+      const { points, lines } = reducedSet;
       return {
-        contours,
+        // A ring inside another one bounds a cavity, or an island in it.
+        contours: processContourHoles(
+          findContoursFromReducedSet(lines),
+          points
+        ),
         sliceIndex,
         polyData: reducedSet,
       };
     }
     return null;
-  },
-  createSegmentsFromIndices: (indices) => {
-    return [null, ...indices.map((index) => ({ segmentIndex: index }))];
   },
   getArgsFromInfo: (args) => {
     const { segmentationInfo, imageInfo } = args;
@@ -345,75 +327,26 @@ const computeWorker = {
     const best = new Map();
 
     // Process each slice in the stack
-    for (let i = 0; i < segmentationInfo.length; i++) {
-      const segInfo = segmentationInfo[i];
-      const dimensions = segInfo.dimensions;
-      const segScalarData = segInfo.scalarData;
-      const { spacing, direction, origin } = segInfo;
-
+    for (const segInfo of segmentationInfo) {
+      const { dimensions, scalarData, origin, direction } = segInfo;
+      const spacing = [segInfo.spacing[0], segInfo.spacing[1], 1];
       const voxelManager = computeWorker.createVoxelManager(
         dimensions,
-        segScalarData
+        scalarData
       );
+      const imageData = computeWorker.createVTKImageData(
+        dimensions,
+        origin,
+        direction,
+        spacing
+      );
+      const contourSets = computeWorker.generateContourSetsFromLabelmapImages({
+        planes: [{ dimensions, scalarData, origin, direction, spacing }],
+        indices,
+      });
 
-      const pixelsPerSlice = dimensions[0] * dimensions[1];
-
-      for (const segmentIndex of indices) {
-        // Skip empty slices
-        if (
-          computeWorker.isSliceEmptyForSegmentVolume(
-            0,
-            segScalarData,
-            pixelsPerSlice,
-            segmentIndex
-          )
-        ) {
-          continue;
-        }
-
-        // Generate contours for this segment on this slice
-        const sliceContours = [];
-
-        // Filter data for current segment
-        const filteredData = new Uint8Array(segScalarData.length);
-        for (let i = 0; i < segScalarData.length; i++) {
-          filteredData[i] = segScalarData[i] === segmentIndex ? 1 : 0;
-        }
-
-        // Create VTK image data
-        const scalarArray = vtkDataArray.newInstance({
-          name: 'Pixels',
-          numberOfComponents: 1,
-          values: filteredData,
-        });
-
-        const imageData = computeWorker.createVTKImageData(
-          dimensions,
-          origin,
-          direction,
-          [spacing[0], spacing[1], 1]
-        );
-
-        imageData.getPointData().setScalars(scalarArray);
-
-        try {
-          // Perform marching squares
-          const msOutput = computeWorker.performMarchingSquares(
-            imageData,
-            null,
-            2
-          );
-
-          // Process contours
-          const contourData =
-            computeWorker.createContoursFromPolyData(msOutput);
-          if (contourData) {
-            sliceContours.push(contourData);
-          }
-        } catch (e) {
-          cs3dLogger.warn(e);
-        }
-
+      for (const { segment, sliceContours } of contourSets) {
+        const { segmentIndex } = segment;
         // Create isInSegment helper
         const isInSegment = createIsInSegmentMetadata({
           dimensions,
@@ -445,7 +378,7 @@ const computeWorker = {
 
     return Array.from(best.values());
   },
-  calculateVolumetricBidirectional: ({ segmentation, indices, mode }) => {
+  calculateVolumetricBidirectional: ({ segmentation, indices }) => {
     const { voxelManager, dimensions, origin, direction, spacing } =
       segmentation;
     const imageData = computeWorker.createVTKImageData(
@@ -455,12 +388,10 @@ const computeWorker = {
       spacing
     );
 
-    // Generate contour sets from 3D volume
-    const contourSets = computeWorker.generateContourSetsFromLabelmapVolume({
-      segmentation,
+    // Generate contour sets from the slices of the 3D volume
+    const contourSets = computeWorker.generateContourSetsFromLabelmapImages({
+      planes: volumePlanes(segmentation),
       indices,
-      imageData,
-      mode,
     });
 
     const bidirectionalResults = [];
@@ -529,7 +460,7 @@ const computeWorker = {
             mask
           );
           // The half-value boundary preserves even an isolated foreground pixel.
-          const lines = computeWorker.performMarchingSquares(image, 0, 2, 0.5);
+          const lines = computeWorker.performMarchingSquares(image);
           const contour = computeWorker.createContoursFromPolyData(
             lines,
             sliceIndex
@@ -539,133 +470,6 @@ const computeWorker = {
       }
     );
     return sets;
-  },
-
-  generateContourSetsFromLabelmapVolume: (args) => {
-    const { segmentation, indices } = args;
-    const { dimensions, scalarData, origin, direction, spacing } = segmentation;
-
-    let imageData = args.imageData;
-    if (!imageData) {
-      imageData = computeWorker.createVTKImageData(
-        dimensions,
-        origin,
-        direction,
-        spacing
-      );
-    }
-    const numSlices = dimensions[2];
-    const pixelsPerSlice = dimensions[0] * dimensions[1];
-
-    // Create segments from indices
-    const segments = computeWorker.createSegmentsFromIndices(indices);
-
-    // Clear the border of each slice to avoid edge artifacts
-    for (let z = 0; z < numSlices; z++) {
-      for (let y = 0; y < dimensions[1]; y++) {
-        const index = y * dimensions[0] + z * pixelsPerSlice;
-        scalarData[index] = 0;
-        scalarData[index + dimensions[0] - 1] = 0;
-      }
-    }
-
-    const ContourSets = [];
-    // Iterate through all segments in current segmentation set
-    const numSegments = segments.length;
-    for (let segIndex = 0; segIndex < numSegments; segIndex++) {
-      const segment = segments[segIndex];
-
-      // Skip empty segments
-      if (!segment) {
-        continue;
-      }
-
-      const segmentIndex = segment.segmentIndex;
-
-      const sliceContours = [];
-      const scalars = vtkDataArray.newInstance({
-        name: 'Scalars',
-        numberOfComponents: 1,
-        size: pixelsPerSlice * numSlices,
-        dataType: 'Uint8Array',
-      });
-
-      for (let sliceIndex = 0; sliceIndex < numSlices; sliceIndex++) {
-        // Check if the slice is empty before running marching cube
-        if (
-          computeWorker.isSliceEmptyForSegmentVolume(
-            sliceIndex,
-            scalarData,
-            pixelsPerSlice,
-            segmentIndex
-          )
-        ) {
-          continue;
-        }
-
-        const frameStart = sliceIndex * pixelsPerSlice;
-
-        try {
-          // Modify segData for this specific segment directly
-          for (let i = 0; i < pixelsPerSlice; i++) {
-            scalars.setValue(
-              i + frameStart,
-              Number(scalarData[i + frameStart] === segmentIndex)
-            );
-          }
-
-          // Create a copy of image data with segment-specific scalars
-          const imageDataCopy = vtkImageData.newInstance();
-          imageDataCopy.shallowCopy(imageData);
-          imageDataCopy.getPointData().setScalars(scalars);
-
-          // Perform marching squares
-          const msOutput = computeWorker.performMarchingSquares(
-            imageDataCopy,
-            sliceIndex
-          );
-
-          // Process contours
-          const contourData = computeWorker.createContoursFromPolyData(
-            msOutput,
-            sliceIndex
-          );
-          if (contourData) {
-            sliceContours.push(contourData);
-          }
-        } catch (e) {
-          cs3dLogger.warn(sliceIndex);
-          cs3dLogger.warn(e);
-        }
-      }
-
-      const ContourSet = {
-        sliceContours,
-        segment,
-      };
-
-      ContourSets.push(ContourSet);
-    }
-
-    return ContourSets;
-  },
-
-  isSliceEmptyForSegmentVolume: (
-    sliceIndex,
-    segData,
-    pixelsPerSlice,
-    segIndex
-  ) => {
-    const startIdx = sliceIndex * pixelsPerSlice;
-    const endIdx = startIdx + pixelsPerSlice;
-
-    for (let i = startIdx; i < endIdx; i++) {
-      if (segData[i] === segIndex) {
-        return false;
-      }
-    }
-
-    return true;
   },
 };
 

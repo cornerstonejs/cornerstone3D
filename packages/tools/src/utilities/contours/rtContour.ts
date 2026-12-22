@@ -4,11 +4,12 @@ import type { Annotation } from '../../types';
 type RtContour =
   Types.RtssModule['ROIContourSequence'][number]['ContourSequence'][number];
 
-/** DICOM DS is limited to 16 bytes. A fixed two-decimal rounding can close
- * a narrow keyhole, so preserve every significant digit that fits. */
+/** Two decimals can close a narrow keyhole. Four keep it, and also keep the
+ * outline of an oblique series below 64 KB, where writers must switch from DS
+ * to UN and common readers no longer return numbers. DS allows 16 bytes. */
 export function decimalString(value: number): string {
   if (!Number.isFinite(value)) throw new Error('Invalid contour coordinate');
-  let text = String(value);
+  let text = String(Number(value.toFixed(4)));
   for (let digits = 15; text.length > 16; digits--)
     text = String(Number(value.toPrecision(digits)));
   return text;

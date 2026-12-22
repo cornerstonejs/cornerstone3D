@@ -17,13 +17,10 @@ export default function isLineInSegment(
   const { testIJK } = isInSegment;
   const delta = vec3.sub(vec3.create(), ijk1, ijk2);
 
-  // Test once for index value between the two points, so the max of the
-  // difference in IJK values
-  const testSize = Math.round(Math.max(...delta.map(Math.abs)));
-  if (testSize < 2) {
-    // No need to test when there are only two points
-    return true;
-  }
+  // An outline runs halfway between two voxels. Test twice for each index
+  // value between the two points, because steps of a whole voxel would land on
+  // the borders between voxels and miss a gap of one voxel.
+  const testSize = 2 * Math.round(Math.max(...delta.map(Math.abs)));
   const unitDelta = vec3.scale(vec3.create(), delta, 1 / testSize);
 
   for (let i = 1; i < testSize; i++) {
@@ -57,28 +54,30 @@ function createIsInSegmentMetadata({
   segmentIndex: number;
   containedSegmentIndices?: Set<number>;
 }) {
-  const width = dimensions[0];
-  const pixelsPerSlice = width * dimensions[1];
+  const [width, height, depth = 1] = dimensions;
+
+  // An outline around voxels at the edge of the image runs outside of it. An
+  // index beyond the last column would read the first voxel of the next row.
+  const testIJK = (ijk) => {
+    const [i, j, k] = Array.from<number>(ijk).map(Math.round);
+    if (i < 0 || j < 0 || k < 0 || i >= width || j >= height || k >= depth) {
+      return false;
+    }
+    const value = voxelManager.getAtIndex(
+      i + (j + k * height) * width
+    ) as number;
+    return value === segmentIndex || !!containedSegmentIndices?.has(value);
+  };
 
   return {
     testCenter: (point1, point2) => {
       const point = vec3.add(vec3.create(), point1, point2).map((it) => it / 2);
-      const ijk = imageData.worldToIndex(point as vec3).map(Math.round);
-      const [i, j, k] = ijk;
-      const index = i + j * width + k * pixelsPerSlice;
-      const value = voxelManager.getAtIndex(index) as number;
-      return value === segmentIndex || containedSegmentIndices?.has(value);
+      return testIJK(imageData.worldToIndex(point as vec3));
     },
 
     toIJK: (point) => imageData.worldToIndex(point as vec3),
 
-    testIJK: (ijk) => {
-      const [i, j, k] = ijk;
-      const index =
-        Math.round(i) + Math.round(j) * width + Math.round(k) * pixelsPerSlice;
-      const value = voxelManager.getAtIndex(index) as number;
-      return value === segmentIndex || containedSegmentIndices?.has(value);
-    },
+    testIJK,
   };
 }
 

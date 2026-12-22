@@ -25,6 +25,7 @@ import {
   getReferencedImageIdForImageIndex,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { registerComputeWorker } from '../registerComputeWorker';
+import { volumePlanes } from './volumePlanes';
 import { getLabelmapReferenceVolume } from '../segmentation/getReferenceVolumeForSegmentation';
 import { workerLabelmaps } from '../segmentation/workerLabelmaps';
 import {
@@ -104,10 +105,13 @@ function volumeSource(
     refs,
     FrameOfReferenceUID: volume.metadata.FrameOfReferenceUID,
     pixels,
-    task: 'generateContourSetsFromLabelmapVolume',
-    input: {
-      segmentation: { scalarData, dimensions, origin, spacing, direction },
-    },
+    planes: volumePlanes({
+      scalarData: scalarData as Types.PixelDataTypedArray,
+      dimensions,
+      origin,
+      spacing,
+      direction,
+    }),
   };
 }
 
@@ -172,8 +176,7 @@ function planeSource(
       ? refs
       : displayedReferences(refs, source, segmentation, viewport),
     FrameOfReferenceUID,
-    task: 'generateContourSetsFromLabelmapImages',
-    input: { planes },
+    planes,
   };
 }
 
@@ -222,11 +225,14 @@ async function traceLayers(
           ? volumeSource(selection, volume, segmentation, viewport)
           : planeSource(selection, segmentation, viewport);
         if (!data) return [];
-        const { refs, FrameOfReferenceUID, task, input } = data;
+        const { refs, FrameOfReferenceUID, planes } = data;
         const pixels = 'pixels' in data ? data.pixels : undefined;
         const contours = await getWebWorkerManager().executeTask<
           LayerContours[]
-        >('compute', task, { ...input, indices });
+        >('compute', 'generateContourSetsFromLabelmapImages', {
+          planes,
+          indices,
+        });
         return contours
           .filter((set) => set.sliceContours.length)
           .map(({ segment: { segmentIndex }, sliceContours }) => {
