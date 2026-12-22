@@ -465,6 +465,73 @@ export function getPlanarVolumeSliceGrid(
   );
 }
 
+/**
+ * A point moved along the normal of a slice grid onto the slice that a view
+ * through the point is on (`getGridSliceIndex`).
+ *
+ * @internal
+ */
+export function placePointOnGridSlice(
+  grid: VolumeSliceGrid,
+  normal: Point3,
+  point: Point3
+): Point3 {
+  const projection = vec3.dot(point, normal);
+  const offset =
+    getGridSliceProjection(grid, getGridSliceIndex(grid, projection)) -
+    projection;
+
+  return [
+    point[0] + normal[0] * offset,
+    point[1] + normal[1] * offset,
+    point[2] + normal[2] * offset,
+  ];
+}
+
+/**
+ * The point of a view after a turn: the point itself, moved onto a slice of
+ * the new plane. The point of the plane before can lie halfway between two of
+ * them, as the centre of an image with an even number of rows does. View
+ * vectors across the voxels are kept at the point, about which a tool turns
+ * the view in many small steps.
+ *
+ * @internal
+ */
+export function getPointOfTurnedView(
+  imageVolume: IImageVolume,
+  orientation: PlanarViewState['orientation'],
+  point: Point3
+): Point3 {
+  const viewPlaneNormal = getPlanarViewStateVectors({
+    imageVolume,
+    orientation,
+  })?.viewPlaneNormal;
+
+  if (!viewPlaneNormal) {
+    return point;
+  }
+
+  const { direction } = imageVolume;
+  const normal = normalizePoint3(viewPlaneNormal);
+  const isAlongVoxelAxis = [0, 3, 6].some((offset) =>
+    isOne(
+      vec3.dot(normal, [
+        direction[offset],
+        direction[offset + 1],
+        direction[offset + 2],
+      ])
+    )
+  );
+
+  return typeof orientation === 'string' || isAlongVoxelAxis
+    ? placePointOnGridSlice(
+        getPlanarVolumeSliceGrid(imageVolume, normal),
+        normal,
+        point
+      )
+    : point;
+}
+
 export function resolvePlanarVolumeImageIdIndex(args: {
   viewState?: PlanarViewState;
   fallbackImageIdIndex?: number;

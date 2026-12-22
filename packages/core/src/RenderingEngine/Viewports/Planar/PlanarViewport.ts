@@ -167,7 +167,9 @@ import {
   createPlanarCpuVolumeSliceBasis,
   createPlanarVolumeSliceBasis,
   getPlanarVolumeSliceGrid,
+  getPointOfTurnedView,
   getVolumeImageIdIndexWorldPoint,
+  placePointOnGridSlice,
 } from './planarSliceBasis';
 import type {
   PlanarRendering,
@@ -2301,6 +2303,14 @@ class PlanarViewport extends BaseViewport<
       this.viewState.orientation,
       normalized.orientation
     );
+
+    if (
+      planeChanged &&
+      !Object.prototype.hasOwnProperty.call(viewStatePatch, 'slice')
+    ) {
+      normalized.slice = this.getSliceOfTurnedView(normalized);
+    }
+
     // A restore may reapply identical coordinates. Still update the bindings
     // and draw, but avoid a second navigation event or a synchronizer loop.
     const changed =
@@ -2330,6 +2340,40 @@ class PlanarViewport extends BaseViewport<
     ) {
       this.triggerDimensionGroupChangedEvent();
     }
+  }
+
+  /**
+   * The slice of a view state whose orientation changed: its point, moved
+   * onto a slice of the new plane (`getPointOfTurnedView`), as the 5.x volume
+   * viewport placed the view after a turn. A source drawn from its images is
+   * placed when it moves to its volume (`getViewStateOnVolumePath`).
+   */
+  private getSliceOfTurnedView({
+    slice,
+    orientation,
+  }: PlanarViewState): PlanarViewState['slice'] {
+    const rendering = this.getCurrentPlanarRendering();
+    const imageVolume = isVolumeRenderMode(rendering?.renderMode)
+      ? (rendering as PlanarVtkGpuVolumeSliceRendering).imageVolume
+      : undefined;
+
+    // The cache deletes the image data of a volume that it removes.
+    if (
+      slice?.kind !== 'volumePoint' ||
+      !imageVolume?.imageData ||
+      imageVolume.imageData.isDeleted?.()
+    ) {
+      return slice;
+    }
+
+    return {
+      kind: 'volumePoint',
+      sliceWorldPoint: getPointOfTurnedView(
+        imageVolume,
+        orientation,
+        slice.sliceWorldPoint
+      ),
+    };
   }
 
   /**
@@ -3262,8 +3306,10 @@ class PlanarViewport extends BaseViewport<
    * neighbouring image on each side (`getStackImageHalfSlices`), by the
    * image planes of the images, so the images drawn as they are and their
    * volume give the same band. In a plane across the images it lies on the
-   * focal point and reaches half the scroll step of the volume along the
-   * view each way: the step of the slices that a scroll moves through.
+   * slice of the volume that the view is on (`getSliceIndex`), which the
+   * contour cuts of a segmentation are drawn for, and reaches half the scroll
+   * step each way. The focal point can lie anywhere in it, as after a jump to
+   * a point.
    */
   private createSliceBand(
     currentImageId: string | undefined
@@ -3329,11 +3375,12 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    const { step } = getPlanarVolumeSliceGrid(volume, normal);
+    const grid = getPlanarVolumeSliceGrid(volume, normal);
+    const { step } = grid;
 
     return {
       FrameOfReferenceUID,
-      point: [...view.focalPoint] as Point3,
+      point: placePointOnGridSlice(grid, normal, view.focalPoint as Point3),
       normal,
       below: step / 2,
       above: step / 2,
@@ -4688,13 +4735,6 @@ class PlanarViewport extends BaseViewport<
         ? getVolumeImageIdIndexWorldPoint(data.imageVolume, volumeImageIdIndex)
         : (this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined);
 
-    if (slice?.kind !== 'volumePoint' && sliceWorldPoint) {
-      patch.slice = {
-        kind: 'volumePoint',
-        sliceWorldPoint: [...sliceWorldPoint] as Point3,
-      };
-    }
-
     if (
       dataSet &&
       typeof orientation === 'string' &&
@@ -4704,6 +4744,19 @@ class PlanarViewport extends BaseViewport<
       )
     ) {
       patch.orientation = OrientationAxis.ACQUISITION;
+    }
+
+    if (slice?.kind !== 'volumePoint' && sliceWorldPoint) {
+      patch.slice = {
+        kind: 'volumePoint',
+        sliceWorldPoint: data.imageVolume
+          ? getPointOfTurnedView(
+              data.imageVolume,
+              patch.orientation ?? orientation,
+              sliceWorldPoint
+            )
+          : ([...sliceWorldPoint] as Point3),
+      };
     }
 
     return patch;

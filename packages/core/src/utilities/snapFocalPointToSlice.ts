@@ -1,6 +1,10 @@
 import { vec3 } from 'gl-matrix';
 import type { ActorSliceRange, Point3 } from '../types';
-import { getGridSliceProjection, getSliceGrid } from './volumeSliceGrid';
+import {
+  getGridSliceProjection,
+  getNearestGridSlice,
+  getSliceGrid,
+} from './volumeSliceGrid';
 
 /**
  * Given a number of frames, `deltaFrames`,
@@ -69,11 +73,7 @@ export default function snapFocalPointToSlice(
   );
   const grid = getSliceGrid(min, max, spacingInNormalDirection);
   const frameIndex = Math.min(
-    Math.max(
-      Math.round((current - grid.start) / spacingInNormalDirection) +
-        deltaFrames,
-      0
-    ),
+    Math.max(getNearestGridSlice(grid, current) + deltaFrames, 0),
     grid.maxSliceIndex
   );
   const offset = getGridSliceProjection(grid, frameIndex) - current;

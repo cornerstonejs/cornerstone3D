@@ -78,9 +78,11 @@ export function getSliceBandDepth(
  * from the plane, so that rounding cannot place a point that lies halfway
  * between two slices on both of them or on neither. The two slices meet at
  * the same distance, half the distance between them, so their edges move
- * together.
+ * together. The slice grid of a volume counts by the same edges
+ * (`getNearestGridSlice`), so the slice that a view is on is the one whose
+ * band holds its focal point.
  */
-const EDGE_TOLERANCE = EPSILON;
+export const EDGE_TOLERANCE = EPSILON;
 
 /** The lower edge of a band, a distance from its plane along its normal. */
 function getLowerEdge(band: Pick<SliceBand, 'below'>): number {

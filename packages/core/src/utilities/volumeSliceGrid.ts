@@ -2,6 +2,7 @@ import type { mat3 } from 'gl-matrix';
 import { getConfiguration } from '../init';
 import type { Point3 } from '../types';
 import getSpacingInNormalDirection from './getSpacingInNormalDirection';
+import { EDGE_TOLERANCE } from './sliceBand';
 import getVoxelThicknessAlongNormal from './voxelSlab/getVoxelThicknessAlongNormal';
 
 /**
@@ -63,17 +64,32 @@ function getSliceGrid(min: number, max: number, step: number): VolumeSliceGrid {
 }
 
 /**
- * The index of the slice of a grid nearest to a projection on the normal,
- * kept between the first and the last slice.
+ * The number of the slice of a grid nearest to a projection on the normal,
+ * counted on past both ends. A projection halfway between two slices belongs
+ * to the one beyond it along the normal, with the tolerance of the slice band
+ * (`isDepthInSliceBand`): the one rule that says which slice a position is
+ * on, for the index of a view, for a scroll and for the annotations and the
+ * contour cuts of the slice.
+ */
+function getNearestGridSlice(
+  { start, step }: Pick<VolumeSliceGrid, 'start' | 'step'>,
+  projection: number
+): number {
+  return Math.floor((projection - start) / step + (1 + EDGE_TOLERANCE) / 2);
+}
+
+/**
+ * The index of the slice of a grid nearest to a projection on the normal
+ * (`getNearestGridSlice`), kept between the first and the last slice.
  */
 function getGridSliceIndex(grid: VolumeSliceGrid, projection: number): number {
-  const { maxSliceIndex, start, step } = grid;
+  const { maxSliceIndex, step } = grid;
 
   if (!(maxSliceIndex > 0) || !(step > 0)) {
     return 0;
   }
 
-  const index = Math.round((projection - start) / step);
+  const index = getNearestGridSlice(grid, projection);
 
   return Math.min(
     Math.max(Number.isFinite(index) ? index : 0, 0),
@@ -101,6 +117,7 @@ function getDefaultGridSliceIndex(grid: VolumeSliceGrid): number {
 export {
   getSliceStepAlongNormal,
   getSliceGrid,
+  getNearestGridSlice,
   getGridSliceIndex,
   getGridSliceProjection,
   getDefaultGridSliceIndex,

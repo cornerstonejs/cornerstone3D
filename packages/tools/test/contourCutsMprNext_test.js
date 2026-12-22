@@ -478,6 +478,49 @@ describe('The contours of an RTSTRUCT on the panes of an MPR -- ', () => {
       .toBe(0);
   }, 60000);
 
+  it('draws the cut after each turn of a pane, whose centre lies halfway between two rows and two columns', async function () {
+    const series = await createSeries({ id: 'contourCutsTurn', size: SIZE });
+    const viewport = createNextViewport(renderingEngine, 'contourCuts-turn');
+
+    ToolGroupManager.getToolGroup(toolGroupId).addViewport(
+      viewport.id,
+      renderingEngineId
+    );
+    await showVolume(viewport, series, 0, {
+      orientation: OrientationAxis.SAGITTAL,
+    });
+    // Where a mount in this orientation opens: on a column, and across it in
+    // the centre of the volume.
+    await moveToPoint(viewport, worldOfVoxel(series, [24, 23.5, 11.5]));
+    addRtStructLikeSegmentation('cutsTurn', {
+      1: sphereContours(CENTER, RADIUS),
+    });
+    await showContours('cutsTurn', [viewport]);
+    await waitForShownContours(viewport);
+
+    for (const orientation of [
+      OrientationAxis.CORONAL,
+      OrientationAxis.SAGITTAL,
+      OrientationAxis.CORONAL,
+    ]) {
+      viewport.setOrientation(orientation);
+      await waitFor(
+        () =>
+          segmentation.getContourCutsState(viewport.id, 'cutsTurn') ===
+          'complete',
+        15000
+      );
+      await settle(viewport);
+
+      expect(shownContours(viewport).length)
+        .withContext(`contours after the turn to ${orientation}`)
+        .toBe(1);
+      expect(viewport.isReferenceViewable(viewport.getViewReference()))
+        .withContext(`the slice on display after the turn to ${orientation}`)
+        .toBe(true);
+    }
+  }, 60000);
+
   it('keeps the axial pane on its own contours, with no cut drawn over them', async function () {
     const series = await createSeries({ id: 'contourCutsAxial', size: SIZE });
     const panes = await createMpr(renderingEngine, series);
