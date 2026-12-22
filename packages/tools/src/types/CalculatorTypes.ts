@@ -31,8 +31,14 @@ export type NamedStatistics = {
   /**
    * A set of stats callback arguments containing maximum values.
    * This can be used to test peak intensities in the areas.
+   * In a labelmap measured image by image, `sliceIndex` is the image.
    */
-  maxIJKs?: Array<{ value: number; pointIJK: Types.Point3 }>;
+  maxIJKs?: Array<{
+    value: number;
+    pointIJK: Types.Point3;
+    pointLPS?: Types.Point3;
+    sliceIndex?: number;
+  }>;
   /**
    * The frame of a video whose pixels the statistics read: the statistics of
    * a labelmap over a video are those of the frame on display.

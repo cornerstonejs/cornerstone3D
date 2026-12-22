@@ -67,6 +67,8 @@ const computeWorker = {
     indices,
     bounds,
     imageData,
+    voxelVolume,
+    sliceIndex,
   }) => {
     segVoxelManager.forEach(
       ({ value, pointIJK, pointLPS, index }) => {
@@ -82,6 +84,8 @@ const computeWorker = {
           value: imageValue,
           pointIJK,
           pointLPS,
+          voxelVolume,
+          sliceIndex,
         });
       },
       {
@@ -152,7 +156,7 @@ const computeWorker = {
     };
   },
   calculateSegmentsStatisticsVolume: (args) => {
-    const { mode, indices, unit } = args;
+    const { mode, indices, unit, hasPixelSpacing } = args;
     const { segmentation, image } = computeWorker.getArgsFromInfo(args);
 
     const { voxelManager: segVoxelManager, spacing: segmentationSpacing } =
@@ -181,6 +185,7 @@ const computeWorker = {
       spacing: segmentationSpacing,
       mode,
       unit,
+      hasPixelSpacing,
     });
 
     return stats;
@@ -280,16 +285,17 @@ const computeWorker = {
         imageVoxelManager,
         indices,
         imageData,
+        // Each image has its own depth, or none
+        voxelVolume: segInfo.voxelVolume ?? null,
+        sliceIndex: i,
       });
     }
 
-    // Pick first one for spacing
-    const spacing = segmentationInfo[0].spacing;
-
     // Get statistics based on the mode
     const stats = SegmentStatsCalculator.getStatistics({
-      spacing,
       mode,
+      // The unit of a segment without voxels
+      hasPixelSpacing: segmentationInfo.some((info) => info.voxelVolume > 0),
     });
 
     return stats;

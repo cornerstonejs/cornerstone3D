@@ -1,13 +1,18 @@
 import {
+  cache,
+  imageLoader,
   utilities,
   getWebWorkerManager,
   Enums,
   type VideoViewport,
   type Types,
 } from '@cornerstonejs/core';
+import { vec3 } from 'gl-matrix';
 import {
   triggerWorkerProgress,
   getSegmentationDataForWorker,
+  getStatisticsImages,
+  getMeasuredSpacing,
   prepareVolumeStrategyDataForWorker,
   prepareStackDataForWorker,
   prepareVideoFrameDataForWorker,
@@ -20,9 +25,20 @@ import VolumetricCalculator from './VolumetricCalculator';
 import { WorkerTypes } from '../../enums';
 import type { NamedStatistics } from '../../types';
 import { registerComputeWorker } from '../registerComputeWorker';
+import { measureSlices, type MeasuredSlices } from './sourceSlices';
+
+const cs3dLogger = utilities.logger.toolsLog.getLogger(
+  'utilities.segmentation.getStatistics'
+);
 
 // Radius for a volume of 10, eg 1 cm^3 = 1000 mm^3
 const radiusForVol1 = Math.pow((3 * 1000) / (4 * Math.PI), 1 / 3);
+
+type MaxLocation = NamedStatistics['maxIJKs'][number];
+/** The mean of the 1 cm^3 sphere around a maximum, undefined without voxels. */
+type GetSphereMean = (
+  testMax: MaxLocation
+) => number | undefined | Promise<number | undefined>;
 
 /**
  * Get statistics for a segmentation.
@@ -45,6 +61,14 @@ const radiusForVol1 = Math.pow((3 * 1000) / (4 * Math.PI), 1 / 3);
  * that frame under the labelmap image of that frame, red, green and blue
  * apart as for a colour image of a stack, and `frameNumber` says which frame
  * it was. The other frames are not read: show a frame to get its statistics.
+ *
+ * The volume of a segment takes the depth of each slice from the positions of
+ * the acquired images, so a missing slice is not filled in. A series of one
+ * image uses the slice thickness of its file. When the images state no depth or
+ * no pixel spacing (US, MG, DX, video), the volume is a number of `voxels`.
+ *
+ * Over a 4D series, a phase without masks has no statistics: the result is
+ * undefined.
  */
 async function getStatistics({
   segmentationId,
@@ -80,13 +104,7 @@ async function getStatistics({
 
 async function measureLayer(segData, mode, viewport?: Types.IViewport) {
   const { segmentationId } = segData.operationData;
-  const {
-    operationData,
-    segVolumeId,
-    segImageIds,
-    reconstructableVolume,
-    indices,
-  } = segData;
+  const { operationData, segVolumeId, segImageIds, indices } = segData;
 
   const referencedImageIds =
     !segVolumeId && segImageIds?.length
@@ -122,34 +140,25 @@ async function measureLayer(segData, mode, viewport?: Types.IViewport) {
     });
   }
 
-  const stats = reconstructableVolume
-    ? await calculateVolumeStatistics({
-        operationData,
-        indices,
-        unit,
-        mode,
-      })
-    : await calculateStackStatistics({
+  const images = getStatisticsImages(segData, referencedImageIds, viewport);
+  return images
+    ? calculateStackStatistics({
         selection: operationData.selection,
-        segImageIds,
+        segImageIds: images.segImageIds,
         indices,
         unit,
         mode,
-        referencedImageIds,
-      });
-
-  return stats;
+        referencedImageIds: images.imageIds,
+        slices: images.slices,
+      })
+    : calculateVolumeStatistics({ segData, unit, mode, viewport });
 }
 
 /**
  * Calculate statistics for a reconstructable volume
  */
-async function calculateVolumeStatistics({
-  operationData,
-  indices,
-  unit,
-  mode,
-}) {
+async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
+  const { operationData, indices } = segData;
   // Get the strategy data
   const strategyData = prepareVolumeStrategyDataForWorker(operationData);
 
@@ -168,11 +177,18 @@ async function calculateVolumeStatistics({
     return;
   }
 
-  const spacing = segmentationImageData.getSpacing();
+  const { spacing, hasSize } = getMeasuredSpacing(
+    segData,
+    segmentationImageData,
+    viewport
+  );
 
   const { boundsIJK: boundsOrig } = segmentationVoxelManager;
   if (!boundsOrig) {
-    return VolumetricCalculator.getStatistics({ spacing });
+    return VolumetricCalculator.getStatistics({
+      spacing,
+      hasPixelSpacing: hasSize,
+    });
   }
 
   // Through the voxel manager, so this works whatever representation the
@@ -190,7 +206,7 @@ async function calculateVolumeStatistics({
       segmentationImageData
     ),
     dimensions: segmentationImageData.getDimensions(),
-    spacing: segmentationImageData.getSpacing(),
+    spacing,
     origin: segmentationImageData.getOrigin(),
     direction: segmentationImageData.getDirection(),
   };
@@ -216,30 +232,45 @@ async function calculateVolumeStatistics({
       indices,
       unit,
       mode,
+      hasPixelSpacing: hasSize,
     }
   );
 
-  if (mode === 'collective') {
-    return processSegmentationStatistics({
-      stats,
-      unit,
-      spacing,
-      segmentationImageData,
-      imageVoxelManager,
-    });
-  } else {
-    const finalStats = {};
-    Object.entries(stats).forEach(([segmentIndex, stat]) => {
-      finalStats[segmentIndex] = processSegmentationStatistics({
-        stats: stat,
-        unit,
-        spacing,
+  const radiusIJK = getSphereRadiusIJK(spacing);
+  return processStatistics(
+    stats,
+    mode,
+    unit,
+    (testMax) =>
+      getSphereStats(
+        testMax,
+        radiusIJK,
         segmentationImageData,
         imageVoxelManager,
-      });
-    });
-    return finalStats;
+        spacing
+      )?.mean.value as number
+  );
+}
+
+/** Finishes the statistics of the union, or of each segment. */
+async function processStatistics(
+  stats,
+  mode: 'collective' | 'individual',
+  unit: string,
+  getSphereMean: GetSphereMean
+) {
+  if (mode === 'collective') {
+    return processSegmentationStatistics({ stats, unit, getSphereMean });
   }
+  const finalStats: { [segmentIndex: string]: NamedStatistics } = {};
+  for (const [segmentIndex, stat] of Object.entries(stats)) {
+    finalStats[segmentIndex] = await processSegmentationStatistics({
+      stats: stat,
+      unit,
+      getSphereMean,
+    });
+  }
+  return finalStats;
 }
 
 const updateStatsArray = (stats, newStat) => {
@@ -258,12 +289,29 @@ const updateStatsArray = (stats, newStat) => {
   }
 };
 
-const processSegmentationStatistics = ({
+/**
+ * The IJK rounded radius of the 1 cm^3 sphere, not less than 1, for a spacing
+ * in mm. Adds 10% to the radius to account for whole pixel in/out issues.
+ */
+const getSphereRadiusIJK = (spacing: number[]) =>
+  spacing.map((s) => Math.max(1, Math.round((1.1 * radiusForVol1) / s)));
+
+/** The hottest 1 cm^3 sphere, of those around the maxima of a segment. */
+async function findPeak(maxima: MaxLocation[], getSphereMean: GetSphereMean) {
+  let peak: { value: number; testMax: MaxLocation };
+  for (const testMax of maxima) {
+    const value = await getSphereMean(testMax);
+    if (Number.isFinite(value) && (!peak || peak.value <= value)) {
+      peak = { value, testMax };
+    }
+  }
+  return peak;
+}
+
+const processSegmentationStatistics = async ({
   stats,
   unit,
-  spacing,
-  segmentationImageData,
-  imageVoxelManager,
+  getSphereMean,
 }) => {
   stats.mean.unit = unit;
   stats.max.unit = unit;
@@ -273,44 +321,30 @@ const processSegmentationStatistics = ({
     return stats;
   }
 
-  // Get the IJK rounded radius, not using less than 1, and using the
-  // radius for the spacing given the desired mm spacing of 10
-  // Add 10% to the radius to account for whole pixel in/out issues
-  const radiusIJK = spacing.map((s) =>
-    Math.max(1, Math.round((1.1 * radiusForVol1) / s))
-  );
+  // The peak needs images around the segment. The other statistics do not, so
+  // they never fail with it.
+  const peak = await findPeak(stats.maxIJKs, getSphereMean).catch((error) => {
+    cs3dLogger.warn('getStatistics: no SUV peak:', error);
+  });
+  if (peak) {
+    const { value, testMax } = peak;
+    stats.peakValue = {
+      name: 'peakValue',
+      label: 'Peak Value',
+      value,
+      unit,
+    };
 
-  for (const testMax of stats.maxIJKs) {
-    const testStats = getSphereStats(
-      testMax,
-      radiusIJK,
-      segmentationImageData,
-      imageVoxelManager,
-      spacing
-    );
-    if (!testStats) {
-      continue;
-    }
-    const { mean } = testStats;
-    if (!stats.peakValue || stats.peakValue.value <= mean.value) {
-      stats.peakValue = {
-        name: 'peakValue',
-        label: 'Peak Value',
-        value: mean.value,
-        unit,
-      };
+    // Store the LPS point coordinates for peak SUV
+    stats.peakPoint = {
+      name: 'peakLPS',
+      label: 'Peak SUV Point',
+      value: testMax.pointLPS ? [...testMax.pointLPS] : null,
+      unit: null,
+    };
 
-      // Store the LPS point coordinates for peak SUV
-      stats.peakPoint = {
-        name: 'peakLPS',
-        label: 'Peak SUV Point',
-        value: testMax.pointLPS ? [...testMax.pointLPS] : null,
-        unit: null,
-      };
-
-      updateStatsArray(stats, stats.peakValue);
-      updateStatsArray(stats, stats.peakPoint);
-    }
+    updateStatsArray(stats, stats.peakValue);
+    updateStatsArray(stats, stats.peakPoint);
   }
 
   if (stats.volume && stats.mean) {
@@ -377,10 +411,16 @@ async function calculateStackStatistics({
   mode,
   stackData = undefined,
   referencedImageIds = undefined,
+  slices = undefined,
 }) {
+  // A pane loads the images that it shows, so a mask can lie on others. An
+  // image that fails to load is reported below.
+  await Promise.allSettled((referencedImageIds ?? []).map(loadImage));
+
   // Get segmentation and image info for each image in the stack
   const { segmentationInfo, imageInfo } =
-    stackData ?? prepareStackDataForWorker(segImageIds, referencedImageIds);
+    stackData ??
+    prepareStackDataForWorker(segImageIds, referencedImageIds, slices);
   segmentationInfo.forEach((frame, i) => {
     frame.scalarData = selection.slice(frame.scalarData, segImageIds[i]);
   });
@@ -396,31 +436,69 @@ async function calculateStackStatistics({
     }
   );
 
-  const spacing = segmentationInfo[0].spacing;
-  const segmentationImageData = segmentationInfo[0];
-  const imageVoxelManager = imageInfo[0].voxelManager;
+  return processStatistics(
+    stats,
+    mode,
+    unit,
+    slices && getStackSphereMean(referencedImageIds, slices)
+  );
+}
 
-  if (mode === 'collective') {
-    return processSegmentationStatistics({
-      stats,
-      unit,
-      spacing,
-      segmentationImageData,
-      imageVoxelManager,
-    });
-  } else {
-    const finalStats = {};
-    Object.entries(stats).forEach(([segmentIndex, stat]) => {
-      finalStats[segmentIndex] = processSegmentationStatistics({
-        stats: stat,
-        unit,
-        spacing,
-        segmentationImageData,
-        imageVoxelManager,
-      });
-    });
-    return finalStats;
-  }
+const loadImage = async (imageId: string): Promise<Types.IImage> =>
+  cache.getImage(imageId) ?? imageLoader.loadAndCacheImage(imageId);
+
+// Positions are rounded in the files. The outermost voxels lie on the sphere.
+const SPHERE_EDGE = 1.001;
+
+/**
+ * The sphere means of a labelmap that is measured image by image. The sphere
+ * has the size of the sphere in a volume. It holds the voxels of every slice of
+ * the series that lie in it, masked or not, each at its real position.
+ */
+function getStackSphereMean(
+  imageIds: string[],
+  slices: MeasuredSlices
+): GetSphereMean {
+  let located: Promise<MeasuredSlices>;
+  return async ({ sliceIndex, pointLPS }) => {
+    // Some loaders know the position of an image only once its file is loaded.
+    located ??= Promise.all(slices.unknown.map(loadImage)).then((images) =>
+      images.length
+        ? measureSlices(slices.imageIds, slices.seriesImageIds)
+        : slices
+    );
+    const { depthOf, sliceOf, slicesNear } = await located;
+    const imageId = imageIds[sliceIndex];
+    const center = sliceOf(imageId);
+    if (!center) return;
+
+    // The depth of a single slice does not matter: it has no neighbours.
+    const spacing = [...center.pixelSpacing, depthOf(imageId) ?? 1];
+    const radius = getSphereRadiusIJK(spacing).map((n, i) => n * spacing[i]);
+    let sum = 0;
+    let count = 0;
+    for (const slice of slicesNear(imageId, radius[2] * SPHERE_EDGE)) {
+      const { origin, row, column, normal, pixelSpacing } = slice;
+      const image = await loadImage(slice.imageId);
+      const pixels = image.getPixelData();
+      const offset = vec3.sub(vec3.create(), pointLPS, origin);
+      const x = vec3.dot(offset, row) / pixelSpacing[0];
+      const y = vec3.dot(offset, column) / pixelSpacing[1];
+      const z = vec3.dot(offset, normal) / radius[2];
+      const [rx, ry] = [0, 1].map((axis) => radius[axis] / pixelSpacing[axis]);
+      const lastRow = Math.min(image.rows - 1, Math.ceil(y + ry));
+      const lastColumn = Math.min(image.columns - 1, Math.ceil(x + rx));
+      for (let j = Math.max(0, Math.floor(y - ry)); j <= lastRow; j++) {
+        for (let i = Math.max(0, Math.floor(x - rx)); i <= lastColumn; i++) {
+          const distance = ((i - x) / rx) ** 2 + ((j - y) / ry) ** 2 + z * z;
+          if (distance > SPHERE_EDGE) continue;
+          sum += pixels[j * image.columns + i];
+          count++;
+        }
+      }
+    }
+    return count ? sum / count : undefined;
+  };
 }
 
 /**
@@ -434,9 +512,12 @@ function getSphereStats(testMax, radiusIJK, segData, imageVoxels, spacing) {
     return;
   }
 
+  // Keep the sphere inside the image: the voxel manager reads a flat index,
+  // so a column or row outside the image reads the neighbouring row or slice.
+  const { dimensions } = imageVoxels;
   const boundsIJK = centerIJK.map((ijk, idx) => [
-    ijk - radiusIJK[idx],
-    ijk + radiusIJK[idx],
+    Math.max(0, ijk - radiusIJK[idx]),
+    Math.min(dimensions[idx] - 1, ijk + radiusIJK[idx]),
   ]);
   const testFunction = (_pointLPS, pointIJK) => {
     const i = (pointIJK[0] - centerIJK[0]) / radiusIJK[0];
@@ -447,7 +528,7 @@ function getSphereStats(testMax, radiusIJK, segData, imageVoxels, spacing) {
   };
   const statsFunction = ({ pointIJK, pointLPS }) => {
     const value = imageVoxels.getAtIJKPoint(pointIJK);
-    if (value === undefined) {
+    if (value === undefined || value === null) {
       return;
     }
     VolumetricCalculator.statsCallback({ value, pointLPS, pointIJK });

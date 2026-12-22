@@ -14,13 +14,25 @@ import {
   getOrCreateLabelmapVolume,
   getOrCreateDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel';
+import { getDynamicLabelmapDimensionGroup } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { getViewportsWithSegmentation } from '../../stateManagement/segmentation/getViewportIdsWithSegmentation';
 import { getCurrentLabelmapImageIdsForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import { getStrategyData } from '../../tools/segmentation/strategies/utils/getStrategyData';
 import type { StrategyData } from '../../tools/segmentation/strategies/utils/getStrategyData';
+import { getIrregularLabelmapFrames } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import {
+  labelmapFrameGroup,
+  labelmapReferenceGroups,
+} from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import type { LabelmapLayer } from '../../types/LabelmapTypes';
 import { workerLabelmaps, isSameImagePlane } from './workerLabelmaps';
+import {
+  getSeriesOfImages,
+  measureSlices,
+  type MeasuredSlices,
+} from './sourceSlices';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -72,23 +84,32 @@ export const getSegmentationDataForWorker = (
   const requested = Array.isArray(segmentIndices)
     ? segmentIndices
     : [segmentIndices ?? getActiveSegmentIndex(segmentationId)];
-  return workerLabelmaps(segmentation, requested, mode, viewport).map(
+  return workerLabelmaps(segmentation, requested, mode, viewport).flatMap(
     (selection) => {
       const { source, indices } = selection;
       const segVolumeId =
         source.volumeId ??
         getOrCreateDynamicLabelmapVolume(segmentation, source)?.volumeId;
-      const stack = segVolumeId ? undefined : selection.stack();
-      const segImageIds = stack?.imageIds ?? source.imageIds;
-      let referencedImageIds =
-        stack?.references.length && stack.references.every(Boolean)
-          ? stack.references
-          : undefined;
       const reference = getLabelmapReferenceVolume(
         viewport,
         segmentation,
         source
       );
+      const stack = segVolumeId
+        ? undefined
+        : selection.stack(
+            referencesOnDisplay(
+              source,
+              viewport,
+              reference as Types.IDynamicImageVolume
+            )
+          );
+      if (stack && !stack.imageIds.length) return [];
+      const segImageIds = stack?.imageIds ?? source.imageIds;
+      let referencedImageIds =
+        stack?.references.length && stack.references.every(Boolean)
+          ? stack.references
+          : undefined;
       const complete =
         !stack?.sparse &&
         (!reference || referencedImageIds?.length === reference.dimensions[2]);
@@ -128,15 +149,143 @@ export const getSegmentationDataForWorker = (
         segImageIds,
         reconstructableVolume,
         indices,
+        reference,
       };
     }
   );
 };
 
+/**
+ * What the statistics of a labelmap measure image by image, or undefined when
+ * they can measure the labelmap as one volume.
+ *
+ * A mask has one image for each source image, and a volume is only a view over
+ * them. The volume is right when its slices are the slices of the series at
+ * even steps. With a missing slice, uneven spacing, or masks for only some
+ * slices, each image is measured where it really lies.
+ *
+ * @param imageIds - the source image of each labelmap image, for a labelmap
+ * without a volume
+ */
+export function getStatisticsImages(
+  { operationData, segVolumeId, segImageIds, reconstructableVolume, reference },
+  imageIds: string[] | undefined,
+  viewport?: Types.IViewport
+):
+  | { segImageIds: string[]; imageIds: string[]; slices: MeasuredSlices }
+  | undefined {
+  const { selection, segmentationId } = operationData;
+  if (segVolumeId) {
+    const phase = getDynamicLabelmapDimensionGroup(
+      cache.getVolume(segVolumeId),
+      viewport
+    );
+    // A pane can show a 4D series as images, without a volume to read.
+    const isImagesOnly =
+      phase &&
+      !reference &&
+      !cache.getVolumeContainingImageId(phase.referencedImageIds[0]);
+    if (!isImagesOnly && !getIrregularLabelmapFrames(selection.source)) return;
+    const stack = selection.stack(
+      isImagesOnly ? new Set(phase.referencedImageIds) : undefined
+    );
+    segImageIds = stack.imageIds;
+    imageIds = reference?.isDynamicVolume?.()
+      ? displayedFrames(viewport, reference, stack.references)
+      : stack.references;
+  }
+  const slices = sourceSlices(segmentationId, imageIds, viewport, reference);
+  // A mask that fills its source volume can use it. Without one, a volume of
+  // the masked slices alone would miss the slices next to them.
+  const isWhole = reference || !slices.hasOtherSlices();
+  if (!segVolumeId && reconstructableVolume && isWhole) return;
+  return { segImageIds, imageIds, slices };
+}
+
+/**
+ * The spacing of a labelmap volume. A volume of a single image takes the pixel
+ * spacing as its depth when the file states none, so its depth is read from
+ * the source image. `hasSize` is false when no depth is known.
+ */
+export function getMeasuredSpacing(
+  { operationData, reference },
+  imageData: { getDimensions(): number[]; getSpacing(): number[] },
+  viewport?: Types.IViewport
+): { spacing: Types.Point3; hasSize: boolean } {
+  const spacing = [...imageData.getSpacing()] as Types.Point3;
+  if (imageData.getDimensions()[2] !== 1) return { spacing, hasSize: true };
+  const volume =
+    operationData.volumeId && cache.getVolume(operationData.volumeId);
+  const imageId: string =
+    operationData.referencedImageIds?.[0] ??
+    volume?.referencedImageIds?.[0] ??
+    cache.getImage(volume?.imageIds?.[0])?.referencedImageId ??
+    volume?.imageIds?.[0];
+  if (!imageId || !metaData.get('imagePlaneModule', imageId))
+    return { spacing, hasSize: true };
+  const { segmentationId } = operationData;
+  const slices = sourceSlices(segmentationId, [imageId], viewport, reference);
+  const depth = slices.depthOf(imageId);
+  if (depth)
+    return {
+      spacing: [spacing[0], spacing[1], depth],
+      hasSize: slices.voxelVolumeOf(imageId) !== undefined,
+    };
+  // An application can give a volume of one slice its own depth.
+  const standIn = utilities.calculateSpacingBetweenImageIds([imageId]);
+  return { spacing, hasSize: !utilities.isEqual(spacing[2], standIn) };
+}
+
+function sourceSlices(
+  segmentationId: string,
+  imageIds: string[],
+  viewport?: Types.IViewport,
+  reference?: Types.IImageVolume
+) {
+  const viewports = viewport
+    ? [viewport]
+    : getViewportsWithSegmentation(segmentationId);
+  return measureSlices(
+    imageIds,
+    getSeriesOfImages(imageIds, reference, viewports)
+  );
+}
+
+/**
+ * The source images of the phase on display that have a mask, or undefined for
+ * a mask that is not 4D. A 4D mask over an uneven series has no volume that
+ * selects the phase, and masks of the other phases never belong to the images
+ * on display. Empty when the phase has no masks.
+ */
+function referencesOnDisplay(
+  layer: LabelmapLayer,
+  viewport?: Types.IViewport,
+  reference?: Types.IDynamicImageVolume
+): Set<string> | undefined {
+  const groups = labelmapReferenceGroups(layer);
+  if (!groups) return;
+  const groupOf = (imageId: string) => labelmapFrameGroup(layer, imageId);
+  const current = (
+    viewport as Types.IViewport & { getCurrentImageId?(): string }
+  )?.getCurrentImageId?.();
+  const group =
+    groupOf(current) ??
+    (reference?.isDynamicVolume?.()
+      ? reference
+          .getDimensionGroupImageIds(
+            utilities.getViewportDimensionGroup(viewport, reference)
+          )
+          .map(groupOf)
+          .find(Boolean)
+      : (utilities.getViewportDimensionGroup(viewport) ??
+        groups.findIndex(Boolean) + 1));
+  return new Set(groups[group - 1]);
+}
+
 /** When only some planes have masks, keep the slice index of each
  * reference within its group. A partial stack does not start at z=0. */
 export function displayedFrames(
-  viewport: Types.IViewport,
+  viewport: Types.IViewport | undefined,
   source: Types.IDynamicImageVolume,
   refs: string[]
 ) {
@@ -204,11 +353,15 @@ export const prepareImageInfo = (imageVoxelManager, imageData) => {
  * @param referencedImageIds - The image of each labelmap image, as
  * `getReferencedImageIdsOfLabelmap` gives them; without it, the
  * `referencedImageId` of each labelmap image
+ * @param slices - The measured source images. They give each labelmap image
+ * the volume of its voxels in mm³, undefined when the size is not known: the
+ * spacing of a single image has no real depth.
  * @returns The segmentation and image info arrays
  */
 export const prepareStackDataForWorker = (
   segImageIds: string[],
-  referencedImageIds?: string[]
+  referencedImageIds?: string[],
+  slices?: MeasuredSlices
 ) => {
   const segmentationInfo = [];
   const imageInfo = [];
@@ -219,6 +372,8 @@ export const prepareStackDataForWorker = (
 
     const { origin, direction, spacing, dimensions } =
       utilities.getImageDataMetadata(segImage);
+    const refImageId =
+      referencedImageIds?.[index] ?? segImage.referencedImageId;
 
     segmentationInfo.push({
       scalarData: segPixelData,
@@ -226,11 +381,10 @@ export const prepareStackDataForWorker = (
       spacing,
       origin,
       direction,
+      voxelVolume: slices?.voxelVolumeOf(refImageId),
     });
 
     // Add image info if referenced image exists
-    const refImageId =
-      referencedImageIds?.[index] ?? segImage.referencedImageId;
     if (refImageId) {
       const refImage = cache.getImage(refImageId);
 

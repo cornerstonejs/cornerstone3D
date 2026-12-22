@@ -10,7 +10,10 @@ import {
   getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
-import { forEachLabelmapImageReference } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import {
+  forEachLabelmapImageReference,
+  getIrregularLabelmapFrames,
+} from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 
 type Layer = { source: LabelmapLayer; labels: Map<number, number> };
 type Pixels = ArrayLike<number>;
@@ -70,11 +73,13 @@ function selection(group: Layer[], viewport?: Types.IViewport) {
   // references, irrespective of layer order and the order of the slices.
   type Frame = { imageId: string; layer: Layer };
   const frames = new Map<string, Frame[]>();
-  function stack() {
+  function stack(only?: Set<string>) {
     const byReference = new Map<string, Frame[]>();
     const coverage = group.map((layer) => {
       const refs = new Set<string>();
-      forEachLabelmapImageReference(layer.source, (referenceId, imageId) => {
+      const images = getIrregularLabelmapFrames(layer.source) ?? layer.source;
+      forEachLabelmapImageReference(images, (referenceId, imageId) => {
+        if (only && !only.has(referenceId)) return;
         const entries = byReference.get(referenceId) ?? [];
         entries.push({ imageId, layer });
         byReference.set(referenceId, entries);
@@ -109,10 +114,11 @@ function selection(group: Layer[], viewport?: Types.IViewport) {
         const volume = getOrCreateLabelmapVolume(layer.source);
         if (!volume || !aligned(volume, geometry))
           throw new Error('Selected labelmaps do not share a grid');
-        const manager = isDynamicLabelmapVolume(volume)
-          ? getDynamicLabelmapDimensionGroup(volume, viewport)?.voxelManager
-          : volume.voxelManager;
-        add(output, layer, manager?.getCompleteScalarDataArray());
+        const phase = getDynamicLabelmapDimensionGroup(volume, viewport);
+        // This layer has no voxels at the phase on display.
+        if (!phase && isDynamicLabelmapVolume(volume)) continue;
+        const manager = phase?.voxelManager ?? volume.voxelManager;
+        add(output, layer, manager.getCompleteScalarDataArray());
       }
       return output;
     },
