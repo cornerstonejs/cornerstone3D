@@ -176,7 +176,9 @@ function getOrCreateDynamicLabelmapVolume(
   }
 
   layer.geometryVolumeId ??= layer.volumeId ? undefined : volumeId;
+  // The phase of a mask made from contours says nothing about their edits.
   if (
+    segmentation.sourceRepresentation !== 'Contour' &&
     layer.labelmapId === ensureLabelmapState(segmentation)?.primaryLabelmapId
   ) {
     setDynamicLabelmapVolumeId(segmentation.segmentationId, volumeId);

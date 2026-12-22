@@ -15,7 +15,9 @@ import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 
 /**
- * Retrieves the unique segment indices from a given segmentation.
+ * Retrieves the unique segment indices from a given segmentation. They come
+ * from its source representation. A labelmap or surface that was converted from
+ * contours can be older than the contours, so it is not asked.
  *
  * For a labelmap these are the segments that have at least one voxel: the
  * label values of the voxels of every labelmap layer, each mapped to its
@@ -35,11 +37,20 @@ function getUniqueSegmentIndices(
   viewport?: Types.IViewport
 ) {
   const segmentation = getSegmentation(segmentationId);
-  if (segmentation?.representationData.Labelmap) {
+  const { Labelmap, Contour, Surface } = segmentation?.representationData ?? {};
+  const source = segmentation?.sourceRepresentation;
+  const fromSurface =
+    !!Surface && source === SegmentationRepresentations.Surface;
+
+  if (Contour && source === SegmentationRepresentations.Contour) {
+    return handleContourSegmentation(segmentation);
+  }
+
+  if (Labelmap && !fromSurface) {
     return handleLabelmapSegmentation(segmentation, viewport);
   }
 
-  if (segmentation?.representationData.Contour) {
+  if (Contour && !fromSurface) {
     return handleContourSegmentation(segmentation);
   }
 

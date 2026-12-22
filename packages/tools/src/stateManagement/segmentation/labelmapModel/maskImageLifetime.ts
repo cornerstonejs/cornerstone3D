@@ -61,8 +61,25 @@ export function retainMaskImages(): () => void {
   return cache.addImageRetainer(() => masks().flatMap(maskImageIds));
 }
 
-// The volumes of removed segmentations that a viewport may still draw.
+// The volumes of removed segmentations that a viewport may still draw, and the
+// images of masks that nobody can ask for again.
 const retiredVolumeIds = new Set<string>();
+const retiredImageIds = new Set<string>();
+
+/**
+ * Removes a mask that the library made of another representation: its volumes
+ * once no viewport draws them, and then its images. The application never had
+ * them, so they do not wait for the cache to need the space.
+ */
+export function retireMaskVolumes(
+  volumeIds: string[],
+  imageIds: string[]
+): void {
+  cache.releaseImages(imageIds);
+  volumeIds.forEach((id) => retiredVolumeIds.add(id));
+  imageIds.forEach((id) => retiredImageIds.add(id));
+  removeRetiredMaskVolumes();
+}
 
 /**
  * Removes the volumes that the library made for segmentations that are gone.
@@ -70,7 +87,7 @@ const retiredVolumeIds = new Set<string>();
  * lose the volume before, so it calls this again after that.
  */
 export function removeRetiredMaskVolumes(): void {
-  if (!retiredVolumeIds.size) {
+  if (!retiredVolumeIds.size && !retiredImageIds.size) {
     return;
   }
 
@@ -90,6 +107,24 @@ export function removeRetiredMaskVolumes(): void {
       cache.removeVolumeLoadObject(volumeId);
     }
   }
+
+  // A viewport that still draws one of the volumes reads the images.
+  if (retiredVolumeIds.size || !retiredImageIds.size) {
+    return;
+  }
+
+  const held = new Set(masks().flatMap(maskImageIds));
+
+  for (const imageId of retiredImageIds) {
+    if (!held.has(imageId) && cache.getImageLoadObject(imageId)) {
+      try {
+        cache.removeImageLoadObject(imageId);
+      } catch {
+        // A volume of the application has it. The image goes after that volume.
+      }
+    }
+  }
+  retiredImageIds.clear();
 }
 
 onDetach(({ target, value }, remember) => {

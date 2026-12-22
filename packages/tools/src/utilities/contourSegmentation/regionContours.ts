@@ -1,11 +1,17 @@
 import { metaData, type Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
-import type { Grid } from '../Labelmap/referenceGrid';
+
+/** The voxels of an image, or of the slices of a volume. */
+export type VoxelGrid = Pick<
+  Types.IImageVolume,
+  'dimensions' | 'direction' | 'origin' | 'spacing'
+>;
 
 type Outline = {
   polyline: Types.Point3[];
   isClosed?: boolean;
   referencedImageId?: string;
+  dimensionGroupNumber?: number;
 };
 
 // 5.x wrote two decimals, which moves a point by up to 0.0087 mm.
@@ -20,18 +26,32 @@ const ROUNDING_MM = 0.01;
  * filled every piece on import. Those pieces still count as regions, or the
  * segment would lose voxels.
  *
+ * The display and every conversion share this answer, so the fill on the screen
+ * and the mask agree.
+ *
  * @param contours - All contours of the segment. A piece is recognized by the
- * pieces that it joins, so do not split them by slice before.
+ * pieces that it joins, so do not split them by slice before. Pieces of
+ * different phases of a 4D series do not join.
  * @param grids - The voxel grids that the contours can come from, besides the
  * images that they name.
  */
 export function regionContours<T extends Outline>(
   contours: T[],
-  grids: Grid[] = []
+  grids: VoxelGrid[] = []
 ): T[] {
   const open = contours.filter((contour) => contour.isClosed === false);
   if (!open.length) return contours;
-  const pieces = borderPieces(open, [...imageGrids(open), ...grids]);
+  const voxels = [...imageGrids(open), ...grids];
+  const phases = new Set(open.map((c) => c.dimensionGroupNumber));
+  // A contour without a phase belongs to every phase.
+  if (phases.size > 1) phases.delete(undefined);
+  const pieces = new Set<T>();
+  for (const phase of phases) {
+    const ofPhase = open.filter(
+      ({ dimensionGroupNumber: own }) => own === undefined || own === phase
+    );
+    for (const piece of borderPieces(ofPhase, voxels)) pieces.add(piece);
+  }
   return contours.filter((c) => c.isClosed !== false || pieces.has(c));
 }
 
@@ -49,7 +69,10 @@ type Piece<T> = {
  * pieces join end to start, and lead from the first or last row of the image
  * to the first or last row. A line that somebody drew does not.
  */
-function borderPieces<T extends Outline>(open: T[], grids: Grid[]): Set<T> {
+function borderPieces<T extends Outline>(
+  open: T[],
+  grids: VoxelGrid[]
+): Set<T> {
   const pieces = open
     .map((contour) => tracedPiece(contour, grids))
     .filter(Boolean);
@@ -89,7 +112,7 @@ function follow<T>(
 
 function tracedPiece<T extends Outline>(
   contour: T,
-  grids: Grid[]
+  grids: VoxelGrid[]
 ): Piece<T> | undefined {
   const { polyline } = contour;
   if (!(polyline?.length > 1)) return;
@@ -113,7 +136,7 @@ function tracedPiece<T extends Outline>(
  * uneven series at even distances, away from their images. */
 function tracedRows(
   polyline: Types.Point3[],
-  { dimensions, origin, direction, spacing }: Grid
+  { dimensions, origin, direction, spacing }: VoxelGrid
 ): [number, number] | undefined {
   let first: number;
   let previous: number[];
@@ -145,28 +168,29 @@ function tracedRows(
   return [first, previous[1]];
 }
 
-function imageGrids(contours: Outline[]): Grid[] {
+function imageGrids(contours: Outline[]): VoxelGrid[] {
   const imageIds = new Set(contours.map((c) => c.referencedImageId));
-  return [...imageIds].flatMap((imageId): Grid[] => {
-    const plane: Types.ImagePlaneModule | undefined =
-      imageId && metaData.get('imagePlaneModule', imageId);
-    if (!plane?.imagePositionPatient || !plane.rowCosines) return [];
-    const { rowCosines, columnCosines, columns, rows, pixelSpacing } = plane;
-    return [
-      {
-        dimensions: [columns, rows, 1],
-        origin: plane.imagePositionPatient,
-        direction: [
-          ...rowCosines,
-          ...columnCosines,
-          ...vec3.cross(vec3.create(), rowCosines, columnCosines),
-        ] as Types.Mat3,
-        spacing: [
-          plane.columnPixelSpacing ?? pixelSpacing?.[1] ?? 1,
-          plane.rowPixelSpacing ?? pixelSpacing?.[0] ?? 1,
-          1,
-        ],
-      },
-    ];
-  });
+  return [...imageIds].map(imageGrid).filter(Boolean);
+}
+
+/** The voxels of an image, from its metadata. */
+export function imageGrid(imageId?: string): VoxelGrid | undefined {
+  const plane: Types.ImagePlaneModule | undefined =
+    imageId && metaData.get('imagePlaneModule', imageId);
+  if (!plane?.imagePositionPatient || !plane.rowCosines) return;
+  const { rowCosines, columnCosines, columns, rows, pixelSpacing } = plane;
+  return {
+    dimensions: [columns, rows, 1],
+    origin: plane.imagePositionPatient,
+    direction: [
+      ...rowCosines,
+      ...columnCosines,
+      ...vec3.cross(vec3.create(), rowCosines, columnCosines),
+    ] as Types.Mat3,
+    spacing: [
+      plane.columnPixelSpacing ?? pixelSpacing?.[1] ?? 1,
+      plane.rowPixelSpacing ?? pixelSpacing?.[0] ?? 1,
+      1,
+    ],
+  };
 }

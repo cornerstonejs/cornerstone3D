@@ -15,7 +15,8 @@ import { notifyDimensionGroupChanged } from '../../stateManagement/segmentation/
  * labelmap over the images of the dynamic volume keeps its voxels, but its
  * statistics now use the new dimension group. Both get SEGMENTATION_DATA_MODIFIED
  * with the new `dimensionGroupNumber`; the 3D labelmap also gets
- * `voxelsUnchanged`.
+ * `voxelsUnchanged`. A 4D labelmap that was made from contours moves too, but
+ * the contours are the data, and nothing happened to them.
  */
 const dynamicVolumeDimensionGroupChangedListener = function (
   evt: CustomEvent
@@ -38,8 +39,8 @@ const dynamicVolumeDimensionGroupChangedListener = function (
         labelmapVolumeId && cache.getVolume(labelmapVolumeId);
 
       if (isDynamicLabelmapVolume(labelmapVolume)) {
-        changed =
-          syncDynamicLabelmapVolume(labelmapVolume, imageVolume) || changed;
+        const moved = syncDynamicLabelmapVolume(labelmapVolume, imageVolume);
+        changed ||= moved && segmentation.sourceRepresentation !== 'Contour';
         return;
       }
 

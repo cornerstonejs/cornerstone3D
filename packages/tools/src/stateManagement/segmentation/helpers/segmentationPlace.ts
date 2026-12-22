@@ -2,13 +2,30 @@ import { cache } from '@cornerstonejs/core';
 import type { ScopePlace } from '../../../display/types';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 
-/** Patient coordinates, image and phase of the original data, shared by scope and projection. */
+/** Patient coordinates, image and phase of the data, from the labelmap if there
+ * is one. */
 export function segmentationPlace(segmentation: Segmentation): ScopePlace {
-  const {
-    Labelmap: map,
-    Contour: contour,
-    Surface: surface,
-  } = segmentation.representationData;
+  return placeOf(segmentation, segmentation.representationData.Labelmap);
+}
+
+/** The same for the original data. A labelmap that was made from contours holds
+ * the phases that were shown so far. It does not tell where the contours belong. */
+export function sourcePlace(segmentation: Segmentation): ScopePlace {
+  const { sourceRepresentation, representationData } = segmentation;
+  return placeOf(
+    segmentation,
+    !sourceRepresentation || sourceRepresentation === 'Labelmap'
+      ? representationData.Labelmap
+      : undefined
+  );
+}
+
+function placeOf(
+  segmentation: Segmentation,
+  map: Segmentation['representationData']['Labelmap']
+): ScopePlace {
+  const { Contour: contour, Surface: surface } =
+    segmentation.representationData;
   const layer =
     map?.labelmaps?.[map.primaryLabelmapId] ??
     Object.values(map?.labelmaps ?? {})[0];

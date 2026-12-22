@@ -3,6 +3,7 @@ import {
   imageLoader,
   volumeLoader,
   utilities as coreUtils,
+  type Types,
 } from '@cornerstonejs/core';
 import {
   segmentation,
@@ -15,31 +16,40 @@ import { convertContourToLabelmap } from './convertContourToLabelmap';
 import { convertSurfaceToLabelmap } from './convertSurfaceToLabelmap';
 import {
   frameGrids,
+  gridOf,
   referenceGrid,
   type Destination,
   type FrameGrid,
+  type Grid,
 } from './referenceGrid';
 
 export type RawLabelmapData =
   | ToolsTypes.LabelmapSegmentationDataVolume
   | ToolsTypes.LabelmapSegmentationDataStack;
 
-/** Rasterize the source into its reference grid. Publish a derived mask only
- * after a successful conversion while the source is still current. */
+type Pixels = Uint8Array | Uint16Array;
+
+/**
+ * Rasterize the source into its reference grid. Publish a derived mask only
+ * after a successful conversion while the source is still current.
+ *
+ * A mask of a 4D series holds one phase, with the contours of that phase: the
+ * phase of the reference, or `dimensionGroupNumber`.
+ */
 export async function computeLabelmapData(
   segmentationId: string,
   options: PolySegConversionOptions = {}
 ): Promise<RawLabelmapData | undefined> {
   const record = segmentation.state.getSegmentation(segmentationId);
   if (!record) throw new Error('Unknown segmentation: ' + segmentationId);
+  const { Contour, Surface } = record.representationData;
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
     : utilities.segmentation.getUniqueSegmentIndices(
         segmentationId,
         options.viewport
       );
-  const { Contour, Surface } = record.representationData;
-  const { viewport } = options;
+  const { viewport, dimensionGroupNumber } = options;
   const isCurrent =
     options.isCurrent ??
     utilities.captureRevision({ segmentationId }, viewport);
@@ -48,13 +58,19 @@ export async function computeLabelmapData(
   const wide = labelArray(segmentIndices) === Uint16Array;
   const targetBuffer = { type: 'Uint16Array' as const };
 
-  function rasterize(destination: Destination) {
+  function rasterize(destination: Destination, imageIds?: string[]) {
     if (
       Contour &&
       (!record.sourceRepresentation ||
         record.sourceRepresentation === 'Contour')
     ) {
-      return convertContourToLabelmap(Contour, segmentIndices, destination);
+      return convertContourToLabelmap(Contour, segmentIndices, destination, {
+        imageIds,
+        viewport,
+        dimensionGroupNumber,
+        source: record.source,
+        isCurrent,
+      });
     }
     if (Surface)
       return convertSurfaceToLabelmap(Surface, segmentIndices, destination);
@@ -80,9 +96,9 @@ export async function computeLabelmapData(
     ) {
       throw new Error('The reference volume is on a different dimension group');
     }
-    const { dimensions, origin, direction, spacing } = grid;
-    const pixels = await rasterize({ dimensions, origin, direction, spacing });
+    const pixels: Pixels = await rasterize(gridOf(grid), phaseImageIds(grid));
     if (
+      !pixels ||
       !isCurrent() ||
       phase !== coreUtils.getViewportDimensionGroup(viewport, source) ||
       cache.getVolume(volumeId) !== source ||
@@ -94,17 +110,31 @@ export async function computeLabelmapData(
       viewport,
       ...(wide && { targetBuffer }),
     });
-    mask.voxelManager.setCompleteScalarDataArray(pixels);
-    mask.modified();
+    try {
+      mask.voxelManager.setCompleteScalarDataArray(pixels);
+      mask.modified();
+    } catch (error) {
+      cache.removeVolumeLoadObject(mask.volumeId);
+      throw error;
+    }
     return { volumeId: mask.volumeId };
   }
 
-  const { imageIds } = reference;
-  const { frames, current } = frameGrids(imageIds);
-  const result: Map<string, FrameGrid> = await rasterize({
-    segmentationsInfo: frames,
-  });
-  if (!isCurrent() || !current()) return;
+  const { imageIds, grid } = reference;
+  let pixelsOf: (index: number) => Pixels | undefined;
+  if (grid) {
+    const pixels: Pixels = await rasterize(grid, imageIds);
+    if (!pixels || !isCurrent()) return;
+    pixelsOf = slicesOf(pixels, grid);
+  } else {
+    const { frames, current } = frameGrids(imageIds);
+    const result: Map<string, FrameGrid> = await rasterize(
+      { segmentationsInfo: frames },
+      imageIds
+    );
+    if (!result || !isCurrent() || !current()) return;
+    pixelsOf = (index) => result.get(imageIds[index])?.scalarData;
+  }
   const images = wide
     ? imageLoader.createAndCacheDerivedImages(imageIds, {
         targetBuffer,
@@ -112,15 +142,31 @@ export async function computeLabelmapData(
           imageLoader.getDefaultLabelmapVoxelRepresentation(),
       })
     : imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
-  images.forEach((image, i) => {
-    const pixels = result.get(imageIds[i])?.scalarData;
-    if (!pixels) return;
-    // A labelmap can be RLE-backed. Writing its expanded array is insufficient.
-    image.voxelManager.setFromScalarData(pixels);
-    image.imageFrame?.pixelData?.set(pixels);
-  });
+  try {
+    images.forEach((image, i) => {
+      const pixels = pixelsOf(i);
+      if (!pixels) return;
+      // A labelmap can be RLE-backed. Writing its expanded array is insufficient.
+      image.voxelManager.setFromScalarData(pixels);
+      image.imageFrame?.pixelData?.set(pixels);
+    });
+  } catch (error) {
+    for (const { imageId } of images)
+      cache.removeImageLoadObject(imageId, { force: true });
+    throw error;
+  }
   return {
     imageIds: images.map((image) => image.imageId),
     referencedImageIds: imageIds,
   };
+}
+
+/** The images of the phase that a volume shows, or of a 3D volume. */
+const phaseImageIds = (
+  volume: Types.IImageVolume & { getCurrentDimensionGroupImageIds?(): string[] }
+) => volume.getCurrentDimensionGroupImageIds?.() ?? volume.imageIds;
+
+function slicesOf(pixels: Pixels, { dimensions: [width, height] }: Grid) {
+  const size = width * height;
+  return (index: number) => pixels.subarray(index * size, (index + 1) * size);
 }

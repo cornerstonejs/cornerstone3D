@@ -8,8 +8,10 @@ import {
 } from '@cornerstonejs/core';
 import type { Types as ToolsTypes } from '@cornerstonejs/tools';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import { regionContours } from '../utilities/regionContours';
+import { contourPhase } from '@cornerstonejs/tools/utilities/contourSegmentation/contourPhases';
+import { regionContours } from '@cornerstonejs/tools/utilities/contourSegmentation/regionContours';
 import { runPolySegTask } from '../utilities/runPolySegTask';
+import { inPhase, selectPhase } from '../utilities/selectPhase';
 
 const { WorkerTypes } = cornerstoneTools.Enums;
 const { getAnnotation } = cornerstoneTools.annotation.state;
@@ -34,25 +36,29 @@ const triggerWorkerProgress = (eventTarget, progress, id, error?: string) => {
  *
  * @param contourRepresentationData - The contour segmentation data.
  * @param segmentIndex - The index of the segment to convert.
- * @param options - Check for a changed input before dispatching queued work.
+ * @param options.isCurrent - Check for a changed input before dispatching
+ * queued work.
+ * @param options.dimensionGroupNumber - The phase of a 4D series whose contours
+ * to convert. Needed when the contours belong to several phases.
  * @returns Surface geometry or undefined for empty or superseded input.
  */
 export async function convertContourToSurface(
   contourRepresentationData: ToolsTypes.ContourSegmentationData,
   segmentIndex: number,
-  options: { isCurrent?: () => boolean } = {}
+  options: { isCurrent?: () => boolean; dimensionGroupNumber?: number } = {}
 ): Promise<Types.SurfaceData | undefined> {
   if (options.isCurrent && !options.isCurrent()) return;
   // Unguarded, standalone calls take their coordinate snapshot now. A plan
   // with a revision guard can defer allocation until its worker becomes free.
   const snapshot = options.isCurrent
     ? undefined
-    : packContours(contourRepresentationData, segmentIndex);
+    : packContours(contourRepresentationData, segmentIndex, options);
   if (!snapshot && !options.isCurrent) return;
   const results = await runPolySegTask(async () => {
     if (options.isCurrent && !options.isCurrent()) return;
     const request =
-      snapshot ?? packContours(contourRepresentationData, segmentIndex);
+      snapshot ??
+      packContours(contourRepresentationData, segmentIndex, options);
     if (!request) return;
     const { polylines, numPointsArray } = request;
     triggerWorkerProgress(eventTarget, 0, segmentIndex);
@@ -84,7 +90,8 @@ export async function convertContourToSurface(
 
 function packContours(
   contourRepresentationData: ToolsTypes.ContourSegmentationData,
-  segmentIndex: number
+  segmentIndex: number,
+  { dimensionGroupNumber }: { dimensionGroupNumber?: number }
 ) {
   const { annotationUIDsMap } = contourRepresentationData;
 
@@ -104,15 +111,20 @@ function packContours(
 
     if (contour) {
       contours.push({
+        annotationUID,
         polyline: contour.polyline,
         holes: contour.holes ?? [],
         isClosed: contour.closed,
         referencedImageId: annotation.metadata?.referencedImageId,
+        dimensionGroupNumber: contourPhase(annotation.metadata),
       });
     }
   }
 
-  for (const { polyline, holes } of regionContours(contours)) {
+  const phase = selectPhase(contours, { dimensionGroupNumber });
+  for (const { polyline, holes } of regionContours(contours).filter(
+    inPhase(phase)
+  )) {
     if (polyline.length < 3) continue;
     for (const ring of [polyline, ...holes.map((hole) => hole.polyline)]) {
       rings.push(ring);

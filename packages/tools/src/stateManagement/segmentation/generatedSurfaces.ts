@@ -12,6 +12,8 @@ import { scopeContext } from '../../display/scope';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type { SurfaceSegmentationData } from '../../types/SurfaceTypes';
 import { isCurrent, onDetach, segmentationEntry, type Entry } from '../records';
+import { shownContours } from './contourSource';
+import { invalidateGeneratedLabelmaps } from './generatedLabelmaps';
 import {
   getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapVolume,
@@ -83,9 +85,14 @@ function inputsFor(
   ];
   // Contour edits retire the slot through SEGMENTATION_DATA_MODIFIED.
   // A cached rasterization is never evidence about the source boundaries.
+  // Contours of a 4D series give one surface for each phase.
   if (mask.sourceRepresentation === 'Contour') {
-    inputs.push(identity(mask.representationData.Contour));
-    return { inputs, group: undefined };
+    const { phase, contours } = shownContours(
+      segmentationEntry(mask.segmentationId),
+      viewport
+    );
+    inputs.push(identity(mask.representationData.Contour), contours);
+    return { inputs, group: phase };
   }
   inputs.push(map.primaryLabelmapId);
   let group: number | undefined;
@@ -147,7 +154,9 @@ function dispose(geometries: Map<string, symbol>, keep?: Surface) {
   }
 }
 
+/** Retires what was converted from the source: its surfaces, and its labelmap. */
 export function invalidateGeneratedSurfaces(owner: Entry, group?: number) {
+  invalidateGeneratedLabelmaps(owner);
   const slots = conversions.get(owner);
   if (!slots) return;
   const representations = (owner.data() as Segmentation).representationData;
@@ -332,9 +341,13 @@ export async function generatedSurfaceFor(
 
   async function convert() {
     try {
+      const { sourceRepresentation, source } = owner.data() as Segmentation;
       const data = await converter.computeSurfaceData(id, {
         viewport,
         isCurrent: current,
+        ...(sourceRepresentation === 'Contour' && {
+          dimensionGroupNumber: group ?? source?.dimensionGroupNumber,
+        }),
       });
       const geometries = new Map(
         Array.from(

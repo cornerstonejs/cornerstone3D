@@ -60,8 +60,9 @@ function releaseInstance(): void {
  * worker manager gives a task to an instance by the number of tasks that it
  * holds, not by how long they take; with one task per instance, no task
  * waits behind a long conversion that another instance could have run. An
- * urgent task (the cut of surfaces by the slices of a viewport) goes before
- * the waiting tasks that are not (the conversions of contours to surfaces).
+ * urgent task (the cut of surfaces by the slices of a viewport, or the fill of
+ * contours into a labelmap) goes before the waiting tasks that are not (the
+ * conversions of contours to surfaces).
  *
  * @param send - Sends the task, `workerManager.executeTask('polySeg', ...)`.
  * @param urgent - Whether the task goes before the tasks that are not urgent.

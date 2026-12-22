@@ -1,6 +1,7 @@
 import { cache, metaData, type Types } from '@cornerstonejs/core';
 import { SegmentationRepresentations } from '../../../enums';
 import { getSegmentation } from '../getSegmentation';
+import { lacksShownPhase } from '../generatedLabelmaps';
 import { getLabelmaps } from '../labelmapModel';
 import { cutsLabelmapOfOtherImages } from './labelmapImageMapperSupport';
 import { drawsFromVolume } from '../../../internal/viewportDrawing';
@@ -172,6 +173,9 @@ function stackViewportReferencesImages(
  *   draws its source from its images takes the stack rule: how it draws
  *   decides how it can mount the labelmap.
  *
+ * - Contours of a 4D series shown as a labelmap: a viewport on a phase whose mask
+ *   does not exist yet is compatible, or nothing would ever make it.
+ *
  * Returns `true` whenever compatibility cannot be determined (unknown
  * segmentation, no source images or frame of reference derivable yet, viewport
  * not fully set up) so callers never wrongly suppress a representation that may
@@ -192,7 +196,7 @@ export function isSegmentationOverlayCompatible(
 
   const segmentation = getSegmentation(segmentationId);
 
-  if (!segmentation) {
+  if (!segmentation || lacksShownPhase(segmentation, viewport)) {
     return true;
   }
 

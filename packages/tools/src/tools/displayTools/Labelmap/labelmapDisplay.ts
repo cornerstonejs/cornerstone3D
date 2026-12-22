@@ -1,4 +1,3 @@
-import { convertOnce } from '../../../display/conversion';
 import type { Types } from '@cornerstonejs/core';
 import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 
@@ -7,8 +6,14 @@ import type { LabelmapRepresentation } from '../../../types/SegmentationStateTyp
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
 import { getLabelmapActorEntries } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
-import { getPolySeg } from '../../../config';
-import { computeAndAddRepresentation } from '../../../utilities/segmentation/computeAndAddRepresentation';
+import {
+  generatedLabelmapFor,
+  usesGeneratedLabelmap,
+} from '../../../stateManagement/segmentation/generatedLabelmaps';
+import { triggerSegmentationRender } from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
+import { removeRetiredMaskVolumes } from '../../../stateManagement/segmentation/labelmapModel/maskImageLifetime';
+import onLabelmapSegmentationDataModified from '../../../eventListeners/segmentation/labelmap/onLabelmapSegmentationDataModified';
+import type { SegmentationDataModifiedEventType } from '../../../types/EventTypes';
 import { defaultSegmentationStateManager } from '../../../stateManagement/segmentation/SegmentationStateManager';
 import {
   removeLabelmapRepresentationFromViewport,
@@ -60,11 +65,12 @@ function removeRepresentation(
  * @param enabledElement - The cornerstone enabled element
  * @param segmentationId - The id of the segmentation to be rendered.
  * @param configuration - The configuration object for the labelmap.
+ * @returns 'pending' when a conversion runs, which renders the viewport again.
  */
 async function render(
   viewport: Types.IViewport,
   representation: LabelmapRepresentation
-): Promise<void> {
+): Promise<void | 'pending'> {
   const { segmentationId } = representation;
 
   const segmentation = getSegmentation(segmentationId);
@@ -81,31 +87,23 @@ async function render(
     segmentation.representationData[SegmentationRepresentations.Labelmap];
 
   let labelmapActorEntries = getLabelmapActorEntries(viewport, segmentationId);
+  let pending: 'pending' | undefined;
 
-  if (!labelmapData) {
-    const type = SegmentationRepresentations.Labelmap;
-    const polySeg = getPolySeg();
-    if (!polySeg?.canComputeRequestedRepresentation(segmentationId, type))
-      return;
-    labelmapData = await convertOnce(segmentationId, type, (current) =>
-      computeAndAddRepresentation(
-        segmentationId,
-        type,
-        () =>
-          polySeg.computeLabelmapData(segmentationId, {
-            viewport,
-            isCurrent: current,
-          }),
-        undefined,
-        current
-      )
-    );
-    if (!labelmapData || viewport.isDestroyed) return;
-    defaultSegmentationStateManager.updateLabelmapSegmentationImageReferences(
+  if (usesGeneratedLabelmap(segmentation)) {
+    const result = generatedLabelmapFor(
+      segmentationId,
       viewport,
-      segmentationId
+      (viewports, replaced) =>
+        onLabelmapGenerated(segmentationId, viewports, replaced)
     );
+    pending = result.pending ? 'pending' : undefined;
+    labelmapData = result.data;
+    if (!labelmapData && labelmapActorEntries?.length) {
+      // The actors show another phase.
+      removeRepresentation(viewport, segmentationId, true);
+    }
   }
+  if (!labelmapData) return pending;
 
   const renderPlan = resolveLabelmapRenderPlan({
     viewport,
@@ -126,14 +124,38 @@ async function render(
     labelMapData: labelmapData,
   });
 
+  // The volume of a labelmap that this one replaced has no actor now.
+  removeRetiredMaskVolumes();
+
   if (!labelmapActorEntries?.length) {
-    return;
+    return pending;
   }
 
   for (const labelmapActorEntry of labelmapActorEntries) {
     // call the function to set the color and opacity
     setLabelmapColorAndOpacity(viewport, labelmapActorEntry, representation);
   }
+  return pending;
+}
+
+function onLabelmapGenerated(
+  segmentationId: string,
+  viewports: Types.IViewport[],
+  replaced: boolean
+): void {
+  for (const viewport of viewports)
+    defaultSegmentationStateManager.updateLabelmapSegmentationImageReferences(
+      viewport,
+      segmentationId
+    );
+  if (replaced) {
+    // The actors are there already. Refresh them as after a brush stroke, but
+    // tell no application of an edit.
+    onLabelmapSegmentationDataModified({
+      detail: { segmentationId },
+    } as SegmentationDataModifiedEventType);
+  }
+  viewports.forEach(triggerSegmentationRender);
 }
 
 /**

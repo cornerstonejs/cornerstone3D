@@ -11,7 +11,7 @@ export const framesByVolume = new WeakMap<Types.IImageVolume, string[][]>();
 
 /** A mask can contain only groups 10 and 20 of a series. Find the source
  * before numbering them. A partial registration must not renumber them 1, 2. */
-function seriesFor(layer: LabelmapLayer, first: string) {
+export function seriesFor(layer: LabelmapLayer, first: string) {
   const volume =
     layer.referencedVolumeId && cache.getVolume(layer.referencedVolumeId);
   let ids = volume?.imageIds;

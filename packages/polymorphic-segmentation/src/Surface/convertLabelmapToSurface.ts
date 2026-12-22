@@ -71,23 +71,35 @@ const reportFailure = (segmentIndex: number, error: string) => {
   triggerWorkerProgress(100, segmentIndex, error);
 };
 
-async function getLabelmapVolume(
+/** Reads a layer as a volume. A stack without one gets a helper volume, which
+ * takes over its images, so it leaves the cache on every way out. */
+async function withLabelmapVolume(
   layer: ToolsTypes.LabelmapSegmentationData & { geometryVolumeId?: string },
-  viewport?: Types.IViewport
-): Promise<Types.IImageVolume> {
+  viewport: Types.IViewport | undefined,
+  use: (volume: Types.IImageVolume) => Promise<void>
+): Promise<void> {
   let volume = layer.volumeId
     ? cache.getVolume(layer.volumeId)
     : layer.geometryVolumeId && cache.getVolume(layer.geometryVolumeId);
+  let helper: Types.IImageVolume;
   if (!volume && layer.imageIds?.length) {
     const { volumeId } = await computeVolumeLabelmapFromStack({
       imageIds: layer.imageIds,
     });
-    volume = cache.getVolume(volumeId);
+    volume = helper = cache.getVolume(volumeId);
   }
   if (!volume) throw new Error('The labelmap data is no longer loaded');
-  return viewport && volume.isDynamicVolume?.()
-    ? utilities.getViewportVolume(viewport, volume)
-    : volume;
+  try {
+    await use(
+      viewport && volume.isDynamicVolume?.()
+        ? utilities.getViewportVolume(viewport, volume)
+        : volume
+    );
+  } finally {
+    // The cache can have dropped it meanwhile, and the ID can name another.
+    if (helper && cache.getVolume(helper.volumeId) === helper)
+      cache.removeVolumeLoadObject(helper.volumeId);
+  }
 }
 
 /**
@@ -269,8 +281,9 @@ export async function convertLabelmapToSurfaces(
       (!id || id === data.primaryLabelmapId ? data : undefined);
     try {
       if (!layer) throw new Error('Missing labelmap layer ' + id);
-      const volume = await getLabelmapVolume(layer, viewport);
-      await convertLayer(volume, segments, surfaces);
+      await withLabelmapVolume(layer, viewport, (volume) =>
+        convertLayer(volume, segments, surfaces)
+      );
     } catch (error) {
       for (const { index, segmentIndex } of segments) {
         if (!surfaces[index]) reportFailure(segmentIndex, String(error));

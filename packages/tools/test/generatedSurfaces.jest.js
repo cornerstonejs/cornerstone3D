@@ -4,6 +4,7 @@ import {
   observe,
   unobserve,
 } from '../src/display/mounted';
+import { annotation } from '../src';
 import { getConfig, setConfig } from '../src/config';
 import {
   generatedSurfaceFor,
@@ -235,4 +236,80 @@ test('invalidates a finished conversion on source replacement without changing s
   expect(cache.getGeometry('supplied')).toBe(original);
   expect(cache.getVolume('mask')).toBe(pixels);
   expect(cache.getVolume('second')).toBe(replacement);
+});
+
+describe('contours of a 4D series', () => {
+  const contour = (dimensionGroupNumber) =>
+    annotation.state.addAnnotation({
+      metadata: {
+        toolName: 'PlanarFreehandContourSegmentationTool',
+        FrameOfReferenceUID: 'roi',
+        dimensionGroupNumber,
+      },
+      data: {
+        segmentation: { segmentationId: 'rt', segmentIndex: 7 },
+        handles: { points: [] },
+        contour: { closed: true, polyline: [] },
+      },
+    });
+  const pane = (phase) => ({
+    getViewReference: () => ({ dimensionGroupNumber: phase }),
+  });
+  const surface = async (viewport) =>
+    (
+      await generatedSurfaceFor(getSegmentation('rt'), viewport)
+    )?.geometryIds.get(7);
+  const add = (source) =>
+    addSegmentations([
+      {
+        segmentationId: 'rt',
+        segments: { 7: {} },
+        source: { FrameOfReferenceUID: 'roi', ...source },
+        representation: { type: 'Contour', data: {} },
+      },
+    ]);
+  const phases = () =>
+    compute.mock.calls.map(([, options]) => options.dimensionGroupNumber);
+  afterEach(() => {
+    annotation.state.removeAllAnnotations();
+    removeSegmentation('rt');
+  });
+
+  test('give each phase its surface, once', async () => {
+    add();
+    contour(1);
+    contour(2);
+    const [a, b] = [1, 2].map(pane);
+    const [first, second] = [await surface(a), await surface(b)];
+    expect(first).not.toBe(second);
+    expect(await surface(pane(1))).toBe(first);
+    expect(phases()).toEqual([1, 2]);
+    // No phase stands in for the whole segmentation.
+    expect(getSegmentation('rt').representationData.Surface).toBeUndefined();
+    // A new contour outdates the surface of its phase only.
+    contour(2);
+    expect(await surface(a)).toBe(first);
+    expect(await surface(b)).not.toBe(second);
+    expect(phases()).toEqual([1, 2, 2]);
+    expect(cache.getGeometry(second)).toBeUndefined();
+  });
+
+  test('that belong to every phase give one surface of the segmentation', async () => {
+    add();
+    contour(undefined);
+    const first = await surface(pane(1));
+    expect(await surface(pane(2))).toBe(first);
+    expect(phases()).toEqual([undefined]);
+    expect(
+      getSegmentation('rt').representationData.Surface.geometryIds.get(7)
+    ).toBe(first);
+  });
+
+  test('of a segmentation of one phase give that phase in every pane', async () => {
+    add({ dimensionGroupNumber: 2 });
+    contour(2);
+    const first = await surface(pane(1));
+    expect(await surface(pane(2))).toBe(first);
+    expect(phases()).toEqual([2]);
+  });
 });

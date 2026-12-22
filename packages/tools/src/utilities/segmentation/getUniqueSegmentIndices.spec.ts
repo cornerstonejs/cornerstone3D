@@ -164,6 +164,33 @@ describe('getUniqueSegmentIndices', () => {
     expect(getUniqueSegmentIndices('seg-erase')).toEqual([1, 2]);
   });
 
+  it.each([
+    ['Contour', [1, 2]],
+    ['Surface', [3]],
+    ['Labelmap', [7]],
+    [undefined, [7]],
+  ])(
+    'reads the source and nothing converted from it: %s',
+    (source, indices) => {
+      cacheLabelmapImages(ids('lm'), ids('ref'));
+      addStackSegmentation('seg-source', ids('lm'), ids('ref'));
+      voxels('lm:0:1').setAtIndex(0, 7);
+      const segmentation = getSegmentation('seg-source');
+      segmentation.sourceRepresentation = source as never;
+      Object.assign(segmentation.representationData, {
+        Contour: {
+          annotationUIDsMap: new Map([
+            [2, new Set(['b'])],
+            [1, new Set(['a'])],
+            [5, new Set()],
+          ]),
+        },
+        Surface: { geometryIds: new Map([[3, 'mesh']]) },
+      });
+      expect(getUniqueSegmentIndices('seg-source')).toEqual(indices);
+    }
+  );
+
   it('reads voxels written without a SEGMENTATION_DATA_MODIFIED', () => {
     cacheLabelmapImages(ids('lm'), ids('ref'));
     addStackSegmentation('seg-silent', ids('lm'), ids('ref'));

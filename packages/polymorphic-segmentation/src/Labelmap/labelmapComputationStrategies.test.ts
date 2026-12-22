@@ -17,10 +17,7 @@ jest.mock('@cornerstonejs/core', () => {
 jest.mock('@cornerstonejs/tools', () => ({
   utilities: {
     captureRevision: () => () => true,
-    segmentation: {
-      getUniqueSegmentIndices: jest.fn(() => [1]),
-      getOrCreateImageVolume: jest.fn(() => ({ volumeId: 'ct' })),
-    },
+    segmentation: { getUniqueSegmentIndices: jest.fn(() => [1]) },
   },
   segmentation: { state: { getSegmentation: jest.fn() } },
 }));
@@ -43,6 +40,14 @@ const contour = { annotationUIDsMap: new Map() };
 const surface = { geometryIds: new Map([[1, 'surface1']]) };
 const getRecord = segmentation.state.getSegmentation as jest.Mock;
 const write = jest.fn();
+/** The contours went to this grid, with what tells their phase. */
+const expectFilled = (target = grid, options = {}) =>
+  expect(convertContourToLabelmap).toHaveBeenCalledWith(
+    contour,
+    [1],
+    target,
+    expect.objectContaining(options)
+  );
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -85,7 +90,7 @@ it.each(['planar', 'volume3d'])(
     await expect(
       computeLabelmapData('seg', { viewport: viewport as never })
     ).resolves.toEqual({ volumeId: 'derived' });
-    expect(convertContourToLabelmap).toHaveBeenCalledWith(contour, [1], grid);
+    expectFilled();
     expect(write).toHaveBeenCalledWith(pixels);
   }
 );
@@ -113,11 +118,31 @@ it('uses CT source geometry for a surface in a PET/CT fusion pane, independent o
   ).not.toHaveBeenCalled();
 });
 
-it('derives a regular acquisition from its source images for a cross-plane contour', async () => {
+it('fills a regular acquisition on one grid, for a cross-plane contour, and makes no volume for it', async () => {
   jest.spyOn(utilities, 'isRegularVolumeGrid').mockReturnValue(true);
+  jest.spyOn(utilities, 'getDefaultVolumeId').mockReturnValue('of images');
+  jest.spyOn(cache, 'getVolume').mockReturnValue(undefined);
+  jest.spyOn(utilities, 'generateVolumePropsFromImageIds').mockReturnValue({
+    ...grid,
+    imageIds: ['ct:1', 'ct:0'],
+  } as never);
   const viewport = { getImageIds: () => ['ct:0', 'ct:1'] };
-  await computeLabelmapData('seg', { viewport: viewport as never });
-  expect(convertContourToLabelmap).toHaveBeenCalledWith(contour, [1], grid);
+  await expect(
+    computeLabelmapData('seg', { viewport: viewport as never })
+  ).resolves.toEqual({
+    imageIds: ['mask:ct:1', 'mask:ct:0'],
+    referencedImageIds: ['ct:1', 'ct:0'],
+  });
+  expectFilled(grid, { imageIds: ['ct:1', 'ct:0'] });
+  expect(write.mock.calls).toEqual([
+    [pixels.subarray(0, 4)],
+    [pixels.subarray(4)],
+  ]);
+  // A pane that made the volume of these images shares it.
+  jest.spyOn(cache, 'getVolume').mockReturnValue(volume as never);
+  await expect(
+    computeLabelmapData('seg', { viewport: viewport as never })
+  ).resolves.toEqual({ volumeId: 'derived' });
 });
 
 it.each(['Contour', 'Surface'])(
@@ -176,7 +201,7 @@ it('can use an explicit grid without any viewport and discards stale results bef
   await expect(
     computeLabelmapData('seg', { reference, isCurrent })
   ).resolves.toBeUndefined();
-  expect(convertContourToLabelmap).toHaveBeenCalledWith(contour, [1], grid);
+  expectFilled();
   expect(
     volumeLoader.createAndCacheDerivedLabelmapVolume
   ).not.toHaveBeenCalled();

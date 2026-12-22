@@ -25,7 +25,7 @@ class DynamicLabelmap extends ImageVolume {
   private groupIndex: number;
   constructor(
     props: ConstructorParameters<typeof ImageVolume>[0],
-    readonly groups: Groups
+    public groups: Groups
   ) {
     super(props);
     this.groupIndex = groups.imageIdGroups.findIndex(Boolean);
@@ -48,6 +48,23 @@ class DynamicLabelmap extends ImageVolume {
     this.imageIds = imageIds;
     this.referencedImageIds =
       this.groups.referencedImageIdGroups[this.groupIndex];
+    this.invalidate();
+  }
+
+  /** Takes images of more phases. The volume and its actors stay as they are. */
+  setGroups(groups: Groups) {
+    this.groups = groups;
+    this.numDimensionGroups = groups.imageIdGroups.length;
+    this.voxelManager = createGroupVoxelManager(
+      groups,
+      this.dimensionGroupNumber,
+      this.dimensions,
+      this.volumeId
+    );
+    this.imageData.set({ voxelManager: this.voxelManager }, true);
+    this.imageIds = groups.imageIdGroups[this.groupIndex];
+    this.referencedImageIds = groups.referencedImageIdGroups[this.groupIndex];
+    framesByVolume.set(this, groups.referencedImageIdGroups);
     this.invalidate();
   }
 
@@ -94,6 +111,19 @@ function createDynamicLabelmapVolume(
   if (!split) return;
   const { imageIdByReferencedImageId, unsortedReferencedGroups } = split;
 
+  const groups = sortedGroups(
+    unsortedReferencedGroups,
+    imageIdByReferencedImageId
+  );
+  return groups && createGroupedVolume(volumeId, groups);
+}
+
+/** Sorts the mask images of each phase by position. Undefined when the images
+ * of a phase are not a regular grid. A phase without images stays a hole. */
+function sortedGroups(
+  unsortedReferencedGroups: string[][],
+  imageIdByReferencedImageId: Map<string, string>
+): Groups | undefined {
   const referencedImageIdByImageId = new Map<string, string>();
   imageIdByReferencedImageId.forEach((imageId, referencedImageId) =>
     referencedImageIdByImageId.set(imageId, referencedImageId)
@@ -105,8 +135,6 @@ function createDynamicLabelmapVolume(
     references.map((id) => imageIdByReferencedImageId.get(id))
   );
   if (!groups.every(utilities.isRegularVolumeGrid)) return;
-  const first = groups.findIndex(Boolean);
-  const volumeProps = generateVolumePropsFromImageIds(groups[first], volumeId);
   const imageIdGroups = groups.map(
     (ids) => sortImageIdsAndGetSpacing(ids).sortedImageIds
   );
@@ -121,13 +149,43 @@ function createDynamicLabelmapVolume(
     )
   );
 
-  const voxelManager = VoxelManager.createScalarDynamicVolumeVoxelManager({
+  return {
     imageIdGroups,
-    dimensionGroupNumber: first + 1,
-    dimensions: volumeProps.dimensions,
+    referencedImageIdGroups,
+    groupIndexByReferencedImageId,
+  };
+}
+
+const createGroupVoxelManager = (
+  { imageIdGroups }: Groups,
+  dimensionGroupNumber: number,
+  dimensions: Types.Point3,
+  id: string
+) =>
+  VoxelManager.createScalarDynamicVolumeVoxelManager({
+    imageIdGroups,
+    dimensionGroupNumber,
+    dimensions,
     numberOfComponents: 1,
-    id: volumeId,
+    id,
   });
+
+function createGroupedVolume(
+  volumeId: string,
+  groups: Groups
+): Types.IImageVolume {
+  const { imageIdGroups, referencedImageIdGroups } = groups;
+  const first = imageIdGroups.findIndex(Boolean);
+  const volumeProps = generateVolumePropsFromImageIds(
+    imageIdGroups[first],
+    volumeId
+  );
+  const voxelManager = createGroupVoxelManager(
+    groups,
+    first + 1,
+    volumeProps.dimensions,
+    volumeId
+  );
 
   const volume = new DynamicLabelmap(
     {
@@ -142,18 +200,49 @@ function createDynamicLabelmapVolume(
       referencedImageIds: referencedImageIdGroups[first],
       voxelManager,
     },
-    { imageIdGroups, referencedImageIdGroups, groupIndexByReferencedImageId }
+    groups
   );
   framesByVolume.set(volume, referencedImageIdGroups);
   cache.putVolumeSync(volumeId, volume);
 
-  // Start on the dimension group that a cached image volume already shows.
+  followImageVolume(volume);
+
+  return volume;
+}
+
+/** Moves to the dimension group that a cached image volume already shows. */
+function followImageVolume(volume: Types.IImageVolume): void {
   for (const imageVolume of cache.getVolumes()) {
     if (syncDynamicLabelmapVolume(volume, imageVolume)) {
       break;
     }
   }
+}
 
+/**
+ * The volume of a mask that is made phase by phase, as a pane shows them. It
+ * has the phases that the layer holds, also when that is one so far, and shows
+ * nothing in the others. A later call gives the same volume the phases that the
+ * layer got since.
+ *
+ * @param references - The source images of each phase, with a hole for a phase
+ * that has no images.
+ * @returns undefined when the images of a phase are not a regular grid. The
+ * images then show on a stack only.
+ */
+function createOrExtendPhasedVolume(
+  volumeId: string,
+  references: string[][],
+  imageIdByReferencedImageId: Map<string, string>
+): Types.IImageVolume | undefined {
+  const groups = sortedGroups(references, imageIdByReferencedImageId);
+  if (!groups) return;
+  const volume = cache.getVolume(volumeId);
+  if (!(volume instanceof DynamicLabelmap))
+    return createGroupedVolume(volumeId, groups);
+  volume.setGroups(groups);
+  // The playback can have moved on to the phase that joined.
+  followImageVolume(volume);
   return volume;
 }
 
@@ -364,6 +453,7 @@ function isDynamicLabelmapVolume(volume?: Types.IImageVolume): boolean {
 
 export {
   createDynamicLabelmapVolume,
+  createOrExtendPhasedVolume,
   getDynamicLabelmapImageIds,
   getDynamicLabelmapDimensionGroup,
   getDynamicLabelmapGroups,

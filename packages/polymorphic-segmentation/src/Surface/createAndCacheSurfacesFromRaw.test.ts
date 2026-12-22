@@ -72,6 +72,11 @@ jest.mock('@cornerstonejs/tools', () => ({
     state: {
       getSegmentation: () => mockSegmentation,
     },
+    utilities: {
+      getAnnotationMapFromSegmentation: () => ({
+        annotationUIDsInSegmentMap: new Map(),
+      }),
+    },
   },
   display: { defaultSegmentColor: () => [0, 0, 0, 255] },
   annotation: {

@@ -7,6 +7,7 @@ import {
   convertLabelmapToSurfaces,
   type RawSurface,
 } from './convertLabelmapToSurface';
+import { selectPhase } from '../utilities/selectPhase';
 import type {
   Enums as ToolsEnums,
   Types as ToolsTypes,
@@ -31,6 +32,8 @@ export type RawSurfacesData = {
  * A segment without voxels gets no surface and no entry in the geometry map:
  * an empty surface is not cached, as in `updateSurfaceData`, which adds the
  * surface of that segment once it has voxels.
+ * Contours of a 4D series give the surfaces of one phase: the one that the
+ * viewport shows, or `dimensionGroupNumber`.
  * @param segmentationId - The ID of the segmentation.
  * @param options - Additional options for surface computation.
  * @returns A promise that resolves to the computed surface data.
@@ -150,6 +153,8 @@ async function computeSurfaceFromContourSegmentation(
   options: PolySegConversionOptions = {}
 ): Promise<RawSurfacesData> {
   const segmentation = getSegmentation(segmentationId);
+  const { getAnnotationMapFromSegmentation } =
+    cornerstoneTools.segmentation.utilities;
 
   const { annotationUIDsMap } = segmentation.representationData.Contour;
   // Read the committed membership once, including when every segment is requested.
@@ -164,11 +169,21 @@ async function computeSurfaceFromContourSegmentation(
       .map(([index]) => index)
       .sort((a, b) => a - b);
 
+  // One phase for all segments, also for one that has no contour in it.
+  const dimensionGroupNumber = selectPhase(
+    [
+      ...getAnnotationMapFromSegmentation(
+        segmentation.representationData.Contour
+      ).annotationUIDsInSegmentMap.values(),
+    ].flat(),
+    options,
+    segmentation.source
+  );
   const promises = segmentIndices.map(async (index) => {
     const surface = await convertContourToSurface(
       contourRepresentationData as ToolsTypes.ContourSegmentationData,
       index,
-      { isCurrent: options.isCurrent }
+      { isCurrent: options.isCurrent, dimensionGroupNumber }
     );
 
     return { segmentIndex: index, data: surface };

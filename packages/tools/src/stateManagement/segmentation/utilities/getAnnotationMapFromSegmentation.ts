@@ -1,6 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import { getAnnotation } from '../../annotation/annotationState';
 import type * as ToolsTypes from '../../../types';
+import { contourPhaseReader } from '../../../utilities/contourSegmentation/contourPhases';
 
 export type MapOptions = {
   segmentIndices?: number[];
@@ -13,6 +14,8 @@ export type AnnotationInfo = {
   isClosed: boolean;
   annotationUID: string;
   referencedImageId: string;
+  /** The phase of a 4D series that the contour was drawn on. */
+  dimensionGroupNumber?: number;
   holesPolyline: Types.Point3[][];
   holeIds: string[];
 };
@@ -27,6 +30,7 @@ export function getAnnotationMapFromSegmentation(
     ? options.segmentIndices
     : Array.from(annotationMap.keys());
 
+  const phaseOf = contourPhaseReader();
   const annotationUIDsInSegmentMap = new Map<number, AnnotationInfo[]>();
   segmentIndices.forEach((index) => {
     const annotationUIDsInSegment = annotationMap.get(index);
@@ -42,6 +46,7 @@ export function getAnnotationMapFromSegmentation(
         isClosed: contour.closed,
         annotationUID: uid,
         referencedImageId: annotation.metadata.referencedImageId,
+        dimensionGroupNumber: phaseOf(annotation.metadata),
         holesPolyline: holes.map((h) => h.polyline),
         holeIds: holes.map((h) => h.holeId),
       });

@@ -1,4 +1,7 @@
-import { segmentationPlace } from '../stateManagement/segmentation/helpers/segmentationPlace';
+import {
+  segmentationPlace,
+  sourcePlace,
+} from '../stateManagement/segmentation/helpers/segmentationPlace';
 import {
   cache,
   displaySetRegistry,
@@ -475,7 +478,7 @@ export function matchSegmentation(
   context: ScopeContext,
   segmentation: Segmentation
 ) {
-  const place = segmentationPlace(segmentation);
+  const place = sourcePlace(segmentation);
   const map = segmentation.representationData.Labelmap;
   const mask = segmentation.sourceRepresentation
     ? segmentation.sourceRepresentation === 'Labelmap'
