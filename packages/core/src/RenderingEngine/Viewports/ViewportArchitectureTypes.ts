@@ -105,6 +105,12 @@ export type RenderingFidelity = {
   sampleDistanceIdle?: number;
   /** True while the path shows an older or coarser sample during interaction. */
   interactiveReduction?: boolean;
+  /**
+   * True when a volume path keeps a coarser sample of the view because the full
+   * one is over its work limit, and nothing more is to come. It gives `lossy`
+   * with the cause `performanceTarget` (FIDELITY-STATE-4).
+   */
+  standingReduction?: boolean;
   /** The quality of the stack image that the render drew. */
   imageQualityStatus?: ImageQualityStatus;
   /** Display issues of the drawn data (FIDELITY-STATE-13). */

@@ -12,10 +12,7 @@ import {
   type FidelityDisplay,
   displaySpacingForGrid,
 } from './displaySpacingOfViewport';
-import {
-  fidelityIssuesOfImage,
-  fidelityIssuesOfVolume,
-} from './fidelityIssues';
+import { fidelityIssuesOfImage } from './fidelityIssues';
 import {
   type FidelityLine,
   isReduced,
@@ -29,6 +26,7 @@ export type BindingFidelitySource = {
   sampleDistanceLod?: number;
   sampleDistanceIdle?: number;
   interactiveReduction?: boolean;
+  standingReduction?: boolean;
   imageQualityStatus?: ImageQualityStatus;
   qualityPending?: boolean;
   reductionCause?: ViewportFidelityCause;
@@ -91,6 +89,7 @@ export function fidelityLinesFromBindings(
       sampleDistanceLod: source.sampleDistanceLod ?? 1,
       sampleDistanceIdle: source.sampleDistanceIdle,
       interactiveReduction: source.interactiveReduction,
+      standingReduction: source.standingReduction,
       qualityPending: source.qualityPending,
       reductionCause: source.reductionCause,
       issues: source.issues,

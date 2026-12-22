@@ -1,6 +1,7 @@
 import * as cornerstone3D from '../src/index';
-import { describe, it, expect, afterEach } from '@jest/globals';
+import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import { displaySetRegistry } from '@cornerstonejs/metadata';
+import { PlanarSliceSampler } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 
 const { Enums, init, cache, volumeLoader, utilities } = cornerstone3D;
@@ -90,6 +91,7 @@ describe('Direct next planar viewport and the fidelity of a slab', () => {
   let renderingEngine;
 
   afterEach(() => {
+    jest.restoreAllMocks();
     renderingEngine?.destroy();
     renderingEngine = undefined;
     cache.purgeCache();
@@ -126,6 +128,40 @@ describe('Direct next planar viewport and the fidelity of a slab', () => {
       );
     }
   );
+
+  it('reports a slab that stays too large for the CPU as a standing reduction', async () => {
+    const sampler = PlanarSliceSampler.prototype;
+    const pending = jest.spyOn(sampler, 'hasPendingWork').mockReturnValue(true);
+
+    jest.spyOn(sampler, 'isSlabTooLarge').mockReturnValue(true);
+
+    let viewport;
+
+    ({ renderingEngine, viewport } = createPlanarViewportOnStandInEngine(
+      setUpCore(),
+      'slab-too-large'
+    ));
+
+    await viewport.setDisplaySets({
+      displaySetId: createVolumeDisplaySet('volume-too-large'),
+      options: {
+        orientation: OrientationAxis.SAGITTAL,
+        renderBackend: 'cpu',
+        appearance: SLABS['mip 5'],
+      },
+    });
+
+    expect(viewport.getFidelityState()).toMatchObject({
+      shownState: 'loading',
+      transient: true,
+    });
+    pending.mockReturnValue(false);
+    expect(viewport.getFidelityState()).toMatchObject({
+      shownState: 'lossy',
+      cause: 'performanceTarget',
+      transient: false,
+    });
+  });
 });
 
 /**

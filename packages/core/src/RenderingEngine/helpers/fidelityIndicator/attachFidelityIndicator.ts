@@ -405,6 +405,8 @@ function summaryOf(line: FidelityLine): {
       parts.push(`REDUCED ${formatFactors(reductionFactors)}`);
     } else if (status < ImageQualityStatus.FULL_RESOLUTION) {
       parts.push(ImageQualityStatus[status] ?? 'REDUCED');
+    } else if (line.standingReduction) {
+      parts.push('COARSE SAMPLE');
     } else {
       parts.push(`SAMPLE ${formatFactor(standingSampleRatioOf(line))}×`);
     }
@@ -484,7 +486,9 @@ function detailsOf(line: FidelityLine): string {
     ? `sample distance ×${formatFactor(interactive)} (interactive)`
     : line.interactiveReduction
       ? 'deferred resample (interactive)'
-      : `sample distance idle ×${formatFactor(standing)}`;
+      : line.standingReduction
+        ? 'coarser sample (standing)'
+        : `sample distance idle ×${formatFactor(standing)}`;
 
   return [
     `${label}`,

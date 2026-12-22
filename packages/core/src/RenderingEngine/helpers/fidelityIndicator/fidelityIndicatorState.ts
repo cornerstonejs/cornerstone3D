@@ -69,6 +69,12 @@ export type FidelityLine = {
    */
   interactiveReduction?: boolean;
   /**
+   * True when a volume line keeps a coarser sample at rest, because the full one
+   * is over the work limit of its render path (a slab on the CPU). It gives
+   * `lossy`, as a standing sample distance multiplier does.
+   */
+  standingReduction?: boolean;
+  /**
    * Issues that stop the display of this data as its metadata specifies
    * (FIDELITY-STATE-13). Any issue makes the line a standing `lossy`.
    */
@@ -145,7 +151,7 @@ export type FidelityDataKind = 'loading' | 'decimated' | 'reduced' | 'full';
  * - `decimated`: an aliasing reduction, lossy at every magnification.
  * - `reduced`: a box average coarser than the display, final lossy
  *   deliveries, missing data after the load ended (`qualityPending` false),
- *   or a standing sample distance multiplier above 1.
+ *   a standing sample distance multiplier above 1, or a `standingReduction`.
  * - `loading`: while `qualityPending`, replicated, sub-resolution or lossy
  *   data that a later delivery replaces, or delivered data that the bound
  *   texture has not filled yet. Missing data with only full-resolution
@@ -188,7 +194,7 @@ export function dataKindOf(line: FidelityLine): FidelityDataKind {
     return 'reduced';
   }
 
-  if (lossyDelivery || isInteractiveLod(standingSampleRatioOf(line))) {
+  if (lossyDelivery || isStandingSample(line)) {
     return 'reduced';
   }
 
@@ -224,6 +230,13 @@ function spatialKindOf(line: FidelityLine): FidelityDataKind {
 /** The sample reduction that stays when no interaction runs. */
 export function standingSampleRatioOf(line: FidelityLine): number {
   return line.sampleDistanceIdle ?? line.sampleDistanceLod;
+}
+
+/** Whether a line keeps a coarser sample when no interaction runs. */
+export function isStandingSample(line: FidelityLine): boolean {
+  return (
+    isInteractiveLod(standingSampleRatioOf(line)) || !!line.standingReduction
+  );
 }
 
 /** The part of the sample reduction that ends with the interaction. */

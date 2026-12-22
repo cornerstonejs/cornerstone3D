@@ -9,11 +9,10 @@ import { isAliasingReduction } from '../../../utilities/voxelGrid';
 import {
   type FidelityLine,
   fidelityStateRank,
-  isInteractiveLod,
   isReduced,
+  isStandingSample,
   lineHasData,
   lineKind,
-  standingSampleRatioOf,
   shownStateOf,
 } from './fidelityIndicatorState';
 import { fidelityLabelOf } from './fidelityLabel';
@@ -68,7 +67,7 @@ export function buildViewportFidelityState(
           imageQualityStatus,
           reductionCause: line.reductionCause,
           spatiallyReduced,
-          standingSample: isInteractiveLod(standingSampleRatioOf(line)),
+          standingSample: isStandingSample(line),
           loading,
           lod,
           missingFrames: !line.qualityPending && record?.missing > 0,
@@ -229,7 +228,8 @@ function causeOf(args: {
     return 'lossyDecode';
   }
 
-  // A standing sample distance multiplier is a performance choice.
+  // A standing sample distance multiplier and a work limit are performance
+  // choices.
   if (standingSample && !spatial) {
     return 'performanceTarget';
   }

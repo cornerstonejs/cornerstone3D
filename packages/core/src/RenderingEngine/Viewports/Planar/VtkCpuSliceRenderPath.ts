@@ -753,24 +753,33 @@ function cancelRestWork(mount: CpuSliceMount): void {
 /**
  * Keeps on the rendering whether the slab of the view is too large for the
  * CPU (`PlanarSliceSampler.isSlabTooLarge`), and lets the viewport update its
- * render plan when that changes.
+ * render plan when that changes. Keeps the standing reduction of such a slab
+ * too (`isStandingSlabReduction`).
  *
- * @returns true when it changed. The sampled slice path renders again after
- * the work at rest only then: a finer slice renders by itself, and a render
- * that changes no pixel would still fire `IMAGE_RENDERED` and restart the
- * debounced work of the tools about 100 ms after every move of the view.
+ * @returns true when one of them changed. The sampled slice path renders again
+ * after the work at rest only then, so that the fidelity event follows: a finer
+ * slice renders by itself, and a render that changes no pixel would still fire
+ * `IMAGE_RENDERED` and restart the debounced work of the tools about 100 ms
+ * after every move of the view.
  */
 export function reportSamplingState(
   mount: Pick<CpuSliceMount, 'displaySetId' | 'sampler'> & {
     ctx: Pick<CpuSliceMount['ctx'], 'viewport'>;
-    rendering: { slabTooLarge?: boolean };
+    rendering: Pick<PlanarVtkCpuSliceRendering, 'imageVolume'> & {
+      slabTooLarge?: boolean;
+      standingReduction?: boolean;
+    };
   }
 ): boolean {
   const { ctx, displaySetId, rendering, sampler } = mount;
   const slabTooLarge = sampler.isSlabTooLarge();
+  const standing = isStandingSlabReduction(rendering.imageVolume, sampler);
+  const standingChanged = !!rendering.standingReduction !== standing;
+
+  rendering.standingReduction = standing;
 
   if (!!rendering.slabTooLarge === slabTooLarge) {
-    return false;
+    return standingChanged;
   }
 
   rendering.slabTooLarge = slabTooLarge;
@@ -833,8 +842,9 @@ export function getCpuSliceMaxSize(): number {
  * Reads the fidelity of a sampled slice. The sampler reads the full-resolution
  * voxels, so the record is the record of the full grid, as for the CPU volume
  * path, and a later delivery replaces the data while the volume loads. A
- * picture that is not the slab of the view yet, because its steps still run
- * or because it is too large for the CPU, is pending as a loading picture is.
+ * picture that is not the slab of the view yet is pending as a loading picture
+ * is (`PlanarSliceSampler.hasPendingWork`). A slab too large for the CPU that
+ * nothing replaces any more is a standing reduction.
  */
 export function refreshCpuSliceFidelity(
   rendering: Pick<
@@ -842,16 +852,36 @@ export function refreshCpuSliceFidelity(
     | 'imageVolume'
     | 'voxelQuality'
     | 'qualityPending'
+    | 'standingReduction'
     | 'fullGrid'
     | 'fidelityIssues'
   >,
   sampler: PlanarSliceSampler
 ): void {
-  rendering.voxelQuality = rendering.imageVolume.getVoxelQuality?.();
-  rendering.fidelityIssues = fidelityIssuesOfVolume(rendering.imageVolume);
-  rendering.qualityPending =
-    isVolumeLoading(rendering.imageVolume) ||
-    sampler.hasPendingSteps() ||
-    sampler.isSlabTooLarge();
-  rendering.fullGrid = rendering.imageVolume.voxelGrid;
+  const { imageVolume } = rendering;
+
+  rendering.voxelQuality = imageVolume.getVoxelQuality?.();
+  rendering.fidelityIssues = fidelityIssuesOfVolume(imageVolume);
+  rendering.qualityPending = isSlicePending(imageVolume, sampler);
+  rendering.standingReduction = isStandingSlabReduction(imageVolume, sampler);
+  rendering.fullGrid = imageVolume.voxelGrid;
+}
+
+/** Whether new voxels or more work of the sampler still replace a picture. */
+function isSlicePending(
+  imageVolume: IImageVolume,
+  sampler: PlanarSliceSampler
+): boolean {
+  return isVolumeLoading(imageVolume) || sampler.hasPendingWork();
+}
+
+/**
+ * Whether a picture stays a coarser stand-in for a slab that is too large for the
+ * CPU: only a move of the view, new voxels or another slab replace it.
+ */
+function isStandingSlabReduction(
+  imageVolume: IImageVolume,
+  sampler: PlanarSliceSampler
+): boolean {
+  return sampler.isSlabTooLarge() && !isSlicePending(imageVolume, sampler);
 }

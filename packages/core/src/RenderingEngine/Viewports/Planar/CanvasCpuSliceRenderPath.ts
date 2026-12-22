@@ -788,9 +788,9 @@ function isVolumeReady(imageVolume: IImageVolume): boolean {
 
 /**
  * Reads the fidelity of a CPU volume slice as for a sampled slice
- * (`refreshCpuSliceFidelity`): a slab whose steps still run, or that is
- * too large for the CPU, is pending as a loading picture is. The slice on
- * screen is never an interactive reduction.
+ * (`refreshCpuSliceFidelity`): a slab with work to come is pending as a
+ * loading picture is, and one that stays too large for the CPU is a standing
+ * reduction. The slice on screen is never an interactive reduction.
  */
 function refreshCpuVolumeFidelity(
   rendering: PlanarCanvasCpuSliceRendering,

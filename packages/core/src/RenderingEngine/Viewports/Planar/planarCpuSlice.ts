@@ -239,7 +239,8 @@ export type PlanarCpuSlice = {
    * along the normal, a coarser grid of pixels, or both. It is the picture
    * shown at once while the slab of the view is sampled in steps, or the slab
    * within MAX_CPU_SLAB_SAMPLES that stands for a slab too large for the CPU
-   * (`PlanarSliceSampler.isSlabTooLarge`).
+   * (`PlanarSliceSampler.isSlabTooLarge`), on the voxel grid or on the screen
+   * grid.
    */
   coarse?: boolean;
   /**
@@ -551,6 +552,14 @@ export class PlanarSliceSampler {
   private steps?: SlabSteps;
   private preview?: CachedSlice & { previewFor: SliceRequest };
   private slabTooLarge = false;
+  /** The screen grid of the last request (`sample`). */
+  private screen?: VolumeSliceGeometry;
+  /**
+   * True while the pass at rest (`sampleFiner`) has not decided yet about a slab
+   * that it may replace: after the steps of a slab, and after a move of a view
+   * that shows a coarse one.
+   */
+  private restDue = false;
   private spareArrays: PixelDataTypedArray[] = [];
   private readonly frameArrays = new WeakSet<PixelDataTypedArray>();
   private generation = 0;
@@ -613,6 +622,12 @@ export class PlanarSliceSampler {
       return this.shown;
     }
 
+    const previous = this.current;
+    const isSameScreen =
+      this.screen && screen && isSameScreenGrid(this.screen, screen);
+
+    this.screen = screen;
+
     const viewGeometry = getSliceGeometry(
       volume,
       camera,
@@ -621,8 +636,9 @@ export class PlanarSliceSampler {
     );
 
     if (!viewGeometry) {
-      this.current = undefined;
-      this.shown = undefined;
+      this.steps = undefined;
+      this.dropPreview();
+      this.showNothing();
 
       return;
     }
@@ -639,9 +655,7 @@ export class PlanarSliceSampler {
     if (!cached && !this.hasArrivedFrame(volume, geometry, requestInputs)) {
       this.dropSlabSteps(geometry, requestInputs);
       this.statistics.emptySlices++;
-      this.slabTooLarge = false;
-      this.current = undefined;
-      this.shown = undefined;
+      this.showNothing();
 
       return;
     }
@@ -671,15 +685,35 @@ export class PlanarSliceSampler {
 
     const { fine } = this;
 
-    this.shown =
+    if (
       fine &&
       screen &&
       isSameScreenGrid(fine.geometry, screen) &&
       isSameCutPlane(fine.geometry, geometry)
-        ? fine.slice
-        : this.current.slice;
+    ) {
+      // The slab of this view itself, also when the last view was too large.
+      this.slabTooLarge = false;
+      this.restDue = false;
+      this.shown = fine.slice;
+
+      return this.shown;
+    }
+
+    if (this.current !== previous || !isSameScreen) {
+      this.restDue = !!this.current.slice.coarse;
+    }
+
+    this.shown = this.current.slice;
 
     return this.shown;
+  }
+
+  /** Shows no slice, for a plane beside the volume or with no arrived frame. */
+  private showNothing(): void {
+    this.slabTooLarge = false;
+    this.restDue = false;
+    this.current = undefined;
+    this.shown = undefined;
   }
 
   /**
@@ -716,11 +750,16 @@ export class PlanarSliceSampler {
   ): PlanarCpuSlice | undefined {
     const { current, fine } = this;
 
+    if (!current || current.generation !== this.generation) {
+      return;
+    }
+
+    // This pass replaces the slice on screen, or leaves it until the view moves.
+    this.restDue = false;
+
     if (
       !camera?.viewPlaneNormal ||
-      !current ||
       !screen ||
-      current.generation !== this.generation ||
       !isSameCutPlane(current.geometry, screen)
     ) {
       return;
@@ -770,6 +809,8 @@ export class PlanarSliceSampler {
             this.maxSlabSamples
         ) {
           this.slabTooLarge = true;
+          current.slice.coarse = true;
+
           return;
         }
 
@@ -965,6 +1006,7 @@ export class PlanarSliceSampler {
     } else {
       this.keep(entry, geometry);
       this.current = entry;
+      this.restDue = true;
       this.statistics.lastSampleMs = steps.ms;
       this.dropPreview();
     }
@@ -977,6 +1019,19 @@ export class PlanarSliceSampler {
   /** Whether a slab waits for its steps (`continueSampling`). */
   hasPendingSteps(): boolean {
     return !!this.steps && this.steps.generation === this.generation;
+  }
+
+  /**
+   * Whether a better picture of the slab of the view is still to come: its steps
+   * wait, the pass at rest has not decided yet about the slab on screen
+   * (`sampleFiner`), or a slab that is too large waits for new voxel data.
+   */
+  hasPendingWork(): boolean {
+    return (
+      this.hasPendingSteps() ||
+      this.restDue ||
+      (this.slabTooLarge && this.current?.generation !== this.generation)
+    );
   }
 
   /**
@@ -1036,6 +1091,8 @@ export class PlanarSliceSampler {
     this.steps = undefined;
     this.preview = undefined;
     this.slabTooLarge = false;
+    this.screen = undefined;
+    this.restDue = false;
     this.spareArrays = [];
     this.generation++;
     this.framesOnlySince = this.generation;
@@ -1437,6 +1494,7 @@ export class PlanarSliceSampler {
         !isSameInputs(steps.inputs, inputs) ||
         !isSamePlane(steps.geometry, geometry))
     ) {
+      this.restDue ||= steps.fine;
       this.steps = undefined;
     }
 

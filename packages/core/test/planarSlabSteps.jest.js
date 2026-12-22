@@ -470,7 +470,7 @@ describe('a slab sampled in steps', () => {
   });
 });
 
-describe('a slab at rest on a canvas larger than the volume', () => {
+describe('the fidelity of a slab on the CPU', () => {
   // At one pixel per millimetre the pixels on the volume take 1.5 to 2.6
   // million samples. The whole canvas would take 9 million or more.
   const maxSlabSamples = 3_000_000;
@@ -481,62 +481,96 @@ describe('a slab at rest on a canvas larger than the volume', () => {
     10
   );
   const { focalPoint, viewUp } = CAMERAS.oblique;
+  const fits = { canvas: [200, 300] };
+  const tooLarge = { canvas: [400, 600], spacing: 0.5 };
+  const LOADING = {
+    shownState: 'loading',
+    cause: 'incompleteLoad',
+    transient: true,
+  };
+  const STANDING = {
+    shownState: 'lossy',
+    cause: 'performanceTarget',
+    transient: false,
+  };
+  const DONE = { shownState: 'done' };
 
-  /** Shows the slab at a number of millimetres per pixel, and starts the work at rest. */
-  function rest({ canvas: [canvasWidth, canvasHeight], spacing = 1, ...view }) {
+  /**
+   * A pane of the slab, driven as a render path drives it: `show` moves the
+   * view, at a number of millimetres per pixel, `steps` runs the steps that
+   * wait, and `rest` starts the pass at rest.
+   */
+  function openPane(limit = maxSlabSamples) {
     const volume = createVolume();
-    const camera = {
-      ...CAMERAS.oblique,
-      ...view,
-      parallelScale: (canvasHeight * spacing) / 2,
-    };
-    const screen = getScreenSliceGeometry({
-      camera,
-      canvasWidth,
-      canvasHeight,
-    });
     const sampler = new PlanarSliceSampler({
       sampleSlabsInSteps: true,
-      maxSlabSamples,
+      maxSlabSamples: limit,
       outsideValue,
     });
-
-    sampler.sample(volume, camera, inputs, screen);
-    finishSteps(sampler, volume);
-    sampler.sampleFiner(volume, camera, inputs, screen);
-
-    /** What the viewport reports of this layer, for a volume that is loaded. */
-    const fidelity = () => {
-      const grid = { spacing: [1, 1, 1], dimensions: DIMENSIONS };
-      const voxelQuality = {
-        grid,
-        reduction: 'none',
-        source: 'directLoad',
-        status: 8,
-        lowest: 8,
-        missing: 0,
-        voxels: 1,
-      };
-      const rendering = {
-        imageVolume: { voxelGrid: grid, getVoxelQuality: () => voxelQuality },
-      };
-
-      refreshCpuSliceFidelity(rendering, sampler);
-
-      const { shownState, cause, transient } = buildViewportFidelityState(
-        fidelityLinesFromBindings(undefined, [
-          {
-            record: rendering.voxelQuality,
-            fullGrid: rendering.fullGrid,
-            qualityPending: rendering.qualityPending,
-          },
-        ])
-      );
-
-      return { shownState, cause, transient };
+    const grid = { spacing: [1, 1, 1], dimensions: DIMENSIONS };
+    const quality = {
+      grid,
+      reduction: 'none',
+      source: 'directLoad',
+      status: 8,
+      lowest: 8,
+      missing: 0,
+      voxels: 10,
     };
+    let request;
 
-    return { volume, screen, sampler, fidelity };
+    Object.assign(volume, { voxelGrid: grid, getVoxelQuality: () => quality });
+
+    return {
+      volume,
+      sampler,
+      quality,
+      show({ canvas, spacing = 1, slab = inputs, ...view }) {
+        const [canvasWidth, canvasHeight] = canvas;
+        const camera = {
+          ...CAMERAS.oblique,
+          ...view,
+          parallelScale: (canvasHeight * spacing) / 2,
+        };
+        const screen = getScreenSliceGeometry({
+          camera,
+          canvasWidth,
+          canvasHeight,
+        });
+
+        request = [camera, slab, screen];
+        sampler.sample(volume, ...request);
+
+        return screen;
+      },
+      steps: () => finishSteps(sampler, volume).slice,
+      rest: () => sampler.sampleFiner(volume, ...request),
+      fidelity() {
+        const rendering = { imageVolume: volume };
+
+        refreshCpuSliceFidelity(rendering, sampler);
+
+        const { shownState, cause, transient } = buildViewportFidelityState(
+          fidelityLinesFromBindings(undefined, [
+            { ...rendering, record: rendering.voxelQuality },
+          ])
+        );
+
+        return { shownState, cause, transient };
+      },
+    };
+  }
+
+  /** A pane at rest on a slab over the limit. */
+  function openTooLarge() {
+    const pane = openPane();
+
+    pane.show(tooLarge);
+    pane.steps();
+    pane.rest();
+    expect(pane.fidelity()).toEqual(STANDING);
+
+    return pane;
   }
 
   it.each([
@@ -558,44 +592,160 @@ describe('a slab at rest on a canvas larger than the volume', () => {
       },
     ],
   ])(
-    'samples each pixel on the volume, and is then done: %s',
+    'is done once each pixel on the volume is sampled, whatever canvas lies around it: %s',
     (_name, view) => {
-      const { volume, screen, sampler, fidelity } = rest(view);
+      const pane = openPane();
       const options = {
-        volume,
-        geometry: screen,
+        volume: pane.volume,
+        geometry: pane.show(view),
         interpolationType: InterpolationType.LINEAR,
         outsideValue,
         slab: inputs.slab,
       };
 
+      pane.steps();
+      pane.rest();
+
       expect(
         sampleVolumeSliceModule.getVolumeSliceSampleCount(options)
       ).toBeGreaterThan(maxSlabSamples);
-      expect(sampler.isSlabTooLarge()).toBe(false);
-      expect(fidelity()).toEqual({
-        shownState: 'loading',
-        cause: 'incompleteLoad',
-        transient: true,
-      });
+      expect(pane.sampler.isSlabTooLarge()).toBe(false);
+      expect(pane.fidelity()).toEqual(LOADING);
 
-      const { slice } = finishSteps(sampler, volume);
+      const slice = pane.steps();
       const whole = sampleVolumeSliceModule.sampleVolumeSlice(options);
 
       expect([slice.width, slice.height]).toEqual(view.canvas);
       expect([slice.min, slice.max]).toEqual([whole.min, whole.max]);
-      expect(Array.from(slice.pixelData)).toEqual(Array.from(whole.pixelData));
-      expect(fidelity()).toEqual({ shownState: 'done' });
+      expect(slice.pixelData.length).toBe(whole.pixelData.length);
+      // The first pixel that differs: a diff of all of them takes minutes to print.
+      expect(
+        slice.pixelData.findIndex(
+          (value, index) => value !== whole.pixelData[index]
+        )
+      ).toBe(-1);
+      expect(pane.fidelity()).toEqual(DONE);
     }
   );
 
-  it('stays unfinished where the volume alone needs more than the limit', () => {
-    const { sampler, fidelity } = rest({ canvas: [400, 600], spacing: 0.5 });
+  it('is a standing reduction over the limit, only once nothing more is to come', () => {
+    const pane = openPane();
 
-    expect(sampler.isSlabTooLarge()).toBe(true);
-    expect(sampler.hasPendingSteps()).toBe(false);
-    expect(sampler.getSlice().width).toBeLessThan(400);
-    expect(fidelity().shownState).not.toBe('done');
+    pane.show(tooLarge);
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.steps();
+    // The pass at rest has not looked at the slab yet.
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.rest();
+    expect(pane.sampler.getSlice().width).toBeLessThan(tooLarge.canvas[0]);
+    expect(pane.fidelity()).toEqual(STANDING);
+
+    // The same view again, as for a new window.
+    pane.show(tooLarge);
+    expect(pane.fidelity()).toEqual(STANDING);
+
+    // New voxels sample it again.
+    pane.sampler.invalidate();
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.show(tooLarge);
+    pane.steps();
+    pane.rest();
+    expect(pane.fidelity()).toEqual(STANDING);
+  });
+
+  it('looks at the slab again after a pan or a zoom, and recovers where it fits', () => {
+    const pane = openTooLarge();
+
+    pane.show({
+      ...tooLarge,
+      focalPoint: [focalPoint[0] + 5, ...focalPoint.slice(1)],
+    });
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.rest();
+    expect(pane.fidelity()).toEqual(STANDING);
+
+    pane.show(fits);
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.rest();
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.steps();
+    expect(pane.fidelity()).toEqual(DONE);
+
+    pane.show(tooLarge);
+    pane.rest();
+    expect(pane.fidelity()).toEqual(STANDING);
+    // Back to the grid whose full slab is kept.
+    pane.show(fits);
+    expect(pane.sampler.getSlice().width).toBe(fits.canvas[0]);
+    expect(pane.fidelity()).toEqual(DONE);
+  });
+
+  it('clears on another plane, without a slab and beside the volume', () => {
+    const pane = openTooLarge();
+    const beside = { ...tooLarge, focalPoint: [63.5, 47.5, 500] };
+
+    pane.show(beside);
+    expect(pane.sampler.getSlice()).toBeUndefined();
+    expect(pane.fidelity()).toEqual(DONE);
+
+    pane.show({ ...tooLarge, focalPoint: [63.5, 47.5, 40] });
+    expect(pane.sampler.isSlabTooLarge()).toBe(false);
+    expect(pane.fidelity()).toEqual(LOADING);
+    // The steps that waited for that plane draw nothing beside the volume.
+    pane.show(beside);
+    expect(pane.steps()).toBeUndefined();
+    expect(pane.fidelity()).toEqual(DONE);
+
+    // The first plane is kept, and its slab is still too large.
+    pane.show(tooLarge);
+    expect(pane.sampler.hasPendingSteps()).toBe(false);
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.rest();
+    expect(pane.fidelity()).toEqual(STANDING);
+
+    pane.show({
+      ...tooLarge,
+      slab: { interpolationType: InterpolationType.LINEAR },
+    });
+    expect(pane.fidelity()).toEqual(DONE);
+  });
+
+  it('waits for the pass at rest where only the voxel grid is over the limit, also after a stop', () => {
+    const pane = openPane(1_200_000);
+    const view = { canvas: [170, 100], spacing: 1.2 };
+
+    pane.show(view);
+    pane.steps();
+    expect(pane.sampler.getSlice().coarse).toBe(true);
+    expect(pane.sampler.isSlabTooLarge()).toBe(true);
+    expect(pane.fidelity()).toEqual(LOADING);
+
+    pane.rest();
+    expect(pane.fidelity()).toEqual(LOADING);
+    // A new window drops the steps of the pass, which then starts again.
+    pane.show(view);
+    expect(pane.sampler.hasPendingSteps()).toBe(false);
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.rest();
+    pane.steps();
+    expect(pane.fidelity()).toEqual(DONE);
+  });
+
+  it('waits for a load, and keeps the cause of a loss in the data', () => {
+    const pane = openTooLarge();
+
+    pane.volume.loadStatus = { loading: true };
+    expect(pane.fidelity()).toEqual(LOADING);
+    pane.quality.missing = 1;
+    expect(pane.fidelity().shownState).not.toBe('lossy');
+
+    // The load ends without that frame.
+    pane.volume.loadStatus = { loading: false };
+    expect(pane.fidelity()).toEqual({ ...STANDING, cause: 'missingFrames' });
+    Object.assign(pane.quality, { missing: 0, lowest: 7 });
+    expect(pane.fidelity()).toEqual({ ...STANDING, cause: 'lossyDecode' });
+    pane.quality.lowest = 8;
+    expect(pane.fidelity()).toEqual(STANDING);
   });
 });
 
@@ -621,10 +771,14 @@ describe('the sampled slice render path', () => {
 describe('reportSamplingState', () => {
   it('says whether the state changed, so that the work at rest renders only then', () => {
     let slabTooLarge = false;
+    let pending = false;
     const refreshRenderPlan = jest.fn();
     const mount = {
       displaySetId: 'ct',
-      sampler: { isSlabTooLarge: () => slabTooLarge },
+      sampler: {
+        isSlabTooLarge: () => slabTooLarge,
+        hasPendingWork: () => pending,
+      },
       ctx: { viewport: { refreshRenderPlan } },
       rendering: {},
     };
@@ -637,5 +791,15 @@ describe('reportSamplingState', () => {
     expect(reportSamplingState(mount)).toBe(true);
     expect(refreshRenderPlan).toHaveBeenCalledWith('ct');
     expect(reportSamplingState(mount)).toBe(false);
+
+    // A move of the view, and the pass at rest that finds it too large again.
+    pending = true;
+    reportSamplingState(mount);
+    expect(mount.rendering.standingReduction).toBe(false);
+    pending = false;
+
+    expect(reportSamplingState(mount)).toBe(true);
+    expect(mount.rendering.standingReduction).toBe(true);
+    expect(refreshRenderPlan).toHaveBeenCalledTimes(1);
   });
 });

@@ -219,6 +219,13 @@ states map to the states of this specification: transiently lossy is
   Pending data with no missing voxels gives `loading`, also with only
   full-resolution deliveries. The line reads the texture at each read of the
   fidelity after a draw, so the draw that fills the last slice ends `loading`.
+  The CPU sampler sets `qualityPending` while a slab awaits refinement.
+  Once the view stops moving, the sampler checks whether it can draw the
+  projection at full resolution. It excludes empty margins around the volume
+  from the sample count. If the projection still exceeds the limit after all
+  data and sampling work have finished, the viewport keeps the coarser image
+  and reports `standingReduction` and `lossy`. Changing the view triggers a
+  fresh check.
   A volume line with `record.missing` above 0 and no `qualityPending` gives
   `lossy`, because the load ended and the missing voxels stay missing
   (FIDELITY-STATE-2).
@@ -372,8 +379,9 @@ states map to the states of this specification: transiently lossy is
     (`IVolumeRenderStrategy.reductionCause`, `reductionCauseOf()`):
     `deviceTextureLimit` when the edge limit of the GPU settings alone reduces
     the volume, `memoryBudget` when only the texture memory does. A reduction
-    that no strategy explains gives no cause. `lod` and an idle sample distance multiplier give
-    `performanceTarget`.
+    that no strategy explains gives no cause. `lod`, an idle sample distance multiplier
+    and a `standingReduction` give `performanceTarget`, unless the data itself
+    is reduced, lossy or incomplete.
   - `shownState` and `lossy` come from every volume of the viewport. The other
     fields describe the worst volume, the volume that decides `shownState`.
     Thus `cause` agrees with `lossy` when the viewport shows several volumes.

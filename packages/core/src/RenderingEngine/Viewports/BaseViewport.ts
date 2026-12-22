@@ -866,6 +866,7 @@ abstract class BaseViewport<
           sampleDistanceLod: rendering.sampleDistanceLod,
           sampleDistanceIdle: rendering.sampleDistanceIdle,
           interactiveReduction: rendering.interactiveReduction,
+          standingReduction: rendering.standingReduction,
           imageQualityStatus: rendering.imageQualityStatus,
           qualityPending: rendering.qualityPending,
           issues: rendering.fidelityIssues,

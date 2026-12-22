@@ -401,9 +401,10 @@ group says which part of a viewport owns each piece of the fidelity.
     in `refreshFidelity()`, when the viewport next reads the fidelity. Thus
     the record stays current while the volume streams, also with no camera
     change.
-  - `CpuVolumeSliceRenderPath` sets `voxelQuality` from the full volume on
-    each draw, because its sampler reads the full volume. It sets
-    `interactiveReduction` while it shows a deferred resample.
+  - `CanvasCpuSliceRenderPath` and `VtkCpuSliceRenderPath` read
+    `voxelQuality` from the full volume. Both use `qualityPending` while
+    the CPU sampler refines a slab. They set `standingReduction` if the
+    final projection exceeds the sampling limit.
   - `VtkImageMapperRenderPath` and `CpuImageSliceRenderPath` set
     `imageQualityStatus` from the image that they draw.
   - Each volume path sets `fullGrid` and `sampleDistanceLod` (1 for a slice).
