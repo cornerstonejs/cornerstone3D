@@ -216,6 +216,53 @@ function isDynamicLabelmapImageCovered(
   );
 }
 
+/** The 4D image volume that a labelmap belongs to. Of several volumes over the
+ * same images, the one that the pane shows. */
+function sourceVolumeOf(volume: DynamicLabelmap, pane?: Types.IViewport) {
+  const [reference] = volume.groups.groupIndexByReferencedImageId.keys();
+  const uri = utilities.imageIdToURI(reference);
+  const shown = (
+    pane as Types.IViewport & { getVolumeIds?(): string[] }
+  )?.getVolumeIds?.();
+  const sources = cache
+    .getVolumes()
+    .filter(
+      (source) =>
+        source !== volume &&
+        source?.isDynamicVolume?.() &&
+        source.getImageURIIndex?.(uri) != null
+    ) as Types.IDynamicImageVolume[];
+  return (
+    sources.find(({ volumeId }) => shown?.includes(volumeId)) ?? sources[0]
+  );
+}
+
+/**
+ * The dimension group of the labelmap that belongs to what a pane shows, or to
+ * the shared playback cursor without a pane. Undefined when the labelmap has no
+ * images there. Its own cursor stays on the last group that it covers, so it
+ * says nothing about the images on display.
+ */
+function shownDimensionGroup(volume: DynamicLabelmap, pane?: Types.IViewport) {
+  const groups = volume.groups.groupIndexByReferencedImageId;
+  const numberOf = (imageId: string) =>
+    groups.has(imageId) ? groups.get(imageId) + 1 : undefined;
+  const shown = numberOf(
+    (
+      pane as Types.IViewport & { getCurrentImageId?(): string }
+    )?.getCurrentImageId?.()
+  );
+  if (shown) return shown;
+  const source = sourceVolumeOf(volume, pane);
+  if (!source) return utilities.getViewportDimensionGroup(pane, volume);
+  return source
+    .getDimensionGroupImageIds(
+      utilities.getViewportDimensionGroup(pane, source)
+    )
+    ?.map(numberOf)
+    .find(Boolean);
+}
+
 /**
  * Gets the dimension group that a dynamic labelmap volume shows, and a voxel
  * manager that stays on that dimension group.
@@ -223,7 +270,8 @@ function isDynamicLabelmapImageCovered(
  * An edit and its undo memo use this voxel manager, so that an undo after a
  * change of dimension group restores the dimension group of the edit.
  *
- * @returns undefined for a volume that is not a dynamic labelmap volume
+ * @returns undefined for a volume that is not a dynamic labelmap volume, and
+ *     for a dimension group that the labelmap does not cover
  */
 function getDynamicLabelmapDimensionGroup(
   volume?: Types.IImageVolume,
@@ -231,20 +279,9 @@ function getDynamicLabelmapDimensionGroup(
 ) {
   if (!(volume instanceof DynamicLabelmap)) return;
 
-  const imageId =
-    typeof pane === 'object' &&
-    (
-      pane as Types.IViewport & { getCurrentImageId?(): string }
-    )?.getCurrentImageId?.();
-  const index = imageId
-    ? volume.groups.groupIndexByReferencedImageId.get(imageId)
-    : undefined;
   const dimensionGroupNumber =
-    typeof pane === 'number'
-      ? pane
-      : index !== undefined
-        ? index + 1
-        : utilities.getViewportDimensionGroup(pane, volume);
+    typeof pane === 'number' ? pane : shownDimensionGroup(volume, pane);
+  if (!dimensionGroupNumber) return;
   const imageIds = volume.getDimensionGroupImageIds(dimensionGroupNumber);
   if (!imageIds.length) return;
   const voxelManager = (
