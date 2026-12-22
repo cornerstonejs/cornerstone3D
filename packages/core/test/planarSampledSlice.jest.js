@@ -1777,6 +1777,26 @@ describe('work at rest after a cancel', () => {
     jest.useRealTimers();
   });
 
+  it('stops a slab between animation frames if its volume leaves the cache', () => {
+    jest.useFakeTimers();
+
+    const volume = createVolume();
+    const sampler = {
+      hasPendingSteps: () => true,
+      continueSampling: jest.fn(),
+    };
+    const onFinerSlice = jest.fn();
+    scheduleCpuSliceRestWork({ sampler, volume, onFinerSlice });
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
+    jest.advanceTimersToNextTimer();
+    expect(sampler.continueSampling).toHaveBeenCalledTimes(1);
+
+    volume.imageData.delete();
+    jest.advanceTimersByTime(100);
+    expect(sampler.continueSampling).toHaveBeenCalledTimes(1);
+    expect(onFinerSlice).not.toHaveBeenCalled();
+  });
+
   it('schedules no prefetch when the finer slice cancels the work', () => {
     jest.useFakeTimers();
 
@@ -1790,7 +1810,7 @@ describe('work at rest after a cancel', () => {
 
     cancel = scheduleCpuSliceRestWork({
       sampler,
-      volume: { loadStatus: { loaded: true } },
+      volume: createVolume(),
       getCamera: () => undefined,
       getInputs: () => ({}),
       getScreen: () => undefined,
@@ -2372,6 +2392,21 @@ describe('PlanarViewport with automatic texture selection', () => {
 
     expect(sampleSpy).not.toHaveBeenCalled();
   });
+
+  it.each([0, CPU_SLICE_REST_DELAY_MS])(
+    'does not sample a volume evicted %i ms after the view settled',
+    async (delay) => {
+      useFakeTimers();
+      await mount();
+      sampleSpy.mockClear();
+      jest.advanceTimersByTime(delay);
+
+      // Cache removal deletes the VTK geometry before the next viewport mount.
+      volume.imageData.delete();
+      jest.advanceTimersByTime(2 * CPU_SLICE_REST_DELAY_MS);
+      expect(sampleSpy).not.toHaveBeenCalled();
+    }
+  );
 
   it('prefetches one neighbour per idle callback, and the next scroll finds its slice', async () => {
     const idleCallbacks = [];

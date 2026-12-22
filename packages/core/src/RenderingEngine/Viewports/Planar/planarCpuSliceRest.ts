@@ -213,6 +213,16 @@ export function getNeighbourCameras(args: {
 }
 
 /**
+ * Eviction can delete the VTK geometry before the viewport unmounts and
+ * cancels its queued work. Single-frame CPU images have no VTK lifecycle.
+ */
+function canSampleVolume(volume: IImageVolume): boolean {
+  const { imageData } = volume;
+
+  return !!imageData && !imageData.isDeleted?.();
+}
+
+/**
  * Runs the steps of a slab that a sampler samples in steps
  * (`PlanarSliceSampler.continueSampling`), CPU_SLICE_STEP_MS of work per
  * animation frame, until none is left. `onSlice` gets the slab when it is
@@ -229,7 +239,7 @@ export function runCpuSliceSteps(args: {
   const { sampler, volume } = args;
   let cancelled = false;
   let frameId = requestAnimationFrame(function step() {
-    if (cancelled) {
+    if (cancelled || !canSampleVolume(volume)) {
       return;
     }
 
@@ -242,7 +252,7 @@ export function runCpuSliceSteps(args: {
       args.onSlice(slice);
     }
 
-    if (cancelled) {
+    if (cancelled || !canSampleVolume(volume)) {
       return;
     }
 
@@ -297,7 +307,7 @@ export function scheduleCpuSliceRestWork(args: {
     neighbours: PlanarResolvedICamera[],
     inputs: PlanarCpuSliceInputs
   ) => {
-    if (cancelled) {
+    if (cancelled || !canSampleVolume(volume)) {
       return;
     }
 
@@ -312,7 +322,7 @@ export function scheduleCpuSliceRestWork(args: {
       : () => undefined;
   };
   const onRest = () => {
-    if (cancelled) {
+    if (cancelled || !canSampleVolume(volume)) {
       return;
     }
 
@@ -347,7 +357,7 @@ export function scheduleCpuSliceRestWork(args: {
 
     args.onStateChange?.();
 
-    if (cancelled) {
+    if (cancelled || !canSampleVolume(volume)) {
       return;
     }
 
