@@ -77,6 +77,7 @@ import {
   getOrientationFromScanAxisNormal,
 } from '../../helpers/getCameraVectors';
 import getDevicePixelSize from '../../helpers/getDevicePixelSize';
+import { keepInlineStyles } from '../../helpers/keepInlineStyles';
 import * as metaData from '../../../metaData';
 import type {
   LoadedData,
@@ -566,6 +567,8 @@ class PlanarViewport extends BaseViewport<
   private cpuDrawHeldByMount = false;
   /** Only the most recent request can release a pending frame. */
   private heldImageLoad?: Promise<void>;
+  /** Gives the element and its canvas back the layers they had before. */
+  private readonly restoreLayerStyles: () => void;
   /**
    * Set once the viewport warned that the CPU path does not draw the props
    * that the application added to its vtk.js renderer. A draw on the GPU
@@ -761,6 +764,16 @@ class PlanarViewport extends BaseViewport<
     this.element.style.position = this.element.style.position || 'relative';
     this.element.style.overflow = 'hidden';
     this.element.style.background = this.element.style.background || '#000';
+    const vtkCanvas = args.canvas;
+    const viewportElement = this.element.querySelector(
+      '.viewport-element'
+    ) as HTMLDivElement | null;
+
+    this.restoreLayerStyles = keepInlineStyles([
+      [this.element, ['isolation']],
+      [vtkCanvas, ['display']],
+      [viewportElement, ['position', 'z-index', 'pointer-events']],
+    ]);
     // Establish a stacking context on the viewport element so the cpuCanvas /
     // viewport-element z-index layering applied below stays contained. Because
     // this element is position:relative with z-index:auto it is not a stacking
@@ -770,11 +783,6 @@ class PlanarViewport extends BaseViewport<
     // corner overlays / orientation markers). isolation keeps the element at the
     // same stack level relative to its siblings while containing its children.
     this.element.style.isolation = 'isolate';
-
-    const vtkCanvas = args.canvas;
-    const viewportElement = this.element.querySelector(
-      '.viewport-element'
-    ) as HTMLDivElement | null;
 
     const cpuCanvas = document.createElement('canvas');
     cpuCanvas.style.display = 'none';
@@ -851,6 +859,11 @@ class PlanarViewport extends BaseViewport<
           this.drewOutsideEngine = true;
         },
         activateRenderMode: (renderMode: PlanarEffectiveRenderMode) => {
+          // A mount can end after the viewport gave its element back.
+          if (this.isDestroyed) {
+            return;
+          }
+
           this.renderContext.renderPath.renderMode = renderMode;
           this.setRenderModeVisibility(renderMode, cpuCanvas, vtkCanvas);
         },
@@ -4224,6 +4237,9 @@ class PlanarViewport extends BaseViewport<
     this.temporaryImage = undefined;
     this.cpuCanvas?.remove();
     this.cpuCanvas = undefined;
+    // The next viewport of the element draws on the same canvas and lays its
+    // own layers around it.
+    this.restoreLayerStyles();
     this.renderContext.vtk.canvas.classList.add(CANVAS_CSS_CLASS);
     this.mountedData.clearSourceDisplaySetId();
     this.renderContext.view.activeSourceICamera = undefined;
