@@ -1554,7 +1554,7 @@ export function insertPixelDataPlanar(
   // Below, we chunk the processing of the frames to avoid blocking the main thread
   // if the segmentation is large. We also use a promise to allow the caller to
   // wait for the processing to finish.
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     function processInChunks() {
       // process one chunk
       for (let end = Math.min(i + chunkSize, groupsLen); i < end; ++i) {
@@ -1678,7 +1678,14 @@ export function insertPixelDataPlanar(
 
       // schedule next chunk
       if (i < groupsLen) {
-        setTimeout(processInChunks, 0);
+        setTimeout(() => {
+          // Nobody else sees an error that is thrown in a timer.
+          try {
+            processInChunks();
+          } catch (error) {
+            reject(error);
+          }
+        }, 0);
       } else {
         // resolve the Promise when all chunks have been processed
         resolve(overlapping);

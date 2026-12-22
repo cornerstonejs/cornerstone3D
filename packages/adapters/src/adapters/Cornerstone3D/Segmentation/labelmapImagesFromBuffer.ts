@@ -1,4 +1,9 @@
-import { eventTarget, imageLoader, triggerEvent } from '@cornerstonejs/core';
+import {
+  cache,
+  eventTarget,
+  imageLoader,
+  triggerEvent,
+} from '@cornerstonejs/core';
 import { utilities as cstUtils } from '@cornerstonejs/tools';
 import { normalizers } from '@dcmjs-org/dcmjs';
 import { DicomMetaDictionary } from '@dcmjs-org/core';
@@ -648,6 +653,20 @@ const updateSegmentsPixelIndices = ({
 };
 
 /**
+ * Removes the mask images that an import made but does not return. The cache
+ * never evicts a derived image on its own. An image that a volume or a
+ * segmentation uses by now stays.
+ */
+function discardMaskImages(imageIds: string[]) {
+  cache.releaseImages(imageIds);
+  for (const imageId of imageIds) {
+    if (cache.isImageEvictable(imageId)) {
+      cache.removeImageLoadObject(imageId);
+    }
+  }
+}
+
+/**
  * Creates labelmap images from a SEG instance using per-frame imageIds and a decode callback.
  * This is the primary entry point for OHIF and other hosts that load pixels via imageLoader.
  *
@@ -828,63 +847,82 @@ async function createLabelmapsFromSegImageIds(
   const imageIdMaps = { indices: {}, metadata: {} };
   const labelMapImages = [];
 
-  for (let i = 0; i < referencedImageIds.length; i++) {
-    const referenceImageId = referencedImageIds[i];
-    imageIdMaps.indices[referenceImageId] = i;
-    imageIdMaps.metadata[referenceImageId] = metadataProvider.get(
-      'instance',
-      referenceImageId
-    );
-    const labelMapImage =
-      imageLoader.createAndCacheDerivedLabelmapImage(referenceImageId);
-    labelMapImages.push(labelMapImage);
-  }
-
   // This is the centroid calculation for each segment Index, the data structure
   // is a Map with key = segmentIndex and value = {imageIdIndex: centroid, ...}
   // later on we will use this data structure to calculate the centroid of the
   // segment in the labelmapBuffer
   const segmentsPixelIndices = new Map();
 
-  const { hasOverlappingSegments, arrayOfLabelMapImages } =
-    await insertFunction({
-      segmentsOnFrame,
-      labelMapImages,
-      pixelDataChunks: finalPixelDataChunks,
-      multiframe,
-      referencedImageIds,
-      validOrientations,
-      metadataProvider,
-      tolerance,
-      segmentsPixelIndices,
-      sopUIDImageIdIndexMap,
-      imageIdMaps,
-      TypedArrayConstructor,
-      parserType,
-      decodedFrameCount,
+  const createdImageIds: string[] = [];
+  const createMaskImage = (referencedImageId: string) => {
+    const image =
+      imageLoader.createAndCacheDerivedLabelmapImage(referencedImageId);
+    createdImageIds.push(image.imageId);
+    return image;
+  };
+
+  try {
+    for (let i = 0; i < referencedImageIds.length; i++) {
+      const referenceImageId = referencedImageIds[i];
+      imageIdMaps.indices[referenceImageId] = i;
+      imageIdMaps.metadata[referenceImageId] = metadataProvider.get(
+        'instance',
+        referenceImageId
+      );
+      labelMapImages.push(createMaskImage(referenceImageId));
+    }
+
+    const { hasOverlappingSegments, arrayOfLabelMapImages } =
+      await insertFunction({
+        segmentsOnFrame,
+        labelMapImages,
+        pixelDataChunks: finalPixelDataChunks,
+        multiframe,
+        referencedImageIds,
+        validOrientations,
+        metadataProvider,
+        tolerance,
+        segmentsPixelIndices,
+        sopUIDImageIdIndexMap,
+        imageIdMaps,
+        TypedArrayConstructor,
+        parserType,
+        decodedFrameCount,
+        createMaskImage,
+      });
+
+    // calculate the centroid of each segment
+    const centroidXYZ = new Map();
+
+    segmentsPixelIndices.forEach((imageIdIndexBufferIndex, segmentIndex) => {
+      const centroids = calculateCentroid(
+        imageIdIndexBufferIndex,
+        multiframe,
+        metadataProvider,
+        referencedImageIds
+      );
+
+      centroidXYZ.set(segmentIndex, centroids);
     });
 
-  // calculate the centroid of each segment
-  const centroidXYZ = new Map();
-
-  segmentsPixelIndices.forEach((imageIdIndexBufferIndex, segmentIndex) => {
-    const centroids = calculateCentroid(
-      imageIdIndexBufferIndex,
-      multiframe,
-      metadataProvider,
-      referencedImageIds
+    // Overlapping segments get images of their own. The first set, which showed
+    // the overlap, is not part of the result.
+    const returned = new Set(
+      arrayOfLabelMapImages.flat().map((image) => image.imageId)
     );
+    discardMaskImages(createdImageIds.filter((id) => !returned.has(id)));
 
-    centroidXYZ.set(segmentIndex, centroids);
-  });
-
-  return {
-    labelMapImages: arrayOfLabelMapImages,
-    segMetadata,
-    segmentsOnFrame,
-    centroids: centroidXYZ,
-    overlappingSegments: hasOverlappingSegments,
-  };
+    return {
+      labelMapImages: arrayOfLabelMapImages,
+      segMetadata,
+      segmentsOnFrame,
+      centroids: centroidXYZ,
+      overlappingSegments: hasOverlappingSegments,
+    };
+  } catch (error) {
+    discardMaskImages(createdImageIds);
+    throw error;
+  }
 }
 
 export function insertPixelDataPlanar({
@@ -901,6 +939,7 @@ export function insertPixelDataPlanar({
   imageIdMaps,
   parserType,
   decodedFrameCount,
+  createMaskImage,
 }) {
   const {
     SharedFunctionalGroupsSequence,
@@ -940,9 +979,22 @@ export function insertPixelDataPlanar({
   // Below, we chunk the processing of the frames to avoid blocking the main thread
   // if the segmentation is large. We also use a promise to allow the caller to
   // wait for the processing to finish.
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const percentImagesPerChunk = 0.1;
     const imagesPerChunk = Math.ceil(groupsLen * percentImagesPerChunk);
+    const processLater = (
+      process: (firstIndex: number) => void,
+      firstIndex: number
+    ) => {
+      setTimeout(() => {
+        // Nobody else sees an error that is thrown in a timer.
+        try {
+          process(firstIndex);
+        } catch (error) {
+          reject(error);
+        }
+      }, 0);
+    };
     const processChunk = (firstIndex) => {
       for (
         let i = firstIndex;
@@ -1086,6 +1138,7 @@ export function insertPixelDataPlanar({
                       segmentsPixelIndices,
                       sopUIDImageIdIndexMap,
                       imageIdMaps,
+                      createMaskImage,
                     })
                   );
                 }
@@ -1117,7 +1170,7 @@ export function insertPixelDataPlanar({
 
       reportProgress(firstIndex + imagesPerChunk);
       if (firstIndex + imagesPerChunk < groupsLen) {
-        setTimeout(() => processChunk(firstIndex + imagesPerChunk), 0);
+        processLater(processChunk, firstIndex + imagesPerChunk);
       } else {
         // resolve the Promise when all images have been processed
         resolve({
@@ -1250,7 +1303,7 @@ export function insertPixelDataPlanar({
       }
       reportProgress(firstIndex + imagesPerChunk);
       if (firstIndex + imagesPerChunk < groupsLen) {
-        setTimeout(() => processLabelmapChunk(firstIndex + imagesPerChunk), 0);
+        processLater(processLabelmapChunk, firstIndex + imagesPerChunk);
       } else {
         resolve({
           hasOverlappingSegments: false,
@@ -1331,6 +1384,7 @@ const checkImageDimensions = ({ metadataProvider, imageId, Rows, Columns }) => {
 const getArrayOfLabelMapImagesWithSegmentData = ({
   arrayOfSegmentData,
   referencedImageIds,
+  createMaskImage,
 }) => {
   let largestArray = [];
   let largestArrayIndex;
@@ -1356,8 +1410,7 @@ const getArrayOfLabelMapImagesWithSegmentData = ({
         //     return;
         // }
 
-        const labelMapImage =
-          imageLoader.createAndCacheDerivedLabelmapImage(referencedImageId);
+        const labelMapImage = createMaskImage(referencedImageId);
 
         if (!hasEmptySegmentData) {
           const segmentData = arr[i];
@@ -1406,6 +1459,7 @@ export function insertOverlappingPixelDataPlanar({
   segmentsPixelIndices,
   sopUIDImageIdIndexMap,
   imageIdMaps,
+  createMaskImage,
 }) {
   const {
     SharedFunctionalGroupsSequence,
@@ -1455,6 +1509,7 @@ export function insertOverlappingPixelDataPlanar({
     getArrayOfLabelMapImagesWithSegmentData({
       arrayOfSegmentData,
       referencedImageIds,
+      createMaskImage,
     });
 
   return {
