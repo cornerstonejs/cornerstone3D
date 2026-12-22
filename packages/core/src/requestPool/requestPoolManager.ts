@@ -8,6 +8,8 @@ const log = coreLog.getLogger('requestPool', 'requestPoolManager');
 interface AdditionalDetails {
   imageId?: string;
   volumeId?: string;
+  /** The frame of a volume whose request an application can queue itself. */
+  imageIdIndex?: number;
 }
 
 interface RequestDetailsInterface {

@@ -97,7 +97,7 @@ describe('A streaming volume with an image that fails to load, on a direct next 
       const loadEnded = () => {
         const loadStatus = cache.getVolume(volumeId)?.loadStatus;
 
-        return Boolean(loadStatus?.loaded && !loadStatus.loading);
+        return Boolean(loadStatus && !loadStatus.loading);
       };
 
       await waitFor(
@@ -111,6 +111,8 @@ describe('A streaming volume with an image that fails to load, on a direct next 
       expect([...new Set(events.failed)]).toEqual([failingImageId]);
       expect([...new Set(events.error)]).toEqual([failingImageId]);
       expect(loadEnded()).toBe(true);
+      // The volume lacks one of its images, so a later load asks for it again.
+      expect(cache.getVolume(volumeId).loadStatus.loaded).toBe(false);
       expect(events.unhandled).toEqual([]);
     } finally {
       eventTarget.removeEventListener(Events.IMAGE_LOAD_FAILED, onFailed);

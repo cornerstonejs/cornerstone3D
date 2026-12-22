@@ -290,7 +290,8 @@ describe('StreamingImageVolume — a frame that fails to load', () => {
     eventTarget.removeEventListener(Events.IMAGE_LOAD_ERROR, onError);
     expect(details).toEqual([{ error, imageIdIndex: 3, imageId: imageIds[3] }]);
     expect(volume.loadStatus.loading).toBe(false);
-    expect(volume.loadStatus.loaded).toBe(true);
+    // A volume without one of its images is not loaded.
+    expect(volume.loadStatus.loaded).toBe(false);
   });
 
   it('counts a failed frame of a progressive retrieve once', async () => {

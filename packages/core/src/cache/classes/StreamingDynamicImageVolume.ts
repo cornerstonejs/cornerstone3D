@@ -1,4 +1,4 @@
-import { Events, ImageQualityStatus } from '../../enums';
+import { Events } from '../../enums';
 import eventTarget from '../../eventTarget';
 import type {
   IDynamicImageVolume,
@@ -204,6 +204,12 @@ export default class StreamingDynamicImageVolume
     });
   }
 
+  protected onFrameLost(imageIdIndex: number): void {
+    this._loadedDimensionGroups.delete(
+      this.flatImageIdIndexToDimensionGroupNumber(imageIdIndex)
+    );
+  }
+
   protected checkDimensionGroupCompletion(imageIdIndex: number): void {
     const dimensionGroupNumber =
       this.flatImageIdIndexToDimensionGroupNumber(imageIdIndex);
@@ -212,7 +218,7 @@ export default class StreamingDynamicImageVolume
 
     const allLoaded = imageIdsInDimensionGroup.every((imageId) => {
       const index = this.getImageIdIndex(imageId);
-      return this.cachedFrames[index] === ImageQualityStatus.FULL_RESOLUTION;
+      return this.isFrameLoaded(index);
     });
 
     if (allLoaded && !this.isDimensionGroupLoaded(dimensionGroupNumber)) {

@@ -10,6 +10,7 @@ import StreamingImageVolume from '../src/cache/classes/StreamingImageVolume';
 import volumeTextureStore from '../src/cache/volumeTextureStore';
 import { VoxelManager } from '../src/utilities';
 import ImageQualityStatus from '../src/enums/ImageQualityStatus';
+import RequestType from '../src/enums/RequestType';
 import imageLoadPoolManager from '../src/requestPool/imageLoadPoolManager';
 
 /**
@@ -20,8 +21,8 @@ import imageLoadPoolManager from '../src/requestPool/imageLoadPoolManager';
  * know that its requests were out: it started a second load with the
  * retrieve stages, which copied each image it delivered into the frames
  * around it (374 copies per volume) and delivered half of the frames twice,
- * and both loads took the request slots. The requests that the volume hands
- * out are its load now: a later `load` joins it, starts no second load, and
+ * and both loads took the request slots. The requests that wait in the pool are
+ * the load of the volume now: a later `load` joins it, starts no second load, and
  * calls its callback when that load ends.
  */
 
@@ -32,8 +33,17 @@ beforeEach(() => {
   volumeTextureStore.setBudget(0);
 });
 
+const maxPrefetch = imageLoadPoolManager.getMaxSimultaneousRequests(
+  RequestType.Prefetch
+);
+
 afterEach(() => {
   jest.restoreAllMocks();
+  imageLoadPoolManager.clearRequestStack(RequestType.Prefetch);
+  imageLoadPoolManager.setMaxSimultaneousRequests(
+    RequestType.Prefetch,
+    maxPrefetch
+  );
 });
 
 function makeVolume(volumeId) {
@@ -74,17 +84,33 @@ function makeVolume(volumeId) {
 describe('A streaming volume whose requests an application queued', () => {
   it('joins that load at a later load call, queues nothing more, and calls back when it ends', async () => {
     const { volume, imageIds } = makeVolume('oneLoad');
+    // Every slot is taken, so the requests wait in the pool.
+    imageLoadPoolManager.setMaxSimultaneousRequests(RequestType.Prefetch, 0);
     const addRequest = jest.spyOn(imageLoadPoolManager, 'addRequest');
     const requests = volume.getImageLoadRequests(0);
 
     expect(requests.length).toBe(imageIds.length);
-    expect(volume.loadStatus.loading).toBe(true);
+    requests.forEach((request) =>
+      imageLoadPoolManager.addRequest(
+        request.callLoadImage.bind(
+          null,
+          request.imageId,
+          request.imageIdIndex,
+          request.options
+        ),
+        request.requestType,
+        request.additionalDetails,
+        request.priority
+      )
+    );
+    expect(addRequest).toHaveBeenCalledTimes(imageIds.length);
 
     const callback = jest.fn();
 
     volume.load(callback);
 
-    expect(addRequest).not.toHaveBeenCalled();
+    expect(volume.loadStatus.loading).toBe(true);
+    expect(addRequest).toHaveBeenCalledTimes(imageIds.length);
 
     imageIds.forEach((imageId, index) =>
       volume.updateTextureAndTriggerEvents(
