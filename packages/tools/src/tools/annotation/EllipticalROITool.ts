@@ -1001,6 +1001,9 @@ class EllipticalROITool extends AnnotationTool {
     const worldPos1 = topLeftWorld;
     const worldPos2 = bottomRightWorld;
 
+    // Reset for this annotation; a target the handles leave sets it again.
+    this.isHandleOutsideImage = false;
+
     for (let i = 0; i < targetIds.length; i++) {
       const targetId = targetIds[i];
 
