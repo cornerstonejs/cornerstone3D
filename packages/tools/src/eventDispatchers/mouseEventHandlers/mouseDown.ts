@@ -216,7 +216,5 @@ function toggleAnnotationSelection(
  * is still visibly marked while it is dragged.
  */
 function highlightIfNotSelected(annotation: Annotation): void {
-  if (!isAnnotationSelected(annotation.annotationUID)) {
-    annotation.highlighted = true;
-  }
+  annotation.highlighted = !isAnnotationSelected(annotation.annotationUID);
 }
