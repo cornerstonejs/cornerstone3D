@@ -15,10 +15,12 @@ import {
   context,
   Enums as ToolEnums,
   init as initTools,
+  PaintFillTool,
   segmentation,
   ToolGroupManager,
 } from '../src';
 import { getConfig, setConfig } from '../src/config';
+import { visibleIn } from '../src/display/draft';
 import { draftPixels } from '../src/display/draftProjection';
 
 const { Events, SegmentationRepresentations } = ToolEnums;
@@ -72,6 +74,7 @@ function start() {
   setRenderBackend('cpu');
   initTools();
   addTool(BrushTool);
+  addTool(PaintFillTool);
   metaData.addProvider((type, id) => planes.get(id)?.[type], 30000);
   imageLoader.registerImageLoader('brush', (imageId) => ({
     promise: Promise.resolve().then(() => {
@@ -202,6 +205,7 @@ export async function openBrushScene({
   const group = ToolGroupManager.createToolGroup(key);
   const brushes = {
     paint: { activeStrategy: 'FILL_INSIDE_CIRCLE' },
+    erase: { activeStrategy: 'ERASE_INSIDE_CIRCLE' },
     threshold: {
       activeStrategy: 'THRESHOLD_INSIDE_CIRCLE',
       threshold: { range: [50, 150], isDynamic: false, dynamicRadius: 0 },
@@ -226,6 +230,7 @@ export async function openBrushScene({
       brushSize: 3,
       ...configuration,
     });
+  group.addTool(PaintFillTool.toolName);
   group.addViewport(key, engine.id);
   history.clear();
 
@@ -251,11 +256,14 @@ export async function openBrushScene({
       },
     });
   };
-  /** Draw through pixel positions of the image. */
-  function stroke(name, points) {
-    for (const other of Object.keys(brushes))
+  function activate(name) {
+    for (const other of [...Object.keys(brushes), PaintFillTool.toolName])
       if (other !== name) group.setToolDisabled(other);
     group.setToolActive(name, { bindings: [{ mouseButton: 1 }] });
+  }
+  /** Draw through pixel positions of the image. */
+  function stroke(name, points) {
+    activate(name);
     const path = points.map(([x, y]) => viewport.worldToCanvas([x, y, 0]));
     if (
       !group
@@ -267,6 +275,67 @@ export async function openBrushScene({
       element.dispatchEvent(event(Events.MOUSE_DRAG, point));
     element.dispatchEvent(event(Events.MOUSE_UP, path.at(-1)));
     return true;
+  }
+
+  /** Paint fill from a pixel of the image. */
+  function fill(x, y) {
+    activate(PaintFillTool.toolName);
+    return group
+      .getToolInstance(PaintFillTool.toolName)
+      .preMouseDownCallback(
+        event(Events.MOUSE_DOWN, viewport.worldToCanvas([x, y, 0]))
+      );
+  }
+
+  /** Everything that undo and redo have to bring back: the stored voxels of
+   * every segment on every image, the rows and the proposal, both its marks
+   * and its picture. The layer that stores a segment is not part of it. One
+   * layer shows one label for each voxel, so with overlap the picture can
+   * depend on the layers. Leave `picture` out to compare across a move. */
+  function state({ picture = true } = {}) {
+    const mask = segmentation.state.getSegmentation(key);
+    const { labelmaps, segmentBindings } = mask.representationData.Labelmap;
+    const read = (view) => {
+      const result = {};
+      for (const [index, { labelmapId, labelValue }] of Object.entries(
+        segmentBindings
+      )) {
+        const layer = labelmaps[labelmapId];
+        const imageIds =
+          layer.imageIds ?? cache.getVolume(layer.volumeId).imageIds;
+        const own = [];
+        for (const id of imageIds) {
+          const image = cache.getImage(id);
+          const z = ids.indexOf(image.referencedImageId);
+          const pixels = view(image.voxelManager);
+          for (let i = 0; i < SIZE * SIZE; i++)
+            if (pixels.getAtIndex(i) === labelValue)
+              own.push(z * SIZE * SIZE + i);
+        }
+        if (own.length) result[index] = own.sort((a, b) => a - b);
+      }
+      return result;
+    };
+    return {
+      stored: read((pixels) => pixels),
+      ...(picture ? { shown: read(draftPixels) } : {}),
+      pending: visibleIn(viewport)
+        .sort((a, b) => (a.above(b) ? 1 : -1))
+        .map((draft) => {
+          const { imageId } = draft.place;
+          const image = imageId && cache.getImage(imageId);
+          const from = image ? ids.indexOf(image.referencedImageId) : 0;
+          const marks = [];
+          draft.forEachMark((index, paints) =>
+            marks.push((from * SIZE * SIZE + index) * (paints ? 1 : -1))
+          );
+          return [draft.entry.target.segmentIndex, marks.sort((a, b) => a - b)];
+        }),
+      rows: Object.keys(mask.segments).map(Number).filter(Boolean),
+      order: [...(mask.segmentOrder ?? [])],
+      locked: Object.values(mask.segments).map((row) => !!row.locked),
+      open: !!segmentation.getPreview(viewport),
+    };
   }
 
   /** Pixels of every segment on the first image, wherever they are stored. */
@@ -295,6 +364,13 @@ export async function openBrushScene({
     key,
     viewport,
     stroke,
+    fill,
+    state,
+    layerCount: () =>
+      Object.keys(
+        segmentation.state.getSegmentation(key).representationData.Labelmap
+          .labelmaps
+      ).length,
     voxels,
     shown: () => voxels(draftPixels),
     count,
