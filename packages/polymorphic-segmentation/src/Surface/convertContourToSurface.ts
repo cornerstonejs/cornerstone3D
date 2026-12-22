@@ -8,6 +8,7 @@ import {
 } from '@cornerstonejs/core';
 import type { Types as ToolsTypes } from '@cornerstonejs/tools';
 import * as cornerstoneTools from '@cornerstonejs/tools';
+import { regionContours } from '../utilities/regionContours';
 import { runPolySegTask } from '../utilities/runPolySegTask';
 
 const { WorkerTypes } = cornerstoneTools.Enums;
@@ -25,10 +26,10 @@ const triggerWorkerProgress = (eventTarget, progress, id, error?: string) => {
 };
 
 /**
- * Converts a contour representation to a surface representation. The closed
- * contours of at least 3 points of the segment are converted; an open
- * contour, a point or a line encloses nothing. A segment without such a
- * contour gives no surface. The conversion is sent to the worker when an
+ * Converts a contour representation to a surface representation. The contours
+ * of at least 3 points that enclose a region are converted (`regionContours`);
+ * a point or an open line encloses nothing. A segment without such a contour
+ * gives no surface. The conversion is sent to the worker when an
  * instance of it is free (`runPolySegTask`), in the order of the calls.
  *
  * @param contourRepresentationData - The contour segmentation data.
@@ -94,21 +95,28 @@ function packContours(
     return;
   }
 
+  const contours = [];
   for (const annotationUID of annotationUIDs) {
     const annotation = getAnnotation(
       annotationUID
     ) as ToolsTypes.ContourSegmentationAnnotation;
     const contour = annotation?.data.contour;
 
-    if (!contour || contour.closed === false || contour.polyline.length < 3) {
-      continue;
+    if (contour) {
+      contours.push({
+        polyline: contour.polyline,
+        holes: contour.holes ?? [],
+        isClosed: contour.closed,
+        referencedImageId: annotation.metadata?.referencedImageId,
+      });
     }
+  }
 
-    rings.push(contour.polyline);
-    count += contour.polyline.length;
-    for (const hole of contour.holes ?? []) {
-      rings.push(hole.polyline);
-      count += hole.polyline.length;
+  for (const { polyline, holes } of regionContours(contours)) {
+    if (polyline.length < 3) continue;
+    for (const ring of [polyline, ...holes.map((hole) => hole.polyline)]) {
+      rings.push(ring);
+      count += ring.length;
     }
   }
 

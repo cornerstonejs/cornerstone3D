@@ -9,6 +9,7 @@ import {
   Enums as ToolEnums,
   type Types as ToolTypes,
 } from '@cornerstonejs/tools';
+import { regionContours } from '../utilities/regionContours';
 import { runPolySegTask } from '../utilities/runPolySegTask';
 import { contourTask } from '../workers/contourData';
 import type { Destination } from './referenceGrid';
@@ -22,13 +23,26 @@ export async function convertContourToLabelmap(
     data,
     { segmentIndices }
   );
+  const grids =
+    'segmentationsInfo' in destination
+      ? [...destination.segmentationsInfo.values()]
+      : [destination];
+  const annotationUIDsInSegmentMap = new Map(
+    contours.annotationUIDsInSegmentMap
+  );
+  for (const [index, items] of annotationUIDsInSegmentMap)
+    annotationUIDsInSegmentMap.set(index, regionContours(items, grids));
   const method =
     'segmentationsInfo' in destination
       ? 'convertContourToStackLabelmap'
       : 'convertContourToVolumeLabelmap';
   // Transfer a private snapshot. Later edits to the annotation store cannot
   // change a queued request.
-  const input = contourTask({ ...destination, ...contours });
+  const input = contourTask({
+    ...destination,
+    segmentIndices: contours.segmentIndices,
+    annotationUIDsInSegmentMap,
+  });
   function report(progress: number, error?: string) {
     triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
       progress,
