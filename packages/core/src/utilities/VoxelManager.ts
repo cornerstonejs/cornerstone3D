@@ -1018,7 +1018,9 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * @param sliceViewInfo - An object containing information about the slice view.
    * @param sliceViewInfo.sliceIndex - The index of the slice.
    * @param sliceViewInfo.slicePlane - The axis of the slice (0 for YZ plane, 1 for XZ plane, 2 for XY plane).
-   * @returns A typed array containing the pixel data for the specified slice.
+   * @returns A typed array containing the pixel data for the specified slice. A
+   * colour voxel takes three values in it, red, green and blue, also when the
+   * images store an alpha value.
    * @throws Error if an invalid slice axis is provided.
    */
   public getSliceData = ({
@@ -1036,51 +1038,36 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
     const [width, height, depth] = this.dimensions;
     const frameSize = width * height;
-    const startIndex = sliceIndex * frameSize;
-
-    let sliceSize: number;
     const SliceDataConstructor = this.getConstructor();
 
-    function isValidConstructor(
-      ctor: unknown
-    ): ctor is new (length: number) => PixelDataTypedArray {
-      return typeof ctor === 'function';
-    }
-
-    if (!isValidConstructor(SliceDataConstructor)) {
+    if (typeof SliceDataConstructor !== 'function') {
       // Return an empty typed array instead of an empty regular array
       return new Uint8Array(0) as PixelDataTypedArray;
     }
 
-    // Todo: optimize it when we have scalar data
-    let sliceData: PixelDataTypedArray;
+    let start: number;
+    let columns: number;
+    let rows: number;
+    let columnStep = 1;
+    let rowStep = frameSize;
+
     switch (slicePlane) {
       case 0: // YZ plane
-        sliceSize = height * depth;
-        sliceData = new SliceDataConstructor(sliceSize);
-        for (let i = 0; i < height; i++) {
-          for (let j = 0; j < depth; j++) {
-            const index = sliceIndex + i * width + j * frameSize;
-            this.setSliceDataValue(sliceData, i + j * height, this._get(index));
-          }
-        }
+        start = sliceIndex;
+        columns = height;
+        rows = depth;
+        columnStep = width;
         break;
       case 1: // XZ plane
-        sliceSize = width * depth;
-        sliceData = new SliceDataConstructor(sliceSize);
-        for (let i = 0; i < width; i++) {
-          for (let j = 0; j < depth; j++) {
-            const index = i + sliceIndex * width + j * frameSize;
-            this.setSliceDataValue(sliceData, i + j * width, this._get(index));
-          }
-        }
+        start = sliceIndex * width;
+        columns = width;
+        rows = depth;
         break;
       case 2: // XY plane
-        sliceSize = width * height;
-        sliceData = new SliceDataConstructor(sliceSize);
-        for (let i = 0; i < sliceSize; i++) {
-          this.setSliceDataValue(sliceData, i, this._get(startIndex + i));
-        }
+        start = sliceIndex * frameSize;
+        columns = width;
+        rows = height;
+        rowStep = width;
         break;
       default:
         throw new Error(
@@ -1088,24 +1075,34 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         );
     }
 
+    // Todo: optimize it when we have scalar data
+    const sliceSize = columns * rows;
+    let isColor = this.numberOfComponents > 1;
+    let sliceData = new SliceDataConstructor(sliceSize * (isColor ? 3 : 1));
+
+    for (let row = 0, target = 0; row < rows; row++) {
+      for (let column = 0; column < columns; column++, target++) {
+        const value = this._get(start + row * rowStep + column * columnStep);
+
+        if (Array.isArray(value)) {
+          if (!isColor) {
+            // The images are in colour although the volume does not say so.
+            // Every voxel before this one has no image, and so reads as 0.
+            isColor = true;
+            sliceData = new SliceDataConstructor(sliceSize * 3);
+          }
+
+          for (let i = 0; i < 3; i++) {
+            sliceData[target * 3 + i] = this.toNumber(value[i]);
+          }
+        } else if (!isColor) {
+          sliceData[target] = this.toNumber(value);
+        }
+      }
+    }
+
     return sliceData;
   };
-
-  private setSliceDataValue(
-    sliceData: PixelDataTypedArray,
-    index: number,
-    value: T
-  ): void {
-    if (Array.isArray(value)) {
-      // Handle RGB values
-      for (let i = 0; i < value.length; i++) {
-        sliceData[index * value.length + i] = this.toNumber(value[i]);
-      }
-    } else {
-      // Handle single number values
-      sliceData[index] = this.toNumber(value);
-    }
-  }
 
   private toNumber(value: T | number): number {
     if (typeof value === 'number') {
@@ -1145,11 +1142,14 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       },
       _id: id || '_createRGBScalarVolumeVoxelManager',
       _set: (index, v) => {
-        index *= 3;
-        const isChanged = !isEqual(scalarData[index], v);
-        scalarData[index++] = v[0];
-        scalarData[index++] = v[1];
-        scalarData[index++] = v[2];
+        index *= numberOfComponents;
+        let isChanged = false;
+        // An alpha value stays as it is unless the caller gives one.
+        const count = Math.min((v as number[]).length, numberOfComponents);
+        for (let i = 0; i < count; i++) {
+          isChanged ||= scalarData[index + i] !== v[i];
+          scalarData[index + i] = v[i];
+        }
         return isChanged;
       },
       numberOfComponents,
@@ -1573,7 +1573,11 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
       const imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
 
-      if (!imageVoxelManager || numberOfComponents !== 1) {
+      if (
+        !imageVoxelManager ||
+        numberOfComponents !== 1 ||
+        componentsOf(imageVoxelManager) !== 1
+      ) {
         // The image has not arrived, or one voxel of it holds more than one
         // value. The caller composes the slice itself.
         return undefined;
@@ -1746,19 +1750,22 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         if (imageVoxelManager) {
           scalarData ??= new ScalarDataConstructor(sliceSize * depth);
           const sliceStart = sliceIndex * sliceSize;
-          // `getSliceData` scales an image that holds a different number of
-          // voxels from the slice, and it copies an image that matches.
-          const pixelData = sliceScalings[sliceIndex]
-            ? voxelManager.getSliceData({ sliceIndex, slicePlane: 2 })
-            : imageVoxelManager.getScalarData();
+          const pixelData = imageVoxelManager.getScalarData();
+          const stride = componentsOf(imageVoxelManager);
 
-          if (numberOfComponents === 1) {
+          if (!sliceScalings[sliceIndex] && stride === numberOfComponents) {
             scalarData.set(pixelData, sliceStart);
           } else {
-            // For RGB(A) data, we need to ensure correct component ordering
-            for (let i = 0; i < pixelData.length; i += numberOfComponents) {
-              for (let j = 0; j < numberOfComponents; j++) {
-                scalarData[sliceStart + i + j] = pixelData[i + j];
+            // The image holds another number of voxels than the slice, or
+            // other components, such as an alpha value.
+            const count = Math.min(stride, numberOfComponents);
+
+            for (let i = 0; i < pixelsPerSlice; i++) {
+              const source = imageIndexOf(sliceIndex, i) * stride;
+              const target = sliceStart + i * numberOfComponents;
+
+              for (let j = 0; j < count; j++) {
+                scalarData[target + j] = pixelData[source + j];
               }
             }
           }

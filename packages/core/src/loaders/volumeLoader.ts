@@ -369,6 +369,7 @@ export function createAndCacheVolumeFromImagesSync(
     referencedVolumeId: volumeProps.referencedVolumeId,
     imageIds: volumeProps.imageIds,
     referencedImageIds: volumeProps.referencedImageIds,
+    numberOfComponents: volumeProps.numberOfComponents,
   }) as IImageVolume;
 
   cache.putVolumeSync(volumeId, derivedVolume);
