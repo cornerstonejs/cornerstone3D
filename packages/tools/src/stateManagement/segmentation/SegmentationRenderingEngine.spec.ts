@@ -236,6 +236,147 @@ describe('SegmentationRenderingEngine', () => {
     expect(viewport.render).toHaveBeenCalledTimes(1);
   });
 
+  describe('with several segmentations in one viewport', () => {
+    type Item = { segmentationId: string; type: string };
+    const slow: Item = { segmentationId: 'slow', type: 'Surface' };
+    const mask: Item = { segmentationId: 'mask', type: 'Labelmap' };
+    let viewport, mount, renders, removed, finish, frames, rafSpy;
+    const rendered = (item: Item) =>
+      renders.filter((id) => id === item.segmentationId).length;
+    const announced = () =>
+      (triggerEvent as jest.Mock).mock.calls
+        .filter(([, name]) => name === Events.SEGMENTATION_RENDERED)
+        .map(([, , { segmentationId }]) => segmentationId);
+    const request = async () => {
+      segmentationRenderingEngine._triggerRender(viewport);
+      await flushMacrotask();
+      await flushMacrotask();
+    };
+    const nextFrame = async () => {
+      frames.splice(0).forEach((callback) => callback());
+      await flushMacrotask();
+    };
+
+    beforeEach(() => {
+      frames = [];
+      rafSpy = jest
+        .spyOn(window, 'requestAnimationFrame')
+        .mockImplementation((callback) => frames.push(callback));
+      renders = [];
+      removed = [];
+      const element = document.createElement('div');
+      viewport = {
+        id: 'several',
+        element,
+        render: jest.fn(() =>
+          element.dispatchEvent(
+            new CustomEvent('IMAGE_RENDERED', {
+              detail: { element, viewportId: 'several' },
+            })
+          )
+        ),
+      };
+      mount = {
+        current: [slow, mask],
+        cleanup: new Set(),
+        reconcile: jest.fn(),
+        dispose: jest.fn(),
+      };
+      observe(viewport, mount);
+      getSegmentationRepresentationsMock.mockImplementation(
+        () => mount.current
+      );
+      getSegmentationMock.mockReturnValue({ representationData: {} });
+      const waiting = [];
+      finish = async (result?: string) => {
+        waiting.shift()(result);
+        await flushMacrotask();
+      };
+      getSegmentationRepresentationDisplayMock.mockImplementation((type) => ({
+        render: jest.fn((_, { segmentationId }) => {
+          renders.push(segmentationId);
+          return type === slow.type
+            ? new Promise((resolve) => waiting.push(resolve))
+            : Promise.resolve();
+        }),
+        removeRepresentation: (_, id) => removed.push([type, id]),
+      }));
+    });
+    afterEach(async () => {
+      unobserve(viewport);
+      await nextFrame();
+      rafSpy.mockRestore();
+    });
+
+    it('draws and updates the others while one takes long', async () => {
+      await request();
+      expect(announced()).toEqual(['mask']);
+      expect(viewport.render).toHaveBeenCalledTimes(1);
+      // A scroll, a new color, a hidden mask: each asks for a render.
+      await request();
+      await request();
+      expect(mount.reconcile).toHaveBeenCalledTimes(3);
+      expect(rendered(mask)).toBe(3);
+      expect(rendered(slow)).toBe(1);
+      expect(announced()).toEqual(['mask', 'mask', 'mask']);
+
+      await finish();
+      expect(announced().at(-1)).toBe('slow');
+      // It was asked for meanwhile, once for all requests.
+      await nextFrame();
+      expect(rendered(slow)).toBe(2);
+      await finish();
+      await nextFrame();
+      expect(rendered(slow)).toBe(2);
+    });
+
+    it('draws everything in one render when nothing takes long', async () => {
+      mount.current = [mask, { segmentationId: 'other', type: 'Labelmap' }];
+      await request();
+      expect(viewport.render).toHaveBeenCalledTimes(1);
+      expect(announced()).toEqual(['mask', 'other']);
+    });
+
+    it('locks one representation, not the segmentation', async () => {
+      mount.current = [slow];
+      await request();
+      mount.current = [{ segmentationId: 'slow', type: 'Labelmap' }];
+      await request();
+      expect(announced()).toEqual(['slow']);
+    });
+
+    it('takes away what was hidden during its mount', async () => {
+      await request();
+      mount.current = [mask];
+      await finish();
+      expect(removed).toEqual([['Surface', 'slow']]);
+      expect(announced()).toEqual(['mask']);
+    });
+
+    it('announces nothing while a conversion runs, but renders', async () => {
+      mount.current = [slow];
+      await request();
+      await finish('pending');
+      expect(viewport.render).toHaveBeenCalledTimes(1);
+      expect(announced()).toEqual([]);
+    });
+
+    it('lets a failure and a viewport that is gone end quietly', async () => {
+      getSegmentationRepresentationDisplayMock.mockReturnValueOnce({
+        render: () => Promise.reject(new Error('worker died')),
+      });
+      await request();
+      expect(announced()).toEqual(['mask']);
+      await request();
+      expect(rendered(slow)).toBe(1);
+      viewport.isDestroyed = true;
+      viewport.render.mockClear();
+      await finish();
+      expect(viewport.render).not.toHaveBeenCalled();
+      expect(removed).toEqual([]);
+    });
+  });
+
   describe('frame scheduling', () => {
     let frames: FrameRequestCallback[];
     let rafSpy: jest.SpyInstance;

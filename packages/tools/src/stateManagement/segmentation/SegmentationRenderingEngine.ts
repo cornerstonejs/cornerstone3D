@@ -13,6 +13,7 @@ import {
 } from '../../enums';
 
 import type { SegmentationRenderedEventDetail } from '../../types/EventTypes';
+import { segmentationEntry } from '../records';
 import { getSegmentation } from './getSegmentation';
 import { getSegmentationRepresentations } from './getSegmentationRepresentation';
 import type { SegmentationRepresentation } from '../../types/SegmentationStateTypes';
@@ -31,6 +32,18 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 
 const planarContourToolName = PlanarFreehandContourSegmentationTool.toolName;
 
+type SegmentationDetail = Pick<
+  SegmentationRepresentation,
+  'segmentationId' | 'type'
+> & {
+  /** A conversion runs, so what the viewport shows is not the result yet. */
+  isPending?: boolean;
+};
+
+/** The mount of a segmentation that runs on a viewport. `again` tells that the
+ * viewport asked for it meanwhile. */
+type Turn = { again: boolean };
+
 /**
  * SegmentationRenderingEngine is a class that is responsible for rendering
  * segmentations. It will render the segmentation based on the segmentation data
@@ -40,8 +53,8 @@ const planarContourToolName = PlanarFreehandContourSegmentationTool.toolName;
  */
 class SegmentationRenderingEngine {
   private _needsRender = new Set<string | Types.IViewport>();
-  private _inProgress = new WeakSet<Types.IViewport>();
-  private _again = new WeakSet<Types.IViewport>();
+  /** The turns of each viewport by segmentation and representation. */
+  private _turns = new WeakMap<Types.IViewport, Map<string, Turn>>();
   private _animationFrameSet = false;
   private _animationFrameHandle: number | null = null;
   public hasBeenDestroyed: boolean;
@@ -164,102 +177,159 @@ class SegmentationRenderingEngine {
         ? getEnabledElementByViewportId(target)?.viewport
         : target;
     if (!viewport || viewport.isDestroyed) return;
-    if (this._inProgress.has(viewport)) {
-      this._again.add(viewport);
-      return;
-    }
     const mount = mountOf(viewport);
     mount?.reconcile();
     const segmentationRepresentations =
       getSegmentationRepresentations(viewport);
     if (!segmentationRepresentations?.length) return;
-    this._inProgress.add(viewport);
 
-    // Render each segmentationData, in each viewport
-    const segmentationRenderList = segmentationRepresentations.map(
-      async (representation: SegmentationRepresentation) => {
-        const { segmentationId, type } = representation;
-        const display = getSegmentationRepresentationDisplay(type);
-        const segmentation = getSegmentation(segmentationId);
-        if (!segmentation || !display) return;
-        if (type === SegmentationRepresentations.Contour)
-          this._addPlanarFreeHandToolIfAbsent(viewport);
-        const exists = !!segmentation.representationData[type];
-        await display.render(viewport, representation);
-        if (
-          viewport.isDestroyed ||
-          mount !== mountOf(viewport) ||
-          !getSegmentation(segmentationId)
-        )
-          return;
-        if (!exists)
-          addDefaultSegmentationListener(viewport, segmentationId, type);
-        return { segmentationId, type };
+    const isGone = () => viewport.isDestroyed || mount !== mountOf(viewport);
+    // One render of the viewport shows every segmentation that is ready. One
+    // that takes longer, such as a conversion to surfaces, holds up no other.
+    let ready: SegmentationDetail[] = [];
+    let waiting = 0;
+    let isFlushRequested = false;
+    const flush = () => {
+      isFlushRequested = false;
+      const details = ready;
+      ready = [];
+      if (details.length && !isGone()) this._drawAndAnnounce(viewport, details);
+    };
+    const settle = (detail?: SegmentationDetail) => {
+      waiting--;
+      if (detail) ready.push(detail);
+      if (!waiting) flush();
+      else if (ready.length && !isFlushRequested) {
+        isFlushRequested = true;
+        setTimeout(flush, 0);
       }
+    };
+
+    const started = segmentationRepresentations
+      .map((representation) => this._mount(viewport, mount, representation))
+      .filter(Boolean);
+    waiting = started.length;
+    started.forEach((mounting) =>
+      mounting.then(settle, (error) => {
+        cs3dLogger.error(error);
+        settle();
+      })
     );
+  }
 
-    Promise.allSettled(segmentationRenderList).then((results) => {
-      this._inProgress.delete(viewport);
-      if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
-      if (this._again.delete(viewport)) {
+  /**
+   * Mounts one segmentation on a viewport, once at a time: a request during the
+   * mount runs after it. Each segmentation and representation has its own turn.
+   *
+   * @returns undefined when it is mounting already. The promise gives what there
+   * is to render, if anything.
+   */
+  private _mount(
+    viewport: Types.IViewport,
+    mount: ReturnType<typeof mountOf>,
+    representation: SegmentationRepresentation
+  ): Promise<SegmentationDetail | undefined> | undefined {
+    const { segmentationId, type } = representation;
+    const owner = segmentationEntry(segmentationId);
+    const key = `${type}:${segmentationId}`;
+    const turns = this._turns.get(viewport) ?? new Map<string, Turn>();
+    this._turns.set(viewport, turns);
+    const running = turns.get(key);
+    if (running) {
+      running.again = true;
+      return;
+    }
+    const turn: Turn = { again: false };
+    turns.set(key, turn);
+    const isGone = () => viewport.isDestroyed || mount !== mountOf(viewport);
+    const isWanted = () =>
+      owner === segmentationEntry(segmentationId) &&
+      !!getSegmentation(segmentationId) &&
+      (!mount ||
+        mount.current.some(
+          (item) => item.segmentationId === segmentationId && item.type === type
+        ));
+
+    const run = async () => {
+      const display = getSegmentationRepresentationDisplay(type);
+      const segmentation = getSegmentation(segmentationId);
+      if (!segmentation || !display) return;
+      if (type === SegmentationRepresentations.Contour)
+        this._addPlanarFreeHandToolIfAbsent(viewport);
+      const exists = !!segmentation.representationData[type];
+      const result = await display.render(viewport, representation);
+      if (isGone()) return;
+      if (!isWanted()) {
+        // It was hidden, unloaded or shown in another way during the mount.
+        display.removeRepresentation(viewport, segmentationId, true);
+        turn.again = true;
+        return;
+      }
+      if (!exists)
+        addDefaultSegmentationListener(viewport, segmentationId, type);
+      return { segmentationId, type, isPending: result === 'pending' };
+    };
+
+    return run().finally(() => {
+      turns.delete(key);
+      if (turn.again && !isGone())
         this.renderSegmentationsForViewport(viewport);
-      }
-      const segmentationDetails = results.flatMap((result) => {
-        if (result.status === 'rejected') {
-          cs3dLogger.error(result.reason);
-          return [];
-        }
-        return result.value ? [result.value] : [];
-      });
-      if (!segmentationDetails.length) return;
+    });
+  }
 
-      function onSegmentationRender(evt: Types.EventTypes.ImageRenderedEvent) {
-        const { element, viewportId } = evt.detail;
+  /** Renders the viewport, and tells that the segmentations are on screen. */
+  private _drawAndAnnounce(
+    viewport: Types.IViewport,
+    segmentationDetails: SegmentationDetail[]
+  ) {
+    const mount = mountOf(viewport);
+    function onSegmentationRender(evt: Types.EventTypes.ImageRenderedEvent) {
+      const { element, viewportId } = evt.detail;
 
-        element.removeEventListener(
-          Enums.Events.IMAGE_RENDERED,
-          onSegmentationRender as EventListener
-        );
-
-        function announce(details: typeof segmentationDetails) {
-          if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
-          details.forEach((detail) => {
-            const eventDetail: SegmentationRenderedEventDetail = {
-              viewportId,
-              renderingEngineId: viewport.renderingEngineId,
-              segmentationId: detail.segmentationId,
-              type: detail.type,
-            };
-
-            triggerEvent(eventTarget, csToolsEvents.SEGMENTATION_RENDERED, {
-              ...eventDetail,
-            });
-          });
-        }
-
-        if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
-        const isContour = (detail: (typeof segmentationDetails)[number]) =>
-          detail.type === SegmentationRepresentations.Contour;
-        announce(segmentationDetails.filter((detail) => !isContour(detail)));
-        // The annotation render that this image render requests draws the
-        // contours. Their event waits for it, so they are on screen then.
-        const contours = segmentationDetails.filter(isContour);
-        if (contours.length)
-          annotationRenderingEngine.afterNextRender(element, () =>
-            announce(contours)
-          );
-      }
-
-      // For all viewports, trigger a re-render
-      const element = viewport.element;
-      element.addEventListener(
+      element.removeEventListener(
         Enums.Events.IMAGE_RENDERED,
         onSegmentationRender as EventListener
       );
 
-      // Render the viewport
-      viewport.render();
-    });
+      function announce(details: SegmentationDetail[]) {
+        if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
+        details.forEach((detail) => {
+          const eventDetail: SegmentationRenderedEventDetail = {
+            viewportId,
+            renderingEngineId: viewport.renderingEngineId,
+            segmentationId: detail.segmentationId,
+            type: detail.type,
+          };
+
+          triggerEvent(eventTarget, csToolsEvents.SEGMENTATION_RENDERED, {
+            ...eventDetail,
+          });
+        });
+      }
+
+      if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
+      const finished = segmentationDetails.filter((item) => !item.isPending);
+      const isContour = (detail: SegmentationDetail) =>
+        detail.type === SegmentationRepresentations.Contour;
+      announce(finished.filter((detail) => !isContour(detail)));
+      // The annotation render that this image render requests draws the
+      // contours. Their event waits for it, so they are on screen then.
+      const contours = finished.filter(isContour);
+      if (contours.length)
+        annotationRenderingEngine.afterNextRender(element, () =>
+          announce(contours)
+        );
+    }
+
+    // For all viewports, trigger a re-render
+    const element = viewport.element;
+    element.addEventListener(
+      Enums.Events.IMAGE_RENDERED,
+      onSegmentationRender as EventListener
+    );
+
+    // Render the viewport
+    viewport.render();
   }
 
   /**
