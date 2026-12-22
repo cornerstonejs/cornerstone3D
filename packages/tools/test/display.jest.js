@@ -728,6 +728,28 @@ it('checks all keys on a single source, guards frames and fails closed after dis
   );
 });
 
+it('distinguishes a shared report from local drawings on the same image in one pass', () => {
+  const remove = display.addScopeKey('sharedReport', {
+    matches: ({ collectionId, sameSource }, shared) =>
+      sameSource || collectionId === shared,
+  });
+  try {
+    left.configure({ collections: { A: 'edit', B: 'view' } });
+    left.scope.configure({ annotation: { sharedReport: 'B' } });
+    const source = { displaySetId: 'CT', referencedImageId: 'CT-1' };
+    annotation.state.addAnnotation(measure('local', source), readerA);
+    annotation.state.addAnnotation(measure('report', source), readerB);
+    annotation.state.addAnnotation(measure('another', source), readerA);
+    expect(left.list('annotation').map((row) => row.target)).toEqual([
+      { annotationUID: 'report' },
+    ]);
+    expect(left.inspect({ annotationUID: 'local' }).reason).toBe('scope');
+    expect(left.inspect({ annotationUID: 'report' }).visible).toBe(true);
+  } finally {
+    remove();
+  }
+});
+
 it('keeps a hydrated report in scope after scrolling a stack populated at mount', () => {
   const stack = {};
   displaySetRegistry.add('PET', stack);

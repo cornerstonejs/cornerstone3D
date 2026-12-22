@@ -35,7 +35,10 @@ export type ScopeContext = {
   places?: Partial<
     Record<
       ScopeKind,
-      Map<string, { place: ScopePlace; result: DisplayDecision }>
+      Map<
+        string,
+        { place: ScopePlace; collectionId?: string; result: DisplayDecision }
+      >
     >
   >;
 };
@@ -211,6 +214,7 @@ function matchesKey(
   item: Place,
   source: Source,
   same: boolean | undefined,
+  collectionId: string | undefined,
   group?: number
 ) {
   if (key === 'displaySet') return same !== false;
@@ -236,6 +240,7 @@ function matchesKey(
         {
           reference: publicPlace(item),
           target: publicPlace(source),
+          collectionId,
           sameSource: same,
         },
         setting
@@ -274,13 +279,21 @@ export function matchRecord(
   return allowed;
 }
 
-export function matchPlace(
+function matchPlace(
   context: ScopeContext,
   kind: ScopeKind,
   place: ScopePlace,
-  rules: SourceRules = scopeFor(context.viewport, kind),
-  maskGroups?: string[][],
-  sharedMask = false
+  {
+    collectionId,
+    rules = scopeFor(context.viewport, kind),
+    maskGroups,
+    sharedMask = false,
+  }: {
+    collectionId?: string;
+    rules?: SourceRules;
+    maskGroups?: string[][];
+    sharedMask?: boolean;
+  }
 ): DisplayDecision {
   const { viewport, sources } = context;
   const ids = sourceIds(place);
@@ -371,6 +384,7 @@ export function matchPlace(
             item,
             source,
             same,
+            collectionId,
             group ?? source.dimensionGroupNumber
           )
         ) {
@@ -420,9 +434,8 @@ export function atContourSource(
   }
   const rules = scopeFor(context.viewport, 'segmentation');
   return matchPlace(context, 'segmentation', place, {
-    ...rules,
-    displaySet: 'same',
-    dimensionGroup: 'same',
+    collectionId: candidate.collectionId,
+    rules: { ...rules, displaySet: 'same', dimensionGroup: 'same' },
   }).allowed;
 }
 
@@ -433,6 +446,7 @@ export function matchAnnotation(context: ScopeContext, annotation: Annotation) {
   // only. Record filters, the eye and the spatial test remain per drawing.
   const kind = annotation.data?.segmentation ? 'segmentation' : 'annotation';
   const place: ScopePlace = annotation.metadata ?? {};
+  const { collectionId } = annotation;
   const references = (context.places ??= {});
   const sources = (references[kind] ??= new Map());
   const key =
@@ -440,6 +454,7 @@ export function matchAnnotation(context: ScopeContext, annotation: Annotation) {
   const cached = sources.get(key);
   if (
     cached &&
+    cached.collectionId === collectionId &&
     cached.place.displaySetId === place.displaySetId &&
     cached.place.referencedImageId === place.referencedImageId &&
     cached.place.volumeId === place.volumeId &&
@@ -447,8 +462,8 @@ export function matchAnnotation(context: ScopeContext, annotation: Annotation) {
     cached.place.dimensionGroupNumber === place.dimensionGroupNumber
   )
     return cached.result;
-  const result = matchPlace(context, kind, place);
-  sources.set(key, { place, result });
+  const result = matchPlace(context, kind, place, { collectionId });
+  sources.set(key, { place, collectionId, result });
   return result;
 }
 
@@ -468,12 +483,9 @@ export function matchSegmentation(
   const groups = mask
     ? labelmapReferenceGroups(map?.labelmaps?.[map.primaryLabelmapId])
     : undefined;
-  return matchPlace(
-    context,
-    'segmentation',
-    place,
-    scopeFor(context.viewport, 'segmentation'),
-    groups,
-    mask
-  );
+  return matchPlace(context, 'segmentation', place, {
+    collectionId: segmentation.collectionId,
+    maskGroups: groups,
+    sharedMask: mask,
+  });
 }

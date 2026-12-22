@@ -152,7 +152,11 @@ the pixels of the original edit even if the viewer has moved on.
 ### Add application rules
 
 Use a **source** rule to compare an item's reference with a displayed
-source. Use `where` to test a stored record. An item can pass a study
+source. A comparator's `matches` callback also receives the finding's
+`collectionId`. For example, a viewer can share a loaded report across
+series while keeping local drawings on the source series. The pane still
+needs access to the collection and a matching frame of reference.
+Use `where` to test a stored record. An item can pass a study
 rule and also have a particular reviewer without being copied into a
 new collection. These declarations give TypeScript the setting type for
 each key.

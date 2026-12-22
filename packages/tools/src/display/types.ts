@@ -62,6 +62,8 @@ export type ScopeResolver = (
 export type ScopePair = Readonly<{
   reference: ScopePlace;
   target: ScopePlace;
+  /** Collection that owns the finding, independent of its source image. */
+  collectionId?: string;
   /** Undefined when the reference cannot be resolved. */
   sameSource: boolean | undefined;
 }>;
