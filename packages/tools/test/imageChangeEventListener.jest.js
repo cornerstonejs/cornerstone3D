@@ -61,6 +61,7 @@ jest.mock(
   '../src/tools/displayTools/Labelmap/volumeLabelmapImageMapper',
   () => ({
     placeVolumeLabelmapImageMapperActors: jest.fn(),
+    updateVolumeLabelmapImageMapperActors: jest.fn(),
   })
 );
 
@@ -79,7 +80,10 @@ import {
 } from '../src/stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { triggerSegmentationRender } from '../src/stateManagement/segmentation/SegmentationRenderingEngine';
 import { syncStackLabelmapActors } from '../src/tools/displayTools/Labelmap/syncStackLabelmapActors';
-import { placeVolumeLabelmapImageMapperActors } from '../src/tools/displayTools/Labelmap/volumeLabelmapImageMapper';
+import {
+  placeVolumeLabelmapImageMapperActors,
+  updateVolumeLabelmapImageMapperActors,
+} from '../src/tools/displayTools/Labelmap/volumeLabelmapImageMapper';
 
 const viewportId = 'viewport';
 const renderingEngineId = 'rendering-engine';
@@ -288,11 +292,13 @@ describe('segmentation imageChangeEventListener on a planar viewport that draws 
     expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
     expect(syncStackLabelmapActors.mock.calls).toEqual([[viewport, 'own']]);
 
+    updateVolumeLabelmapImageMapperActors.mockClear();
     viewport.viewportStatus = Enums.ViewportStatus.LOADING;
     fire(Enums.Events.CAMERA_MODIFIED);
 
     expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
     expect(syncStackLabelmapActors).toHaveBeenCalledTimes(1);
+    expect(updateVolumeLabelmapImageMapperActors).not.toHaveBeenCalled();
 
     getVolumeViewportLabelmapImageMapperState.mockReturnValue({
       key: 'supported:images:0,0,1:13',
@@ -309,6 +315,17 @@ describe('segmentation imageChangeEventListener on a planar viewport that draws 
       segmentationId: 'other',
       segmentation: { segmentationId: 'other' },
     });
+    // Cut at once, for a draw that comes before the segmentation render.
+    expect(updateVolumeLabelmapImageMapperActors.mock.calls).toEqual([
+      [
+        {
+          viewport,
+          segmentationId: 'other',
+          segmentation: { segmentationId: 'other' },
+          outlineAtImageEdges: true,
+        },
+      ],
+    ]);
   });
 
   it('only syncs the labelmaps made on the images at a NEW_IMAGE when none is cut at the plane', () => {

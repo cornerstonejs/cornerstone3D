@@ -19,7 +19,10 @@ import {
 import { getSegmentationRepresentations } from '../../stateManagement/segmentation/getSegmentationRepresentation';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { syncStackLabelmapActors } from '../../tools/displayTools/Labelmap/syncStackLabelmapActors';
-import { placeVolumeLabelmapImageMapperActors } from '../../tools/displayTools/Labelmap/volumeLabelmapImageMapper';
+import {
+  placeVolumeLabelmapImageMapperActors,
+  updateVolumeLabelmapImageMapperActors,
+} from '../../tools/displayTools/Labelmap/volumeLabelmapImageMapper';
 
 const enable = function (element: HTMLDivElement): void {
   if (!element) {
@@ -203,6 +206,18 @@ function _imageChangeEventListener(evt) {
         .join('|');
       if (perViewportManualTriggers.get(viewport) !== key) {
         perViewportManualTriggers.set(viewport, key);
+        if (newPlane && !canRenderVolumeViewportLabelmapAsImage(viewport)) {
+          // The new image of a stack can be drawn before the segmentation
+          // render of the next frame, so its masks are cut for it now.
+          cuts.forEach((segmentation) => {
+            updateVolumeLabelmapImageMapperActors({
+              viewport,
+              segmentationId: segmentation.segmentationId,
+              segmentation,
+              outlineAtImageEdges: true,
+            });
+          });
+        }
         triggerSegmentationRender(viewport);
         // The labelmaps made on the images change in the frame of the image.
         if (!newPlane) return;
