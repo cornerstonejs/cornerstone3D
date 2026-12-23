@@ -122,6 +122,7 @@ interactions.
 > There should never be two active tools with the same binding
 
 <table>
+  <tbody>
   <tr>
     <td>Tool Mode</td>
     <td>Description</td>
@@ -163,6 +164,7 @@ interactions.
       </ul>
     </td>
   </tr>
+  </tbody>
 </table>
 
 ### Annotation in stretched viewport

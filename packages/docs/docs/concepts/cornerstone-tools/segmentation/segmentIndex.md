@@ -8,7 +8,7 @@ summary: System for selecting which segment to edit within a segmentation, allow
 
 When drawing with segmentation tools, you can specify which segment index to use. Below, we have used the SegmentIndex API to change the `segmentIndex` to draw the second segment.
 
-<div style={{textAlign: 'center', width: '500px'}}>
+<div style={{textAlign: 'center', maxWidth: '500px'}}>
 
 ![](../../../assets/segment-index.png)
 

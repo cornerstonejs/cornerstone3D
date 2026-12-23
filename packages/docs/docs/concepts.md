@@ -149,6 +149,7 @@ Tools can be in one of four modes. Each mode impacts how the tool responds to
 interactions. Those modes are:
 
 <table>
+  <tbody>
   <tr>
     <td>Tool Mode</td>
     <td>Description</td>
@@ -188,6 +189,7 @@ interactions. Those modes are:
       </ul>
     </td>
   </tr>
+  </tbody>
 </table>
 
 _NOTE:_
