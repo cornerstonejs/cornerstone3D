@@ -41,14 +41,18 @@ This will load the SAM model in the browser and allow you to perform segmentatio
 ### Markers and boxes
 
 Make `MarkerIncludeTool`, `MarkerExcludeTool` or `BoxPromptTool` active, and each
-finished click, drag or box asks the model for a mask. The markers of a pane
-belong to one mask, on one slice:
+finished click, drag or box asks the model for a mask. Markers belong to one mask,
+on one slice of one time point:
 
 - Scrolling away keeps the mask and its markers.
+- Another segmentation or time point in the same pane has markers of its own.
+  Showing or selecting it asks for nothing.
 - A marker on another slice or in another pane replaces them, and Undo brings
   them back. To go on with the same markers, use
   `controller.interpolateScroll(viewport, 1)`. It accepts the mask first.
 - Accept and Reject remove the markers, and Undo returns them with the preview.
+- Undo or Escape while the model runs takes the last marker back. After an edit of
+  the mask the model runs again.
 
 Markers are no findings: `annotation.state.getAnnotations` does not list them, and
 they are not saved.
