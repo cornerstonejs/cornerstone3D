@@ -8,6 +8,7 @@ import {
   setReadOnly,
   annotation,
   segmentation,
+  utilities,
   Enums,
   type Types,
 } from '@cornerstonejs/tools';
@@ -472,13 +473,39 @@ if (kidney) {
   const segmentUID: string | undefined = kidney.segmentUID;
   console.info(index, segmentUID, kidney.label, kidney.segmentationId);
   kidney.computeStatistics({ viewport }).then((stats) => {
-    if (stats) console.info(stats.mean.value, stats.mean.unit);
+    if (!stats) return;
+    console.info(stats.mean.value, stats.mean.unit);
+    // Only a PET in SUV has a peak and a glycolysis.
+    const peak: number | number[] | undefined = stats.peakValue?.value;
+    const place: Core.Point3 | undefined = stats.peakPoint?.value;
+    const units = [stats.peakValue?.unit, stats.lesionGlycolysis?.unit];
+    console.info(peak, place, units, stats.frameNumber);
+    // @ts-expect-error A segment that is not in SUV has no peak.
+    console.info(stats.peakValue.value);
+    // @ts-expect-error Nor a place for it.
+    console.info(stats.peakPoint.value);
   });
   // @ts-expect-error The segment index is the identity of the handle.
   kidney.segmentIndex = 3;
   // @ts-expect-error A segment has no measurements.
   kidney.getMeasurements();
 }
+declare const ownPet: Core.IImageVolume;
+ownPet.scaling = { PT: { suvbw: 0.0003 } };
+utilities.segmentation
+  .getStatistics({ segmentationId: 'organs', segmentIndices: [1, 2] })
+  .then((stats) => {
+    // @ts-expect-error A phase without masks has no statistics.
+    console.info(stats.mean);
+    if (stats && 'mean' in stats) console.info(stats.peakValue?.unit);
+  });
+utilities.segmentation
+  .computeMetabolicStats({ segmentationIds: ['organs'], segmentIndex: 1 })
+  .then(({ tmtv, tlg }) => {
+    console.info(tmtv.toFixed(1), tlg?.toFixed(1));
+    // @ts-expect-error A PET that is not in SUV has no glycolysis.
+    console.info(tlg.toFixed(1));
+  });
 const selected: number | undefined = organs.activeSegmentIndex;
 console.info(selected, organs.label, organs.segmentationId);
 // @ts-expect-error Change the selection with segmentIndex.setActiveSegmentIndex.

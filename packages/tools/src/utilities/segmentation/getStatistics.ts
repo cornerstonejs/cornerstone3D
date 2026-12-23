@@ -17,6 +17,7 @@ import {
   getVideoViewportOfSegmentation,
   getImageReferenceInfo,
   getReferencedImageIdsOfLabelmap,
+  getUnitOfImage,
   getUnitOfImages,
 } from './utilsForWorker';
 import {
@@ -26,7 +27,6 @@ import {
   loadImage,
   loadSlices,
 } from './volumeSlices';
-import { getPixelValueUnitsImageId } from '../getPixelValueUnits';
 import VolumetricCalculator from './VolumetricCalculator';
 import { WorkerTypes } from '../../enums';
 import type { NamedStatistics } from '../../types';
@@ -76,6 +76,12 @@ type FindPeak = (maxima: MaxLocation[]) => Promise<Peak | undefined>;
  * image uses the slice thickness of its file. When the images state no depth or
  * no pixel spacing (US, MG, DX, video), the volume is a number of `voxels`.
  *
+ * A PET is in SUV when the loader applied a factor to it, or when the `scaling`
+ * of a volume that an application made says so. Only then the result has
+ * `peakValue`, `peakPoint` and `lesionGlycolysis`. Else the values have the unit
+ * of their file, `raw` when nobody states one, or `unknown` when the slices
+ * under the segment differ.
+ *
  * The SUV peak of a PET is the mean of the voxels in a sphere of 1 cm³. In a
  * regular volume it is the highest mean of the spheres around the ten hottest
  * voxels, as in 5.x. When no volume can be built (a missing slice, uneven
@@ -99,7 +105,9 @@ async function getStatistics({
   /** Samples the selected group or video frame of this viewport. */
   viewport?: Types.IViewport;
   mode?: 'collective' | 'individual';
-}): Promise<NamedStatistics | { [segmentIndex: number]: NamedStatistics }> {
+}): Promise<
+  NamedStatistics | { [segmentIndex: number]: NamedStatistics } | undefined
+> {
   registerComputeWorker();
 
   const tasks = getSegmentationDataForWorker(
@@ -130,16 +138,14 @@ async function measureLayer(segData, mode, viewport?: Types.IViewport) {
         getReferencedImageIdsOfLabelmap(segmentationId, segImageIds))
       : undefined;
 
-  // Get reference image ID and modality unit options
-  const { refImageId, modalityUnitOptions } = getImageReferenceInfo(
+  const { refImageId } = getImageReferenceInfo(
     segVolumeId,
     segImageIds,
     referencedImageIds,
     operationData.referencedVolumeId,
     viewport
   );
-
-  const unit = getPixelValueUnitsImageId(refImageId, modalityUnitOptions);
+  const unit = getUnitOfImage(refImageId);
   const videoViewport = viewport
     ? viewport.type === Enums.ViewportType.VIDEO
       ? (viewport as VideoViewport)
@@ -358,9 +364,9 @@ function getHottest(maxima: MaxLocation[]) {
 const processSegmentationStatistics = async ({ stats, unit, findPeak }) => {
   const { integral } = stats;
   delete stats.integral;
-  stats.mean.unit = unit;
-  stats.max.unit = unit;
-  stats.min.unit = unit;
+  for (const name of ['mean', 'max', 'min', 'stdDev', 'median']) {
+    stats[name].unit = unit;
+  }
 
   if (unit !== 'SUV') {
     return stats;
@@ -384,7 +390,7 @@ const processSegmentationStatistics = async ({ stats, unit, findPeak }) => {
     stats.peakPoint = {
       name: 'peakLPS',
       label: 'Peak SUV Point',
-      value: testMax.pointLPS ? [...testMax.pointLPS] : null,
+      value: [...testMax.pointLPS],
       unit: null,
     };
 

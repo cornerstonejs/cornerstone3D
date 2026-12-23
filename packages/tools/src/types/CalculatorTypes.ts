@@ -24,6 +24,17 @@ export type NamedStatistics = {
   skewness?: Statistics & { name: 'skewness' };
   kurtosis?: Statistics & { name: 'kurtosis' };
   voxelCount?: Statistics & { name: 'count' };
+  /**
+   * The SUV peak of a segment: the mean in a sphere of 1 cm³. Only for a PET in
+   * SUV on every slice under the segment. See `getStatistics` for its place.
+   */
+  peakValue?: Statistics & { name: 'peakValue' };
+  /** The center of the sphere of `peakValue` in the patient, in mm. */
+  peakPoint?: Statistics & { name: 'peakLPS'; value: Types.Point3 };
+  /**
+   * Value times volume, summed over the segment, for example in mm³·SUV. Only
+   * for a PET in SUV, as `peakValue`.
+   */
   lesionGlycolysis?: Statistics & { name: 'lesionGlycolysis' };
   maxLPS?: Statistics & { name: 'maxLPS' };
   minLPS?: Statistics & { name: 'minLPS' };

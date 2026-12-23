@@ -105,6 +105,7 @@ const humanInputs = {
     declare const viewerElement: HTMLElement;
   `,
   'for-humans/7-measurements.md': `
+    import type { Types as Core } from '@cornerstonejs/core';
     import {
       annotation,
       type LiveAnnotation,
@@ -117,6 +118,7 @@ const humanInputs = {
     declare const viewport: Pane;
     declare const FrameOfReferenceUID: string, lengthUID: string;
     declare const panel: HTMLElement;
+    declare const pet: Core.IImageVolume, suvbw: number;
   `,
   'for-humans/8-smooth-edges.md': `
     import {

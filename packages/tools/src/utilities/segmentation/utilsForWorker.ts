@@ -9,8 +9,8 @@ import {
   type VideoViewport,
 } from '@cornerstonejs/core';
 import getOrCreateImageVolume from './getOrCreateImageVolume';
-import { hasSuvFactor } from '../suvFactor';
-import { getPixelValueUnitsImageId } from '../getPixelValueUnits';
+import { isSuvScaledImage, isSuvScaledVolume } from '../suvFactor';
+import { getPixelValueUnits } from '../getPixelValueUnits';
 import { getLabelmapReferenceVolume } from './getReferenceVolumeForSegmentation';
 import {
   getOrCreateLabelmapVolume,
@@ -606,9 +606,50 @@ export const getImageReferenceInfo = (
   return getModalityUnitInfo(refImageId);
 };
 
-/** Whether the loader turned the values of a PET image into SUV. */
-export const isSuvImage = (imageId: string) =>
-  !!cache.getImage(imageId)?.preScale?.scaled && hasSuvFactor(imageId);
+/**
+ * What the values of an image are. An image of a series states its modality,
+ * and its loader what it did to the pixels. The slices of a volume that an
+ * application made state neither. Then the volume says it, with the
+ * `metadata.Modality` and the `scaling` that the ROI tools read too.
+ */
+function describeValues(imageId: string | undefined) {
+  if (!imageId) return { isPreScaled: false, isSuvScaled: false };
+  const modality: string | undefined = metaData.get(
+    'generalSeriesModule',
+    imageId
+  )?.modality;
+  const volume = modality
+    ? undefined
+    : cache.getVolumeContainingImageId(imageId)?.volume;
+  if (volume) {
+    return {
+      modality: volume.metadata?.Modality,
+      isPreScaled: Object.keys(volume.scaling ?? {}).length > 0,
+      isSuvScaled: isSuvScaledVolume(volume),
+    };
+  }
+  return {
+    modality,
+    isPreScaled: !!cache.getImage(imageId)?.preScale?.scaled,
+    isSuvScaled: isSuvScaledImage(imageId),
+  };
+}
+
+/** Whether an image belongs to a PET. */
+export const isPetImage = (imageId: string) =>
+  describeValues(imageId).modality === 'PT';
+
+/** Whether the values of an image are in SUV. */
+export function isSuvImage(imageId: string): boolean {
+  const { isPreScaled, isSuvScaled } = describeValues(imageId);
+  return isPreScaled && isSuvScaled;
+}
+
+/** The unit of the values of an image, empty when nothing says what they are. */
+export function getUnitOfImage(imageId: string | undefined): string {
+  const { modality, ...options } = describeValues(imageId);
+  return getPixelValueUnits(modality, imageId, options);
+}
 
 /**
  * The unit of the values that a segment has on some images, when `unit` is the
@@ -620,20 +661,14 @@ export function getUnitOfImages(imageIds: string[], unit: string): string {
   const isSuv = new Set(cached.map(isSuvImage));
   if (isSuv.size > 1) return 'unknown';
   if (!cached.length || isSuv.has(unit === 'SUV')) return unit;
-  const { refImageId, modalityUnitOptions } = getModalityUnitInfo(cached[0]);
-  return getPixelValueUnitsImageId(refImageId, modalityUnitOptions);
+  return getUnitOfImage(cached[0]);
 }
 
 /** The image id and the options of the unit of the values of an image. */
 function getModalityUnitInfo(refImageId: string) {
-  const refImage = refImageId ? cache.getImage(refImageId) : undefined;
+  const { isPreScaled, isSuvScaled } = describeValues(refImageId);
 
-  const modalityUnitOptions = {
-    isPreScaled: Boolean(refImage?.preScale?.scaled),
-    isSuvScaled: hasSuvFactor(refImageId),
-  };
-
-  return { refImageId, modalityUnitOptions };
+  return { refImageId, modalityUnitOptions: { isPreScaled, isSuvScaled } };
 }
 
 /**

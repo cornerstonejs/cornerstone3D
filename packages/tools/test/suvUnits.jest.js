@@ -79,6 +79,37 @@ it('asks the image that is measured, not the one the ROI was drawn on', () => {
   expect(roiUnit(undefined)).toBe('SUV');
 });
 
+it.each([
+  ['came after the pixels', 0.0003, undefined, 'BQML'],
+  ['left the metadata', undefined, 0.0003, 'SUV'],
+])(
+  'follows the factor that the loader used when one %s',
+  (_name, stated, used, unit) => {
+    suvbw = stated;
+    preScale.scalingParameters = { rescaleSlope: 1, suvbw: used };
+
+    expect(roiUnit()).toBe(unit);
+    expect(segmentUnit()).toBe(unit);
+  }
+);
+
+it('asks the viewport for the factor when the cache dropped the image', () => {
+  suvbw = 0.0003;
+  cache.getImage.mockReturnValue(undefined);
+
+  const shown = (used) => ({
+    getImageData: () => ({
+      preScale: { scaled: true, scalingParameters: { suvbw: used } },
+    }),
+  });
+  const isSuv = (viewport) =>
+    AnnotationTool.isSuvScaled(viewport, `imageId:${PET}`, PET);
+
+  expect(isSuv(shown(undefined))).toBe(false);
+  expect(isSuv(shown(0.0003))).toBe(true);
+  expect(isSuv({})).toBe(true);
+});
+
 it('names no unit when the loader did not scale the image', () => {
   suvbw = 0.0003;
   preScale = undefined;

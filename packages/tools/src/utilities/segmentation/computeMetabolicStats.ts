@@ -1,6 +1,5 @@
 import {
   cache,
-  metaData,
   utilities,
   getWebWorkerManager,
   type Types,
@@ -11,6 +10,7 @@ import {
   getSegmentationDataForWorker,
   getStatisticsImages,
   getSourceSlices,
+  isPetImage,
   isSuvImage,
   prepareVolumeStrategyDataForWorker,
   triggerWorkerProgress,
@@ -80,9 +80,9 @@ const otherSource = () =>
   );
 
 /**
- * The total metabolic tumor volume in mL and the total lesion glycolysis in
- * SUV·mL. It selects the label on its own layer in each mask. Voxels where masks
- * overlap count once.
+ * The total metabolic tumor volume in mL and the total lesion glycolysis. It
+ * selects the label on its own layer in each mask. Voxels where masks overlap
+ * count once.
  *
  * Each slice has the depth that `getStatistics` gives it, from the positions of
  * the acquired images. So the total of masks that do not overlap is the sum of
@@ -90,8 +90,11 @@ const otherSource = () =>
  * has images for some slices only.
  *
  * @param viewport - selects the phase of a 4D series, for the masks and the PET
- * @returns `tlg` is undefined for a PET that is not in SUV on every slice under
- * the masks.
+ * @returns `tlg` is the sum of value times volume, in SUV·mL for a PET. It is
+ * undefined for a PET that is not in SUV on every slice under the masks. The
+ * images state their modality and scaling, or else the volume that an
+ * application made, with `metadata.Modality` and `scaling`. For another or an
+ * unknown modality, the values have the unit that the application knows.
  * @throws when the images state no size in mm (no pixel spacing, or a single
  * image without a slice thickness), when an image under a mask does not load,
  * and when the masks lie on different series or phases
@@ -130,9 +133,7 @@ export async function computeMetabolicStats({
     throw new Error(
       'Metabolic statistics require images with a pixel spacing and a slice depth in mm'
     );
-  const isPet =
-    imageIds.length > 0 &&
-    metaData.get('generalSeriesModule', imageIds[0])?.modality === 'PT';
+  const isPet = imageIds.length > 0 && isPetImage(imageIds[0]);
   const hasUnit = !isPet || imageIds.every(isSuvImage);
 
   // This is worker input, never a registered volume. Concurrent requests can

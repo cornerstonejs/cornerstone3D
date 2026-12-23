@@ -5,7 +5,7 @@ import {
   getEnabledElement,
   utilities as csUtils,
 } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 
 import { vec2 } from 'gl-matrix';
 import type { HydrateOptions } from '../../types/AnnotationTypes';
@@ -53,7 +53,7 @@ import { state } from '../../store/state';
 import { Events } from '../../enums';
 import { drawLinkedTextBox } from '../../drawingSvg';
 import { getTextBoxCoordsCanvas } from '../../utilities/drawing';
-import { hasSuvFactor, isSuvFactor } from '../../utilities/suvFactor';
+import { isSuvScaledImage, isSuvScaledVolume } from '../../utilities/suvFactor';
 import type { SVGDrawingHelper } from '../../types';
 import getViewportICamera from '../../utilities/getViewportICamera';
 const { DefaultHistoryMemo } = csUtils.HistoryMemo;
@@ -607,9 +607,10 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   }
 
   /**
-   * Returns true if the pixels of a target are in SUV. The loader ignores a
-   * factor of 0 or Infinity, as for a patient weight of 0, and leaves the
-   * pixels in the units of the file.
+   * Returns true if the pixels of a target are in SUV: the loader applied a
+   * factor to the image, or the scaling of the volume says so. The loader
+   * ignores a factor of 0 or Infinity, as for a patient weight of 0, and leaves
+   * the pixels in the units of the file.
    * @param viewport - The viewport
    * @param targetId - The annotation targetId
    * @param imageId - The annotation imageId, for a target that names no image
@@ -627,13 +628,17 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     // target volume's scaling whenever one exists, regardless of the viewport
     // class, so a secondary PT binding in a fused viewport reports SUV units.
     if (volume) {
-      const scaling = volume.scaling?.PT as Types.ScalingParameters | undefined;
-      return !!scaling && (!('suvbw' in scaling) || isSuvFactor(scaling.suvbw));
+      return isSuvScaledVolume(volume);
     }
-    const targetImageId = targetId.startsWith('imageId:')
-      ? targetId.substring('imageId:'.length)
-      : imageId;
-    return hasSuvFactor(targetImageId);
+    if (!targetId.startsWith('imageId:')) {
+      return isSuvScaledImage(imageId);
+    }
+    const targetImageId = targetId.substring('imageId:'.length);
+    // The cache can drop an image that is still on display.
+    const image =
+      cache.getImage(targetImageId) ??
+      (viewport as PlanarViewport)?.getImageData?.();
+    return isSuvScaledImage(targetImageId, image);
   }
 
   isSuvScaled = AnnotationTool.isSuvScaled;
