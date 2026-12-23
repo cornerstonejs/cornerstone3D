@@ -423,11 +423,19 @@ export class HistoryMemo {
     const { entries } = this;
     const applied: Memo[] = [];
     const states: ReplayStatus[] = [];
+    // One member that cannot go back does not keep the others from it.
     const takeBack = () => {
+      const errors: unknown[] = [];
       for (const memo of applied.splice(0).reverse()) {
         if (this.entries !== entries) return;
-        memo.restoreMemo(!undo);
+        try {
+          memo.restoreMemo(!undo);
+        } catch (error) {
+          errors.push(error);
+        }
       }
+      this.interaction?.onTakenBack?.();
+      if (errors.length) throw errors[0];
     };
     try {
       for (const memo of ordered) {
@@ -443,7 +451,11 @@ export class HistoryMemo {
         applied.push(memo);
       }
     } catch (error) {
-      takeBack();
+      try {
+        takeBack();
+      } catch {
+        // The first error tells why the step is broken.
+      }
       throw error;
     }
     return combineStatus(states);

@@ -131,6 +131,101 @@ describe('guarded history', () => {
     expect(history.canUndo).toBe(true);
   });
 
+  describe.each([true, false])(
+    'a press that cannot finish, undo %s',
+    (undo) => {
+      const press = () => (undo ? history.undo() : history.redo());
+      /** Runs the member `bad` last. */
+      function group(bad, ...others) {
+        history.startGroupRecording();
+        for (const member of undo ? [bad, ...others] : [...others, bad])
+          history.push(member);
+        history.endGroupRecording();
+        if (!undo) history.undo();
+        calls.length = 0;
+        timelineOf(history).connect({
+          available: () => undefined,
+          move: () => undefined,
+          onTakenBack: () => calls.push('back'),
+        });
+      }
+      const [there, again] = undo ? ['-', '+'] : ['+', '-'];
+
+      it('tells the input handler once, when everything is back', () => {
+        let status = true;
+        const told = jest.fn();
+        group(
+          {
+            canRestore: (_undo, presence) => presence || status,
+            onBlocked: () => calls.push('blocked'),
+            restoreMemo: () => {},
+          },
+          { ...step('a'), onRestored: told },
+          { ...step('b'), onRestored: told }
+        );
+        const [last, first] = undo ? ['a', 'b'] : ['b', 'a'];
+        told.mockClear();
+        status = false;
+        expect(press()).toBe(false);
+        expect(calls).toEqual([
+          ...[there + first, there + last, again + last, again + first],
+          ...['back', 'blocked'],
+        ]);
+        expect(told).not.toHaveBeenCalled();
+        status = true;
+        calls.length = 0;
+        expect(press()).toBe(true);
+        expect(calls).toEqual([there + first, there + last]);
+        expect(told).toHaveBeenCalledTimes(2);
+      });
+
+      it('takes the others back when one cannot go, and gives the first error', () => {
+        let fails = false;
+        const stubborn = {
+          restoreMemo(direction) {
+            if (direction !== undo && fails) throw new Error('not back');
+          },
+        };
+        const broken = {
+          restoreMemo() {
+            if (fails) throw new Error('not there');
+          },
+        };
+        history.push(step('x'));
+        group(
+          broken,
+          ...(undo ? [stubborn, step('a')] : [step('a'), stubborn])
+        );
+        fails = true;
+        expect(press).toThrow('not there');
+        expect(calls).toEqual([there + 'a', again + 'a', 'back']);
+        fails = false;
+        expect(history.canUndo).toBe(true);
+        expect(history.undo()).toBe(true);
+        expect(calls.at(-1)).toBe('-x');
+      });
+
+      it('is an error when a refused step cannot go back', () => {
+        let ready = true;
+        const refuses = {
+          canRestore: (_undo, presence) => !!presence || ready,
+          restoreMemo: () => {},
+        };
+        const stubborn = {
+          restoreMemo(direction) {
+            if (direction !== undo && !ready) throw new Error('not back');
+          },
+        };
+        group(refuses, stubborn);
+        ready = false;
+        expect(press).toThrow('not back');
+        ready = true;
+        // The step is half done, so it leaves the list.
+        expect(press()).toBe(false);
+      });
+    }
+  );
+
   it('clears a pending group when resizing and releases canceled steps', () => {
     history.startGroupRecording();
     history.push(step('a'));

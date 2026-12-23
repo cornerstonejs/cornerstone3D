@@ -6,6 +6,9 @@ import type { HistoryMemo, Memo } from './index';
 export type Interaction = {
   available(undo: boolean): boolean | undefined;
   move(undo: boolean): boolean | undefined;
+  /** A step could not finish, and its members went back. None of them hears of
+   * it, because the data is as before. */
+  onTakenBack?(): void;
   onPush?(): void;
   onClear?(): void;
 };
