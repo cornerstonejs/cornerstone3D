@@ -46,6 +46,8 @@ const SIZE = 256;
 const MASK = 'mask';
 const OTHER = 'other';
 /** Three places whose squares do not meet. */
+const PROBE = ProbeTool.toolName;
+const PROBE_OPTIONS = { promptAnnotationTypes: [PROBE] };
 const A: Point = [84, 84];
 const B: Point = [188, 84];
 const C: Point = [84, 188];
@@ -195,6 +197,11 @@ async function open(
       })
     );
   };
+  /** The stored values of one image, voxel for voxel. */
+  const pixels = (image: number, id = MASK) =>
+    Array.from(
+      cache.getImage(images[id][image]).voxelManager.getScalarData()
+    ) as number[];
   const segment = (index: number, id = MASK) =>
     segmentation.get(id).segment(index);
   const preview = () => segmentation.getPreview(viewport);
@@ -242,6 +249,7 @@ async function open(
     mark,
     markers,
     stored,
+    pixels,
     segment,
     preview,
   };
@@ -460,9 +468,27 @@ describe('a marker belongs to what was there at its click, not 60 ms later', () 
 });
 
 describe('a late result', () => {
-  test('is asked for again when a stored edit refused it', async () => {
-    const { viewport, segment, mark, markers, preview, stored, ten } =
-      await openPhases();
+  /** The stored mask is the one that a new run gives for the same marker. */
+  async function expectMaskOfNewRun({
+    mark,
+    pixels,
+    preview,
+    ten,
+  }: PhasesScene) {
+    const mask = pixels(ten);
+    expect(mask.filter(Boolean).length).toBeGreaterThan(80);
+    const runs = ai.requests.length;
+    history.undo(2);
+    expect(pixels(ten).some(Boolean)).toBe(false);
+    await mark(A);
+    expect(ai.requests).toHaveLength(runs + 1);
+    expect(preview().accept()).toBe(true);
+    expect(pixels(ten)).toEqual(mask);
+  }
+
+  test('is checked again after a stored edit refused it, without another run', async () => {
+    const scene = await openPhases();
+    const { viewport, segment, mark, markers, preview, stored, ten } = scene;
     ai.hold();
     await mark(A);
     for (const index of [1, 2])
@@ -475,15 +501,17 @@ describe('a late result', () => {
     const edited = stored(MASK, 2);
     ai.release();
     await expect.poll(() => preview().accept()).toBe(true);
-    expect(ai.requests).toHaveLength(2);
+    expect(ai.requests).toHaveLength(1);
     expect(stored()[ten]).toBeGreaterThan(80);
     expect(stored(MASK, 2)).toEqual(edited);
     // Two edits, the mask and its acceptance.
     expect(replay(() => [markers(), stored()])).toHaveLength(5);
+    await expectMaskOfNewRun(scene);
   });
 
-  test('waits for a lock to go', async () => {
-    const { segment, mark, preview } = await openPhases();
+  test('waits for a lock to go, and needs no other run', async () => {
+    const scene = await openPhases();
+    const { segment, mark, preview } = scene;
     ai.hold();
     await mark(A);
     segment(1).lock();
@@ -493,7 +521,129 @@ describe('a late result', () => {
     expect([ai.requests.length, history.canRedo]).toEqual([1, false]);
     segment(1).unlock();
     await expect.poll(() => preview().accept()).toBe(true);
-    expect(ai.requests).toHaveLength(2);
+    expect(ai.requests).toHaveLength(1);
+    await expectMaskOfNewRun(scene);
+  });
+
+  describe('is worth nothing', () => {
+    const add = (scene: PhasesScene) =>
+      segmentation.modifySegment(
+        scene.segment(2),
+        'add',
+        ({ mask }) => mask.fill(1, 0, 10),
+        { viewport: scene.viewport }
+      );
+    const show = async ({ viewport }: PhasesScene, index: number) => {
+      await viewport.setImageIdIndex(index);
+      viewport.render();
+      await wait(300);
+    };
+    /** The model has answered, and the mask waits for something else. */
+    async function answered(
+      hold: (scene: PhasesScene) => unknown,
+      options = {}
+    ) {
+      const scene = await openPhases(options);
+      if (options === PROBE_OPTIONS) scene.use(PROBE);
+      ai.hold();
+      await scene.mark(A);
+      await hold(scene);
+      ai.release();
+      await wait(300);
+      return scene;
+    }
+
+    test('for other markers', async () => {
+      const { preview } = await answered(async (scene) => {
+        await add(scene);
+        mouseMove(elements[0], B);
+        mouseClick(elements[0], B);
+        await wait(550);
+      });
+      await expect.poll(() => preview().accept()).toBe(true);
+      expect(ai.requests).toEqual([[1], [1, 1]]);
+    });
+
+    test('for another picture under the same image ID', async () => {
+      const scene = await answered((scene) => show(scene, 3));
+      ai.picture = 1;
+      await show(scene, 2);
+      await expect.poll(() => scene.preview().accept()).toBe(true);
+      expect(ai.requests).toEqual([[1], [1]]);
+    });
+
+    test('for another decoder', async () => {
+      const scene = await answered((scene) => show(scene, 3));
+      const [session] = ai['sessions'];
+      const { decoder } = session;
+      session.decoder = { run: (input) => decoder.run(input) };
+      await show(scene, 2);
+      await expect.poll(() => scene.preview().accept()).toBe(true);
+      expect(ai.requests).toEqual([[1], [1]]);
+    });
+
+    test('for a new request of the same finding', async () => {
+      const scene = await answered((scene) => show(scene, 3), PROBE_OPTIONS);
+      expect(context.forViewport(scene.viewport).cancel()).toBe(true);
+      expect(scene.preview()).toBeUndefined();
+      // The finding is still there and asks when its slice shows again.
+      await show(scene, 2);
+      await expect.poll(() => ai.requests.length).toBe(2);
+    });
+
+    test('for another time point', async () => {
+      const scene = await answered(({ viewport }) => {
+        viewport.setViewState({ dimensionGroupNumber: 20 });
+        viewport.render();
+      });
+      await scene.mark(A);
+      expect(ai.requests).toEqual([[1], [1]]);
+      expect(scene.preview().accept()).toBe(true);
+      expect(Object.keys(scene.stored())).toEqual([`${scene.twenty}`]);
+      // The first request still has its own answer.
+      await scene.phase(10);
+      await expect.poll(() => scene.preview()?.accept()).toBe(true);
+      expect(ai.requests).toHaveLength(2);
+    });
+
+    test.each<[string, (scene: PhasesScene) => unknown]>([
+      ['Undo', () => history.undo()],
+      ['Escape', ({ viewport }) => context.forViewport(viewport).cancel()],
+      [
+        'a new segment of that number',
+        ({ segment }) => {
+          segment(1).unlock();
+          segmentation.removeSegment(MASK, 1);
+          segmentation.addSegment(MASK, { segmentIndex: 1 });
+        },
+      ],
+    ])('after %s, and does not return', async (_, end) => {
+      const scene = await answered(({ segment }) => segment(1).lock());
+      const { segment, mark, markers, preview } = scene;
+      end(scene);
+      segment(1).unlock();
+      await wait(300);
+      expect([markers(), preview()]).toEqual([[], undefined]);
+      expect(ai.requests).toHaveLength(1);
+      await mark(A);
+      expect(ai.requests).toHaveLength(2);
+    });
+
+    // Such prompts can depend on what the mask holds.
+    test.each([
+      ['a finding is the prompt', PROBE_OPTIONS],
+      [
+        'the application reads the prompts',
+        {
+          getPromptAnnotations: (viewport) =>
+            getToolCandidates(INCLUDE, viewport.element),
+        },
+      ],
+    ])('after an edit when %s', async (_, options) => {
+      const { preview } = await answered(add, options);
+      await expect.poll(() => preview().accept()).toBe(true);
+      expect(ai.requests).toEqual([[1], [1]]);
+    });
   });
 
   test('never comes after one Escape, and the marker goes with it', async () => {

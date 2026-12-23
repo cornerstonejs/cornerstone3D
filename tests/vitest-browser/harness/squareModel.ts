@@ -44,6 +44,8 @@ export class SquareModel extends ONNXSegmentationController {
   readonly requests: number[][] = [];
   /** How many images the model has seen. */
   encoded = 0;
+  /** What the encoder says about an image. */
+  picture = 0;
   private gate?: { promise: Promise<void>; open(): void };
 
   /** Requests from now on wait for `release`. */
@@ -62,7 +64,8 @@ export class SquareModel extends ONNXSegmentationController {
     session.encoder = {
       run: async () => {
         this.encoded++;
-        return { embeddings: { type: 'float32', data: [0], dims: [1] } };
+        const data = [this.picture];
+        return { embeddings: { type: 'float32', data, dims: [1] } };
       },
     };
     session.decoder = {
