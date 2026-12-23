@@ -142,8 +142,9 @@ const checks = {
   async 'each entry of the setup'(name) {
     for (const entry of Object.keys(config.resolve.fallback)) {
       const { [entry]: _, ...fallback } = config.resolve.fallback;
-      // `bail` stops at the first error, which is all that this has to see.
-      const setup = { bail: true, resolve: { fallback } };
+      // The first error is all that this has to see, so webpack stops there.
+      // Rspack 1.6 can crash when it stops while it still builds other modules.
+      const setup = { bail: name === 'webpack', resolve: { fallback } };
       const fails = await build(name, loader, setup).then(
         ({ problems }) => problems.length > 0,
         () => true
