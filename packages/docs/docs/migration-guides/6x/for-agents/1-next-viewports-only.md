@@ -641,7 +641,10 @@ await viewport.setDisplaySets({ displaySetId: 'ct' });
   dynamic volume (`cornerstoneStreamingDynamicImageVolume:...`), of a NIfTI
   volume or of a scheme of the application, such as
   `${volumeLoaderSchema}:${displaySetInstanceUID}`, at registration or on
-  the mount.
+  the mount. A series or a NIfTI file with several dimension groups needs
+  the dynamic scheme. As a 3D volume its mount fails, see [Images decide
+  whether a volume is 3D or
+  4D](./2-rendering-changes.md#images-decide-whether-a-volume-is-3d-or-4d).
 
 ### One store for display sets
 
@@ -683,7 +686,8 @@ await viewport.setDisplaySets({
   `displaySetRegistry.get(imageId)` and `has(imageId)` give nothing for such
   an image id, and `setDisplaySets({ displaySetId: imageId })` fails.
   `displaySetRegistry.remove(displaySetId)` and `clear()` remove these image
-  id entries with the display set.
+  id entries with the display set. An image id that another registered
+  display set shares then gives that display set.
 - **A video or an ECG viewport shows** the `imageId` of the descriptor, else
   the `imageId` of its `instance` (an OHIF display set), else the first of
   its `underlyingImageIds` (an `IDisplaySet`).

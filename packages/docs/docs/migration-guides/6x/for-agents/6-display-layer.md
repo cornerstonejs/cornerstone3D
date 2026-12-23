@@ -401,14 +401,14 @@ identified. When no visible segment matches, the selection stays put.
 A data lookup without a viewport ignores the eyes. A brush still respects
 locks on the data it would overwrite.
 
-Exactly halfway between two mask voxels, picking, single-slice painting
-and mask rendering use the higher index in the mask's own grid. This
-also applies in a reconstructed view. A layer can hold several mask images
-for one source image, as a SEG with overlapping segments does. You can
-paint it like any other layer. The edited segment then
-[gets a layer of its own](#editing-overlapping-masks). A `check('paint', target)`
-with `reason: 'representation'` means that the pane cannot edit this
-data, such as a derived surface.
+Exactly halfway between two mask voxels, picking, single-slice painting and
+mask rendering use the higher index in the mask's own grid. This also
+applies in a reconstructed view. A layer can hold several mask images for
+one source image, as a SEG with overlapping segments does. You can paint it
+like any other layer. The edited segment then [gets a layer of its
+own](#editing-overlapping-masks). A `check('paint', target)` with
+`reason: 'representation'` means that the pane cannot edit this data, such
+as a derived surface.
 
 Use a CSS color name, hex, RGB or HSL string, or a numeric RGB or RGBA
 array with channels from 0 to 255. Use `leftLesion.getColor()` for a
@@ -438,14 +438,14 @@ A 3D pane has no slice on which to draw contour lines. Use
 active labelmap or contour.
 
 After a mask edit, preview acceptance, undo or redo, Cornerstone rebuilds
-the affected mesh the next time a viewport needs it. You can close the
-last 3D pane, keep editing and reopen it with the same
-`setRepresentation('Surface')` call. Viewports showing the same group
-share the conversion. Switching from group 10 to 20 and back can reuse
-both meshes. Painting on group 10 invalidates its mesh alone. For a
-contour segmentation the contours remain the source even when a derived
-labelmap exists. An edit of the contours replaces the labelmap that a pane
-made from them, so do not keep its volume or image IDs. Call
+the affected mesh the next time a viewport needs it. You can close the last
+3D pane, keep editing and reopen it with the same
+`setRepresentation('Surface')` call. Viewports showing the same group share
+the conversion. Switching from group 10 to 20 and back can reuse both
+meshes. Painting on group 10 invalidates its mesh alone. For a contour
+segmentation the contours remain the source even when a derived labelmap
+exists. An edit of the contours replaces the labelmap that a pane made from
+them, so do not keep its volume or image IDs. Call
 [`computeLabelmapData`](./7-display-migration.md#choose-a-mask-grid-for-conversion)
 for data of your own. Hiding a segment, changing its color or rejecting a
 preview keeps the existing mesh. You remain responsible for updating
@@ -1127,9 +1127,10 @@ the dimension group or the video frame that it shows, as in the utility. It
 does not change the source volume of the segmentation. The result is
 `undefined` when the utility has no data, as in a phase that the mask does
 not cover, and when the segment is removed or replaced before the
-calculation ends. Nothing starts for a removed segment. Show the
-[unit that comes with each value](./7-display-migration.md#check-units-and-segment-statistics).
-For several segments, or one result for a group of segments, call the utility.
+calculation ends. Nothing starts for a removed segment. Show the [unit that
+comes with each
+value](./7-display-migration.md#check-units-and-segment-statistics). For
+several segments, or one result for a group of segments, call the utility.
 
 ```ts
 async function compareKidney(
@@ -1261,14 +1262,17 @@ even when nobody touches it, and it ends Redo. A hover, an unfinished
 calculation and a request that was cancelled before a result showed take
 no step.
 
-| Call                                                                                                                                                                                                          | Undo step                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `modifySegment(s)`, `addSegment`, `removeSegment`, `copySegment`, `updateSegment` with a label or a color, `helpers.clearSegmentValue`, the threshold helpers, `growCut.run`, `interpolate`, contour commands | Always one. These calls have no `recordHistory` option                    |
-| `addAnnotation(s)`, `updateAnnotationData`, `removeAnnotation`, `copyAnnotations`, `setAnnotationLabel`                                                                                                       | With `recordHistory: true`, because applications also load data with them |
-| `addSegmentations`, `updateSegmentations`, `updateSegment` with statistics only, a direct voxel write                                                                                                         | None                                                                      |
-| `helpers.moveSegmentToPrivateLabelmap`, `helpers.convertStackToVolumeLabelmap`, `helpers.convertVolumeToStackLabelmap`                                                                                        | None. Nothing changes on screen, and earlier steps still work             |
+| Call                                                                                                                                                                                                          | Undo step                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `modifySegment(s)`, `addSegment`, `removeSegment`, `copySegment`, `updateSegment` with a label or a color, `helpers.clearSegmentValue`, the threshold helpers, `growCut.run`, `interpolate`, contour commands | Always one. These calls have no `recordHistory` option        |
+| `addAnnotation(s)`, `updateAnnotationData`, `removeAnnotation`, `copyAnnotations`, `setAnnotationLabel`, `hydrate` of an annotation tool                                                                      | Only with `recordHistory: true`                               |
+| `addSegmentations`, `updateSegmentations`, `updateSegment` with statistics only, a direct voxel write                                                                                                         | None                                                          |
+| `helpers.moveSegmentToPrivateLabelmap`, `helpers.convertStackToVolumeLabelmap`, `helpers.convertVolumeToStackLabelmap`                                                                                        | None. Nothing changes on screen, and earlier steps still work |
 
-`setSliceRange` records a step unless you pass `recordHistory: false`.
+An application also loads and restores annotations with the calls of the
+second row, so they record only when you ask. Pass `recordHistory: true`
+for an action of the user, and leave it out for an import. `setSliceRange`
+records a step unless you pass `recordHistory: false`.
 
 Remove `recordHistory` from the calls of the first row. TypeScript reports
 it. JavaScript ignores it, also when it is `false`, so a loading path that
@@ -1371,7 +1375,8 @@ later leaves no hole.
   no regular volume. `'set'` replaces the shape on these images and keeps
   the others.
 - **Runs.** Give `runs` in place of `data` for a small part of the grid:
-  sorted `[start, end)` pairs of voxel indices. `'add'` and `'remove'` take them.
+  sorted `[start, end)` pairs of voxel indices. `'add'` and `'remove'` take
+  them.
 
 ```ts
 function paintOneImage(
@@ -1457,7 +1462,11 @@ The second argument builds a mask of all other segments when you call it.
 - `false`: nothing changed, or the edit was cancelled or refused. A refusal
   fires `CHANGE_REFUSED` with the reason.
 - A rejected promise: the input is wrong, such as another grid, a value
-  other than 0 and 1, or images of two phases. Nothing was written.
+  other than 0 and 1, or images of two phases.
+
+An edit is stored as a whole or not at all. When the cache has no room for
+a layer, the edit is refused with `representation`, and does not reject.
+`copySegment`, `addSegment` and `moveSegmentToPrivateLabelmap` throw then.
 
 | Reason                          | Meaning                                                                                                            |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -1511,11 +1520,12 @@ function finishPreview(accept: boolean) {
 }
 ```
 
-Add `preview: true` to any [edit from the application](#edit-a-segment-from-the-application).
-The panes show what Accept will store, for every affected segment, with
-the `overwriteMode` of the call. A new prediction replaces one that nobody
-touched, and Undo shows the earlier one again. A prediction with
-corrections of the user stays until they accept or reject it.
+Add `preview: true` to any [edit from the
+application](#edit-a-segment-from-the-application). The panes show what
+Accept will store, for every affected segment, with the `overwriteMode` of
+the call. A new prediction replaces one that nobody touched, and Undo shows
+the earlier one again. A prediction with corrections of the user stays until
+they accept or reject it.
 
 **Accept and Reject each record one decision** for
 a published preview on that segmentation and phase. Undo reopens the corrected result, including
@@ -1535,9 +1545,16 @@ the replacement data.
 
 **Locks count at the moment you look.** A segment that is locked while a
 preview is open keeps its voxels, and the panes show that at once. Accept
-stores the rest. When the lock goes, the held part of the preview shows
-again, also after Undo of that Accept. If a lock covers the whole preview
-or the target segment, Accept returns `false` and the preview stays open.
+stores exactly what the panes show. A prediction, or a preview from the
+application, keeps the part that a lock holds back. That part shows when
+the lock goes, also when the preview was made under the lock and after Undo
+of an Accept that stored only a part. A brush is different: a stroke leaves
+out what is locked while the user draws, for good. After a lock or an
+unlock, call `getPreview(viewport)` again.
+
+If a lock covers the whole preview or the target segment, Accept returns
+`false` and the preview stays open. The same happens when the cache has no
+room for the layer that an overlap needs: try again when there is room.
 Redo stores what the Accept stored. History retains the changes needed to
 reopen the preview until the entry is evicted or cleared.
 

@@ -369,12 +369,21 @@ What changes for an application:
   even number of slices (normal `[0, 0, -1]`) and the acquisition view of an
   even count move the same way. A sagittal view and every view of an odd
   count open where they did. The OHIF `'middle'` preset and the default now
-  agree. `resetViewState()` keeps the slice, as before.
+  agree.
 
   ```ts
   // A coronal view of 512 slices opens on 256 in view order.
   const middle = Math.floor(viewport.getNumberOfSlices() / 2);
   viewport.getCurrentImageIdIndex() === middle; // true after a mount
+  ```
+
+- **A reset keeps the slice.** The 5.x `resetCamera()` of a volume viewport
+  also went back to the middle slice. `resetViewState()` and `reset()` stay on
+  the slice on display. For a Reset button that goes back, move the view too:
+
+  ```ts
+  viewport.resetViewState();
+  await viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2));
   ```
 
 - **An oblique view has fewer slices, on another grid.** The step was the
@@ -514,6 +523,15 @@ give no orientation.
   on the screen: an oblique view can show smaller than on the legacy
   viewport, with the background at its sides. Set the zoom again after the
   turn for another size.
+- **A turn lands on a slice.** A named orientation, or vectors along a voxel
+  axis, moves the point in view onto the closest slice, by up to half a
+  slice. So contours and other findings of that slice show at once. Vectors
+  between the axes keep the point, because a rotation tool turns about it in
+  small steps. A view state or a reference that names a point keeps it.
+- **A reference without an up direction uses the standard view.** A finding
+  from an SR often has only a `planeRestriction`. The jump shows the axial,
+  sagittal or coronal view closest to that plane. The drawn line never
+  becomes the up direction, so the picture is not mirrored.
 - **A legacy `setCamera({ viewPlaneNormal, viewUp })` kept the camera
   position** and moved the focal point, so the cut moved too.
   `setViewState({ orientation })` keeps the point in view, so on a thin
@@ -778,7 +796,7 @@ const [layer] = viewport.getRenderPlan();
   `currentImageId`. A volume of one slice fired nothing, and
   `viewport.scroll` fired nothing.
 - **A video scroll lands on a frame.** A video viewport pauses and goes to
-  the start of the frame `delta` steps away; with `loop` it wraps by frames.
+  the frame `delta` steps away; with `loop` it wraps by frames.
 
 In 5.x, the application could listen for a stack-specific event.
 
@@ -859,7 +877,22 @@ eventTarget.addEventListener(
   `clearDefaultProperties` and `resetToDefaultProperties` have no twin. An
   application keeps its own default and sets it with
   `setDisplaySetAppearance`. `resetDisplaySetAppearance(displaySetId)`
-  goes back to the look of the data.
+  goes back to the look of the data. So does a key given as `undefined`, for
+  that key alone, on a slice, a 3D volume, a surface and a mesh.
+- **A window needs two finite numbers.** On every viewport, a `voiRange`
+  with a missing end or a value that is not a number is ignored with a
+  warning, and the other keys of the call apply. An image whose file has
+  such a window starts at the range of its pixels.
+  `utilities.getVOIRangeFromWindowLevel` gives `undefined` for such a width
+  or centre.
+- **A mask takes `visible` and `opacity` only.** Here `maskId` is the
+  display set ID of the mask in `viewport.getDisplaySets()`. The [style of
+  the
+  segmentation](./6-display-layer.md#set-defaults-save-a-layout-and-reset-a-pane)
+  owns its colours, the opacity of each segment and the outline.
+  `setDisplaySetAppearance(maskId, { visible, opacity })` hides or dims the
+  whole mask, on the GPU and on the CPU. A window or a colormap on a mask is
+  ignored.
 - **An appearance is what was set; what is drawn has its own getter.**
   `getDisplaySetAppearance(displaySetId)` gives the overrides: the keys that
   a caller set, and nothing else. A key that was never set is undefined.
@@ -1749,22 +1782,114 @@ left.setViewState({ dimensionGroupNumber: undefined });
 ```
 
 On the GPU volume path a viewport with a dimension group of its own draws
-from a 3D texture of its own, the size of one dimension group of the volume
-(`full-resolution/full-extent/viewport/<viewportId>` in the texture store);
+from a 3D texture of its own, the size of one dimension group of the volume;
 a change of its number refills that texture. A viewport that follows the
 volume shares the texture of the volume, as before. The sampled slice paths
 read the voxels of the dimension group of the viewport and need no texture.
 
-A 4D labelmap still follows the dimension group of the volume
-(`volume.dimensionGroupNumber`), not that of a viewport: a viewport with a
-dimension group of its own shows the image of its dimension group under the
-labelmap of the dimension group of the volume, and the brush paints that
-labelmap. The labelmap of a 4D series otherwise follows the dimension group
-as the [5.x migration notes](../../5x/1-migration-notes.md) describe for
-labelmaps of a 4D series. Read its stack viewport as a planar viewport that
-draws its images, and its volume viewport as one that cuts the slice from
-the volume of the images: an edit where the viewport draws its images first
-selects the dimension group of the image on display.
+If your application sets a texture budget with
+`ImageVolume.setTextureBudget(bytes)` and the budget is full, the pane never
+shows another group. A slab of a planar viewport is cut on the CPU, with the
+same depth, and its render plan has `reason: 'textureBudget'`. A 3D viewport
+or a colour volume, which have no CPU path, shows nothing of that volume.
+`getFidelityState().shownState` is then `'unavailable'`, with a message for
+the user in `issues`. Each layer goes back to its texture when there is room.
+
+A 4D labelmap, like the image, shows the dimension group of each viewport.
+A brush paints that group. A pane never shows the mask of another group.
+
+### Images decide whether a volume is 3D or 4D
+
+A 3D volume has one image for each slice. Several dimension groups given to
+the 3D scheme used to make a grid that looked real and was wrong: 5 slices
+of 2 mm and 3 groups became 15 slices of 0.57 mm. The mount or the load now
+fails, and the message names the number of groups. This holds for the 3D
+scheme, for a volume ID without a scheme, for the decimating loader, for
+`volumeLoader.createAndCacheVolumeFromImages` and its `Sync` form, and for
+`utilities.generateVolumePropsFromImageIds`. Choose one of two ways:
+
+```ts
+const { imageIdGroups } = utilities.splitImageIdsBy4DTags(imageIds);
+
+if (imageIdGroups.length > 1) {
+  // All groups: the 4D scheme.
+  displaySetRegistry.add('perfusion', {
+    imageIds,
+    volumeId: 'cornerstoneStreamingDynamicImageVolume:perfusion',
+  });
+  // Or one group: a 3D volume.
+  displaySetRegistry.add('first', { imageIds: imageIdGroups[0] });
+}
+```
+
+The headers have to say it. Part 10 files that have not loaded, or phases
+without a known tag, still pass as one 3D series.
+
+### Groups that are uneven or still loading
+
+- **Each group keeps its own record of what arrived.** A pane on group 20
+  draws as soon as its images are there, and no longer waits for the series.
+- **`volume.isDimensionGroupLoaded(n)`** is true only while the cache holds
+  every image of the group. `DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED` also fires
+  for a series of one group.
+- **A group can miss a slice.** The grid has every slice of the series, and
+  the missing one stays empty. `getDimensionGroupImageIds(n)` lists only the
+  images of the group, so its index is not the slice.
+  `getDimensionGroupSliceImageIds(n)` has one entry for each slice, `undefined`
+  where the group has no image.
+- **Sums need complete data.** `generateImageFromTimeData`,
+  `updateVolumeFromTimeData` and `getDataInTime` of
+  `utilities.dynamicVolume` (tools) throw when a group lacks a slice that they
+  read. They gave `NaN` or a wrong number, in 5.x too. Wait for the group, or
+  leave it out:
+
+  ```ts
+  const groups = Array.from(
+    { length: volume.numDimensionGroups },
+    (_, i) => i + 1
+  ).filter((n) => volume.isDimensionGroupLoaded(n));
+
+  if (groups.length > 1) {
+    const mean = csTools.utilities.dynamicVolume.generateImageFromTimeData(
+      volume,
+      Enums.GenerateImageType.AVERAGE,
+      { dimensionGroupNumbers: groups }
+    );
+  }
+  ```
+
+- **A group number needs the headers.** While headers are missing,
+  `utilities.getImageDimensionGroup` can answer `undefined` for a 4D series.
+  Do not store that answer before `utilities.areDimensionGroupsKnown(imageIds)`
+  is true.
+- **Gated NM files** use the slice that the file names. Each later time slot
+  used to lie beyond the volume, so such a series can move against a CT.
+
+### NIfTI files
+
+`createNiftiImageIdsAndCacheMetadata` now gives the image IDs of **every**
+volume of a 4D file: all slices of volume 1, then of volume 2. In 5.x it gave
+the first volume only. Split the list as above before you choose the scheme.
+A file with one volume gives the same IDs as before.
+
+```ts
+const imageIds = await createNiftiImageIdsAndCacheMetadata({ url });
+const { imageIdGroups } = utilities.splitImageIdsBy4DTags(imageIds);
+
+// The first volume only, as in 5.x.
+displaySetRegistry.add('nifti', { imageIds: imageIdGroups[0] });
+```
+
+- The number of a group is its place in the file. NIfTI does not always say
+  whether the fourth axis is time, a b-value or something else.
+- The promise rejects for a file that is missing, broken or not supported,
+  such as RGB24, INT64 or more than four dimensions. Catch it. A file that
+  ends too early rejects the images after its end, and they no longer read
+  as 0.
+- **Values can differ from 5.x.** A file with only a slope or only an
+  intercept is scaled now, big-endian files read right, and large values no
+  longer wrap. Remove your own rescaling, and any swap of `pixelSpacing`: it
+  is `[row, column]`.
 
 ## A task after the render of a frame
 
@@ -1848,11 +1973,12 @@ remove();
   that display set the image of the new slice and fires no
   `DISPLAY_SETS_CHANGED`: its id stays the same in `getDisplaySets()`, and
   the actor entry of `getActors()` names the labelmap image of the slice
-  (`referencedId`). The event fires when the
-  labelmap is added or removed, and when a layer has no image on the new
-  slice. `getVolumeIds()` lists no volume for it, with or without
-  `includeSegmentations`: each labelmap image is a display set of its own,
-  with no volume in the cache. Behind it,
+  (`referencedId`). The event fires when the labelmap is added or removed,
+  and when a layer has no image on the new slice. A mask that is cut from a
+  volume or from another series stays in the list while the plane lies
+  beside it, and such a scroll fires nothing. `getVolumeIds()` lists no
+  volume for it, with or without `includeSegmentations`: each labelmap image
+  is a display set of its own, with no volume in the cache. Behind it,
   `viewport.addImages([{ displaySetId, imageId }])` with the id of a display
   set that the viewport shows replaces the image of that display set and
   fires nothing; a new id fires the event once, as before.
@@ -1881,13 +2007,16 @@ remove();
   detail has the same keys in every mode:
   - `viewportId` and `renderingEngineId`.
   - `displaySetId` is the source display set, whose image shows.
-  - `sliceIndex` is the index of what is on display, which is what
-    `viewport.getSliceIndex()` and `viewport.getCurrentImageIdIndex()` give:
-    the index of the image in a stack, the slice index of the view of a
-    volume, the index of the frame of a video. The slice index of a volume
-    counts along the view, in any orientation, and can run against the order
-    of the image IDs. `setImageIdIndex` and `initialImageIdIndex` keep
-    their names.
+  - `cause` says why it fired: `'mount'`, `'navigation'` (another image or
+    slice) or `'betterStage'` (a sharper stage of the image on display).
+  - `sliceIndex` is the index of the image that shows: the index of the
+    image in a stack, the slice index of the view of a volume, the index of
+    the frame of a video. The slice index of a volume counts along the view,
+    in any orientation, and can run against the order of the image IDs.
+    `viewport.getSliceIndex()` can be ahead of it, see [the image on display
+    and the
+    request](#the-image-on-display-and-the-image-that-was-asked-for).
+    `setImageIdIndex` and `initialImageIdIndex` keep their names.
   - `numberOfSlices` is how many there are along the view, which is what
     `viewport.getNumberOfSlices()` gives.
   - `imageId` is the image on display, which is what
@@ -1898,20 +2027,27 @@ remove();
     a video.
 - **`NEW_IMAGE` fires once at a mount and once for each change.** At a mount
   it fires once, for what the mount shows: the image in the acquisition
-  plane, or the slice of a reformat. Then it fires once for each change of the image or of the
-  slice of the source. A better stage of a progressive load of the image on
-  display fires it again, with the better image. A display set that is
-  mounted over the source, such as the second volume of a fusion, fires
-  none. In 5.x a next viewport fired the old pair twice at the mount of a
-  volume, the first time for a slice that it never showed, and once more for
-  each display set over the source at a mount and at every scroll. A
-  listener that waited for the second event of a mount, or that counted
-  events, changes.
+  plane, or the slice of a reformat. The display sets are in place then, so
+  every getter of the viewport answers in the listener. Then it fires once
+  for each change of the image or of the slice of the source. A better stage
+  of a progressive load of the image on display fires it again, with the
+  better image and `cause: 'betterStage'`. Return early for that cause in a
+  listener that moves another pane. A display set that is mounted over the
+  source, such as the second volume of a fusion, fires none. In 5.x a next
+  viewport fired the old pair twice at the mount of a volume, the first time
+  for a slice that it never showed, and once more for each display set over
+  the source at a mount and at every scroll. A listener that waited for the
+  second event of a mount, or that counted events, changes.
 - **`CAMERA_MODIFIED` fires on each change of the view state,** a scroll
-  included, and once after the source mounts. Restoring the same planar
-  state twice does not fire a second camera event. `CAMERA_RESET` fires from
-  `resetViewState()` only, also in the acquisition plane, where the legacy
-  stack viewport never fired it.
+  included, and once after the source mounts. `detail.cause` says why:
+  `'mount'`, `'resize'`, `'imageRequest'` (a stack was asked for another
+  image, and the picture has not changed yet) or `'view'`. Use the cause to
+  tell a mount or a resize. Do not compare `previousCamera` with `camera`.
+  Code that follows the picture of a stack needs `NEW_IMAGE`. The order at a
+  mount is `NEW_IMAGE`, `CAMERA_MODIFIED`, `DISPLAY_SETS_CHANGED`. Restoring
+  the same planar state twice does not fire a second camera event.
+  `CAMERA_RESET` fires from `resetViewState()` only, also in the acquisition
+  plane, where the legacy stack viewport never fired it.
 - **No `PRE_STACK_NEW_IMAGE` and no `STACK_VIEWPORT_SCROLL`.** Both are gone
   from `Enums.Events`, as are `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE`. A
   scroll is a view state change like any other. `CAMERA_MODIFIED` fires at once when an
@@ -1934,16 +2070,18 @@ remove();
   the event in [Events](./3-api-map.md#events) says what differs in the
   detail.
 - **`setImageIdIndex()` resolves when the image is shown,** as on the legacy
-  stack viewport, and `getCurrentImageIdIndex()` gives the requested index at
-  once. In 5.x the promise resolved before the load and the index lagged
+  stack viewport, and `getCurrentImageIdIndex()` gives the requested index
+  at once. In 5.x the promise resolved before the load and the index lagged
   behind until the image was drawn. `getCurrentImageId()` gives the image
-  that is drawn. Before the first image of a mount is drawn it is undefined,
-  also between `setDisplaySets()` and the first `NEW_IMAGE`, where the
-  legacy stack viewport gave the image id of the index at once. The tools
-  render on a viewport that shows nothing yet, so a tool that reads the
-  image there waits for it: the ultrasound pleura and B-line tool finds no
-  fan until the first image is drawn (`getFanShapeGeometryParameters()`
-  gives false) and derives it at the next render.
+  that is drawn, so the two can differ, see [the image on
+  display](#the-image-on-display-and-the-image-that-was-asked-for). Before
+  the first image of a mount is drawn it is undefined, also between
+  `setDisplaySets()` and the first `NEW_IMAGE`, where the legacy stack
+  viewport gave the image id of the index at once. The tools render on a
+  viewport that shows nothing yet, so a tool that reads the image there
+  waits for it: the ultrasound pleura and B-line tool finds no fan until the
+  first image is drawn (`getFanShapeGeometryParameters()` gives false) and
+  derives it at the next render.
 - **A stack follows the image retrieve configuration.** Staged and
   progressive loading that is registered for `'stack'` with
   `imageRetrieveMetadataProvider` works with `setDisplaySets`. Without a
@@ -2329,6 +2467,10 @@ true })` is true for a reference that names an image of the viewport
   `getRenderPlan()` put it first, while the layers gave the role of the
   source to the new one. To change the source, mount the display set with
   `role: 'source'`.
+- **`ELEMENT_DISABLED` carries the viewport that closes** in
+  `detail.viewport`. Prefer it to a lookup by ID: if you open a new pane
+  under the same IDs before you destroy the old engine, the IDs name the new
+  one already.
 - **`IMAGE_SPACING_CALIBRATED` fires from `calibrateSpacing(imageId)`,** and
   its detail has `worldToIndex` and `scale`. It does not fire by itself when
   a newly shown image has another calibration, as it did on the legacy stack
@@ -2411,6 +2553,28 @@ true })` is true for a reference that names an image of the viewport
   of `getImageData()`, the plain object above. The 5.x next planar viewport
   gave undefined for both, so the ONNX segmentation controller of
   `@cornerstonejs/ai` threw on a CPU viewport.
+
+### The image on display and the image that was asked for
+
+While a stack loads the image of a scroll, and after that load failed, the
+viewport has two answers. A video has the same two while it seeks.
+
+| About the picture                                                                                                                                   | About the request                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `getCurrentImageId()`, `getViewReference()`, `getViewReferenceId()`, `getImageData()`, `isReferenceViewable()`, `NEW_IMAGE`, the findings on screen | `getCurrentImageIdIndex()`, `getSliceIndex()`, `getViewState()`, for a video also `getFrameNumber()` and `getCurrentTime()` |
+
+Never pair an ID from the left with an index from the right. The index of
+the picture is `viewport.getViewReference().sliceIndex`, or
+`detail.sliceIndex` in a listener of `NEW_IMAGE`. After a failed load
+`getCurrentImageId()` stays with the image before. `viewportStatus` is
+`LOADING` or `LOAD_FAILED` meanwhile, and no drawing can start. Pan, zoom
+and window still draw the old image, so `IMAGE_RENDERED` can fire with the
+status `LOADING`. To ask about the new image, await the jump:
+
+```ts
+await viewport.setImageIdIndex(40);
+viewport.isReferenceViewable(reference);
+```
 
 ### An annotation shows on the slices where it lies
 
@@ -2550,10 +2714,10 @@ volume loads, the sampled slice paths of a planar viewport draw again only when
 a frame that their plane reads changed, so a copy into a frame that the view
 does not show costs no sample of the slice. Both backends follow that rule: on
 the CPU (`renderBackend: 'cpu'`) a change of a frame of the plane draws at the
-next animation frame. The `rendering.planar.cpuVolume.volumeModifiedThrottleMs`
-throttle (5000 ms by default) still applies to a plane that reads more
-than four frames (a sagittal, coronal or oblique view of an axial series, a
-thick slab) and for an edit of the voxels of a loaded volume.
+next animation frame, and a plane across the frames draws at the pace of the
+GPU, about ten times a second. The
+`rendering.planar.cpuVolume.volumeModifiedThrottleMs` throttle (5000 ms by
+default) holds only for an edit of the voxels of a loaded volume.
 
 ### The default window of a streaming volume
 
@@ -2642,26 +2806,97 @@ a load (a progress overlay that listens to `IMAGE_RENDERED`) listens to
 `getImageLoadRequests()` hands out the requests of the images of a streaming
 volume, for an application that orders the requests of several volumes itself
 (OHIF's `interleaveTopToBottom`: one request of the CT, one of the PET, in
-turn). The volume did not know that its requests were out, and the mount of a
-6.0 planar or 3D viewport loads its volume (`volume.load()`): a second load
-started with the retrieve stages, which copied each image that it delivered
-into the frames near it, delivered about half of the frames twice, and took
-request slots beside the application's requests. In 6.0 the volume counts as
-loading once it has handed out its requests: a later `load` joins that load,
-starts no second one, and its callback is called when the load ends (a `load`
-during a load dropped its callback before).
+turn). Asking for the requests changes nothing about the volume. It counts as
+loading from its first running request, or from a `load()` that finds queued
+ones. Put the requests into `imageLoadPoolManager` with their
+`additionalDetails` **before** the mount. The mount then joins that load,
+starts no second one, and each frame is delivered once.
 
 ```ts
 const requests = [...ct.getImageLoadRequests(0), ...pt.getImageLoadRequests(0)];
-requests.forEach(queueInYourOrder);
+
+requests.forEach(
+  ({ callLoadImage, imageId, imageIdIndex, options, ...request }) =>
+    imageLoadPoolManager.addRequest(
+      () => callLoadImage(imageId, imageIdIndex, options),
+      request.requestType,
+      request.additionalDetails,
+      request.priority
+    )
+);
 await viewport.setDisplaySets({
   displaySetId: 'ct',
   options: { orientation: Enums.OrientationAxis.AXIAL },
 });
-// Before: the mount started the retrieve stages of the CT beside these
-// requests (372 copies into empty frames, 69 frames delivered twice).
-// Now: the mount joins the load of these requests; each frame is delivered once.
 ```
+
+- A queue of your own is not seen by the mount. The mount then starts its own
+  load, and your order is lost.
+- Requests that you took before `cancelLoading()` start nothing. Take new ones.
+
+### A load can end without all images
+
+- **`volume.loadStatus.loaded` is true only when every image is there.**
+  After a load with failed images it is `{ loaded: false, loading: false }`.
+  5.x said `loaded: true`. To wait for the end of a load, use
+  `IMAGE_VOLUME_LOADING_COMPLETED`, the callback of `volume.load()` or
+  `!volume.loadStatus.loading`. `success` in the callback covers all images.
+- **A later `load()` asks for the failed images again.** Each mount calls it,
+  so `IMAGE_VOLUME_LOADING_COMPLETED` can fire once more.
+- **`imageLoader.loadAndCacheImage(imageId, options, signal?)`** resolves with
+  the quality that you asked for. If another pane loads a lossy stage of the
+  image, the promise waits for the full image. It rejects, and no longer
+  throws, when no loader is registered for the scheme.
+- **`volumeLoader.createAndCacheVolumeFromImages` and its `Sync` form** give a
+  volume that still has to load when an image is missing or reduced in the
+  cache. A viewport loads the rest. Other code calls `volume.load()`.
+- **A load can be aborted.** When the volume is removed from the cache while
+  it is made, `volumeLoader.createAndCacheVolume` rejects with an error
+  whose `name` is `'AbortError'`. `setDisplaySets` and `addDisplaySet` do
+  the same on a pane that is still open. Ignore that error when your
+  application closed the study.
+
+### Volume classes of your own
+
+If you extend a volume class, remove the line that sets `numFrames`. It is
+now calculated from the images and has no setter. The line throws, and the
+volume never loads.
+
+```ts
+class MyVolume extends StreamingImageVolume {
+  getImageIdsToLoad = () => {
+    // 5.x: this.numFrames = this.imageIds.length;
+    return this.imageIds;
+  };
+}
+```
+
+### What the full cache may remove
+
+When the cache needs room, it removes images that a loader can bring back. It
+never removes these:
+
+- an image of a volume in the cache, also when it arrives late. If two
+  volumes share it, it stays until the last one leaves;
+- a mask image, until you remove its segmentation;
+- a derived image that you made with `createAndCacheDerivedImage` and its
+  family, until you call `cache.releaseImages(imageIds)` or remove it;
+- an image that a function given to `cache.addImageRetainer(getImageIds)` names.
+
+A local image without a `referencedImageId` can still go, as in 5.x.
+
+So an application that makes derived images of its own has to let them go:
+
+```ts
+cache.releaseImages(imageIds); // The cache may remove them when it needs room.
+cache.removeImageLoadObject(imageId); // Or remove one now.
+```
+
+`createLocalVolume({ preventCache: true })` keeps its slices in the same way.
+Call `cache.releaseImages(volume.imageIds)` when you are done with it. If
+nothing can go, a new image does not fit and `CACHE_SIZE_EXCEEDED` fires. A
+stack still shows that image, and a volume counts it as failed.
+`cache.purgeCache()` removes every image and volume, masks too.
 
 ### setDisplaySets and addDisplaySet take effect in call order
 
@@ -3078,17 +3313,18 @@ together. The CPU gathered the plane, then WebGL drew it. The mask grid
 can differ from the image grid. Check each layer in `getRenderPlan()` and
 `RENDER_PLAN_CHANGED`.
 
-`slab` is the slab thickness in mm, or 0 for one sample. Either backend
-can draw a slab made on the CPU. Only `'texture3d'` means the shader
-sampled the volume. `draw` is `'webgl'` or `'canvas'` (a
-2D canvas, drawn on the CPU). `backend` is the render backend that draws the
-layer, as `setRenderBackend()`, the `renderBackend` mount option and
-`registerRenderBackend()` name it: `'gpu'`, `'cpu'` or the id of an extension
-backend, never `'auto'`. `reason` says why the layer is drawn this way:
-`slab`, `slabWork`, `texture2d`, `texture3d`, `notSampled`, `floatFilter`, `textureSize`,
-`textureReduced`, `textureFailed`, `slabTooLarge`, `pinned`, `noWebGL` or
-`contextLost`. A layer drawn the plain way, its images or a plane of its
-volume read on the CPU and drawn by WebGL, has no `reason`.
+`slab` is the slab thickness in mm, or 0 for one sample. Either backend can
+draw a slab made on the CPU. Only `'texture3d'` means the shader sampled the
+volume. `draw` is `'webgl'` or `'canvas'` (a 2D canvas, drawn on the CPU).
+`backend` is the render backend that draws the layer, as
+`setRenderBackend()`, the `renderBackend` mount option and
+`registerRenderBackend()` name it: `'gpu'`, `'cpu'` or the id of an
+extension backend, never `'auto'`. `reason` says why the layer is drawn this
+way: `slab`, `slabWork`, `texture2d`, `texture3d`, `notSampled`,
+`floatFilter`, `textureSize`, `textureReduced`, `textureBudget`,
+`textureFailed`, `slabTooLarge`, `pinned`, `noWebGL` or `contextLost`. A
+layer drawn the plain way, its images or a plane of its volume read on the
+CPU and drawn by WebGL, has no `reason`.
 
 | Case                                      | `reslice`   | `slab`              | `draw`   | `reason`  |
 | ----------------------------------------- | ----------- | ------------------- | -------- | --------- |
@@ -3483,7 +3719,10 @@ memory and CPU image data separately.
   your own range.
   Modality scaling is a separate step. The CPU skips the modality lookup
   table for pixels that have already been scaled.
-- **A linear image is drawn once more, exactly, when the view rests.**
+- **A linear image is drawn once more, exactly, when the view rests.** This
+  takes about 0.1 s, also while the volume still loads.
+- **The rendering engine draws CPU viewports too.** `renderingEngine.render()`,
+  `renderViewports()` and `renderViewport()` draw them once in the next frame.
 - **A mount draws once on the CPU.** The renders that `setDisplaySets` asks
   for while it mounts wait, and the viewport draws once when the mount ends,
   before `DISPLAY_SETS_CHANGED`, so a mount fires one `IMAGE_RENDERED`, as
@@ -3493,12 +3732,14 @@ memory and CPU image data separately.
   `IMAGE_RENDERED` three times.
 - **A scroll of a stack draws once on the CPU.** While a stack loads the
   image of a new slice (`setImageIdIndex`, `scroll`, `utilities.scroll`, or
-  `setViewState` with a slice), the renders that are asked for wait, and the
+  `setViewState` with a slice), the draw of the scroll waits, and the
   viewport draws once when the image comes, as the legacy CPU stack viewport
-  drew once with the new image. The draw of a linear image at rest fires one
-  more `IMAGE_RENDERED`. When the load fails the viewport draws once with
-  the image shown before. In 5.x a next viewport first drew the image shown
-  before, so a scroll fired `IMAGE_RENDERED` up to three times.
+  drew once with the new image. A pan, a zoom, a flip, a window change and a
+  resize do not wait: they draw the old image at once. The draw of a linear
+  image at rest fires one more `IMAGE_RENDERED`. When the load fails the
+  viewport draws once with the image shown before. In 5.x a next viewport
+  first drew the image shown before, so a scroll fired `IMAGE_RENDERED` up
+  to three times.
 
 - **A labelmap is drawn with its outline.** The CPU draws the outline as the
   GPU does, in screen pixels: the outline width of the style, wider for the
@@ -3643,17 +3884,17 @@ viewport.getDisplaySetAppearance();
   values in 0–255 can use `Uint8Array`. Fractional scaling requires
   `Float32Array`.
 
-  **CT with inconsistent metadata.** Cornerstone compares the decoded
-  range of each scalar CT frame with the integer type chosen from the
-  header. If a value would overflow, Cornerstone logs a warning and
-  promotes `volume.dataType` and subsequent whole-volume reads to
-  `Float32Array` across all dimension groups. It also refreshes existing
-  GPU textures. For example, a frame declaring 12 stored bits can contain 40000. With an intercept of −1024, the volume now preserves 38976
-  instead of wrapping to −26560.
+  **Headers that do not fit the pixels.** Cornerstone checks the decoded
+  values of each frame, on every modality. If a value does not fit the type
+  chosen from the header, the volume takes the narrowest type that holds it,
+  across all dimension groups, and refreshes its GPU textures. For example, a
+  CT frame that declares 12 stored bits can contain 40000. With an intercept
+  of −1024, the volume keeps 38976 and does not wrap to −26560. A volume with
+  fractions becomes a `Float32Array`.
 
   If you keep an array during loading, read it again with
   `volume.voxelManager.getCompleteScalarDataArray()` after the load
-  completes. An array returned before promotion remains a snapshot.
+  completes. An array returned before the change remains a snapshot.
   You can keep the same voxel manager.
 
   A streaming CT may declare a wider range than its decoded pixels need.
@@ -3665,10 +3906,11 @@ viewport.getDisplaySetAppearance();
   After loading, it checks all full-resolution frames across all dimension
   groups.
 
-  A write through the volume voxel manager widens compact storage when
-  needed to preserve a fractional or out-of-range value. Reacquire pixel
-  arrays after an edit and notify the volume with `volume.modified()`
-  before rendering.
+  **A write can change the type.** Writing 0.5 or −5 into a volume of
+  `Uint16Array` widens the slice, `volume.dataType` and the texture, so the
+  value is kept. This holds for every volume, also one outside the cache. Read
+  pixel arrays again after an edit and notify the volume with
+  `volume.modified()` before rendering.
 
   In 5.x a volume made while its first, middle and last
   images were in the cache took the array of those images, and the image
@@ -3697,6 +3939,26 @@ viewport.getDisplaySetAppearance();
   A volume of derived or local images (`createAndCacheDerivedImages`,
   `createAndCacheLocalImage`) keeps the array of its images: their pixel
   module says it, and an `Int16Array` image now says that it is signed.
+
+- **A colour volume has three values for each voxel.** This holds for RGB, every
+  `YBR_*` and `PALETTE COLOR`. `getCompleteScalarDataArray()` and
+  `getSliceData()` return three times as many values as in 5.x, which left
+  two of them out. Step by `voxelManager.numberOfComponents`.
+- **Uncompressed 4:2:2 ultrasound is converted to RGB.** Such frames
+  (`YBR_FULL_422`) kept their raw bytes before. Remove a workaround of your own.
+- **`sizeInBytes` of a 4D volume** is the size of one dimension group. It
+  threw or gave `NaN`.
+
+### The pixels of the slice on display
+
+`utilities.getCurrentSliceData(viewport)` gives the pixels as the pane shows
+them. The first value is the top left of the slice on the screen, also in a
+sagittal or coronal view and after a flip or a turn by 90 degrees.
+5.x gave the rows of a sagittal and a coronal slice from the bottom up, so
+remove code that turns them around. The pixel `[x, y]` is the voxel
+`[x, y, 0]` times `sliceToIndexMatrix`. For a flipped or turned stack the
+pixels are a copy. It throws for an oblique view and for a turn by another
+angle.
 
 ## Whole slide viewports
 
@@ -3737,6 +3999,15 @@ viewport.getDisplaySetAppearance();
   state are the zoom level of the map of the microscopy viewer, which is
   another number: copy a zoom to a viewport of another family through
   `viewportProjection`.
+- **A narrower window gives more contrast.** `lower` of `voiRange` is black and
+  `upper` is white, and `averageWhite` becomes neutral. 5.x had this
+  the wrong way round, on slides and on videos. Drop windows that your
+  application stored to suit the old look. It works in Safari too.
+- **Annotations draw over the slide.** The slide sits inside
+  `.viewport-element`, under the SVG layer. CSS that looks for
+  `.DicomMicroscopyViewer` as a child of your element has to look deeper.
+- **The zoom of a turned slide** in a framing counts against the fit of the
+  slide that is not turned. A framing gives the same place back at any angle.
 - **Annotations saved on a legacy whole slide viewport show.** Their
   references carry a view plane normal and a plane restriction, which the next
   viewport of 5.x rejected.
@@ -3882,6 +4153,9 @@ viewport.getDisplaySetAppearance();
   legacy viewport.
 - **`setViewReference()` moves the camera.** It did nothing, so a camera
   synchronizer between two 3D viewports did nothing.
+- **A direction alone turns the camera about its focal point.**
+  `setViewState({ viewPlaneNormal })` keeps the distance and the zoom, and
+  keeps the view up as far as it can. Give a `position` for another place.
 - **A preset is a key of the appearance, and it stays.**
   `setDisplaySetAppearance(displaySetId, { preset: 'CT-Bone' })` applies a
   preset. A later change of the window, of
@@ -3985,7 +4259,9 @@ viewport.getDisplaySetAppearance();
   groups, each tool made a marker for the viewports of both groups. The
   first marker of each viewport stayed in the shared render window and drew
   in the corner of every viewport, so a view could show the marker of
-  another view. Each tool now makes the markers of its own tool group only.
+  another view. Each tool now makes the markers of its own tool group only,
+  in every rendering engine. The keys of `tool.orientationMarkers` are no
+  longer viewport IDs: find a marker by its `viewport` field.
 - **A 3D viewport shows segmentations only as surfaces.** The legacy 3D
   viewport drew a Labelmap representation as a volume, with the maximum
   intensity blend, and the next 3D viewport of 5.29 drew nothing. A 3D
@@ -4116,16 +4392,27 @@ viewport.getDisplaySetAppearance();
   source is not the first display set, as after a mount with
   `role: 'source'`: playback, the frame, `NEW_IMAGE`, the image data, the
   image IDs, the view reference and `setDisplaySetAppearance(props)`.
-- **`voiRange` and `averageWhite` of the appearance are applied.**
+- **`voiRange` and `averageWhite` of the appearance are applied.** `lower` is
+  black and `upper` is white, the opposite of 5.x, see
+  [Whole slide viewports](#whole-slide-viewports).
 - **`IMAGE_RENDERED` fires.** A next video viewport fires it when what it shows
   changes: a new frame, a seek, a pan, a zoom, a resize or a call of
   `render()`, at most once for each animation frame. The next video viewport
   of 5.x never fired it, so an annotation did not follow a pan or a zoom
   there. The legacy viewport fires one with every draw, so on every animation
   frame while a video plays.
-- **The pixels of the frame.** `getImageData()` gives the pixels of the frame
-  on display, as on the legacy viewport, so a probe and the ROI tools give
-  statistics.
+- **The pixels of the frame.** `getImageData()` gives the pixels of the
+  frame on display, as on the legacy viewport, so a probe and the ROI tools
+  give statistics. There are none during a seek. While the video plays, a
+  value is stored only when the browser tells which frame it drew, so some
+  frames have no value until a pause.
+- **Await a frame.** `setFrameNumber(n)` and `seek(time)` return a promise
+  that resolves when the frame shows. Until then `getFrameNumber()` is the
+  frame that was asked for and `getCurrentImageId()` the one on screen, see
+  [the image on
+  display](#the-image-on-display-and-the-image-that-was-asked-for). After
+  `setFrameNumber(n)` the time is the middle of the frame, so a browser that
+  rounds times down shows the right one.
 - **Four small members are gone:** `modality`, `getImageDataMetadata()`,
   `hasImageURI()` and `getSliceIndexForImage()`.
   [The video viewport](./3-api-map.md#the-video-viewport) has the calls that
@@ -4313,13 +4600,13 @@ viewport.getDisplaySetAppearance();
 
   ```ts
   // 6.0: the statistics of frame 12, the frame on display
-  videoViewport.setFrameNumber(12);
-  const stats = await cornerstoneTools.utilities.segmentation.getStatistics({
-    segmentationId,
-    segmentIndices: 1,
-  });
-  const { frameNumber } = stats;
-  const [meanRed, meanGreen, meanBlue] = stats.mean.value;
+  await videoViewport.setFrameNumber(12);
+  const stats = await segmentation
+    .get(segmentationId)
+    ?.segment(1)
+    ?.computeStatistics({ viewport: videoViewport });
+  const [meanRed, meanGreen, meanBlue] = (stats?.mean.value ?? []) as number[];
+  console.log(stats?.frameNumber); // 12
   ```
 
 - **`getActors()` and `addImages()`** are on the video viewport again, as on
@@ -4401,8 +4688,8 @@ viewport.getDisplaySetAppearance();
     a flip or a resize of the source never moves a target along its normal,
     and a write that comes back from a target never moves the source.
 
-  A camera event that changes no camera, the mount of the source (it fires
-  the camera that it opens with) or a resize (it keeps the camera), moves no
+  A mount or a resize of the source (the `cause` of its `CAMERA_MODIFIED`
+  says so) moves no
   pane along its normal and writes no other pane: the source takes the
   scale, the centre and the view up of the first other pane of the group in
   step with it, in the order the viewports were added to the synchronizer,
@@ -4474,10 +4761,9 @@ viewport.getDisplaySetAppearance();
   ```
 
 - **The zoom and pan synchronizer and the view framing synchronizer give a
-  pane that mounts the zoom and the pan of its group.** They read a camera
-  event that changes no camera (a mount fires the camera that the view opens
-  with, a resize keeps the camera) as the camera position synchronizer
-  reads it: it is not a change of the group. The pane that fired it writes
+  pane that mounts the zoom and the pan of its group.** They read a mount
+  and a resize as the camera position synchronizer
+  reads them: neither is a change of the group. The pane that fired it writes
   no other pane and takes the zoom and the pan (the framing that the view
   framing synchronizer copies) of the first other pane of the group in step
   with it, in the order the viewports were added; a pane is in step once a
@@ -4524,6 +4810,43 @@ viewport.getDisplaySetAppearance();
   // ct.getZoom() 1.5, pt.getZoom() 1.77
   ```
 
+- **Linked panes follow the image that shows.** A scroll of a stack moves the
+  other panes once, when its image is there. An image that does not load
+  moves nothing. Reference lines, slice intersections, crosshairs and
+  reference cursors move with the picture too. A better stage of the same
+  image moves no pane. A scroll never changes the zoom or the pan of the pane
+  that scrolls, and with `syncPan: false` or `syncZoom: false` it does not
+  give them to the others either. A pane that is not ready stops no other
+  pane.
+
+  A synchronizer of your own that follows slices listens to `NEW_IMAGE`. The
+  camera event of a stack comes when an image is asked for:
+
+  ```ts
+  const { NEW_IMAGE } = Enums.Events;
+
+  SynchronizerManager.createSynchronizer(
+    'sameSlice',
+    NEW_IMAGE,
+    (_synchronizer, _source, target, event) => {
+      const { cause, sliceIndex } = (event as Types.EventTypes.NewImageEvent)
+        .detail;
+
+      if (cause === 'betterStage') {
+        return; // The same image, sharper. Nobody moved.
+      }
+
+      const { viewport } =
+        getEnabledElementByIds(target.viewportId, target.renderingEngineId) ??
+        {};
+
+      if (viewport instanceof PlanarViewport) {
+        viewport.setImageIdIndex(sliceIndex);
+      }
+    }
+  );
+  ```
+
 - **A synchronizer takes a viewport before it is enabled.** A synchronizer
   knows a viewport by its rendering engine id and its viewport id, so
   `add`, `addSource` and `addTarget` take one that is not enabled yet, as an
@@ -4565,7 +4888,9 @@ viewport.getDisplaySetAppearance();
   on the core `eventTarget` can report an optional `target`,
   `viewportId` and `renderingEngineId`. It can cover more than one
   item. `SEGMENTATION_RENDERED` reports `segmentationId`, `viewportId`,
-  `type` and optionally `renderingEngineId` after rendering: for a labelmap
+  `type` and optionally `renderingEngineId` after rendering. It fires for each
+  segmentation when that one is ready. A pan, a zoom or a turn does not fire
+  it. It comes for a labelmap
   or a surface when the image has rendered, for a Contour representation
   once the annotation render has drawn the contours of that render, so
   they are on screen. In 5.x it fired for contours too when the image had
@@ -4595,13 +4920,13 @@ viewport.getDisplaySetAppearance();
   `@cornerstonejs/polymorphic-segmentation`; without it the viewport draws
   nothing of that segment and one warning says so. What happens:
   - The contours of each segment are made into a surface once, in the worker
-    of polySeg, and again after each `SEGMENTATION_DATA_MODIFIED` of the
-    segmentation, however many viewports, planes or representations ask for
-    it and whenever they ask: a conversion that runs is shared. A
-    segmentation that has a Surface representation is cut with that surface
-    and not converted. The segments whose contours reach the slice on display
-    are converted first, and in each group the ones with fewer contour points
-    first.
+    of polySeg (once for each dimension group of a 4D series), and again
+    after each `SEGMENTATION_DATA_MODIFIED` of the segmentation, however
+    many viewports, planes or representations ask for it and whenever they
+    ask: a conversion that runs is shared. A segmentation that has a Surface
+    representation is cut with that surface and not converted. The segments
+    whose contours reach the slice on display are converted first, and in
+    each group the ones with fewer contour points first.
   - Each surface is cut by every slice of the plane as soon as it is made
     (with the surfaces made while the cut before it ran), in one task of the
     worker, and its contours are added to the slice on display: the panes
@@ -4865,15 +5190,43 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   leaves; without one it resets every view, as before.
 - **A brush edits a segmentation in world coordinates.** A pane initially
   selects its only eligible segmentation. If two arrive together, choose the
-  target with `context.forViewport(viewport).configure({ activeSegmentationId })`.
-  The selected segment belongs to that mask.
-  On a stretched image the brush uses the view scale to keep a round
-  cursor. It maps positions into the target grid and samples threshold
-  values in the reference data, including for different voxel grids.
-  A dynamic threshold stroke follows the same sampling logic on Canvas
-  and WebGL. Changing the image renderer cannot choose an edit target.
-  A missing or ambiguous frame prevents the edit. Use the same physical
-  position, phase and radius when comparing stored results across renderers.
+  target with
+  `context.forViewport(viewport).configure({ activeSegmentationId })`. The
+  selected segment belongs to that mask. On a stretched image the brush uses
+  the view scale to keep a round cursor. It maps positions into the target
+  grid and samples threshold values in the reference data, including for
+  different voxel grids. A dynamic threshold stroke follows the same
+  sampling logic on Canvas and WebGL. Changing the image renderer cannot
+  choose an edit target. A missing or ambiguous frame prevents the edit. Use
+  the same physical position, phase and radius when comparing stored results
+  across renderers. A stroke, an eraser and the scissors follow the
+  [overwrite
+  mode](./6-display-layer.md#edit-a-segment-from-the-application), and each
+  gesture is one undo step. While you draw, the paint shows, and so does a
+  neighbor that keeps its voxels. The voxels are stored once, on release, so
+  `SEGMENTATION_DATA_MODIFIED` fires once for a stroke. Removing small
+  islands takes back only what the stroke added. In 5.x it could erase older
+  parts of the segment.
+- **The region window tool reads the right pixels.** `WindowLevelRegionTool`
+  measures the region that you drew, on colour images and turned views too.
+  A region without pixels changes nothing. An oblique slice stays as it is,
+  with a warning. A window drag on a PET stack in SUV moves in SUV steps
+  again, as in 5.x. One in Bq/mL does not.
+- **A colorbar shows the window that is drawn,** on the CPU and in 3D too. It
+  sets a window only when the user drags it, so a stack keeps the window of
+  each image.
+- **The eraser and `removeAllAnnotations()` remove a magnifying glass,** as in
+  5.x. A glass comes back when its pane is opened again under the same IDs.
+  Turning the magnifier off removes the glasses of its own tool group only.
+- **`playClip` takes every option of each call.** An option that you leave out
+  keeps its last value on that viewport, also after `stopClip`.
+  `reverse: true` plays backwards at any rate. `reverse: false` goes forward
+  again.
+- **Region tools clean up.** `RegionSegmentTool`, `RegionSegmentPlusTool` and
+  `WholeBodySegmentTool` leave only their result in the cache. If you call a
+  GrowCut runner yourself, you own the labelmap that it returns: remove its
+  volume and its images. A subclass that overrides `getGrowCutLabelmap`
+  returns a new volume for each run.
 - **`utilities.AnnotationMultiSlice` of the tools** sets a range of images
   of a stack, a range of slices of a volume in its acquisition orientation
   or in another orientation, and a range of frames of a video, on the next
@@ -5253,21 +5606,22 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   conversion reject ("Surface must have non-empty points array"), so no
   segment showed a surface.
 - **`utilities.segmentation.getUniqueSegmentIndices` of the tools reads the
-  voxels of a labelmap.** For a labelmap segmentation it gives the segments
-  that have at least one voxel, in every labelmap of the segmentation, for a
-  labelmap given as images and for one given as a volume. A 4D labelmap gives the segments of the
-  dimension group on display. In 5.x it gave the segment list
-  (`segmentation.segments`): a segment stayed after an undo, an erase or
-  `clearSegmentValue` took its last voxel, a segment came as soon as it was
-  made active, and a labelmap added without a segment list gave none. A 5.x
-  application that read a segment from this call after an undo now finds it
-  gone. Read `segmentation.segments` for the list. Brush previews are
-  separate from committed voxels. Label 255 is available for a segment.
-  Each call reads the voxels, even after an unannounced write. The cost was
-  about 20 ms for a labelmap of 512 x 512 x 300 voxels, where 5.x kept the
-  answer until the next `SEGMENTATION_DATA_MODIFIED`. Keep the answer for a
-  loop rather than calling it on each step. A brush stroke costs what it
-  did.
+  voxels of a labelmap.** It follows the source of the segmentation, so a
+  contour segmentation gives the segments that have contours. For a labelmap
+  segmentation it gives the segments that have at least one voxel, in every
+  labelmap of the segmentation, for a labelmap given as images and for one
+  given as a volume. A 4D labelmap gives the segments of the dimension group
+  on display. In 5.x it gave the segment list (`segmentation.segments`): a
+  segment stayed after an undo, an erase or `clearSegmentValue` took its
+  last voxel, a segment came as soon as it was made active, and a labelmap
+  added without a segment list gave none. A 5.x application that read a
+  segment from this call after an undo now finds it gone. Read
+  `segmentation.segments` for the list. Brush previews are separate from
+  committed voxels. Label 255 is available for a segment. Each call reads
+  the voxels, even after an unannounced write. The cost was about 20 ms for
+  a labelmap of 512 x 512 x 300 voxels, where 5.x kept the answer until the
+  next `SEGMENTATION_DATA_MODIFIED`. Keep the answer for a loop rather than
+  calling it on each step. A brush stroke costs what it did.
 - **A surface that polySeg converts has the frame of reference of the
   series.** A surface converted from a labelmap gets the frame of reference
   of the labelmap: of its volume or its images, or of the images that it
@@ -5298,13 +5652,27 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   `GEOMETRY_CACHE_GEOMETRY_REMOVED`. No member lists the geometries of the
   cache. The `geometryIds` of the Surface and Contour data of a segmentation
   name those that it uses.
+- **A volume keeps the voxels of shared images.** `volume.destroy()` no
+  longer blanks a stack or another volume that uses the same images, and it
+  leaves a newer volume with the same ID alone.
+- **A new local volume can take the ID of one that you removed.**
+  `createLocalVolume` replaces the old slices when nothing uses them. Otherwise
+  it throws and changes nothing.
+- **`renderingEngine.hasBeenDestroyed` is a getter** that gives the right
+  answer. It was always `undefined` on an engine that you made yourself. It
+  has no setter, and neither has `offscreenMultiRenderWindow`.
+- **A target size works in the DICOM loader.** `targetBuffer.rows` and
+  `columns` resize colour images too. `scalingType: 'bilinear'` smooths grey
+  images, and `'replicate'` repeats pixels.
 - **A planar viewport whose volume left the cache gives its frame of
   reference.** The cache deletes the image data of a volume that it removes
-  (`cache.purgeCache()`, `cache.removeVolumeLoadObject(volumeId)`). A
-  planar viewport that still cuts its slices from such a volume resolves no
-  view, so `getFrameOfReferenceUID()` gives the frame of reference of its
-  data and draws nothing until the volume is mounted again. Applications
-  can still purge the cache before destroying their tool groups.
+  (`cache.purgeCache()`, `cache.removeVolumeLoadObject(volumeId)`). A planar
+  viewport that still cuts its slices from such a volume resolves no view,
+  so `getFrameOfReferenceUID()` gives the frame of reference of its data,
+  `getImageData()` gives `undefined`, and the pane keeps its last picture
+  until the volume is mounted again. A layer on a 3D texture empties at its
+  next draw. Applications can still purge the cache before destroying their
+  tool groups.
 - **`segmentation.getLabelmapImageIds(segmentationId)` is typed
   `string[] | undefined`,** what it gives: the labelmap image ids, or
   undefined for a segmentation without a labelmap. In 5.x it was declared

@@ -18,7 +18,8 @@ A coding agent can read this guide as [plain Markdown](pathname:///docs/llm/migr
    unrelated changes.
 2. Run the existing type check, build and viewer tests. Record any existing
    failures. Capture a representative study at a known slice, zoom, window
-   and phase. Save the expected measurement count and exported mask.
+   and phase. Save the expected measurement count, the values with their
+   units, segment volumes and an exported mask.
 3. Identify how the app selects an edit target, which series share measurements
    and what its hide, remove and close commands do. Follow existing product
    decisions. Ask the owner if the answer would change a workflow.
@@ -62,11 +63,11 @@ answer questions from the report. Do not apply each row as another edit.
 - [Rendering changes](./2-rendering-changes.md) — Compare the same plane,
   window, projection and phase before accepting a visual difference.
 - [Display and editing](./6-display-layer.md) — Choose scope, eye, style,
-  selection, locks and preview behavior.
+  selection, locks, segment edits, preview and undo.
 - [Two-viewport example](./5-two-viewport-example.md) — Check local
   visibility and edit targets independently in two panes.
 - [Viewer integration](./7-display-migration.md) — Trace panels, imports,
-  exports, conversions and cleanup through the new API.
+  exports, conversions, units and cleanup through the new API.
 
 ## Read the report
 
@@ -136,14 +137,28 @@ application supports.
 - **Images** — Open the acquired plane, scroll, reconstruct another plane,
   then pan, zoom and reset. Check orientation, the visible slice, window and
   opacity. Review [rendering changes](./2-rendering-changes.md) for differences.
-- **PET/CT and 4D** — Draw a CT Length. Check CT, PET and fusion against
-  the intended [scope](./6-display-layer.md#choose-what-travels-between-panes).
-  Show two different phases, scroll one and verify the other stays put.
-- **Masks** — Choose the edit target, hide another mask and brush from
-  the orthogonal view. Verify position, protected edits, preview, accept,
-  reject, undo and redo. Close and reopen the study.
+- **PET/CT and 4D** — Draw a CT Length. Check CT, PET and fusion against the
+  intended [scope](./6-display-layer.md#choose-what-travels-between-panes).
+  Show two different phases, scroll one and verify the other stays put. Open
+  a 4D series and a 4D NIfTI file if the application supports them. A [3D
+  volume refuses several
+  phases](./2-rendering-changes.md#images-decide-whether-a-volume-is-3d-or-4d).
+- **Slow images** — Hold back an image and scroll. The overlay, the findings
+  and the linked panes should belong to the [picture on
+  screen](./2-rendering-changes.md#the-image-on-display-and-the-image-that-was-asked-for).
+  Close a study while it opens.
+- **Masks** — Choose the edit target, hide another mask and brush from the
+  orthogonal view. Verify position, protected edits, preview, accept,
+  reject, undo and redo. Paint, add a prediction, correct it and accept it,
+  then [undo to the start and redo to the
+  end](./6-display-layer.md#undo-and-redo). Put a segment inside another one
+  with each `overwriteMode` that the application uses. Close and reopen the
+  study.
 - **Records** — Export a hidden measurement and a contour with a hole.
   Reimport both. Verify the record count, the hole and its area.
+- **Numbers** — Compare lengths, SUV values and segment volumes with the
+  baseline. Some [differ on
+  purpose](./7-display-migration.md#check-units-and-segment-statistics).
 - **Devices** — Check mouse and keyboard on desktop. On supported phones,
   check pinch, scroll, brush and redraw after a background and resume.
   Distinguish physical devices from emulators in the report. Open `/debug`

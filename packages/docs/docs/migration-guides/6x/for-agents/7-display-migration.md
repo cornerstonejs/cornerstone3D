@@ -550,11 +550,12 @@ Compare a file that 5.x exported with one from 6.0. These points differ.
   ever. Catch it and tell the user.
 
 A cut through a stored spline or livewire outline makes it a freehand
-contour, and Undo gives the spline back with its control points. Register
-`PlanarFreehandContourSegmentationTool`, or the cut is refused. A cut inside
-a hole leaves the spline as it is. Interpolated contours belong to the step
-of the drawing that made them, so Undo and Redo move them together and send
-no `ANNOTATION_INTERPOLATION_PROCESS_COMPLETED`.
+contour, and Undo gives the spline back with its control points. It needs
+`PlanarFreehandContourSegmentationTool`, which Cornerstone registers when a
+pane shows contours. A cut inside a hole leaves the spline as it is.
+Interpolated contours belong to the step of the drawing that made them, so
+Undo and Redo move them together and send no
+`ANNOTATION_INTERPOLATION_PROCESS_COMPLETED`.
 
 ### Recalculate and exchange ROI measurements
 
@@ -616,9 +617,10 @@ study again before you compare saved values.
   not filled in, and a single image uses the thickness of its file. Without
   a depth or a pixel spacing (US, MG, DX, video) the volume is a number of
   `voxels`. Show `volume.unit` and do not assume mm³.
-- **The SUV peak** averages the voxels in a sphere of 1 cm³ at their real
-  positions and skips places outside the image. If one of its slices does
-  not load, only the peak is missing.
+- **The SUV peak** is the mean in a sphere of 1 cm³ around a hot voxel. The
+  sphere is measured in mm, over the slice positions that the series has. It
+  skips places outside the image and does not fill in a missing slice. If a
+  slice that it needs does not load, only the peak is missing.
 - **A phase without a mask has no statistics.** The result is `undefined`.
 - **A location** in `maxIJKs` is `pointLPS`. The third index of `pointIJK` is
   0 when a mask is measured image by image.
@@ -732,9 +734,10 @@ function editedMaskFrames(
 ```
 
 If the event has no slice list or the layer has no regular volume,
-refresh from the segmentation as a whole. The list is also missing when an
-edit changed different slices on several layers. A local in-memory grid can
-also have no image IDs. The indices still identify its voxel slices.
+refresh from the segmentation as a whole. The list is missing while the
+mask has no volume, as on a stack that nothing has reconstructed, and when
+an edit changed different slices on several layers. A local in-memory grid
+can also have no image IDs. The indices still identify its voxel slices.
 
 ## Keep ordered lists and shared palettes in the app
 
