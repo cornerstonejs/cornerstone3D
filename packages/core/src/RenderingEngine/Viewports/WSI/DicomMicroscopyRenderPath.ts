@@ -8,6 +8,8 @@ import type {
   RenderPathDefinition,
   RenderPath,
 } from '../ViewportArchitectureTypes';
+import getMediaColorMatrix from '../mediaColorMatrix';
+import MediaColorFilter from '../MediaColorFilter';
 import mountOverCanvas from '../mountOverCanvas';
 import type {
   WSIDisplaySetAppearance,
@@ -87,6 +89,7 @@ export class DicomMicroscopyRenderPath
     const rendering: WSIRendering = {
       renderMode: 'wsi2d',
       microscopyElement,
+      colorFilter: new MediaColorFilter(microscopyElement),
       viewer,
       map,
       transformUtils: DicomMicroscopyViewer.utils,
@@ -119,12 +122,22 @@ export class DicomMicroscopyRenderPath
     };
   }
 
+  /**
+   * Applies the appearance of the slide. Each slide has a map of its own, so
+   * each keeps its own window. The filter goes on the elements that hold the
+   * canvases, of the map and of its overview: the map makes the canvases at its
+   * first draw, after the mount.
+   */
   private updateAppearance(rendering: WSIRendering, props: unknown): void {
     const wsiProps = props as WSIDisplaySetAppearance | undefined;
-    const { microscopyElement } = rendering;
+    const { microscopyElement, colorFilter, map } = rendering;
 
     microscopyElement.style.display = wsiProps?.visible === false ? 'none' : '';
     microscopyElement.style.opacity = String(wsiProps?.opacity ?? 1);
+    colorFilter.apply(
+      map.getViewport()?.querySelectorAll<HTMLElement>('.ol-layers') ?? [],
+      getMediaColorMatrix(wsiProps?.voiRange, wsiProps?.averageWhite)
+    );
   }
 
   /**
@@ -165,6 +178,7 @@ export class DicomMicroscopyRenderPath
     const {
       map,
       microscopyElement,
+      colorFilter,
       viewer,
       postrenderHandler,
       rendercompleteHandler,
@@ -174,6 +188,7 @@ export class DicomMicroscopyRenderPath
     map?.un?.(EVENT_RENDERCOMPLETE, rendercompleteHandler);
     viewer?.cleanup?.();
     microscopyElement.remove();
+    colorFilter.dispose();
   }
 }
 

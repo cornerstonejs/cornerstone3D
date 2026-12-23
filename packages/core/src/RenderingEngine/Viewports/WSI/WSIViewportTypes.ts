@@ -21,6 +21,7 @@ import type ICamera from '../../../types/ICamera';
 import type { DisplaySetDescriptor } from '../../../types/DisplaySetDescriptor';
 import type ViewportInputOptions from '../../../types/ViewportInputOptions';
 import type { VOIRange } from '../../../types';
+import type MediaColorFilter from '../MediaColorFilter';
 
 export interface WSIDataSetOptions {
   miniNavigationOverlay?: boolean;
@@ -127,6 +128,8 @@ export interface WSIViewportRenderContext extends BaseViewportRenderContext {
 export type WSIRendering = MountedRendering<{
   renderMode: 'wsi2d';
   microscopyElement: HTMLDivElement;
+  /** The window and the white balance of the slide. */
+  colorFilter: MediaColorFilter;
   viewer: WSIViewerLike;
   map: WSIMapLike;
   transformUtils?: WSITransformUtilitiesLike;

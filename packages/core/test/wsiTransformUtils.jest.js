@@ -5,7 +5,6 @@ import {
   worldToIndexWSIMetadata,
   indexToWorldWSIMetadata,
   buildWSIImageData,
-  buildWSIColorTransform,
   canvasToIndexForWSI,
   indexToCanvasForWSI,
 } from '../src/RenderingEngine/Viewports/WSI/wsiTransformUtils';
@@ -233,80 +232,6 @@ describe('wsiTransformUtils', () => {
 
       expect(roundTripped[0]).toBeCloseTo(worldPoint[0], 6);
       expect(roundTripped[1]).toBeCloseTo(worldPoint[1], 6);
-    });
-  });
-
-  describe('buildWSIColorTransform', () => {
-    it('returns undefined when neither voiRange nor averageWhite is provided', () => {
-      expect(buildWSIColorTransform(undefined, undefined)).toBeUndefined();
-    });
-
-    it('produces an SVG data-URL color matrix filter when voiRange is provided', () => {
-      const result = buildWSIColorTransform({ lower: 0, upper: 255 });
-
-      expect(result).toEqual(
-        expect.stringContaining("url('data:image/svg+xml,")
-      );
-      expect(result).toEqual(expect.stringContaining('feColorMatrix'));
-    });
-
-    /** What the matrix of a filter makes of a colour of 0 to 255. */
-    function apply(filter, color) {
-      const rows = filter
-        .match(/values="([^"]*)"/)[1]
-        .trim()
-        .split(/\s+/)
-        .map(Number);
-
-      return color.map((value, channel) => {
-        const row = rows.slice(channel * 5, channel * 5 + 5);
-        const sum = [...color, 255].reduce(
-          (total, input, index) => total + (row[index] * input) / 255,
-          row[4]
-        );
-
-        return Math.round(Math.min(Math.max(sum, 0), 1) * 255);
-      });
-    }
-
-    const grey = (value) => [value, value, value];
-
-    it.each([
-      [{ lower: 0, upper: 255 }, [25, 90, 160, 230]],
-      [{ lower: 50, upper: 200 }, [0, 68, 187, 255]],
-      [{ lower: 100, upper: 150 }, [0, 0, 255, 255]],
-      [{ lower: -100, upper: 300 }, [80, 121, 166, 210]],
-      [{ lower: 120, upper: 120 }, [0, 0, 255, 255]],
-    ])('maps the window %j to black and white', (voiRange, expected) => {
-      const filter = buildWSIColorTransform(voiRange);
-
-      [25, 90, 160, 230].forEach((value, index) =>
-        expect(apply(filter, grey(value))).toEqual(grey(expected[index]))
-      );
-    });
-
-    it('works on the values of the file, not on linear light', () => {
-      expect(buildWSIColorTransform({ lower: 0, upper: 255 })).toContain(
-        'color-interpolation-filters="sRGB"'
-      );
-    });
-
-    it('makes the average white equal in all channels', () => {
-      const filter = buildWSIColorTransform(undefined, [255, 200, 100]);
-
-      expect(apply(filter, [255, 200, 100])).toEqual(grey(255));
-      expect(apply(filter, [51, 40, 20])).toEqual(grey(51));
-    });
-
-    it('balances the white before it applies the window', () => {
-      const filter = buildWSIColorTransform(
-        { lower: 50, upper: 200 },
-        [255, 200, 100]
-      );
-
-      expect(
-        apply(filter, [160, 160 * (200 / 255), 160 * (100 / 255)])
-      ).toEqual(grey(187));
     });
   });
 

@@ -20,7 +20,8 @@ import {
   getVideoRotationPivot,
   resolveVideoCanvasMapping,
 } from './videoViewportCamera';
-import { buildWSIColorTransform } from '../WSI/wsiTransformUtils';
+import getMediaColorMatrix from '../mediaColorMatrix';
+import MediaColorFilter from '../MediaColorFilter';
 import mountOverCanvas from '../mountOverCanvas';
 import VideoPicture from './VideoPicture';
 import { videoLoadError } from './videoLoadError';
@@ -116,6 +117,7 @@ export class HtmlVideoRenderPath
     const rendering: VideoElementRendering = {
       renderMode: 'video2d',
       element,
+      colorFilter: new MediaColorFilter(element),
       picture: new VideoPicture(
         element,
         Math.max(1, playbackInfo.fps),
@@ -145,7 +147,7 @@ export class HtmlVideoRenderPath
     props: unknown
   ): void {
     const videoProps = props as VideoDisplaySetAppearance | undefined;
-    const { element } = rendering;
+    const { element, colorFilter } = rendering;
 
     element.style.display = videoProps?.visible === false ? 'none' : '';
     element.style.opacity = String(videoProps?.opacity ?? 1);
@@ -153,12 +155,11 @@ export class HtmlVideoRenderPath
     element.muted = videoProps?.muted ?? true;
     element.playbackRate = videoProps?.playbackRate ?? 1;
     element.style.objectFit = videoProps?.objectFit ?? 'contain';
-    element.style.filter = [
-      buildWSIColorTransform(videoProps?.voiRange, videoProps?.averageWhite),
-      videoProps?.invert ? 'invert(1)' : undefined,
-    ]
-      .filter(Boolean)
-      .join(' ');
+    colorFilter.apply(
+      [element],
+      getMediaColorMatrix(videoProps?.voiRange, videoProps?.averageWhite),
+      videoProps?.invert ? 'invert(1)' : ''
+    );
   }
 
   private applyViewState(
@@ -250,10 +251,11 @@ export class HtmlVideoRenderPath
   }
 
   private removeData(rendering: VideoElementRendering): void {
-    const { element, picture } = rendering;
+    const { element, picture, colorFilter } = rendering;
     picture.dispose();
     element.pause();
     dropVideoElement(element);
+    colorFilter.dispose();
   }
 }
 

@@ -11,6 +11,7 @@ import type { VideoImageMetadata } from '../../../utilities/VideoUtilities';
 import type { VOIRange } from '../../../types';
 import type ViewportInputOptions from '../../../types/ViewportInputOptions';
 import type { SpeedUnit } from '../../../enums/VideoEnums';
+import type MediaColorFilter from '../MediaColorFilter';
 import type VideoPicture from './VideoPicture';
 
 /** @internal */
@@ -112,5 +113,7 @@ export type VideoElementRendering = MountedRendering<{
   element: HTMLVideoElement;
   /** Which frame the element shows, and its seeks. */
   picture: VideoPicture;
+  /** The window and the white balance of the element. */
+  colorFilter: MediaColorFilter;
   currentCamera?: VideoViewState;
 }>;

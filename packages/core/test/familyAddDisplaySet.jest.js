@@ -12,7 +12,7 @@ import VideoViewport from '../src/RenderingEngine/Viewports/Video/VideoViewport'
 import { DefaultVideoDataProvider } from '../src/RenderingEngine/Viewports/Video/DefaultVideoDataProvider';
 import ECGViewport from '../src/RenderingEngine/Viewports/ECG/ECGViewport';
 import WSIViewport from '../src/RenderingEngine/Viewports/WSI/WSIViewport';
-import { buildWSIColorTransform } from '../src/RenderingEngine/Viewports/WSI/wsiTransformUtils';
+import getMediaColorMatrix from '../src/RenderingEngine/Viewports/mediaColorMatrix';
 import imageIdToURI from '../src/utilities/imageIdToURI';
 import {
   IMAGE_ID as SLIDE_ID,
@@ -961,9 +961,19 @@ describe('The current display set of a whole slide viewport with two slides', ()
       voiRange: overlayWindow,
     });
 
-    expect(sourceLayer.style.filter).toBe(buildWSIColorTransform(sourceWindow));
-    expect(overlayLayer.style.filter).toBe(
-      buildWSIColorTransform(overlayWindow)
+    const matrixOn = (layer) => {
+      const [, id] = layer.style.filter.match(/^url\("?#([^")]+)"?\)$/);
+
+      return viewport.element
+        .querySelector(`#${id} feColorMatrix`)
+        .getAttribute('values');
+    };
+
+    expect(matrixOn(sourceLayer)).toBe(
+      getMediaColorMatrix(sourceWindow).join(' ')
+    );
+    expect(matrixOn(overlayLayer)).toBe(
+      getMediaColorMatrix(overlayWindow).join(' ')
     );
   });
 });

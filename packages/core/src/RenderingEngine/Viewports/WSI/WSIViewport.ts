@@ -31,7 +31,6 @@ import type {
   WSIRendering,
 } from './WSIViewportTypes';
 import {
-  buildWSIColorTransform,
   buildWSIImageData,
   computeWSITransforms,
   indexToWorldWSIMetadata,
@@ -161,7 +160,6 @@ export default class WSIViewport extends BaseViewport<
     }
 
     this.syncCameraFromView();
-    this.applyVOIToRendering();
     this.triggerDisplaySetsChanged(
       entries.map(({ displaySetId }) => displaySetId)
     );
@@ -199,7 +197,6 @@ export default class WSIViewport extends BaseViewport<
       }
 
       this.syncCameraFromView();
-      this.applyVOIToRendering();
       this.triggerDisplaySetsChanged([displaySetId]);
     });
   }
@@ -260,19 +257,6 @@ export default class WSIViewport extends BaseViewport<
         options: { role: binding.role },
       })
     );
-  }
-
-  /**
-   * Stores the overrides of a display set as the base class does, and
-   * applies its window to its slide, after a change or a reset of its
-   * appearance.
-   */
-  protected override setAppearanceState(
-    displaySetId: string,
-    props: WSIDisplaySetAppearance
-  ): void {
-    super.setAppearanceState(displaySetId, props);
-    this.applySlideWindow(displaySetId);
   }
 
   computeTransforms() {
@@ -682,46 +666,6 @@ export default class WSIViewport extends BaseViewport<
         currentImageIdIndex: 0,
       },
     ];
-  }
-
-  /** Applies the window of each slide on display to its slide. */
-  private applyVOIToRendering(): void {
-    for (const displaySetId of this.bindings.keys()) {
-      this.applySlideWindow(displaySetId);
-    }
-  }
-
-  /**
-   * Applies the window and the average white of a slide to the layers of
-   * the map that draws it. Each slide has a map of its own, so a slide that
-   * is not the source keeps its own window. The filter goes on the elements
-   * that hold the canvases: the map makes the canvases at its first draw,
-   * after the mount.
-   */
-  private applySlideWindow(displaySetId: string): void {
-    const rendering = this.getBinding(displaySetId)?.rendering;
-
-    if (!rendering || !isWSIRendering(rendering)) {
-      return;
-    }
-
-    const appearance = this.getEffectiveDisplaySetAppearance(displaySetId);
-    const filter = buildWSIColorTransform(
-      appearance?.voiRange || {
-        lower: 0,
-        upper: 255,
-      },
-      appearance?.averageWhite
-    );
-    const viewport = rendering.map?.getViewport();
-
-    if (!viewport) {
-      return;
-    }
-
-    viewport.querySelectorAll<HTMLElement>('.ol-layers').forEach((layers) => {
-      layers.style.filter = filter || '';
-    });
   }
 
   /**

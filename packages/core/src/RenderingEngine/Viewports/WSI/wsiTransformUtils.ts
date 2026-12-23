@@ -1,5 +1,5 @@
 import { mat4, vec3 } from 'gl-matrix';
-import type { CPUIImageData, Point2, Point3, VOIRange } from '../../../types';
+import type { CPUIImageData, Point2, Point3 } from '../../../types';
 import type {
   WSIImageDataMetadata,
   WSIMapViewLike,
@@ -116,44 +116,6 @@ export function buildWSIImageData(args: {
     scalarData: null as unknown as CPUIImageData['scalarData'],
     imageData,
   };
-}
-
-/** The narrowest window, in grey levels: it makes each value black or white. */
-const MIN_WINDOW_WIDTH = 1e-3;
-
-/**
- * The CSS filter of a window and a white balance, for a picture that the
- * browser draws itself: a slide or a video. The average white is balanced
- * first, to equal red, green and blue. The window then maps `lower` to black
- * and `upper` to white, on the values of the file, as on the other viewports.
- */
-export function buildWSIColorTransform(
-  voiRange?: VOIRange,
-  averageWhite?: [number, number, number]
-): string | undefined {
-  if (!voiRange && !averageWhite) {
-    return;
-  }
-
-  const white = averageWhite || [255, 255, 255];
-  const maxWhite = Math.max(...white);
-  const scaleWhite = white.map((value) => maxWhite / value);
-  const { lower = 0, upper = 255 } = voiRange || {};
-  const width = Math.max(upper - lower, MIN_WINDOW_WIDTH);
-  const wlScale = 255 / width;
-  const wlDelta = -lower / width;
-
-  return `url('data:image/svg+xml,\
-      <svg xmlns="http://www.w3.org/2000/svg">\
-        <filter id="colour" color-interpolation-filters="sRGB">\
-        <feColorMatrix type="matrix" \
-        values="\
-          ${scaleWhite[0] * wlScale} 0 0 0 ${wlDelta} \
-          0 ${scaleWhite[1] * wlScale} 0 0 ${wlDelta} \
-          0 0 ${scaleWhite[2] * wlScale} 0 ${wlDelta} \
-          0 0 0 1 0" />\
-        </filter>\
-      </svg>#colour')`;
 }
 
 /**
