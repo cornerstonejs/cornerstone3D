@@ -61,6 +61,7 @@ test.for([
   { Tool: RegionSegmentTool, regular: true },
   { Tool: RegionSegmentTool, regular: false },
   { Tool: RegionSegmentPlusTool, regular: true },
+  { Tool: RegionSegmentPlusTool, regular: false },
 ])(
   '$Tool.toolName leaves its result only, regular series $regular',
   async ({ Tool, regular }, { skip }) => {

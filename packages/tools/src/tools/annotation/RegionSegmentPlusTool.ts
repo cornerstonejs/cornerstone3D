@@ -13,6 +13,7 @@ import type {
   RemoveIslandData,
 } from '../base/GrowCutBaseTool';
 import { calculateGrowCutSeeds } from '../../utilities/segmentation/growCut/runOneClickGrowCut';
+import { MIN_SEEDS } from '../../utilities/segmentation/growCut/constants';
 import { check } from '../../display/evaluation';
 import { ToolModes } from '../../enums';
 
@@ -94,6 +95,7 @@ class RegionSegmentPlusTool extends GrowCutBaseTool {
     }
     if (
       !seeds ||
+      seeds.positiveSeedIndices.size < MIN_SEEDS ||
       seeds.negativeSeedIndices.size < 30 ||
       seeds.positiveSeedIndices.size > 20 * seeds.negativeSeedIndices.size
     ) {

@@ -57,15 +57,20 @@ const series = (name, count = DEPTH) =>
 /** Air with a ball of tissue in it, and a dense core for the whole body tool. */
 function valueAt(x, y, z) {
   const distance = Math.hypot(...CENTER.map((c, i) => [x, y, z][i] - c));
-  if (distance < 2) return 1200;
+  if (distance < 2.5) return 1200;
   return distance < 5 ? 1000 : -1000;
 }
 
-/** The slices of `uneven` make no regular volume. */
+/** A bar on each slice of a series, by its values inside and outside. */
+const BARS = { unevenBright: [1200, 1000], unevenDark: [0, 200] };
+const isInBar = (x, y) => x >= 9 && x < 16 && y >= 3 && y < 21;
+
+/** The slices of a series named `uneven...` make no regular volume. */
 function metadata(type, imageId) {
   if (typeof imageId !== 'string' || !imageId.startsWith('test:')) return;
   const [, name, slice] = imageId.split(':');
-  const position = Number(slice) + (name === 'uneven' && slice > 6 ? 5 : 0);
+  const position =
+    Number(slice) + (name.startsWith('uneven') && slice > 6 ? 5 : 0);
   if (type === 'imagePlaneModule')
     return {
       frameOfReferenceUID: 'frame',
@@ -96,10 +101,12 @@ function metadata(type, imageId) {
 }
 
 function makeImage(imageId) {
-  const z = Number(imageId.split(':')[2]);
-  const pixels = Int16Array.from({ length: SIZE * SIZE }, (_, i) =>
-    valueAt(i % SIZE, Math.floor(i / SIZE), z)
-  );
+  const [, name, slice] = imageId.split(':');
+  const pixels = Int16Array.from({ length: SIZE * SIZE }, (_, i) => {
+    const [x, y] = [i % SIZE, Math.floor(i / SIZE)];
+    const bar = BARS[name];
+    return bar ? bar[isInBar(x, y) ? 0 : 1] : valueAt(x, y, Number(slice));
+  });
   return {
     imageId,
     width: SIZE,
@@ -583,6 +590,43 @@ describe.each([
   });
 });
 
+describe('RegionSegmentPlus on a single image', () => {
+  // An empty slice behind the image would be a part of the neighborhood of the
+  // pointer. Its zeros made the structure seem to have every value there is.
+  it.each(Object.keys(BARS))(
+    'takes the bar and nothing else: %s',
+    async (name) => {
+      const pane = await mountMask(name);
+      const tool = activate(new RegionSegmentPlusTool());
+
+      tool.onMouseStable(CENTER, pane.viewport.element);
+      expect(pane.viewport.element.style.cursor).toBe('copy');
+      const { positiveSeedIndices, negativeSeedIndices } =
+        tool.hover.options.seeds;
+      expect(positiveSeedIndices.size).toBe(7 * 18);
+      for (const index of positiveSeedIndices)
+        expect(isInBar(index % SIZE, Math.floor(index / SIZE))).toBe(true);
+      for (const index of negativeSeedIndices)
+        expect(index).toBeLessThan(SIZE * SIZE);
+
+      expect(await tool.preMouseDownCallback(pane.event())).toBe(true);
+      expect(pane.painted()).toBe(7 * 18);
+    }
+  );
+
+  it('does not offer a structure that has too few pixels for a run', async () => {
+    const pane = await mountMask('unevenBright');
+    const tool = activate(new RegionSegmentPlusTool());
+    const image = cache.getImage(pane.imageIds[CENTER[2]]);
+
+    image.voxelManager.getScalarData().fill(1000);
+    for (const x of [11, 12, 13])
+      for (const y of [11, 12, 13]) image.voxelManager.setAtIJK(x, y, 0, 1200);
+    tool.onMouseStable(CENTER, pane.viewport.element);
+    expect(pane.viewport.element.style.cursor).toBe('not-allowed');
+  });
+});
+
 describe('the volume over a single image', () => {
   it('stays until its last holder ends, and gives the image back', async () => {
     const [imageId] = series('uneven');
@@ -593,12 +637,10 @@ describe('the volume over a single image', () => {
     const [volume] = cache.getVolumes();
     const second = holdSliceVolumes([imageId]);
     expect(cache.getVolumes()).toEqual([volume]);
-    expect(volume.dimensions).toEqual([SIZE, SIZE, 2]);
+    expect(volume.dimensions).toEqual([SIZE, SIZE, 1]);
     expect(volume.voxelManager.getAtIndex(0)).toBe(-1000);
-    expect(volume.voxelManager.getAtIndex(SIZE * SIZE)).toBe(0);
-    // The empty slice does not widen the type of the image.
     expect(volume.dataType).toBe('Int16Array');
-    expect(held().bytes).toBe(2 * before.bytes);
+    expect(held().bytes).toBe(before.bytes);
     expect(cache.isImageEvictable(imageId)).toBe(false);
 
     first();
@@ -621,7 +663,7 @@ describe('the volume over a single image', () => {
     expect(volume).not.toBe(purged);
     stale();
     expect(cache.getVolumes()).toEqual([volume]);
-    expect(volume.voxelManager.getAtIndex(SIZE * SIZE)).toBe(0);
+    expect(volume.voxelManager.getAtIndex(0)).toBe(-1000);
     release();
     expect(held().images).toEqual([imageId]);
     expect(held().volumes).toEqual([]);

@@ -1,10 +1,4 @@
-import {
-  cache,
-  imageLoader,
-  ImageVolume,
-  utilities,
-  type Types,
-} from '@cornerstonejs/core';
+import { cache, ImageVolume, utilities, type Types } from '@cornerstonejs/core';
 import { computeSeedVolume, type GrowCutOptions } from './runGrowCut';
 
 /**
@@ -50,15 +44,7 @@ export async function growSeedVolume(
   }
 }
 
-// The types that a derived image can have.
-const paddingTypes: Types.PixelDataTypedArrayString[] = [
-  'Uint8Array',
-  'Int16Array',
-  'Uint16Array',
-  'Float32Array',
-];
-
-type SliceVolume = { volume: ImageVolume; paddingId: string; uses: number };
+type SliceVolume = { volume: ImageVolume; uses: number };
 
 const sliceVolumes = new Map<string, SliceVolume>();
 
@@ -66,51 +52,32 @@ const sliceVolumes = new Map<string, SliceVolume>();
 export const sliceVolumeId = (imageId: string): string =>
   `derived:growCut-${encodeURIComponent(imageId)}`;
 
-/** A volume of an image and an empty slice behind it. */
+/** A volume of one image. An empty slice behind it would count as pixels: it
+ * spreads the values around a click, and the region grows into it. */
 function createSliceVolume(imageId: string): SliceVolume {
   const volumeId = sliceVolumeId(imageId);
-  // One id for each image, because the metadata of a derived image stays.
-  const paddingId = `${volumeId}-padding`;
-  if (!cache.getImage(paddingId)) {
-    // With the type of the image, the volume needs no wider one.
-    const dataType = cache.getImage(imageId)?.dataType;
-    imageLoader.createAndCacheDerivedImage(imageId, {
-      imageId: paddingId,
-      targetBuffer: paddingTypes.includes(dataType)
-        ? { type: dataType }
-        : undefined,
-    });
-  }
-  try {
-    const {
-      dataType,
-      metadata,
-      dimensions,
-      spacing,
-      origin,
-      direction,
-      imageIds,
-    } = utilities.generateVolumePropsFromImageIds(
-      [imageId, paddingId],
-      volumeId
-    );
-    // Todo: implement rle based voxel manager here for ultrasound later
-    const volume = new ImageVolume({
-      volumeId,
-      dataType,
-      metadata: utilities.deepClone(metadata) as Types.Metadata,
-      dimensions,
-      spacing: [spacing[0], spacing[1], spacing[2] || 1],
-      origin,
-      direction,
-      imageIds,
-    });
-    cache.putVolumeSync(volumeId, volume);
-    return { volume, paddingId, uses: 0 };
-  } catch (error) {
-    removeHelperVolume(undefined, [paddingId]);
-    throw error;
-  }
+  const {
+    dataType,
+    metadata,
+    dimensions,
+    spacing,
+    origin,
+    direction,
+    imageIds,
+  } = utilities.generateVolumePropsFromImageIds([imageId], volumeId);
+  // Todo: implement rle based voxel manager here for ultrasound later
+  const volume = new ImageVolume({
+    volumeId,
+    dataType,
+    metadata: utilities.deepClone(metadata) as Types.Metadata,
+    dimensions,
+    spacing: [spacing[0], spacing[1], spacing[2] || 1],
+    origin,
+    direction,
+    imageIds,
+  });
+  cache.putVolumeSync(volumeId, volume);
+  return { volume, uses: 0 };
 }
 
 function holdSliceVolume(imageId: string): () => void {
@@ -123,7 +90,7 @@ function holdSliceVolume(imageId: string): () => void {
   return () => {
     if (--slice.uses) return;
     if (sliceVolumes.get(imageId) === slice) sliceVolumes.delete(imageId);
-    removeHelperVolume(slice.volume, [slice.paddingId]);
+    removeHelperVolume(slice.volume, []);
     // A step in history can still refer to the volume. It needs no voxels.
     slice.volume.destroy();
   };

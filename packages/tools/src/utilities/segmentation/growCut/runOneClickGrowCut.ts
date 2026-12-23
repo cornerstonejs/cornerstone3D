@@ -11,6 +11,7 @@ import {
   DEFAULT_NEGATIVE_SEED_MARGIN,
   DEFAULT_NEGATIVE_SEEDS_COUNT,
   MAX_NEGATIVE_SEED_ATTEMPTS_MULTIPLIER,
+  MIN_SEEDS,
 } from './constants';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -345,9 +346,9 @@ async function runOneClickGrowCut({
   const { positiveSeedIndices, negativeSeedIndices } = seeds;
 
   if (
-    positiveSeedIndices.size < 10 ||
+    positiveSeedIndices.size < MIN_SEEDS ||
     positiveSeedIndices.size > MAX_POSITIVE_SEEDS ||
-    negativeSeedIndices.size < 10
+    negativeSeedIndices.size < MIN_SEEDS
   ) {
     cs3dLogger.warn(
       'Not enough seeds found. GrowCut might fail or produce poor results.'
