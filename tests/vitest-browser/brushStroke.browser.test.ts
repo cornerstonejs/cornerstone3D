@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import {
+  cache,
   Enums as Core,
   eventTarget,
   imageLoader,
@@ -305,6 +306,66 @@ test.each(
       expect(history.undo(preview ? 2 : 1)).toBe(true);
       expect((await look())[0]).toEqual(alone);
       expect(pixels()).toEqual(before);
+    } finally {
+      segmentation.setOverwriteMode('all');
+    }
+  },
+  20000
+);
+
+// A mask can be loaded without a segment for each of its labels.
+test.each(
+  modes.flatMap((renderMode) =>
+    [false, true].map((preview) => [renderMode, preview] as const)
+  )
+)(
+  '%s erases the selected segment alone with overwriteMode none, preview %s',
+  async (renderMode, preview) => {
+    const { use, pixels } = await open(renderMode, {
+      strategies: { paint: 'FILL_INSIDE_CIRCLE', erase: 'ERASE_INSIDE_CIRCLE' },
+      preview,
+    });
+    const { element, viewport } = ctx;
+    const accept = () => segmentation.getPreview(viewport)?.accept();
+    mouseDrag(element, [160, 256], [350, 256], { steps: 6 });
+    if (preview) expect(accept()).toBe(true);
+    // Without a neighbor the segment stays on the layer of the other labels.
+    segmentation.removeSegment('mask', 2);
+    // Labels that no segment has, beside the stroke on the same image.
+    const imageId = viewport.getCurrentImageId();
+    const { labelmaps, primaryLabelmapId } =
+      segmentation.state.getSegmentation('mask').representationData.Labelmap;
+    const layer = labelmaps[primaryLabelmapId];
+    const shown = cache.getImage(
+      layer.imageIds[layer.referencedImageIds.indexOf(imageId)]
+    ).voxelManager;
+    const size = shown.getScalarDataLength();
+    for (let i = 0; i < size; i++)
+      if (!shown.getAtIndex(i)) shown.setAtIndex(i, 9);
+    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
+      'mask'
+    );
+    history.clear();
+    const before = pixels();
+    const loose = (values: number[]) =>
+      values.flatMap((value, i) => (value === 9 ? i : []));
+    segmentation.setOverwriteMode('none');
+    use('erase');
+    try {
+      const middle: Point = [256, 256];
+      await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+      mouseDrag(element, [256, 150], [256, 350], { steps: 6 });
+      await expect.poll(() => isRed(colorAt(middle))).toBe(false);
+      if (preview) {
+        expect(pixels()).toEqual(before);
+        expect(accept()).toBe(true);
+      }
+      const after = pixels();
+      expect(after).not.toEqual(before);
+      expect(loose(after)).toEqual(loose(before));
+      expect(history.undo(preview ? 2 : 1)).toBe(true);
+      expect(pixels()).toEqual(before);
+      await expect.poll(() => isRed(colorAt(middle))).toBe(true);
     } finally {
       segmentation.setOverwriteMode('all');
     }
