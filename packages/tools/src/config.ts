@@ -70,7 +70,10 @@ type PolySegAddOn = {
     segmentationId: string,
     options: PolySegConversionOptions & { viewport: Types.IViewport }
   ) => Promise<Map<number, SurfaceClipResult[]>>;
-  computeLabelmapData: ComputeRepresentationFn<LabelmapSegmentationData>;
+  /** Undefined when the input or the phase changed while the worker ran. */
+  computeLabelmapData: ComputeRepresentationFn<
+    LabelmapSegmentationData | undefined
+  >;
   computeSurfaceData: ComputeRepresentationFn<SurfaceSegmentationData>;
 
   /** Updates different segmentation representation data */

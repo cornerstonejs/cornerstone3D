@@ -75,6 +75,8 @@ if (previous) {
 volumeLoader.registerUnknownVolumeLoader(invalidVolumeLoader);
 
 declare const viewport: Core.IViewport;
+// The setup that the README of the add-on shows.
+init({ addons: { polySeg } });
 // @ts-expect-error A cutting viewport is required.
 polySeg.computeContourCuts('mask');
 // @ts-expect-error No 5.x name can silently skip storage.
@@ -302,6 +304,8 @@ if (liver && spleen) {
     dimensionGroupNumber: 2,
   });
   segmentation.modifySegment(liver, 'set', image, { overwriteMode: 'none' });
+  const overwriteMode: Types.OverwriteMode = 'visible';
+  segmentation.modifySegment(liver, 'add', image, { overwriteMode });
   segmentation.modifySegment(liver, 'set', ({ mask }) => mask, {
     preview: true,
     viewport,

@@ -213,3 +213,4 @@ export type {
   SegmentStroke,
   VoxelGrid,
 } from '../utilities/segmentation/editRegions';
+export type { OverwriteMode } from '../utilities/segmentation/overwritePolicy';
