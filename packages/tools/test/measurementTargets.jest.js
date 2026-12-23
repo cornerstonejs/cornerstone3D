@@ -208,6 +208,195 @@ describe('measurement target regressions', () => {
     );
   });
 
+  describe('display sets that share images', () => {
+    const images = ['f:0', 'f:1', 'f:2', 'f:3'];
+    const typed = (displaySetId, imageIds, Modality = 'CT') =>
+      registerDisplaySetMetadata(imageIds, {
+        displaySetId,
+        imageIds,
+        underlyingImageIds: imageIds,
+        instances: imageIds.map(() => ({ Modality })),
+        isDisplayable: true,
+      });
+    /** A pane that draws the images of the first display set, the source. */
+    const stackPane = (...ids) => ({
+      getDisplaySets: () =>
+        ids.map((displaySetId, i) => ({
+          displaySetId,
+          options: { role: i ? 'overlay' : 'source' },
+        })),
+      getViewReferenceId: () => 'imageId:f:0',
+    });
+    const targetsOf = (viewport, id) => {
+      const tool = new TestBaseTool();
+
+      Object.assign(tool.configuration, {
+        targetsFilter: measurementTargetFilters.allPixelData,
+        targetPredicate: id && measurementTargetFilters.forId(id),
+      });
+
+      return tool.getMeasurementTargets(viewport);
+    };
+    const shown = (viewport) =>
+      TestBaseTool.getViewportDisplaySetsForTest(viewport)[0];
+
+    it.each([
+      ['A, then B with some of its images', ['A', 'B']],
+      ['B with some of its images, then A', ['B', 'A']],
+    ])('measures the one on the pane: %s', (_name, order) => {
+      order.forEach((id) =>
+        typed(id, id === 'A' ? images : images.slice(0, 2))
+      );
+
+      expect(shown(stackPane('A'))).toMatchObject({
+        displaySetUID: 'A',
+        imageIds: images,
+      });
+      expect(shown(stackPane('B')).imageIds).toHaveLength(2);
+      expect(targetsOf(stackPane('A'), 'A')).toEqual(['imageId:f:0']);
+      expect(targetsOf(stackPane('A'), 'B')).toEqual([]);
+      expect(targetsOf(stackPane('B'), 'B')).toEqual(['imageId:f:0']);
+    });
+
+    it('tells two display sets of the same images apart', () => {
+      typed('A', images);
+      typed('twin', images);
+
+      for (const id of ['A', 'twin']) {
+        expect(shown(stackPane(id)).displaySetUID).toBe(id);
+        expect(targetsOf(stackPane(id), id)).toEqual(['imageId:f:0']);
+      }
+      expect(targetsOf(stackPane('A'), 'twin')).toEqual([]);
+    });
+
+    it('keeps the values beside a key object note over the same images', () => {
+      typed('A', images);
+      typed('KO', images.slice(0, 2), 'KO');
+
+      expect(targetsOf(stackPane('A'))).toEqual(['imageId:f:0']);
+      expect(targetsOf(stackPane('KO'))).toEqual([]);
+    });
+
+    it('finds a plain registration by its own id and by the display set of all its images', () => {
+      typed('longer', [...images, 'f:4']);
+      typed('A', images);
+      typed('B', images.slice(0, 2));
+      displaySetRegistry.add('mpr', { imageIds: images });
+
+      expect(shown(stackPane('mpr'))).toMatchObject({
+        displaySetId: 'mpr',
+        displaySetUID: 'A',
+        imageIds: images,
+      });
+      expect(targetsOf(stackPane('mpr'), 'mpr')).toEqual(['imageId:f:0']);
+      expect(targetsOf(stackPane('mpr'), 'A')).toEqual(['imageId:f:0']);
+      expect(targetsOf(stackPane('mpr'), 'B')).toEqual([]);
+    });
+
+    it('takes no display set that lacks an image of the registration', () => {
+      typed('B', images.slice(0, 2));
+      displaySetRegistry.add('mpr', { imageIds: images });
+
+      expect(shown(stackPane('mpr'))).toMatchObject({
+        displaySetUID: 'mpr',
+        imageIds: images,
+      });
+    });
+
+    it('takes the source of a pane, wherever it is in the list', () => {
+      typed('A', images);
+      typed('PET', ['p:0'], 'PT');
+
+      const { getDisplaySets, ...rest } = stackPane('A', 'PET');
+      const viewport = {
+        ...rest,
+        getDisplaySets: () => [...getDisplaySets()].reverse(),
+      };
+
+      expect(targetsOf(viewport, 'A')).toEqual(['imageId:f:0']);
+      expect(targetsOf(viewport, 'PET')).toEqual([]);
+    });
+  });
+
+  describe('volumes without a registered volume id', () => {
+    const reference = (volumeId) =>
+      `volumeId:${volumeId}?sliceIndex=0&viewPlaneNormal=0,0,1`;
+    const tool = new TestBaseTool();
+    const candidatesOf = (viewport) =>
+      tool
+        .getMeasurementTargetCandidates({
+          getViewReferenceId: ({ volumeId }) => reference(volumeId),
+          getDisplaySets: () => [
+            { displaySetId: 'before' },
+            { displaySetId: 'after' },
+          ],
+          ...viewport,
+        })
+        .map(({ displaySetId, displaySetUID, targetId }) => [
+          displaySetId,
+          displaySetUID,
+          targetId,
+        ]);
+
+    beforeEach(() => {
+      jest
+        .spyOn(cache, 'getVolume')
+        .mockReturnValue({ metadata: { Modality: 'CT' } });
+      displaySetRegistry.add('before', { imageIds: ['b:0'] });
+      displaySetRegistry.add('after', { imageIds: ['a:0'] });
+    });
+
+    const expected = [
+      ['before', 'before', reference('loader:1')],
+      ['after', 'after', reference('loader:2')],
+    ];
+
+    it('match by the display set that the actor names', () => {
+      expect(
+        candidatesOf({
+          getActors: () => [
+            { referencedId: 'loader:1', displaySetId: 'before' },
+            { referencedId: 'loader:2', displaySetId: 'after' },
+          ],
+        })
+      ).toEqual(expected);
+    });
+
+    it('match by the display set that the viewport finds for the volume', () => {
+      expect(
+        candidatesOf({
+          getActors: () => [
+            { referencedId: 'loader:1' },
+            { referencedId: 'loader:2' },
+          ],
+          getDisplaySetIdForVolumeId: (id) =>
+            id === 'loader:1' ? 'before' : 'after',
+        })
+      ).toEqual(expected);
+    });
+
+    it('match by the registered volume id on a viewport that cannot tell', () => {
+      displaySetRegistry.add('after', {
+        imageIds: ['a:0'],
+        volumeId: 'loader:2',
+      });
+
+      expect(
+        candidatesOf({ getActors: () => [{ referencedId: 'loader:2' }] })
+      ).toEqual([expected[1]]);
+    });
+
+    it('leave a mask without a display set', () => {
+      expect(
+        candidatesOf({
+          getActors: () => [
+            { referencedId: 'mask', displaySetId: 'seg-overlay' },
+          ],
+        })
+      ).toEqual([[undefined, undefined, reference('mask')]]);
+    });
+  });
+
   it('matches cached-stat volume ids exactly when ids have query variants', () => {
     const variantTarget =
       'volumeId:foo?variant=1&sliceIndex=3&viewPlaneNormal=0,0,1';

@@ -35,6 +35,15 @@ import type {
 
 const { DefaultHistoryMemo } = csUtils.HistoryMemo;
 
+/** The fields of an `IDisplaySet` of `@cornerstonejs/metadata` used here. */
+type TypedDisplaySet = {
+  displaySetId?: string;
+  imageIds?: readonly string[];
+  /** The image ids of the files, where `imageIds` has one for each frame. */
+  underlyingImageIds?: readonly string[];
+  instances?: readonly Record<string, unknown>[];
+};
+
 /**
  * Abstract base class from which all tools derive.
  * Deals with cleanly merging custom and default configuration, and strategy
@@ -341,6 +350,12 @@ abstract class BaseTool {
   protected getTargetImageData(
     targetId: string
   ): Types.IImageData | Types.CPUIImageData {
+    // A configured filter can keep no target on a viewport. The tools then keep
+    // an empty result under the text of the missing id, and draw no values.
+    if (!targetId || targetId === 'undefined') {
+      return;
+    }
+
     if (targetId.startsWith('imageId:')) {
       const imageId = targetId.split('imageId:')[1];
       const imageURI = csUtils.imageIdToURI(imageId);
@@ -532,7 +547,7 @@ abstract class BaseTool {
     const displaySets = BaseTool.getViewportDisplaySets(viewport);
     const actors = (viewport as PlanarViewport).getActors?.() || [];
     for (let index = 0; index < actors.length; index++) {
-      const { referencedId, representationUID } = actors[index];
+      const { displaySetId, referencedId, representationUID } = actors[index];
       // Skip actors not derived from a cached volume (tool/canvas actors).
       // Segmentation representations (labelmaps etc) are kept as candidates
       // and carry their representationUID, so that the configured
@@ -554,8 +569,15 @@ abstract class BaseTool {
       if (!targetId) {
         continue;
       }
-      const displaySetInfo = displaySets.find(
-        (displaySet) => displaySet.volumeId === referencedId
+      // A registration needs no volume id, and the mount can use another one,
+      // so the actor or else the viewport says whose volume this is.
+      const mountedId =
+        displaySetId ??
+        (viewport as PlanarViewport).getDisplaySetIdForVolumeId?.(referencedId);
+      const displaySetInfo = displaySets.find((displaySet) =>
+        mountedId
+          ? displaySet.displaySetId === mountedId
+          : displaySet.volumeId === referencedId
       );
       const imageIds =
         displaySetInfo?.imageIds ??
@@ -567,6 +589,7 @@ abstract class BaseTool {
         referencedId,
         representationUID: representationUID as string,
         displaySet: displaySetInfo?.displaySet,
+        displaySetId: displaySetInfo?.displaySetId,
         displaySetUID: displaySetInfo?.displaySetUID,
         instance,
         modality: (instance?.Modality as string) ?? volume.metadata?.Modality,
@@ -577,11 +600,14 @@ abstract class BaseTool {
     if (!candidates.length) {
       const targetId = viewport.getViewReferenceId?.();
       if (targetId) {
-        const displaySetInfo = displaySets[0];
+        // The view reference is the one of the source.
+        const displaySetInfo =
+          displaySets.find(({ isSource }) => isSource) ?? displaySets[0];
         candidates.push({
           targetId,
           index: 0,
           displaySet: displaySetInfo?.displaySet,
+          displaySetId: displaySetInfo?.displaySetId,
           displaySetUID: displaySetInfo?.displaySetUID,
           instance: displaySetInfo?.instance,
           modality: displaySetInfo?.modality,
@@ -594,15 +620,19 @@ abstract class BaseTool {
 
   /**
    * Resolves the display sets a viewport is displaying, when known.
-   * Viewports displaying registered display sets (see `setDisplaySets` on
-   * the viewports) resolve through the `displaySetModule` metadata
-   * (an `IDisplaySet` from `@cornerstonejs/metadata`) falling back to the
-   * viewport display set registration; a display set id with no
-   * registration (a video or an ECG shown by its image id) has no display
-   * set, so an empty list is returned and its candidates carry no display
-   * set fields.
+   * A display set that is registered as an `IDisplaySet` of
+   * `@cornerstonejs/metadata` (it names its `displaySetId`) is that display
+   * set, also when others share its images. A plain registration of images
+   * takes the `IDisplaySet` that has all of them, if there is one (see
+   * `findTypedDisplaySet`). A display set id with no registration (a video or
+   * an ECG shown by its image id) has no display set, so its candidates carry
+   * no display set fields.
    */
   protected static getViewportDisplaySets(viewport: Types.IViewport): Array<{
+    /** The id that the viewport shows the display set under. */
+    displaySetId: string;
+    /** Whether it is the source of the viewport. */
+    isSource?: boolean;
     displaySetUID: string;
     displaySet?: unknown;
     instance?: Record<string, unknown>;
@@ -612,30 +642,21 @@ abstract class BaseTool {
   }> {
     const displaySets = (
       viewport as unknown as {
-        getDisplaySets?: () => Array<{ displaySetId: string }>;
+        getDisplaySets?: () => Array<{
+          displaySetId: string;
+          options?: { role?: string };
+        }>;
       }
     ).getDisplaySets?.();
     if (!displaySets?.length) {
       return [];
     }
-    return displaySets.map(({ displaySetId }) => {
+    return displaySets.map(({ displaySetId, options }) => {
       const registryEntry = displaySetRegistry.get(displaySetId);
       const registeredImageIds = registryEntry?.imageIds;
-      // registerDisplaySetMetadata stores IDisplaySet metadata under image
-      // ids, not the logical displaySetId used by BaseViewport. Resolve
-      // the registry entry first to bridge those two identifiers.
-      const typedDisplaySet = registeredImageIds
-        ?.map(
-          (imageId) =>
-            metaData.get('displaySetModule', imageId) as
-              | {
-                  displaySetId?: string;
-                  imageIds?: readonly string[];
-                  instances?: readonly Record<string, unknown>[];
-                }
-              | undefined
-        )
-        .find((displaySet) => displaySet !== undefined);
+      const typedDisplaySet = registryEntry?.displaySetId
+        ? (registryEntry as TypedDisplaySet)
+        : BaseTool.findTypedDisplaySet(registeredImageIds);
       const imageIds = typedDisplaySet?.imageIds?.length
         ? Array.from(typedDisplaySet.imageIds)
         : registeredImageIds;
@@ -644,6 +665,8 @@ abstract class BaseTool {
         typedDisplaySet?.instances?.[0] ??
         BaseTool.getExemplarInstance(imageIds);
       return {
+        displaySetId,
+        isSource: options?.role === 'source',
         displaySetUID: typedDisplaySet?.displaySetId ?? displaySetId,
         displaySet: registered,
         instance,
@@ -661,6 +684,44 @@ abstract class BaseTool {
             : undefined),
       };
     });
+  }
+
+  /**
+   * The `IDisplaySet` of images that are registered with no display set of
+   * their own. `registerDisplaySetMetadata` stores it under image ids. Several
+   * display sets can share images, and the last one keeps the image id, so
+   * only a display set that has all of the images counts, and of those the one
+   * with the fewest others.
+   */
+  private static findTypedDisplaySet(
+    imageIds: string[] | undefined
+  ): TypedDisplaySet | undefined {
+    if (!imageIds?.length) {
+      return;
+    }
+    const candidates = new Set<TypedDisplaySet>(
+      [
+        metaData.get('displaySetModule', imageIds[0]),
+        ...displaySetRegistry
+          .findIds(imageIds[0])
+          .map((displaySetId) => displaySetRegistry.get(displaySetId)),
+      ].filter((displaySet) => displaySet?.displaySetId)
+    );
+    let closest: TypedDisplaySet | undefined;
+    let fewest = Infinity;
+    for (const displaySet of candidates) {
+      for (const ids of [displaySet.imageIds, displaySet.underlyingImageIds]) {
+        if (!(ids?.length < fewest)) {
+          continue;
+        }
+        const own = new Set(ids);
+        if (imageIds.every((imageId) => own.has(imageId))) {
+          closest = displaySet;
+          fewest = ids.length;
+        }
+      }
+    }
+    return closest;
   }
 
   /**
