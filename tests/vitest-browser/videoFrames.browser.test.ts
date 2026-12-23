@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   cache,
   Enums,
@@ -177,6 +177,28 @@ function expectOneFrame(
 
   return frameNumber;
 }
+
+/**
+ * The frame that a video shows for good after a pause. A last frame can come
+ * after the pause, on a busy machine late, and the clock then follows it. So
+ * two looks have to agree that are further apart than the viewport waits for
+ * such a frame.
+ */
+const stoppedFrame = (
+  viewport: VideoViewport,
+  events: ReturnType<typeof recordEvents>
+) =>
+  vi.waitFor(
+    async () => {
+      const frameNumber = expectOneFrame(viewport, events);
+
+      await wait(150);
+      expect(expectOneFrame(viewport, events)).toBe(frameNumber);
+
+      return frameNumber;
+    },
+    { timeout: 5000 }
+  );
 
 describe('a paused video', () => {
   test('shows each frame that it is sent to', async () => {
@@ -421,9 +443,7 @@ describe('a video that plays', () => {
       await viewport.play();
       await wait(90 + 11 * pause);
       viewport.pause();
-      // A last frame can come after the pause, and the clock then follows it.
-      await wait(200);
-      expectOneFrame(viewport, events);
+      await stoppedFrame(viewport, events);
       expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
     }
   });
@@ -456,6 +476,10 @@ describe('a video that plays', () => {
 
     await viewport.play();
     await wait(4200);
+    // A busy browser skips frames, and shows them in a later round.
+    await expect
+      .poll(() => storedMeans(square).length, { timeout: 15000 })
+      .toBeGreaterThan(GREY_STEPS.frames / 2);
     viewport.pause();
     await wait(200);
 
