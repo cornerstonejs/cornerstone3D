@@ -6,6 +6,7 @@ import type {
   LabelmapLayer,
   SegmentLabelmapBindingState,
 } from '../../../types/LabelmapTypes';
+import { getDynamicLabelmapImageIds } from './dynamicLabelmapVolume';
 
 const SOURCE_REPRESENTATION_NAME = 'binaryLabelmap';
 
@@ -357,8 +358,31 @@ function awaitedLabels(
   );
 }
 
+/** Every label that the voxels of a layer have, with or without a segment. */
+function storedLabels(layer: LabelmapLayer): Set<number> {
+  const volume = layer.volumeId && cache.getVolume(layer.volumeId);
+  const imageIds =
+    (volume && (getDynamicLabelmapImageIds(volume) ?? volume.imageIds)) ||
+    layer.imageIds;
+  // A volume with an array of its own stores the voxels itself.
+  const pixels =
+    imageIds?.length && !volume?.voxelManager.getWritableScalarData?.()
+      ? imageIds.map((id) => cache.getImage(id)?.voxelManager)
+      : [volume?.voxelManager];
+  const labels = new Set<number>();
+  for (const buffer of pixels) {
+    const values = buffer?.getScalarData() ?? [];
+    let last = 0;
+    for (let i = 0; i < values.length; i++)
+      if (values[i] !== last) labels.add((last = values[i]));
+  }
+  return labels;
+}
+
 /** Give a number without a segment a label, and keep it for that number. Work
- * can wait there, and so can a step that Redo brings back. */
+ * can wait there, and so can a step that Redo brings back. A label that is not
+ * its own number must be new, or the segment would get voxels that an
+ * application wrote for another one. */
 function promiseLabel(
   data: LabelmapSegmentationData,
   layer: LabelmapLayer,
@@ -370,7 +394,13 @@ function promiseLabel(
   promised.set(labelmapId, labels);
   labels.delete(segmentIndex);
   const taken = new Set(labels.values());
-  const label = freeLabel(layer, segmentIndex, (other) => taken.has(other));
+  let stored: Set<number>;
+  const isTaken = (label: number) =>
+    taken.has(label) ||
+    (label !== segmentIndex &&
+      fitsLabel(storage(layer), label) &&
+      (stored ??= storedLabels(layer)).has(label));
+  const label = freeLabel(layer, segmentIndex, isTaken);
   if (label !== undefined) labels.set(segmentIndex, label);
   return label;
 }

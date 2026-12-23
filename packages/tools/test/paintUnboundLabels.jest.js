@@ -49,6 +49,12 @@ const read = (layer, z = 0, view = (pixels) => pixels) =>
     view(imagePixels(layer, z)).getAtIndex(i)
   );
 const preview = (viewport) => segmentation.getPreview(viewport);
+const bindings = () =>
+  segmentation.state.getSegmentation(segmentationId).representationData.Labelmap
+    .segmentBindings;
+const rows = () =>
+  Object.keys(segmentation.state.getSegmentation(segmentationId).segments);
+
 const STORAGE = {
   'alone on its layer': { segments: { 1: ['A', 1] } },
   'beside another segment': { segments: { 1: ['A', 1], 2: ['A', 2] } },
@@ -378,6 +384,43 @@ describe('labels without a segment', () => {
     expect(read('A').slice(0, 2)).toEqual([1, LOOSE]);
     expect(layerCount()).toBe(1);
     expect(history.canUndo).toBe(false);
+  });
+
+  describe('never become a part of a new segment', () => {
+    // The labels 2 and 3 are in use, so the number 2 needs another one.
+    beforeEach(() => {
+      openScene({ segments: { 1: ['A', 1], 5: ['A', 2] } });
+      row('A', 1, 2, 3, 0, 0);
+    });
+
+    it('that a first stroke makes', () => {
+      segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 2);
+      const edit = volumeEdit({ segmentationId, segmentIndex: 2 }, none);
+      const marks = { visit: (slice, { paint }) => slice || paint(4) };
+      expect(edit.commit([{ marks }])).toBe(true);
+      expect(voxels()).toEqual({ 1: [0], 2: [4], 5: [1] });
+      expect(bindings()[2]).toEqual({ labelmapId: 'A', labelValue: 4 });
+      expect(read('A')[2]).toBe(3);
+      expect(history.undo()).toBe(true);
+      // Nothing of the segment is left, and nothing keeps its row.
+      expect(rows()).toEqual(['1', '5']);
+      expect(read('A').slice(0, 5)).toEqual([1, 2, 3, 0, 0]);
+      expect(history.redo()).toBe(true);
+      expect(voxels()).toEqual({ 1: [0], 2: [4], 5: [1] });
+    });
+
+    it('that an application adds and fills', async () => {
+      segmentation.addSegment(segmentationId, { segmentIndex: 2 });
+      expect(voxels()).toEqual({ 1: [0], 5: [1] });
+      const own = imageOf([4]);
+      expect(await modifySegment(segment(2), 'set', own, none)).toBe(true);
+      expect(read('A').slice(0, 5)).toEqual([1, 2, 3, 0, 4]);
+    });
+
+    it('but still belong to the number that they are', () => {
+      segmentation.addSegment(segmentationId, { segmentIndex: 3 });
+      expect(voxels()).toEqual({ 1: [0], 3: [2], 5: [1] });
+    });
   });
 
   // The rule is short with this mode: an edit changes its own segment, and
