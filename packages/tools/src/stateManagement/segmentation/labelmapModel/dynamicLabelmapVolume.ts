@@ -1,7 +1,13 @@
 import { cache, ImageVolume, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
-import { framesByVolume, splitLabelmapFrames } from './labelmapFrames';
+import {
+  framesByVolume,
+  positionOf,
+  splitByVolume,
+  splitLabelmapFrames,
+  type LabelmapSplit,
+} from './labelmapFrames';
 
 const {
   VoxelManager,
@@ -51,8 +57,12 @@ class DynamicLabelmap extends ImageVolume {
     this.invalidate();
   }
 
-  /** Takes images of more phases. The volume and its actors stay as they are. */
+  /** Takes images of more phases, or their final numbers. The volume and its
+   * actors stay as they are, and it shows the same phase. */
   setGroups(groups: Groups) {
+    this.groupIndex =
+      groups.groupIndexByReferencedImageId.get(this.referencedImageIds[0]) ??
+      this.groupIndex;
     this.groups = groups;
     this.numDimensionGroups = groups.imageIdGroups.length;
     this.voxelManager = createGroupVoxelManager(
@@ -84,6 +94,8 @@ class DynamicLabelmap extends ImageVolume {
   }
 }
 
+/** Phases that are known to be no regular grid. */
+const uneven = new WeakSet<LabelmapSplit>();
 const dimensionGroupByVoxelManager = new WeakMap<object, number>();
 const volumeIdBySegmentationId = new Map<string, string>();
 
@@ -108,14 +120,41 @@ function createDynamicLabelmapVolume(
   layer: LabelmapLayer
 ): Types.IImageVolume | undefined {
   const split = splitLabelmapFrames(layer);
-  if (!split) return;
-  const { imageIdByReferencedImageId, unsortedReferencedGroups } = split;
+  if (!split || uneven.has(split)) return;
+  const groups = groupsOf(split);
+  if (!groups) {
+    if ([...split.imageIdByReferencedImageId.values()].every(positionOf))
+      uneven.add(split);
+    return;
+  }
+  const volume = createGroupedVolume(volumeId, groups);
+  splitByVolume.set(volume, split);
+  return volume;
+}
 
-  const groups = sortedGroups(
-    unsortedReferencedGroups,
-    imageIdByReferencedImageId
+const groupsOf = (split: LabelmapSplit) =>
+  sortedGroups(
+    split.unsortedReferencedGroups,
+    split.imageIdByReferencedImageId
   );
-  return groups && createGroupedVolume(volumeId, groups);
+
+/**
+ * Gives a volume from `createDynamicLabelmapVolume` the phase numbers of its
+ * series. A mask can be asked for before its series is known, and a mask of
+ * phases 10 and 20 then counts them as 1 and 2.
+ */
+function renumberDynamicLabelmapVolume(
+  volume: Types.IImageVolume,
+  layer: LabelmapLayer
+): void {
+  if (!splitByVolume.has(volume)) return;
+  const split = splitLabelmapFrames(layer);
+  if (!split || splitByVolume.get(volume) === split) return;
+  splitByVolume.set(volume, split);
+  const groups = groupsOf(split);
+  if (!groups) return;
+  (volume as DynamicLabelmap).setGroups(groups);
+  followImageVolume(volume);
 }
 
 /** Sorts the mask images of each phase by position. Undefined when the images
@@ -462,6 +501,7 @@ export {
   getVoxelManagerDimensionGroup,
   isDynamicLabelmapImageCovered,
   isDynamicLabelmapVolume,
+  renumberDynamicLabelmapVolume,
   setDynamicLabelmapVolumeId,
   syncDynamicLabelmapVolume,
   syncDynamicLabelmapVolumeToImageId,

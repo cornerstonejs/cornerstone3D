@@ -37,6 +37,7 @@ import {
   LabelmapImageReferenceResolver,
   syncLegacyLabelmapData,
 } from './labelmapModel';
+import { awaitsPhases } from './labelmapModel/labelmapFrames';
 const initialDefaultState: SegmentationState = {
   segmentations: [],
 };
@@ -376,6 +377,9 @@ async function internalConvertStackToVolumeLabelmap({
     state.volumeId = dynamic.volumeId;
     return true;
   }
+  // A 3D volume would hold the slices of every phase, and stay the storage of
+  // the mask. The caller can convert once the headers name the phases.
+  if (awaitsPhases(layer)) return false;
 
   const imageIds = layer.imageIds.slice();
   const { volumeId } = await internalComputeVolumeLabelmapFromStack({

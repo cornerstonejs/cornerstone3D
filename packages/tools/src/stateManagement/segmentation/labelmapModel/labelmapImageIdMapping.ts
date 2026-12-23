@@ -16,6 +16,13 @@ const framesByLayer = new WeakMap<
   { imageIds: string[]; sources: string[]; frames: LabelmapLayer }
 >();
 
+export const sameList = (
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined
+) =>
+  a === b ||
+  (!!a && a.length === b?.length && a.every((value, i) => value === b[i]));
+
 /** The source image of each frame, when the sources are not one regular grid
  * (the test and tolerance that decide a reconstruction in core). */
 function irregularSources(volume: Types.IImageVolume): string[] | undefined {

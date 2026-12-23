@@ -1,11 +1,15 @@
 import {
   cache,
   displaySetRegistry,
+  metaData,
   utilities,
   type Types,
 } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
-import { forEachLabelmapImageReference } from './labelmapImageIdMapping';
+import {
+  forEachLabelmapImageReference,
+  sameList,
+} from './labelmapImageIdMapping';
 
 export const framesByVolume = new WeakMap<Types.IImageVolume, string[][]>();
 
@@ -34,14 +38,15 @@ export function seriesFor(layer: LabelmapLayer, first: string) {
 }
 
 /** Keep holes in the array. The dimension group number is always the
- * series position + 1. map/forEach/flatMap visit only covered groups. */
+ * series position + 1. map/forEach/flatMap visit only covered groups.
+ * Undefined while the source does not tell the numbers. */
 function seriesGroups(layer: LabelmapLayer, groups: string[][]) {
   const source = seriesFor(layer, groups[0][0]);
-  if (!source) return groups;
+  if (!source) return;
   const indexed: string[][] = [];
   for (const refs of groups) {
     const group = utilities.getImageDimensionGroup(source, refs[0]);
-    if (!group || indexed[group - 1]) return groups;
+    if (!group || indexed[group - 1]) return;
     indexed[group - 1] = refs;
   }
   // Also keep trailing holes. A group larger than the volume's count
@@ -72,23 +77,81 @@ export function labelmapFrameGroup(layer: LabelmapLayer, reference: string) {
   return index.get(reference);
 }
 
-export function splitLabelmapFrames(layer: LabelmapLayer) {
+export type LabelmapSplit = {
+  imageIdByReferencedImageId: Map<string, string>;
+  unsortedReferencedGroups: string[][];
+};
+
+/** The split that a volume was made of. A mask made phase by phase has none. */
+export const splitByVolume = new WeakMap<Types.IImageVolume, LabelmapSplit>();
+
+type Answer = {
+  imageIds: readonly string[];
+  references?: readonly string[];
+  /** Undefined for a mask that is not 4D. */
+  split?: LabelmapSplit;
+  /** The headers or the series are not all known. Tells whether to ask again. */
+  mayChange?: () => boolean;
+};
+
+const answers = new WeakMap<LabelmapLayer, Answer>();
+
+export const positionOf = (imageId: string) =>
+  metaData.get('imagePlaneModule', imageId)?.imagePositionPatient;
+
+/** The complete header. What it does not say, no later call can find. */
+const hasHeader = (imageId: string) => !!metaData.get('instance', imageId);
+
+const phasesOf = (imageIds: string[]) =>
+  utilities.splitImageIdsBy4DTags(imageIds);
+
+/**
+ * Images are not 4D for certain when each has its own position, or when all
+ * complete headers name no phases. Otherwise a header can still arrive. Returns
+ * a short test for that, because every render and pointer move asks.
+ */
+function missingHeader(references: string[]): (() => boolean) | undefined {
+  const firstAt = new Map<string, string>();
+  let pair: [string, string] | undefined;
+  for (const id of references) {
+    const position = positionOf(id);
+    if (!position && !hasHeader(id))
+      return () => !!positionOf(id) || hasHeader(id);
+    const place = String(position);
+    const first = firstAt.get(place);
+    if (!first) firstAt.set(place, id);
+    else pair ??= [first, id];
+  }
+  if (!pair || references.every(hasHeader)) return;
+  // Nothing can split the series that does not tell these two apart. When they
+  // are, the headers of other images can still be on their way.
+  const told = () => phasesOf(pair).splittingTag !== null;
+  return told() ? () => true : () => told() || pair.every(hasHeader);
+}
+
+function findSplit(layer: LabelmapLayer): Omit<Answer, 'imageIds'> {
   const imageIdByReferencedImageId = new Map<string, string>();
 
   forEachLabelmapImageReference(layer, (referencedImageId, imageId) => {
     imageIdByReferencedImageId.set(referencedImageId, imageId);
   });
+  // A mask image without a list of sources names its own once it is cached.
+  if (
+    !layer.referencedImageIds?.length &&
+    !layer.imageIds?.every((id) => cache.getImage(id))
+  )
+    return { mayChange: () => true };
 
-  const { imageIdGroups: unsortedReferencedGroups } =
-    utilities.splitImageIdsBy4DTags([...imageIdByReferencedImageId.keys()]);
+  const references = [...imageIdByReferencedImageId.keys()];
+  const { imageIdGroups: groups } = phasesOf(references);
 
-  if (unsortedReferencedGroups.length < 2) {
-    return;
+  if (groups.length < 2) {
+    return { mayChange: missingHeader(references) };
   }
 
-  const groupSize = unsortedReferencedGroups[0].length;
+  const groupSize = groups[0].length;
   if (
-    unsortedReferencedGroups.some(
+    groups.some(
       (group) =>
         group.length !== groupSize ||
         group.some((id) => !imageIdByReferencedImageId.has(id))
@@ -99,23 +162,59 @@ export function splitLabelmapFrames(layer: LabelmapLayer) {
       .warn(
         `Labelmap ${layer.labelmapId}: the 4D split does not match the labelmap images; using a static volume`
       );
-    return;
+    return {};
   }
 
+  const numbered = seriesGroups(layer, groups);
   return {
-    imageIdByReferencedImageId,
-    unsortedReferencedGroups: seriesGroups(layer, unsortedReferencedGroups),
+    split: {
+      imageIdByReferencedImageId,
+      unsortedReferencedGroups: numbered ?? groups,
+    },
+    // A mask of phases 10 and 20 is numbered 1 and 2 until its series is known.
+    mayChange: numbered ? undefined : () => !!seriesGroups(layer, groups),
   };
 }
 
-const groupsByLayer = new WeakMap<
-  LabelmapLayer,
-  {
-    imageIds: string[];
-    references?: string[];
-    groups?: string[][];
-  }
->();
+function answerFor(layer: LabelmapLayer): Answer {
+  const known = answers.get(layer);
+  if (
+    known &&
+    sameList(known.imageIds, layer.imageIds) &&
+    sameList(known.references, layer.referencedImageIds) &&
+    !known.mayChange?.()
+  )
+    return known;
+  const answer = {
+    imageIds: [...(layer.imageIds ?? [])],
+    references: layer.referencedImageIds && [...layer.referencedImageIds],
+    ...findSplit(layer),
+  };
+  answers.set(layer, answer);
+  return answer;
+}
+
+/**
+ * The mask images of a 4D series by phase. The result is the same object until
+ * the images of the layer or the known headers change.
+ *
+ * @returns undefined for a mask that is not 4D, or not as far as the headers
+ * tell. The latter is asked again.
+ */
+export function splitLabelmapFrames(
+  layer: LabelmapLayer
+): LabelmapSplit | undefined {
+  return answerFor(layer).split;
+}
+
+/** Several mask images lie at one position, and the headers that tell whether
+ * they are phases have not arrived. No volume can hold them until then. */
+export function awaitsPhases(layer: LabelmapLayer): boolean {
+  const { split, mayChange } = answerFor(layer);
+  if (split || !mayChange) return false;
+  const places = layer.imageIds.map(positionOf).filter(Boolean).map(String);
+  return new Set(places).size < places.length;
+}
 
 /** Resolve custom scopes even before rendering has created the mask volume.
  * Reading a list must never allocate a volume or move a playback cursor. */
@@ -124,19 +223,11 @@ export function labelmapReferenceGroups(
 ): string[][] | undefined {
   if (!layer) return;
   const volumeId = layer.volumeId ?? layer.geometryVolumeId;
-  const groupsForVolume =
-    volumeId && framesByVolume.get(cache.getVolume(volumeId));
-  if (groupsForVolume) return groupsForVolume;
+  const volume = volumeId && cache.getVolume(volumeId);
+  if (volume && (layer.volumeId || !splitByVolume.has(volume))) {
+    const groups = framesByVolume.get(volume);
+    if (groups) return groups;
+  }
   if (layer.volumeId || !layer.imageIds?.length) return;
-  const { imageIds, referencedImageIds: references } = layer;
-  const cached = groupsByLayer.get(layer);
-  if (cached?.imageIds === imageIds && cached.references === references)
-    return cached.groups;
-  const split = splitLabelmapFrames(layer);
-  const groups =
-    split?.imageIdByReferencedImageId.size === imageIds.length
-      ? split.unsortedReferencedGroups
-      : undefined;
-  groupsByLayer.set(layer, { imageIds, references, groups });
-  return groups;
+  return splitLabelmapFrames(layer)?.unsortedReferencedGroups;
 }

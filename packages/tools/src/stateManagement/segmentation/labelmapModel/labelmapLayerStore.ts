@@ -24,6 +24,7 @@ import {
 import {
   createDynamicLabelmapVolume,
   isDynamicLabelmapVolume,
+  renumberDynamicLabelmapVolume,
   setDynamicLabelmapVolumeId,
 } from './dynamicLabelmapVolume';
 
@@ -136,16 +137,15 @@ function getOrCreateLabelmapVolume(
   );
 }
 
-const staticLabelmapLayers = new WeakSet<LabelmapLayer>();
-
 /**
  * Gets the dynamic labelmap volume of the primary labelmap of a segmentation,
  * and creates it when the labelmap references a 4D series.
  *
  * Unlike `getOrCreateLabelmapVolume`, a 3D labelmap gets no volume and no
- * merged images. The 4D test runs once for each labelmap layer.
+ * merged images.
  *
- * @returns undefined when the primary labelmap is not a 4D labelmap
+ * @returns undefined when the primary labelmap is not a 4D labelmap, or when
+ * the headers that tell so have not arrived. A later call asks them again.
  */
 function getOrCreateDynamicLabelmapVolume(
   segmentation: Segmentation,
@@ -154,7 +154,7 @@ function getOrCreateDynamicLabelmapVolume(
     ensureLabelmapState(segmentation)?.primaryLabelmapId
   )
 ): Types.IImageVolume | undefined {
-  if (!layer || staticLabelmapLayers.has(layer)) {
+  if (!layer) {
     return;
   }
 
@@ -171,8 +171,11 @@ function getOrCreateDynamicLabelmapVolume(
       createDynamicLabelmapVolume(volumeId, layer);
 
   if (!volume) {
-    staticLabelmapLayers.add(layer);
     return;
+  }
+
+  if (!layer.volumeId) {
+    renumberDynamicLabelmapVolume(volume, layer);
   }
 
   layer.geometryVolumeId ??= layer.volumeId ? undefined : volumeId;
