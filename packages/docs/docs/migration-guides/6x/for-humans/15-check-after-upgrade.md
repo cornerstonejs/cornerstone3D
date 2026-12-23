@@ -40,8 +40,8 @@ Values of a report that you load stay as they were written.
   [look right in 5.x](./14-video-slides-and-cine.md#window-a-video-or-a-slide).
 - `recordHistory` on segment calls, and undo steps that you built with
   `LabelmapMemo`. See [Undo and previews](./11-undo-and-previews.md).
-- Code that hides the brush for overlapping segments, or stops at 255 segments.
-  Both work.
+- Code that hides the brush for overlapping segments, stops at 255 segments, or
+  adds a labelmap layer for the next one. The library handles all three.
 - Code that converts a labelmap when a viewport changes its plane.
 
 ## Code to add

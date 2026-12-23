@@ -699,6 +699,20 @@ function layerOf(segmentationId: string, segmentIndex: number) {
 }
 ```
 
+`segmentation.helpers.getLabelValueForSegment(record, index)` gives only the
+label, not its layer. For an index without a segment it gives the label that
+the next edit would use. While no layer has a free one, as for segment 256
+of an 8-bit mask, it gives the index itself. Those images cannot store it:
+in a byte 256 becomes 0, which erases. Create the segment first, then write
+the label of its binding to the images of its layer.
+
+The 6.0 betas threw a `RangeError` there. Delete code that catches it, or
+that counts to 255, to add a layer: `addSegment`, `copySegment` and the first
+stroke at a new index add one. Another layer after that is one too many.
+If you want a wide layer of your own, make it the primary one
+(`primaryLabelmapId`) before the segment exists. New segments then go there,
+and the library adds none.
+
 ### Check threshold boundaries when upgrading from 5.x
 
 On matching grids, `thresholdVolumeByRange` and
@@ -1440,8 +1454,9 @@ segment, so a worker can take the buffer. The result is refused with
 `changedWhileRunning` when any voxel of the segmentation changes meanwhile,
 also one of another segment, layer or time point. A segment that is added or
 removed, `updateSegmentations` on this segmentation, and a new label or color
-of the target refuse it too. Work that you start before the call has no such
-check.
+of the target refuse it too. So does a pane that goes to another time point,
+unless the call names its `dimensionGroupNumber`. Work that you start before
+the call has no such check.
 
 ```ts
 function smoothLesion(lesion: LiveSegment) {

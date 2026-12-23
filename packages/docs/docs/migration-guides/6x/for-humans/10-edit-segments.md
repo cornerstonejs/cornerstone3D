@@ -213,9 +213,12 @@ const stored = await segmentation.modifySegment(
 - `mask` is a private copy of the segment, 1 inside and 0 outside. You can
   change it or hand it to a worker.
 - Return an image of the same size, or `undefined` to stop.
-- If anybody changes the mask meanwhile, also another segment of it, the
-  result is refused with the reason `changedWhileRunning`. Nothing is
-  overwritten. Offer the user to run the model again.
+- If anybody changes the mask meanwhile, also another segment or another
+  dimension group of it, the result is refused with the reason
+  `changedWhileRunning`. Nothing is overwritten. Offer the user to run the
+  model again.
+- In a 4D series, pass `dimensionGroupNumber` too. Without it the edit follows
+  the viewport, so the result is refused when the user goes to another group.
 - `signal` aborts when the edit is cancelled, with
   `context.forViewport(viewport).cancel()` or with Escape if you use
   [`hotkeys.bind`](./6-annotations-and-segmentations.md#active-editing-listing-and-previews).

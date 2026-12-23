@@ -22,7 +22,9 @@ immediately. A segment index identifies a segment even when its pixels
 move to a different [labelmap layer](./locking.md#overlapping-segments).
 
 A mask with 8-bit images is not limited to 255 segments. The library adds a
-layer for the next ones, so `addSegment` can return 256.
+layer for the next ones, so `addSegment` can return 256. Do not add one
+yourself. If you read mask images, look up the
+[layer and the label](./state.md#working-with-stored-data) of the segment.
 
 ## API
 
