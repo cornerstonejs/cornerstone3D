@@ -358,6 +358,34 @@ describe('pixelMath', () => {
       ]);
     });
 
+    it.each([
+      ['green', [0, 0, 0, 0], [0, 16448, 32896, 65535], [0, 0, 0, 0]],
+      ['blue', [0, 0, 0, 0], [0, 0, 0, 0], [0, 16448, 32896, 65535]],
+    ])(
+      'shifts a 16-bit LUT when only the %s values exceed 255',
+      (_channel, red, green, blue) => {
+        // 0>>8=0, 16448>>8=64, 32896>>8=128, 65535>>8=255
+        const imageFrame = {
+          columns: 4,
+          rows: 1,
+          pixelData: [0, 1, 2, 3],
+          redPaletteColorLookupTableData: red,
+          greenPaletteColorLookupTableData: green,
+          bluePaletteColorLookupTableData: blue,
+          redPaletteColorLookupTableDescriptor: [4, 0, 16],
+        };
+        const colorBuffer = new Uint8ClampedArray(12);
+        convertPaletteColor(imageFrame as any, colorBuffer, false);
+        expect(Array.from(colorBuffer)).toEqual(
+          [0, 1, 2, 3].flatMap((i) => [
+            red[i] >> 8,
+            green[i] >> 8,
+            blue[i] >> 8,
+          ])
+        );
+      }
+    );
+
     it('honors a non-zero descriptor start value', () => {
       const imageFrame = {
         columns: 3,

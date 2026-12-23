@@ -48,7 +48,11 @@ export default function convertPaletteColor(
   const bitsStored = imageFrame.redPaletteColorLookupTableDescriptor[2];
   // Only shift down when descriptor says 16-bit and LUT actually has values > 255.
   // If LUT is 8-bit (all values ≤255) but descriptor says 16-bit, use shift 0 to avoid zeroing.
-  const shift = bitsStored > 8 && rData.some((num) => num > 255) ? 8 : 0;
+  // Check all three channels: one of them can stay ≤255 while the others use 16 bits.
+  const has16BitValues = [rData, gData, bData].some((lut) =>
+    lut.some((num) => num > 255)
+  );
+  const shift = bitsStored > 8 && has16BitValues ? 8 : 0;
 
   const rDataCleaned = convertLUTto8Bit(rData, shift);
   const gDataCleaned = convertLUTto8Bit(gData, shift);
