@@ -102,6 +102,46 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     if (plane) candidates.set(id, { ...plane, group: groupOf(id) });
   }
 
+  const gaps = new Map<string, number>();
+  /** The distance from an image to the next slice, if known. */
+  function sliceGap(id: string) {
+    if (gaps.has(id)) return gaps.get(id);
+    const named = candidates.get(id);
+    let gap = Infinity;
+    for (const { normal, offset } of named ? candidates.values() : []) {
+      if (Math.abs(vec3.dot(normal, named.normal)) < 1 - CONSTANTS.EPSILON)
+        continue;
+      const distance = Math.abs(offset - named.offset);
+      if (distance > PLANE_TOLERANCE_MM) gap = Math.min(gap, distance);
+    }
+    gaps.set(id, gap);
+    return gap;
+  }
+  /** Whether a contour lies on an image, up to the rounding of its numbers.
+   * Whole tenths of a millimetre can be 0.09 mm off a tilted slice. Accept that
+   * only while it is too little to be mistaken for the next slice. */
+  function isOnImage(id: string, points: Types.Point3[]) {
+    const plane = candidates.get(id) ?? slicePlane(id);
+    if (!plane) return false;
+    if (contains(plane, points)) return true;
+    const reach = reachOfTenths(plane.normal);
+    return (
+      contains(plane, points, reach) &&
+      inWholeTenths(points) &&
+      2 * reach < sliceGap(id)
+    );
+  }
+  /** The only image of a phase, if any, that a contour can lie on. */
+  function onlyImage(points: Types.Point3[], group?: number) {
+    let imageId: string;
+    for (const [id, candidate] of candidates) {
+      if (candidate.group !== group || !isOnImage(id, points)) continue;
+      if (imageId) return;
+      imageId = id;
+    }
+    return imageId;
+  }
+
   // Two images from different phases can occupy the very same plane.
   // Ties are unresolved regardless of the order of the reference list.
   function closest(point: Types.Point3, normal: Types.Point3) {
@@ -136,21 +176,18 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
   function verifyReference(id: string, points: Types.Point3[]) {
     const named = candidates.get(id);
     if (!named || points.length < 3) return id;
-    if (contains(named, points)) return id;
+    if (isOnImage(id, points)) return id;
     // A nearest neighbour is not evidence against an explicit reference.
     // Correct it only if *all* vertices fit exactly one same-phase plane.
-    let replacement: string;
-    for (const [candidateId, candidate] of candidates) {
-      if (candidate.group !== named.group || !contains(candidate, points))
-        continue;
-      if (replacement) {
-        replacement = undefined;
-        break;
-      }
-      replacement = candidateId;
-    }
+    const replacement = onlyImage(points, named.group);
     (replacement ? corrected : unresolved).push(contourNumber);
     return replacement ?? id;
+  }
+
+  /** The plane of the image of a contour, if the contour lies on it. */
+  function imageOf(record: Annotation) {
+    const id = record.metadata.referencedImageId;
+    return id && isOnImage(id, verticesOf(record)) ? slicePlane(id) : undefined;
   }
 
   const records: Annotation[] = [];
@@ -171,14 +208,19 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       const parity = item.type === CLOSEDPLANAR_XOR;
       const open = [POINT, OPEN_PLANAR, OPEN_NONPLANAR].includes(item.type);
       let { referencedImageId } = item;
+      let fitting: string;
       // A non-planar line crosses slices, so no image contains all of it.
       if (item.type !== OPEN_NONPLANAR) {
         if (referencedImageId)
           referencedImageId = verifyReference(referencedImageId, points);
+        // The normal of a small ring in whole tenths does not tell its slice.
+        // Its vertices do, if they fit a single one.
+        else if (!open && inWholeTenths(points))
+          fitting = onlyImage(points, requestedGroup);
         // The explicit reference on a coplanar outer ring is more reliable
         // than a nearest-image guess for a small (possibly rounded) hole.
-        else if (!parity)
-          referencedImageId = closest(points[0], viewPlaneNormal);
+        if (!referencedImageId && !parity)
+          referencedImageId = fitting ?? closest(points[0], viewPlaneNormal);
       }
       const dimensionGroupNumber = requestedGroup ?? groupOf(referencedImageId);
       if (encodings.has(segmentIndex) && encodings.get(segmentIndex) !== parity)
@@ -213,12 +255,15 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
         },
       };
       if (parity) {
+        // Rings on their own slice combine exactly. The plane of the others is
+        // that of their largest ring.
+        settle(record, imageOf(record) ?? slicePlane(fitting));
         xor.get(segmentIndex).push(record);
         continue;
       }
       // Every other geometric type keeps the coordinates of the file.
       if (item.type === CLOSED_PLANAR)
-        settle(record, slicePlane(referencedImageId));
+        settle(record, imageOf(record) ?? measuredPlane(record));
       records.push(record);
     }
   }
@@ -262,7 +307,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     }
   }
   for (const record of records.slice(settled))
-    settle(record, slicePlane(record.metadata.referencedImageId));
+    settle(record, imageOf(record) ?? measuredPlane(record));
   if (corrected.length || unresolved.length) {
     const messages = ['Contours outside their referenced images.'];
     if (corrected.length)
@@ -290,25 +335,46 @@ function byReference(rings: Annotation[]) {
 
 type SlicePlane = { normal: Types.Point3; offset: number };
 
-function contains({ normal, offset }: SlicePlane, points: Types.Point3[]) {
+function contains(
+  { normal, offset }: SlicePlane,
+  points: Types.Point3[],
+  tolerance = PLANE_TOLERANCE_MM
+) {
   return points.every(
-    (p) => Math.abs(vec3.dot(normal, p) - offset) <= PLANE_TOLERANCE_MM
+    (p) => Math.abs(vec3.dot(normal, p) - offset) <= tolerance
   );
 }
 
-/** Put the rounded vertices of a closed contour exactly on their slice: on the
- * plane of the image, or else on the plane measured from the contour. These
- * are the copies that the import made. A ring that fits neither plane is not
- * rounded but bent, or belongs elsewhere. Keep its coordinates. */
-function settle({ data, metadata }: Annotation, image?: SlicePlane) {
-  const { polyline, holes = [] } = data.contour;
-  if (polyline.length < 3) return;
-  const points = [polyline, ...holes.map((h) => h.polyline)].flat();
-  const normal = metadata.viewPlaneNormal;
-  const measured = normal && { normal, offset: meanDistance(polyline, normal) };
-  const plane = [image, measured].find((p) => p && contains(p, points));
-  if (!plane) return;
-  for (const p of points)
+/** How far rounding to tenths can take a vertex off a slice: half a step along
+ * each axis, and 0.002 mm for the rounded position and direction of the image. */
+const reachOfTenths = ([x, y, z]: Types.Point3) =>
+  0.05 * (Math.abs(x) + Math.abs(y) + Math.abs(z)) + 0.002;
+
+const inWholeTenths = (points: Types.Point3[]) =>
+  points.every((p) =>
+    p.every((v) => Math.abs(10 * v - Math.round(10 * v)) < 1e-3)
+  );
+
+const verticesOf = ({ data: { contour } }: Annotation) =>
+  [contour.polyline, ...(contour.holes ?? []).map((h) => h.polyline)].flat();
+
+/** The plane of a contour itself. A ring that does not fit it is not rounded
+ * but bent, or belongs elsewhere. */
+function measuredPlane(record: Annotation): SlicePlane | undefined {
+  const { polyline } = record.data.contour;
+  const normal = record.metadata.viewPlaneNormal;
+  if (!normal) return;
+  const plane = { normal, offset: meanDistance(polyline, normal) };
+  if (contains(plane, verticesOf(record))) return plane;
+}
+
+/** Put the rounded vertices of a closed contour exactly on their slice, along
+ * its normal, so that its shape on the slice stays. These are the copies that
+ * the import made. Without a plane the contour keeps its coordinates. */
+function settle(record: Annotation, plane?: SlicePlane) {
+  const { data, metadata } = record;
+  if (!plane || data.contour.polyline.length < 3) return;
+  for (const p of verticesOf(record))
     vec3.scaleAndAdd(
       p,
       p,

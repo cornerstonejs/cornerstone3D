@@ -354,3 +354,197 @@ it('keeps the coordinates of an open contour, a marker and a bent ring', () => {
   // The geometry itself is the source of the import. It never changes.
   expect(cache.getGeometry('rt').data.contours[4].points).toEqual(near);
 });
+
+describe('contours in tenths of a millimetre on a tilted series', () => {
+  const { CLOSEDPLANAR_XOR } = Enums.ContourType;
+  const tenths = round(1);
+  const ring = (radius, x = 0, y = 0) =>
+    Array.from({ length: 24 }, (_, i) => {
+      const angle = (2 * Math.PI * i) / 24;
+      return [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
+    });
+  const on = (k, shape) => shape.map((p) => tenths(stack.at(k, p)));
+  const along = (axis, p) => p.reduce((sum, v, i) => sum + v * axis[i], 0);
+  const depths = ({ data }, k) =>
+    data.contour.polyline.map(
+      (p) => along(stack.normal, p) - along(stack.normal, stack.origin(k))
+    );
+  const farthest = (item, k) => Math.max(...depths(item, k).map(Math.abs));
+  const imageOf = (item) => item.metadata.referencedImageId;
+  let warn;
+  beforeEach(() => {
+    warn = jest
+      .spyOn(utilities.logger.toolsLog.getLogger('importContourSets'), 'warn')
+      .mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  it.each([
+    [1, true],
+    [7, true],
+    [7, false],
+    [45, true],
+    [45, false],
+  ])(
+    'move onto their slice along its normal alone, %d degrees, image named: %s',
+    (degrees, named) => {
+      for (let trial = 0; trial < 25; trial++) {
+        stack = series({ degrees, first: trial * 7.137 - 60, step: 3 });
+        const shapes = [ring(20 + trial, trial * 1.31), ring(1, -trial * 2.17)];
+        const input = shapes.map((shape) => on(1, shape));
+        // The file itself is off the slice by more than the usual tolerance.
+        const items = load(
+          input.map((points) => ({
+            points,
+            ...(named && { referencedImageId: ids[1] }),
+          }))
+        );
+        expect(items.map(imageOf)).toEqual([ids[1], ids[1]]);
+        items.forEach((item, i) => {
+          expect(farthest(item, 1)).toBeLessThan(1e-5);
+          item.data.contour.polyline.forEach((p, j) => {
+            for (const axis of [stack.row, stack.column])
+              expect(along(axis, p)).toBeCloseTo(along(axis, input[i][j]), 5);
+            expect(
+              Math.hypot(...p.map((v, c) => v - input[i][j][c]))
+            ).toBeLessThan(0.089);
+          });
+        });
+        const { contour } = annotation.get(items[0].annotationUID);
+        expect(
+          contour.addHole(ring(4, trial * 1.31).map((p) => stack.at(1, p)))
+        ).toBeTruthy();
+        expect(
+          AnnotationToPointData.prepareContours(items).length
+        ).toBeTruthy();
+        annotation.state.removeAllAnnotations();
+        unload({ segmentationId: 'rt' });
+        cache.removeGeometryLoadObject('rt');
+      }
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([true, false])(
+    'combine with their holes, image named: %s',
+    (named) => {
+      stack = series({ degrees: 20, first: 12.345, step: 3 });
+      const rings = [1, 2].flatMap((k) => [
+        [k, ring(20)],
+        [k, ring(8)],
+        [k, ring(2)],
+      ]);
+      const items = load(
+        rings.map(([k, shape]) => ({
+          type: CLOSEDPLANAR_XOR,
+          points: on(k, shape),
+          ...(named && { referencedImageId: ids[k] }),
+        }))
+      );
+      expect(
+        items
+          .map((item) => [imageOf(item), item.data.contour.holes?.length ?? 0])
+          .sort()
+      ).toEqual([
+        [ids[1], 0],
+        [ids[1], 1],
+        [ids[2], 0],
+        [ids[2], 1],
+      ]);
+      for (const item of items)
+        expect(farthest(item, ids.indexOf(imageOf(item)))).toBeLessThan(1e-4);
+    }
+  );
+
+  it('keep a hole without an image with the outer ring that names one', () => {
+    stack = series({ degrees: 20, first: 12.345, step: 3 });
+    const [item, ...others] = load(
+      [
+        { points: on(1, ring(20)), referencedImageId: ids[1] },
+        { points: on(1, ring(3)) },
+      ].map((c) => ({ ...c, type: CLOSEDPLANAR_XOR })),
+      { referencedImageIds: [ids[0], ids[2], ids[1]] }
+    );
+    expect(others).toEqual([]);
+    expect(item.data.contour.holes).toHaveLength(1);
+    expect(imageOf(item)).toBe(ids[1]);
+  });
+
+  it('replace a wrong image by the only one that fits', () => {
+    stack = series({ degrees: 20, first: 12.345, step: 3 });
+    const [item] = load([
+      { points: on(2, ring(20)), referencedImageId: ids[0] },
+    ]);
+    expect(imageOf(item)).toBe(ids[2]);
+    expect(farthest(item, 2)).toBeLessThan(1e-5);
+    expect(warn.mock.calls[0][0]).toMatch(/Corrected 1 /);
+  });
+
+  describe('keep their coordinates', () => {
+    it.each([
+      ['if the next slice is too close to tell', 0.12, (p) => tenths(p)],
+      [
+        'if rounding does not explain the distance',
+        3,
+        (p) => tenths(p.map((v, i) => v + 0.2 * stack.normal[i])),
+      ],
+      [
+        'if they are not in tenths',
+        3,
+        (p) => p.map((v, i) => v + 0.05 * stack.normal[i]),
+      ],
+      [
+        'if a vertex is bent',
+        3,
+        (p, j) =>
+          tenths(p.map((v, i) => v + (j === 5 ? 0.3 : 0) * stack.normal[i])),
+      ],
+    ])('%s', (_, step, move) => {
+      stack = series({ degrees: 20, first: 12.345, step });
+      const points = ring(20).map((p, j) => move(stack.at(1, p), j));
+      const [item] = load([{ points, referencedImageId: ids[1] }]);
+      expect(imageOf(item)).toBe(ids[1]);
+      const { polyline } = item.data.contour;
+      const flat = polyline.map((p) => along(stack.normal, p));
+      const spread = Math.max(...flat) - Math.min(...flat);
+      // A flat contour is still put on its own plane, never on the slice.
+      if (spread > 1e-4) expect(polyline).toEqual(points);
+      else expect(Math.min(...depths(item, 1))).toBeGreaterThan(0.04);
+      expect(warn.mock.calls[0][0]).toMatch(/Kept 1 unresolved/);
+    });
+
+    it('if they are open', () => {
+      stack = series({ degrees: 20, first: 12.345, step: 3 });
+      const points = on(1, ring(20));
+      const items = load(
+        [OPEN_PLANAR, 'OPEN_NONPLANAR'].map((type) => ({
+          type,
+          points,
+          referencedImageId: ids[1],
+        }))
+      );
+      for (const { data } of items)
+        expect(data.contour.polyline).toEqual(points);
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  it('do not give a marker an image that the file does not name', () => {
+    stack = series({ degrees: 20, first: 12.345, step: 3 });
+    const [point] = on(1, [[3, 4]]);
+    const [marker] = load([{ type: 'POINT', points: [point] }]);
+    expect(imageOf(marker)).toBeUndefined();
+    expect(marker.data.contour.polyline).toEqual([point]);
+  });
+
+  it('move onto an axial slice whose position has more decimals', () => {
+    stack = series({ first: -134.25, step: 0.625 });
+    const [item] = load([
+      { points: on(1, box(10, 50)), referencedImageId: ids[1] },
+    ]);
+    expect(item.data.contour.polyline).toEqual(
+      box(10, 50).map(([x, y]) => [x, y, -133.625])
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+});

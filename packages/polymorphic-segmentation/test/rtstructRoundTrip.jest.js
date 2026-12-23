@@ -138,11 +138,17 @@ function createMask(slices, { direction, positions, spacing = [0.6, 1.1] }) {
   return { refs, pixels, used, grids };
 }
 
-async function exportMask() {
+// Archives often store a file with explicit VRs, whatever the writer chose.
+// Only there a long value cannot be DS.
+const EXPLICIT = { vr: 'UI', Value: ['1.2.840.10008.1.2.1'] };
+
+async function exportMask(segmentationId = 'mask') {
   const dataset = await generateRTSSFromRepresentation(
-    segmentation.state.getSegmentation('mask')
+    segmentation.state.getSegmentation(segmentationId)
   );
-  const { dict } = DicomMessage.readFile(datasetToPart10Buffer(dataset));
+  dataset._meta = { ...dataset._meta, TransferSyntaxUID: EXPLICIT };
+  const buffer = datasetToPart10Buffer(dataset);
+  const { dict } = DicomMessage.readFile(buffer);
   const report = DicomMetaDictionary.naturalizeDataset(dict);
   const rois = asArray(report.ROIContourSequence).map((roi) => ({
     segmentIndex: Number(roi.ReferencedROINumber),
@@ -158,7 +164,17 @@ async function exportMask() {
       };
     }),
   }));
-  return { rois, dict };
+  return { rois, vrs: contourDataVRs(buffer) };
+}
+
+/** The VRs of (3006,0050) as another reader finds them in the file. */
+function contourDataVRs(buffer) {
+  const bytes = Buffer.from(buffer);
+  const tag = Buffer.from([0x06, 0x30, 0x50, 0x00]);
+  const vrs = new Set();
+  for (let i = bytes.indexOf(tag); i >= 0; i = bytes.indexOf(tag, i + 6))
+    vrs.add(bytes.toString('latin1', i + 4, i + 6));
+  return [...vrs];
 }
 
 const inRing = (ring, x, y) =>
@@ -241,6 +257,11 @@ function importContours(rois, { refs, used }) {
   ]);
 }
 
+function removeImport() {
+  tools.unload({ segmentationId: 'imported' });
+  for (const id of geometryIds.splice(0)) cache.removeGeometryLoadObject(id);
+}
+
 /** Fill the imported contours on the grid of the source mask. */
 async function fill({ refs, used, grids }) {
   const { Contour } =
@@ -248,7 +269,8 @@ async function fill({ refs, used, grids }) {
   const filled = await convertContourToLabelmap(Contour, used, {
     segmentationsInfo: grids,
   });
-  return refs.map((id) => [...filled.get(id).scalarData]);
+  // A slice without contours has no voxels here.
+  return refs.map((id) => [...(filled.get(id).scalarData ?? [])]);
 }
 
 beforeEach(() => {
@@ -259,9 +281,8 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   metaData.removeProvider(provider);
-  tools.unload({ segmentationId: 'imported' });
+  removeImport();
   tools.unload({ segmentationId: 'mask' });
-  for (const id of geometryIds.splice(0)) cache.removeGeometryLoadObject(id);
   cache.purgeCache();
 });
 
@@ -369,30 +390,103 @@ it('writes the outer edge of the voxels, not the line through their centres', as
   expect(Math.abs(area)).toBeCloseTo(80.5, 2);
 });
 
-it('keeps a long outline of a tilted series in DS with four decimals', async () => {
-  const size = 512;
-  const inside = (x, y) => {
-    const [u, v] = [(x - 256) / 243, (y - 256) / 211];
-    return u * u + v * v < 1 + 0.02 * Math.sin(17 * Math.atan2(v, u));
+describe.each([
+  [3, 'with image references', true],
+  [3, 'without image references', false],
+  [25, 'with image references', true],
+  [25, 'without image references', false],
+])('a file with one decimal, tilted by %d degrees, %s', (degrees, _, named) => {
+  it.each([
+    ['even', [0, 2, 4]],
+    ['uneven', [0, 2, 7]],
+  ])('brings back every voxel, twice, %s slices', async (_name, positions) => {
+    const mask = createMask([shapes, next, full], {
+      direction: tilt(degrees),
+      positions,
+    });
+    const before = mask.pixels.map((data) => [...data]);
+    const { rois } = await exportMask();
+    for (const contour of rois.flatMap((roi) => roi.contours)) {
+      contour.points = contour.points.map((p) =>
+        p.map((v) => Number(v.toFixed(1)))
+      );
+      if (!named) delete contour.slice;
+    }
+    importContours(rois, mask);
+    expect(covered(mask)).toEqual(before);
+    expect(await fill(mask)).toEqual(before);
+    // Rings with a cavity must still combine when the import is saved again.
+    const again = await exportMask('imported');
+    const types = (list) => list.map((roi) => roi.contours.map((c) => c.type));
+    expect(types(again.rois).flat().sort()).toEqual(types(rois).flat().sort());
+    removeImport();
+    importContours(again.rois, mask);
+    expect(covered(mask)).toEqual(before);
+  });
+});
+
+/** A body on the middle slice, with a cavity and an island in it. */
+function bodyOf(size) {
+  const ripple = (x, y, rx, ry) => {
+    const [u, v] = [(x - size / 2) / rx, (y - size / 2) / ry];
+    return Math.hypot(u, v) < 1 + 0.02 * Math.sin(17 * Math.atan2(v, u));
   };
   const range = Array.from({ length: size }, (_, i) => i);
   const body = range.map((y) =>
-    range.map((x) => Number(inside(x, y))).join('')
+    range
+      .map((x) => {
+        const [skin, cavity, island] = [0.47, 0.2, 0.05].map((part) =>
+          ripple(x, y, part * size, 0.85 * part * size)
+        );
+        return Number(skin && (!cavity || island));
+      })
+      .join('')
   );
   const empty = range.map(() => '0'.repeat(size));
-  createMask([empty, body, empty], {
+  return [empty, body, empty];
+}
+const bytesOf = ({ points }) => points.flat().join('\\').length;
+
+it('keeps every point of a long outline that fits in DS with four decimals', async () => {
+  createMask(bodyOf(512), {
     direction: tilt(3),
     positions: [0, 3, 6],
     spacing: [0.78125, 0.78125],
   });
-  const { rois, dict } = await exportMask();
-  expect(rois[0].contours).toHaveLength(1);
-  expect(rois[0].contours[0].points.length).toBeGreaterThan(1300);
-  // Beyond 64 KB the writer must use UN, which common readers do not parse.
-  const [roi] = dict['30060039'].Value;
-  const [contour] = roi['30060040'].Value;
-  expect(contour['30060050'].vr).toBe('DS');
-  const numbers = rois[0].contours[0].points.flat();
+  const { rois, vrs } = await exportMask();
+  const [skin] = rois[0].contours.sort((a, b) => bytesOf(b) - bytesOf(a));
+  // One point for each side of a voxel that the outline passes.
+  expect(skin.points.length).toBeGreaterThan(1800);
+  expect(vrs).toEqual(['DS']);
+  const numbers = skin.points.flat();
   expect(numbers.every((n) => n === Number(n.toFixed(4)))).toBe(true);
-  expect(numbers.join('\\').length).toBeLessThan(65534);
+  expect(bytesOf(skin)).toBeLessThan(65534);
+  // PS3.3 C.8.8.6.1: the first point is not repeated.
+  for (const { points } of rois[0].contours)
+    expect(points.at(-1)).not.toEqual(points[0]);
 });
+
+it.each([3, 25])(
+  'writes an outline of 4,000 points as DS and brings back every voxel, tilted by %d degrees',
+  async (degrees) => {
+    const mask = createMask(bodyOf(1024), {
+      direction: tilt(degrees),
+      positions: [0, 3, 6],
+      spacing: [0.390625, 0.390625],
+    });
+    const { rois, vrs } = await exportMask();
+    expect(rois[0].contours.map((c) => c.type)).toEqual(
+      Array(3).fill('CLOSEDPLANAR_XOR')
+    );
+    expect(vrs).toEqual(['DS']);
+    const sizes = rois[0].contours.map(bytesOf);
+    expect(Math.max(...sizes)).toBeLessThan(65534);
+    importContours(rois, mask);
+    const filled = await fill(mask);
+    const wrong = mask.pixels.map(
+      (data, k) =>
+        data.filter((value, i) => value !== (filled[k][i] ?? 0)).length
+    );
+    expect(wrong).toEqual([0, 0, 0]);
+  }
+);
