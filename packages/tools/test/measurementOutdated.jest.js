@@ -13,7 +13,13 @@ import {
   restore,
   save,
 } from '../src/stateManagement/annotation/annotationState';
-import { startStatsPass } from '../src/stateManagement/annotation/resultFreshness';
+import { copyAnnotations } from '../src/stateManagement/annotation/copyAnnotations';
+import {
+  dropResult,
+  invalidateForPixels,
+  startStatsPass,
+} from '../src/stateManagement/annotation/resultFreshness';
+import { updateAnnotationData } from '../src/stateManagement/annotation/updateAnnotationData';
 import newImageEventDispatcher from '../src/eventDispatchers/newImageEventDispatcher';
 
 const { FULL_RESOLUTION, LOSSY, SUBRESOLUTION } = Enums.ImageQualityStatus;
@@ -147,6 +153,50 @@ describe('an image that gets better', () => {
     expect(getAnnotation('roi').invalidated).toBe(true);
   });
 
+  describe.each([
+    [
+      'a copy',
+      (uid) => copyAnnotations([uid], { collectionId: 'second read' })[0],
+    ],
+    [
+      'a restored one',
+      (uid) => {
+        const saved = save();
+
+        removeAllAnnotations();
+        restore(saved);
+
+        return uid;
+      },
+    ],
+  ])('%s', (_name, clone) => {
+    // The result of a probe has no samples that tell it from a report.
+    it.each(['RectangleROI', 'Probe'])(
+      'of a %s that a tool measured is measured again',
+      (toolName) => {
+        for (const cause of ['betterStage', 'navigation']) {
+          measure(addRoi('roi', {}, toolName), ON_IMAGE, { value: 7 });
+
+          const uid = clone('roi');
+
+          expect(getAnnotation(uid).invalidated).toBe(false);
+          show(cause, imageOf(FULL_RESOLUTION));
+          expect(getAnnotation(uid).invalidated).toBe(true);
+          removeAllAnnotations();
+        }
+      }
+    );
+
+    it('of what a report says stays a report', () => {
+      addRoi('probe', { [ON_IMAGE]: { value: 45.6 } }, 'Probe');
+
+      const uid = clone('probe');
+
+      show('betterStage', imageOf(FULL_RESOLUTION));
+      expect(getAnnotation(uid).invalidated).toBe(false);
+    });
+  });
+
   it('leaves the slice of a volume to the volume', () => {
     const roi = addRoi('roi');
 
@@ -220,5 +270,82 @@ describe('a volume that changes', () => {
     volumeChanged('mask');
 
     expect(roi.invalidated).toBe(true);
+  });
+});
+
+describe('a pass over the targets of a finding from a report', () => {
+  const VOLUME = onVolume('ct');
+  const measured = { mean: 80, statsArray: [] };
+  let finding;
+
+  /** Measures all targets as a tool does that drops the ones before. */
+  function measureAll() {
+    const finish = startStatsPass(finding);
+
+    finding.data.cachedStats = {
+      [ON_IMAGE]: { ...measured },
+      [VOLUME]: { ...measured },
+    };
+    finish();
+    finding.invalidated = false;
+  }
+
+  beforeEach(() => {
+    finding = addRoi('finding', { [ON_IMAGE]: { ...REPORTED } });
+  });
+
+  it('keeps what the report says when another viewport or new pixels cause it', () => {
+    measureAll();
+    expect(finding.data.cachedStats).toEqual({
+      [ON_IMAGE]: REPORTED,
+      [VOLUME]: measured,
+    });
+    invalidateForPixels(finding);
+    measureAll();
+    expect(finding.data.cachedStats[ON_IMAGE]).toEqual(REPORTED);
+  });
+
+  it('replaces it after an edit, and when the application asks for it', () => {
+    finding.data.handles.points = [[4, 5, 6]];
+    measureAll();
+    expect(finding.data.cachedStats[ON_IMAGE]).toEqual(measured);
+
+    finding = addRoi('other', { [ON_IMAGE]: { ...REPORTED } });
+    finding.invalidated = true;
+    measureAll();
+    expect(finding.data.cachedStats[ON_IMAGE]).toEqual(measured);
+
+    finding = addRoi('both', { [ON_IMAGE]: { ...REPORTED } });
+    finding.invalidated = true;
+    invalidateForPixels(finding);
+    measureAll();
+    expect(finding.data.cachedStats[ON_IMAGE]).toEqual(measured);
+  });
+
+  it.each([
+    ['without values', {}],
+    ['with an empty value', { ...REPORTED, mean: null }],
+  ])('replaces a stored result %s', (_name, stored) => {
+    finding = addRoi('shell', { [ON_IMAGE]: stored });
+    measureAll();
+    expect(finding.data.cachedStats[ON_IMAGE]).toEqual(measured);
+  });
+
+  it('drops the result of another target only when it is not from the report', () => {
+    measure(finding, VOLUME);
+    dropResult(finding, ON_IMAGE);
+    dropResult(finding, VOLUME);
+    expect(finding.data.cachedStats).toEqual({ [ON_IMAGE]: REPORTED });
+    finding.data.handles.points = [[4, 5, 6]];
+    dropResult(finding, ON_IMAGE);
+    expect(finding.data.cachedStats).toEqual({});
+  });
+
+  it('a new name does not ask for one, other data do', () => {
+    updateAnnotationData('finding', { label: 'node' });
+    expect(finding.data.label).toBe('node');
+    expect(finding.invalidated).toBe(false);
+    updateAnnotationData('finding', { label: 'lesion', custom: 1 });
+    expect(finding.invalidated).toBe(true);
   });
 });

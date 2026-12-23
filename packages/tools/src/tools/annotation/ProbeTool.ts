@@ -22,7 +22,10 @@ import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../base';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
-import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
+import {
+  dropResult,
+  startStatsPass,
+} from '../../stateManagement/annotation/resultFreshness';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -548,7 +551,7 @@ class ProbeTool extends AnnotationTool {
               });
 
               if (invalidatedStack) {
-                delete data.cachedStats[targetId];
+                dropResult(annotation, targetId);
               }
             }
           }

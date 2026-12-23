@@ -21,7 +21,10 @@ import type { Types } from '@cornerstonejs/core';
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import throttle from '../../utilities/throttle';
 import { addAnnotation } from '../../stateManagement/annotation/annotationState';
-import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
+import {
+  dropResult,
+  startStatsPass,
+} from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -782,7 +785,7 @@ class CircleROITool extends AnnotationTool {
               });
 
               if (invalidatedStack) {
-                delete data.cachedStats[targetId];
+                dropResult(annotation, targetId);
               }
             }
           }

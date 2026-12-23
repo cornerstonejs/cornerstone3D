@@ -18,7 +18,10 @@ import { vec3 } from 'gl-matrix';
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import throttle from '../../utilities/throttle';
 import { addAnnotation, getAnnotations } from '../../stateManagement';
-import { startStatsPass } from '../../stateManagement/annotation/resultFreshness';
+import {
+  dropResult,
+  startStatsPass,
+} from '../../stateManagement/annotation/resultFreshness';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -691,7 +694,7 @@ class RectangleROITool extends AnnotationTool {
               });
 
               if (invalidatedStack) {
-                delete data.cachedStats[targetId];
+                dropResult(annotation, targetId);
               }
             }
           }

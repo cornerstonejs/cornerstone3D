@@ -559,6 +559,8 @@ abstract class BaseTool {
   ): MeasurementTargetCandidate[] {
     const candidates: MeasurementTargetCandidate[] = [];
     const displaySets = BaseTool.getViewportDisplaySets(viewport);
+    const source = displaySets.find(({ isSource }) => isSource);
+    const sourceTargetId = source && viewport.getViewReferenceId?.();
     const actors = (viewport as PlanarViewport).getActors?.() || [];
     for (let index = 0; index < actors.length; index++) {
       const { displaySetId, referencedId, representationUID } = actors[index];
@@ -574,20 +576,27 @@ abstract class BaseTool {
       if (!volume) {
         continue;
       }
-      const targetId =
-        BaseTool.findCachedStatsTargetId(
-          data,
-          referencedId,
-          csUtils.getViewportDimensionGroup(viewport, volume)
-        ) || viewport.getViewReferenceId?.({ volumeId: referencedId });
-      if (!targetId) {
-        continue;
-      }
       // A registration needs no volume id, and the mount can use another one,
       // so the actor or else the viewport says whose volume this is.
       const mountedId =
         displaySetId ??
         (viewport as PlanarViewport).getDisplaySetIdForVolumeId?.(referencedId);
+      // A viewport that draws the acquired images measures the one that it
+      // shows, also after another viewport made a volume of the series.
+      const isImageOnDisplay =
+        !!mountedId &&
+        mountedId === source?.displaySetId &&
+        sourceTargetId?.startsWith('imageId:');
+      const targetId = isImageOnDisplay
+        ? sourceTargetId
+        : BaseTool.findCachedStatsTargetId(
+            data,
+            referencedId,
+            csUtils.getViewportDimensionGroup(viewport, volume)
+          ) || viewport.getViewReferenceId?.({ volumeId: referencedId });
+      if (!targetId) {
+        continue;
+      }
       const displaySetInfo = displaySets.find((displaySet) =>
         mountedId
           ? displaySet.displaySetId === mountedId
@@ -615,8 +624,7 @@ abstract class BaseTool {
       const targetId = viewport.getViewReferenceId?.();
       if (targetId) {
         // The view reference is the one of the source.
-        const displaySetInfo =
-          displaySets.find(({ isSource }) => isSource) ?? displaySets[0];
+        const displaySetInfo = source ?? displaySets[0];
         candidates.push({
           targetId,
           index: 0,

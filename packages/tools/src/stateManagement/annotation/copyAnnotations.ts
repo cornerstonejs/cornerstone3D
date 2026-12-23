@@ -4,6 +4,7 @@ import type { Annotation } from '../../types/AnnotationTypes';
 import type { CollectionTarget, SegmentTarget } from '../../display/types';
 import { annotationEntry } from '../records';
 import { addAnnotations, getAnnotation } from './annotationState';
+import { copyFreshness } from './resultFreshness';
 
 type CopyOptions = CollectionTarget & {
   viewport?: Types.IViewport;
@@ -37,6 +38,7 @@ export function cloneFamilies(
   uids.forEach(include);
   const records = [...originals.values()].map((source) => {
     const clone = utilities.deepClone(source) as Annotation;
+    copyFreshness(source, clone);
     clone.annotationUID = ids.get(source.annotationUID);
     clone.collectionId = collectionId;
     for (const hole of clone.data.contour?.holes ?? []) delete hole.holeId;

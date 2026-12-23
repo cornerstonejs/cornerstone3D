@@ -18,6 +18,7 @@ import {
 } from '../records';
 import {
   hasOnlyReportedResults,
+  invalidateForPixels,
   isMeasuredOnVolume,
   measuredOnWorseImage,
 } from './resultFreshness';
@@ -229,7 +230,7 @@ function pixelsChanged(record: Annotation) {
     !(record.data?.segmentation && record.data.contour) &&
     !hasOnlyReportedResults(record)
   )
-    record.invalidated = true;
+    invalidateForPixels(record);
 }
 
 eventTarget.addEventListener(

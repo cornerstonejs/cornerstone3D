@@ -9,6 +9,7 @@ import {
   metaData,
   ProgressiveRetrieveImages,
   RenderingEngine,
+  triggerEvent,
   utilities,
   type PlanarViewport,
   type Types,
@@ -626,6 +627,192 @@ describe.each(['gpu', 'cpu'] as const)('Measurements on the %s', (backend) => {
       await settle();
       expect([valueOf(report), valueOf(empty)]).toEqual([45.6, 80]);
       expect(resultsOf(report)).toEqual([reported]);
+    });
+
+    describe.each([
+      ['a rectangle', RectangleROITool],
+      ['a probe', ProbeTool],
+    ])('%s that was copied from the first stage', (_name, Tool) => {
+      const points: Types.Point3[] =
+        Tool === ProbeTool ? [[12, 12, 0]] : box(8);
+
+      const copies = {
+        'a copy': (uid: string) => {
+          const [copy] = annotation.state.copyAnnotations([uid], {
+            collectionId: annotation.state.getAnnotation(uid).collectionId,
+          }) as string[];
+
+          return copy;
+        },
+        'a saved and restored one': (uid: string) => {
+          const saved = annotation.state.save();
+
+          annotation.state.removeAllAnnotations();
+          annotation.state.restore(saved);
+
+          return uid;
+        },
+        'a deleted one after Undo': (uid: string) => {
+          annotation.state.removeAnnotation(uid, { recordHistory: true });
+          utilities.HistoryMemo.DefaultHistoryMemo.undo();
+
+          return uid;
+        },
+      };
+
+      test.each(Object.keys(copies) as (keyof typeof copies)[])(
+        '%s gets the values of the last one',
+        async (kind) => {
+          for (const isElsewhere of [false, true]) {
+            const { stack, pane } = await openLossy();
+
+            useTool(Tool, [pane]);
+            const { annotationUID } = Tool.hydrate(pane, points as never);
+
+            await settle();
+            const uid = copies[kind](annotationUID);
+            const record = () => annotation.state.getAnnotation(uid);
+
+            expect(valueOf(record())).toBe(70);
+            if (isElsewhere) await scrollTo(pane, 3);
+            stack.release(0);
+            await settle();
+            if (isElsewhere) await scrollTo(pane, 0);
+            await wait(500);
+            expect([isElsewhere, valueOf(record())]).toEqual([isElsewhere, 80]);
+            annotation.state.removeAllAnnotations();
+            ToolGroupManager.destroy();
+            engine.destroy();
+            engine = undefined;
+            cache.purgeCache();
+            stacks.pop().unregister();
+          }
+        }
+      );
+    });
+  });
+
+  describe('a finding of a report on a pane that shows the series as a volume', () => {
+    const REPORTED = {
+      Modality: 'CT',
+      area: 99,
+      areaUnit: 'mm²',
+      length: 77,
+      unit: 'mm',
+      mean: 45.6,
+      max: 51,
+      stdDev: 2.5,
+      value: 45.6,
+      modalityUnit: 'HU',
+      index: [1, 1, 1],
+      radius: 5,
+      radiusUnit: 'mm',
+      perimeter: 9,
+    };
+    const corners: Types.Point3[] = [
+      [10, 8, 3],
+      [16, 8, 3],
+      [10, 12, 3],
+      [16, 12, 3],
+    ];
+
+    async function open(Tool: typeof RectangleROITool, points = corners) {
+      const stack = addStack({ name: 'series', value: (k) => 20 * (k + 1) });
+      const [pane, side] = ['pane', 'side'].map(createPane);
+
+      await mount(pane, 'series', { initialImageIdIndex: 3 });
+      useTool(Tool, [pane, side]);
+
+      const finding = Tool.hydrate(pane, points);
+      const target = `imageId:${stack.imageIds[3]}`;
+
+      finding.data.cachedStats = { [target]: { ...REPORTED } } as never;
+      annotation.state.removeAnnotation(finding.annotationUID);
+      annotation.state.addAnnotation(finding);
+      pane.render();
+      await settle();
+
+      const said = () => finding.data.cachedStats[target];
+      const measured = () =>
+        Object.entries(finding.data.cachedStats)
+          .filter(([id]) => id.startsWith('volumeId:'))
+          .map(([, result]) => result as Stats);
+
+      expect(said()).toEqual(REPORTED);
+      await mount(side, 'series', { orientation: OrientationAxis.AXIAL });
+      side.setViewReference(pane.getViewReference());
+      side.render();
+      await settle();
+
+      return { stack, pane, side, finding, said, measured };
+    }
+
+    test.each([
+      ['a rectangle', RectangleROITool, corners],
+      ['a circle', CircleROITool, [corners[0], corners[1]]],
+      ['an ellipse', EllipticalROITool, corners],
+      ['a probe', ProbeTool, [corners[0]]],
+      ['a line', LengthTool, [corners[0], corners[1]]],
+    ] as [string, typeof RectangleROITool, Types.Point3[]][])(
+      '%s keeps what the report says beside the values of the volume',
+      async (_name, Tool, points) => {
+        const { pane, said, measured } = await open(Tool, points);
+
+        expect(measured()).toHaveLength(1);
+        expect(said()).toEqual(REPORTED);
+        pane.render();
+        await settle();
+        expect(textOn(pane).join(' ')).toMatch(/45\.6|77/);
+      }
+    );
+
+    test('also when more of the volume arrives, and until the user changes it', async () => {
+      const { pane, side, finding, said, measured } =
+        await open(RectangleROITool);
+      const [volumeId] = Object.keys(finding.data.cachedStats)
+        .filter((id) => id.startsWith('volumeId:'))
+        .map((id) => utilities.getVolumeId(id));
+      const [before] = measured();
+
+      triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, {
+        volumeId,
+        FrameOfReferenceUID: finding.metadata.FrameOfReferenceUID,
+      });
+      expect(finding.invalidated).toBe(true);
+      for (const { element } of [pane, side]) {
+        toolUtilities.triggerAnnotationRender(element);
+      }
+      await settle();
+      expect(measured()).toHaveLength(1);
+      expect(measured()[0]).not.toBe(before);
+      expect(said()).toEqual(REPORTED);
+
+      // The stack shows another image when the next pixels arrive.
+      await scrollTo(pane, 6);
+      triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, {
+        volumeId,
+        FrameOfReferenceUID: finding.metadata.FrameOfReferenceUID,
+      });
+      toolUtilities.triggerAnnotationRender(side.element);
+      await settle();
+      expect(said()).toEqual(REPORTED);
+      await scrollTo(pane, 3);
+
+      annotation.state.updateAnnotationData(finding.annotationUID, {
+        label: 'node',
+      });
+      pane.render();
+      side.render();
+      await settle();
+      expect(said()).toEqual(REPORTED);
+
+      annotation.state.updateAnnotationData(finding.annotationUID, {
+        handles: { points: corners.map(([x, y, z]) => [x + 1, y, z]) },
+      });
+      pane.render();
+      side.render();
+      await settle();
+      expect(said()).toMatchObject({ mean: 80 });
     });
   });
 

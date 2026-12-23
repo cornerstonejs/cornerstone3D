@@ -12,6 +12,9 @@ const arrived = new WeakSet<object>();
 // The quality of the image that a result was measured on.
 const measuredQuality = new WeakMap<object, number>();
 
+// The annotations that are invalidated for new pixels only: nobody changed them.
+const awaitsPixels = new WeakSet<Annotation>();
+
 const TARGET_PREFIXES = [
   'imageId:',
   'volumeId:',
@@ -96,6 +99,32 @@ export function hasOnlyReportedResults(annotation: Annotation): boolean {
   );
 }
 
+/** Whether a result came from a report, about the handles as they are now. One
+ * with an empty value is measured again as a whole. */
+function isReportOf(
+  annotation: Annotation,
+  result: unknown,
+  geometry?: string
+): boolean {
+  if (!result || typeof result !== 'object' || !isReported(result))
+    return false;
+  const values = Object.values(result);
+  return (
+    values.length > 0 &&
+    values.every((value) => value != null) &&
+    !isOutdated(annotation, result, geometry)
+  );
+}
+
+/** Drops the result of a target that the viewport of an edit does not show, so
+ * that it is measured again where it shows. What a report says about these
+ * handles stays: nobody edited them. */
+export function dropResult(annotation: Annotation, targetId: string) {
+  const { cachedStats } = annotation.data;
+  if (!isReportOf(annotation, cachedStats?.[targetId]))
+    delete cachedStats?.[targetId];
+}
+
 /** Whether a tool measured the annotation on this volume. */
 export function isMeasuredOnVolume(
   annotation: Annotation,
@@ -131,6 +160,12 @@ export function measuredOnWorseImage(
 const qualityOf = (image: Types.IImage | undefined): number =>
   image?.imageQualityStatus ?? FULL_RESOLUTION;
 
+/** Has an annotation measured again on new pixels of what it was measured on. */
+export function invalidateForPixels(annotation: Annotation) {
+  if (!annotation.invalidated) awaitsPixels.add(annotation);
+  annotation.invalidated = true;
+}
+
 /** Records a result that the tool measured from the current handles. */
 export function markMeasured(annotation: Annotation, result: object) {
   if (result && typeof result === 'object')
@@ -145,18 +180,29 @@ export function markMeasured(annotation: Annotation, result: object) {
  * handles are the ones it was measured with: missing pixels alone do not make
  * a result outdated, but a result of older handles is removed, so the target
  * is measured again when it is shown.
+ *
+ * A pass measures all targets, also when only one of them needs it: another
+ * viewport shows the annotation on a volume, or a volume got more pixels. What
+ * a report says about the other targets stays, unless the annotation changed.
  */
 export function startStatsPass(annotation: Annotation): () => void {
+  const isUnchanged = !annotation.invalidated || awaitsPixels.has(annotation);
   const cachedStats = annotation.data?.cachedStats as
     | Record<string, unknown>
     | undefined;
   const before = new Map(cachedStats ? Object.entries(cachedStats) : []);
   return () => {
+    awaitsPixels.delete(annotation);
     const stats = annotation.data?.cachedStats as
       | Record<string, unknown>
       | undefined;
     if (!stats) return;
     const geometry = geometryOf(annotation);
+    // A tool can also have dropped the targets that this viewport does not show.
+    if (isUnchanged) {
+      for (const [targetId, result] of before)
+        if (isReportOf(annotation, result, geometry)) stats[targetId] = result;
+    }
     for (const [targetId, result] of Object.entries(stats)) {
       if (!isTargetId(targetId) || !result || typeof result !== 'object')
         continue;
@@ -171,6 +217,25 @@ export function startStatsPass(annotation: Annotation): () => void {
         delete stats[targetId];
     }
   };
+}
+
+/**
+ * A copy of an annotation says about its results what the original knows: the
+ * handles and the pixels they were measured with, and whether they came from a
+ * report. The clone of a result is a new object, which would lose that.
+ */
+export function copyFreshness(source: Annotation, copy: Annotation) {
+  const originals = new Map(resultsOf(source));
+  for (const [targetId, result] of resultsOf(copy)) {
+    const original = originals.get(targetId);
+    if (!original) continue;
+    for (const known of [measuredWith, measuredQuality] as WeakMap<
+      object,
+      unknown
+    >[])
+      if (known.has(original)) known.set(result, known.get(original));
+    if (arrived.has(original)) arrived.add(result);
+  }
 }
 
 // A result that arrives with its annotation, such as one imported from a

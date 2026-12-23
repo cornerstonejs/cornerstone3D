@@ -13,6 +13,7 @@ import { isDrawing } from '../../display/drawing';
 import { shownOnReplay } from './annotationEdit';
 import { DerivedContours } from './derivedContours';
 import { stageAnnotations } from './stageAnnotations';
+import { copyFreshness } from './resultFreshness';
 import { performEdit, type Presence } from '../editHistory';
 import { segmentRow } from '../segmentation/segmentRow';
 import { triggerSegmentationModified } from '../segmentation/triggerSegmentationEvents';
@@ -277,13 +278,19 @@ function isMeasurement(a: Annotation) {
   );
 }
 
+function cloneRecords(records: Annotations): Annotations {
+  const clones = csUtils.deepClone(records) as Annotations;
+  records.forEach((record, i) => record && copyFreshness(record, clones[i]));
+  return clones;
+}
+
 /** Keep the selector even for an empty snapshot. Restore must know what
  * to replace after the user creates another measurement. */
 function save(selector: AnnotationQuery = {}): AnnotationSnapshot {
   const measurements = queryRecords(selector).filter(isMeasurement);
   return {
     selector: { ...selector },
-    records: csUtils.deepClone(measurements) as Annotations,
+    records: cloneRecords(measurements),
   };
 }
 
@@ -306,7 +313,7 @@ function restore(snapshot: AnnotationSnapshot): boolean {
   )
     return false;
   const ids = new Set<string>();
-  const records = csUtils.deepClone(snapshot.records) as Annotations;
+  const records = cloneRecords(snapshot.records);
   for (const record of records) {
     const uid = record?.annotationUID;
     if (
