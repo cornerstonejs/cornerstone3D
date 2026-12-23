@@ -617,10 +617,12 @@ study again before you compare saved values.
   not filled in, and a single image uses the thickness of its file. Without
   a depth or a pixel spacing (US, MG, DX, video) the volume is a number of
   `voxels`. Show `volume.unit` and do not assume mm³.
-- **The SUV peak** is the mean in a sphere of 1 cm³ around a hot voxel. The
-  sphere is measured in mm, over the slice positions that the series has. It
-  skips places outside the image and does not fill in a missing slice. If a
-  slice that it needs does not load, only the peak is missing.
+- **The SUV peak** is the mean in a sphere of 1 cm³. In a regular volume it is
+  the highest one around the ten hottest voxels, as in 5.x. When slices are
+  missing or uneven, or the mask has images for some slices only, it is the
+  sphere around the hottest voxel, over the slices that exist. The sphere is
+  measured in mm and skips places outside the image. If a slice that it needs
+  does not load, only the peak is missing.
 - **A phase without a mask has no statistics.** The result is `undefined`.
 - **A location** in `maxIJKs` is `pointLPS`. The third index of `pointIJK` is
   0 when a mask is measured image by image.

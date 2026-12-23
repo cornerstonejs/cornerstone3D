@@ -209,13 +209,14 @@ there and at each use.
 The following checks used `codemod@1.18.7` and the eight steps bundled
 with this guide. The runner checked archived inputs and outputs against
 the same 6.0 sources. The diagnostics include unresolved dependencies
-and pre-existing issues. They measure migration work, not the build
+and pre-existing issues, so the OHIF totals depend on the packages that its
+checkout has installed. They measure migration work, not the build
 status of either application.
 
 | Input                                                     | Files changed | Manual / review sites | Syntax errors introduced | Type errors before → after | New diagnostics in changed files | New diagnostics with no report on that line |
 | --------------------------------------------------------- | ------------- | --------------------- | ------------------------ | -------------------------- | -------------------------------- | ------------------------------------------- |
 | 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217           | 742 / 218             | 0                        | 1,381 → 692                | 219                              | 0                                           |
-| OHIF on 5.x (`18b95bc298`)                                | 35            | 576 / 65              | 0                        | 9,669 → 9,523              | 29                               | 0                                           |
+| OHIF on 5.x (`18b95bc298`)                                | 35            | 576 / 65              | 0                        | 9,704 → 9,558              | 29                               | 0                                           |
 
 In the examples, 897 of 1,363 matches for six families of removed
 names disappeared (65.8%). This count tracks source patterns. Test migrated
