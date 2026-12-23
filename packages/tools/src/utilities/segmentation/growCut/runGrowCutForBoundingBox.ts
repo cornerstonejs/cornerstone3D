@@ -1,7 +1,7 @@
 import { volumeLoader, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { computeSeedVolume } from './runGrowCut';
 import type { GrowCutOptions } from './runGrowCut';
+import { growSeedVolume, removeHelperVolume } from './helperVolumes';
 
 const POSITIVE_SEED_VALUE = 254;
 const NEGATIVE_SEED_VALUE = 255;
@@ -146,25 +146,14 @@ function _setPositiveSeedValues(
   }
 }
 
-async function _createAndCacheSegmentationSubVolumeForBoundingBox(
-  subVolume: Types.IImageVolume,
-  options?: GrowCutBoundingBoxOptions
-): Promise<Types.IImageVolume> {
-  const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(
-    subVolume.volumeId
-  );
-
-  _setPositiveSeedValues(subVolume, labelmap, options);
-  _setNegativeSeedValues(subVolume, labelmap, options);
-
-  return labelmap;
-}
-
 /**
  * Run grow cut for a given volume and a bounding box whithin that volume. The
  * positive and negative seed values are set based on positive/negative pixel
  * value ranges that can be passed in the `options` (`positivePixelRange` and
  * `negativePixelRange`). By default it uses some CT pixel values ranges.
+ *
+ * The labelmap is in the cache and belongs to the caller, who removes it with
+ * its images. The copy of the region leaves the cache before this returns.
  *
  * @param referencedVolumeId - Referenced volume id
  * @param boundingBoxInfo - Bounding box (top-left and bottom-right corners)
@@ -198,14 +187,23 @@ async function runGrowCutForBoundingBox(
     }
   );
 
-  const labelmap = await _createAndCacheSegmentationSubVolumeForBoundingBox(
-    subVolume,
-    options
-  );
+  try {
+    const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(
+      subVolume.volumeId
+    );
 
-  await computeSeedVolume(subVolume, labelmap, options);
-
-  return labelmap;
+    return await growSeedVolume(
+      subVolume,
+      labelmap,
+      () => {
+        _setPositiveSeedValues(subVolume, labelmap, options);
+        _setNegativeSeedValues(subVolume, labelmap, options);
+      },
+      options
+    );
+  } finally {
+    removeHelperVolume(subVolume);
+  }
 }
 
 export { runGrowCutForBoundingBox as default, runGrowCutForBoundingBox };

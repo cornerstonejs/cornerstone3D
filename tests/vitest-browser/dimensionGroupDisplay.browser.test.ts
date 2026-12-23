@@ -587,12 +587,15 @@ test('GrowCut refines only its own result and rejects stale jobs and other tool 
     viewport: left,
   });
   expect(output.referencedImageIds).toEqual(study.imageIds.slice(45, 50));
-  const crop = utilities.createSubVolume(
-    volumeId,
-    { minX: 29, maxX: 34, minY: 21, maxY: 23, minZ: 1, maxZ: 3 },
-    { viewport: left, targetBuffer: { type: 'Float32Array' } }
-  );
-  expect(crop.voxelManager.getAtIndex(25)).toBe(250);
+  const cropSource = () =>
+    utilities.createSubVolume(
+      volumeId,
+      { minX: 29, maxX: 34, minY: 21, maxY: 23, minZ: 1, maxZ: 3 },
+      { viewport: left, targetBuffer: { type: 'Float32Array' } }
+    );
+  expect(cropSource().voxelManager.getAtIndex(25)).toBe(250);
+  const labels = new Float32Array(6 * 3 * 3);
+  const outputs: string[] = [];
   let finish: () => void;
   let wait = false;
   // Replace only GPU inference. Use the actual derived geometry and tool path.
@@ -606,6 +609,10 @@ test('GrowCut refines only its own result and rejects stale jobs and other tool 
         await new Promise<void>((resolve) => {
           finish = resolve;
         });
+      // The tool removes the volume of each run.
+      const crop = cropSource();
+      crop.voxelManager.setCompleteScalarDataArray(labels);
+      outputs.push(crop.volumeId);
       return crop;
     }
     start() {
@@ -623,10 +630,8 @@ test('GrowCut refines only its own result and rejects stale jobs and other tool 
   }
   const tool = new Region();
   const other = new Region();
-  const voxels = crop.voxelManager;
-  voxels.setCompleteScalarDataArray(new Float32Array(6 * 3 * 3));
-  for (const i of [25, 26, 27]) voxels.setAtIndex(i, 1);
-  voxels.setAtIndex(28, 2);
+  labels.fill(1, 25, 28);
+  labels[28] = 2;
   expect(await tool.start()).toBe(true);
   expect(frame.getAtIndex(index)).toBe(255);
   expect(frame.getAtIndex(index + 1)).toBe(1);
@@ -634,7 +639,7 @@ test('GrowCut refines only its own result and rejects stale jobs and other tool 
   expect(frame.getAtIndex(index + 3)).toBe(0);
   expect(frame.getAtIndex(index - 1)).toBe(255);
   expect(peer.getAtIndex(index)).toBe(0);
-  voxels.setAtIndex(27, 0);
+  labels[27] = 0;
   other.shrink();
   await new Promise((r) => requestAnimationFrame(r));
   expect(frame.getAtIndex(index + 2)).toBe(255);
@@ -653,6 +658,8 @@ test('GrowCut refines only its own result and rejects stale jobs and other tool 
   expect(frame.getAtIndex(index)).toBe(0);
   expect(peer.getAtIndex(index)).toBe(0);
   expect(history.canUndo).toBe(false);
+  expect(outputs.length).toBe(3);
+  expect(outputs.filter((id) => cache.getVolume(id))).toEqual([]);
 });
 
 test('interpolates a binary segment on group 10 in a real worker and accepts the preview as one step', async () => {

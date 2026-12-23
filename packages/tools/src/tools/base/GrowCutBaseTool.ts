@@ -4,8 +4,6 @@ import {
   utilities as csUtils,
   cache,
   type Types,
-  imageLoader,
-  ImageVolume,
 } from '@cornerstonejs/core';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import { BaseTool } from '../base';
@@ -32,6 +30,12 @@ import IslandRemoval from '../../utilities/segmentation/islandRemoval';
 import { getOrCreateSegmentationVolume } from '../../utilities/segmentation';
 import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import type { GrowCutOneClickOptions } from '../../utilities/segmentation/growCut/runOneClickGrowCut';
+import {
+  holdSliceVolumes,
+  removeHelperVolume,
+  sliceVolumeId,
+} from '../../utilities/segmentation/growCut/helperVolumes';
+import type { OpenLabelmapEdit } from '../../utilities/segmentation/labelmapWrite';
 
 const { transformWorldToIndex, transformIndexToWorld } = csUtils;
 
@@ -45,8 +49,14 @@ type GrowCutToolData = {
     segmentationId: string;
     segmentIndex: number;
     labelmapVolumeId: string;
-    imageId?: string;
     referencedVolumeId: string;
+    /**
+     * The mask image and its source image, for a stack that makes no regular
+     * volume. The two volumes are then in the cache only while an edit or
+     * `holdReferenceVolume` keeps them there.
+     */
+    imageId?: string;
+    referencedImageId?: string;
   };
   options?: Partial<GrowCutOneClickOptions>;
 };
@@ -114,9 +124,14 @@ class GrowCutBaseTool extends BaseTool {
     const segmentation = this.getLabelmapSegmentationData(viewport);
     if (!segmentation) return rejectChange('noTarget', target, viewport);
     const { referencedVolumeId } = segmentation;
+    const release = this.holdReferenceVolume(segmentation);
 
-    if (!this._isOrthogonalView(viewport, referencedVolumeId)) {
-      throw new Error('Oblique view is not supported yet');
+    try {
+      if (!this._isOrthogonalView(viewport, referencedVolumeId)) {
+        throw new Error('Oblique view is not supported yet');
+      }
+    } finally {
+      release();
     }
 
     this.growCutData = {
@@ -146,6 +161,10 @@ class GrowCutBaseTool extends BaseTool {
     void this.lastGrowCutCommand?.(0);
   }
 
+  /**
+   * Makes the labels of one run. The tool reads them and then removes the
+   * volume and its images from the cache, so give it a volume of its own.
+   */
   protected async getGrowCutLabelmap(
     _growCutData: GrowCutToolData
   ): Promise<Types.IImageVolume> {
@@ -161,9 +180,9 @@ class GrowCutBaseTool extends BaseTool {
     let previous: Set<number>;
     // Commands belong to the tool instance and retain the original target.
     // A failed refinement never clears an earlier result.
-    const run = async (increment: number) => {
-      const edit = this.editFor(data);
-      if (!edit) return false;
+    const run = (increment: number) =>
+      this.withEdit(data, (edit) => refine(edit, increment));
+    const refine = async (edit: OpenLabelmapEdit, increment: number) => {
       this.running?.abort();
       const controller = (this.running = new AbortController());
       const next = adjustment + increment;
@@ -187,11 +206,14 @@ class GrowCutBaseTool extends BaseTool {
           ),
         },
       };
+      let output: Types.IImageVolume | undefined;
       try {
         return await runLabelmapJob(
           edit,
-          () => this.getGrowCutLabelmap(request),
-          (output) => {
+          async () => {
+            output = await this.getGrowCutLabelmap(request);
+          },
+          () => {
             if (!output || !data.current()) return false;
             const indices = this.region(edit.volume, output, request);
             if (!indices.size) return false;
@@ -206,6 +228,8 @@ class GrowCutBaseTool extends BaseTool {
           { controller }
         );
       } finally {
+        // The job has ended here, also when it was aborted meanwhile.
+        removeHelperVolume(output);
         if (this.running === controller) this.running = undefined;
       }
     };
@@ -251,13 +275,20 @@ class GrowCutBaseTool extends BaseTool {
     viewport: Types.IViewport,
     selection: GrowCutToolData['segmentation']
   ) {
-    const { segmentationId, segmentIndex, referencedVolumeId, imageId } =
-      selection;
+    const {
+      segmentationId,
+      segmentIndex,
+      referencedVolumeId,
+      imageId,
+      referencedImageId,
+    } = selection;
     const current = captureRevision({ segmentationId, segmentIndex }, viewport);
     const source = cache.getVolume(referencedVolumeId);
     return () =>
       current() &&
-      cache.getVolume(referencedVolumeId) === source &&
+      (referencedImageId
+        ? !!cache.getImage(referencedImageId)
+        : cache.getVolume(referencedVolumeId) === source) &&
       getEnabledElement(viewport.element)?.viewport === viewport &&
       (!imageId ||
         getCurrentLabelmapImageIdForViewport(viewport, segmentationId) ===
@@ -267,19 +298,47 @@ class GrowCutBaseTool extends BaseTool {
         segmentIndex;
   }
 
-  protected editFor(data: GrowCutToolData) {
+  /**
+   * Keeps the reference volume of `segmentation` in the cache until the
+   * returned function runs. Only a stack without a regular volume needs it:
+   * other volumes belong to the segmentation or to the viewport.
+   */
+  protected holdReferenceVolume({
+    referencedImageId,
+  }: GrowCutToolData['segmentation']): () => void {
+    return holdSliceVolumes(referencedImageId ? [referencedImageId] : []);
+  }
+
+  /** Opens an edit of the target and keeps its volumes until `use` has ended.
+   * Gives false without an edit. */
+  protected async withEdit<T>(
+    data: GrowCutToolData,
+    use: (edit: OpenLabelmapEdit) => Promise<T>
+  ): Promise<T | false> {
     const { viewport, segmentation, current } = data;
-    const { segmentationId, segmentIndex, imageId, labelmapVolumeId } =
-      segmentation;
+    const {
+      segmentationId,
+      segmentIndex,
+      imageId,
+      referencedImageId,
+      labelmapVolumeId,
+    } = segmentation;
     const target = { segmentationId, segmentIndex };
     if (!current()) {
-      rejectChange('changedWhileRunning', target, viewport);
-      return;
+      return rejectChange('changedWhileRunning', target, viewport);
     }
-    const singleImage = imageId
-      ? { id: imageId, volume: cache.getVolume(labelmapVolumeId) }
-      : undefined;
-    return volumeEdit(target, { viewport, singleImage });
+    const release = holdSliceVolumes(
+      imageId ? [imageId, referencedImageId] : []
+    );
+    try {
+      const singleImage = imageId
+        ? { id: imageId, volume: cache.getVolume(labelmapVolumeId) }
+        : undefined;
+      const edit = volumeEdit(target, { viewport, singleImage });
+      return edit ? await use(edit) : false;
+    } finally {
+      release();
+    }
   }
 
   protected getLabelmapSegmentationData(
@@ -307,73 +366,28 @@ class GrowCutBaseTool extends BaseTool {
     }
 
     // Keep the single-image path for stacks without reconstructable geometry.
-    const referenceId = (viewport as PlanarViewport).getCurrentImageId?.();
+    const referencedImageId = (
+      viewport as PlanarViewport
+    ).getCurrentImageId?.();
     const imageId = getCurrentLabelmapImageIdForViewport(
       viewport,
       segmentationId
     );
-    if (!referenceId || !imageId) return;
+    if (
+      !referencedImageId ||
+      !imageId ||
+      !cache.getImage(referencedImageId) ||
+      !cache.getImage(imageId)
+    )
+      return;
     return {
       segmentationId,
       segmentIndex,
       imageId,
-      labelmapVolumeId: this.singleSliceVolume(imageId).volumeId,
-      referencedVolumeId: this.singleSliceVolume(referenceId).volumeId,
+      referencedImageId,
+      labelmapVolumeId: sliceVolumeId(imageId),
+      referencedVolumeId: sliceVolumeId(referencedImageId),
     };
-  }
-
-  private readonly singleSlices = new WeakMap<
-    Types.IImage,
-    Types.IImageVolume
-  >();
-
-  private singleSliceVolume(imageId: string) {
-    const image = cache.getImage(imageId);
-    const cached = this.singleSlices.get(image);
-    if (cached && cache.getVolume(cached.volumeId) === cached) return cached;
-    const padding = imageLoader.createAndCacheDerivedImage(imageId);
-    const volume = this._createFakeVolume([imageId, padding.imageId]);
-    this.singleSlices.set(image, volume);
-    return volume;
-  }
-
-  private _createFakeVolume(imageIds: string[]) {
-    const volumeId = cache.generateVolumeId(imageIds);
-
-    const cachedVolume = cache.getVolume(volumeId);
-
-    if (cachedVolume) {
-      return cachedVolume;
-    }
-
-    // Todo: implement rle based voxel manager here for ultrasound later
-
-    const volumeProps = csUtils.generateVolumePropsFromImageIds(
-      imageIds,
-      volumeId
-    );
-
-    const spacing = volumeProps.spacing;
-    if (spacing[2] === 0) {
-      spacing[2] = 1;
-    }
-
-    const derivedVolume = new ImageVolume({
-      volumeId,
-      dataType: volumeProps.dataType,
-      metadata: csUtils.deepClone(volumeProps.metadata),
-      dimensions: volumeProps.dimensions,
-      spacing: volumeProps.spacing,
-      origin: volumeProps.origin,
-      direction: volumeProps.direction,
-      referencedVolumeId: volumeProps.referencedVolumeId,
-      imageIds: volumeProps.imageIds,
-      referencedImageIds: volumeProps.referencedImageIds,
-    });
-
-    cache.putVolumeSync(volumeId, derivedVolume);
-
-    return derivedVolume;
   }
 
   protected _isOrthogonalView(

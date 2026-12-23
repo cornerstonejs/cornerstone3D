@@ -76,13 +76,16 @@ function createSubVolume(
         : undefined,
   };
 
+  // Read the source first: a large one can fail to give its voxels in one array,
+  // and then no sub-volume stays in the cache.
+  const refVolumeData =
+    referencedVolume.voxelManager.getCompleteScalarDataArray() as PixelDataTypedArray;
+
   const subVolume = createLocalVolume(uuidv4(), subVolumeOptions);
 
   const subVolumeData = subVolume.voxelManager.getCompleteScalarDataArray();
   const subVolumeSliceSize = dimensions[0] * dimensions[1];
   const refVolumeSliceSize = refVolumeDim[0] * refVolumeDim[1];
-  const refVolumeData =
-    referencedVolume.voxelManager.getCompleteScalarDataArray() as PixelDataTypedArray;
 
   for (let z = 0; z < dimensions[2]; z++) {
     for (let y = 0; y < dimensions[1]; y++) {

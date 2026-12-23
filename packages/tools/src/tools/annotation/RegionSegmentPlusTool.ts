@@ -81,11 +81,17 @@ class RegionSegmentPlusTool extends GrowCutBaseTool {
       }).allowed
     )
       return;
-    const source = csUtils.getViewportVolume(
-      viewport,
-      cache.getVolume(segmentation.referencedVolumeId)
-    );
-    const seeds = calculateGrowCutSeeds(source, worldPoint, {});
+    const release = this.holdReferenceVolume(segmentation);
+    let seeds: ReturnType<typeof calculateGrowCutSeeds>;
+    try {
+      const source = csUtils.getViewportVolume(
+        viewport,
+        cache.getVolume(segmentation.referencedVolumeId)
+      );
+      seeds = calculateGrowCutSeeds(source, worldPoint, {});
+    } finally {
+      release();
+    }
     if (
       !seeds ||
       seeds.negativeSeedIndices.size < 30 ||

@@ -1,7 +1,7 @@
 import { utilities as csUtils, cache, volumeLoader } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { computeSeedVolume } from './runGrowCut';
 import type { GrowCutOptions } from './runGrowCut';
+import { growSeedVolume } from './helperVolumes';
 import {
   POSITIVE_SEED_LABEL,
   NEGATIVE_SEED_LABEL,
@@ -310,7 +310,9 @@ function calculateGrowCutSeeds(
 }
 
 /**
- * Runs one click grow cut segmentation algorithm
+ * Runs one click grow cut segmentation algorithm. The labelmap has the size of
+ * the referenced volume. It is in the cache and belongs to the caller, who
+ * removes it with its images.
  * @param referencedVolumeId - The volume ID to segment
  * @param worldPosition - The clicked position in world coordinates
  * @param options - Configuration options for the grow cut algorithm and seed generation
@@ -358,18 +360,21 @@ async function runOneClickGrowCut({
     { viewport: options?.viewport }
   );
 
-  // Apply the calculated seeds to the labelmap
-  positiveSeedIndices.forEach((index) => {
-    labelmap.voxelManager.setAtIndex(index, positiveSeedLabel);
-  });
+  return growSeedVolume(
+    referencedVolume,
+    labelmap,
+    () => {
+      // Apply the calculated seeds to the labelmap
+      positiveSeedIndices.forEach((index) => {
+        labelmap.voxelManager.setAtIndex(index, positiveSeedLabel);
+      });
 
-  negativeSeedIndices.forEach((index) => {
-    labelmap.voxelManager.setAtIndex(index, negativeSeedLabel);
-  });
-
-  await computeSeedVolume(referencedVolume, labelmap, options);
-
-  return labelmap;
+      negativeSeedIndices.forEach((index) => {
+        labelmap.voxelManager.setAtIndex(index, negativeSeedLabel);
+      });
+    },
+    options
+  );
 }
 
 export {

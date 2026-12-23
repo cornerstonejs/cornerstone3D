@@ -118,7 +118,7 @@ class ClickSegmentTool extends GrowCutBaseTool {
   private pendingHoverEvent: EventTypes.MouseMoveEventType | null = null;
   private lastHoverElement: HTMLDivElement | null = null;
   private lastProbe: HoverProbeVerdict | null = null;
-  private probeVolume?: Types.IImageVolume;
+  private probeSource?: Types.IImageVolume | Types.IImage;
   private probeViewport?: Types.IViewport;
   private lastClick: LastClickState | null = null;
   private dryRunToken: { cancelled: boolean } | null = null;
@@ -490,7 +490,9 @@ class ClickSegmentTool extends GrowCutBaseTool {
     let dryRunInput: {
       refVolume: Types.IImageVolume;
       range: NonNullable<AdaptiveRegionProbeResult['range']>;
+      release: () => void;
     } | null = null;
+    let release: () => void;
     try {
       if (getActiveSegmentation(viewport)) {
         const labelmapData = this.getLabelmapSegmentationData(viewport);
@@ -505,20 +507,25 @@ class ClickSegmentTool extends GrowCutBaseTool {
             element.style.cursor = BLOCKED_CURSOR;
             return;
           }
+          release = this.holdReferenceVolume(labelmapData);
           if (!this._isOrthogonalView(viewport, referencedVolumeId)) {
             state = 'blocked';
           } else {
             const source = cache.getVolume(referencedVolumeId);
             const refVolume =
               source && csUtils.getViewportVolume(viewport, source);
+            // The volume over a single image is a new one for each probe.
+            const probeSource = labelmapData.referencedImageId
+              ? cache.getImage(labelmapData.referencedImageId)
+              : refVolume;
             if (
               this.probeViewport !== viewport ||
-              this.probeVolume !== refVolume
+              this.probeSource !== probeSource
             ) {
               this.confirmedRegion = null;
               this.rejectedRegions = [];
               this.probeViewport = viewport;
-              this.probeVolume = refVolume;
+              this.probeSource = probeSource;
             }
             if (refVolume) {
               // Fast path: still on an entity a dry-run already confirmed —
@@ -555,7 +562,11 @@ class ClickSegmentTool extends GrowCutBaseTool {
                   state = 'blocked';
                 } else {
                   state = 'pending';
-                  dryRunInput = { refVolume, range: probe.range };
+                  dryRunInput = {
+                    refVolume,
+                    range: probe.range,
+                    release: this.holdReferenceVolume(labelmapData),
+                  };
                 }
               }
             }
@@ -567,6 +578,8 @@ class ClickSegmentTool extends GrowCutBaseTool {
         message: err instanceof Error ? err.message : String(err),
       });
       state = 'unknown';
+    } finally {
+      release?.();
     }
 
     // While pending/unknown the click stays allowed — the fill re-validates
@@ -605,7 +618,7 @@ class ClickSegmentTool extends GrowCutBaseTool {
         token,
         verdict,
         element
-      );
+      ).finally(dryRunInput.release);
     }
   }
 
@@ -839,15 +852,21 @@ class ClickSegmentTool extends GrowCutBaseTool {
     const { segmentation, viewport, current } = clickData;
     if (!current()) return;
     const { referencedVolumeId } = segmentation;
-    const refVolume = csUtils.getViewportVolume(
-      viewport,
-      cache.getVolume(referencedVolumeId)
-    );
-    const probe = probeAdaptiveRegion(
-      refVolume,
-      worldPoint,
-      this.buildProbeOptions(viewport, viewport.element, referencedVolumeId)
-    );
+    const release = this.holdReferenceVolume(segmentation);
+    let probe: AdaptiveRegionProbeResult;
+    try {
+      const refVolume = csUtils.getViewportVolume(
+        viewport,
+        cache.getVolume(referencedVolumeId)
+      );
+      probe = probeAdaptiveRegion(
+        refVolume,
+        worldPoint,
+        this.buildProbeOptions(viewport, viewport.element, referencedVolumeId)
+      );
+    } finally {
+      release();
+    }
     if (!probe.viable || !probe.range || !probe.expandContext) {
       growCutLog.info('ClickSegment: click found no meaningful region', {
         reason: probe.reason,
@@ -883,61 +902,61 @@ class ClickSegmentTool extends GrowCutBaseTool {
     element?: HTMLDivElement,
     previous?: Set<number>
   ): Promise<Set<number> | undefined> {
-    const edit = this.editFor(data);
-    if (!edit) return;
     const { viewport, segmentation } = data;
     const { referencedVolumeId } = segmentation;
-    const reference = csUtils.getViewportVolume(
-      viewport,
-      cache.getVolume(referencedVolumeId)
-    );
-    this.segmentationInProgress = true;
-    if (element) element.style.cursor = 'wait';
     let owned: Set<number> | undefined;
-    let rejected = false;
-    try {
-      await runLabelmapJob(
-        edit,
-        (signal) =>
-          runFloodFillSegmentation({
-            referencedVolumeId,
-            viewport,
-            labelmapVolume: edit.volume,
-            worldPosition: csUtils.transformIndexToWorld(
-              reference.imageData,
-              range.ijkStart
-            ),
-            options: {
-              getIntensityRange: () => range,
-              element: viewport.element,
-              maxDeltaK: this.configuration.maxDeltaK,
-              maxDeltaIJ: this.configuration.maxDeltaIJ,
-              isCancelled: () => signal.aborted,
-              maxVoxels: this.computeVoxelBudget(reference),
-              shouldContinueRegion: this.makeRegionShapeGate(reference),
-              onRejected: () => {
-                rejected = true;
-              },
-            },
-          }),
-        (indices) => {
-          if (!data.current()) return false;
-          if (!indices?.size) {
-            if (rejected) throw new Error(NOT_LESION_MESSAGE);
-            return false;
-          }
-          owned = commitRegion(edit, indices, previous);
-          if (!owned) return false;
-          data.current = this.captureTarget(viewport, segmentation);
-          return true;
-        }
+    await this.withEdit(data, async (edit) => {
+      const reference = csUtils.getViewportVolume(
+        viewport,
+        cache.getVolume(referencedVolumeId)
       );
-      return owned;
-    } finally {
-      this.segmentationInProgress = false;
-      if (element && getEnabledElement(element)?.viewport === viewport)
-        element.style.cursor = PENDING_CURSOR;
-    }
+      this.segmentationInProgress = true;
+      if (element) element.style.cursor = 'wait';
+      let rejected = false;
+      try {
+        return await runLabelmapJob(
+          edit,
+          (signal) =>
+            runFloodFillSegmentation({
+              referencedVolumeId,
+              viewport,
+              labelmapVolume: edit.volume,
+              worldPosition: csUtils.transformIndexToWorld(
+                reference.imageData,
+                range.ijkStart
+              ),
+              options: {
+                getIntensityRange: () => range,
+                element: viewport.element,
+                maxDeltaK: this.configuration.maxDeltaK,
+                maxDeltaIJ: this.configuration.maxDeltaIJ,
+                isCancelled: () => signal.aborted,
+                maxVoxels: this.computeVoxelBudget(reference),
+                shouldContinueRegion: this.makeRegionShapeGate(reference),
+                onRejected: () => {
+                  rejected = true;
+                },
+              },
+            }),
+          (indices) => {
+            if (!data.current()) return false;
+            if (!indices?.size) {
+              if (rejected) throw new Error(NOT_LESION_MESSAGE);
+              return false;
+            }
+            owned = commitRegion(edit, indices, previous);
+            if (!owned) return false;
+            data.current = this.captureTarget(viewport, segmentation);
+            return true;
+          }
+        );
+      } finally {
+        this.segmentationInProgress = false;
+        if (element && getEnabledElement(element)?.viewport === viewport)
+          element.style.cursor = PENDING_CURSOR;
+      }
+    });
+    return owned;
   }
 
   /** Region size (in-plane px) the growth curve predicts for a tolerance. */
