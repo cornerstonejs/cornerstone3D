@@ -212,9 +212,11 @@ describe('decoding a marker change while a previous inference is outstanding', (
   let release: () => void;
   let publish: jest.Mock;
   let decode: jest.Mock;
+  const kept = new Map<string, unknown>();
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   beforeEach(async () => {
+    kept.clear();
     left = pane('left');
     records = [1, 2].map((n) => ({
       annotationUID: 'M' + n,
@@ -256,6 +258,8 @@ describe('decoding a marker change while a previous inference is outstanding', (
         target: { segmentationId: 'mask', segmentIndex: 1 },
         needsMask: !!inputs?.annotations.length,
         isShown: () => true,
+        keep: (answer) => kept.set(inputs?.key, answer),
+        kept: () => kept.get(inputs?.key),
         dimensions: [3, 1, 1],
         worldToIndex: (p) => p,
         publish: (indices) => publish(inputs?.key, indices),

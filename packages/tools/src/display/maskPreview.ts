@@ -34,6 +34,7 @@ import {
   dropPending,
   openProposal,
   proposalOf,
+  requestOf,
   showPrompt,
   waitFor,
   type Prompt,
@@ -212,6 +213,13 @@ export function prepareMask(
       return (volume?.imageData ?? segmentationImageData).worldToIndex(point);
     },
     needsMask: !prompt?.result,
+    /** Keep what the calculation gave for as long as these markers wait. The
+     * caller knows for which input it holds. Every check runs again. */
+    keep(answer: unknown) {
+      const request = requestOf(prompt);
+      if (request) request.answer = answer;
+    },
+    kept: () => requestOf(prompt)?.answer,
     /** What follows a refused result. Returns whether to calculate again: the
      * markers can still wait for a result that an edit refused. A lock and a
      * pressed button call `retry` when they go. The markers of a mask that was

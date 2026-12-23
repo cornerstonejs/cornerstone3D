@@ -51,9 +51,18 @@ export function showPrompt(next?: Prompt, last?: Prompt) {
   if (next) place(next, next.annotations, samePane ? last?.annotations : []);
 }
 
-/** Requests in the order of the markers, for an Undo that comes first. Each has
- * the call that asks again, which history must not keep. */
-const waiting = new Map<Prompt, (() => void) | undefined>();
+type Request = {
+  /** The call that asks again, which history must not keep. */
+  retry?: () => void;
+  /** What the calculation gave, while something else holds the mask back. */
+  answer?: unknown;
+};
+/** Requests in the order of the markers, for an Undo that comes first. What
+ * belongs to one ends with it: with its mask, a cancellation, a deletion or
+ * other markers. */
+const waiting = new Map<Prompt, Request>();
+export const requestOf = (prompt: Prompt): Request | undefined =>
+  waiting.get(prompt);
 
 /** All pending strokes of one live segmentation and dimension group. The
  * object is also the lifetime token of a handle. It ends with the last stroke,
@@ -176,7 +185,7 @@ export function waitFor(
   if (leave.length) place(last, [], leave);
   waiting.delete(proposal.pending);
   proposal.pending = prompt;
-  waiting.set(prompt, retry);
+  waiting.set(prompt, { retry });
 }
 
 export function dropPending(proposal: Proposal) {
@@ -229,7 +238,7 @@ export const cancelLastPending = () => {
 /** A lock can have refused a result. The markers ask again when it goes. */
 onAccessChange(() => {
   for (const { pending } of pendingProposals()) {
-    const retry = waiting.get(pending);
+    const { retry } = waiting.get(pending);
     // The change is not complete yet.
     if (retry) queueMicrotask(retry);
   }
