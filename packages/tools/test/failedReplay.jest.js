@@ -27,6 +27,8 @@ import {
 
 const count = Number(process.env.SEEDS ?? 10);
 const first = Number(process.env.FIRST_SEED ?? 1);
+// These lost a part of a proposal: 12 in Redo, the others in Undo.
+const KNOWN = [12, 27, 55];
 jest.setTimeout(Math.max(30000, count * 1000));
 
 const { getPreview, helpers, modifySegment } = segmentation;
@@ -327,13 +329,23 @@ async function play(seed, { mode, phases, undo, how }) {
   try {
     for (const action of actionsOf(seed, 1 + int(5), KINDS))
       await run[action.kind](action);
-    const members = actionsOf(seed + 0.5, 2 + int(3), KINDS).map(
-      (action) => () => run[action.kind](action)
-    );
+    // Often the segment of an action moves to another layer right after it.
+    const members = actionsOf(seed + 0.5, 2 + int(3), KINDS)
+      .flatMap((action) =>
+        int(2) ? [action, { ...action, kind: 'move' }] : [action]
+      )
+      .map((action) => () => run[action.kind](action));
     members.splice(int(members.length + 1), 0, () => application(how));
     await group(...members);
     const { rows } = scene.state();
     if (!undo) expect(history.undo()).toBe(true);
+    // Undo of Accept opens a proposal without what an application stored since.
+    else if (int(2) && getPreview(scene.viewport)?.accept()) {
+      const [[index, [voxel]] = [0, []]] = Object.entries(scene.state().stored);
+      const other = rows.find((item) => item !== Number(index));
+      if (voxel !== undefined && other) scene.write(other, voxel);
+      expect(history.undo()).toBe(true);
+    }
     // Neither is a step, so both can be there when the press comes. A segment
     // that Redo deletes is left out. Its new voxels end the step, and its
     // request goes with it. Undo takes a request back first.
@@ -371,7 +383,8 @@ it.each(
 )(
   `${count} random groups are the same after a failed %s, with overwriteMode %s and %i phases`,
   async (_name, mode, phases, undo) => {
-    for (let seed = first; seed < first + count; seed++) {
+    const seeds = Array.from({ length: count }, (_, n) => first + n);
+    for (const seed of new Set([...KNOWN, ...seeds])) {
       const seen = await play(seed, { mode, phases, undo });
       for (const how of WAYS) {
         const after = await play(seed, { mode, phases, undo, how });
