@@ -1,9 +1,8 @@
-import MetadataModules from '../../../enums/MetadataModules';
-import * as metaData from '../../../metaData';
+import { getSuvFactors, toPTScaling } from '../../../internal/suvScaling';
 import type {
+  IImage,
   OrientationVectors,
   Point3,
-  PTScaling,
   Scaling,
 } from '../../../types';
 import type { PlanarOrientation } from './PlanarViewportTypes';
@@ -75,44 +74,19 @@ export function clonePlanarOrientation(
 }
 
 /**
- * The scaling of the image of an image id, as the legacy stack viewport kept
- * it: for a PT image with a scaling module, the ratios from SUV body weight
- * to SUV lean body mass and to SUV body surface area. Empty for any other
- * image.
+ * The scaling of an image, as the legacy stack viewport kept it: for a PT image
+ * with a factor to SUV, the ratios from SUV body weight to SUV lean body mass
+ * and to SUV body surface area. Empty for any other image, and for one that its
+ * loader rescaled without the factor.
  */
-export function getPlanarImageScaling(imageId: string | undefined): Scaling {
-  const scaling: Scaling = {};
+export function getPlanarImageScaling(image: IImage): Scaling {
+  const factors = getSuvFactors(image);
 
-  if (!imageId) {
-    return scaling;
+  if (!factors) {
+    return {};
   }
 
-  const modality = metaData.get(
-    MetadataModules.GENERAL_SERIES,
-    imageId
-  )?.modality;
-  const scalingFactor = metaData.get(MetadataModules.SCALING, imageId);
+  const { suvbw: _suvbw, ...ratios } = toPTScaling(factors);
 
-  if (
-    modality !== 'PT' ||
-    !Number.isFinite(scalingFactor?.suvbw) ||
-    scalingFactor.suvbw <= 0
-  ) {
-    return scaling;
-  }
-
-  const { suvbw, suvlbm, suvbsa } = scalingFactor;
-  const ptScaling = {} as PTScaling;
-
-  if (suvlbm) {
-    ptScaling.suvbwToSuvlbm = suvlbm / suvbw;
-  }
-
-  if (suvbsa) {
-    ptScaling.suvbwToSuvbsa = suvbsa / suvbw;
-  }
-
-  scaling.PT = ptScaling;
-
-  return scaling;
+  return { PT: ratios };
 }

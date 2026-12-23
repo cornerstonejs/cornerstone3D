@@ -31,7 +31,11 @@ import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
 import getScalingParameters from '../../utilities/getScalingParameters';
 import { getScalingMode } from '../../utilities/getScalingMode';
-import { getAppliedSuvFactors, toPTScaling } from '../../internal/suvScaling';
+import {
+  getAppliedSuvFactors,
+  getSuvFactors,
+  toPTScaling,
+} from '../../internal/suvScaling';
 import { hasFloatScalingParameters } from '../../utilities/hasFloatScalingParameters';
 import autoLoad from '../../utilities/autoLoad';
 import triggerEvent from '../../utilities/triggerEvent';
@@ -73,6 +77,10 @@ export class BaseStreamingImageVolume
   implements IImagesLoader
 {
   private framesLoaded = 0;
+  /** The frames of a PET whose values are not in SUV, by index in `imageIds`. */
+  private readonly framesNotInSuv = new Set<number>();
+  /** The `scaling` that the loading gave this volume. */
+  private loadedScaling?: ImageVolume['scaling'];
   private framesUpdated = 0;
   /** The quality that arrived for each frame. */
   protected cachedFrames: ImageQualityStatus[] = [];
@@ -479,6 +487,7 @@ export class BaseStreamingImageVolume
 
       this.missingImages.delete(imageId);
       this.checkFrameStorage(imageId, event.detail.image.image);
+      this.checkFrameScaling(imageIdIndex, event.detail.image.image);
       this.markFrameTexturesDirty(this.imageIdIndexToFrameIndex(imageIdIndex));
 
       if (this.cachedFrames[imageIdIndex] !== undefined) {
@@ -592,6 +601,7 @@ export class BaseStreamingImageVolume
 
     // Progressive loaders may deliver before the cache event.
     this.checkFrameStorage(imageId, image);
+    this.checkFrameScaling(imageIdIndex, image);
     this.updateTextureAndTriggerEvents(
       imageIdIndex,
       imageId,
@@ -1000,15 +1010,6 @@ export class BaseStreamingImageVolume
 
       if (scalingFactor) {
         Object.assign(scalingParameters, scalingFactor);
-        // An empty PT scaling object would tell tools to use SUV units even
-        // when the decoder applied only rescale slope and intercept. An image
-        // that was in the cache before keeps the values that it has.
-        const isSuv = cache.getImage(imageId)
-          ? !!getAppliedSuvFactors(imageId)
-          : getScalingMode(scalingParameters) === 'PT_SUV';
-        if (isSuv) {
-          this._addScalingToVolume(scalingParameters);
-        }
       }
     }
 
@@ -1043,6 +1044,18 @@ export class BaseStreamingImageVolume
     // requested scaling params are not integers, we need to disable pre-scaling
     if (!allowFloatRendering && floatAfterScale) {
       this.isPreScaled = false;
+    }
+
+    if (modality === 'PT') {
+      // An image that was in the cache before keeps the values that it has.
+      const isRequestedInSuv =
+        this.isPreScaled && getScalingMode(scalingParameters) === 'PT_SUV';
+      this.noteSuvFactors(
+        imageIdIndex,
+        cache.getImage(imageId)
+          ? getAppliedSuvFactors(imageId)
+          : isRequestedInSuv && scalingParameters
+      );
     }
 
     // No size, so a sub-resolution decode keeps its own size in the cache; the
@@ -1338,13 +1351,46 @@ export class BaseStreamingImageVolume
     };
   }
 
-  private _addScalingToVolume(suvFactor: ScalingParameters) {
-    // Todo: handle case where suvFactors are not the same for all frames
-    if (this.scaling) {
+  /**
+   * Keeps `scaling` true for the whole volume. It says that every value is in
+   * SUV, so one frame that is not takes it back.
+   *
+   * @param factors - the factors to SUV of a frame, none when it is not in SUV
+   */
+  private noteSuvFactors(
+    imageIdIndex: number,
+    factors: Partial<ScalingParameters> | undefined | false
+  ): void {
+    if (factors) {
+      this.framesNotInSuv.delete(imageIdIndex);
+    } else {
+      this.framesNotInSuv.add(imageIdIndex);
+    }
+
+    // An application can set a scaling of its own.
+    if (this.scaling && this.scaling !== this.loadedScaling) {
       return;
     }
 
-    this.scaling = { PT: toPTScaling(suvFactor) };
+    if (this.framesNotInSuv.size) {
+      this.scaling = this.loadedScaling = undefined;
+    } else {
+      this.scaling = this.loadedScaling ??= {
+        PT: toPTScaling(factors as ScalingParameters),
+      };
+    }
+  }
+
+  /**
+   * What a loader delivers counts, not what was asked for: another consumer can
+   * have started to load a PET image before its factor was known.
+   */
+  private checkFrameScaling(imageIdIndex: number, image: IImage): void {
+    const { scaled, scalingParameters } = image?.preScale ?? {};
+
+    if (scaled && scalingParameters?.modality === 'PT') {
+      this.noteSuvFactors(imageIdIndex, getSuvFactors(image));
+    }
   }
 
   /** Called after each delivery. A 4D volume tells when a group is complete. */

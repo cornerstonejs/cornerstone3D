@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import cache from '../src/cache/cache';
 import StreamingImageVolume from '../src/cache/classes/StreamingImageVolume';
-import { createAndCacheLocalImage } from '../src/loaders/imageLoader';
+import {
+  createAndCacheLocalImage,
+  loadAndCacheImage,
+  registerImageLoader,
+} from '../src/loaders/imageLoader';
 import * as volumeLoader from '../src/loaders/volumeLoader';
 import * as metaData from '../src/metaData';
 import calculateSpacingBetweenImageIds from '../src/utilities/calculateSpacingBetweenImageIds';
 import { createSubVolume } from '../src/utilities/createSubVolume';
+import { buildPlanarImageData } from '../src/RenderingEngine/Viewports/Planar/planarImageData';
 import { generateVolumePropsFromImageIds } from '../src/utilities/generateVolumePropsFromImageIds';
+import VoxelManager from '../src/utilities/VoxelManager';
 
 // What a volume says of its source: where its slices lie, and whether its values
 // are SUV. The measurements of tools print a unit from it.
@@ -119,14 +125,16 @@ describe('the scaling of a PET volume', () => {
   const register = (ids, factor = { suvbw: 0.5, suvlbm: 0.25 }) =>
     ids.forEach((id) => factors.set(id, factor));
 
+  const createStream = (ids) =>
+    new StreamingImageVolume(generateVolumePropsFromImageIds(ids, 'pet'), {
+      imageIds: ids,
+      loadStatus: { loaded: false, callbacks: [] },
+    });
   const sources = {
     'over cached images': async (ids) =>
       volumeLoader.createAndCacheVolumeFromImages('pet', ids),
     'that streams images which are in the cache': async (ids) => {
-      const volume = new StreamingImageVolume(
-        generateVolumePropsFromImageIds(ids, 'pet'),
-        { imageIds: ids, loadStatus: { loaded: false, callbacks: [] } }
-      );
+      const volume = createStream(ids);
       ids.forEach((id) => volume.getLoaderImageOptions(id));
       return volume;
     },
@@ -163,17 +171,28 @@ describe('the scaling of a PET volume', () => {
       expect((await sources[name](ids)).scaling.PT.suvbw).toBe(0.5);
     });
 
+    it.each([0, 1, 2])('is no SUV when image %i is not', async (odd) => {
+      const ids = cacheImages((k) => (k === odd ? RESCALED : SUV));
+      register(ids);
+
+      expect((await sources[name](ids)).scaling).toBeUndefined();
+    });
+
+    it('keeps the ratios when the factor changes after the load', async () => {
+      const ids = cacheImages(SUV);
+      // Another patient weight gives other factors, with the ratio 1 to 4.
+      register(ids, { suvbw: 0.8, suvlbm: 0.2 });
+
+      expect((await sources[name](ids)).scaling).toEqual({
+        PT: { suvbw: 0.5, suvbwToSuvlbm: 0.25 },
+      });
+    });
+
     it('is empty for a CT', async () => {
       const ids = cacheImages({ ...RESCALED, modality: 'CT' }, 'CT');
 
       expect((await sources[name](ids)).scaling).toBeUndefined();
     });
-  });
-
-  it('is no SUV when one of the cached images is not', async () => {
-    const ids = cacheImages((k) => (k === 1 ? RESCALED : SUV));
-
-    expect((await sources['over cached images'](ids)).scaling).toBeUndefined();
   });
 
   it('is the one of the source in a sub-volume', async () => {
@@ -187,5 +206,160 @@ describe('the scaling of a PET volume', () => {
 
     expect(part.voxelManager.getAtIJK(0, 0, 0)).toBe(2);
     expect(part.scaling).toEqual(source.scaling);
+  });
+
+  describe('while its images load', () => {
+    const ids = [0, 1, 2].map((k) => `slow:${k}`);
+    let started;
+
+    /** Scales as the metadata said when the load of the image began. */
+    function loadImage(imageId) {
+      const parameters = { ...RESCALED, ...factors.get(imageId) };
+      const load = {};
+      const promise = new Promise((resolve) => {
+        load.finish = () =>
+          resolve({
+            imageId,
+            rows: SIZE,
+            columns: SIZE,
+            sizeInBytes: 4 * SIZE * SIZE,
+            dataType: 'Float32Array',
+            numberOfComponents: 1,
+            minPixelValue: 1,
+            maxPixelValue: 1,
+            preScale: {
+              enabled: true,
+              scaled: true,
+              scalingParameters: parameters,
+            },
+            voxelManager: VoxelManager.createImageVoxelManager({
+              width: SIZE,
+              height: SIZE,
+              numberOfComponents: 1,
+              scalarData: new Float32Array(SIZE * SIZE).fill(1),
+            }),
+          });
+      });
+      started.push(load);
+      return { promise };
+    }
+
+    const planes = (type, id) => {
+      if (!ids.includes(id)) return;
+      if (type === 'imagePixelModule')
+        return {
+          bitsAllocated: 16,
+          bitsStored: 16,
+          highBit: 15,
+          pixelRepresentation: 0,
+          samplesPerPixel: 1,
+          photometricInterpretation: 'MONOCHROME2',
+        };
+      if (type === 'imagePlaneModule')
+        return {
+          frameOfReferenceUID: 'frame',
+          rows: SIZE,
+          columns: SIZE,
+          imageOrientationPatient: AXIAL.slice(0, 6),
+          imagePositionPatient: [0, 0, 3 * ids.indexOf(id)],
+          pixelSpacing: [2, 2],
+          rowPixelSpacing: 2,
+          columnPixelSpacing: 2,
+        };
+    };
+
+    beforeEach(() => {
+      started = [];
+      metaData.addProvider(planes, 20000);
+      registerImageLoader('slow', loadImage);
+      ids.forEach((id) => modalities.set(id, 'PT'));
+    });
+    afterEach(() => metaData.removeProvider(planes));
+
+    async function finish() {
+      started.splice(0).forEach((load) => load.finish());
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+
+    it('is known from the start when every image has a factor', async () => {
+      register(ids);
+      const volume = createStream(ids);
+      volume.load();
+      expect(volume.scaling.PT.suvbw).toBe(0.5);
+      await finish();
+      expect(volume.scaling.PT.suvbw).toBe(0.5);
+    });
+
+    it('is no SUV from the start when an image has no factor', () => {
+      register(ids.slice(0, 2));
+      const volume = createStream(ids);
+      volume.load();
+      expect(volume.scaling).toBeUndefined();
+    });
+
+    it('takes SUV back when a load from before the factor delivers', async () => {
+      // A stack began to load this image before the factor was registered.
+      const stack = loadAndCacheImage(ids[1]);
+      register(ids);
+      const volume = createStream(ids);
+      volume.load();
+      await finish();
+      await stack;
+
+      expect(cache.getImage(ids[1]).preScale.scalingParameters.suvbw).toBe(
+        undefined
+      );
+      expect(volume.scaling).toBeUndefined();
+    });
+
+    it('is SUV again once the image was loaded with the factor', async () => {
+      const stack = loadAndCacheImage(ids[1]);
+      await finish();
+      await stack;
+      register(ids);
+      const volume = createStream(ids);
+      ids.forEach((id) => volume.getLoaderImageOptions(id));
+      expect(volume.scaling).toBeUndefined();
+
+      cache.removeImageLoadObject(ids[1], { force: true });
+      volume.getLoaderImageOptions(ids[1]);
+      expect(volume.scaling.PT.suvbw).toBe(0.5);
+    });
+
+    it('leaves the scaling that an application set', () => {
+      const volume = createStream(ids);
+      const own = { PT: { suvbw: 1 } };
+      volume.scaling = own;
+      ids.forEach((id) => volume.getLoaderImageOptions(id));
+
+      expect(volume.scaling).toBe(own);
+    });
+  });
+});
+
+describe('the scaling in the image data of a stack pane', () => {
+  const MODULE = { suvbw: 0.5, suvlbm: 0.25 };
+  const RATIOS = { PT: { suvbwToSuvlbm: 0.5 } };
+
+  it.each([
+    ['is in SUV', { scaled: true, scalingParameters: { suvbw: 0.5 } }, RATIOS],
+    ['was rescaled only', { scaled: true, scalingParameters: {} }, {}],
+    // The loader does not say what it did, so the factors of the file count.
+    ['states nothing', undefined, RATIOS],
+  ])('gives the ratios of an image that %s', (_name, preScale, expected) => {
+    const image = createAndCacheLocalImage('stack:0', {
+      dimensions: [SIZE, SIZE],
+      spacing: [2, 2],
+      frameOfReferenceUID: 'frame',
+      scalarData: new Float32Array(SIZE * SIZE),
+    });
+    modalities.set('stack:0', 'PT');
+    factors.set('stack:0', MODULE);
+    image.preScale = preScale;
+
+    const imageData = buildPlanarImageData(image, 'frame');
+
+    expect(imageData.scaling).toEqual(expected);
+    expect(imageData.preScale).toBe(preScale);
   });
 });

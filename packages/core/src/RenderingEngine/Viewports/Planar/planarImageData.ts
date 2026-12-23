@@ -12,7 +12,7 @@ import { getPlanarImageScaling } from './planarOrientationAndScaling';
  * `getImageData`, for the GPU and the CPU image paths.
  *
  * `scaling` is the scaling of the image, or for a PT image without one the
- * PT scaling of its scaling module, as a volume of the same series gives it.
+ * ratios of its factors to SUV. `preScale` says what the loader did.
  */
 export function buildPlanarImageData(
   image: IImage,
@@ -88,7 +88,7 @@ export function buildPlanarImageData(
     scalarData,
     scaling:
       image.scaling ??
-      (modality === 'PT' ? getPlanarImageScaling(image.imageId) : undefined),
+      (modality === 'PT' ? getPlanarImageScaling(image) : undefined),
     // Not the spacing of the image object: the loaders fill in 1 x 1 there.
     hasPixelSpacing: !!getCalibratedPixelSize(
       image.imageId,

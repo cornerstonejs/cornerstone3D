@@ -887,11 +887,16 @@ describe('One rule for the window of a planar viewport (#96)', () => {
         { modality: 'PT', isPreScaled: false }
       );
       series.get(name).scaling = { suvbw: 0.02 };
-      // This image is in the cache, and a factor does not change its pixels.
-      volume.getLoaderImageOptions(imageIds[1]);
+      // These images are in the cache, and a factor does not change their pixels.
+      // The volume is in SUV when all that it asked for are loaded again.
+      const [first, second] = imageIds;
+      volume.getLoaderImageOptions(second);
       expect(volume.scaling).toBeUndefined();
-      cache.removeImageLoadObject(imageIds[1], { force: true });
-      volume.getLoaderImageOptions(imageIds[1]);
+      cache.removeImageLoadObject(second, { force: true });
+      volume.getLoaderImageOptions(second);
+      expect(volume.scaling).toBeUndefined();
+      cache.removeImageLoadObject(first, { force: true });
+      volume.getLoaderImageOptions(first);
       expect(volume.scaling.PT.suvbw).toBe(0.02);
     });
 
