@@ -1,16 +1,18 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities, cache } from '@cornerstonejs/core';
 import { getVoxelOverlap } from '../segmentation/utilities';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.dynamicVolume.getDataInTime'
-);
+import {
+  getRequestedDimensionGroups,
+  requireDimensionGroupData,
+} from './dimensionGroupData';
 
 /**
  * Gets the scalar data for a series of dimension groups for either a single
  * coordinate or a segmentation mask, it will return the an array of scalar
  * data for a single coordinate or an array of arrays for a segmentation.
+ *
+ * Every group must hold the slices that are read, that of the coordinate or those
+ * under the mask. A slice that is still loading, or that failed, has no values.
  *
  * @param dynamicVolume - 4D volume to compute dimension group data from
  * @param options - dimensionGroupNumbers: which dimension groups to use (1-based), if left
@@ -19,6 +21,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * maskVolumeId: segmentationId to get dimension group data of
  * worldCoordinate: world coordinate to get dimension group data of
  * @returns
+ * @throws {Error} If one of the groups does not hold a slice that is read, or does not exist
  */
 function getDataInTime(
   dynamicVolume: Types.IDynamicImageVolume,
@@ -33,16 +36,7 @@ function getDataInTime(
   let dataInTime;
 
   // if dimensionGroupNumbers is not provided, all dimension groups are selected (1-based)
-  const dimensionGroups =
-    options.dimensionGroupNumbers ||
-    options.frameNumbers ||
-    Array.from({ length: dynamicVolume.numDimensionGroups }, (_, i) => i + 1);
-
-  if (options.frameNumbers) {
-    cs3dLogger.warn(
-      'Warning: frameNumbers parameter is deprecated. Please use dimensionGroupNumbers instead.'
-    );
-  }
+  const dimensionGroups = getRequestedDimensionGroups(dynamicVolume, options);
 
   // You only need to provide either maskVolumeId OR worldCoordinate.
   // Throws error if neither maskVolumeId or worldCoordinate is given,
@@ -98,6 +92,8 @@ function _getDimensionGroupDataCoordinate(dimensionGroups, coordinate, volume) {
     throw new Error('outside bounds');
   }
 
+  requireDimensionGroupData(volume, dimensionGroups, [index[2]]);
+
   // calculate offset for index
   const yMultiple = dimensions[0];
   const zMultiple = dimensions[0] * dimensions[1];
@@ -152,6 +148,14 @@ function _getDimensionGroupDataMask(
   // if the segmentation mask is the same size as the dynamic volume (one dimension group)
   // means we can just return the scalar data for the non-zero voxels
   if (isSameVolume) {
+    const [columns, rows] = segmentationVolume.dimensions;
+
+    requireDimensionGroupData(
+      dynamicVolume,
+      dimensionGroups,
+      new Set(nonZeroVoxelIndices.map((i) => Math.floor(i / (columns * rows))))
+    );
+
     for (let i = 0; i < nonZeroVoxelIndices.length; i++) {
       const valuesInTime = [];
       const index = nonZeroVoxelIndices[i];
@@ -174,6 +178,7 @@ function _getDimensionGroupDataMask(
   // then we need to consider each voxel in the segmentation mask and check if it
   // overlaps with the other volume, and if so we need to average the values of the
   // overlapping voxels.
+  const checkedSlices = new Set<number>();
   const callback = ({
     pointLPS: segPointLPS,
     value: segValue,
@@ -193,6 +198,15 @@ function _getDimensionGroupDataMask(
       dynamicVolume.spacing,
       segPointLPS
     );
+
+    const [, , [firstSlice, lastSlice]] = overlapIJKMinMax;
+
+    for (let k = firstSlice; k <= lastSlice; k++) {
+      if (!checkedSlices.has(k)) {
+        requireDimensionGroupData(dynamicVolume, dimensionGroups, [k]);
+        checkedSlices.add(k);
+      }
+    }
 
     // count represents the number of voxels of the dynamic volume that represents
     // one voxel of the segmentation mask
