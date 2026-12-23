@@ -15,23 +15,20 @@ differ because they are right now.
 Measure a known study again before you compare it with saved values. A
 difference in this table is expected.
 
-| Value                                                | Why it differs                                                                      |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Lengths and areas in `px` where a reformat said `mm` | The file states no pixel size. See [Units](./7-measurements.md#units-you-can-trust) |
-| Volume of a segment in a series with gaps            | Each slice has its [own depth](./7-measurements.md#the-volume-of-a-segment)         |
-| Volume in `voxels`                                   | The depth or the pixel size is unknown                                              |
-| SUV peak near the edge of the scan                   | Places outside the image no longer count as 0                                       |
-| Start and end threshold ROIs, coronal and sagittal   | They now go through the slices, not through one line of pixels                      |
-| Longest diameter of a segment                        | [Outlines](./13-contours-and-geometry.md#contours-from-a-mask) go around the voxels |
-| Masks made from contours on a tilted series          | [One layer](./13-contours-and-geometry.md#masks-from-contours), not a slab          |
-| Areas with cutouts                                   | A hole is subtracted                                                                |
-| NIfTI values                                         | The [scale](./12-loading-and-memory.md#nifti-files) of the file is applied          |
+| Value                                                                 | Why it differs                                                                                                                                                                                      |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lengths and areas in `px` where a reformat said `mm`                  | The file states no pixel size. See [Units](./7-measurements.md#units-you-can-trust)                                                                                                                 |
+| Volume of a segment in a series with gaps                             | Each slice has its [own depth](./7-measurements.md#the-volume-of-a-segment)                                                                                                                         |
+| Volume in `voxels`                                                    | The depth or the pixel size is unknown                                                                                                                                                              |
+| SUV peak near the edge of the scan                                    | Places outside the image no longer count as 0                                                                                                                                                       |
+| SUV peak with missing or uneven slices, or with a mask on some slices | The sphere lies [around the hottest voxel](./7-measurements.md#the-suv-peak), not at the best of ten places. The value is the same or lower. A complete series keeps the rule of 5.x, loaded or not |
+| Start and end threshold ROIs, coronal and sagittal                    | They now go through the slices, not through one line of pixels                                                                                                                                      |
+| Longest diameter of a segment                                         | [Outlines](./13-contours-and-geometry.md#contours-from-a-mask) go around the voxels                                                                                                                 |
+| Masks made from contours on a tilted series                           | [One layer](./13-contours-and-geometry.md#masks-from-contours), not a slab                                                                                                                          |
+| Areas with cutouts                                                    | A hole is subtracted                                                                                                                                                                                |
+| NIfTI values                                                          | The [scale](./12-loading-and-memory.md#nifti-files) of the file is applied                                                                                                                          |
 
 Values of a report that you load stay as they were written.
-
-The SUV peak of a lesion inside a regular series is found as in 5.x. In a
-series with missing or uneven slices the sphere sits around the
-[hottest voxel](./7-measurements.md#units-you-can-trust).
 
 ## Code to remove
 

@@ -104,14 +104,39 @@ Bq/mL.
 
 - If only some slices under a segment have a factor, the unit of the mean is
   `unknown`, and there is no peak and no glycolysis.
-- The SUV peak is the mean value in a sphere of 1 cm³. In a regular series it is
-  the highest one around the ten hottest voxels, as in 5.x. If slices are
-  missing or uneven, or the mask has images for only some slices, it is the
-  sphere around the hottest voxel, over the slices that exist. Places outside
-  the image do not count, so a peak at the edge of the scan can be higher than
-  in 5.x. If a slice for the sphere does not load, only the peak is missing.
 - `computeMetabolicStats` gives `tmtv` always and `tlg` only for SUV. Check
   `tlg` before you show it.
+
+### The SUV peak
+
+The SUV peak is the mean value in a sphere of 1 cm³, taken from the source slices
+at their real positions. Where the sphere lies depends on the data:
+
+| The data                                                                                               | The sphere lies                                                           |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| **Complete:** evenly spaced slices, and a mask image for each of them                                  | Around each of the ten hottest voxels. The highest mean counts, as in 5.x |
+| **Incomplete:** a slice is missing, the spacing is uneven, or the mask has images for only some slices | Around the hottest voxel, over the slices that exist                      |
+
+The second rule gives the same value as the first, or a lower one. So the peak of
+one lesion can change although nobody touched the lesion:
+
+- when the mask gets images for the slices that had none;
+- when one slice of the series is missing, also far away from the lesion.
+
+**What counts is which slices exist, not what is loaded.** A complete series keeps
+the first rule while its volume is not in the cache, also for one dimension
+group of a 4D series. Opening an MPR or clearing the cache does not change the
+peak. Cornerstone only has to know the series, from its display set or a
+viewport. If your code measures without a viewer, register the display set
+first. Otherwise a mask on some slices passes for a complete one.
+
+To compare lesions by one rule, give the mask an image for every slice of the
+series. An empty mask image counts. If a source slice itself is missing, compare
+such a peak only with others from the same kind of data.
+
+Two more things can differ from 5.x. Places outside the image do not count, so a
+peak at the edge of the scan can be higher. And if a slice that the sphere needs
+does not load, only the peak is missing from the result.
 
 ### Calibrated images
 
@@ -138,7 +163,7 @@ too large there. Check such a series before you report a volume.
 :::
 
 A mask on a few slices, a mask on every slice, and a mask of a volume now
-give the same volume. Numbers that you saved with 5.x can differ for series
+give the same volume. (Their [SUV peak](#the-suv-peak) can differ.) Numbers that you saved with 5.x can differ for series
 with gaps, tilted series and coronal or sagittal scans.
 
 ## Values from a report
