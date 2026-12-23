@@ -193,6 +193,8 @@ class VolumeCroppingControlTool extends AnnotationTool {
    * resets fires CAMERA_RESET, which must not start another reset.
    */
   private _isResettingViews = false;
+  /** A line was moved and no `VolumeCroppingTool` has taken the new planes. */
+  movedAlone = false;
   constructor(
     toolProps: PublicToolProps = {},
     defaultToolProps: ToolProps = {
@@ -357,6 +359,11 @@ class VolumeCroppingControlTool extends AnnotationTool {
 
   onSetToolActive() {
     const viewportsInfo = this._getViewportsInfo();
+
+    eventTarget.addEventListener(
+      Events.VOLUMECROPPING_TOOL_CHANGED,
+      this._onSphereMoved
+    );
 
     let anyAnnotationExists = false;
     for (const vpInfo of viewportsInfo) {
@@ -543,6 +550,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
     }
 
     this.clippingPlanes = copyClippingPlanes(originalClippingPlanes);
+    this.movedAlone = false;
     // A disabled control tool does not track the camera, so it must not split.
     disjointSegmentation &&= this.mode !== ToolModes.Disabled;
 
@@ -1106,6 +1114,8 @@ class VolumeCroppingControlTool extends AnnotationTool {
       return;
     }
 
+    this.movedAlone = false;
+
     const viewportsInfo = this._getViewportsInfo();
     if (viewportsInfo && viewportsInfo.length > 0) {
       const { viewportId, renderingEngineId } = viewportsInfo[0];
@@ -1304,6 +1314,8 @@ class VolumeCroppingControlTool extends AnnotationTool {
 
       triggerAnnotationRender(viewportsInfo);
 
+      // The answer of an active VolumeCroppingTool resets this at once.
+      this.movedAlone = true;
       triggerEvent(eventTarget, Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED, {
         toolGroupId: this.toolGroupId,
         clippingPlanes: this.clippingPlanes,

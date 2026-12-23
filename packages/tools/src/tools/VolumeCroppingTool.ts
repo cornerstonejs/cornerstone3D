@@ -20,7 +20,9 @@ import {
   eventTarget,
 } from '@cornerstonejs/core';
 
+import { state } from '../store/state';
 import { getToolGroup } from '../store/ToolGroupManager';
+import VolumeCroppingControlTool from './VolumeCroppingControlTool';
 import getViewportICamera from '../utilities/getViewportICamera';
 import setViewportCamera, {
   resetViewportCamera,
@@ -345,6 +347,8 @@ class VolumeCroppingTool extends BaseTool {
       this._initialize3DViewports(viewportsInfo);
     } else {
       this._setHandlesInScene(true);
+      this._listenToControlTool();
+      this._takeMoveOfLines();
     }
 
     // Explicitly disable clipping planes and handles after initialization
@@ -1526,12 +1530,36 @@ class VolumeCroppingTool extends BaseTool {
     mapper.addClippingPlane(planeZMin);
     mapper.addClippingPlane(planeZMax);
 
+    this._listenToControlTool();
+    viewport.render();
+  };
+
+  /** The event target takes a listener once, however often it is added. */
+  _listenToControlTool() {
     eventTarget.addEventListener(
       Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED,
       this._onControlToolChange
     );
-    viewport.render();
-  };
+  }
+
+  /** Takes over a crop line that was moved while this tool was off. */
+  _takeMoveOfLines() {
+    const lines = state.toolGroups
+      .flatMap((toolGroup) => Object.values(toolGroup.getToolInstances()))
+      .find(
+        (tool): tool is VolumeCroppingControlTool =>
+          tool instanceof VolumeCroppingControlTool &&
+          tool.movedAlone &&
+          tool.seriesInstanceUID === this.seriesInstanceUID
+      );
+
+    if (lines && this._getViewport()) {
+      const { seriesInstanceUID, clippingPlanes } = lines;
+      this._onControlToolChange({
+        detail: { seriesInstanceUID, clippingPlanes },
+      });
+    }
+  }
 
   // Helper method to get viewport and world coordinates
   _getViewportAndWorldCoords = (evt) => {
