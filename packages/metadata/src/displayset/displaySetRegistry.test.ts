@@ -290,6 +290,102 @@ describe('displaySetRegistry', () => {
     });
   });
 
+  describe('display sets that share image ids', () => {
+    const at = (imageId: string) => getCacheData(DISPLAY_SET, imageId);
+    const images = (count: number) =>
+      Array.from({ length: count }, (_, i) => `image:${i}`);
+
+    it('gives an image id back to the display set that stays, whichever leaves', () => {
+      const whole = createDisplaySet('whole');
+      const part = createDisplaySet('part');
+
+      registerDisplaySetMetadata(images(6), whole);
+      registerDisplaySetMetadata(images(3), part);
+      expect(images(6).map(at)).toEqual([
+        ...Array(3).fill(part),
+        ...Array(3).fill(whole),
+      ]);
+
+      displaySetRegistry.remove('part');
+      expect(images(6).map(at)).toEqual(Array(6).fill(whole));
+
+      registerDisplaySetMetadata(images(3), part);
+      displaySetRegistry.remove('whole');
+      expect(images(6).map(at)).toEqual([
+        ...Array(3).fill(part),
+        ...Array(3).fill(undefined),
+      ]);
+    });
+
+    it('goes back from the newest display set to the one before it, and to none after the last', () => {
+      const sets = ['a', 'b', 'c'].map((id) => createDisplaySet(id));
+
+      for (const displaySet of sets) {
+        registerDisplaySetMetadata(['image:0'], displaySet);
+      }
+
+      expect(at('image:0')).toBe(sets[2]);
+      displaySetRegistry.remove('b');
+      expect(at('image:0')).toBe(sets[2]);
+      displaySetRegistry.remove('c');
+      expect(at('image:0')).toBe(sets[0]);
+      displaySetRegistry.remove('a');
+      expect(at('image:0')).toBeUndefined();
+    });
+
+    it('gives an image id back when a display set is registered again without it', () => {
+      const whole = createDisplaySet('whole');
+      const part = createDisplaySet('part');
+
+      registerDisplaySetMetadata(images(3), whole);
+      registerDisplaySetMetadata(images(3), part);
+      registerDisplaySetMetadata(images(1), part);
+      expect(images(3).map(at)).toEqual([part, whole, whole]);
+
+      displaySetRegistry.add('part', { imageIds: ['image:0'] });
+      expect(images(3).map(at)).toEqual([whole, whole, whole]);
+    });
+
+    it('gives an image id back that was a display set id', () => {
+      const earlier = createDisplaySet('earlier');
+      const later = createDisplaySet('later');
+      const own = { imageId: 'image:0' };
+
+      registerDisplaySetMetadata(['image:0'], earlier);
+      displaySetRegistry.add('image:0', own);
+      registerDisplaySetMetadata(['image:0'], later);
+      expect(at('image:0')).toBe(own);
+
+      displaySetRegistry.remove('later');
+      expect(at('image:0')).toBe(own);
+
+      displaySetRegistry.remove('image:0');
+      expect(at('image:0')).toBe(earlier);
+      expect(displaySetRegistry.has('image:0')).toBe(false);
+
+      displaySetRegistry.remove('earlier');
+      expect(at('image:0')).toBeUndefined();
+    });
+
+    it('gives no image id to a display set that was never stored under it', () => {
+      displaySetRegistry.add('added', { imageIds: ['image:0'] });
+      registerDisplaySetMetadata(['image:0'], createDisplaySet('ds'));
+      displaySetRegistry.remove('ds');
+
+      expect(at('image:0')).toBeUndefined();
+      expect(displaySetRegistry.findIds('image:0')).toEqual(['added']);
+    });
+
+    it('clear() leaves no image id behind', () => {
+      registerDisplaySetMetadata(images(3), createDisplaySet('a'));
+      registerDisplaySetMetadata(images(3), createDisplaySet('b'));
+      displaySetRegistry.add('image:0', { imageId: 'image:0' });
+      displaySetRegistry.clear();
+
+      expect(images(3).map(at)).toEqual(Array(3).fill(undefined));
+    });
+  });
+
   describe('registering again under the same id', () => {
     it('replaces the image ids of the earlier registration', () => {
       const first = createDisplaySet('ds');

@@ -21,9 +21,29 @@ function readRegistered(
 }
 
 /**
- * Clears the alias keys of `displaySetId` that still hold `displaySet`,
- * except the keys in `keep`. A key that another display set wrote since then
- * is left as it is.
+ * Points an image id at the newest display set that was registered with it, or
+ * at none. `leavingId` is a display set that gives the image id up.
+ */
+function resolveAlias(aliasId: string, leavingId?: string): void {
+  const nextId = findIds(aliasId)
+    .filter(
+      (id) => id !== leavingId && registrations.get(id)?.aliases.has(aliasId)
+    )
+    .pop();
+  const next = nextId && readRegistered(nextId);
+
+  if (next) {
+    setCacheData(DISPLAY_SET, aliasId, next);
+  } else {
+    clearTypedCacheData(DISPLAY_SET, aliasId);
+  }
+}
+
+/**
+ * Takes `displaySet` out of the alias keys of `displaySetId` that still hold
+ * it, except the keys in `keep`. Such a key goes back to another display set
+ * with the same image id. A key that another display set wrote since then is
+ * left as it is, and so is a key that is a display set id.
  */
 function clearAliases(
   displaySetId: string,
@@ -33,10 +53,11 @@ function clearAliases(
   for (const aliasId of registrations.get(displaySetId)?.aliases ?? []) {
     if (
       !keep.has(aliasId) &&
+      !registrations.has(aliasId) &&
       displaySet !== undefined &&
       getCacheData(DISPLAY_SET, aliasId) === displaySet
     ) {
-      clearTypedCacheData(DISPLAY_SET, aliasId);
+      resolveAlias(aliasId, displaySetId);
     }
   }
 }
@@ -44,9 +65,10 @@ function clearAliases(
 /**
  * Stores `displaySet` itself (no copy) in `MetadataModules.DISPLAY_SET` under
  * `displaySetId`, replacing what was registered under it, and under each id
- * of `aliasIds` that is not a display set id. Without `aliasIds`, a display
- * set registered again as the same object keeps its aliases, and a new
- * object drops the aliases of the old one.
+ * of `aliasIds` that is not a display set id. An alias that is one is written
+ * when that display set is removed. Without `aliasIds`, a display set
+ * registered again as the same object keeps its aliases, and a new object
+ * drops the aliases of the old one.
  */
 export function writeDisplaySet(
   displaySetId: string,
@@ -61,17 +83,9 @@ export function writeDisplaySet(
   let aliases: Set<string>;
 
   if (aliasIds) {
-    aliases = new Set();
-
-    for (const aliasId of aliasIds) {
-      if (
-        aliasId &&
-        aliasId !== displaySetId &&
-        readRegistered(aliasId) === undefined
-      ) {
-        aliases.add(aliasId);
-      }
-    }
+    aliases = new Set(
+      [...aliasIds].filter((aliasId) => aliasId && aliasId !== displaySetId)
+    );
   } else {
     aliases =
       previous === displaySet
@@ -84,7 +98,10 @@ export function writeDisplaySet(
   indexSources(displaySetId, displaySet as DisplaySetDescriptor, aliases);
 
   for (const aliasId of aliases) {
-    if (getCacheData(DISPLAY_SET, aliasId) !== displaySet) {
+    if (
+      readRegistered(aliasId) === undefined &&
+      getCacheData(DISPLAY_SET, aliasId) !== displaySet
+    ) {
       setCacheData(DISPLAY_SET, aliasId, displaySet);
     }
   }
@@ -148,7 +165,9 @@ export const displaySetRegistry = {
 
   /**
    * Removes the descriptor of the id and the image id aliases that it
-   * wrote. An id that is not a display set id removes nothing.
+   * wrote. An image id that another registered display set was stored under
+   * too gives that one again. An id that is not a display set id removes
+   * nothing.
    */
   remove(displaySetId: string): void {
     const displaySet = readRegistered(displaySetId);
@@ -159,6 +178,8 @@ export const displaySetRegistry = {
 
     clearAliases(displaySetId, displaySet);
     clearTypedCacheData(DISPLAY_SET, displaySetId);
+    // The id can be an image id of another display set.
+    resolveAlias(displaySetId);
   },
 
   /**
