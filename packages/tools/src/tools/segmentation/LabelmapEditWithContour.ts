@@ -67,11 +67,6 @@ class LabelMapEditWithContourTool extends PlanarFreehandROITool {
       .filterInteractableAnnotationsForElement(element, annotations)
       ?.filter((item) => matchesStroke(item, viewport));
   }
-
-  protected createMemo(): boolean {
-    // The owning stroke tracks cancellation. Only the final fill enters history.
-    return true;
-  }
 }
 
 export default LabelMapEditWithContourTool;

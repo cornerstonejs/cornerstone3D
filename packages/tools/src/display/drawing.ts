@@ -13,6 +13,7 @@ import {
   onDetach,
   type Entry,
 } from '../stateManagement/records';
+import { getAnnotation } from '../stateManagement/annotation/annotationIndex';
 import { canContinueEdit, editing, modeFor } from './settings';
 
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
@@ -30,7 +31,10 @@ type Tool = {
  * carries its own redo so livewire can retain the exact path, not a guess
  * made later from the position of the cursor. */
 type Drawing = {
-  entry: Entry;
+  /** What access rules and a removal reach. Tool state has no entry. */
+  entry?: Entry;
+  /** The unfinished annotation. A scissors outline has none. */
+  record?: Annotation;
   viewport: Types.IViewport;
   tool: Tool;
   removeNode?: () => () => void;
@@ -41,16 +45,12 @@ type Drawing = {
 let drawing: Drawing | undefined;
 
 export function cancelSegmentDrawing(segment: Entry) {
-  if (drawing?.entry === segment || drawing?.entry.parent === segment)
-    cancelDrawing();
+  const entry = drawing?.entry;
+  if (entry && (entry === segment || entry.parent === segment)) cancelDrawing();
 }
 
 export function isDrawing(record: Annotation) {
-  return (
-    !!record &&
-    !!drawing?.entry.target.annotationUID &&
-    drawing.entry.data() === record
-  );
+  return !!record && drawing?.record === record;
 }
 
 export function beginDrawing(
@@ -59,10 +59,13 @@ export function beginDrawing(
   record: Annotation,
   removeNode?: Drawing['removeNode']
 ) {
-  const entry = annotationEntry(record.annotationUID);
   const viewport = getEnabledElement(element)?.viewport;
-  if (!viewport || entry?.data() !== record) return;
-  trackDrawing(tool, viewport, entry, removeNode);
+  if (!viewport || getAnnotation(record.annotationUID) !== record) return;
+  trackDrawing(tool, viewport, {
+    entry: annotationEntry(record.annotationUID),
+    record,
+    removeNode,
+  });
 }
 
 /** A scissors outline targets an existing or as yet unpainted segment.
@@ -72,7 +75,7 @@ export function beginSegmentDrawing(
   viewport: Types.IViewport,
   entry: Entry
 ) {
-  trackDrawing(tool, viewport, entry);
+  trackDrawing(tool, viewport, { entry });
   return () => {
     if (drawing?.tool === tool) finishDrawing();
   };
@@ -81,8 +84,7 @@ export function beginSegmentDrawing(
 function trackDrawing(
   tool: Tool,
   viewport: Types.IViewport,
-  entry: Entry,
-  removeNode?: Drawing['removeNode']
+  subject: Pick<Drawing, 'entry' | 'record' | 'removeNode'>
 ) {
   if (drawing) cancelDrawing();
   const { element } = viewport;
@@ -105,17 +107,23 @@ function trackDrawing(
     )
       cancelDrawing();
   };
+  // `onDetach` reports only what has an entry.
+  const removed = (event: CustomEvent) => {
+    if (event.detail.annotation === subject.record) cancelDrawing();
+  };
   for (const name of events) element.addEventListener(name, moved);
   eventTarget.addEventListener(Events.TOOL_MODE_CHANGED, switched);
+  if (!subject.entry)
+    eventTarget.addEventListener(Events.ANNOTATION_REMOVED, removed);
   drawing = {
-    entry,
+    ...subject,
     viewport,
     tool,
-    removeNode,
     redo: [],
     dispose() {
       for (const name of events) element.removeEventListener(name, moved);
       eventTarget.removeEventListener(Events.TOOL_MODE_CHANGED, switched);
+      eventTarget.removeEventListener(Events.ANNOTATION_REMOVED, removed);
     },
   };
   history.notify();
@@ -137,19 +145,20 @@ export function cancelDrawing(
   keepAnnotation = false
 ) {
   if (!drawing) return;
-  const { entry, tool, viewport: owner } = drawing;
+  const { entry, record, tool, viewport: owner } = drawing;
   if (viewport && viewport !== owner) return;
   if (collectionId !== undefined) {
-    if (entry.collectionId !== collectionId) return;
+    if (entry?.collectionId !== collectionId) return;
   } else if (
     viewport &&
+    entry &&
     (!editing(viewport) || modeFor(viewport, entry.collectionId) !== 'edit')
   ) {
     return;
   }
   finishDrawing();
   tool.cancel(owner.element, { keepAnnotation });
-  return entry.target.annotationUID ?? entry.target.segmentationId;
+  return record?.annotationUID ?? entry.target.segmentationId;
 }
 
 export function leaveDrawing(viewport: Types.IViewport) {
@@ -157,12 +166,12 @@ export function leaveDrawing(viewport: Types.IViewport) {
 }
 
 onAccessChange(() => {
-  if (drawing && !canContinueEdit(drawing.viewport, drawing.entry))
+  if (drawing?.entry && !canContinueEdit(drawing.viewport, drawing.entry))
     cancelDrawing();
 });
 
 onDetach((entry) => {
-  if (entry === drawing?.entry) cancelDrawing();
+  if (drawing && entry === drawing.entry) cancelDrawing();
 });
 
 export function clearNodeRedo() {
@@ -179,12 +188,9 @@ export function canMoveNode(undo: boolean) {
 /** Undefined means the normal history list has the next turn. */
 export function moveNode(undo: boolean, viewport?: Types.IViewport) {
   if (!drawing || (viewport && viewport !== drawing.viewport)) return;
-  const { entry, removeNode, redo } = drawing;
+  const { record, removeNode, redo } = drawing;
   if (undo) {
-    if (
-      !removeNode ||
-      (entry.data() as Annotation).data.handles.points.length <= 1
-    ) {
+    if (!removeNode || record.data.handles.points.length <= 1) {
       cancelDrawing();
       return true;
     }

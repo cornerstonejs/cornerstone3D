@@ -70,12 +70,17 @@ const log = csUtils.logger.toolsLog.getLogger('tools.base.AnnotationTool');
  * abstract methods.
  */
 abstract class AnnotationTool extends AnnotationDisplayTool {
+  /** Markers and guides are no findings. No access rule applies to them, and
+   * they add no step to the history. */
+  private get drawsToolState() {
+    return (
+      (this.constructor as typeof AnnotationTool).annotationKind === 'toolState'
+    );
+  }
+
   /** Check before the tool sets state or takes ownership of pointer events. */
   public canStartAnnotation(element: HTMLDivElement): boolean {
-    if (
-      (this.constructor as typeof AnnotationTool).annotationKind === 'toolState'
-    )
-      return true;
+    if (this.drawsToolState) return true;
     const viewport = getEnabledElement(element)?.viewport;
     if (!viewport) return false;
     const result = check(viewport, 'create');
@@ -232,8 +237,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     if (annotation.data.handles)
       annotation.data.handles.activeHandleIndex = null;
     if (newAnnotation && keepAnnotation) {
-      this.createMemo(element, annotation, { newAnnotation: true });
-      if (!this.memo) {
+      if (!this.createMemo(element, annotation, { newAnnotation: true })) {
         this.discardAnnotation(annotation);
       } else if (this.finishAnnotation(element, annotation, true)) {
         this.doneEditMemo();
@@ -813,14 +817,15 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   }
 
   /**
-   * Creates a memo on the given annotation.
+   * Creates a memo on the given annotation. Returns whether the gesture may
+   * go on, which needs no memo for tool state.
    */
   protected createMemo(
     element: HTMLDivElement,
     annotation: Annotation,
     options?: { newAnnotation?: boolean; interrupt?: () => void }
   ) {
-    if (this.memo) return true;
+    if (this.memo || this.drawsToolState) return true;
     const interrupt = () => {
       this.memo = null;
       if (options?.interrupt) options.interrupt();

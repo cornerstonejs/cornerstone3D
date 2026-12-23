@@ -20,6 +20,8 @@ jest.mock('@cornerstonejs/core', () => {
   };
 
   return {
+    Enums: jest.requireActual('../../core/src/enums'),
+    eventTarget: new EventTarget(),
     utilities: {
       HistoryMemo: { DefaultHistoryMemo: { notify: jest.fn() } },
       logger: {
