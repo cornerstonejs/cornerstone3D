@@ -367,6 +367,56 @@ describe('createPlanarImageSliceBasis (stack image basis)', () => {
     expect(basis.sliceHeightWorld).toBeCloseTo(1, 5);
   });
 
+  it.each([
+    ['says 1 x 1', { columnPixelSpacing: 1, rowPixelSpacing: 1 }],
+    [
+      'says nothing',
+      { columnPixelSpacing: undefined, rowPixelSpacing: undefined },
+    ],
+  ])(
+    'fits with the spacing of the metadata when the image object %s',
+    (_name, spacing) => {
+      imagePlaneModuleOverrides = {
+        columnPixelSpacing: 0.5,
+        rowPixelSpacing: 2,
+      };
+
+      const basis = createPlanarImageSliceBasis({
+        image: createImage({ columns: 40, rows: 8, ...spacing }),
+        canvasWidth: 200,
+        canvasHeight: 100,
+      });
+
+      expect(basis.sliceWidthWorld).toBeCloseTo(20, 6);
+      expect(basis.sliceHeightWorld).toBeCloseTo(16, 6);
+      // max(16, 20 / 2) / 2
+      expect(basis.fitParallelScale).toBeCloseTo(8, 6);
+      expectPoint3Close(basis.sliceCenterWorld, [9.75, 7, 0]);
+    }
+  );
+
+  it('fits as it draws when only the image object has a spacing', () => {
+    imagePlaneModuleOverrides = {
+      columnPixelSpacing: undefined,
+      rowPixelSpacing: undefined,
+    };
+
+    const basis = createPlanarImageSliceBasis({
+      image: createImage({
+        columns: 10,
+        rows: 10,
+        columnPixelSpacing: 0.5,
+        rowPixelSpacing: 0.5,
+      }),
+      canvasWidth: 100,
+      canvasHeight: 100,
+    });
+
+    // An image without a spacing in its metadata is drawn with 1 x 1.
+    expect(basis.fitParallelScale).toBeCloseTo(5, 6);
+    expectPoint3Close(basis.sliceCenterWorld, [4.5, 4.5, 0]);
+  });
+
   it('produces an identical basis for the CPU and VTK stack image paths', () => {
     imagePlaneModuleOverrides = {
       rowCosines: [1, 0, 0],

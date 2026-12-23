@@ -195,7 +195,10 @@ function buildPlanarImageSliceBasis(args: {
     rowOffset,
     rowsForFit,
   } = args;
-  const { direction, origin } = getImageDataMetadata(image);
+  // The spacing that the image is drawn with. The one of the image object can
+  // be missing or another: a loader may not know the metadata.
+  const { direction, origin, spacing } = getImageDataMetadata(image);
+  const [columnPixelSpacing, rowPixelSpacing] = spacing;
   const rowVector = direction.slice(0, 3) as Point3;
   const columnVector = direction.slice(3, 6) as Point3;
   const viewPlaneNormal = direction
@@ -203,10 +206,8 @@ function buildPlanarImageSliceBasis(args: {
     .map((value) => -value) as Point3;
   const viewUp = columnVector.map((value) => -value) as Point3;
   const sliceCenterWorld = [...origin] as Point3;
-  const sliceWidthWorld =
-    Math.max(columnsForFit, 1) * (image.columnPixelSpacing || 1);
-  const sliceHeightWorld =
-    Math.max(rowsForFit, 1) * (image.rowPixelSpacing || 1);
+  const sliceWidthWorld = Math.max(columnsForFit, 1) * columnPixelSpacing;
+  const sliceHeightWorld = Math.max(rowsForFit, 1) * rowPixelSpacing;
   // Stack images must resolve the same slice basis regardless of whether the
   // pixels are drawn through VTK or the CPU fallback. Keeping the center and
   // fit geometry shared prevents render-mode switches from nudging the camera.
@@ -230,9 +231,9 @@ function buildPlanarImageSliceBasis(args: {
     fitParallelScale: getCpuEquivalentParallelScale({
       canvasHeight,
       canvasWidth,
-      columnPixelSpacing: image.columnPixelSpacing || 1,
+      columnPixelSpacing,
       columns: columnsForFit,
-      rowPixelSpacing: image.rowPixelSpacing || 1,
+      rowPixelSpacing,
       rows: rowsForFit,
     }),
     sliceWidthWorld,
