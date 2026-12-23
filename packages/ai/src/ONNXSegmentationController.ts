@@ -937,8 +937,8 @@ export default class ONNXSegmentationController {
     length = 1000_000
   ) {
     const { viewport, imageEncodings } = this;
-    if (offset >= length) {
-      // We are done.
+    if (!viewport || offset >= length) {
+      // We are done, or the pane has closed.
       return;
     }
     const index = (offset + current) % length;
@@ -967,9 +967,12 @@ export default class ONNXSegmentationController {
 
     this.log(Loggers.Log, 'Caching', index, imageId);
     const sampleImageId = viewport.getImageIds()[0];
-    this.handleImage({ imageId, sampleImageId }, this.sessions[1]).then(() => {
-      this.cacheImageEncodings(current, offset + 1, length);
-    });
+    this.handleImage({ imageId, sampleImageId }, this.sessions[1]).then(
+      (encoded) => {
+        if (encoded === false) return;
+        this.cacheImageEncodings(current, offset + 1, length);
+      }
+    );
   }
 
   /**
@@ -980,12 +983,25 @@ export default class ONNXSegmentationController {
    *
    * At the end of the handle, tries calling the tryLoad method to see if there
    * are other high priority tasks to complete.
+   *
+   * After a failure the session no longer has the image. A new connection or
+   * another visit to the image tries it once more, a draw does not.
+   *
+   * @returns false when the image failed.
    */
   protected async handleImage({ imageId, sampleImageId }, imageSession) {
     if (imageId === imageSession.imageId || this.isGpuInUse || !this.enabled) {
       return;
     }
-    const { viewport, desiredImage } = this;
+    const { viewport, desiredImage, viewportGeneration } = this;
+    const { failure } = imageSession;
+    if (
+      failure?.imageId === imageId &&
+      failure.viewportGeneration === viewportGeneration
+    ) {
+      return;
+    }
+    imageSession.failure = undefined;
     this.isGpuInUse = true;
     imageSession.imageId = imageId;
     imageSession.sampleImageId = sampleImageId;
@@ -1077,11 +1093,21 @@ export default class ONNXSegmentationController {
           canvas.style.cursor = 'default';
         }
       }
+    } catch (error) {
+      // No other image starts before this one ends, so the session is its own.
+      imageSession.imageId = undefined;
+      imageSession.failure = { imageId, viewportGeneration };
+      this.log(Loggers.Encoder, 'Unable to encode', imageId, error);
+      // A pane that closes takes its drawing along, and that is no error.
+      if (!viewport.isDestroyed)
+        cs3dLogger.error('Unable to encode', imageId, error);
     } finally {
       this.isGpuInUse = false;
     }
 
+    const encoded = !imageSession.failure;
     this.tryLoad();
+    return encoded;
   }
 
   /**
