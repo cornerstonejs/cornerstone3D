@@ -1736,6 +1736,10 @@ or `undefined`.
   `detail.signal`. Close the dialog when it aborts. A late reply cannot
   create a finding after cancellation.
 - Draw temporary guides with `static annotationKind = 'toolState' as const`.
+  A finished guide sends `ANNOTATION_COMPLETED` like a finding, but it adds no
+  undo step and `getAnnotations` does not list it. For a guide,
+  `this.createMemo` returns `true` and leaves `this.memo` empty. Test the
+  answer, not `this.memo`, to decide whether the gesture may go on.
   Use `static viewportLocal = true` for guides tied to one pane. Add
   `static erasable = true` if the eraser and `removeAllAnnotations()`
   should remove them, as they remove a magnifying glass.
