@@ -17,6 +17,8 @@ const { MetadataModules } = Enums;
 /** One frame request of the loader. */
 export interface FrameRequest {
   slice: number;
+  /** The phase of a 4D series, from 1. */
+  phase: number;
   /** Whether the reduced rendition of the frame was asked for. */
   lossy: boolean;
 }
@@ -64,24 +66,30 @@ function multipart(value: number): Blob {
 }
 
 /**
+ * @param phases - more than one makes a 4D series, whose image ids give all
+ *   slices of a phase, then those of the next
  * @param value - the grey of a slice, `lossyValue` the one of its reduced
  *   rendition
  */
 export function registerWadoRsSeries({
   name,
   slices,
+  phases = 1,
+  frameOfReferenceUID = `${name}-frame`,
   value,
-  lossyValue,
+  lossyValue = value,
 }: {
   name: string;
   slices: number;
-  value: (slice: number) => number;
-  lossyValue: (slice: number) => number;
+  phases?: number;
+  frameOfReferenceUID?: string;
+  value: (slice: number, phase: number) => number;
+  lossyValue?: (slice: number, phase: number) => number;
 }): WadoRsSeries {
   const root = `https://pacs.invalid/${name}`;
   const imageIds = Array.from(
-    { length: slices },
-    (_, slice) => `wadors:${root}/instances/${slice}/frames/1`
+    { length: slices * phases },
+    (_, instance) => `wadors:${root}/instances/${instance}/frames/1`
   );
   const sent: FrameRequest[] = [];
   const held = new Map<FrameRequest, (status: 'ok' | 'error') => void>();
@@ -89,15 +97,20 @@ export function registerWadoRsSeries({
   let atOnce = false;
 
   function requestOf(url: string): FrameRequest {
+    const instance = Number(url.split('/instances/')[1].split('/')[0]);
+
     return {
-      slice: Number(url.split('/instances/')[1].split('/')[0]),
+      slice: instance % slices,
+      phase: Math.floor(instance / slices) + 1,
       lossy: url.includes('/lossy/'),
     };
   }
 
   function respond(xhr: XMLHttpRequest, request: FrameRequest, status: string) {
     const url = URL.createObjectURL(
-      multipart((request.lossy ? lossyValue : value)(request.slice))
+      multipart(
+        (request.lossy ? lossyValue : value)(request.slice, request.phase)
+      )
     );
 
     if (status === 'error') {
@@ -140,11 +153,12 @@ export function registerWadoRsSeries({
       return;
     }
 
-    const { slice } = requestOf(imageId);
+    const { slice, phase } = requestOf(imageId);
 
     return {
+      ...(phases > 1 && { TemporalPositionIdentifier: phase }),
       [MetadataModules.IMAGE_PLANE]: {
-        frameOfReferenceUID: `${name}-frame`,
+        frameOfReferenceUID,
         rows: ROWS,
         columns: ROWS,
         rowCosines: [1, 0, 0] as Types.Point3,
