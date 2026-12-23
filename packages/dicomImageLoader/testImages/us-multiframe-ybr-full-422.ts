@@ -7,7 +7,6 @@ const ULTRASOUND_REGION = {
   physicalDeltaY: 0.041258670759110834,
   physicalUnitsXDirection: 3,
   physicalUnitsYDirection: 3,
-  transducerFrequency: undefined,
   regionDataType: 1,
   regionFlags: 2,
   regionLocationMaxX1: 788,
@@ -26,6 +25,7 @@ const CALIBRATION_MODULE = {
       referencePixelY0: null,
       referencePhysicalPixelValueX: undefined,
       referencePhysicalPixelValueY: undefined,
+      transducerFrequency: undefined,
     },
   ],
 };
