@@ -3,13 +3,18 @@ import ImageQualityStatus from '../../../enums/ImageQualityStatus';
 import type { BoundsIJK, IImageVolume, Point3 } from '../../../types';
 import { acquisitionNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { transformWorldToIndexContinuous } from '../../../utilities/transformWorldToIndex';
+import {
+  getShownDimensionGroupNumber,
+  isShownDimensionGroupLoaded,
+} from '../volumeDimensionGroup';
 
 /**
  * What an overlay layer of a volume may draw of the plane of the view:
  *
  * - `'ready'`: every frame that the plane reads (the frames that a linear
  *   sample between frames reads, and every frame of the slab) holds data of
- *   its own position;
+ *   its own position, or, for a plane across the frames, every frame of which
+ *   the dimension group has an image;
  * - `'nearest'`: the plane lies along the frames with no slab, and the frame
  *   nearest to it, within half a slice, holds data of its own position while
  *   the other frame of a linear sample does not; a reader that can sample on
@@ -194,14 +199,18 @@ function getPlaneFrames(
 
 /**
  * A key of the deliveries of the frames that a plane reads of a streaming
- * volume: the record of each frame (its quality and whether data is
- * missing). While the key stays the same, a sample of the plane gives the
- * same picture, as a frame holds new data only with a new record. Undefined
+ * volume: the dimension group, and the record of each frame (its quality and
+ * whether data is missing). While the key stays the same, a sample of the plane
+ * gives the same picture, as a frame holds new data only with a new record, and
+ * another dimension group has a record of its own. Undefined
  * where no key is kept: a volume that records no deliveries, or a plane that
  * reads more than MAX_KEYED_FRAMES frames (a sagittal, coronal or oblique
- * plane, a thick slab), whose picture changes with most deliveries.
+ * plane, a thick slab), whose picture changes with most deliveries. Once the
+ * dimension group is complete, the deliveries of the others change no picture of
+ * it, so every plane has a key.
  *
- * @param volume - The volume of the layer
+ * @param volume - The volume of the layer, at the dimension group that the pane
+ *   shows (`getShownVolume`)
  * @param camera - The plane of the view
  * @param slabThickness - The slab of the layer, in world units, or 0
  */
@@ -221,12 +230,15 @@ export function getPlanarFrameDeliveryKey(
   }
 
   const { first, last } = planeFrames;
+  const group = getShownDimensionGroupNumber(undefined, volume);
 
   if (last - first + 1 > MAX_KEYED_FRAMES) {
-    return;
+    return isShownDimensionGroupLoaded(volume)
+      ? `${group}|complete`
+      : undefined;
   }
 
-  const records: string[] = [];
+  const records = [`${group ?? ''}`];
 
   for (let frame = first; frame <= last; frame++) {
     const record = volume.getVoxelQuality({
@@ -260,7 +272,8 @@ export function getPlanarFrameDeliveryKey(
  * Both backends follow it: the sampled slice path of the GPU
  * (`VtkCpuSliceRenderPath`) and of the CPU (`CanvasCpuSliceRenderPath`).
  *
- * @param volume - The volume of the layer
+ * @param volume - The volume of the layer, at the dimension group that the pane
+ *   shows (`getShownVolume`)
  * @param camera - The plane of the view
  * @param slabThickness - The slab of the layer, in world units, or 0
  * @param sampledKey - The key of the plane at the last sample, if any
@@ -290,7 +303,8 @@ export function getPlanarDeliveryUpdate(
  * where it would read such a frame, until a frame of its own position, of any
  * quality, arrives. A source keeps the copies: they are its coarse preview.
  *
- * @param volume - The volume of the layer
+ * @param volume - The volume of the layer, at the dimension group that the pane
+ *   shows (`getShownVolume`)
  * @param camera - The plane of the view
  * @param slabThickness - The slab of the layer, in world units, or 0
  */
@@ -309,6 +323,12 @@ export function getPlanarOverlayFrameState(
   const frames = volume.dimensions[2];
 
   if (holdsOwnFrames(volume, first, last)) {
+    return 'ready';
+  }
+
+  // What a complete dimension group still misses are slices that it has no image
+  // of. They show as a gap in a plane across the slices.
+  if (low !== high && isShownDimensionGroupLoaded(volume)) {
     return 'ready';
   }
 

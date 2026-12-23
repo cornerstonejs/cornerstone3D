@@ -825,6 +825,46 @@ describe('One rule for the window of a planar viewport (#96)', () => {
       return volume;
     }
 
+    it('takes the provisional window from the dimension group that the pane shows', () => {
+      const ranges = { 1: [0, 0], 2: [10, 90] };
+      const imageVolume = {
+        volumeId: 'provisional',
+        imageIds: [],
+        isDynamicVolume: () => true,
+        numDimensionGroups: 2,
+        dimensionGroupNumber: 1,
+        getDimensionGroupImageIds: () => [],
+        voxelManager: {
+          getRange: () => ranges[1],
+          getDimensionGroupVoxelManager: (group) => ({
+            getRange: () => ranges[group],
+          }),
+        },
+      };
+      const rendering = {};
+      const reapply = jest.fn();
+      const stop = watchPlanarVolumeDefaults({
+        ctx: {
+          viewport: { getViewState: () => ({ dimensionGroupNumber: 2 }) },
+          display: {},
+        },
+        displaySetId: 'provisional',
+        volumeId: 'provisional',
+        imageVolume,
+        defaults: { settled: true, loading: true },
+        rendering,
+        reapply,
+      });
+
+      utilities.triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, {
+        volumeId: 'provisional',
+      });
+      stop();
+
+      expect(rendering.defaultVOIRange).toEqual({ lower: 10, upper: 90 });
+      expect(reapply).toHaveBeenCalledTimes(1);
+    });
+
     it('does not label a rescaled dynamic PT with an invalid factor as SUV', async () => {
       const name = 'invalidSUV';
       createViewport(name);

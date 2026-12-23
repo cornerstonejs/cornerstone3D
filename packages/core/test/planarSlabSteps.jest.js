@@ -779,7 +779,7 @@ describe('reportSamplingState', () => {
         isSlabTooLarge: () => slabTooLarge,
         hasPendingWork: () => pending,
       },
-      ctx: { viewport: { refreshRenderPlan } },
+      ctx: { viewport: { refreshRenderPlan, getViewState: () => ({}) } },
       rendering: {},
     };
 

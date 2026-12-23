@@ -2,7 +2,6 @@ import { fidelityIssuesOfVolume } from '../../helpers/fidelityIndicator/fidelity
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
 import { Events, ViewportType } from '../../../enums';
-import eventTarget from '../../../eventTarget';
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type { IImageData, IImageVolume } from '../../../types';
@@ -54,6 +53,7 @@ import { buildPlanarVolumeImageData } from './VtkGpuVolumeSliceRenderPath';
 import { getSliceActorDepthOrder } from './planarSliceDepth';
 import {
   isSegmentationOverlayData,
+  isShownDataLoading,
   isVolumeLoading,
 } from '../renderingFidelity';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
@@ -209,7 +209,11 @@ export class VtkCpuSliceRenderPath
     };
 
     rendering.refreshFidelity = () =>
-      refreshCpuSliceFidelity(rendering, sampler);
+      refreshCpuSliceFidelity(
+        rendering,
+        sampler,
+        getCpuSliceShownVolume(mount)
+      );
     rendering.refreshFidelity();
 
     const removeVolumeSubscriptions = this.subscribeToVolumeData(
@@ -349,7 +353,7 @@ export class VtkCpuSliceRenderPath
         sampler.invalidateFrames();
 
         const update = getPlanarDeliveryUpdate(
-          rendering.imageVolume,
+          getCpuSliceShownVolume(mount),
           getPlanarRenderPathActiveSourceICamera(mount.ctx),
           resolveSlabThickness(rendering.appearance?.slabThickness),
           mount.deliveryKey
@@ -359,22 +363,6 @@ export class VtkCpuSliceRenderPath
           updates[update]();
         }
       }
-    );
-    const onDimensionGroupChanged = (evt: Event) => {
-      if (
-        (evt as CustomEvent<{ volumeId?: string }>).detail?.volumeId !==
-        volumeId
-      ) {
-        return;
-      }
-
-      sampler.invalidate();
-      updates.now();
-    };
-
-    eventTarget.addEventListener(
-      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-      onDimensionGroupChanged
     );
     let active = true;
 
@@ -389,10 +377,6 @@ export class VtkCpuSliceRenderPath
       pixels?.unsubscribe();
       updates.cancel();
       removeVolumeSubscriptions();
-      eventTarget.removeEventListener(
-        Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-        onDimensionGroupChanged
-      );
     };
   }
 
@@ -683,7 +667,7 @@ function getCpuSliceOverlayFrames(
   }
 
   return getPlanarOverlayFrameState(
-    rendering.imageVolume,
+    getCpuSliceShownVolume(mount),
     camera,
     resolveSlabThickness(rendering.appearance?.slabThickness)
   );
@@ -697,9 +681,17 @@ function getCpuSliceDeliveryKey(
   const { rendering } = mount;
 
   return getPlanarFrameDeliveryKey(
-    rendering.imageVolume,
+    getCpuSliceShownVolume(mount),
     camera,
     resolveSlabThickness(rendering.appearance?.slabThickness)
+  );
+}
+
+/** The volume of a mount at the dimension group that the viewport shows. */
+function getCpuSliceShownVolume(mount: CpuSliceMount): IImageVolume {
+  return getShownVolume(
+    mount.rendering.imageVolume,
+    mount.ctx.viewport.getViewState()
   );
 }
 
@@ -773,7 +765,10 @@ export function reportSamplingState(
 ): boolean {
   const { ctx, displaySetId, rendering, sampler } = mount;
   const slabTooLarge = sampler.isSlabTooLarge();
-  const standing = isStandingSlabReduction(rendering.imageVolume, sampler);
+  const standing = isStandingSlabReduction(
+    getShownVolume(rendering.imageVolume, ctx.viewport.getViewState()),
+    sampler
+  );
   const standingChanged = !!rendering.standingReduction !== standing;
 
   rendering.standingReduction = standing;
@@ -845,6 +840,8 @@ export function getCpuSliceMaxSize(): number {
  * picture that is not the slab of the view yet is pending as a loading picture
  * is (`PlanarSliceSampler.hasPendingWork`). A slab too large for the CPU that
  * nothing replaces any more is a standing reduction.
+ *
+ * @param shownVolume - the volume at the dimension group that the viewport shows
  */
 export function refreshCpuSliceFidelity(
   rendering: Pick<
@@ -856,23 +853,24 @@ export function refreshCpuSliceFidelity(
     | 'fullGrid'
     | 'fidelityIssues'
   >,
-  sampler: PlanarSliceSampler
+  sampler: PlanarSliceSampler,
+  shownVolume: IImageVolume = rendering.imageVolume
 ): void {
   const { imageVolume } = rendering;
 
-  rendering.voxelQuality = imageVolume.getVoxelQuality?.();
+  rendering.voxelQuality = shownVolume.getVoxelQuality?.();
   rendering.fidelityIssues = fidelityIssuesOfVolume(imageVolume);
-  rendering.qualityPending = isSlicePending(imageVolume, sampler);
-  rendering.standingReduction = isStandingSlabReduction(imageVolume, sampler);
+  rendering.qualityPending = isSlicePending(shownVolume, sampler);
+  rendering.standingReduction = isStandingSlabReduction(shownVolume, sampler);
   rendering.fullGrid = imageVolume.voxelGrid;
 }
 
 /** Whether new voxels or more work of the sampler still replace a picture. */
 function isSlicePending(
-  imageVolume: IImageVolume,
+  shownVolume: IImageVolume,
   sampler: PlanarSliceSampler
 ): boolean {
-  return isVolumeLoading(imageVolume) || sampler.hasPendingWork();
+  return isShownDataLoading(shownVolume) || sampler.hasPendingWork();
 }
 
 /**
@@ -880,8 +878,8 @@ function isSlicePending(
  * CPU: only a move of the view, new voxels or another slab replace it.
  */
 function isStandingSlabReduction(
-  imageVolume: IImageVolume,
+  shownVolume: IImageVolume,
   sampler: PlanarSliceSampler
 ): boolean {
-  return sampler.isSlabTooLarge() && !isSlicePending(imageVolume, sampler);
+  return sampler.isSlabTooLarge() && !isSlicePending(shownVolume, sampler);
 }

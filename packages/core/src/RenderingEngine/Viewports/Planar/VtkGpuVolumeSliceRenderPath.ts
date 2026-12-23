@@ -100,7 +100,7 @@ function renderLoadingDelivery(
   }
 
   const update = getPlanarDeliveryUpdate(
-    rendering.imageVolume,
+    getShownVolume(rendering.imageVolume, rendering),
     camera,
     resolveSlabThickness(rendering.appearance?.slabThickness),
     deliveryKey
@@ -128,7 +128,7 @@ export function applyOverlayFrameVisibility(
     !rendering.isSegmentationOverlay &&
     ctx.viewport.isCurrentDisplaySetId?.(displaySetId) === false &&
     getPlanarOverlayFrameState(
-      rendering.imageVolume,
+      getShownVolume(rendering.imageVolume, rendering),
       getPlanarRenderPathActiveSourceICamera(ctx),
       resolveSlabThickness(rendering.appearance?.slabThickness)
     ) !== 'ready';
@@ -244,7 +244,7 @@ export class VtkGpuVolumeSliceRenderPath
     let deliveryKey: string | undefined;
     const getDeliveryKey = () =>
       getPlanarFrameDeliveryKey(
-        rendering.imageVolume,
+        getShownVolume(rendering.imageVolume, rendering),
         getPlanarRenderPathActiveSourceICamera(ctx),
         resolveSlabThickness(rendering.appearance?.slabThickness)
       );

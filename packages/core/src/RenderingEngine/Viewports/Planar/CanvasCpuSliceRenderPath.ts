@@ -1,7 +1,6 @@
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import CanvasActor from '../../CanvasActor';
 import { Events, InterpolationType, ViewportType } from '../../../enums';
-import eventTarget from '../../../eventTarget';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type { IImageVolume } from '../../../types';
 import type { IViewport } from '../../../types/IViewport';
@@ -199,8 +198,7 @@ export class CanvasCpuSliceRenderPath
       draw,
     };
 
-    rendering.refreshFidelity = () =>
-      refreshCpuVolumeFidelity(rendering, sampler);
+    rendering.refreshFidelity = () => refreshCpuVolumeFidelity(mount);
 
     const removeVolumeSubscriptions = this.subscribeToVolumeData(
       mount,
@@ -285,7 +283,6 @@ export class CanvasCpuSliceRenderPath
     volumeId: string
   ): () => void {
     const { ctx, rendering, sampler } = mount;
-    const voxelManager = rendering.imageVolume.voxelManager;
     const throttleMs = getCpuVolumeModifiedThrottleMs();
     let isActive = true;
     let frameId: number | undefined;
@@ -298,8 +295,10 @@ export class CanvasCpuSliceRenderPath
       rendering.pendingVolumeLoadCallback = false;
       rendering.renderingInvalidated = true;
     };
+    const invalidateVoxels = () =>
+      getCanvasShownVolume(mount).voxelManager?.invalidateCache?.();
     const invalidate = () => {
-      voxelManager?.invalidateCache?.();
+      invalidateVoxels();
       invalidateSlice();
     };
     // Both volume.modified() and draft changes can replace the pixels
@@ -345,7 +344,7 @@ export class CanvasCpuSliceRenderPath
     const onDelivery = () => {
       const camera = getPlanarRenderPathActiveSourceICamera(ctx);
       const update = getPlanarDeliveryUpdate(
-        rendering.imageVolume,
+        getCanvasShownVolume(mount),
         camera,
         resolveSlabThickness(rendering.appearance?.slabThickness),
         mount.deliveryKey
@@ -356,7 +355,7 @@ export class CanvasCpuSliceRenderPath
         (mount.overlayFrames === 'empty' &&
           getCanvasSliceOverlayFrames(mount, camera) === 'empty')
       ) {
-        voxelManager?.invalidateCache?.();
+        invalidateVoxels();
         sampler.invalidate();
         return;
       }
@@ -420,25 +419,13 @@ export class CanvasCpuSliceRenderPath
           return;
         }
 
+        if (eventType === Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED) {
+          ctx.display.renderNow();
+          return;
+        }
+
         onLoadingCompleted();
       }
-    );
-    const onDimensionGroupChanged = (evt: Event) => {
-      if (
-        !isActive ||
-        (evt as CustomEvent<{ volumeId?: string }>).detail?.volumeId !==
-          volumeId
-      ) {
-        return;
-      }
-
-      invalidate();
-      ctx.display.renderNow();
-    };
-
-    eventTarget.addEventListener(
-      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-      onDimensionGroupChanged
     );
 
     return () => {
@@ -458,10 +445,6 @@ export class CanvasCpuSliceRenderPath
       }
 
       removeVolumeSubscriptions();
-      eventTarget.removeEventListener(
-        Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-        onDimensionGroupChanged
-      );
     };
   }
 
@@ -558,11 +541,11 @@ export class CanvasCpuSliceRenderPath
     }
 
     beginPlanarCanvasPass(ctx.cpu);
-    refreshCpuVolumeFidelity(rendering, sampler);
+    refreshCpuVolumeFidelity(mount);
     recordPlaneMove(mount, camera);
     mount.overlayFrames = getCanvasSliceOverlayFrames(mount, camera);
     mount.deliveryKey = getPlanarFrameDeliveryKey(
-      rendering.imageVolume,
+      getCanvasShownVolume(mount),
       camera,
       resolveSlabThickness(rendering.appearance?.slabThickness)
     );
@@ -716,9 +699,17 @@ function getCanvasSliceOverlayFrames(
   }
 
   return getPlanarOverlayFrameState(
-    rendering.imageVolume,
+    getCanvasShownVolume(mount),
     camera,
     resolveSlabThickness(rendering.appearance?.slabThickness)
+  );
+}
+
+/** The volume of a mount at the dimension group that the viewport shows. */
+function getCanvasShownVolume(mount: CpuVolumeSliceMount): IImageVolume {
+  return getShownVolume(
+    mount.rendering.imageVolume,
+    mount.ctx.viewport.getViewState()
   );
 }
 
@@ -792,11 +783,10 @@ function isVolumeReady(imageVolume: IImageVolume): boolean {
  * loading picture is, and one that stays too large for the CPU is a standing
  * reduction. The slice on screen is never an interactive reduction.
  */
-function refreshCpuVolumeFidelity(
-  rendering: PlanarCanvasCpuSliceRendering,
-  sampler: PlanarSliceSampler
-): void {
-  refreshCpuSliceFidelity(rendering, sampler);
+function refreshCpuVolumeFidelity(mount: CpuVolumeSliceMount): void {
+  const { rendering, sampler } = mount;
+
+  refreshCpuSliceFidelity(rendering, sampler, getCanvasShownVolume(mount));
   rendering.interactiveReduction = false;
 }
 

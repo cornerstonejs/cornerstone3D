@@ -12,6 +12,7 @@ import {
   getDefaultVolumeVOISync,
 } from '../../helpers/setDefaultVolumeVOI';
 import { subscribeToVolumeEvents } from '../../helpers/volumeStrategyLifecycle';
+import { getShownVolume } from '../volumeDimensionGroup';
 import type {
   PlanarDisplaySetAppearance,
   PlanarViewportRenderContext,
@@ -165,7 +166,8 @@ export function getPlanarVolumeDefaults(
  *
  * - while the window is provisional and empty, the first volume data that
  *   gives a range of values sets it to that range, so the first slice that
- *   arrived draws at once;
+ *   arrived draws at once. The range is that of the dimension group that the
+ *   pane shows;
  * - from the first frame after the bind, it waits for the canonical middle
  *   image as `getDefaultVolumeVOIRange` waits for its middle image, sets the
  *   window to the range of its values (0 to 5 for a PT volume in SUV) once,
@@ -281,7 +283,9 @@ export function watchPlanarVolumeDefaults(args: {
         }
       }
       if (!rendering.defaultVOIRange) {
-        rendering.defaultVOIRange = getVolumeVoxelRange(imageVolume);
+        rendering.defaultVOIRange = getVolumeVoxelRange(
+          getShownVolume(imageVolume, ctx.viewport.getViewState())
+        );
         if (rendering.defaultVOIRange) reapply();
       }
     }

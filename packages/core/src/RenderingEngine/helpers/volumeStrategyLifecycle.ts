@@ -10,7 +10,10 @@ import {
   readBoundQuality,
 } from '../Viewports/renderingFidelity';
 import type { BoundGrid } from '../Viewports/renderingFidelity';
-import { getOwnDimensionGroupNumber } from '../Viewports/volumeDimensionGroup';
+import {
+  getOwnDimensionGroupNumber,
+  getShownVolume,
+} from '../Viewports/volumeDimensionGroup';
 import type {
   IVolumeRenderStrategy,
   SelectVolumeStrategy,
@@ -64,11 +67,13 @@ export type VolumeStrategyHooks<
 type VolumeEventType =
   | Events.IMAGE_VOLUME_MODIFIED
   | Events.IMAGE_VOLUME_LOADING_COMPLETED
+  | Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED
   | Events.VOLUME_TEXTURE_LIMITS_CHANGED;
 
 const volumeEventTypes: VolumeEventType[] = [
   Events.IMAGE_VOLUME_MODIFIED,
   Events.IMAGE_VOLUME_LOADING_COMPLETED,
+  Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
   Events.VOLUME_TEXTURE_LIMITS_CHANGED,
 ];
 
@@ -133,6 +138,7 @@ export function applyDimensionGroup<R extends VolumeStrategyRendering>(
   const next = getOwnDimensionGroupNumber(state, rendering.imageVolume);
   if (rendering.dimensionGroupNumber === next) return;
   rendering.dimensionGroupNumber = next;
+  markFidelityStale(rendering);
   provisionStrategies(rendering, hooks.provideStrategies, 'dimensionGroup');
   applyStrategy(rendering, hooks);
 }
@@ -218,20 +224,26 @@ function bindStrategy<R extends VolumeStrategyRendering>(
     rendering.reductionCause = strategy.reductionCause;
   }
 
+  const shownVolume = getShownVolume(rendering.imageVolume, rendering);
+
   if (textureChanged || rendering.fidelityStale || !rendering.voxelQuality) {
-    rendering.voxelQuality = readBoundQuality(
-      rendering.imageVolume,
-      rendering.boundGrid
-    );
+    rendering.voxelQuality = readBoundQuality(shownVolume, rendering.boundGrid);
     rendering.fidelityStale = false;
   }
 
   rendering.qualityPending = isBindingPending(
-    rendering.imageVolume,
+    shownVolume,
     rendering.boundTexture
   );
   rendering.fullGrid = rendering.imageVolume.voxelGrid;
   hooks.onBind?.(rendering, textureChanged);
+}
+
+/** Has the record read again, unless the fidelity ignores the binding. */
+function markFidelityStale(rendering: VolumeStrategyRendering): void {
+  if (!rendering.excludeFromFidelity) {
+    rendering.fidelityStale = true;
+  }
 }
 
 /**
@@ -249,11 +261,12 @@ export function onVolumeData<R extends VolumeStrategyRendering>(
   eventType: VolumeEventType,
   hooks: VolumeStrategyHooks<R>
 ): void {
-  if (!rendering.excludeFromFidelity) {
-    rendering.fidelityStale = true;
-  }
+  markFidelityStale(rendering);
 
-  if (eventType === Events.IMAGE_VOLUME_MODIFIED) {
+  if (
+    eventType === Events.IMAGE_VOLUME_MODIFIED ||
+    eventType === Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED
+  ) {
     return;
   }
 
@@ -270,16 +283,15 @@ export function onVolumeData<R extends VolumeStrategyRendering>(
  * reads at each call whether the bound texture still waits for its fill.
  */
 export function refreshFidelity(rendering: VolumeStrategyRendering): void {
+  const shownVolume = getShownVolume(rendering.imageVolume, rendering);
+
   if (rendering.fidelityStale) {
     rendering.fidelityStale = false;
-    rendering.voxelQuality = readBoundQuality(
-      rendering.imageVolume,
-      rendering.boundGrid
-    );
+    rendering.voxelQuality = readBoundQuality(shownVolume, rendering.boundGrid);
   }
 
   rendering.qualityPending = isBindingPending(
-    rendering.imageVolume,
+    shownVolume,
     rendering.boundTexture
   );
   rendering.fidelityIssues = fidelityIssuesOfVolume(rendering.imageVolume);
@@ -293,8 +305,9 @@ export function releaseStrategies(rendering: VolumeStrategyRendering): void {
 }
 
 /**
- * Calls `onEvent` for each volume data event of the volume, and for each
- * change of the texture limits, which names no volume and applies to each.
+ * Calls `onEvent` for each volume data event of the volume, for each change of
+ * the dimension group that a dynamic volume shows, and for each change of the
+ * texture limits, which names no volume and applies to each.
  * Returns the function that removes the listeners.
  */
 export function subscribeToVolumeEvents(
