@@ -185,6 +185,9 @@ function storageMemo({ entry, part }: StorageChange): Types.Memo {
   return dependOn(memo, entry ? [entry] : []);
 }
 
+/** Steps bring their own storage changes back, so nobody makes one now. */
+export const replaying = () => timelineOf(history).replaying();
+
 /** The change belongs to the latest step, so it takes no press of its own. The
  * steps that Redo would run stay. */
 export function recordStorage(change: StorageChange) {
@@ -220,6 +223,6 @@ export function performEdit(
   } else if (record) recordEdit(step);
   else for (const change of storage) recordStorage(change);
   const tell = () => announce(step, false, true);
-  if (timelineOf(history).replaying()) history.afterGroup(tell, tell);
+  if (replaying()) history.afterGroup(tell, tell);
   else tell();
 }

@@ -176,21 +176,27 @@ export class MaskDelta {
 
   // Overlay a single prediction onto a private copy of the original pixels.
   // No writes to the source and no per-voxel callback for a contiguous span.
+  // An erase only clears the segment itself.
   project(values: Values, from: number) {
+    const { label } = this;
+    const erase = (i: number) => {
+      if (values[i] === label) values[i] = 0;
+    };
     this.visitRows(from, from + values.length, (base, row) => {
       const offset = base - from;
       if (row instanceof Uint32Array) {
         visitBits(row, (x, paint) => {
           const i = offset + x;
-          if (i >= 0 && i < values.length) values[i] = paint ? this.label : 0;
+          if (i < 0 || i >= values.length) return;
+          if (paint) values[i] = label;
+          else erase(i);
         });
-      } else {
-        values.fill(
-          row.code === PAINT ? this.label : 0,
-          Math.max(0, offset + row.start),
-          Math.max(0, offset + row.end)
-        );
+        return;
       }
+      const start = Math.max(0, offset + row.start);
+      const end = Math.min(values.length, Math.max(0, offset + row.end));
+      if (row.code === PAINT) values.fill(label, start, end);
+      else for (let i = start; i < end; i++) erase(i);
     });
   }
 

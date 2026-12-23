@@ -7,6 +7,10 @@ import {
   sliceOfImage,
 } from '../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import { getDynamicLabelmapDimensionGroup } from '../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import {
+  storedSlice,
+  type SliceStore,
+} from '../stateManagement/segmentation/labelmapModel/layerSlices';
 
 type Pixels = Types.IVoxelManager<number>;
 const { VoxelManager } = utilities;
@@ -19,17 +23,18 @@ export function draftPixels(pixels: Pixels) {
   return layers.get(pixels)?.logical ?? pixels;
 }
 
-/** One render buffer per sampler, shared by all brush strokes and predictions.
- * A stack and a volume may address the same pixels at different offsets. */
+/**
+ * One render buffer per sampler, shared by all brush strokes and predictions.
+ * A stack and a volume may address the same pixels at different offsets.
+ *
+ * A mark with a value paints it. A zero takes away what lies under it: the
+ * stored value or an older pending one, when it is one that the stroke clears.
+ * So a read always gives what Accept would store now, also after another edit
+ * or an application changed the voxels under the marks.
+ */
 class Layer {
-  private sources = new Set<Source>();
-  // Most masks have a single writer. The stroke map already contains
-  // everything the renderer needs until two writers share this sampler.
-  private single?: Source;
-  private top?: Map<number, Source>;
-  // A brush on top of a prediction must not expand millions of mask voxels
-  // into the sparse stroke index. Keep dense sources separate on overlap.
-  private masks?: Set<Source>;
+  /** From the bottom up, in the order in which Accept applies them. */
+  private readonly sources: Source[] = [];
   private dispose: () => void;
 
   readonly logical: Pixels;
@@ -44,77 +49,33 @@ class Layer {
     layers.set(pixels, this);
   }
 
+  private scalarType(render: boolean) {
+    const Scalar = this.pixels.getConstructor();
+    if (!render) return Scalar;
+    for (const { draft } of this.sources) {
+      const key = draft.color?.key;
+      if (key > 65535 || (key > 32767 && Scalar === Int16Array))
+        return Float32Array;
+      if (key > 127 && Scalar === Int8Array) return Int16Array;
+      if (key > 255 && (Scalar === Uint8Array || Scalar === Uint8ClampedArray))
+        return Uint16Array;
+    }
+    return Scalar;
+  }
+
   private createView(render: boolean) {
     const { pixels } = this;
-    const scalarType = () => {
-      const Scalar = pixels.getConstructor();
-      if (render) {
-        for (const { draft } of this.sources) {
-          const key = draft.color?.key;
-          if (key > 65535 || (key > 32767 && Scalar === Int16Array))
-            return Float32Array;
-          if (key > 127 && Scalar === Int8Array) return Int16Array;
-          if (
-            key > 255 &&
-            (Scalar === Uint8Array || Scalar === Uint8ClampedArray)
-          )
-            return Uint16Array;
-        }
-      }
-      return Scalar;
-    };
-    const shown = ({ color }: DraftProjection, value: number) =>
-      render && value === color?.label ? color.key : value;
-    const read = (index: number) => {
-      let source = this.single ?? this.sourceAt(index);
-      // Most voxels have no mark, so look for that first.
-      let value = source.draft.changes.get(index + source.offset);
-      if (value !== undefined && source.draft.covered(index + source.offset)) {
-        // An older pending stroke shows again where a newer one gave up.
-        source = this.single ? undefined : this.uncoveredAt(index);
-        value = source?.draft.changes.get(index + source.offset);
-      }
-      return value === undefined
-        ? pixels.getAtIndex(index)
-        : shown(source.draft, value);
-    };
-    /** The stored values from voxel `first` on, with the marks over them. */
-    const compose = (stored: ArrayLike<number>, first: number) => {
-      const Scalar = scalarType();
-      const values = new Scalar(stored.length);
-      values.set(stored);
-      for (const source of this.sources) {
-        const { draft, offset } = source;
-        const { changes } = draft;
-        const from = first + offset;
-        if (
-          this.single &&
-          changes instanceof MaskDelta &&
-          !draft.hasCover &&
-          !(render && draft.color)
-        )
-          changes.project(values, from);
-        else
-          changes.forEach(
-            (value, i) => {
-              if (!this.single) values[i - from] = read(i - offset);
-              else if (!draft.covered(i))
-                values[i - from] = shown(draft, value);
-            },
-            from,
-            from + values.length
-          );
-      }
-      return values;
-    };
     const view = new VoxelManager<number>(pixels.dimensions, {
-      _get: read,
-      _getConstructor: scalarType,
+      _get: (index) => this.valueAt(index, render),
+      _getConstructor: () => this.scalarType(render),
       _getScalarData: () => {
         const data = pixels.getWritableScalarData?.();
-        if (data) return compose(data, 0);
-        const values = new (scalarType())(pixels.getScalarDataLength());
-        for (let i = 0; i < values.length; i++) values[i] = read(i);
+        if (data) return this.compose(data, 0, render);
+        const values = new (this.scalarType(render))(
+          pixels.getScalarDataLength()
+        );
+        for (let i = 0; i < values.length; i++)
+          values[i] = this.valueAt(i, render);
         return values;
       },
     });
@@ -123,120 +84,102 @@ class Layer {
     view._getSliceView = (slice) => {
       const data = pixels._getWritableSlice?.(slice);
       if (data?.length === width * height)
-        return compose(data, slice * width * height);
+        return this.compose(data, slice * width * height, render);
     };
     return view;
   }
 
-  /** A volume stroke may also feed many cached slice images. Limit each
-   * slice to its own offset range, even when building the overlap index. */
-  private visit(source: Source, emit: (index: number, value: number) => void) {
-    const { offset, draft } = source;
-    draft.changes.forEach(
-      (value, i) => emit(i - offset, value),
-      offset,
-      offset + this.pixels.getScalarDataLength()
+  /** One voxel. `except` leaves out the marks of one stroke. */
+  valueAt(index: number, render = false, except?: DraftProjection): number {
+    const { sources } = this;
+    let painted: Source;
+    let value: number;
+    let erased = false;
+    let n = sources.length;
+    // Only the marks above the last paint matter.
+    while (!painted && n--) {
+      const { draft, offset } = sources[n];
+      if (draft === except) continue;
+      const mark = draft.markAt(index + offset);
+      if (mark) {
+        painted = sources[n];
+        value = mark;
+      } else if (mark === 0) erased = true;
+    }
+    if (!painted) value = this.pixels.getAtIndex(index);
+    if (value && erased)
+      while (++n < sources.length) {
+        const { draft, offset } = sources[n];
+        if (
+          draft !== except &&
+          draft.markAt(index + offset) === 0 &&
+          draft.takes(value)
+        )
+          return 0;
+      }
+    const color = render && painted?.draft.color;
+    return color && value === color.label ? color.key : value;
+  }
+
+  /** The stored values from voxel `first` on, with the marks over them. */
+  private compose(stored: ArrayLike<number>, first: number, render: boolean) {
+    const Scalar = this.scalarType(render);
+    const values = new Scalar(stored.length);
+    values.set(stored);
+    /** The labels behind the preview colors so far. */
+    const labels = new Map<number, number>();
+    for (const { draft, offset } of this.sources) {
+      const from = first + offset;
+      const { changes, hasCover } = draft;
+      const color = render && draft.color;
+      if (changes instanceof MaskDelta && !hasCover && !color && !labels.size) {
+        changes.project(values, from);
+        continue;
+      }
+      changes.forEach(
+        (mark, i) => {
+          if (hasCover && draft.covered(i)) return;
+          const at = i - from;
+          if (mark) values[at] = mark === color?.label ? color.key : mark;
+          else if (
+            values[at] &&
+            draft.takes(labels.get(values[at]) ?? values[at])
+          )
+            values[at] = 0;
+        },
+        from,
+        from + values.length
+      );
+      if (color) labels.set(color.key, color.label);
+    }
+    return values;
+  }
+
+  /** Whether another stroke has marks in the slice from voxel `first` on. */
+  sharesSlice(draft: DraftProjection, first: number, size: number) {
+    return this.sources.some(
+      ({ draft: other, offset }) =>
+        other !== draft &&
+        [...other.changes.slices].includes((first + offset) / size)
     );
   }
 
-  /** The top one of several writers, or any one for a voxel without a mark. */
-  private sourceAt(index: number) {
-    let winner = this.top.get(index);
-    if (this.masks) {
-      for (const mask of this.masks) {
-        if (
-          (!winner || mask.draft.above(winner.draft)) &&
-          mask.draft.changes.has(index + mask.offset)
-        )
-          winner = mask;
-      }
-    }
-    return winner ?? this.sources.values().next().value;
-  }
-
-  private index(source: Source) {
-    if (source.draft.changes instanceof MaskDelta) {
-      (this.masks ??= new Set()).add(source);
-    } else this.visit(source, (index) => this.changed(source, index));
-  }
-
   add(source: Source) {
-    this.sources.add(source);
-    if (this.sources.size === 1) {
-      this.single = source;
-      return;
-    }
-    if (this.single) {
-      this.top = new Map();
-      const first = this.single;
-      this.single = undefined;
-      this.index(first);
-    }
-    this.index(source);
+    const { sources } = this;
+    let n = sources.length;
+    while (n && sources[n - 1].draft.above(source.draft)) n--;
+    sources.splice(n, 0, source);
   }
 
   isSoleWriter(draft: DraftProjection) {
-    return this.single?.draft === draft;
-  }
-
-  /** The value without this draft: an older stroke or the stored voxel. */
-  beneath(draft: DraftProjection, index: number) {
-    const winner = this.uncoveredAt(index, draft);
-    return winner
-      ? winner.draft.changes.get(index + winner.offset)
-      : this.pixels.getAtIndex(index);
-  }
-
-  /** The top writer that has not given up the voxel. */
-  private uncoveredAt(
-    index: number,
-    except?: DraftProjection
-  ): Source | undefined {
-    let winner: Source;
-    for (const source of this.sources) {
-      if (
-        source.draft !== except &&
-        source.draft.changes.has(index + source.offset) &&
-        !source.draft.covered(index + source.offset) &&
-        (!winner || source.draft.above(winner.draft))
-      )
-        winner = source;
-    }
-    return winner;
-  }
-
-  changed(source: Source, index: number) {
-    if (this.single) return;
-    const prior = this.top.get(index);
-    if (!prior || source.draft.above(prior.draft)) this.top.set(index, source);
-  }
-
-  /** A source gave up one voxel. Reveal the next one down. */
-  dropped(source: Source, index: number) {
-    if (this.single || this.top.get(index) !== source) return;
-    this.top.delete(index);
-    for (const remaining of this.sources) {
-      if (
-        remaining !== source &&
-        !(remaining.draft.changes instanceof MaskDelta) &&
-        remaining.draft.changes.has(index + remaining.offset)
-      )
-        this.changed(remaining, index);
-    }
+    return this.sources.length === 1 && this.sources[0].draft === draft;
   }
 
   remove(source: Source) {
-    this.sources.delete(source);
-    if (!this.sources.size) {
-      this.dispose();
-      layers.delete(this.pixels);
-    } else if (this.sources.size === 1) {
-      this.single = this.sources.values().next().value;
-      this.top = undefined;
-      this.masks = undefined;
-    } else if (!this.masks?.delete(source)) {
-      this.visit(source, (index) => this.dropped(source, index));
-    }
+    this.sources.splice(this.sources.indexOf(source), 1);
+    if (this.sources.length) return;
+    this.dispose();
+    layers.delete(this.pixels);
   }
 }
 
@@ -250,17 +193,99 @@ export type Placement = {
   imageId?: string;
 };
 
+/**
+ * The marks of a stroke as another layer sees them: a zero wherever the stroke
+ * takes the voxel from the segments there. This is a view, so it follows each
+ * mark that comes, goes or gives way to a newer edit.
+ */
+class Claims implements VoxelChanges {
+  /** The slice of the marks, by the slice of the other layer. */
+  private readonly own = new Map<number, number>();
+  private readonly there = new Map<number, number>();
+
+  constructor(
+    private readonly draft: DraftProjection,
+    /** Voxels in one slice. */
+    private readonly frame: number,
+    /** An erase mark takes voxels from every segment too. */
+    private readonly everySegment: boolean
+  ) {}
+
+  link(slice: number, own: number) {
+    this.own.set(slice, own);
+    this.there.set(own, slice);
+  }
+
+  get size() {
+    return this.draft.changes.size;
+  }
+
+  get slices() {
+    return this.own.keys();
+  }
+
+  /** The place of a mark on the other layer. */
+  placeOf(index: number): number | undefined {
+    return this.move(index, this.there);
+  }
+
+  private move(index: number, slices: ReadonlyMap<number, number>) {
+    const slice = Math.floor(index / this.frame);
+    const place = slices.get(slice);
+    return place === undefined
+      ? undefined
+      : index + (place - slice) * this.frame;
+  }
+
+  get(index: number) {
+    const own = this.move(index, this.own);
+    if (own !== undefined && this.counts(this.draft.markAt(own))) return 0;
+  }
+
+  has(index: number) {
+    return this.get(index) !== undefined;
+  }
+
+  private counts(mark: number | undefined) {
+    return mark !== undefined && (this.everySegment || mark !== 0);
+  }
+
+  forEach(
+    visit: (value: number, index: number) => void,
+    from = 0,
+    to = Infinity
+  ) {
+    const { draft, frame } = this;
+    const { hasCover } = draft;
+    for (const [slice, own] of this.own) {
+      const shift = (slice - own) * frame;
+      const first = Math.max(from, slice * frame) - shift;
+      const last = Math.min(to, (slice + 1) * frame) - shift;
+      if (first >= last) continue;
+      draft.changes.forEach(
+        (mark, index) => {
+          if (this.counts(mark) && !(hasCover && draft.covered(index)))
+            visit(0, index + shift);
+        },
+        first,
+        last
+      );
+    }
+  }
+}
+
+/** Another layer that a stroke takes voxels from. */
+type Claimed = { store: SliceStore; claims: Claims; part: DraftProjection };
+
 /** Only touched slices need to be uploaded. The cached images, scalar arrays,
  * and readers used for measurements and export all keep the original pixels. */
 export class DraftProjection {
-  order = ++nextOrder;
+  private order = ++nextOrder;
   color?: { key: number; label: number };
+  /** Whether a zero of this stroke clears a stored or an older pending value. */
+  takes: (value: number) => boolean = () => true;
   private manual?: Set<number>;
-  /** Voxels that this proposal takes from segments on other layers. */
-  private readonly displaced: DraftProjection[] = [];
-  private owner?: DraftProjection;
-  /** Leads from an index of the owner to this layer. */
-  shift = 0;
+  private readonly claimed = new Map<Pixels, Claimed>();
   changes: VoxelChanges;
   private pixels: Pixels;
   private volume?: Types.IImageVolume;
@@ -269,10 +294,11 @@ export class DraftProjection {
   private frameIndex: number;
   private volumePixels?: Pixels;
   private readonly bindings = new Map<Pixels, Binding>();
-  /** Where the marks of one slice are drawn. A pointer move adds thousands. */
-  private recent?: { slice: number; drawn: Binding[] };
+  /** The slices of the marks that are bound. */
+  private readonly attached = new Set<number>();
+  /** The last one of them. A pointer move adds thousands of marks. */
+  private recent?: number;
   private readonly dirty = new Set<number>();
-  private readonly touched = new Set<number>();
 
   constructor(
     placement: Placement,
@@ -286,11 +312,8 @@ export class DraftProjection {
     this.place(placement, changes);
   }
 
-  /** Store the marks somewhere else. Only while nothing is drawn. What the
-   * proposal takes from other layers has to be found again. */
+  /** Store the marks somewhere else. Only while nothing is drawn. */
   place({ pixels, volume, imageId }: Placement, changes: VoxelChanges) {
-    this.displaced.length = 0;
-    this.recent = undefined;
     this.changes = changes;
     this.pixels = pixels;
     this.volume = volume;
@@ -309,52 +332,71 @@ export class DraftProjection {
   }
 
   get hasCover(): boolean {
-    return this.owner ? this.owner.hasCover : !!this.manual?.size;
+    return !!this.manual?.size;
   }
 
   /** A newer stored stroke won this voxel, so the proposal gives it up. */
   covered(index: number): boolean {
-    const { owner } = this;
-    return owner
-      ? owner.covered(index - this.shift)
-      : !!this.manual?.has(index);
+    return !!this.manual?.has(index);
   }
 
   cover(indices: number[], cover: boolean) {
-    const { owner } = this;
-    if (owner) {
-      owner.cover(
-        indices.map((i) => i - this.shift),
-        cover
-      );
-      return;
-    }
     this.manual ??= new Set();
     for (const i of indices) {
       if (cover) this.manual.add(i);
       else this.manual.delete(i);
-      this.markDirty(i);
-      for (const part of this.displaced) part.markDirty(i + part.shift);
+      this.dropped(i);
     }
     this.invalidate?.();
   }
 
-  private markDirty(index: number) {
-    if (this.volume)
-      this.dirty.add(
-        this.frameIndex < 0
-          ? Math.floor(index / this.frameSize)
-          : this.frameIndex
-      );
+  /** The mark that counts at this voxel. */
+  markAt(index: number): number | undefined {
+    const mark = this.changes.get(index);
+    return mark !== undefined && this.covered(index) ? undefined : mark;
   }
 
-  /** Show the loss of another segment as long as this proposal holds the
-   * same voxel. `shift` leads from this grid to the grid of the other layer. */
-  displace(part: DraftProjection, shift: number) {
-    part.owner = this;
-    part.shift = shift;
-    part.order = this.order;
-    this.displaced.push(part);
+  private markDirty(slice: number) {
+    if (this.volume)
+      this.dirty.add(this.frameIndex < 0 ? slice : this.frameIndex);
+  }
+
+  /**
+   * Let the marks of a slice take voxels from another layer. What they take is
+   * not recorded. It depends on the voxels there and on the older strokes, and
+   * both can change while this one waits.
+   */
+  claim(
+    store: SliceStore,
+    slice: number,
+    takes: (value: number) => boolean,
+    everySegment: boolean
+  ) {
+    let claimed = this.claimed.get(store.pixels);
+    if (!claimed) {
+      const { pixels, volume, imageId, single } = store;
+      const claims = new Claims(this, this.frameSize, everySegment);
+      const part = new DraftProjection(
+        { pixels, volume, imageId: single ? imageId : undefined },
+        claims,
+        this.group,
+        undefined,
+        this.beneathStrokes
+      );
+      part.order = this.order;
+      part.takes = takes;
+      this.claimed.set(pixels, (claimed = { store, claims, part }));
+    }
+    const { claims, part } = claimed;
+    const place = store.offset / this.frameSize;
+    claims.link(place, slice);
+    part.attach(place);
+    part.touchSlice(place);
+  }
+
+  /** Where the stroke can take voxels of other segments. */
+  get claimedStores(): SliceStore[] {
+    return Array.from(this.claimed.values(), ({ store }) => store);
   }
 
   above(other: DraftProjection) {
@@ -366,77 +408,101 @@ export class DraftProjection {
     return !this.hasCover && !!layers.get(this.pixels)?.isSoleWriter(this);
   }
 
+  /** The value without this draft: an older stroke or the stored voxel. */
   beneath(index: number) {
     return (
-      layers.get(this.pixels)?.beneath(this, index) ??
+      layers.get(this.pixels)?.valueAt(index, false, this) ??
       this.pixels.getAtIndex(index)
     );
   }
 
-  private bind(pixels: Pixels | undefined, offset: number) {
-    if (!pixels) return;
-    let binding = this.bindings.get(pixels);
-    if (!binding) {
-      const layer = layers.get(pixels) ?? new Layer(pixels);
-      const source = { draft: this, offset };
-      layer.add(source);
-      this.bindings.set(pixels, (binding = { layer, source }));
+  /** Upload a slice of another layer if a mark takes a voxel there now, or
+   * may take one of another stroke. */
+  private touchSlice(slice: number) {
+    if (!this.volume) return;
+    const { pixels, frameSize: size } = this;
+    const first = slice * size;
+    let differs = layers.get(pixels).sharesSlice(this, first, size);
+    if (!differs) {
+      const stored = storedSlice({ pixels, offset: first }, size);
+      this.changes.forEach(
+        (_mark, index) => {
+          const value = stored[index - first];
+          differs ||= !!value && this.takes(value);
+        },
+        first,
+        first + size
+      );
     }
-    return binding;
+    if (differs) this.markDirty(slice);
   }
 
-  private slice(z: number) {
-    this.touched.add(z);
-    this.dirty.add(z);
+  private bind(pixels: Pixels | undefined, offset: number) {
+    if (!pixels || this.bindings.has(pixels)) return;
+    const layer = layers.get(pixels) ?? new Layer(pixels);
+    const source = { draft: this, offset };
+    layer.add(source);
+    this.bindings.set(pixels, { layer, source });
+  }
+
+  /** Draw the marks of a slice also on the image or the volume that shows the
+   * same voxels. */
+  private attach(slice: number) {
+    if (this.attached.has(slice)) return;
+    this.attached.add(slice);
+    this.bind(this.pixels, 0);
+    if (!this.volume) return;
     if (this.frameIndex !== -1) {
       // Another image of the slice can have a label under the marks.
-      if (drawsItsImages(this.volume)) return;
-      return this.bind(this.volumePixels, -z * this.frameSize);
+      if (!drawsItsImages(this.volume))
+        this.bind(this.volumePixels, -this.frameIndex * this.frameSize);
+      return;
     }
-    if (!this.imageIds[z]) return;
-    const frame = cache.getImage(this.imageIds[z])?.voxelManager as Pixels;
-    if (frame !== this.pixels) return this.bind(frame, z * this.frameSize);
+    if (!this.imageIds[slice]) return;
+    const frame = cache.getImage(this.imageIds[slice])?.voxelManager as Pixels;
+    if (frame !== this.pixels) this.bind(frame, slice * this.frameSize);
   }
 
   /** Attach a validated mask or a stroke reopened by Undo in one pass. */
   open() {
-    for (const part of this.displaced) part.open();
     if (!this.changes.size) return;
-    this.bind(this.pixels, 0);
-    if (!this.volume) return;
-    if (this.frameIndex !== -1) this.slice(this.frameIndex);
-    else for (const z of this.changes.slices) this.slice(z);
-  }
-
-  changed(index: number) {
-    const slice =
-      this.frameIndex === -1
-        ? Math.floor(index / this.frameSize)
-        : this.frameIndex;
-    if (this.recent?.slice !== slice)
-      this.recent = {
-        slice,
-        drawn: [
-          this.bind(this.pixels, 0),
-          this.volume && this.slice(slice),
-        ].filter(Boolean),
-      };
-    for (const { layer, source } of this.recent.drawn)
-      layer.changed(source, index - source.offset);
-  }
-
-  /** The stroke put this voxel back to what was there before it. */
-  dropped(index: number) {
-    for (const [pixels, { layer, source }] of this.bindings) {
-      const i = index - source.offset;
-      if (i >= 0 && i < pixels.getScalarDataLength()) layer.dropped(source, i);
+    for (const slice of this.changes.slices) {
+      this.attach(slice);
+      this.markDirty(slice);
     }
-    this.markDirty(index);
+  }
+
+  /** A new mark. */
+  changed(index: number) {
+    const slice = Math.floor(index / this.frameSize);
+    if (this.recent !== slice) {
+      this.recent = slice;
+      this.attach(slice);
+      this.markDirty(slice);
+    }
+    this.touchOthers(index);
+  }
+
+  /** The mark at this voxel is gone, or it counts no longer or again. */
+  dropped(index: number) {
+    this.markDirty(Math.floor(index / this.frameSize));
+    this.touchOthers(index);
+  }
+
+  /** Another layer needs an upload only where the mark takes a voxel. */
+  private touchOthers(index: number) {
+    for (const { claims, part } of this.claimed.values()) {
+      const place = part.volume && claims.placeOf(index);
+      if (place === undefined) continue;
+      const value = part.beneath(place);
+      if (value && part.takes(value))
+        part.markDirty(Math.floor(place / this.frameSize));
+    }
   }
 
   flush() {
     this.recent = undefined;
-    for (const part of this.displaced) part.flush();
+    for (const { part } of this.claimed.values()) part.flush();
     if (!this.dirty.size) return;
     // The volume can be evicted before the segmentation releases its draft.
     const imageData = this.volume?.imageData;
@@ -448,12 +514,20 @@ export class DraftProjection {
   }
 
   close() {
-    for (const part of this.displaced) part.close();
+    for (const { part } of this.claimed.values()) {
+      for (const slice of part.attached) part.touchSlice(slice);
+      part.release();
+    }
+    for (const slice of this.attached) this.markDirty(slice);
+    this.release();
+    this.flush();
+    this.claimed.clear();
+  }
+
+  private release() {
     for (const { layer, source } of this.bindings.values())
       layer.remove(source);
-    for (const z of this.touched) this.dirty.add(z);
-    this.touched.clear();
     this.bindings.clear();
-    this.flush();
+    this.attached.clear();
   }
 }

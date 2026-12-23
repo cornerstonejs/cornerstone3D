@@ -1,6 +1,6 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import { MaskCode, MaskDelta } from '../src/utilities/segmentation/maskDelta';
-import { DraftProjection } from '../src/display/draftProjection';
+import { DraftProjection, draftPixels } from '../src/display/draftProjection';
 import { StrokeMarks } from '../src/utilities/segmentation/strokeMarks';
 import { context, segmentation } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
@@ -139,6 +139,122 @@ test('brush and mask share a render layer, independently of binding and removal 
   expect(read()[31]).toBe(1);
   prediction.close();
   expect(read()[15]).toBe(0);
+});
+
+describe('what a stroke takes from another layer', () => {
+  const FRAME = 4;
+  /** Two slices with a volume over their images, as a pane draws them. */
+  function layer(...labels) {
+    const images = [0, 1].map((k) =>
+      image(Uint8Array.from(labels.slice(k * FRAME, (k + 1) * FRAME)), 2)
+    );
+    const imageData = { modified: jest.fn(), isDeleted: () => false };
+    const uploads = [];
+    const volume = (n) => ({
+      imageIds: [`${n}`],
+      voxelManager: images[n],
+      imageData,
+      markFrameTexturesDirty: () => uploads.push(n),
+    });
+    return {
+      images,
+      /** The slices that go to the graphics card since the last call. */
+      uploads: () => [...new Set(uploads.splice(0))].sort(),
+      store: (n) => ({ pixels: images[n], offset: 0, volume: volume(n) }),
+      read: () =>
+        images.map((pixels) => [...draftPixels(pixels).getScalarData()]),
+    };
+  }
+  const REPLACED = 2;
+  function strokeOver(other, marks, takes = (value) => value === REPLACED) {
+    const own = VoxelManager.createScalarVolumeVoxelManager({
+      dimensions: [2, 2, 2],
+      scalarData: new Uint8Array(2 * FRAME),
+      numberOfComponents: 1,
+    });
+    const changes = StrokeMarks.from(new Map(marks), FRAME);
+    const stroke = new DraftProjection({ pixels: own }, changes);
+    for (const slice of changes.slices)
+      stroke.claim(other.store(slice), slice, takes, false);
+    stroke.open();
+    stroke.flush();
+    return { stroke, changes };
+  }
+
+  it('follows the voxels there, and uploads only the slices that differ', () => {
+    // Label 5 belongs to a segment that keeps its voxels.
+    const other = layer(2, 5, 0, 2, 5, 0, 0, 5);
+    const { stroke, changes } = strokeOver(other, [
+      [0, 1],
+      [1, 1],
+      [2, 1],
+      [4, 1],
+      [5, 1],
+    ]);
+    expect(other.read()).toEqual([
+      [0, 5, 0, 2],
+      [5, 0, 0, 5],
+    ]);
+    expect(other.uploads()).toEqual([0]);
+    // Undo or an application gives voxels to the segment later.
+    other.images[0].setAtIndex(2, REPLACED);
+    other.images[1].setAtIndex(1, REPLACED);
+    expect(other.read()).toEqual([
+      [0, 5, 0, 2],
+      [5, 0, 0, 5],
+    ]);
+    // The mark goes, and with it the loss.
+    changes.delete(2);
+    stroke.dropped(2);
+    stroke.flush();
+    expect(other.read()[0]).toEqual([0, 5, 2, 2]);
+    expect(other.uploads()).toEqual([0]);
+    // A mark that takes nothing needs no upload.
+    changes.delete(1);
+    stroke.dropped(1);
+    stroke.flush();
+    expect(other.uploads()).toEqual([]);
+    // A newer edit has the voxel for now.
+    stroke.cover([0], true);
+    stroke.flush();
+    expect(other.read()[0]).toEqual([2, 5, 2, 2]);
+    stroke.cover([0], false);
+    stroke.flush();
+    expect(other.read()[0]).toEqual([0, 5, 2, 2]);
+    expect(other.uploads()).toEqual([0]);
+    stroke.close();
+    expect(other.read()).toEqual([
+      [2, 5, 2, 2],
+      [5, 2, 0, 5],
+    ]);
+    // The second slice lost a voxel only after the stroke had opened.
+    expect(other.uploads()).toEqual([0, 1]);
+    for (const pixels of other.images)
+      expect(VoxelManager.forRender(pixels)).toBe(pixels);
+  });
+
+  it('comes from the order of the strokes, and not from the order they open', () => {
+    const other = layer(0, 0, 0, 0, 0, 0, 0, 0);
+    const [pixels] = other.images;
+    const paint = (index) =>
+      new DraftProjection(
+        { pixels },
+        StrokeMarks.from(new Map([[index, REPLACED]]), FRAME)
+      );
+    const older = paint(0);
+    const { stroke } = strokeOver(other, [
+      [0, 1],
+      [1, 1],
+    ]);
+    const newer = paint(1);
+    newer.open();
+    older.open();
+    expect(other.read()[0]).toEqual([0, REPLACED, 0, 0]);
+    stroke.close();
+    expect(other.read()[0]).toEqual([REPLACED, REPLACED, 0, 0]);
+    older.close();
+    newer.close();
+  });
 });
 
 const viewport = {

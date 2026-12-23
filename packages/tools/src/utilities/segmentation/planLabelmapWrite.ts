@@ -46,21 +46,13 @@ export type LayerWrite = {
 };
 
 /** What a preview shows for one edit in one volume or image of the target. The
- * claimed voxels are also what Accept plans again. Displaced voxels belong to
- * segments on other layers. */
+ * claimed voxels are also what Accept plans again. What they take from segments
+ * on other layers follows from the rules, at the moment of each read. */
 export type EditRecord = {
   /** The place of the edit in the list. */
   edit: number;
   store: SliceStore;
   changes: MaskDelta;
-  displaced: DisplacedVoxels[];
-};
-
-export type DisplacedVoxels = {
-  store: SliceStore;
-  changes: MaskDelta;
-  /** Leads from an index of the target's layer to this layer. */
-  shift: number;
 };
 
 export type LabelmapPlan = {
@@ -216,7 +208,6 @@ function fillRun(values: SliceValues, value: number, from: number, to: number) {
 /** What one edit does within one slice, for its preview. */
 class Recorder {
   codes?: Uint8Array;
-  readonly displaced = new Map<Slot, Uint8Array>();
   constructor(private readonly size: number) {}
 
   mark(offset: number, code: MaskCode) {
@@ -225,12 +216,6 @@ class Recorder {
 
   fill(from: number, to: number, code: MaskCode) {
     fillRun((this.codes ??= new Uint8Array(this.size)), code, from, to);
-  }
-
-  displace(slot: Slot, offset: number) {
-    let codes = this.displaced.get(slot);
-    if (!codes) this.displaced.set(slot, (codes = new Uint8Array(this.size)));
-    codes[offset] = MaskCode.Erase;
   }
 }
 
@@ -298,9 +283,6 @@ function penFor(
         if (roles[slot.values[offset]] !== Role.Replaced) continue;
         slot.set(offset, 0);
         claimed = true;
-        // On its own layer the paint of the target covers the other label.
-        if (slot.labelmapId !== rules.labelmapId)
-          recorder?.displace(slot, offset);
       }
       if (claimed) recorder?.mark(offset, MaskCode.Paint);
     },
@@ -370,7 +352,7 @@ function record(
   frame: LabelmapFrame,
   rules: EditRules,
   slots: SliceSlots,
-  { codes, displaced }: Recorder
+  codes: Uint8Array
 ) {
   const { width, size } = frame;
   const height = size / width;
@@ -384,24 +366,9 @@ function record(
         edit: n,
         store,
         changes: new MaskDelta(width, height, rules.label),
-        displaced: [],
       })
     );
   entry.changes.appendSlice(store.offset, codes);
-  for (const [slot, erased] of displaced) {
-    let part = entry.displaced.find(
-      ({ store: { pixels } }) => pixels === slot.store.pixels
-    );
-    if (!part)
-      entry.displaced.push(
-        (part = {
-          store: slot.store,
-          changes: new MaskDelta(width, height, 1),
-          shift: slot.store.offset - store.offset,
-        })
-      );
-    part.changes.appendSlice(slot.store.offset, erased);
-  }
 }
 
 /** Add the difference of one slice to the writes of each layer.
@@ -527,7 +494,7 @@ function* simulate(
         if (!recorder?.codes) continue;
         marked = true;
         if (!splits.size)
-          record(records, first + n, frame, rules[n], slots, recorder);
+          record(records, first + n, frame, rules[n], slots, recorder.codes);
       }
       // One edit of a group can take back what another one did.
       shows ||= marked && (edits.length === 1 || slots.changed());

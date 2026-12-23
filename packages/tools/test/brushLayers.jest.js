@@ -205,6 +205,59 @@ describe('with overlap allowed', () => {
     expect(scene.state()).toEqual(pending);
   });
 
+  it('a direct stroke takes a voxel that only a pending erase hides', async () => {
+    await neighbor(2);
+    scene.stroke('paint', line);
+    const overlap = stored();
+    expect(overlap[2]).toEqual(overlap[1]);
+    scene.setMode('all');
+    const grid = { imageIds: scene.imageIds.slice(0, 1) };
+    const runs = [0, SIZE * SIZE];
+    expect(
+      await segmentation.modifySegment(
+        scene.segment(2),
+        'remove',
+        { grid, runs },
+        { viewport: scene.viewport, preview: true }
+      )
+    ).toBe(true);
+    expect(scene.state().shown).toEqual({ 1: overlap[1] });
+    // Segment 1 has every voxel already. Segment 2 still has them stored.
+    scene.select(1);
+    scene.stroke('paint', line);
+    expect(stored()).toEqual({ 1: overlap[1] });
+    expect(history.undo()).toBe(true);
+    expect(stored()).toEqual(overlap);
+    expect(scene.state().shown[2]).toBeUndefined();
+    expect(preview().reject()).toBe(true);
+    expect(scene.state().shown).toEqual(overlap);
+  });
+
+  it('a new segment is visible beside the proposal that keeps it', async () => {
+    scene = await openBrushScene();
+    scene.setMode('none');
+    segmentation.removeSegment(scene.key, 1);
+    segmentation.removeSegment(scene.key, 2);
+    scene.select(3);
+    scene.stroke('previewPaint', line);
+    // Nobody else is there, so the proposal waits on the shared layer.
+    expect(scene.layerCount()).toBe(1);
+    const steps = history.cursor;
+    expect(segmentation.addSegment(scene.key)).toBe(4);
+    scene.stroke('paint', line);
+    // The new place of the proposal takes no press.
+    expect(history.cursor).toBe(steps + 2);
+    const { shown, pending } = scene.state();
+    expect(shown[4]).toEqual(pending[0][1]);
+    expect(shown[3]).toEqual(shown[4]);
+    expect(preview().accept()).toBe(true);
+    expect(stored()).toEqual(shown);
+    while (history.undo());
+    expect([stored(), scene.layerCount()]).toEqual([{}, 1]);
+    while (history.redo());
+    expect(stored()).toEqual(shown);
+  });
+
   it('a stored stroke under a proposal stays visible', async () => {
     await neighbor(2);
     scene.stroke('previewPaint', line);

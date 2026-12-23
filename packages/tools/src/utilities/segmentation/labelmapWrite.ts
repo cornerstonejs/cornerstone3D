@@ -297,7 +297,7 @@ export function openLabelmapEdit(
     return LabelmapDraft.show(
       plan.records
         .filter(({ changes }) => changes.size)
-        .map(({ edit, store, changes, displaced }) => ({
+        .map(({ edit, store, changes }) => ({
           changes,
           options: {
             target: items[edit].target.target as SegmentTarget,
@@ -305,7 +305,6 @@ export function openLabelmapEdit(
             pixels: store.pixels,
             viewport,
             policy,
-            displaced,
             volumeId: store.single ? undefined : store.volume.volumeId,
             imageId: store.single ? store.imageId : undefined,
           },

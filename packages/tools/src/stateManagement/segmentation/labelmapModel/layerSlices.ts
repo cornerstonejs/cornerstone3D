@@ -144,7 +144,7 @@ export type SliceValues = Types.PixelDataTypedArray | Int32Array;
 
 /** Read access to one stored slice. Never write through the result. */
 export function storedSlice(
-  { pixels, offset }: SliceStore,
+  { pixels, offset }: Pick<SliceStore, 'pixels' | 'offset'>,
   size: number
 ): SliceValues {
   const all = pixels.getWritableScalarData?.();
