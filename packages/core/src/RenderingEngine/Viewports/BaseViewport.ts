@@ -4,10 +4,12 @@ import {
 } from '../../internal/viewportContentMode';
 import type * as EventTypes from '../../types/EventTypes';
 import type ICamera from '../../types/ICamera';
-import type { IViewport, Point2, Point3 } from '../../types';
+import type { IViewport, Point2, Point3, VOIRange } from '../../types';
 import Events from '../../enums/Events';
 import ViewportStatus from '../../enums/ViewportStatus';
+import { coreLog } from '../../utilities/logger';
 import triggerEvent from '../../utilities/triggerEvent';
+import { isInvalidNumber } from '../helpers/isInvalidNumber';
 import renderingEngineCache from '../renderingEngineCache';
 import { deepClone } from '../../utilities/deepClone';
 import { deepEqual } from '../../utilities/deepEqual';
@@ -66,6 +68,8 @@ import {
   fidelityLinesFromBindings,
 } from '../helpers/fidelityIndicator/collectFidelityLines';
 
+const log = coreLog.getLogger('RenderingEngine', 'BaseViewport');
+
 /**
  * The options of a next viewport: the legacy viewport input options, where
  * the display area may also be one of the planar viewport, whose scale can
@@ -123,6 +127,24 @@ function mergedColormapOf(
   }
 
   return { colormap: withoutUndefined({ ...stored, ...changed }) };
+}
+
+/**
+ * An appearance change without its window when an end of the window is not a
+ * finite number, such as the one that a tool works out for a region without
+ * pixels. Such a window draws every pixel in the same grey, so the window on
+ * display stays, and the other keys of the change apply.
+ */
+function withoutInvalidWindow<T extends object>(changes: T): T {
+  const { voiRange, ...others } = changes as { voiRange?: VOIRange };
+
+  if (!voiRange || ![voiRange.lower, voiRange.upper].some(isInvalidNumber)) {
+    return changes;
+  }
+
+  log.warn('Ignored a VOI range that is not two finite numbers', voiRange);
+
+  return others as T;
 }
 
 /** Puts a value back into a map, or removes the key when there was none. */
@@ -635,7 +657,8 @@ abstract class BaseViewport<
    * called with just `props`, the update is applied to the current (source)
    * binding. When called with an explicit `displaySetId`, the update targets
    * that binding. A key given as `undefined` removes its override, so the key
-   * is back to its default. A change of a mounted display set fires
+   * is back to its default. A `voiRange` whose ends are not two finite numbers
+   * is ignored with a warning. A change of a mounted display set fires
    * `DISPLAY_SET_APPEARANCE_CHANGED` once with cause `'edit'`; a call that
    * changes nothing fires nothing.
    */
@@ -1751,7 +1774,7 @@ abstract class BaseViewport<
         displaySetId,
         withoutUndefined({
           ...overrides,
-          ...appearance,
+          ...withoutInvalidWindow(appearance),
           ...mergedColormapOf(overrides, appearance),
         }) as TAppearance
       );
@@ -1814,7 +1837,7 @@ abstract class BaseViewport<
     const before = this.getAppearanceSnapshot(displaySetId);
     const nextAppearance = withoutUndefined({
       ...before.overrides,
-      ...props,
+      ...withoutInvalidWindow(props),
       ...mergedColormapOf(before.overrides, props),
     }) as TAppearance;
 

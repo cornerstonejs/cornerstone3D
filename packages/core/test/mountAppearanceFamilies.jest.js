@@ -111,6 +111,56 @@ describe('The mount option appearance of a 3D viewport', () => {
     });
   });
 
+  it('ignores a window that is not two finite numbers, at the mount and after it', async () => {
+    const events = recordAppearanceEvents(viewport);
+    const last = () => appliedByBinding[appliedByBinding.length - 1];
+
+    await viewport.setDisplaySets({
+      displaySetId: 'surface',
+      options: {
+        appearance: { voiRange: { lower: NaN, upper: NaN }, opacity: 0.4 },
+      },
+    });
+    expect(appliedByBinding[0]).toEqual({ visible: true, opacity: 0.4 });
+    expect(events.map(({ overrides }) => overrides)).toEqual([
+      { opacity: 0.4 },
+    ]);
+
+    events.length = 0;
+    viewport.setDisplaySetAppearance('surface', {
+      voiRange: { lower: 10, upper: 20 },
+    });
+
+    for (const voiRange of [
+      { lower: NaN, upper: 5 },
+      { lower: 0, upper: Infinity },
+      { lower: 0 },
+      { lower: '0', upper: '5' },
+    ]) {
+      viewport.setDisplaySetAppearance('surface', { voiRange });
+    }
+
+    viewport.setDisplaySetAppearance('surface', {
+      voiRange: { lower: NaN, upper: NaN },
+      opacity: 0.6,
+    });
+    expect(last()).toEqual({
+      visible: true,
+      opacity: 0.6,
+      voiRange: { lower: 10, upper: 20 },
+    });
+    expect(events.map(({ changedKeys }) => changedKeys)).toEqual([
+      ['voiRange'],
+      ['opacity'],
+    ]);
+
+    // The way to take a window away stays.
+    viewport.setDisplaySetAppearance('surface', { voiRange: undefined });
+    expect(viewport.getDisplaySetAppearance('surface')).toEqual({
+      opacity: 0.6,
+    });
+  });
+
   it('puts back the overrides that were stored before a mount that does not bind', async () => {
     viewport.setDisplaySetAppearance('surface', { opacity: 0.8 });
     failNextBind = true;

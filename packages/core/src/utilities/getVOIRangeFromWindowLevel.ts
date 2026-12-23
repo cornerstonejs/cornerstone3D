@@ -19,7 +19,8 @@ export default function getVOIRangeFromWindowLevel(
     width = windowWidth[0];
   }
 
-  if (center === undefined || width === undefined) {
+  // A file can hold a window that is no number: the image then has none.
+  if (!Number.isFinite(center) || !Number.isFinite(width)) {
     return;
   }
 
