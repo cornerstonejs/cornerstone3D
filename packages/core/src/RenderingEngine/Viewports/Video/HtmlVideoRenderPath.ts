@@ -15,17 +15,14 @@ import type {
   VideoProperties,
   VideoStreamPayload,
 } from './VideoViewportTypes';
-import {
-  normalizeVideoPlaybackInfo,
-  timeSecondsToFrameNumber,
-} from '../../../utilities/VideoUtilities';
+import { normalizeVideoPlaybackInfo } from '../../../utilities/VideoUtilities';
 import {
   getVideoRotationPivot,
   resolveVideoCanvasMapping,
 } from './videoViewportCamera';
 import { buildWSIColorTransform } from '../WSI/wsiTransformUtils';
 import mountOverCanvas from '../mountOverCanvas';
-import { setVideoTime } from './setVideoTime';
+import VideoPicture from './VideoPicture';
 import { videoLoadError } from './videoLoadError';
 
 /** @internal */
@@ -119,6 +116,11 @@ export class HtmlVideoRenderPath
     const rendering: VideoElementRendering = {
       renderMode: 'video2d',
       element,
+      picture: new VideoPicture(
+        element,
+        Math.max(1, playbackInfo.fps),
+        playbackInfo.numberOfFrames
+      ),
     };
 
     return {
@@ -127,7 +129,7 @@ export class HtmlVideoRenderPath
         this.updateAppearance(rendering, props);
       },
       applyViewState: (camera) => {
-        this.applyViewState(rendering, camera, videoData);
+        this.applyViewState(rendering, camera);
       },
       getFrameOfReferenceUID: () => {
         return this.getFrameOfReferenceUID(rendering);
@@ -161,8 +163,7 @@ export class HtmlVideoRenderPath
 
   private applyViewState(
     rendering: VideoElementRendering,
-    camera: unknown,
-    data: VideoStreamPayload
+    camera: unknown
   ): void {
     const videoCamera = camera as VideoViewState;
     const { element } = rendering;
@@ -183,17 +184,8 @@ export class HtmlVideoRenderPath
 
     element.style.transform = `rotate(${rotation}deg)`;
 
-    const target = videoCamera.currentTimeSeconds;
-    // Allow small clock drift during playback. A paused step into the
-    // next frame must always seek, even just before the frame boundary.
-    if (
-      typeof target === 'number' &&
-      (Math.abs(element.currentTime - target) > 0.5 / Math.max(1, data.fps) ||
-        (element.paused &&
-          timeSecondsToFrameNumber(element.currentTime, data.fps) !==
-            timeSecondsToFrameNumber(target, data.fps)))
-    ) {
-      setVideoTime(element, target, data.fps);
+    if (typeof videoCamera.currentTimeSeconds === 'number') {
+      rendering.picture.goTo(videoCamera.currentTimeSeconds);
     }
   }
 
@@ -258,7 +250,8 @@ export class HtmlVideoRenderPath
   }
 
   private removeData(rendering: VideoElementRendering): void {
-    const { element } = rendering;
+    const { element, picture } = rendering;
+    picture.dispose();
     element.pause();
     dropVideoElement(element);
   }

@@ -319,7 +319,7 @@ describe('Direct next video viewport -- ', () => {
       await animationFrames(3);
 
       expect(next.getFrameNumber()).toBe(2);
-      expect(next.getCurrentTime()).toBeCloseTo(1 / TEST_VIDEO.fps, 5);
+      expect(next.getCurrentTime()).toBeCloseTo(1.5 / TEST_VIDEO.fps, 5);
       expect(next.isPlaying()).toBe(false);
       expect(element.loop).toBe(loop);
       const expected = await referenceVideoFrame(videoUrl, 2);
@@ -520,8 +520,8 @@ describe('Direct next video viewport -- ', () => {
       },
     });
     const goTo = async (frameNumber) => {
-      next.setFrameNumber(frameNumber);
-      await waitFor(() => next.getFrameNumber() === frameNumber, 10000);
+      await next.setFrameNumber(frameNumber);
+      expect(next.getFrameNumber()).toBe(frameNumber);
     };
 
     for (const [frameNumber, viewable] of [
@@ -745,7 +745,7 @@ describe('Direct next video viewport at mount -- ', () => {
 
   it('opens on the frame number of the options on each of ten mounts', async function () {
     const frameNumber = 5;
-    const time = (frameNumber - 1) / TEST_VIDEO.fps;
+    const time = (frameNumber - 0.5) / TEST_VIDEO.fps;
     const states = [];
 
     for (let mount = 0; mount < 10; mount++) {

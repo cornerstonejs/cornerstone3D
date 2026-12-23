@@ -1,11 +1,17 @@
 import isChromium from '../../../utilities/isChromium';
+import { getSeekTimeSeconds } from '../../../utilities/VideoUtilities';
 
-/** @internal */
+/**
+ * Seeks a video element to the frame of a time.
+ *
+ * @internal
+ */
 export function setVideoTime(
   element: HTMLVideoElement,
-  seconds: number,
+  timeSeconds: number,
   fps: number
 ): void {
+  const seconds = getSeekTimeSeconds(timeSeconds, fps);
   const leavingLastFrame =
     element.paused &&
     seconds < element.currentTime &&

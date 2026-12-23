@@ -19,15 +19,12 @@ import type {
   ViewReference,
   ViewReferenceSpecifier,
 } from '../../../types';
-import { Events, ViewportType } from '../../../enums';
+import { Events, ViewportStatus, ViewportType } from '../../../enums';
 import cache from '../../../cache/cache';
 import CanvasActor from '../../CanvasActor';
 import { resetCanvasLabelmapComposition } from '../../CanvasActor/canvasLabelmapLayer';
 import triggerEvent from '../../../utilities/triggerEvent';
-import {
-  frameNumberToTimeSeconds,
-  timeSecondsToFrameNumber,
-} from '../../../utilities/VideoUtilities';
+import { frameNumberToTimeSeconds } from '../../../utilities/VideoUtilities';
 import FrameRange from '../../../utilities/FrameRange';
 import VoxelManager from '../../../utilities/VoxelManager';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
@@ -63,7 +60,7 @@ import {
   getViewStateKeptThroughResize,
   type ResizeCanvasSize,
 } from '../viewportResizeCamera';
-import { setVideoTime } from './setVideoTime';
+import type VideoPicture from './VideoPicture';
 import { videoLoadError } from './videoLoadError';
 
 /** The RGBA pixels of one video frame, with the frame number they show. */
@@ -92,9 +89,6 @@ class VideoViewport extends BaseViewport<
   protected renderContext: VideoElementRenderContext;
   private trackedVideoElement?: HTMLVideoElement;
   private cleanupTrackedVideoElement?: () => void;
-
-  /** Whether the check that follows the frames of playback is running. */
-  private isWatchingPlayback = false;
 
   /** The frame number of the last frame event. */
   private lastFrameEventNumber?: number;
@@ -377,7 +371,7 @@ class VideoViewport extends BaseViewport<
       await untilAborted(
         this.primeInitialFrame(
           isVideoElementRendering(binding.rendering)
-            ? binding.rendering.element
+            ? binding.rendering
             : undefined,
           videoData,
           this.getCurrentTime()
@@ -417,7 +411,7 @@ class VideoViewport extends BaseViewport<
 
     if (
       element &&
-      !element.seeking &&
+      !this.getVideoPicture().isSeeking &&
       this.lastFrameEventNumber === undefined
     ) {
       this.triggerFrameEvents();
@@ -477,6 +471,7 @@ class VideoViewport extends BaseViewport<
     this.mountFrameNumbers.delete(displaySetId);
 
     if (currentDisplaySetId === displaySetId) {
+      this.lastFrameEventNumber = undefined;
       this.untrackVideoElement();
       this.trackVideoElement();
     }
@@ -501,7 +496,8 @@ class VideoViewport extends BaseViewport<
    * normal of an annotation to measure the frame. A `rangeEndSliceIndex`, or
    * the frame range of the view state while the video plays, gives a
    * reference over a range of frames, with the last frame in
-   * `multiSliceReference`.
+   * `multiSliceReference`. Without a frame it is the frame on display: during
+   * a seek the one before it, as on a stack that loads an image.
    */
   getViewReference(
     viewRefSpecifier: ViewReferenceSpecifier = {}
@@ -516,7 +512,7 @@ class VideoViewport extends BaseViewport<
       : (viewRefSpecifier.frameNumber ??
         (typeof viewRefSpecifier.sliceIndex === 'number'
           ? viewRefSpecifier.sliceIndex + 1
-          : this.getFrameNumber()));
+          : this.getDisplayedFrameNumber()));
     const sliceIndex =
       typeof viewRefSpecifier.sliceIndex === 'number'
         ? viewRefSpecifier.sliceIndex
@@ -551,7 +547,15 @@ class VideoViewport extends BaseViewport<
     };
   }
 
-  getCurrentImageId(index = this.getCurrentImageIdIndex()): string | undefined {
+  /**
+   * The image id of a frame, by default the one on display. While the browser
+   * seeks a frame that is the frame before, as a stack keeps the image before
+   * while it loads one, and `getCurrentImageIdIndex()` is the index of the
+   * frame that was asked for.
+   */
+  getCurrentImageId(
+    index = this.getDisplayedFrameNumber() - 1
+  ): string | undefined {
     const sourceImageId = getDisplaySetImageId(
       this.getCurrentBinding()?.data.id || ''
     );
@@ -612,6 +616,9 @@ class VideoViewport extends BaseViewport<
    * The image data of the frame on display, as the legacy video viewport
    * builds it: the geometry of the video, the RGBA pixels of the frame and a
    * voxel manager over them. A world point of a video is its index point.
+   * There is no voxel manager while the pixels are not known to be those of the
+   * frame: during a seek, and for some frames of playback, more in Safari and
+   * Firefox than in Chrome.
    *
    * @returns undefined while no video is mounted.
    */
@@ -835,7 +842,7 @@ class VideoViewport extends BaseViewport<
 
     const sourceImageId =
       getDisplaySetImageId(binding.data.id) ?? binding.data.id;
-    const frameNumber = this.getFrameNumber();
+    const frameNumber = this.getDisplayedFrameNumber();
     const camera = this.getResolvedView()?.toICamera();
 
     return [
@@ -865,20 +872,20 @@ class VideoViewport extends BaseViewport<
    * @returns A promise that resolves after the play request settles.
    */
   play(): Promise<void> {
-    const element = this.getVideoElement();
+    const picture = this.getVideoPicture();
 
-    if (!element) {
+    if (!picture) {
       return Promise.resolve();
     }
 
-    return element
-      .play()
-      .then(() => this.watchPlayback())
-      .catch(() => undefined);
+    return picture.play().catch(() => undefined);
   }
 
   /**
-   * Pauses playback and synchronizes the cached current time.
+   * Pauses playback on the frame that shows, and synchronizes the cached
+   * current time. A last frame can still come a few milliseconds later. The
+   * clock of the video then goes to the frame of the picture, so that the
+   * frame number, the picture and the pixels are those of one frame.
    */
   pause(): void {
     this.getVideoElement()?.pause();
@@ -909,8 +916,10 @@ class VideoViewport extends BaseViewport<
    * Seeks the active video to the requested time in seconds.
    *
    * @param timeSeconds - Target playback time in seconds.
+   * @returns A promise that resolves when the picture of that time shows, or
+   * that of a newer seek.
    */
-  seek(timeSeconds: number): void {
+  seek(timeSeconds: number): Promise<void> {
     const videoData = this.getVideoData();
     const maxTimeSeconds = videoData?.durationSeconds
       ? Math.max(videoData.durationSeconds, 0)
@@ -919,21 +928,30 @@ class VideoViewport extends BaseViewport<
     this.setViewState({
       currentTimeSeconds: Math.max(0, Math.min(timeSeconds, maxTimeSeconds)),
     });
+
+    return this.getVideoPicture()?.whenShown() ?? Promise.resolve();
   }
 
   /**
-   * Seeks to the requested frame number using the dataset frame rate.
+   * Seeks to the requested frame number using the dataset frame rate: to the
+   * middle of the frame, where no rounding of the time shows a frame beside it.
+   * `getFrameNumber()` gives the new frame at once, and the image id, the view
+   * reference and NEW_IMAGE when its picture shows.
    *
    * @param frameNumber - Target frame number in dataset coordinates.
+   * @returns A promise that resolves when the frame shows, or that of a newer
+   * seek.
    */
-  setFrameNumber(frameNumber: number): void {
+  setFrameNumber(frameNumber: number): Promise<void> {
     const videoData = this.getVideoData();
 
     if (!videoData) {
-      return;
+      return Promise.resolve();
     }
 
-    this.seek(frameNumberToTimeSeconds(frameNumber, videoData.fps));
+    return this.seek(
+      frameNumberToTimeSeconds(frameNumber + 0.5, videoData.fps)
+    );
   }
 
   /**
@@ -1019,28 +1037,37 @@ class VideoViewport extends BaseViewport<
   }
 
   /**
-   * Returns the current frame number derived from playback time.
+   * Returns the current frame number: the frame that the browser painted last
+   * while the video plays, and otherwise the one of the current time, which is
+   * the frame that was asked for while the browser seeks it.
    */
   getFrameNumber(): number {
-    const videoData = this.getVideoData();
+    const picture = this.getVideoPicture();
 
-    if (!videoData) {
-      return 1;
-    }
+    return picture ? this.clampFrameNumber(picture.frameNumber) : 1;
+  }
 
-    const frameNumber = timeSecondsToFrameNumber(
-      this.getCurrentTime(),
-      videoData.fps
-    );
+  private clampFrameNumber(frameNumber: number): number {
+    const [first, last] = this.getVideoData().frameRange;
 
-    return Math.max(
-      videoData.frameRange[0],
-      Math.min(frameNumber, videoData.frameRange[1])
-    );
+    return Math.max(first, Math.min(frameNumber, last));
   }
 
   /**
-   * Returns the current frame index in zero-based stack form.
+   * The number of the frame on display: the current frame, and while the
+   * browser seeks one the frame of the last NEW_IMAGE.
+   */
+  private getDisplayedFrameNumber(): number {
+    const frameNumber = this.getFrameNumber();
+
+    return this.getVideoPicture()?.isSeeking
+      ? (this.lastFrameEventNumber ?? frameNumber)
+      : frameNumber;
+  }
+
+  /**
+   * Returns the current frame index in zero-based stack form: of the frame
+   * that was asked for while the browser seeks it.
    */
   getCurrentImageIdIndex(): number {
     return Math.max(0, this.getFrameNumber() - 1);
@@ -1109,6 +1136,27 @@ class VideoViewport extends BaseViewport<
       this.imageRenderedFrame = undefined;
       this.triggerImageRendered();
     });
+  }
+
+  override setRendered(): void {
+    super.setRendered();
+    this.updateSeekStatus();
+  }
+
+  /**
+   * The viewport is LOADING while the browser seeks a frame other than the one
+   * on display, as a stack that loads an image, and rendered once that frame
+   * shows: the browser draws it by itself.
+   */
+  private updateSeekStatus(): void {
+    if (
+      this.lastFrameEventNumber !== undefined &&
+      this.getDisplayedFrameNumber() !== this.getFrameNumber()
+    ) {
+      this.viewportStatus = ViewportStatus.LOADING;
+    } else if (this.viewportStatus === ViewportStatus.LOADING) {
+      this.viewportStatus = ViewportStatus.RENDERED;
+    }
   }
 
   /**
@@ -1226,6 +1274,7 @@ class VideoViewport extends BaseViewport<
   protected override modified(previousCamera?: ICamera): void {
     this.layoutSize = this.keepCanvasSize() ?? this.layoutSize;
     super.modified(previousCamera);
+    this.updateSeekStatus();
   }
 
   /**
@@ -1297,7 +1346,7 @@ class VideoViewport extends BaseViewport<
   }
 
   /**
-   * Called on each animation frame while the video plays. Keeps playback in
+   * Called on each frame that shows while the video plays. Keeps playback in
    * the frame range of the view state, as the legacy video viewport keeps
    * it in the range of `setFrameRange`: a frame out of the range goes back
    * to its first frame. Another frame fires the frame events.
@@ -1327,7 +1376,7 @@ class VideoViewport extends BaseViewport<
    * has no image object for a frame. Then asks for the IMAGE_RENDERED of the
    * frame.
    */
-  private triggerFrameEvents(): void {
+  private triggerFrameEvents(frameNumber = this.getFrameNumber()): void {
     const element = this.getVideoElement();
     const displaySetId = this.getCurrentBinding()?.data.id;
 
@@ -1335,7 +1384,7 @@ class VideoViewport extends BaseViewport<
       return;
     }
 
-    const sliceIndex = this.getCurrentImageIdIndex();
+    const sliceIndex = frameNumber - 1;
     const detail: EventTypes.NewImageEventDetail = {
       cause: this.lastFrameEventNumber === undefined ? 'mount' : 'navigation',
       viewportId: this.id,
@@ -1347,7 +1396,8 @@ class VideoViewport extends BaseViewport<
       image: undefined,
     };
 
-    this.lastFrameEventNumber = sliceIndex + 1;
+    this.lastFrameEventNumber = frameNumber;
+    this.updateSeekStatus();
     triggerEvent(this.element, Events.NEW_IMAGE, detail);
     this.render();
   }
@@ -1371,7 +1421,7 @@ class VideoViewport extends BaseViewport<
       element: this.element,
       viewportId: this.id,
       viewport: this,
-      imageIndex: this.getCurrentImageIdIndex(),
+      imageIndex: this.getDisplayedFrameNumber() - 1,
       numberOfSlices: this.getNumberOfFrames(),
       renderingEngineId: this.renderingEngineId,
       time: element.currentTime,
@@ -1385,6 +1435,10 @@ class VideoViewport extends BaseViewport<
 
   protected getVideoElement(): HTMLVideoElement | undefined {
     return this.getVideoRendering()?.element;
+  }
+
+  private getVideoPicture(): VideoPicture | undefined {
+    return this.getVideoRendering()?.picture;
   }
 
   protected getVideoData(): LoadedData<VideoStreamPayload> | undefined {
@@ -1418,13 +1472,11 @@ class VideoViewport extends BaseViewport<
   }
 
   private syncCameraCurrentTimeFromElement(): void {
-    const element = this.getVideoElement();
+    const currentTimeSeconds = this.getVideoPicture()?.timeSeconds;
 
-    if (!element) {
+    if (currentTimeSeconds === undefined) {
       return;
     }
-
-    const currentTimeSeconds = Math.max(0, element.currentTime || 0);
 
     if (currentTimeSeconds === (this.viewState.currentTimeSeconds ?? 0)) {
       return;
@@ -1436,16 +1488,29 @@ class VideoViewport extends BaseViewport<
     };
   }
 
-  /** A pause can land on a frame that the playback animation has not yet visited. */
+  /** A pause can land on a frame that playback has not yet visited. */
   private syncPausedFrame(): void {
     const video = this.getVideoElement();
-    if (!video?.paused || video.seeking || this.isDestroyed) {
+    if (!video?.paused || this.isDestroyed) {
       return;
     }
     this.syncCameraCurrentTimeFromElement();
-    if (this.getFrameNumber() !== this.lastFrameEventNumber) {
-      this.triggerFrameEvents();
+    if (!this.getVideoPicture().isSeeking) {
+      this.showFrame(this.getFrameNumber());
     }
+  }
+
+  /** Fires the frame events for a frame that is another one than before. */
+  private showFrame(frameNumber: number): boolean {
+    this.updateSeekStatus();
+
+    if (frameNumber === this.lastFrameEventNumber) {
+      return false;
+    }
+
+    this.triggerFrameEvents(frameNumber);
+
+    return true;
   }
 
   private trackVideoElement(): void {
@@ -1458,28 +1523,42 @@ class VideoViewport extends BaseViewport<
     this.untrackVideoElement();
     this.frameScalarData = undefined;
 
+    const picture = this.getVideoPicture();
     const syncCurrentTime = () => {
       this.syncCameraCurrentTimeFromElement();
     };
     const onPause = () => this.syncPausedFrame();
-    const onSeeked = () => {
-      this.frameScalarData = undefined;
-      this.triggerFrameEvents();
-    };
+    const onSeeking = () => this.updateSeekStatus();
 
+    picture.onFrame = (frameNumber) => {
+      if (element.paused) {
+        this.showFrame(this.clampFrameNumber(frameNumber));
+      } else {
+        this.onPlaybackFrame();
+      }
+    };
+    picture.onStill = (frameNumber) => {
+      syncCurrentTime();
+      this.frameScalarData = undefined;
+
+      // The pixels can be read now, also of a frame that shows already.
+      if (!this.showFrame(this.clampFrameNumber(frameNumber))) {
+        this.render();
+      }
+    };
     element.addEventListener('loadedmetadata', syncCurrentTime);
-    element.addEventListener('seeked', syncCurrentTime);
-    element.addEventListener('seeked', onSeeked);
     element.addEventListener('timeupdate', syncCurrentTime);
     element.addEventListener('pause', onPause);
+    element.addEventListener('seeking', onSeeking);
 
     this.trackedVideoElement = element;
     this.cleanupTrackedVideoElement = () => {
+      picture.onFrame = undefined;
+      picture.onStill = undefined;
       element.removeEventListener('loadedmetadata', syncCurrentTime);
-      element.removeEventListener('seeked', syncCurrentTime);
-      element.removeEventListener('seeked', onSeeked);
       element.removeEventListener('timeupdate', syncCurrentTime);
       element.removeEventListener('pause', onPause);
+      element.removeEventListener('seeking', onSeeking);
     };
 
     syncCurrentTime();
@@ -1489,49 +1568,35 @@ class VideoViewport extends BaseViewport<
     this.cleanupTrackedVideoElement?.();
     this.cleanupTrackedVideoElement = undefined;
     this.trackedVideoElement = undefined;
+    this.frameScalarData = undefined;
   }
 
   /**
    * Reads the pixels of the frame on display through a canvas, once per
-   * frame number. During a seek the media time already names the new
-   * frame while drawImage can still return the old one. Publish no pixels
-   * or voxel manager until the browser has the requested frame.
+   * frame number. During a seek only the pixels that were read before it are
+   * those of the frame on display.
    */
   private getFrameScalarData(): FrameScalarData {
-    const element = this.getVideoElement();
+    const frameNumber = this.getDisplayedFrameNumber();
 
-    if (
-      !element?.videoWidth ||
-      !element.videoHeight ||
-      element.seeking ||
-      element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
-    ) {
-      const emptyData = new Uint8ClampedArray() as FrameScalarData;
-
-      emptyData.getRange = () => [0, 255];
-      emptyData.frameNumber = -1;
-
-      return emptyData;
-    }
-
-    const frameNumber = this.getFrameNumber();
     if (this.frameScalarData?.frameNumber === frameNumber) {
       return this.frameScalarData;
     }
 
-    const canvas = document.createElement('canvas');
-
-    canvas.width = element.videoWidth;
-    canvas.height = element.videoHeight;
-
-    const context = canvas.getContext('2d');
-
-    context.drawImage(element, 0, 0);
-
-    const scalarData = context.getImageData(0, 0, canvas.width, canvas.height)
-      .data as FrameScalarData;
+    const canvas = this.getVideoPicture()?.read(frameNumber);
+    const scalarData = (canvas
+      ?.getContext('2d')
+      .getImageData(0, 0, canvas.width, canvas.height).data ??
+      new Uint8ClampedArray()) as FrameScalarData;
 
     scalarData.getRange = () => [0, 255];
+
+    if (!canvas) {
+      scalarData.frameNumber = -1;
+
+      return scalarData;
+    }
+
     scalarData.frameNumber = frameNumber;
     this.frameScalarData = scalarData;
 
@@ -1694,32 +1759,6 @@ class VideoViewport extends BaseViewport<
   }
 
   /**
-   * Checks the frame on every animation frame while the video plays, with
-   * `onPlaybackFrame`, until it pauses.
-   */
-  private watchPlayback(): void {
-    if (this.isWatchingPlayback) {
-      return;
-    }
-
-    const check = () => {
-      const element = this.getVideoElement();
-
-      if (this.isDestroyed || !element || element.paused) {
-        this.isWatchingPlayback = false;
-
-        return;
-      }
-
-      this.onPlaybackFrame();
-      requestAnimationFrame(check);
-    };
-
-    this.isWatchingPlayback = true;
-    check();
-  }
-
-  /**
    * Applies a resolved Video view state through the canonical mutation path.
    */
   private applyResolvedViewState(nextViewState: VideoViewState): void {
@@ -1739,28 +1778,28 @@ class VideoViewport extends BaseViewport<
    * before its first frame.
    */
   private async primeInitialFrame(
-    element: HTMLVideoElement | undefined,
+    rendering: VideoElementRendering | undefined,
     videoData: LoadedData<VideoStreamPayload>,
     targetTimeSeconds: number
   ): Promise<void> {
-    if (!element) {
+    if (!rendering) {
       return;
     }
 
+    const { element } = rendering;
     const played = await waitForVideoReady(element, videoData.id);
 
     element.pause();
 
     if (played) {
       await seekVideoElement(
-        element,
+        rendering,
         targetTimeSeconds + 1 / Math.max(1, videoData.fps),
-        videoData.fps,
         true
       );
     }
 
-    await seekVideoElement(element, targetTimeSeconds, videoData.fps, played);
+    await seekVideoElement(rendering, targetTimeSeconds, played);
     await new Promise((resolve) => requestAnimationFrame(resolve));
     this.syncCameraCurrentTimeFromElement();
   }
@@ -1956,16 +1995,15 @@ function playMutedForFrameData(element: HTMLVideoElement): void {
 }
 
 /**
- * Seeks a video element and waits for `seeked`. Without `always` it does
- * nothing when the element is within a millisecond of the time. A video
+ * Seeks a video element and waits for `seeked` and for the picture of the
+ * seek. Without `always` it does nothing when the element is within a millisecond of the time. A video
  * with a media error does not seek, and an error during the seek ends the
  * wait: an error after the first frame does not fail a mount, which keeps
  * the frame that the video has.
  */
 async function seekVideoElement(
-  element: HTMLVideoElement,
+  { element, picture }: VideoElementRendering,
   timeSeconds: number,
-  fps: number,
   always = false
 ): Promise<void> {
   if (
@@ -1984,8 +2022,12 @@ async function seekVideoElement(
 
     element.addEventListener('seeked', onDone);
     element.addEventListener('error', onDone);
-    setVideoTime(element, timeSeconds, fps);
+    picture.seek(timeSeconds);
   });
+
+  if (!element.error) {
+    await picture.whenShown();
+  }
 }
 
 function isVideoStreamData(

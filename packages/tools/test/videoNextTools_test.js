@@ -70,12 +70,7 @@ function createNextViewport(renderingEngine, toolGroup) {
 /** Shows the test video on the next viewport on one frame, paused. */
 async function showVideo(next, frameNumber) {
   await next.setDisplaySets({ displaySetId: TEST_VIDEO.imageId });
-  next.setFrameNumber(frameNumber);
-  await waitFor(
-    () =>
-      !next.element.querySelector('video').seeking &&
-      next.getFrameNumber() === frameNumber
-  );
+  await next.setFrameNumber(frameNumber);
   await animationFrames(3);
 }
 
@@ -194,8 +189,7 @@ describe('Tools on a direct next video viewport -- ', () => {
 
   it('shows a probe over the frame range of AnnotationMultiSlice as the legacy viewport does', async function () {
     const goTo = async (frameNumber) => {
-      next.setFrameNumber(frameNumber);
-      await waitFor(() => next.getFrameNumber() === frameNumber, 10000);
+      await next.setFrameNumber(frameNumber);
     };
     const nextProbe = await clickProbe(next, next.worldToCanvas([10, 20, 0]));
 
@@ -294,8 +288,7 @@ describe('Tools on a direct next video viewport -- ', () => {
     expect(box.x + box.width).toBeCloseTo(bottomRight[0], 0);
     expect(box.y + box.height).toBeCloseTo(bottomRight[1], 0);
 
-    next.setFrameNumber(12);
-    await waitFor(() => next.getFrameNumber() === 12, 10000);
+    await next.setFrameNumber(12);
     await animationFrames(4);
 
     expect(drawnContour(next.element)).toBeNull();

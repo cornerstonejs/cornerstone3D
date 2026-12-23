@@ -170,12 +170,42 @@ export function frameNumberToTimeSeconds(
   return Math.max(0, frameNumber - 1) / Math.max(1, fps);
 }
 
+/** How far before the start of a frame a time still counts to it, in frames. */
+const TIME_TOLERANCE_FRAMES = 1e-3;
+
+/** How far from the ends of a frame a seek stays, in frames. */
+const FRAME_EDGE_FRAMES = 0.1;
+
 export function timeSecondsToFrameNumber(
   timeSeconds: number,
   fps: number
 ): number {
-  // A frame occupies the interval from its timestamp up to the next one.
-  // Preserve exact frame seeks that round down in the division by fps.
+  // A frame occupies the interval from its timestamp up to the next one. A
+  // browser cuts the time of a media element to microseconds, which must not
+  // put the start of a frame into the frame before.
   const position = Math.max(0, timeSeconds) * Math.max(1, fps);
-  return 1 + Math.floor(position + Number.EPSILON * position);
+  return 1 + Math.floor(position + TIME_TOLERANCE_FRAMES);
+}
+
+/**
+ * The time to seek to for a time: the same time, kept a little away from both
+ * ends of its frame. At the very start of a frame the browser can show the
+ * frame before: it rounds the time, and a file rounds the time stamps of its
+ * frames (WebM to milliseconds). The start of the video needs no such care.
+ */
+export function getSeekTimeSeconds(timeSeconds: number, fps: number): number {
+  const framesPerSecond = Math.max(1, fps);
+  const start = timeSecondsToFrameNumber(timeSeconds, fps) - 1;
+
+  if (start === 0) {
+    return Math.max(0, timeSeconds);
+  }
+
+  const offset = timeSeconds * framesPerSecond - start;
+
+  return (
+    (start +
+      Math.min(Math.max(offset, FRAME_EDGE_FRAMES), 1 - FRAME_EDGE_FRAMES)) /
+    framesPerSecond
+  );
 }

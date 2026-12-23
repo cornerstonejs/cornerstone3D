@@ -199,10 +199,11 @@ describe('Next video viewport', () => {
   it('steps across a frame boundary even when less than half a frame remains', () => {
     video.currentTime = 0.895;
     viewport.scroll(1);
-    expect(video.currentTime).toBe(0.9);
+    // The middle of the frame, away from the rounding at its two ends.
+    expect(video.currentTime).toBeCloseTo(0.95, 9);
     expect(viewport.getFrameNumber()).toBe(10);
     viewport.scroll(-1);
-    expect(video.currentTime).toBe(0.8);
+    expect(video.currentTime).toBeCloseTo(0.85, 9);
   });
 
   it('reports the paused frame once even between animation frames', async () => {

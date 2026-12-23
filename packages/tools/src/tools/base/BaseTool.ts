@@ -401,13 +401,26 @@ abstract class BaseTool {
     } else if (targetId.startsWith('videoId:')) {
       // Video id can be multi-valued for the frame information
       const imageURI = csUtils.imageIdToURI(targetId.split('videoId:')[1]);
-      const viewports = csUtils.getViewportsWithImageURI(imageURI);
+      const viewports = csUtils.getViewportsWithImageURI(
+        imageURI
+      ) as VideoViewport[];
 
-      if (!viewports || !viewports.length) {
-        return;
+      // Two panes can show two frames of one video, so the pane that shows the
+      // frame of the target is asked. Its frame has no pixels while the browser
+      // cannot give them, during a seek for one: it is measured at a later draw.
+      for (const viewport of viewports ?? []) {
+        if (viewport.getViewReferenceId() !== targetId) {
+          continue;
+        }
+
+        const image = viewport.getImageData();
+
+        if (image?.voxelManager) {
+          return image;
+        }
       }
 
-      return (viewports[0] as VideoViewport).getImageData();
+      return;
     } else if (targetId.startsWith('frameOfReference:')) {
       // An imported report can have statistics without a source image.
       return;

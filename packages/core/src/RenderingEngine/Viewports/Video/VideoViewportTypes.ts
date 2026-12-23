@@ -11,6 +11,7 @@ import type { VideoImageMetadata } from '../../../utilities/VideoUtilities';
 import type { VOIRange } from '../../../types';
 import type ViewportInputOptions from '../../../types/ViewportInputOptions';
 import type { SpeedUnit } from '../../../enums/VideoEnums';
+import type VideoPicture from './VideoPicture';
 
 /** @internal */
 export interface VideoStreamPayload {
@@ -109,5 +110,7 @@ export interface VideoElementRenderContext extends BaseViewportRenderContext {
 export type VideoElementRendering = MountedRendering<{
   renderMode: 'video2d';
   element: HTMLVideoElement;
+  /** Which frame the element shows, and its seeks. */
+  picture: VideoPicture;
   currentCamera?: VideoViewState;
 }>;

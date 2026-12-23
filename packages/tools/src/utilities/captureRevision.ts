@@ -1,4 +1,4 @@
-import type { Types } from '@cornerstonejs/core';
+import type { Types, VideoViewport } from '@cornerstonejs/core';
 import { released } from '../display/lifetime';
 import { scopeContext } from '../display/scope';
 import type { DisplayTarget } from '../display/types';
@@ -6,6 +6,15 @@ import {
   editEntry,
   captureRevision as capture,
 } from '../stateManagement/records';
+
+/**
+ * The frame of a video that shows, whose pixels a calculation reads. Its frame
+ * number is already the one that was asked for while the browser seeks it.
+ */
+const shownFrameOf = (viewport: Types.IViewport): string | undefined =>
+  viewport.type === 'video'
+    ? (viewport as unknown as VideoViewport).getCurrentImageId()
+    : undefined;
 
 /**
  * Capture a target before an asynchronous calculation. Check the returned
@@ -24,22 +33,11 @@ export function captureRevision(
   const current = capture(entry);
   if (!viewport) return current;
   const { sources } = scopeContext(viewport);
-  const frame =
-    viewport.type === 'video'
-      ? (
-          viewport as Types.IViewport & { getFrameNumber: () => number }
-        ).getFrameNumber()
-      : undefined;
+  const frame = shownFrameOf(viewport);
   return () => {
     if (!current() || released(viewport)) return false;
     const next = scopeContext(viewport).sources;
-    if (
-      frame != null &&
-      (
-        viewport as Types.IViewport & { getFrameNumber: () => number }
-      ).getFrameNumber() !== frame
-    )
-      return false;
+    if (frame !== shownFrameOf(viewport)) return false;
     return (
       sources.length === next.length &&
       sources.every(

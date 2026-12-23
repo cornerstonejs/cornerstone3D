@@ -12,18 +12,17 @@ export type FramesRange = [number, number] | number;
 /**
  * The index of the slice on display. While a stack loads the image of a scroll,
  * and after that load failed, `getCurrentImageIdIndex` is already the index of
- * the image that was asked for. The user marks the one that they see. A video
- * always shows the frame of that index, and refers to its range while it plays.
+ * the image that was asked for, and so it is while a video seeks a frame. The
+ * user marks the one that they see. A video refers to its range while it
+ * plays, so its image id names the frame.
  */
 function shownSliceIndex(viewport): number {
   const sliceIndex =
     viewport.type === Enums.ViewportType.VIDEO
-      ? undefined
+      ? viewport.getImageIds?.().indexOf(viewport.getCurrentImageId())
       : viewport.getViewReference()?.sliceIndex;
 
-  return typeof sliceIndex === 'number'
-    ? sliceIndex
-    : viewport.getCurrentImageIdIndex();
+  return sliceIndex >= 0 ? sliceIndex : viewport.getCurrentImageIdIndex();
 }
 
 /** A range is specified as zero-based slice indices. Frame numbers in the

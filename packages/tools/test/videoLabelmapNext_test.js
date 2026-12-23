@@ -73,13 +73,7 @@ function createNextViewport(renderingEngine, toolGroup) {
 
 /** Shows one frame of the test video, paused. */
 async function goToFrame(next, frameNumber) {
-  next.setFrameNumber(frameNumber);
-  await waitFor(
-    () =>
-      !next.element.querySelector('video').seeking &&
-      next.getFrameNumber() === frameNumber,
-    10000
-  );
+  await next.setFrameNumber(frameNumber);
   await animationFrames(4);
 }
 
@@ -790,6 +784,24 @@ describe('A labelmap over a direct next video viewport -- ', () => {
       FRAME_12_BLOCK.frame
     );
     expect(frame12[2].count.value).toBe(20 * 20);
+  }, 30000);
+
+  it('gives the statistics of a frame that is asked for just before', async function () {
+    await addVideoLabelmap(next);
+
+    const { getStatistics } = toolsUtilities.segmentation;
+    const options = { segmentationId, segmentIndices: 1 };
+
+    expect((await getStatistics(options)).frameNumber).toBe(6);
+    next.setFrameNumber(FRAME_12_BLOCK.frame);
+
+    const stats = await getStatistics({ ...options, segmentIndices: 2 });
+
+    expectFrameStats(
+      stats,
+      frameStatsOver(next, FRAME_12_BLOCK),
+      FRAME_12_BLOCK.frame
+    );
   }, 30000);
 
   it('says that the statistics of a labelmap over a video need a video viewport that shows it', async function () {

@@ -395,7 +395,8 @@ const processSegmentationStatistics = async ({
 /**
  * Calculates the statistics of the labelmap image of the frame on display of
  * a video viewport over the pixels of that frame, in the worker of the stack
- * statistics, and says which frame they are of.
+ * statistics, and says which frame they are of. While the browser seeks a
+ * frame it waits for that frame.
  */
 async function calculateVideoFrameStatistics({
   selection,
@@ -406,6 +407,10 @@ async function calculateVideoFrameStatistics({
   unit,
   mode,
 }) {
+  // The browser may still seek the frame that was asked for last. Its pixels
+  // and its labelmap image show when it has.
+  await videoViewport.seek(videoViewport.getCurrentTime());
+
   const { segmentationInfo, imageInfo, frameNumber, frameSegImageIds } =
     prepareVideoFrameDataForWorker(segmentationId, videoViewport, segImageIds);
   const stats = await calculateStackStatistics({
