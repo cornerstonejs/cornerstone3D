@@ -1,0 +1,653 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  cache,
+  displaySetRegistry,
+  Enums,
+  imageLoader,
+  init as coreInit,
+  metaData,
+  RenderingEngine,
+  utilities as coreUtilities,
+  type PlanarViewport,
+  type Types,
+} from '@cornerstonejs/core';
+import {
+  addTool,
+  annotation,
+  BrushTool,
+  context,
+  destroy,
+  Enums as ToolEnums,
+  init,
+  PlanarFreehandContourSegmentationTool as Freehand,
+  segmentation,
+  ToolGroupManager,
+  utilities,
+} from '@cornerstonejs/tools';
+import { getConfig, setConfig } from '../../packages/tools/src/config';
+import {
+  mouseDrag,
+  mouseDragPath,
+  registerHeldImageStack,
+  type HeldImageStack,
+} from './harness';
+
+// Every pane shows what the mask images hold: a stack, a reformatted plane and
+// a slab, when a slice has several mask images, when the mask was asked for
+// before its headers, and after each edit, undo and redo.
+
+const { BlendModes, OrientationAxis, ViewportType } = Enums;
+const { Contour, Labelmap } = ToolEnums.SegmentationRepresentations;
+const { triggerSegmentationDataModified } =
+  segmentation.triggerSegmentationEvents;
+const history = coreUtilities.HistoryMemo.DefaultHistoryMemo;
+const SIZE = 64;
+const COUNT = 16;
+const PANE = 160;
+const GREY = 80;
+/** The reformatted panes cut here. */
+const Y = 32;
+
+let stack: HeldImageStack | undefined;
+let engine: RenderingEngine | undefined;
+const cleanups: Array<() => void> = [];
+
+beforeEach(() => {
+  coreInit();
+  init();
+});
+
+afterEach(() => {
+  segmentation.removeAllSegmentations();
+  annotation.state.removeAllAnnotations();
+  ToolGroupManager.destroy();
+  engine?.destroy();
+  engine = undefined;
+  history.clear();
+  cache.purgeCache();
+  stack?.unregister();
+  stack = undefined;
+  cleanups.splice(0).forEach((cleanup) => cleanup());
+  displaySetRegistry.clear();
+  imageLoader.unregisterAllImageLoaders();
+  destroy();
+  vi.restoreAllMocks();
+});
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function createPane(viewportId: string) {
+  engine ??= new RenderingEngine('engine');
+  const element = document.createElement('div');
+  element.style.cssText = `width:${PANE}px;height:${PANE}px;float:left`;
+  document.body.appendChild(element);
+  cleanups.push(() => element.remove());
+  engine.enableElement({ viewportId, type: ViewportType.PLANAR, element });
+  return engine.getViewport<PlanarViewport>(viewportId);
+}
+
+async function openPane(
+  viewportId: string,
+  displaySetId: string,
+  options: Record<string, unknown>
+) {
+  const pane = createPane(viewportId);
+  await pane.setDisplaySets({
+    displaySetId,
+    options: {
+      ...options,
+      appearance: {
+        voiRange: { lower: 0, upper: 255 },
+        ...(options.appearance as object),
+      },
+    },
+  });
+  context.forViewport(pane).setDefaultStyle(Labelmap, {
+    renderOutline: false,
+    renderFill: true,
+    fillAlpha: 0.5,
+  });
+  return pane;
+}
+
+/** What a pane shows at a point of the patient. */
+function look(pane: PlanarViewport, [x, y, z]: number[]) {
+  const canvas = pane.getCanvas();
+  const [left, top] = pane.worldToCanvas([x, y, z]);
+  const scale = canvas.width / PANE;
+  const copy = document.createElement('canvas').getContext('2d');
+  copy.drawImage(canvas, left * scale, top * scale, 1, 1, 0, 0, 1, 1);
+  const [red, green, blue, alpha] = copy.getImageData(0, 0, 1, 1).data;
+  if (!alpha) return 'empty';
+  if (red - Math.max(green, blue) > 20) return 'red';
+  if (blue - Math.max(red, green) > 20) return 'blue';
+  if (green - Math.max(red, blue) > 20) return 'green';
+  return Math.abs(red - GREY) < 6 ? 'picture' : `${red},${green},${blue}`;
+}
+
+/** Paints a square of one mask image. */
+function fill(
+  { voxelManager, width }: Types.IImage,
+  [from, to]: [number, number],
+  label: number
+) {
+  for (let y = Y - 6; y < Y + 6; y++)
+    for (let x = from; x < to; x++)
+      voxelManager.setAtIndex(y * width + x, label);
+}
+
+const segments = {
+  1: { color: [255, 0, 0] },
+  2: { color: [0, 0, 255] },
+  3: { color: [0, 255, 0] },
+};
+
+describe.each(['gpu', 'cpu'] as const)(
+  'a layer with several mask images for a slice, on the %s',
+  (renderBackend) => {
+    /** `double` slices have a second image, for segment 2. Segment 3 has its
+     * own layer. */
+    async function open({ double = [2] }: { double?: number[] } = {}) {
+      stack = registerHeldImageStack({
+        name: 'ct',
+        sliceCount: COUNT,
+        size: SIZE,
+        value: () => GREY,
+      });
+      const { imageIds } = stack;
+      displaySetRegistry.add('ct', { imageIds });
+      const slab = {
+        slabThickness: 4,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      };
+      const panes = {
+        stack: await openPane('stack', 'ct', {
+          renderBackend,
+          initialImageIdIndex: 5,
+        }),
+        coronal: await openPane('coronal', 'ct', {
+          renderBackend,
+          orientation: OrientationAxis.CORONAL,
+        }),
+        slab: await openPane('slab', 'ct', {
+          renderBackend,
+          orientation: OrientationAxis.CORONAL,
+          appearance: slab,
+        }),
+      };
+      const derive = (ids: string[]) =>
+        imageLoader.createAndCacheDerivedLabelmapImages(ids);
+      const first = derive(imageIds);
+      const second = double.length
+        ? derive(double.map((slice) => imageIds[slice]))
+        : [];
+      const other = derive(imageIds);
+      first.forEach((image) => fill(image, [4, 12], 1));
+      second.forEach((image) => fill(image, [16, 24], 2));
+      const layer = (labelmapId: string, images: Types.IImage[]) => ({
+        labelmapId,
+        storageKind: 'stack',
+        imageIds: images.map(({ imageId }) => imageId),
+        referencedImageIds: images.map(
+          ({ referencedImageId }) => referencedImageId
+        ),
+      });
+      segmentation.addSegmentations([
+        {
+          segmentationId: 'mask',
+          segments,
+          representation: {
+            type: Labelmap,
+            data: {
+              labelmaps: {
+                shared: layer('shared', [...first, ...second]),
+                other: layer('other', other),
+              },
+              primaryLabelmapId: 'shared',
+              segmentBindings: {
+                1: { labelmapId: 'shared', labelValue: 1 },
+                2: { labelmapId: 'shared', labelValue: 2 },
+                3: { labelmapId: 'other', labelValue: 1 },
+              },
+            },
+          },
+        },
+      ] as never);
+      const all = Object.values(panes);
+      for (const pane of all)
+        segmentation.get('mask').display.forViewport(pane).setVisible(true);
+      context
+        .forViewport(panes.stack)
+        .configure({ activeSegmentationId: 'mask' });
+      const { labelmaps } =
+        segmentation.state.getSegmentation('mask').representationData.Labelmap;
+
+      /** Every pane that can show the point has this colour there. */
+      const shows = async (x: number, slice: number, colour: string) => {
+        const seen = () =>
+          all
+            .filter((pane) => pane !== panes.stack || slice === 5)
+            .map((pane) => look(pane, [x, Y, slice]));
+        await expect
+          .poll(seen, { interval: 20, timeout: 4000 })
+          .toEqual(seen().map(() => colour));
+      };
+      await shows(8, 5, 'red');
+      if (double.length) await shows(20, double[0], 'blue');
+      history.clear();
+      return {
+        panes,
+        all,
+        first,
+        second,
+        other,
+        layer: labelmaps.shared,
+        shows,
+      };
+    }
+
+    /** A real brush in the stack pane. */
+    function useBrush(pane: PlanarViewport, preview = false) {
+      addTool(BrushTool);
+      const group = ToolGroupManager.createToolGroup('group');
+      group.addToolInstance('brush', BrushTool.toolName, {
+        activeStrategy: 'FILL_INSIDE_CIRCLE',
+        brushSize: 4,
+        preview: { enabled: preview },
+      });
+      group.addViewport(pane.id, 'engine');
+      group.setToolActive('brush', { bindings: [{ mouseButton: 1 }] });
+      return (from: number, to: number) => {
+        const [a, b] = [from, to].map((x) => pane.worldToCanvas([x, Y, 5]));
+        mouseDrag(pane.element, a, b);
+      };
+    }
+
+    test('shows a brush stroke in every pane, through undo and redo', async () => {
+      const { panes, shows } = await open();
+      const stroke = useBrush(panes.stack);
+      segmentation.segmentIndex.setActiveSegmentIndex('mask', 1);
+      await shows(45, 5, 'picture');
+      stroke(42, 48);
+      await shows(45, 5, 'red');
+      // Only the slice of the stroke.
+      await shows(45, 8, 'picture');
+      await shows(45, 2, 'picture');
+      // A stroke of the other segment, over the first one.
+      segmentation.segmentIndex.setActiveSegmentIndex('mask', 2);
+      stroke(46, 52);
+      await shows(49, 5, 'blue');
+      expect(history.undo()).toBe(true);
+      await shows(49, 5, 'red');
+      expect(history.undo()).toBe(true);
+      await shows(45, 5, 'picture');
+      expect(history.redo()).toBe(true);
+      await shows(45, 5, 'red');
+      expect(history.redo()).toBe(true);
+      await shows(49, 5, 'blue');
+    });
+
+    test('shows a stroke while it is a proposal, and no longer when it is rejected', async () => {
+      const { panes, shows } = await open();
+      const stroke = useBrush(panes.stack, true);
+      segmentation.segmentIndex.setActiveSegmentIndex('mask', 1);
+      const proposed = () =>
+        Object.values(panes).map((pane) => look(pane, [45, Y, 5]));
+      for (const decision of ['reject', 'accept'] as const) {
+        stroke(42, 48);
+        await expect
+          .poll(proposed, { interval: 20, timeout: 4000 })
+          .not.toContain('picture');
+        await shows(45, 0, 'picture');
+        expect(segmentation.getPreview(panes.stack)[decision]()).toBe(true);
+        await shows(45, 5, decision === 'accept' ? 'red' : 'picture');
+      }
+    });
+
+    test.each([
+      ['a slice with one image', [2], 8],
+      ['a slice with two images', [2], 2],
+      ['a layer with two images for every slice', [...Array(COUNT).keys()], 8],
+    ])('shows a direct write to %s', async (_, double, slice) => {
+      const { first, second, shows } = await open({ double });
+      const write = (image: Types.IImage, label: number, x: number) => {
+        fill(image, [x, x + 6], label);
+        triggerSegmentationDataModified('mask', [slice]);
+      };
+      await shows(43, slice, 'picture');
+      write(first[slice], 1, 40);
+      await shows(43, slice, 'red');
+      const over = double.indexOf(slice);
+      if (over >= 0) {
+        write(second[over], 2, 40);
+        await shows(43, slice, 'blue');
+        // The image below shows again.
+        write(second[over], 0, 40);
+        await shows(43, slice, 'red');
+      }
+      write(first[slice], 0, 40);
+      await shows(43, slice, 'picture');
+    });
+
+    test('shows what a managed edit takes from both images of a slice', async () => {
+      const { shows } = await open();
+      const runs = [2, 5].flatMap((slice) =>
+        Array.from({ length: 12 }, (_, row) => {
+          const start = (slice * SIZE + Y - 6 + row) * SIZE;
+          return [start + 4, start + 24];
+        }).flat()
+      );
+      const grid = {
+        dimensions: [SIZE, SIZE, COUNT] as Types.Point3,
+        origin: [0, 0, 0] as Types.Point3,
+        spacing: [1, 1, 1] as Types.Point3,
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] as Types.Mat3,
+      };
+      const edit = (index: number) =>
+        segmentation.modifySegment(
+          segmentation.get('mask').segment(index),
+          'add',
+          { grid, runs }
+        );
+      expect(await edit(3)).toBe(true);
+      const after = async () => {
+        await shows(8, 5, 'green');
+        await shows(20, 2, 'green');
+        await shows(8, 8, 'red');
+      };
+      await after();
+      expect(history.undo()).toBe(true);
+      await shows(8, 5, 'red');
+      await shows(20, 2, 'blue');
+      await shows(20, 5, 'picture');
+      expect(history.redo()).toBe(true);
+      await after();
+      // Both images of slice 2 could take this label, so nothing is written.
+      expect(await edit(1)).toBe(false);
+      await wait(100);
+      await after();
+    });
+
+    test.each([
+      ['a layer with one image for each slice', []],
+      ['a layer with two images for a slice', [2]],
+    ])('shows a segment that moves out of %s, and back', async (_, double) => {
+      const errors = vi.spyOn(console, 'error');
+      const { panes, layer, shows } = await open({ double });
+      setConfig({ ...getConfig(), segmentation: { overwriteMode: 'none' } });
+      cleanups.push(() => {
+        const { segmentation: _mode, ...config } = getConfig();
+        setConfig(config);
+      });
+      const stroke = useBrush(panes.stack);
+      segmentation.segmentIndex.setActiveSegmentIndex('mask', 2);
+      const count = () =>
+        Object.keys(
+          segmentation.state.getSegmentation('mask').representationData.Labelmap
+            .labelmaps
+        ).length;
+      // From the picture into segment 1, which keeps its voxels.
+      stroke(8, 30);
+      const kept = double.length ? 'blue' : 'picture';
+      const after = async () => {
+        await shows(26, 5, 'blue');
+        await shows(20, 2, kept);
+        await shows(8, 8, 'red');
+      };
+      await after();
+      expect(count()).toBe(3);
+      const drawn = () =>
+        cache
+          .getVolumes()
+          .filter(({ volumeId }) => volumeId.startsWith('labelmap-geometry'))
+          .length;
+      const volumes = drawn();
+      for (let n = 0; n < 2; n++) {
+        expect(history.undo()).toBe(true);
+        await shows(26, 5, 'picture');
+        await shows(8, 5, 'red');
+        await shows(20, 2, kept);
+        expect(count()).toBe(2);
+        await expect.poll(drawn).toBe(volumes - 1);
+        expect(history.redo()).toBe(true);
+        await after();
+        expect(drawn()).toBe(volumes);
+      }
+      expect(layer.imageIds).toHaveLength(COUNT + double.length);
+      expect(errors).not.toHaveBeenCalled();
+    });
+
+    test('shows an image that the layer gets, and gives up one that it loses', async () => {
+      const { layer, shows, all } = await open();
+      const old = layer as { geometryVolumeId?: string };
+      const before = old.geometryVolumeId;
+      const [added] = imageLoader.createAndCacheDerivedLabelmapImages([
+        stack.imageIds[9],
+      ]);
+      fill(added, [40, 46], 2);
+      layer.imageIds = [...layer.imageIds, added.imageId];
+      layer.referencedImageIds = [
+        ...layer.referencedImageIds,
+        stack.imageIds[9],
+      ];
+      triggerSegmentationDataModified('mask');
+      await shows(43, 9, 'blue');
+      await shows(8, 9, 'red');
+      await expect.poll(() => cache.getVolume(before)).toBeUndefined();
+
+      layer.imageIds = layer.imageIds.slice(0, COUNT);
+      layer.referencedImageIds = layer.referencedImageIds.slice(0, COUNT);
+      triggerSegmentationDataModified('mask');
+      await shows(43, 9, 'picture');
+      await shows(20, 2, 'picture');
+      await shows(8, 9, 'red');
+      expect(cache.getImage(added.imageId)).toBeDefined();
+      expect(all.every((pane) => !pane.isDestroyed)).toBe(true);
+    });
+
+    test('leaves nothing in the cache when the segmentation is removed', async () => {
+      const errors = vi.spyOn(console, 'error');
+      const { shows } = await open();
+      const volumes = cache
+        .getVolumes()
+        .filter(({ volumeId }) => volumeId.startsWith('labelmap-'))
+        .map(({ volumeId }) => volumeId);
+      // The images that the library made, beside those of the application.
+      const images = volumes
+        .flatMap((id) => cache.getVolume(id).imageIds)
+        .filter((id) => id.startsWith('labelmap-'));
+      expect([volumes.length, images.length]).toEqual([2, 1]);
+      segmentation.removeSegmentation('mask');
+      await shows(8, 5, 'picture');
+      await shows(20, 2, 'picture');
+      await expect
+        .poll(() => [
+          volumes.filter((id) => cache.getVolume(id)),
+          images.filter((id) => cache.getImage(id)),
+        ])
+        .toEqual([[], []]);
+      expect(errors).not.toHaveBeenCalled();
+    });
+  }
+);
+
+describe('a 4D series', () => {
+  const SLICES = COUNT / 2;
+  let tagged = true;
+
+  /** Two phases of eight slices. The phase of an image is known on request. */
+  function addSeries() {
+    stack = registerHeldImageStack({
+      name: 'cine',
+      sliceCount: COUNT,
+      size: SIZE,
+      value: () => GREY,
+      position: (index) => index % SLICES,
+    });
+    const { imageIds } = stack;
+    const provider = (type: string, imageId: string) => {
+      const index = imageIds.indexOf(imageId);
+      if (type === 'TemporalPositionIdentifier' && index >= 0 && tagged)
+        return index < SLICES ? 1 : 2;
+    };
+    metaData.addProvider(provider, 30000);
+    cleanups.push(() => {
+      metaData.removeProvider(provider);
+      tagged = true;
+    });
+    return imageIds;
+  }
+
+  const phasePane = async (phase: number, options: Record<string, unknown>) => {
+    const pane = await openPane(`phase-${phase}`, 'cine', options);
+    pane.setViewState({ dimensionGroupNumber: phase });
+    pane.render();
+    return pane;
+  };
+
+  test.each(['gpu', 'cpu'])(
+    'shows each phase of a mask that was asked for before its headers, on the %s',
+    async (renderBackend) => {
+      const imageIds = addSeries();
+      tagged = false;
+      const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+      images.forEach((image, index) =>
+        fill(image, index < SLICES ? [8, 16] : [40, 48], index < SLICES ? 1 : 2)
+      );
+      segmentation.addSegmentations([
+        {
+          segmentationId: 'mask',
+          segments,
+          representation: {
+            type: Labelmap,
+            data: {
+              imageIds: images.map(({ imageId }) => imageId),
+              referencedImageIds: imageIds,
+            },
+          },
+        },
+      ] as never);
+      const { getUniqueSegmentIndices, getOrCreateSegmentationVolume } =
+        utilities.segmentation;
+      expect(getUniqueSegmentIndices('mask')).toEqual([1, 2]);
+      expect(getOrCreateSegmentationVolume('mask')).toBeUndefined();
+      expect(
+        await segmentation.helpers.convertStackToVolumeLabelmap({
+          segmentationId: 'mask',
+        })
+      ).toBe(false);
+
+      tagged = true;
+      displaySetRegistry.add('cine', { imageIds });
+      const panes = [];
+      for (const phase of [1, 2]) {
+        const pane = await phasePane(phase, {
+          renderBackend,
+          orientation: OrientationAxis.CORONAL,
+        });
+        segmentation.get('mask').display.forViewport(pane).setVisible(true);
+        panes.push(pane);
+      }
+      const seen = () =>
+        panes.map((pane) => [12, 44].map((x) => look(pane, [x, Y, 4])));
+      await expect.poll(seen, { interval: 20, timeout: 4000 }).toEqual([
+        ['red', 'picture'],
+        ['picture', 'blue'],
+      ]);
+      expect(getOrCreateSegmentationVolume('mask').dimensions[2]).toBe(SLICES);
+      expect(getUniqueSegmentIndices('mask', panes[0])).toEqual([1]);
+      expect(getUniqueSegmentIndices('mask', panes[1])).toEqual([2]);
+
+      // An edit of one phase stays on it.
+      fill(images[SLICES + 4], [24, 32], 1);
+      triggerSegmentationDataModified('mask', [4], 1, {
+        dimensionGroupNumber: 2,
+      });
+      await expect
+        .poll(() => panes.map((pane) => look(pane, [28, Y, 4])), {
+          interval: 20,
+          timeout: 4000,
+        })
+        .toEqual(['picture', 'red']);
+    }
+  );
+
+  test('shows the copy of one phase of a drawn segment on that phase only', async () => {
+    const imageIds = addSeries();
+    displaySetRegistry.add('cine', { imageIds });
+    addTool(Freehand);
+    const group = ToolGroupManager.createToolGroup('group');
+    group.addTool(Freehand.toolName);
+    group.setToolActive(Freehand.toolName, { bindings: [{ mouseButton: 1 }] });
+    segmentation.addSegmentations([
+      {
+        segmentationId: 'rt',
+        segments,
+        source: { displaySetId: 'cine' },
+        representation: { type: Contour },
+      },
+    ] as never);
+    const panes = [];
+    for (const phase of [1, 2]) {
+      const pane = await openPane(`phase-${phase}`, 'cine', {
+        initialImageIdIndex: phase === 1 ? 4 : SLICES + 4,
+      });
+      group.addViewport(pane.id, 'engine');
+      context.forViewport(pane).configure({ activeSegmentationId: 'rt' });
+      segmentation.get('rt').display.forViewport(pane).setVisible(true);
+      panes.push(pane);
+    }
+    segmentation.segmentIndex.setActiveSegmentIndex('rt', 1);
+
+    /** The segments that a pane draws, by the colour of their lines. */
+    const lines = () =>
+      panes.map(({ element }) =>
+        [...element.querySelectorAll('svg.svg-layer path')]
+          .map((path) => path.getAttribute('stroke'))
+          .map((stroke) =>
+            Object.keys(segments).find((index) =>
+              stroke.includes(segments[index].color.join(', '))
+            )
+          )
+          .sort()
+      );
+    const draws = (expected: string[][]) =>
+      expect.poll(lines, { interval: 20, timeout: 4000 }).toEqual(expected);
+
+    for (const [n, pane] of panes.entries()) {
+      const middle = 60 + 30 * n;
+      const ring = Array.from({ length: 13 }, (_, i) => {
+        const angle = (i * Math.PI) / 6;
+        return [
+          middle + 25 * Math.cos(angle),
+          middle + 25 * Math.sin(angle),
+        ] as [number, number];
+      });
+      mouseDragPath(pane.element, ring);
+      await draws([['1'], n ? ['1'] : []]);
+    }
+
+    const copy = (dimensionGroupNumber?: number, segmentIndex = 2) =>
+      segmentation.copySegment({
+        from: { segmentationId: 'rt', segmentIndex: 1 },
+        to: { segmentationId: 'rt', segmentIndex },
+        dimensionGroupNumber,
+        recordHistory: true,
+      });
+    history.clear();
+    expect(copy(1)).toBe(2);
+    await draws([['1', '2'], ['1']]);
+    // Without a phase, all of them.
+    expect(copy(undefined, 3)).toBe(3);
+    await draws([
+      ['1', '2', '3'],
+      ['1', '3'],
+    ]);
+    expect(history.undo()).toBe(true);
+    await draws([['1', '2'], ['1']]);
+    expect(history.undo()).toBe(true);
+    await draws([['1'], ['1']]);
+    expect(history.redo()).toBe(true);
+    await draws([['1', '2'], ['1']]);
+  });
+});
