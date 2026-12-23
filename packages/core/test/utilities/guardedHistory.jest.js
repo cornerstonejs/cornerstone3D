@@ -358,6 +358,107 @@ describe('guarded history', () => {
       expect(calls).toEqual(['-b', '-move', '-a']);
       expect(history.canUndo).toBe(false);
     });
+
+    describe('while Redo has steps', () => {
+      /** Steps a, b and c, with `done` of them on. */
+      const withRedo = (done) => {
+        ['a', 'b', 'c'].forEach((id) => history.push(on(id, 0)));
+        history.undo(3 - done);
+        calls.length = 0;
+      };
+
+      it.each([
+        [0, ['-move', '-move', '+a', '+b', '+c'], ['-c', '-b', '-a']],
+        [1, ['-move', '-move', '+b', '+c'], ['-c', '-b', '-a']],
+        [2, ['-move', '-move', '+c'], ['-c', '-b', '-a']],
+      ])('is taken back by Redo after %i steps', (done, redo, undo) => {
+        withRedo(done);
+        move();
+        move();
+        calls.length = 0;
+        expect(history.canRedo).toBe(true);
+        expect(place).toBe(2);
+        expect(history.redo(3)).toBe(true);
+        expect(calls).toEqual(redo);
+        expect(place).toBe(0);
+        calls.length = 0;
+        expect(history.undo(4)).toBe(true);
+        expect(calls).toEqual(undo);
+        expect(history.redo(3)).toBe(true);
+        expect(history.canRedo).toBe(false);
+      });
+
+      it('goes along with Undo and Redo of its own step', () => {
+        withRedo(1);
+        move();
+        calls.length = 0;
+        expect(history.undo()).toBe(true);
+        expect(history.redo(2)).toBe(true);
+        expect(calls).toEqual(['-move', '-a', '+a', '+move', '-move', '+b']);
+      });
+
+      it('belongs to its step for good once a new edit ends Redo', () => {
+        withRedo(1);
+        move();
+        history.push(on('d', 1));
+        expect(history.canRedo).toBe(false);
+        calls.length = 0;
+        expect(history.undo(2)).toBe(true);
+        expect(history.redo(2)).toBe(true);
+        expect(calls).toEqual(['-d', '-move', '-a', '+a', '+move', '+d']);
+      });
+
+      it('is forgotten with the first new edit when no step is on', () => {
+        withRedo(0);
+        move();
+        history.push(on('d', 1));
+        calls.length = 0;
+        expect(history.undo(2)).toBe(true);
+        expect(calls).toEqual(['-d']);
+        expect(place).toBe(1);
+        expect(history.redo()).toBe(true);
+      });
+
+      it('stays when the step refuses, and comes back when it fails', () => {
+        let status = false;
+        history.push(on('a', 0));
+        history.push(on('b', 0, () => status));
+        status = true;
+        history.undo();
+        move();
+        status = false;
+        expect(history.canRedo).toBe(false);
+        expect(history.redo()).toBe(false);
+        expect(place).toBe(1);
+        status = 'retired';
+        expect(history.redo()).toBe(false);
+        expect(place).toBe(1);
+        // The lost step is gone, and the move still belongs to the first one.
+        calls.length = 0;
+        expect(history.undo()).toBe(true);
+        expect(calls).toEqual(['-move', '-a']);
+      });
+
+      it('lets a step decide for itself when it cannot be taken back', () => {
+        withRedo(1);
+        timelineOf(history).amend({
+          canRestore: () => 'retired',
+          restoreMemo: () => {},
+        });
+        expect(history.redo()).toBe(true);
+        expect(calls).toEqual(['+b']);
+      });
+
+      it('goes with the list', () => {
+        withRedo(0);
+        move();
+        history.clear();
+        history.push(on('d', 1));
+        calls.length = 0;
+        expect(history.undo(2)).toBe(true);
+        expect(calls).toEqual(['-d']);
+      });
+    });
   });
 
   it('a check that throws does not block the steps before it', () => {

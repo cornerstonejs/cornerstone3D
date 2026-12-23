@@ -81,6 +81,17 @@ type Entry = Memo | Memo[];
 
 const membersOf = (entry: Entry) => (Array.isArray(entry) ? entry : [entry]);
 
+/** Redo runs this first, and Redo of it is Undo of the change. */
+const takenBack = (memo: Memo): Memo => ({
+  canRestore: (undo, presence) => {
+    const status = memo.canRestore?.(!undo, presence) ?? true;
+    // What cannot go back only leaves the next step to decide for itself.
+    return status === 'retired' ? 'superseded' : status;
+  },
+  restoreMemo: (undo) => memo.restoreMemo(!undo),
+  onRestored: (undo) => memo.onRestored?.(!undo),
+});
+
 function resolveMemo(item: Memo | Memoable): Memo | undefined {
   return item && ('restoreMemo' in item ? item : item.createMemo?.());
 }
@@ -97,6 +108,10 @@ export class HistoryMemo {
   private depth = 0;
   private group: Memo[] = [];
   private readonly amended = new WeakSet<Memo>();
+  /** Amendments from before the first step, while Redo has steps left. */
+  private base: Memo[] = [];
+  /** Amendments that the steps after them do not know. */
+  private readonly late = new WeakSet<Memo>();
   private groupRetired = false;
   private phase: 'idle' | 'input' | 'restore' | 'notify' = 'idle';
   private interaction?: Interaction;
@@ -145,6 +160,7 @@ export class HistoryMemo {
   public clear() {
     this.beforeWrite?.();
     this.entries = [];
+    this.base = [];
     this.cursor = 0;
     this.depth = 0;
     this.group = [];
@@ -189,6 +205,7 @@ export class HistoryMemo {
       this.group = [];
       this.groupRetired = true;
     } else this.group = this.group.filter((memo) => !matches(memo));
+    this.base = this.base.filter((memo) => !matches(memo));
     if (kept.length !== this.entries.length) {
       this.entries = kept;
       this.cursor = cursor;
@@ -217,12 +234,13 @@ export class HistoryMemo {
    * obsolete step, even if an unrecorded write later recreates its value. */
   private next(undo: boolean, consume = false) {
     let index = this.cursor - Number(undo);
+    const returning = undo ? [] : this.lateMembers().map(takenBack).reverse();
     while (index >= 0 && index < this.entries.length) {
       const entry = this.entries[index];
       const steps = membersOf(entry);
-      const ordered = undo ? [...steps].reverse() : steps;
+      const ordered = undo ? [...steps].reverse() : [...returning, ...steps];
       const presence =
-        steps.length > 1 ? new Map<object, boolean>() : undefined;
+        ordered.length > 1 ? new Map<object, boolean>() : undefined;
       let states: ReplayStatus[];
       try {
         states = ordered.map(
@@ -254,6 +272,24 @@ export class HistoryMemo {
         index += undo ? -1 : 1;
       }
     }
+  }
+
+  /** The amendments of the current position that came after an Undo. */
+  private lateMembers(): Memo[] {
+    const members = this.cursor
+      ? membersOf(this.entries[this.cursor - 1])
+      : this.base;
+    return members.filter((memo) => this.late.has(memo));
+  }
+
+  /** The next step was made without them, so Redo took them back first. */
+  private forgetLate(late: readonly Memo[]) {
+    if (!late.length) return;
+    const rest = (memos: Memo[]) =>
+      memos.filter((memo) => !late.includes(memo));
+    this.base = rest(this.base);
+    const latest = this.entries[this.cursor - 1];
+    if (Array.isArray(latest)) this.entries[this.cursor - 1] = rest(latest);
   }
 
   private drop(index: number) {
@@ -334,6 +370,7 @@ export class HistoryMemo {
         blocked.onBlocked?.(undo);
         return;
       }
+      const late = undo ? [] : this.lateMembers();
       let status: ReplayStatus;
       try {
         status = this.restore(ordered, undo);
@@ -349,6 +386,7 @@ export class HistoryMemo {
       }
       if (this.entries !== entries) return ordered;
       if (status === false) return;
+      if (status !== 'retired') this.forgetLate(late);
       if (status === true) {
         this.cursor = index + Number(!undo);
         return ordered;
@@ -460,6 +498,8 @@ export class HistoryMemo {
 
   /** A new edit ends redo, also as the first member of a group. */
   private endRedo() {
+    for (const memo of this.lateMembers()) this.late.delete(memo);
+    this.base = [];
     this.entries.length = this.cursor;
     this.interaction?.onPush?.();
   }
@@ -473,7 +513,8 @@ export class HistoryMemo {
   /** Add a change that nobody can see to the latest step, such as another
    * layer for the same voxels. Undo of that step then also takes it back, and
    * the older steps find their data where they left it. Without a step there
-   * is nothing to protect. The undone steps do not know the new place. */
+   * is nothing to protect. The undone steps do not know the new place, so Redo
+   * takes the change back before it goes on. */
   private amend(memo: Memo) {
     if (this.phase === 'restore' || this.groupRetired) return;
     this.amended.add(memo);
@@ -481,10 +522,12 @@ export class HistoryMemo {
       this.group.push(memo);
       return;
     }
-    this.endRedo();
     const latest = this.cursor - 1;
+    const hasRedo = this.cursor < this.entries.length;
+    if (hasRedo) this.late.add(memo);
     if (latest >= 0)
       this.entries[latest] = [...membersOf(this.entries[latest]), memo];
+    else if (hasRedo) this.base.push(memo);
   }
 
   /** Record a change. An empty group never evicts a step or clears redo. */
