@@ -1653,28 +1653,31 @@ describe('wadouri dataSet-layer', () => {
       );
     });
 
-    it('forces samplesPerPixel to 2 for YBR_FULL_422 photometric interpretation', () => {
-      const warnSpy = jest
-        .spyOn(logging.loaderLog.getLogger('wadouri'), 'warn')
-        .mockImplementation(() => {});
-      // rows=1, cols=2 -> with samplesPerPixel forced to 2: pixelsPerFrame=4 bytes/frame (8-bit)
-      const dataSet = dataSetWithPixelData(0, [1, 2, 3, 4, 5, 6, 7, 8], {
-        x00280100: 8,
-        x00280010: 1,
-        x00280011: 2,
-        x00280002: 3, // would be 6 bytes/frame if not overridden to 2
-        x00280004: 'YBR_FULL_422',
-      });
+    it.each(['YBR_FULL_422', 'YBR_PARTIAL_422'])(
+      'forces samplesPerPixel to 2 for %s photometric interpretation',
+      (photometricInterpretation) => {
+        const warnSpy = jest
+          .spyOn(logging.loaderLog.getLogger('wadouri'), 'warn')
+          .mockImplementation(() => {});
+        // rows=1, cols=2 -> with samplesPerPixel forced to 2: pixelsPerFrame=4 bytes/frame (8-bit)
+        const dataSet = dataSetWithPixelData(0, [1, 2, 3, 4, 5, 6, 7, 8], {
+          x00280100: 8,
+          x00280010: 1,
+          x00280011: 2,
+          x00280002: 3, // would be 6 bytes/frame if not overridden to 2
+          x00280004: photometricInterpretation,
+        });
 
-      const frame0 = getUncompressedImageFrame(dataSet as any, 0);
-      const frame1 = getUncompressedImageFrame(dataSet as any, 1);
+        const frame0 = getUncompressedImageFrame(dataSet as any, 0);
+        const frame1 = getUncompressedImageFrame(dataSet as any, 1);
 
-      expect(Array.from(frame0)).toEqual([1, 2, 3, 4]);
-      expect(Array.from(frame1)).toEqual([5, 6, 7, 8]);
-      expect(warnSpy).toHaveBeenCalled();
+        expect(Array.from(frame0)).toEqual([1, 2, 3, 4]);
+        expect(Array.from(frame1)).toEqual([5, 6, 7, 8]);
+        expect(warnSpy).toHaveBeenCalled();
 
-      warnSpy.mockRestore();
-    });
+        warnSpy.mockRestore();
+      }
+    );
 
     it('does not validate that a full frame is available past the start offset (documents current behavior)', () => {
       // Only 2 bytes remain for a frame that should be 4 bytes (2x2x1, 8-bit).

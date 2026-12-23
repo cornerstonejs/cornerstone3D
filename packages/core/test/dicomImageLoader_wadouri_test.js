@@ -284,7 +284,7 @@ describe('dicomImageLoader - WADO-URI', () => {
       );
       continue;
     }
-    if (t.name.indexOf('No Pixel Spacing') === -1) {
+    if (!['No Pixel Spacing', UsMultiframeYbrFull422.name].includes(t.name)) {
       continue;
     }
     describe(t.name, () => {

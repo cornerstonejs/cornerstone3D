@@ -88,10 +88,13 @@ function getUncompressedImageFrame(
    */
   const photometricInterpretation = dataSet.string('x00280004');
 
-  if (photometricInterpretation === 'YBR_FULL_422') {
+  if (
+    photometricInterpretation === 'YBR_FULL_422' ||
+    photometricInterpretation === 'YBR_PARTIAL_422'
+  ) {
     samplesPerPixel = 2;
     log.warn(
-      `Using SamplesPerPixel of 2 for YBR_FULL_422 photometric interpretation.
+      `Using SamplesPerPixel of 2 for ${photometricInterpretation} photometric interpretation.
       See http://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.3.html for more information.`
     );
   }

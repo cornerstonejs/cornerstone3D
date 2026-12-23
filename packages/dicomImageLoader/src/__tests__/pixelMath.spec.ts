@@ -567,41 +567,32 @@ describe('pixelMath', () => {
       expect(isColorConversionRequired(imageFrame)).toBe(true);
     });
 
-    it('applies the 420 length heuristic', () => {
-      // columns=4, rows=2:
-      // expected length = (3*ceil(4/2) + floor(4/2)) * rows
-      //                 = (3*2 + 2) * 2 = 8 * 2 = 16
-      const base = {
-        rows: 2,
-        columns: 4,
-        photometricInterpretation: 'YBR_PARTIAL_420',
-        planarConfiguration: 0,
-      };
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 16 })).toBe(
-        true
-      );
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 20 })).toBe(
-        false
-      );
-    });
+    it.each([
+      // Two pixels of a row share two color differences.
+      ['YBR_FULL_422', 4, 3, 24],
+      ['YBR_PARTIAL_422', 4, 3, 24],
+      ['YBR_FULL_422', 800, 555, 888000],
+      // Two pixels of every second row do.
+      ['YBR_PARTIAL_420', 4, 2, 12],
+      ['YBR_PARTIAL_420', 4, 3, 20],
+    ])(
+      'converts a %s frame of %i x %i only while its colors are subsampled',
+      (photometricInterpretation, columns, rows, pixelDataLength) => {
+        const frame = {
+          rows,
+          columns,
+          photometricInterpretation,
+          planarConfiguration: 0,
+        };
+        const isRequired = (length: number) =>
+          isColorConversionRequired({ ...frame, pixelDataLength: length });
 
-    it('applies the 422 length heuristic', () => {
-      // columns=4, rows=3:
-      // expected length = (3*ceil(4/2) + floor(4/2)) * ceil(3/2) + floor(3/2)*4
-      //                 = (3*2 + 2) * 2 + 1*4 = 8*2 + 4 = 20
-      const base = {
-        rows: 3,
-        columns: 4,
-        photometricInterpretation: 'YBR_PARTIAL_422',
-        planarConfiguration: 0,
-      };
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 20 })).toBe(
-        true
-      );
-      expect(isColorConversionRequired({ ...base, pixelDataLength: 24 })).toBe(
-        false
-      );
-    });
+        expect(isRequired(pixelDataLength)).toBe(true);
+        // A decoder or a server gave RGB, or RGBA.
+        expect(isRequired(3 * columns * rows)).toBe(false);
+        expect(isRequired(4 * columns * rows)).toBe(false);
+      }
+    );
 
     it('falls through to the default branch based on PMI and planarConfiguration', () => {
       // columns=2, rows=2 -> RGBA guard length would be 16; use 12 so the
