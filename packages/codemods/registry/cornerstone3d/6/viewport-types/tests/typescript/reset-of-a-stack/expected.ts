@@ -62,6 +62,12 @@ export function left(
   viewport.resetCamera();
 }
 
+// The spread can bring another type.
+export function configured(element: HTMLDivElement, settings) {
+  engine.enableElement({ viewportId: 'own', element, type: Enums.ViewportType.PLANAR, ...settings });
+  engine.getViewport('own').resetCamera();
+}
+
 // One id for two types of viewport.
 export function convert(element: HTMLDivElement) {
   engine.enableElement({ viewportId, element, type: Enums.ViewportType.PLANAR });

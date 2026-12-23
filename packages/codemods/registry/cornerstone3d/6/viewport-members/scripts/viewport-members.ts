@@ -50,9 +50,13 @@ const RENAMED_METHOD_REVIEWS: Record<string, string> = {
     'setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale); a whole framing spread into the patch keeps its own zoom and pan, so pass only the keys that change',
 };
 
-/** The review note of a reset that could move a 5.x viewport to another slice. */
+/** The note of a reset that could move a 5.x viewport to another slice. */
 const RESET_KEEPS_SLICE =
   'it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it';
+
+/** The report of a reset with options that 6.0 does not have. */
+const RESET_OPTIONS =
+  'options without a twin. resetViewState always keeps the slice, as resetToCenter: false did, so delete that option on a viewport that is not 3D';
 
 /** The review note of a window of a video or a slide. */
 const MEDIA_WINDOW =
@@ -857,7 +861,12 @@ function rewriteCall(run: Run, call: Node): void {
   }
 
   if (evidence === 'name') {
-    reportSite(run, memberRule(method, object), call);
+    const reset = legacyReset(call);
+    const note = reset?.movedSlice
+      ? `. In 6.0 it is ${reset.name}: ${RESET_KEEPS_SLICE}`
+      : '';
+
+    reportSite(run, `${memberRule(method, object)}${note}`, call);
 
     return;
   }
@@ -911,7 +920,7 @@ function rewriteCall(run: Run, call: Node): void {
       const { name, edit, movedSlice } = legacyReset(call);
 
       if (!edit || !run.edits.add(edit)) {
-        reportSite(run, `${method}: options without a twin`, call);
+        reportSite(run, `${method}: ${RESET_OPTIONS}`, call);
       } else if (movedSlice) {
         review.increment(site(run.root, `${name}: ${RESET_KEEPS_SLICE}`, call));
       }

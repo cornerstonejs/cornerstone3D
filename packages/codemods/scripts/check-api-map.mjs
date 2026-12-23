@@ -36,8 +36,6 @@ const UNREACHABLE = {
   blendMode: 'a key of a volume input: reported with its setVolumes call',
   immediate:
     'the last argument of setVolumes, setCamera and their kin: a call with it is reported ("more arguments", "the arguments")',
-  resetToCenter:
-    'an option of resetCamera: reported as "resetCamera: options without a twin"',
   resetAspectRatio:
     'an option of resetCamera: reported as "resetCamera: options without a twin"',
   fit: 'an option of resetCamera: reported as "resetCamera: options without a twin"',

@@ -23,6 +23,13 @@ export function resetButton(viewport: Types.IViewport) {
   vp.resetViewState();
 }
 
+// Only the name shows a viewport here.
+export function resetByName(viewport, app: { viewport }) {
+  viewport.resetCamera();
+  app.viewport.resetCameraForResize();
+  viewport.resetCamera({ resetPan: false });
+}
+
 export function keepsItsImage(
   stack: Types.IStackViewport,
   video: VideoViewport,

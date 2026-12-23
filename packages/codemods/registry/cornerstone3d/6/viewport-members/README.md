@@ -156,6 +156,9 @@ There is no entry where 5.x kept the slice too:
 A cast such as `viewport as Types.IStackViewport` proves nothing. A viewer
 uses it to reach the members of a stack on every kind of pane.
 
+A reset on a viewport that only its name shows is not renamed. Its manual
+entry says the same about the slice.
+
 Other rewrites that change what the user sees:
 
 - `getCurrentSlicePixelData()`: the pixels come as the view shows them, from

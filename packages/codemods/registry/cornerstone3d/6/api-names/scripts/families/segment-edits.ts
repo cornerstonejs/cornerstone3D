@@ -98,6 +98,11 @@ function argumentsOf(call: Node) {
 /** An entry that sets the option, and whether only edits read its object. */
 type Found = { entry: Node; owned: boolean };
 
+/** Tell whether a node lies in the statement of another one. */
+function encloses(statement: Node, node: Node) {
+  return node.ancestors().some((parent) => parent.id() === statement.id());
+}
+
 /** Find the option in a literal, in a const that holds one, and in a spread
  * of such a const. Anything else could carry it too, but nothing shows it. */
 function findOption(
@@ -111,15 +116,24 @@ function findOption(
     const held = constValue(value);
     const name = held && declarationNodeOf(value);
     if (!name) return;
-    const forEdits = referencesOf(name).every((use) => {
-      const call = use.parent()?.parent();
-      return (
-        use.id() === name.id() ||
-        (call?.kind() === 'call_expression' &&
-          optionsOf(call, pathOfCall(call.field('function')))?.id() ===
-            use.id())
+    // Another file can give an exported object to any call.
+    const isLocal = !name
+      .ancestors()
+      .some(
+        (parent) =>
+          parent.kind() === 'export_statement' && !encloses(parent, node)
       );
-    });
+    const forEdits =
+      isLocal &&
+      referencesOf(name).every((use) => {
+        const call = use.parent()?.parent();
+        return (
+          use.id() === name.id() ||
+          (call?.kind() === 'call_expression' &&
+            optionsOf(call, pathOfCall(call.field('function')))?.id() ===
+              use.id())
+        );
+      });
     return findOption(held, pathOfCall, owned && forEdits, depth + 1);
   }
   if (value.kind() !== 'object') return;

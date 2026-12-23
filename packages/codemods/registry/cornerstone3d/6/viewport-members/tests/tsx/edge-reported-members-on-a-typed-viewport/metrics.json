@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.tsx",
         "line": "11",
-        "rule": "resetCamera: options without a twin"
+        "rule": "resetCamera: options without a twin. resetViewState always keeps the slice, as resetToCenter: false did, so delete that option on a viewport that is not 3D"
       },
       "count": 1
     },

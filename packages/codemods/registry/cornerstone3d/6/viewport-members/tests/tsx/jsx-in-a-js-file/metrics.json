@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.js",
         "line": "11",
-        "rule": "resetCamera"
+        "rule": "resetCamera. In 6.0 it is resetViewState: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
       },
       "count": 1
     },

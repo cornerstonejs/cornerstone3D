@@ -2806,10 +2806,12 @@ function inputsKeepSlice(id: Node): boolean | undefined {
         : '';
     const family = FAMILY_OF_VIEWPORT_TYPE[member];
 
+    // A spread can bring another type.
     found.push(
-      member === 'STACK' ||
-        (family !== undefined && family !== 'planar') ||
-        /^['"]stack['"]$/.test(type?.text() ?? '')
+      !entries.some((child) => child.kind() === 'spread_element') &&
+        (member === 'STACK' ||
+          (family !== undefined && family !== 'planar') ||
+          /^['"]stack['"]$/.test(type?.text() ?? ''))
     );
   }
 

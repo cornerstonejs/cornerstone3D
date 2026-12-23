@@ -4,6 +4,7 @@ import { utilities as coreUtilities } from '@cornerstonejs/core';
 const { DefaultHistoryMemo } = coreUtilities.HistoryMemo;
 const shared = { recordHistory: true };
 const quiet = { recordHistory: false };
+export const forOthers = { recordHistory: true };
 
 export function choices(id: string, recordHistory: boolean, options) {
   segmentation.addSegment(id, { label: 'Liver' }, { recordHistory: false });
@@ -17,6 +18,8 @@ export function choices(id: string, recordHistory: boolean, options) {
   const both = { recordHistory: true };
   annotation.state.updateAnnotationData(id, { label: 'c' }, both);
   segmentation.updateSegment({ segmentationId: id, segmentIndex: 1 }, { label: 'c' }, both);
+  // Another file can read this one.
+  segmentation.addSegment(id, { label: 'd' }, forOthers);
   // Nothing shows what these hold.
   segmentation.addSegment(id, { label: 'b' }, options);
   segmentation.utilities.removeContourHoles(id, 1, { ...options });
