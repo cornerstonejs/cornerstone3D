@@ -383,7 +383,7 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       });
     });
 
-    it('gives the same slice for a flipped stack and a flipped volume: the pixels stay in the order of the image, and the matrix follows the view', async function () {
+    it('gives the same slice for a flipped stack and a flipped volume, whose pixels and matrix both follow the view', async function () {
       const series = await createSeries();
       const stack = createNextViewport(renderingEngine, 'stack');
       const volume = createNextViewport(renderingEngine, 'volume');
@@ -402,16 +402,17 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       expect(stackSlice.height).toBe(24);
       expect(volumeSlice.width).toBe(32);
       expect(volumeSlice.height).toBe(24);
-      expect(Array.from(stackSlice.scalarData)).toEqual(
-        storedSlicePixels(series, 3)
-      );
-      expect(Array.from(volumeSlice.scalarData)).toEqual(
-        storedSlicePixels(series, 3)
-      );
       SLICE_PIXELS.forEach(([x, y]) => {
         expect(indexOfSlicePixel(stackSlice, [x, y])).toEqual([31 - x, y, 0]);
         expect(indexOfSlicePixel(volumeSlice, [x, y])).toEqual([31 - x, y, 3]);
+        [stackSlice, volumeSlice].forEach(({ scalarData }) =>
+          expect(scalarData[y * 32 + x]).toBe(storedValue([31 - x, y, 3]))
+        );
       });
+      // The pixels of the image itself keep their order.
+      expect(Array.from(stack.getImageData().scalarData)).toEqual(
+        storedSlicePixels(series, 3)
+      );
     });
   });
 

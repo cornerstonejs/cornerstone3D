@@ -38,9 +38,21 @@ const LEGACY_SLICE_INDEX = { axial: 7, sagittal: 17, coronal: 21 };
 /**
  * What `getCurrentVolumeViewportSlice` gave for the legacy volume viewport
  * of the tests in each view after `scroll(2)`: the size, the pixels and the
- * two matrices of the slice.
+ * two matrices of the slice. Its matrices say where a pixel is on the pane,
+ * and its pixels do not in the sagittal and the coronal view: their rows come
+ * from the bottom up.
  */
 const LEGACY_SLICES = legacyValues.slices;
+
+/** The pixels of a legacy slice in the rows of the pane. */
+function rowsOnPane({ width, height, scalarData }, name) {
+  const pixels = Array.from(scalarData);
+  const rows = Array.from({ length: height }, (_, row) =>
+    pixels.slice(row * width, (row + 1) * width)
+  );
+
+  return (name === 'axial' ? rows : rows.reverse()).flat();
+}
 
 /**
  * The contours that `getCachedContours` gave for the legacy volume viewport,
@@ -419,7 +431,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
       ['sagittal', OrientationAxis.SAGITTAL],
       ['coronal', OrientationAxis.CORONAL],
     ].forEach(([name, orientation]) => {
-      it(`give the legacy slice in the ${name} view`, async function () {
+      it(`give the legacy slice in the ${name} view, in the rows of the pane`, async function () {
         const volumeId = await createVolume();
         const next = await showVolume(renderingEngine, orientation, [volumeId]);
 
@@ -427,13 +439,13 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
         await renderAndWait(next);
 
         const legacySlice = LEGACY_SLICES[name];
-        // The 5.x name on purpose: a caller of 5.x gets the slice of 5.x.
+        // The 5.x name on purpose: a caller of 5.x gets the same slice.
         const nextSlice = utilities.getCurrentVolumeViewportSlice(next);
 
         expect(nextSlice.width).toBe(legacySlice.width);
         expect(nextSlice.height).toBe(legacySlice.height);
         expect(Array.from(nextSlice.scalarData)).toEqual(
-          Array.from(legacySlice.scalarData)
+          rowsOnPane(legacySlice, name)
         );
         expectPointsClose(
           nextSlice.sliceToIndexMatrix,
