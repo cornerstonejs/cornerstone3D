@@ -548,6 +548,7 @@ export class CanvasFrameRenderPath
     }
 
     const camera = getImagePlaneCamera(ctx, mount.volume);
+    const placeCamera = getImagePlaneCamera(ctx, mount.volume, keepValue);
 
     if (!camera) {
       return;
@@ -588,7 +589,7 @@ export class CanvasFrameRenderPath
         draw.setSlice(slice);
         draw.draw({
           target: ctx.cpu,
-          camera,
+          camera: placeCamera,
           appearance: getImageSliceAppearance(rendering),
           defaultVOIRange: rendering.defaultVOIRange,
           invalidated: rendering.renderingInvalidated,
@@ -603,7 +604,7 @@ export class CanvasFrameRenderPath
     ctx.cpu.context.setTransform(
       ...getSliceCanvasTransform(
         getImageSliceGeometry(mount.volume),
-        camera,
+        placeCamera,
         ctx.cpu.canvas
       )
     );
@@ -932,6 +933,8 @@ export function createImageSliceVolume(image: IImage): IImageVolume {
   } as unknown as IImageVolume;
 }
 
+const keepValue = (value: number) => value;
+
 /** The geometry of the pixels of an image that `createImageSliceVolume` made. */
 function getImageSliceGeometry(
   volume: IImageVolume
@@ -952,10 +955,15 @@ function getImageSliceGeometry(
  * The camera of the source with its focal point moved along the normal of
  * the image onto the plane of the image, so the image is drawn whatever
  * plane the camera of the stack is on.
+ *
+ * @param round - The precision of the focal point. An image is sampled with the
+ *   32 bits of the WebGL frame grid, and placed on the canvas with all bits: a
+ *   millionth of a pixel shows in a picture at half its size.
  */
 function getImagePlaneCamera(
   ctx: PlanarCpuImageAdapterContext,
-  volume: IImageVolume
+  volume: IImageVolume,
+  round: (value: number) => number = Math.fround
 ): PlanarRenderPathProjectionCamera | undefined {
   const camera = getPlanarRenderPathActiveSourceICamera(ctx);
 
@@ -978,9 +986,7 @@ function getImagePlaneCamera(
     focalPoint: [0, 1, 2].map(
       (axis) =>
         origin[axis] +
-        Math.fround(
-          camera.focalPoint[axis] - origin[axis] - normal[axis] * distance
-        )
+        round(camera.focalPoint[axis] - origin[axis] - normal[axis] * distance)
     ) as Point3,
   };
 }

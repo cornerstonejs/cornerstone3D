@@ -48,6 +48,13 @@ import {
 const IDENTITY_TOLERANCE = 1e-3;
 
 /**
+ * More than the rounding of 64 bit numbers moves a corner of a slice, in canvas
+ * pixels: up to 6e-14 on a fitted image, 1e-10 when it is enlarged to a million
+ * pixels. No pan or zoom that a person or an application means is so small.
+ */
+const CORNER_ROUNDING = 1e-9;
+
+/**
  * The steps of the colour and opacity tables between two texels of the
  * tables of the GPU draw step. A step of 1/64 of a texel keeps the error of
  * a table read below a tenth of a colour level for a colour table, whose
@@ -569,14 +576,29 @@ export class PlanarCpuSliceCanvas {
 }
 
 /**
+ * A canvas coordinate of a corner of a slice, without the rounding error of its
+ * calculation when the corner lies on the edge of a canvas pixel, or in its
+ * middle, as the end of 51 rows at half their size does. A slice at half its
+ * size reads between two of its pixels everywhere. Safari then draws the first
+ * row and column from one pixel instead of two when the corner is inside the
+ * canvas pixel by any amount, even by 1e-16.
+ */
+function withoutRounding(coordinate: number): number {
+  const exact = Math.round(coordinate * 2) / 2;
+
+  return Math.abs(coordinate - exact) < CORNER_ROUNDING ? exact : coordinate;
+}
+
+/**
  * The transform from the pixel space of a slice to the device pixels of a
  * canvas, for a camera. Each corner of the slice is placed with
  * `worldToCanvasPlanarViewState`, the world to canvas function of the planar
  * viewports, so the slice lands where tools find its voxels, for any pan,
  * zoom, rotation, flip and framing scale. The steps along a row and a
  * column are measured over the whole slice, which keeps the rounding of that
- * function small. A transform within IDENTITY_TOLERANCE of the identity, as
- * that of a slice of the screen grid, is the identity.
+ * function small. A corner on the edge or in the middle of a canvas pixel is
+ * exactly there (`withoutRounding`). A transform within IDENTITY_TOLERANCE of
+ * the identity, as that of a slice of the screen grid, is the identity.
  */
 export function getSliceCanvasTransform(
   slice: Pick<
@@ -586,7 +608,7 @@ export function getSliceCanvasTransform(
   camera: PlanarScreenCamera,
   canvas: Pick<HTMLCanvasElement, 'width' | 'height'>
 ): PlanarSliceCanvasTransform {
-  const toCanvas = (column: number, row: number): Point2 =>
+  const cornerAt = (column: number, row: number): Point2 =>
     worldToCanvasPlanarViewState({
       camera,
       canvasWidth: canvas.width,
@@ -594,28 +616,21 @@ export function getSliceCanvasTransform(
       worldPos: [0, 1, 2].map(
         (axis) =>
           slice.origin[axis] +
-          slice.xDirection[axis] * slice.spacing[0] * column +
-          slice.yDirection[axis] * slice.spacing[1] * row
+          slice.xDirection[axis] * slice.spacing[0] * (column - 0.5) +
+          slice.yDirection[axis] * slice.spacing[1] * (row - 0.5)
       ) as Point3,
-    });
-  const first = toCanvas(0, 0);
-  const lastColumn = toCanvas(slice.width, 0);
-  const lastRow = toCanvas(0, slice.height);
-  const columnStep: Point2 = [
+      createVector: () => [0, 0, 0],
+    }).map(withoutRounding) as Point2;
+  const first = cornerAt(0, 0);
+  const lastColumn = cornerAt(slice.width, 0);
+  const lastRow = cornerAt(0, slice.height);
+  const transform: PlanarSliceCanvasTransform = [
     (lastColumn[0] - first[0]) / slice.width,
     (lastColumn[1] - first[1]) / slice.width,
-  ];
-  const rowStep: Point2 = [
     (lastRow[0] - first[0]) / slice.height,
     (lastRow[1] - first[1]) / slice.height,
-  ];
-  const transform: PlanarSliceCanvasTransform = [
-    columnStep[0],
-    columnStep[1],
-    rowStep[0],
-    rowStep[1],
-    first[0] - (columnStep[0] + rowStep[0]) / 2,
-    first[1] - (columnStep[1] + rowStep[1]) / 2,
+    first[0],
+    first[1],
   ];
   const identity: PlanarSliceCanvasTransform = [1, 0, 0, 1, 0, 0];
   const isIdentity = transform.every(

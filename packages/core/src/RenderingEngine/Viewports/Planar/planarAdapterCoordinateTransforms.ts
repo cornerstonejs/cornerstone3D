@@ -16,17 +16,20 @@ type PlanarResolvedView = Pick<
   framingScale?: PlanarScaleInput;
 };
 
-function getPlanarViewStateBasis(camera: PlanarResolvedView) {
+function getPlanarViewStateBasis(
+  camera: PlanarResolvedView,
+  createVector: () => vec3 = vec3.create
+) {
   const viewUp = vec3.normalize(
-    vec3.create(),
+    createVector(),
     camera.viewUp as unknown as vec3
   ) as Point3;
   const viewPlaneNormal = vec3.normalize(
-    vec3.create(),
+    createVector(),
     camera.viewPlaneNormal as unknown as vec3
   ) as Point3;
   let right = vec3.cross(
-    vec3.create(),
+    createVector(),
     viewUp as unknown as vec3,
     viewPlaneNormal as unknown as vec3
   );
@@ -36,7 +39,7 @@ function getPlanarViewStateBasis(camera: PlanarResolvedView) {
   }
 
   return {
-    right: vec3.normalize(vec3.create(), right) as Point3,
+    right: vec3.normalize(createVector(), right) as Point3,
     viewPlaneNormal,
     viewUp,
   };
@@ -77,23 +80,37 @@ export function canvasToWorldPlanarViewState(args: {
   return worldPos;
 }
 
+/**
+ * The canvas point of a world point.
+ *
+ * @param args.createVector - Makes the vectors of the calculation. Those of
+ *   gl-matrix, the default, hold 32 bit numbers, which moves the point by some
+ *   millionths of a pixel. A plain array keeps 64 bits.
+ */
 export function worldToCanvasPlanarViewState(args: {
   camera: PlanarResolvedView;
   canvasWidth: number;
   canvasHeight: number;
   worldPos: Point3;
+  createVector?: () => vec3;
 }): Point2 {
-  const { camera, canvasWidth, canvasHeight, worldPos } = args;
+  const {
+    camera,
+    canvasWidth,
+    canvasHeight,
+    worldPos,
+    createVector = vec3.create,
+  } = args;
   const safeCanvasWidth = Math.max(canvasWidth, 1);
   const safeCanvasHeight = Math.max(canvasHeight, 1);
-  const { right, viewUp } = getPlanarViewStateBasis(camera);
+  const { right, viewUp } = getPlanarViewStateBasis(camera, createVector);
   const worldHeight = Math.max(camera.parallelScale, 0.001) * 2;
   const worldWidth =
     worldHeight *
     (safeCanvasWidth / safeCanvasHeight) *
     (1 / getPlanarScaleRatio(camera.framingScale));
   const delta = vec3.subtract(
-    vec3.create(),
+    createVector(),
     worldPos as unknown as vec3,
     camera.focalPoint as unknown as vec3
   );
