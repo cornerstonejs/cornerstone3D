@@ -33,6 +33,8 @@ export type WSIResolvedViewLike = {
     canvasPoint?: Point2
   ): WSIResolvedViewLike;
   withPan?(pan: Point2): WSIResolvedViewLike;
+  /** The view turned to a rotation in degrees, about the centre of the canvas. */
+  withRotation?(rotation: number): WSIResolvedViewLike;
 };
 
 export type WSIProjectionViewport = {

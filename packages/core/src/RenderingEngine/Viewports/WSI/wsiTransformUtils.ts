@@ -6,6 +6,12 @@ import type {
 } from '../../../utilities/WSIUtilities';
 import { Transform } from '../../helpers/cpuFallback/rendering/transform';
 
+/** What places the slide on the canvas: the centre, the resolution and the rotation of the map. */
+export type WSIMapPose = Pick<
+  WSIMapViewLike,
+  'getCenter' | 'getResolution' | 'getRotation'
+>;
+
 export function computeWSITransforms(metadata?: WSIImageDataMetadata) {
   if (!metadata) {
     return;
@@ -159,7 +165,7 @@ export function canvasToIndexForWSI(args: {
   canvasPos: Point2;
   canvasWidth: number;
   canvasHeight: number;
-  view: WSIMapViewLike;
+  view: WSIMapPose;
 }): Point3 {
   const transform = getWSICanvasTransform(args);
 
@@ -178,7 +184,7 @@ export function indexToCanvasForWSI(args: {
   indexPos: Point3;
   canvasWidth: number;
   canvasHeight: number;
-  view: WSIMapViewLike;
+  view: WSIMapPose;
 }): Point2 {
   return getWSICanvasTransform(args).transformPoint([
     args.indexPos[0],
@@ -189,7 +195,7 @@ export function indexToCanvasForWSI(args: {
 function getWSICanvasTransform(args: {
   canvasWidth: number;
   canvasHeight: number;
-  view: WSIMapViewLike;
+  view: WSIMapPose;
 }): Transform {
   const resolution = args.view.getResolution();
   const rotation = args.view.getRotation();

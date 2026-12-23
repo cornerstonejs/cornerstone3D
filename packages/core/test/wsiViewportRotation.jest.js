@@ -393,3 +393,115 @@ describe.each(SLIDE_ROTATIONS)(
     });
   }
 );
+
+/**
+ * A view that caps its resolution as OpenLayers does with `showFullExtent`:
+ * at the resolution where the whole extent shows on the canvas, turned by the
+ * rotation of the view now.
+ */
+function capResolution(view, extent = [0, -30000, 40000, 0]) {
+  const setResolution = view.setResolution;
+  const cap = (resolution) => {
+    const cos = Math.abs(Math.cos(view.getRotation()));
+    const sin = Math.abs(Math.sin(view.getRotation()));
+
+    return Math.min(
+      resolution,
+      Math.max(
+        (extent[2] - extent[0]) / (WIDTH * cos + HEIGHT * sin),
+        (extent[3] - extent[1]) / (WIDTH * sin + HEIGHT * cos)
+      )
+    );
+  };
+
+  view.getConstrainedResolution = cap;
+  view.setResolution = (resolution) => setResolution(cap(resolution));
+}
+
+describe.each([
+  ['a slide turned by -pi/2', -Math.PI / 2],
+  ['a slide turned by an odd angle', 0.4],
+])('A saved view on %s', (_, slideRotation) => {
+  let made;
+
+  beforeEach(async () => {
+    made = await mount(WSIViewport, slideRotation);
+    capResolution(made.view);
+    made.viewport.setViewFraming({ zoom: 1, pan: [0, 0] });
+  });
+
+  afterEach(() => {
+    made.viewport.destroy();
+    made.element.remove();
+  });
+
+  it.each([90, 180, -120, 35, 0])(
+    'at a rotation of %d degrees comes back in one write',
+    (rotation) => {
+      const { viewport, view } = made;
+
+      viewport.setViewFraming({ zoom: 3 });
+      viewport.setViewFraming({ rotation });
+      viewport.setViewFraming({ pan: [40, 10] });
+
+      const saved = viewport.getViewFraming();
+      const before = readView(view);
+
+      expect(saved.zoom).toBeCloseTo(3, 9);
+      expect(saved.rotation).toBeCloseTo(rotation, 9);
+      expectClose(saved.pan, [40, 10], 6);
+
+      for (const { pan, worldPan, ...rest } of [saved]) {
+        for (const move of [{ pan }, { worldPan }]) {
+          viewport.resetViewState();
+          viewport.setViewFraming({ zoom: 1, pan: [0, 0] });
+          viewport.setViewFraming({ ...rest, ...move });
+
+          const after = readView(view);
+
+          expect(after.rotation).toBeCloseTo(before.rotation, 9);
+          expect(after.resolution).toBeCloseTo(before.resolution, 6);
+          expectClose(after.center, before.center, 3);
+        }
+      }
+    }
+  );
+
+  it('keeps its zoom when only the rotation changes', () => {
+    const { viewport } = made;
+
+    viewport.setViewFraming({ zoom: 3 });
+
+    for (const rotation of [35, 90, 0]) {
+      viewport.setViewFraming({ rotation });
+      expect(viewport.getViewFraming().zoom).toBeCloseTo(3, 9);
+    }
+  });
+
+  it('keeps the point under an anchor when it turns and zooms at once', () => {
+    const { viewport } = made;
+    const anchorCanvas = [WIDTH / 2 + 60, HEIGHT / 2 - 40];
+
+    viewport.setViewFraming({ zoom: 2, rotation: 90 });
+
+    const world = viewport.canvasToWorld(anchorCanvas);
+
+    viewport.setViewFraming({ rotation: 90, zoom: 4 }, { anchorCanvas });
+    expectClose(viewport.worldToCanvas(world), anchorCanvas);
+  });
+});
+
+it('a rotation set before the slide is mounted gives the view state no zoom of its own', async () => {
+  const element = document.createElement('div');
+  const viewport = new WSIViewport({
+    id: 'wsi',
+    element,
+    renderingEngineId: 'renderingEngine',
+    dataProvider: createDataProvider(),
+  });
+
+  viewport.setViewFraming({ rotation: 90 });
+  expect(viewport.getViewState()).toMatchObject({ rotation: 90 });
+  expect(viewport.getViewState().zoom).toBeUndefined();
+  viewport.destroy();
+});

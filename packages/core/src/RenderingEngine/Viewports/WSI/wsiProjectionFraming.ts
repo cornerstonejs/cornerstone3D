@@ -63,7 +63,8 @@ export function getWSIProjectionFraming(
 
 /**
  * Converts a WSI view-framing patch back into semantic WSI view state.
- * The zoom applies first, and the pan then at the new zoom. A zoom is a
+ * A new rotation applies first, then the zoom, and the pan then at the new
+ * rotation and zoom, on the screen, as on a video viewport. A zoom is a
  * factor against the fit: the map gets the resolution of the fit divided by
  * the zoom, about `options.anchorCanvas` when given. A zoom does nothing
  * when the viewport shows nothing to fit. A `worldPan` is taken in place of
@@ -79,6 +80,7 @@ export function withWSIProjectionFraming(
   const hasRotation = hasOwn(framing, 'rotation');
   const hasPan = hasOwn(framing, 'pan') || hasOwn(framing, 'worldPan');
   const nextZoom = Math.max(framing.zoom ?? snapshot.metrics.zoom ?? 1, 0.001);
+  const rotation = framing.rotation ?? 0;
   let nextViewState: WSIViewState = {
     ...snapshot.viewState,
     centerIndex: snapshot.viewState.centerIndex
@@ -86,7 +88,10 @@ export function withWSIProjectionFraming(
       : undefined,
   };
 
-  let resolvedView = snapshot.resolvedView;
+  const turnedView =
+    (hasRotation && snapshot.resolvedView?.withRotation?.(rotation)) ||
+    snapshot.resolvedView;
+  let resolvedView = turnedView;
   const fitResolution = resolvedView?.state?.fitResolution;
 
   if (hasZoom && fitResolution && resolvedView?.withResolution) {
@@ -98,7 +103,7 @@ export function withWSIProjectionFraming(
   }
 
   const currentZoom = snapshot.metrics.zoom ?? 1;
-  const pixelSize = snapshot.resolvedView?.canvasPixelSize;
+  const pixelSize = turnedView?.canvasPixelSize;
   const targetPan =
     hasPan &&
     getPatchCanvasPan(
@@ -115,7 +120,7 @@ export function withWSIProjectionFraming(
   }
 
   if (hasRotation) {
-    nextViewState.rotation = framing.rotation ?? 0;
+    nextViewState.rotation = rotation;
   }
 
   return nextViewState;

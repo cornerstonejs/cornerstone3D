@@ -48,6 +48,8 @@ export interface WSIMapViewLike {
    */
   getConstrainedResolution?(resolution: number, direction?: number): number;
   getExtent?(): number[];
+  /** The largest resolution of the view, as the OpenLayers view gives it. */
+  getMaxResolution?(): number;
   getProjection(): {
     getExtent(): number[];
   };

@@ -16,7 +16,9 @@ function clonePoint2(point: Point2): Point2 {
 }
 
 /**
- * Returns a normalized WSI view state suitable for projection snapshots.
+ * Returns a normalized WSI view state suitable for projection snapshots. A
+ * view state without a zoom level of the map keeps none: its resolution, or
+ * the fit of the microscopy viewer at the mount, gives the scale.
  */
 function normalizeWSIProjectionViewState(
   viewState: WSIViewState
@@ -31,7 +33,10 @@ function normalizeWSIProjectionViewState(
         ? Math.max(viewState.resolution, 0.000001)
         : undefined,
     rotation: viewState.rotation ?? 0,
-    zoom: Math.max(viewState.zoom ?? 1, 0.001),
+    zoom:
+      typeof viewState.zoom === 'number'
+        ? Math.max(viewState.zoom, 0.001)
+        : undefined,
   };
 }
 

@@ -9,6 +9,7 @@ import {
   indexToCanvasForWSI,
   indexToWorldWSIMetadata,
   worldToIndexWSIMetadata,
+  type WSIMapPose,
 } from './wsiTransformUtils';
 import type { WSIViewState } from './WSIViewportTypes';
 
@@ -19,6 +20,16 @@ type WSIResolvedViewState = {
   frameOfReferenceUID?: string | null;
   metadata?: WSIImageDataMetadata;
   view: WSIMapViewLike;
+  /**
+   * The rotation in radians that the microscopy viewer gives the slide. The
+   * rotation of the view state turns the map on top of it.
+   */
+  slideRotation?: number;
+  /**
+   * The rotation of the map in radians when it is not the one of `view`: that
+   * of a view state that the map does not show yet (`withRotation`).
+   */
+  mapRotation?: number;
   /**
    * The map resolution at which the microscopy viewer fits the slide to the
    * canvas. The zoom of the projection is this over the resolution of the
@@ -40,7 +51,7 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
       canvasHeight: this.state.canvasHeight,
       canvasPos,
       canvasWidth: this.state.canvasWidth,
-      view: this.state.view,
+      view: this.getMapPose(),
     });
 
     return indexToWorldWSIMetadata(this.state.metadata, [
@@ -61,7 +72,7 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
       canvasHeight: this.state.canvasHeight,
       canvasWidth: this.state.canvasWidth,
       indexPos: [indexPoint[0], -indexPoint[1], 0],
-      view: this.state.view,
+      view: this.getMapPose(),
     });
   }
 
@@ -82,7 +93,7 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
       canvasHeight: this.state.canvasHeight,
       canvasWidth: this.state.canvasWidth,
       indexPos: [centre[0], centre[1], 0],
-      view: this.state.view,
+      view: this.getMapPose(),
     });
 
     return [
@@ -93,8 +104,8 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
 
   /**
    * The view with the centre moved so that the centre of the slide shows at
-   * the given pan, at the zoom of this view state and the rotation of the
-   * map. The map applies the zoom after the resolution, so the zoom gives
+   * the given pan, at the zoom of this view state and the rotation of this
+   * view. The map applies the zoom after the resolution, so the zoom gives
    * the resolution; a view state without a zoom, as `withResolution` gives
    * it, has its resolution.
    */
@@ -126,13 +137,13 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
   /**
    * The size of a canvas pixel in world units along each canvas axis: the
    * resolution of the map, in pixels of the slide, times the spacing of the
-   * slide along that axis at the rotation of the map. It is worked out from
+   * slide along that axis at the rotation of this view. It is worked out from
    * the view and the metadata, not through the transforms of the slide,
    * which keep single precision.
    */
   get canvasPixelSize(): Point2 {
     const resolution = this.getResolution();
-    const rotation = this.state.view.getRotation?.() ?? 0;
+    const rotation = this.getMapRotation();
     const [spacingX, spacingY] = this.state.metadata?.spacing ?? [1, 1];
     const cos = Math.cos(rotation);
     const sin = Math.sin(rotation);
@@ -145,6 +156,21 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
 
   getFrameOfReferenceUID(): string | undefined {
     return this.state.frameOfReferenceUID || undefined;
+  }
+
+  /**
+   * The view turned to a rotation in degrees, as the view state has it, about
+   * the centre of the canvas. The zoom and the pan of the views made from it
+   * are those of the turned slide.
+   */
+  withRotation(rotation: number): WSIResolvedView {
+    const { slideRotation = 0, viewState } = this.state;
+
+    return new WSIResolvedView({
+      ...this.state,
+      viewState: { ...viewState, rotation },
+      mapRotation: slideRotation + (rotation * Math.PI) / 180,
+    });
   }
 
   /**
@@ -246,10 +272,26 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
       canvasHeight: this.state.canvasHeight,
       canvasPos,
       canvasWidth: this.state.canvasWidth,
-      view: this.state.view,
+      view: this.getMapPose(),
     });
 
     return [indexPoint[0], indexPoint[1]];
+  }
+
+  /** The rotation of the map in radians, that of the slide included. */
+  private getMapRotation(): number {
+    return this.state.mapRotation ?? this.state.view.getRotation?.() ?? 0;
+  }
+
+  /** The map view, at the rotation of this view. */
+  private getMapPose(): WSIMapPose {
+    const { view } = this.state;
+
+    return {
+      getCenter: () => view.getCenter(),
+      getResolution: () => view.getResolution(),
+      getRotation: () => this.getMapRotation(),
+    };
   }
 
   private getResolution(): number {
@@ -278,7 +320,7 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
     const halfCanvasY = Math.max(this.state.canvasHeight, 1) / 2;
     const deltaCanvasX = canvasPoint[0] - halfCanvasX;
     const deltaCanvasY = canvasPoint[1] - halfCanvasY;
-    const rotation = this.state.view.getRotation();
+    const rotation = this.getMapRotation();
     const cos = Math.cos(rotation);
     const sin = Math.sin(rotation);
     const rotatedDeltaX = cos * deltaCanvasX + sin * deltaCanvasY;

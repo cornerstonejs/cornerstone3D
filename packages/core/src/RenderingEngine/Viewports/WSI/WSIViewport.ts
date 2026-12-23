@@ -356,6 +356,7 @@ export default class WSIViewport extends BaseViewport<
       frameOfReferenceUID: data.frameOfReferenceUID,
       metadata: data.metadata,
       view,
+      slideRotation: this.getWSIRendering()?.slideRotation,
       fitResolution: this.getFitResolution(view),
     });
   }
@@ -367,7 +368,9 @@ export default class WSIViewport extends BaseViewport<
    * fills the canvas, and a view that snaps resolutions snaps it towards the
    * larger one. It is computed, not kept from the mount: the viewer fits the
    * view again after the mount, when its map has a size. The rotation of the
-   * view state does not change it. The canvas is the size that the view is
+   * view state does not change it, so a zoom means the same on a turned slide:
+   * the view caps a resolution at the canvas turned by its rotation now, and
+   * the cap here is that of the mount. The canvas is the size that the view is
    * framed at, the last size that it had while the element has none (see
    * `getFramingCanvasSize`).
    *
@@ -393,7 +396,20 @@ export default class WSIViewport extends BaseViewport<
       (width * sin + height * cos) / canvasHeight
     );
 
-    return view.getConstrainedResolution?.(resolution, 1) ?? resolution;
+    const constrained = view.getConstrainedResolution?.(resolution, 1);
+
+    if (constrained === undefined || constrained >= resolution) {
+      return constrained ?? resolution;
+    }
+
+    return Math.min(
+      resolution,
+      Math.max(
+        width / (canvasWidth * cos + canvasHeight * sin),
+        height / (canvasWidth * sin + canvasHeight * cos)
+      ),
+      view.getMaxResolution?.() ?? Infinity
+    );
   }
 
   getCurrentImageId(): string | undefined {
