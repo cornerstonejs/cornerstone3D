@@ -615,3 +615,33 @@ describe('the pane of one phase', () => {
     expect(volume.isDimensionGroupLoaded(2)).toBe(false);
   });
 });
+
+describe('a phase without the image of slice 0', () => {
+  it('has the type and the length of the images that it has', () => {
+    describeObject([[0, 1], [1]]);
+    const ids = object.slots.map((_, i) => `nm:object?frame=${i + 1}`);
+    for (const imageId of ids)
+      cache.putImageSync(
+        imageId,
+        makeImage(imageId, ImageQualityStatus.FULL_RESOLUTION)
+      );
+    const manager = VoxelManager.createScalarDynamicVolumeVoxelManager({
+      dimensions: [SIZE, SIZE, 2],
+      // eslint-disable-next-line no-sparse-arrays
+      imageIdGroups: [ids.slice(0, 2), [, ids[2]]],
+      numberOfComponents: 1,
+    });
+    const second = manager.getDimensionGroupVoxelManager(2);
+    const slice = SIZE * SIZE;
+
+    expect(second.getConstructor()).toBe(Int16Array);
+    expect(second.getScalarDataLength()).toBe(2 * slice);
+    expect(second.getAtIndex(0)).toBeNull();
+    expect(second.getAtIndex(slice)).toBe(201);
+    const all = second.getCompleteScalarDataArray();
+    expect(all).toBeInstanceOf(Int16Array);
+    expect([all.length, all[0], all[slice]]).toEqual([2 * slice, 0, 201]);
+    expect(second.setAtIndex(slice, 5)).toBe(true);
+    expect(cache.getImage(ids[2]).voxelManager.getAtIndex(0)).toBe(5);
+  });
+});

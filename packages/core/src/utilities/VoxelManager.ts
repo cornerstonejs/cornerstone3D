@@ -1366,6 +1366,11 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       return imageVoxelManager;
     };
 
+    // A dimension group of a 4D volume can miss slice 0. The first slice that
+    // it has then stands for the volume.
+    const resolveFirstSlice = () =>
+      resolveSliceVoxelManager(Math.max(0, imageIds.findIndex(Boolean)));
+
     /** The number of values that an image stores for each voxel. */
     const componentsOf = (imageVoxelManager: {
       numberOfComponents?: number;
@@ -1515,7 +1520,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         return getConstructorFromType(dataType, false);
       }
 
-      return resolveSliceVoxelManager(0)?.getConstructor() ?? null;
+      return resolveFirstSlice()?.getConstructor() ?? null;
     };
 
     const voxelManager = new VoxelManager<number | RGB>(dimensions, {
@@ -1720,10 +1725,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     };
 
     // The length comes from the grid of the volume, and not from the image of
-    // slice 0, because that image can hold fewer voxels than a slice: a
+    // the first slice, because that image can hold fewer voxels than a slice: a
     // progressive loader delivers a reduced image first.
     voxelManager._getScalarDataLength = () =>
-      resolveSliceVoxelManager(0)
+      resolveFirstSlice()
         ? dimensions[0] * dimensions[1] * dimensions[2] * numberOfComponents
         : 0;
 
