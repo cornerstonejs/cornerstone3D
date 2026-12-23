@@ -438,6 +438,42 @@ describe.each(BACKENDS)('panes over a 4D series on %s', (_name, backend) => {
     expect(draws).toEqual([]);
   });
 
+  test('end on the voxels of their own phase, also at the edge of the picture', async () => {
+    const pane = await openSource('own', 4, { orientation: SAGITTAL });
+    const picture = async () => {
+      pane.render();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      const source = pane.getCanvas();
+      const copy = document.createElement('canvas');
+
+      copy.width = source.width;
+      copy.height = source.height;
+
+      const context = copy.getContext('2d');
+
+      context.drawImage(source, 0, 0);
+      return context.getImageData(0, 0, copy.width, copy.height).data;
+    };
+
+    await series.finish();
+    // Pixels larger than the voxels, some of them half beside the volume.
+    pane.setZoom(0.613);
+    expect(getVolume().dimensionGroupNumber).toBe(1);
+
+    const own = await picture();
+
+    pane.setViewState({ dimensionGroupNumber: undefined });
+    getVolume().dimensionGroupNumber = 4;
+
+    const follows = await picture();
+
+    expect(follows.some((grey) => grey > 150 && grey < 255)).toBe(true);
+    expect(
+      own.filter((grey, index) => Math.abs(grey - follows[index]) > 1)
+    ).toHaveLength(0);
+  });
+
   test('call a pane complete when its phase is, and not only at the end of the load', async () => {
     const own = await openSource('own', 3);
     const follows = await openSource('follows');
