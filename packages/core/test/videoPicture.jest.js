@@ -34,6 +34,7 @@ function createVideo({ reportsPaints = true } = {}) {
   Object.defineProperty(video, 'duration', { value: FRAMES / FPS });
   Object.defineProperty(video, 'ended', { value: false, writable: true });
   Object.defineProperty(video, 'seeking', { value: false, writable: true });
+  Object.defineProperty(video, 'error', { value: null, writable: true });
   Object.defineProperty(video, 'paused', { get: () => paused });
   Object.defineProperty(video, 'currentTime', {
     get: () => clock,
@@ -119,6 +120,46 @@ describe('VideoPicture', () => {
     picture.dispose();
     getContext.mockRestore();
     jest.useRealTimers();
+  });
+
+  describe('a media error', () => {
+    const fail = () => {
+      browser.video.error = { code: 3, message: 'broken frame' };
+      browser.video.dispatchEvent(new Event('error'));
+    };
+
+    it('rejects every wait for a frame, and tells once', async () => {
+      const failed = jest.fn();
+
+      picture.onFailed = failed;
+      picture.seek(middleOf(5));
+      const first = picture.whenShown();
+      picture.seek(middleOf(6));
+      const second = picture.whenShown();
+
+      fail();
+      await expect(first).rejects.toThrow('MEDIA_ERR_DECODE (broken frame)');
+      await expect(second).rejects.toThrow('MEDIA_ERR_DECODE');
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(stills).toEqual([]);
+      // The frame before is on the screen, not the one that was asked for.
+      expect(picture.isSeeking).toBe(true);
+      expect(picture.read(6)).toBeUndefined();
+    });
+
+    it('rejects the wait for a later seek, also when the browser does not start it', async () => {
+      fail();
+      picture.seek(middleOf(8));
+      browser.video.seeking = false;
+
+      await expect(picture.whenShown()).rejects.toThrow('MEDIA_ERR_DECODE');
+    });
+
+    it('rejects nothing for the frame that shows already', async () => {
+      fail();
+
+      await expect(picture.whenShown()).resolves.toBeUndefined();
+    });
   });
 
   describe('a seek of a paused video', () => {

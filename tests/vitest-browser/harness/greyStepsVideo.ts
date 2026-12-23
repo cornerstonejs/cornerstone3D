@@ -110,6 +110,8 @@ export async function drawnMount(): Promise<void> {
 export interface GreyStepsVideo {
   /** Delivers the frames from 16 on, which a held video has not loaded. */
   release(): void;
+  /** Ends a held video with the media error of data that cannot be decoded. */
+  fail(): void;
   unregister(): void;
 }
 
@@ -176,6 +178,7 @@ export function registerGreyStepsVideo({ held = false } = {}): GreyStepsVideo {
 
   return {
     release: () => release(),
+    fail: () => mediaSource?.endOfStream('decode'),
     unregister() {
       metaData.removeProvider(provider);
       URL.revokeObjectURL(url);

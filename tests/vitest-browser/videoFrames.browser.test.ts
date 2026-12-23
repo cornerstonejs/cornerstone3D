@@ -361,6 +361,44 @@ describe('while the browser loads a frame', () => {
     expectMean(storedMeans(square)[0][1], 5);
   });
 
+  test('a frame that cannot be decoded ends the wait, and the frame before stays', async () => {
+    const viewport = await openVideo('pane', { held: true });
+    const events = recordEvents(viewport.element, [Events.NEW_IMAGE]);
+
+    addTools(viewport);
+    await viewport.setFrameNumber(5);
+    events.clear();
+
+    const [before, after] = [5, 40].map((at) => addSquare(viewport, at));
+    const shown = viewport.setFrameNumber(40);
+
+    expect(viewport.viewportStatus).toBe(ViewportStatus.LOADING);
+    video.fail();
+    await expect(shown).rejects.toThrow(/MEDIA_ERR_DECODE/);
+    // The later ones too, and nobody has to wait for them.
+    void viewport.setFrameNumber(42);
+    await expect(viewport.setFrameNumber(41)).rejects.toThrow(
+      /MEDIA_ERR_DECODE/
+    );
+    viewport.render();
+    await wait(200);
+
+    expect(viewport.viewportStatus).toBe(ViewportStatus.LOAD_FAILED);
+    expect(viewport.getFrameNumber()).toBe(41);
+    expect(frameOfId(viewport.getCurrentImageId())).toBe(5);
+    expect(events.count(Events.NEW_IMAGE)).toBe(0);
+    expect(storedMeans(after)).toEqual([]);
+    storedMeans(before).forEach(([, mean]) => expectMean(mean, 5));
+
+    // A new mount shows the frames again.
+    video.unregister();
+    video = registerGreyStepsVideo();
+    await viewport.setDisplaySets({ displaySetId: GREY_STEPS.imageId });
+    await viewport.setFrameNumber(40);
+    expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
+    expect(expectOneFrame(viewport, events)).toBe(40);
+  });
+
   test('the newest of several requests wins', async () => {
     const viewport = await openVideo('pane', { held: true });
     const events = recordEvents(viewport.element, [Events.NEW_IMAGE]);

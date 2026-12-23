@@ -61,7 +61,10 @@ import {
   type ResizeCanvasSize,
 } from '../viewportResizeCamera';
 import type VideoPicture from './VideoPicture';
+import { coreLog } from '../../../utilities/logger';
 import { videoLoadError } from './videoLoadError';
+
+const log = coreLog.getLogger('RenderingEngine', 'VideoViewport');
 
 /** The RGBA pixels of one video frame, with the frame number they show. */
 type FrameScalarData = Uint8ClampedArray & {
@@ -917,7 +920,9 @@ class VideoViewport extends BaseViewport<
    *
    * @param timeSeconds - Target playback time in seconds.
    * @returns A promise that resolves when the picture of that time shows, or
-   * that of a newer seek.
+   * that of a newer seek. It rejects when a media error, as of a frame that the
+   * browser cannot decode, leaves the picture out. The frame before stays on
+   * display then, and the video shows others only after a new mount.
    */
   seek(timeSeconds: number): Promise<void> {
     const videoData = this.getVideoData();
@@ -940,7 +945,7 @@ class VideoViewport extends BaseViewport<
    *
    * @param frameNumber - Target frame number in dataset coordinates.
    * @returns A promise that resolves when the frame shows, or that of a newer
-   * seek.
+   * seek, and rejects as that of `seek` does.
    */
   setFrameNumber(frameNumber: number): Promise<void> {
     const videoData = this.getVideoData();
@@ -1146,15 +1151,21 @@ class VideoViewport extends BaseViewport<
   /**
    * The viewport is LOADING while the browser seeks a frame other than the one
    * on display, as a stack that loads an image, and rendered once that frame
-   * shows: the browser draws it by itself.
+   * shows: the browser draws it by itself. It is LOAD_FAILED when a media error
+   * leaves that frame out.
    */
   private updateSeekStatus(): void {
     if (
       this.lastFrameEventNumber !== undefined &&
       this.getDisplayedFrameNumber() !== this.getFrameNumber()
     ) {
-      this.viewportStatus = ViewportStatus.LOADING;
-    } else if (this.viewportStatus === ViewportStatus.LOADING) {
+      this.viewportStatus = this.getVideoElement()?.error
+        ? ViewportStatus.LOAD_FAILED
+        : ViewportStatus.LOADING;
+    } else if (
+      this.viewportStatus === ViewportStatus.LOADING ||
+      this.viewportStatus === ViewportStatus.LOAD_FAILED
+    ) {
       this.viewportStatus = ViewportStatus.RENDERED;
     }
   }
@@ -1546,6 +1557,10 @@ class VideoViewport extends BaseViewport<
         this.render();
       }
     };
+    picture.onFailed = (error) => {
+      log.error(error.message);
+      this.updateSeekStatus();
+    };
     element.addEventListener('loadedmetadata', syncCurrentTime);
     element.addEventListener('timeupdate', syncCurrentTime);
     element.addEventListener('pause', onPause);
@@ -1555,6 +1570,7 @@ class VideoViewport extends BaseViewport<
     this.cleanupTrackedVideoElement = () => {
       picture.onFrame = undefined;
       picture.onStill = undefined;
+      picture.onFailed = undefined;
       element.removeEventListener('loadedmetadata', syncCurrentTime);
       element.removeEventListener('timeupdate', syncCurrentTime);
       element.removeEventListener('pause', onPause);

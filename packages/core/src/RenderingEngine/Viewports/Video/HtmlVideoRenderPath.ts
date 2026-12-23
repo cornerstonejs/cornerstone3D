@@ -121,7 +121,8 @@ export class HtmlVideoRenderPath
       picture: new VideoPicture(
         element,
         Math.max(1, playbackInfo.fps),
-        playbackInfo.numberOfFrames
+        playbackInfo.numberOfFrames,
+        videoData.id
       ),
     };
 

@@ -3,6 +3,7 @@ import {
   timeSecondsToFrameNumber,
 } from '../../../utilities/VideoUtilities';
 import { setVideoTime } from './setVideoTime';
+import { videoLoadError } from './videoLoadError';
 
 /**
  * How long after a pause or a `seeked` event the browser can still paint a
@@ -40,6 +41,10 @@ type PicturePhase = 'still' | 'playing' | 'stopping' | 'seeking';
  * a browser without these callbacks the clock names the frame, and `seeked`
  * ends a seek.
  *
+ * After a media error, as of a frame that the browser cannot decode, the
+ * element shows no other picture and ends no seek. The frame before stays, and
+ * each wait for another one rejects.
+ *
  * @internal
  */
 export default class VideoPicture {
@@ -51,6 +56,9 @@ export default class VideoPicture {
 
   /** Called when the picture stands still, after a pause or a seek. */
   onStill?: (frameNumber: number) => void;
+
+  /** Called with a media error, after which no other frame shows. */
+  onFailed?: (error: Error) => void;
 
   private phase: PicturePhase = 'still';
 
@@ -79,19 +87,24 @@ export default class VideoPicture {
 
   private latePaintTimer?: ReturnType<typeof setTimeout>;
   private cancelNextFrame?: () => void;
-  private waiting: Array<() => void> = [];
+  private waiting: Array<{
+    resolve: () => void;
+    reject: (error: Error) => void;
+  }> = [];
   private readonly listeners: Record<string, () => void>;
 
   constructor(
     private readonly element: HTMLVideoElement,
     private readonly fps: number,
-    private readonly numberOfFrames: number
+    private readonly numberOfFrames: number,
+    private readonly displaySetId = ''
   ) {
     this.listeners = {
       play: () => this.startPlayback(),
       pause: () => this.stopPlayback(),
       seeking: () => this.enterSeek(),
       seeked: () => this.endSeek(),
+      error: () => this.fail(),
     };
 
     for (const [type, listener] of Object.entries(this.listeners)) {
@@ -113,6 +126,7 @@ export default class VideoPicture {
     this.cancelNextFrame = undefined;
     this.onFrame = undefined;
     this.onStill = undefined;
+    this.onFailed = undefined;
     this.copy = undefined;
     this.resolveWaiting();
   }
@@ -184,13 +198,27 @@ export default class VideoPicture {
     this.startSeek(timeSeconds);
   }
 
-  /** Resolves once the picture of the frame that was asked for last shows. */
+  /**
+   * Resolves once the picture of the frame that was asked for last shows, and
+   * rejects when a media error leaves it out. A caller that does not wait gets
+   * no unhandled rejection: `onFailed` reports the error.
+   */
   whenShown(): Promise<void> {
     if (!this.isSeeking) {
       return Promise.resolve();
     }
 
-    return new Promise((resolve) => this.waiting.push(resolve));
+    const shown = new Promise<void>((resolve, reject) => {
+      if (this.element.error) {
+        reject(videoLoadError(this.displaySetId, this.element));
+      } else {
+        this.waiting.push({ resolve, reject });
+      }
+    });
+
+    shown.catch(() => undefined);
+
+    return shown;
   }
 
   play(): Promise<void> {
@@ -249,7 +277,7 @@ export default class VideoPicture {
     this.nextTimeSeconds = undefined;
     setVideoTime(this.element, timeSeconds, this.fps);
 
-    if (this.element.seeking) {
+    if (this.element.seeking || this.element.error) {
       this.enterSeek();
     }
   }
@@ -276,6 +304,15 @@ export default class VideoPicture {
     } else {
       this.standStill();
     }
+  }
+
+  private fail(): void {
+    const error = videoLoadError(this.displaySetId, this.element);
+    const waiting = this.waiting.splice(0);
+
+    clearTimeout(this.latePaintTimer);
+    this.onFailed?.(error);
+    waiting.forEach(({ reject }) => reject(error));
   }
 
   private startPlayback(): void {
@@ -343,7 +380,7 @@ export default class VideoPicture {
       const waiting = this.waiting.splice(0);
 
       this.onStill?.(frameNumber);
-      waiting.forEach((resolve) => resolve());
+      waiting.forEach(({ resolve }) => resolve());
       return;
     }
 
@@ -355,7 +392,7 @@ export default class VideoPicture {
   }
 
   private resolveWaiting(): void {
-    this.waiting.splice(0).forEach((resolve) => resolve());
+    this.waiting.splice(0).forEach(({ resolve }) => resolve());
   }
 
   private afterLatePaint(callback: () => void): void {
