@@ -48,11 +48,27 @@ on one slice of one time point:
 - Another segmentation or time point in the same pane has markers of its own.
   Showing or selecting it asks for nothing.
 - A marker on another slice or in another pane replaces them, and Undo brings
-  them back. To go on with the same markers, use
-  `controller.interpolateScroll(viewport, 1)`. It accepts the mask first.
+  them back.
 - Accept and Reject remove the markers, and Undo returns them with the preview.
-- Undo or Escape while the model runs takes the last marker back. After an edit of
-  the mask the model runs again.
+- A marker moves only while its segmentation is the selected one. A locked or
+  hidden mask takes no new marker and moves none, as it takes no brush stroke. The
+  tools send `CHANGE_REFUSED` with the reason.
+- After an edit of the mask while the model runs, the model runs again. If the
+  user only looks at another image meanwhile, its answer waits for their return.
+
+To go on with the same markers on the next slice, use
+`controller.interpolateScroll(viewport, 1)`. It accepts the mask, moves the pane
+and asks for the next mask, all in one step.
+
+Undo, Escape, Reject or Clear while the model runs take the markers back that wait
+for it. They leave no step, and a late answer is dropped. After
+`interpolateScroll` the step is then only the accepted mask and the move.
+
+**Undo and Redo never run the model.** They bring back the masks that it gave, with
+their markers, and show the slice of the step. Nothing is calculated there until
+the user changes a marker or shows another slice. This also holds for a pane that
+follows by a synchronizer, for `autoSegmentMode`, and for measurement tools that
+you name in `promptAnnotationTypes`.
 
 Markers are no findings: `annotation.state.getAnnotations` does not list them, and
 they are not saved.

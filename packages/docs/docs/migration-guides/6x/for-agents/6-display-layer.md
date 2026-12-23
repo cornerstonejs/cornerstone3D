@@ -1744,7 +1744,9 @@ or `undefined`.
   `static erasable = true` if the eraser and `removeAllAnnotations()`
   should remove them, as they remove a magnifying glass.
   The AI package exports `MarkerIncludeTool`, `MarkerExcludeTool` and
-  `BoxPromptTool` for that purpose. Prompts belong to their pending mask.
+  `BoxPromptTool` for that purpose. Prompts belong to their pending mask. Undo
+  and Redo bring them back with it and never run the model. A locked or hidden
+  mask refuses a new prompt with `CHANGE_REFUSED`.
 - For `getMeasurements()`, give a measuring tool a static
   `readMeasurement(stats)`. It receives one stored result and returns the
   values to report, or `undefined` while the result is incomplete. The
