@@ -14,6 +14,7 @@ import {
 import {
   imageRenderedEventDispatcher,
   cameraModifiedEventDispatcher,
+  newImageEventDispatcher,
   mouseToolEventDispatcher,
   keyboardToolEventDispatcher,
   imageSpacingCalibratedEventDispatcher,
@@ -67,6 +68,7 @@ function removeEnabledElement(
   // Dispatchers: renderer
   imageRenderedEventDispatcher.disable(element);
   cameraModifiedEventDispatcher.disable(element);
+  newImageEventDispatcher.disable(element);
   imageSpacingCalibratedEventDispatcher.disable(element);
   cameraResetEventDispatcher.disable(element);
 

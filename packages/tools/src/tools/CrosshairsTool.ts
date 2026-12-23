@@ -66,6 +66,7 @@ import type {
   SVGDrawingHelper,
 } from '../types';
 import { isAnnotationLocked } from '../stateManagement/annotation/annotationLocking';
+import showsOtherStackImage from '../utilities/showsOtherStackImage';
 import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { getViewportDrawing } from '../internal/viewportDrawing';
@@ -785,8 +786,22 @@ class CrosshairsTool extends AnnotationTool {
   };
 
   onCameraModified = (evt) => {
-    const eventDetail = evt.detail;
-    const { element } = eventDetail;
+    // A stack that is asked for another image keeps its camera until that
+    // image is there: see onNewImage.
+    if (evt.detail.cause !== 'imageRequest') {
+      this._followViewport(evt.detail.element);
+    }
+  };
+
+  /** The plane of a stack moves when its image is there. */
+  onNewImage = (evt: Types.EventTypes.NewImageEvent): void => {
+    if (showsOtherStackImage(evt.detail)) {
+      this._followViewport(evt.currentTarget as HTMLDivElement);
+    }
+  };
+
+  /** Puts the crosshairs where the planes of the viewports meet, after one of them moved. */
+  private _followViewport(element: HTMLDivElement): void {
     const enabledElement = getEnabledElement(element);
     if (!enabledElement) {
       return;
@@ -854,7 +869,7 @@ class CrosshairsTool extends AnnotationTool {
     );
 
     triggerAnnotationRender(viewportsToRender);
-  };
+  }
 
   /**
    * Resets the crosshairs when the camera of a viewport is reset. A next

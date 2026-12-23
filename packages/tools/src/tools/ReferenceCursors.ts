@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import type { ReferenceCursor } from '../types/ToolSpecificAnnotationTypes';
 
+import showsOtherStackImage from '../utilities/showsOtherStackImage';
 import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../types/AnnotationStyle';
 import { vec3 } from 'gl-matrix';
@@ -94,18 +95,23 @@ class ReferenceCursors extends AnnotationDisplayTool {
     const { element, currentPoints } = detail;
 
     //save current positions and current element the curser is hovering over
-    this._currentCursorWorldPosition = currentPoints.world;
     this._currentCanvasPosition = currentPoints.canvas;
     this._elementWithCursor = element;
+    this._moveCursor(element, currentPoints.world);
+    return false;
+  };
+
+  /** Puts the cursor at a world point of the element that has the pointer. */
+  private _moveCursor(element: HTMLDivElement, worldPos: Types.Point3): void {
+    this._currentCursorWorldPosition = worldPos;
 
     const annotation = this.getActiveAnnotation(element);
     if (annotation === null) {
-      this.createInitialAnnotation(currentPoints.world, element);
-      return false;
+      this.createInitialAnnotation(worldPos, element);
+      return;
     }
     this.updateAnnotationPosition(element, annotation);
-    return false;
-  };
+  }
 
   onSetToolActive(): void {
     this._disableCursorEnabled = this.configuration.disableCursor;
@@ -262,49 +268,59 @@ class ReferenceCursors extends AnnotationDisplayTool {
   onCameraModified = (evt: Types.EventTypes.CameraModifiedEvent): void => {
     const eventDetail = evt.detail;
     const { previousCamera, camera } = eventDetail;
-    const element =
-      eventDetail.element ||
-      (evt.currentTarget as HTMLDivElement | null) ||
-      (evt.target as HTMLDivElement | null);
 
-    if (!element || !previousCamera) {
+    if (!previousCamera) {
       return;
     }
 
-    const enabledElement = getEnabledElement(element);
-    const viewport = enabledElement.viewport as Types.IViewport;
-
-    //only react to changes for element with cursor, otherwise would cause infinite loop
-    if (element !== this._elementWithCursor) {
-      return;
-    }
     //check if camera moved along its normal
-    const oldFocalPoint = previousCamera.focalPoint;
-    const cameraNormal = camera.viewPlaneNormal;
-    const newFocalPoint = camera.focalPoint;
-
     const deltaCameraFocalPoint: Types.Point3 = [0, 0, 0];
-    vtkMath.subtract(newFocalPoint, oldFocalPoint, deltaCameraFocalPoint);
-    //check if focal point changed
-    if (deltaCameraFocalPoint.reduce((a, b) => a + b, 0) === 0) {
-      return;
-    }
-    //if nomrmal is perpendicular to focal point change, then we are not moving along the normal
-    const dotProduct = vtkMath.dot(deltaCameraFocalPoint, cameraNormal);
+    vtkMath.subtract(
+      camera.focalPoint,
+      previousCamera.focalPoint,
+      deltaCameraFocalPoint
+    );
+    const dotProduct = vtkMath.dot(
+      deltaCameraFocalPoint,
+      camera.viewPlaneNormal
+    );
     //dot product is 0 -> perpendicular
     if (Math.abs(dotProduct) < 1e-2) {
       return;
     }
 
-    //need to update the position of the annotation since camera changed
-    if (!this._currentCanvasPosition) {
+    this._followViewUnderPointer(
+      eventDetail.element || (evt.currentTarget as HTMLDivElement | null)
+    );
+  };
+
+  //the plane of a stack moves when its image is there, after the camera event of the scroll
+  onNewImage = (evt: Types.EventTypes.NewImageEvent): void => {
+    if (showsOtherStackImage(evt.detail)) {
+      this._followViewUnderPointer(evt.currentTarget as HTMLDivElement | null);
+    }
+  };
+
+  /** Moves the cursor to the slice that a view shows now under a pointer at rest. */
+  private _followViewUnderPointer(element: HTMLDivElement | null): void {
+    //only react to changes for element with cursor, otherwise would cause infinite loop
+    if (
+      !element ||
+      element !== this._elementWithCursor ||
+      !this._currentCanvasPosition
+    ) {
       return;
     }
 
-    const newWorldPos = viewport.canvasToWorld(this._currentCanvasPosition);
-    this._currentCursorWorldPosition = newWorldPos;
-    this.updateAnnotationPosition(element, this.getActiveAnnotation(element));
-  };
+    const viewport = getEnabledElement(element)?.viewport;
+
+    if (viewport) {
+      this._moveCursor(
+        element,
+        viewport.canvasToWorld(this._currentCanvasPosition)
+      );
+    }
+  }
 
   //display annotation if current viewing plane has a max distance of "displayThreshold" from the annotation
   filterInteractableAnnotationsForElement(

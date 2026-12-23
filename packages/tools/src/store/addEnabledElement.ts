@@ -11,6 +11,7 @@ import {
 import {
   imageRenderedEventDispatcher,
   cameraModifiedEventDispatcher,
+  newImageEventDispatcher,
   mouseToolEventDispatcher,
   touchToolEventDispatcher,
   keyboardToolEventDispatcher,
@@ -49,6 +50,7 @@ export default function addEnabledElement(
   // Dispatchers: renderer
   imageRenderedEventDispatcher.enable(element);
   cameraModifiedEventDispatcher.enable(element);
+  newImageEventDispatcher.enable(element);
   imageSpacingCalibratedEventDispatcher.enable(element);
   cameraResetEventDispatcher.enable(element);
   // Dispatchers: interaction

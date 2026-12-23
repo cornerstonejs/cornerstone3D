@@ -1,6 +1,7 @@
 import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import AnnotationDisplayTool from './base/AnnotationDisplayTool';
 import getViewportICamera from '../utilities/getViewportICamera';
+import showsOtherStackImage from '../utilities/showsOtherStackImage';
 import { vec3 } from 'gl-matrix';
 import {
   getEnabledElementByIds,
@@ -164,6 +165,14 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     // that the camera was modified on
     this.configuration.viewportId = evt.detail.viewportId;
     this._init();
+  };
+
+  onNewImage = (evt: Types.EventTypes.NewImageEvent): void => {
+    // The next image of a stack can have another size in millimetres
+    if (showsOtherStackImage(evt.detail)) {
+      this.configuration.viewportId = evt.detail.viewportId;
+      this._init();
+    }
   };
 
   /**

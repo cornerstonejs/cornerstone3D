@@ -27,6 +27,7 @@ import {
   resetElementCursor,
   hideElementCursor,
 } from '../cursors/elementCursor';
+import showsOtherStackImage from '../utilities/showsOtherStackImage';
 import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
 import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
@@ -443,44 +444,64 @@ class SliceIntersectionTool extends AnnotationTool {
 
   /**
    * Lines are pure derivations of the camera planes, so a camera change just
-   * needs an annotation re-render. To keep slice scrolling responsive, the
-   * re-render is targeted: only viewports that display a line whose group
-   * leader is the modified viewport (plus the modified viewport itself) are
-   * refreshed.
+   * needs an annotation re-render. A stack that is asked for another image
+   * keeps its camera until that image is there: see `onNewImage`.
    */
   onCameraModified = (evt: Types.EventTypes.CameraModifiedEvent): void => {
-    const viewportId = evt.detail?.viewportId;
-
-    if (!viewportId) {
+    if (!evt.detail?.viewportId) {
       this._renderToolViewports();
       return;
     }
 
-    const viewportIdsToRender = new Set<string>();
-
-    for (const [targetViewportId, lines] of this._renderedLines) {
-      if (targetViewportId === viewportId) {
-        // The modified viewport's own plane moved: the lines it displays
-        // (from other groups) need re-clipping.
-        if (lines.length) {
-          viewportIdsToRender.add(targetViewportId);
-        }
-        continue;
-      }
-
-      if (lines.some((line) => line.leaderViewportId === viewportId)) {
-        viewportIdsToRender.add(targetViewportId);
-      }
-    }
-
-    if (viewportIdsToRender.size) {
-      triggerAnnotationRender(
-        this._getViewportsInfo().filter(({ viewportId }) =>
-          viewportIdsToRender.has(viewportId)
-        )
-      );
+    if (evt.detail.cause !== 'imageRequest') {
+      this._renderLinesOfViewport(evt.detail.viewportId);
     }
   };
+
+  /** The plane of a stack moves when its image is there. */
+  onNewImage = (evt: Types.EventTypes.NewImageEvent): void => {
+    if (showsOtherStackImage(evt.detail)) {
+      this._renderLinesOfViewport(evt.detail.viewportId);
+    }
+  };
+
+  /**
+   * Draws the lines again after a viewport moved. To keep slice scrolling
+   * responsive, only the viewports whose lines can change are drawn: the one
+   * that moved, whose own lines need re-clipping, and when its plane is the
+   * line of its group, the viewports of the other groups in its frame of
+   * reference. That includes one that shows no line now: the line may have
+   * left its canvas and come back.
+   */
+  private _renderLinesOfViewport(movedViewportId: string): void {
+    const groups = this._getPlaneGroups();
+    const ownGroup = groups.find(({ viewportIds }) =>
+      viewportIds.includes(movedViewportId)
+    );
+
+    if (!ownGroup) {
+      return;
+    }
+
+    const viewportIdsToRender = new Set([movedViewportId]);
+
+    if (ownGroup.leaderViewportId === movedViewportId) {
+      groups.forEach((group) => {
+        if (
+          group !== ownGroup &&
+          group.frameOfReferenceUID === ownGroup.frameOfReferenceUID
+        ) {
+          group.viewportIds.forEach((id) => viewportIdsToRender.add(id));
+        }
+      });
+    }
+
+    triggerAnnotationRender(
+      this._getViewportsInfo().filter(({ viewportId }) =>
+        viewportIdsToRender.has(viewportId)
+      )
+    );
+  }
 
   // ===================================================================
   // Plane groups

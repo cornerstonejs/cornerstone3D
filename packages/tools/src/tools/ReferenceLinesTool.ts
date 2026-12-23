@@ -11,6 +11,7 @@ import { addAnnotation } from '../stateManagement/annotation/annotationState';
 
 import { drawLine as drawLineSvg } from '../drawingSvg';
 import { filterViewportsWithToolEnabled } from '../utilities/viewportFilters';
+import showsOtherStackImage from '../utilities/showsOtherStackImage';
 import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
 import type { PublicToolProps, ToolProps, SVGDrawingHelper } from '../types';
@@ -142,8 +143,20 @@ class ReferenceLines extends AnnotationDisplayTool {
     // If the camera is modified, we need to update the reference lines
     // we really don't care which viewport triggered the
     // camera modification, since we want to update all of them
-    // with respect to the targetViewport
-    this._init();
+    // with respect to the targetViewport. A stack that is asked for another
+    // image keeps its camera until that image is there: see onNewImage.
+    if (evt.detail.cause !== 'imageRequest') {
+      this._init();
+    }
+  };
+
+  onNewImage = (evt: Types.EventTypes.NewImageEvent): void => {
+    if (
+      evt.detail.viewportId === this.configuration.sourceViewportId &&
+      showsOtherStackImage(evt.detail)
+    ) {
+      this._init();
+    }
   };
 
   /**
