@@ -120,10 +120,15 @@ export class ImageVolume {
   metadata: Metadata;
   /** volume origin, Note this is an opinionated origin for the volume */
   origin: Point3;
-  /** Whether preScaling has been performed on the volume */
-  /** volume scaling parameters if it contains scaled data */
+  /**
+   * What the values of a PET volume are. `PT.suvbw` says that they are in SUV
+   * body weight. The loading sets it, and an application sets it for a volume
+   * that it makes. Tools read the unit and the SUV statistics from it.
+   */
   scaling?: {
     PT?: {
+      /** The factor that turned the rescaled values into SUV body weight. */
+      suvbw?: number;
       // @TODO: Do these values exist?
       SUVlbmFactor?: number;
       SUVbsaFactor?: number;

@@ -119,6 +119,8 @@ function createSubVolume(
   }
 
   subVolume.voxelManager.setCompleteScalarDataArray(subVolumeData);
+  // The copied values are in the same unit, for example SUV.
+  subVolume.scaling = referencedVolume.scaling;
 
   return subVolume;
 }

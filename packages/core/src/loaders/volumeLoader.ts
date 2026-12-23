@@ -4,10 +4,12 @@ import { getViewportVolume } from '../utilities/getViewportDimensionGroup';
 import { ImageVolume } from '../cache/classes/ImageVolume';
 import cache from '../cache/cache';
 import Events from '../enums/Events';
+import MetadataModules from '../enums/MetadataModules';
 import type VoxelManagerEnum from '../enums/VoxelManagerEnum';
 import eventTarget from '../eventTarget';
 import triggerEvent from '../utilities/triggerEvent';
 import { deepClone } from '../utilities/deepClone';
+import genericMetadataProvider from '../utilities/genericMetadataProvider';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 
 import uuidv4 from '../utilities/uuidv4';
@@ -17,7 +19,9 @@ import type {
   Metadata,
   EventTypes,
   Mat3,
+  ImagePlaneModule,
   IImageVolume,
+  ImageVolumeProps,
   VolumeLoaderFn,
   PixelDataTypedArray,
   IVolumeLoadObject,
@@ -37,6 +41,7 @@ import {
   volumeLoaders,
   type RegisteredVolumeLoader,
 } from '../internal/volumeLoaderRegistry';
+import { getAppliedSuvFactors, toPTScaling } from '../internal/suvScaling';
 import VoxelStatistics from '../enums/VoxelStatistics';
 import { createStreamingImageVolume } from './cornerstoneStreamingImageVolumeLoader';
 
@@ -423,11 +428,28 @@ export function createAndCacheVolumeFromImagesSync(
 
   const volume = (
     imageIds.every((imageId) => cache.isImageComplete(imageId))
-      ? new ImageVolume(volumeProps)
+      ? createVolumeOfCachedImages(volumeProps)
       : createStreamingImageVolume(volumeProps)
   ) as IImageVolume;
 
   cache.putVolumeSync(volumeId, volume);
+
+  return volume;
+}
+
+/**
+ * A volume of images that are all in the cache. It loads nothing, so it learns
+ * from the images whether their loader turned them into SUV, as a streaming
+ * volume does from its requests. Tools and viewports share this volume.
+ */
+function createVolumeOfCachedImages(props: ImageVolumeProps): ImageVolume {
+  const volume = new ImageVolume(props);
+  const factors = props.imageIds.map(getAppliedSuvFactors);
+
+  if (factors.every(Boolean)) {
+    volume.isPreScaled = true;
+    volume.scaling = { PT: toPTScaling(factors[0]) };
+  }
 
   return volume;
 }
@@ -521,10 +543,23 @@ export function createLocalVolume(
       scalarData: sliceData,
       dimensions: [dimensions[0], dimensions[1]],
       spacing: [spacing[0], spacing[1]],
-      origin,
+      origin: [0, 1, 2].map(
+        (axis) => origin[axis] + i * spacing[2] * direction[6 + axis]
+      ) as Point3,
       direction,
       referencedImageId: referencedImageIds?.[i],
       targetBuffer: { type: dataType },
+    });
+    // An image has no depth, but the caller states the distance of the slices.
+    genericMetadataProvider.add(imageId, {
+      type: MetadataModules.IMAGE_PLANE,
+      metadata: {
+        ...(genericMetadataProvider.get(
+          MetadataModules.IMAGE_PLANE,
+          imageId
+        ) as ImagePlaneModule),
+        spacingBetweenSlices: spacing[2],
+      },
     });
   });
 

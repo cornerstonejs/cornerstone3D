@@ -15,7 +15,6 @@ import type {
   ImageLoadRequests,
   ImageVolumeProps,
   IStreamingVolumeProperties,
-  PTScaling,
   ScalingParameters,
 } from '../../types';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
@@ -32,6 +31,7 @@ import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
 import getScalingParameters from '../../utilities/getScalingParameters';
 import { getScalingMode } from '../../utilities/getScalingMode';
+import { getAppliedSuvFactors, toPTScaling } from '../../internal/suvScaling';
 import { hasFloatScalingParameters } from '../../utilities/hasFloatScalingParameters';
 import autoLoad from '../../utilities/autoLoad';
 import triggerEvent from '../../utilities/triggerEvent';
@@ -1001,8 +1001,12 @@ export class BaseStreamingImageVolume
       if (scalingFactor) {
         Object.assign(scalingParameters, scalingFactor);
         // An empty PT scaling object would tell tools to use SUV units even
-        // when the decoder applied only rescale slope and intercept.
-        if (getScalingMode(scalingParameters) === 'PT_SUV') {
+        // when the decoder applied only rescale slope and intercept. An image
+        // that was in the cache before keeps the values that it has.
+        const isSuv = cache.getImage(imageId)
+          ? !!getAppliedSuvFactors(imageId)
+          : getScalingMode(scalingParameters) === 'PT_SUV';
+        if (isSuv) {
           this._addScalingToVolume(scalingParameters);
         }
       }
@@ -1340,23 +1344,7 @@ export class BaseStreamingImageVolume
       return;
     }
 
-    const { suvbw, suvlbm, suvbsa } = suvFactor;
-
-    const petScaling = <PTScaling>{};
-
-    if (suvlbm) {
-      petScaling.suvbwToSuvlbm = suvlbm / suvbw;
-    }
-
-    if (suvbsa) {
-      petScaling.suvbwToSuvbsa = suvbsa / suvbw;
-    }
-
-    if (suvbw) {
-      petScaling.suvbw = suvbw;
-    }
-
-    this.scaling = { PT: petScaling };
+    this.scaling = { PT: toPTScaling(suvFactor) };
   }
 
   /** Called after each delivery. A 4D volume tells when a group is complete. */
