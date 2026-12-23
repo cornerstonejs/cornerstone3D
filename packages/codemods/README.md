@@ -33,8 +33,13 @@ compare `before.ts`, `automatic.ts` and `after.ts`. Applications make the
 choices in the final file. Run your type checker and verify Reset,
 visibility, editing, Undo and export in a real viewer.
 
-From a 6.0 beta, run the same command. The steps change nothing in code that
-is up to date, and a second run changes nothing in their own output.
+From a 6.0 beta, run the same command. In code that is up to date, two
+rewrites can still show, and neither needs an edit. `viewport.isInAcquisitionPlane()`
+becomes `utilities.isInAcquisitionPlane(viewport)`, which calls it. A listener
+for `IMAGE_LOAD_ERROR` becomes one for `IMAGE_LOAD_FAILED`, which fires for the
+images of a volume too. If the file had both, delete one line: the second
+registration of a function has no effect. A second run changes nothing in the
+output of the first.
 
 For earlier 5.x upgrades, the separate registry packages below remain
 available. Run those with an installed Codemod CLI.
