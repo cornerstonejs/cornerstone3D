@@ -307,6 +307,15 @@ if (liver && spleen) {
   segmentation.modifySegment(liver, 'set', image, { overwriteMode: 'none' });
   const overwriteMode: Types.OverwriteMode = 'visible';
   segmentation.modifySegment(liver, 'add', image, { overwriteMode });
+  segmentation.setOverwriteMode(overwriteMode);
+  const configured: Types.OverwriteMode = segmentation.getOverwriteMode();
+  segmentation.modifySegment(liver, 'add', image, {
+    overwriteMode: configured,
+  });
+  // @ts-expect-error Only 'all', 'visible' and 'none'.
+  segmentation.setOverwriteMode('some');
+  // @ts-expect-error There is no mode to go back to. Name one.
+  segmentation.setOverwriteMode(undefined);
   segmentation.modifySegment(liver, 'set', ({ mask }) => mask, {
     preview: true,
     viewport,

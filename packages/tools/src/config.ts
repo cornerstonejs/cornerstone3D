@@ -3,6 +3,7 @@ import type { Types } from '@cornerstonejs/core';
 import type { LabelmapSegmentationData } from './types/LabelmapTypes';
 import type { SurfaceSegmentationData } from './types/SurfaceTypes';
 import type SegmentationRepresentations from './enums/SegmentationRepresentations';
+import type { OverwriteMode } from './utilities/segmentation/overwritePolicy';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 export type SurfacesInfo = {
@@ -128,8 +129,11 @@ type SegmentationConfig = {
    * A segment that is not overwritten keeps its voxels: when a stroke would
    * overwrite it, the edited segment moves to a new labelmap layer. A locked
    * segment never causes that move; the brush skips its voxels.
+   *
+   * This is the mode at the start. `segmentation.setOverwriteMode` changes it
+   * while the application runs, and `modifySegment` can take one for a call.
    */
-  overwriteMode?: 'all' | 'visible' | 'none';
+  overwriteMode?: OverwriteMode;
 };
 
 /**

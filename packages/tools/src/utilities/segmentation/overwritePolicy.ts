@@ -13,17 +13,30 @@ export type OverwritePolicy = 'all' | ReadonlySet<Entry>;
 
 const NOTHING: ReadonlySet<Entry> = new Set();
 
+export function checkOverwriteMode(mode: OverwriteMode) {
+  if (mode !== 'all' && mode !== 'visible' && mode !== 'none')
+    throw new RangeError("Expected overwriteMode 'all', 'visible' or 'none'");
+}
+
+/**
+ * The mode of every edit that names none of its own: brushes, erasers,
+ * scissors, predictions and `modifySegment`. `init` sets the first one, and
+ * `setOverwriteMode` changes it.
+ */
+export function getOverwriteMode(): OverwriteMode {
+  return getConfig().segmentation?.overwriteMode ?? 'all';
+}
+
 /** An explicit mode wins over the configured one, which defaults to 'all'.
  * Visibility comes from the stored settings, not from the last render. */
 export function resolveOverwritePolicy(
   owner: Entry,
   viewport?: Types.IViewport,
-  mode: OverwriteMode = getConfig().segmentation?.overwriteMode ?? 'all'
+  mode: OverwriteMode = getOverwriteMode()
 ): OverwritePolicy {
+  checkOverwriteMode(mode);
   if (mode === 'all') return mode;
   if (mode === 'none') return NOTHING;
-  if (mode !== 'visible')
-    throw new RangeError("Expected overwriteMode 'all', 'visible' or 'none'");
   if (!viewport)
     throw new Error(
       "overwriteMode 'visible' needs the viewport that shows the segments"

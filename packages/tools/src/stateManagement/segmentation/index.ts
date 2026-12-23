@@ -2,6 +2,7 @@ export { getPreview } from '../../display/interactions';
 export { modifySegment, modifySegments } from './modifySegments';
 export { addSegment } from './addSegment';
 export { updateSegment } from './updateSegment';
+export { getOverwriteMode, setOverwriteMode } from './overwriteMode';
 import { addSegmentations } from './addSegmentations';
 import { addRepresentationData } from './internalAddRepresentationData';
 import { updateSegmentations } from './updateSegmentations';

@@ -22,6 +22,8 @@ export async function dynamic() {
 export { storePlan } from '@cornerstonejs/tools/utilities/segmentation/storePlan';
 // @ts-expect-error Undo and Redo replay a patch. An application cannot.
 export type { LabelmapPatch } from '@cornerstonejs/tools/utilities/segmentation/labelmapPatch';
+// @ts-expect-error Use segmentation.setOverwriteMode.
+export { setConfig } from '@cornerstonejs/tools/config';
 // @ts-expect-error State internals are no longer exported.
 export { getAnnotations } from '@cornerstonejs/tools/annotation/annotationState';
 // @ts-expect-error Use segmentation.state.getSegmentation instead.
