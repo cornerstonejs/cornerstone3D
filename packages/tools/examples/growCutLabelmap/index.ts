@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   getEnabledElement,
-  utilities,
   volumeLoader,
   displaySetRegistry,
 } from '@cornerstonejs/core';
@@ -15,6 +14,7 @@ import {
   addButtonToToolbar,
   createInfoSection,
   addBrushSizeSlider,
+  clearSegmentations,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -204,16 +204,7 @@ addButtonToToolbar({
 
 addButtonToToolbar({
   title: 'Restart',
-  onClick: async () => {
-    const history = utilities.HistoryMemo.DefaultHistoryMemo;
-    history.startGroupRecording();
-    try {
-      for (const index of [1, 2, 3])
-        segmentation.helpers.clearSegmentValue(segmentationId, index);
-    } finally {
-      history.endGroupRecording();
-    }
-  },
+  onClick: () => clearSegmentations([segmentationId]),
 });
 
 // ============================= //

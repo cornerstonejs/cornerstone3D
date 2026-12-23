@@ -29,7 +29,7 @@ const viewportId = 'CT_STACK';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Source image events',
-  'Inspect events while navigating acquired images.'
+  'Inspect events while navigating acquired images. Next Image sends CAMERA_MODIFIED with the cause imageRequest at once, and NEW_IMAGE when that image shows.'
 );
 
 const content = document.getElementById('content');
@@ -85,8 +85,9 @@ element.addEventListener(CAMERA_MODIFIED, ((
 
 element.addEventListener(NEW_IMAGE, ((evt: Types.EventTypes.NewImageEvent) => {
   // Remove the image since then we serialize a bunch of pixelData to the screen.
-  const { imageId, renderingEngineId, viewportId } = evt.detail;
+  const { cause, imageId, renderingEngineId, viewportId } = evt.detail;
   const detail = {
+    cause,
     imageId,
     renderingEngineId,
     viewportId,

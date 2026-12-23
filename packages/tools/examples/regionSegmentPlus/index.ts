@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   imageLoader,
-  cache,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -13,6 +12,7 @@ import {
   createInfoSection,
   addButtonToToolbar,
   addSliderToToolbar,
+  clearSegmentations,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -103,25 +103,7 @@ addButtonToToolbar({
 
 addButtonToToolbar({
   title: 'Clear segmentation',
-  onClick: async () => {
-    [segmentationId1, segmentationId2].forEach((segId) => {
-      const segmentationData = segmentation.state.getSegmentation(segId);
-      if (segmentationData?.representationData?.Labelmap) {
-        const labelmapData = segmentationData.representationData.Labelmap;
-        if ('imageIds' in labelmapData && labelmapData.imageIds) {
-          labelmapData.imageIds.forEach((imageId) => {
-            const image = cache.getImage(imageId);
-            if (image?.voxelManager) {
-              image.voxelManager.clear();
-            }
-          });
-        }
-        segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-          segId
-        );
-      }
-    });
-  },
+  onClick: () => clearSegmentations([segmentationId1, segmentationId2]),
 });
 
 addSliderToToolbar({

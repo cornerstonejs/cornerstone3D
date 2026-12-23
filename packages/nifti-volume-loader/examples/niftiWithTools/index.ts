@@ -2,7 +2,6 @@ import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  init as csInit,
   volumeLoader,
   eventTarget,
   imageLoader,
@@ -282,12 +281,11 @@ async function setup() {
     updateProgress
   );
 
-  // This will load the nifti file, no need to call .load again for nifti
+  // This file is 3D. For a file that can be 4D, see the niftiBasic example.
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
     imageIds,
   });
-
-  await volume.load();
+  volume.load();
 
   displaySetRegistry.add(displaySetId, {
     imageIds,

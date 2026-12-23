@@ -639,7 +639,7 @@ function logVoxelRange(label: string, voxelManager): void {
       console.warn(`diag ${label} voxel range: no voxelManager available`);
       return;
     }
-    const [min, max] = range;
+    const { min, max } = range;
     console.log(`diag ${label} voxel range:`, min, '..', max);
     if (min === max) {
       console.error(

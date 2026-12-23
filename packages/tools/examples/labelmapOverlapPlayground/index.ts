@@ -15,6 +15,9 @@ import {
   setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
+// An application sets overwriteMode once, with `init`, or for one edit of its own,
+// with `segmentation.modifySegment`. This page switches it for the brushes while it
+// runs, which only the source of the library can do.
 import {
   getConfig as getToolsConfig,
   setConfig as setToolsConfig,
@@ -85,7 +88,7 @@ instructions.innerText = `
   Right Click: zoom
   Mouse wheel or Alt + Left Drag: scroll
 
-  Overlap editing defers segmentation writes until mouse up.
+  With overlap allowed, both segments keep a shared voxel. A stroke is stored on mouse up.
 `;
 content.append(instructions);
 

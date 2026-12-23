@@ -11,8 +11,6 @@ import {
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import WindowLevelTool from '../../src/tools/WindowLevelTool';
-import { downloadFanJpeg } from '../../src/tools/annotation/UltrasoundPleuraBLineTool/utils/fanExtraction';
 
 console.warn(
   'Click on index.ts to open source code for this example --------->'
@@ -22,6 +20,7 @@ const {
   StackScrollTool,
   ZoomTool,
   UltrasoundPleuraBLineTool,
+  WindowLevelTool,
   ToolGroupManager,
   Enums: csToolsEnums,
 } = cornerstoneTools;
@@ -129,7 +128,7 @@ addButtonToToolbar({
   onClick: () => {
     const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
     const imageId = viewport.getCurrentImageId();
-    downloadFanJpeg(imageId);
+    cornerstoneTools.utilities.usFanExtraction.downloadFanJpeg(imageId);
   },
   title: 'Download fan shape',
 });

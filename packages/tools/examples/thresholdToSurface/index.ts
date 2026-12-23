@@ -99,7 +99,10 @@ async function run() {
     );
     left.caption.textContent = 'Selected · ' + selected.join(', ');
   }
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
   apply(100, 300);
+  // The first range is where the reader starts, so there is nothing to undo yet.
+  history.clear();
   // Prefer surfaces in the 3D view. It draws one generated from the labelmap
   // and updates it after each edit. The planar view keeps the labelmap.
   context.forViewport(viewport).configure({ defaultRepresentation: 'Surface' });
@@ -130,7 +133,6 @@ async function run() {
         : 'Hidden · Change the range, then show the surface';
     },
   });
-  const history = utilities.HistoryMemo.DefaultHistoryMemo;
   addButtonToToolbar({
     title: 'Undo',
     onClick: () => {

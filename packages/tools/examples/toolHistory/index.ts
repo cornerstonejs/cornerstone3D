@@ -72,9 +72,12 @@ content.appendChild(info);
 const instructions = document.createElement('p');
 instructions.innerText = `
 Left Click to use selected tool
-z to undo, y to redo
+Ctrl+Z or ⌘Z to undo, Ctrl+Y or ⇧⌘Z to redo
 `;
 info.appendChild(instructions);
+
+// Undo and Redo for the viewport that has the focus.
+cornerstoneTools.hotkeys.bind(content);
 
 // ============================= //
 

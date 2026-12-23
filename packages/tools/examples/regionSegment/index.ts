@@ -2,7 +2,6 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  cache,
   volumeLoader,
   displaySetRegistry,
 } from '@cornerstonejs/core';
@@ -14,6 +13,7 @@ import {
   addManipulationBindings,
   addButtonToToolbar,
   addSliderToToolbar,
+  clearSegmentations,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -113,15 +113,7 @@ addButtonToToolbar({
 
 addButtonToToolbar({
   title: 'Clear segmentation',
-  onClick: async () => {
-    const labelmapVolume = cache.getVolume(segmentationId);
-    if (labelmapVolume?.voxelManager) {
-      labelmapVolume.voxelManager.clear();
-      segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-        segmentationId
-      );
-    }
-  },
+  onClick: () => clearSegmentations([segmentationId]),
 });
 
 addSliderToToolbar({

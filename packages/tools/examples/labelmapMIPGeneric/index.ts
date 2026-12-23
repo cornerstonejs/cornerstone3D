@@ -9,9 +9,6 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-import { SegmentationRepresentations } from '../../src/enums';
-import { triggerSegmentationDataModified } from '../../src/stateManagement/segmentation/triggerSegmentationEvents';
-import { BrushTool, SegmentSelectTool } from '../../src/tools';
 
 // This is for debugging purposes
 const renderingEngineId = 'myRenderingEngine';
@@ -20,6 +17,8 @@ console.warn(
 );
 
 const {
+  BrushTool,
+  SegmentSelectTool,
   ToolGroupManager,
   Enums: csToolsEnums,
   segmentation,
@@ -255,7 +254,7 @@ async function run() {
     {
       segmentationId,
       representation: {
-        type: SegmentationRepresentations.Labelmap,
+        type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
           volumeId: segmentationId,
         },
@@ -265,7 +264,9 @@ async function run() {
 
   showProjection(false);
 
-  triggerSegmentationDataModified(segmentationId);
+  segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
+    segmentationId
+  );
 }
 
 run();

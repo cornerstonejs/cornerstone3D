@@ -4,7 +4,6 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  cache,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -13,6 +12,7 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
   createInfoSection,
+  clearSegmentations,
 } from '../../../../utils/demo/helpers';
 import { petPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -62,16 +62,7 @@ setTitleAndDescription(
 
 addButtonToToolbar({
   title: 'Clear segmentation',
-  onClick: async () => {
-    const labelmapVolume = cache.getVolume(segmentationId);
-    const voxelManager = labelmapVolume.voxelManager;
-
-    voxelManager.clear();
-
-    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      segmentationId
-    );
-  },
+  onClick: () => clearSegmentations([segmentationId]),
 });
 
 const resizeObserver = new ResizeObserver(() => {

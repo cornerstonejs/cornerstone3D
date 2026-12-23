@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   imageLoader,
-  cache,
   metaData,
   utilities as csUtils,
   displaySetRegistry,
@@ -16,6 +15,7 @@ import {
   addButtonToToolbar,
   addManipulationBindings,
   validateAndSortVolumeIds,
+  clearSegmentations,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -298,20 +298,7 @@ async function run() {
   addButtonToToolbar({
     title: 'Clear segmentation',
     container: operationsToolbar,
-    onClick: () => {
-      const segmentationData =
-        segmentation.state.getSegmentation(segmentationId);
-      const labelmapData = segmentationData?.representationData?.Labelmap;
-      if (labelmapData && 'imageIds' in labelmapData && labelmapData.imageIds) {
-        labelmapData.imageIds.forEach((imageId) => {
-          const image = cache.getImage(imageId);
-          image?.voxelManager?.clear();
-        });
-        segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-          segmentationId
-        );
-      }
-    },
+    onClick: () => clearSegmentations([segmentationId]),
   });
 
   // Load the single PET series directly (no CT, no series discovery).

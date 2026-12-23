@@ -35,7 +35,7 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Events during reconstruction',
-  'Inspect events while navigating a reconstructed CT series.'
+  'Inspect events while navigating a reconstructed CT series. Another slice sends CAMERA_MODIFIED with the cause view, and NEW_IMAGE with the cause navigation.'
 );
 
 const content = document.getElementById('content');
@@ -90,13 +90,10 @@ element.addEventListener(CAMERA_MODIFIED, ((
 }) as EventListener);
 
 element.addEventListener(NEW_IMAGE, ((evt: Types.EventTypes.NewImageEvent) => {
-  const {
-    sliceIndex: imageIdIndex,
-    renderingEngineId,
-    viewportId,
-  } = evt.detail;
+  const { cause, sliceIndex, renderingEngineId, viewportId } = evt.detail;
   const detail = {
-    imageIdIndex,
+    cause,
+    sliceIndex,
     renderingEngineId,
     viewportId,
   };
@@ -123,6 +120,18 @@ addButtonToToolbar({
       voiRange: { lower: -1500, upper: 2500 },
     });
     viewport.render();
+  },
+});
+
+addButtonToToolbar({
+  title: 'Next Slice',
+  onClick: () => {
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    const next = viewport.getCurrentImageIdIndex() + 1;
+    viewport.setImageIdIndex(Math.min(next, viewport.getNumberOfSlices() - 1));
   },
 });
 

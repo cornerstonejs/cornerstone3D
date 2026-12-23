@@ -20,7 +20,6 @@ import {
   initDemo,
   setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
-import { KeyboardBindings } from '../../src/enums';
 
 console.warn(
   'Click on index.ts to open source code for this example --------->'
@@ -37,7 +36,7 @@ const {
 } = cornerstoneTools;
 
 const { Events, ViewportType } = Enums;
-const { MouseBindings } = csToolsEnums;
+const { KeyboardBindings, MouseBindings } = csToolsEnums;
 
 const renderingEngineId = 'viewportProjectionSynchronizerRenderingEngine';
 const toolGroupId = 'VIEWPORT_PROJECTION_SYNCHRONIZER_TOOL_GROUP';
