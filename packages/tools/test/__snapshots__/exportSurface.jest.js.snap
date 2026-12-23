@@ -757,6 +757,7 @@ exports[`keeps the published package indexes and display entry points deliberate
     "MeasurementTargetsFilter",
     "ModifySegmentOptions",
     "NamedStatistics",
+    "OverwriteMode",
     "PlanarBoundingBox",
     "PublicToolProps",
     "RecordConditions",
