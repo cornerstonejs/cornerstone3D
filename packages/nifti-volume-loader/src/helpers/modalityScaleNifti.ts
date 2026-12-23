@@ -59,9 +59,11 @@ function readStoredValues(
 ): Types.PixelDataTypedArray {
   const StoredArray = getArrayConstructor(datatypeCode);
   const size = StoredArray.BYTES_PER_ELEMENT;
+  // A file that breaks off can end inside a voxel.
+  const length = Math.floor(niftiImageBuffer.byteLength / size);
 
   if (littleEndian !== false || size === 1) {
-    return new StoredArray(niftiImageBuffer);
+    return new StoredArray(niftiImageBuffer, 0, length);
   }
 
   const bytes = new Uint8Array(niftiImageBuffer.slice(0));
@@ -74,7 +76,7 @@ function readStoredValues(
     }
   }
 
-  return new StoredArray(bytes.buffer);
+  return new StoredArray(bytes.buffer, 0, length);
 }
 
 function allocateScalarData(

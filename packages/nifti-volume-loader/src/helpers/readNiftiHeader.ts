@@ -8,10 +8,12 @@ export const NIFTI2_HEADER_SIZE = 540;
 /**
  * Reads the header of a NIfTI-1 or NIfTI-2 file, and repairs what the reader
  * leaves unusable: the dimensions that the file does not have, and an affine
- * that places no voxel.
+ * that places no voxel. `dims[4]` is the number of volumes of the file, 1 for a
+ * file of three dimensions.
  *
  * @param data - the file, or as much of it as holds the header
- * @throws when the data is not a NIfTI file
+ * @throws when the data is not a NIfTI file, or when the file has a fifth, sixth
+ * or seventh dimension, such as the components of a vector for each voxel
  */
 export function readNiftiHeader(data: ArrayBuffer): NiftiHeader {
   if (!NiftiReader.isNIFTI(data)) {
@@ -27,9 +29,15 @@ export function readNiftiHeader(data: ArrayBuffer): NiftiHeader {
   const { dims } = header;
 
   // dim[0] is the number of dimensions. The file may hold anything, such as 0,
-  // in the dimensions after them.
-  for (let axis = dims[0] + 1; axis < dims.length; axis++) {
-    dims[axis] = 1;
+  // in the dimensions after them. A dimension of 0 counts as 1, as in nifti1_io.
+  for (let axis = 1; axis < dims.length; axis++) {
+    dims[axis] = axis > dims[0] ? 1 : Math.max(dims[axis], 1);
+  }
+
+  if (dims[5] * dims[6] * dims[7] > 1) {
+    throw new Error(
+      `A NIfTI file with the dimensions ${dims.slice(1, dims[0] + 1).join(' x ')} is not supported. Only the first four can be larger than 1.`
+    );
   }
 
   if (!hasThreeAxes(header.affine)) {

@@ -113,7 +113,8 @@ export default function cornerstoneNiftiImageLoader(
   imageId: string
 ): Types.IImageLoadObject {
   const [url, frame] = imageId.substring(6).split('?frame=');
-  const sliceIndex = parseInt(frame, 10);
+  // The volumes of a 4D file follow each other, so its frames do as well.
+  const frameIndex = parseInt(frame, 10);
 
   const imagePixelModule = metaData.get(
     Enums.MetadataModules.IMAGE_PIXEL,
@@ -129,7 +130,7 @@ export default function cornerstoneNiftiImageLoader(
     (scalarData) =>
       createImage(
         imageId,
-        sliceIndex,
+        frameIndex,
         imagePixelModule,
         imagePlaneModule,
         scalarData
@@ -186,19 +187,25 @@ async function fetchScalarData(
 
 function createImage(
   imageId: string,
-  sliceIndex: number,
+  frameIndex: number,
   imagePixelModule: Types.ImagePixelModule,
   imagePlaneModule: Types.ImagePlaneModule,
   niftiScalarData: Types.PixelDataTypedArray
 ) {
   const { rows, columns } = imagePlaneModule;
   const numVoxels = rows * columns;
-  const sliceOffset = numVoxels * sliceIndex;
+  const frameOffset = numVoxels * frameIndex;
+
+  if (frameOffset + numVoxels > niftiScalarData.length) {
+    throw new Error(
+      `The NIfTI file ends before the last voxel of frame ${frameIndex} (${imageId})`
+    );
+  }
 
   const pixelData = new (niftiScalarData.constructor as {
     new (size: number): Types.PixelDataTypedArray;
   })(numVoxels);
-  pixelData.set(niftiScalarData.subarray(sliceOffset, sliceOffset + numVoxels));
+  pixelData.set(niftiScalarData.subarray(frameOffset, frameOffset + numVoxels));
 
   // @ts-ignore
   const voxelManager = utilities.VoxelManager.createImageVoxelManager({

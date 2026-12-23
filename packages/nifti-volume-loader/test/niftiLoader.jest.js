@@ -2,6 +2,8 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import {
   cache,
+  Enums,
+  eventTarget,
   imageLoader,
   metaData,
   utilities,
@@ -10,6 +12,7 @@ import {
 import { createNiftiImageIdsAndCacheMetadata, init } from '../src';
 import { niftiFile } from './niftiFile';
 import {
+  bytesSent,
   imageIdsOf,
   loadImages,
   replaceFile,
@@ -211,23 +214,6 @@ describe('the voxels of a NIfTI volume', () => {
     });
   });
 
-  it('reads the first volume of a 4D file, scaled by the range of all', async () => {
-    const { imageIds, volume } = await volumeOf(
-      niftiFile({
-        type: 'UINT8',
-        slope: 2,
-        dims: [16, 16, 2, 3],
-        // Only the last volume overflows a byte.
-        raw: (i) => (i < 2 * SLICE ? i % 100 : 200),
-      })
-    );
-
-    expect(imageIds).toHaveLength(2);
-    expect(volume.voxelManager.getAtIndex(SLICE + 5)).toBe(
-      2 * ((SLICE + 5) % 100)
-    );
-  });
-
   it.each(['UINT16', 'INT16', 'INT32', 'FLOAT32', 'FLOAT64'])(
     'reads a big-endian %s file',
     async (type) => {
@@ -402,6 +388,201 @@ describe('the geometry of a NIfTI volume', () => {
   });
 });
 
+describe('a NIfTI file of four dimensions', () => {
+  const DIMS = [4, 3, 5, 3];
+  const [columns, rows, slices, volumes] = DIMS;
+  const frame = columns * rows;
+  // Every voxel of the file has a value of its own.
+  const raw = (i) => i + 1;
+  const valueAt = (i, j, k, t) =>
+    raw(i + columns * (j + rows * (k + slices * t)));
+  const split = (imageIds) => utilities.splitImageIdsBy4DTags(imageIds);
+
+  /** A dynamic volume of a file, with all its images. */
+  async function dynamicVolumeOf(imageIds) {
+    const volume = await volumeLoader.createAndCacheVolume(
+      `cornerstoneStreamingDynamicImageVolume:nifti-${volumeCount++}`,
+      { imageIds }
+    );
+    const loaded = [];
+    const onLoaded = ({ detail }) => loaded.push(detail.dimensionGroupNumber);
+    const type = Enums.Events.DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED;
+
+    eventTarget.addEventListener(type, onLoaded);
+    const { success } = await new Promise((resolve) => volume.load(resolve));
+    eventTarget.removeEventListener(type, onLoaded);
+    expect(success).toBe(true);
+
+    return { volume, loaded };
+  }
+
+  it('gives the images of every volume, one volume after the other', async () => {
+    const imageIds = await imageIdsOf(
+      niftiFile({ type: 'INT16', raw, dims: DIMS, spacing: [1, 1, 2.5] })
+    );
+    const images = await loadImages(imageIds);
+
+    expect(imageIds).toHaveLength(slices * volumes);
+    images.forEach((image, i) => {
+      const [k, t] = [i % slices, Math.floor(i / slices)];
+
+      expect(image.getPixelData()[0]).toBe(valueAt(0, 0, k, t));
+      expect(image.getPixelData()[frame - 1]).toBe(valueAt(3, 2, k, t));
+      // The slices of each volume lie at the same places.
+      expect(metaData.get('imagePlaneModule', imageIds[i])).toMatchObject({
+        imagePositionPatient: [0, 0, 2.5 * k].map((value) =>
+          expect.closeTo(value, 5)
+        ),
+        sliceLocation: 2.5 * k,
+      });
+    });
+    expect(split(imageIds)).toEqual({
+      splittingTag: 'TemporalPositionIdentifier',
+      imageIdGroups: [0, 1, 2].map((t) =>
+        imageIds.slice(t * slices, (t + 1) * slices)
+      ),
+    });
+  });
+
+  it.each([
+    ['', {}],
+    [', NIfTI-2', { version: 2 }],
+    [', big-endian', { littleEndian: false }],
+    [
+      ', with the slices from the head to the feet',
+      {
+        affine: [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+          [0, 0, -2, 50],
+        ],
+      },
+    ],
+  ])('makes a dimension group of each volume%s', async (_name, options) => {
+    const imageIds = await imageIdsOf(
+      niftiFile({ type: 'INT16', raw, dims: DIMS, ...options })
+    );
+    const { volume, loaded } = await dynamicVolumeOf(imageIds);
+    const { voxelManager } = volume;
+
+    expect(volume.dimensions).toEqual([columns, rows, slices]);
+    expect(volume.numDimensionGroups).toBe(volumes);
+    expect([...loaded].sort()).toEqual([1, 2, 3]);
+
+    for (let t = 0; t < volumes; t++) {
+      volume.dimensionGroupNumber = t + 1;
+      const shown = volume.getCurrentDimensionGroupImageIds();
+
+      expect([...shown].sort()).toEqual(
+        imageIds.slice(t * slices, (t + 1) * slices).sort()
+      );
+      shown.forEach((imageId, k) => {
+        const inFile = imageIds.indexOf(imageId) % slices;
+
+        expect(voxelManager.getAtIJK(2, 1, k)).toBe(valueAt(2, 1, inFile, t));
+      });
+    }
+  });
+
+  it('opens a compressed file', async () => {
+    const url = serve(gzip(niftiFile({ type: 'UINT16', raw, dims: DIMS })), {
+      compressed: true,
+    });
+    const imageIds = await createNiftiImageIdsAndCacheMetadata({ url });
+    const last = await imageLoader.loadAndCacheImage(imageIds.at(-1));
+
+    expect(imageIds).toHaveLength(slices * volumes);
+    expect(last.getPixelData()[frame - 1]).toBe(valueAt(3, 2, 4, 2));
+  });
+
+  it('scales every volume the same way', async () => {
+    const imageIds = await imageIdsOf(
+      niftiFile({
+        type: 'UINT8',
+        slope: 2,
+        dims: DIMS,
+        // Only the last volume overflows a byte.
+        raw: (i) => (i < 2 * slices * frame ? i % 100 : 200),
+      })
+    );
+    const { volume } = await dynamicVolumeOf(imageIds);
+    const { voxelManager } = volume;
+
+    expect(voxelManager.getAtIndexAndDimensionGroup(7, 1)).toBe(14);
+    expect(voxelManager.getAtIndexAndDimensionGroup(7, 3)).toBe(400);
+    expect(
+      new Set(imageIds.map((imageId) => cache.getImage(imageId).dataType))
+    ).toEqual(new Set(['Float32Array']));
+  });
+
+  it('opens one slice over time', async () => {
+    const imageIds = await imageIdsOf(
+      niftiFile({ type: 'INT16', raw, dims: [4, 3, 1, 6] })
+    );
+    const { volume } = await dynamicVolumeOf(imageIds);
+
+    expect(volume.dimensions).toEqual([4, 3, 1]);
+    expect(volume.numDimensionGroups).toBe(6);
+    expect(volume.voxelManager.getAtIndexAndDimensionGroup(5, 6)).toBe(
+      raw(5 * frame + 5)
+    );
+  });
+
+  it.each([
+    ['one volume', { dims: [4, 3, 5, 1] }],
+    ['a fourth dimension of 0', { dims: [4, 3, 5, 0], rank: 4 }],
+    ['seven dimensions of which three count', { dims: [4, 3, 5], rank: 7 }],
+    ['rubbish after the third dimension', { dims: [4, 3, 5, 9], rank: 3 }],
+  ])('stays a series of three dimensions with %s', async (_name, options) => {
+    const imageIds = await imageIdsOf(
+      niftiFile({ type: 'INT16', raw, ...options })
+    );
+
+    expect(imageIds).toHaveLength(5);
+    expect(split(imageIds)).toEqual({
+      splittingTag: null,
+      imageIdGroups: [imageIds],
+    });
+    expect(
+      metaData.get('TemporalPositionIdentifier', imageIds[0])
+    ).toBeUndefined();
+  });
+});
+
+describe('a NIfTI file with more dimensions', () => {
+  it('is not downloaded after its header', async () => {
+    const file = niftiFile({
+      type: 'FLOAT32',
+      raw: (i) => i,
+      dims: [16, 16, 8, 1, 3],
+    });
+    const url = serve(file);
+
+    await expect(createNiftiImageIdsAndCacheMetadata({ url })).rejects.toThrow(
+      'is not supported'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(bytesSent(url)).toBeLessThan(1000);
+  });
+
+  it.each([
+    ['a vector for each voxel', [4, 3, 5, 1, 3], '4 x 3 x 5 x 1 x 3'],
+    ['a vector at each time', [4, 3, 5, 2, 3], '4 x 3 x 5 x 2 x 3'],
+    ['a matrix without voxels', [1, 1, 1, 1, 6, 6], '1 x 1 x 1 x 1 x 6 x 6'],
+    ['a seventh dimension', [4, 3, 5, 1, 1, 1, 2], '4 x 3 x 5 x 1 x 1 x 1 x 2'],
+  ])('is refused by its dimensions: %s', async (_name, dims, stated) => {
+    const file = niftiFile({ type: 'FLOAT32', raw: (i) => i, dims });
+
+    await expect(imageIdsOf(file)).rejects.toThrow(
+      `A NIfTI file with the dimensions ${stated} is not supported`
+    );
+    // The image loader refuses it as well, for ids that an application made.
+    await expect(
+      imageLoader.loadImage(`nifti:${serve(file)}?frame=0`)
+    ).rejects.toThrow('is not supported');
+  });
+});
+
 /** The bytes of a .nii.gz file. */
 function gzip(file) {
   const bytes = gzipSync(new Uint8Array(file));
@@ -481,6 +662,50 @@ describe('a NIfTI request that fails', () => {
     const [image] = await loadImages(imageIds);
     expect(image.getPixelData()[9]).toBe(9);
   });
+
+  it.each([
+    ['between two voxels', 0],
+    ['inside a voxel', 1],
+  ])(
+    'gives the frames before the end of a file that ends %s',
+    async (_name, more) => {
+      const values = niftiFile({
+        type: 'INT16',
+        raw: (i) => i,
+        dims: [4, 4, 4, 2],
+      });
+      const bytesPerFrame = 2 * 16;
+      // Five frames and a half.
+      const short = values.slice(
+        0,
+        values.byteLength - 2.5 * bytesPerFrame + more
+      );
+
+      for (const littleEndian of [true, false]) {
+        const ending = littleEndian
+          ? short
+          : niftiFile({
+              type: 'INT16',
+              raw: (i) => i,
+              dims: [4, 4, 4, 2],
+              littleEndian,
+            }).slice(0, short.byteLength);
+        const imageIds = await imageIdsOf(ending);
+        const results = await Promise.allSettled(
+          imageIds.map((imageId) => imageLoader.loadImage(imageId))
+        );
+
+        expect(results.map(({ status }) => status)).toEqual([
+          ...Array(5).fill('fulfilled'),
+          ...Array(3).fill('rejected'),
+        ]);
+        expect(results[4].value.getPixelData()[15]).toBe(79);
+        expect(results[5].reason.message).toMatch(
+          'ends before the last voxel of frame 5'
+        );
+      }
+    }
+  );
 
   it('rejects an image whose headers cannot be made', async () => {
     const imageIds = await imageIdsOf(file);

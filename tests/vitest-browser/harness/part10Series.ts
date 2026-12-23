@@ -16,7 +16,8 @@ export const PART10_SIZE = 32;
  * Writes one file and gives its image id.
  *
  * @param attributes - its attributes by keyword, over those of a small image.
- * One that is undefined is left out of the file.
+ * One that is undefined is left out of the file. `PixelData` replaces the pixels
+ * that `frameGreys` gives, for images in colour.
  * @param frameGreys - the grey of each frame
  */
 export function addPart10File(
@@ -65,8 +66,8 @@ export function addPart10File(
     WindowWidth: 256,
     ...(frameGreys.length > 1 && { NumberOfFrames: frameGreys.length }),
     ...attributes,
-    PixelData: [pixels.buffer],
-    _vrMap: { PixelData: 'OW' },
+    PixelData: [attributes.PixelData ?? pixels.buffer],
+    _vrMap: { PixelData: 'OW', ...(attributes._vrMap as object) },
   };
 
   file.dict = DicomMetaDictionary.denaturalizeDataset(

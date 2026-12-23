@@ -3,7 +3,11 @@ import * as NIFTICONSTANTS from './niftiConstants';
 
 type ArrayConstructor = {
   new (length: number): Types.PixelDataTypedArray;
-  new (buffer: ArrayBuffer): Types.PixelDataTypedArray;
+  new (
+    buffer: ArrayBuffer,
+    byteOffset: number,
+    length: number
+  ): Types.PixelDataTypedArray;
   readonly BYTES_PER_ELEMENT: number;
 };
 

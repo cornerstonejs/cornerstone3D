@@ -50,7 +50,8 @@ const LAYOUTS = {
  * The bytes of a NIfTI file.
  *
  * @param options.version - 1 or 2
- * @param options.dims - the voxels along x, y, z and, for a 4D file, t
+ * @param options.dims - the voxels along x, y, z and, for a 4D file, t, up to
+ * seven dimensions. One of 0 has the voxels of one
  * @param options.rank - `dim[0]`, when it differs from the length of `dims`
  * @param options.raw - the stored value of a voxel, from its index in the file
  * @param options.affine - the three rows of the sform, in RAS

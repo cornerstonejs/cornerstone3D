@@ -11,6 +11,8 @@ import {
 const files = new Map();
 /** The files whose download breaks off after the bytes that they have. */
 const breaking = new Set();
+/** How many bytes the last `fetch` of a URL delivered. */
+const sentBytes = new Map();
 /** The bytes that a request delivers at a time. */
 const CHUNK = 200;
 let fileCount = 0;
@@ -40,6 +42,7 @@ function installRequests() {
             }
             const value = new Uint8Array(file.slice(sent, sent + CHUNK));
             sent += CHUNK;
+            sentBytes.set(url, sent);
             return { done: false, value };
           },
         }),
@@ -92,6 +95,8 @@ export function serve(file, { compressed = false, breaks = false } = {}) {
   return url;
 }
 
+export const bytesSent = (url) => sentBytes.get(url);
+
 /** Changes what the next request of a URL gets. */
 export function replaceFile(url, file) {
   files.set(url, file);
@@ -111,6 +116,7 @@ export function setupNiftiLoader() {
     metaData.removeProvider(provider);
     cache.purgeCache();
     files.clear();
+    sentBytes.clear();
     breaking.clear();
   };
 }

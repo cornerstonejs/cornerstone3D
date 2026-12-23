@@ -150,9 +150,8 @@ export async function fetchArrayBuffer({
       receivedData.length >= HEADER_CHECK_SIZE
     ) {
       niftiHeader = handleNiftiHeader(receivedData);
-      if (niftiHeader && niftiHeader.isValid) {
-        controller.abort(); // Abort the fetch request once the header is retrieved
-      }
+      // The header is all that is needed, also when it cannot be used.
+      controller.abort();
 
       // create imageIds and cache metadata
       onHeader?.(niftiHeader);
@@ -194,6 +193,7 @@ async function readStream(
 
 function handleNiftiHeader(data): {
   dimensions: number[];
+  numDimensionGroups: number;
   direction: mat3;
   isValid: boolean;
   message: string;
@@ -224,6 +224,7 @@ function handleNiftiHeader(data): {
 
     return {
       dimensions,
+      numDimensionGroups: header.dims[4],
       direction,
       isValid: true,
       message: `Valid Nifti-${version} header detected`,
@@ -270,6 +271,7 @@ async function fetchAndAllocateNiftiVolume(url) {
     }).catch(reject);
   }).finally(() => urlsMap.delete(niftiURL))) as {
     dimensions: number[];
+    numDimensionGroups: number;
     direction: mat3;
     isValid: boolean;
     message: string;
@@ -283,6 +285,7 @@ async function fetchAndAllocateNiftiVolume(url) {
 
   const {
     dimensions,
+    numDimensionGroups,
     direction,
     isValid,
     message,
@@ -297,11 +300,12 @@ async function fetchAndAllocateNiftiVolume(url) {
     throw new Error(`${message} (${niftiURL})`);
   }
 
-  const numImages = dimensions[2];
+  const numSlices = dimensions[2];
+  const numImages = numSlices * numDimensionGroups;
   const imageIds = [];
   for (let i = 0; i < numImages; i++) {
     const imageId = `nifti:${niftiURL}?frame=${i}`;
-    const imageIdIndex = i;
+    const sliceIndex = i % numSlices;
     imageIds.push(imageId);
 
     const imageOrientationPatient = [
@@ -317,7 +321,7 @@ async function fetchAndAllocateNiftiVolume(url) {
     // The slices lie one after the other along the third axis of the file.
     const imagePositionPatient = origin.map((value, axis) =>
       parseFloat(
-        (value + imageIdIndex * direction[6 + axis] * spacing[2]).toFixed(
+        (value + sliceIndex * direction[6 + axis] * spacing[2]).toFixed(
           precision
         )
       )
@@ -332,7 +336,7 @@ async function fetchAndAllocateNiftiVolume(url) {
       columnCosines: direction.slice(3, 6),
       imagePositionPatient,
       sliceThickness: spacing[2],
-      sliceLocation: origin[2] + i * spacing[2],
+      sliceLocation: origin[2] + sliceIndex * spacing[2],
       pixelSpacing: [spacing[1], spacing[0]],
       rowPixelSpacing: spacing[1],
       columnPixelSpacing: spacing[0],
@@ -380,6 +384,16 @@ async function fetchAndAllocateNiftiVolume(url) {
       metadata: generalSeriesMetadata,
     });
 
+    if (numDimensionGroups > 1) {
+      // The volumes of a file differ in time, or in another way that the header
+      // does not name. This number tells them apart for `splitImageIdsBy4DTags`,
+      // by which a dynamic volume makes its dimension groups.
+      utilities.genericMetadataProvider.add(imageId, {
+        type: 'TemporalPositionIdentifier',
+        metadata: Math.floor(i / numSlices) + 1,
+      });
+    }
+
     utilities.genericMetadataProvider.add(imageId, {
       type: 'niftiVersion',
       metadata: {
@@ -399,6 +413,21 @@ async function fetchAndAllocateNiftiVolume(url) {
   return imageIds;
 }
 
+/**
+ * Reads the header of a NIfTI file, and stores the metadata of its images.
+ *
+ * A file of four dimensions gives the images of all its volumes, in the order of
+ * the file: every slice of the first volume, then every slice of the second one.
+ * They are the images of a 4D series. The dynamic volume loader
+ * (`cornerstoneStreamingDynamicImageVolume:`) makes a dimension group of each
+ * volume, and `utilities.splitImageIdsBy4DTags` gives the images of each.
+ *
+ * @param options.url - the URL of the .nii or .nii.gz file
+ * @returns the image ids
+ * @throws when the request fails, and when the file cannot be shown: it is no
+ * NIfTI file, its voxels have an unsupported type, or it has more than four
+ * dimensions
+ */
 async function createNiftiImageIdsAndCacheMetadata({ url }) {
   const imageIds = await fetchAndAllocateNiftiVolume(url);
   return imageIds;

@@ -13,6 +13,7 @@ import {
   annotation,
   Enums,
   LivewireContourTool,
+  utilities as toolsUtilities,
   WindowLevelTool,
 } from '@cornerstonejs/tools';
 import {
@@ -28,6 +29,7 @@ import {
   setupTools,
   type ToolsContext,
 } from './harness';
+import { addPart10File, initPart10, PART10_SIZE } from './harness/part10Series';
 
 // Real files, panes and mouse events on volumes whose voxels are fractions or
 // colours.
@@ -64,12 +66,26 @@ async function showWholeVolume(viewport: PlanarViewport) {
   await renderAndWait(ctx.element, viewport);
 }
 
-function greyAt(viewport: PlanarViewport, world: Types.Point3) {
+function colourAt(viewport: PlanarViewport, world: Types.Point3) {
   const canvas = viewport.getCanvas();
   const [x, y] = viewport
     .worldToCanvas(world)
     .map((value) => Math.round((value * canvas.width) / PANE));
-  return canvas.getContext('2d').getImageData(x, y, 1, 1).data[0];
+  return Array.from(
+    canvas.getContext('2d').getImageData(x, y, 1, 1).data
+  ).slice(0, 3);
+}
+
+const greyAt = (viewport: PlanarViewport, world: Types.Point3) =>
+  colourAt(viewport, world)[0];
+
+/** Registers the loader and gives the image ids of a file at a URL of its own. */
+async function addNifti(file: Parameters<typeof niftiFile>[0]) {
+  imageLoader.registerImageLoader('nifti', cornerstoneNiftiImageLoader);
+  const url = URL.createObjectURL(new Blob([niftiFile(file)]));
+  undo.push(() => URL.revokeObjectURL(url));
+
+  return createNiftiImageIdsAndCacheMetadata({ url });
 }
 
 const DEPTH = 16;
@@ -106,18 +122,11 @@ test.each(
   async ({ name, backend, textureMode }) => {
     const { file, raw, voiRange, grey } = MAPS[name];
     const viewport = await open();
-    imageLoader.registerImageLoader('nifti', cornerstoneNiftiImageLoader);
-    const url = URL.createObjectURL(
-      new Blob([
-        niftiFile({
-          ...file,
-          dims: [32, 32, DEPTH],
-          raw: (i: number) => raw(Math.floor(i / 1024)),
-        }),
-      ])
-    );
-    undo.push(() => URL.revokeObjectURL(url));
-    const imageIds = await createNiftiImageIdsAndCacheMetadata({ url });
+    const imageIds = await addNifti({
+      ...file,
+      dims: [32, 32, DEPTH],
+      raw: (i: number) => raw(Math.floor(i / 1024)),
+    });
     displaySetRegistry.add('map', { imageIds });
     await viewport.setDisplaySets({
       displaySetId: 'map',
@@ -135,6 +144,281 @@ test.each(
       expect(Math.abs(shown - grey(k)), `slice ${k}: ${shown}`).toBeLessThan(
         0.05
       );
+    }
+  }
+);
+
+const PHASES = 3;
+/** The grey of a voxel of slice k in the volume t of a 4D file. */
+const phaseGrey = (k: number, t: number) => 70 * t + 4 * k + 10;
+const RENDER_PATHS = [
+  { renderBackend: Core.RenderBackends.GPU, textureMode: '3d' as const },
+  { renderBackend: Core.RenderBackends.GPU, textureMode: '2d' as const },
+  { renderBackend: Core.RenderBackends.CPU },
+];
+
+const addPhases = () =>
+  addNifti({
+    type: 'INT16',
+    dims: [32, 32, DEPTH, PHASES],
+    raw: (i: number) => {
+      const frame = Math.floor(i / 1024);
+      return phaseGrey(frame % DEPTH, Math.floor(frame / DEPTH));
+    },
+  });
+
+test.each(
+  RENDER_PATHS.flatMap((path) =>
+    [SAGITTAL, AXIAL].map((orientation) => ({ ...path, orientation }))
+  )
+)(
+  'a pane shows each volume of a 4D file ($renderBackend, $textureMode, $orientation)',
+  async ({ orientation, ...path }) => {
+    const viewport = await open();
+    const imageIds = await addPhases();
+    displaySetRegistry.add('phases', {
+      imageIds,
+      volumeId: 'cornerstoneStreamingDynamicImageVolume:phases',
+    });
+    await viewport.setDisplaySets({
+      displaySetId: 'phases',
+      options: { ...path, orientation },
+    });
+    viewport.setDisplaySetAppearance('phases', {
+      voiRange: { lower: 0, upper: 255 },
+    });
+    await showWholeVolume(viewport);
+    const volume = cache.getVolumes()[0] as Types.IDynamicImageVolume;
+    const [, , shownK] = viewport.getViewReference().cameraFocalPoint;
+    const slices = orientation === SAGITTAL ? [1, 8, 14] : [Math.round(shownK)];
+    const expectGreys = (t: number) =>
+      expect
+        .poll(() =>
+          slices.map((k) =>
+            Math.abs(greyAt(viewport, [-16, -16, k]) - phaseGrey(k, t)) < 3
+              ? 'right'
+              : greyAt(viewport, [-16, -16, k])
+          )
+        )
+        .toEqual(slices.map(() => 'right'));
+
+    expect(imageIds).toHaveLength(DEPTH * PHASES);
+    expect(volume.dimensions).toEqual([32, 32, DEPTH]);
+    expect(volume.numDimensionGroups).toBe(PHASES);
+    await expectGreys(0);
+
+    // The pane takes a volume of its own, and then follows the shared one.
+    viewport.setViewState({ dimensionGroupNumber: 3 });
+    await expectGreys(2);
+    viewport.setViewState({ dimensionGroupNumber: undefined });
+    volume.dimensionGroupNumber = 2;
+    await expectGreys(1);
+
+    // A time curve of a voxel.
+    expect(
+      toolsUtilities.dynamicVolume.getDataInTime(volume, {
+        worldCoordinate: [-16, -16, 5],
+      })
+    ).toEqual([0, 1, 2].map((t) => phaseGrey(5, t)));
+  }
+);
+
+test('a stack goes through the volumes of a 4D file one after the other', async () => {
+  const viewport = await open();
+  const imageIds = await addPhases();
+  displaySetRegistry.add('phases', { imageIds });
+  await viewport.setDisplaySets({ displaySetId: 'phases' });
+  viewport.setDisplaySetAppearance('phases', {
+    voiRange: { lower: 0, upper: 255 },
+  });
+
+  for (const [k, t] of [
+    [3, 0],
+    [3, 2],
+    [15, 1],
+  ]) {
+    await viewport.setImageIdIndex(t * DEPTH + k);
+    await expect
+      .poll(() => Math.abs(greyAt(viewport, [-16, -16, k]) - phaseGrey(k, t)))
+      .toBeLessThan(3);
+    expect(viewport.getViewReference().dimensionGroupNumber).toBe(t + 1);
+  }
+});
+
+const COLOURS = [
+  [200, 40, 40],
+  [40, 200, 40],
+  [40, 40, 200],
+  [200, 200, 40],
+  [40, 200, 200],
+  [200, 40, 200],
+];
+const COLOUR_SLICES = 6;
+/** Which colour a pixel has: another one in each slice, and in each half. */
+const colourNumber = (y: number, k: number) =>
+  (k + (y < PART10_SIZE / 2 ? 0 : 2)) % COLOURS.length;
+/** The equations of PS3.3 C.7.6.3.1.2. */
+const toYbr = ([r, g, b]: number[]) =>
+  [
+    0.299 * r + 0.587 * g + 0.114 * b,
+    -0.1687 * r - 0.3313 * g + 0.5 * b + 128,
+    0.5 * r - 0.4187 * g - 0.0813 * b + 128,
+  ].map(Math.round);
+
+/** The samples of a slice, from those of its pixels, as the file stores them. */
+function samplesOf(k: number, sample: (colour: number) => number[]) {
+  return Array.from({ length: PART10_SIZE ** 2 }, (_, i) =>
+    sample(colourNumber(Math.floor(i / PART10_SIZE), k))
+  );
+}
+
+const bytes = (values: number[]) => Uint8Array.from(values).buffer;
+const palette = (entries: number, first: number, bits: number) => {
+  const channel = (c: number) => {
+    const values = Array.from(
+      { length: entries },
+      (_, i) => COLOURS[i % COLOURS.length][c] * (bits === 16 ? 257 : 1)
+    );
+    return [
+      bits === 16 ? Uint16Array.from(values).buffer : bytes(values),
+    ] as unknown;
+  };
+  const descriptor = [entries, first, bits];
+
+  return {
+    PhotometricInterpretation: 'PALETTE COLOR',
+    RedPaletteColorLookupTableDescriptor: descriptor,
+    GreenPaletteColorLookupTableDescriptor: descriptor,
+    BluePaletteColorLookupTableDescriptor: descriptor,
+    RedPaletteColorLookupTableData: channel(0),
+    GreenPaletteColorLookupTableData: channel(1),
+    BluePaletteColorLookupTableData: channel(2),
+    _vrMap: {
+      RedPaletteColorLookupTableDescriptor: 'US',
+      GreenPaletteColorLookupTableDescriptor: 'US',
+      BluePaletteColorLookupTableDescriptor: 'US',
+      RedPaletteColorLookupTableData: 'OW',
+      GreenPaletteColorLookupTableData: 'OW',
+      BluePaletteColorLookupTableData: 'OW',
+    },
+  };
+};
+const BYTE = { BitsAllocated: 8, BitsStored: 8, HighBit: 7 };
+const THREE = { ...BYTE, SamplesPerPixel: 3, PlanarConfiguration: 0 };
+
+/** The attributes of slice k in each way that a file can store colours. */
+const COLOUR_FILES: Record<string, (k: number) => Record<string, unknown>> = {
+  RGB: (k) => ({
+    ...THREE,
+    PhotometricInterpretation: 'RGB',
+    PixelData: bytes(samplesOf(k, (n) => COLOURS[n]).flat()),
+  }),
+  YBR_FULL: (k) => ({
+    ...THREE,
+    PhotometricInterpretation: 'YBR_FULL',
+    PixelData: bytes(samplesOf(k, (n) => toYbr(COLOURS[n])).flat()),
+  }),
+  'YBR_FULL, plane by plane': (k) => ({
+    ...THREE,
+    PlanarConfiguration: 1,
+    PhotometricInterpretation: 'YBR_FULL',
+    PixelData: bytes(
+      [0, 1, 2].flatMap((c) =>
+        samplesOf(k, (n) => [toYbr(COLOURS[n])[c]]).flat()
+      )
+    ),
+  }),
+  YBR_FULL_422: (k) => ({
+    ...THREE,
+    PhotometricInterpretation: 'YBR_FULL_422',
+    // Two pixels of a row: Y1, Y2, CB, CR.
+    PixelData: bytes(
+      samplesOf(k, (n) => toYbr(COLOURS[n]))
+        .filter((_, i) => i % 2 === 0)
+        .flatMap(([y, cb, cr]) => [y, y, cb, cr])
+    ),
+  }),
+  'a palette with indices in bytes': (k) => ({
+    ...BYTE,
+    ...palette(256, 0, 8),
+    PixelData: bytes(samplesOf(k, (n) => [n]).flat()),
+  }),
+  'a palette with indices in 16 bits': (k) => ({
+    ...palette(6, 1000, 16),
+    PixelData: Uint16Array.from(samplesOf(k, (n) => [1000 + n]).flat()).buffer,
+  }),
+};
+
+test.each(
+  Object.keys(COLOUR_FILES).flatMap((name) =>
+    RENDER_PATHS.map((path) => ({ name, ...path }))
+  )
+)(
+  'panes show the colours of a DICOM volume: $name ($renderBackend, $textureMode)',
+  async ({ name, ...path }) => {
+    const viewport = await open();
+    undo.push(initPart10());
+    const imageIds = Array.from({ length: COLOUR_SLICES }, (_, k) =>
+      addPart10File(
+        {
+          ImageOrientationPatient: [1, 0, 0, 0, 1, 0],
+          ImagePositionPatient: [0, 0, 4 * k],
+          InstanceNumber: k + 1,
+          WindowCenter: undefined,
+          WindowWidth: undefined,
+          ...COLOUR_FILES[name](k),
+        },
+        [0]
+      )
+    );
+    const isNear = (shown: ArrayLike<number>, wanted: number[]) =>
+      wanted.every((value, c) => Math.abs(shown[c] - value) < 6);
+    displaySetRegistry.add('colours', { imageIds });
+    // The headers come with the files. No image is in the cache yet, so the
+    // volume counts its components by the header.
+    await Promise.all(imageIds.map((id) => imageLoader.loadImage(id)));
+    expect(cache.getImage(imageIds[0])).toBeUndefined();
+
+    for (const orientation of [SAGITTAL, AXIAL]) {
+      await viewport.setDisplaySets({
+        displaySetId: 'colours',
+        options: { ...path, orientation },
+      });
+      viewport.setDisplaySetAppearance('colours', {
+        voiRange: { lower: 0, upper: 255 },
+      });
+      await showWholeVolume(viewport);
+
+      const shownK = viewport.getViewReference().cameraFocalPoint[2] / 4;
+      const slices =
+        orientation === SAGITTAL ? [1, 2, 3, 4] : [Math.round(shownK)];
+
+      for (const k of slices) {
+        for (const y of [8, 24]) {
+          const shown = colourAt(viewport, [16, y, 4 * k]);
+          const wanted = COLOURS[colourNumber(y, k)];
+
+          expect(
+            isNear(shown, wanted),
+            `${orientation} ${y} ${k}: ${shown} for ${wanted}`
+          ).toBe(true);
+        }
+      }
+    }
+
+    // The voxels, as statistics and exports read them.
+    const [volume] = cache.getVolumes();
+    const all = volume.voxelManager.getCompleteScalarDataArray();
+    expect(volume.voxelManager.numberOfComponents).toBe(3);
+    expect(all).toHaveLength(PART10_SIZE ** 2 * COLOUR_SLICES * 3);
+    for (let k = 0; k < COLOUR_SLICES; k++) {
+      const voxel = (k * PART10_SIZE + 20) * PART10_SIZE + 5;
+      expect(
+        isNear(
+          (all as Uint8Array).slice(voxel * 3, voxel * 3 + 3),
+          COLOURS[colourNumber(20, k)]
+        )
+      ).toBe(true);
     }
   }
 );
