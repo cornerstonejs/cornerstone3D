@@ -33,6 +33,7 @@ import {
   registerHeldImageStack,
   type HeldImageStack,
 } from './harness';
+import { wait } from './harness/wait';
 
 // Every pane shows what the mask images hold: a stack, a reformatted plane and
 // a slab, when a slice has several mask images, when the mask was asked for
@@ -87,8 +88,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   expect(errors).toEqual([]);
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function createPane(viewportId: string) {
   engine ??= new RenderingEngine('engine');

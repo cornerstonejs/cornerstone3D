@@ -10,6 +10,7 @@ import {
   type PlanarViewport,
 } from '@cornerstonejs/core';
 import { greyAt, registerHeldImageStack, type HeldImageStack } from './harness';
+import { wait } from './harness/wait';
 
 // The element of a pane outlives its viewport. A planar viewport hides the
 // canvas that it does not draw on and lays its layers over each other, and
@@ -21,8 +22,6 @@ const ECG = 'ecg:record';
 let stack: HeldImageStack;
 let engine: RenderingEngine;
 let element: HTMLDivElement;
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function ecgProvider(type: string, imageId: string) {
   if (type !== 'ecgModule' || imageId !== ECG) {

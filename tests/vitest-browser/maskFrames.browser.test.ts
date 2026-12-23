@@ -20,6 +20,7 @@ import {
 } from '@cornerstonejs/tools';
 import { createStudy } from '../../packages/tools/examples/viewportDisplay/createStudy';
 import { registerHeldImageStack, type HeldImageStack } from './harness';
+import { wait } from './harness/wait';
 
 // Every draw of a pane shows the mask of its own picture. The grey of a point
 // names the plane of the picture and the red beside it the plane of the mask,
@@ -59,7 +60,6 @@ afterEach(() => {
   destroy();
 });
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 const frames = async (count: number) => {
   for (let i = 0; i < count; i++) await frame();

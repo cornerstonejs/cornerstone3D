@@ -37,6 +37,7 @@ import {
   registerHeldImageStack,
   type HeldImageStack,
 } from './harness/heldImageStack';
+import { wait } from './harness/wait';
 
 // What a rendering engine, its panes and the browser hold when an application
 // closes a study, makes an engine again, changes the backend or leaves a pane.
@@ -49,7 +50,6 @@ const GREY = 180;
 const rendering = () => getConfiguration().rendering;
 const THROTTLE_MS = 5000;
 const maxNumRequests = { ...imageLoadPoolManager.maxNumRequests };
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let stack: HeldImageStack;
 let elements: HTMLDivElement[] = [];

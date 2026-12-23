@@ -28,6 +28,7 @@ import {
   registerHeldImageStack,
   type HeldImageStack,
 } from './harness';
+import { wait } from './harness/wait';
 
 // The label of a segment stands in the pane of the pointer only, and only
 // while that segment is under the pointer.
@@ -70,7 +71,6 @@ afterEach(() => {
   destroy();
 });
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Lets the pointer rest, and the pane draw its annotations. */
 const rest = () => wait(HOVER_TIMEOUT + 80);
 

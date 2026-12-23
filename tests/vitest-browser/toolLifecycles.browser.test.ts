@@ -37,6 +37,7 @@ import {
 } from '@cornerstonejs/tools';
 import { registerHeldImageStack, type HeldImageStack } from './harness';
 import { mouseClick, mouseDrag, mouseMove } from './harness/tools';
+import { wait } from './harness/wait';
 
 const { OrientationAxis, ViewportType } = Enums;
 const { state } = annotation;
@@ -73,7 +74,6 @@ afterEach(() => {
   destroy();
 });
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Long enough for a few frames, and for a click that could become a double click. */
 const settle = () => wait(150);
 const afterClick = () => wait(550);

@@ -29,6 +29,7 @@ import {
   type HeldImageStack,
   type HeldStackOptions,
 } from './harness';
+import { wait } from './harness/wait';
 
 // What a stack shows while the image of a scroll is on its way: the image
 // before, which answers to the user at once, and which every query of the
@@ -61,8 +62,6 @@ beforeEach(() => {
   coreInit();
   init();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function addStack(options?: HeldStackOptions) {
   const stack = registerHeldImageStack(options);
@@ -208,7 +207,9 @@ describe.each(['gpu', 'cpu'] as const)('A stack on the %s', (renderBackend) => {
 
     stack.release(1);
     await shown;
-    await wait(50);
+    // Not longer: a CPU pane draws once more 0.1 s after its view rests.
+    await expect.poll(() => count.draws, { interval: 5 }).toBe(1);
+    await new Promise(requestAnimationFrame);
 
     expect(count.draws).toBe(1);
     expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);

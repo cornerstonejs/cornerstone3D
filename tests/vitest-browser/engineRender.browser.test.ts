@@ -21,6 +21,7 @@ import {
   registerHeldImageStack,
   type HeldImageStack,
 } from './harness/heldImageStack';
+import { wait } from './harness/wait';
 
 // What a render, a resize and a teardown of the rendering engine do to panes
 // that draw on the GPU, on the CPU, and to both side by side.
@@ -29,7 +30,6 @@ const { Events, OrientationAxis, RenderBackends, RenderingEngineModeEnum } =
   Enums;
 const { CPU, GPU } = RenderBackends;
 const SIZE = 200;
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Longer than the 0.1 s after which a CPU pane draws a sharper slice. */
 const rest = () => wait(400);
 const frame = () =>
@@ -237,7 +237,8 @@ describe.each([
     engine.resize(true, true);
     // The new size cleared the canvas, so the pane draws before the browser paints.
     expect(pane.draws()).toBe(1);
-    await frame();
+    // The next frame is the one that a second draw would come in. The draw of
+    // a view at rest can follow soon after it.
     await frame();
     expect(pane.draws()).toBe(0);
 

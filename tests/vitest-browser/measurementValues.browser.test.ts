@@ -53,6 +53,7 @@ import {
 } from './harness';
 import { addPart10File, initPart10, PART10_SIZE } from './harness/part10Series';
 import { registerWadoRsSeries } from './harness/wadoRsSeries';
+import { wait } from './harness/wait';
 
 // What a measurement says on screen and in its stored results: the unit that the
 // file or the user gives it, the values of the display set and of the stage of
@@ -97,8 +98,6 @@ afterEach(async () => {
   elements = [];
   destroy();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Long enough for a few frames, and for statistics that are throttled. */
 const settle = () => wait(250);

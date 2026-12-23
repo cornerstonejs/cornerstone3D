@@ -20,6 +20,7 @@ import {
 import { CanvasFrameRenderPath } from '../../packages/core/src/RenderingEngine/Viewports/Planar/CanvasFrameRenderPath';
 import { VtkFrameRenderPath } from '../../packages/core/src/RenderingEngine/Viewports/Planar/VtkFrameRenderPath';
 import { registerHeldImageStack, type HeldImageStack } from './harness';
+import { wait } from './harness/wait';
 
 // A pane shows nothing of a display set that is gone: not after the last one is
 // removed, not while the next one has no image yet, and not for the frame in
@@ -62,8 +63,6 @@ afterEach(() => {
   element?.remove();
   destroy();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function openPane() {
   engine = new RenderingEngine('engine');

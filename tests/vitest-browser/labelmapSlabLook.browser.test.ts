@@ -17,6 +17,7 @@ import {
   segmentation,
 } from '@cornerstonejs/tools';
 import { registerHeldImageStack, type HeldImageStack } from './harness';
+import { wait } from './harness/wait';
 
 // A slab shows the labels that lie in its depth, and draws each of them as the
 // slice does: on the same rows and columns, as strong, and whatever its number.
@@ -51,8 +52,6 @@ function closePanes() {
   elements.forEach((element) => element.remove());
   elements = [];
 }
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A coronal pane of a volume, so the slabs project along the rows. */
 async function openPane(

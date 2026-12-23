@@ -34,6 +34,7 @@ import {
   type HeldImageStack,
   type HeldStackOptions,
 } from './harness';
+import { wait } from './harness/wait';
 
 // Panes that are linked by a synchronizer or by a reference tool follow the
 // picture of a pane: the image of a mount when it is in place, the image of a
@@ -68,8 +69,6 @@ afterEach(() => {
   elements = [];
   destroy();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Long enough for a few frames and for images that wait for nothing. */
 const settle = () => wait(120);

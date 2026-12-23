@@ -23,13 +23,13 @@ import {
   type HarnessRenderMode,
   type ToolsContext,
 } from './harness';
+import { wait } from './harness/wait';
 
 // Set VITE_PREVIEW_BENCH=1 for the time of a drag on 512 x 512 x 60. It reports
 // timings and has no limits that depend on the machine.
 const large = import.meta.env.VITE_PREVIEW_BENCH === '1';
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const next = () => new Promise(requestAnimationFrame);
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Point = [number, number];
 let ctx: ToolsContext;
 afterEach(() => {

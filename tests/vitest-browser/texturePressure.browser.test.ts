@@ -25,6 +25,7 @@ import { PlanarRenderPathDecisionService } from '../../packages/core/src/Renderi
 import { createStudy } from '../../packages/tools/examples/viewportDisplay/createStudy';
 import { registerHeldImageStack, type HeldImageStack } from './harness';
 import { registerWadoRsSeries, SLICE_SPACING } from './harness/wadoRsSeries';
+import { wait } from './harness/wait';
 
 // An application can limit the texture memory. A pane whose 3D texture has no
 // room then shows the same view another way, or nothing and says so. It never
@@ -67,8 +68,6 @@ afterEach(async () => {
   elements = [];
   destroy();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function openElement(viewportId: string, type: Enums.ViewportType) {
   const element = document.createElement('div');

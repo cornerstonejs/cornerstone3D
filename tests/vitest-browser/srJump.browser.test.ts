@@ -27,6 +27,7 @@ import {
   registerHeldImageStack,
   type HeldImageStack,
 } from './harness';
+import { wait } from './harness/wait';
 
 // A jump to a measurement of a DICOM SR, and an undo that goes back to one.
 // The SR names the plane of the measurement and no up direction: the pane
@@ -40,8 +41,6 @@ const LIGHT = 250;
 let stack: HeldImageStack;
 let engine: RenderingEngine;
 let element: HTMLDivElement;
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 beforeEach(() => {
   coreInit();

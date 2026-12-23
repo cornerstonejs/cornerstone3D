@@ -24,6 +24,7 @@ import {
   loadMicroscopyViewer,
   registerSlide,
 } from './harness/slide';
+import { wait } from './harness/wait';
 
 // Slides in the real microscopy viewer: what the screen shows over them, their
 // window, and a view that is saved and set again.
@@ -36,8 +37,6 @@ const HEIGHT = 240;
 
 let engine: RenderingEngine;
 let elements: HTMLDivElement[];
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 beforeAll(loadMicroscopyViewer, 60000);
 

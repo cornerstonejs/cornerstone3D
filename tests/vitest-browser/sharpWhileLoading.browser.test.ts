@@ -17,6 +17,7 @@ import {
   registerHeldImageStack,
   type HeldImageStack,
 } from './harness/heldImageStack';
+import { wait } from './harness/wait';
 
 // The picture of a view that nobody moves, while the rest of its series arrives.
 // A linear slice is drawn once more, exactly, when the view rests: the frames that
@@ -79,7 +80,7 @@ function setThrottle(ms: number) {
   getConfiguration().rendering.planar.cpuVolume.volumeModifiedThrottleMs = ms;
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const range = (from: number, to: number) =>
   Array.from({ length: to - from }, (_, index) => from + index);
 
@@ -166,7 +167,7 @@ function differences(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
 async function stream(slices: number[], pause = 12) {
   for (const slice of slices) {
     stack.release(slice);
-    await wait(pause);
+    await sleep(pause);
   }
 }
 

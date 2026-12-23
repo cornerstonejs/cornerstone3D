@@ -21,6 +21,7 @@ import {
   type OrientedSeriesOptions,
   type ToolsContext,
 } from './harness';
+import { wait } from './harness/wait';
 
 // The livewire line, drawn and edited with the mouse: it lies on the edges
 // that the pane shows, in every plane, and on its handles after every edit.
@@ -47,7 +48,6 @@ afterEach(() => {
   ctx = undefined;
 });
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const frame = () => new Promise(requestAnimationFrame);
 const contourOf = () =>
   annotation.state.getAnnotations({

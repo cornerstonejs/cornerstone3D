@@ -37,6 +37,7 @@ import {
   type HeldImageStack,
   type HeldStackOptions,
 } from './harness';
+import { wait } from './harness/wait';
 
 // What a pane looks like when it opens, when its look is changed and reset, when
 // it scrolls to another kind of image and when a 3D view turns, in pixels.
@@ -97,8 +98,6 @@ afterEach(() => {
   destroy();
   vi.restoreAllMocks();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function addStack(options: HeldStackOptions = {}) {
   const name = options.name ?? 'ct';

@@ -17,6 +17,7 @@ import {
   registerHeldImageStack,
   type HeldImageStack,
 } from './harness/heldImageStack';
+import { wait } from './harness/wait';
 
 // An application replaces a series under one volume id: it removes the volume,
 // makes the next one, shows it, and destroys the old object only then. The
@@ -30,7 +31,6 @@ const SIZE = 200;
 const OLD_GREY = 230;
 /** The grey of a slice of the new series. None is that of the old one. */
 const grey = (slice: number) => 40 + 6 * slice;
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let engine: RenderingEngine;
 let element: HTMLDivElement;

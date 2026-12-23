@@ -32,6 +32,7 @@ import {
   type HeldImageStack,
   type HeldStackOptions,
 } from './harness';
+import { wait } from './harness/wait';
 
 // A mask has its colours from the style of its segmentation. Whatever happens
 // to the pane or to the picture under it, the mask stays that colour, on its
@@ -67,8 +68,6 @@ afterEach(() => {
   elements = [];
   destroy();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function addStack(options: HeldStackOptions = {}) {
   const name = options.name ?? 'ct';

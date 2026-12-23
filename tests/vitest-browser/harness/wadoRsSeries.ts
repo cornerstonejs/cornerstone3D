@@ -1,8 +1,14 @@
-import { Enums, metaData, type Types } from '@cornerstonejs/core';
+import {
+  Enums,
+  getWebWorkerManager,
+  metaData,
+  type Types,
+} from '@cornerstonejs/core';
 import {
   init as initDicomImageLoader,
   wadors,
 } from '../../../packages/dicomImageLoader/src';
+import { wait } from './wait';
 
 // A series that the real WADO-RS loader fetches, parses and decodes. Each frame
 // request waits until the test answers it, so the order of the deliveries is
@@ -47,8 +53,11 @@ export const LOSSY_RENDITION = {
   imageQualityStatus: Enums.ImageQualityStatus.LOSSY,
 };
 
-/** Lets the answers go through the loader, its workers and the cache. */
-export const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
+/** Longer than a worker takes to start and to decode on a busy machine. */
+const DECODE_LIMIT_MS = 10000;
+
+/** Lets what follows an answer run: the cache, the panes, the next requests. */
+export const settle = () => wait(80);
 
 function multipart(value: number): Blob {
   const pixels = new Int16Array(ROWS * ROWS).fill(value);
@@ -102,6 +111,26 @@ export function registerWadoRsSeries({
   const urls: string[] = [];
   let atOnce = false;
 
+  // The answers on their way: requests that did not end, and frames in a
+  // worker. The first decode waits until its worker has started.
+  let underway = 0;
+  const workers = getWebWorkerManager();
+  const executeTask = workers.executeTask;
+
+  workers.executeTask = (...args: Parameters<typeof executeTask>) => {
+    underway++;
+
+    return executeTask.apply(workers, args).finally(() => underway--);
+  };
+
+  async function settleAnswers() {
+    const limit = performance.now() + DECODE_LIMIT_MS;
+
+    do {
+      await settle();
+    } while (underway > 0 && performance.now() < limit);
+  }
+
   function requestOf(url: string): FrameRequest {
     const instance = Number(url.split('/instances/')[1].split('/')[0]);
 
@@ -127,6 +156,8 @@ export function registerWadoRsSeries({
     }
     xhr.open('get', url, true);
     xhr.responseType = 'arraybuffer';
+    underway++;
+    xhr.addEventListener('loadend', () => underway--, { once: true });
   }
 
   const requests = new WeakMap<XMLHttpRequest, FrameRequest>();
@@ -224,7 +255,7 @@ export function registerWadoRsSeries({
         resolve(status);
       }
     }
-    await settle();
+    await settleAnswers();
   }
 
   return {
@@ -245,6 +276,7 @@ export function registerWadoRsSeries({
       // The loader still decodes the last answers.
       atOnce = true;
       await answer();
+      workers.executeTask = executeTask;
       metaData.removeProvider(provider);
       urls.forEach((url) => URL.revokeObjectURL(url));
     },
