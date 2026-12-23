@@ -879,13 +879,9 @@ it('keeps display color, flash and stored export color separate through Undo', (
   const stored = () => segmentation.state.getSegmentation('organs').segments[1];
   expect(stored().color).toEqual([0, 0, 255, 255]);
   expect(stored()).not.toHaveProperty('display');
-  expect(
-    segmentation.updateSegment(
-      liver,
-      { color: [8, 9, 10, 255] },
-      { recordHistory: true }
-    )
-  ).toBe(true);
+  expect(segmentation.updateSegment(liver, { color: [8, 9, 10, 255] })).toBe(
+    true
+  );
   expect(local.getColor()).toEqual([255, 165, 0, 255]);
   segment.display.resetStyle();
   expect(local.getColor()).toEqual([8, 9, 10, 255]);

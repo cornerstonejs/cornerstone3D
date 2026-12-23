@@ -13,7 +13,10 @@ import { isDrawing } from '../../display/drawing';
 import { shownOnReplay } from './annotationEdit';
 import { DerivedContours } from './derivedContours';
 import { stageAnnotations } from './stageAnnotations';
-import { performEdit } from '../editHistory';
+import { performEdit, type Presence } from '../editHistory';
+import { segmentRow } from '../segmentation/segmentRow';
+import { triggerSegmentationModified } from '../segmentation/triggerSegmentationEvents';
+import type { Cause } from './eventCause';
 import { finishInterpolation } from '../../utilities/contours/interpolation/interpolationQueue';
 import { check } from '../../display/evaluation';
 import { rejectChange, retireActions } from '../records';
@@ -23,10 +26,11 @@ import {
 } from '../../utilities/contours/region';
 import { outsideBatch } from '../batch';
 import type { Types } from '@cornerstonejs/core';
-import { annotationPresence, presencePart } from './annotationPresence';
+import { presencePart, type PresencePart } from './annotationPresence';
 import { removeRecords } from './removeRecords';
 import { utilities as csUtils } from '@cornerstonejs/core';
 import type { Annotations, Annotation } from '../../types/AnnotationTypes';
+import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type {
   AnnotationQuery,
   AnnotationSnapshot,
@@ -39,7 +43,13 @@ import {
   registerAnnotation,
 } from '../annotationStore';
 import type { AnnotationOptions } from '../annotationStore';
-import { annotationEntry, assertId, collection, guard } from '../records';
+import {
+  annotationEntry,
+  assertId,
+  collection,
+  destinationEntry,
+  guard,
+} from '../records';
 
 /** Return stored annotations, independent of any pane, slice or visibility. */
 function getAnnotations(query: AnnotationQuery = {}): Annotations {
@@ -182,13 +192,80 @@ function insert(
 ): string[] {
   const staged = stageAnnotations(annotations, selector);
   if (!staged) return [];
-  staged.commit();
-  if (staged.recordHistory)
-    csUtils.HistoryMemo.DefaultHistoryMemo.push(
-      annotationPresence(annotations, true)
-    );
-  staged.announce(batch);
+  if (staged.recordHistory) recordInsertion(annotations, staged, batch);
+  else {
+    staged.commit();
+    staged.announce(batch);
+  }
   return staged.ids;
+}
+
+/** Undo also takes back the segments that came with the contours. */
+function recordInsertion(
+  records: Annotations,
+  staged: ReturnType<typeof stageAnnotations>,
+  batch: boolean
+) {
+  const rows = staged
+    .newSegments()
+    .map((target) => segmentRow(destinationEntry(target)));
+  const masks = new Map(
+    rows.map(({ item: { entry } }) => {
+      const mask = entry.parent.data() as Segmentation;
+      return [entry.parent, mask.activeSegmentIndex];
+    })
+  );
+  /** The first contour selects its segment when none is selected. */
+  function select(undo: boolean) {
+    for (const { absent, item } of rows) {
+      const { parent, target } = item.entry;
+      const mask = parent.data() as Segmentation;
+      if (!undo) mask.activeSegmentIndex ??= target.segmentIndex;
+      else if (absent && mask.activeSegmentIndex === target.segmentIndex)
+        mask.activeSegmentIndex = masks.get(parent);
+    }
+  }
+  const contours = records.filter((record) => record.data?.segmentation);
+  let added: PresencePart;
+  const insertion = {
+    check: (undo: boolean, presence?: Presence) => added.check(undo, presence),
+    replay(undo: boolean, first?: boolean) {
+      if (!undo) for (const row of rows) row.insert();
+      if (first) {
+        try {
+          staged.commit();
+        } catch (error) {
+          for (const row of rows) row.remove();
+          throw error;
+        }
+        const owners = rows.map(({ item }) => item.entry);
+        added = presencePart(records, true, ...owners);
+      } else added.replay(undo);
+      if (undo) for (const row of rows) row.remove();
+      select(undo);
+    },
+    announce(undo: boolean, first?: boolean, cause?: Cause) {
+      if (first) staged.announce(batch);
+      else added.announce(undo, first, cause);
+      for (const { target } of masks.keys())
+        triggerSegmentationModified(target.segmentationId);
+    },
+  };
+  performEdit({
+    id: staged.ids[0],
+    operationType: 'annotation',
+    items: rows.map(({ item }) => item),
+    affected: [],
+    owned: () => added.entries,
+    parts: [
+      // Without this contour its neighbours get no others between them.
+      contours.length
+        ? new DerivedContours(() => contours).joined(insertion, {
+            notify: true,
+          })
+        : insertion,
+    ],
+  });
 }
 
 function isMeasurement(a: Annotation) {

@@ -1,5 +1,5 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
-import { getEnabledElement, utilities } from '@cornerstonejs/core';
+import { getEnabledElement } from '@cornerstonejs/core';
 import type { Annotation, EventTypes } from '../../types';
 import type AnnotationTool from '../base/AnnotationTool';
 import { beginDrawing, endDrawing, isDrawing } from '../../display/drawing';
@@ -9,6 +9,7 @@ import {
   isCurrent,
 } from '../../stateManagement/records';
 import { canEditAnnotation } from '../../display/gesture';
+import { recordGesture } from '../../stateManagement/editHistory';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
 import { pendingAnnotationEdit } from '../../stateManagement/annotation/annotationEdit';
 import { triggerAnnotationCompleted } from '../../stateManagement/annotation/helpers/state';
@@ -56,11 +57,12 @@ export function promptForLabel(
       discard();
       return;
     }
-    const memo = pendingAnnotationEdit(entry, viewport, true);
+    // The drawing with its label is one step. It comes before any edit that a
+    // listener makes.
+    recordGesture(pendingAnnotationEdit(entry, viewport, true));
     setAnnotationLabel(record, element, label);
     if (!isCurrent(entry)) return;
     triggerAnnotationCompleted(record);
-    if (memo.commitMemo()) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
     triggerAnnotationRender(views);
   }
   try {

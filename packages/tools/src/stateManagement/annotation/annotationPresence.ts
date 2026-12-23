@@ -1,13 +1,11 @@
-import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
 import type { EditPart } from '../editHistory';
 import {
   annotationEntry,
   canReattach,
-  dependOn,
   isCurrent,
+  keepPlace,
   protectedBy,
-  rejectChange,
   type Entry,
 } from '../records';
 import { keepForUndo, restoreAnnotationEntry } from '../annotationStore';
@@ -25,11 +23,12 @@ export type PresencePart = Omit<EditPart, 'announce'> & {
 };
 
 /** Families that an edit adds or removes. A child never outlives its parent.
- * Register or remove every member before anybody hears of one. */
+ * Register or remove every member before anybody hears of one. `owners` are
+ * the segments that come and go in the same step. */
 export function presencePart(
   records: Annotation[],
   creating: boolean,
-  returningParent?: Entry
+  ...owners: Entry[]
 ): PresencePart {
   const items = new Set<Entry>();
   const selected = new Set<Entry>();
@@ -59,8 +58,9 @@ export function presencePart(
     ])
   );
   const parents = new Map([...items].map((item) => [item, item.parent]));
-  const returning = new Set(items);
-  if (returningParent) returning.add(returningParent);
+  const returning = new Set([...items, ...owners]);
+  // Undo of this edit frees the IDs again for older deletes.
+  if (creating) items.forEach(keepPlace);
   let tellRemoved: ReturnType<typeof detachRecords>;
   return {
     entries: items,
@@ -121,29 +121,4 @@ export function presencePart(
         setAnnotationSelected(item.target.annotationUID, true, true);
     },
   };
-}
-
-/** The same as an entry of the history, for the producers that have no other
- * part in their step. */
-export function annotationPresence(
-  records: Annotation[],
-  creating: boolean,
-  returningParent?: Entry
-): Types.Memo {
-  const part = presencePart(records, creating, returningParent);
-  return dependOn<Types.Memo>(
-    {
-      id: records[0].annotationUID,
-      operationType: 'annotation',
-      canRestore: part.check,
-      onBlocked: () =>
-        rejectChange(
-          'readOnly',
-          records[0] && { annotationUID: records[0].annotationUID }
-        ),
-      restoreMemo: (undo = true) => part.replay(undo),
-      onRestored: (undo) => part.announce(undo),
-    },
-    part.entries
-  );
 }

@@ -151,6 +151,14 @@ export function recordEdit(step: EditStep) {
   follow();
 }
 
+/** Put a finished gesture on the timeline. Its tool made the memo when the
+ * gesture began. Nothing is recorded when the gesture changed nothing. */
+export function recordGesture(memo?: Types.Memo) {
+  if (!memo?.commitMemo?.()) return;
+  history.push(memo);
+  follow();
+}
+
 /** Voxels that the library moved to another place, where nobody can see a
  * change. The move has happened already. */
 export type StorageChange = { entry?: Entry; part: EditPart };
@@ -184,9 +192,15 @@ export function recordStorage(change: StorageChange) {
   timelineOf(history).amend(storageMemo(change));
 }
 
-/** Apply an edit, record it and then tell everyone. An error leaves the data
+/**
+ * Apply an edit, record it and then tell everyone. An error leaves the data
  * and history as they were. `storage` was made for this edit. It returns before
- * the edit on Redo, and leaves after it on Undo. */
+ * the edit on Redo, and leaves after it on Undo.
+ *
+ * The memo of an application can call an edit, which then belongs to its step.
+ * Listeners hear of it when that replay is over. What they do is a step of its
+ * own, and history takes none during a replay.
+ */
 export function performEdit(
   step: EditStep,
   record = true,
@@ -205,5 +219,7 @@ export function performEdit(
     history.endGroupRecording();
   } else if (record) recordEdit(step);
   else for (const change of storage) recordStorage(change);
-  announce(step, false, true);
+  const tell = () => announce(step, false, true);
+  if (timelineOf(history).replaying()) history.afterGroup(tell, tell);
+  else tell();
 }

@@ -1,5 +1,5 @@
 import { utilities, type Types } from '@cornerstonejs/core';
-import type { Segment, Segmentation } from '../../../types';
+import type { Annotation, Segment, Segmentation } from '../../../types';
 import type { SegmentTarget, SegmentationTarget } from '../../../display/types';
 import {
   attach,
@@ -10,15 +10,20 @@ import {
   segmentationEntry,
 } from '../../records';
 import { syncSegments } from '../../segmentationStore';
+import { drawnRow } from '../drawnRows';
 import { insertSegment, takeSegment } from '../segmentRow';
 import { editable } from './contourEdits';
 
 /** Call after computing and checking the entire operation. The row and its
- * contents share a lifetime on undo, including when the index is reused. */
+ * contents share a lifetime on undo, including when the index is reused. A row
+ * that came with the `stroke` is a part of this edit too. */
 export function contourDestination(
   to: SegmentTarget | SegmentationTarget,
   viewport?: Types.IViewport,
-  properties: Partial<Pick<Segment, 'color' | 'label'>> = {}
+  {
+    stroke,
+    ...properties
+  }: Partial<Pick<Segment, 'color' | 'label'>> & { stroke?: Annotation } = {}
 ) {
   const { segmentationId } = to;
   const parent = segmentationEntry(segmentationId);
@@ -29,6 +34,7 @@ export function contourDestination(
     Math.max(0, ...Object.keys(mask().segments).map(Number)) + 1;
   const target = { segmentationId, segmentIndex };
   const existing = getEntry(target);
+  const created = !existing || (!!stroke && drawnRow(stroke) === existing);
   if (!editable(existing ? target : { segmentationId }, viewport)) return false;
   const record: Segment = existing
     ? (existing.data() as Segment)
@@ -46,18 +52,18 @@ export function contourDestination(
   }
   const entry = getEntry(target);
   // Undo of this edit frees the number again for an older delete.
-  if (!existing) keepPlace(entry);
+  if (created) keepPlace(entry);
   return {
     target,
     entry,
-    created: !existing,
+    created,
     restore() {
-      if (existing) return;
+      if (!created) return;
       insertSegment(mask(), record);
       attach(entry);
     },
     remove() {
-      if (existing) return;
+      if (!created) return;
       takeSegment(mask(), segmentIndex);
       detach(entry, true);
     },

@@ -1,5 +1,6 @@
-import { getEnabledElement, utilities, type Types } from '@cornerstonejs/core';
+import { getEnabledElement, type Types } from '@cornerstonejs/core';
 import type { Annotation, EventTypes } from '../../types';
+import { recordGesture } from '../editHistory';
 import { annotationEntry } from '../records';
 import { check } from '../../display/evaluation';
 import { trackInteraction } from '../../display/interactions';
@@ -95,7 +96,7 @@ export function startHoleGesture(
     cleanup();
     // Interpolation follows the hole, so the event is part of the gesture.
     if (shape.holes !== original) triggerAnnotationModified(record, element);
-    if (memo.commitMemo()) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
+    recordGesture(memo);
     triggerAnnotationRender(views);
   }
   state.isInteractingWithTool = true;

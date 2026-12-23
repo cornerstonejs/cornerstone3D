@@ -1,9 +1,4 @@
-import {
-  eventTarget,
-  triggerEvent,
-  utilities,
-  type Types,
-} from '@cornerstonejs/core';
+import { eventTarget, triggerEvent, type Types } from '@cornerstonejs/core';
 import { liveContour, type LiveContour } from './annotation/liveContour';
 import { getMeasurements, viewportOption } from './annotation/getMeasurements';
 import { finite, text } from './annotation/measurementValues';
@@ -24,6 +19,7 @@ import type { MeasurementResult } from '../types/MeasurementResultTypes';
 import type { Segment, Segmentation } from '../types/SegmentationStateTypes';
 import { Events } from '../enums';
 import { stage, publish, type Prepared } from './batch';
+import { performEdit, type EditPart } from './editHistory';
 import {
   accessChanged,
   assertId,
@@ -33,7 +29,6 @@ import {
   dependOn,
   displayChanged,
   getEntry,
-  guardMemo,
   isCurrent,
   protectedBy,
   segmentationEntry,
@@ -106,28 +101,46 @@ onDetach((entry) => {
   if (entry.target.annotationUID) lockedIds.delete(entry.target.annotationUID);
 });
 
-function applyLocks(
-  changes: readonly Change[],
-  undo = false,
-  memo?: Types.Memo
-) {
+/** The lock on this side of the step. */
+const lockAfter = ({ locked }: Change, undo: boolean) =>
+  undo ? !locked : locked;
+
+/** Set every lock before anybody hears of one. A lock that changed outside
+ * history since stays as it is. */
+function locksPart(changes: readonly Change[]): EditPart {
+  let open = changes;
+  const remaining = (undo: boolean) =>
+    changes.filter(
+      (change) => change.entry.locked === lockAfter(change, !undo)
+    );
+  return {
+    check: (undo) => remaining(undo).length > 0 || 'superseded',
+    replay(undo, first) {
+      if (!first) open = remaining(undo);
+      for (const change of open) {
+        const { entry } = change;
+        entry.locked = lockAfter(change, undo);
+        entry.revision++;
+        const { annotationUID } = entry.target;
+        if (!annotationUID) continue;
+        if (entry.locked) lockedIds.add(annotationUID);
+        else lockedIds.delete(annotationUID);
+      }
+    },
+    announce: () => publish(() => tellLocks(open)),
+  };
+}
+
+function tellLocks(changes: readonly Change[]) {
+  if (!changes.length) return;
   const added: string[] = [];
   const removed: string[] = [];
   const masks = new Set<string>();
-  for (const { entry, locked } of changes) {
-    entry.locked = undo ? !locked : locked;
-    entry.revision++;
+  for (const { entry } of changes) {
     const { annotationUID, segmentationId } = entry.target;
-    if (annotationUID) {
-      if (entry.locked) lockedIds.add(annotationUID);
-      else lockedIds.delete(annotationUID);
-      (entry.locked ? added : removed).push(annotationUID);
-    }
+    if (annotationUID) (entry.locked ? added : removed).push(annotationUID);
     if (segmentationId) masks.add(segmentationId);
   }
-  // One memo already describes every change. Opening a temporary history
-  // group here would absorb new edits made by a lock-event listener.
-  if (memo) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
   // A cancelled stroke must observe the entire new policy.
   accessChanged();
   if (added.length || removed.length) {
@@ -182,16 +195,12 @@ function prepareLocks(
     ok: true,
     commit() {
       if (!changes.length) return false;
-      const memo = guardMemo(
-        {
-          id: changes[0].entry.key,
-          operationType: 'lock',
-          restoreMemo: (undo = true) =>
-            publish(() => applyLocks(changes, undo)),
-        },
-        changes.map((item) => item.entry)
-      );
-      applyLocks(changes, false, memo);
+      performEdit({
+        id: changes[0].entry.key,
+        operationType: 'lock',
+        affected: changes.map((item) => item.entry),
+        parts: [locksPart(changes)],
+      });
       return true;
     },
   };

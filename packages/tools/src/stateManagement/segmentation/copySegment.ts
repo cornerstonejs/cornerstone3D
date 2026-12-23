@@ -97,7 +97,7 @@ function storeContours(
               row?.remove();
               throw error;
             }
-            copies = presencePart(records, true, row && entry);
+            copies = presencePart(records, true, ...(row ? [entry] : []));
           } else copies.replay(undo);
           if (undo) row?.remove();
         },

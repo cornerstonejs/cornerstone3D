@@ -505,28 +505,6 @@ export function replayStatus(
   return !affected.some((entry) => protectedBy(entry, 'readOnly'));
 }
 
-export function guardMemo<T extends Types.Memo>(
-  memo: T,
-  affected: readonly Entry[]
-): T {
-  if (!affected.length) return memo;
-  dependOn(memo, affected);
-  const original = memo.canRestore;
-  memo.canRestore = (undo, presence) => {
-    const access = replayStatus(affected, presence);
-    if (access === 'retired') return access;
-    const status = original?.(undo, presence) ?? true;
-    // A lock holds only a step that still has something to restore.
-    return status === true ? access : status;
-  };
-  memo.onBlocked = () =>
-    rejectChange(
-      'readOnly',
-      affected.find((entry) => protectedBy(entry, 'readOnly'))?.target
-    );
-  return memo;
-}
-
 export function setReadOnly(target: DisplayTarget, readOnly: boolean): boolean {
   if (typeof readOnly !== 'boolean')
     throw new Error('Expected a read-only value');

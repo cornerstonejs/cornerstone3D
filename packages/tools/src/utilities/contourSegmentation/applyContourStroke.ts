@@ -8,6 +8,7 @@ import {
   forgetInterpolation,
 } from '../contours/interpolation/interpolationQueue';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
+import { dropDrawnRow } from '../../stateManagement/segmentation/drawnRows';
 import { scopeContext, atContourSource } from '../../display/scope';
 import { check } from '../../display/evaluation';
 import { rejectChange } from '../../stateManagement/records';
@@ -58,6 +59,7 @@ export function addContourStroke(
   sourceAnnotation: ContourSegmentationAnnotation
 ): void {
   applyStroke(viewport, sourceAnnotation, BooleanOp.Union);
+  dropDrawnRow(sourceAnnotation);
 }
 
 /** Subtract the stroke from the segment (§3.1). Always subtractive, never adds area. */
@@ -66,6 +68,7 @@ export function removeContourStroke(
   sourceAnnotation: ContourSegmentationAnnotation
 ): void {
   applyStroke(viewport, sourceAnnotation, BooleanOp.Difference);
+  dropDrawnRow(sourceAnnotation);
 }
 
 function applyStroke(
@@ -155,7 +158,12 @@ function applyStroke(
     const annotation = changed[0];
     const contour = editingResult(viewport, annotation, added[0]);
     replaceContours(target, [], [], { viewport }, [{ annotation, contour }]);
-  } else replaceContours(target, changed, added, { viewport, drawn: true });
+  } else
+    replaceContours(target, changed, added, {
+      viewport,
+      drawn: true,
+      stroke: sourceAnnotation,
+    });
   updateViewportsForAnnotations(viewport, [sourceAnnotation, ...changed]);
 }
 

@@ -16,6 +16,7 @@ import {
   TOUCH_TAP_TOLERANCE_MS,
 } from '../../utilities/touch/constants';
 import { released } from '../../display/lifetime';
+import { recordGesture } from '../../stateManagement/editHistory';
 import { drawsVolume } from '../../internal/viewportDrawing';
 import {
   applyViewportFraming,
@@ -901,9 +902,7 @@ abstract class BaseTool {
    * pre mouse down callback.  See ZoomTool for an example of this usage.
    */
   public doneEditMemo() {
-    if (this.memo?.commitMemo?.()) {
-      DefaultHistoryMemo.push(this.memo);
-    }
+    recordGesture(this.memo);
     this.memo = null;
   }
 

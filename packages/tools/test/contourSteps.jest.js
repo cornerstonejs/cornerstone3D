@@ -191,7 +191,12 @@ describe('contour commands', () => {
       segmentation.state.getSegmentation(scene.key).segments[1].label;
     add(scene.target(1), scene.target(2), { ...scene.target(1), label: 'Sum' });
     expect(label()).toBe('Sum');
-    segmentation.updateSegment(scene.target(1), { label: 'Liver' });
+    segmentation.updateSegmentations([
+      {
+        segmentationId: scene.key,
+        payload: { segments: { 1: { label: 'Liver' } } },
+      },
+    ]);
     expect(history.undo()).toBe(true);
     expect(label()).toBe('Liver');
     expect(scene.on(0)).toHaveLength(1);

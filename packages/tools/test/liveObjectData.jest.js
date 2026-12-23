@@ -210,8 +210,7 @@ describe('identity and labels', () => {
     expect(mask.label).toBe('Abdomen');
     segmentation.updateSegment(
       { segmentationId: 'organs', segmentIndex: 1 },
-      { label: 'Hepar' },
-      { recordHistory: true }
+      { label: 'Hepar' }
     );
     expect(liver.label).toBe('Hepar');
     expect(liver.segmentUID).toBe('liver-uid');

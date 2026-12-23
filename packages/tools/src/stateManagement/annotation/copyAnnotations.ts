@@ -3,9 +3,7 @@ import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
 import type { CollectionTarget, SegmentTarget } from '../../display/types';
 import { annotationEntry } from '../records';
-import type { Entry } from '../records';
 import { addAnnotations, getAnnotation } from './annotationState';
-import { annotationPresence } from './annotationPresence';
 
 type CopyOptions = CollectionTarget & {
   viewport?: Types.IViewport;
@@ -64,14 +62,11 @@ export function copyAnnotations(
 ): string[] | false {
   const { records, ids } = cloneFamilies(uids, options.collectionId);
   if (!records.length) return [];
+  const { viewport, collectionId, recordHistory } = options;
   const added = addAnnotations(records, {
-    viewport: options.viewport,
-    collectionId: options.collectionId,
+    viewport,
+    collectionId,
+    recordHistory,
   });
-  if (!added.length) return false;
-  if (options.recordHistory)
-    utilities.HistoryMemo.DefaultHistoryMemo.push(
-      annotationPresence(records, true)
-    );
-  return ids;
+  return added.length ? ids : false;
 }

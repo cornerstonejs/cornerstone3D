@@ -1,3 +1,4 @@
+import { isDrawing } from '../display/drawing';
 import { editFields } from '../display/fieldEdit';
 import type { Annotation } from '../types/AnnotationTypes';
 import { triggerAnnotationModified } from '../stateManagement/annotation/helpers/state';
@@ -18,9 +19,9 @@ export default function setAnnotationLabel(
     entry,
     () => annotation.data,
     { label: updatedLabel },
-    options.recordHistory,
-    () => {
-      triggerAnnotationModified(annotation, element, ChangeTypes.LabelChange);
-    }
+    // A label that is set during a drawing is a part of it.
+    options.recordHistory && !isDrawing(annotation),
+    () =>
+      triggerAnnotationModified(annotation, element, ChangeTypes.LabelChange)
   );
 }

@@ -21,9 +21,12 @@ import { outsideBatch } from '../batch';
 import {
   annotationEntry,
   assertId,
+  getEntry,
   rejectChange,
+  targetKey,
   type Entry,
 } from '../records';
+import { keepDrawnRow } from '../segmentation/drawnRows';
 import { ensureContourOwner } from '../segmentationStore';
 import { drawingViewport, getAnnotation } from './annotationIndex';
 import { isAnnotationSelected } from './annotationSelection';
@@ -137,22 +140,37 @@ export function stageAnnotations(
   const preparedById = new Map(pending);
   for (const id of ids) if (visit(id) === false) return;
 
+  /** The segment that a contour needs and that does not exist yet. */
+  function missingSegment({ annotation, owner }: (typeof prepared)[number]) {
+    const segment = annotation.data?.segmentation as SegmentTarget;
+    if (!segment || !owner?.target.segmentationId || owner.target.segmentIndex)
+      return;
+    const { segmentationId } = owner.target;
+    return { segmentationId, segmentIndex: segment.segmentIndex };
+  }
+
   return {
     ids: [...ids],
+    /** Each segment that the batch creates, once. */
+    newSegments: () => [
+      ...new Map(
+        ordered
+          .map(missingSegment)
+          .filter(Boolean)
+          .map((target) => [targetKey(target), target])
+      ).values(),
+    ],
     recordHistory:
       options.recordHistory &&
       !options.readOnly &&
       ordered.some((item) => item.owner),
     commit() {
       for (const item of ordered) {
-        const segment = item.annotation.data?.segmentation as SegmentTarget;
-        if (
-          segment &&
-          item.owner?.target.segmentationId &&
-          !item.owner.target.segmentIndex
-        ) {
-          item.owner = ensureContourOwner(item.owner, segment.segmentIndex);
-        }
+        const target = missingSegment(item);
+        if (!target) continue;
+        const isNew = !getEntry(target);
+        item.owner = ensureContourOwner(item.owner, target.segmentIndex);
+        if (isNew) keepDrawnRow(item.annotation, item.owner);
       }
       for (const [mask, frame] of frames) {
         mask.source = { ...mask.source, FrameOfReferenceUID: frame };

@@ -83,43 +83,49 @@ export function watchHandle(
   afterRelease(release);
 }
 
-/** Change the shape of a stored annotation at once, as one step. */
+/** Change the shape of a stored annotation at once, as one step unless
+ * `record` is false. */
 export function editAnnotation(
   entry: Entry,
   {
     apply,
     announce,
     viewport,
+    record: recorded,
   }: {
     apply(): void;
     /** Runs after the event of the edit, of Undo and of Redo. */
     announce?(): void;
     viewport?: Types.IViewport;
+    record?: boolean;
   }
 ) {
   const record = entry.data() as Annotation;
   const shape = shapePart([captureShape(entry)], { apply, viewport });
-  performEdit({
-    id: record.annotationUID,
-    operationType: 'annotation',
-    affected: [entry],
-    parts: [
-      shownOnReplay(
-        {
-          ...shape,
-          announce(undo, first) {
-            if (first) {
-              invalidateAnnotation(record);
-              reportModified(record, viewport?.element);
-            } else shape.announce(undo);
-            announce?.();
+  performEdit(
+    {
+      id: record.annotationUID,
+      operationType: 'annotation',
+      affected: [entry],
+      parts: [
+        shownOnReplay(
+          {
+            ...shape,
+            announce(undo, first) {
+              if (first) {
+                invalidateAnnotation(record);
+                reportModified(record, viewport?.element);
+              } else shape.announce(undo);
+              announce?.();
+            },
           },
-        },
-        record,
-        viewport
-      ),
-    ],
-  });
+          record,
+          viewport
+        ),
+      ],
+    },
+    recorded
+  );
 }
 
 /** The last event of a gesture can still change the data or replace a contour.

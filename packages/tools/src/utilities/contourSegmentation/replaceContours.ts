@@ -52,6 +52,8 @@ type Options = ContourEditOptions &
     /** The user drew this in the viewport, so interpolation follows the new
      * contours too. */
     drawn?: boolean;
+    /** The outline by hand that this comes from. Its segment can be new. */
+    stroke?: Contour;
   };
 
 /** The controls of a spline or a livewire decide its outline. They cannot
@@ -214,7 +216,7 @@ export function replaceContours(
           if (first) {
             insertion?.commit();
             if (added.length)
-              next = presencePart(added, true, created ? entry : undefined);
+              next = presencePart(added, true, ...(created ? [entry] : []));
           }
           old?.replay(false);
           if (!first) next?.replay(false);

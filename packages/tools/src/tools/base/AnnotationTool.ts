@@ -13,6 +13,7 @@ import type { ViewportSelector } from '../../display/types';
 import { resolveViewport, uniqueViewport } from '../../display/mounted';
 import { beginDrawing, endDrawing } from '../../display/drawing';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
+import { dropDrawnRow } from '../../stateManagement/segmentation/drawnRows';
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import { resetElementCursor } from '../../cursors/elementCursor';
 import { released } from '../../display/lifetime';
@@ -183,6 +184,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     endDrawing(record);
     this.memo = null;
     if (getAnnotation(record.annotationUID) === record) removeRecords([record]);
+    dropDrawnRow(record);
   }
 
   /** The tool has released its listeners. Do not publish a rejected drawing

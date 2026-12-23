@@ -1,11 +1,9 @@
-import { utilities, type Types } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
 import { outsideBatch } from '../batchScope';
 import { check } from '../../display/evaluation';
 import { annotationEntry, checkWrite, rejectChange } from '../records';
-import { pendingAnnotationEdit } from './annotationEdit';
-import { invalidateAnnotation } from './annotationState';
-import { triggerAnnotationModified } from './helpers/state';
+import { editAnnotation } from './annotationEdit';
 import {
   isThresholdRange,
   placeRangeHandles,
@@ -50,14 +48,15 @@ export function setSliceRange(
     (first === data.startCoordinate && last === data.endCoordinate)
   )
     return false;
-  const memo = recordHistory && pendingAnnotationEdit(entry, viewport);
-  data.startCoordinate = first;
-  data.endCoordinate = last;
-  placeRangeHandles(record, first, last);
-  updateThresholdProjections(record);
-  invalidateAnnotation(record);
-  triggerAnnotationModified(record, viewport?.element);
-  if (memo && memo.commitMemo())
-    utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
+  editAnnotation(entry, {
+    viewport,
+    record: recordHistory,
+    apply() {
+      data.startCoordinate = first;
+      data.endCoordinate = last;
+      placeRangeHandles(record, first, last);
+      updateThresholdProjections(record);
+    },
+  });
   return true;
 }

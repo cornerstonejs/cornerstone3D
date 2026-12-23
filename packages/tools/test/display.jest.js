@@ -1124,24 +1124,23 @@ describe('field history', () => {
 
   it('keeps later segment statistics and labels when undoing a stored color change', () => {
     mask();
-    const segment = masks.getSegmentation('liver').segments[2];
-    const before = segment.color;
+    const segment = () => masks.getSegmentation('liver').segments[2];
+    // The application loads other values. That is no step.
+    const load = (fields) =>
+      masks.updateSegmentation('liver', { segments: { 2: fields } });
+    const before = segment().color;
     const color = [152, 23, 37];
-    updateSegment(
-      lesion,
-      { label: 'first', color, cachedStats: { count: 1 } },
-      options
-    );
-    updateSegment(lesion, { label: 'later', cachedStats: { count: 2 } });
+    updateSegment(lesion, { label: 'first', color, cachedStats: { count: 1 } });
+    load({ label: 'later', cachedStats: { count: 2 } });
     expect(history.undo()).toBe(true);
-    expect(segment).toMatchObject({
+    expect(segment()).toMatchObject({
       label: 'later',
       cachedStats: { count: 2 },
     });
-    expect(segment.color).toEqual(before);
-    updateSegment(lesion, { label: 'Lesion' });
+    expect(segment().color).toEqual(before);
+    load({ label: 'Lesion' });
     expect(history.redo()).toBe(true);
-    expect(segment).toMatchObject({
+    expect(segment()).toMatchObject({
       label: 'Lesion',
       color,
       cachedStats: { count: 2 },
@@ -1155,7 +1154,7 @@ describe('field history', () => {
     mask();
     const segment = () => masks.getSegmentation('liver').segments[2];
     history.startGroupRecording();
-    updateSegment(lesion, { label: 'renamed' }, options);
+    updateSegment(lesion, { label: 'renamed' });
     removeSegment('liver', 2);
     history.endGroupRecording();
     expect(segment()).toBeUndefined();
@@ -1616,11 +1615,12 @@ describe('reader copies', () => {
     setReadOnly(target, true);
     expect(history.undo()).toBe(false);
     setReadOnly(target, false);
-    expect(history.undo()).toBe(true);
+    // The new name is a step, and the copy is the one before it.
+    expect(history.undo(2)).toBe(true);
     expect([...pixels]).toEqual([0, 1, 0, 0]);
-    expect(history.redo()).toBe(true);
+    expect(history.redo(2)).toBe(true);
     expect([...pixels]).toEqual([2, 1, 0, 2]);
-    expect(history.undo()).toBe(true);
+    expect(history.undo(2)).toBe(true);
     masks.updateSegmentation('target', {
       segments: { 2: { segmentIndex: 2, label: 'Replacement' } },
     });

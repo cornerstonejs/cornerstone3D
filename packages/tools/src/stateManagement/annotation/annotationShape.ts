@@ -1,5 +1,4 @@
 import { utilities, type Types } from '@cornerstonejs/core';
-import { projectedFields } from '../../display/fieldEdit';
 import { ChangeTypes } from '../../enums';
 import type { Annotation, Contour } from '../../types/AnnotationTypes';
 import type { ContourSegmentationAnnotation } from '../../types/ContourSegmentationAnnotation';
@@ -231,14 +230,7 @@ export function captureShape(entry: Entry) {
         return [];
       const current = readParts(record);
       const expected = undo ? after : before;
-      const projected = projectedFields(entry, presence);
-      return keys.filter((key) => {
-        if (projected?.has(key))
-          Object.assign(current, { [key]: projected.get(key) });
-        if (!same(key, current, expected.parts)) return false;
-        projected?.set(key, (undo ? before : after).parts[key]);
-        return true;
-      });
+      return keys.filter((key) => same(key, current, expected.parts));
     },
     restore(undo: boolean) {
       // Drop each conflict in both directions, only on actual traversal.
@@ -264,14 +256,14 @@ export function shapePart(
     check(undo, presence) {
       const open = (change: ShapeChange) =>
         change.remaining(undo, presence).length > 0;
-      const isHeld = ({ entry }: ShapeChange) => protectedBy(entry, 'readOnly');
-      // In a group each member tells the next ones what it leaves. Otherwise
-      // compare no more outlines than the answer needs.
-      const candidates = presence ? changes.filter(open) : changes;
-      const matches = presence ? () => true : open;
-      if (candidates.some((change) => isHeld(change) && matches(change)))
+      // Compare no more outlines than the answer needs.
+      if (
+        changes.some(
+          (change) => protectedBy(change.entry, 'readOnly') && open(change)
+        )
+      )
         return false;
-      if (candidates.some(matches)) return true;
+      if (changes.some(open)) return true;
       return changes.some(
         ({ entry }) => presence?.get(entry) ?? isCurrent(entry)
       )
