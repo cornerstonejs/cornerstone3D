@@ -249,6 +249,7 @@ export class PlanarCpuSliceCanvas {
    *
    * @param args.target - The canvas of the viewport.
    * @param args.camera - The camera of the view, which places the slice.
+   * @param args.exactCamera - The camera before a rounding, when it has one.
    * @param args.appearance - VOI, colormap, invert, interpolation, opacity.
    * @param args.defaultVOIRange - The VOI when the appearance has none.
    * @param args.invalidated - True when the colours must be made again.
@@ -258,6 +259,7 @@ export class PlanarCpuSliceCanvas {
   draw(args: {
     target: PlanarCanvasTarget;
     camera: PlanarScreenCamera;
+    exactCamera?: PlanarScreenCamera;
     appearance?: PlanarDisplaySetAppearance;
     defaultVOIRange?: VOIRange;
     invalidated: boolean;
@@ -314,11 +316,12 @@ export class PlanarCpuSliceCanvas {
   private drawWithTransferFunctions(args: {
     target: PlanarCanvasTarget;
     camera: PlanarScreenCamera;
+    exactCamera?: PlanarScreenCamera;
     appearance?: PlanarDisplaySetAppearance;
     defaultVOIRange?: VOIRange;
     invalidated: boolean;
   }): void {
-    const { target, camera } = args;
+    const { target, camera, exactCamera } = args;
     const { slice } = this;
     const tables = this.getColourTables(args.appearance, args.defaultVOIRange);
     const sliceContext = this.sliceCanvas.getContext('2d');
@@ -331,7 +334,12 @@ export class PlanarCpuSliceCanvas {
       return;
     }
 
-    const transform = getSliceCanvasTransform(slice, camera, target.canvas);
+    const transform = getSliceCanvasTransform(
+      slice,
+      camera,
+      target.canvas,
+      exactCamera
+    );
     const edgeSamples =
       isIdentityTransform(transform) &&
       getExactSliceAxis(this.volume, slice.zDirection) !== undefined
@@ -575,40 +583,36 @@ export class PlanarCpuSliceCanvas {
   }
 }
 
-/**
- * A canvas coordinate of a corner of a slice, without the rounding error of its
- * calculation when the corner lies on the edge of a canvas pixel, or in its
- * middle, as the end of 51 rows at half their size does. A slice at half its
- * size reads between two of its pixels everywhere. Safari then draws the first
- * row and column from one pixel instead of two when the corner is inside the
- * canvas pixel by any amount, even by 1e-16.
- */
-function withoutRounding(coordinate: number): number {
-  const exact = Math.round(coordinate * 2) / 2;
-
-  return Math.abs(coordinate - exact) < CORNER_ROUNDING ? exact : coordinate;
-}
+type SliceGeometry = Pick<
+  PlanarCpuSlice,
+  'origin' | 'xDirection' | 'yDirection' | 'spacing' | 'width' | 'height'
+>;
 
 /**
- * The transform from the pixel space of a slice to the device pixels of a
- * canvas, for a camera. Each corner of the slice is placed with
- * `worldToCanvasPlanarViewState`, the world to canvas function of the planar
- * viewports, so the slice lands where tools find its voxels, for any pan,
- * zoom, rotation, flip and framing scale. The steps along a row and a
- * column are measured over the whole slice, which keeps the rounding of that
- * function small. A corner on the edge or in the middle of a canvas pixel is
- * exactly there (`withoutRounding`). A transform within IDENTITY_TOLERANCE of
- * the identity, as that of a slice of the screen grid, is the identity.
+ * The transform of a slice without rounding, when all its corners lie on
+ * quarters of a canvas pixel. A slice at half its size that is centred in its
+ * pane ends there, and so it does after a pan by whole pixels.
+ *
+ * The canvas then reads exactly between the pixels of the slice, or on them, so
+ * a millionth of a pixel decides which ones it takes: Safari draws the first
+ * row and column from one pixel instead of two, Chrome and Firefox weight every
+ * pixel wrong.
+ *
+ * Any other slice keeps its place with its rounding. Safari draws a slice that
+ * is exactly along the canvas in a coarser way. At half the size that is right
+ * on quarters of a pixel only, and below half the size it skips pixels.
  */
-export function getSliceCanvasTransform(
-  slice: Pick<
-    PlanarCpuSlice,
-    'origin' | 'xDirection' | 'yDirection' | 'spacing' | 'width' | 'height'
-  >,
+function getTransformOnQuarterPixels(
+  slice: SliceGeometry,
   camera: PlanarScreenCamera,
   canvas: Pick<HTMLCanvasElement, 'width' | 'height'>
-): PlanarSliceCanvasTransform {
-  const cornerAt = (column: number, row: number): Point2 =>
+): PlanarSliceCanvasTransform | undefined {
+  const { width, height } = slice;
+  const corners = [
+    [0, 0],
+    [width, 0],
+    [0, height],
+  ].map(([column, row]) =>
     worldToCanvasPlanarViewState({
       camera,
       canvasWidth: canvas.width,
@@ -620,17 +624,92 @@ export function getSliceCanvasTransform(
           slice.yDirection[axis] * slice.spacing[1] * (row - 0.5)
       ) as Point3,
       createVector: () => [0, 0, 0],
-    }).map(withoutRounding) as Point2;
-  const first = cornerAt(0, 0);
-  const lastColumn = cornerAt(slice.width, 0);
-  const lastRow = cornerAt(0, slice.height);
+    })
+  );
+  const [first, lastColumn, lastRow] = corners.map((corner) =>
+    corner.map((value) => Math.round(value * 4) / 4)
+  );
+
+  if (
+    ![first, lastColumn, lastRow].every((exact, index) =>
+      exact.every(
+        (value, axis) =>
+          Math.abs(value - corners[index][axis]) < CORNER_ROUNDING
+      )
+    )
+  ) {
+    return;
+  }
+
   const transform: PlanarSliceCanvasTransform = [
-    (lastColumn[0] - first[0]) / slice.width,
-    (lastColumn[1] - first[1]) / slice.width,
-    (lastRow[0] - first[0]) / slice.height,
-    (lastRow[1] - first[1]) / slice.height,
+    (lastColumn[0] - first[0]) / width,
+    (lastColumn[1] - first[1]) / width,
+    (lastRow[0] - first[0]) / height,
+    (lastRow[1] - first[1]) / height,
     first[0],
     first[1],
+  ];
+  const [a, b, c, d] = transform;
+
+  return Math.min(Math.hypot(a, b), Math.hypot(c, d)) < 0.5
+    ? undefined
+    : transform;
+}
+
+/**
+ * The transform from the pixel space of a slice to the device pixels of a
+ * canvas, for a camera. Each corner of the slice is placed with
+ * `worldToCanvasPlanarViewState`, the world to canvas function of the planar
+ * viewports, so the slice lands where tools find its voxels, for any pan,
+ * zoom, rotation, flip and framing scale. The steps along a row and a
+ * column are measured over the whole slice, which keeps the rounding of that
+ * function small. A slice whose corners lie on quarters of a canvas pixel is
+ * placed without any rounding (`getTransformOnQuarterPixels`). A transform
+ * within IDENTITY_TOLERANCE of the identity, as that of a slice of the screen
+ * grid, is the identity.
+ *
+ * @param exactCamera - The camera before a rounding, when `camera` has one.
+ */
+export function getSliceCanvasTransform(
+  slice: SliceGeometry,
+  camera: PlanarScreenCamera,
+  canvas: Pick<HTMLCanvasElement, 'width' | 'height'>,
+  exactCamera = camera
+): PlanarSliceCanvasTransform {
+  const toCanvas = (column: number, row: number): Point2 =>
+    worldToCanvasPlanarViewState({
+      camera,
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+      worldPos: [0, 1, 2].map(
+        (axis) =>
+          slice.origin[axis] +
+          slice.xDirection[axis] * slice.spacing[0] * column +
+          slice.yDirection[axis] * slice.spacing[1] * row
+      ) as Point3,
+    });
+  const first = toCanvas(0, 0);
+  const lastColumn = toCanvas(slice.width, 0);
+  const lastRow = toCanvas(0, slice.height);
+  const columnStep: Point2 = [
+    (lastColumn[0] - first[0]) / slice.width,
+    (lastColumn[1] - first[1]) / slice.width,
+  ];
+  const rowStep: Point2 = [
+    (lastRow[0] - first[0]) / slice.height,
+    (lastRow[1] - first[1]) / slice.height,
+  ];
+  const transform: PlanarSliceCanvasTransform = getTransformOnQuarterPixels(
+    slice,
+    exactCamera,
+    canvas
+  ) ?? [
+    columnStep[0],
+    columnStep[1],
+    rowStep[0],
+    rowStep[1],
+    first[0] - (columnStep[0] + rowStep[0]) / 2,
+    first[1] - (columnStep[1] + rowStep[1]) / 2,
   ];
   const identity: PlanarSliceCanvasTransform = [1, 0, 0, 1, 0, 0];
   const isIdentity = transform.every(

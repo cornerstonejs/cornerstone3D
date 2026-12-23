@@ -77,7 +77,7 @@ function registerVolume(
 }
 
 // Not for a tilted series: its images keep their directions in 32 bits, and
-// their corners are not exactly on a pixel.
+// their corners are not exactly on a pixel. They keep their place.
 test.each([
   ['stack', 1, [0, 0, 0]],
   ['stack', 0.488281, [-3.137, 41.913, 7.1]],
@@ -146,6 +146,60 @@ test.each([
         greys.filter((grey) => grey !== 63 && grey !== 64),
         `at ${x}, ${y}`
       ).toHaveLength(0);
+    }
+  }
+);
+
+// Safari skips pixels of a slice that lies exactly along the canvas at less than
+// half its size, so such a slice may not be made exact.
+test.each([1, 0.7, 0.05])(
+  'the moving picture of a tilted stack at a quarter of its size skips no pixels, with pixels of %f mm',
+  async (mm) => {
+    const displaySetId = `quarter-${mm}`;
+    const { cos, sin } = Math;
+
+    ctx = await createPlanarViewport({
+      skipDisplaySets: true,
+      width: 71,
+      height: SIZE / 4,
+    });
+    // Black and white columns in turn: grey between two of them.
+    series = registerOrientedSeries({
+      name: displaySetId,
+      dimensions: [SIZE, SIZE, 5],
+      spacing: [mm, mm, 1],
+      origin: [12.35, -187.4, 95.5],
+      rowCosines: [cos(0.3), sin(0.3) * cos(0.2), sin(0.3) * sin(0.2)],
+      columnCosines: [-sin(0.3), cos(0.3) * cos(0.2), cos(0.3) * sin(0.2)],
+      value: (column) => (column % 2 ? 255 : 0),
+    });
+
+    const { viewport, element } = ctx;
+
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { renderBackend: 'cpu' },
+    });
+    viewport.setDisplaySetAppearance(displaySetId, {
+      interpolationType: InterpolationType.LINEAR,
+      voiRange: { lower: 0, upper: 255 },
+    });
+    viewport.setPan([1, 1]);
+    await renderAndWait(element, viewport);
+
+    for (const [x, y] of PANS) {
+      viewport.setPan([x, y]);
+      await renderAndWait(element, viewport);
+
+      // Without the first and last column and row.
+      const { data } = viewport
+        .getCanvas()
+        .getContext('2d')
+        .getImageData(Math.ceil((71 - SIZE / 4) / 2 + x) + 1, y + 1, 28, 24);
+      const greys = data.filter((_, index) => index % 4 === 0);
+
+      expect(Math.min(...greys), `at ${x}, ${y}`).toBeGreaterThan(100);
+      expect(Math.max(...greys), `at ${x}, ${y}`).toBeLessThan(155);
     }
   }
 );

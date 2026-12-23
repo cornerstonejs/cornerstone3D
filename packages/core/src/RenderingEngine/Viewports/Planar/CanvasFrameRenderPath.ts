@@ -548,7 +548,7 @@ export class CanvasFrameRenderPath
     }
 
     const camera = getImagePlaneCamera(ctx, mount.volume);
-    const placeCamera = getImagePlaneCamera(ctx, mount.volume, keepValue);
+    const exactCamera = getImagePlaneCamera(ctx, mount.volume, keepValue);
 
     if (!camera) {
       return;
@@ -589,7 +589,8 @@ export class CanvasFrameRenderPath
         draw.setSlice(slice);
         draw.draw({
           target: ctx.cpu,
-          camera: placeCamera,
+          camera,
+          exactCamera,
           appearance: getImageSliceAppearance(rendering),
           defaultVOIRange: rendering.defaultVOIRange,
           invalidated: rendering.renderingInvalidated,
@@ -604,8 +605,9 @@ export class CanvasFrameRenderPath
     ctx.cpu.context.setTransform(
       ...getSliceCanvasTransform(
         getImageSliceGeometry(mount.volume),
-        placeCamera,
-        ctx.cpu.canvas
+        camera,
+        ctx.cpu.canvas,
+        exactCamera
       )
     );
     ctx.cpu.context.imageSmoothingEnabled =
@@ -956,9 +958,8 @@ function getImageSliceGeometry(
  * the image onto the plane of the image, so the image is drawn whatever
  * plane the camera of the stack is on.
  *
- * @param round - The precision of the focal point. An image is sampled with the
- *   32 bits of the WebGL frame grid, and placed on the canvas with all bits: a
- *   millionth of a pixel shows in a picture at half its size.
+ * @param round - The precision of the focal point: the 32 bits of the WebGL
+ *   frame grid, or `keepValue` for an image that lies exactly on the canvas.
  */
 function getImagePlaneCamera(
   ctx: PlanarCpuImageAdapterContext,
