@@ -426,8 +426,14 @@ export async function openBrushScene({
     voxels,
     shown: () => voxels(draftPixels),
     count,
-    /** Wait for the frame that shows the last change. */
-    rendered: () => wait(30),
+    /** Wait for the frames that show the last change: one draws the image, and
+     * the next one the annotations over it. A busy machine draws them late. */
+    async rendered() {
+      const pause = wait(30);
+      for (let n = 0; n < 2; n++)
+        await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      await pause;
+    },
     select: (index) =>
       segmentation.segmentIndex.setActiveSegmentIndex(key, index),
     segment: (index) => segmentation.get(key).segment(index),
