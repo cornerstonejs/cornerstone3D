@@ -610,6 +610,37 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
     expect(frameRendering().actor.getVisibility()).toBe(true);
   });
 
+  it('reports no change of the window at a scroll from frame to frame', async () => {
+    await mount();
+    await releaseFrames();
+
+    const events = [];
+
+    viewport.element.addEventListener(
+      Events.DISPLAY_SET_APPEARANCE_CHANGED,
+      ({ detail }) => events.push([detail.cause, ...detail.changedKeys])
+    );
+
+    for (let step = 0; step < 3; step++) {
+      const before = frameRendering().currentImageIdIndex;
+
+      await viewport.scroll(1);
+      await flush();
+      expect(frameRendering().currentImageIdIndex).not.toBe(before);
+    }
+
+    expect(events).toEqual([]);
+
+    // One that changed is still told, once, and the frame draws with it.
+    viewport.setDisplaySetAppearance(displaySetId, {
+      voiRange: { lower: 0, upper: 50 },
+    });
+    expect(events).toEqual([['edit', 'voiRange']]);
+    expect(
+      frameRendering().actor.getProperty().getRGBTransferFunction(0).getRange()
+    ).toEqual([0, 50]);
+  });
+
   it('rotates axial, sagittal, axial with no remount, and keeps the camera and the index', async () => {
     await mount();
     await releaseFrames();

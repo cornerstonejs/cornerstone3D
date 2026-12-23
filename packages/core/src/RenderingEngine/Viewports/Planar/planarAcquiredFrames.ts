@@ -135,10 +135,15 @@ export function withAcquiredFrames(
   const isSource = () => ctx.viewport.isCurrentDisplaySetId(data.id);
   // The image path follows the volume camera, so it never drives the
   // renderer camera or the render mode of the viewport. As an overlay it sends
-  // no NEW_IMAGE: the volume path sends the slice events of a scroll.
+  // no NEW_IMAGE: the volume path sends the slice events of a scroll. It draws
+  // with the defaults of the volume, so another image changes none of them.
   const frameCtx = {
     ...ctx,
-    viewport: { ...ctx.viewport, isCurrentDisplaySetId: () => false },
+    viewport: {
+      ...ctx.viewport,
+      isCurrentDisplaySetId: () => false,
+      notifyDefaultAppearanceOfNewImage: undefined,
+    },
     display: {
       ...ctx.display,
       activateRenderMode: () => undefined,
