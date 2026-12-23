@@ -520,6 +520,112 @@ describe('a 4D mask (D1, D2)', () => {
   );
 });
 
+describe('images that come back under their IDs', () => {
+  /** The application loads the mask images again, with the same voxels. */
+  function reload(layer) {
+    layer.imageIds.forEach((id, n) => {
+      const { voxelManager } = cache.getImage(id);
+      const [, group, z] = layer.referencedImageIds[n].split(':');
+      cache.removeImageLoadObject(id, { force: true });
+      imageLoader.createAndCacheLocalImage(id, {
+        dimensions: [4, 4],
+        spacing: [1, 1],
+        origin: [0, 0, Number(z)],
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        frameOfReferenceUID: 'frame',
+        referencedImageId: `source:${group}:${z}`,
+        scalarData: Uint8Array.from({ length: SIZE }, (_, i) =>
+          voxelManager.getAtIndex(i)
+        ),
+      });
+    });
+  }
+  /** Or it only gives them another buffer, and tells so. */
+  function swap(layer) {
+    for (const id of layer.imageIds) {
+      const image = cache.getImage(id);
+      image.voxelManager = utilities.VoxelManager.createImageVoxelManager({
+        width: 4,
+        height: 4,
+        scalarData: Uint8Array.from({ length: SIZE }, (_, i) =>
+          image.voxelManager.getAtIndex(i)
+        ),
+        numberOfComponents: 1,
+      });
+    }
+    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
+      segmentationId
+    );
+  }
+
+  it.each([
+    ['reload', 1, reload],
+    ['reload', 2, reload],
+    ['swap', 1, swap],
+    ['swap', 2, swap],
+  ])(
+    'an edit after a %s reaches the images that the panes show (%i phases)',
+    async (_name, groups, renew) => {
+      openScene({ slices: SLICES, groups, layers: { A: undefined } });
+      const options = groups > 1 ? { dimensionGroupNumber: 2 } : {};
+      const edit = (operation, own) => {
+        const data = new Uint8Array(SLICES * SIZE);
+        for (const i of own) data[i] = 1;
+        return modifySegment(
+          segment(1),
+          operation,
+          { grid: grid(SLICES), data },
+          options
+        );
+      };
+      const own = () => voxels(groups);
+      expect(await edit('add', [4, 5, 20])).toBe(true);
+      const [layer] = layers();
+      const shows = () => {
+        const volume =
+          getOrCreateDynamicLabelmapVolume(mask()) ??
+          getOrCreateLabelmapVolume(layer);
+        volume.voxelManager.setDimensionGroupNumber?.(groups);
+        return read(volume).map(([i]) => i);
+      };
+      expect(shows()).toEqual([4, 5, 20]);
+      renew(layer);
+      expect(await edit('set', [5, 6])).toBe(true);
+      expect(own()).toEqual({ 1: [5, 6] });
+      expect(shows()).toEqual([5, 6]);
+      expect(history.undo()).toBe(true);
+      expect(own()).toEqual({ 1: [4, 5, 20] });
+      // The step before wrote to images that are gone.
+      expect(history.undo()).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(own()).toEqual({ 1: [5, 6] });
+    }
+  );
+
+  it('also when the application made the volume over them', async () => {
+    openScene({ slices: SLICES, layers: { A: undefined } });
+    const [layer] = layers();
+    volumeLoader.createAndCacheVolumeFromImagesSync('own', layer.imageIds);
+    segmentation.addSegmentations([
+      {
+        segmentationId: 'second',
+        segments: { 1: {} },
+        representation: { type: 'Labelmap', data: { volumeId: 'own' } },
+      },
+    ]);
+    const edit = (start, end) =>
+      modifySegment(segmentation.get('second').segment(1), 'add', {
+        grid: grid(SLICES),
+        runs: [start, end],
+      });
+    expect(await edit(0, 2)).toBe(true);
+    reload(layer);
+    expect(await edit(2, 3)).toBe(true);
+    const pixels = cache.getImage(layer.imageIds[0]).voxelManager;
+    expect([0, 1, 2, 3].map((i) => pixels.getAtIndex(i))).toEqual([1, 1, 1, 0]);
+  });
+});
+
 describe('a volume over images that the application replaces', () => {
   const open = () => {
     openScene({

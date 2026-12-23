@@ -106,6 +106,47 @@ type Made = {
 };
 const madeOf = new WeakMap<Types.IImageVolume, Made>();
 
+/** The voxels behind each image at the last look, and how many images had
+ * reached the cache by then. */
+type Seen = { voxels: Map<string, WeakRef<object>>; generation?: number };
+const seenBy = new WeakMap<Types.IImageVolume, Seen>();
+
+/**
+ * An image can come back under its ID with other voxels, as after a reload. The
+ * volume remembers the former ones, and an edit through it would go there.
+ */
+function followImages(volume: Types.IImageVolume) {
+  const generation = cache.getImageGeneration();
+  const seen: Seen = seenBy.get(volume) ?? { voxels: new Map() };
+  if (seen.generation === generation) return;
+  seenBy.set(volume, seen);
+  seen.generation = generation;
+  const parts = isDynamicLabelmapVolume(volume)
+    ? getDynamicLabelmapGroups(volume)
+    : [volume];
+  for (const { imageIds } of parts) {
+    imageIds?.forEach((imageId, slice) => {
+      const voxels = imageId && cache.getImage(imageId)?.voxelManager;
+      if (!voxels) return;
+      const known = seen.voxels.get(imageId);
+      if (known?.deref() === voxels) return;
+      seen.voxels.set(imageId, new WeakRef(voxels));
+      if (known) volume.markFrameTexturesDirty(slice);
+    });
+  }
+}
+
+/** The data has changed. An application can also give an image other voxels in
+ * place, which the cache does not notice. */
+export function noteReplacedVoxels({
+  volumeId,
+  geometryVolumeId,
+}: LabelmapLayer) {
+  const id = volumeId ?? geometryVolumeId;
+  const seen = id && seenBy.get(cache.getVolume(id));
+  if (seen) seen.generation = undefined;
+}
+
 /** The library made this volume over these images. It is only a view. */
 export function volumeOverImages(
   volume: Types.IImageVolume,
@@ -113,6 +154,7 @@ export function volumeOverImages(
   made?: Omit<Made, 'imageIds'>
 ) {
   madeOf.set(volume, { ...made, imageIds: [...imageIds] });
+  followImages(volume);
 }
 
 /**
@@ -127,7 +169,10 @@ export function cachedLabelmapVolume(
   const id = volumeId ?? geometryVolumeId;
   const volume = id && cache.getVolume(id);
   const made = volume && madeOf.get(volume);
-  if (!made) return volume;
+  if (!made) {
+    if (volume) followImages(volume);
+    return volume;
+  }
   // The volume of a 4D mask takes new images and phases in place.
   if (
     !made.merged &&
@@ -135,10 +180,14 @@ export function cachedLabelmapVolume(
     splitLabelmapFrames(layer)
   ) {
     renumberDynamicLabelmapVolume(volume, layer);
+    followImages(volume);
     return volume;
   }
   const frames = oneImagePerSource(layer);
-  if (!frames || sameList(made.imageIds, frames.imageIds)) return volume;
+  if (!frames || sameList(made.imageIds, frames.imageIds)) {
+    followImages(volume);
+    return volume;
+  }
   if (volumeId) {
     delete layer.volumeId;
     layer.storageKind = 'stack';

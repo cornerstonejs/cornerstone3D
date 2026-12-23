@@ -7,6 +7,7 @@ import type { SegmentationDataModifiedEventDetail } from '../../../types/EventTy
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { setSegmentationDirty } from '../../../utilities/segmentation/utilities';
 import { getDynamicLabelmapDimensionGroupForSegmentation } from '../labelmapModel/dynamicLabelmapVolume';
+import { noteReplacedVoxels } from '../labelmapModel/labelmapLayerStore';
 import { noteReplacedImages } from '../labelmapModel/stackLabelmapImageReferences';
 
 /**
@@ -39,7 +40,10 @@ export function triggerSegmentationDataModified(
   if (entry && !voxelsUnchanged) {
     entry.revision++;
     const { Labelmap } = (entry.data() as Segmentation).representationData;
-    Object.values(Labelmap?.labelmaps ?? {}).forEach(noteReplacedImages);
+    for (const layer of Object.values(Labelmap?.labelmaps ?? {})) {
+      noteReplacedImages(layer);
+      noteReplacedVoxels(layer);
+    }
     invalidateGeneratedSurfaces(entry, dimensionGroupNumber);
   }
   const eventDetail: SegmentationDataModifiedEventDetail = {
