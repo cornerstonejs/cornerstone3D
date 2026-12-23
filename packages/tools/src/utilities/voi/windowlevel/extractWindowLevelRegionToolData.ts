@@ -1,93 +1,128 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import { cache, utilities as csUtils } from '@cornerstonejs/core';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { CONSTANTS, utilities as csUtils } from '@cornerstonejs/core';
 import { getViewportDrawing } from '../../../internal/viewportDrawing';
+import getViewportICamera from '../../getViewportICamera';
 
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
+const { EPSILON } = CONSTANTS;
+const cs3dLogger = csUtils.logger.toolsLog.getLogger(
   'utilities.voi.windowlevel.extractWindowLevelRegionToolData'
 );
 
-function extractWindowLevelRegionToolData(viewport: Types.IViewport) {
-  const contentMode = getViewportDrawing(viewport);
-
-  if (contentMode === 'volume') {
-    return extractImageDataOfVolumeSlice(viewport as PlanarViewport);
-  }
-
-  return extractImageDataOfCurrentImage(viewport);
-}
+/** The pixels of one slice of image data across one of its voxel axes. */
+type ImageSlice = { axis: number; scalarData: Types.PixelDataTypedArray };
 
 /**
- * The slice of a next viewport that shows a volume, read as on a legacy
- * volume viewport. An oblique slice has no such slice, so the region window
- * level is skipped with a warning instead of a throw that would end the tool
- * interaction.
+ * The pixels that a planar viewport shows, in the rows and columns of its
+ * image data, whatever the pan, zoom, flip and rotation of the view. For a
+ * stack it is the image on display, also while the next one loads or after it
+ * failed. For a volume it is the slice on display.
+ *
+ * `worldToImage` gives the column and the row of a world point, with
+ * fractions: a whole number is the centre of a pixel. `numberOfComponents` is
+ * the number of values that a pixel has in `scalarData`.
+ *
+ * Undefined, with a warning, for a viewport that is not planar or shows
+ * nothing, and for a slice that is oblique to the voxels.
  */
-function extractImageDataOfVolumeSlice(viewport: PlanarViewport) {
-  try {
-    return extractImageDataVolume(viewport);
-  } catch (error) {
-    cs3dLogger.warn(
-      'WindowLevelRegionTool: the current slice is oblique; skipping region window level.',
-      error
-    );
-    return undefined;
-  }
-}
+function extractWindowLevelRegionToolData(viewport: Types.IViewport) {
+  const drawing = getViewportDrawing(viewport);
+  const image =
+    drawing === 'stack' || drawing === 'volume'
+      ? ((viewport as PlanarViewport).getImageData() as Types.IImageData)
+      : undefined;
+  // The image data of a stack are those of the one image on display.
+  const slice: ImageSlice | undefined =
+    image && drawing === 'stack'
+      ? { axis: 2, scalarData: image.scalarData }
+      : image && getVolumeSlice(viewport, image);
 
-function extractImageDataVolume(viewport: PlanarViewport) {
-  const { scalarData, width, height } = csUtils.getCurrentSliceData(viewport);
-  const { min: minPixelValue, max: maxPixelValue } =
-    csUtils.getMinMax(scalarData);
+  if (!slice) {
+    cs3dLogger.warn(
+      'WindowLevelRegionTool: the viewport shows no slice along the voxels of an image; skipping region window level.'
+    );
+    return;
+  }
+
+  const { axis, scalarData } = slice;
+  const [columnAxis, rowAxis] = [0, 1, 2].filter((other) => other !== axis);
+  const columns = image.dimensions[columnAxis];
+  const rows = image.dimensions[rowAxis];
+  const numberOfComponents = scalarData.length / (columns * rows);
+  const [minPixelValue, maxPixelValue] = getFiniteRange(scalarData);
+
   return {
     scalarData,
     minPixelValue,
     maxPixelValue,
-    width,
-    height,
-    rows: width,
-    columns: height,
-    // color,
+    width: columns,
+    height: rows,
+    rows,
+    columns,
+    color: numberOfComponents >= 3,
+    numberOfComponents,
+    worldToImage: (worldPoint: Types.Point3): Types.Point2 => {
+      const index = csUtils.transformWorldToIndexContinuous(
+        image.imageData,
+        worldPoint
+      );
+
+      return [index[columnAxis], index[rowAxis]];
+    },
   };
 }
 
-function extractImageDataOfCurrentImage(viewport: Types.IViewport) {
-  const imageId = (viewport as PlanarViewport).getCurrentImageId();
+/** The range of the numbers of an array: a float image can hold NaN. */
+function getFiniteRange(values: Types.PixelDataTypedArray): [number, number] {
+  let min = Infinity;
+  let max = -Infinity;
 
-  if (!imageId) {
-    // A volume-mode native viewport on a reformatted (sagittal / coronal /
-    // oblique) plane resolves to no single backing cornerstone image, so there
-    // is no per-image slice to read here. Degrade gracefully (the caller skips
-    // the region window level) instead of throwing, which would abort the tool
-    // interaction. Full reformatted-slice region window-leveling for native
-    // volume viewports needs slice-view plumbing on the viewport and is
-    // tracked as a follow-up.
-    cs3dLogger.warn(
-      'WindowLevelRegionTool: the current native viewport slice has no backing image (reformatted/oblique volume plane); skipping region window level.'
-    );
-    return undefined;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+
+    if (Number.isFinite(value)) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
   }
 
-  const image = cache.getImage(imageId);
+  return [min, max];
+}
 
-  if (!image) {
-    throw new Error('Viewport not supported');
+/** The slice of a volume on the plane of the view, unless that is oblique. */
+function getVolumeSlice(
+  viewport: Types.IViewport,
+  { imageData, direction, dimensions, voxelManager }: Types.IImageData
+): ImageSlice | undefined {
+  const { focalPoint, viewPlaneNormal } = getViewportICamera(viewport);
+  const cosines = [0, 1, 2].map((axis) =>
+    viewPlaneNormal.reduce(
+      (sum, value, i) => sum + value * direction[3 * axis + i],
+      0
+    )
+  );
+  const [axis, ...others] = [0, 1, 2].filter(
+    (axis) => Math.abs(cosines[axis]) > EPSILON
+  );
+
+  if (others.length) {
+    return;
   }
 
-  const scalarData = image.getPixelData();
-  const { rows, columns, color } = image;
-  const { min: minPixelValue, max: maxPixelValue } =
-    csUtils.getMinMax(scalarData);
+  const position = csUtils.transformWorldToIndexContinuous(
+    imageData,
+    focalPoint
+  )[axis];
+  // Halfway between two slices, the one on the side of the viewer shows.
+  const nearest = Math.round(
+    position + (Math.sign(cosines[axis]) * EPSILON) / 2
+  );
 
   return {
-    scalarData,
-    width: columns,
-    height: rows,
-    minPixelValue,
-    maxPixelValue,
-    rows,
-    columns,
-    color,
+    axis,
+    scalarData: voxelManager.getSliceData({
+      sliceIndex: csUtils.clip(nearest, 0, dimensions[axis] - 1),
+      slicePlane: axis,
+    }) as Types.PixelDataTypedArray,
   };
 }
 

@@ -27,6 +27,7 @@ import type { RectangleROIAnnotation } from '../types/ToolSpecificAnnotationType
 import type { StyleSpecifier } from '../types/AnnotationStyle';
 
 import { windowLevel } from '../utilities/voi';
+import { getRegionPixels } from '../utilities/voi/windowlevel/getRegionPixels';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -318,37 +319,29 @@ class WindowLevelRegionTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const imageData = windowLevel.extractWindowLevelRegionToolData(viewport);
 
-    // No slice pixel data available (e.g. a reformatted/oblique native volume
-    // plane); skip applying the region window level rather than dereferencing
-    // undefined below.
+    // No pixels to read, as on a slice that is oblique to the voxels.
     if (!imageData) {
       return;
     }
 
-    const { data } = annotation;
-    const { points } = data.handles;
-
-    const canvasCoordinates = points.map((p) => viewport.worldToCanvas(p));
-    const startCanvas = canvasCoordinates[0];
-    const endCanvas = canvasCoordinates[3];
-
-    let left = Math.min(startCanvas[0], endCanvas[0]);
-    let top = Math.min(startCanvas[1], endCanvas[1]);
-    let width = Math.abs(startCanvas[0] - endCanvas[0]);
-    let height = Math.abs(startCanvas[1] - endCanvas[1]);
-
-    left = utilities.clip(left, 0, imageData.width);
-    top = utilities.clip(top, 0, imageData.height);
-    width = Math.floor(Math.min(width, Math.abs(imageData.width - left)));
-    height = Math.floor(Math.min(height, Math.abs(imageData.height - top)));
-    // Get the pixel data in the rectangular region
+    const region = getRegionPixels(
+      annotation.data.handles.points.map(imageData.worldToImage),
+      imageData.columns,
+      imageData.rows
+    );
     const pixelLuminanceData = windowLevel.getLuminanceFromRegion(
       imageData,
-      Math.round(left),
-      Math.round(top),
-      width,
-      height
+      region.x,
+      region.y,
+      region.width,
+      region.height,
+      region.isInRegion
     );
+
+    // Beside the image there is nothing to set a window from.
+    if (!pixelLuminanceData.length) {
+      return;
+    }
 
     // Calculate the minimum and maximum pixel values
     const minMaxMean = windowLevel.calculateMinMaxMean(
