@@ -39,10 +39,13 @@ import {
 import type { PlanarCpuSlice, PlanarCpuSliceInputs } from './planarCpuSlice';
 import { getShownVolume, getRenderVolume } from '../volumeDimensionGroup';
 import {
+  canSampleVolume,
   getCanvasScreenSliceGeometry,
   getNeighbourCameras,
+  getRestDelay,
   recordPlaneMove,
   scheduleCpuSliceRestWork,
+  watchEndOfLoad,
 } from './planarCpuSliceRest';
 import type { PlanarSlicePlaneMoves } from './planarCpuSliceRest';
 import {
@@ -291,8 +294,9 @@ export class VtkCpuSliceRenderPath
    * (`getPlanarFrameDeliveryKey`), a delivery that leaves them as they were
    * (a copy into a frame that the plane does not read) samples nothing, and
    * one that changes them samples at the next animation frame, so the own
-   * frame of the plane shows as soon as it arrives; the kept slices are
-   * stale all the same, so a move to another plane samples it again. Any other
+   * frame of the plane shows as soon as it arrives; the kept slices of the
+   * other planes are stale all the same, so a move to one samples it again. No
+   * delivery puts off the work at rest of a view that nobody moves. Any other
    * change (an edit of the voxels, the end of the load, a new dimension group)
    * samples at the next animation frame. An update renders only when the
    * layer drew something before or draws something now (`updateSlice`): an
@@ -302,7 +306,8 @@ export class VtkCpuSliceRenderPath
    * change of the texture limits does
    * not concern this path, which holds no 3D texture. The load callback of
    * the volume can come after the listeners are removed; it then does
-   * nothing.
+   * nothing. Once the volume has left the cache nothing samples any more: the
+   * layer keeps its last slice until it goes or mounts another volume.
    *
    * @returns the function that removes the listeners
    */
@@ -311,11 +316,15 @@ export class VtkCpuSliceRenderPath
     volumeId: string
   ): () => void {
     const { rendering, sampler } = mount;
+    let onlyLoads = true;
     const updates = createPlanarLoadingUpdates(() => {
       const changed = this.updateSlice(
         mount,
-        getPlanarRenderPathActiveSourceICamera(mount.ctx)
+        getPlanarRenderPathActiveSourceICamera(mount.ctx),
+        onlyLoads
       );
+
+      onlyLoads = true;
 
       if (changed) {
         mount.ctx.display.requestRender();
@@ -323,6 +332,11 @@ export class VtkCpuSliceRenderPath
 
       return mount.draw.getSlice() !== undefined;
     }, mount.ctx.display.scheduleBeforeRender);
+    const updateWhole = () => {
+      onlyLoads = false;
+      sampler.invalidate();
+      updates.now();
+    };
     // volume.modified() and preview changes can both replace sampled pixels
     // without a delivery event. Keep the frame-level updates while streaming.
     const pixels = rendering.imageVolume.imageData?.onModified?.(() => {
@@ -330,14 +344,25 @@ export class VtkCpuSliceRenderPath
         rendering.isSegmentationOverlay ||
         !isVolumeLoading(rendering.imageVolume)
       ) {
-        sampler.invalidate();
-        updates.now();
+        updateWhole();
       }
     });
+    const isEndOfLoad = watchEndOfLoad(rendering.imageVolume);
     const removeVolumeSubscriptions = lifecycle.subscribeToVolumeEvents(
       volumeId,
       (eventType) => {
-        if (eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED) {
+        const endOfLoad = isEndOfLoad(eventType);
+
+        if (
+          eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED ||
+          !canSampleVolume(rendering.imageVolume)
+        ) {
+          return;
+        }
+
+        if (endOfLoad) {
+          sampler.invalidateAtEndOfLoad();
+          updates.now();
           return;
         }
 
@@ -345,12 +370,9 @@ export class VtkCpuSliceRenderPath
           eventType !== Events.IMAGE_VOLUME_MODIFIED ||
           !isVolumeLoading(rendering.imageVolume)
         ) {
-          sampler.invalidate();
-          updates.now();
+          updateWhole();
           return;
         }
-
-        sampler.invalidateFrames();
 
         const update = getPlanarDeliveryUpdate(
           getCpuSliceShownVolume(mount),
@@ -359,9 +381,13 @@ export class VtkCpuSliceRenderPath
           mount.deliveryKey
         );
 
-        if (update !== 'none') {
-          updates[update]();
+        if (update === 'none') {
+          sampler.invalidateOtherPlanes();
+          return;
         }
+
+        sampler.invalidateFrames();
+        updates[update]();
       }
     );
     let active = true;
@@ -461,21 +487,33 @@ export class VtkCpuSliceRenderPath
    * fast, and places the actor for the camera. The kept slice of the screen
    * grid is drawn instead when the screen grid did not move (a change of the
    * appearance). Each call is a change of the view: it cancels the work at
-   * rest and starts the rest timer again.
+   * rest and starts the rest timer again. Only the frames of a load and its
+   * end (`onlyLoads`) leave the view as it is: its rest goes on counting, and
+   * the slice of the screen grid of a view at rest is sampled again at once.
    *
    * @returns false when the layer draws nothing now and drew nothing before
    * (an overlay whose frames still hold no data of its plane, a plane none of
-   * whose frames has arrived): its picture did not change, and an update of
-   * the load renders nothing for it.
+   * whose frames has arrived), or when its volume left the cache: its picture
+   * did not change, and an update of the load renders nothing for it.
    */
   private updateSlice(
     mount: CpuSliceMount,
-    camera: PlanarResolvedICamera | undefined
+    camera: PlanarResolvedICamera | undefined,
+    onlyLoads = false
   ): boolean {
     const { draw, sampler } = mount;
     const drewSomething = draw.getSlice() !== undefined;
 
     cancelRestWork(mount);
+
+    if (!canSampleVolume(mount.rendering.imageVolume)) {
+      return false;
+    }
+
+    if (!onlyLoads) {
+      mount.changedAt = performance.now();
+    }
+
     recordPlaneMove(mount, camera);
     mount.overlayFrames = getCpuSliceOverlayFrames(mount, camera);
     mount.deliveryKey = getCpuSliceDeliveryKey(mount, camera);
@@ -577,6 +615,7 @@ export class VtkCpuSliceRenderPath
           ctx.display.requestRender();
         }
       },
+      delay: getRestDelay(mount, sampler),
     });
   }
 

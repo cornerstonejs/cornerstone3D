@@ -150,12 +150,13 @@ interface Cornerstone3DConfig {
          */
         useViewportSamplingForLinear?: boolean;
         /**
-         * Minimum delay between CPU volume re-renders triggered by
-         * IMAGE_VOLUME_MODIFIED updates, from progressive loading or from
-         * edits of the voxels. Defaults to 5000 ms. The kept slices are
-         * dropped at once on each update, so any other render shows the new
-         * voxels. A value of 0 disables throttling and preserves immediate
-         * rendering on every update.
+         * Minimum delay between CPU volume re-renders triggered by edits of
+         * the voxels (IMAGE_VOLUME_MODIFIED of a loaded volume). Defaults to
+         * 5000 ms. The kept slices are dropped at once on each update, so any
+         * other render shows the new voxels. While a volume loads, the CPU
+         * renders at the pace of the GPU, about ten times a second. A value of
+         * 0 disables throttling and renders at once on every update, of an
+         * edit and of a load.
          */
         volumeModifiedThrottleMs?: number;
       };

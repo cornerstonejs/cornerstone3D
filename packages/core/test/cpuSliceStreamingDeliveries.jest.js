@@ -262,5 +262,46 @@ describe.each(backends)(
 
       expect(sampleSpy).toHaveBeenCalled();
     });
+
+    it('comes to rest while better data of its own frames keeps coming', async () => {
+      await viewport.setDisplaySets({
+        displaySetId,
+        options: {
+          orientation: OrientationAxis.AXIAL,
+          textureMode: 'auto',
+          ...backendOptions,
+        },
+      });
+      await flush();
+      drawFirstFrame(viewport);
+      await waitForUpdate();
+      // A plane tilted so little that it meets two frames.
+      viewport.setViewState({
+        orientation: {
+          viewPlaneNormal: [Math.sin(0.1), 0, -Math.cos(0.1)],
+          viewUp: [0, -1, 0],
+        },
+      });
+      viewport.render();
+      sampleSpy.mockClear();
+
+      // One sample for each pixel, and not for each of the 8 x 6 voxels.
+      const isOnScreenGrid = ([{ geometry }]) => geometry.width >= 200;
+      const frame = Math.round(
+        viewport.getViewState().slice.sliceWorldPoint[2] / 2
+      );
+      let updates = 0;
+
+      // Two stages for each time that a view needs to rest.
+      for (const status of [3, 4, 5, 6, 7, 6, 7]) {
+        quality[frame] = status;
+        triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, { volumeId });
+        await new Promise((resolve) => setTimeout(resolve, 45));
+        updates += sampleSpy.mock.calls.some(isOnScreenGrid) ? 0 : 1;
+      }
+
+      expect(updates).toBeGreaterThan(0);
+      expect(updates).toBeLessThan(6);
+    });
   }
 );

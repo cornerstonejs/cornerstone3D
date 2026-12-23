@@ -1,4 +1,5 @@
 import { vec3 } from 'gl-matrix';
+import { Events } from '../../../enums';
 import type { IImageVolume, Point3 } from '../../../types';
 import type { VolumeSliceGeometry } from '../../../utilities/volumeSliceGeometry';
 import type {
@@ -61,7 +62,28 @@ export type PlanarSlicePlaneMoves = {
   lastPlane?: { normal: Point3; offset: number };
   /** The signed move along the normal of the last scroll, in world units. */
   lastStep?: number;
+  /**
+   * When the view, or what it shows other than by a load, changed last
+   * (`performance.now()`): its rest counts from then (`getRestDelay`).
+   */
+  changedAt?: number;
 };
+
+/**
+ * The time that is left until a view counts as at rest
+ * (CPU_SLICE_REST_DELAY_MS). Frames that a load delivers do not put it off,
+ * so a view that nobody moves rests while its volume loads. Only a slab that
+ * is sampled in steps waits for a pause of the frames that it reads: each of
+ * them starts its steps again, so steps between two of them are lost work.
+ */
+export function getRestDelay(
+  { changedAt }: PlanarSlicePlaneMoves,
+  sampler: Pick<PlanarSliceSampler, 'hasPendingSteps'>
+): number {
+  return changedAt === undefined || sampler.hasPendingSteps()
+    ? CPU_SLICE_REST_DELAY_MS
+    : Math.max(0, changedAt + CPU_SLICE_REST_DELAY_MS - performance.now());
+}
 
 /**
  * Keeps the plane of a slice request and, when the plane moved along the
@@ -213,10 +235,34 @@ export function getNeighbourCameras(args: {
 }
 
 /**
- * Eviction can delete the VTK geometry before the viewport unmounts and
- * cancels its queued work. Single-frame CPU images have no VTK lifecycle.
+ * Makes a function that tells whether a volume event belongs to the end of a
+ * load, and not to an edit: `IMAGE_VOLUME_LOADING_COMPLETED`, and the last
+ * delivery before it, which the volume sends when it says already that it does
+ * not load any more. It has to hear every event of the volume.
  */
-function canSampleVolume(volume: IImageVolume): boolean {
+export function watchEndOfLoad(
+  volume: IImageVolume
+): (eventType: Events) => boolean {
+  let loading = isVolumeLoading(volume);
+
+  return (eventType) => {
+    const wasLoading = loading;
+
+    loading = isVolumeLoading(volume);
+
+    return (
+      eventType === Events.IMAGE_VOLUME_LOADING_COMPLETED ||
+      (eventType === Events.IMAGE_VOLUME_MODIFIED && wasLoading && !loading)
+    );
+  };
+}
+
+/**
+ * Eviction can delete the VTK geometry before the viewport unmounts and
+ * cancels its queued work. Single-frame CPU images have no VTK lifecycle. A
+ * layer whose volume is gone keeps its last picture and samples nothing.
+ */
+export function canSampleVolume(volume: IImageVolume): boolean {
   const { imageData } = volume;
 
   return !!imageData && !imageData.isDeleted?.();
@@ -271,7 +317,7 @@ export function runCpuSliceSteps(args: {
 
 /**
  * Starts the work of a view at rest: it runs once the view has not changed
- * for CPU_SLICE_REST_DELAY_MS. First the steps of a slab that the sampler
+ * for CPU_SLICE_REST_DELAY_MS, or after `delay` (`getRestDelay`). First the steps of a slab that the sampler
  * samples in steps run (`runCpuSliceSteps`), and `onFinerSlice` draws the
  * slab when it is done. Then the slice on screen is sampled once more on the
  * screen grid when the sampler wants that (`PlanarSliceSampler.sampleFiner`),
@@ -299,8 +345,9 @@ export function scheduleCpuSliceRestWork(args: {
   ) => PlanarResolvedICamera[];
   onFinerSlice: (slice: PlanarCpuSlice) => void;
   onStateChange?: () => void;
+  delay?: number;
 }): () => void {
-  const { sampler, volume } = args;
+  const { sampler, volume, delay = CPU_SLICE_REST_DELAY_MS } = args;
   let cancelPending: () => void;
   let cancelled = false;
   const prefetch = (
@@ -377,7 +424,7 @@ export function scheduleCpuSliceRestWork(args: {
       cancelPending = requestIdle(() => prefetch(neighbours, inputs));
     }
   };
-  const timeoutId = setTimeout(onRest, CPU_SLICE_REST_DELAY_MS);
+  const timeoutId = setTimeout(onRest, delay);
 
   cancelPending = () => clearTimeout(timeoutId);
 

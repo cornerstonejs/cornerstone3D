@@ -205,9 +205,10 @@ function getPlaneFrames(
  * another dimension group has a record of its own. Undefined
  * where no key is kept: a volume that records no deliveries, or a plane that
  * reads more than MAX_KEYED_FRAMES frames (a sagittal, coronal or oblique
- * plane, a thick slab), whose picture changes with most deliveries. Once the
- * dimension group is complete, the deliveries of the others change no picture of
- * it, so every plane has a key.
+ * plane, a thick slab), whose picture changes with most deliveries. Once every
+ * frame that such a plane reads holds its full resolution, or its whole
+ * dimension group is complete, later deliveries change no picture of it, so it
+ * has a key.
  *
  * @param volume - The volume of the layer, at the dimension group that the pane
  *   shows (`getShownVolume`)
@@ -233,8 +234,17 @@ export function getPlanarFrameDeliveryKey(
   const group = getShownDimensionGroupNumber(undefined, volume);
 
   if (last - first + 1 > MAX_KEYED_FRAMES) {
-    return isShownDimensionGroupLoaded(volume)
-      ? `${group}|complete`
+    if (isShownDimensionGroupLoaded(volume)) {
+      return `${group}|complete`;
+    }
+
+    const record = volume.getVoxelQuality({
+      region: boundsOfFrames(volume, first, last),
+    });
+
+    return record?.missing === 0 &&
+      record.status >= ImageQualityStatus.FULL_RESOLUTION
+      ? `${group ?? ''}|${first}-${last}|complete`
       : undefined;
   }
 

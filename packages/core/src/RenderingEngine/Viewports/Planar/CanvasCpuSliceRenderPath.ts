@@ -37,10 +37,13 @@ import {
   getResolvedVOIRange,
 } from './planarCpuSliceCanvas';
 import {
+  canSampleVolume,
   getCanvasScreenSliceGeometry,
   getNeighbourCameras,
+  getRestDelay,
   recordPlaneMove,
   scheduleCpuSliceRestWork,
+  watchEndOfLoad,
 } from './planarCpuSliceRest';
 import type { PlanarSlicePlaneMoves } from './planarCpuSliceRest';
 import { buildPlanarVolumeImageData } from './VtkGpuVolumeSliceRenderPath';
@@ -50,6 +53,7 @@ import {
 } from './VtkCpuSliceRenderPath';
 import {
   isSegmentationOverlayData,
+  isShownDataLoading,
   isVolumeLoading,
 } from '../renderingFidelity';
 import {
@@ -58,6 +62,7 @@ import {
   getPlanarOverlayFrameState,
 } from './planarOverlayFrames';
 import type { PlanarOverlayFrameState } from './planarOverlayFrames';
+import { createPlanarLoadingUpdates } from './planarLoadingUpdates';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import {
   getPlanarVolumeDefaults,
@@ -92,6 +97,12 @@ type CpuVolumeSliceMount = PlanarSlicePlaneMoves & {
    * and would stop the work at rest of this view.
    */
   sampledFor?: string;
+  /**
+   * The request of the view that rests. Unset by a change of the voxels other
+   * than frames of a load or its end, so that the next render counts as a new
+   * view.
+   */
+  restsFor?: string;
   /** What the layer may draw of the plane of the last render. */
   overlayFrames?: PlanarOverlayFrameState;
   /**
@@ -266,15 +277,20 @@ export class CanvasCpuSliceRenderPath
    * again, and asks for a render. A delivery while the volume loads follows
    * the rule of both sampled slice paths (`getPlanarDeliveryUpdate`): one that
    * leaves the frames of the plane as they were samples nothing (the slice on
-   * screen stays, the kept slices of other planes are stale), and so does one
+   * screen stays with its work at rest, the kept slices of other planes are
+   * stale), and so does one
    * to an overlay that drew nothing and still has nothing to draw; one that
    * changes them renders at the next animation frame, and one for a plane
-   * without a key renders as an edit does. An edit of the voxels
-   * (`IMAGE_VOLUME_MODIFIED` of a loaded volume) renders at most once per
-   * `rendering.planar.cpuVolume.volumeModifiedThrottleMs`; the end of the load
+   * without a key at the next tick of the clock that all load updates share
+   * (`createPlanarLoadingUpdates`), so that the slices fill in as they come. An
+   * edit of the voxels (`IMAGE_VOLUME_MODIFIED` of a loaded volume) renders at
+   * most once per `rendering.planar.cpuVolume.volumeModifiedThrottleMs`. With
+   * a throttle of 0 every edit and every delivery renders at once; the end of the load
    * renders at once and once more at the next animation frame, because the
    * completion event can arrive before the streamed voxels are stable; a new
-   * dimension group renders at once.
+   * dimension group renders at once. Once the volume has left the cache
+   * nothing renders any more: the pane keeps its last picture until it goes or
+   * mounts another volume.
    *
    * @returns the function that removes the listeners
    */
@@ -286,20 +302,37 @@ export class CanvasCpuSliceRenderPath
     const throttleMs = getCpuVolumeModifiedThrottleMs();
     let isActive = true;
     let frameId: number | undefined;
-    let deliveryFrameId: number | undefined;
     let throttleTimeoutId: number | undefined;
     let lastThrottledRenderTime = -Infinity;
-    const invalidateSlice = () => {
-      sampler.invalidate();
+    // An application can close a study before its panes: the cache deletes the
+    // geometry of the volume while a render of it can still wait here.
+    const canRender = () => isActive && canSampleVolume(rendering.imageVolume);
+    const renderNow = () => {
+      if (canRender()) {
+        ctx.display.renderNow();
+      }
+    };
+    const invalidateSlice = (
+      cause: 'change' | 'frames' | 'endOfLoad' = 'change'
+    ) => {
+      if (cause === 'frames') {
+        sampler.invalidateFrames();
+      } else if (cause === 'endOfLoad') {
+        sampler.invalidateAtEndOfLoad();
+      } else {
+        sampler.invalidate();
+        mount.restsFor = undefined;
+      }
+
       mount.sampledFor = undefined;
       rendering.pendingVolumeLoadCallback = false;
       rendering.renderingInvalidated = true;
     };
     const invalidateVoxels = () =>
       getCanvasShownVolume(mount).voxelManager?.invalidateCache?.();
-    const invalidate = () => {
+    const invalidate = (cause?: Parameters<typeof invalidateSlice>[0]) => {
       invalidateVoxels();
-      invalidateSlice();
+      invalidateSlice(cause);
     };
     // Both volume.modified() and draft changes can replace the pixels
     // without a delivery event. Streaming has its own throttled updates.
@@ -308,9 +341,14 @@ export class CanvasCpuSliceRenderPath
         invalidateSlice();
       }
     });
+    const updates = createPlanarLoadingUpdates(() => {
+      renderNow();
+
+      return mount.shownSlice !== undefined;
+    });
     const renderThrottled = () => {
       lastThrottledRenderTime = performance.now();
-      ctx.display.renderNow();
+      renderNow();
     };
     const clearThrottle = () => {
       if (throttleTimeoutId !== undefined) {
@@ -335,10 +373,7 @@ export class CanvasCpuSliceRenderPath
 
       throttleTimeoutId = window.setTimeout(() => {
         throttleTimeoutId = undefined;
-
-        if (isActive) {
-          renderThrottled();
-        }
+        renderThrottled();
       }, remainingDelay);
     };
     const onDelivery = () => {
@@ -350,36 +385,34 @@ export class CanvasCpuSliceRenderPath
         mount.deliveryKey
       );
 
+      if (update === 'none') {
+        invalidateVoxels();
+        sampler.invalidateOtherPlanes();
+        return;
+      }
+
       if (
-        update === 'none' ||
-        (mount.overlayFrames === 'empty' &&
-          getCanvasSliceOverlayFrames(mount, camera) === 'empty')
+        mount.overlayFrames === 'empty' &&
+        getCanvasSliceOverlayFrames(mount, camera) === 'empty'
       ) {
         invalidateVoxels();
-        sampler.invalidate();
+        sampler.invalidateFrames();
         return;
       }
 
-      invalidate();
+      invalidate('frames');
 
-      if (update === 'soon') {
-        onVolumeModified();
+      if (throttleMs <= 0 && update === 'soon') {
+        renderNow();
         return;
       }
 
-      if (deliveryFrameId === undefined) {
-        deliveryFrameId = window.requestAnimationFrame(() => {
-          deliveryFrameId = undefined;
-
-          if (isActive) {
-            ctx.display.renderNow();
-          }
-        });
-      }
+      updates[update]();
     };
     const onLoadingCompleted = () => {
       clearThrottle();
-      ctx.display.renderNow();
+      updates.cancel();
+      renderNow();
 
       if (!isActive) {
         return;
@@ -389,18 +422,24 @@ export class CanvasCpuSliceRenderPath
       frameId = window.requestAnimationFrame(() => {
         frameId = undefined;
 
-        if (!isActive) {
+        if (!canRender()) {
           return;
         }
 
-        invalidate();
-        ctx.display.renderNow();
+        invalidate('endOfLoad');
+        renderNow();
       });
     };
+    const isEndOfLoad = watchEndOfLoad(rendering.imageVolume);
     const removeVolumeSubscriptions = lifecycle.subscribeToVolumeEvents(
       volumeId,
       (eventType) => {
-        if (!isActive || eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED) {
+        const endOfLoad = isEndOfLoad(eventType);
+
+        if (
+          !canRender() ||
+          eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED
+        ) {
           return;
         }
 
@@ -412,7 +451,7 @@ export class CanvasCpuSliceRenderPath
           return;
         }
 
-        invalidate();
+        invalidate(endOfLoad ? 'endOfLoad' : 'change');
 
         if (eventType === Events.IMAGE_VOLUME_MODIFIED) {
           onVolumeModified();
@@ -420,7 +459,7 @@ export class CanvasCpuSliceRenderPath
         }
 
         if (eventType === Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED) {
-          ctx.display.renderNow();
+          renderNow();
           return;
         }
 
@@ -439,11 +478,7 @@ export class CanvasCpuSliceRenderPath
         frameId = undefined;
       }
 
-      if (deliveryFrameId !== undefined) {
-        window.cancelAnimationFrame(deliveryFrameId);
-        deliveryFrameId = undefined;
-      }
-
+      updates.cancel();
       removeVolumeSubscriptions();
     };
   }
@@ -505,7 +540,8 @@ export class CanvasCpuSliceRenderPath
   /**
    * Draws the slice of the camera plane. The slice comes from the sampler,
    * which samples only when the plane, the inputs or the voxels changed. A
-   * volume that has no voxels yet starts its load and draws nothing.
+   * volume that has no voxels yet starts its load and draws nothing. A volume
+   * that left the cache draws nothing either, and the canvas stays as it is.
    */
   private render(mount: CpuVolumeSliceMount): void {
     const { ctx, draw, rendering, sampler } = mount;
@@ -513,6 +549,10 @@ export class CanvasCpuSliceRenderPath
     ctx.display.activateRenderMode(PlanarRenderModeId.CANVAS_CPU_SLICE);
     ctx.cpu.canvas.style.display = '';
     ctx.cpu.canvas.style.opacity = '1';
+
+    if (!canSampleVolume(rendering.imageVolume)) {
+      return;
+    }
 
     if (rendering.appearance?.visible === false) {
       beginPlanarCanvasPass(ctx.cpu);
@@ -561,6 +601,7 @@ export class CanvasCpuSliceRenderPath
       camera,
       MAX_CPU_CANVAS_SLICE_SIZE
     );
+    const volume = getCanvasSliceVolume(mount);
     const inputs = getCanvasSliceMountInputs(mount);
     const request = JSON.stringify([
       camera.focalPoint,
@@ -571,9 +612,14 @@ export class CanvasCpuSliceRenderPath
     const slice =
       request === mount.sampledFor && mount.shownSlice
         ? mount.shownSlice
-        : sampler.sample(getCanvasSliceVolume(mount), camera, inputs, screen);
+        : sampler.sample(volume, camera, inputs, screen);
 
     mount.sampledFor = request;
+
+    if (request !== mount.restsFor) {
+      mount.restsFor = request;
+      mount.changedAt = performance.now();
+    }
 
     if (!slice) {
       mount.shownSlice = undefined;
@@ -589,6 +635,10 @@ export class CanvasCpuSliceRenderPath
 
     mount.shownSlice = slice;
     mount.shownScreen = screen;
+
+    // The draw step reads voxels too, for the pixels on the faces: those of the
+    // dimension group on display.
+    draw.setVolume(volume);
 
     const { image, changed } = draw.setSlice(slice);
 
@@ -623,7 +673,8 @@ export class CanvasCpuSliceRenderPath
    * Cancels the work at rest and starts it again for the view on screen. A
    * slice of the screen grid sampled at rest is drawn with a render of the
    * viewport, which finds it as the slice on screen and does not start the
-   * work again.
+   * work again. Frames of a load start it again too, but do not put off the
+   * rest of the view (`getRestDelay`).
    */
   private restartRestWork(mount: CpuVolumeSliceMount): void {
     const { ctx, displaySetId, rendering, sampler } = mount;
@@ -654,9 +705,16 @@ export class CanvasCpuSliceRenderPath
         ctx.display.renderNow();
       },
       onStateChange: () => {
-        reportSamplingState(mount);
-        ctx.display.renderNow();
+        // A picture whose data still loads stays pending with or without the
+        // work at rest, so its end changes nothing that a draw would report.
+        if (
+          reportSamplingState(mount) ||
+          !isShownDataLoading(getCanvasShownVolume(mount))
+        ) {
+          ctx.display.renderNow();
+        }
       },
+      delay: getRestDelay(mount, sampler),
     });
   }
 

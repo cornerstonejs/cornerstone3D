@@ -563,7 +563,10 @@ export class PlanarSliceSampler {
   private spareArrays: PixelDataTypedArray[] = [];
   private readonly frameArrays = new WeakSet<PixelDataTypedArray>();
   private generation = 0;
+  /** The generation of the last change that was more than frames of a load. */
   private framesOnlySince = 0;
+  /** As `framesOnlySince`, but the end of the load does not count either. */
+  private restsSince = 0;
   private statistics: Omit<PlanarSliceCacheStatistics, 'size'> = {
     hits: 0,
     misses: 0,
@@ -610,7 +613,10 @@ export class PlanarSliceSampler {
    * the plane for a large slab that it does not keep yet, sampled at once,
    * and starts the steps of that slab (`startSlabSteps`); a slab of more than
    * MAX_CPU_SLAB_SAMPLES is sampled coarser, within that limit
-   * (`getSliceRequest`, `isSlabTooLarge`).
+   * (`getSliceRequest`, `isSlabTooLarge`). A view at rest that shows the slice
+   * of the screen grid, and for which only frames of a load arrived
+   * (`invalidateFrames`) or the load ended (`invalidateAtEndOfLoad`), gets that
+   * slice sampled again at once, so its picture stays sharp.
    */
   sample(
     volume: IImageVolume,
@@ -646,6 +652,7 @@ export class PlanarSliceSampler {
     const request = this.getSliceRequest(volume, viewGeometry, inputs);
     const { geometry } = request;
     const requestInputs = request.inputs;
+    const staysFine = this.isFineBehindLoad(geometry, requestInputs, screen);
 
     this.refreshFrameRows(volume, geometry, requestInputs);
     this.dropOtherViews(geometry, requestInputs);
@@ -703,9 +710,34 @@ export class PlanarSliceSampler {
       this.restDue = !!this.current.slice.coarse;
     }
 
-    this.shown = this.current.slice;
+    this.shown =
+      (staysFine && this.sampleFiner(volume, camera, inputs, screen)) ||
+      this.current.slice;
 
     return this.shown;
+  }
+
+  /**
+   * Whether the slice of the screen grid is on screen for this very view, and
+   * only a load went on or ended since it was sampled.
+   */
+  private isFineBehindLoad(
+    geometry: VolumeSliceGeometry,
+    inputs: SampledInputs,
+    screen: VolumeSliceGeometry | undefined
+  ): boolean {
+    const { fine } = this;
+
+    return (
+      !!fine &&
+      !!screen &&
+      fine.slice === this.shown &&
+      fine.generation !== this.generation &&
+      fine.generation >= this.restsSince &&
+      isSameInputs(fine.slice.sampledFor, inputs) &&
+      isSameScreenGrid(fine.geometry, screen) &&
+      isSameCutPlane(fine.geometry, geometry)
+    );
   }
 
   /** Shows no slice, for a plane beside the volume or with no arrived frame. */
@@ -740,6 +772,11 @@ export class PlanarSliceSampler {
    * canvas much larger than the volume does not make the slab too large. The
    * new slice replaces the kept one.
    *
+   * Frames of a load that arrived since the slice on screen was sampled
+   * (`invalidateFrames`) do not stop it: it samples the voxels of now. Only a
+   * slab that is sampled in steps waits until the frames that it reads have
+   * arrived, because each of them would start its steps again.
+   *
    * @returns the slice of the screen grid, or undefined when none was sampled
    */
   sampleFiner(
@@ -750,7 +787,15 @@ export class PlanarSliceSampler {
   ): PlanarCpuSlice | undefined {
     const { current, fine } = this;
 
-    if (!current || current.generation !== this.generation) {
+    if (!current || current.generation < this.framesOnlySince) {
+      return;
+    }
+
+    if (
+      current.generation !== this.generation &&
+      this.sampleSlabsInSteps &&
+      requestedInputs.slab
+    ) {
       return;
     }
 
@@ -1065,6 +1110,15 @@ export class PlanarSliceSampler {
    * request.
    */
   invalidate(): void {
+    this.invalidateAtEndOfLoad();
+    this.restsSince = this.generation;
+  }
+
+  /**
+   * Makes every kept slice stale, as `invalidate`, for the end of a load: the
+   * slices are sampled again whole, and a view that rests stays sharp.
+   */
+  invalidateAtEndOfLoad(): void {
     this.generation++;
     this.framesOnlySince = this.generation;
   }
@@ -1082,6 +1136,24 @@ export class PlanarSliceSampler {
     this.generation++;
   }
 
+  /**
+   * Makes the kept slices of the other planes stale, for frames that a load
+   * delivered and that the plane on screen does not read. What belongs to the
+   * view on screen stays: its slices, and the steps of its slab that still
+   * run. What was stale before stays stale.
+   */
+  invalidateOtherPlanes(): void {
+    const { generation } = this;
+
+    this.generation++;
+
+    [this.current, this.fine, this.preview, this.steps].forEach((kept) => {
+      if (kept?.generation === generation) {
+        kept.generation = this.generation;
+      }
+    });
+  }
+
   /** Drops the kept slices and their pixel arrays. */
   release(): void {
     this.entries = [];
@@ -1094,8 +1166,7 @@ export class PlanarSliceSampler {
     this.screen = undefined;
     this.restDue = false;
     this.spareArrays = [];
-    this.generation++;
-    this.framesOnlySince = this.generation;
+    this.invalidate();
   }
 
   /**

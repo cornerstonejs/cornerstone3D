@@ -4,6 +4,7 @@ import type vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResl
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
 import { Events, ViewportType } from '../../../enums';
+import eventTarget from '../../../eventTarget';
 import createVolumeSliceActor from '../../helpers/createVolumeSliceActor';
 import {
   defaultVolumeStrategyProvider,
@@ -17,7 +18,7 @@ import type {
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import type { VolumeStrategyHooks } from '../../helpers/volumeStrategyLifecycle';
 import { PlanarRenderModeId } from './planarRenderModeIds';
-import type { IImageData, Point2, Point3 } from '../../../types';
+import type { EventTypes, IImageData, Point2, Point3 } from '../../../types';
 import type {
   DataAddOptions,
   LoadedData,
@@ -305,7 +306,30 @@ export class VtkGpuVolumeSliceRenderPath
         }, PROJECTING_OVERLAY_RENDER_DELAY_MS);
       }
     );
+    // The cache deletes the geometry of a volume right after this event, and
+    // vtk.js asks every actor of the pane for its bounds. The pane then draws
+    // nothing of this layer until the volume is mounted again.
+    const onVolumeRemoved = (
+      evt: EventTypes.VolumeCacheVolumeRemovedEvent
+    ): void => {
+      if (evt.detail.volume?.volume !== imageVolume) {
+        return;
+      }
+
+      removeVolumeSubscriptions();
+      loadingUpdates.cancel();
+      ctx.vtk.renderer.removeActor(actor);
+    };
+
+    eventTarget.addEventListener(
+      Events.VOLUME_CACHE_VOLUME_REMOVED,
+      onVolumeRemoved as EventListener
+    );
     rendering.removeStreamingSubscriptions = () => {
+      eventTarget.removeEventListener(
+        Events.VOLUME_CACHE_VOLUME_REMOVED,
+        onVolumeRemoved as EventListener
+      );
       interaction.cancel();
       loadingUpdates.cancel();
 
@@ -682,7 +706,8 @@ export function buildPlanarVolumeImageData(
 ): IImageData | undefined {
   const vtkImageData = imageVolume.imageData;
 
-  if (!vtkImageData) {
+  // The cache deletes the image data of a volume that it removes.
+  if (!vtkImageData || vtkImageData.isDeleted?.()) {
     return;
   }
 

@@ -12,6 +12,14 @@
  */
 export const PLANAR_LOADING_UPDATE_MS = 100;
 
+/**
+ * How long the clock lets a picture wait after an update, as a multiple of the
+ * time that the update took: at least 3 times, so that the updates of a load
+ * take a quarter of the main thread at most. It shows only where an update
+ * takes longer than a third of a tick, as an oblique slice of a large canvas.
+ */
+const PLANAR_LOADING_PAUSE_FACTOR = 3;
+
 /** The updates that a volume load asks a picture for. */
 export type PlanarLoadingUpdates = {
   /**
@@ -23,7 +31,7 @@ export type PlanarLoadingUpdates = {
   now: () => void;
   /**
    * Updates at the next tick of the shared clock after the tick of the last
-   * update; at the next animation frame (`now`) while no update has drawn
+   * update and the pause after it (PLANAR_LOADING_PAUSE_FACTOR); at the next animation frame (`now`) while no update has drawn
    * anything yet.
    */
   soon: () => void;
@@ -65,15 +73,23 @@ export function createPlanarLoadingUpdates(
   let cancelFrame: (() => void) | undefined;
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let lastTick = -Infinity;
+  let pauseEnd = -Infinity;
   let drew = false;
 
   const runUpdate = () => {
     cancelFrame = undefined;
-    lastTick = Math.floor(performance.now() / PLANAR_LOADING_UPDATE_MS);
+
+    const start = performance.now();
+
+    lastTick = Math.floor(start / PLANAR_LOADING_UPDATE_MS);
 
     if (update() !== false) {
       drew = true;
     }
+
+    const end = performance.now();
+
+    pauseEnd = end + (end - start) * PLANAR_LOADING_PAUSE_FACTOR;
   };
   const now = () => {
     if (timeoutId !== undefined) {
@@ -98,7 +114,7 @@ export function createPlanarLoadingUpdates(
     const time = performance.now();
     const tick = Math.max(
       lastTick + 1,
-      Math.ceil(time / PLANAR_LOADING_UPDATE_MS)
+      Math.ceil(Math.max(time, pauseEnd) / PLANAR_LOADING_UPDATE_MS)
     );
     const delay = tick * PLANAR_LOADING_UPDATE_MS - time;
 
