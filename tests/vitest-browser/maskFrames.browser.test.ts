@@ -211,6 +211,8 @@ const matches = (look: Look) =>
   );
 const hasNoMask = (look: Look) =>
   look.length > 0 && look.every(({ mask }) => mask === 'none');
+const showsPictureOf = (look: Look, other: Look) =>
+  look.every(({ picture }, i) => Math.abs(picture - other[i].picture) < 0.5);
 
 /** Reads every draw of the pane from now on. */
 function recordDraws(viewport: PlanarViewport) {
@@ -410,6 +412,7 @@ describe.each(['gpu', 'cpu'] as const)(
 
         const draws = recordDraws(viewport);
         let changes = 0;
+        let before = { look: read(viewport), isRight: matches };
 
         viewport.element.addEventListener(
           Enums.Events.DISPLAY_SETS_CHANGED,
@@ -425,14 +428,18 @@ describe.each(['gpu', 'cpu'] as const)(
             const looks = draws.take();
             const { focalPoint } = viewport.getResolvedView().toICamera();
             const isMasked = focalPoint[2] > 12.5 && focalPoint[2] < 17.5;
+            const isRight = isMasked ? matches : hasNoMask;
+            // The CPU can draw the plane before the scroll some more times: for
+            // the render before it, and once the view has come to rest.
+            const first = looks.findIndex(
+              (look) => !showsPictureOf(look, before.look)
+            );
 
-            expect(looks.length).toBeGreaterThan(0);
-            // A render before the scroll draws the plane before it on the CPU.
-            looks
-              .slice(drawBefore && renderBackend === 'cpu' ? 1 : 0)
-              .forEach((look) =>
-                expect(look).toSatisfy(isMasked ? matches : hasNoMask)
-              );
+            expect(first).toBeGreaterThanOrEqual(0);
+            looks.forEach((look, index) =>
+              expect(look).toSatisfy(index < first ? before.isRight : isRight)
+            );
+            before = { look: looks.at(-1), isRight };
           }
         }
         // The layer stays, and shows nothing beside its images.
