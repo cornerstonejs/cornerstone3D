@@ -45,6 +45,10 @@ const { filterAnnotationsForDisplay } = cornerstoneTools.utilities.planar;
 type MaskRequest = ReturnType<LabelmapBaseTool['prepareMask']>;
 type Prompt = cstTypes.Annotation;
 
+/** An application can name a measurement tool for its prompts. Those records are
+ * findings of a reader, so they never come and go with a mask. */
+const isMarker = (record: Prompt) => record.collectionId === undefined;
+
 function promptKey(annotations: Prompt[]) {
   return JSON.stringify(
     annotations.map((a) => [
@@ -606,19 +610,30 @@ export default class ONNXSegmentationController {
    * Gets a list of the include/exclude orientation annotations applying to the
    * current image id.
    */
-  protected getPromptAnnotations = (viewport = this.viewport) => {
-    const annotations = [];
-    for (const annotationName of this.promptAnnotationTypes) {
-      annotations.push(
-        ...annotationState.getAnnotations({ toolName: annotationName })
-      );
-    }
-    const currentAnnotations = filterAnnotationsForDisplay(
+  protected getPromptAnnotations = (viewport = this.viewport) =>
+    filterAnnotationsForDisplay(
       viewport,
-      annotations
+      LabelmapBaseTool.promptsIn(viewport, this.promptAnnotationTypes)
     );
-    return currentAnnotations;
-  };
+
+  /** The markers of the last request that are still in the pane, also those on
+   * a slice that is not on display. */
+  private placedPrompts(viewport: Types.IViewport) {
+    return (this.prompts.get(viewport) ?? []).filter(
+      (record) => annotationState.getAnnotation(record.annotationUID) === record
+    );
+  }
+
+  /** Take markers away without asking for another mask. */
+  private removePrompts(records: Prompt[]) {
+    this.restoring = true;
+    try {
+      for (const record of records)
+        annotationState.removeAnnotation(record.annotationUID);
+    } finally {
+      this.restoring = false;
+    }
+  }
 
   /**
    * Gets the active segmentation of the connected viewport.
@@ -740,7 +755,9 @@ export default class ONNXSegmentationController {
         renderingEngineId !== this.viewport.renderingEngineId)
     )
       return;
-    this.retry();
+    // A tool adds a marker before the user finishes it.
+    if (event.type === toolsEvents.ANNOTATION_ADDED) queueMicrotask(this.retry);
+    else this.retry();
   };
 
   public disconnectViewport(viewport) {
@@ -772,15 +789,11 @@ export default class ONNXSegmentationController {
     annotations: Prompt[],
     needsMask: boolean
   ) {
+    this.removePrompts(this.placedPrompts(viewport).filter(isMarker));
     this.restoring = true;
     try {
-      for (const record of this.prompts.get(viewport) ?? []) {
-        if (annotationState.getAnnotation(record.annotationUID) === record) {
-          annotationState.removeAnnotation(record.annotationUID);
-        }
-      }
       if (!viewport.isDestroyed) {
-        for (const record of annotations)
+        for (const record of annotations.filter(isMarker))
           annotationState.addAnnotation(record, { viewport });
         viewport.render();
       }
@@ -831,15 +844,13 @@ export default class ONNXSegmentationController {
   public clear(viewport) {
     this.points = [];
     this.labels = [];
-    const records = this.getPromptAnnotations(viewport);
-    if (!records.length) return;
-    this.restoring = true;
-    try {
-      for (const record of records)
-        annotationState.removeAnnotation(record.annotationUID);
-    } finally {
-      this.restoring = false;
-    }
+    // The user can have scrolled away from the markers of the open mask.
+    const records = new Set([
+      ...this.placedPrompts(viewport).filter(isMarker),
+      ...this.getPromptAnnotations(viewport),
+    ]);
+    if (!records.size) return;
+    this.removePrompts([...records]);
     this.retry();
   }
 
@@ -1141,8 +1152,17 @@ export default class ONNXSegmentationController {
     )
       return;
     const promptAnnotations = this.getPromptAnnotations(viewport);
+    const placed = this.placedPrompts(viewport);
+    // Only taking markers away asks for an empty mask. Scrolling away from them
+    // does not, and neither does a pane that never had any.
+    if (
+      !promptAnnotations.length &&
+      (placed.length || !this.prompts.get(viewport)?.length)
+    ) {
+      this.annotationsNeedUpdating = false;
+      return;
+    }
     const key = promptKey(promptAnnotations);
-    this.prompts.set(viewport, promptAnnotations);
     const carry = this.carried.get(viewport);
     const request = this.tool.prepareMask(
       viewport,
@@ -1155,6 +1175,16 @@ export default class ONNXSegmentationController {
       this.retry
     );
     if (request && carry) this.carried.delete(viewport);
+    if (request) {
+      this.prompts.set(viewport, promptAnnotations);
+      // A mask is of one slice. The markers of the mask that this request
+      // replaces go with it, and Undo brings both back.
+      this.removePrompts(
+        placed.filter(
+          (record) => isMarker(record) && !promptAnnotations.includes(record)
+        )
+      );
+    }
     if (!request?.needsMask) {
       this.annotationsNeedUpdating = false;
       return;

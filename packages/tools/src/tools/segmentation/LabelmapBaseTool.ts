@@ -21,6 +21,7 @@ import {
   strokeTarget,
 } from './labelmapContourStroke';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import { promptsIn } from '../../stateManagement/annotation/toolAnnotations';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
@@ -341,6 +342,10 @@ export default class LabelmapBaseTool extends BaseTool {
     };
     return operationData;
   }
+
+  /** @internal The input of the AI add-on. `getAnnotations` lists findings
+   * only, and markers are none. */
+  public static promptsIn = promptsIn;
 
   /** @internal Group the mask and the cursor move in one action. */
   public advanceMask = advanceMask;

@@ -166,8 +166,11 @@ it('keeps transient guides out of data queries, snapshots and user clears', () =
     expect(store.getAnnotations({}).map((row) => row.annotationUID)).toEqual([
       'a',
     ]);
+    expect(store.getAnnotations({ toolName: 'Guide' })).toEqual([]);
     expect(store.getAllAnnotations()).toHaveLength(1);
     expect(store.save().records).toHaveLength(1);
+    expect(store.save({ toolName: 'Guide' }).records).toEqual([]);
+    expect(store.removeAnnotations({ toolName: 'Guide' })).toBe(false);
     expect(store.removeAnnotations({})).toBe(true);
     expect(store.getAnnotation('guide')).toBe(guide);
     expect(store.removeAnnotation('guide')).toBe(true);
