@@ -195,8 +195,11 @@ function scalingFromInstanceProvider(
       return next(query, undefined, options);
     }
     try {
-      const factors = calculateSUVScalingFactors([instanceMetadata]);
-      return factors[0] ?? next(query, undefined, options);
+      const [factors] = calculateSUVScalingFactors([instanceMetadata]);
+      // A weight, dose or half life of 0 gives a factor of 0 or Infinity.
+      return Number.isFinite(factors?.suvbw) && factors.suvbw > 0
+        ? factors
+        : next(query, undefined, options);
     } catch {
       return next(query, undefined, options);
     }
