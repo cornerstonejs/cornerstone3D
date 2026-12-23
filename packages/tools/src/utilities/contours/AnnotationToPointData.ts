@@ -2,7 +2,7 @@ import type { Annotation, SegmentTarget } from '../../types';
 import { createContourRegions } from './createContourRegions';
 import type { Types } from '@cornerstonejs/core';
 
-import { contourSequence, decimalString } from './rtContour';
+import { contourData, contourSequence } from './rtContour';
 import { defaultSegmentColor } from '../../display/colors';
 import RectangleROIStartEndThreshold from './RectangleROIStartEndThreshold';
 
@@ -34,7 +34,7 @@ type ContourSequenceProvider = {
 };
 
 class AnnotationToPointData {
-  static decimalString = decimalString;
+  static contourData = contourData;
   static TOOL_NAMES: Record<string, ContourSequenceProvider> = {};
 
   constructor() {

@@ -413,6 +413,60 @@ it.each([Enums.ContourType.POINT, Enums.ContourType.OPEN_NONPLANAR])(
     );
   }
 );
+// PS3.3 C.8.8.6.1: one XOR contour makes every contour of its ROI XOR. The rule
+// ends at the ROI, and a keyhole (C.8.8.6.3) needs no XOR.
+it('writes a marker next to a hole that is a keyhole', () => {
+  const { CLOSED_PLANAR, POINT } = Enums.ContourType;
+  const keyhole = [...box(0, 10), [0, 0, 0], ...box(2, 8), [2, 2, 0]];
+  const shapes = [
+    { type: CLOSED_PLANAR, points: keyhole, referencedImageId: ids[0] },
+    { type: POINT, points: [[5, 5, 0]], referencedImageId: ids[0] },
+  ];
+  expect(roundTripRoi(shapes).rings).toEqual(shapes);
+});
+it('writes a marker and a hole in two ROIs of one file', () => {
+  const contour = (segmentIndex, contourData) => ({
+    annotationUID: 'c' + segmentIndex,
+    metadata: { referencedImageId: ids[0], FrameOfReferenceUID: frame },
+    data: {
+      segmentation: { segmentationId: 'rt', segmentIndex },
+      contour: contourData,
+    },
+  });
+  const { ROIContourSequence } = generateRTSSFromAnnotations(
+    [
+      contour(1, {
+        closed: true,
+        polyline: box(0, 10),
+        holes: [{ holeId: 'h', polyline: box(2, 8) }],
+      }),
+      contour(2, {
+        closed: false,
+        geometricType: Enums.ContourType.POINT,
+        polyline: [[5, 5, 0]],
+      }),
+    ],
+    {
+      segmentation: {
+        segmentationId: 'rt',
+        label: 'rt',
+        segments: {
+          1: { segmentIndex: 1, label: 'organ', color },
+          2: { segmentIndex: 2, label: 'marker', color },
+        },
+        representationData: {},
+      },
+    }
+  );
+  const types = ROIContourSequence.map((roi) => [
+    roi.ReferencedROINumber,
+    roi.ContourSequence.map((c) => c.ContourGeometricType),
+  ]);
+  expect(Object.fromEntries(types)).toEqual({
+    1: ['CLOSEDPLANAR_XOR', 'CLOSEDPLANAR_XOR'],
+    2: ['POINT'],
+  });
+});
 it('round trips nested XOR rings, a filled island and a plain slice through DICOM Part 10', () => {
   const type = Enums.ContourType.CLOSEDPLANAR_XOR;
   const { rings, records } = roundTripRoi(

@@ -86,13 +86,10 @@ export async function generateRTSSFromLabelmap(
         contourSequence.push({
           ContourImageSequence,
           ContourGeometricType: type,
-          NumberOfContourPoints: contourPoints.length,
           ContourNumber: contourSequence.length + 1,
-          ContourData: contourPoints.flatMap((i) =>
-            Array.from(
-              slice.polyData.points[i],
-              AnnotationToPointData.decimalString
-            )
+          ...AnnotationToPointData.contourData(
+            contourPoints.map((i) => slice.polyData.points[i]),
+            type !== 'OPEN_PLANAR'
           ),
         });
       }
