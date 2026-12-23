@@ -42,6 +42,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
    * would activate it with no handle; the next build tries the upload again.
    */
   publicAPI.renderPiece = (ren, actor) => {
+    // The texture that this node still has is not the one of the view.
+    if (model.renderable.getReferenceByName('drawsNothing')) {
+      return;
+    }
+
     publicAPI.invokeEvent({ type: 'StartEvent' });
 
     // Get the valid image data inputs

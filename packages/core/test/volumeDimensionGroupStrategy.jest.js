@@ -1,5 +1,10 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { applyDimensionGroup } from '../src/RenderingEngine/helpers/volumeStrategyLifecycle';
+import {
+  applyDimensionGroup,
+  onVolumeData,
+  refreshFidelity,
+} from '../src/RenderingEngine/helpers/volumeStrategyLifecycle';
+import Events from '../src/enums/Events';
 import { VtkGpuVolumeSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
 import {
   defaultVolumeStrategyProvider,
@@ -196,5 +201,107 @@ describe('the GPU volume slice path and the dimension group of its viewport', ()
 
     expect(rendering.strategy.name).toBe(FULL_RESOLUTION_TEXTURE_SET);
     expect(rendering.dimensionGroupNumber).toBeUndefined();
+  });
+});
+
+describe('a texture budget without room for the texture of the viewport', () => {
+  const bytes = 8 * 8 * 4 * 4;
+
+  function openPath(volume, viewportId) {
+    const path = new VtkGpuVolumeSliceRenderPath();
+    const rendering = makeRendering(volume, viewportId);
+
+    rendering.mapper.set = jest.fn();
+    path.provisionStrategies(rendering, 'initial');
+    path.applyStrategy(rendering);
+
+    return {
+      rendering,
+      pin: (dimensionGroupNumber) =>
+        applyDimensionGroup(rendering, { dimensionGroupNumber }, path.hooks),
+      onEvent: (type) => onVolumeData(rendering, type, path.hooks),
+    };
+  }
+
+  function makeShownVolume(dimensionGroupNumber) {
+    const volume = makeVolume();
+
+    volume.dimensionGroupNumber = dimensionGroupNumber;
+
+    return volume;
+  }
+
+  it('gives no texture of another dimension group', () => {
+    const volume = makeShownVolume(1);
+    const { rendering } = openPath(volume, 'follows');
+
+    volumeTextureStore.setBudget(bytes);
+
+    const provide = (dimensionGroupNumber) =>
+      defaultVolumeStrategyProvider({
+        volume,
+        viewportId: 'pinned',
+        dimensionGroupNumber,
+      });
+
+    expect(provide(2)).toEqual([]);
+    expect(provide(1)[0].name).toBe(FULL_RESOLUTION_TEXTURE_SET);
+    expect(provide(undefined)[0].name).toBe(FULL_RESOLUTION_TEXTURE_SET);
+    expect(rendering.unavailable).toBeFalsy();
+  });
+
+  it('takes the place of the texture that the viewport drew before', () => {
+    const { rendering, pin } = openPath(makeShownVolume(1), 'alone');
+
+    volumeTextureStore.setBudget(bytes);
+    pin(2);
+
+    expect(rendering.unavailable).toBeFalsy();
+    expect(rendering.boundTexture.getDimensionGroupNumber()).toBe(2);
+    expect(volumeTextureStore.bytesUsed).toBe(bytes);
+
+    pin(undefined);
+    expect(rendering.strategy.name).toBe(FULL_RESOLUTION_TEXTURE_SET);
+    expect(rendering.boundTexture.getDimensionGroupNumber()).toBeUndefined();
+    expect(volumeTextureStore.bytesUsed).toBe(bytes);
+  });
+
+  it('draws nothing and says so until there is room', () => {
+    const volume = makeShownVolume(1);
+    const follows = openPath(volume, 'follows');
+    const { rendering, pin, onEvent } = openPath(volume, 'pinned');
+    const { set } = rendering.mapper;
+
+    volumeTextureStore.setBudget(bytes);
+    pin(2);
+
+    expect(rendering.unavailable).toBe(true);
+    expect(rendering.strategy).toBeUndefined();
+    expect(set).toHaveBeenLastCalledWith({ drawsNothing: true }, true);
+    refreshFidelity(rendering);
+    expect(rendering.fidelityIssues).toEqual([
+      {
+        code: 'notEnoughTextureMemory',
+        message: expect.stringContaining('Dimension group 2'),
+      },
+    ]);
+    expect(follows.rendering.unavailable).toBeFalsy();
+
+    // The volume shows the same group for a while.
+    volume.dimensionGroupNumber = 2;
+    onEvent(Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED);
+    expect(rendering.unavailable).toBe(false);
+    expect(rendering.strategy.name).toBe(FULL_RESOLUTION_TEXTURE_SET);
+    volume.dimensionGroupNumber = 3;
+    onEvent(Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED);
+    expect(rendering.unavailable).toBe(true);
+
+    volumeTextureStore.setBudget(2 * bytes);
+    onEvent(Events.VOLUME_TEXTURE_LIMITS_CHANGED);
+    expect(rendering.unavailable).toBe(false);
+    expect(set).toHaveBeenLastCalledWith({ drawsNothing: false }, true);
+    expect(rendering.boundTexture.getDimensionGroupNumber()).toBe(2);
+    refreshFidelity(rendering);
+    expect(rendering.fidelityIssues).toBeUndefined();
   });
 });

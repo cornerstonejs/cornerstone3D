@@ -28,9 +28,12 @@ import type { RenderBackendSlot } from '../../helpers/renderBackendRegistry';
 import resolveDisplaySetVolumeId from '../../helpers/resolveDisplaySetVolumeId';
 import toCacheVolumeId from '../../helpers/toCacheVolumeId';
 import {
+  getTextureSetNeed,
   gpuSettingsReductionFactors,
   volumeTextureReductionFactors,
 } from '../../helpers/volumeRenderStrategy';
+import volumeTextureStore from '../../../cache/volumeTextureStore';
+import { getOwnDimensionGroupNumber } from '../volumeDimensionGroup';
 import {
   getActiveGpuSettings,
   gpuSettingsForRender,
@@ -116,8 +119,15 @@ export interface PlanarRenderPathDecisionOptions {
   textureMode?: import('../../../types').TextureMode;
   /** Only the engine whose context timed out needs a temporary fallback. */
   renderingEngineId?: string;
-  /** The role of the data set; a segmentation overlay never samples on the CPU. */
+  /**
+   * The role of the data set; a segmentation overlay samples on the CPU only
+   * when the texture budget has no room for it.
+   */
   role?: BindingRole;
+  /** The viewport, whose own dimension group has a 3D texture of its own. */
+  viewportId?: string;
+  /** The dimension group of its own that the viewport shows, from 1. */
+  dimensionGroupNumber?: number;
   /**
    * Set by the viewport, never by an application: the display set draws a
    * slab from the 3D texture and its slab changed a moment ago
@@ -273,6 +283,8 @@ export type PlanarLayerFacts = {
   wouldReduce?: boolean;
   /** True when the 3D texture of the layer failed on this page. */
   failed?: boolean;
+  /** True when the texture budget has no room for the 3D texture. */
+  overBudget?: boolean;
 };
 
 /**
@@ -287,6 +299,8 @@ export type PlanarLayerFacts = {
  * - `textureReduced`: the GPU settings would reduce the texture, which shows
  *   other pixels than the data; an application that turned on reduced
  *   textures keeps them, so this fact is false then;
+ * - `textureBudget`: the texture budget of the application has no room for the
+ *   texture, which a later release can change;
  * - `floatFilter`: the texture is a 32-bit float texture
  *   (`holdsFloatTexture`) and the capability profile says `floatLinear` is
  *   false (Safari on iOS). Such a texture is drawn with nearest filtering,
@@ -326,6 +340,10 @@ export function getGpuVolumePathLimit(
 
   if (layer.wouldReduce) {
     return 'textureReduced';
+  }
+
+  if (layer.overBudget) {
+    return 'textureBudget';
   }
 
   if (
@@ -382,9 +400,13 @@ function holdsFloatTexture(
  * The facts of {@link PlanarLayerFacts} of a volume. The texture is the one
  * that the GPU volume path would make: the full-resolution grid, or the
  * reduced grid when the application turned on reduced textures and the
- * active GPU settings reduce this volume.
+ * active GPU settings reduce this volume. With the viewport in `view` they say
+ * whether the budget holds the texture that this viewport needs.
  */
-function getLayerFacts(volume: IImageVolume): PlanarLayerFacts {
+function getLayerFacts(
+  volume: IImageVolume,
+  view?: PlanarRenderPathDecisionOptions
+): PlanarLayerFacts {
   const arrayType =
     getVolumeTextureDataType(volume) ??
     volume.voxelManager?.getConstructor?.()?.name;
@@ -401,6 +423,14 @@ function getLayerFacts(volume: IImageVolume): PlanarLayerFacts {
   const factors = gpuSettingsReductionFactors(volume, getActiveGpuSettings());
   const reduces = factors.some((factor) => factor > 1);
   const reducedByApplication = reduces && getLossyDownsampling().final;
+  const need =
+    view &&
+    getTextureSetNeed(volume, {
+      viewportId: view.viewportId,
+      renderingEngineId: view.renderingEngineId,
+      dimensionGroupNumber: getOwnDimensionGroupNumber(view, volume),
+      gpuSettings: gpuSettingsForRender(),
+    });
 
   return {
     arrayType,
@@ -409,6 +439,9 @@ function getLayerFacts(volume: IImageVolume): PlanarLayerFacts {
       : grid.dimensions,
     wouldReduce: reduces && !reducedByApplication,
     failed: hasVolumeTextureFailed(volume.volumeId),
+    overBudget:
+      !!need &&
+      !volumeTextureStore.canHold(volume.volumeId, need.name, need.bytes),
   };
 }
 
@@ -782,16 +815,11 @@ export class PlanarRenderPathDecisionService {
       getConfiguration().rendering?.planar?.textureMode ??
       'auto';
 
-    if (
-      isSegmentationOverlayData(dataSet, {
-        renderMode: PlanarRenderModeId.VTK_CPU_SLICE,
-        role: options.role ?? 'overlay',
-      })
-    ) {
-      return { sampled: false, reason: 'notSampled' };
-    }
-
     const volume = cache.getVolume(getVolumeId(dataSet, true, options));
+    const isSegmentation = isSegmentationOverlayData(dataSet, {
+      renderMode: PlanarRenderModeId.VTK_CPU_SLICE,
+      role: options.role ?? 'overlay',
+    });
 
     if (
       !volume?.imageData ||
@@ -799,6 +827,12 @@ export class PlanarRenderPathDecisionService {
       (volume.voxelManager.numberOfComponents ?? 1) !== 1
     ) {
       return { sampled: false, reason: 'notSampled' };
+    }
+
+    if (isSegmentation) {
+      return getLayerFacts(volume, options).overBudget
+        ? { sampled: true, reason: 'textureBudget' }
+        : { sampled: false, reason: 'notSampled' };
     }
 
     if (textureMode === '2d') {
@@ -809,7 +843,7 @@ export class PlanarRenderPathDecisionService {
     }
 
     const limit = getGpuVolumePathLimit(
-      getLayerFacts(volume),
+      getLayerFacts(volume, options),
       getRenderingCapabilities()
     );
 

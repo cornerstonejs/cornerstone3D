@@ -351,6 +351,11 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   };
 
   publicAPI.renderPiece = (ren, actor) => {
+    // The texture that this node still has is not the one of the view.
+    if (model.renderable.getReferenceByName('drawsNothing')) {
+      return;
+    }
+
     publicAPI.invokeEvent({ type: 'StartEvent' });
     model.renderable.update();
     const numberOfInputs = model.renderable.getNumberOfInputPorts();

@@ -485,3 +485,20 @@ describe('fidelityIndicatorState', () => {
     });
   });
 });
+
+it('puts data that does not show before every other state, also with a perfect record', () => {
+  const line = {
+    label: 'Image',
+    reductionFactors: [1, 1, 1],
+    fullResolution: true,
+    sampleDistanceLod: 1,
+  };
+
+  expect(
+    shownStateOf([
+      { ...line, imageQualityStatus: ImageQualityStatus.LOSSY },
+      { ...line, unavailable: true },
+    ])
+  ).toBe('unavailable');
+  expect(shownStateOf([line])).toBe('hidden');
+});

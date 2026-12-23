@@ -123,6 +123,11 @@ export type RenderingFidelity = {
   qualityPending?: boolean;
   /** Why the drawn grid is coarser than the volume, from the strategy. */
   reductionCause?: ViewportFidelityCause;
+  /**
+   * True when there is no texture for the data that the viewport asks for, so
+   * the render path draws nothing of it.
+   */
+  unavailable?: boolean;
   /** True for an overlay that the fidelity ignores, e.g. a labelmap. */
   excludeFromFidelity?: boolean;
   /**

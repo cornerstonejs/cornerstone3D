@@ -466,6 +466,7 @@ function hasSameMountInputs(
       (a.screenPixels === b.screenPixels &&
         deepEqual(a.orientation, b.orientation))) &&
     a.blendMode === b.blendMode &&
+    a.dimensionGroupNumber === b.dimensionGroupNumber &&
     Boolean(a.preferVolumePath) === Boolean(b.preferVolumePath)
   );
 }
@@ -952,6 +953,10 @@ class PlanarViewport extends BaseViewport<
       Events.IMAGE_VOLUME_LOADING_COMPLETED,
       this.onVolumeLoaded
     );
+    eventTarget.addEventListener(
+      Events.VOLUME_TEXTURE_LIMITS_CHANGED,
+      this.checkTextureRoom
+    );
     this.resize();
   }
 
@@ -1267,6 +1272,7 @@ class PlanarViewport extends BaseViewport<
 
     this.clearResolvedViewCache();
     this.updateRenderPlan(displaySetId, selectedPath);
+    this.moveUnavailableLayers();
 
     if (role === 'source' && this.bindings.size > 1) {
       this.updateBindingsCameraState();
@@ -2392,6 +2398,10 @@ class PlanarViewport extends BaseViewport<
       'slice' in viewStatePatch && changedKeys.every((key) => key === 'slice')
     );
 
+    if (changedKeys.includes('dimensionGroupNumber')) {
+      this.checkTextureRoom();
+    }
+
     if (startsVolumeMove) {
       this.startRequestedVolumeMoves();
       this.releaseRemountRenderHold();
@@ -2504,6 +2514,12 @@ class PlanarViewport extends BaseViewport<
     const { volumeId } =
       (evt as CustomEvent<{ volumeId?: string }>).detail ?? {};
     const shown = this.getShownDimensionGroup();
+
+    if (this.viewState.dimensionGroupNumber !== undefined) {
+      // A layer can draw the texture of the volume while both show the same
+      // group. The render paths hear of the change after this.
+      queueMicrotask(this.checkTextureRoom);
+    }
 
     if (
       this.isDestroyed ||
@@ -2709,12 +2725,30 @@ class PlanarViewport extends BaseViewport<
       this.refreshVolumeRouting({ completedVolumeId: volumeId });
   };
 
+  /**
+   * Moves each layer that the texture budget has no room for off its 3D texture,
+   * and back when there is room: after a change of the dimension group, whose
+   * texture the pane alone needs, and when the limits change or another pane
+   * gives a texture back. The pane draws nothing until the layer has moved, so
+   * no frame shows another dimension group.
+   */
+  private readonly checkTextureRoom = (): void => {
+    if (!this.isDestroyed) {
+      this.refreshVolumeRouting({ checksTextures: true });
+    }
+  };
+
   /** A tilt or resize can change the cost of a slab. A completed CT can
    * also lift the original filtering or texture memory constraint. */
   private refreshVolumeRouting({
     completedVolumeId,
     planeChanged,
-  }: { completedVolumeId?: string; planeChanged?: boolean } = {}): void {
+    checksTextures,
+  }: {
+    completedVolumeId?: string;
+    planeChanged?: boolean;
+    checksTextures?: boolean;
+  } = {}): void {
     if (planeChanged) {
       // A cardinal axis briefly costs less than either neighbouring oblique
       // plane. Keep the active GPU path through that crossing. Arm all
@@ -2734,6 +2768,8 @@ class PlanarViewport extends BaseViewport<
           this.getAppearanceEventVolumeId(id) !== completedVolumeId
         )
           continue;
+      } else if (checksTextures) {
+        if (!this.waitsForTexture(id, binding)) continue;
       } else if (!props?.slabThickness) {
         continue;
       }
@@ -2753,6 +2789,17 @@ class PlanarViewport extends BaseViewport<
       if (completedVolumeId && !pending && decision)
         this.updateRenderPlan(id, decision);
     }
+  }
+
+  /** Whether the texture budget has no room for the 3D texture of a layer. */
+  private waitsForTexture(
+    displaySetId: string,
+    { rendering }: ViewportDataBinding<PlanarDisplaySetAppearance>
+  ): boolean {
+    return (
+      !!rendering.unavailable ||
+      this.renderPlanReasonByDisplaySetId.get(displaySetId) === 'textureBudget'
+    );
   }
 
   /**
@@ -4484,6 +4531,10 @@ class PlanarViewport extends BaseViewport<
       Events.IMAGE_VOLUME_LOADING_COMPLETED,
       this.onVolumeLoaded
     );
+    eventTarget.removeEventListener(
+      Events.VOLUME_TEXTURE_LIMITS_CHANGED,
+      this.checkTextureRoom
+    );
     [...this.gpuSlabHolds.keys()].forEach((displaySetId) =>
       this.endGpuSlabHold(displaySetId)
     );
@@ -4682,6 +4733,7 @@ class PlanarViewport extends BaseViewport<
 
       if (changed) {
         this.finishRemount();
+        this.moveUnavailableLayers();
       }
     } finally {
       this.releaseRemountRenderHold();
@@ -4707,6 +4759,19 @@ class PlanarViewport extends BaseViewport<
       renderingEngineId: this.renderingEngineId,
       viewportId: this.id,
     });
+  }
+
+  /**
+   * Another pane can take the last room for a texture between the decision and
+   * the mount of a layer. The layer then takes the path without one.
+   */
+  private moveUnavailableLayers(): void {
+    for (const { rendering } of this.bindings.values()) {
+      if (rendering.unavailable) {
+        this.checkTextureRoom();
+        return;
+      }
+    }
   }
 
   /**
@@ -5271,6 +5336,8 @@ class PlanarViewport extends BaseViewport<
       blendMode: appearance?.blendMode,
       textureMode: options.textureMode,
       renderingEngineId: this.renderingEngineId,
+      viewportId: this.id,
+      dimensionGroupNumber: this.viewState.dimensionGroupNumber,
       role: options.role,
       holdsGpuSlab: this.gpuSlabHolds.has(displaySetId),
     };

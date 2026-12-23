@@ -107,6 +107,63 @@ describe('automatic texture selection for slabs', () => {
     jest.restoreAllMocks();
   });
 
+  it('cuts a slab on the CPU while the texture budget has no room for the texture that the view needs', () => {
+    const select = (options = {}) =>
+      service.select(dataSet, { ...mip, viewportId: 'pane', ...options });
+    const canHold = jest
+      .spyOn(volumeTextureStore, 'canHold')
+      .mockReturnValue(false);
+
+    jest
+      .spyOn(capabilities, 'getRenderingCapabilities')
+      .mockReturnValue({ webgl: true, floatLinear: true });
+    volume.isDynamicVolume = () => true;
+    volume.numDimensionGroups = 5;
+
+    for (const options of [
+      {},
+      { textureMode: '3d' },
+      { dimensionGroupNumber: 3 },
+      { role: 'overlay', holdsGpuSlab: true },
+    ]) {
+      expect(select(options)).toMatchObject({
+        renderMode: PlanarRenderModeId.VTK_CPU_SLICE,
+        reason: 'textureBudget',
+      });
+    }
+    // The set of the volume, or the one of the pane for its own group.
+    expect(canHold.mock.calls.map(([, name]) => name)).toEqual([
+      'full-resolution/full-extent',
+      'full-resolution/full-extent',
+      expect.stringContaining('pane'),
+      'full-resolution/full-extent',
+    ]);
+
+    canHold.mockReturnValue(true);
+    expect(select({ dimensionGroupNumber: 3 })).toMatchObject({
+      renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+      reason: 'slab',
+    });
+  });
+
+  it('cuts a segmentation overlay on the CPU for that reason only', () => {
+    const mask = { ...dataSet, reference: { kind: 'segmentation' } };
+    const select = () =>
+      service.select(mask, { ...mip, viewportId: 'pane', role: 'overlay' });
+    const canHold = jest.spyOn(volumeTextureStore, 'canHold');
+
+    canHold.mockReturnValue(false);
+    expect(select()).toMatchObject({
+      renderMode: PlanarRenderModeId.VTK_CPU_SLICE,
+      reason: 'textureBudget',
+    });
+    canHold.mockReturnValue(true);
+    expect(select()).toMatchObject({
+      renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+      reason: 'notSampled',
+    });
+  });
+
   it('estimates the work of a CPU slab as the largest of the three planes of the voxel grid, one sample per voxel along the normal', () => {
     const ct = { dimensions: [512, 512, 135], spacing: ctSpacing };
     const thin = { dimensions: [512, 512, 600], spacing: [1.01, 1.01, 0.3] };

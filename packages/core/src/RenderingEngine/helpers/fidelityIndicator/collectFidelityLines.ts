@@ -31,6 +31,8 @@ export type BindingFidelitySource = {
   qualityPending?: boolean;
   reductionCause?: ViewportFidelityCause;
   issues?: FidelityIssue[];
+  /** See `RenderingFidelity.unavailable`. */
+  unavailable?: boolean;
   label?: string;
   skip?: boolean;
 };
@@ -93,6 +95,7 @@ export function fidelityLinesFromBindings(
       qualityPending: source.qualityPending,
       reductionCause: source.reductionCause,
       issues: source.issues,
+      unavailable: source.unavailable,
     });
   }
 

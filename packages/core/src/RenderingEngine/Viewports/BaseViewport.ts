@@ -909,6 +909,7 @@ abstract class BaseViewport<
           qualityPending: rendering.qualityPending,
           issues: rendering.fidelityIssues,
           reductionCause: rendering.reductionCause,
+          unavailable: rendering.unavailable,
           skip: rendering.excludeFromFidelity,
         });
       }

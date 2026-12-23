@@ -97,6 +97,9 @@ class VolumeTextureStore {
   /** The display sets at the last check (see `noteClaimsChanged`). */
   private displaySets = new Set<string>();
   private claimsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The budget refused a set since the last word of room (see `noteRoom`). */
+  private refusedForBudget = false;
+  private roomTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** The number of bytes that every texture of every volume takes. */
   public get bytesUsed(): number {
@@ -240,6 +243,50 @@ class VolumeTextureStore {
   }
 
   /**
+   * Whether the budget can hold a set: it exists, or it fits once the sets that
+   * no consumer holds are gone. This allocates and evicts nothing. After a no,
+   * `VOLUME_TEXTURE_LIMITS_CHANGED` says when there is room to ask again.
+   */
+  public canHold(volumeId: string, name: string, bytes: number): boolean {
+    if (this.budgetBytes <= 0 || this.sets.has(keyOf(volumeId, name))) {
+      return true;
+    }
+
+    let held = 0;
+
+    for (const { set } of this.sets.values()) {
+      held += set.references > 0 ? set.bytes : 0;
+    }
+
+    const fits = held + bytes <= this.budgetBytes;
+
+    this.refusedForBudget ||= !fits;
+
+    return fits;
+  }
+
+  /**
+   * Notes that a set lost its last holder or went. A layer that the budget
+   * refused can then get its texture, so the limits changed for it. The event
+   * comes after the current work, once for all that went, and only when the
+   * budget refused something before.
+   */
+  private noteRoom(): void {
+    if (!this.refusedForBudget) {
+      return;
+    }
+
+    this.roomTimer ??= setTimeout(() => {
+      this.roomTimer = undefined;
+
+      if (this.refusedForBudget) {
+        this.refusedForBudget = false;
+        triggerEvent(eventTarget, Events.VOLUME_TEXTURE_LIMITS_CHANGED);
+      }
+    });
+  }
+
+  /**
    * Provisions a named set. This is the expensive step, and it never runs on
    * the frame path: it counts the cost, evicts if it must, builds the textures
    * and builds the area index.
@@ -297,6 +344,7 @@ class VolumeTextureStore {
     const bytes = perTexture.reduce((total, cost) => total + cost, 0);
 
     if (!this.makeRoomFor(bytes)) {
+      this.refusedForBudget = true;
       log.warn(
         `the budget of ${this.budgetBytes} bytes cannot hold the set ${name} of the volume ${volumeId}, which costs ${bytes} bytes`
       );
@@ -371,6 +419,10 @@ class VolumeTextureStore {
     stored.set.references = Math.max(stored.set.references - 1, 0);
     this.noteClaimsChanged();
 
+    if (!stored.set.references) {
+      this.noteRoom();
+    }
+
     return true;
   }
 
@@ -387,6 +439,7 @@ class VolumeTextureStore {
 
     if (stored.set.references > 0) {
       this.noteClaimsChanged();
+      this.noteRoom();
     }
 
     if (stored.destroyTexture) {

@@ -1,4 +1,7 @@
-import { fidelityIssuesOfVolume } from './fidelityIndicator/fidelityIssues';
+import {
+  fidelityIssuesOfVolume,
+  unavailableIssueOf,
+} from './fidelityIndicator/fidelityIssues';
 import { Events } from '../../enums';
 import eventTarget from '../../eventTarget';
 import type { IImageVolume } from '../../types';
@@ -101,14 +104,26 @@ export function provisionStrategies(
   reason: VolumeStrategyProvisionReason
 ): void {
   const held = rendering.strategies ?? [];
-  const built = provideStrategies({
-    volume: rendering.imageVolume,
-    gpuSettings: gpuSettingsForRender(),
-    viewportId: rendering.viewportId,
-    renderingEngineId: rendering.renderingEngineId,
-    reason,
-    dimensionGroupNumber: rendering.dimensionGroupNumber,
-  });
+  const provide = () =>
+    provideStrategies({
+      volume: rendering.imageVolume,
+      gpuSettings: gpuSettingsForRender(),
+      viewportId: rendering.viewportId,
+      renderingEngineId: rendering.renderingEngineId,
+      reason,
+      dimensionGroupNumber: rendering.dimensionGroupNumber,
+    });
+  let built = provide();
+
+  if (!built.length && rendering.strategy) {
+    // The texture that this rendering drew is of no use to it any more, and the
+    // one that it needs can fit in the place of it.
+    held.forEach((existing) => existing.deactivate());
+    rendering.strategy = undefined;
+    rendering.boundTexture = undefined;
+    built = provide();
+  }
+
   const strategies = built.map(
     (fresh) => held.find((existing) => existing.name === fresh.name) ?? fresh
   );
@@ -120,6 +135,7 @@ export function provisionStrategies(
   }
 
   rendering.strategies = strategies;
+  setUnavailable(rendering, !strategies.length);
 
   if (rendering.strategy && !strategies.includes(rendering.strategy)) {
     // The provider stopped naming the strategy that this render path drew, so
@@ -127,6 +143,31 @@ export function provisionStrategies(
     rendering.strategy = undefined;
     rendering.boundTexture = undefined;
   }
+}
+
+/**
+ * States whether there is no texture at all for what the viewport asks for. The
+ * mapper still has the last texture that was bound to it, of another dimension
+ * group or already gone, so it then draws nothing, and the fidelity of the
+ * viewport tells why.
+ */
+function setUnavailable(
+  rendering: VolumeStrategyRendering,
+  unavailable: boolean
+): void {
+  if (!!rendering.unavailable === unavailable) {
+    return;
+  }
+
+  const mapper = rendering.mapper as {
+    set?: (fields: Record<string, unknown>, quiet: boolean) => boolean;
+    modified: () => void;
+  };
+
+  rendering.unavailable = unavailable;
+  mapper.set?.({ drawsNothing: unavailable }, true);
+  mapper.modified();
+  markFidelityStale(rendering);
 }
 
 /** Select the same texture for a pinned phase in a slab and in a 3D view. */
@@ -263,9 +304,12 @@ export function onVolumeData<R extends VolumeStrategyRendering>(
 ): void {
   markFidelityStale(rendering);
 
+  // A viewport with a dimension group of its own can draw the texture of the
+  // volume while the volume shows the same one, so it asks again when that ends.
   if (
     eventType === Events.IMAGE_VOLUME_MODIFIED ||
-    eventType === Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED
+    (eventType === Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED &&
+      !rendering.dimensionGroupNumber)
   ) {
     return;
   }
@@ -294,7 +338,9 @@ export function refreshFidelity(rendering: VolumeStrategyRendering): void {
     shownVolume,
     rendering.boundTexture
   );
-  rendering.fidelityIssues = fidelityIssuesOfVolume(rendering.imageVolume);
+  rendering.fidelityIssues = rendering.unavailable
+    ? [unavailableIssueOf(shownVolume)]
+    : fidelityIssuesOfVolume(rendering.imageVolume);
 }
 
 /** Gives back the strategy of a render path whose actor is gone. */

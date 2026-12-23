@@ -79,6 +79,8 @@ export type FidelityLine = {
    * (FIDELITY-STATE-13). Any issue makes the line a standing `lossy`.
    */
   issues?: FidelityIssue[];
+  /** True when the view shows nothing of this data, whatever has arrived. */
+  unavailable?: boolean;
 };
 
 /**
@@ -88,6 +90,10 @@ export type FidelityLine = {
  * data.
  */
 export function lineHasData(line: FidelityLine): boolean {
+  if (line.unavailable) {
+    return true;
+  }
+
   if (line.record) {
     return line.record.lowest !== undefined;
   }
@@ -95,13 +101,20 @@ export function lineHasData(line: FidelityLine): boolean {
   return line.imageQualityStatus !== undefined || !line.fullResolution;
 }
 
-export type FidelityLineState = 'loading' | 'done' | 'lossy' | 'lod';
+export type FidelityLineState =
+  | 'unavailable'
+  | 'loading'
+  | 'done'
+  | 'lossy'
+  | 'lod';
 
 /**
- * The states from the most urgent to the least (FIDELITY-STATE-7). A standing
- * reduction (`lossy`) comes first, so a transient state never hides it.
+ * The states from the most urgent to the least (FIDELITY-STATE-7). Data that is
+ * not shown at all comes first, then a standing reduction (`lossy`), so a
+ * transient state never hides them.
  */
 export const FIDELITY_STATE_ORDER: readonly FidelityLineState[] = [
+  'unavailable',
   'lossy',
   'loading',
   'lod',
@@ -270,6 +283,10 @@ export function dataKindOfImageQuality(
  * interaction; `lod` is a reduction that ends with the interaction.
  */
 export function lineKind(line: FidelityLine): FidelityLineState {
+  if (line.unavailable) {
+    return 'unavailable';
+  }
+
   const dataKind = dataKindOf(line);
 
   if (dataKind === 'loading') {

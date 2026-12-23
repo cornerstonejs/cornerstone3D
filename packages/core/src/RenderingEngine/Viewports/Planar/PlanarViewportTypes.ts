@@ -68,6 +68,10 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
  * - `textureReduced`: the 3D texture would be reduced (GPU settings), and the
  *   application did not ask for reduced textures.
  * - `textureFailed`: the 3D texture of this layer failed on this page.
+ * - `textureBudget`: the texture memory that the application allows
+ *   (`ImageVolume.setTextureBudget`) has no room for the 3D texture of this
+ *   layer, also for the one of a dimension group of its own. The layer moves to
+ *   the texture when there is room.
  * - `slabTooLarge`: the CPU slab cannot be made exact within the work limit,
  *   so the picture is not the slab yet.
  * - `pinned`: the application pinned the render backend.
@@ -85,6 +89,7 @@ export type RenderPlanReason =
   | 'textureSize'
   | 'textureReduced'
   | 'textureFailed'
+  | 'textureBudget'
   | 'slabTooLarge'
   | 'pinned'
   | 'noWebGL'

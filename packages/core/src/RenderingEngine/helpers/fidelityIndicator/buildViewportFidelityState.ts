@@ -72,6 +72,7 @@ export function buildViewportFidelityState(
           lod,
           missingFrames: !line.qualityPending && record?.missing > 0,
           displayIssue: !!line.issues?.length,
+          unavailable: !!line.unavailable,
         })
       : undefined,
     // The worst line decides: a standing reduction anywhere is not transient.
@@ -183,6 +184,7 @@ function causeOf(args: {
   lod: boolean;
   missingFrames: boolean;
   displayIssue: boolean;
+  unavailable: boolean;
 }): ViewportFidelityCause | undefined {
   const {
     record,
@@ -194,7 +196,12 @@ function causeOf(args: {
     lod,
     missingFrames,
     displayIssue,
+    unavailable,
   } = args;
+
+  if (unavailable) {
+    return 'memoryBudget';
+  }
 
   if (loading) {
     return 'incompleteLoad';
