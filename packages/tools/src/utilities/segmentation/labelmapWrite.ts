@@ -40,7 +40,7 @@ import {
   type LabelmapEdit,
   type LabelmapPlan,
 } from './planLabelmapWrite';
-import { storePlan } from './storePlan';
+import { storePlan, type AlongWithPlan } from './storePlan';
 
 export type LabelmapEditOptions = {
   viewport?: Types.IViewport;
@@ -246,7 +246,11 @@ export function openLabelmapEdit(
     );
   }
 
-  function publish(edits: readonly EditMarks[], prepared?: LabelmapPlan) {
+  function publish(
+    edits: readonly EditMarks[],
+    prepared?: LabelmapPlan,
+    along?: AlongWithPlan
+  ) {
     if (!writable()) return false;
     try {
       // A proposal can also open while a large result is being planned.
@@ -257,7 +261,13 @@ export function openLabelmapEdit(
           : planLabelmapWrite(groups(edits), preview);
       const done = preview
         ? show(plan, edits)
-        : storePlan(plan, targets, [[frame, direct]], dimensionGroupNumber);
+        : storePlan(
+            plan,
+            targets,
+            [[frame, direct]],
+            dimensionGroupNumber,
+            along
+          );
       // Protected neighbors can leave a part of a result out, or all of it.
       if (!done && locked && plan.empty) return refuse('locked');
       // A user's corrections are never replaced by a newer prediction.
@@ -280,8 +290,9 @@ export function openLabelmapEdit(
     frame,
     dimensionGroupNumber,
     current,
-    /** Plan and publish now. */
-    commit: (edits: readonly EditMarks[]) => publish(edits),
+    /** Plan and publish now, in one step with `along`. */
+    commit: (edits: readonly EditMarks[], along?: AlongWithPlan) =>
+      publish(edits, undefined, along),
     /** Plan a large result without blocking the page. Call the returned
      * function after comparing the stored voxels again. */
     async prepare(edits: readonly EditMarks[], signal: AbortSignal) {

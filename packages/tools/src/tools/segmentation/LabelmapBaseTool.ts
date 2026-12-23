@@ -15,7 +15,6 @@ import {
   type EditMarks,
 } from '../../utilities/segmentation/labelmapWrite';
 import { matchesStroke, strokeTarget } from './labelmapContourStroke';
-import { getSegmentsOnLabelmap } from '../../stateManagement/segmentation/labelmapModel';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 
@@ -34,7 +33,9 @@ import {
   rejectChange,
 } from '../../stateManagement/records';
 import { allRecords } from '../../stateManagement/annotation/annotationIndex';
-import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
+import { presencePart } from '../../stateManagement/annotation/annotationPresence';
+import { DerivedContours } from '../../stateManagement/annotation/derivedContours';
+import { removeRecords } from '../../stateManagement/annotation/removeRecords';
 import { filterAnnotationsForDisplay } from '../../utilities/planar';
 import { iterateContourFillVoxels } from './strategies/utils/contourVoxelSlab';
 import type { LabelmapToolOperationData } from '../../types/LabelmapToolOperationData';
@@ -488,19 +489,6 @@ export default class LabelmapBaseTool extends BaseTool {
       origin: imageData.getOrigin(),
     };
 
-    // Values in a private layer can differ from public segment indices.
-    const editable = new Map<number, boolean>();
-    const canPaint = (index: number) => {
-      if (!index) return true;
-      if (!editable.has(index)) {
-        editable.set(
-          index,
-          check(viewport, 'paint', { segmentationId, segmentIndex: index })
-            .allowed
-        );
-      }
-      return editable.get(index);
-    };
     const edit = volumeEdit(target, {
       viewport,
       volume: resolved.volume,
@@ -527,48 +515,51 @@ export default class LabelmapBaseTool extends BaseTool {
       const crosses = polyline.some((point) => valueAt(point) !== start);
       // Crossing a border extends the region the stroke started in.
       // Enclosing a uniform area toggles it.
-      const from = layer.labelToSegmentIndex?.[start] ?? start;
       const paint = crosses ? !!start : !start;
-      const index = paint && start && canPaint(from) ? from : segmentIndex;
-      const region = new Set<number>();
-      for (const ijk of iterateContourFillVoxels({
-        volume,
-        holes: annotation.data.contour.holes?.map((h) => h.polyline),
-        polyline,
-        viewPlaneNormal,
-        imageData,
-      })) {
-        const at = pixels.toIndex(ijk);
-        const previous = pixels.getAtIndex(at);
-        if (canPaint(layer.labelToSegmentIndex?.[previous] ?? previous))
-          region.add(at);
-      }
-      const mark = (segment: number, inside: boolean) =>
-        edits.push({
-          target: editEntry({ segmentationId, segmentIndex: segment }),
-          marks: sparseMarks(size, (visit) =>
-            region.forEach((at) => visit(at, inside))
-          ),
-        });
-      if (paint) mark(index, true);
-      // Clearing an area removes each editable segment of this layer there.
-      else
-        for (const segment of getSegmentsOnLabelmap(mask, layer.labelmapId))
-          if (canPaint(segment)) mark(segment, false);
+      // Values in a private layer can differ from public segment indices.
+      const from = {
+        segmentationId,
+        segmentIndex: layer.labelToSegmentIndex?.[start] ?? start,
+      };
+      const marks = sparseMarks(size, (visit) => {
+        for (const ijk of iterateContourFillVoxels({
+          volume,
+          holes: annotation.data.contour.holes?.map((h) => h.polyline),
+          polyline,
+          viewPlaneNormal,
+          imageData,
+        }))
+          visit(pixels.toIndex(ijk), paint);
+      });
+      edits.push({
+        target: editEntry(
+          start && check(viewport, 'paint', from).allowed ? from : target
+        ),
+        marks,
+        // Clear the area as an eraser does, under the same locks and policy.
+        scope: paint ? undefined : 'everySegment',
+      });
     }
 
-    const history = csUtils.HistoryMemo.DefaultHistoryMemo;
-    history.startGroupRecording();
-    try {
-      const changed = edits.length > 0 && edit.commit(edits);
-      if (changed && removeContours) {
-        for (const item of viewAnnotations)
-          removeAnnotation(item.annotationUID, { recordHistory: true });
+    const consumed = removeContours ? viewAnnotations : [];
+    // A trace of a tool is no stored data and has no place in history.
+    const [stored, traces] = [true, false].map((isStored) =>
+      consumed.filter(
+        ({ annotationUID }) => !!getEntry({ annotationUID }) === isStored
+      )
+    );
+    const removal = stored.length ? presencePart(stored, false) : undefined;
+    const changed = edit.commit(
+      edits,
+      removal && {
+        owned: () => removal.entries,
+        parts: [
+          new DerivedContours(() => stored).joined(removal, { notify: true }),
+        ],
       }
-      return changed;
-    } finally {
-      history.endGroupRecording();
-    }
+    );
+    if (changed) removeRecords(traces);
+    return changed;
   }
 }
 

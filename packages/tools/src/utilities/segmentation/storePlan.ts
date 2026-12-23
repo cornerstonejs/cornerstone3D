@@ -1,22 +1,26 @@
 import { utilities } from '@cornerstonejs/core';
 import { coverProposal, type DirectMarks } from '../../display/proposals';
-import { performEdit } from '../../stateManagement/editHistory';
+import { performEdit, type EditStep } from '../../stateManagement/editHistory';
 import type { Entry } from '../../stateManagement/records';
 import type { LabelmapFrame } from './labelmapFrame';
 import { createPatch } from './labelmapPatch';
 import type { LabelmapPlan } from './planLabelmapWrite';
 
+/** What else belongs to the action, such as the outline that it uses up. */
+export type AlongWithPlan = Pick<EditStep, 'parts' | 'owned'>;
+
 /**
  * Store the plan of a direct edit as one history step, and announce it once.
  * An open proposal gives up the voxels that this newer edit decides, in the
  * same step. `direct` holds the marks of each frame while there is a proposal.
- * Returns false when nothing changes.
+ * Returns false when nothing changes. Then `along` does not run either.
  */
 export function storePlan(
   plan: LabelmapPlan,
   targets: readonly Entry[],
   direct: Iterable<readonly [LabelmapFrame, readonly DirectMarks[]]>,
-  dimensionGroupNumber?: number
+  dimensionGroupNumber?: number,
+  along?: AlongWithPlan
 ): boolean {
   const [{ parent: owner }] = targets;
   const patch = plan.empty
@@ -31,7 +35,8 @@ export function storePlan(
     operationType: patch ? 'labelmap' : 'preview',
     affected: patch?.affected ?? targets,
     item: patch?.item,
-    parts: [...(patch ? [patch] : []), ...covers],
+    owned: along?.owned,
+    parts: [...(patch ? [patch] : []), ...covers, ...(along?.parts ?? [])],
   });
   return true;
 }
