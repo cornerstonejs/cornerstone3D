@@ -888,6 +888,36 @@ describe('undo order of a preview', () => {
     expect(segmentation.getPreview(viewport)).toBeUndefined();
     expect([...original]).toEqual([1, 0, 2, 255]);
   });
+  it('makes no segment when Redo of its first AI mask fails', () => {
+    setActiveSegmentIndex('mask', 7);
+    const first = () => ({
+      draft: draftFor({
+        viewport,
+        target: { ...target, segmentIndex: 7 },
+        pixels,
+        imageId,
+      }),
+      segmentationImageData: { worldToIndex: (p) => p },
+    });
+    expect(prepareMask(viewport, first).publish(new Set([1]))).toBe(true);
+    expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
+    const rows = () => Object.keys(masks.getSegmentation('mask').segments);
+    expect(rows()).toContain('7');
+    expect(history.undo()).toBe(true);
+    expect(rows()).not.toContain('7');
+    const write = pixels.setAtIndex;
+    pixels.setAtIndex = () => {
+      throw new Error('no write');
+    };
+    try {
+      expect(() => history.redo()).toThrow('no write');
+    } finally {
+      pixels.setAtIndex = write;
+    }
+    expect(rows()).not.toContain('7');
+    expect([...original]).toEqual([1, 0, 2, 255]);
+    expect(segmentation.getPreview(viewport)).toBeDefined();
+  });
   it('gives an AI mask its own layer although a lock holds all of it back', () => {
     const { getConfig, setConfig } = require('../src/config');
     const prior = getConfig();

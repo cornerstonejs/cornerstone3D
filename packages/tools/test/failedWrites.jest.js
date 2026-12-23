@@ -226,6 +226,69 @@ it.each(
   }
 );
 
+describe('a move to another layer that fails halfway', () => {
+  /** From the given write on, every one fails until the result is called. */
+  function breakWrites() {
+    const { labelmaps } =
+      segmentation.state.getSegmentation(segmentationId).representationData
+        .Labelmap;
+    const { voxelManager } = cache.getImage(labelmaps.A.imageIds[0]);
+    const write = voxelManager.setAtIndex;
+    let broken = true;
+    voxelManager.setAtIndex = function (...args) {
+      if (!broken) return write.apply(this, args);
+      broken = false;
+      throw new Error(FAULT);
+    };
+  }
+  const images = () => [...cache._imageCache.keys()].sort();
+  afterEach(closeScene);
+
+  it('leaves no layer and no image behind', async () => {
+    openScene({ segments: { 1: ['A', 1], 2: ['A', 2] } });
+    const add = (index, own) =>
+      segmentation.modifySegment(segment(index), 'add', imageOf(own));
+    await add(1, [3, 4]);
+    await add(2, [5]);
+    const [before, cached] = [voxels(), images()];
+    breakWrites();
+    expect(() =>
+      segmentation.helpers.moveSegmentToPrivateLabelmap(segmentationId, 1)
+    ).toThrow(FAULT);
+    expect(voxels()).toEqual(before);
+    expect(images()).toEqual(cached);
+  });
+
+  it('for the sake of a proposal does not stop a new segment', async () => {
+    openScene({ segments: { 1: ['A', 1] } });
+    setMode('none');
+    const viewport = pane();
+    const options = { viewport, preview: true };
+    await segmentation.modifySegment(segment(1), 'add', imageOf([3, 4]));
+    await segmentation.modifySegment(
+      segment(1),
+      'add',
+      imageOf([5, 6]),
+      options
+    );
+    const heard = jest.fn();
+    const { SEGMENTATION_MODIFIED } = Enums.Events;
+    eventTarget.addEventListener(SEGMENTATION_MODIFIED, heard);
+    try {
+      breakWrites();
+      expect(segmentation.addSegment(segmentationId)).toBe(2);
+    } finally {
+      eventTarget.removeEventListener(SEGMENTATION_MODIFIED, heard);
+    }
+    expect(heard).toHaveBeenCalled();
+    expect(shown()).toEqual({ 1: [3, 4, 5, 6] });
+    expect(segmentation.getPreview(viewport).accept()).toBe(true);
+    expect(voxels()).toEqual({ 1: [3, 4, 5, 6] });
+    expect(history.undo(3)).toBe(true);
+    expect(voxels()).toEqual({ 1: [3, 4] });
+  });
+});
+
 describe('a cache without room for another layer', () => {
   const ROOM = cache.getMaxCacheSize();
   const line = [

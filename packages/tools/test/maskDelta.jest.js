@@ -35,6 +35,33 @@ function image(data, width) {
   });
 }
 
+test('a write that fails takes its own voxels back, and no others', () => {
+  // Three rows: one run, one with a hole, and one that is not reached.
+  const result = Uint8Array.of(7, 7, 7, 7, 7, 0, 7, 7, 7, 7, 7, 7);
+  const delta = build(new Uint8Array(12), result, 4, 3, 7);
+  const data = new Uint8Array(12);
+  const pixels = image(data, 4);
+  const write = pixels.setAtIndex;
+  const failAt = (failing) => {
+    let n = 0;
+    pixels.setAtIndex = (...args) => {
+      if (++n === failing) throw new Error('no write');
+      return write(...args);
+    };
+  };
+  failAt(3);
+  expect(() => delta.apply(pixels, false, true)).toThrow('no write');
+  expect([...data]).toEqual(Array(12).fill(0));
+  pixels.setAtIndex = write;
+  delta.apply(pixels, false, true);
+  expect(data).toEqual(result);
+  // The application erased a voxel of the last row meanwhile.
+  data[9] = 0;
+  failAt(3);
+  expect(() => delta.apply(pixels, true, false)).toThrow('no write');
+  expect([...data]).toEqual([7, 7, 7, 7, 7, 0, 7, 7, 7, 0, 7, 7]);
+});
+
 test.each([1, 3, 4, 15, 16, 17, 31, 32, 65, 512])(
   'preview, publish and replay every voxel at row width %i',
   (width) => {

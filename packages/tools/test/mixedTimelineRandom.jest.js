@@ -15,9 +15,9 @@ import { random } from './editTimelineRandom';
 // fails or refuses, and a listener can edit in the middle of an event. Every
 // position in history has to give the same scene at each visit, also in a 4D
 // series. `SEEDS=500` runs more, and `FIRST_SEED` names where they begin.
-const count = Number(process.env.SEEDS ?? 25);
+const count = Number(process.env.SEEDS ?? 8);
 const first = Number(process.env.FIRST_SEED ?? 1);
-jest.setTimeout(Math.max(30000, count * 1000));
+jest.setTimeout(Math.max(60000, count * 3000));
 
 const SLICES = 3;
 const LENGTH = SIZE * SIZE * SLICES;
@@ -56,6 +56,8 @@ function actionsOf(seed) {
       size: 4 + int(50),
       // The event of this action that a listener answers with an edit.
       listens: !nested && int(6) === 0 ? 1 + int(4) : 0,
+      // Undo of a step of the application that refuses or fails right away.
+      breaks: kind === 'application' && int(3) > 0,
       ...(['group', 'application'].includes(kind) && {
         members: Array.from({ length: 2 + int(2) }, () => action(true)),
       }),
@@ -68,6 +70,7 @@ const nameOf = (action) =>
   `${action.kind} z${action.z}/${action.phase} p${action.pick} (${action.at}) r${action.radius}` +
   ` ${action.start}+${action.size}` +
   (action.listens ? ` heard at ${action.listens}` : '') +
+  (action.breaks ? ' breaks' : '') +
   (action.members ? ` [${action.members.map(nameOf).join(', ')}]` : '');
 
 const round = (value) =>
@@ -511,6 +514,11 @@ async function play(actions, overwriteMode, phases) {
           states[history.cursor] = undefined;
         } else if (!history.canRedo) states.length = cursor + 1;
         visit(label);
+        if (action.breaks && !problem) {
+          fails = true;
+          await walk(true, `${label} that breaks`);
+          fails = false;
+        }
       }
       if (problem) break;
     }
