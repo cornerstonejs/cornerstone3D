@@ -15,6 +15,7 @@ import takeBoundScalarTexture from './takeBoundScalarTexture';
 import actorsWaitingForStorage from '../helpers/actorsWaitingForStorage';
 import { noteTextureRendered } from '../../utilities/gpuAllocationTracker';
 import gridFitsGpuSettings from './gridFitsGpuSettings';
+import trackSharedGraphicsResources from './trackSharedGraphicsResources';
 import { coreLog } from '../../utilities/logger';
 
 const log = coreLog.getLogger(
@@ -33,46 +34,7 @@ const log = coreLog.getLogger(
 function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLVolumeMapper');
 
-  // Associate a reference counter to each graphics resource
-  const graphicsResourceReferenceCount = new Map();
-
-  function decreaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
-      return;
-    }
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount - 1;
-    if (newCount <= 0) {
-      openGLRenderWindow.unregisterGraphicsResourceUser(coreObject, publicAPI);
-      graphicsResourceReferenceCount.delete(coreObject);
-    } else {
-      graphicsResourceReferenceCount.set(coreObject, newCount);
-    }
-  }
-
-  function increaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
-      return;
-    }
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount + 1;
-    graphicsResourceReferenceCount.set(coreObject, newCount);
-    if (oldCount <= 0) {
-      openGLRenderWindow.registerGraphicsResourceUser(coreObject, publicAPI);
-    }
-  }
-
-  function replaceGraphicsResource(
-    openGLRenderWindow,
-    oldResourceCoreObject,
-    newResourceCoreObject
-  ) {
-    if (oldResourceCoreObject === newResourceCoreObject) {
-      return;
-    }
-    decreaseGraphicsResourceCount(openGLRenderWindow, oldResourceCoreObject);
-    increaseGraphicsResourceCount(openGLRenderWindow, newResourceCoreObject);
-  }
+  const useSharedResource = trackSharedGraphicsResources(publicAPI);
 
   /**
    * Renders the volume. A texture with no storage, refused by the GPU
@@ -291,12 +253,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     } else {
       model.opacityTexture = opTex.oglObject;
     }
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._opacityTextureCore,
+      'opacity',
       firstScalarOpacityFunc
     );
-    model._opacityTextureCore = firstScalarOpacityFunc;
 
     // rebuild color tfun?
     const colorTransferFunctions = [];
@@ -357,12 +318,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     } else {
       model.colorTexture = cTex.oglObject;
     }
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._colorTextureCore,
+      'colour',
       firstColorTransferFunc
     );
-    model._colorTextureCore = firstColorTransferFunc;
 
     // rebuild scalarTextures using custom streaming approach
     takeBoundScalarTexture(model);
@@ -567,12 +527,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     } else {
       model.labelOutlineThicknessTexture = lTex.oglObject;
     }
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._labelOutlineThicknessTextureCore,
+      'labelOutlineThickness',
       labelOutlineThicknessArray
     );
-    model._labelOutlineThicknessTextureCore = labelOutlineThicknessArray;
 
     if (!model.tris.getCABO().getElementCount()) {
       // build the CABO

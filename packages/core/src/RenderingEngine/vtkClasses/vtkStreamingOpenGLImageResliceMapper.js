@@ -43,6 +43,7 @@ import gridFitsGpuSettings from './gridFitsGpuSettings';
 import allocatedTextureBytes from './allocatedTextureBytes';
 import { gpuTextureBytesPerVoxel } from '../../utilities/gpuSettingsPresets';
 import takeBoundScalarTexture from './takeBoundScalarTexture';
+import trackSharedGraphicsResources from './trackSharedGraphicsResources';
 import {
   newFloatSafeTexture,
   sampleUnfilterableFloatNearest,
@@ -204,6 +205,8 @@ function findLabelOutlineProperties(actor, currentValidInputs) {
 function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLImageResliceMapper');
 
+  const useSharedResource = trackSharedGraphicsResources(publicAPI);
+
   const updateGeometry = publicAPI.updateResliceGeometry;
   publicAPI.updateResliceGeometry = () => {
     const image = model.currentValidInputs[0].imageData;
@@ -328,51 +331,6 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       program.setUniform4fv('slabValueOffset', shifts);
     }
   };
-
-  const graphicsResourceReferenceCount = new Map();
-
-  function decreaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
-      return;
-    }
-
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount - 1;
-
-    if (newCount <= 0) {
-      openGLRenderWindow.unregisterGraphicsResourceUser(coreObject, publicAPI);
-      graphicsResourceReferenceCount.delete(coreObject);
-    } else {
-      graphicsResourceReferenceCount.set(coreObject, newCount);
-    }
-  }
-
-  function increaseGraphicsResourceCount(openGLRenderWindow, coreObject) {
-    if (!coreObject) {
-      return;
-    }
-
-    const oldCount = graphicsResourceReferenceCount.get(coreObject) ?? 0;
-    const newCount = oldCount + 1;
-    graphicsResourceReferenceCount.set(coreObject, newCount);
-
-    if (oldCount <= 0) {
-      openGLRenderWindow.registerGraphicsResourceUser(coreObject, publicAPI);
-    }
-  }
-
-  function replaceGraphicsResource(
-    openGLRenderWindow,
-    oldResourceCoreObject,
-    newResourceCoreObject
-  ) {
-    if (oldResourceCoreObject === newResourceCoreObject) {
-      return;
-    }
-
-    decreaseGraphicsResourceCount(openGLRenderWindow, oldResourceCoreObject);
-    increaseGraphicsResourceCount(openGLRenderWindow, newResourceCoreObject);
-  }
 
   publicAPI.renderPiece = (ren, actor) => {
     publicAPI.invokeEvent({ type: 'StartEvent' });
@@ -630,12 +588,11 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         });
       }
 
-      replaceGraphicsResource(
+      useSharedResource(
         model._openGLRenderWindow,
-        model._scalarTexturesCore[component],
+        `scalars${component}`,
         scalars
       );
-      model._scalarTexturesCore[component] = scalars;
     });
 
     const firstValidInput = model.currentValidInputs[0];
@@ -657,9 +614,11 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       numIComps
     );
     const firstColorTransferFunc = firstActorProperty.getRGBTransferFunction();
-    const cTex = model._openGLRenderWindow.getGraphicsResourceForObject(
-      firstColorTransferFunc
-    );
+    const cTex = firstColorTransferFunc
+      ? model._openGLRenderWindow.getGraphicsResourceForObject(
+          firstColorTransferFunc
+        )
+      : model._defaultColorTexture;
     const reBuildC =
       !cTex?.oglObject?.getHandle() || cTex?.hash !== colorFuncHash;
 
@@ -730,6 +689,15 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
           newColorTexture,
           colorFuncHash
         );
+      } else {
+        // No function to share it by: vtk.js frees this one with the node.
+        model._defaultColorTexture?.oglObject.releaseGraphicsResources(
+          model._openGLRenderWindow
+        );
+        model._defaultColorTexture = {
+          oglObject: newColorTexture,
+          hash: colorFuncHash,
+        };
       }
 
       model.colorTexture = newColorTexture;
@@ -737,12 +705,11 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       model.colorTexture = cTex.oglObject;
     }
 
-    replaceGraphicsResource(
+    useSharedResource(
       model._openGLRenderWindow,
-      model._colorTextureCore,
+      'colour',
       firstColorTransferFunc
     );
-    model._colorTextureCore = firstColorTransferFunc;
 
     const opacityFunctions = [];
     for (let component = 0; component < numIComps; ++component) {
@@ -755,8 +722,9 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       numIComps
     );
     const firstPwFunc = firstActorProperty.getPiecewiseFunction();
-    const pwfTex =
-      model._openGLRenderWindow.getGraphicsResourceForObject(firstPwFunc);
+    const pwfTex = firstPwFunc
+      ? model._openGLRenderWindow.getGraphicsResourceForObject(firstPwFunc)
+      : model._defaultPwfTexture;
     const reBuildPwf =
       !pwfTex?.oglObject?.getHandle() || pwfTex?.hash !== opacityFuncHash;
 
@@ -824,6 +792,14 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
           newOpacityTexture,
           opacityFuncHash
         );
+      } else {
+        model._defaultPwfTexture?.oglObject.releaseGraphicsResources(
+          model._openGLRenderWindow
+        );
+        model._defaultPwfTexture = {
+          oglObject: newOpacityTexture,
+          hash: opacityFuncHash,
+        };
       }
 
       model.pwfTexture = newOpacityTexture;
@@ -831,12 +807,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       model.pwfTexture = pwfTex.oglObject;
     }
 
-    replaceGraphicsResource(
-      model._openGLRenderWindow,
-      model._pwfTextureCore,
-      firstPwFunc
-    );
-    model._pwfTextureCore = firstPwFunc;
+    useSharedResource(model._openGLRenderWindow, 'opacity', firstPwFunc);
 
     if (model.labelOutlineProperties.length > 0) {
       publicAPI.updateLabelOutlineThicknessTexture(
