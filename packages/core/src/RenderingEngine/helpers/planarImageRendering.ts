@@ -343,6 +343,13 @@ export function applyPlanarImageAppearance(args: {
         });
     }
     applyPlanarOpacityRamp(actor, props?.colormap);
+  } else {
+    // An image without a window, as a colour image of a custom loader, is
+    // drawn as it is. The actor of a stack stays from image to image, so what
+    // the image before was drawn with goes.
+    property.setUseLookupTableScalarRange(false);
+    property.setRGBTransferFunction(0, null);
+    applyPlanarOpacityRamp(actor, undefined);
   }
 
   ensureFullOpacityFunction(actor);

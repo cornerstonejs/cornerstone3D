@@ -237,6 +237,47 @@ describe('colourChannels', () => {
   });
 });
 
+describe('an image without a window after one with a window', () => {
+  const windowed = {
+    voiRange: { lower: 0, upper: 1000 },
+    invert: true,
+    colormap: { threshold: 200, opacityMapping: [{ value: 0, opacity: 0.2 }] },
+  };
+  const property = (actor) => actor.actor.getProperty();
+
+  it.each([
+    ['a grey ramp', { voiRange: windowed.voiRange }],
+    ['a colormap', { voiRange: windowed.voiRange, colormap: { name: 'hsv' } }],
+    ['an invert and an opacity ramp', windowed],
+  ])('is drawn as it is after %s', (_name, props) => {
+    const fresh = new PlanarCpuSliceActor();
+    const reused = new PlanarCpuSliceActor();
+
+    applyPlanarImageAppearance({ actor: fresh.actor });
+    applyPlanarImageAppearance({ actor: reused.actor, props });
+    expect(getColourTables(reused)).not.toEqual(getColourTables(fresh));
+    applyPlanarImageAppearance({ actor: reused.actor });
+
+    expect(property(reused).getRGBTransferFunction(0)).toBeNull();
+    expect(getColourTables(reused)).toEqual(getColourTables(fresh));
+
+    // The next image with a window is drawn as before.
+    applyPlanarImageAppearance({ actor: reused.actor, props });
+    expect(getColourTables(reused)).toEqual(tablesFor(props));
+  });
+
+  it('is not changed again by a later appearance', () => {
+    const { actor } = new PlanarCpuSliceActor();
+
+    applyPlanarImageAppearance({ actor });
+
+    const modified = actor.getProperty().getMTime();
+
+    applyPlanarImageAppearance({ actor, props: { opacity: 1 } });
+    expect(actor.getProperty().getMTime()).toBe(modified);
+  });
+});
+
 describe('colour tables kept across a window change', () => {
   /**
    * Tables for a second window made fresh and made from the tables of a
