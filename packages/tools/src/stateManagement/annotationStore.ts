@@ -5,7 +5,11 @@ import {
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types/AnnotationTypes';
-import { indexAnnotation, isToolState } from './annotation/annotationIndex';
+import {
+  indexAnnotation,
+  isPaneElement,
+  isToolState,
+} from './annotation/annotationIndex';
 import { Events } from '../enums';
 import type { AnnotationVisibilityChangeEventDetail } from '../types/EventTypes';
 import {
@@ -55,7 +59,7 @@ export function annotationOptions(
   if (!selector) return {};
   if (typeof selector !== 'object')
     throw new TypeError('Put FrameOfReferenceUID on annotation.metadata');
-  if (selector instanceof HTMLDivElement)
+  if (isPaneElement(selector))
     return { viewport: getEnabledElement(selector)?.viewport };
   if (selector.visible !== undefined && typeof selector.visible !== 'boolean')
     throw new TypeError('Expected a boolean for visible');

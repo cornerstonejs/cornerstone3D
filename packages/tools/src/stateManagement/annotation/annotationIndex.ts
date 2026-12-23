@@ -175,10 +175,15 @@ export function queryRecords(query: AnnotationQuery) {
   );
 }
 
+/** Whether an older call passes the element of a pane. Annotations also load
+ * where there is no DOM, as in Node. Nothing is an element there. */
+export const isPaneElement = (value: unknown): value is HTMLDivElement =>
+  typeof HTMLDivElement !== 'undefined' && value instanceof HTMLDivElement;
+
 /** Include image-based findings without a frame only in a pane that has
  * their source. A missing frame never selects every frame in the store. */
 export function recordsForElement(toolName: string, element: HTMLDivElement) {
-  if (!(element instanceof HTMLDivElement))
+  if (!isPaneElement(element))
     throw new TypeError(
       'Use { toolName, FrameOfReferenceUID } to query a frame'
     );

@@ -28,7 +28,11 @@ import {
 } from '../records';
 import { keepDrawnRow } from '../segmentation/drawnRows';
 import { ensureContourOwner } from '../segmentationStore';
-import { drawingViewport, getAnnotation } from './annotationIndex';
+import {
+  drawingViewport,
+  getAnnotation,
+  isPaneElement,
+} from './annotationIndex';
 import { isAnnotationSelected } from './annotationSelection';
 import {
   triggerAnnotationAddedForElement,
@@ -44,11 +48,11 @@ export function stageAnnotations(
 ) {
   outsideBatch();
   const options = annotationOptions(selector);
-  const element =
-    selector instanceof HTMLDivElement ? selector : options.viewport?.element;
+  const isElement = isPaneElement(selector);
+  const element = isElement ? selector : options.viewport?.element;
   const enabled = !!element && getEnabledElement(element);
   if (
-    (selector instanceof HTMLDivElement && !enabled) ||
+    (isElement && !enabled) ||
     options.viewport?.isDestroyed ||
     (options.viewport && enabled && enabled.viewport !== options.viewport)
   ) {

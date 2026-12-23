@@ -91,6 +91,37 @@ test('no published utility takes the internal records, the edit recorder or a cl
   );
 });
 
+test('annotations load as plain data without a DOM', () => {
+  assert.equal(typeof HTMLDivElement, 'undefined');
+  const { state } = require('@cornerstonejs/tools/annotation');
+  const record = (annotationUID) => ({
+    annotationUID,
+    metadata: { toolName: 'Length', FrameOfReferenceUID: 'frame' },
+    data: {
+      label: '',
+      handles: {
+        points: [
+          [0, 0, 0],
+          [1, 1, 0],
+        ],
+      },
+    },
+  });
+  assert.equal(state.addAnnotation(record('one')), 'one');
+  assert.equal(
+    state.addAnnotation(record('two'), { collectionId: 'r' }),
+    'two'
+  );
+  assert.ok(state.updateAnnotationData('one', { label: 'lesion' }));
+  const saved = JSON.parse(JSON.stringify(state.save()));
+  state.removeAllAnnotations();
+  assert.equal(state.getAllAnnotations().length, 0);
+  assert.ok(state.restore(saved));
+  assert.equal(state.getAnnotation('one').data.label, 'lesion');
+  assert.throws(() => state.getAnnotations('Length', {}), TypeError);
+  state.removeAllAnnotations();
+});
+
 test('existing loader and utility paths keep internal helpers private', async () => {
   const volume = await import('@cornerstonejs/core/loaders/volumeLoader');
   const grid = await import('@cornerstonejs/core/utilities/isValidVolume');
