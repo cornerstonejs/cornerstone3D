@@ -1112,6 +1112,47 @@ describe('an incomplete load', () => {
     expect(results).toEqual([false, true]);
   });
 
+  it.each(['plain', 'staged'])(
+    'ends when the loader throws for a slice, and a %s volume can load it later',
+    async (kind) => {
+      const imageIds = series('ct', 4);
+      const isBroken = jest.fn(() => true);
+      imageLoader.registerImageLoader('test', (imageId) => {
+        if (sliceOf(imageId) === 2 && isBroken()) {
+          throw new Error('no metadata');
+        }
+        return { promise: Promise.resolve(makeImage(imageId)) };
+      });
+      if (kind === 'staged') {
+        imageRetrieveMetadataProvider.add(
+          'volume',
+          ProgressiveRetrieveImages.sequentialRetrieveStages
+        );
+      }
+      const volume = makeVolume(imageIds);
+      const ends = completed();
+      const results = [];
+      const load = async () => {
+        volume.load(({ success }) => results.push(success));
+        await settle();
+        await settle();
+      };
+
+      await load();
+      expect(volume.loadStatus).toMatchObject({
+        loaded: false,
+        loading: false,
+      });
+      isBroken.mockReturnValue(false);
+      await load();
+
+      expect(results).toEqual([false, true]);
+      expect(ends).toHaveLength(2);
+      expect(volume.loadStatus.loaded).toBe(true);
+      expect(volume.voxelManager.getAtIJK(1, 1, 2)).toBe(3);
+    }
+  );
+
   it('is found again when an image left a loaded volume', async () => {
     const imageIds = series('a', 3);
     const volume = makeVolume(imageIds);

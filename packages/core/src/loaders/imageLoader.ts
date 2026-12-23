@@ -214,18 +214,7 @@ function loadImageFromImageLoader(
     return imageLoadObject;
   }
 
-  // Determine the appropriate image loader based on the image scheme
-  const scheme = imageId.split(':')[0];
-  const loader = imageLoaders[scheme] || unknownImageLoader;
-
-  if (!loader) {
-    throw new Error(
-      `loadImageFromImageLoader: No image loader found for scheme '${scheme}'`
-    );
-  }
-
-  // Load the image using the selected loader
-  const imageLoadObject = loader(imageId, options);
+  const imageLoadObject = requestImage(imageId, options);
   expectedQualities.set(
     imageLoadObject,
     expectedImageQuality(options.retrieveOptions)
@@ -233,6 +222,31 @@ function loadImageFromImageLoader(
   handleImageLoadPromise(imageLoadObject.promise, imageId);
 
   return imageLoadObject;
+}
+
+/**
+ * Asks the loader that is registered for the scheme of an image. A scheme without
+ * a loader, and a loader that throws, fail the request like a loader that rejects:
+ * the volume or the stage that waits for the image then ends with a failed frame.
+ */
+function requestImage(
+  imageId: string,
+  options: ImageLoaderOptions
+): IImageLoadObject {
+  const scheme = imageId.split(':')[0];
+  const loader = imageLoaders[scheme] || unknownImageLoader;
+
+  try {
+    if (!loader) {
+      throw new Error(
+        `loadImageFromImageLoader: No image loader found for scheme '${scheme}'`
+      );
+    }
+
+    return loader(imageId, options);
+  } catch (error) {
+    return { promise: Promise.reject(error) };
+  }
 }
 
 function handleImageLoadPromise(
