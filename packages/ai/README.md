@@ -53,8 +53,9 @@ on one slice of one time point:
 - A marker moves only while its segmentation is the selected one. A locked or
   hidden mask takes no new marker and moves none, as it takes no brush stroke. The
   tools send `CHANGE_REFUSED` with the reason.
-- After an edit of the mask while the model runs, the model runs again. If the
-  user only looks at another image meanwhile, its answer waits for their return.
+- The model runs once for the markers of a request. When the mask is edited or
+  locked meanwhile, or the user looks at another image, its answer waits. It is
+  then checked against the mask, the locks and the image of that moment.
 
 To go on with the same markers on the next slice, use
 `controller.interpolateScroll(viewport, 1)`. It accepts the mask, moves the pane
