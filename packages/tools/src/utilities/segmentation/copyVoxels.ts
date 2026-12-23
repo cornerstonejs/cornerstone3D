@@ -29,9 +29,6 @@ import {
   type LabelmapPlan,
 } from './planLabelmapWrite';
 
-/** Another segment keeps every voxel, so the copy gets a layer of its own where
- * the two overlap. */
-const KEEP_OTHERS = new Set<Entry>();
 const NOTHING = new Uint8Array(0);
 
 const sizeOf = ({ pixels: { dimensions } }: SliceStore) =>
@@ -81,7 +78,6 @@ export function planCopy(
   const groups = new Map<object, FrameEdits>();
   const direct = new Map<LabelmapFrame, DirectMarks[]>();
   let marked = 0;
-  let move = false;
   let phaseFound = phase === undefined;
   let blocked: { frame: LabelmapFrame; index: number };
   for (const [reference, slice] of input) {
@@ -106,18 +102,10 @@ export function planCopy(
       );
     const offsets: number[] = [];
     const own = known ? held(known, home.labelValue, size) : NOTHING;
-    const values = (known?.stores ?? []).map((store) =>
-      storedSlice(store, size)
-    );
     for (let i = 0; i < size; i++) {
       if (!marks[i]) continue;
       offsets.push(i);
-      if (own[i]) continue;
-      marked++;
-      // A label without a segment is data of the application.
-      move ||= values.some(
-        (labels) => labels[i] && !layer.labelToSegmentIndex?.[labels[i]]
-      );
+      if (!own[i]) marked++;
     }
     const [{ labelmapId, pixels, imageId, volume, offset, single }] =
       place.stores;
@@ -136,7 +124,8 @@ export function planCopy(
     const k = offset / size;
     const edit: LabelmapEdit = {
       target,
-      policy: KEEP_OTHERS,
+      // Nothing gives way to a copy. It gets a layer of its own where it overlaps.
+      policy: 'none',
       marks: {
         slices: new Set([k]),
         visit(_slice, { paint }) {
@@ -152,11 +141,7 @@ export function planCopy(
       direct.set(frame, [...(direct.get(frame) ?? []), directMarks(edit)]);
   }
   if (!phaseFound) throw new Error('Unknown dimension group');
-  const plan = planLabelmapWrite(
-    [...groups.values()],
-    false,
-    move ? [target] : []
-  );
+  const plan = planLabelmapWrite([...groups.values()]);
   const copied = plan.writes.reduce((sum, { runs }) => sum + runs.size, 0);
   const skipped = marked - copied;
   return {

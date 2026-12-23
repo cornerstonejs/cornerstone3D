@@ -19,8 +19,7 @@ export type LabelmapEdit = {
   marks: Marks;
   /** `background` paints only voxels without a label on the target's layer.
    * `everySegment` makes an erase mark take the voxel from the target and from
-   * every segment that the policy replaces, as a paint mark does. Labels without
-   * a segment stay with the policy `none`. */
+   * every segment that the policy replaces, as a paint mark does. */
   scope?: 'background' | 'everySegment';
   /** A locked segment holds this voxel of the frame. */
   onBlocked?(index: number): void;
@@ -58,9 +57,9 @@ export type EditRecord = {
 
 export type LabelmapPlan = {
   writes: LayerWrite[];
-  /** Segments that need a layer of their own: they now overlap a segment that
-   * keeps its voxels on the shared layer, or that layer has no image for a
-   * slice, or several. */
+  /** Segments that need a layer of their own: they now overlap a label that
+   * stays on the shared layer, or that layer has no image for a slice, or
+   * several. */
   splits: ReadonlySet<Entry>;
   /** The source images that such a layer has to have. */
   covers: readonly string[];
@@ -258,6 +257,9 @@ function penFor(
     places.length === 1 &&
     (own.split || fitsLabel(own.store.pixels, label));
 
+  /** Whether a label on the target's own layer is in the way and stays there. */
+  const stays = (held: number) => held !== label && rules.keeps(held);
+
   function blocked(offset: number) {
     let locked = false;
     for (let n = 0; !locked && n < places.length; n++)
@@ -305,7 +307,7 @@ function penFor(
       }
       let claimed = !places.some(({ values }) => values[offset] === label);
       if (claimed) {
-        if (!single || ownRoles[own.values[offset]] === Role.Kept)
+        if (!single || stays(own.values[offset]))
           throw new Overlap(rules.target);
         own.set(offset, label);
       } else if (places.length > 1) {
@@ -330,8 +332,7 @@ function penFor(
       edit.onMark?.(base + offset, false);
       for (const place of places) {
         const held = place.values[offset];
-        if (!held || (held !== label && !(every && rules.clears(held))))
-          continue;
+        if (!held || (every ? stays(held) : held !== label)) continue;
         place.set(offset, 0);
         if (!every) recorder?.mark(offset, MaskCode.Erase);
       }
@@ -367,8 +368,7 @@ function penFor(
         const holds = held === label;
         if (paints ? holds && !siblings.length : !holds || !(inside || whole))
           continue;
-        if (paints && ownRoles[held] === Role.Kept)
-          throw new Overlap(rules.target);
+        if (paints && stays(held)) throw new Overlap(rules.target);
         while (i < length && image[i] === inside && values[i] === held) {
           const full = paints && stored && !(i & 3);
           i += full && marks[i >> 2] === FULL && !stored[i >> 2] ? 4 : 1;
@@ -576,15 +576,13 @@ function* simulate(
 /**
  * Resolve every membership before anything is written. The plan holds the
  * storage values of all layers that change, including the layer that an
- * overlapping segment will get. `moving` names segments that get one in any
- * case. Nothing visible changes here.
+ * overlapping segment will get. Nothing visible changes here.
  */
 export function* planning(
   groups: readonly FrameEdits[],
-  recording = false,
-  moving: Iterable<Entry> = []
+  recording = false
 ): Generator<void, LabelmapPlan> {
-  const splits = new Set(moving);
+  const splits = new Set<Entry>();
   const valid = groups.length
     ? captureSegments(groups[0].edits[0].target.parent)
     : () => true;
@@ -601,10 +599,9 @@ export function* planning(
 
 export function planLabelmapWrite(
   groups: readonly FrameEdits[],
-  recording = false,
-  moving?: Iterable<Entry>
+  recording = false
 ): LabelmapPlan {
-  const steps = planning(groups, recording, moving);
+  const steps = planning(groups, recording);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value as LabelmapPlan;

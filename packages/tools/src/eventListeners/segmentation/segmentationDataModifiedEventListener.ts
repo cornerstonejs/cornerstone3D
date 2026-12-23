@@ -22,7 +22,7 @@ const onSegmentationDataModified = function (
   const { segmentationId } = evt.detail;
   const mask = getSegmentation(segmentationId);
   if (!mask) return;
-  if (!isPhaseChange(evt.detail)) refreshDrafts(segmentationId);
+  if (!isPhaseChange(evt.detail)) refreshDrafts(segmentationId, true);
   const { representationData } = mask;
 
   if (representationData.Labelmap) {

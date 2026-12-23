@@ -124,7 +124,8 @@ type SegmentationConfig = {
    * Controls how labelmap editing interacts with other segments.
    * - all: erase all other unlocked segments under the edit footprint
    * - visible: erase only visible unlocked segments
-   * - none: do not erase other segments, allowing overlap
+   * - none: do not erase other segments, allowing overlap. Labels in the mask
+   *   that belong to no segment stay too
    *
    * A segment that is not overwritten keeps its voxels: when a stroke would
    * overwrite it, the edited segment moves to a new labelmap layer. A locked

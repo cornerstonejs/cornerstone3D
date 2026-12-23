@@ -34,9 +34,9 @@ function provider(type, imageId) {
     };
   if (type === 'imagePixelModule')
     return {
-      bitsAllocated: 8,
-      bitsStored: 8,
-      highBit: 7,
+      bitsAllocated: bits,
+      bitsStored: bits,
+      highBit: bits - 1,
       pixelRepresentation: 0,
       photometricInterpretation: 'MONOCHROME2',
       samplesPerPixel: 1,
@@ -46,6 +46,7 @@ function provider(type, imageId) {
   if (type === 'TemporalPositionIdentifier' && phases > 1) return Number(group);
 }
 let phases = 1;
+let bits = 8;
 // With a gap, the last slices lie further away and no volume can hold them all.
 let gap = false;
 const heightOf = (z) => Number(z) + (gap && z > 1 ? 5 : 0);
@@ -67,6 +68,7 @@ export function openScene({
 } = {}) {
   phases = groups;
   gap = hasGap;
+  bits = wide ? 16 : 8;
   const Mask = wide ? Uint16Array : Uint8Array;
   // Undo reaches an open preview through the same handler as in a viewer.
   disconnect ??= installInteractionHistory();

@@ -52,6 +52,10 @@ stops there and does not skip to an older step. Unlock the segment to go on.
 | `'visible'`       | visible unlocked segments | hidden and locked segments |
 | `'none'`          | none                      | every other segment        |
 
+A mask can also have labels that belong to no segment, for example when your
+application imports it with only a part of the segment list. `'none'` keeps
+those too. The other modes can replace them.
+
 ```ts
 import { init } from '@cornerstonejs/tools';
 

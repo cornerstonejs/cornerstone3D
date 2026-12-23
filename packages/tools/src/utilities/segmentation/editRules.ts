@@ -13,7 +13,7 @@ import { replaces, type OverwritePolicy } from './overwritePolicy';
 
 /** What an edit of the target does with a voxel that holds another segment. */
 export enum Role {
-  /** The value belongs to no segment. The target can take its place. */
+  /** The value belongs to no segment. The policy decides, see `keeps`. */
   None,
   Self,
   /** Loses the voxel to the target. */
@@ -45,6 +45,8 @@ export class EditRules {
   readonly segments = new Map<string, Map<number, Entry>>();
   private readonly roles = new Map<string, Roles>();
   private readonly pending = new Map<string, Roles>();
+  /** The pending roles on the layer of the target. */
+  private readonly own: Roles;
 
   constructor(
     readonly target: Entry,
@@ -75,6 +77,7 @@ export class EditRules {
       if (role !== Role.Kept && stored.labelmapId !== this.labelmapId)
         relevant.add(stored.labelmapId);
     }
+    this.own = this.pending.get(this.labelmapId);
     this.others = [...relevant];
     this.sharesLayer = shares;
     this.locks = locks;
@@ -107,12 +110,14 @@ export class EditRules {
     return this.pending.get(labelmapId) ?? NO_ROLES;
   }
 
-  /** Whether an eraser of every segment takes a label on the layer of the
-   * target. One without a segment is data of the application. It goes with all
-   * the others, and stays when the eraser is for the target alone. */
-  clears(label: number): boolean {
-    const role = this.pendingRolesOn(this.labelmapId)[label] || Role.None;
-    return role === Role.None ? this.policy !== 'none' : role !== Role.Kept;
+  /** Whether a label on the layer of the target stays where it is, under paint
+   * and under an eraser of every segment. One without a segment is data of the
+   * application. Only the policy `none` protects it. */
+  keeps(label: number): boolean {
+    const role = this.own[label] || Role.None;
+    return role === Role.None
+      ? !!label && this.policy === 'none'
+      : role === Role.Kept;
   }
 }
 

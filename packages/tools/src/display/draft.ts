@@ -26,7 +26,7 @@ import {
   storedSlice,
   type SliceStore,
 } from '../stateManagement/segmentation/labelmapModel/layerSlices';
-import { sparseMarks } from '../utilities/segmentation/editRegions';
+import { sparseMarks, wordsOf } from '../utilities/segmentation/editRegions';
 import { StrokeMarks } from '../utilities/segmentation/strokeMarks';
 import { planLabelmapWrite } from '../utilities/segmentation/planLabelmapWrite';
 import { separateLayers } from '../utilities/segmentation/separateLayers';
@@ -139,8 +139,10 @@ const writing = new WeakMap<Pixels, LabelmapDraft>();
  * images when the library moves the segment to another layer. A replacement
  * by an application discards just the work tied to that storage. Both end the
  * outstanding handles, even when other strokes keep the proposal open.
+ *
+ * @param voxelsChanged - An application can have stored other voxels.
  */
-export function refreshDrafts(segmentationId?: string) {
+export function refreshDrafts(segmentationId?: string, voxelsChanged = false) {
   // A request writes into the storage that it was made for.
   cancelPendingOf(
     ({ target }, draft) =>
@@ -171,20 +173,27 @@ export function refreshDrafts(segmentationId?: string) {
     draft.leavePrompt();
   }
   if (stale.length) utilities.HistoryMemo.DefaultHistoryMemo.notify();
-  if (!replaying()) makeRoom(segmentationId);
+  if (!replaying()) makeRoom(segmentationId, voxelsChanged);
 }
 
 /**
- * A new segment gets its place on the shared layer. A proposal that waits there
- * can have a policy that leaves the segment alone, and then both have to show.
- * So the segment of the proposal moves to a layer of its own.
+ * A new segment gets its place on the shared layer, and an application can write
+ * a label without a segment there. A proposal that waits on the layer can have a
+ * policy that leaves them alone, and then both have to show. So the segment of
+ * the proposal moves to a layer of its own.
  */
-function makeRoom(segmentationId?: string) {
+function makeRoom(segmentationId?: string, voxelsChanged = false) {
   for (const draft of [...drafts]) {
     if (segmentationId && draft.entry.target.segmentationId !== segmentationId)
       continue;
     // One move settles every stroke of the segment.
-    if (draft.active && draft.finished && draft.proposed && draft.sharesLayer)
+    if (
+      draft.active &&
+      draft.finished &&
+      draft.proposed &&
+      (draft.sharesLayer ||
+        ((voxelsChanged || draft.reopened) && draft.coversLabel))
+    )
       try {
         for (const change of draft.moveAway()) recordStorage(change);
       } catch (error) {
@@ -253,12 +262,14 @@ export class LabelmapDraft {
   private shown = false;
   /** The gesture is complete, so history and a decision can own it. */
   private sealed = false;
-  /** A mark lies over a segment that keeps its voxels on the same layer. */
+  /** A mark lies over a label that stays on the same layer. */
   private hidesNeighbor = false;
   /** The layer that the segment has for the picture of this stroke. */
   private storage: StorageChange[] = [];
   /** Closed for the moment. A step can open it again unless it is gone. */
   private closed = false;
+  /** An application can have changed the voxels while it was closed. */
+  reopened = false;
   private gone = false;
   private updateQueued = false;
   /** Voxels that the application changed after Accept. */
@@ -399,18 +410,18 @@ export class LabelmapDraft {
     // it from a segment on another layer.
     const held = this.below(index).every((value) => value === label);
     if (held && !this.takesBeside(index)) return true;
-    this.hidesNeighbor ||= this.keepsNeighborAt(index);
+    this.hidesNeighbor ||= this.staysAt(index);
     changes.set(index, label);
     this.reveal(index);
     return true;
   }
 
-  private keepsNeighborAt(index: number) {
+  /** Whether the stored label is one that a paint mark leaves alone. */
+  private staysAt(index: number) {
     const { appliedRules: rules } = this;
     return (
-      rules.sharesLayer &&
-      rules.rolesOn(rules.labelmapId)[this.pixels.getAtIndex(index)] ===
-        Role.Kept
+      (rules.sharesLayer || rules.policy === 'none') &&
+      rules.keeps(this.pixels.getAtIndex(index))
     );
   }
 
@@ -441,7 +452,7 @@ export class LabelmapDraft {
    * stored voxel of a locked segment. */
   private erases(value: number) {
     if (!this.everySegment) return value === this.home.label;
-    return !!value && this.appliedRules.clears(value);
+    return !!value && !this.appliedRules.keeps(value);
   }
 
   /** Whether no segment of any layer holds the voxel, stored or pending. */
@@ -842,6 +853,7 @@ export class LabelmapDraft {
     if (this.shown) return true;
     if (!this.follow()) return false;
     this.closed = false;
+    this.reopened = this.sealed;
     this.shown = true;
     drafts.add(this);
     if (this.proposed)
@@ -932,9 +944,14 @@ export class LabelmapDraft {
     );
   }
 
-  /** A stroke in progress on a layer with a segment that keeps its voxels. */
+  /** A stroke in progress on a layer with a segment that keeps its voxels, or
+   * over a label that belongs to none and stays. */
   get needsLayer(): boolean {
-    return !this.sealed && this.changes.size > 0 && this.sharesLayer;
+    return (
+      !this.sealed &&
+      this.changes.size > 0 &&
+      (this.sharesLayer || this.coversLabel)
+    );
   }
 
   /** The segment and those that keep their voxels under it are both visible
@@ -943,9 +960,33 @@ export class LabelmapDraft {
     return this.appliedRules.sharesLayer;
   }
 
+  /** The same for a label without a segment. Nobody lists those, so only the
+   * voxels under the paint can tell. Most slices of a mask are empty. */
+  get coversLabel(): boolean {
+    this.reopened = false;
+    const { appliedRules: rules, changes, pixels } = this;
+    if (rules.policy !== 'none') return false;
+    const size = frameSizeOf(pixels);
+    for (const slice of changes.slices) {
+      const offset = slice * size;
+      const stored = storedSlice({ pixels, offset }, size);
+      const words = wordsOf(stored);
+      for (let i = 0; i < size; i++) {
+        if (words && !(i & 3) && !words[i >> 2]) i += 3;
+        else if (
+          rules.keeps(stored[i]) &&
+          changes.get(offset + i) &&
+          !this.covered(offset + i)
+        )
+          return true;
+      }
+    }
+    return false;
+  }
+
   /**
-   * A layer shows one label for each voxel, so a stroke hides a segment that
-   * keeps its voxels under it. Once it covers one, give it the layer that it
+   * A layer shows one label for each voxel, so a stroke hides a label that
+   * stays under it. Once it covers one, give the segment the layer that it
    * would get on release, and both show while it is drawn. The next move draws
    * on that layer.
    */
