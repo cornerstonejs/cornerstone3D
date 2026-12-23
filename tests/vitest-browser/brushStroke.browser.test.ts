@@ -1,0 +1,305 @@
+import { afterEach, expect, test } from 'vitest';
+import {
+  Enums as Core,
+  eventTarget,
+  imageLoader,
+  utilities,
+} from '@cornerstonejs/core';
+import {
+  BrushTool,
+  context,
+  Enums,
+  segmentation,
+  utilities as toolUtilities,
+} from '@cornerstonejs/tools';
+import {
+  dispatchMouseDownOnElement,
+  dispatchMouseMoveOnDocument,
+  dispatchMouseUpOnDocument,
+  mouseDrag,
+  renderAndWait,
+  setupTools,
+  type HarnessRenderMode,
+  type ToolsContext,
+} from './harness';
+
+// Set VITE_PREVIEW_BENCH=1 for the time of a drag on 512 x 512 x 60. It reports
+// timings and has no limits that depend on the machine.
+const large = import.meta.env.VITE_PREVIEW_BENCH === '1';
+const history = utilities.HistoryMemo.DefaultHistoryMemo;
+const next = () => new Promise(requestAnimationFrame);
+type Point = [number, number];
+let ctx: ToolsContext;
+afterEach(() => {
+  history.clear();
+  ctx?.cleanup();
+});
+
+async function open(
+  renderMode: HarnessRenderMode,
+  {
+    radius = 5,
+    side = 64,
+    sliceCount = 5,
+    strategies = { paint: 'FILL_INSIDE_CIRCLE' } as Record<string, string>,
+    preview = false,
+  } = {}
+) {
+  ctx = await setupTools({
+    tools: [BrushTool],
+    viewport: {
+      renderMode,
+      width: 512,
+      height: 512,
+      stack: { rows: side, columns: side, sliceCount, barWidth: 0 },
+    },
+  });
+  const { element, viewport, imageIds, toolGroup } = ctx;
+  const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+  segmentation.addSegmentations([
+    {
+      segmentationId: 'mask',
+      segments: { 1: {}, 2: {} },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: images.map((image) => image.imageId),
+          referencedImageIds: imageIds,
+        },
+      },
+    },
+  ]);
+  context.forViewport(viewport).configure({ activeSegmentationId: 'mask' });
+  segmentation.segmentIndex.setActiveSegmentIndex('mask', 1);
+  segmentation
+    .get('mask')
+    .display.setStyle(
+      { renderFill: true, fillAlpha: 1, renderOutline: false },
+      'Labelmap'
+    );
+  for (const [name, activeStrategy] of Object.entries(strategies))
+    toolGroup.addToolInstance(name, BrushTool.toolName, {
+      activeStrategy,
+      preview: { enabled: preview },
+    });
+  const use = (name: string) => {
+    for (const other of Object.keys(strategies))
+      toolGroup.setToolPassive(other);
+    toolGroup.setToolActive(name, { bindings: [{ mouseButton: 1 }] });
+    toolUtilities.segmentation.setBrushSizeForToolGroup(
+      ctx.toolGroupId,
+      radius
+    );
+  };
+  use(Object.keys(strategies)[0]);
+  await renderAndWait(element, viewport);
+  await expect.poll(() => viewport.getRenderPlan().length).toBe(2);
+  history.clear();
+  const pixels = () =>
+    images.flatMap(({ voxelManager }) => [
+      ...(voxelManager.getScalarData() as Uint8Array),
+    ]);
+  return { images, use, pixels };
+}
+
+/** The colour on screen at a point of the canvas. */
+function colorAt([x, y]: Point) {
+  const canvas = ctx.viewport.getCanvas();
+  const scale = canvas.width / ctx.element.clientWidth;
+  return Array.from(
+    canvas.getContext('2d').getImageData(x * scale, y * scale, 1, 1).data
+  ).slice(0, 3);
+}
+const isRed = ([r, g, b]: number[]) => r > 150 && g < 100 && b < 100;
+const isGray = ([r, g, b]: number[]) =>
+  Math.abs(r - g) < 12 && Math.abs(g - b) < 12;
+
+const modes: HarnessRenderMode[] = ['vtkFrame', 'canvasCpuSlice'];
+
+test.each(modes)(
+  '%s shows a stroke while it is drawn and stores it on release',
+  async (renderMode) => {
+    const { use, pixels } = await open(renderMode, {
+      strategies: { paint: 'FILL_INSIDE_CIRCLE', erase: 'ERASE_INSIDE_CIRCLE' },
+    });
+    const { element } = ctx;
+    const events: number[] = [];
+    const heard = () => events.push(pixels().filter(Boolean).length);
+    eventTarget.addEventListener(
+      Enums.Events.SEGMENTATION_DATA_MODIFIED,
+      heard
+    );
+    try {
+      const middle: Point = [256, 256];
+      dispatchMouseDownOnElement(element, [200, 256], 1);
+      dispatchMouseMoveOnDocument(element, [230, 256], 1);
+      dispatchMouseMoveOnDocument(element, [300, 256], 1);
+      await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+      expect(isGray(colorAt([256, 100]))).toBe(true);
+      expect(pixels().some(Boolean)).toBe(false);
+      expect(segmentation.getPreview(ctx.viewport)).toBeUndefined();
+      expect(events).toEqual([]);
+      dispatchMouseUpOnDocument(element, [300, 256]);
+      const count = pixels().filter((value) => value === 1).length;
+      expect(count).toBeGreaterThan(100);
+      expect(events).toEqual([count]);
+      await next();
+      await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+
+      use('erase');
+      dispatchMouseDownOnElement(element, [240, 256], 1);
+      dispatchMouseMoveOnDocument(element, [270, 256], 1);
+      await expect.poll(() => isGray(colorAt(middle))).toBe(true);
+      expect(pixels().filter(Boolean).length).toBe(count);
+      dispatchMouseUpOnDocument(element, [270, 256]);
+      expect(pixels().filter(Boolean).length).toBeLessThan(count);
+      expect(events.length).toBe(2);
+      expect(history.undo()).toBe(true);
+      await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+      expect(history.undo()).toBe(true);
+      await expect.poll(() => isGray(colorAt(middle))).toBe(true);
+      expect(pixels().some(Boolean)).toBe(false);
+      expect(history.canUndo).toBe(false);
+    } finally {
+      eventTarget.removeEventListener(
+        Enums.Events.SEGMENTATION_DATA_MODIFIED,
+        heard
+      );
+    }
+  },
+  20000
+);
+
+test.each(modes)(
+  '%s draws the first stroke of a new number in the color that it gets',
+  async (renderMode) => {
+    const { pixels } = await open(renderMode);
+    const { element } = ctx;
+    segmentation.segmentIndex.setActiveSegmentIndex('mask', 5);
+    const middle: Point = [256, 256];
+    dispatchMouseDownOnElement(element, [200, 256], 1);
+    dispatchMouseMoveOnDocument(element, [300, 256], 1);
+    await expect.poll(() => isGray(colorAt(middle))).toBe(false);
+    await next();
+    await next();
+    const during = colorAt(middle);
+    expect(segmentation.get('mask').segment(5)).toBeUndefined();
+    dispatchMouseUpOnDocument(element, [300, 256]);
+    expect(segmentation.get('mask').segment(5)).toBeDefined();
+    expect(pixels().filter((value) => value === 5).length).toBeGreaterThan(100);
+    await renderAndWait(element, ctx.viewport);
+    await next();
+    await next();
+    colorAt(middle).forEach((channel, i) =>
+      expect(Math.abs(channel - during[i])).toBeLessThan(6)
+    );
+    expect(history.undo()).toBe(true);
+    expect(segmentation.get('mask').segment(5)).toBeUndefined();
+    await expect.poll(() => isGray(colorAt(middle))).toBe(true);
+  },
+  20000
+);
+
+test.each(modes)(
+  '%s takes pending voxels from a segment on another layer',
+  async (renderMode) => {
+    await open(renderMode, {
+      strategies: { paint: 'FILL_INSIDE_CIRCLE' },
+    });
+    const { element, viewport, toolGroup } = ctx;
+    toolGroup.addToolInstance('preview', BrushTool.toolName, {
+      activeStrategy: 'FILL_INSIDE_CIRCLE',
+      preview: { enabled: true },
+    });
+    segmentation.segmentIndex.setActiveSegmentIndex('mask', 2);
+    mouseDrag(element, [60, 60], [80, 60]);
+    segmentation.helpers.moveSegmentToPrivateLabelmap('mask', 2);
+    toolGroup.setToolPassive('paint');
+    toolGroup.setToolActive('preview', { bindings: [{ mouseButton: 1 }] });
+    toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 5);
+    mouseDrag(element, [180, 256], [330, 256], { steps: 6 });
+    await expect.poll(() => segmentation.getPreview(viewport)).toBeDefined();
+    toolGroup.setToolPassive('preview');
+    toolGroup.setToolActive('paint', { bindings: [{ mouseButton: 1 }] });
+    segmentation.segmentIndex.setActiveSegmentIndex('mask', 1);
+    mouseDrag(element, [250, 200], [250, 320], { steps: 6 });
+    const middle: Point = [250, 256];
+    await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+    expect(segmentation.getPreview(viewport).accept()).toBe(true);
+    await renderAndWait(element, viewport);
+    await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+    const at = (point: Point) =>
+      toolUtilities.segmentation.getSegmentIndexAtWorldPoint(
+        'mask',
+        viewport.canvasToWorld(point),
+        { viewport }
+      );
+    expect(at(middle)).toBe(1);
+    expect(at([190, 256])).toBe(2);
+    expect(history.undo(2)).toBe(true);
+    await expect.poll(() => isRed(colorAt(middle))).toBe(false);
+    expect(segmentation.getPreview(viewport)).toBeDefined();
+  },
+  20000
+);
+
+const drags = [
+  ['vtkFrame', 'FILL_INSIDE_CIRCLE', 25, false],
+  ['vtkFrame', 'FILL_INSIDE_CIRCLE', 25, true],
+  ['vtkFrame', 'FILL_INSIDE_SPHERE', 20, false],
+  ['canvasCpuSlice', 'FILL_INSIDE_CIRCLE', 25, false],
+  ['canvasCpuSlice', 'FILL_INSIDE_SPHERE', 20, false],
+] as const;
+test.runIf(large).each(drags)(
+  'time of a drag: %s %s with radius %i, preview %s',
+  async (renderMode, strategy, radius, preview) => {
+    await open(renderMode, {
+      side: 512,
+      sliceCount: 60,
+      radius,
+      strategies: { brush: strategy },
+      preview,
+    });
+    const { element, viewport } = ctx;
+    viewport.setImageIdIndex?.(30);
+    await renderAndWait(element, viewport);
+    const event: number[] = [];
+    const frame: number[] = [];
+    let point: Point = [120, 200];
+    dispatchMouseDownOnElement(element, point, 1);
+    for (let step = 1; step <= 40; step++) {
+      point = [120 + (step % 20) * 14, 200 + Math.floor(step / 20) * 40];
+      const drawn = new Promise((resolve) =>
+        element.addEventListener(Core.Events.IMAGE_RENDERED, resolve, {
+          once: true,
+        })
+      );
+      const start = performance.now();
+      dispatchMouseMoveOnDocument(element, point, 1);
+      event.push(performance.now() - start);
+      await drawn;
+      frame.push(performance.now() - start);
+      await next();
+    }
+    const start = performance.now();
+    dispatchMouseUpOnDocument(element, point);
+    const release = performance.now() - start;
+    expect(history.canUndo).toBe(true);
+    const round = (value: number) => +value.toFixed(1);
+    const median = (list: number[]) =>
+      round([...list].sort((a, b) => a - b)[list.length >> 1]);
+    console.warn(
+      'brush-cost',
+      JSON.stringify({
+        renderMode,
+        strategy,
+        preview,
+        event: median(event),
+        slowest: round(Math.max(...event)),
+        frame: median(frame),
+        release: round(release),
+      })
+    );
+  },
+  60000
+);

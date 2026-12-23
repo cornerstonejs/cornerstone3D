@@ -56,9 +56,9 @@ function boxAt([[x, y]], width = 3) {
  */
 export async function play(
   actions,
-  { mode = 'all', slices = 2, inspect } = {}
+  { mode = 'all', slices = 2, value, inspect } = {}
 ) {
-  const scene = await openBrushScene({ slices });
+  const scene = await openBrushScene({ slices, value });
   scene.setMode(mode);
   const { key, viewport } = scene;
   const rows = () => scene.state().rows;
@@ -71,11 +71,6 @@ export async function play(
   };
   const stroke = (name, points) => (action) =>
     select(action) && scene.stroke(name, points(action));
-  // A direct brush stroke takes pending voxels only on its own layer. The
-  // shared planner behind `edit` and `fill` looks at every layer.
-  const direct = (name) => (action) =>
-    !(mode === 'all' && open() && scene.layerCount() > 1) &&
-    stroke(name, all)(action);
   const all = ({ points }) => points;
   const predict = (options) => (action) =>
     pick(action) &&
@@ -93,8 +88,30 @@ export async function play(
     );
   const open = () => segmentation.getPreview(viewport);
   const run = {
-    paint: direct('paint'),
-    erase: direct('erase'),
+    paint: stroke('paint', all),
+    erase: stroke('erase', all),
+    sphere: stroke('sphere', all),
+    eraseSphere: stroke('eraseSphere', all),
+    threshold: stroke('threshold', all),
+    dynamic: stroke('dynamic', all),
+    center: stroke('center', all),
+    island: stroke('island', all),
+    previewIsland: stroke('previewIsland', all),
+    cut: (action) =>
+      select(action) &&
+      scene.cut(
+        ['Circle', 'Rectangle', 'Sphere'][action.segment % 3],
+        action.points.slice(0, 2),
+        action.segment % 2 ? 'FILL_INSIDE' : 'ERASE_INSIDE'
+      ),
+    // The first stroke on a number without a segment creates it. In an open
+    // proposal it would stay pending, and selecting another segment drops it.
+    first: (action) => {
+      const index = Math.max(0, ...rows()) + 1;
+      scene.select(index);
+      if (action.segment % 2 || open()) scene.stroke('paint', all(action));
+      else scene.stroke('previewPaint', all(action).slice(0, 1));
+    },
     preview: stroke('previewPaint', all),
     previewErase: stroke('previewErase', all),
     click: stroke('previewPaint', ({ points }) => points.slice(0, 1)),
