@@ -24,6 +24,12 @@ const VOLUME_IDS = {
 const NEAREST = 0;
 /** A pixel of the outline of the cut lies this close to an edge of it. */
 const OUTLINE_DISTANCE = 1.5;
+/**
+ * How close to the border of two voxels the centre of a pixel must lie, in
+ * voxels, for NEAREST to be free to show either one. Both are nearest there and
+ * rounding decides. A texture coordinate of 32 bits is off by less than this.
+ */
+const BORDER_DISTANCE = 1e-4;
 /** The part of the canvas that must be content, not background. */
 const MIN_CONTENT_FRACTION = 0.05;
 const LOAD_TIMEOUT_MS = 180000;
@@ -337,6 +343,7 @@ type TestViewport = {
     toICamera: () => { focalPoint: number[]; viewPlaneNormal: number[] };
   };
   worldToCanvas: (point: number[]) => [number, number];
+  canvasToWorld: (point: [number, number]) => number[];
   render: () => void;
 };
 
@@ -353,6 +360,7 @@ type TestWindow = {
         direction: number[];
         spacing: number[];
         origin: number[];
+        voxelManager: { getAtIJK: (i: number, j: number, k: number) => number };
       };
     };
     setRenderBackend: (backend: string) => void;
@@ -647,6 +655,129 @@ async function readCutOutline(
 }
 
 /**
+ * The greys that NEAREST can show at the centre of each pixel, from the voxels
+ * of the CT itself: the one of the nearest voxel, and on a border those of all
+ * voxels that meet there. For a pane that shows only the CT, in grey.
+ */
+function readNearestGreys(
+  page: Page,
+  viewportId: string,
+  width: number,
+  pixels: number[]
+): Promise<number[][]> {
+  return page.evaluate(
+    ({ engineId, viewportId, width, pixels, dataId, volumeId, distance }) => {
+      const { cornerstone } = window as TestWindow;
+      const viewport = cornerstone
+        .getRenderingEngine(engineId)
+        .getViewport(viewportId);
+      const { dimensions, direction, spacing, origin, voxelManager } =
+        cornerstone.cache.getVolume(volumeId);
+      const { lower, upper } = viewport.getDisplaySetAppearance(dataId)
+        .voiRange as { lower: number; upper: number };
+      const nearest = (at: number): number[] => {
+        const below = Math.floor(at);
+
+        return Math.abs(at - below - 0.5) <= distance
+          ? [below, below + 1]
+          : [Math.round(at)];
+      };
+
+      return pixels.map((pixel) => {
+        const world = viewport.canvasToWorld([
+          (pixel % width) + 0.5,
+          Math.floor(pixel / width) + 0.5,
+        ]);
+        const [is, js, ks] = [0, 1, 2].map((axis) =>
+          nearest(
+            [0, 1, 2].reduce(
+              (sum, n) =>
+                sum + (world[n] - origin[n]) * direction[3 * axis + n],
+              0
+            ) / spacing[axis]
+          )
+        );
+        const inside = [is, js, ks].every((list, axis) =>
+          list.every((index) => index >= 0 && index < dimensions[axis])
+        );
+
+        return !inside
+          ? []
+          : is.flatMap((i) =>
+              js.flatMap((j) =>
+                ks.map((k) => {
+                  const part =
+                    (voxelManager.getAtIJK(i, j, k) - lower) / (upper - lower);
+
+                  return Math.round(255 * Math.min(1, Math.max(0, part)));
+                })
+              )
+            );
+      });
+    },
+    {
+      engineId: ENGINE_ID,
+      viewportId,
+      width,
+      pixels,
+      dataId: CT_DATA_ID,
+      volumeId: VOLUME_IDS[CT_DATA_ID],
+      distance: BORDER_DISTANCE,
+    }
+  );
+}
+
+/** Whether a pixel of a picture shows one of these greys, to the level. */
+const showsOneOf = (
+  { data }: ViewportPixels,
+  pixel: number,
+  greys: number[]
+): boolean =>
+  greys.some((grey) =>
+    [0, 1, 2].every((n) => Math.abs(data[4 * pixel + n] - grey) <= 1)
+  );
+
+/**
+ * Adds to `ignore` the pixels where two NEAREST pictures show two voxels that
+ * meet at the centre of the pixel. Any other difference stays counted: beside a
+ * border, and on a border when one of the pictures shows something else.
+ */
+async function ignoreBorders(
+  page: Page,
+  viewportId: string,
+  first: ViewportPixels,
+  second: ViewportPixels,
+  ignore: Uint8Array
+): Promise<Uint8Array> {
+  const pixels = [...ignore.keys()].filter(
+    (pixel) =>
+      !ignore[pixel] &&
+      [0, 1, 2].some(
+        (n) => first.data[4 * pixel + n] !== second.data[4 * pixel + n]
+      )
+  );
+  const greys = await readNearestGreys(page, viewportId, first.width, pixels);
+  const marks = Uint8Array.from(ignore);
+
+  pixels.forEach((pixel, n) => {
+    if (
+      greys[n].length > 1 &&
+      showsOneOf(first, pixel, greys[n]) &&
+      showsOneOf(second, pixel, greys[n])
+    ) {
+      marks[pixel] = 1;
+    }
+  });
+
+  return marks;
+}
+
+/** Whether a case shows only the CT, in grey and with NEAREST. */
+const isNearestGrey = ({ viewportId, presentations }: ParityCase): boolean =>
+  viewportId !== 'FUSION_CORONAL' &&
+  presentations?.[CT_DATA_ID]?.interpolationType === NEAREST;
+
+/**
  * Draws the view of a case with the GPU draw step and with the CPU draw step
  * and checks that the CPU picture follows the GPU picture within the
  * tolerance of the case, away from the outline of the cut.
@@ -674,9 +805,12 @@ async function expectSamePicture(
     gpu.width,
     gpu.height
   );
+  const ignore = isNearestGrey(parityCase)
+    ? await ignoreBorders(page, parityCase.viewportId, gpu, cpu, outline)
+    : outline;
   const total = gpu.width * gpu.height;
-  const overOne = countPixelsDifferingBy(gpu, cpu, 1, outline);
-  const overEight = countPixelsDifferingBy(gpu, cpu, 8, outline);
+  const overOne = countPixelsDifferingBy(gpu, cpu, 1, ignore);
+  const overEight = countPixelsDifferingBy(gpu, cpu, 8, ignore);
 
   console.log(
     `${parityCase.name}: away from the outline of the cut, ${overOne} of ${total} pixels differ by more than 1 level, ${overEight} by more than 8`
@@ -716,6 +850,96 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
   describeCases('fusion', FUSION_CASES);
   describeCases('slabs', SLAB_CASES);
   describeCases('a changed view', VIEW_CASES);
+
+  test('a border of two voxels excuses only the voxels that meet there', async ({
+    page,
+  }) => {
+    await openFixture(page);
+    const id = 'CT_AXIAL';
+
+    // Three quarters of the size of the image put the centre of every third
+    // row and column of the canvas on a border.
+    await page.evaluate(
+      ({ engineId, id, volumeId }) => {
+        const { cornerstone } = window as TestWindow;
+        const engine = cornerstone.getRenderingEngine(engineId);
+        const { style } = engine.getViewport(id).element;
+        const [columns, rows] =
+          cornerstone.cache.getVolume(volumeId).dimensions;
+        style.width = `${0.75 * columns}px`;
+        style.height = `${0.75 * rows}px`;
+        engine.resize(true, false);
+      },
+      { engineId: ENGINE_ID, id, volumeId: VOLUME_IDS[CT_DATA_ID] }
+    );
+    await expectSamePicture(page, {
+      name: 'axial, nearest, with borders',
+      viewportId: id,
+      tolerance: EXACT,
+      presentations: { [CT_DATA_ID]: { interpolationType: NEAREST } },
+    });
+
+    const picture = await readViewportPixels(page, VIEWPORT_IDS.indexOf(id));
+    const { width, height, data } = picture;
+    const outline = await readCutOutline(page, id, width, height);
+    const pixels = [...outline.keys()].filter((pixel) => !outline[pixel]);
+    const greys = await readNearestGreys(page, id, width, pixels);
+
+    // The picture shows a nearest voxel everywhere, so the greys are right.
+    expect(
+      pixels.filter((pixel, n) => !showsOneOf(picture, pixel, greys[n]))
+    ).toEqual([]);
+
+    /** Another picture, and how many of its wrong pixels are counted. */
+    const change = async (
+      wrong: (pixel: number, greys: number[]) => number | undefined
+    ) => {
+      const other = { ...picture, data: Buffer.from(data) };
+      let changed = 0;
+
+      pixels.forEach((pixel, n) => {
+        const grey = wrong(pixel, greys[n]);
+
+        if (grey === undefined || Math.abs(grey - data[4 * pixel]) <= 8) return;
+        other.data.fill(grey, 4 * pixel, 4 * pixel + 3);
+        changed++;
+      });
+      expect(changed).toBeGreaterThan(100);
+
+      const ignore = await ignoreBorders(page, id, picture, other, outline);
+
+      return changed - countPixelsDifferingBy(picture, other, 8, ignore);
+    };
+    const below = (pixel: number) => data[4 * (pixel + width)];
+
+    // On a border, another voxel that meets there is as right.
+    expect(
+      await change((pixel, near) =>
+        near.length > 1
+          ? near.find((grey) => grey !== data[4 * pixel])
+          : undefined
+      ),
+      'other voxels of a border'
+    ).toBeGreaterThan(100);
+    // Beside a border nothing is excused, also not the next row.
+    expect(
+      await change((pixel, near) =>
+        near.length === 1 ? below(pixel) : undefined
+      ),
+      'the next row beside a border'
+    ).toBe(0);
+    // On a border, a grey that no voxel there has stays wrong.
+    expect(
+      await change((_pixel, near) =>
+        near.length > 1
+          ? [0, 60, 120, 180, 240].find((grey) =>
+              near.every((own) => Math.abs(own - grey) > 8)
+            )
+          : undefined
+      ),
+      'a wrong grey on a border'
+    ).toBe(0);
+  });
 
   test('a full slab clips to each volume and only flags a cut that exceeds the CPU sample budget', async ({
     page,
