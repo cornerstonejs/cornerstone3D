@@ -309,10 +309,11 @@ class Claims implements VoxelChanges {
     if (own === undefined) return false;
     const { draft, frame } = this;
     const shift = (slice - own) * frame;
+    const counts = draft.countsIn(own);
     return draft.changes.someIn(
       own,
-      (_mark, index) =>
-        test(0, index + shift) && this.counts(draft.markAt(index))
+      (mark, index) =>
+        test(0, index + shift) && this.counts(mark) && counts(mark, index)
     );
   }
 }
@@ -417,26 +418,34 @@ export class DraftProjection {
     from?: number,
     to?: number
   ) {
-    const { changes, hasCover, locks, frameSize } = this;
-    if (!hasCover && !locks) return changes.forEach(visit, from, to);
+    const { changes, frameSize } = this;
+    if (!this.filters) return changes.forEach(visit, from, to);
     let first = 0;
     let next = 0;
-    let isLocked: ReturnType<LockTest['within']>;
+    let counts: ReturnType<typeof this.countsIn>;
     changes.forEach(
       (mark, index) => {
-        if (hasCover && this.covered(index)) return;
-        if (locks && (index < first || index >= next)) {
+        if (index < first || index >= next) {
           const slice = Math.floor(index / frameSize);
           first = slice * frameSize;
           next = first + frameSize;
-          isLocked = locks.within(slice);
+          counts = this.countsIn(slice);
         }
-        if (isLocked?.(index - first) && (mark || locks.erases)) return;
-        visit(mark, index);
+        if (counts(mark, index)) visit(mark, index);
       },
       from,
       to
     );
+  }
+
+  /** Tells which marks of a slice count, for a pass over many of them. */
+  countsIn(slice: number): (mark: number, index: number) => boolean {
+    const { hasCover, locks, frameSize } = this;
+    const isLocked = locks?.within(slice);
+    const first = slice * frameSize;
+    return (mark, index) =>
+      !(hasCover && this.covered(index)) &&
+      !(isLocked?.(index - first) && (mark || locks.erases));
   }
 
   private markDirty(slice: number) {
