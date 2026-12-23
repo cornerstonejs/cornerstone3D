@@ -218,6 +218,7 @@ export async function syncStackLabelmapActors(
             {
               displaySetId: representationUID,
               imageId: derivedImageId,
+              sourceImageId: currentImageId,
               reference: {
                 kind: 'segmentation',
                 segmentationId,
@@ -258,6 +259,7 @@ export async function syncStackLabelmapActors(
             {
               displaySetId: representationUID,
               imageId: derivedImageId,
+              sourceImageId: currentImageId,
               reference: {
                 kind: 'segmentation',
                 segmentationId,

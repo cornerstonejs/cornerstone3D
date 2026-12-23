@@ -292,6 +292,39 @@ describe.each(['gpu', 'cpu'] as const)(
       return viewport;
     }
 
+    test('of a stack that scrolls while another series takes its place', async () => {
+      const ct = addSeries('ct', alongZ);
+      addSeries('pt', alongZ);
+      const viewport = openPane();
+
+      await mount(viewport, { initialImageIdIndex: 10 });
+      maskSeries(ct, alongZ);
+      await settled(viewport);
+      const draws = recordDraws(viewport);
+
+      for (const [scrolledTo, opensOn, name] of [
+        [18, 5, 'pt'],
+        [25, 12, 'ct'],
+        [4, 20, 'pt'],
+        [28, 9, 'ct'],
+      ] as const) {
+        const mounted = mount(viewport, { initialImageIdIndex: opensOn }, name);
+
+        // The old stack still shows this image, and asks for its mask.
+        void viewport.setImageIdIndex(scrolledTo);
+        await mounted;
+        await settled(viewport);
+        await wait(100);
+        expect(read(viewport)[0].picture).toBe(opensOn);
+      }
+
+      const wrong = draws
+        .take()
+        .filter((look) => !matches(look) && !hasNoMask(look));
+
+      expect(wrong).toEqual([]);
+    });
+
     describe.each([
       ['axial', OrientationAxis.AXIAL, alongZ],
       ['sagittal', turnedBy(90), alongX],

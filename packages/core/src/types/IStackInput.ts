@@ -29,6 +29,12 @@ interface IStackInput {
   reference?: ActorEntry['reference'];
   /** Identifier of this overlay within a segmentation. */
   representationUID?: string;
+  /**
+   * The image of the source that this layer belongs to, such as the slice of a
+   * labelmap image. A planar viewport that shows another image by the time it
+   * would mount the layer leaves it out.
+   */
+  sourceImageId?: string;
   /** Ignore the overlay when reporting image fidelity. */
   excludeFromFidelity?: boolean;
   // actorUID of the imageActor being added

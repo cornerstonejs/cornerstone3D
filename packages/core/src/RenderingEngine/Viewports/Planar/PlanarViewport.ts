@@ -1820,9 +1820,12 @@ class PlanarViewport extends BaseViewport<
         const request = Symbol();
         this.overlayImageRequests.set(displaySetId, request);
         return this.queueAddDisplaySet(displaySetId, async (superseded) => {
+          // The mount of another source, or a scroll, can come first.
           const stale = () =>
             superseded() ||
-            this.overlayImageRequests.get(displaySetId) !== request;
+            this.overlayImageRequests.get(displaySetId) !== request ||
+            (stackInput.sourceImageId !== undefined &&
+              stackInput.sourceImageId !== this.getCurrentImageId());
           if (stale()) return;
           const existing = this.bindings.get(displaySetId);
           if (existing?.role === 'source')
