@@ -1,4 +1,9 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { cdp, server } from 'vitest/browser';
+import {
+  Enums as MetadataEnums,
+  utilities as metadataUtilities,
+} from '@cornerstonejs/metadata';
 import {
   cache,
   displaySetRegistry,
@@ -25,6 +30,7 @@ import { addPart10File, initPart10 } from './harness/part10Series';
 
 const { calibratedPixelSpacingMetadataProvider: calibrations } = coreUtilities;
 const { CalibrationTypes, ViewportType } = Core;
+const { NATURALIZED } = MetadataEnums.MetadataModules;
 const EARLIER = { grey: 100, spacing: 2 };
 const LATER = { grey: 50, spacing: 0.5 };
 
@@ -203,4 +209,112 @@ test('the id of a removed file loads no other file', async () => {
   addFile(LATER);
 
   await expect(imageLoader.loadAndCacheImage(removed)).rejects.toThrow(removed);
+});
+
+describe('an application that closes its files', () => {
+  /** What the guide says to do with the image ids of a study that was closed. */
+  function closeFiles(imageIds: string[]) {
+    for (const imageId of imageIds) {
+      if (cache.getImageLoadObject(imageId)) {
+        cache.removeImageLoadObject(imageId);
+      }
+      metadataUtilities.clearTypedCacheData(NATURALIZED, imageId);
+      wadouri.fileManager.remove(Number(wadouri.parseImageId(imageId).url));
+    }
+  }
+
+  const framesOf = (file: string, count: number) =>
+    Array.from({ length: count }, (_, i) => `${file}?frame=${i + 1}`);
+  const addFrames = (greys: number[]) =>
+    framesOf(addPart10File({ PixelSpacing: [1, 1] }, greys), greys.length);
+
+  // Only Chromium can be asked to collect what nobody refers to.
+  test.runIf(server.browser === 'chromium').each([
+    ['a file for each image', () => [addFile(EARLIER), addFile(LATER)]],
+    ['one file with frames', () => addFrames([EARLIER.grey, LATER.grey])],
+  ])('gets the memory of %s back, each time', async (_name, addStudy) => {
+    const pane = await start();
+    const other = addPeer();
+
+    await open('later', addFile(LATER), other);
+
+    const closed: WeakRef<object>[] = [];
+
+    for (let time = 0; time < 3; time++) {
+      const imageIds = addStudy();
+
+      displaySetRegistry.add('earlier', { imageIds });
+      await pane.setDisplaySets({ displaySetId: 'earlier' });
+
+      for (const [index, grey] of [EARLIER.grey, LATER.grey].entries()) {
+        await pane.setImageIdIndex(index);
+        await renderAndWait(pane.element, pane);
+        expect(cache.getImage(imageIds[index]).getPixelData()[0]).toBe(grey);
+        closed.push(new WeakRef(metaData.get(NATURALIZED, imageIds[index])));
+      }
+
+      pane.removeDisplaySet('earlier');
+      displaySetRegistry.remove('earlier');
+      closeFiles(imageIds);
+    }
+
+    await expect
+      .poll(async () => {
+        await (
+          cdp() as unknown as { send(method: string): Promise<void> }
+        ).send('HeapProfiler.collectGarbage');
+
+        return closed.filter((file) => file.deref()).length;
+      })
+      .toBe(0);
+    expect(await measure(other)).toBe('5 mm, 50');
+  });
+
+  test('keeps nothing of a file that it closes while it loads', async () => {
+    await start();
+
+    const [first, second] = addFrames([EARLIER.grey, LATER.grey]);
+    const requests = [first, second].map((id) =>
+      expect(imageLoader.loadAndCacheImage(id)).rejects.toThrow(id)
+    );
+
+    closeFiles([first, second]);
+    await Promise.all(requests);
+
+    expect(metaData.get(NATURALIZED, first)).toBeUndefined();
+    await expect(imageLoader.loadAndCacheImage(first)).rejects.toThrow(
+      'It was removed from the file manager'
+    );
+  });
+
+  test('can load a file again whose metadata it cleared', async () => {
+    await start();
+
+    const imageId = addFile(LATER);
+
+    await imageLoader.loadAndCacheImage(imageId);
+    cache.removeImageLoadObject(imageId);
+    metadataUtilities.clearTypedCacheData(NATURALIZED, imageId);
+
+    const image = await imageLoader.loadAndCacheImage(imageId);
+
+    expect(image.getPixelData()[0]).toBe(LATER.grey);
+    expect(metaData.get('imagePlaneModule', imageId).rowPixelSpacing).toBe(
+      LATER.spacing
+    );
+  });
+
+  test('reads a file once for the frames that it asks for together', async () => {
+    await start();
+
+    const read = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer');
+    const greys = [10, 20, 30];
+    const images = await Promise.all(
+      addFrames(greys).map((id) => imageLoader.loadAndCacheImage(id))
+    );
+
+    expect(images.map((image) => image.getPixelData()[0])).toEqual(greys);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRestore();
+  });
 });
