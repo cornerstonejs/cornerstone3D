@@ -288,6 +288,53 @@ describe('guarded history', () => {
     });
   });
 
+  describe('a step that cannot move', () => {
+    const listenOnce = (callback) => {
+      const name = 'CORNERSTONE_TOOLS_UNDO_STATE_CHANGED';
+      const listener = () => {
+        eventTarget.removeEventListener(name, listener);
+        callback();
+      };
+      eventTarget.addEventListener(name, listener);
+    };
+
+    it.each(['at once', 'after another member'])(
+      'tells of its refusal %s when a listener can record an edit',
+      (when) => {
+        let held = when === 'at once';
+        history.startGroupRecording();
+        history.push({
+          ...step('held', () => !held),
+          onBlocked: () => history.push(step('answer')),
+        });
+        history.push({
+          restoreMemo: () => (held = true),
+        });
+        history.endGroupRecording();
+        expect(history.undo()).toBe(false);
+        expect(calls).toEqual([]);
+        held = false;
+        expect(history.undo()).toBe(true);
+        expect(calls).toEqual(['-answer']);
+      }
+    );
+
+    it('leaves the state of the list right after an error', () => {
+      history.push(step('older'));
+      history.push({
+        restoreMemo() {
+          throw new Error('broken');
+        },
+      });
+      const seen = [];
+      listenOnce(() => seen.push(history.canUndo));
+      expect(() => history.undo()).toThrow('broken');
+      expect(seen).toEqual([true]);
+      expect(history.undo()).toBe(true);
+      expect(calls).toEqual(['-older']);
+    });
+  });
+
   describe('a change that nobody can see', () => {
     let place;
     /** Each move stores the data one place further. */

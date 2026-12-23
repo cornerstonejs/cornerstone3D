@@ -348,6 +348,10 @@ export class HistoryMemo {
         // A listener recorded another edit. It is the latest step now.
         if (this.cursor !== cursor) break;
       }
+    } catch (error) {
+      // The list has lost the broken step.
+      moved = true;
+      throw error;
     } finally {
       this.phase = 'idle';
       if (moved) this.notify();
@@ -367,7 +371,7 @@ export class HistoryMemo {
       if (!next || (condition && !condition(next.entry))) return;
       const { index, entry, ordered, blocked } = next;
       if (blocked) {
-        blocked.onBlocked?.(undo);
+        this.refuse(blocked, undo);
         return;
       }
       const late = undo ? [] : this.lateMembers();
@@ -378,10 +382,8 @@ export class HistoryMemo {
         // restore rolls back completed members. Quarantine the entire
         // failed step so that the next command can reach independent work.
         // An observer can replace the timeline while the callback runs.
-        if (this.entries === entries && entries[index] === entry) {
+        if (this.entries === entries && entries[index] === entry)
           this.drop(index);
-          this.notify();
-        }
         throw error;
       }
       if (this.entries !== entries) return ordered;
@@ -394,6 +396,12 @@ export class HistoryMemo {
       // The members are restored, so the older steps find their data.
       this.drop(index);
     }
+  }
+
+  /** All data is as it was, so a listener can record an edit. */
+  private refuse(memo: Memo, undo: boolean) {
+    this.phase = 'notify';
+    memo.onBlocked?.(undo);
   }
 
   /** Restore every member or none. The checks of `next` ran on the data before
@@ -413,7 +421,7 @@ export class HistoryMemo {
         const status = memo.canRestore?.(undo) ?? true;
         if (status === false || status === 'retired') {
           takeBack();
-          if (!status) memo.onBlocked?.(undo);
+          if (!status) this.refuse(memo, undo);
           return status;
         }
         states.push(status);
