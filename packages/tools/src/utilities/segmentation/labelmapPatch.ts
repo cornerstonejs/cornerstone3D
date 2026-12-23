@@ -202,6 +202,7 @@ export function patchFromMask(
       try {
         changes.apply(pixels, false, true);
       } catch (error) {
+        changes.revert(pixels);
         row?.remove();
         throw error;
       }

@@ -651,6 +651,41 @@ describe('previews', () => {
     expect(voxels()).toEqual(both);
   });
 
+  it('is still open, and nothing is stored, when a write of Accept fails', async () => {
+    openScene();
+    const viewport = pane();
+    const options = { viewport, preview: true };
+    expect(await modifySegment(segment(1), 'add', imageOf([1, 2, 3, 20]))).toBe(
+      true
+    );
+    // One slice at a time, straight from the rows of the result.
+    expect(
+      await modifySegment(segment(1), 'set', imageOf([2, 4, 5, 6]), options)
+    ).toBe(true);
+    const [stored, seen, { cursor }] = [voxels(), shown(), history];
+    const manager = segmentation.getPreview(viewport) && imagePixels('A');
+    const write = manager.setAtIndex;
+    for (const failing of [1, 2, 3]) {
+      let n = 0;
+      manager.setAtIndex = function (...args) {
+        if (++n === failing) throw new Error('no room');
+        return write.apply(this, args);
+      };
+      try {
+        expect(() => segmentation.getPreview(viewport).accept()).toThrow(
+          'no room'
+        );
+      } finally {
+        manager.setAtIndex = write;
+      }
+      expect(voxels()).toEqual(stored);
+      expect(shown()).toEqual(seen);
+      expect(history.cursor).toBe(cursor);
+    }
+    expect(segmentation.getPreview(viewport).accept()).toBe(true);
+    expect(voxels()).toEqual(seen);
+  });
+
   it('rechecks a sibling that was locked while the proposal was open', async () => {
     openScene(organs);
     fill('B', 1, [0]);

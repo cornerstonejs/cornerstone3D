@@ -252,6 +252,16 @@ export class MaskDelta {
     return !!this.size;
   }
 
+  /** Take back a first write that stopped halfway. `matches` has checked the
+   * stored voxels before it, so each one is either old or new. */
+  revert(pixels: Pixels) {
+    const { label } = this;
+    this.forEach((value, index) => {
+      if (pixels.getAtIndex(index) === value)
+        pixels.setAtIndex(index, value ? 0 : label);
+    });
+  }
+
   /** A subsequent edit can win individual voxels during replay. Remove those
    * voxels permanently so neither a reopened preview nor Redo can claim them.
    * Write both ends through the managers for exact dirty slices and bounds. */
