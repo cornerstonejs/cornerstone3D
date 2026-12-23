@@ -35,6 +35,7 @@ import type {
   PublicToolProps,
   ToolProps,
   SVGDrawingHelper,
+  Annotation,
   AnnotationRenderContext,
   Statistics,
 } from '../../types';
@@ -629,6 +630,14 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       this._renderStats(annotation, viewport, enabledElement, svgDrawingHelper);
 
     return renderStatus;
+  }
+
+  /** An open contour has a length, unlike the one of a spline or a livewire. */
+  protected awaitsStatistics(annotation: Annotation): boolean {
+    return (
+      !!this.configuration.calculateStats &&
+      !this.isSegmentationContour(annotation)
+    );
   }
 
   /**

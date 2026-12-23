@@ -1017,7 +1017,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
     if (!this.isSegmentationContour(annotation))
       this._renderStats(annotation, enabledElement, svgDrawingHelper);
 
-    annotation.invalidated = false;
     return true;
   }
 

@@ -192,10 +192,22 @@ abstract class ContourBaseTool extends AnnotationTool {
       });
 
       renderStatus ||= annotationRendered;
-      annotation.invalidated = false;
+      // The statistics are throttled. The pass that measures the annotation
+      // clears the flag, and sends the event that draws the new numbers.
+      if (!this.awaitsStatistics(annotation)) annotation.invalidated = false;
     }
 
     return renderStatus;
+  }
+
+  /**
+   * Whether the tool still measures an annotation that changed. A contour that
+   * it does not measure is up to date once it is drawn.
+   */
+  protected awaitsStatistics(annotation: Annotation): boolean {
+    return (
+      !!this.configuration.calculateStats && !!annotation.data.contour?.closed
+    );
   }
 
   /**

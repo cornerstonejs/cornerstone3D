@@ -139,6 +139,17 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
     );
   }
 
+  /**
+   * A contour of a segmentation shows no statistics. Each render of a changed
+   * one announces the change, so it must not stay marked as changed.
+   */
+  protected awaitsStatistics(annotation: Annotation): boolean {
+    return (
+      !this.isSegmentationContour(annotation) &&
+      super.awaitsStatistics(annotation)
+    );
+  }
+
   public canStartAnnotation(element: HTMLDivElement): boolean {
     if (!this.isContourSegmentationTool())
       return super.canStartAnnotation(element);

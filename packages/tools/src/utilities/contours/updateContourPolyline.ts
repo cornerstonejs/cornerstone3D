@@ -5,8 +5,18 @@ import type { ContourWindingDirection } from '../../types/ContourAnnotation';
 import * as math from '../math';
 import { invalidateAnnotation } from '../../stateManagement/annotation/annotationState';
 
+/** Whether two outlines have the same points in the same order. */
+function isSameOutline(a: Types.Point3[] = [], b: Types.Point3[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((point, i) => [0, 1, 2].every((axis) => point[axis] === b[i][axis]))
+  );
+}
+
 /**
- * Update the contour polyline data
+ * Update the contour polyline data. Marks the annotation as changed when the
+ * outline is another one: a spline makes its outline anew at every render, and
+ * a flag at each of them would measure it for ever.
  * @param annotation - Contour annotation
  * @param viewport - Viewport
  * @param polylineData - Polyline data (points, winding direction and closed)
@@ -101,9 +111,15 @@ export default function updateContourPolyline(
     polylineWorldPoints[i] = canvasToWorld(polyline[i]);
   }
 
+  const isChanged =
+    data.contour.closed !== closed ||
+    !isSameOutline(data.contour.polyline, polylineWorldPoints);
+
   data.contour.polyline = polylineWorldPoints;
   data.contour.closed = closed;
   data.contour.windingDirection = windingDirection;
 
-  invalidateAnnotation(annotation);
+  if (isChanged) {
+    invalidateAnnotation(annotation);
+  }
 }
