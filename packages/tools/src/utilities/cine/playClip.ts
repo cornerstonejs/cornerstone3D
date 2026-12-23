@@ -37,11 +37,13 @@ type StopClipOptions = {
 };
 
 /**
- * Starts playing a clip or adjusts the frame rate of an already playing clip.  framesPerSecond is
- * optional and defaults to a video's own rate or 30 for a stack of images.
- * A negative framesPerSecond plays the clip in reverse.
+ * Starts playing a clip or adjusts an already playing clip. Each option holds
+ * until another call on the same viewport gives it, also after `stopClip`.
+ * `framesPerSecond` is optional and defaults to a video's own rate or 30 for a
+ * stack of images. The clip plays backwards with `reverse` or with a negative
+ * `framesPerSecond`.
  * @param element - HTML Element
- * @param framesPerSecond - Number of frames per second
+ * @param playClipOptions - The options that this call sets
  */
 function playClip(
   element: HTMLDivElement,
@@ -64,7 +66,11 @@ function playClip(
 
   playClipOptions ??= {};
   const { viewport } = enabledElement;
-  const dynamicEnabled = playClipOptions.dynamicCineEnabled ?? true;
+  let playClipData = getToolState(element);
+  const dynamicEnabled =
+    playClipOptions.dynamicCineEnabled ??
+    playClipData?.dynamicCineEnabled ??
+    true;
   const volume = dynamicEnabled ? dynamicVolumeOf(viewport) : undefined;
   const independent = !!volume && ownGroup(viewport, volume) !== undefined;
   const sharedVolume = independent ? undefined : volume;
@@ -72,9 +78,8 @@ function playClip(
     ? _createDynamicVolumeViewportCinePlayContext(viewport, volume)
     : _createSliceCinePlayContext(
         viewport,
-        playClipOptions.waitForRendered ?? 30
+        playClipOptions.waitForRendered ?? playClipData?.waitForRendered ?? 30
       );
-  let playClipData = getToolState(element);
   if (sharedVolume) stopVolume(sharedVolume);
 
   if (!playClipData) {
@@ -84,29 +89,28 @@ function playClip(
       lastFrameTimeStamp: undefined,
       ignoreFrameTimeVector: false,
       usingFrameTimeVector: false,
-      frameTimeVector: playClipOptions.frameTimeVector ?? undefined,
-      speed: playClipOptions.frameTimeVectorSpeedMultiplier ?? 1,
-      reverse: playClipOptions.reverse ?? false,
-      loop: playClipOptions.loop ?? true,
-      bounce: playClipOptions.bounce ?? false,
+      frameTimeVector: undefined,
+      speed: 1,
+      reverse: false,
+      loop: true,
+      bounce: false,
     };
     addToolState(element, playClipData);
   } else {
     _stopClipWithData(playClipData);
   }
 
+  _takeOptions(playClipData, playClipOptions);
   playClipData.dynamicCineEnabled = dynamicEnabled;
   playing.set(playClipData, { viewport, sharedVolume });
 
-  // If a framesPerSecond is specified and is valid, update the playClipData now
-  if (
-    playClipOptions.framesPerSecond < 0 ||
-    playClipOptions.framesPerSecond > 0
-  ) {
-    playClipData.framesPerSecond = Number(playClipOptions.framesPerSecond);
-    playClipData.reverse = playClipData.framesPerSecond < 0;
-    // If framesPerSecond is given, frameTimeVector will be ignored...
-    playClipData.ignoreFrameTimeVector = true;
+  const isVideo = getViewportDrawing(viewport) === 'video';
+
+  if (isVideo && !playClipData.ignoreFrameTimeVector) {
+    // No call gave a rate, so the video plays at its own.
+    playClipData.framesPerSecond =
+      (viewport as VideoViewport).getFrameRate?.() ||
+      playClipData.framesPerSecond;
   }
 
   // Determine if frame time vector should be used instead of a fixed frame rate...
@@ -123,10 +127,6 @@ function playClip(
 
     playClipTimeouts = timeouts;
     playClipIsTimeVarying = isTimeVarying;
-  }
-
-  if (playClipOptions.bounce !== undefined) {
-    playClipData.bounce = playClipOptions.bounce;
   }
 
   // This function encapsulates the frame rendering logic...
@@ -174,11 +174,7 @@ function playClip(
     }
   };
 
-  if (
-    getViewportDrawing(viewport) === 'video' &&
-    !playClipData.reverse &&
-    !playClipData.bounce
-  ) {
+  if (isVideo && !playClipData.reverse && !playClipData.bounce) {
     // Forward playback belongs to the decoder. A seek on each timer tick
     // interrupts playback before the next frame can be presented.
     playVideo(
@@ -226,6 +222,43 @@ function playClip(
   triggerEvent(element, CINE_EVENTS.CLIP_STARTED, eventDetail);
 }
 
+/**
+ * Takes over the options of a call. An option that the call leaves out keeps
+ * the value of the last call.
+ */
+function _takeOptions(
+  data: CINETypes.ToolData,
+  options: CINETypes.PlayClipOptions
+) {
+  const framesPerSecond = Number(options.framesPerSecond);
+  const hasRate = framesPerSecond < 0 || framesPerSecond > 0;
+
+  data.speed = options.frameTimeVectorSpeedMultiplier ?? data.speed;
+  data.loop = options.loop ?? data.loop;
+  data.bounce = options.bounce ?? data.bounce;
+  data.waitForRendered = options.waitForRendered ?? data.waitForRendered;
+
+  if (options.frameTimeVector) {
+    data.frameTimeVector = options.frameTimeVector;
+    data.ignoreFrameTimeVector = false;
+  }
+
+  if (options.reverse !== undefined) {
+    data.reverseOption = options.reverse;
+    // `reverse: false` also ends the direction of an earlier negative rate.
+    data.framesPerSecond = Math.abs(data.framesPerSecond);
+  }
+
+  if (hasRate) {
+    data.framesPerSecond = framesPerSecond;
+    // If framesPerSecond is given, frameTimeVector will be ignored...
+    data.ignoreFrameTimeVector = true;
+  }
+
+  // A bounce turns the direction, so each call starts in that of the options.
+  data.reverse = !!data.reverseOption || data.framesPerSecond < 0;
+}
+
 function playVideo(
   element: HTMLDivElement,
   video: VideoViewport,
@@ -235,7 +268,6 @@ function playVideo(
   const clip = playing.get(data);
   const nativeRate = video.getFrameRate();
   const source = video.getSourceDisplaySetId();
-  data.framesPerSecond = options.framesPerSecond || nativeRate;
   if (nativeRate > 0) {
     video.setPlaybackRate(data.framesPerSecond / nativeRate);
   }

@@ -160,6 +160,161 @@ describe('playClip on next viewports', () => {
     expect(pane.pause).toHaveBeenCalledTimes(1);
   });
 
+  describe('the options of repeated calls', () => {
+    const stopped = () =>
+      (utilities.triggerEvent as jest.Mock).mock.calls.filter(
+        ([, type]) => type === CINE_EVENTS.CLIP_STOPPED
+      ).length;
+
+    /** A stack of ten images on image 5, and the images that a clip shows. */
+    function mountStack() {
+      let index = 5;
+      const shown: number[] = [];
+      const element = mountViewport({
+        ...makeViewport({ id: 'stack', mode: 'stack' }),
+        getNumberOfSlices: () => 10,
+        getSliceIndex: () => index,
+      });
+
+      scrollMock.mockImplementation((_viewport, { delta }) => {
+        index += delta;
+        shown.push(index);
+      });
+
+      return {
+        element,
+        play: (options, ms: number) => {
+          shown.length = 0;
+          playClip(element, options);
+          jest.advanceTimersByTime(ms);
+
+          return [...shown];
+        },
+      };
+    }
+
+    afterEach(() => scrollMock.mockReset());
+
+    it.each([
+      [{ framesPerSecond: 25, reverse: true }, [4, 3, 2, 1, 0, 9]],
+      [{ reverse: true, framesPerSecond: 25, loop: false }, [4, 3, 2, 1, 0]],
+      [
+        { framesPerSecond: 25, reverse: true, bounce: true },
+        [4, 3, 2, 1, 0, 1],
+      ],
+      [{ framesPerSecond: -25 }, [4, 3, 2, 1, 0, 9]],
+      [{ framesPerSecond: -25, reverse: false }, [4, 3, 2, 1, 0, 9]],
+      [{ framesPerSecond: -25, reverse: true }, [4, 3, 2, 1, 0, 9]],
+      [{ framesPerSecond: 25, reverse: false }, [6, 7, 8, 9, 0, 1]],
+      [{ framesPerSecond: 25 }, [6, 7, 8, 9, 0, 1]],
+    ])('plays %j from image 5 as %j', (options, expected) => {
+      const { element, play } = mountStack();
+
+      expect(play(options, 6 * 40)).toEqual(expected);
+      stopClip(element);
+    });
+
+    it('takes the loop of a later call, also after a stop', () => {
+      const { element, play } = mountStack();
+
+      play({ framesPerSecond: 25 }, 40);
+      stopClip(element);
+      expect(play({ loop: false }, 400)).toEqual([7, 8, 9]);
+      expect(stopped()).toBe(1);
+      expect(play({ loop: true }, 80)).toEqual([0, 1]);
+      expect(stopped()).toBe(1);
+      stopClip(element);
+    });
+
+    it('keeps what a later call leaves out', () => {
+      const { element, play } = mountStack();
+
+      expect(play({ framesPerSecond: 25, reverse: true }, 80)).toEqual([4, 3]);
+      expect(play({ framesPerSecond: 50 }, 80)).toEqual([2, 1, 0, 9]);
+      stopClip(element);
+      expect(play({}, 40)).toEqual([8, 7]);
+      expect(play({ reverse: false }, 40)).toEqual([8, 9]);
+      stopClip(element);
+    });
+
+    it('goes back to forward with a positive rate or with reverse off', () => {
+      const { element, play } = mountStack();
+
+      expect(play({ framesPerSecond: -25 }, 40)).toEqual([4]);
+      expect(play({ framesPerSecond: 25 }, 40)).toEqual([5]);
+      expect(play({ framesPerSecond: -25 }, 40)).toEqual([4]);
+      expect(play({ loop: false }, 40)).toEqual([3]);
+      expect(play({ reverse: false }, 40)).toEqual([4]);
+      stopClip(element);
+    });
+
+    it('starts each call in the direction of its options, after a bounce too', () => {
+      const { element, play } = mountStack();
+
+      play({ framesPerSecond: 25, bounce: true }, 6 * 40);
+      expect(play({ bounce: false }, 40)).toEqual([8]);
+      stopClip(element);
+    });
+
+    it('takes the frame times of a later call, and a rate in place of them', () => {
+      const { element, play } = mountStack();
+      const everyTenth = Array(10).fill(100);
+
+      expect(play({ framesPerSecond: 50 }, 40)).toEqual([6, 7]);
+      expect(
+        play({ frameTimeVector: [0, 100, 300, ...everyTenth.slice(3)] }, 250)
+          .length
+      ).toBeLessThan(4);
+      expect(play({ framesPerSecond: 50 }, 40)).toHaveLength(2);
+      stopClip(element);
+    });
+
+    it('keeps dynamicCineEnabled and waitForRendered', () => {
+      const volume = makeDynamicVolume('dynamic-volume');
+      const viewport = makeViewport({
+        id: 'dynamic',
+        volumeId: 'dynamic-volume',
+      });
+      const element = mountViewport(viewport);
+
+      registerVolumes(volume);
+      viewport.viewportStatus = 'loading';
+      playClip(element, {
+        framesPerSecond: 10,
+        dynamicCineEnabled: false,
+        waitForRendered: 1,
+      });
+      stopClip(element);
+      playClip(element, { loop: false });
+      jest.advanceTimersByTime(300);
+      expect(volume.scroll).not.toHaveBeenCalled();
+      expect(scrollMock).toHaveBeenCalledTimes(1);
+      stopClip(element);
+    });
+
+    it('plays a video backwards at its own rate until a call gives one', () => {
+      let index = 30;
+      const pane = {
+        ...makeViewport({ id: 'video', mode: 'video' }),
+        getFrameRate: () => 8,
+        getSliceIndex: () => index,
+        getNumberOfSlices: () => 60,
+        play: jest.fn(),
+      };
+      const element = mountViewport(pane);
+
+      scrollMock.mockImplementation((_viewport, { delta }) => (index += delta));
+      playClip(element, { reverse: true });
+      jest.advanceTimersByTime(1000);
+      expect(index).toBe(22);
+      playClip(element, { framesPerSecond: 20 });
+      jest.advanceTimersByTime(500);
+      expect(index).toBe(12);
+      expect(pane.play).not.toHaveBeenCalled();
+      stopClip(element);
+    });
+  });
+
   afterEach(() => {
     jest.useRealTimers();
   });
