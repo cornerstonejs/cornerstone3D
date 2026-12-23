@@ -19,6 +19,7 @@ import {
   migrate,
   parseMetrics,
   snapshot,
+  summarize,
   workflowSteps,
   writeBack,
 } from '../scripts/run-registry.mjs';
@@ -97,6 +98,41 @@ test('an empty set of changes needs exactly one completion record per file', () 
   ]) {
     assert.throws(() => parseMetrics(broken, files));
   }
+});
+
+test('a file that a step only deletes lines from counts as changed', () => {
+  const step = (files, metrics = []) => ({
+    step: 'api-names',
+    status: 0,
+    seconds: 1,
+    files,
+    metrics,
+  });
+  const { totals, files } = summarize([
+    step({ 'src/deleted.ts': { changedLines: 0 } }),
+    step({
+      'src/deleted.ts': { changedLines: 0 },
+      'src/edited.ts': { changedLines: 2 },
+    }),
+  ]);
+
+  assert.equal(totals.filesChanged, 2);
+  assert.equal(totals.changedLines, 2);
+  assert.deepEqual(Object.keys(files), ['src/deleted.ts', 'src/edited.ts']);
+  // A file that has only report entries stays out.
+  const reported = summarize([
+    step({}, [
+      {
+        metric: METRICS.manual,
+        rule: 'rule',
+        file: 'src/a.ts',
+        line: 1,
+        count: 1,
+      },
+    ]),
+  ]);
+  assert.equal(reported.totals.filesChanged, 0);
+  assert.equal(reported.totals.manualFiles, 1);
 });
 
 test('two loose inputs with the same basename remain distinct and overlapping targets are counted once', (t) => {

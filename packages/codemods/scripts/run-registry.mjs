@@ -734,7 +734,10 @@ export function summarize(results) {
       [...files].sort(([a], [b]) => a.localeCompare(b))
     ),
     totals: {
-      filesChanged: filesWith('changedLines'),
+      // Not by `changedLines`: a file that only lost lines has none.
+      filesChanged: new Set(
+        results.flatMap((result) => Object.keys(result.files))
+      ).size,
       changedLines: steps.reduce((sum, step) => sum + step.changedLines, 0),
       rewritten: steps.reduce((sum, step) => sum + step.rewritten, 0),
       manual: steps.reduce((sum, step) => sum + step.manual, 0),
