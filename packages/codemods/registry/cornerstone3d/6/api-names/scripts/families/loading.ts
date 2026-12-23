@@ -2,6 +2,7 @@ import {
   bracketKey,
   declarationNodeOf,
   isStableBinding,
+  referencesOf,
   staticKeyName,
   topLevelCoreTypes,
   unwrap,
@@ -132,6 +133,64 @@ function isVolume(node?: Node | null): boolean {
   );
 }
 
+/** The casts, assertions and parentheses around an expression, as one node. */
+function wrapped(node: Node): Node {
+  let outer = node;
+  for (;;) {
+    const parent = outer.parent();
+    if (!parent || unwrap(parent).id() !== unwrap(node).id()) return outer;
+    outer = parent;
+  }
+}
+
+/** The reads of the fields of a load status: `status.loaded`, a destructured
+ * field, and both through a `const` that holds the status. */
+function statusReads(status: Node, depth = 0): { name: string; node: Node }[] {
+  const value = wrapped(status);
+  const parent = value.parent();
+  if (
+    parent?.kind() === 'member_expression' &&
+    parent.field('object')?.id() === value.id()
+  )
+    return [{ name: parent.field('property')?.text() ?? '', node: parent }];
+  if (
+    parent?.kind() !== 'variable_declarator' ||
+    parent.field('value')?.id() !== value.id()
+  )
+    return [];
+  const name = parent.field('name');
+  if (name?.kind() === 'object_pattern')
+    return name
+      .children()
+      .filter((part) => part.isNamed())
+      .map((part) => ({
+        name:
+          part.kind() === 'pair_pattern'
+            ? (staticKeyName(part.field('key')) ?? '')
+            : part.text(),
+        node: parent,
+      }));
+  if (name?.kind() !== 'identifier' || depth > 2 || !isStableBinding(name))
+    return [];
+  return referencesOf(name).flatMap((use) => statusReads(use, depth + 1));
+}
+
+/** Tell whether a statement reads a field named `loading`. A message that
+ * says "loading" is no such read. */
+function readsLoading(node: Node) {
+  const statement = node
+    .ancestors()
+    .find((parent) => /_statement$|_declaration$/.test(parent.kind()));
+  return !!statement?.find({
+    rule: {
+      any: [
+        { kind: 'property_identifier', regex: '^loading$' },
+        { kind: 'shorthand_property_identifier_pattern', regex: '^loading$' },
+      ],
+    },
+  });
+}
+
 /** `loaded` no longer tells that a load has ended, only that it is whole. */
 function checkLoaded(run: Run) {
   if (!run.rootNode.text().includes('loadStatus')) return;
@@ -142,35 +201,17 @@ function checkLoaded(run: Run) {
     },
   })) {
     if (!isVolume(status.field('object'))) continue;
-    const parent = status.parent();
-    const read =
-      parent?.kind() === 'member_expression' &&
-      parent.field('property')?.text() === 'loaded'
-        ? parent
-        : parent?.kind() === 'variable_declarator' &&
-            parent.field('name')?.kind() === 'object_pattern' &&
-            parent
-              .field('name')
-              .children()
-              .some(
-                (part) =>
-                  (part.kind() === 'pair_pattern'
-                    ? staticKeyName(part.field('key'))
-                    : part.text()) === 'loaded'
-              )
-          ? parent
-          : undefined;
-    const statement = read
-      ?.ancestors()
-      .find((node) => /_statement$|_declaration$/.test(node.kind()));
+    const reads = statusReads(status);
     // Code that reads `loading` as well knows how the load ended.
-    if (!read || /\bloading\b/.test(statement?.text() ?? '')) continue;
-    report(
-      run,
-      'review',
-      'loadStatus.loaded: it is true only when every image has loaded. After a load with a failed image it is false, with loading false, where 5.x said true. To wait for the end of a load test !loading or listen to IMAGE_VOLUME_LOADING_COMPLETED',
-      read
-    );
+    if (reads.some(({ name }) => name === 'loading')) continue;
+    for (const { name, node } of reads)
+      if (name === 'loaded' && !readsLoading(node))
+        report(
+          run,
+          'review',
+          'loadStatus.loaded: it is true only when every image has loaded. After a load with a failed image it is false, with loading false, where 5.x said true. To wait for the end of a load test !loading or listen to IMAGE_VOLUME_LOADING_COMPLETED',
+          node
+        );
   }
 }
 
