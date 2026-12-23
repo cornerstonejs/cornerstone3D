@@ -94,7 +94,6 @@ class UltrasoundDirectionalTool extends AnnotationTool {
     return values;
   }
 
-  startedDrawing: boolean;
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
@@ -142,11 +141,6 @@ class UltrasoundDirectionalTool extends AnnotationTool {
   addNewAnnotation = (
     evt: EventTypes.InteractionEventType
   ): UltrasoundDirectionalAnnotation => {
-    if (this.startedDrawing) {
-      return;
-    }
-
-    this.startedDrawing = true;
     const eventDetail = evt.detail;
     const { currentPoints, element } = eventDetail;
 
@@ -317,15 +311,6 @@ class UltrasoundDirectionalTool extends AnnotationTool {
       return;
     }
 
-    // If preventing new measurement means we are in the middle of an existing measurement
-    // we shouldn't deactivate modify or draw
-    if (this.startedDrawing && data.handles.points.length === 1) {
-      // adds the last point to the measurement
-      this.editData.handleIndex = 1;
-      return;
-    }
-
-    this.startedDrawing = false;
     data.handles.activeHandleIndex = null;
 
     this._deactivateModify(element);
