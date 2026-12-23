@@ -3,6 +3,7 @@ jest.mock('@cornerstonejs/core', () => {
     Enums: {
       Events: {
         ELEMENT_DISABLED: 'CORNERSTONE_ELEMENT_DISABLED',
+        NEW_IMAGE: 'CORNERSTONE_NEW_IMAGE',
       },
       ViewportType: {
         PLANAR: 'planar',
@@ -72,7 +73,16 @@ import voiSyncCallback from '../src/synchronizers/callbacks/voiSyncCallback';
 import slabThicknessSyncCallback from '../src/synchronizers/callbacks/slabThicknessSyncCallback';
 import viewFramingSyncCallback from '../src/synchronizers/callbacks/viewFramingSyncCallback';
 import zoomPanSyncCallback from '../src/synchronizers/callbacks/zoomPanSyncCallback';
+import {
+  getSourceChange,
+  isAskedImage,
+  isSameFraming,
+  setAskedImage,
+} from '../src/synchronizers/callbacks/synchronizerGroup';
 import areViewportsCoplanar from '../src/synchronizers/callbacks/areViewportsCoplanar';
+
+/** A synchronizer that lists no viewport and has no option for one. */
+const NO_GROUP = { getTargetViewports: () => [], getOptions: () => undefined };
 
 /**
  * Builds a tiny fake "cornerstone world": a map of renderingEngineId ->
@@ -116,6 +126,109 @@ describe('Synchronizer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     world = createWorld();
+  });
+
+  describe.each([
+    ['its event', { eventSource: 'eventTarget' }, 'my-event'],
+    [
+      'an auxiliary event',
+      { auxiliaryEvents: [{ name: 'other-event', source: 'eventTarget' }] },
+      'other-event',
+    ],
+  ])('with %s on the global event target', (_name, options, eventName) => {
+    /** Fires the event of a viewport and gives the viewports that followed. */
+    function fire(callback, { renderingEngineId, viewportId }) {
+      callback.mockClear();
+      eventTarget.dispatchEvent(
+        new CustomEvent(eventName, {
+          detail: { renderingEngineId, viewportId },
+        })
+      );
+
+      return callback.mock.calls.map(([, , target]) => target.viewportId);
+    }
+
+    it.each([
+      ['is removed', (sync, viewport) => sync.remove(viewport)],
+      [
+        'is closed',
+        (_sync, { renderingEngineId, viewportId }) =>
+          eventTarget.dispatchEvent(
+            new CustomEvent('CORNERSTONE_ELEMENT_DISABLED', {
+              detail: { renderingEngineId, viewportId },
+            })
+          ),
+      ],
+    ])(
+      'still follows the other sources when one %s, and stops with the last one',
+      (_how, leave) => {
+        const callback = jest.fn();
+        const sync = new Synchronizer('shared', 'my-event', callback, options);
+        const [a, b, c] = ['a', 'b', 'c'].map((id) =>
+          world.addViewport('re1', id)
+        );
+        const removeListener = jest.spyOn(eventTarget, 'removeEventListener');
+        const removals = () =>
+          removeListener.mock.calls.filter(([name]) => name === eventName)
+            .length;
+
+        [a, b, c].forEach((viewport) => sync.add(viewport));
+        expect(fire(callback, a)).toEqual(['b', 'c']);
+
+        leave(sync, c);
+        expect(fire(callback, a)).toEqual(['b']);
+        expect(fire(callback, b)).toEqual(['a']);
+        expect(fire(callback, c)).toEqual([]);
+
+        leave(sync, b);
+        expect(removals()).toBe(0);
+        leave(sync, a);
+        expect(removals()).toBe(1);
+        removeListener.mockRestore();
+      }
+    );
+  });
+
+  it('runs the handler for the other targets when it throws for one', () => {
+    const followed = [];
+    const sync = new Synchronizer(
+      'sync',
+      'my-event',
+      (_sync, _source, target) => {
+        if (target.viewportId === 'broken') {
+          throw new Error('this one does not follow');
+        }
+        followed.push(target.viewportId);
+      }
+    );
+    const source = world.addViewport('re1', 'source');
+
+    sync.addSource(source);
+    ['first', 'broken', 'last'].forEach((viewportId) =>
+      sync.addTarget({ renderingEngineId: 're1', viewportId })
+    );
+    source.element.dispatchEvent(new CustomEvent('my-event'));
+
+    expect(followed).toEqual(['first', 'last']);
+  });
+
+  it('leaves out a target that a handler takes away, and no other', () => {
+    const followed = [];
+    const target = (viewportId) => ({ renderingEngineId: 're1', viewportId });
+    const sync = new Synchronizer('sync', 'my-event', (_sync, _source, id) => {
+      followed.push(id.viewportId);
+      sync.removeTarget(target('first'));
+      sync.removeTarget(target('third'));
+    });
+    const source = world.addViewport('re1', 'source');
+
+    sync.addSource(source);
+    ['first', 'second', 'third', 'fourth'].forEach((viewportId) =>
+      sync.addTarget(target(viewportId))
+    );
+    source.element.dispatchEvent(new CustomEvent('my-event'));
+
+    expect(followed).toEqual(['first', 'second', 'fourth']);
   });
 
   it('dispatches the event to all targets except the source itself', () => {
@@ -648,17 +761,17 @@ describe('cameraSyncCallback', () => {
     jest.clearAllMocks();
   });
 
-  it('throws when there is no rendering engine for the target', () => {
+  it('does nothing while the rendering engine of the target does not exist', () => {
     getRenderingEngine.mockReturnValue(undefined);
 
     expect(() =>
       cameraSyncCallback(
-        {},
+        NO_GROUP,
         { renderingEngineId: 're1', viewportId: 'source' },
         { renderingEngineId: 're1', viewportId: 'target' },
         { detail: { camera: {} } }
       )
-    ).toThrow();
+    ).not.toThrow();
   });
 
   it('copies the view reference and zoom/pan presentation for Generic viewports', () => {
@@ -684,7 +797,7 @@ describe('cameraSyncCallback', () => {
     );
 
     cameraSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 're-source', viewportId: 'source' },
       { renderingEngineId: 're-target', viewportId: 'target' },
       { detail: { camera: {} } }
@@ -717,7 +830,7 @@ describe('cameraSyncCallback', () => {
 
     expect(() =>
       cameraSyncCallback(
-        {},
+        NO_GROUP,
         { renderingEngineId: 're-source', viewportId: 'source' },
         { renderingEngineId: 're-target', viewportId: 'target' },
         { detail: { camera: {} } }
@@ -735,7 +848,7 @@ describe('cameraSyncCallback', () => {
     );
 
     cameraSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 're-source', viewportId: 'source' },
       { renderingEngineId: 're-target', viewportId: 'target' },
       { detail: { camera: {} } }
@@ -812,7 +925,9 @@ describe('cameraSyncCallback', () => {
       getViewport: jest.fn((viewportId) => viewports[viewportId]),
     }));
 
-    return { getTargetViewports: () => targets };
+    const entries = targets.map((id) => ({ ...id }));
+
+    return { getTargetViewports: () => entries };
   }
 
   afterEach(() => {
@@ -955,7 +1070,7 @@ describe('cameraSyncCallback', () => {
     expect(scroll(20, 30, 9)).toEqual([]);
   });
 
-  it('gives the source the scale, the centre and the view up of the first pane of the group in step at a camera event that changes no camera, and moves no slice and writes no target', () => {
+  it('gives the source the scale, the centre and the view up of the first pane of the group in step at its mount, and moves no slice and writes no target', () => {
     const groupCamera = makeCamera({
       focalPoint: [4, 5, 6.2],
       parallelScale: 50,
@@ -987,7 +1102,11 @@ describe('cameraSyncCallback', () => {
     });
 
     const mount = {
-      detail: { camera: sourceCamera, previousCamera: { ...sourceCamera } },
+      detail: {
+        cause: 'mount',
+        camera: sourceCamera,
+        previousCamera: { ...sourceCamera },
+      },
     };
 
     cameraSyncCallback(synchronizer, SOURCE, TARGET, mount);
@@ -1015,7 +1134,11 @@ describe('cameraSyncCallback', () => {
       parallelScale: 100,
     });
     const mount = {
-      detail: { camera: sourceCamera, previousCamera: { ...sourceCamera } },
+      detail: {
+        cause: 'mount',
+        camera: sourceCamera,
+        previousCamera: { ...sourceCamera },
+      },
     };
     const placed = makePlanarViewport({
       camera: placedCamera,
@@ -1060,7 +1183,11 @@ describe('cameraSyncCallback', () => {
     );
 
     const driverMount = {
-      detail: { camera: sourceCamera, previousCamera: { ...sourceCamera } },
+      detail: {
+        cause: 'mount',
+        camera: sourceCamera,
+        previousCamera: { ...sourceCamera },
+      },
     };
 
     cameraSyncCallback(synchronizer, SOURCE, GROUP, driverMount);
@@ -1144,7 +1271,7 @@ describe('voiSyncCallback', () => {
       getViewport: jest.fn(() => tViewport),
     });
     voiSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' },
       appearanceEvent(detail),
@@ -1347,17 +1474,17 @@ describe('voiSyncCallback', () => {
     expect(tViewport.render).not.toHaveBeenCalled();
   });
 
-  it('throws when there is no rendering engine for the target', () => {
+  it('does nothing while the rendering engine of the target does not exist', () => {
     getRenderingEngine.mockReturnValue(undefined);
 
     expect(() =>
       voiSyncCallback(
-        {},
+        NO_GROUP,
         { renderingEngineId: 're', viewportId: 'source' },
         { renderingEngineId: 're', viewportId: 'target' },
         appearanceEvent({ overrides: { voiRange: RANGE } })
       )
-    ).toThrow();
+    ).not.toThrow();
   });
 });
 
@@ -1410,7 +1537,7 @@ describe('slabThicknessSyncCallback', () => {
     });
 
     slabThicknessSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' },
       slabEvent(detail)
@@ -1520,7 +1647,7 @@ describe('slabThicknessSyncCallback', () => {
 
     getRenderingEngine.mockImplementation((id) => engines[id]);
     slabThicknessSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 'engineA', viewportId: 'source' },
       { renderingEngineId: 'engineB', viewportId: 'target' },
       slabEvent()
@@ -1542,17 +1669,17 @@ describe('slabThicknessSyncCallback', () => {
     expect(targetViewport.render).not.toHaveBeenCalled();
   });
 
-  it('throws when there is no rendering engine for the target', () => {
+  it('does nothing while the rendering engine of the target does not exist', () => {
     getRenderingEngine.mockReturnValue(undefined);
 
     expect(() =>
       slabThicknessSyncCallback(
-        {},
+        NO_GROUP,
         { renderingEngineId: 're', viewportId: 'source' },
         { renderingEngineId: 're', viewportId: 'target' },
         slabEvent()
       )
-    ).toThrow();
+    ).not.toThrow();
   });
 });
 
@@ -1566,10 +1693,12 @@ describe('viewFramingSyncCallback', () => {
   it('applies the source presentation to the target and renders', () => {
     const presentation = { zoom: 1.5 };
     const nextViewState = { zoom: 1.5, resolved: true };
-    viewportProjection.getFraming.mockReturnValue(presentation);
+    const sourceViewport = {};
+    viewportProjection.getFraming.mockImplementation((viewport) =>
+      viewport === sourceViewport ? presentation : { zoom: 1 }
+    );
     viewportProjection.withFraming.mockReturnValue(nextViewState);
 
-    const sourceViewport = {};
     const targetViewport = {
       setViewState: jest.fn(),
       render: jest.fn(),
@@ -1581,7 +1710,7 @@ describe('viewFramingSyncCallback', () => {
     });
 
     viewFramingSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' },
       {},
@@ -1626,7 +1755,7 @@ describe('viewFramingSyncCallback', () => {
 
     getRenderingEngine.mockImplementation((id) => engines[id]);
     viewFramingSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 'engineA', viewportId: 'vp' },
       { renderingEngineId: 'engineB', viewportId: 'vp' },
       {},
@@ -1653,7 +1782,7 @@ describe('viewFramingSyncCallback', () => {
     });
 
     viewFramingSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' }
     );
@@ -1665,10 +1794,12 @@ describe('viewFramingSyncCallback', () => {
   it('uses setViewState when the projection registry resolves a Generic view state', () => {
     const presentation = { rotation: 90 };
     const nextViewState = { rotation: 90, resolved: true };
-    viewportProjection.getFraming.mockReturnValue(presentation);
+    const sourceViewport = {};
+    viewportProjection.getFraming.mockImplementation((viewport) =>
+      viewport === sourceViewport ? presentation : { rotation: 0 }
+    );
     viewportProjection.withFraming.mockReturnValue(nextViewState);
 
-    const sourceViewport = {};
     const targetViewport = {
       setViewState: jest.fn(),
       render: jest.fn(),
@@ -1680,7 +1811,7 @@ describe('viewFramingSyncCallback', () => {
     });
 
     viewFramingSyncCallback(
-      {},
+      NO_GROUP,
       { renderingEngineId: 're', viewportId: 'source' },
       { renderingEngineId: 're', viewportId: 'target' }
     );
@@ -1689,20 +1820,20 @@ describe('viewFramingSyncCallback', () => {
     expect(targetViewport.render).toHaveBeenCalledTimes(1);
   });
 
-  it('throws when there is no rendering engine for the target', () => {
+  it('does nothing while the rendering engine of the target does not exist', () => {
     getRenderingEngine.mockReturnValue(undefined);
 
     expect(() =>
       viewFramingSyncCallback(
-        {},
+        NO_GROUP,
         { renderingEngineId: 're', viewportId: 'source' },
         { renderingEngineId: 're', viewportId: 'target' }
       )
-    ).toThrow();
+    ).not.toThrow();
   });
 });
 
-describe('the zoom and pan and the view framing synchronizers at a camera event that changes no camera (row 330)', () => {
+describe('the zoom and pan and the view framing synchronizers at a mount and at a change (row 330)', () => {
   const SOURCE = { renderingEngineId: 're', viewportId: 'source' };
   const TARGET = { renderingEngineId: 're', viewportId: 'target' };
   const GROUP = { renderingEngineId: 're', viewportId: 'group' };
@@ -1755,7 +1886,9 @@ describe('the zoom and pan and the view framing synchronizers at a camera event 
       getViewport: jest.fn((viewportId) => viewports[viewportId]),
     }));
 
-    return { getTargetViewports: () => targets, getOptions: () => undefined };
+    const entries = targets.map((id) => ({ ...id }));
+
+    return { getTargetViewports: () => entries, getOptions: () => undefined };
   }
 
   /** Runs one camera event of a source for each target, as `fireEvent`. */
@@ -1770,7 +1903,9 @@ describe('the zoom and pan and the view framing synchronizers at a camera event 
 
   /** The event of a mount: the camera it opens with, as both cameras. */
   function mountEvent(camera = makeCamera()) {
-    return { detail: { camera, previousCamera: { ...camera } } };
+    return {
+      detail: { cause: 'mount', camera, previousCamera: { ...camera } },
+    };
   }
 
   /** The event of a zoom: another parallel scale. */
@@ -1966,5 +2101,137 @@ describe('areViewportsCoplanar', () => {
         makeViewport([0, 0.3, 0.9539])
       )
     ).toBe(true);
+  });
+});
+
+describe('What an event of a source asks of the synchronizers that link views', () => {
+  const camera = {
+    focalPoint: [1, 2, 3],
+    viewPlaneNormal: [0, 0, 1],
+    viewUp: [0, -1, 0],
+    parallelScale: 100,
+  };
+  const cameraEvent = (cause, change = {}) => ({
+    type: 'CORNERSTONE_CAMERA_MODIFIED',
+    detail: { cause, previousCamera: camera, camera: { ...camera, ...change } },
+  });
+  const newImage = (cause, image) => ({
+    type: 'CORNERSTONE_NEW_IMAGE',
+    detail: { cause, image },
+  });
+  const IMAGE = { imageId: 'image' };
+
+  it.each([
+    ['a mount', cameraEvent('mount'), 'join'],
+    ['a resize', cameraEvent('resize'), 'join'],
+    [
+      'a stack that is asked for an image',
+      cameraEvent('imageRequest'),
+      undefined,
+    ],
+    ['another image of a stack', newImage('navigation', IMAGE), 'scroll'],
+    ['the first image of a stack', newImage('mount', IMAGE), undefined],
+    ['a better stage of the image', newImage('betterStage', IMAGE), undefined],
+    ['another slice of a volume', newImage('navigation'), undefined],
+    [
+      'the camera of a volume that scrolls',
+      cameraEvent('view', { focalPoint: [1, 2, 4] }),
+      'scroll',
+    ],
+    ['a pan', cameraEvent('view', { focalPoint: [2, 2, 3] }), 'view'],
+    ['a zoom', cameraEvent('view', { parallelScale: 50 }), 'view'],
+    [
+      'a scroll with a zoom',
+      cameraEvent('view', { focalPoint: [1, 2, 4], parallelScale: 50 }),
+      'view',
+    ],
+    ['a view change that keeps the camera', cameraEvent('view'), 'view'],
+    ['an event that names no cause', cameraEvent(undefined), 'view'],
+    ['no event', undefined, 'view'],
+  ])('%s', (_name, event, change) => {
+    expect(getSourceChange(event)).toBe(change);
+  });
+
+  it('tells the image that a stack was asked for from one that it went to itself', () => {
+    const sync = new Synchronizer('sync', 'my-event', jest.fn());
+    const stack = { renderingEngineId: 're', viewportId: 'stack' };
+
+    sync.addTarget(stack);
+    expect(isAskedImage(sync, stack, 4)).toBe(false);
+
+    setAskedImage(sync, stack, 4);
+    // Once for each target of the event.
+    expect(isAskedImage(sync, stack, 4)).toBe(true);
+    expect(isAskedImage(sync, stack, 4)).toBe(true);
+
+    expect(isAskedImage(sync, stack, 7)).toBe(false);
+    expect(isAskedImage(sync, stack, 4)).toBe(false);
+
+    setAskedImage(sync, stack, 4);
+    sync.removeTarget(stack);
+    sync.addTarget(stack);
+    expect(isAskedImage(sync, stack, 4)).toBe(false);
+  });
+
+  it('compares the fields of a framing within the rounding of a copy', () => {
+    const framing = { zoom: 2, pan: [10, -4] };
+
+    expect(isSameFraming(framing, { zoom: 2, pan: [10, -4.00002] })).toBe(true);
+    expect(isSameFraming(framing, { zoom: 2, pan: [10, -4.01] })).toBe(false);
+    expect(isSameFraming({ zoom: 2 }, { zoom: 2, pan: [1, 1] })).toBe(true);
+    expect(isSameFraming(framing, { zoom: 2 })).toBe(false);
+    expect(isSameFraming(framing, undefined)).toBe(false);
+    expect(isSameFraming({ flipHorizontal: true }, {})).toBe(false);
+  });
+});
+
+describe('A viewport that leaves a group and comes back', () => {
+  const ids = (viewportId) => ({ renderingEngineId: 're', viewportId });
+
+  it('is not the group for a pane that mounts, until it is in step again', () => {
+    const viewports = Object.fromEntries(
+      ['a', 'b', 'joining'].map((id) => [
+        id,
+        {
+          framing: { zoom: id === 'a' ? 5 : 1, pan: [0, 0] },
+          getDisplaySets: () => [{ displaySetId: id }],
+          setViewState: jest.fn(function (viewState) {
+            this.framing = viewState;
+          }),
+          render: jest.fn(),
+        },
+      ])
+    );
+
+    viewportProjection.getFraming.mockImplementation(({ framing }) => framing);
+    viewportProjection.withFraming.mockImplementation((_viewport, framing) => ({
+      ...framing,
+    }));
+    getRenderingEngine.mockImplementation(() => ({
+      getViewport: (id) => viewports[id],
+    }));
+
+    const sync = new Synchronizer('sync', 'my-event', zoomPanSyncCallback);
+
+    ['a', 'b', 'joining'].forEach((id) => sync.addTarget(ids(id)));
+    zoomPanSyncCallback(sync, ids('a'), ids('b'), {
+      detail: { cause: 'view' },
+    });
+    expect(viewports.b.framing.zoom).toBe(5);
+
+    // `a` leaves, zooms on its own and comes back.
+    sync.removeTarget(ids('a'));
+    viewports.a.framing = { zoom: 9, pan: [0, 0] };
+    sync.addTarget(ids('a'));
+
+    const mount = { detail: { cause: 'mount' } };
+
+    ['b', 'a'].forEach((id) =>
+      zoomPanSyncCallback(sync, ids('joining'), ids(id), mount)
+    );
+    expect(viewports.joining.framing.zoom).toBe(5);
+
+    viewportProjection.getFraming.mockImplementation(() => undefined);
+    viewportProjection.withFraming.mockImplementation(() => undefined);
   });
 });

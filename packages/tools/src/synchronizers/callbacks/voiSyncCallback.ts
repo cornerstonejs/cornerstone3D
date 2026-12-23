@@ -142,16 +142,15 @@ export default function voiSyncCallback(
     return;
   }
 
-  const renderingEngine = getRenderingEngine(targetViewport.renderingEngineId);
-  if (!renderingEngine) {
-    throw new Error(
-      `Rendering Engine does not exist: ${targetViewport.renderingEngineId}`
-    );
+  // A viewport that is not enabled yet is a target too.
+  const tViewport = getRenderingEngine(
+    targetViewport.renderingEngineId
+  )?.getViewport(targetViewport.viewportId) as AppearanceViewport | undefined;
+
+  if (!tViewport) {
+    return;
   }
 
-  const tViewport = renderingEngine.getViewport(
-    targetViewport.viewportId
-  ) as AppearanceViewport;
   const displaySetId = getTargetDisplaySetId(tViewport, detail);
 
   if (!displaySetId) {

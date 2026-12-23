@@ -26,12 +26,20 @@ const getSpatialRegistration = (
   );
 
 /** Link the displayed planes. Pan and zoom change the camera focal point
- * within a plane, while the slice center stays fixed. */
+ * within a plane, while the slice center stays fixed. The image that a mount
+ * shows moves the targets as a scroll does. A better stage of the image on
+ * display does not: a target that went to another slice meanwhile stays. */
 export default async function imageSliceSyncCallback(
   synchronizerInstance: Synchronizer,
   sourceViewport: Types.IViewportId,
-  targetViewport: Types.IViewportId
+  targetViewport: Types.IViewportId,
+  newImageEvent?: Event
 ): Promise<void> {
+  const { detail } = (newImageEvent ??
+    {}) as Partial<Types.EventTypes.NewImageEvent>;
+
+  if (detail?.cause === 'betterStage') return;
+
   const source = getRenderingEngine(
     sourceViewport.renderingEngineId
   )?.getViewport(sourceViewport.viewportId) as PlanarViewport;

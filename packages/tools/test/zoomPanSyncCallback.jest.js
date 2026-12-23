@@ -1,4 +1,5 @@
 jest.mock('@cornerstonejs/core', () => ({
+  Enums: { Events: { NEW_IMAGE: 'CORNERSTONE_NEW_IMAGE' } },
   getRenderingEngine: jest.fn(),
   viewportHasPan: jest.fn(),
   viewportHasZoom: jest.fn(),
@@ -28,6 +29,7 @@ const targetDescriptor = {
 function createSynchronizerInstance(options) {
   return {
     getOptions: jest.fn(() => options),
+    getTargetViewports: jest.fn(() => []),
   };
 }
 
@@ -37,6 +39,13 @@ function mockRenderingEngine(sourceViewport, targetViewport) {
       viewportId === 'source' ? sourceViewport : targetViewport
     ),
   });
+}
+
+/** Gives the source a framing, and any other viewport the fit. */
+function mockSourceFraming(sourceViewport, framing) {
+  viewportProjection.getFraming.mockImplementation((viewport) =>
+    viewport === sourceViewport ? framing : { pan: [0, 0], zoom: 1 }
+  );
 }
 
 describe('zoomPanSyncCallback', () => {
@@ -58,10 +67,7 @@ describe('zoomPanSyncCallback', () => {
     };
 
     mockRenderingEngine(sourceViewport, targetViewport);
-    viewportProjection.getFraming.mockReturnValue({
-      pan: [12, -6],
-      zoom: 2,
-    });
+    mockSourceFraming(sourceViewport, { pan: [12, -6], zoom: 2 });
     viewportProjection.withFraming.mockReturnValue(nextViewState);
 
     zoomPanSyncCallback(
@@ -97,10 +103,7 @@ describe('zoomPanSyncCallback', () => {
     };
 
     mockRenderingEngine(sourceViewport, targetViewport);
-    viewportProjection.getFraming.mockReturnValue({
-      pan: [12, -6],
-      zoom: 2,
-    });
+    mockSourceFraming(sourceViewport, { pan: [12, -6], zoom: 2 });
     viewportProjection.withFraming.mockReturnValue({
       anchorCanvas: [0.6, 0.4],
     });
@@ -194,10 +197,7 @@ describe('zoomPanSyncCallback', () => {
     };
 
     getRenderingEngine.mockImplementation((id) => engines[id]);
-    viewportProjection.getFraming.mockReturnValue({
-      pan: [1, 2],
-      zoom: 2,
-    });
+    mockSourceFraming(sourceViewport, { pan: [1, 2], zoom: 2 });
     viewportProjection.withFraming.mockReturnValue({ scale: [2, 2] });
 
     zoomPanSyncCallback(

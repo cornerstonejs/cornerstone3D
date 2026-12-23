@@ -5,7 +5,7 @@ import type {
   Types,
   VolumeViewport3D,
 } from '@cornerstonejs/core';
-import { Enums, getRenderingEngine, utilities } from '@cornerstonejs/core';
+import { Enums, utilities } from '@cornerstonejs/core';
 import type { Synchronizer } from '../../store';
 import {
   applyViewportFraming,
@@ -13,12 +13,17 @@ import {
 } from '../../utilities/viewportFraming';
 import {
   POSITION_TOLERANCE,
-  changesCamera,
+  clearAskedImage,
   getGroupMember,
+  getSourceChange,
+  getViewportOf,
+  isAskedImage,
   isSameScale,
+  setAskedImage,
   setInStep,
   viewportKey,
 } from './synchronizerGroup';
+import type { SourceChange } from './synchronizerGroup';
 import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 /**
@@ -372,14 +377,16 @@ function getViewUpFramingTowards(
  * only. Nothing is written when `to` has all of it. A 3D view as `from` is
  * a view of its direction, its view up and its focal point, neither turned
  * in its plane nor flipped, whose scale is the half height of its canvas at
- * the focal point (`getHalfHeight`).
+ * the focal point (`getHalfHeight`). `onImageAsked` gets the index of the
+ * image that a stack is asked for, before the write.
  *
  * @returns Whether `to` shows the view of `from`.
  */
 function followPlanarView(
   from: Pane,
   to: PlanarPane,
-  moveSlice: boolean
+  moveSlice: boolean,
+  onImageAsked?: (imageIdIndex: number) => void
 ): boolean {
   const frameOfReferenceUID = from.viewport.getFrameOfReferenceUID();
   const sameFrame =
@@ -432,6 +439,10 @@ function followPlanarView(
           from.camera
         )),
   };
+
+  if (slice?.kind === 'stackIndex') {
+    onImageAsked?.(slice.imageIdIndex);
+  }
 
   if (Object.keys(patch).length) {
     to.viewport.setViewState(patch);
@@ -531,7 +542,12 @@ function followVolume3DView(from: Pane, to: Volume3DPane): boolean {
  *
  * @returns Whether `to` shows the view of `from`.
  */
-function followView(from: Pane, to: Pane, moveSlice: boolean): boolean {
+function followView(
+  from: Pane,
+  to: Pane,
+  moveSlice: boolean,
+  onImageAsked?: (imageIdIndex: number) => void
+): boolean {
   if (is3DPane(to)) {
     return followVolume3DView(from, to);
   }
@@ -542,7 +558,8 @@ function followView(from: Pane, to: Pane, moveSlice: boolean): boolean {
       camera: { ...from.camera, parallelScale: getHalfHeight(from.camera) },
     },
     to,
-    moveSlice
+    moveSlice,
+    onImageAsked
   );
 }
 
@@ -551,9 +568,7 @@ function followView(from: Pane, to: Pane, moveSlice: boolean): boolean {
  * planar or a 3D viewport that shows data.
  */
 function getPane(id: Types.IViewportId): Pane | undefined {
-  const viewport = getRenderingEngine(id.renderingEngineId)?.getViewport(
-    id.viewportId
-  );
+  const viewport = getViewportOf(id);
 
   if (viewport?.type === Enums.ViewportType.VOLUME_3D) {
     const volume3D = viewport as VolumeViewport3D;
@@ -572,7 +587,7 @@ function getPane(id: Types.IViewportId): Pane | undefined {
 
 /**
  * The pane of the group whose scale, centre and view up a source takes when
- * its camera event changed no camera (`getGroupMember`): the first target
+ * it was mounted or resized (`getGroupMember`): the first target
  * in step with the group that shows data and has the frame of reference of
  * the source, or the one such target when none is in step. Undefined when
  * there is none, or several placed panes none of which is in step: then the
@@ -581,11 +596,11 @@ function getPane(id: Types.IViewportId): Pane | undefined {
 function getGroupPane(
   synchronizer: Synchronizer,
   source: Pane,
-  cameraModifiedEvent: CustomEvent | undefined
+  sourceEvent: CustomEvent | undefined
 ): Pane | undefined {
   const frameOfReferenceUID = source.viewport.getFrameOfReferenceUID();
 
-  return getGroupMember(synchronizer, source.id, cameraModifiedEvent, (id) => {
+  return getGroupMember(synchronizer, source.id, sourceEvent, (id) => {
     const pane = getPane(id);
 
     return pane?.viewport.getFrameOfReferenceUID() === frameOfReferenceUID
@@ -599,8 +614,8 @@ function getGroupPane(
  * camera copy kept them, whatever the grids and the extents of their
  * volumes. A target follows the source with `followView`.
  *
- * A camera event that changed the camera of the source (a zoom, a pan, a
- * rotation, a flip, a scroll, a jump, a reset) gives every target the
+ * A change of the view of the source (a zoom, a pan, a rotation, a flip, a
+ * scroll, a jump, a reset) gives every target the
  * parallel scale of the source, the world point at the centre of its canvas
  * and its view up, in one write; a target takes the slice of its own grid
  * nearest to the position of the source only when the event moved the
@@ -609,9 +624,13 @@ function getGroupPane(
  * never moves a pane of a fine grid along its normal, and a write that comes
  * back from a target never moves the source.
  *
- * A camera event that changed no camera (the mount of the source, a resize,
- * which keeps the camera) moves no pane along its normal and writes no
- * other pane: the source takes the scale, the centre and the view up of the
+ * A stack that scrolls moves its targets when it shows the new image, not when
+ * it is asked for it. A stack that is a target shows its image after the
+ * write, and that NEW_IMAGE is no scroll of the target (`isAskedImage`), so a
+ * stack of a coarse grid does not pull the source onto its own slice.
+ *
+ * A mount and a resize of the source move no pane along its normal and write
+ * no other pane: the source takes the scale, the centre and the view up of the
  * group instead, from the first pane of the group in step with it, and
  * keeps its slice. A pane that joins a group at its mount so takes the scale
  * and the centre of the group; the slice it opens on is the one of its
@@ -626,7 +645,8 @@ function syncPanes(
   synchronizer: Synchronizer,
   sourceId: Types.IViewportId,
   targetId: Types.IViewportId,
-  cameraModifiedEvent: CustomEvent | undefined
+  change: SourceChange,
+  sourceEvent: CustomEvent | undefined
 ): void {
   const source = getPane(sourceId);
 
@@ -634,12 +654,19 @@ function syncPanes(
     return;
   }
 
-  const detail = cameraModifiedEvent?.detail as
-    | Types.EventTypes.CameraModifiedEventDetail
-    | undefined;
+  const detail = sourceEvent?.detail;
 
-  if (!changesCamera(detail)) {
-    const group = getGroupPane(synchronizer, source, cameraModifiedEvent);
+  if (
+    sourceEvent?.type === Enums.Events.NEW_IMAGE &&
+    isAskedImage(synchronizer, sourceId, detail.sliceIndex)
+  ) {
+    return;
+  }
+
+  if (change === 'join') {
+    clearAskedImage(synchronizer, sourceId);
+
+    const group = getGroupPane(synchronizer, source, sourceEvent);
 
     if (group) {
       if (viewportKey(group.id) === viewportKey(targetId)) {
@@ -656,7 +683,15 @@ function syncPanes(
 
   const target = getPane(targetId);
 
-  if (target && followView(source, target, movesAlongNormal(detail))) {
+  const moveSlice =
+    change === 'scroll' || (change === 'view' && movesAlongNormal(detail));
+
+  if (
+    target &&
+    followView(source, target, moveSlice, (imageIdIndex) =>
+      setAskedImage(synchronizer, targetId, imageIdIndex)
+    )
+  ) {
     setInStep(synchronizer, targetId);
   }
 }
@@ -684,27 +719,20 @@ function syncPanes(
  * @param sourceViewport - The list of IDs defining the source viewport.
  * @param targetViewport - The list of IDs defining the target viewport, never
  *   the same as sourceViewport.
- * @param cameraModifiedEvent - The CAMERA_MODIFIED event.
+ * @param sourceEvent - The CAMERA_MODIFIED or the NEW_IMAGE event of the
+ *   source.
  */
 export default function cameraSyncCallback(
   synchronizerInstance: Synchronizer,
   sourceViewport: Types.IViewportId,
   targetViewport: Types.IViewportId,
-  cameraModifiedEvent: CustomEvent
+  sourceEvent: CustomEvent
 ): void {
-  const renderingEngine = getRenderingEngine(targetViewport.renderingEngineId);
-  if (!renderingEngine) {
-    throw new Error(
-      `No RenderingEngine for Id: ${targetViewport.renderingEngineId}`
-    );
-  }
+  const change = getSourceChange(sourceEvent);
+  const tViewport = getViewportOf(targetViewport);
+  const sViewport = getViewportOf(sourceViewport);
 
-  const tViewport = renderingEngine.getViewport(targetViewport.viewportId);
-  const sViewport = getRenderingEngine(
-    sourceViewport.renderingEngineId
-  )?.getViewport(sourceViewport.viewportId);
-
-  if (!sViewport || !tViewport) {
+  if (!change || !sViewport || !tViewport) {
     return;
   }
 
@@ -716,7 +744,8 @@ export default function cameraSyncCallback(
       synchronizerInstance,
       sourceViewport,
       targetViewport,
-      cameraModifiedEvent
+      change,
+      sourceEvent
     );
     return;
   }

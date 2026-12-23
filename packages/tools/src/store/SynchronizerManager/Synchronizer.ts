@@ -208,7 +208,8 @@ class Synchronizer {
       return;
     }
 
-    this._targetViewports.push(viewportInfo);
+    const { renderingEngineId, viewportId } = viewportInfo;
+    this._targetViewports.push({ renderingEngineId, viewportId });
     this._updateElementHandlers();
   }
 
@@ -320,30 +321,34 @@ class Synchronizer {
     this._dispatching = true;
     const promises = [];
     try {
-      for (let i = 0; i < this._targetViewports.length; i++) {
-        const targetViewport = this._targetViewports[i];
+      // A handler can close a viewport, which leaves the list then.
+      for (const targetViewport of [...this._targetViewports]) {
         const targetIsSource =
           sourceViewport.renderingEngineId ===
             targetViewport.renderingEngineId &&
           sourceViewport.viewportId === targetViewport.viewportId;
 
-        if (targetIsSource) {
+        if (targetIsSource || !this._targetViewports.includes(targetViewport)) {
           continue;
         }
-        const result = this._eventHandler(
-          this,
-          sourceViewport,
-          targetViewport,
-          sourceEvent,
-          this._options
-        );
 
-        if (result instanceof Promise) {
-          promises.push(result);
+        try {
+          const result = this._eventHandler(
+            this,
+            sourceViewport,
+            targetViewport,
+            sourceEvent,
+            this._options
+          );
+
+          if (result instanceof Promise) {
+            promises.push(result);
+          }
+        } catch (ex) {
+          // The other targets still follow.
+          cs3dLogger.warn(`Synchronizer, for: ${this._eventName}`, ex);
         }
       }
-    } catch (ex) {
-      cs3dLogger.warn(`Synchronizer, for: ${this._eventName}`, ex);
     } finally {
       this._dispatching = false;
       if (promises.length) {
@@ -369,8 +374,10 @@ class Synchronizer {
       return;
     }
 
+    // The event and an auxiliary event can have different sources. An event of
+    // the global event target has no element as its target.
     const enabledElement =
-      this._eventSource === 'element'
+      evt.currentTarget instanceof HTMLElement
         ? getEnabledElement(evt.currentTarget as HTMLDivElement)
         : _getEventTargetViewport((evt as CustomEvent).detail);
 
@@ -419,7 +426,8 @@ class Synchronizer {
   /**
    * Removes the listeners of a source viewport from the element they were
    * added to, which a disabled viewport no longer gives. A source that was
-   * never enabled has none.
+   * never enabled has none. The global event target has one listener for all
+   * sources, which goes with the last one.
    */
   private _stopListeningToSource(viewportInfo: Types.IViewportId): void {
     const key = viewportKey(viewportInfo);
@@ -431,13 +439,15 @@ class Synchronizer {
 
     this._sourceElements.delete(key);
 
-    const eventSource = this._eventSource === 'element' ? element : eventTarget;
-
-    eventSource.removeEventListener(this._eventName, this._eventListener);
-
-    this._auxiliaryEvents.forEach(({ name, source = 'element' }) => {
-      const target = source === 'element' ? element : eventTarget;
-      target.removeEventListener(name, this._eventListener);
+    [
+      { name: this._eventName, source: this._eventSource },
+      ...this._auxiliaryEvents,
+    ].forEach(({ name, source = 'element' }) => {
+      if (source === 'element') {
+        element.removeEventListener(name, this._eventListener);
+      } else if (!this._sourceElements.size) {
+        eventTarget.removeEventListener(name, this._eventListener);
+      }
     });
   }
 

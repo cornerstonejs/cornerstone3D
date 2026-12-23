@@ -4,11 +4,12 @@ import viewFramingSyncCallback from '../callbacks/viewFramingSyncCallback';
 import type Synchronizer from '../../store/SynchronizerManager/Synchronizer';
 import type { ISynchronizerEventHandler } from '../../types';
 
-const { CAMERA_MODIFIED } = Enums.Events;
+const { CAMERA_MODIFIED, NEW_IMAGE } = Enums.Events;
 
 /**
  * A helper that creates a new `Synchronizer` which listens to the `CAMERA_MODIFIED`
- * rendering event and calls the `cameraSyncCallback` based on framing view
+ * rendering event, and to `NEW_IMAGE` for a stack that scrolls, and calls the
+ * `viewFramingSyncCallback` based on framing view
  * values and not based on absolute camera positions.
  *
  * @param synchronizerName - The name of the synchronizer.
@@ -22,7 +23,7 @@ export default function createViewFramingSynchronizer(
     synchronizerName,
     CAMERA_MODIFIED,
     viewFramingSyncCallback as ISynchronizerEventHandler,
-    { viewFraming: options }
+    { viewFraming: options, auxiliaryEvents: [{ name: NEW_IMAGE }] }
   );
 
   return viewFraming;

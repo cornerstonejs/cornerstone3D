@@ -47,14 +47,9 @@ export default function slabThicknessSyncCallback(
     return;
   }
 
-  const renderingEngine = getRenderingEngine(targetViewport.renderingEngineId);
-  if (!renderingEngine) {
-    throw new Error(
-      `No RenderingEngine for Id: ${targetViewport.renderingEngineId}`
-    );
-  }
-
-  const tViewport = renderingEngine.getViewport(targetViewport.viewportId);
+  const tViewport = getRenderingEngine(
+    targetViewport.renderingEngineId
+  )?.getViewport(targetViewport.viewportId);
   const sViewport = getRenderingEngine(
     sourceViewport.renderingEngineId
   )?.getViewport(sourceViewport.viewportId);
