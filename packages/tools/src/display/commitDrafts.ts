@@ -126,6 +126,7 @@ export function storeGesture(
       direct.set(frame, [...(direct.get(frame) ?? []), directMarks(edit)]);
   };
   try {
+    for (const draft of drafts) draft.returnLayer();
     const access = checkWrite(entry);
     if (!drafts.every((draft) => draft.follow()))
       reason = 'changedWhileRunning';

@@ -458,6 +458,7 @@ class BrushTool extends LabelmapBaseTool {
     const drawn = this._previewData.preview?.draft;
     this._setPreview(this.applyActiveStrategy(enabledElement, operationData));
     if (this.isLost(drawn)) return;
+    this._previewData.preview?.draft?.showNeighbor();
 
     const currentCanvasClone = vec2.clone(currentCanvas) as Types.Point2;
     this._lastDragInfo = {

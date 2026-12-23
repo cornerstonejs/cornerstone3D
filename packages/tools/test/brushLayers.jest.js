@@ -1,6 +1,6 @@
 import { cache, imageLoader } from '@cornerstonejs/core';
 import { segmentation } from '../src';
-import { draftFor, visibleIn } from '../src/display/draft';
+import { draftFor, openStroke, visibleIn } from '../src/display/draft';
 import { getOrCreateLabelmapVolume } from '../src/stateManagement/segmentation/labelmapModel';
 import { history, openBrushScene, SIZE } from './brushScene';
 
@@ -204,6 +204,75 @@ describe('with overlap allowed', () => {
     expect(history.canUndo).toBe(false);
     expect(history.redo()).toBe(true);
     expect(scene.state()).toEqual(pending);
+  });
+
+  it.each([
+    ['paint', 'all of it'],
+    ['sphere', 'all of it'],
+    ['previewPaint', 'all of it'],
+    ['paint', 'a hidden neighbor'],
+  ])('a drag of %s shows both before the release: %s', async (brush, what) => {
+    const before = await neighbor(2);
+    if (what !== 'all of it') {
+      scene.setMode('visible');
+      scene.segment(1).display.forViewport(scene.viewport).setVisible(false);
+    }
+    const drag = scene.press(brush, line[0]);
+    drag.move([8, 8]);
+    const { shown } = scene.state();
+    expect(shown[1]).toEqual(before.stored[1]);
+    expect(shown[2]).toEqual(expect.arrayContaining([at(4, 8), at(8, 8)]));
+    // The stroke goes on where the segment is stored now.
+    drag.move(line[1]);
+    const during = scene.state().shown;
+    expect(during).toEqual({ 1: before.stored[1], 2: both });
+    expect(stored()).toEqual(before.stored);
+    // It is still one stroke, and not another one on the new layer.
+    expect(openStroke(scene.viewport).changes.size).toBe(during[2].length);
+    drag.release();
+    expect(scene.state().shown).toEqual(during);
+    if (brush === 'previewPaint') expect(preview().accept()).toBe(true);
+    expect(stored()).toEqual(during);
+    while (history.undo());
+    expect(scene.state()).toEqual(before);
+    expect(scene.layerCount()).toBe(1);
+    while (history.redo());
+    expect(stored()).toEqual(during);
+  });
+
+  it('a drag stays on its segment when another one is selected', async () => {
+    const before = await neighbor(2);
+    const drag = scene.press('paint', line[0]);
+    scene.select(3);
+    drag.move([8, 8]);
+    scene.select(1);
+    drag.move(line[1]);
+    drag.release();
+    expect(stored()).toEqual({ 1: before.stored[1], 2: both });
+    expect(history.undo()).toBe(true);
+    expect(history.canUndo).toBe(false);
+  });
+
+  it('a cancelled drag leaves nothing to see or to undo', async () => {
+    const before = await neighbor(2);
+    scene.press('paint', line[0]).move([8, 8]);
+    expect(scene.layerCount()).toBe(2);
+    scene.toolOf('paint').cancel(scene.viewport.element);
+    expect(scene.state()).toEqual(before);
+    expect(scene.layerCount()).toBe(1);
+    expect(history.canUndo).toBe(false);
+    scene.stroke('paint', line);
+    expect(stored()).toEqual({ 1: before.stored[1], 2: both });
+  });
+
+  it('a drag beside the neighbor stays on the shared layer', async () => {
+    await neighbor(2);
+    const drag = scene.press('paint', [4, 15]);
+    drag.move([11, 15]);
+    expect(scene.layerCount()).toBe(1);
+    drag.release();
+    expect(stored()[2]).toContain(at(8, 15));
+    expect(scene.layerCount()).toBe(1);
   });
 
   it('a direct stroke takes a voxel that only a pending erase hides', async () => {

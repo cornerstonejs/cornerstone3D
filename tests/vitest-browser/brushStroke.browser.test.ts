@@ -12,6 +12,7 @@ import {
   segmentation,
   utilities as toolUtilities,
 } from '@cornerstonejs/tools';
+import { getConfig, setConfig } from '@cornerstonejs/tools/config';
 import {
   dispatchMouseDownOnElement,
   dispatchMouseMoveOnDocument,
@@ -28,6 +29,7 @@ import {
 const large = import.meta.env.VITE_PREVIEW_BENCH === '1';
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const next = () => new Promise(requestAnimationFrame);
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Point = [number, number];
 let ctx: ToolsContext;
 afterEach(() => {
@@ -239,6 +241,78 @@ test.each(modes)(
     expect(history.undo(2)).toBe(true);
     await expect.poll(() => isRed(colorAt(middle))).toBe(false);
     expect(segmentation.getPreview(viewport)).toBeDefined();
+  },
+  20000
+);
+
+test.each(
+  modes.flatMap((renderMode) =>
+    [false, true].map((preview) => [renderMode, preview] as const)
+  )
+)(
+  '%s shows the segment under a stroke that keeps it while it is drawn, preview %s',
+  async (renderMode, preview) => {
+    const { pixels } = await open(renderMode, { preview });
+    const { element, viewport, toolGroup } = ctx;
+    const config = getConfig();
+
+    // Both segments have to show at half their strength, and in the color that
+    // they have after Accept.
+    segmentation.get('mask').display.setStyle({ fillAlpha: 0.5 }, 'Labelmap');
+    const color = segmentation
+      .get('mask')
+      .segment(1)
+      .display.forViewport(viewport)
+      .getColor();
+    toolGroup.addToolInstance('stroke', BrushTool.toolName, {
+      activeStrategy: 'FILL_INSIDE_CIRCLE',
+      preview: { enabled: preview, previewColors: { 1: color } },
+    });
+    segmentation.segmentIndex.setActiveSegmentIndex('mask', 2);
+    toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 5);
+    mouseDrag(element, [160, 256], [350, 256], { steps: 6 });
+    if (preview) segmentation.getPreview(viewport).accept();
+    setConfig({
+      ...config,
+      segmentation: { ...config.segmentation, overwriteMode: 'none' },
+    });
+    toolGroup.setToolPassive('paint');
+    toolGroup.setToolActive('stroke', { bindings: [{ mouseButton: 1 }] });
+    toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 5);
+    segmentation.segmentIndex.setActiveSegmentIndex('mask', 1);
+    try {
+      const look = async () => {
+        await wait(200);
+        return [
+          [256, 256],
+          [180, 256],
+          [256, 190],
+        ].map((point) => colorAt(point as Point));
+      };
+      const [, alone] = await look();
+      const before = pixels();
+
+      dispatchMouseDownOnElement(element, [256, 150], 1);
+      for (const y of [180, 230, 290, 340])
+        dispatchMouseMoveOnDocument(element, [256, y], 1);
+      const during = await look();
+      const [both, neighbor, stroke] = during;
+
+      expect(neighbor).toEqual(alone);
+      expect(both).not.toEqual(neighbor);
+      expect(both).not.toEqual(stroke);
+      dispatchMouseUpOnDocument(element, [256, 340]);
+      expect(await look()).toEqual(during);
+      if (preview) {
+        expect(segmentation.getPreview(viewport).accept()).toBe(true);
+        expect(await look()).toEqual(during);
+      }
+      expect(history.undo(preview ? 2 : 1)).toBe(true);
+      expect((await look())[0]).toEqual(alone);
+      expect(pixels()).toEqual(before);
+    } finally {
+      setConfig(config);
+    }
   },
   20000
 );

@@ -232,6 +232,10 @@ export class LabelmapDraft {
   private shown = false;
   /** The gesture is complete, so history and a decision can own it. */
   private sealed = false;
+  /** A mark lies over a segment that keeps its voxels on the same layer. */
+  private hidesNeighbor = false;
+  /** The layer that the segment has for the picture of this stroke. */
+  private storage: StorageChange[] = [];
   /** Closed for the moment. A step can open it again unless it is gone. */
   private closed = false;
   private gone = false;
@@ -374,9 +378,19 @@ export class LabelmapDraft {
     // it from a segment on another layer.
     const held = this.below(index).every((value) => value === label);
     if (held && !this.takesBeside(index)) return true;
+    this.hidesNeighbor ||= this.keepsNeighborAt(index);
     changes.set(index, label);
     this.reveal(index);
     return true;
+  }
+
+  private keepsNeighborAt(index: number) {
+    const { appliedRules: rules } = this;
+    return (
+      rules.sharesLayer &&
+      rules.rolesOn(rules.labelmapId)[this.pixels.getAtIndex(index)] ===
+        Role.Kept
+    );
   }
 
   private erase(index: number, changes: StrokeMarks) {
@@ -883,9 +897,10 @@ export class LabelmapDraft {
       for (const frame of frames) frame.cancel();
       return;
     }
-    let storage: StorageChange[] = [];
+    // A proposal keeps the layer, because it stays on display.
+    const storage = frames.flatMap((frame) => frame.storage.splice(0));
     if (this.needsLayer) {
-      storage = this.moveAway();
+      storage.push(...this.moveAway());
       refreshDrafts(this.entry.target.segmentationId);
     }
     for (const frame of frames) frame.seal();
@@ -910,6 +925,35 @@ export class LabelmapDraft {
     return this.appliedRules.sharesLayer;
   }
 
+  /**
+   * A layer shows one label for each voxel, so a stroke hides a segment that
+   * keeps its voxels under it. Once it covers one, give it the layer that it
+   * would get on release, and both show while it is drawn. The next move draws
+   * on that layer.
+   */
+  showNeighbor() {
+    if (!this.hidesNeighbor || !this.needsLayer) return;
+    this.hidesNeighbor = false;
+    const made = this.moveAway();
+    if (!made.length) return;
+    this.storage.push(...made);
+    const { target } = this.entry;
+    refreshDrafts(target.segmentationId);
+    displayChanged(undefined, target);
+  }
+
+  /** The picture of the stroke is no longer needed. The edit that stores it
+   * makes the layer again, as a part of its step, when the segments overlap. */
+  returnLayer() {
+    const storage = this.storage.splice(0).reverse();
+    for (const change of storage) {
+      const { part } = change;
+      if (part.check(true) === true) part.replay(true);
+      else recordStorage(change);
+    }
+    if (storage.length) refreshDrafts(this.entry.target.segmentationId);
+  }
+
   /** Give the segment a layer of its own. */
   moveAway(): StorageChange[] {
     try {
@@ -925,6 +969,7 @@ export class LabelmapDraft {
   discard() {
     this.gone = true;
     this.conceal();
+    this.returnLayer();
     this.changes = new StrokeMarks(frameSizeOf(this.pixels));
     this.projection.place(this.home, this.changes);
   }
