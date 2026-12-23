@@ -35,6 +35,7 @@ const { values: options } = parseArgs({
     filter: { type: 'string' },
     'no-idempotency': { type: 'boolean', default: false },
     'only-idempotency': { type: 'boolean', default: false },
+    update: { type: 'boolean', default: false },
   },
 });
 
@@ -127,18 +128,51 @@ function testSuites(directory) {
 }
 
 /**
- * Runs the fixture tests of one folder with one grammar.
+ * Runs the fixture tests of one folder with one grammar. The reports of a
+ * fixture count, unless `ignoreReports` is set.
  */
-function runTests(directory, script, language, testsPath, label) {
+function runTests(
+  directory,
+  script,
+  language,
+  testsPath,
+  label,
+  { ignoreReports = false } = {}
+) {
   console.log(`\n${relative(packageRoot, directory)}: ${label}`);
 
   const filter = options.filter ? ['--filter', options.filter] : [];
+  const update = options.update ? ['-u'] : [];
+  const silent =
+    ignoreReports || options.update
+      ? []
+      : fixturesWithoutMetrics(resolve(directory, testsPath));
   const result = runCodemod(
-    ['jssg', 'test', '-l', language, ...filter, script, testsPath],
+    ['jssg', 'test', '-l', language, ...filter, ...update, script, testsPath],
     { cwd: directory, stdio: 'inherit' }
   );
+  const reported = silent.filter((metrics) => existsSync(metrics));
 
-  return result.status === 0;
+  for (const metrics of reported) {
+    console.error(
+      `\n${relative(packageRoot, dirname(metrics))} has no metrics.json, so it reports nothing, but it does now:\n${readFileSync(metrics, 'utf8')}`
+    );
+    rmSync(metrics);
+  }
+
+  return result.status === 0 && !reported.length;
+}
+
+/**
+ * Returns the paths of the `metrics.json` that the fixtures of a folder do
+ * not have. The test command writes a missing one and passes, so a fixture
+ * that must report nothing would hide a new report.
+ */
+function fixturesWithoutMetrics(folder) {
+  return readdirSync(folder)
+    .filter((fixture) => statSync(join(folder, fixture)).isDirectory())
+    .map((fixture) => join(folder, fixture, 'metrics.json'))
+    .filter((metrics) => !existsSync(metrics));
 }
 
 /**
@@ -198,7 +232,8 @@ function runIdempotency(directory, script, language, testsPath) {
       script,
       language,
       target,
-      `${testsPath} (${language}) run on its expected files`
+      `${testsPath} (${language}) run on its expected files`,
+      { ignoreReports: true }
     );
   } finally {
     rmSync(target, { recursive: true, force: true });
