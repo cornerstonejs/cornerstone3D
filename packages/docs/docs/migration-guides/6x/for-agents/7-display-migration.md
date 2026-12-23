@@ -614,10 +614,18 @@ study again before you compare saved values.
   finite says the unit of its file. So does a PET whose factor you registered
   after its images were loaded, because that changes no pixel: register the
   `scalingModule` first, or drop the images from the cache and load them again.
-  If only some slices under a segment are in SUV, `mean.unit` is `unknown`.
+- **A PET with a factor for only some of its images has no common unit.**
+  `volume.scaling` says SUV only when every image is in SUV. An ROI or a
+  threshold ROI has the unit of the slices that it reads: `SUV`, `raw`, or
+  `unknown` across both kinds. A segment does the same, with the unit of the
+  file instead of `raw`. In 5.x the first factor counted for all slices. A tool
+  of your own that calls `AnnotationTool.isSuvScaled` for such a volume gets
+  `false`.
 - **`peakValue`, `peakPoint` and `lesionGlycolysis` exist only for SUV.** They
   are optional in `Types.NamedStatistics`. `peakPoint.value` is the center of
-  the sphere in the patient.
+  the sphere in the patient. Without a pixel size in mm there is no peak.
+- **An empty segment has no `maxLPS` and no `minLPS`.** They were there with the
+  value `null`. Read them as `stats.maxLPS?.value`.
 - **A volume that your application makes says what its values are.** Set
   `metadata.Modality` in `createLocalVolume`, and set `volume.scaling` when the
   voxels of a PET are in SUV. Without it, `mean.unit` is `raw`, and there is no

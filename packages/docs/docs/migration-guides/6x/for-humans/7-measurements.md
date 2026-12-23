@@ -104,8 +104,9 @@ the unit of its file, such as Bq/mL.
 
 - Register the factor before the images load. One that comes later changes no
   pixel, so the values stay in Bq/mL and say so.
-- If only some slices under a segment are in SUV, the unit of the mean is
-  `unknown`.
+- If only some images of a PET have a factor, an ROI has the unit of the slices
+  that it reads. Across slices of both kinds the unit is `unknown`, also for a
+  segment.
 - `peakValue`, `peakPoint` and `lesionGlycolysis` are in the result only for SUV.
 - `computeMetabolicStats` gives `tmtv` always. For a PET it gives `tlg` only in
   SUV, so check `tlg` before you show it. For any other image `tlg` is the plain

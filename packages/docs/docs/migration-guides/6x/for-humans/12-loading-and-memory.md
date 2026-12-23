@@ -98,6 +98,13 @@ If nothing can go, the new image is not cached and `CACHE_SIZE_EXCEEDED` fires.
 A stack still shows it. A volume counts it as failed and asks again later.
 `cache.purgeCache()` removes everything, masks too.
 
+### Close local files
+
+`wadouri.fileManager.purge()` lets go of the files that the user opened. The next
+file gets a new image ID, so it never shows the picture or the pixel size of an
+earlier one. In 5.x the IDs started again at `dicomfile:0`. Always use the ID that
+`fileManager.add(file)` returns.
+
 ## Voxels can change their type
 
 DICOM headers are sometimes wrong: a file says 12 bits and holds larger values.

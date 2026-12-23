@@ -5664,7 +5664,14 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
 - **A PET volume over cached images knows that it is in SUV.**
   `createAndCacheVolumeFromImages` sets `scaling` and `isPreScaled` when the
   loader turned every image into SUV. So an ROI reads `SUV` there, and the
-  default window is 0 to 5, as on a volume that loads its images itself.
+  default window is 0 to 5, as on a volume that loads its images itself. One
+  image without a factor is enough, and neither kind of volume has a `scaling`.
+- **The image ID of a local file is never used again.**
+  `wadouri.fileManager.purge()` started again at `dicomfile:0`, and the next file
+  showed the picture and the pixel size of the earlier one, also in 5.x. Use the
+  ID that `add` returns, and do not build one from an index. Images of a removed
+  file that are still open keep working. Loading the ID of a removed file that
+  was never read rejects.
 - **`renderingEngine.hasBeenDestroyed` is a getter** that gives the right
   answer. It was always `undefined` on an engine that you made yourself. It
   has no setter, and neither has `offscreenMultiRenderWindow`.
