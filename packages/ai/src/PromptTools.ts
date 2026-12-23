@@ -1,5 +1,6 @@
 import { getEnabledElement } from '@cornerstonejs/core';
 import {
+  LabelmapBaseTool,
   ProbeTool,
   RectangleROITool,
   type Types as ToolTypes,
@@ -11,6 +12,10 @@ export class MarkerIncludeTool extends ProbeTool {
   static toolName = 'MarkerInclude';
   static annotationKind = 'toolState' as const;
   static viewportLocal = true;
+
+  canStartAnnotation(element: HTMLDivElement) {
+    return canPrompt(element) && super.canStartAnnotation(element);
+  }
 
   filterInteractableAnnotationsForElement(
     element: HTMLDivElement,
@@ -30,6 +35,10 @@ export class BoxPromptTool extends RectangleROITool {
   static annotationKind = 'toolState' as const;
   static viewportLocal = true;
 
+  canStartAnnotation(element: HTMLDivElement) {
+    return canPrompt(element) && super.canStartAnnotation(element);
+  }
+
   filterInteractableAnnotationsForElement(
     element: HTMLDivElement,
     annotations: ToolTypes.Annotations
@@ -39,6 +48,11 @@ export class BoxPromptTool extends RectangleROITool {
       super.filterInteractableAnnotationsForElement(element, annotations)
     );
   }
+}
+
+function canPrompt(element: HTMLDivElement) {
+  const viewport = getEnabledElement(element)?.viewport;
+  return !!viewport && LabelmapBaseTool.canPrompt(viewport);
 }
 
 function shownIn(

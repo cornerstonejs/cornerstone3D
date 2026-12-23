@@ -974,6 +974,44 @@ describe('undo order of a preview', () => {
     expect(restore).toHaveBeenLastCalledWith([], [{ id: 'AB' }]);
     expect(retry).toHaveBeenCalledTimes(1);
   });
+  it('Redo of the move does not repeat a request that was taken back', () => {
+    const first = viewport.getViewReference();
+    const second = { ...first, sliceIndex: 5 };
+    let shown = first;
+    viewport.getViewReference = () => shown;
+    viewport.setViewReference = (ref) => {
+      shown = ref;
+    };
+    viewport.isReferenceViewable = (ref, options) =>
+      !!options?.withNavigation || ref.sliceIndex === shown.sliceIndex;
+    const restore = jest.fn();
+    const ask = (key, carry) =>
+      prepareMask(viewport, source, {
+        key,
+        annotations: [{ id: key }],
+        restore,
+        carry,
+      });
+    expect(ask('A').publish(new Set([1]))).toBe(true);
+    let late;
+    const move = jest.fn((show) => {
+      if (show) late = ask('B', {});
+    });
+    expect(advanceMask(viewport, second, move)).toBe(true);
+    expect(segmentation.getPreview(viewport).reject()).toBe(true);
+    for (let n = 0; n < 2; n++) {
+      expect(history.undo()).toBe(true);
+      expect(shown).toBe(first);
+      expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], []);
+      expect(history.redo()).toBe(true);
+      expect(shown).toBe(second);
+      expect(late.publish(new Set([2]))).toBe(false);
+      expect(segmentation.getPreview(viewport)).toBeUndefined();
+      expect(history.canRedo).toBe(false);
+    }
+    expect(move.mock.calls.filter(([show]) => show)).toHaveLength(1);
+  });
+
   it('advances on N once, reuses its mask and keeps the previous markers and pixels on undo', () => {
     const first = viewport.getViewReference();
     const second = { ...first, sliceIndex: 5 };

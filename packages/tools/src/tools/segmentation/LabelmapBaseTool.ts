@@ -6,11 +6,14 @@ import { BaseTool } from '../base';
 import {
   advanceMask,
   askedIn,
+  canPrompt,
   prepareMask,
+  promptChanged,
   promptsIn,
   type Prompts,
 } from '../../display/maskPreview';
 import { LabelmapDraft } from '../../display/draft';
+import { showsReplay } from '../../display/replayedView';
 import { sparseMarks } from '../../utilities/segmentation/editRegions';
 import {
   volumeEdit,
@@ -350,6 +353,12 @@ export default class LabelmapBaseTool extends BaseTool {
 
   /** @internal The markers of the open mask, also those on another slice. */
   public static askedIn = askedIn;
+
+  /** @internal Whether a change of a prompt asks for a mask, and whether a new
+   * prompt can change the open one. Undo and Redo ask for nothing. */
+  public static promptChanged = promptChanged;
+  public static canPrompt = canPrompt;
+  public static showsReplay = showsReplay;
 
   /** @internal Group the mask and the cursor move in one action. */
   public advanceMask = advanceMask;

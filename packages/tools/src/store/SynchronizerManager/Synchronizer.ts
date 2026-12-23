@@ -9,6 +9,7 @@ import {
   Enums,
 } from '@cornerstonejs/core';
 
+import { followReplay } from '../../display/replayedView';
 import type { ISynchronizerEventHandler } from '../../types';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -342,9 +343,11 @@ class Synchronizer {
             this._options
           );
 
+          const follow = () =>
+            this._followReplay(sourceViewport, targetViewport);
           if (result instanceof Promise) {
-            promises.push(result);
-          }
+            promises.push(result.then(follow));
+          } else follow();
         } catch (ex) {
           // The other targets still follow.
           cs3dLogger.warn(`Synchronizer, for: ${this._eventName}`, ex);
@@ -361,6 +364,15 @@ class Synchronizer {
         });
       }
     }
+  }
+
+  /** Undo and Redo of a step move the linked panes along. */
+  private _followReplay(...ids: [Types.IViewportId, Types.IViewportId]) {
+    if (!this.synchronizesPosition) return;
+    const [source, target] = ids.map(({ renderingEngineId, viewportId }) =>
+      getRenderingEngine(renderingEngineId)?.getViewport(viewportId)
+    );
+    if (source && target) followReplay(source, target);
   }
 
   private _onEvent = (evt: Event): void => {

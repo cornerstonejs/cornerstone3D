@@ -80,10 +80,26 @@ export function followEdits(callback: () => void) {
   follow = callback;
 }
 
-function announce({ parts }: EditStep, undo: boolean, first?: boolean) {
-  follow();
-  for (const part of undo ? [...parts].reverse() : parts)
-    part.announce?.(undo, first);
+let tellsReplay = false;
+/** Whether an event of this moment tells what Undo or Redo changed. */
+export const announcingReplay = () => tellsReplay || replaying();
+
+function announce(
+  { parts }: EditStep,
+  undo: boolean,
+  first?: boolean,
+  replay = !first
+) {
+  // A listener can make an edit of its own.
+  const outer = tellsReplay;
+  tellsReplay = replay;
+  try {
+    follow();
+    for (const part of undo ? [...parts].reverse() : parts)
+      part.announce?.(undo, first);
+  } finally {
+    tellsReplay = outer;
+  }
 }
 
 /** The item has to be there to leave, and its place has to be free to return. */
@@ -226,7 +242,8 @@ export function performEdit(
     history.endGroupRecording();
   } else if (record) recordEdit(step);
   else for (const change of storage) recordStorage(change);
-  const tell = () => announce(step, false, true);
-  if (replaying()) history.afterGroup(tell, tell);
+  const replay = replaying();
+  const tell = () => announce(step, false, true, replay);
+  if (replay) history.afterGroup(tell, tell);
   else tell();
 }

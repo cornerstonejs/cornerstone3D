@@ -1,6 +1,7 @@
 import { eventTarget, Enums as CoreEnums } from '@cornerstonejs/core';
 import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { annotation, context, Enums, segmentation, setReadOnly } from '../src';
+import { announcingReplay } from '../src/stateManagement/editHistory';
 import { setAnnotationLabel } from '../src/utilities';
 import {
   corners,
@@ -566,6 +567,59 @@ describe('groups', () => {
     expect(locks()).toEqual([true, false]);
     expect(history.redo()).toBe(true);
     expect(locks()).toEqual([true, true]);
+  });
+
+  it('tell a replay from an edit, also for a memo and a listener of the application', async () => {
+    await open();
+    const seen = [];
+    const listener = ({ type, detail }) =>
+      seen.push([
+        type.split('_').at(-1),
+        detail.annotation.annotationUID,
+        announcingReplay(),
+      ]);
+    const types = [Events.ANNOTATION_ADDED, Events.ANNOTATION_REMOVED];
+    for (const type of types) eventTarget.addEventListener(type, listener);
+    const take = () => seen.splice(0);
+    try {
+      state.addAnnotations([measure('a'), measure('b')], recorded);
+      expect(take().some(([, , replay]) => replay)).toBe(false);
+      // An edit of a listener is no replay, and the rest of the Undo still is.
+      const edit = ({ detail }) => {
+        eventTarget.removeEventListener(Events.ANNOTATION_REMOVED, edit);
+        state.addAnnotation(measure('c'), recorded);
+        expect(detail.annotation.annotationUID).not.toBe('c');
+      };
+      eventTarget.addEventListener(Events.ANNOTATION_REMOVED, edit);
+      history.undo();
+      expect(take().sort()).toEqual([
+        ['ADDED', 'c', false],
+        ['REMOVED', 'a', true],
+        ['REMOVED', 'b', true],
+      ]);
+      expect(announcingReplay()).toBe(false);
+      // The memo of an application edits with the same calls.
+      for (const options of [recorded, {}]) {
+        const own = measure('own');
+        const add = () => state.addAnnotation(own, options);
+        const remove = () => state.removeAnnotation('own', options);
+        add();
+        history.push({ restoreMemo: (undo) => (undo ? remove() : add()) });
+        history.undo();
+        history.redo();
+        expect(take()).toEqual([
+          ['ADDED', 'own', false],
+          ['REMOVED', 'own', true],
+          ['ADDED', 'own', true],
+        ]);
+        remove();
+        take();
+      }
+      // Without a step the events come in the middle, as they always did.
+      expect(loud.splice(0)).toHaveLength(2);
+    } finally {
+      for (const type of types) eventTarget.removeEventListener(type, listener);
+    }
   });
 
   it('replay edits of every kind as one step, and tell when all are done', async () => {

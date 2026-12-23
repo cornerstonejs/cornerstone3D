@@ -255,6 +255,7 @@ describe('decoding a marker change while a previous inference is outstanding', (
       .mockImplementation((_view, inputs) => ({
         target: { segmentationId: 'mask', segmentIndex: 1 },
         needsMask: !!inputs?.annotations.length,
+        isShown: () => true,
         dimensions: [3, 1, 1],
         worldToIndex: (p) => p,
         publish: (indices) => publish(inputs?.key, indices),

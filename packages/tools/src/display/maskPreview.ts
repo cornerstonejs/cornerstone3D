@@ -2,6 +2,7 @@ import { released } from './lifetime';
 import { getEnabledElement, utilities, type Types } from '@cornerstonejs/core';
 import { inputHeld, afterRelease } from '../eventListeners/pointerState';
 import {
+  announcingReplay,
   performEdit,
   type StorageChange,
 } from '../stateManagement/editHistory';
@@ -12,11 +13,14 @@ import {
   rejectChange,
 } from '../stateManagement/records';
 import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
+import { getActiveSegmentation } from '../stateManagement/segmentation/getActiveSegmentation';
+import { getActiveSegmentIndex } from '../stateManagement/segmentation/getActiveSegmentIndex';
 import { GridMismatch } from '../utilities/segmentation/labelmapFrame';
 import {
   capturePreviewSession,
   clearHover,
   markersElsewhere,
+  promptsHeld,
   refreshDrafts,
   sessionFor,
   type LabelmapDraft,
@@ -30,12 +34,15 @@ import {
   dropPending,
   openProposal,
   proposalOf,
+  showPrompt,
   waitFor,
   type Prompt,
   type Prompts,
   type Proposal,
   type Source,
 } from './proposals';
+import { endReplay, showReplayed, showsReplay } from './replayedView';
+import { placeOf } from './runEdit';
 
 export type { Prompts };
 
@@ -67,6 +74,26 @@ export function promptsIn(
 export function askedIn(viewport: Types.IViewport) {
   const prompt = sessionFor(viewport)?.prompt;
   return prompt?.viewport === viewport ? prompt.annotations : [];
+}
+
+/** A prompt in this pane has changed. Returns whether that asks for a mask:
+ * Undo and Redo bring the masks back that they had calculated. */
+export function promptChanged(viewport: Types.IViewport) {
+  if (announcingReplay()) return false;
+  endReplay(viewport);
+  return true;
+}
+
+/** Whether a new prompt can lead to a mask. A locked or hidden one refuses it
+ * as it refuses a brush stroke, so that no marker stays and asks later. */
+export function canPrompt(viewport: Types.IViewport) {
+  const segmentationId = getActiveSegmentation(viewport)?.segmentationId;
+  const segmentIndex = segmentationId && getActiveSegmentIndex(segmentationId);
+  const held = promptsHeld(
+    viewport,
+    segmentIndex ? { segmentationId, segmentIndex } : undefined
+  );
+  return !held || rejectChange(held.reason, held.target, viewport);
 }
 
 /** The markers of this session, or new ones that wait for a result. */
@@ -148,8 +175,17 @@ export function prepareMask(
     [...(proposal?.strokes ?? [])].some((draft) => !draft.automatic);
   if (!prompts && (prior || corrected(here))) return;
   if (prompts && !prompts.annotations.length && !prior) return;
-  const goesOn =
-    prior && (prior.key === prompts.key || !prompts.annotations.length);
+  const same = !!prior && prior.key === prompts.key;
+  if (!same && showsReplay(viewport)) return;
+  if (here?.pending) {
+    const shown = [...here.strokes].find((draft) => draft.prompt)?.prompt;
+    // The markers are again those of the mask on display, or none.
+    if (shown ? shown.key === prompts.key : !prompts.annotations.length) {
+      cancelPending(here);
+      return;
+    }
+  }
+  const goesOn = same || (prior && !prompts.annotations.length);
   const source = goesOn ? prior.source : resolve(prior?.source.draft);
   if (!source?.draft) return;
   const { draft, segmentationImageData } = source;
@@ -164,7 +200,10 @@ export function prepareMask(
   }
   const unchanged = capturePreviewSession(entry.parent, group);
   const waits = () => proposalOf(entry.parent, group)?.pending === prompt;
+  const place = placeOf(viewport);
   return {
+    /** Whether the pane still shows what this mask is calculated for. */
+    isShown: () => placeOf(viewport) === place,
     target: draft.options.target,
     dimensions: draft.pixels.dimensions,
     worldToIndex(point: Types.Point3) {
@@ -173,17 +212,17 @@ export function prepareMask(
       return (volume?.imageData ?? segmentationImageData).worldToIndex(point);
     },
     needsMask: !prompt?.result,
-    /** Whether to calculate again after an edit refused the result. The markers
-     * can wait for it still. A lock and a pressed button call `retry` when they
-     * go. */
-    canRepeat() {
+    /** What follows a refused result. Returns whether to calculate again: the
+     * markers can still wait for a result that an edit refused. A lock and a
+     * pressed button call `retry` when they go. The markers of a mask that was
+     * hidden meanwhile are taken back. */
+    afterRefusal() {
       refreshDrafts(entry.target.segmentationId);
-      return (
-        !!prompt &&
-        waits() &&
-        !inputHeld() &&
-        check(viewport, 'paint', entry.target).allowed
-      );
+      if (!prompt || !waits() || inputHeld()) return false;
+      const decision = check(viewport, 'paint', entry.target);
+      if ('reason' in decision && decision.reason === 'hidden')
+        cancelPending(proposalOf(entry.parent, group));
+      return decision.allowed;
     },
     /** Take the markers back that wait for this result. */
     cancel() {
@@ -212,7 +251,9 @@ export function prepareMask(
 
 /** N commits just the current place. Navigation and any views moved by its
  * synchronizers belong to the same history entry as the accepted mask. So
- * does the preview that the carried markers give on the next slice. */
+ * does the preview that the carried markers give on the next slice. `carry`
+ * places them and asks, once. After that they come and go with their mask, and
+ * a request that was taken back never returns. */
 export function advanceMask(
   viewport: Types.IViewport,
   next?: Types.ViewReference,
@@ -253,11 +294,15 @@ export function advanceMask(
             if (proposal?.pending?.carry) dropPending(proposal);
             for (const draft of carried) draft.conceal();
           },
-          announce(undo) {
+          announce(undo, first) {
             if (released(viewport)) return;
             if (undo) carry?.(false);
-            viewport.setViewReference(undo ? previous : next);
-            if (!undo) carry?.(true);
+            if (!first) showReplayed(viewport, undo ? previous : next);
+            else viewport.setViewReference(next);
+            if (first) carry?.(true);
+            else if (!undo)
+              for (const { active, prompt } of carried)
+                if (active) showPrompt(prompt);
           },
         },
       ],

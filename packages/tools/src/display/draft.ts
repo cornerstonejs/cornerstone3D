@@ -2,10 +2,11 @@ import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import { storeGesture } from './commitDrafts';
+import { guardMarkers } from './gesture';
 import { previewChange } from './previewChange';
 import { inputHeld } from '../eventListeners/pointerState';
 import { segmentColor } from './colors';
-import { activeSegmentationEntry } from './evaluation';
+import { activeSegmentationEntry, check } from './evaluation';
 import { scopeContext } from './scope';
 import {
   getLabelmapForSegment,
@@ -74,6 +75,7 @@ import type { Entry } from '../stateManagement/records';
 import {
   cancelPendingOf,
   closeIfEmpty,
+  hasPending,
   leavePending,
   openProposal,
   pendingProposals,
@@ -1156,6 +1158,28 @@ export function markersElsewhere(viewport: Viewport): Set<string> {
     )
   );
 }
+
+const held = ['hidden', 'locked', 'readOnly', 'view', 'editingDisabled'];
+/** Why a prompt cannot change a mask in this pane now: the open one, or else
+ * the selected segment. */
+export function promptsHeld(viewport: Viewport, selected?: SegmentTarget) {
+  const open = sessionFor(viewport)?.prompt?.source.draft.entry.target;
+  const target = open ?? selected;
+  const decision = target && check(viewport, 'paint', target);
+  if (decision && 'reason' in decision && held.includes(decision.reason))
+    return { reason: decision.reason, target };
+}
+
+/** A marker moves while the pane works on its mask, and only then. */
+guardMarkers((viewport, annotationUID) => {
+  if (!drafts.size && !hasPending()) return true;
+  if (markersElsewhere(viewport).has(annotationUID)) return false;
+  const { prompt } = sessionFor(viewport) ?? {};
+  return (
+    !prompt?.annotations.some((item) => item.annotationUID === annotationUID) ||
+    !promptsHeld(viewport)
+  );
+});
 
 export function visibleIn(viewport: Viewport) {
   return [...(sessionFor(viewport)?.strokes ?? [])];

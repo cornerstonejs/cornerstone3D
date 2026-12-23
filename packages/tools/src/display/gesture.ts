@@ -1,7 +1,14 @@
-import { getEnabledElement } from '@cornerstonejs/core';
+import { getEnabledElement, type Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
 import { annotationEntry, rejectChange } from '../stateManagement/records';
 import { check } from './evaluation';
+
+let canMoveMarker = (_viewport: Types.IViewport, _annotationUID: string) =>
+  true;
+/** The open masks say which of their markers can move. */
+export function guardMarkers(callback: typeof canMoveMarker) {
+  canMoveMarker = callback;
+}
 
 /** Call after the viewport filter. Transient records have no display entry. */
 export function editableFinding(
@@ -9,8 +16,13 @@ export function editableFinding(
   annotation: Annotation
 ): boolean {
   const entry = annotationEntry(annotation.annotationUID);
-  if (!entry) return !annotation.isLocked && annotation.isVisible !== false;
   const viewport = getEnabledElement(element)?.viewport;
+  if (!entry)
+    return (
+      !annotation.isLocked &&
+      annotation.isVisible !== false &&
+      (!viewport || canMoveMarker(viewport, annotation.annotationUID))
+    );
   return (
     !!viewport &&
     entry.data() === annotation &&

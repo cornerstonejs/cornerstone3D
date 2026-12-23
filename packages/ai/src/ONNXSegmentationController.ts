@@ -40,7 +40,7 @@ const cs3dLogger = cornerstoneUtilities.logger.aiLog.getLogger(
 const { annotation } = cornerstoneTools;
 const { state: annotationState } = annotation;
 const { Events } = Enums;
-const { Events: toolsEvents } = cornerstoneTools.Enums;
+const { ChangeTypes, Events: toolsEvents } = cornerstoneTools.Enums;
 
 const { filterAnnotationsForDisplay } = cornerstoneTools.utilities.planar;
 type MaskRequest = ReturnType<LabelmapBaseTool['prepareMask']>;
@@ -202,6 +202,10 @@ export default class ONNXSegmentationController {
   tool: LabelmapBaseTool;
   private restoring = false;
   private inFlight?: string;
+  /** What the model said about these prompts, while their mask has to wait. */
+  private answer?: { key: string; imageId: string; result };
+  /** The prompts on display at the last look. */
+  private seen?: string;
   private retry = () => {
     if (
       !this.viewport ||
@@ -710,6 +714,9 @@ export default class ONNXSegmentationController {
       return;
     }
 
+    // Undo and Redo show a slice again, with the masks that it had.
+    const replay = LabelmapBaseTool.showsReplay(viewport);
+    this.seen = promptKey(this.getPromptAnnotations());
     if (segmentation && this._enabled && this._autoSegmentMode) {
       if (!utilities.isInAcquisitionPlane(viewport)) {
         cs3dLogger.warn(
@@ -718,12 +725,14 @@ export default class ONNXSegmentationController {
         return;
       }
 
-      this.randomPoints = propagationPoints(
-        viewport,
-        segmentation,
-        this._searchBreadth,
-        this.numRandomPoints
-      );
+      this.randomPoints = replay
+        ? []
+        : propagationPoints(
+            viewport,
+            segmentation,
+            this._searchBreadth,
+            this.numRandomPoints
+          );
     }
 
     const { canvasMask } = this;
@@ -750,7 +759,8 @@ export default class ONNXSegmentationController {
    */
   protected annotationModifiedListener = (event: CustomEvent) => {
     if (!this.enabled || this.restoring || !this.viewport) return;
-    const { annotation, viewportId, renderingEngineId } = event.detail;
+    const { annotation, viewportId, renderingEngineId, changeType } =
+      event.detail;
     if (!this.promptAnnotationTypes.includes(annotation?.metadata?.toolName))
       return;
     if (
@@ -759,6 +769,11 @@ export default class ONNXSegmentationController {
         renderingEngineId !== this.viewport.renderingEngineId)
     )
       return;
+    // A draw can also calculate the statistics of a finding that did not move.
+    const last = this.seen;
+    this.seen = promptKey(this.getPromptAnnotations());
+    if (changeType === ChangeTypes.StatsUpdated && this.seen === last) return;
+    if (!LabelmapBaseTool.promptChanged(this.viewport)) return;
     // A tool adds a marker before the user finishes it.
     if (event.type === toolsEvents.ANNOTATION_ADDED) queueMicrotask(this.retry);
     else this.retry();
@@ -807,6 +822,8 @@ export default class ONNXSegmentationController {
     } finally {
       this.restoring = false;
     }
+    if (viewport === this.viewport)
+      this.seen = promptKey(this.getPromptAnnotations());
   }
 
   protected async load() {
@@ -856,6 +873,7 @@ export default class ONNXSegmentationController {
     ]);
     if (!records.size) return;
     this.removePrompts([...records]);
+    LabelmapBaseTool.promptChanged(viewport);
     this.retry();
   }
 
@@ -1373,15 +1391,25 @@ export default class ONNXSegmentationController {
         viewportGeneration === this.viewportGeneration &&
         imageId === desiredImage.imageId &&
         imageId === useSession.imageId &&
+        request.isShown() &&
         // The user can work on another mask by now, so read these markers only.
         (!key || promptKey(prompts) === key);
       let decoded = false;
+      let result;
+      let known =
+        this.answer?.key === key && this.answer?.imageId === imageId
+          ? this.answer.result
+          : undefined;
+      this.answer = undefined;
       const calculate = () =>
         this.tool.runPreview(
           viewport,
           async (signal) => {
             // Escape takes the markers back along with the calculation.
             signal.addEventListener('abort', () => request.cancel());
+            result = known;
+            known = undefined;
+            if (result) return result;
             // Wait for the encoder and decoder without holding a pixel writer.
             if (!useSession.imageEmbeddings) {
               await useSession.encoder;
@@ -1394,7 +1422,7 @@ export default class ONNXSegmentationController {
             const session = useSession.decoder;
 
             const feed = feedForSam(emb, points, labels);
-            return session.run(feed);
+            return (result = await session.run(feed));
           },
           (res) => {
             if (!current()) return;
@@ -1420,8 +1448,17 @@ export default class ONNXSegmentationController {
           key ? request.target : undefined
         );
       // An edit during the calculation refuses the result before it arrives.
-      while (!(await calculate()) && key && current() && request.canRepeat());
-      if (!decoded) return;
+      let arrived: boolean;
+      do arrived = await calculate();
+      while (!arrived && key && current() && request.afterRefusal());
+      if (!decoded) {
+        // The user looks at another image or holds a button. The mask follows
+        // when that is over, and the model has nothing new to say.
+        if (arrived || !request.isShown()) known ??= result;
+        if (key && known && viewportGeneration === this.viewportGeneration)
+          this.answer = { key, imageId, result: known };
+        return;
+      }
       ctx.globalAlpha = 0.3;
       const { data } = this.maskImageData;
       const counts = [];

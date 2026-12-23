@@ -1,4 +1,5 @@
 import { getEnabledElement, type Types } from '@cornerstonejs/core';
+import { showReplayed } from '../../display/replayedView';
 import { canContinueEdit } from '../../display/settings';
 import { afterRelease } from '../../eventListeners/pointerState';
 import type AnnotationTool from '../../tools/base/AnnotationTool';
@@ -41,7 +42,7 @@ export function shownOnReplay(
           withOrientation: true,
         })
       ) {
-        viewport.setViewReference(annotation.metadata);
+        showReplayed(viewport, annotation.metadata);
       }
       part.announce?.(undo, first);
       if (!first && live()) viewport.render();

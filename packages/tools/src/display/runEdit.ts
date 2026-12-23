@@ -9,6 +9,18 @@ import {
 } from '../stateManagement/records';
 import type { DisplayAction, FindingTarget } from './types';
 
+/** The image, the slice and the time point that a pane shows. */
+export function placeOf(viewport: Types.IViewport): string {
+  const ref = viewport.getViewReference?.();
+  return JSON.stringify([
+    viewport.getViewReferenceId?.(),
+    ref?.displaySetId,
+    ref?.referencedImageId,
+    ref?.sliceIndex,
+    ref?.dimensionGroupNumber,
+  ]);
+}
+
 /** Bind an async calculation to the data, access and slice it started on.
  * A successful result is consumed synchronously after the final checks. */
 export async function runEdit<T>(
@@ -30,17 +42,7 @@ export async function runEdit<T>(
 
   const current = captureRevision(entry);
   if (!current()) return rejectChange('changedWhileRunning', target, viewport);
-  const place = () => {
-    const ref = viewport.getViewReference?.();
-    return JSON.stringify([
-      viewport.getViewReferenceId?.(),
-      ref?.displaySetId,
-      ref?.referencedImageId,
-      ref?.sliceIndex,
-      ref?.dimensionGroupNumber,
-    ]);
-  };
-  const original = place();
+  const original = placeOf(viewport);
   const controller = new AbortController();
   const done = trackInteraction({
     viewport,
@@ -50,7 +52,7 @@ export async function runEdit<T>(
   try {
     const value = await compute(controller.signal);
     if (controller.signal.aborted || viewport.isDestroyed) return false;
-    if (!current() || original !== place() || !stillSelected()) {
+    if (!current() || original !== placeOf(viewport) || !stillSelected()) {
       return rejectChange('changedWhileRunning', target, viewport);
     }
     const decision = check(viewport, action, target);
