@@ -99,6 +99,12 @@ function bindingForEdit(
   return place && { ...place };
 }
 
+/**
+ * The label of a segment in the images of its layer. For an index without a
+ * segment it is the label that the next edit would use. While no layer has a
+ * free one it is the index itself, which those images cannot store. To write
+ * voxels, add the segment first and read its binding.
+ */
 function getLabelValueForSegment(
   segmentation: Segmentation,
   segmentIndex: number
