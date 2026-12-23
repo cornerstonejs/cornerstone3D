@@ -1800,7 +1800,13 @@ class VideoViewport extends BaseViewport<
     }
 
     await seekVideoElement(rendering, targetTimeSeconds, played);
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    // Chrome can lose the picture of a seek that starts within two animation
+    // frames of the paint before it. The next draw brings it back, but nothing
+    // draws after a mount, so an application that opens a video and goes to a
+    // frame saw the first one under the number of the other.
+    for (let frame = 0; frame < 2; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
     this.syncCameraCurrentTimeFromElement();
   }
 }

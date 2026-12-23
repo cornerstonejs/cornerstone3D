@@ -191,6 +191,31 @@ describe('a paused video', () => {
     expect(events.count(Events.NEW_IMAGE)).toBe(GREY_STEPS.frames);
   });
 
+  test('shows the frame that it is sent to right after it opens', async () => {
+    const { element } = await openVideo();
+
+    // Chrome lost about every second of these pictures on the screen, and said
+    // that it had painted them.
+    for (let frame = 10; frame < 50; frame += 4) {
+      engine.disableElement('pane');
+      engine.enableElement({
+        viewportId: 'pane',
+        type: ViewportType.VIDEO,
+        element,
+      });
+
+      const viewport = engine.getViewport('pane') as unknown as VideoViewport;
+
+      await viewport.setDisplaySets({ displaySetId: GREY_STEPS.imageId });
+      await viewport.setFrameNumber(frame);
+      await wait(60);
+
+      const [grey] = (await readScreen(element))(160, 120);
+
+      expect(Math.abs(grey - greyOfFrame(frame))).toBeLessThanOrEqual(2);
+    }
+  });
+
   test('shows the frame of a time at the edge of a frame', async () => {
     const viewport = await openVideo();
     const events = recordEvents(viewport.element, [Events.NEW_IMAGE]);
