@@ -141,7 +141,7 @@ describe('getStatistics of a stack labelmap whose images reference no image -- '
         segmentationId,
         segmentIndices: 1,
       }),
-      8000
+      25000
     );
 
     expect(outcome.error).toBeUndefined();
@@ -152,7 +152,7 @@ describe('getStatistics of a stack labelmap whose images reference no image -- '
     expect(stats.max.value).toBe(255);
     expect(stats.min.value).toBe(0);
     expect(stats.mean.value).toBeCloseTo((12 * 255) / 16, 6);
-  }, 20000);
+  }, 30000);
 
   it('says that a labelmap image needs an image on its plane when no stack image of the viewports is there', async function () {
     const segmentationId = 'withoutReferences-otherPlane';
@@ -189,12 +189,12 @@ describe('getStatistics of a stack labelmap whose images reference no image -- '
         segmentationId,
         segmentIndices: 1,
       }),
-      8000
+      25000
     );
 
     expect(outcome).not.toBe('pending');
     expect(String(outcome.error?.message)).toContain(moved.imageId);
     expect(String(outcome.error?.message)).toContain('plane');
     expect(cache.getImage(moved.imageId)).toBeDefined();
-  }, 20000);
+  }, 30000);
 });

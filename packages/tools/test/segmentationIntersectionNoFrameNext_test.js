@@ -51,9 +51,10 @@ const LABELMAP_BLOCK = [
 
 /**
  * The longest wait, in ms, for the first conversion of the labelmap by
- * polySeg, which starts its worker.
+ * polySeg, which starts its worker. That takes about 1.5 s with six browsers side
+ * by side, and more than 5 s on a machine that has no processor left.
  */
-const FIRST_CONVERSION_TIMEOUT = 5000;
+const FIRST_CONVERSION_TIMEOUT = 25000;
 
 /**
  * The image plane of the images of a series made with

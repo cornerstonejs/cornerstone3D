@@ -239,6 +239,28 @@ const FAMILIES = [
   })),
 ];
 
+/**
+ * The number of pixels that differ between two viewports once both rest. A CPU
+ * pane draws its slice once more about 0.1 s after its view changed, so one of
+ * the two can be read before that draw and the other one after it.
+ */
+async function countChangedPixelsAtRest(family, viewport, twin) {
+  const end = performance.now() + 4000;
+
+  for (;;) {
+    const changed = countChangedPixels(
+      await family.picture(viewport),
+      await family.picture(twin)
+    );
+
+    if (!changed || performance.now() > end) {
+      return changed;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+}
+
 describe('The framing of a viewport whose element has no size -- ', () => {
   let renderingEngine;
 
@@ -346,12 +368,9 @@ describe('The framing of a viewport whose element has no size -- ', () => {
             'pan when shown again'
           );
           expect(viewport.getViewState()).toEqual(twin.getViewState());
-          expect(
-            countChangedPixels(
-              await family.picture(viewport),
-              await family.picture(twin)
-            )
-          ).toBe(0);
+          expect(await countChangedPixelsAtRest(family, viewport, twin)).toBe(
+            0
+          );
         }, 20000);
 
         it(`of ${family.name} on ${engineName}, ${hideName}, takes a framing, gives it back, and shows it when the element has its size again`, async function () {
@@ -394,12 +413,9 @@ describe('The framing of a viewport whose element has no size -- ', () => {
             FRAMING.pan,
             'pan when shown'
           );
-          expect(
-            countChangedPixels(
-              await family.picture(viewport),
-              await family.picture(twin)
-            )
-          ).toBe(0);
+          expect(await countChangedPixelsAtRest(family, viewport, twin)).toBe(
+            0
+          );
         }, 20000);
       }
 
@@ -439,12 +455,7 @@ describe('The framing of a viewport whose element has no size -- ', () => {
           FRAMING.pan,
           'pan when shown'
         );
-        expect(
-          countChangedPixels(
-            await family.picture(viewport),
-            await family.picture(twin)
-          )
-        ).toBe(0);
+        expect(await countChangedPixelsAtRest(family, viewport, twin)).toBe(0);
       }, 20000);
 
       it(`of ${family.name} on ${engineName}, written while hidden and shown at another size, is the framing restored on a viewport of that size`, async function () {
@@ -484,12 +495,7 @@ describe('The framing of a viewport whose element has no size -- ', () => {
           'world pan at the other size'
         );
         expect(viewport.getViewFraming().zoom).toBeCloseTo(FRAMING.zoom, 4);
-        expect(
-          countChangedPixels(
-            await family.picture(viewport),
-            await family.picture(twin)
-          )
-        ).toBe(0);
+        expect(await countChangedPixelsAtRest(family, viewport, twin)).toBe(0);
       }, 20000);
     }
   }

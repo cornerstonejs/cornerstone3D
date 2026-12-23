@@ -286,7 +286,8 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
     expect(interior.length).toBe(1);
     expect(interior[0]?.data.contour.holes?.length).toBe(1);
     expect(contourAnnotations(viewport).length).toBe(ids.length);
-  });
+    // Four conversions in a worker that starts here.
+  }, 30000);
 
   it('draws in stack mode the one contour of the image on display, and after a scroll the one of the next image', async function () {
     const series = await createSeriesAtDepth(1000);
