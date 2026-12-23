@@ -193,6 +193,10 @@ export default defineConfig({
 This configuration is for basic usage of cornerstone3D tools, no polySeg and no labelmap interpolation
 :::
 
+The plugin and `optimizeDeps` are for the dev server. A production build with Vite 8
+needs only `worker: { format: 'es' }`, also for PolySeg, labelmap interpolation and
+NIfTI files. Vite then finds all workers and WebAssembly files by itself.
+
 ### Advanced Setup
 
 #### PolySeg
@@ -200,7 +204,7 @@ This configuration is for basic usage of cornerstone3D tools, no polySeg and no 
 If you need to use polyseg to convert between segmentation representations, you can add the following as a dependency and initialize the cornerstoneTools with the following configuration:
 
 ```bash
-yarn add @cornerstonejs/polymorphic-segmentation
+npm install @cornerstonejs/polymorphic-segmentation
 ```
 
 ```js
@@ -251,7 +255,7 @@ export default defineConfig({
 you need to add the following to your vite config:
 
 ```bash
-yarn add @cornerstonejs/labelmap-interpolation
+npm install @cornerstonejs/labelmap-interpolation
 ```
 
 and then you need to edit the vite config to include the following:
@@ -308,11 +312,8 @@ export default nextConfig;
 
 ### Advanced Setup (PolySeg & Labelmap Interpolation)
 
-You might need to add
-
-```js
-
-```
+Both load WebAssembly from a worker. Add the rule for `.wasm` files under
+[Webpack](#4-webpack) below.
 
 ## Troubleshooting
 
