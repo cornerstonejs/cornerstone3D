@@ -70,6 +70,7 @@
     "webpack:watch": "webpack --mode development --progress --watch  --config ./.webpack/webpack.dev.js"
   },
   "dependencies": {
+    "gl-matrix": "3.4.3",
     "nifti-reader-js": "0.6.9"
   },
   "devDependencies": {

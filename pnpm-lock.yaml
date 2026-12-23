@@ -616,7 +616,7 @@ importers:
 
   packages/adapters:
     dependencies:
-      '@babel/runtime-corejs2':
+      '@babel/runtime':
         specifier: 7.26.10
         version: 7.26.10
       buffer:
@@ -843,6 +843,9 @@ importers:
       '@kitware/vtk.js':
         specifier: 38.2.20
         version: 38.2.20(autoprefixer@10.4.21(postcss@8.5.26))(wslink@2.5.0)
+      comlink:
+        specifier: 4.4.2
+        version: 4.4.2
       itk-wasm:
         specifier: 1.0.0-b.165
         version: 1.0.0-b.165(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
@@ -878,6 +881,9 @@ importers:
 
   packages/nifti-volume-loader:
     dependencies:
+      gl-matrix:
+        specifier: 3.4.3
+        version: 3.4.3
       nifti-reader-js:
         specifier: 0.6.9
         version: 0.6.9

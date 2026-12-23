@@ -179,7 +179,12 @@ function describeRepositoryOnlyPaths(found, distEsmDir) {
   ].join('\n');
 }
 
-module.exports = { findRepositoryOnlyPaths, describeRepositoryOnlyPaths };
+module.exports = {
+  declaredPackages,
+  describeRepositoryOnlyPaths,
+  findRepositoryOnlyPaths,
+  packageNameOf,
+};
 
 if (require.main === module) {
   const target = process.argv[2] || process.cwd();

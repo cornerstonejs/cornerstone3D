@@ -54,6 +54,7 @@
   "homepage": "https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/labelmap-interpolation/README.md",
   "dependencies": {
     "@itk-wasm/morphological-contour-interpolation": "1.1.0",
+    "comlink": "4.4.2",
     "itk-wasm": "1.0.0-b.165"
   },
   "devDependencies": {
