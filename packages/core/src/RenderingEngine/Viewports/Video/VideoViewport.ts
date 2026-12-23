@@ -1167,7 +1167,10 @@ class VideoViewport extends BaseViewport<
     const previousCamera = this.keepCameraThroughResize();
 
     this.resizeBindings();
-    this.modified(previousCamera);
+    this.modified();
+    if (previousCamera) {
+      this.triggerCameraModifiedEvent(previousCamera, 'resize');
+    }
     this.applyPendingViewFraming(pending);
   }
 
@@ -1334,6 +1337,7 @@ class VideoViewport extends BaseViewport<
 
     const sliceIndex = this.getCurrentImageIdIndex();
     const detail: EventTypes.NewImageEventDetail = {
+      cause: this.lastFrameEventNumber === undefined ? 'mount' : 'navigation',
       viewportId: this.id,
       renderingEngineId: this.renderingEngineId,
       displaySetId,

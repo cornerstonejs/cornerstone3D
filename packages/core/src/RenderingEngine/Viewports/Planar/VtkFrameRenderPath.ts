@@ -49,6 +49,7 @@ import { buildPlanarImageData } from './planarImageData';
 import {
   subscribeToBetterImageStages,
   triggerPlanarNewImage,
+  triggerPlanarNewImageOfMount,
 } from './planarImageEvents';
 import {
   applyPlanarICameraToActor,
@@ -154,6 +155,7 @@ export class VtkFrameRenderPath
               rendering,
               imageIdIndex: rendering.currentImageIdIndex,
               numberOfSlices: payload.imageIds.length,
+              isBetterStage: true,
             })
         );
 
@@ -161,14 +163,14 @@ export class VtkFrameRenderPath
     // binding represents a displayed-slice change; overlays (e.g. a segmentation
     // labelmap) must not fire it, otherwise adding/replacing the overlay snaps
     // the scrollbar to the overlay's own index (0) instead of the current slice.
-    if (options.role !== 'overlay') {
-      triggerPlanarNewImage(ctx, {
+    const announceImageOfMount = () =>
+      triggerPlanarNewImageOfMount(ctx, {
         displaySetId: data.id,
-        image: payload.image,
-        sliceIndex: payload.initialImageIdIndex ?? 0,
+        rendering,
+        image: rendering.currentImage,
         numberOfSlices: payload.imageIds.length,
+        isSource: options.role !== 'overlay',
       });
-    }
 
     return {
       rendering,
@@ -176,7 +178,15 @@ export class VtkFrameRenderPath
         this.updateAppearance(rendering, props);
       },
       applyViewState: (camera) => {
-        this.applyViewState(ctx, rendering, data.id, camera, payload.imageIds);
+        this.applyViewState(
+          ctx,
+          rendering,
+          data.id,
+          camera,
+          payload.imageIds,
+          announceImageOfMount
+        );
+        announceImageOfMount();
       },
       getFrameOfReferenceUID: () => {
         return this.getFrameOfReferenceUID(rendering);
@@ -222,7 +232,8 @@ export class VtkFrameRenderPath
     rendering: PlanarVtkFrameRendering,
     displaySetId: string,
     camera: unknown,
-    imageIds: string[]
+    imageIds: string[],
+    onImageFailed: () => void
   ): void {
     const planarCamera = camera as PlanarViewState | undefined;
 
@@ -314,6 +325,7 @@ export class VtkFrameRenderPath
       onError: () => {
         if (requestId === rendering.loadRequestId) {
           rendering.failedImageIdIndex = nextImageIdIndex;
+          onImageFailed();
         }
       },
     });
@@ -485,9 +497,17 @@ async function updateRenderedImage(args: {
   rendering: PlanarVtkFrameRendering;
   imageIdIndex: number;
   numberOfSlices: number;
+  isBetterStage?: boolean;
 }): Promise<void> {
-  const { ctx, displaySetId, image, rendering, imageIdIndex, numberOfSlices } =
-    args;
+  const {
+    ctx,
+    displaySetId,
+    image,
+    rendering,
+    imageIdIndex,
+    numberOfSlices,
+    isBetterStage,
+  } = args;
   const camera = ctx.viewport.getViewState();
   const { actor, mapper } = rendering;
 
@@ -578,9 +598,10 @@ async function updateRenderedImage(args: {
     ctx.viewport.notifySourceImagePlaced?.();
     triggerPlanarNewImage(ctx, {
       displaySetId,
+      rendering,
       image,
-      sliceIndex: imageIdIndex,
       numberOfSlices,
+      isBetterStage,
     });
   }
   ctx.display.requestRender();

@@ -18,9 +18,26 @@ import type {
 } from './GpuMemory';
 
 /**
+ * Why CAMERA_MODIFIED fired:
+ *
+ * - `'mount'`: the source display set was mounted, and `camera` is the camera
+ *   that the view opens with. `previousCamera` is the same camera.
+ * - `'resize'`: the element has a new size. The view keeps its camera, so the
+ *   two cameras are the same, and its zoom and pan against the fit change.
+ * - `'imageRequest'`: a stack was asked for another image. The picture and
+ *   the camera stay as they are until the image is there, and `NEW_IMAGE`
+ *   fires then.
+ * - `'view'`: any other change of the view state: a zoom, a pan, a rotation,
+ *   a flip, a reset, another slice or another plane of a volume.
+ */
+type CameraModifiedCause = 'mount' | 'resize' | 'imageRequest' | 'view';
+
+/**
  * CAMERA_MODIFIED Event's data
  */
 interface CameraModifiedEventDetail {
+  /** Why it fired. See {@link CameraModifiedCause}. */
+  cause: CameraModifiedCause;
   /** Previous camera properties */
   previousCamera?: ICamera;
   /** Current camera properties */
@@ -302,12 +319,27 @@ interface VolumeCacheVolumeAddedEventDetail {
 }
 
 /**
+ * Why NEW_IMAGE fired:
+ *
+ * - `'mount'`: the first image that the source display set shows after it was
+ *   mounted, also when a change of the render path mounted it again.
+ * - `'navigation'`: another image, slice or frame of the source, after a
+ *   scroll, a jump, a turn to another plane or while a video plays.
+ * - `'betterStage'`: a better stage of the image on display, from a
+ *   progressive load. The image id and the index are the ones of the event
+ *   before.
+ */
+type NewImageCause = 'mount' | 'navigation' | 'betterStage';
+
+/**
  * NEW_IMAGE Event's data. A viewport fires the event when it shows another
  * image of its source display set: a planar viewport for another image of a
  * stack and for another slice of a volume, a video viewport for another
  * frame. The detail has the same keys in every mode.
  */
 interface NewImageEventDetail {
+  /** Why it fired. See {@link NewImageCause}. */
+  cause: NewImageCause;
   /** unique id for the viewport */
   viewportId: string;
   /** unique id for the renderingEngine */
@@ -589,6 +621,7 @@ type ScrollOutOfBoundsEvent = CustomEventType<ScrollOutOfBoundsEventDetail>;
 export type {
   ViewportFidelityChangedEventDetail,
   ViewportFidelityChangedEvent,
+  CameraModifiedCause,
   CameraModifiedEventDetail,
   CameraModifiedEvent,
   DisplaySetAppearanceChangeCause,
@@ -625,6 +658,7 @@ export type {
   VolumeCacheVolumeRemovedEvent,
   VolumeCacheVolumeRemovedEventDetail,
   NewImageEvent,
+  NewImageCause,
   NewImageEventDetail,
   ImageSpacingCalibratedEvent,
   ImageSpacingCalibratedEventDetail,

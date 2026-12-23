@@ -762,6 +762,7 @@ describe('DISPLAY_SETS_CHANGED and NEW_IMAGE on a video viewport', () => {
       changed([], { removed: [VIDEO_ID], sourceChanged: true }),
     ]);
     expect(newImages.at(-1)).toEqual({
+      cause: 'navigation',
       viewportId: 'video',
       renderingEngineId: 'renderingEngine',
       displaySetId: VIDEO_ID,

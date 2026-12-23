@@ -9,7 +9,9 @@ import { resolvePlanarViewportView } from './PlanarResolvedView';
 import type { PlanarViewState } from './PlanarViewportTypes';
 import type {
   PlanarCanvasCpuSliceRendering,
+  PlanarCanvasFrameRendering,
   PlanarVtkCpuSliceRendering,
+  PlanarVtkFrameRendering,
   PlanarVtkGpuVolumeSliceRendering,
 } from './planarRuntimeTypes';
 
@@ -57,40 +59,109 @@ interface PlanarImageEventContext {
   };
 }
 
+/** What NEW_IMAGE says about the image that a stack rendering shows. */
+interface PlanarStackImage {
+  displaySetId: string;
+  rendering: PlanarStackEventRendering;
+  image: IImage;
+  numberOfSlices: number;
+}
+
 /** The rendering of a volume on any of its three draw paths. */
 type PlanarVolumeEventRendering =
   | PlanarCanvasCpuSliceRendering
   | PlanarVtkGpuVolumeSliceRendering
   | PlanarVtkCpuSliceRendering;
 
+/** The rendering of a stack on any of its two draw paths. */
+type PlanarStackEventRendering =
+  | PlanarCanvasFrameRendering
+  | PlanarVtkFrameRendering;
+
 /** The volume renderings whose first slice a view state has placed. */
 const renderingsWithPlacedSlice = new WeakSet<PlanarVolumeEventRendering>();
+
+/**
+ * The stack renderings that a mount has bound: `bound` until the first
+ * NEW_IMAGE of a rendering has fired, `announced` from then on.
+ */
+const boundStackRenderings = new WeakMap<
+  PlanarStackEventRendering,
+  'bound' | 'announced'
+>();
 
 /**
  * Fires NEW_IMAGE for the image of a stack that the viewport shows now: the
  * display set of the stack, the image object and its image id, its index in
  * the stack and the number of images of the stack.
+ *
+ * The first image of a rendering is the one of its mount, unless the view
+ * was moved again before that image arrived. An image that comes before the
+ * binding is in place fires nothing: `triggerPlanarNewImageOfMount` follows.
  */
 export function triggerPlanarNewImage(
   ctx: PlanarImageEventContext,
-  args: {
-    displaySetId: string;
-    image: IImage;
-    sliceIndex: number;
-    numberOfSlices: number;
-  }
+  {
+    displaySetId,
+    rendering,
+    image,
+    numberOfSlices,
+    isBetterStage = false,
+  }: PlanarStackImage & { isBetterStage?: boolean }
 ): void {
+  const state = boundStackRenderings.get(rendering);
+
+  if (!state) {
+    return;
+  }
+
+  const isMount = state === 'bound' && rendering.loadRequestId <= 1;
+
+  boundStackRenderings.set(rendering, 'announced');
+
   const detail: EventTypes.NewImageEventDetail = {
+    cause: isMount ? 'mount' : isBetterStage ? 'betterStage' : 'navigation',
     viewportId: ctx.viewportId,
     renderingEngineId: ctx.renderingEngineId,
-    displaySetId: args.displaySetId,
-    sliceIndex: args.sliceIndex,
-    numberOfSlices: args.numberOfSlices,
-    imageId: args.image.imageId,
-    image: args.image,
+    displaySetId,
+    sliceIndex: rendering.currentImageIdIndex,
+    numberOfSlices,
+    imageId: image.imageId,
+    image,
   };
 
   triggerEvent(ctx.viewport.element, Events.NEW_IMAGE, detail);
+}
+
+/**
+ * Fires the first NEW_IMAGE of a stack that was mounted as the source, for
+ * the image that it shows. A render path calls it after each view state: the
+ * first one comes when the binding is in place, so a listener finds the image
+ * in the getters of the viewport. While another image is on its way, as after
+ * an `initialViewReference`, the event waits for that image. When that image
+ * does not load, the path calls it again.
+ */
+export function triggerPlanarNewImageOfMount(
+  ctx: PlanarImageEventContext,
+  { isSource, ...shown }: PlanarStackImage & { isSource: boolean }
+): void {
+  const { rendering } = shown;
+
+  if (!boundStackRenderings.has(rendering)) {
+    // A layer over the source fires nothing for its first image.
+    boundStackRenderings.set(rendering, isSource ? 'bound' : 'announced');
+  }
+
+  const { currentImageIdIndex, failedImageIdIndex, lastRequestedImageIdIndex } =
+    rendering;
+  const awaitsOtherImage =
+    lastRequestedImageIdIndex !== undefined &&
+    lastRequestedImageIdIndex !== currentImageIdIndex &&
+    lastRequestedImageIdIndex !== failedImageIdIndex;
+
+  if (!awaitsOtherImage && boundStackRenderings.get(rendering) === 'bound') {
+    triggerPlanarNewImage(ctx, shown);
+  }
 }
 
 /**
@@ -140,9 +211,11 @@ function triggerPlanarVolumeNewImage(
   ctx: PlanarImageEventContext,
   displaySetId: string,
   rendering: PlanarVolumeEventRendering,
-  viewState: PlanarViewState | undefined
+  viewState: PlanarViewState | undefined,
+  cause: EventTypes.NewImageCause
 ): void {
   const detail: EventTypes.NewImageEventDetail = {
+    cause,
     viewportId: ctx.viewportId,
     renderingEngineId: ctx.renderingEngineId,
     displaySetId,
@@ -185,6 +258,12 @@ export function triggerPlanarVolumeNewImageOfPlacedSlice(
   renderingsWithPlacedSlice.add(rendering);
 
   if (isSourceBinding && (isFirstSlice || imageIdIndexChanged)) {
-    triggerPlanarVolumeNewImage(ctx, displaySetId, rendering, viewState);
+    triggerPlanarVolumeNewImage(
+      ctx,
+      displaySetId,
+      rendering,
+      viewState,
+      isFirstSlice ? 'mount' : 'navigation'
+    );
   }
 }

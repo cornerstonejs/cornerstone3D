@@ -86,11 +86,16 @@ function addStackDisplaySet(viewport, series) {
 
 /**
  * The one NEW_IMAGE that a volume fires for a slice: of the source display
- * set, with the slice index of the view as `sliceIndex`.
+ * set, with the slice index of the view as `sliceIndex`. The cause is the
+ * mount unless one is given.
  */
-function newImageOfSlice(viewport, { imageId, imageIdIndex, numberOfSlices }) {
+function newImageOfSlice(
+  viewport,
+  { imageId, imageIdIndex, numberOfSlices, cause = 'mount' }
+) {
   return [
     {
+      cause,
       viewportId: viewport.id,
       renderingEngineId,
       displaySetId: viewport.getSourceDisplaySetId(),
@@ -106,9 +111,10 @@ function newImageOfSlice(viewport, { imageId, imageIdIndex, numberOfSlices }) {
  * The one NEW_IMAGE that a stack fires for an image: of the source display
  * set, with the index of the image as `sliceIndex`.
  */
-function newImageOfStack(viewport, series, imageIdIndex) {
+function newImageOfStack(viewport, series, imageIdIndex, cause) {
   return [
     {
+      cause,
       viewportId: viewport.id,
       renderingEngineId,
       displaySetId: viewport.getSourceDisplaySetId(),
@@ -282,6 +288,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       expect(events.newImage).toEqual(
         newImageOfSlice(viewport, {
           imageId: undefined,
+          cause: 'navigation',
           imageIdIndex: imageIdIndex + 1,
           numberOfSlices,
         })
@@ -337,6 +344,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       expect(events.newImage).toEqual(
         newImageOfSlice(viewport, {
           imageId: viewport.getCurrentImageId(),
+          cause: 'navigation',
           imageIdIndex: imageIdIndex + 1,
           numberOfSlices: series.size.slices,
         })
@@ -373,6 +381,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
         expected.push(
           ...newImageOfSlice(viewport, {
             imageId: series.imageIds[6 - step],
+            cause: 'navigation',
             imageIdIndex: imageIdIndex + step,
             numberOfSlices: series.size.slices,
           })
@@ -407,7 +416,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
         expect(viewport.getCurrentImageIdIndex()).toBe(first);
         expect(viewport.getNumberOfSlices()).toBe(series.size.slices);
         expect(events.newImage).toEqual(
-          newImageOfStack(viewport, series, first)
+          newImageOfStack(viewport, series, first, 'mount')
         );
         expectNoOldPair(events);
       });
@@ -440,7 +449,9 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
         expect(viewport.getCurrentImageId()).toBe(
           series.imageIds[imageIdIndex]
         );
-        expected.push(...newImageOfStack(viewport, series, imageIdIndex));
+        expected.push(
+          ...newImageOfStack(viewport, series, imageIdIndex, 'navigation')
+        );
       }
 
       expect(events.newImage).toEqual(expected);

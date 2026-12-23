@@ -1266,7 +1266,7 @@ class PlanarViewport extends BaseViewport<
       // orientation markers paint their first frame off this event. Trigger the
       // event directly rather than routing through modified() to avoid a
       // redundant render (addLoadedData already rendered).
-      this.triggerCameraModifiedEvent(this.getCameraForEvent());
+      this.triggerCameraModifiedEvent(this.getCameraForEvent(), 'mount');
     }
 
     return true;
@@ -4043,7 +4043,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (previousCamera) {
-      this.triggerCameraModifiedEvent(previousCamera);
+      this.triggerCameraModifiedEvent(previousCamera, 'resize');
     }
 
     this.applyPendingViewFraming(pending);
@@ -4410,7 +4410,8 @@ class PlanarViewport extends BaseViewport<
   /**
    * Gives the view state to the bindings and draws. A change of the slice
    * alone (`onlyScrolls`) of a stack that still loads the new image changes
-   * nothing on the picture, so its draw waits for that image.
+   * nothing on the picture, so its draw waits for that image, and
+   * CAMERA_MODIFIED names the request as its cause.
    */
   protected override modified(
     previousCamera?: ICamera,
@@ -4434,7 +4435,10 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (previousCamera) {
-      this.triggerCameraModifiedEvent(previousCamera);
+      this.triggerCameraModifiedEvent(
+        previousCamera,
+        waitsForImage ? 'imageRequest' : 'view'
+      );
     }
   }
 

@@ -170,6 +170,7 @@ describe('Next video viewport', () => {
 
     expect(newImage).toHaveBeenCalled();
     expect(newImage.mock.calls.at(-1)[0].detail).toEqual({
+      cause: 'navigation',
       viewportId: 'video',
       renderingEngineId: 'renderingEngine',
       displaySetId: VIDEO_ID,
@@ -276,6 +277,7 @@ describe('Next video viewport', () => {
 
     expect(newImage).toHaveBeenCalledTimes(1);
     expect(newImage.mock.calls[0][0].detail).toEqual({
+      cause: 'navigation',
       viewportId: 'video',
       renderingEngineId: 'renderingEngine',
       displaySetId: VIDEO_ID,

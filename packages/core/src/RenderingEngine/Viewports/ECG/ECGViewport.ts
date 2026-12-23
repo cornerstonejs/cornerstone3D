@@ -658,7 +658,7 @@ class ECGViewport extends BaseViewport<
     this.render();
 
     if (previousCamera) {
-      this.triggerCameraModifiedEvent(previousCamera);
+      this.triggerCameraModifiedEvent(previousCamera, 'resize');
     }
 
     this.applyPendingViewFraming(pending);

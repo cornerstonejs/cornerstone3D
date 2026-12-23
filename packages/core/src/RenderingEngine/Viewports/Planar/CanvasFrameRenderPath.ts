@@ -60,6 +60,7 @@ import {
 import {
   subscribeToBetterImageStages,
   triggerPlanarNewImage,
+  triggerPlanarNewImageOfMount,
 } from './planarImageEvents';
 import {
   canvasToWorldPlanarRenderPathProjection,
@@ -229,17 +230,18 @@ export class CanvasFrameRenderPath
               numberOfSlices: payload.imageIds.length,
               props: rendering.appearance,
               rendering,
+              isBetterStage: true,
             })
         );
 
-    if (options.role !== 'overlay') {
-      triggerPlanarNewImage(ctx, {
+    const announceImageOfMount = () =>
+      triggerPlanarNewImageOfMount(ctx, {
         displaySetId: data.id,
-        image: payload.image,
-        sliceIndex: payload.initialImageIdIndex ?? 0,
+        rendering,
+        image: rendering.enabledElement.image,
         numberOfSlices: payload.imageIds.length,
+        isSource: options.role !== 'overlay',
       });
-    }
 
     return {
       rendering,
@@ -247,7 +249,15 @@ export class CanvasFrameRenderPath
         this.updateAppearance(rendering, props);
       },
       applyViewState: (camera) => {
-        this.applyViewState(ctx, rendering, data.id, camera, payload.imageIds);
+        this.applyViewState(
+          ctx,
+          rendering,
+          data.id,
+          camera,
+          payload.imageIds,
+          announceImageOfMount
+        );
+        announceImageOfMount();
       },
       getFrameOfReferenceUID: () => {
         return this.getFrameOfReferenceUID(rendering);
@@ -292,7 +302,8 @@ export class CanvasFrameRenderPath
     rendering: PlanarCanvasFrameRendering,
     displaySetId: string,
     camera: unknown,
-    imageIds: string[]
+    imageIds: string[],
+    onImageFailed: () => void
   ): void {
     const planarCamera = camera as PlanarViewState | undefined;
     const image = rendering.enabledElement.image;
@@ -371,6 +382,7 @@ export class CanvasFrameRenderPath
       onError: () => {
         if (requestId === rendering.loadRequestId) {
           rendering.failedImageIdIndex = nextImageIdIndex;
+          onImageFailed();
         }
       },
     });
@@ -1031,6 +1043,7 @@ async function updateRenderedImage(args: {
   numberOfSlices: number;
   props?: PlanarDisplaySetAppearance;
   rendering: PlanarCanvasFrameRendering;
+  isBetterStage?: boolean;
 }): Promise<void> {
   const {
     ctx,
@@ -1040,6 +1053,7 @@ async function updateRenderedImage(args: {
     numberOfSlices,
     props,
     rendering,
+    isBetterStage,
   } = args;
   const enabledElement = rendering.enabledElement;
   markImagePreScaled(image);
@@ -1114,9 +1128,10 @@ async function updateRenderedImage(args: {
     ctx.viewport.notifySourceImagePlaced?.();
     triggerPlanarNewImage(ctx, {
       displaySetId,
+      rendering,
       image,
-      sliceIndex: imageIdIndex,
       numberOfSlices,
+      isBetterStage,
     });
   }
   // cpuImage is drawn by the Planar viewport itself, not by the rendering

@@ -71,6 +71,7 @@ async function mount(viewport, options) {
 function expectOneNewImage(viewport, events, frameIndex) {
   expect(events.newImage.length).toBe(1);
   expect(events.newImage[0]).toEqual({
+    cause: 'mount',
     viewportId: 'nextVideoMount',
     renderingEngineId,
     displaySetId: TEST_VIDEO.imageId,

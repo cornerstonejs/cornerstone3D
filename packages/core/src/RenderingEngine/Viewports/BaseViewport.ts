@@ -1977,7 +1977,10 @@ abstract class BaseViewport<
    * changed, so a framing written while the element had no size is not set
    * again at the next resize.
    */
-  protected triggerCameraModifiedEvent(previousCamera: ICamera): void {
+  protected triggerCameraModifiedEvent(
+    previousCamera: ICamera,
+    cause: EventTypes.CameraModifiedCause = 'view'
+  ): void {
     this.pendingViewFraming = undefined;
 
     if (this.defaultOptions.suppressEvents) {
@@ -1985,6 +1988,7 @@ abstract class BaseViewport<
     }
 
     const eventDetail: EventTypes.CameraModifiedEventDetail = {
+      cause,
       previousCamera,
       camera: this.getCameraForEvent(),
       element: this.element,

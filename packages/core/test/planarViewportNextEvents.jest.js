@@ -270,6 +270,7 @@ describe('Direct next planar viewport events and image loads against the legacy 
         Events.DISPLAY_SETS_CHANGED,
       ]);
       expect(next.details[Events.NEW_IMAGE]).toEqual({
+        cause: 'mount',
         displaySetId: 'stack',
         imageId: legacy.stackNewImage.imageId,
         sliceIndex: legacy.stackNewImage.imageIdIndex,

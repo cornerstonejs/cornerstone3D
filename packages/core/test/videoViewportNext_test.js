@@ -245,6 +245,7 @@ describe('Direct next video viewport -- ', () => {
     expect(next.getNumberOfSlices()).toBe(TEST_VIDEO.numberOfFrames);
     expect(events.newImage).toEqual([
       {
+        cause: 'navigation',
         viewportId: 'nextVideo',
         renderingEngineId,
         displaySetId: TEST_VIDEO.imageId,
@@ -272,6 +273,7 @@ describe('Direct next video viewport -- ', () => {
     expect(indices).toEqual([...indices].sort((a, b) => a - b));
     events.newImage.forEach((detail) => {
       expect(detail).toEqual({
+        cause: 'navigation',
         viewportId: 'nextVideo',
         renderingEngineId,
         displaySetId: TEST_VIDEO.imageId,

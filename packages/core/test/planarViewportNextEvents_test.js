@@ -1045,6 +1045,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       expect(viewport.getCurrentImageIdIndex()).toBe(3);
       expect(detailsOf(events, Events.NEW_IMAGE)).toEqual([
         {
+          cause: 'navigation',
           viewportId: 'next',
           renderingEngineId,
           displaySetId: viewport.getSourceDisplaySetId(),
@@ -1056,6 +1057,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       ]);
       expect(cameraDetail).toEqual(
         jasmine.objectContaining({
+          cause: 'imageRequest',
           element: viewport.element,
           viewportId: 'next',
           renderingEngineId,
@@ -1088,6 +1090,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       expect(viewport.getCurrentImageIdIndex()).toBe(indexBefore + 1);
       expect(detailsOf(events, Events.NEW_IMAGE)).toEqual([
         {
+          cause: 'navigation',
           viewportId: 'next',
           renderingEngineId,
           displaySetId: viewport.getSourceDisplaySetId(),
@@ -1102,6 +1105,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       expect(detailsOf(events, 'CORNERSTONE_VOLUME_NEW_IMAGE')).toEqual([]);
       expect(cameraDetail).toEqual(
         jasmine.objectContaining({
+          cause: 'view',
           element: viewport.element,
           viewportId: 'next',
           renderingEngineId,

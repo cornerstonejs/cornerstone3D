@@ -486,8 +486,8 @@ class VolumeViewport3D extends BaseViewport<
    * Fires the CAMERA_MODIFIED of a mount as a planar mount fires it: once
    * for the call, after the display sets are bound and before
    * DISPLAY_SETS_CHANGED, with the camera that the view opens with as its
-   * camera and as its previous camera. A camera position synchronizer so
-   * reads a mount, and gives the pane the view of its group. It fires at the
+   * camera and as its previous camera, and with the cause `'mount'`, by which
+   * a synchronizer gives the pane the view of its group. It fires at the
    * first mount of the viewport, and at a later mount whose fit changed the
    * camera on display (other data, or a camera moved since the last fit); a
    * mount that leaves the camera as it was (the same data again, an overlay)
@@ -507,7 +507,7 @@ class VolumeViewport3D extends BaseViewport<
       return;
     }
 
-    this.triggerCameraModifiedEvent(camera);
+    this.triggerCameraModifiedEvent(camera, 'mount');
   }
 
   /**
