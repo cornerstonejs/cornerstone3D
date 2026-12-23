@@ -24,6 +24,7 @@ type ReferenceJson = {
 };
 
 type ReferenceCompatibilityJson = {
+  answersForPictureDuringJump: boolean;
   afterApply: {
     strictImage: boolean;
     targetSliceIndex: number;
@@ -131,6 +132,9 @@ test('reports viewport view reference compatibility as JSON', async ({
     planeNavigation: true,
     planeStrict: false,
   });
+  // A strict check answers for the image on display, not for the one that a
+  // jump asked for, so it turns true with the picture.
+  expect(result.answersForPictureDuringJump).toBe(true);
   expect(result.afterApply).toEqual({
     strictImage: true,
     targetSliceIndex: 2,
@@ -143,6 +147,7 @@ async function getReferenceCompatibilityJson(
   return page.evaluate(
     async ({ renderingEngineId, viewportId, stackDisplaySetId }) => {
       type BrowserViewport = {
+        getCurrentImageId(): string | undefined;
         getCurrentImageIdIndex(): number;
         getMaxImageIdIndex(): number;
         getViewReference(specifier?: { sliceIndex?: number }): ReferenceJson;
@@ -247,11 +252,16 @@ async function getReferenceCompatibilityJson(
         planeStrict: viewport.isReferenceViewable(planeReference),
       };
 
+      const isOnDisplay = () =>
+        viewport.getCurrentImageId() === fullReference.referencedImageId;
+
       viewport.setViewReference(imageReference);
       viewport.render();
-      await waitUntil(
-        () => viewport.getCurrentImageIdIndex() === referenceSliceIndex
-      );
+
+      const answersForPictureDuringJump =
+        viewport.isReferenceViewable(imageReference) === isOnDisplay();
+
+      await waitUntil(isOnDisplay);
       viewport.render();
 
       const references = {
@@ -261,6 +271,7 @@ async function getReferenceCompatibilityJson(
       };
 
       return {
+        answersForPictureDuringJump,
         afterApply: {
           strictImage: viewport.isReferenceViewable(imageReference),
           targetSliceIndex: viewport.getCurrentImageIdIndex(),
@@ -311,7 +322,7 @@ async function getReferenceCompatibilityJson(
       }
 
       async function waitUntil(predicate: () => boolean): Promise<void> {
-        for (let i = 0; i < 40; i++) {
+        for (let i = 0; i < 400; i++) {
           if (predicate()) {
             return;
           }
