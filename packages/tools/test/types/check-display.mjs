@@ -338,6 +338,7 @@ const program = ts.createProgram(
   [
     resolve('packages/tools/test/types/display.ts'),
     resolve('packages/codemods/test/viewer/after.ts'),
+    resolve('packages/codemods/test/editor/after.ts'),
     ...['display-data-moves', 'display-overlap'].map((name) =>
       resolve(
         'packages/codemods/registry/cornerstone3d/6/api-names/tests/typescript',
