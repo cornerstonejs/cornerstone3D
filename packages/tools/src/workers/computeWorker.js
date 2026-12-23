@@ -138,7 +138,7 @@ const computeWorker = {
     };
   },
   calculateSegmentsStatisticsVolume: (args) => {
-    const { mode, indices, unit, hasPixelSpacing } = args;
+    const { mode, indices, unit, hasPixelSpacing, voxelVolume } = args;
     const { segmentation, image } = computeWorker.getArgsFromInfo(args);
 
     const { voxelManager: segVoxelManager, spacing: segmentationSpacing } =
@@ -160,6 +160,7 @@ const computeWorker = {
       imageVoxelManager,
       indices,
       imageData,
+      voxelVolume,
     });
 
     // Get statistics based on the mode

@@ -206,32 +206,47 @@ export function getStatisticsImages(
 /**
  * The spacing of a labelmap volume. A volume of a single image takes the pixel
  * spacing as its depth when the file states none, so its depth is read from
- * the source image. `hasSize` is false when no depth is known.
+ * the source image. `hasSize` is false when no depth or no pixel size is
+ * known. `voxelVolume` is given when a calibration of the image makes it differ
+ * from the spacing, which stays the one that places the voxels.
  */
 export function getMeasuredSpacing(
   { operationData, reference },
   imageData: { getDimensions(): number[]; getSpacing(): number[] },
   viewport?: Types.IViewport
-): { spacing: Types.Point3; hasSize: boolean } {
+): { spacing: Types.Point3; hasSize: boolean; voxelVolume?: number } {
   const spacing = [...imageData.getSpacing()] as Types.Point3;
-  if (imageData.getDimensions()[2] !== 1) return { spacing, hasSize: true };
   const volume =
     operationData.volumeId && cache.getVolume(operationData.volumeId);
+  if (imageData.getDimensions()[2] !== 1) {
+    const isPixelSizeUnknown = [volume, reference].some(
+      (source) => source?.hasPixelSpacing === false
+    );
+    return { spacing, hasSize: !isPixelSizeUnknown };
+  }
   const imageId: string =
     operationData.referencedImageIds?.[0] ??
     volume?.referencedImageIds?.[0] ??
     cache.getImage(volume?.imageIds?.[0])?.referencedImageId ??
     volume?.imageIds?.[0];
-  if (!imageId || !metaData.get('imagePlaneModule', imageId))
-    return { spacing, hasSize: true };
+  const plane = imageId && metaData.get('imagePlaneModule', imageId);
+  if (!plane) return { spacing, hasSize: true };
   const { segmentationId } = operationData;
   const slices = sourceSlices(segmentationId, [imageId], viewport, reference);
   const depth = slices.depthOf(imageId);
-  if (depth)
+  if (depth) {
+    const measured = slices.voxelVolumeOf(imageId);
+    const stated = plane.columnPixelSpacing * plane.rowPixelSpacing * depth;
+    const isCalibrated = measured && !utilities.isEqual(measured, stated);
+    spacing[2] = depth;
     return {
-      spacing: [spacing[0], spacing[1], depth],
-      hasSize: slices.voxelVolumeOf(imageId) !== undefined,
+      spacing,
+      hasSize: measured !== undefined,
+      ...(isCalibrated && {
+        voxelVolume: spacing[0] * spacing[1] * depth * (measured / stated),
+      }),
     };
+  }
   // An application can give a volume of one slice its own depth.
   const standIn = utilities.calculateSpacingBetweenImageIds([imageId]);
   return { spacing, hasSize: !utilities.isEqual(spacing[2], standIn) };

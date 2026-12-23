@@ -177,7 +177,7 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
     return;
   }
 
-  const { spacing, hasSize } = getMeasuredSpacing(
+  const { spacing, hasSize, voxelVolume } = getMeasuredSpacing(
     segData,
     segmentationImageData,
     viewport
@@ -233,6 +233,7 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
       unit,
       mode,
       hasPixelSpacing: hasSize,
+      voxelVolume,
     }
   );
 

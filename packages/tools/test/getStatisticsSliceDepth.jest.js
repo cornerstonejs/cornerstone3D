@@ -1,4 +1,4 @@
-import { volumeLoader } from '@cornerstonejs/core';
+import { Enums, metaData, utilities, volumeLoader } from '@cornerstonejs/core';
 
 jest.mock('comlink', () => ({
   ...jest.requireActual('comlink'),
@@ -201,11 +201,84 @@ describe('a volume is never made up', () => {
     expect(await volumeOf([0], undefined, options)).toBe('2 mm³');
   });
 
+  // Both files have no position, so usingDefaultValues is set for both.
+  it.each([
+    ['a stated 1 x 1 mm', true, '12 mm³'],
+    ['a missing spacing', false, '4 voxels'],
+  ])('tells %s from the other', async (_name, hasPixelSpacing, expected) => {
+    const plane = {
+      sliceThickness: 3,
+      usingDefaultValues: true,
+      hasPixelSpacing,
+    };
+    expect(await volumeOf([0], undefined, { modality: 'OT', plane })).toBe(
+      expected
+    );
+  });
+
+  it('reports voxels for a labelmap volume over images without a pixel spacing', async () => {
+    const plane = { hasPixelSpacing: false };
+    const ids = await createSeries('ct', EVEN, { plane });
+    await volumeLoader.createAndCacheVolumeFromImages('ct-volume', ids);
+    createMask('seg', ids, square, { referencedVolumeId: 'ct-volume' });
+    const { volume } = await measure('seg');
+    expect(`${volume.value} ${volume.unit}`).toBe('24 voxels');
+  });
+
   it('gives an empty segment a volume of 0', async () => {
     const ids = await createSeries('ct', [0, 3, 9]);
     createMask('seg', ids, () => 0);
     const { count, volume } = await measure('seg');
     expect(count.value).toBe(0);
     expect(`${volume.value} ${volume.unit}`).toBe('0 mm³');
+  });
+});
+
+describe('a calibration of the user counts for segments as for the ROI tools', () => {
+  const { calibratedPixelSpacingMetadataProvider: calibrations } = utilities;
+  const { USER, UNCALIBRATED } = Enums.CalibrationTypes;
+
+  beforeAll(() => metaData.addProvider(calibrations.get));
+  afterEach(() => calibrations.clear());
+  afterAll(() => metaData.removeProvider(calibrations.get));
+
+  // 4 voxels of a 3 mm slice. A scale of 2 halves both sides of a pixel.
+  it.each([
+    ['no spacing and a scale', false, { type: USER, scale: 2 }, '3 mm³'],
+    ['a spacing and a scale', true, { type: USER, scale: 2 }, '3 mm³'],
+    [
+      'no spacing and a spacing of the user',
+      false,
+      { type: USER, rowPixelSpacing: 0.5, columnPixelSpacing: 2 },
+      '12 mm³',
+    ],
+    ['a mark as uncalibrated', true, { type: UNCALIBRATED }, '4 voxels'],
+  ])(
+    'one image with %s',
+    async (_name, hasPixelSpacing, calibration, expected) => {
+      const plane = {
+        sliceThickness: 3,
+        usingDefaultValues: true,
+        hasPixelSpacing,
+      };
+      const [id] = await createSeries('ct', [0], { modality: 'OT', plane });
+      calibrations.add(id, calibration);
+      createMask('seg', [id], square);
+      const { volume } = await measure('seg');
+      expect(`${volume.value} ${volume.unit}`).toBe(expected);
+    }
+  );
+
+  it('one image that the statistics read as a volume, at its real position', async () => {
+    const [id] = await createSeries('ct', [0], {
+      plane: { sliceThickness: 3 },
+    });
+    calibrations.add(id, { type: USER, scale: 2 });
+    await volumeLoader.createAndCacheVolumeFromImages('ct-volume', [id]);
+    createMask('seg', [id], square, { referencedVolumeId: 'ct-volume' });
+    const { volume, maxIJKs } = await measure('seg');
+    expect(`${volume.value} ${volume.unit}`).toBe('3 mm³');
+    for (const { pointIJK, pointLPS } of maxIJKs)
+      expect(pointLPS.slice(0, 2)).toEqual(pointIJK.slice(0, 2));
   });
 });

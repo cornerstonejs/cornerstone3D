@@ -73,20 +73,6 @@ function depthOfFile(plane: Plane): number | undefined {
 }
 
 /**
- * Whether the pixels of an image have a size in mm. The loaders fill in 1 x 1
- * for a file without Pixel Spacing and set `usingDefaultValues`, which they
- * also set for a missing position or orientation.
- */
-function hasPixelSize(plane: Plane): boolean {
-  const { rowPixelSpacing, columnPixelSpacing, usingDefaultValues } =
-    plane ?? {};
-  if (!(rowPixelSpacing > 0) || !(columnPixelSpacing > 0)) return false;
-  return (
-    !usingDefaultValues || rowPixelSpacing !== 1 || columnPixelSpacing !== 1
-  );
-}
-
-/**
  * The spacing of a slice from the gaps next to it. Next to a missing slice the
  * smaller gap counts, so a slice never fills the hole. The first and the last
  * slice have one gap, which is compared with the gap after it.
@@ -180,10 +166,9 @@ export function measureSlices(imageIds: string[], seriesImageIds: string[]) {
     sliceOf: (imageId: string) => found.get(imageId)?.slice,
     /** The volume of one voxel in mm³, undefined without a size in mm. */
     voxelVolumeOf(imageId: string): number | undefined {
-      const plane = readPlane(imageId);
       const depth = depthOf(imageId);
-      if (!depth || !hasPixelSize(plane)) return;
-      return plane.columnPixelSpacing * plane.rowPixelSpacing * depth;
+      const size = depth && utilities.getCalibratedPixelSize(imageId);
+      return size ? size[0] * size[1] * depth : undefined;
     },
     /** Whether the series has slices next to the images of interest. */
     hasOtherSlices(): boolean {
