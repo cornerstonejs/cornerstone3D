@@ -25,11 +25,14 @@ function publishedPaths(directory) {
     readFileSync(join(directory, 'package.json'), 'utf8')
   );
   return Object.entries(exports ?? {}).flatMap(([path, target]) => {
-    if (!target.types) return [];
+    if (!target?.types) return [];
     const id = name + path.slice(1);
     if (!path.includes('*')) return [id];
     const folder = join(directory, target.types.split('*')[0]);
-    return declarationsUnder(folder).map((star) => id.replace('*', star));
+    // A path whose target is null is closed.
+    return declarationsUnder(folder)
+      .filter((star) => exports[path.replace('*', star)] !== null)
+      .map((star) => id.replace('*', star));
   });
 }
 

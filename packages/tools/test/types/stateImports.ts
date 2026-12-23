@@ -18,6 +18,10 @@ export async function dynamic() {
   return { state, get };
 }
 
+// @ts-expect-error The editor stores its own plans. Use segmentation.modifySegment.
+export { storePlan } from '@cornerstonejs/tools/utilities/segmentation/storePlan';
+// @ts-expect-error Undo and Redo replay a patch. An application cannot.
+export type { LabelmapPatch } from '@cornerstonejs/tools/utilities/segmentation/labelmapPatch';
 // @ts-expect-error State internals are no longer exported.
 export { getAnnotations } from '@cornerstonejs/tools/annotation/annotationState';
 // @ts-expect-error Use segmentation.state.getSegmentation instead.
