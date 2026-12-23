@@ -5,6 +5,7 @@ import {
   type Types,
 } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
+import { loadImage } from './volumeSlices';
 
 // Gaps within 20% of each other are one slice spacing, as for a regular volume.
 const SPACING_TOLERANCE = 0.2;
@@ -65,32 +66,113 @@ function readSlice(imageId: string, plane: Plane): SourceSlice | undefined {
   return { imageId, origin, row, column, normal, pixelSpacing };
 }
 
-/** The depth that the file of one image states, in mm. */
-function depthOfFile(plane: Plane): number | undefined {
-  return [plane?.sliceThickness, plane?.spacingBetweenSlices]
+/** What the file of one image states, in mm. */
+function statedBy(plane: Plane) {
+  const [thickness, spacing] = [
+    plane?.sliceThickness,
+    plane?.spacingBetweenSlices,
+  ]
     .map(Number)
-    .find((depth) => depth > 0 && Number.isFinite(depth));
+    .map((n) => (n > 0 && Number.isFinite(n) ? n : undefined));
+  return { thickness, spacing };
 }
 
+/** The depth that the file of one image states, in mm. */
+function statedDepthOf(imageId: string): number | undefined {
+  const { thickness, spacing } = statedBy(readPlane(imageId));
+  return thickness ?? spacing;
+}
+
+const isSimilar = (a: number, b: number) =>
+  Math.abs(a - b) <= SPACING_TOLERANCE * Math.min(a, b);
+const isCloser = (a: number, b: number) => a < b && !isSimilar(a, b);
+/** Whether a gap holds two or more whole steps, so that slices are missing. */
+const isSteps = (gap: number, step: number) => {
+  const steps = Math.round(gap / step);
+  return steps > 1 && Math.abs(gap - steps * step) <= SPACING_TOLERANCE * step;
+};
+
 /**
- * The spacing of a slice from the gaps next to it. Next to a missing slice the
- * smaller gap counts, so a slice never fills the hole. The first and the last
- * slice have one gap, which is compared with the gap after it.
+ * The spacing of each slice of a series, from the sorted positions.
+ *
+ * 1. The mean of the two gaps next to the slice when they are similar, else the
+ *    smaller one. So a slice next to a missing one never fills the hole. The
+ *    first and the last slice compare their gap with the gap after it.
+ * 2. When the slices next to it are missing on both sides, these gaps are two or
+ *    more whole steps of the slices around it. Then the step counts.
+ *
+ * A series can also change its spacing on purpose, for example from 5 to 10 mm,
+ * which rule 2 has to tell apart (`isMissing`).
  */
-function spacingAt(slices: Stack['slices'], index: number): number {
-  const gap = (i: number) => slices[i + 1]?.position - slices[i]?.position;
+function getSpacings({ slices }: Stack): number[] {
   const last = slices.length - 1;
-  const isEnd = index === 0 || index === last;
-  const [near, next] = !isEnd
-    ? [gap(index - 1), gap(index)]
-    : index === 0
-      ? [gap(0), gap(1)]
-      : [gap(last - 1), gap(last - 2)];
-  // Two slices have a single gap.
-  if (!Number.isFinite(next)) return near;
-  const smaller = Math.min(near, next);
-  if (Math.abs(near - next) > SPACING_TOLERANCE * smaller) return smaller;
-  return isEnd ? near : (near + next) / 2;
+  const gaps = slices
+    .slice(1)
+    .map(({ position }, i) => position - slices[i].position);
+  const nearGaps = slices.map((_, i) => {
+    const [near, next] =
+      i === 0
+        ? [gaps[0], gaps[1]]
+        : i === last
+          ? [gaps[last - 1], gaps[last - 2]]
+          : [gaps[i - 1], gaps[i]];
+    // Two slices have a single gap.
+    if (next === undefined) return near;
+    if (!isSimilar(near, next)) return Math.min(near, next);
+    return i === 0 || i === last ? near : (near + next) / 2;
+  });
+  const smallest = nearGaps.reduce((a, b) => Math.min(a, b));
+  const stated = (i: number) => statedBy(readPlane(slices[i].slice.imageId));
+  const spacings: number[] = [];
+
+  function spacingOf(i: number): number {
+    return (spacings[i] ??= stepAround(i) ?? nearGaps[i]);
+  }
+
+  function stepAround(index: number): number | undefined {
+    const gap = nearGaps[index];
+    if (!isCloser(smallest, gap)) return;
+    /** The nearest slice on one side that has closer neighbours. */
+    const findCloser = (direction: 1 | -1) => {
+      for (let i = index + direction; slices[i]; i += direction)
+        if (isCloser(nearGaps[i], gap) && isSteps(gap, nearGaps[i])) return i;
+    };
+    const closer = [findCloser(-1), findCloser(1)].filter(
+      (i) => i !== undefined
+    );
+    if (!closer.length) return;
+    const steps = closer.map(spacingOf);
+    const isEnclosed = steps.length === 2 && isSimilar(steps[0], steps[1]);
+    const step = isEnclosed ? (steps[0] + steps[1]) / 2 : Math.max(...steps);
+    return isMissing({ index, gap, step, isEnclosed, closer })
+      ? step
+      : undefined;
+  }
+
+  /** Whether slices are missing around a slice, and not just farther apart. */
+  function isMissing({ index, gap, step, isEnclosed, closer }): boolean {
+    // The file can state the distance to the next slice.
+    const { spacing, thickness } = stated(index);
+    if (spacing && isSimilar(spacing, step)) return true;
+    if (spacing && isSimilar(spacing, gap)) return false;
+    // Thicker slices belong to a part of the series with a wider spacing.
+    if (closer.some((i: number) => isCloser(stated(i).thickness, thickness)))
+      return false;
+
+    let first = index;
+    let end = index;
+    while (isSimilar(gaps[first - 1], gap)) first--;
+    while (isSimilar(gaps[end], gap)) end++;
+    const repeats = end - first;
+    // A gap that repeats is a spacing of the series, unless the slices are as
+    // thin as those on both sides of this part.
+    if (repeats > 2)
+      return isEnclosed && !!thickness && !isCloser(thickness, step);
+    const usual = gaps.filter((other) => isSimilar(other, step)).length;
+    return isEnclosed || usual > Math.max(repeats, 1);
+  }
+
+  return slices.map((_, i) => spacingOf(i));
 }
 
 /**
@@ -100,7 +182,7 @@ function spacingAt(slices: Stack['slices'], index: number): number {
  * @param imageIds - the images of interest, for example those under a mask
  * @param seriesImageIds - the images of their series, see `getSeriesOfImages`
  */
-export function measureSlices(imageIds: string[], seriesImageIds: string[]) {
+function measureSlices(imageIds: string[], seriesImageIds: string[]) {
   const stacks: Stack[] = [];
   const found = new Map<
     string,
@@ -109,6 +191,8 @@ export function measureSlices(imageIds: string[], seriesImageIds: string[]) {
   /** Images without metadata yet: a file that has not been loaded. */
   const unknown: string[] = [];
   const own = new Set(imageIds);
+  /** Whether two images of interest lie at one position. */
+  let isPositionShared = false;
 
   // The images of interest come first, so they win a shared position.
   for (const imageId of new Set([...imageIds, ...seriesImageIds])) {
@@ -136,10 +220,14 @@ export function measureSlices(imageIds: string[], seriesImageIds: string[]) {
       const previous = stack.slices[stack.slices.length - 1];
       if (!previous || item.position - previous.position > SAME_POSITION)
         stack.slices.push(item);
-      else if (own.has(item.slice.imageId) && !own.has(previous.slice.imageId))
-        stack.slices[stack.slices.length - 1] = item;
+      else if (own.has(item.slice.imageId)) {
+        if (own.has(previous.slice.imageId)) isPositionShared = true;
+        else stack.slices[stack.slices.length - 1] = item;
+      }
     }
   }
+
+  const spacings = new Map<Stack, number[]>();
 
   /**
    * The depth in mm that one image stands for: the distance to the slices next
@@ -147,15 +235,16 @@ export function measureSlices(imageIds: string[], seriesImageIds: string[]) {
    * known (US, MG, DX). A depth is never made up.
    */
   function depthOf(imageId: string): number | undefined {
-    const stated = depthOfFile(readPlane(imageId));
+    const stated = statedDepthOf(imageId);
     const { stack, position } = found.get(imageId) ?? {};
     if (!(stack?.slices.length > 1)) return stated;
     const index = stack.slices.findIndex(
       (item) => Math.abs(item.position - position) <= SAME_POSITION
     );
-    const spacing = spacingAt(stack.slices, index);
+    if (!spacings.has(stack)) spacings.set(stack, getSpacings(stack));
+    const spacing = spacings.get(stack)[index];
     // A file that is not loaded may lie in the gap.
-    return unknown.length && stated ? Math.min(stated, spacing) : spacing;
+    return unknown.length ? stated && Math.min(stated, spacing) : spacing;
   }
 
   return {
@@ -163,12 +252,27 @@ export function measureSlices(imageIds: string[], seriesImageIds: string[]) {
     seriesImageIds,
     unknown,
     depthOf,
+    /** Whether a depth needs the files that are not loaded yet. */
+    awaitsFiles: () =>
+      unknown.length > 0 && !imageIds.every((id) => statedDepthOf(id)),
     sliceOf: (imageId: string) => found.get(imageId)?.slice,
     /** The volume of one voxel in mm³, undefined without a size in mm. */
     voxelVolumeOf(imageId: string): number | undefined {
       const depth = depthOf(imageId);
       const size = depth && utilities.getCalibratedPixelSize(imageId);
       return size ? size[0] * size[1] * depth : undefined;
+    },
+    /** Whether the images of interest are different slices of one series. */
+    isOneSeries(): boolean {
+      const series = imageIds.map(
+        (id) => metaData.get('generalSeriesModule', id)?.seriesInstanceUID
+      );
+      const planes = imageIds.map((id) => found.get(id)?.stack);
+      return (
+        !isPositionShared &&
+        new Set(series).size === 1 &&
+        new Set(planes).size === 1
+      );
     },
     /** Whether the series has slices next to the images of interest. */
     hasOtherSlices(): boolean {
@@ -195,14 +299,55 @@ export function measureSlices(imageIds: string[], seriesImageIds: string[]) {
   };
 }
 
-export type MeasuredSlices = ReturnType<typeof measureSlices>;
+export type MeasuredSlices = ReturnType<typeof measureSlices> & {
+  /** Measures once more, when files that were not loaded have arrived. Only then
+   * the phases of a 4D series are known for certain. */
+  measureAgain(): MeasuredSlices;
+  /** Loads the other files of the series when a depth is not known without. */
+  withFiles(): Promise<MeasuredSlices>;
+};
+
+/** Measures images among the slices of their series (`measureSlices`). */
+export function measureInSeries(
+  imageIds: string[],
+  volume?: Types.IImageVolume,
+  viewports?: Types.IViewport[]
+): MeasuredSlices {
+  const seriesImageIds = getSeriesOfImages(imageIds, volume, viewports);
+  const slices = measureSlices(imageIds, seriesImageIds);
+  const measureAgain = () => measureInSeries(imageIds, volume, viewports);
+  return {
+    ...slices,
+    measureAgain,
+    async withFiles() {
+      if (!slices.awaitsFiles()) return this;
+      await Promise.allSettled(slices.unknown.map(loadImage));
+      return measureAgain();
+    },
+  };
+}
+
+/** The images of the phase of a 4D volume that an image belongs to. */
+function getPhaseOfImage(
+  volume: Types.IImageVolume | undefined,
+  imageId: string
+): string[] | undefined {
+  if (!volume?.isDynamicVolume?.()) return;
+  const { numDimensionGroups } = volume;
+  for (let group = 1; group <= numDimensionGroups; group++) {
+    const ids = (volume as Types.IDynamicImageVolume).getDimensionGroupImageIds(
+      group
+    );
+    if (ids.includes(imageId)) return ids.filter(Boolean);
+  }
+}
 
 /**
  * The images of the series that some of its images belong to: of the volume,
  * the registered display set or the viewport that has them, the one with the
  * most images. Of a 4D series, only the images of the same phases.
  */
-export function getSeriesOfImages(
+function getSeriesOfImages(
   imageIds: string[],
   volume?: Types.IImageVolume,
   viewports: Types.IViewport[] = []
@@ -211,6 +356,11 @@ export function getSeriesOfImages(
   for (const imageId of imageIds) {
     if (series.has(imageId)) continue;
     series.add(imageId);
+    const phaseImageIds = getPhaseOfImage(volume, imageId);
+    if (phaseImageIds) {
+      phaseImageIds.forEach((id) => series.add(id));
+      continue;
+    }
     const lists = [
       volume?.imageIds,
       ...(displaySetRegistry?.findIds?.(imageId) ?? []).map(

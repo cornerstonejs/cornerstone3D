@@ -1,6 +1,4 @@
 import {
-  cache,
-  imageLoader,
   utilities,
   getWebWorkerManager,
   Enums,
@@ -19,13 +17,21 @@ import {
   getVideoViewportOfSegmentation,
   getImageReferenceInfo,
   getReferencedImageIdsOfLabelmap,
+  getUnitOfImages,
 } from './utilsForWorker';
+import {
+  clearSlices,
+  getMaskedSlices,
+  getSliceImageIds,
+  loadImage,
+  loadSlices,
+} from './volumeSlices';
 import { getPixelValueUnitsImageId } from '../getPixelValueUnits';
 import VolumetricCalculator from './VolumetricCalculator';
 import { WorkerTypes } from '../../enums';
 import type { NamedStatistics } from '../../types';
 import { registerComputeWorker } from '../registerComputeWorker';
-import { measureSlices, type MeasuredSlices } from './sourceSlices';
+import type { MeasuredSlices } from './sourceSlices';
 
 const cs3dLogger = utilities.logger.toolsLog.getLogger(
   'utilities.segmentation.getStatistics'
@@ -67,8 +73,11 @@ type GetSphereMean = (
  * image uses the slice thickness of its file. When the images state no depth or
  * no pixel spacing (US, MG, DX, video), the volume is a number of `voxels`.
  *
+ * Images under the segment that have not arrived are loaded, and the promise
+ * rejects when one does not load.
+ *
  * Over a 4D series, a phase without masks has no statistics: the result is
- * undefined.
+ * undefined. A slice that the phase does not have is left out.
  */
 async function getStatistics({
   segmentationId,
@@ -171,6 +180,7 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
     imageVoxelManager,
     segmentationImageData,
     imageData,
+    imageVolume,
   } = strategyData;
 
   if (!segmentationVoxelManager || !segmentationImageData) {
@@ -179,7 +189,7 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
 
   const { spacing, hasSize, voxelVolume } = getMeasuredSpacing(
     segData,
-    segmentationImageData,
+    strategyData,
     viewport
   );
 
@@ -200,12 +210,24 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
     return;
   }
 
+  const dimensions = segmentationImageData.getDimensions();
+  const mask = operationData.selection.volume(
+    segmentationScalarData,
+    segmentationImageData
+  );
+  const masked = getMaskedSlices(mask, dimensions, indices);
+  const imageIds = getSliceImageIds(imageVolume);
+  const measured = await loadSlices(imageVoxelManager, imageIds, masked);
+  const measuredIds = measured.map((k) => imageIds[k]).filter(Boolean);
+  unit = getUnitOfImages(measuredIds, unit);
+
   const segmentationInfo = {
-    scalarData: operationData.selection.volume(
-      segmentationScalarData,
-      segmentationImageData
+    scalarData: clearSlices(
+      mask,
+      dimensions,
+      masked.filter((k) => !measured.includes(k))
     ),
-    dimensions: segmentationImageData.getDimensions(),
+    dimensions,
     spacing,
     origin: segmentationImageData.getOrigin(),
     direction: segmentationImageData.getDirection(),
@@ -238,19 +260,21 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
   );
 
   const radiusIJK = getSphereRadiusIJK(spacing);
-  return processStatistics(
-    stats,
-    mode,
-    unit,
-    (testMax) =>
-      getSphereStats(
-        testMax,
-        radiusIJK,
-        segmentationImageData,
-        imageVoxelManager,
-        spacing
-      )?.mean.value as number
-  );
+  return processStatistics(stats, mode, unit, async (testMax) => {
+    const [, , k] = testMax.pointIJK;
+    const around = Array.from(
+      { length: 2 * radiusIJK[2] + 1 },
+      (_, i) => k - radiusIJK[2] + i
+    ).filter((slice) => slice >= 0 && slice < dimensions[2]);
+    await loadSlices(imageVoxelManager, imageIds, around);
+    return getSphereStats(
+      testMax,
+      radiusIJK,
+      segmentationImageData,
+      imageVoxelManager,
+      spacing
+    )?.mean.value as number;
+  });
 }
 
 /** Finishes the statistics of the union, or of each segment. */
@@ -314,6 +338,8 @@ const processSegmentationStatistics = async ({
   unit,
   getSphereMean,
 }) => {
+  const { integral } = stats;
+  delete stats.integral;
   stats.mean.unit = unit;
   stats.max.unit = unit;
   stats.min.unit = unit;
@@ -355,7 +381,8 @@ const processSegmentationStatistics = async ({
     stats.lesionGlycolysis = {
       name: 'lesionGlycolysis',
       label: 'Lesion Glycolysis',
-      value: mtv * suvMean,
+      // Slices of different depths do not count alike.
+      value: integral ?? mtv * suvMean,
       unit: `${stats.volume.unit}·${unit}`,
     };
 
@@ -417,6 +444,7 @@ async function calculateStackStatistics({
   // A pane loads the images that it shows, so a mask can lie on others. An
   // image that fails to load is reported below.
   await Promise.allSettled((referencedImageIds ?? []).map(loadImage));
+  slices = await slices?.withFiles();
 
   // Get segmentation and image info for each image in the stack
   const { segmentationInfo, imageInfo } =
@@ -425,6 +453,11 @@ async function calculateStackStatistics({
   segmentationInfo.forEach((frame, i) => {
     frame.scalarData = selection.slice(frame.scalarData, segImageIds[i]);
   });
+  const measuredIds = (referencedImageIds ?? []).filter((_, i) => {
+    const { scalarData, dimensions } = segmentationInfo[i];
+    return getMaskedSlices(scalarData, dimensions, indices).length;
+  });
+  unit = getUnitOfImages(measuredIds, unit);
 
   const stats = await getWebWorkerManager().executeTask(
     'compute',
@@ -445,9 +478,6 @@ async function calculateStackStatistics({
   );
 }
 
-const loadImage = async (imageId: string): Promise<Types.IImage> =>
-  cache.getImage(imageId) ?? imageLoader.loadAndCacheImage(imageId);
-
 // Positions are rounded in the files. The outermost voxels lie on the sphere.
 const SPHERE_EDGE = 1.001;
 
@@ -464,9 +494,7 @@ function getStackSphereMean(
   return async ({ sliceIndex, pointLPS }) => {
     // Some loaders know the position of an image only once its file is loaded.
     located ??= Promise.all(slices.unknown.map(loadImage)).then((images) =>
-      images.length
-        ? measureSlices(slices.imageIds, slices.seriesImageIds)
-        : slices
+      images.length ? slices.measureAgain() : slices
     );
     const { depthOf, sliceOf, slicesNear } = await located;
     const imageId = imageIds[sliceIndex];

@@ -17,9 +17,15 @@ interface VolumetricState {
   }>;
   /** The sum of the voxel volumes, when the voxels carry their own. */
   volume?: number;
+  /** The sum of value times voxel volume, when the voxels carry their own. */
+  integral?: number;
   /** Whether a voxel has no known size. */
   hasUnknownSize: boolean;
 }
+
+/** `integral` is given when the voxels carry their own volume: with slices of
+ * different depths it is not the mean times the volume. */
+export type VolumetricStatistics = NamedStatistics & { integral?: number };
 
 /** One voxel. The images of a stack can differ in slice spacing, so a voxel of
  * a stack carries its volume in mm³, or null when the image has no size in mm,
@@ -48,6 +54,8 @@ function volumetricStatsCallback(
     state.hasUnknownSize = true;
   } else if (voxelVolume !== undefined) {
     state.volume = (state.volume ?? 0) + voxelVolume;
+    if (typeof value === 'number')
+      state.integral = (state.integral ?? 0) + value * voxelVolume;
   }
   const { maxIJKs } = state;
   const length = maxIJKs.length;
@@ -96,7 +104,7 @@ function volumetricGetStatistics(
     hasPixelSpacing?: boolean;
     unit?: string;
   }
-): NamedStatistics {
+): VolumetricStatistics {
   const { spacing, calibration } = options;
   // Without a size in mm the volume is a number of voxels.
   const hasSize = options.hasPixelSpacing !== false && !state.hasUnknownSize;
@@ -127,12 +135,17 @@ function volumetricGetStatistics(
   );
   stats.array.push(stats.volume);
 
+  const { integral } = state;
+
   // Reset state
   state.maxIJKs = [];
   state.volume = undefined;
+  state.integral = undefined;
   state.hasUnknownSize = false;
 
-  return stats;
+  return hasSize && integral !== undefined
+    ? Object.assign(stats, { integral })
+    : stats;
 }
 
 /**
@@ -156,7 +169,7 @@ export class VolumetricCalculator extends BasicStatsCalculator {
     unit?: string;
     calibration?: unknown;
     hasPixelSpacing?: boolean;
-  }): NamedStatistics {
+  }): VolumetricStatistics {
     const optionsWithUnit = {
       ...options,
       unit: options?.unit || 'none',
@@ -198,7 +211,7 @@ export class InstanceVolumetricCalculator extends InstanceBasicStatsCalculator {
     unit?: string;
     calibration?: unknown;
     hasPixelSpacing?: boolean;
-  }): NamedStatistics {
+  }): VolumetricStatistics {
     const optionsWithUnit = {
       ...options,
       unit: options?.unit || 'none',

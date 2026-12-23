@@ -6,10 +6,13 @@ jest.mock('comlink', () => ({
 }));
 
 import {
+  breakImage,
   createMask,
+  createMaskVolume,
   createSeries,
   hideMetadataUntilLoaded,
   measure,
+  randomFrom,
   square,
 } from './statisticsSetup';
 import * as segmentation from '../src/stateManagement/segmentation';
@@ -114,6 +117,183 @@ describe('the volume of a segment takes its depth from the source images', () =>
     [1, 2, 4, 5].forEach((k) => hideMetadataUntilLoaded(ids[k]));
     createMask('seg', pick(ids, [0, 3]), square);
     expect((await measure('seg')).volume.value).toBe(24);
+  });
+});
+
+describe('a depth that waits for files, without a stated thickness', () => {
+  it('is known when the other files have loaded', async () => {
+    const ids = await createSeries('ct', EVEN, { loaded: [0, 3] });
+    [1, 2, 4, 5].forEach((k) => hideMetadataUntilLoaded(ids[k]));
+    createMask('seg', pick(ids, [0, 3]), square);
+    expect((await measure('seg')).volume).toMatchObject({
+      value: 24,
+      unit: 'mm³',
+    });
+  });
+
+  it('stays unknown when one of them does not load', async () => {
+    const ids = await createSeries('ct', EVEN, { loaded: [0, 3] });
+    [1, 2, 4, 5].forEach((k) => hideMetadataUntilLoaded(ids[k]));
+    breakImage(ids[2]);
+    createMask('seg', pick(ids, [0, 3]), square);
+    expect((await measure('seg')).volume).toMatchObject({
+      value: 8,
+      unit: 'voxels',
+    });
+  });
+});
+
+describe('a slice whose neighbours are missing', () => {
+  /** The depth of each slice, measured with a mask on that slice alone. */
+  async function depthsOf(positions, plane) {
+    const ids = await createSeries('ct', positions, { plane });
+    const depths = [];
+    for (const [k, id] of ids.entries()) {
+      createMask(`seg${k}`, [id], square);
+      const { volume } = await measure(`seg${k}`);
+      expect(volume.unit).toBe('mm³');
+      depths.push(Number((volume.value / 4).toFixed(3)));
+    }
+    return depths;
+  }
+  const all = (depth, count) => new Array(count).fill(depth);
+  const thickness = (mm) => ({ sliceThickness: mm });
+
+  it.each([
+    ['on both sides', [0, 3, 6, 12, 18, 21, 24]],
+    ['on both sides, in a short series', [0, 3, 9, 15, 18]],
+    ['on both sides, listed out of order', [18, 0, 24, 12, 3, 21, 6]],
+    ['on both sides, below the origin', [-24, -21, -18, -12, -6, -3, 0]],
+    ['with holes of two sizes', [0, 3, 6, 12, 21, 24, 27]],
+    ['with a wide hole on both sides', [0, 3, 6, 21, 33, 36, 39]],
+    ['three times in a row', [0, 3, 6, 12, 21, 30, 36, 39, 42]],
+    ['between slices that miss one', [0, 3, 6, 12, 24, 36, 42, 45, 48]],
+    ['at the end', [0, 3, 6, 9, 15, 21]],
+    ['at the start', [0, 6, 12, 15, 18, 21]],
+    ['at the end, with holes of two sizes', [0, 3, 6, 9, 15, 24]],
+  ])('%s has the spacing of its series', async (_name, positions) => {
+    expect(await depthsOf(positions)).toEqual(all(3, positions.length));
+    // Contiguous, thin and overlapping slices: the thickness is not the depth.
+    for (const mm of [3, 1, 5]) {
+      segmentation.removeAllSegmentations();
+      const plane = thickness(mm);
+      expect(await depthsOf(positions, plane)).toEqual(
+        all(3, positions.length)
+      );
+    }
+  });
+
+  it('allows for rounded positions', async () => {
+    const positions = [0, 3.27, 6.54, 9.81, 16.35, 22.89, 26.16, 29.43].map(
+      (z) => Math.round(z * 10) / 10
+    );
+    for (const depth of await depthsOf(positions))
+      expect(Math.abs(depth - 3.27)).toBeLessThan(0.1);
+  });
+
+  it.each([
+    [
+      'the spacing that a series changes to',
+      [0, 5, 10, 15, 25, 35, 45],
+      undefined,
+      [5, 5, 5, 5, 10, 10, 10],
+    ],
+    [
+      'the spacing of thin slices',
+      [0, 10, 20, 30, 50, 70, 90],
+      thickness(1),
+      [10, 10, 10, 10, 20, 20, 20],
+    ],
+    [
+      'the spacing of the last slices, which are thicker',
+      [0, 5, 10, 15, 25, 35],
+      (k) => thickness(k < 4 ? 5 : 10),
+      [5, 5, 5, 5, 10, 10],
+    ],
+    [
+      'the distance that the file states',
+      [0, 5, 10, 15, 25, 35],
+      (k) => ({ spacingBetweenSlices: k < 4 ? 5 : 10 }),
+      [5, 5, 5, 5, 10, 10],
+    ],
+    [
+      'a gap that is no whole number of steps',
+      [0, 3, 6, 13, 20, 23, 26],
+      undefined,
+      [3, 3, 3, 7, 3, 3, 3],
+    ],
+    [
+      'a gap that is as usual as the other one',
+      [0, 3, 6, 12, 18],
+      undefined,
+      [3, 3, 3, 6, 6],
+    ],
+    [
+      'a wider spacing up to the last slice',
+      [0, 3, 6, 9, 12, 18, 24, 30],
+      thickness(3),
+      [3, 3, 3, 3, 3, 6, 6, 6],
+    ],
+    [
+      'a wider spacing of thin slices within a series',
+      [0, 10, 20, 40, 60, 80, 90, 100],
+      thickness(1),
+      [10, 10, 10, 20, 20, 10, 10, 10],
+    ],
+    ['gaps that grow', [0, 2, 6, 14], undefined, [2, 2, 4, 4]],
+    ['a wide spacing', [0, 10, 20, 30], thickness(1), [10, 10, 10, 10]],
+  ])('keeps %s', async (_name, positions, plane, expected) => {
+    expect(await depthsOf(positions, plane)).toEqual(expected);
+  });
+
+  // Every other slice is missing, so the wide gap repeats like a spacing.
+  it.each([
+    ['the file states the distance', { spacingBetweenSlices: 3 }, 3],
+    ['the slices are as thick as those on both sides', thickness(3), 3],
+    ['the file states nothing', undefined, 6],
+  ])('over a longer part when %s', async (_name, plane, depth) => {
+    const positions = [0, 3, 6, 12, 18, 24, 27, 30];
+    expect(await depthsOf(positions, plane)).toEqual(
+      positions.map((z) => (z === 12 || z === 18 ? depth : 3))
+    );
+  });
+
+  it('is measured alike beside the loaded volume and in a mask volume', async () => {
+    const ids = await createSeries('ct', [0, 3, 6, 12, 18, 21, 24]);
+    await volumeLoader.createAndCacheVolumeFromImages('ct-volume', ids);
+    createMask('seg', ids, square, { referencedVolumeId: 'ct-volume' });
+    expect((await measure('seg')).volume.value).toBe(4 * 7 * 3);
+    createMaskVolume('mask', 'ct-volume', square);
+    expect((await measure('mask')).volume.value).toBe(4 * 7 * 3);
+  });
+
+  it('has the step of random series that state it, whatever is missing', async () => {
+    const random = randomFrom(20261222);
+    for (let run = 0; run < 60; run++) {
+      const step = [1.25, 2, 3.27, 5][Math.floor(random() * 4)];
+      const rate = 0.2 + 0.4 * random();
+      const kept = Array.from({ length: 30 }, (_, k) => k).filter(
+        (k) => k < 2 || random() > rate
+      );
+      const positions = kept.map((k) => k * step);
+      const plane = { spacingBetweenSlices: step };
+      const ids = await createSeries(`ct${run}`, positions, { plane });
+      createMask(`seg${run}`, ids, square);
+      const { volume } = await measure(`seg${run}`);
+      expect(volume.value).toBeCloseTo(4 * step * kept.length, 6);
+      // Without that statement, a slice never gets more than its closest gap.
+      const plain = await createSeries(`plain${run}`, positions);
+      createMask(`plain${run}`, plain, square);
+      const measured = (await measure(`plain${run}`)).volume.value;
+      const gaps = positions.map((z, k) =>
+        Math.min(
+          ...[z - positions[k - 1], positions[k + 1] - z].filter((n) => n > 0)
+        )
+      );
+      const sum = gaps.reduce((a, b) => a + b);
+      expect(measured).toBeLessThanOrEqual(4 * sum + 1e-6);
+      expect(measured).toBeGreaterThanOrEqual(4 * step * kept.length - 1e-6);
+    }
   });
 });
 

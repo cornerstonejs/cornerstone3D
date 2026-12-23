@@ -10,6 +10,7 @@ import {
 } from '@cornerstonejs/core';
 import getOrCreateImageVolume from './getOrCreateImageVolume';
 import { hasSuvFactor } from '../suvFactor';
+import { getPixelValueUnitsImageId } from '../getPixelValueUnits';
 import { getLabelmapReferenceVolume } from './getReferenceVolumeForSegmentation';
 import {
   getOrCreateLabelmapVolume,
@@ -29,11 +30,7 @@ import {
 } from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 import { workerLabelmaps, isSameImagePlane } from './workerLabelmaps';
-import {
-  getSeriesOfImages,
-  measureSlices,
-  type MeasuredSlices,
-} from './sourceSlices';
+import { measureInSeries, type MeasuredSlices } from './sourceSlices';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -106,7 +103,7 @@ export const getSegmentationDataForWorker = (
             )
           );
       if (stack && !stack.imageIds.length) return [];
-      const segImageIds = stack?.imageIds ?? source.imageIds;
+      let segImageIds = stack?.imageIds ?? source.imageIds;
       let referencedImageIds =
         stack?.references.length && stack.references.every(Boolean)
           ? stack.references
@@ -127,11 +124,13 @@ export const getSegmentationDataForWorker = (
         referencedImageIds &&
         reference?.isDynamicVolume?.()
       ) {
-        referencedImageIds = displayedFrames(
+        ({ segImageIds, imageIds: referencedImageIds } = pairOnDisplay(
           viewport,
           reference as Types.IDynamicImageVolume,
+          segImageIds,
           referencedImageIds
-        );
+        ));
+        if (!segImageIds.length) return [];
       }
       const operationData = {
         viewport,
@@ -167,11 +166,13 @@ export const getSegmentationDataForWorker = (
  *
  * @param imageIds - the source image of each labelmap image, for a labelmap
  * without a volume
+ * @param asImages - gives the images also when one volume would do
  */
 export function getStatisticsImages(
   { operationData, segVolumeId, segImageIds, reconstructableVolume, reference },
   imageIds: string[] | undefined,
-  viewport?: Types.IViewport
+  viewport?: Types.IViewport,
+  asImages = false
 ):
   | { segImageIds: string[]; imageIds: string[]; slices: MeasuredSlices }
   | undefined {
@@ -186,22 +187,29 @@ export function getStatisticsImages(
       phase &&
       !reference &&
       !cache.getVolumeContainingImageId(phase.referencedImageIds.find(Boolean));
-    if (!isImagesOnly && !getIrregularLabelmapFrames(selection.source)) return;
+    if (
+      !asImages &&
+      !isImagesOnly &&
+      !getIrregularLabelmapFrames(selection.source)
+    )
+      return;
     const stack = selection.stack(
-      isImagesOnly
-        ? new Set(phase.referencedImageIds.filter(Boolean))
-        : undefined
+      phase ? new Set(phase.referencedImageIds.filter(Boolean)) : undefined
     );
-    segImageIds = stack.imageIds;
-    imageIds = reference?.isDynamicVolume?.()
-      ? displayedFrames(viewport, reference, stack.references)
-      : stack.references;
+    ({ segImageIds, imageIds } = reference?.isDynamicVolume?.()
+      ? pairOnDisplay(viewport, reference, stack.imageIds, stack.references)
+      : { segImageIds: stack.imageIds, imageIds: stack.references });
   }
-  const slices = sourceSlices(segmentationId, imageIds, viewport, reference);
+  const slices = getSourceSlices(
+    [segmentationId],
+    imageIds,
+    viewport,
+    reference
+  );
   // A mask that fills its source volume can use it. Without one, a volume of
   // the masked slices alone would miss the slices next to them.
   const isWhole = reference || !slices.hasOtherSlices();
-  if (!segVolumeId && reconstructableVolume && isWhole) return;
+  if (!asImages && !segVolumeId && reconstructableVolume && isWhole) return;
   return { segImageIds, imageIds, slices };
 }
 
@@ -214,14 +222,17 @@ export function getStatisticsImages(
  */
 export function getMeasuredSpacing(
   { operationData, reference },
-  imageData: { getDimensions(): number[]; getSpacing(): number[] },
+  {
+    segmentationImageData: imageData,
+    imageVolume,
+  }: Pick<StrategyData, 'segmentationImageData' | 'imageVolume'>,
   viewport?: Types.IViewport
 ): { spacing: Types.Point3; hasSize: boolean; voxelVolume?: number } {
   const spacing = [...imageData.getSpacing()] as Types.Point3;
   const volume =
     operationData.volumeId && cache.getVolume(operationData.volumeId);
   if (imageData.getDimensions()[2] !== 1) {
-    const isPixelSizeUnknown = [volume, reference].some(
+    const isPixelSizeUnknown = [volume, reference, imageVolume].some(
       (source) => source?.hasPixelSpacing === false
     );
     return { spacing, hasSize: !isPixelSizeUnknown };
@@ -234,7 +245,12 @@ export function getMeasuredSpacing(
   const plane = imageId && metaData.get('imagePlaneModule', imageId);
   if (!plane) return { spacing, hasSize: true };
   const { segmentationId } = operationData;
-  const slices = sourceSlices(segmentationId, [imageId], viewport, reference);
+  const slices = getSourceSlices(
+    [segmentationId],
+    [imageId],
+    viewport,
+    reference
+  );
   const depth = slices.depthOf(imageId);
   if (depth) {
     const measured = slices.voxelVolumeOf(imageId);
@@ -254,19 +270,17 @@ export function getMeasuredSpacing(
   return { spacing, hasSize: !utilities.isEqual(spacing[2], standIn) };
 }
 
-function sourceSlices(
-  segmentationId: string,
+/** Measures source images among the slices of the series that the panes show. */
+export function getSourceSlices(
+  segmentationIds: string[],
   imageIds: string[],
   viewport?: Types.IViewport,
   reference?: Types.IImageVolume
 ) {
   const viewports = viewport
     ? [viewport]
-    : getViewportsWithSegmentation(segmentationId);
-  return measureSlices(
-    imageIds,
-    getSeriesOfImages(imageIds, reference, viewports)
-  );
+    : segmentationIds.flatMap(getViewportsWithSegmentation);
+  return measureInSeries(imageIds, reference, viewports);
 }
 
 /**
@@ -300,6 +314,19 @@ function referencesOnDisplay(
   return new Set(groups[group - 1]);
 }
 
+/** The image of each slice in a phase of a 4D volume, and the place of each
+ * image. A phase that misses a slice has a hole for it. */
+function placesOf(source: Types.IDynamicImageVolume) {
+  const slicesOf = (group: number) =>
+    source.getDimensionGroupSliceImageIds?.(group) ??
+    source.getDimensionGroupImageIds(group);
+  const places = new Map<string, { group: number; z: number }>();
+  for (let group = 1; group <= source.numDimensionGroups; group++) {
+    slicesOf(group).forEach((id, z) => id && places.set(id, { group, z }));
+  }
+  return { slicesOf, places };
+}
+
 /** When only some planes have masks, keep the slice index of each
  * reference within its group. A partial stack does not start at z=0. */
 export function displayedFrames(
@@ -307,20 +334,41 @@ export function displayedFrames(
   source: Types.IDynamicImageVolume,
   refs: string[]
 ) {
-  const slicesOf = (group: number) =>
-    source.getDimensionGroupSliceImageIds?.(group) ??
-    source.getDimensionGroupImageIds(group);
+  const { slicesOf, places } = placesOf(source);
   const shown = slicesOf(utilities.getViewportDimensionGroup(viewport, source));
-  const indices = new Map<string, number>();
-  for (let n = 1; n <= source.numDimensionGroups; n++) {
-    slicesOf(n).forEach((id, z) => indices.set(id, z));
-  }
   return refs.map((id) => {
-    const imageId = shown[indices.get(id)];
+    const imageId = shown[places.get(id)?.z];
     if (!imageId)
       throw new Error('Labelmap references do not match the source volume');
     return imageId;
   });
+}
+
+/**
+ * The labelmap images with the source image that the pane shows for each. All
+ * phases share a mask of a single phase. The slices that the phase on display
+ * does not have are left out, and so are the masks of the other phases.
+ */
+function pairOnDisplay(
+  viewport: Types.IViewport | undefined,
+  source: Types.IDynamicImageVolume,
+  segImageIds: string[],
+  refs: string[]
+) {
+  const { slicesOf, places } = placesOf(source);
+  const group = utilities.getViewportDimensionGroup(viewport, source);
+  const shown = slicesOf(group);
+  const own = refs.map((id) => places.get(id));
+  if (!own.every(Boolean))
+    throw new Error('Labelmap references do not match the source volume');
+  const isShared = own.every((place) => place.group === own[0].group);
+  const imageIds = own.map((place) =>
+    isShared || place.group === group ? shown[place.z] : undefined
+  );
+  return {
+    segImageIds: segImageIds.filter((_, i) => imageIds[i]),
+    imageIds: imageIds.filter(Boolean),
+  };
 }
 
 /**
@@ -552,6 +600,24 @@ export const getImageReferenceInfo = (
 
   return getModalityUnitInfo(refImageId);
 };
+
+/** Whether the loader turned the values of a PET image into SUV. */
+export const isSuvImage = (imageId: string) =>
+  !!cache.getImage(imageId)?.preScale?.scaled && hasSuvFactor(imageId);
+
+/**
+ * The unit of the values that a segment has on some images, when `unit` is the
+ * one of its series. It is `unknown` when they have none in common: a PET whose
+ * files give a factor to SUV for some of its slices only.
+ */
+export function getUnitOfImages(imageIds: string[], unit: string): string {
+  const cached = imageIds.filter((imageId) => cache.getImage(imageId));
+  const isSuv = new Set(cached.map(isSuvImage));
+  if (isSuv.size > 1) return 'unknown';
+  if (!cached.length || isSuv.has(unit === 'SUV')) return unit;
+  const { refImageId, modalityUnitOptions } = getModalityUnitInfo(cached[0]);
+  return getPixelValueUnitsImageId(refImageId, modalityUnitOptions);
+}
 
 /** The image id and the options of the unit of the values of an image. */
 function getModalityUnitInfo(refImageId: string) {

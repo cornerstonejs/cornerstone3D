@@ -13,7 +13,9 @@ import {
   imageLoader,
   metaData,
   utilities,
+  volumeLoader,
 } from '@cornerstonejs/core';
+import StreamingDynamicImageVolume from '@cornerstonejs/core/cache/classes/StreamingDynamicImageVolume';
 import '../src/workers/computeWorker';
 import * as segmentation from '../src/stateManagement/segmentation';
 import getStatistics from '../src/utilities/segmentation/getStatistics';
@@ -34,6 +36,8 @@ const cross = (a, b) => [
  *
  * @param options.spacing - the size of a pixel along a row and along a column
  * @param options.value - the value of pixel i, j of image k
+ * @param options.plane - more of the image plane module, or a function of k
+ * @param options.suvbw - the factor to SUV of a PET image, or a function of k
  * @param options.loaded - the images that are in the cache, all by default
  * @param options.displaySet - whether a display set has the series
  */
@@ -50,6 +54,7 @@ export async function createSeries(
     plane = {},
     phases,
     value = (k) => 10 * (k + 1),
+    suvbw = 1,
     loaded = positions.map((_, k) => k),
     displaySet = true,
   } = {}
@@ -74,7 +79,7 @@ export async function createSeries(
         pixelSpacing: [spacing[1], spacing[0]],
         rowPixelSpacing: spacing[1],
         columnPixelSpacing: spacing[0],
-        ...plane,
+        ...(typeof plane === 'function' ? plane(k) : plane),
       },
       imagePixelModule: {
         bitsAllocated: 16,
@@ -85,13 +90,84 @@ export async function createSeries(
         photometricInterpretation: 'MONOCHROME2',
       },
       generalSeriesModule: { modality, seriesInstanceUID: name },
-      scalingModule: modality === 'PT' ? { suvbw: 1 } : undefined,
+      scalingModule:
+        modality === 'PT'
+          ? { suvbw: typeof suvbw === 'function' ? suvbw(k) : suvbw }
+          : undefined,
+      petSeriesModule: modality === 'PT' ? { units: 'BQML' } : undefined,
       TemporalPositionIdentifier: phases?.[k],
     });
   });
   if (displaySet) displaySetRegistry.add(name, { imageIds });
   for (const k of loaded) await imageLoader.loadAndCacheImage(imageIds[k]);
   return imageIds;
+}
+
+/**
+ * A cached 4D PET. Its value is 100 times the phase.
+ *
+ * @param holes - the slices that a phase does not have, by phase number
+ * @returns the volume, and the image of each slice of each phase
+ */
+export async function createDynamicPet(
+  positions,
+  holes = {},
+  { phases = [1, 2], ...options } = {}
+) {
+  const frames = phases.flatMap((phase) =>
+    positions
+      .map((position, k) => ({ phase, position, k }))
+      .filter(({ k }) => !holes[phase]?.includes(k))
+  );
+  const imageIds = await createSeries(
+    'pet',
+    frames.map(({ position }) => position),
+    {
+      modality: 'PT',
+      phases: frames.map(({ phase }) => phase),
+      value: (n) => 100 * frames[n].phase,
+      ...options,
+    }
+  );
+  const groups = phases.map((phase) => {
+    const group = new Array(positions.length);
+    frames.forEach((frame, n) => {
+      if (frame.phase === phase) group[frame.k] = imageIds[n];
+    });
+    return group;
+  });
+  const dimensions = [16, 16, positions.length];
+  const data = {
+    dimensions,
+    imageIdGroups: groups,
+    numberOfComponents: 1,
+    dataType: 'Float32Array',
+  };
+  const volume = new StreamingDynamicImageVolume(
+    {
+      ...data,
+      volumeId: 'pet-volume',
+      metadata: { FrameOfReferenceUID: 'frame', Modality: 'PT' },
+      spacing: [1, 1, positions[1] - positions[0]],
+      origin: [0, 0, positions[0]],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      imageIds,
+      splittingTag: 'TemporalPositionIdentifier',
+      voxelManager:
+        utilities.VoxelManager.createScalarDynamicVolumeVoxelManager({
+          ...data,
+          dimensionGroupNumber: 1,
+        }),
+    },
+    { imageIds, loadStatus: { loaded: true, callbacks: [] } }
+  );
+  cache.putVolumeSync('pet-volume', volume);
+  return { volume, groups };
+}
+
+/** Takes an image out of the cache. The next load brings it back. */
+export function evictImage(imageId) {
+  cache.removeImageLoadObject(imageId, { force: true });
 }
 
 /** Makes the next loads of an image fail. */
@@ -106,6 +182,8 @@ export function hideMetadataUntilLoaded(imageId) {
 }
 
 function loadImage(imageId) {
+  if (broken.has(imageId))
+    return { promise: Promise.reject(new Error(`no file for ${imageId}`)) };
   const entry = planes.get(imageId);
   if (entry.hidden) planes.set(imageId, entry.hidden);
   const { size, value, modality, imagePlaneModule } = planes.get(imageId);
@@ -136,15 +214,11 @@ function loadImage(imageId) {
       preScale: {
         enabled: true,
         scaled: true,
-        scalingParameters: { suvbw: 1 },
+        scalingParameters: planes.get(imageId).scalingModule,
       },
     }),
   };
-  return {
-    promise: broken.has(imageId)
-      ? Promise.reject(new Error(`no file for ${imageId}`))
-      : Promise.resolve(image),
-  };
+  return { promise: Promise.resolve(image) };
 }
 
 /**
@@ -177,6 +251,46 @@ export function createMask(segmentationId, sourceIds, segmentAt, data = {}) {
     },
   ]);
   return images;
+}
+
+/** Adds a segmentation with one labelmap volume over a cached volume. */
+export function createMaskVolume(
+  segmentationId,
+  referencedVolumeId,
+  segmentAt
+) {
+  const { dimensions, volumeId, voxelManager } =
+    volumeLoader.createAndCacheDerivedLabelmapVolume(referencedVolumeId, {
+      volumeId: `${segmentationId}-volume`,
+    });
+  const { imageIds } = cache.getVolume(referencedVolumeId);
+  for (let k = 0; k < dimensions[2]; k++)
+    for (let j = 0; j < dimensions[1]; j++)
+      for (let i = 0; i < dimensions[0]; i++) {
+        const segment = segmentAt(i, j, imageIds[k]);
+        if (segment) voxelManager.setAtIJK(i, j, k, segment);
+      }
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {}, 2: {} },
+      representation: {
+        type: 'Labelmap',
+        data: { volumeId, referencedVolumeId },
+      },
+    },
+  ]);
+}
+
+/** Numbers from 0 to 1, the same ones for each seed. */
+export function randomFrom(seed) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 export const measure = (segmentationId, options = {}) =>

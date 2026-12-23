@@ -82,6 +82,21 @@ function getIrregularLabelmapFrames(
   return entry.frames;
 }
 
+/**
+ * The frames of a layer with the source image of each. The frames of a labelmap
+ * volume are the images of its slices.
+ */
+function getLabelmapFrames(layer: LabelmapLayer): LabelmapLayer {
+  const irregular = getIrregularLabelmapFrames(layer);
+  if (irregular || layer.imageIds) return irregular ?? layer;
+  const volume = layer.volumeId && cache.getVolume(layer.volumeId);
+  return {
+    ...layer,
+    imageIds: volume?.imageIds,
+    referencedImageIds: volume?.referencedImageIds,
+  };
+}
+
 function getReferencedImageIdForImageIndex(
   layer: LabelmapLayer,
   imageIndex: number
@@ -156,6 +171,7 @@ function hasMultipleLabelmapImagesPerReferencedImageId(
 export {
   forEachLabelmapImageReference,
   getIrregularLabelmapFrames,
+  getLabelmapFrames,
   getLabelmapImageIdsForReferencedImageId,
   getReferencedImageIdForImageIndex,
   hasMultipleLabelmapImagesPerReferencedImageId,

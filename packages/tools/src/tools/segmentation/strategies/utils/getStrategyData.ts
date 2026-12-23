@@ -51,6 +51,8 @@ export type StrategyData = {
     | Types.IVoxelManager<Types.RGB>
     | undefined;
   imageData: vtkImageData | null | undefined;
+  /** The volume of `imageVoxelManager`, at the phase on display. */
+  imageVolume?: Types.IImageVolume;
 };
 
 type Input = LabelmapToolOperationDataAny & {
@@ -207,6 +209,7 @@ export function getStrategyData({
     },
     imageVoxelManager,
     imageData,
+    imageVolume: source,
     imageId: mask.imageId,
     volumeId: mask.volume?.volumeId,
   };

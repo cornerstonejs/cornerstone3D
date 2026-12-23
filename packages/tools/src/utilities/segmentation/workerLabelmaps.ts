@@ -12,7 +12,7 @@ import {
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import {
   forEachLabelmapImageReference,
-  getIrregularLabelmapFrames,
+  getLabelmapFrames,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 
 type Layer = { source: LabelmapLayer; labels: Map<number, number> };
@@ -77,7 +77,7 @@ function selection(group: Layer[], viewport?: Types.IViewport) {
     const byReference = new Map<string, Frame[]>();
     const coverage = group.map((layer) => {
       const refs = new Set<string>();
-      const images = getIrregularLabelmapFrames(layer.source) ?? layer.source;
+      const images = getLabelmapFrames(layer.source);
       forEachLabelmapImageReference(images, (referenceId, imageId) => {
         if (only && !only.has(referenceId)) return;
         const entries = byReference.get(referenceId) ?? [];
