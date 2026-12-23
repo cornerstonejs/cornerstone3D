@@ -18,6 +18,16 @@ Since usually a segmentation is a collection of multiple structures, each Contou
 
 A Contour includes the information about the points that make up the contour. Each Contour has data, type (closed or open), and a color.
 
+A closed contour encloses a region. It is filled on the screen, and a
+conversion to a labelmap gives its voxels. An open contour is a line or a
+marker. It has no fill and gives no voxels. Contours of the DICOM types
+`POINT`, `OPEN_PLANAR` and `OPEN_NONPLANAR` keep their type from the import of
+an RTSTRUCT to its export, in `contour.geometricType`. To see a marker, set
+`renderOnePointAsCrosshairs: true` in the Contour style.
+
+One segment can have several contours on a slice. A hole belongs to the
+contour around it and is not a contour of its own.
+
 ## Loading Contour as Segmentation Representation
 
 ```ts
@@ -65,6 +75,20 @@ or not it belongs to a tool group. Editing them needs a contour tool, such as
 Each segmentation contour has a view reference. The segmentation scope checks
 its phase independently so contours can be added to the same segment
 on different phases. See [scopes](../../../migration-guides/6x/for-agents/6-display-layer.md#choose-what-travels-between-panes).
+A labelmap or a surface made from such contours is made for each phase, and
+phases are never mixed.
+
+## Editing contours
+
+Each contour command is one undo step: a stroke, a hole, a smoothing, an
+interpolation that was accepted. The slices that interpolation fills in
+belong to the drawing that caused them, so one Undo takes back both.
+
+**A cut turns a spline into a freehand contour.** When a stroke cuts the
+outline of a stored spline or livewire contour, its control points no longer
+describe the shape. The result is stored as a freehand contour. Undo gives the
+spline back with its control points. A cut inside a hole leaves the spline as
+it is.
 
 ## Contours on a viewport of another plane
 
@@ -86,9 +110,10 @@ the add-on sets the number before its first conversion:
 
 ```js
 import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
+import { init } from '@cornerstonejs/tools';
 
 polySeg.init({ maxWorkerInstances: 2 });
-cornerstoneTools.init({ addons: { polySeg } });
+await init({ addons: { polySeg } });
 ```
 
 Measured on an RTSTRUCT of 31 structures (2,265 contours) shown in the

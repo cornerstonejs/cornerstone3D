@@ -52,14 +52,15 @@ A display override is not data: Undo does not record it. An export that
 reads `segment.display.getColor()` writes the shared display color if one
 is set, else the stored color, else the palette color. A color set for
 one viewport is not part of it. To change the stored color, update the
-data.
+data. This is always one undo step, so use it for a choice of the user. Give
+the colors that you load to `addSegmentations`, which takes no step.
 
 ```ts
 const target = { segmentationId: 'liver', segmentIndex: 2 };
 const changed = segmentation.updateSegment(
   target,
   { color: [38, 219, 180] },
-  { viewport, recordHistory: true }
+  { viewport }
 );
 if (changed) local.resetStyle('color');
 ```

@@ -153,6 +153,16 @@ coverage `'centerInside'`, which is Rule F. The contour plane comes from the
 annotation and never from the camera, so the same contour over the same volume
 writes the same voxels at any zoom, any pan and any slab thickness.
 
+The PolySeg add-on converts stored contours to a labelmap by the same rule:
+
+- **A contour on a slice of the grid, or parallel to one,** fills that slice
+  only, also when the series is tilted or turned.
+- **Any other plane** fills one layer, the voxels that the plane goes through.
+  The layer has no gaps, and contours one voxel apart fill a volume without a
+  hole or an overlap.
+- **Holes** only ever remove voxels. **An open contour** encloses nothing and
+  fills nothing.
+
 ## Where the code lives
 
 | File                                                                 | Role                                             |

@@ -16,9 +16,13 @@ When drawing with segmentation tools, you can specify which segment index to use
 
 Selecting an index changes the brush target for this segmentation.
 Choosing an unused positive index defers creation until the first
-successful edit. Use `segmentation.addSegment` to show a named, empty row
+successful edit. Undo of that edit removes the segment again. Use
+`segmentation.addSegment` to show a named, empty row
 immediately. A segment index identifies a segment even when its pixels
 move to a different [labelmap layer](./locking.md#overlapping-segments).
+
+A mask with 8-bit images is not limited to 255 segments. The library adds a
+layer for the next ones, so `addSegment` can return 256.
 
 ## API
 

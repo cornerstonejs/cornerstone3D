@@ -18,6 +18,16 @@ Segmentation tools expose `BrushStrategy` hooks that let you draw any cursor foo
 
 Keeping the cursor computation and the fill predicate in sync ensures that the sweep volume painted into the labelmap matches what was rendered on screen.
 
+### A strategy marks, the editor stores
+
+A strategy says which voxels the gesture covers. It never changes a stored voxel:
+
+- A write to `operationData.segmentationVoxelManager` or `operationData.memo.voxelManager` adds a mark to the stroke in progress. The panes draw the marks over the stored voxels.
+- On release, the shared editor stores the marks once. It applies locks and `overwriteMode`, moves a segment to its own layer when segments overlap, and records one undo step.
+- A cancelled stroke only drops its marks.
+
+So a strategy needs no code for locks, overlap or undo. A strategy written for 5.x can drop the `createMemo`, `segmentsLocked` and `overwriteSegmentIndices` fields: they are gone from the operation data. See [Locking](./locking.md) for the overwrite rules.
+
 ## Step 1: Calculate World-Space Geometry
 
 Implement a composition that handles `StrategyCallbacks.CalculateCursorGeometry`. The callback receives the enabled element, the tool configuration, and the latest `hoverData`:
@@ -106,10 +116,10 @@ Keep the render step lightweight—`BrushTool` triggers it on every mouse move. 
 
 ## Step 3: Build a Matching Fill Strategy
 
-A fill strategy is a `BrushStrategy` instance that wires together reusable compositions. The class lives in `packages/tools/src/tools/segmentation/strategies/BrushStrategy.ts` (or `@cornerstonejs/tools/dist/tools/segmentation/strategies/BrushStrategy` when consuming the npm package). The `StrategyCallbacks.Initialize` portion is where you convert the cursor geometry into the predicate used by `compositions.regionFill`:
+A fill strategy is a `BrushStrategy` instance that wires together reusable compositions. Import the class from `@cornerstonejs/tools/tools/segmentation/strategies/BrushStrategy`. The `StrategyCallbacks.Initialize` portion is where you convert the cursor geometry into the predicate used by `compositions.regionFill`:
 
 ```ts
-import BrushStrategy from '@cornerstonejs/tools/dist/tools/segmentation/strategies/BrushStrategy';
+import BrushStrategy from '@cornerstonejs/tools/tools/segmentation/strategies/BrushStrategy';
 import { Enums, utilities } from '@cornerstonejs/tools';
 import { utilities as csUtils } from '@cornerstonejs/core';
 
@@ -176,6 +186,7 @@ Important details:
 - Always update `operationData.isInObjectBoundsIJK`; `regionFill` short-circuits iteration using this bounding box.
 - Reuse `operationData.strokePointsWorld` to describe the swept volume of a drag. Strategies such as `fillCircle.ts` densify the stroke to avoid holes when the cursor moves faster than the event rate.
 - Compose existing helpers such as `getBoundingBoxAroundShapeIJK`, `pointInSphere`, or custom polygon math to keep the predicates deterministic.
+- A tool of your own that calls `strategyFunction` directly gets the region stored at once, as one undo step.
 
 ## Wiring the Strategy into BrushTool
 
