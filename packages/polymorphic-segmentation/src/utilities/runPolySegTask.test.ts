@@ -7,6 +7,9 @@ const mockSent = [];
 /** The instances of the polySeg worker. */
 const mockInstances = [{}];
 
+/** The workers that were registered, by name. */
+const mockRegistered = [];
+
 /** The contour annotations of the segments, by annotation UID. */
 const mockAnnotations = {
   contour: {
@@ -27,10 +30,12 @@ jest.mock('@cornerstonejs/core', () => ({
   Enums: { Events: { WEB_WORKER_PROGRESS: 'WEB_WORKER_PROGRESS' } },
   eventTarget: {},
   triggerEvent: jest.fn(),
+  utilities: { deepMerge: (defaults, own) => ({ ...defaults, ...own }) },
   getWebWorkerManager: () => ({
     get workerRegistry() {
       return { polySeg: { instances: mockInstances } };
     },
+    registerWorker: (name) => mockRegistered.push(name),
     executeTask: (worker, task) =>
       new Promise((resolve) => mockSent.push({ task, answer: resolve })),
   }),
@@ -65,6 +70,20 @@ describe('runPolySegTask', () => {
   beforeEach(() => {
     mockSent.length = 0;
     mockInstances.length = 1;
+  });
+
+  it('registers the worker once for a conversion that an application calls itself', async () => {
+    const first = convertContourToSurface(contours, 1);
+    await nextTask();
+    expect(mockRegistered).toEqual(['polySeg']);
+    await answer(0);
+    await first;
+
+    const second = convertContourToSurface(contours, 2);
+    await nextTask();
+    await answer(1);
+    await second;
+    expect(mockRegistered).toEqual(['polySeg']);
   });
 
   it('skips obsolete work at the worker boundary and continues to the current request', async () => {

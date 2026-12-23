@@ -1,4 +1,5 @@
 import { getWebWorkerManager } from '@cornerstonejs/core';
+import { registerPolySegWorker } from '../registerPolySegWorker';
 
 type WaitingTask = {
   start: () => void;
@@ -72,6 +73,8 @@ export async function runPolySegTask<T>(
   send: () => Promise<T>,
   urgent = false
 ): Promise<T> {
+  // An application can convert before Tools starts the add-on.
+  registerPolySegWorker();
   await takeInstance(urgent);
 
   try {

@@ -7,7 +7,6 @@ import {
 } from '@cornerstonejs/core';
 
 import { Enums as ToolsEnums, utilities } from '@cornerstonejs/tools';
-import { registerPolySegWorker } from '../registerPolySegWorker';
 import { runPolySegTask } from './runPolySegTask';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -169,7 +168,6 @@ export async function clipAndCacheSurfacesForViewport(
   surfacesInfo: SurfacesInfo[],
   viewport: Types.IViewport
 ) {
-  registerPolySegWorker();
   const planesInfo = getSlicesClippingPlanes(viewport);
   if (!planesInfo?.length) {
     return;

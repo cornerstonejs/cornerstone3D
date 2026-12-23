@@ -7,6 +7,7 @@ let mockInstanceCount = 1;
 jest.mock('@cornerstonejs/core', () => ({
   ...jest.requireActual('@cornerstonejs/core'),
   getWebWorkerManager: () => ({
+    registerWorker: jest.fn(),
     executeTask: (...args) => mockExecuteTask(...args),
     get workerRegistry() {
       return { polySeg: { instances: Array(mockInstanceCount) } };
