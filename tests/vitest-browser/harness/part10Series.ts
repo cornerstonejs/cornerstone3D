@@ -15,7 +15,8 @@ export const PART10_SIZE = 32;
 /**
  * Writes one file and gives its image id.
  *
- * @param attributes - its attributes by keyword, over those of a small image
+ * @param attributes - its attributes by keyword, over those of a small image.
+ * One that is undefined is left out of the file.
  * @param frameGreys - the grey of each frame
  */
 export function addPart10File(
@@ -41,7 +42,7 @@ export function addPart10File(
     })
   );
 
-  file.dict = DicomMetaDictionary.denaturalizeDataset({
+  const dataset = {
     SOPClassUID: sopClass,
     SOPInstanceUID: uid,
     StudyInstanceUID: `${ROOT}.2`,
@@ -66,7 +67,13 @@ export function addPart10File(
     ...attributes,
     PixelData: [pixels.buffer],
     _vrMap: { PixelData: 'OW' },
-  });
+  };
+
+  file.dict = DicomMetaDictionary.denaturalizeDataset(
+    Object.fromEntries(
+      Object.entries(dataset).filter(([, value]) => value !== undefined)
+    )
+  );
 
   return wadouri.fileManager.add(new Blob([file.write()]));
 }

@@ -68,6 +68,8 @@ function multipart(value: number): Blob {
 /**
  * @param phases - more than one makes a 4D series, whose image ids give all
  *   slices of a phase, then those of the next
+ * @param attributes - the DICOMweb attributes of a slice, which the loader then
+ *   gives the metadata from; without them the test gives the metadata itself
  * @param value - the grey of a slice, `lossyValue` the one of its reduced
  *   rendition
  */
@@ -76,6 +78,7 @@ export function registerWadoRsSeries({
   slices,
   phases = 1,
   frameOfReferenceUID = `${name}-frame`,
+  attributes,
   value,
   lossyValue = value,
 }: {
@@ -83,6 +86,9 @@ export function registerWadoRsSeries({
   slices: number;
   phases?: number;
   frameOfReferenceUID?: string;
+  attributes?: (
+    slice: number
+  ) => Record<string, { vr: string; Value?: unknown[] }>;
   value: (slice: number, phase: number) => number;
   lossyValue?: (slice: number, phase: number) => number;
 }): WadoRsSeries {
@@ -189,7 +195,24 @@ export function registerWadoRsSeries({
     }[type];
   };
 
-  metaData.addProvider(provider, 20000);
+  if (attributes) {
+    imageIds.forEach((imageId, instance) =>
+      wadors.metaDataManager.add(imageId, {
+        '00080060': { vr: 'CS', Value: ['MR'] },
+        '00280002': { vr: 'US', Value: [1] },
+        '00280004': { vr: 'CS', Value: ['MONOCHROME2'] },
+        '00280010': { vr: 'US', Value: [ROWS] },
+        '00280011': { vr: 'US', Value: [ROWS] },
+        '00280100': { vr: 'US', Value: [16] },
+        '00280101': { vr: 'US', Value: [16] },
+        '00280102': { vr: 'US', Value: [15] },
+        '00280103': { vr: 'US', Value: [1] },
+        ...attributes(instance % slices),
+      } as Parameters<typeof wadors.metaDataManager.add>[1])
+    );
+  } else {
+    metaData.addProvider(provider, 20000);
+  }
 
   async function answer(
     matches: (request: FrameRequest) => boolean = () => true,

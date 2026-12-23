@@ -21,6 +21,9 @@ export interface HeldStackOptions {
   pixelType?: Uint8ArrayConstructor | Int16ArrayConstructor;
   /** The stored value of a pixel. */
   value?: (slice: number, column: number, row: number) => number;
+  /** The one of the lossy first stage of a load in stages, `value` by default. */
+  lossyValue?: (slice: number, column: number, row: number) => number;
+  frameOfReferenceUID?: string;
   /** The position of an image along z, or undefined for an image without. */
   position?: (slice: number) => number | undefined;
   /** The size of a pixel in millimetres. */
@@ -45,6 +48,8 @@ export function registerHeldImageStack({
   modality = 'CT',
   pixelType = Uint8Array,
   value = (slice) => 20 * (slice + 1),
+  lossyValue = value,
+  frameOfReferenceUID = 'held-frame',
   position = (slice) => slice,
   spacing = () => 1,
 }: HeldStackOptions = {}): HeldImageStack {
@@ -63,7 +68,11 @@ export function registerHeldImageStack({
     // The first stage of `sequentialRetrieveStages` is lossy and never waits.
     const lossy = options?.retrieveType === 'singleFast';
     const scalarData = new pixelType(size * size).map((_, index) =>
-      value(slice, index % size, Math.floor(index / size))
+      (lossy ? lossyValue : value)(
+        slice,
+        index % size,
+        Math.floor(index / size)
+      )
     );
     const voxelManager = utilities.VoxelManager.createImageVoxelManager({
       height: size,
@@ -134,7 +143,7 @@ export function registerHeldImageStack({
           pixelSpacing: [spacing(slice), spacing(slice)],
           rowPixelSpacing: spacing(slice),
           columnPixelSpacing: spacing(slice),
-          frameOfReferenceUID: 'held-frame',
+          frameOfReferenceUID,
           ...(z === undefined
             ? {}
             : {
