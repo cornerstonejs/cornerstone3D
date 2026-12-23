@@ -14,7 +14,7 @@ import {
 import { controls } from '../../packages/tools/examples/viewportDisplay/controls';
 import { mountExample } from '../../packages/tools/examples/viewportDisplay/example';
 import { recordFrame } from './harness/recordFrame';
-import { mouseDrag } from './harness';
+import { mouseDrag, renderAndWait } from './harness';
 
 function addExampleRoot() {
   const root = document.createElement('div');
@@ -108,6 +108,8 @@ describe('offline display example', () => {
         } finally {
           recordFrame(backend + '-preview', example.rightViewport);
         }
+        // The first frame with the mask can hold a part of the stroke only.
+        await renderAndWait(right, example.rightViewport);
         const painted = paintedPixels();
         control('read-only').click();
         expect(control('accept').disabled).toBe(true);

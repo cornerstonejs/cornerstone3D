@@ -23,6 +23,7 @@ import {
 } from '@cornerstonejs/tools';
 import { greyAt } from './harness/heldImageStack';
 import { addPart10File, initPart10, PART10_SIZE } from './harness/part10Series';
+import { renderAndWait } from './harness/createPlanarViewport';
 import { mouseDrag } from './harness/tools';
 
 // 4D series in real Part 10 files: a stack whose headers come one by one as the
@@ -140,8 +141,11 @@ describe.each(BACKENDS)('on %s', (_name, backend) => {
       for (const index of indices) {
         await pane.setImageIdIndex(index);
         await expect.poll(() => pane.getCurrentImageId()).toBe(imageIds[index]);
-        pane.render();
-        await new Promise((resolve) => setTimeout(resolve, 40));
+        await renderAndWait(pane.element, pane);
+        // The annotations of a picture are drawn in the frame after it.
+        for (let frame = 0; frame < 2; frame++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
         if (linesOf(pane)) {
           shown.push(index);
         }

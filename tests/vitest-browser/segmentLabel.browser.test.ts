@@ -333,7 +333,7 @@ describe.each(['gpu', 'cpu'] as const)(
 
       await scroll(8);
       expect(viewport.getSliceIndex()).not.toBe(LIVER[2]);
-      expect(labelOf(viewport)).toBeNull();
+      await labelled([viewport], null);
 
       // The pointer still rests there, so the label comes back with the liver.
       await scroll(-8);
@@ -357,15 +357,14 @@ describe.each(['gpu', 'cpu'] as const)(
 
       // Both outlines lie under the pointer, each in an image of its own.
       await showImage(16);
-      expect(labelOf(viewport)).toBeNull();
+      await labelled([viewport], null);
       await showImage(KIDNEY_IMAGE);
       await labelled([viewport], 'Kidney');
       await showImage(LIVER[2]);
       await labelled([viewport], 'Liver');
 
       pointTo(viewport, BACKGROUND);
-      await rest();
-      expect(labelOf(viewport)).toBeNull();
+      await labelled([viewport], null);
     });
 
     test('names the segment of the image on display while the next one loads', async () => {

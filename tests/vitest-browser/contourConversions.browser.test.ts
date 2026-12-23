@@ -64,29 +64,39 @@ function usePolySeg(parts: Partial<typeof polySeg> = {}) {
   cleanups.push(() => setConfig(config));
 }
 
-/** The color of the picture at a point of the patient. */
-function colorAt(pane: { canvas: HTMLCanvasElement } & PlanarViewport, point) {
+/** The colors of the picture at points of the patient, read in one go. */
+function colorsAt(
+  pane: { canvas: HTMLCanvasElement } & PlanarViewport,
+  points: Types.Point3[]
+) {
   const { canvas } = pane;
-  const [x, y] = pane
-    .worldToCanvas(point)
-    .map((v, i) =>
-      Math.floor(
-        v *
-          [
-            canvas.width / canvas.clientWidth,
-            canvas.height / canvas.clientHeight,
-          ][i]
-      )
-    );
-  const copy = document.createElement('canvas').getContext('2d');
-  copy.drawImage(canvas, x, y, 1, 1, 0, 0, 1, 1);
-  const [r, g, b] = copy.getImageData(0, 0, 1, 1).data;
-  return r - Math.max(g, b) > 20
-    ? 'red'
-    : b - Math.max(r, g) > 20
-      ? 'blue'
-      : '';
+  const { width, height, clientWidth, clientHeight } = canvas;
+  const copy = document.createElement('canvas');
+  copy.width = width;
+  copy.height = height;
+  const context2d = copy.getContext('2d');
+  context2d.drawImage(canvas, 0, 0);
+  const { data } = context2d.getImageData(0, 0, width, height);
+  return points.map((point) => {
+    const [left, top] = pane.worldToCanvas(point);
+    const x = Math.floor((left * width) / clientWidth);
+    const y = Math.floor((top * height) / clientHeight);
+    const isInside = x >= 0 && y >= 0 && x < width && y < height;
+    const pixel = 4 * (y * width + x);
+    const [r, g, b] = isInside ? data.subarray(pixel, pixel + 3) : [0, 0, 0];
+    return r - Math.max(g, b) > 20
+      ? 'red'
+      : b - Math.max(r, g) > 20
+        ? 'blue'
+        : '';
+  });
 }
+
+/** The color of the picture at a point of the patient. */
+const colorAt = (
+  pane: { canvas: HTMLCanvasElement } & PlanarViewport,
+  point: Types.Point3
+) => colorsAt(pane, [point])[0];
 
 const square = (x: number, y: number, width: number, z: number) =>
   [
@@ -755,7 +765,7 @@ test('a contour on an axial pane of a tilted series covers that plane alone', as
         if (isInside ? reach < half - 1 : reach > half + 1)
           points.push([x + a, y + b, depth]);
       }
-    const colors = points.map((point) => colorAt(viewport as never, point));
+    const colors = colorsAt(viewport as never, points);
     return colors.filter((color) => color === 'red').length / points.length;
   };
   // A volume pane cuts the mask for a new plane in the frame after the scroll,

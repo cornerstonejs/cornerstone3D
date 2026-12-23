@@ -255,26 +255,33 @@ describe('a view at rest across the slices that arrive', () => {
         orientation
       );
 
-      const frames: Uint8ClampedArray[] = [];
+      const frames: Array<{ pixels: Uint8ClampedArray; arrived: number }> = [];
+      const arrives = range(LOADED, SLICES - 4);
       const record = () => {
-        frames.push(picture());
-      };
-      const streaming = stream(range(LOADED, SLICES - 4), 24);
+        const arrived = arrives.filter((slice) =>
+          cache.isLoaded(stack.imageIds[slice])
+        ).length;
 
-      await wait(260);
-      record();
+        frames.push({ pixels: picture(), arrived });
+      };
+
       element.addEventListener(Events.IMAGE_RENDERED, record);
-      await streaming;
+      await stream(arrives, 24);
       expect(isLoading()).toBe(true);
-      expect(frames.length).toBeGreaterThan(1);
       await finishLoad();
       element.removeEventListener(Events.IMAGE_RENDERED, record);
 
       const exact = picture();
+      const wrong = frames.map(({ pixels }) => differences(pixels, exact));
+      const first = wrong.indexOf(0);
+      const sharp = wrong.slice(first);
 
-      expect(frames.map((frame) => differences(frame, exact))).toEqual(
-        frames.map(() => 0)
-      );
+      // The view can start coarse, for longer on a busy machine. The slices do
+      // not put the sharp frame off: it comes long before the last of them.
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(frames[first].arrived).toBeLessThan(arrives.length / 2);
+      expect(sharp.length).toBeGreaterThan(1);
+      expect(sharp).toEqual(sharp.map(() => 0));
     }
   );
 

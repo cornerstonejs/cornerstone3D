@@ -378,7 +378,9 @@ describe.each(['gpu', 'cpu'] as const)('A stack on the %s', (renderBackend) => {
 
         stack.release(slice);
         await shown;
-        await wait(120);
+        await expect
+          .poll(() => Object.keys(roi.data.cachedStats))
+          .toHaveLength(1);
 
         const [stats] = Object.values(roi.data.cachedStats) as Array<{
           mean: number;

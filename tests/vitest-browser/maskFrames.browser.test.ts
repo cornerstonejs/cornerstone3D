@@ -592,11 +592,14 @@ describe.each(['gpu', 'cpu'] as const)(
             slabThickness,
             blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
           });
+          const showsSlab = () => painted.at(-1)[0].picture > shown + 1;
+
+          await expect
+            .poll(() => painted.length > 0 && showsSlab() === slabThickness > 0)
+            .toBe(true);
+          // Nothing that comes after the first right frame is wrong.
           await wait(250);
-
-          const [{ picture }] = painted.at(-1);
-
-          expect(picture > shown + 1).toBe(slabThickness > 0);
+          expect(showsSlab()).toBe(slabThickness > 0);
           painted.splice(0).forEach((look) => expect(look).toSatisfy(isRight));
           // The CPU draws more than once before the screen does.
           if (renderBackend === 'gpu')
