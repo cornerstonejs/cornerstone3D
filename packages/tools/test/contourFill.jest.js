@@ -203,3 +203,86 @@ it('stores a trace of the tool as voxels only', async () => {
   expect(all()).toEqual(before);
   expect(history.canUndo).toBe(false);
 });
+
+describe('a trace that starts beside the segments', () => {
+  /** Segment 1 on the left and segment 2 on the right, in one labelmap. */
+  async function openSideBySide() {
+    scene = await openContourScene({ slices: 5 });
+    context
+      .forViewport(scene.viewport)
+      .configure({ activeSegmentationId: scene.maskKey });
+    for (const [index, x] of [
+      [2, 11],
+      [1, 4],
+    ]) {
+      segmentation.segmentIndex.setActiveSegmentIndex(scene.maskKey, index);
+      scene.stroke('paint', [
+        [x, 8],
+        [x + 0.2, 8],
+      ]);
+    }
+    expect(scene.layerCount()).toBe(1);
+    addTool(Trace);
+    scene.group.setToolDisabled('paint');
+    scene.group.setToolPassive(Freehand.toolName);
+    scene.group.addTool(Trace.toolName);
+    scene.group.setToolActive(Trace.toolName, {
+      bindings: [{ mouseButton: 1 }],
+    });
+    history.clear();
+  }
+  const box = [
+    [0, 7],
+    [15, 7],
+    [15, 9],
+    [0, 9],
+  ];
+  /** The points of a trace, and the first and last row that it covers. */
+  const traces = {
+    box: [dense(box, 15), [7, 9]],
+    line: [Array.from({ length: 16 }, (_, x) => [x, 8]), [8, 8]],
+  };
+  /** What stays of the voxels of a segment beside these rows. */
+  const beside = (voxels, [from, to]) =>
+    voxels.filter((i) => {
+      const y = Math.floor(i / SIZE);
+      return y < from || y > to;
+    });
+
+  // The background extends over all that the trace crosses, as in 5.x.
+  it.each([
+    ['box', 'all', {}, [1, 2]],
+    ['line', 'all', {}, [1, 2]],
+    ['box', 'visible', {}, [1, 2]],
+    ['box', 'visible', { hide: true }, [1]],
+    ['box', 'none', {}, [1]],
+    ['box', 'all', { lock: true }, [1]],
+  ])(
+    'a %s with overwriteMode %s and %o clears segments %j',
+    async (shape, mode, { hide, lock }, cleared) => {
+      await openSideBySide();
+      scene.setMode(mode);
+      if (hide) mask(2).display.forViewport(scene.viewport).setVisible(false);
+      if (lock) mask(2).lock();
+      history.clear();
+      const before = all();
+      const [trace, rows] = traces[shape];
+      scene.draw(trace);
+      const after = all();
+
+      expect(after.outlines).toEqual([]);
+      for (const index of [1, 2]) {
+        const kept = beside(before.voxels[index], rows);
+        expect(kept.length).toBeLessThan(before.voxels[index].length);
+        expect(after.voxels[index]).toEqual(
+          cleared.includes(index) ? kept : before.voxels[index]
+        );
+      }
+      expect(history.undo()).toBe(true);
+      expect(all()).toEqual(before);
+      expect(history.canUndo).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(all()).toEqual(after);
+    }
+  );
+});
