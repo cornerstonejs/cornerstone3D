@@ -29,6 +29,7 @@ import {
 import { MarkerIncludeTool } from '@cornerstonejs/ai';
 import { getToolCandidates } from '../../packages/tools/src/stateManagement/annotation/toolAnnotations';
 import { createStudy } from '../../packages/tools/examples/viewportDisplay/createStudy';
+import { renderAndWait } from './harness';
 import {
   dispatchMouseDownOnElement,
   dispatchMouseMoveOnDocument,
@@ -205,6 +206,22 @@ async function open(
   const segment = (index: number, id = MASK) =>
     segmentation.get(id).segment(index);
   const preview = () => segmentation.getPreview(viewport);
+  /** All panes have drawn, one that follows another shows its slice, and the
+   * controller has seen the image and has nothing left to do. What has not come
+   * by then never comes, however late the frames are. */
+  async function settled() {
+    for (const pane of engine.getViewports<PlanarViewport>())
+      await renderAndWait(pane.element, pane);
+    const slices = () =>
+      engine
+        .getViewports<PlanarViewport>()
+        .map((pane) => pane.getCurrentImageIdIndex());
+    await expect.poll(() => new Set(slices()).size).toBe(1);
+    await renderAndWait(element, viewport);
+    await expect
+      .poll(() => !ai['isGpuInUse'] && ai['currentImage']?.imageId)
+      .toBe(viewport.getCurrentImageId());
+  }
   /** All that Undo and Redo restore. */
   const state = () => ({
     slice: viewport.getCurrentImageIdIndex(),
@@ -220,14 +237,14 @@ async function open(
     const look = () => ({ ...state(), ...(!samePlaces && { slice: null }) });
     const back = [look()];
     while (history.undo()) {
-      await wait(150);
+      await settled();
       back.unshift(look());
     }
     for (const again of [false, true]) {
-      if (again) while (history.undo()) await wait(150);
+      if (again) while (history.undo()) await settled();
       const forth = [look()];
       while (history.redo()) {
-        await wait(150);
+        await settled();
         forth.push(look());
       }
       expect(forth).toEqual(back);
@@ -240,6 +257,7 @@ async function open(
     use,
     pane,
     drag,
+    settled,
     state,
     replayTwice,
     labelmap,
@@ -984,7 +1002,7 @@ describe('Undo and Redo ask the model for nothing', () => {
     ['its camera', synchronizers.createCameraPositionSynchronizer],
   ])('when they move a pane that this one follows by %s', async (_, link) => {
     const scene = await openPropagation();
-    const { viewport, use, replayTwice } = scene;
+    const { viewport, use, settled, replayTwice } = scene;
     const lead = await scene.pane('lead');
     lead.setViewState({ dimensionGroupNumber: 10 });
     lead.render();
@@ -993,9 +1011,8 @@ describe('Undo and Redo ask the model for nothing', () => {
       sync.add({ renderingEngineId: engine.id, viewportId: id });
     const go = async (index: number) => {
       await lead.setImageIdIndex(index);
-      lead.render();
-      await expect.poll(() => viewport.getCurrentImageIdIndex()).toBe(index);
-      await wait(300);
+      await settled();
+      expect(viewport.getCurrentImageIdIndex()).toBe(index);
     };
     await go(3);
     expect(ai.requests).toHaveLength(1);
