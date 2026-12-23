@@ -76,6 +76,7 @@ import {
   closeIfEmpty,
   leavePending,
   openProposal,
+  pendingProposals,
   proposalOf,
   proposalsOf,
   renewProposal,
@@ -138,6 +139,12 @@ const writing = new WeakMap<Pixels, LabelmapDraft>();
  * outstanding handles, even when other strokes keep the proposal open.
  */
 export function refreshDrafts(segmentationId?: string) {
+  // A request writes into the storage that it was made for.
+  cancelPendingOf(
+    ({ target }, draft) =>
+      (!segmentationId || target.segmentationId === segmentationId) &&
+      !draft.follow()
+  );
   if (!drafts.size) return;
   const changed = new Set<Proposal>();
   const stale: LabelmapDraft[] = [];
@@ -1135,6 +1142,19 @@ export function sessionFor(viewport: Viewport): Proposal | undefined {
     const [draft = proposal.pending.source.draft] = proposal.strokes;
     if (draft.matches(viewport)) return proposal;
   }
+}
+
+/** The markers of all open masks except the one that this pane works on. */
+export function markersElsewhere(viewport: Viewport): Set<string> {
+  const open = new Set(pendingProposals());
+  for (const { proposal } of drafts) if (proposal) open.add(proposal);
+  open.delete(sessionFor(viewport));
+  return new Set(
+    [...open].flatMap(
+      ({ prompt }) =>
+        prompt?.annotations.map(({ annotationUID }) => annotationUID) ?? []
+    )
+  );
 }
 
 export function visibleIn(viewport: Viewport) {

@@ -4,6 +4,7 @@ import type { EditPart } from '../stateManagement/editHistory';
 import {
   displayChanged,
   isCurrent,
+  onAccessChange,
   type Entry,
 } from '../stateManagement/records';
 import type { LabelmapFrame } from '../utilities/segmentation/labelmapFrame';
@@ -16,8 +17,9 @@ export type Prompts = {
   carry?: object;
   key: string;
   annotations: Annotation[];
-  /** Puts these markers in place of the ones in the pane. */
-  restore: (annotations: Annotation[], needsMask: boolean) => void;
+  /** Puts the first markers in the pane and takes the second ones away. The
+   * pane can hold markers of other masks and time points, and those stay. */
+  restore: (enter: Annotation[], leave: Annotation[]) => void;
 };
 
 export type Source = {
@@ -30,23 +32,28 @@ export type Source = {
 
 /** One set of markers. It has no step before its result is published. */
 export type Prompt = Prompts & {
-  /** The pane with the markers. */
-  viewport: Types.IViewport;
+  /** The pane with the markers. A step can outlive it. */
+  readonly viewport?: Types.IViewport;
   source: Source;
   result?: LabelmapDraft;
 };
 
-const place = ({ restore }: Prompt, annotations: Annotation[]) =>
-  restore(structuredClone(annotations), false);
+const place = (
+  { restore }: Prompt,
+  enter: Annotation[],
+  leave: Annotation[] = []
+) => restore(structuredClone(enter), leave);
 
 /** Markers are on display for as long as their mask is. */
 export function showPrompt(next?: Prompt, last?: Prompt) {
-  if (last && last.viewport !== next?.viewport) place(last, []);
-  if (next) place(next, next.annotations);
+  const samePane = last?.viewport === next?.viewport;
+  if (last && !samePane) place(last, [], last.annotations);
+  if (next) place(next, next.annotations, samePane ? last?.annotations : []);
 }
 
-/** Requests in the order of the markers, for an Undo that comes first. */
-const waiting = new Set<Prompt>();
+/** Requests in the order of the markers, for an Undo that comes first. Each has
+ * the call that asks again, which history must not keep. */
+const waiting = new Map<Prompt, (() => void) | undefined>();
 
 /** All pending strokes of one live segmentation and dimension group. The
  * object is also the lifetime token of a handle. It ends with the last stroke,
@@ -156,13 +163,20 @@ export function coverProposal(
 }
 
 /** Markers start to wait for a result, in place of earlier ones. Those of
- * another pane leave with the mask that the result replaces. */
-export function waitFor(proposal: Proposal, prompt: Prompt) {
+ * another slice or pane leave with the mask that the result replaces. */
+export function waitFor(
+  proposal: Proposal,
+  prompt: Prompt,
+  retry?: () => void
+) {
   const last = proposal.prompt;
-  if (last && last.viewport !== prompt.viewport) place(last, []);
+  const kept = new Set(prompt.annotations.map((item) => item.annotationUID));
+  const leave =
+    last?.annotations.filter((item) => !kept.has(item.annotationUID)) ?? [];
+  if (leave.length) place(last, [], leave);
   waiting.delete(proposal.pending);
   proposal.pending = prompt;
-  waiting.add(prompt);
+  waiting.set(prompt, retry);
 }
 
 export function dropPending(proposal: Proposal) {
@@ -183,19 +197,21 @@ export function cancelPending(proposal: Proposal) {
   return true;
 }
 
-/** Requests for a segment that goes away. */
-export function cancelPendingOf(matches: (entry: Entry) => boolean) {
+/** Requests for a segment or a storage that goes away. */
+export function cancelPendingOf(
+  matches: (entry: Entry, draft: LabelmapDraft) => boolean
+) {
   let changed = false;
-  for (const prompt of [...waiting]) {
+  for (const prompt of [...waiting.keys()]) {
     const { draft } = prompt.source;
-    if (matches(draft.entry) && draft.proposal?.pending === prompt)
+    if (draft.proposal?.pending === prompt && matches(draft.entry, draft))
       changed = cancelPending(draft.proposal) || changed;
   }
   return changed;
 }
 
-function pendingProposals(viewport?: Types.IViewport): Proposal[] {
-  return [...waiting].flatMap((prompt) => {
+export function pendingProposals(viewport?: Types.IViewport): Proposal[] {
+  return [...waiting.keys()].flatMap((prompt) => {
     const { draft } = prompt.source;
     if (!isCurrent(draft.entry) || draft.proposal?.pending !== prompt) {
       waiting.delete(prompt);
@@ -210,6 +226,14 @@ export const cancelLastPending = () => {
   const last = pendingProposals().at(-1);
   return !!last && cancelPending(last);
 };
+/** A lock can have refused a result. The markers ask again when it goes. */
+onAccessChange(() => {
+  for (const { pending } of pendingProposals()) {
+    const retry = waiting.get(pending);
+    // The change is not complete yet.
+    if (retry) queueMicrotask(retry);
+  }
+});
 /** A closed pane cannot publish, so its requests must not stay open. */
 export function leavePending(viewport?: Types.IViewport) {
   for (const proposal of pendingProposals(viewport)) cancelPending(proposal);

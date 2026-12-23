@@ -602,14 +602,34 @@ describe('markers', () => {
     });
     return {
       restore,
-      place: (key) =>
-        prepareMask(scene.viewport, source, {
-          key,
-          annotations: [...key].map((id) => ({ id })),
-          restore,
-        }),
+      place: (key, viewport = scene.viewport, retry) =>
+        prepareMask(
+          viewport,
+          source,
+          {
+            key,
+            annotations: [...key].map((id) => ({ id })),
+            restore,
+          },
+          retry
+        ),
       last: () => restore.mock.lastCall?.[0].map(({ id }) => id).join(''),
     };
+  }
+
+  function replaceImage(scene) {
+    const { Labelmap } = segmentation.state.getSegmentation(
+      scene.key
+    ).representationData;
+    const [{ imageIds }] = Object.values(Labelmap.labelmaps);
+    const image = cache.getImage(imageIds[0]);
+    image.voxelManager = utilities.VoxelManager.createImageVoxelManager({
+      width: SIZE,
+      height: SIZE,
+      scalarData: new Uint8Array(SIZE * SIZE),
+      numberOfComponents: 1,
+    });
+    triggerSegmentationDataModified(scene.key);
   }
 
   it('Reject before the first result leaves nothing to undo', async () => {
@@ -696,29 +716,22 @@ describe('markers', () => {
   it.each([
     ['is unloaded', (scene) => segmentation.removeSegmentation(scene.key)],
     ['loses its collection', () => display.cancel({ collectionId: 'default' })],
-    [
-      'gets other images',
-      (scene) => {
-        const { Labelmap } = segmentation.state.getSegmentation(
-          scene.key
-        ).representationData;
-        const [{ imageIds }] = Object.values(Labelmap.labelmaps);
-        const image = cache.getImage(imageIds[0]);
-        image.voxelManager = utilities.VoxelManager.createImageVoxelManager({
-          width: SIZE,
-          height: SIZE,
-          scalarData: new Uint8Array(SIZE * SIZE),
-          numberOfComponents: 1,
-        });
-        triggerSegmentationDataModified(scene.key);
-      },
-    ],
+    ['gets other images', replaceImage],
   ])('leave with a mask that %s', async (_, end) => {
     const scene = await open();
     const { place, last } = markers(scene);
     expect(place('A').publish(new Set([1]))).toBe(true);
     end(scene);
     expect([last(), preview(scene)]).toEqual(['', undefined]);
+  });
+
+  it('that wait for a mask leave when the mask gets other images', async () => {
+    const scene = await open();
+    const { place, last } = markers(scene);
+    const late = place('A');
+    replaceImage(scene);
+    expect([last(), preview(scene)]).toEqual(['', undefined]);
+    expect(late.publish(new Set([1]))).toBe(false);
   });
 
   it('that wait for a mask leave with its segment', async () => {
@@ -730,6 +743,27 @@ describe('markers', () => {
     segmentation.removeSegment(scene.key, 1);
     expect([last(), preview(scene)]).toEqual(['', undefined]);
     expect(late.publish(new Set([1]))).toBe(false);
+  });
+
+  it('of a closed pane do not keep the pane while a step remembers them', async () => {
+    const scene = await open();
+    const { place } = markers(scene);
+    require('v8').setFlagsFromString('--expose_gc');
+    const collect = require('vm').runInNewContext('gc');
+    const pane = (() => {
+      const copy = Object.create(scene.viewport);
+      const retry = () => copy;
+      expect(place('A', copy, retry).publish(new Set([1]))).toBe(true);
+      return new WeakRef(copy);
+    })();
+    for (let n = 0; n < 20 && pane.deref(); n++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      collect();
+    }
+    expect(pane.deref()).toBeUndefined();
+    expect(history.undo()).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(preview(scene)).toBeDefined();
   });
 
   it('keeps a result only while a step or the screen needs it', async () => {

@@ -5,10 +5,12 @@ import type { Types } from '@cornerstonejs/core';
 import { BaseTool } from '../base';
 import {
   advanceMask,
+  askedIn,
   prepareMask,
+  promptsIn,
   type Prompts,
 } from '../../display/maskPreview';
-import type { LabelmapDraft } from '../../display/draft';
+import { LabelmapDraft } from '../../display/draft';
 import { sparseMarks } from '../../utilities/segmentation/editRegions';
 import {
   volumeEdit,
@@ -21,7 +23,6 @@ import {
   strokeTarget,
 } from './labelmapContourStroke';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
-import { promptsIn } from '../../stateManagement/annotation/toolAnnotations';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
@@ -347,6 +348,9 @@ export default class LabelmapBaseTool extends BaseTool {
    * only, and markers are none. */
   public static promptsIn = promptsIn;
 
+  /** @internal The markers of the open mask, also those on another slice. */
+  public static askedIn = askedIn;
+
   /** @internal Group the mask and the cursor move in one action. */
   public advanceMask = advanceMask;
 
@@ -359,7 +363,8 @@ export default class LabelmapBaseTool extends BaseTool {
   ) {
     return prepareMask(
       viewport,
-      () => {
+      (session) => {
+        if (session) return onThisImage(viewport, session);
         const active = this.getActiveSegmentationData(viewport);
         if (active) prepareTarget(viewport, active);
         return this.addPreview(viewport.element);
@@ -579,6 +584,32 @@ export default class LabelmapBaseTool extends BaseTool {
     if (changed) removeRecords(traces);
     return changed;
   }
+}
+
+/** The segment and the overwrite rule of a session, in the storage of the image
+ * on display. Images without a common volume have a grid each. */
+function onThisImage(viewport: Types.IViewport, session: LabelmapDraft) {
+  const { entry, options, policy } = session;
+  const { target, color } = options;
+  const mask = getSegmentation(target.segmentationId);
+  const grid = resolveLabelmapGrid(
+    mask,
+    resolveLabelmapForSegment(mask, target.segmentIndex),
+    viewport
+  );
+  if (!grid) return;
+  const { imageData, voxelManager: pixels, volume, imageId } = grid;
+  const draft = new LabelmapDraft({
+    viewport,
+    target,
+    entry,
+    pixels,
+    imageId: volume ? undefined : imageId,
+    volumeId: volume?.volumeId,
+    color,
+    policy,
+  });
+  return { draft, segmentationImageData: imageData };
 }
 
 function lightenColor(r, g, b, a, factor = 0.4) {

@@ -19,6 +19,7 @@ import {
   MarkerExcludeTool,
   BoxPromptTool,
 } from './PromptTools';
+import { ofThisPhase } from './utils/ofThisPhase';
 import { projectPrompts } from './utils/projectPrompts';
 import { propagationPoints } from './utils/propagationPoints';
 import { predictedVoxels } from './utils/predictedVoxels';
@@ -200,7 +201,6 @@ export default class ONNXSegmentationController {
 
   tool: LabelmapBaseTool;
   private restoring = false;
-  private prompts = new WeakMap<Types.IViewport, Prompt[]>();
   private inFlight?: string;
   private retry = () => {
     if (
@@ -593,7 +593,8 @@ export default class ONNXSegmentationController {
     return this.tool.advanceMask(viewport, next, (show) => {
       if (show) this.carried.set(viewport, carry);
       else this.carried.delete(viewport);
-      this.restorePrompts(viewport, show ? structuredClone(moved) : [], show);
+      this.changePrompts(viewport, show ? structuredClone(moved) : [], moved);
+      if (show && this.viewport === viewport) this.retry();
     });
   }
 
@@ -608,19 +609,22 @@ export default class ONNXSegmentationController {
 
   /**
    * Gets a list of the include/exclude orientation annotations applying to the
-   * current image id.
+   * current image id. Those of another open mask are no input for this one.
    */
   protected getPromptAnnotations = (viewport = this.viewport) =>
-    filterAnnotationsForDisplay(
+    ofThisPhase(
       viewport,
-      LabelmapBaseTool.promptsIn(viewport, this.promptAnnotationTypes)
+      filterAnnotationsForDisplay(
+        viewport,
+        LabelmapBaseTool.promptsIn(viewport, this.promptAnnotationTypes)
+      )
     );
 
-  /** The markers of the last request that are still in the pane, also those on
-   * a slice that is not on display. */
+  /** The markers of the open mask that are still in the pane, also those on a
+   * slice that is not on display. */
   private placedPrompts(viewport: Types.IViewport) {
-    return (this.prompts.get(viewport) ?? []).filter(
-      (record) => annotationState.getAnnotation(record.annotationUID) === record
+    return LabelmapBaseTool.askedIn(viewport).flatMap(
+      ({ annotationUID }) => annotationState.getAnnotation(annotationUID) ?? []
     );
   }
 
@@ -777,31 +781,32 @@ export default class ONNXSegmentationController {
   private promptRestorer(viewport: Types.IViewport) {
     const origin = new WeakRef(viewport);
     const controller = new WeakRef(this);
-    return (annotations: Prompt[], needsMask: boolean) => {
+    return (enter: Prompt[], leave: Prompt[]) => {
       const pane = origin.deref();
-      if (pane)
-        controller.deref()?.restorePrompts(pane, annotations, needsMask);
+      if (pane) controller.deref()?.changePrompts(pane, enter, leave);
     };
   }
 
-  private restorePrompts(
+  /** Put markers in a pane and take others away, without asking for a mask. */
+  private changePrompts(
     viewport: Types.IViewport,
-    annotations: Prompt[],
-    needsMask: boolean
+    enter: Prompt[],
+    leave: Prompt[]
   ) {
-    this.removePrompts(this.placedPrompts(viewport).filter(isMarker));
+    const placed = [...leave, ...enter].flatMap(
+      ({ annotationUID }) => annotationState.getAnnotation(annotationUID) ?? []
+    );
+    this.removePrompts([...new Set(placed)].filter(isMarker));
     this.restoring = true;
     try {
       if (!viewport.isDestroyed) {
-        for (const record of annotations.filter(isMarker))
+        for (const record of enter.filter(isMarker))
           annotationState.addAnnotation(record, { viewport });
         viewport.render();
       }
-      this.prompts.set(viewport, annotations);
     } finally {
       this.restoring = false;
     }
-    if (needsMask && this.viewport === viewport) this.retry();
   }
 
   protected async load() {
@@ -1027,7 +1032,7 @@ export default class ONNXSegmentationController {
    * checks for whether hte GPU is in use, whether the decode has otherwise completed,
    * and a general try/catch around the decode.
    */
-  protected async runDecode(request?: MaskRequest, key?: string) {
+  protected async runDecode(request?: MaskRequest, prompts?: Prompt[]) {
     if (
       this.isGpuInUse ||
       !this.currentImage?.imageEmbeddings ||
@@ -1038,7 +1043,7 @@ export default class ONNXSegmentationController {
     if (!input?.needsMask) return;
     const generation = this.viewportGeneration;
     this.isGpuInUse = true;
-    this.inFlight = key;
+    this.inFlight = prompts && promptKey(prompts);
     try {
       this.canvas.style.cursor = 'wait';
       await this.decode(
@@ -1046,7 +1051,7 @@ export default class ONNXSegmentationController {
         this.labels,
         this.currentImage,
         input,
-        key
+        prompts
       );
     } finally {
       this.canvas.style.cursor = 'default';
@@ -1152,12 +1157,12 @@ export default class ONNXSegmentationController {
     )
       return;
     const promptAnnotations = this.getPromptAnnotations(viewport);
-    const placed = this.placedPrompts(viewport);
     // Only taking markers away asks for an empty mask. Scrolling away from them
-    // does not, and neither does a pane that never had any.
+    // does not, and neither does a mask that has none in this pane.
     if (
       !promptAnnotations.length &&
-      (placed.length || !this.prompts.get(viewport)?.length)
+      (!LabelmapBaseTool.askedIn(viewport).length ||
+        this.placedPrompts(viewport).length)
     ) {
       this.annotationsNeedUpdating = false;
       return;
@@ -1175,16 +1180,6 @@ export default class ONNXSegmentationController {
       this.retry
     );
     if (request && carry) this.carried.delete(viewport);
-    if (request) {
-      this.prompts.set(viewport, promptAnnotations);
-      // A mask is of one slice. The markers of the mask that this request
-      // replaces go with it, and Undo brings both back.
-      this.removePrompts(
-        placed.filter(
-          (record) => isMarker(record) && !promptAnnotations.includes(record)
-        )
-      );
-    }
     if (!request?.needsMask) {
       this.annotationsNeedUpdating = false;
       return;
@@ -1229,7 +1224,7 @@ export default class ONNXSegmentationController {
         this.labels.push(label);
       }
     }
-    this.runDecode(request, key);
+    this.runDecode(request, promptAnnotations);
   }
 
   /**
@@ -1336,8 +1331,9 @@ export default class ONNXSegmentationController {
     labels,
     useSession = this.currentImage,
     request?: MaskRequest,
-    key?: string
+    prompts?: Prompt[]
   ) {
+    const key = prompts && promptKey(prompts);
     const {
       canvas,
       canvasMask,
@@ -1377,48 +1373,54 @@ export default class ONNXSegmentationController {
         viewportGeneration === this.viewportGeneration &&
         imageId === desiredImage.imageId &&
         imageId === useSession.imageId &&
-        (!key || promptKey(this.getPromptAnnotations(viewport)) === key);
+        // The user can work on another mask by now, so read these markers only.
+        (!key || promptKey(prompts) === key);
       let decoded = false;
-      await this.tool.runPreview(
-        viewport,
-        async () => {
-          // Wait for the encoder and decoder without holding a pixel writer.
-          if (!useSession.imageEmbeddings) {
-            await useSession.encoder;
-          }
+      const calculate = () =>
+        this.tool.runPreview(
+          viewport,
+          async (signal) => {
+            // Escape takes the markers back along with the calculation.
+            signal.addEventListener('abort', () => request.cancel());
+            // Wait for the encoder and decoder without holding a pixel writer.
+            if (!useSession.imageEmbeddings) {
+              await useSession.encoder;
+            }
 
-          // wait for encoder to deliver embeddings
-          const emb = await useSession.imageEmbeddings;
+            // wait for encoder to deliver embeddings
+            const emb = await useSession.imageEmbeddings;
 
-          // the decoder
-          const session = useSession.decoder;
+            // the decoder
+            const session = useSession.decoder;
 
-          const feed = feedForSam(emb, points, labels);
-          return session.run(feed);
-        },
-        (res) => {
-          if (!current()) return;
-          for (let i = 0; i < points.length; i += 2) {
-            const label = labels[i / 2];
-            ctx.fillStyle = label ? 'blue' : 'pink';
+            const feed = feedForSam(emb, points, labels);
+            return session.run(feed);
+          },
+          (res) => {
+            if (!current()) return;
+            for (let i = 0; i < points.length; i += 2) {
+              const label = labels[i / 2];
+              ctx.fillStyle = label ? 'blue' : 'pink';
 
-            ctx.fillRect(
-              points[i] - boxRadius,
-              points[i + 1] - boxRadius,
-              2 * boxRadius,
-              2 * boxRadius
+              ctx.fillRect(
+                points[i] - boxRadius,
+                points[i + 1] - boxRadius,
+                2 * boxRadius,
+                2 * boxRadius
+              );
+            }
+            const mask = res.masks;
+            this.maskImageData = mask.toImageData();
+            decoded = this.createLabelmap(
+              this.maskImageData,
+              useSession.canvasPosition,
+              request
             );
-          }
-          const mask = res.masks;
-          this.maskImageData = mask.toImageData();
-          decoded = this.createLabelmap(
-            this.maskImageData,
-            useSession.canvasPosition,
-            request
-          );
-        },
-        key ? request.target : undefined
-      );
+          },
+          key ? request.target : undefined
+        );
+      // An edit during the calculation refuses the result before it arrives.
+      while (!(await calculate()) && key && current() && request.canRepeat());
       if (!decoded) return;
       ctx.globalAlpha = 0.3;
       const { data } = this.maskImageData;

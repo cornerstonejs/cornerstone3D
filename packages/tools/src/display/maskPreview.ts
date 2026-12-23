@@ -1,25 +1,32 @@
 import { released } from './lifetime';
-import { utilities, type Types } from '@cornerstonejs/core';
+import { getEnabledElement, utilities, type Types } from '@cornerstonejs/core';
 import { inputHeld, afterRelease } from '../eventListeners/pointerState';
 import {
   performEdit,
   type StorageChange,
 } from '../stateManagement/editHistory';
 import {
+  annotationEntry,
   checkWrite,
   displayChanged,
   rejectChange,
 } from '../stateManagement/records';
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import { GridMismatch } from '../utilities/segmentation/labelmapFrame';
 import {
   capturePreviewSession,
   clearHover,
+  markersElsewhere,
+  refreshDrafts,
   sessionFor,
   type LabelmapDraft,
 } from './draft';
+import { isDrawing } from './drawing';
+import { check } from './evaluation';
 import { acceptPreviews } from './interactions';
 import { previewChange } from './previewChange';
 import {
+  cancelPending,
   dropPending,
   openProposal,
   proposalOf,
@@ -32,23 +39,57 @@ import {
 
 export type { Prompts };
 
+/** The markers of these tools in one pane, on any of its slices. They are tool
+ * state, so no query for findings lists them. One that is still being drawn is
+ * no input yet, and one of another open mask is no input for this one. */
+export function promptsIn(
+  viewport: Types.IViewport,
+  toolNames: readonly string[]
+) {
+  if (
+    released(viewport) ||
+    getEnabledElement(viewport.element)?.viewport !== viewport
+  )
+    return [];
+  const elsewhere = markersElsewhere(viewport);
+  return toolNames
+    .flatMap((name) => getToolCandidates(name, viewport.element))
+    .filter(
+      (record) =>
+        !isDrawing(record) &&
+        // A finding of a reader belongs to no mask.
+        (annotationEntry(record.annotationUID) ||
+          !elsewhere.has(record.annotationUID))
+    );
+}
+
+/** The markers in this pane that its open mask was asked with. */
+export function askedIn(viewport: Types.IViewport) {
+  const prompt = sessionFor(viewport)?.prompt;
+  return prompt?.viewport === viewport ? prompt.annotations : [];
+}
+
 /** The markers of this session, or new ones that wait for a result. */
 function ask(
   viewport: Types.IViewport,
   source: Source,
-  prompts: Prompts
+  prompts: Prompts,
+  retry?: () => void
 ): Prompt {
   const { entry, group } = source.draft;
   const proposal = openProposal(entry.parent, group);
   const { prompt } = proposal;
   if (prompt?.key === prompts.key) return prompt;
+  const origin = new WeakRef(viewport);
   const next: Prompt = {
     ...prompts,
     annotations: structuredClone(prompts.annotations),
-    viewport,
+    get viewport() {
+      return origin.deref();
+    },
     source,
   };
-  waitFor(proposal, next);
+  waitFor(proposal, next, retry);
   displayChanged(undefined, entry.target);
   return next;
 }
@@ -90,7 +131,9 @@ function publish(
  * exact request, not just to a viewport or the currently active segment. */
 export function prepareMask(
   viewport: Types.IViewport,
-  resolve: () => Source | undefined,
+  /** Finds the storage of the image on display. A session goes on with the
+   * segment and the overwrite rule of its first draft. */
+  resolve: (session?: LabelmapDraft) => Source | undefined,
   prompts?: Prompts,
   retry?: () => void
 ) {
@@ -105,29 +148,49 @@ export function prepareMask(
     [...(proposal?.strokes ?? [])].some((draft) => !draft.automatic);
   if (!prompts && (prior || corrected(here))) return;
   if (prompts && !prompts.annotations.length && !prior) return;
-  const source = prior?.source ?? resolve();
+  const goesOn =
+    prior && (prior.key === prompts.key || !prompts.annotations.length);
+  const source = goesOn ? prior.source : resolve(prior?.source.draft);
   if (!source?.draft) return;
   const { draft, segmentationImageData } = source;
   const { entry, group } = draft;
   let prompt: Prompt;
   if (prompts) {
     clearHover(viewport);
-    prompt = ask(viewport, source, prompts);
+    prompt = ask(viewport, source, prompts, retry);
     // Without markers there is nothing to calculate.
     if (!prompt.result && !prompts.annotations.length && draft.follow())
       publish(draft, new Set(), prompt);
   }
   const unchanged = capturePreviewSession(entry.parent, group);
+  const waits = () => proposalOf(entry.parent, group)?.pending === prompt;
   return {
     target: draft.options.target,
     dimensions: draft.pixels.dimensions,
-    worldToIndex: (point: Types.Point3) =>
-      segmentationImageData.worldToIndex(point),
+    worldToIndex(point: Types.Point3) {
+      // The volume can be another one by now, and the first one is empty then.
+      const volume = draft.place.imageId ? undefined : draft.volume;
+      return (volume?.imageData ?? segmentationImageData).worldToIndex(point);
+    },
     needsMask: !prompt?.result,
+    /** Whether to calculate again after an edit refused the result. The markers
+     * can wait for it still. A lock and a pressed button call `retry` when they
+     * go. */
+    canRepeat() {
+      refreshDrafts(entry.target.segmentationId);
+      return (
+        !!prompt &&
+        waits() &&
+        !inputHeld() &&
+        check(viewport, 'paint', entry.target).allowed
+      );
+    },
+    /** Take the markers back that wait for this result. */
+    cancel() {
+      if (prompt && waits()) cancelPending(proposalOf(entry.parent, group));
+    },
     publish(indices: ReadonlySet<number>) {
-      const current = prompt
-        ? proposalOf(entry.parent, group)?.pending === prompt
-        : unchanged();
+      const current = prompt ? waits() : unchanged();
       if (
         released(viewport) ||
         !current ||

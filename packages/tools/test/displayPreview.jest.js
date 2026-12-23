@@ -581,7 +581,7 @@ describe('undo order of a preview', () => {
       carry: {},
     });
     expect(local.cancel()).toBe(true);
-    expect(restore).toHaveBeenLastCalledWith([], false);
+    expect(restore).toHaveBeenLastCalledWith([], [{ id: 'A' }]);
     expect(pending.publish(new Set([1]))).toBe(false);
     expect(history.canUndo).toBe(false);
     expect(history.redo()).toBe(true);
@@ -800,17 +800,17 @@ describe('undo order of a preview', () => {
     expect(b.publish(new Set([]))).toBe(true);
     expect(view()).toEqual([1, 0, 2, 255]);
     expect(history.undo()).toBe(true);
-    expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], false);
+    expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], [{ id: 'AB' }]);
     expect(view()).toEqual([1, 2, 2, 255]);
     expect(history.undo()).toBe(true);
     expect(view()).toEqual([1, 0, 2, 255]);
-    expect(restore).toHaveBeenLastCalledWith([], false);
+    expect(restore).toHaveBeenLastCalledWith([], [{ id: 'A' }]);
     expect(history.redo()).toBe(true);
     expect(view()).toEqual([1, 2, 2, 255]);
     expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
-    expect(restore).toHaveBeenLastCalledWith([], false);
+    expect(restore).toHaveBeenLastCalledWith([], [{ id: 'A' }]);
     expect(history.undo()).toBe(true);
-    expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], false);
+    expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], []);
     expect(history.undo()).toBe(true);
     expect(!!segmentation.getPreview(viewport)).toBe(false);
     expect(history.redo(2)).toBe(true);
@@ -966,12 +966,12 @@ describe('undo order of a preview', () => {
     expect(stale.publish(new Set([1]))).toBe(false);
     expect(view()).toEqual([1, 0, 2, 255]);
     expect(history.undo()).toBe(true);
-    expect(restore).toHaveBeenLastCalledWith([{ id: 'AB' }], false);
+    expect(restore).toHaveBeenLastCalledWith([{ id: 'AB' }], []);
     expect(stale.publish(new Set([1]))).toBe(false);
     expect(a.publish(new Set([1]))).toBe(false);
     expect(view()).toEqual([1, 1, 0, 255]);
     expect(history.redo()).toBe(true);
-    expect(restore).toHaveBeenLastCalledWith([], false);
+    expect(restore).toHaveBeenLastCalledWith([], [{ id: 'AB' }]);
     expect(retry).toHaveBeenCalledTimes(1);
   });
   it('advances on N once, reuses its mask and keeps the previous markers and pixels on undo', () => {
@@ -1018,7 +1018,7 @@ describe('undo order of a preview', () => {
       expect(!!segmentation.getPreview(viewport)).toBe(true);
       expect(history.undo()).toBe(true);
       expect(shown).toBe(first);
-      expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], false);
+      expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], []);
       expect(original[1]).toBe(0);
       expect(view()[1]).toBe(2);
       expect(history.redo()).toBe(true);
