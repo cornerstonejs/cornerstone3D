@@ -90,7 +90,16 @@ export default defineConfig({
         width: 500,
         height: 500,
       },
-      instances: [{ browser: 'chromium' }],
+      // CI runs Chromium. `CS3D_TEST_BROWSER=webkit` runs a file in the engine of
+      // Safari, after `playwright install webkit`.
+      instances: [
+        {
+          browser: (process.env.CS3D_TEST_BROWSER ?? 'chromium') as
+            | 'chromium'
+            | 'firefox'
+            | 'webkit',
+        },
+      ],
     },
   },
 });

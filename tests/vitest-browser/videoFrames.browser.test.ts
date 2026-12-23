@@ -10,6 +10,7 @@ import {
 import * as tools from '@cornerstonejs/tools';
 import { mouseClick, recordEvents } from './harness';
 import {
+  drawnMount,
   frameOnScreen,
   GREY_STEPS,
   greyOfFrame,
@@ -75,6 +76,7 @@ async function openVideo(viewportId = 'pane', options?: { held: boolean }) {
   const viewport = engine.getViewport(viewportId) as unknown as VideoViewport;
 
   await viewport.setDisplaySets({ displaySetId: GREY_STEPS.imageId });
+  await drawnMount();
 
   return viewport;
 }
@@ -271,7 +273,11 @@ describe('while the browser loads a frame', () => {
     expect(viewport.getFrameNumber()).toBe(40);
     expect(viewport.getCurrentImageIdIndex()).toBe(39);
     expect(viewport.viewportStatus).toBe(ViewportStatus.LOADING);
-    expect(frameOnScreen(viewport.element)).toBe(5);
+
+    // Not from a canvas, which gets nothing of a loading video in Safari.
+    const [grey] = (await readScreen(viewport.element))(10, 10);
+
+    expect(Math.abs(grey - greyOfFrame(5))).toBeLessThanOrEqual(1);
     expect(frameOfId(viewport.getCurrentImageId())).toBe(5);
     expect(viewport.getViewReference().sliceIndex).toBe(4);
     expect(viewport.isReferenceViewable(before.metadata as never)).toBe(true);
