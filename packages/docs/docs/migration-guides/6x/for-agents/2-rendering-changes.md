@@ -2576,6 +2576,18 @@ await viewport.setImageIdIndex(40);
 viewport.isReferenceViewable(reference);
 ```
 
+**A click belongs to the picture under it.** The tools hold a click back for
+400 ms, as the possible first half of a double click. When code changes the
+view, the dimension group or the display sets of that viewport meanwhile, or
+the active segment, the active segmentation or a tool that is active or
+passive, the click is delivered first, with its own picture and target. The
+second click is then a click of its own, and `MOUSE_DOUBLE_CLICK` does not
+fire. A request that changes nothing leaves the double click alone. A click
+is dropped, without `MOUSE_DOWN` and `MOUSE_CLICK`, when its picture is gone by
+then: another image was on its way already, the viewport was closed, or a
+callback of `batch` moved the view. A button that is still down begins on the
+picture of its delivery.
+
 ### An annotation shows on the slices where it lies
 
 A planar viewport decides which annotations show on the slice on display in
@@ -4435,7 +4447,10 @@ angle.
   [the image on
   display](#the-image-on-display-and-the-image-that-was-asked-for). After
   `setFrameNumber(n)` the time is the middle of the frame, so a browser that
-  rounds times down shows the right one.
+  rounds times down shows the right one. The promise rejects when the browser
+  cannot decode the frame. `viewportStatus` is `LOAD_FAILED` then, the frame
+  before stays on display, and other frames show only after a new mount. A call
+  that nobody awaits gives no unhandled rejection.
 - **Four small members are gone:** `modality`, `getImageDataMetadata()`,
   `hasImageURI()` and `getSliceIndexForImage()`.
   [The video viewport](./3-api-map.md#the-video-viewport) has the calls that

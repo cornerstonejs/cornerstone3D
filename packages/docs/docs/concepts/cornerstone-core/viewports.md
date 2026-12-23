@@ -85,7 +85,8 @@ Every viewport is created via the `RenderingEngine` API.
   but practically the browser doesn't support that.
 - `setFrameNumber(n)` and `seek(seconds)` return a promise that resolves when the
   frame shows. Until then `getFrameNumber()` is the frame that was asked for, and
-  `getCurrentImageId()` the one on the screen.
+  `getCurrentImageId()` the one on the screen. The promise rejects when the
+  browser cannot decode the frame.
 - `voiRange` in the appearance works as on an image: `lower` is black and `upper`
   is white.
 

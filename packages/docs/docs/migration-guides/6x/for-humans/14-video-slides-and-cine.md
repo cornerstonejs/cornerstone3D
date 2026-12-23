@@ -33,6 +33,10 @@ answers are possible. Do not mix them:
 A stack has the same two answers while it loads an image, see
 [The image on the screen](./2-planar-viewport.md#the-image-on-the-screen).
 
+**If the browser cannot decode a frame,** both promises reject and
+`viewportStatus` is `LOAD_FAILED`. The frame before stays on the screen. Mount the
+video again to go on.
+
 ## Measure on a video
 
 - **A value belongs to the frame whose pixels were read.** While a video moves to

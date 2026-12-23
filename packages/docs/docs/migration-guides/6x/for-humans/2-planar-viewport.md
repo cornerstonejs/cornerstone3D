@@ -141,6 +141,11 @@ showCounter(viewport.getCurrentImageId(), 40);
 If an image fails to load, the viewport stays on the image before, and
 `viewportStatus` is `LOAD_FAILED`.
 
+**A click belongs to the image under it.** The tools wait up to 0.4 s, because a
+second click makes it a double click. If your code scrolls, turns the view or
+changes the time point, the segment or the tool in that time, the click is applied
+first. If its image is already gone, the click does nothing.
+
 **While a volume loads,** a viewport draws each slice as it arrives. The picture
 gets sharp about a tenth of a second after the last movement, also before the
 load has ended.
