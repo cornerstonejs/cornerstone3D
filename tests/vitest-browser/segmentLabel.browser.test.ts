@@ -12,10 +12,12 @@ import {
 } from '@cornerstonejs/core';
 import {
   addTool,
+  annotation,
   destroy,
   Enums as ToolEnums,
   init,
   segmentation,
+  PlanarFreehandContourSegmentationTool,
   SegmentLabelTool,
   StackScrollTool,
   ToolGroupManager,
@@ -34,6 +36,7 @@ const { OrientationAxis, ViewportType } = Enums;
 const SIZE = 128;
 const HOVER_TIMEOUT = 20;
 const LIVER: Types.Point3 = [10, 10, 12];
+const KIDNEY_IMAGE = 20;
 const BACKGROUND: Types.Point3 = [28, 28, 12];
 const AXES = [
   OrientationAxis.AXIAL,
@@ -55,6 +58,7 @@ beforeEach(() => {
 
 afterEach(() => {
   segmentation.removeAllSegmentations();
+  annotation.state.removeAllAnnotations();
   ToolGroupManager.destroy();
   engine.destroy();
   cache.purgeCache();
@@ -69,6 +73,80 @@ afterEach(() => {
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Lets the pointer rest, and the pane draw its annotations. */
 const rest = () => wait(HOVER_TIMEOUT + 80);
+
+/** A mask with the liver left of the kidney, in the images 8 to 15. */
+function addLabelmap() {
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(stack.imageIds);
+
+  masks.slice(8, 16).forEach(({ voxelManager }) => {
+    for (let y = 4; y < 18; y++) {
+      for (let x = 4; x < 24; x++) {
+        voxelManager.setAtIJK(x, y, 0, x < 16 ? 1 : 2);
+      }
+    }
+  });
+  segmentation.addSegmentations([
+    {
+      segmentationId: 'organs',
+      segments: { 1: { label: 'Liver' }, 2: { label: 'Kidney' } },
+      representation: {
+        type: ToolEnums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map(({ imageId }) => imageId),
+          referencedImageIds: stack.imageIds,
+        },
+      },
+    },
+  ] as never);
+}
+
+/** The outlines of the liver in one image, and of the kidney in another. */
+function addContours({ element }: PlanarViewport) {
+  const Tool = PlanarFreehandContourSegmentationTool;
+  const annotationUIDsMap = new Map<number, Set<string>>();
+
+  segmentation.addSegmentations([
+    {
+      segmentationId: 'organs',
+      segments: { 1: { label: 'Liver' }, 2: { label: 'Kidney' } },
+      representation: {
+        type: ToolEnums.SegmentationRepresentations.Contour,
+        data: { annotationUIDsMap },
+      },
+    },
+  ] as never);
+  [LIVER[2], KIDNEY_IMAGE].forEach((slice, index) => {
+    const polyline = [
+      [4, 4],
+      [16, 4],
+      [16, 18],
+      [4, 18],
+    ].map(([x, y]) => [x, y, slice] as Types.Point3);
+    const uid = annotation.state.addAnnotation(
+      {
+        highlighted: false,
+        invalidated: true,
+        isLocked: false,
+        isVisible: true,
+        metadata: {
+          toolName: Tool.toolName,
+          FrameOfReferenceUID: 'held-frame',
+          referencedImageId: stack.imageIds[slice],
+          viewPlaneNormal: [0, 0, -1],
+          viewUp: [0, -1, 0],
+        },
+        data: {
+          contour: { polyline, closed: true },
+          handles: { points: [], activeHandleIndex: null },
+          segmentation: { segmentationId: 'organs', segmentIndex: index + 1 },
+        },
+      } as never,
+      element
+    );
+
+    annotationUIDsMap.set(index + 1, new Set([uid]));
+  });
+}
 
 /** The label that a pane shows. */
 function labelOf({ element }: PlanarViewport): string | null {
@@ -117,7 +195,7 @@ describe.each(['gpu', 'cpu'] as const)(
   (renderBackend) => {
     async function open(
       orientations: Array<(typeof AXES)[number] | undefined>,
-      { toolGroups = 1 } = {}
+      { toolGroups = 1, contours = false } = {}
     ) {
       const viewports = orientations.map((orientation, index) => {
         const element = document.createElement('div');
@@ -168,30 +246,8 @@ describe.each(['gpu', 'cpu'] as const)(
         )
       );
 
-      // The liver lies left of the kidney, in the images 8 to 15.
-      const masks = imageLoader.createAndCacheDerivedLabelmapImages(
-        stack.imageIds
-      );
-      masks.slice(8, 16).forEach(({ voxelManager }) => {
-        for (let y = 4; y < 18; y++) {
-          for (let x = 4; x < 24; x++) {
-            voxelManager.setAtIJK(x, y, 0, x < 16 ? 1 : 2);
-          }
-        }
-      });
-      segmentation.addSegmentations([
-        {
-          segmentationId: 'organs',
-          segments: { 1: { label: 'Liver' }, 2: { label: 'Kidney' } },
-          representation: {
-            type: ToolEnums.SegmentationRepresentations.Labelmap,
-            data: {
-              imageIds: masks.map(({ imageId }) => imageId),
-              referencedImageIds: stack.imageIds,
-            },
-          },
-        },
-      ] as never);
+      if (contours) addContours(viewports[0]);
+      else addLabelmap();
       await wait(300);
 
       return viewports;
@@ -282,6 +338,34 @@ describe.each(['gpu', 'cpu'] as const)(
       // The pointer still rests there, so the label comes back with the liver.
       await scroll(-8);
       await labelled([viewport], 'Liver');
+    });
+
+    test.each([
+      ['a volume', AXES[0]],
+      ['a stack', undefined],
+    ])('names a contour on its own image only, on %s', async (_name, axis) => {
+      const [viewport] = await open([axis], { contours: true });
+      const showImage = async (slice: number) => {
+        viewport.setViewReference({
+          referencedImageId: stack.imageIds[slice],
+        } as never);
+        await rest();
+      };
+
+      pointTo(viewport, LIVER);
+      await labelled([viewport], 'Liver');
+
+      // Both outlines lie under the pointer, each in an image of its own.
+      await showImage(16);
+      expect(labelOf(viewport)).toBeNull();
+      await showImage(KIDNEY_IMAGE);
+      await labelled([viewport], 'Kidney');
+      await showImage(LIVER[2]);
+      await labelled([viewport], 'Liver');
+
+      pointTo(viewport, BACKGROUND);
+      await rest();
+      expect(labelOf(viewport)).toBeNull();
     });
 
     test('names the segment of the image on display while the next one loads', async () => {

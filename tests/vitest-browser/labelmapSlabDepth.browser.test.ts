@@ -181,16 +181,18 @@ for (const [renderBackend, textureMode, fusion = false] of [
         await expect
           .poll(read, { timeout: 3000, message: 'depth ' + slabThickness })
           .toEqual([true, slabThickness >= 4, slabThickness >= 14]);
-        const overlay = v
-          .getRenderPlan()
-          .find(
-            (item) =>
-              item.role === 'overlay' && item.displaySetId !== referenceId
-          );
+        const overlay = () =>
+          v
+            .getRenderPlan()
+            .find(
+              (item) =>
+                item.role === 'overlay' && item.displaySetId !== referenceId
+            );
+        // The mask has its depth at once, and then moves to its slice path.
         if (renderBackend === 'gpu' && slabThickness === 0)
-          expect(overlay?.reslice).not.toBe('texture3d');
+          await expect.poll(() => overlay()?.reslice).not.toBe('texture3d');
         if (textureMode === '3d' && slabThickness === 20) {
-          expect(overlay).toMatchObject({
+          expect(overlay()).toMatchObject({
             draw: 'webgl',
             reslice: 'texture3d',
           });

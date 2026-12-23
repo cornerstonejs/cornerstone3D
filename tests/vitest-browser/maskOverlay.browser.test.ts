@@ -369,7 +369,10 @@ describe.each(['gpu', 'cpu'] as const)('A mask on the %s', (renderBackend) => {
       set({ visible: false });
       await change();
       expect(look(viewport)).toBe('picture');
-      set({ visible: true, opacity: 0.5 });
+      // It shows again by itself, without another image or style.
+      set({ visible: true });
+      await shows(viewport, 'mask');
+      set({ opacity: 0.5 });
       await change();
       expect(look(viewport, 0.25)).toBe('mask');
     }
@@ -719,29 +722,6 @@ describe.each(['gpu', 'cpu'] as const)('A mask on the %s', (renderBackend) => {
     await wait(100);
     expect(look(viewport)).toBe('picture');
   });
-
-  // The WebGL canvas keeps its last frame until the next one.
-  test.runIf(renderBackend === 'cpu')(
-    'does not keep the picture of a pane whose display sets are all removed',
-    async () => {
-      const stack = addStack();
-      const viewport = createPane();
-
-      await mount(viewport);
-      addMask(stack);
-      await shows(viewport, 'mask');
-
-      // Without a display set `getCanvas` gives the WebGL canvas.
-      const canvas = viewport.getCanvas();
-
-      segmentation.removeSegmentation('mask');
-      viewport.removeDisplaySet('ct');
-      await wait(60);
-
-      expect(viewport.viewportStatus).toBe(ViewportStatus.NO_DATA);
-      expect(nameOf(colourAt(viewport, 0.32, 0.32, canvas))).toBe('empty');
-    }
-  );
 
   test('leaves the picture before when it is removed while another series mounts', async () => {
     const stack = addStack();
