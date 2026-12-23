@@ -26,8 +26,15 @@ export interface HeldStackOptions {
   frameOfReferenceUID?: string;
   /** The position of an image along z, or undefined for an image without. */
   position?: (slice: number) => number | undefined;
-  /** The size of a pixel in millimetres. */
-  spacing?: (slice: number) => number;
+  /**
+   * The size of a pixel in millimetres, of a row and a column when they differ,
+   * or undefined for a file that states none.
+   */
+  spacing?: (slice: number) => number | [number, number] | undefined;
+  /** The colour of an RGB image, or undefined for a grey one. */
+  colour?: (slice: number) => Types.RGB | undefined;
+  /** Fields of the image object that a loader fills in in its own way. */
+  imageFields?: (slice: number) => Partial<Types.IImage>;
 }
 
 export interface HeldImageStack {
@@ -52,12 +59,19 @@ export function registerHeldImageStack({
   frameOfReferenceUID = 'held-frame',
   position = (slice) => slice,
   spacing = () => 1,
+  colour = () => undefined,
+  imageFields = () => ({}),
 }: HeldStackOptions = {}): HeldImageStack {
   const imageIds = Array.from(
     { length: sliceCount },
     (_, slice) => `${SCHEME}:${name}:${slice}`
   );
   const bits = 8 * pixelType.BYTES_PER_ELEMENT;
+  const spacingOf = (slice: number) => {
+    const [row, column] = [spacing(slice)].flat();
+
+    return { rowPixelSpacing: row, columnPixelSpacing: column ?? row };
+  };
   const gates = new Map<
     number,
     { promise: Promise<void>; open(): void; fail(): void }
@@ -67,17 +81,20 @@ export function registerHeldImageStack({
     const slice = imageIds.indexOf(imageId);
     // The first stage of `sequentialRetrieveStages` is lossy and never waits.
     const lossy = options?.retrieveType === 'singleFast';
-    const scalarData = new pixelType(size * size).map((_, index) =>
-      (lossy ? lossyValue : value)(
-        slice,
-        index % size,
-        Math.floor(index / size)
-      )
-    );
+    const rgb = colour(slice);
+    const scalarData = rgb
+      ? new Uint8Array(3 * size * size).map((_, index) => rgb[index % 3])
+      : new pixelType(size * size).map((_, index) =>
+          (lossy ? lossyValue : value)(
+            slice,
+            index % size,
+            Math.floor(index / size)
+          )
+        );
     const voxelManager = utilities.VoxelManager.createImageVoxelManager({
       height: size,
       width: size,
-      numberOfComponents: 1,
+      numberOfComponents: rgb ? 3 : 1,
       scalarData,
     });
     const image = {
@@ -94,14 +111,20 @@ export function registerHeldImageStack({
       windowWidth: 256,
       minPixelValue: 0,
       maxPixelValue: 255,
-      rowPixelSpacing: spacing(slice),
-      columnPixelSpacing: spacing(slice),
+      ...spacingOf(slice),
+      ...(rgb && {
+        color: true,
+        rgba: false,
+        numberOfComponents: 3,
+        photometricInterpretation: 'RGB',
+      }),
       getPixelData: () => voxelManager.getScalarData(),
       sizeInBytes: scalarData.byteLength,
       imageFrame: { photometricInterpretation: 'MONOCHROME2' },
       imageQualityStatus: lossy
         ? Enums.ImageQualityStatus.LOSSY
         : Enums.ImageQualityStatus.FULL_RESOLUTION,
+      ...imageFields(slice),
     } as unknown as Types.IImage;
     const gate = lossy ? undefined : gates.get(slice)?.promise;
 
@@ -133,6 +156,14 @@ export function registerHeldImageStack({
           bitsStored: bits,
           highBit: bits - 1,
           pixelRepresentation: pixelType === Int16Array ? 1 : 0,
+          ...(colour(slice) && {
+            photometricInterpretation: 'RGB',
+            samplesPerPixel: 3,
+            bitsAllocated: 8,
+            bitsStored: 8,
+            highBit: 7,
+            pixelRepresentation: 0,
+          }),
         };
       case 'generalSeriesModule':
         return { modality, seriesInstanceUID: `series-${name}` };
@@ -140,9 +171,12 @@ export function registerHeldImageStack({
         return {
           rows: size,
           columns: size,
-          pixelSpacing: [spacing(slice), spacing(slice)],
-          rowPixelSpacing: spacing(slice),
-          columnPixelSpacing: spacing(slice),
+          ...(spacing(slice) === undefined
+            ? {}
+            : {
+                pixelSpacing: Object.values(spacingOf(slice)),
+                ...spacingOf(slice),
+              }),
           frameOfReferenceUID,
           ...(z === undefined
             ? {}
