@@ -194,9 +194,13 @@ make sure that the quick one never passes for the final one:
 
 `volume.loadStatus.loaded` is true only when every image is there in its full
 quality. If your configuration ends with a stage whose options say
-`imageQualityStatus: LOSSY`, the load ends and `loaded` stays false. Use
-`IMAGE_VOLUME_LOADING_COMPLETED` or `!volume.loadStatus.loading` to find the end
-of a load. `success` in the callback of `load()` covers all images.
+`imageQualityStatus: LOSSY`, the load ends and `loaded` stays false.
+
+`IMAGE_VOLUME_LOADING_COMPLETED` fires at the end of each load, also when images
+failed. Add its listener before the load starts: the event is not repeated for
+a later listener, and a load of cached images can end inside `load()`. `success`
+in the callback of `load()` covers all images. `!volume.loadStatus.loading` does
+not tell that a load has ended, because it is also true before the first load.
 
 ### Loads without stages
 

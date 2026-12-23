@@ -2838,9 +2838,31 @@ await viewport.setDisplaySets({
 
 - **`volume.loadStatus.loaded` is true only when every image is there.**
   After a load with failed images it is `{ loaded: false, loading: false }`.
-  5.x said `loaded: true`. To wait for the end of a load, use
-  `IMAGE_VOLUME_LOADING_COMPLETED`, the callback of `volume.load()` or
-  `!volume.loadStatus.loading`. `success` in the callback covers all images.
+  5.x said `loaded: true`.
+- **`!volume.loadStatus.loading` does not tell that a load has ended.** It is
+  also true before the first load.
+- **`IMAGE_VOLUME_LOADING_COMPLETED` fires at the end of each load**, also when
+  every image failed. Add the listener before the mount or `load()`. The event
+  is not repeated for a later listener, and a load of cached images can end
+  inside `load()`.
+- **`volume.load(callback)` also works when the load may be over.** It can
+  start a load. `success` in the callback covers all images.
+
+  | State of the volume                 | `volume.load(callback)`                                  |
+  | ----------------------------------- | -------------------------------------------------------- |
+  | Every image is there                | Calls back at once. The event does not fire again        |
+  | It loads                            | Calls back at the end of that load                       |
+  | Never loaded, or cancelled          | Starts a load and calls back at its end                  |
+  | Some or all images failed           | Asks for those again and calls back when that load ends  |
+  | The full cache has no room for more | Calls back at once with `success: false`, without a load |
+  | It left the cache                   | Starts nothing and does not call back                    |
+
+- **A cancelled load has no end.** `cancelLoading()`, and the removal of the
+  volume from the cache, fire `IMAGE_VOLUME_LOADING_CANCELLED`. The callback and
+  `IMAGE_VOLUME_LOADING_COMPLETED` do not come.
+- **A volume that has nothing to load has no `loadStatus`.** That is a local
+  volume, or one that `createAndCacheVolumeFromImages` made when all images were
+  in the cache. It fires no event, and `load(callback)` does not call back.
 - **A later `load()` asks for the failed images again.** Each mount calls it,
   so `IMAGE_VOLUME_LOADING_COMPLETED` can fire once more.
 - **`imageLoader.loadAndCacheImage(imageId, options, signal?)`** resolves with

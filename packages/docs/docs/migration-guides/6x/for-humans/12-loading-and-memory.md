@@ -33,7 +33,26 @@ if (volume.loadStatus?.loaded) computeHistogram(volume);
 ```
 
 To know that a load has ended, with or without all images, listen for
-`IMAGE_VOLUME_LOADING_COMPLETED` or check `!volume.loadStatus.loading`.
+`IMAGE_VOLUME_LOADING_COMPLETED`. Add the listener **before** the viewport mounts
+the volume. The event is not repeated for a later listener, and a load can end
+at once when the images are in the cache. Do not check
+`!volume.loadStatus.loading` instead: that is also true before the first load.
+
+If the load may be over already, ask the volume:
+
+```ts
+// At once if every image is there, otherwise at the end of the load
+volume.load(() => {
+  if (volume.loadStatus?.loaded) computeHistogram(volume);
+});
+```
+
+This call can start a load: it asks for images that are missing or that failed.
+It does not call back when the load is cancelled. Listen for
+`IMAGE_VOLUME_LOADING_CANCELLED` to know that.
+
+A volume that you made from images in the cache may have nothing to load. It has
+no `loadStatus`, fires no event and does not call back.
 
 **A failed image is asked for again.** A server can fail for a moment. Each
 later `volume.load()` asks for the missing images, and each viewport that

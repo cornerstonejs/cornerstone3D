@@ -612,7 +612,10 @@ new display sets.
 - A volume class of the application that sets `this.numFrames` throws at the
   load. [Remove that line](./2-rendering-changes.md#volume-classes-of-your-own).
 - `volume.loadStatus.loaded` stays false after a load with failed images. Code
-  that waits for the end of a load reads `!volume.loadStatus.loading`.
+  that waits for the end of a load adds a listener for
+  `IMAGE_VOLUME_LOADING_COMPLETED` before the mount. `!loadStatus.loading` is
+  also true before the first load. See [a load can end without all
+  images](./2-rendering-changes.md#a-load-can-end-without-all-images).
 - Closing a study while it opens can reject `setDisplaySets` with an
   `AbortError`. Catch it.
 
