@@ -289,6 +289,31 @@ const VIEW_CASES: ParityCase[] = [
   },
 ];
 
+/** What a pane tells about the quality of its picture (`getFidelityState`). */
+type Fidelity = {
+  shownState?: string;
+  lossy?: boolean;
+  cause?: string;
+  transient?: boolean;
+};
+
+/** The picture is the slab of the view. */
+const DONE: Fidelity = { shownState: 'done', lossy: false };
+/** A coarser picture for now: samples or images are still to come. */
+const LOADING: Fidelity = {
+  shownState: 'loading',
+  lossy: true,
+  cause: 'incompleteLoad',
+  transient: true,
+};
+/** A coarser picture that stays, since the slab is over the work limit. */
+const STANDING: Fidelity = {
+  shownState: 'lossy',
+  lossy: true,
+  cause: 'performanceTarget',
+  transient: false,
+};
+
 type TestViewport = {
   element: HTMLDivElement;
   getRenderPlan: () => Array<{
@@ -301,6 +326,7 @@ type TestViewport = {
   getDebugBindings: () => Array<{
     rendering: { refreshFidelity?: () => void; qualityPending?: boolean };
   }>;
+  getFidelityState: () => Fidelity;
   getDisplaySetAppearance: (displaySetId: string) => Presentation | undefined;
   setDisplaySetAppearance: (displaySetId: string, props: Presentation) => void;
   getViewState: () => Record<string, unknown>;
@@ -322,7 +348,7 @@ type TestWindow = {
     };
     cache: {
       getVolume: (volumeId: string) => {
-        loadStatus?: { loaded?: boolean };
+        loadStatus?: { loaded?: boolean; loading?: boolean };
         dimensions: number[];
         direction: number[];
         spacing: number[];
@@ -720,6 +746,24 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
         },
         { engineId: ENGINE_ID, viewportId }
       );
+    const fidelity = (viewportId: string, volumeId?: string) =>
+      page.evaluate(
+        ({ engineId, viewportId, volumeId }) => {
+          const { cornerstone } = window as TestWindow;
+          const viewport = cornerstone
+            .getRenderingEngine(engineId)
+            .getViewport(viewportId);
+          const load = volumeId && cornerstone.cache.getVolume(volumeId);
+
+          if (load) load.loadStatus.loading = true;
+          const { shownState, lossy, cause, transient } =
+            viewport.getFidelityState();
+          if (load) load.loadStatus.loading = false;
+
+          return { shownState, lossy, cause, transient };
+        },
+        { engineId: ENGINE_ID, viewportId, volumeId }
+      );
     const exact = async (viewportId: string, thickness: number) => {
       await project(viewportId, thickness);
       await pinBackend(page, viewportId, 'cpu');
@@ -753,9 +797,16 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
           const engine = (window as TestWindow).cornerstone.getRenderingEngine(
             engineId
           );
-          const { element } = engine.getViewport('CT_OBLIQUE');
-          element.style.width = element.style.height = `${side}px`;
+          const viewport = engine.getViewport('CT_OBLIQUE');
+          const { style } = viewport.element;
+          style.width = style.height = `${side}px`;
           engine.resize(true, false);
+          // Before any later pass can refine the picture of the new grid.
+          const [{ reason }] = viewport.getRenderPlan();
+          const { shownState, lossy, cause, transient } =
+            viewport.getFidelityState();
+
+          return { reason, state: { shownState, lossy, cause, transient } };
         },
         { engineId: ENGINE_ID, side }
       );
@@ -763,12 +814,32 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
     expect(await exact('CT_OBLIQUE', 1000)).toEqual([
       ['resample', 1000, 'canvas', 'pinned', false],
     ]);
-    await sizeOblique(614);
+    expect(await fidelity('CT_OBLIQUE')).toEqual(DONE);
+
+    // While the work of the larger grid is still to come, the pane only loads.
+    expect(await sizeOblique(614)).toEqual({
+      reason: 'pinned',
+      state: LOADING,
+    });
+    // Then the slab proves too large. Nothing is pending any more, and the pane
+    // says so: a loss that stays, by choice, and names its reason in the plan.
+    const tooLarge = [['resample', 1000, 'canvas', 'slabTooLarge', false]];
     await expect
       .poll(() => plan('CT_OBLIQUE'), { timeout: 15000 })
-      .toEqual([['resample', 1000, 'canvas', 'slabTooLarge', true]]);
+      .toEqual(tooLarge);
+    expect(await fidelity('CT_OBLIQUE')).toEqual(STANDING);
+
+    // A load that runs is another case, also for this slab: waiting helps.
+    expect(await fidelity('CT_OBLIQUE', VOLUME_IDS[CT_DATA_ID])).toEqual(
+      LOADING
+    );
+    expect(await fidelity('CT_OBLIQUE')).toEqual(STANDING);
+    expect(await plan('CT_OBLIQUE')).toEqual(tooLarge);
+
+    // A slab within the limit is drawn in full again.
     expect(await exact('CT_OBLIQUE', 5)).toEqual([
       ['resample', 5, 'canvas', 'pinned', false],
     ]);
+    expect(await fidelity('CT_OBLIQUE')).toEqual(DONE);
   });
 });
