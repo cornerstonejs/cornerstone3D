@@ -492,6 +492,9 @@ export class CanvasCpuSliceRenderPath
       ? appearance
       : undefined;
     rendering.renderingInvalidated = true;
+    // The style of a mask that is hidden here hides its actor too, so the
+    // actor shows again with the display set, as on the GPU.
+    rendering.compatibilityActor.setVisibility(appearance.visible !== false);
 
     if (previousInterpolationType !== rendering.appearance?.interpolationType) {
       this.syncRenderCamera(mount, ctx.viewport.getViewState());
@@ -563,6 +566,10 @@ export class CanvasCpuSliceRenderPath
       if (!rendering.pendingVolumeLoadCallback) {
         rendering.pendingVolumeLoadCallback = true;
         rendering.imageVolume.load();
+      }
+      // The canvas can still show the display set that this one replaced.
+      if (!mount.shownSlice) {
+        beginPlanarCanvasPass(ctx.cpu);
       }
       ctx.display.setNeedsRender();
       return;

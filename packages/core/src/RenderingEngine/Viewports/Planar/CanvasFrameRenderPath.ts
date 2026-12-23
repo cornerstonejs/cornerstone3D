@@ -284,7 +284,7 @@ export class CanvasFrameRenderPath
       },
       removeData: () => {
         unsubscribeStages?.();
-        this.removeData(mount, data.id);
+        this.removeData(mount);
       },
     };
   }
@@ -294,6 +294,11 @@ export class CanvasFrameRenderPath
     props: unknown
   ): void {
     rendering.appearance = props as PlanarDisplaySetAppearance | undefined;
+    // The style of a mask that is hidden here hides its actor too, so the
+    // actor shows again with the display set, as on the GPU.
+    rendering.compatibilityActor.setVisibility(
+      rendering.appearance?.visible !== false
+    );
     applyAppearance(rendering, rendering.appearance);
   }
 
@@ -635,8 +640,8 @@ export class CanvasFrameRenderPath
     });
   }
 
-  private removeData(mount: CpuImageSliceMount, displaySetId: string): void {
-    const { ctx, rendering } = mount;
+  private removeData(mount: CpuImageSliceMount): void {
+    const { rendering } = mount;
     const { enabledElement } = rendering;
 
     // An image that is still loading belongs to the view that ends here.
@@ -649,22 +654,6 @@ export class CanvasFrameRenderPath
     mount.sampledFor = undefined;
 
     enabledElement.image = undefined;
-
-    // The display sets of the pane share the canvas. While another one is on
-    // it, the picture stays until the next draw, which clears for itself and
-    // can wait for an image or a mount.
-    if (
-      ctx.viewport.isCurrentDisplaySetId(displaySetId) &&
-      !ctx.viewport.getOverlayActors().length
-    ) {
-      ctx.cpu.context.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.cpu.context.clearRect(
-        0,
-        0,
-        ctx.cpu.canvas.width,
-        ctx.cpu.canvas.height
-      );
-    }
   }
 }
 
