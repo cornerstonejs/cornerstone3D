@@ -1,5 +1,6 @@
 import { cache, metaData } from '@cornerstonejs/core';
 import AnnotationTool from '../src/tools/base/AnnotationTool';
+import { showsSuvImage } from '../src/utilities/suvFactor';
 import { getPixelValueUnits } from '../src/utilities/getPixelValueUnits';
 import { isViewportPreScaled } from '../src/utilities/viewport/isViewportPreScaled';
 import { getImageReferenceInfo } from '../src/utilities/segmentation/utilsForWorker';
@@ -109,4 +110,41 @@ it.each([
   jest.spyOn(cache, 'getVolume').mockReturnValue({ scaling });
 
   expect(AnnotationTool.isSuvScaled({}, 'volumeId:pet', PET)).toBe(expected);
+});
+
+describe('showsSuvImage', () => {
+  const paneOf = (Modality, preScale) => ({
+    getImageData: () => ({ metadata: { Modality }, preScale }),
+  });
+  const scaled = (suvbw) => ({ scaled: true, scalingParameters: { suvbw } });
+
+  it.each([
+    ['PT', scaled(0.05), true],
+    ['PT', scaled(undefined), false],
+    ['PT', scaled(0), false],
+    ['PT', scaled(Infinity), false],
+    ['PT', { ...scaled(0.05), scaled: false }, false],
+    ['PT', { scaled: true }, false],
+    ['PT', undefined, false],
+    ['CT', scaled(0.05), false],
+  ])('for %s with %j is %s', (modality, preScale, expected) => {
+    expect(showsSuvImage(paneOf(modality, preScale))).toBe(expected);
+  });
+
+  it('asks the metadata when the loader does not say its factor', () => {
+    const shown = {
+      ...paneOf('PT', { scaled: true }),
+      getCurrentImageId: () => PET,
+    };
+
+    suvbw = 0.0003;
+    expect(showsSuvImage(shown)).toBe(true);
+    suvbw = 0;
+    expect(showsSuvImage(shown)).toBe(false);
+  });
+
+  it('is false for a pane without image data', () => {
+    expect(showsSuvImage({})).toBe(false);
+    expect(showsSuvImage({ getImageData: () => undefined })).toBe(false);
+  });
 });

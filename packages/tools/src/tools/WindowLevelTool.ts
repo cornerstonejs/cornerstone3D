@@ -3,6 +3,7 @@ import { getEnabledElement, cache, utilities } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { EventTypes } from '../types';
 import { getViewportDrawing } from '../internal/viewportDrawing';
+import { showsSuvImage } from '../utilities/suvFactor';
 
 // Todo: should move to configuration
 const DEFAULT_MULTIPLIER = 4;
@@ -51,7 +52,8 @@ class WindowLevelTool extends BaseTool {
     // `.modality` or `.preScale` of its own; the descriptor reads each family
     // from its own source of truth so a prescaled PT viewport still takes the
     // gentle fixed-width PT path (5/clientHeight) instead of the aggressive
-    // dynamic-range multiplier.
+    // dynamic-range multiplier. It knows the scaling of a volume, and an image
+    // says itself whether it is in SUV.
     const volumeId = getVolumeIdOnDisplay(viewport);
     // The browser has already decoded a video to eight-bit color. Dragging
     // should not read a whole frame back through a canvas on every move.
@@ -60,7 +62,8 @@ class WindowLevelTool extends BaseTool {
         ? undefined
         : utilities.getScalingDescriptor(viewport, volumeId);
     modality = descriptor?.modality;
-    isPreScaled = !!descriptor?.isPreScaled;
+    isPreScaled =
+      !!descriptor && (descriptor.isPreScaled || showsSuvImage(viewport));
 
     // If modality is PT an the viewport is pre-scaled (SUV),
     // treat it special to not include the canvas delta in

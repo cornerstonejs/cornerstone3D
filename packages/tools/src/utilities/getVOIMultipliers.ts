@@ -1,5 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils } from '@cornerstonejs/core';
+import { showsSuvImage } from './suvFactor';
 
 const DEFAULT_MULTIPLIER = 4;
 
@@ -24,7 +25,7 @@ function getVOIMultipliers(
     // any change to the window width (0 * cursorDeltaX = 0)
     const xMultiplier = fixedPTWindowWidth ? 0 : ptMultiplier;
 
-    return isPreScaled
+    return isPreScaled || showsSuvImage(viewport)
       ? [xMultiplier, ptMultiplier]
       : [xMultiplier, DEFAULT_MULTIPLIER];
   }
