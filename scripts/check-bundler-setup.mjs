@@ -1,16 +1,25 @@
-// Builds the packages for the browser with webpack and Rspack, set up as the page
-// "React, Vue, Angular, etc." of the docs says. Run AFTER building the packages.
+// Follows the page "React, Vue, Angular, etc." of the docs with the built packages.
+// Run AFTER building them.
 //
-// 1. Each configuration on the page builds the DICOM image loader, and the bundler
-//    finds the decode worker and the binary of every decoder by itself.
-// 2. Without it the build fails, and only for the Node modules that the page names.
-//    When a decoder stops naming them, this says that the page can be shorter.
+// 1. Each webpack and Rspack configuration on the page builds the DICOM image loader,
+//    and the bundler finds the decode worker and the binary of every decoder.
+// 2. Each entry of `resolve.fallback` is needed: the build fails without it.
 // 3. The packages that the page calls free of settings build without one.
+// 4. For `wasmBasePath`: every decoder starts with a folder that holds the files of
+//    the table on the page, and each of these files is needed.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
+import { findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { rspack } from '@rspack/core';
 import webpack from 'webpack';
 
@@ -32,9 +41,17 @@ async function example(title) {
   return (await import(url)).default;
 }
 
-async function build(name, packages, config) {
+async function withFolder(use) {
   const path = mkdtempSync(join(tmpdir(), 'cs3d-bundler-'));
   try {
+    return await use(path);
+  } finally {
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+const build = (name, packages, config) =>
+  withFolder(async (path) => {
     const stats = await new Promise((done, fail) =>
       bundlers[name](
         {
@@ -56,10 +73,53 @@ async function build(name, packages, config) {
       problems: [...errors, ...warnings].map(({ message }) => message),
       files: readdirSync(path),
     };
-  } finally {
-    rmSync(path, { recursive: true, force: true });
-  }
-}
+  });
+
+/** The rows of the table: the name of a file and the package that ships it. */
+const table = [
+  ...text.matchAll(/^\| `([^`]+\.wasm)` +\| `(@cornerstonejs\/[^`]+)`/gm),
+].map(([, file, name]) => ({ file, name }));
+
+/** The decoders of the loader that do not start with only these files. */
+const decodersThatFail = (rows) =>
+  withFolder(async (wasmBasePath) => {
+    const loaderJson = pathToFileURL(
+      resolve('packages/dicomImageLoader/package.json')
+    );
+    for (const { file, name } of rows)
+      copyFileSync(
+        join(dirname(findPackageJSON(name, loaderJson)), 'dist', file),
+        join(wasmBasePath, file)
+      );
+
+    // Some decoders read a file in Node, others only know fetch.
+    const { fetch } = globalThis;
+    globalThis.fetch = async (path) =>
+      new Response(readFileSync(path), {
+        headers: { 'content-type': 'application/wasm' },
+      });
+    // A decoder without its file writes to the console.
+    const { log, warn, error } = console;
+    Object.assign(console, { log() {}, warn() {}, error() {} });
+
+    const folder = resolve(
+      'packages/dicomImageLoader/dist/esm/shared/decoders'
+    );
+    const failed = [];
+    try {
+      for (const file of readdirSync(folder)) {
+        if (!file.endsWith('.js')) continue;
+        // The query gives a new copy, as a decoder starts only once.
+        const url = pathToFileURL(join(folder, file)) + '?' + wasmBasePath;
+        const { initialize } = await import(url);
+        await initialize?.({ wasmBasePath }).catch(() => failed.push(file));
+      }
+    } finally {
+      globalThis.fetch = fetch;
+      Object.assign(console, { log, warn, error });
+    }
+    return failed;
+  });
 
 const config = await example('webpack.config.mjs, rspack.config.mjs');
 const next = (await example('next.config.mjs')).webpack({
@@ -76,23 +136,35 @@ const checks = {
     const { problems, files } = await build(name, loader, config);
     assert.deepEqual(problems, []);
     const count = (end) => files.filter((file) => file.endsWith(end)).length;
-    assert.equal(count('.wasm'), 5, 'the binaries of five decoders');
+    assert.equal(count('.wasm'), table.length, 'a binary for each table row');
     assert(count('.js') > 1, 'the decode worker is a file of its own');
   },
-  async 'no setup'(name) {
-    const { problems } = await build(name, loader, {});
-    const missing = problems.map(
-      (message) => /resolve '([^']+)'/.exec(message)?.[1] ?? message
-    );
-    assert.deepEqual(
-      [...new Set(missing)].sort(),
-      Object.keys(config.resolve.fallback).sort()
-    );
+  async 'each entry of the setup'(name) {
+    for (const entry of Object.keys(config.resolve.fallback)) {
+      const { [entry]: _, ...fallback } = config.resolve.fallback;
+      // `bail` stops at the first error, which is all that this has to see.
+      const setup = { bail: true, resolve: { fallback } };
+      const fails = await build(name, loader, setup).then(
+        ({ problems }) => problems.length > 0,
+        () => true
+      );
+      assert(fails, `${entry} is not needed`);
+    }
   },
   async 'the other packages without a setup'(name) {
     assert.deepEqual((await build(name, others, {})).problems, []);
   },
 };
+
+assert.deepEqual(
+  await decodersThatFail(table),
+  [],
+  'With the files of the table these decoders do not start'
+);
+for (const row of table) {
+  const failed = await decodersThatFail(table.filter((other) => other !== row));
+  assert(failed.length, `Every decoder starts without ${row.file}`);
+}
 
 const results = await Promise.allSettled([
   ...Object.keys(bundlers).flatMap((name) =>
@@ -112,5 +184,5 @@ const failures = results.filter(({ status }) => status === 'rejected');
 for (const { reason } of failures) console.error(reason.message);
 if (failures.length) process.exit(1);
 console.log(
-  `The webpack and Rspack setup of the docs passes ${results.length} builds.`
+  `The webpack and Rspack setup of the docs passes ${results.length} checks, and the ${table.length} files of its table start all decoders.`
 );

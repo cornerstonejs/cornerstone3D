@@ -132,7 +132,7 @@ dicomImageLoaderInit({
 
 Reach for this when your bundler does not resolve the specifiers (esbuild, so Angular), or when you want the binaries served from a location you control — a CDN, or a path that suits a subpath deployment — regardless of bundler.
 
-That is a single root for every codec — there is no per-codec option. The directory must contain the four binaries under their published names, copied at build time out of the `dist` directory of each codec package:
+That is a single root for every codec — there is no per-codec option. The directory must contain these binaries under their published names, without subfolders. Copy them at build time out of the `dist` directory of each codec package. If one is missing, only the images of its codec fail:
 
 | File                           | Copy from                                 |
 | ------------------------------ | ----------------------------------------- |
@@ -140,6 +140,7 @@ That is a single root for every codec — there is no per-codec option. The dire
 | `libjpegturbowasm_decode.wasm` | `@cornerstonejs/codec-libjpeg-turbo-8bit` |
 | `openjpegwasm_decode.wasm`     | `@cornerstonejs/codec-openjpeg`           |
 | `openjphjs.wasm`               | `@cornerstonejs/codec-openjph`            |
+| `jpegxlwasm_decode.wasm`       | `@cornerstonejs/codec-libjxl`             |
 
 For a **subpath** deployment, include the base path. Deriving it from the document keeps one build working at any mount point:
 

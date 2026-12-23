@@ -35,7 +35,7 @@ export interface LoaderOptions {
    * `./cs-wasm/` or `https://cdn.example.com/cs-wasm/`. The directory must
    * contain the codec binaries under their published file names:
    * `charlswasm_decode.wasm`, `libjpegturbowasm_decode.wasm`,
-   * `openjpegwasm_decode.wasm` and `openjphjs.wasm`.
+   * `openjpegwasm_decode.wasm`, `openjphjs.wasm` and `jpegxlwasm_decode.wasm`.
    *
    * This is a single root for every codec - there is no per-codec path. A
    * relative path resolves against the decode worker's location.
