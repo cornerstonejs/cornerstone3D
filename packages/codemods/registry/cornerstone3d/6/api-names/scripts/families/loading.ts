@@ -208,7 +208,7 @@ function checkLoaded(run: Run) {
         report(
           run,
           'review',
-          'loadStatus.loaded: it is true only when every image has loaded. After a load with a failed image it is false, with loading false, where 5.x said true. To wait for the end of a load test !loading or listen to IMAGE_VOLUME_LOADING_COMPLETED',
+          'loadStatus.loaded: it is true only when every image has loaded. After a load with a failed image it is false, with loading false, where 5.x said true. To wait for the end of a load listen to IMAGE_VOLUME_LOADING_COMPLETED. It also fires when images failed. Both are false before the first load too, so !loading alone does not tell that a load has ended',
           node
         );
   }
