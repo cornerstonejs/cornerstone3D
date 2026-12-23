@@ -36,37 +36,64 @@ even distance between the slices. A series of several dimension groups needs the
 
 ## Usage
 
-As mentioned before, a pre-cache volume should be created before hand from the image metadata. This can be
-done by calling the `createAndCacheVolume`.
+`createAndCacheVolume` makes the volume from the metadata of the images and puts
+it into the cache, without pixels.
 
 ```js
+import { Enums, eventTarget, volumeLoader } from '@cornerstonejs/core';
+
 const ctVolumeId = 'cornerstoneStreamingImageVolume:CT_VOLUME';
 const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
   imageIds: ctImageIds,
 });
 ```
 
-Then the volume can call its `load` method to actually load the pixel data of the images.
+`ctVolume.load()` loads the pixels. It returns at once. A viewport that mounts the
+volume calls it for you and draws each slice as it arrives, so call it yourself
+only to start earlier.
+
+### Wait for all images
+
+Only code that reads all voxels has to wait. Continue the code above with this:
 
 ```js
-ctVolume.load();
+const { IMAGE_VOLUME_LOADING_COMPLETED } = Enums.Events;
+
+function onLoadEnd({ detail }) {
+  if (detail.volumeId !== ctVolumeId) return;
+  // An image failed. Keep the listener: the next load() asks for it again.
+  if (!ctVolume.loadStatus.loaded) return;
+
+  eventTarget.removeEventListener(IMAGE_VOLUME_LOADING_COMPLETED, onLoadEnd);
+  computeHistogram(ctVolume);
+}
+
+if (ctVolume.loadStatus.loaded) {
+  // Loaded before, so no event comes any more.
+  computeHistogram(ctVolume);
+} else {
+  // First the listener: a load of cached images ends inside load().
+  eventTarget.addEventListener(IMAGE_VOLUME_LOADING_COMPLETED, onLoadEnd);
+  ctVolume.load();
+}
 ```
 
-`load` returns at once, and a viewport draws each slice as it arrives. Only code
-that reads all voxels has to wait for the end:
+- The event fires at the end of each load, also when images failed. It is not
+  repeated for a listener that you add later.
+- If a viewport starts the load, mount the volume in the place of
+  `ctVolume.load()`, after the listener.
+- A cancelled load fires `IMAGE_VOLUME_LOADING_CANCELLED` instead. If you close
+  the volume before it is complete, remove the listener yourself.
+
+To wait for one load only, give `load` a callback in place of all this. It is
+called at the end of the load, or at once if every image is there:
 
 ```js
-eventTarget.addEventListener(
-  Enums.Events.IMAGE_VOLUME_LOADING_COMPLETED,
-  ({ detail }) => {
-    if (detail.volumeId !== ctVolumeId) return;
-    // False when an image failed. Another load() asks for it again.
-    if (ctVolume.loadStatus.loaded) computeHistogram(ctVolume);
-  }
-);
+ctVolume.load(() => {
+  // False when an image failed
+  if (ctVolume.loadStatus.loaded) computeHistogram(ctVolume);
+});
 ```
-
-A viewport that mounts the volume calls `load` itself.
 
 ## imageLoader
 

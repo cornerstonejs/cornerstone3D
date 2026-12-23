@@ -78,6 +78,28 @@ image is there. If images failed, the load still ends:
 `IMAGE_VOLUME_LOADING_COMPLETED` fires, `loading` is false and `loaded` stays
 false. The next `load()` asks for the failed images again.
 
+`openSeries` above starts the load before it returns the volume. A listener that
+you add then can be too late, because a load of cached images ends inside
+`load()`. Give `load` a callback instead. It joins the load that runs, and is
+called at once if every image is there:
+
+```ts
+async function measureSeries(
+  seriesId: string,
+  imageIds: string[],
+  measure: () => void
+) {
+  const volume = await openSeries(seriesId, imageIds);
+  volume.load(() => {
+    // False when an image failed
+    if (volume.loadStatus?.loaded) measure();
+  });
+}
+```
+
+To use the event, add its listener before the load starts. See
+[wait for all images](../streaming-image-volume/streaming.md#wait-for-all-images).
+
 If the volume leaves the cache while the loader makes it, for example because
 the user opened another study, `createAndCacheVolume` rejects with an error
 whose `name` is `'AbortError'`.

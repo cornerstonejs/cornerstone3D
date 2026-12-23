@@ -6,6 +6,8 @@ import {
   afterEach,
   jest,
 } from '@jest/globals';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 import cache from '../src/cache/cache';
 import StreamingDynamicImageVolume from '../src/cache/classes/StreamingDynamicImageVolume';
@@ -1484,5 +1486,93 @@ describe('an image that several panes load', () => {
     await deliver();
     expect((await final).imageQualityStatus).toBe(FULL_RESOLUTION);
     expect(requested()).toEqual(['0 reduced', '0']);
+  });
+});
+
+// The code of the page itself, from the creation of the volume on. It has to
+// find the end of a load that ends inside load(), and of none that failed.
+describe('the page about streaming', () => {
+  const page = readFileSync(
+    resolve(
+      __dirname,
+      '../../docs/docs/concepts/streaming-image-volume/streaming.md'
+    ),
+    'utf8'
+  );
+  const [create, listener, callback, ...others] = [
+    ...page.matchAll(/```js\n([\s\S]*?)```/g),
+  ].map(([, code]) => code.replace(/^import .*/m, ''));
+  const ID = 'cornerstoneStreamingImageVolume:CT_VOLUME';
+
+  /** Runs an example of the page, and gives the voxels of each histogram. */
+  async function run(example, ctImageIds) {
+    volumeLoader.registerVolumeLoader(
+      'cornerstoneStreamingImageVolume',
+      cornerstoneStreamingImageVolumeLoader
+    );
+    const histograms = [];
+    const names = {
+      Enums: { Events },
+      eventTarget,
+      volumeLoader,
+      ctImageIds,
+      computeHistogram: (volume) => histograms.push(voxels(volume)),
+    };
+    const code = `return (async () => {${create}\n${example}})()`;
+    await new Function(...Object.keys(names), code)(...Object.values(names));
+    await settle();
+    return histograms;
+  }
+
+  it('has an example with a listener and one with a callback', () => {
+    expect(listener).toContain('addEventListener');
+    expect(callback).toContain('ctVolume.load(() =>');
+    expect(others).toEqual([]);
+  });
+
+  it.each([
+    ['listener', listener],
+    ['callback', callback],
+  ])('reads the voxels once, with the %s', async (_, example) => {
+    const imageIds = series('a', 3);
+    const added = jest.spyOn(eventTarget, 'addEventListener');
+    const removed = jest.spyOn(eventTarget, 'removeEventListener');
+    const ends = (spy) =>
+      spy.mock.calls.filter(
+        ([name]) => name === Events.IMAGE_VOLUME_LOADING_COMPLETED
+      ).length;
+
+    const streamed = await run(example, imageIds);
+    expect(streamed).toEqual([]);
+    await deliver();
+    expect(streamed).toEqual([[1, 2, 3]]);
+
+    // The same volume again: it is complete, and no event comes.
+    expect(await run(example, imageIds)).toEqual([[1, 2, 3]]);
+
+    // A new volume of cached images: its load ends inside load().
+    cache.removeVolumeLoadObject(ID);
+    expect(await run(example, imageIds)).toEqual([[1, 2, 3]]);
+    expect(requests).toHaveLength(3);
+    expect(streamed).toHaveLength(1);
+    expect(ends(removed)).toBe(ends(added));
+  });
+
+  it.each([
+    ['one image', 1],
+    ['every image', 3],
+  ])('reads no voxels after %s failed', async (_, count) => {
+    const imageIds = series('a', 3);
+    const heard = await run(listener, imageIds);
+    const called = await run(callback, imageIds);
+    await fail(imageIds.slice(0, count));
+    await deliver();
+    expect([heard, called]).toEqual([[], []]);
+
+    // A viewport mounts the volume, which asks again.
+    cache.getVolume(ID).load();
+    await deliver();
+    expect(heard).toEqual([[1, 2, 3]]);
+    expect(called).toEqual([]);
   });
 });
