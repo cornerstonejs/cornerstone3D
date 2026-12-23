@@ -121,6 +121,8 @@ export function installInteractionHistory() {
       // Markers without a result are unfinished input, like an open drawing.
       return moveNode(undo) ?? ((undo && cancelLastPending()) || undefined);
     },
+    // The storage moved there and back, and open previews were drawn on it.
+    onTakenBack: () => refreshDrafts(),
     onPush: clearNodeRedo,
     onClear: clearHover,
   });

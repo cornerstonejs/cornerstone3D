@@ -49,7 +49,11 @@ function boxAt([[x, y]], width = 3) {
 }
 
 /** What each action does to a scene. `report` hears of a broken rule. */
-function performer(scene, { slices, phases = 1, count }, report = () => {}) {
+export function performer(
+  scene,
+  { slices, phases = 1, count },
+  report = () => {}
+) {
   const { key, viewport } = scene;
   const rows = () => scene.state().rows;
   // With many segments, the first and the last ones are of interest.

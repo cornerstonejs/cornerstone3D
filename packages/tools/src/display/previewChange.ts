@@ -3,6 +3,7 @@ import { displayChanged } from '../stateManagement/records';
 import type { LabelmapDraft } from './draft';
 import {
   dropPending,
+  keepProposal,
   proposalOf,
   renewProposal,
   showPrompt,
@@ -32,6 +33,10 @@ export function previewChange(
   let after: Prompt | undefined;
   /** What the last Undo opened again. */
   let returned: LabelmapDraft[] = [];
+  /** Another part of the step can fail before the announcement. The opposite
+   * replay then only brings back what was there. It is no Undo or Redo, so what
+   * an application stored stays out of the preview, and a request goes on. */
+  let takeBack: (() => void) | undefined;
   // A stroke without a mark left never reopens. Markers do.
   const returns = (draft: LabelmapDraft) =>
     draft.reopens && (!!draft.prompt || draft.hasMarks(omitted?.get(draft)));
@@ -47,7 +52,18 @@ export function previewChange(
         : 'superseded';
     },
     replay(undo) {
+      if (takeBack) return takeBack();
       const [enter, leave] = undo ? [closed, opened] : [opened, closed];
+      const shown = [...enter, ...leave].filter((draft) => draft.active);
+      const last = returned;
+      const reinstate = keepProposal(owner, group);
+      takeBack = () => {
+        takeBack = undefined;
+        for (const draft of enter) if (!shown.includes(draft)) draft.conceal();
+        reinstate();
+        for (const draft of shown) draft.open();
+        returned = last;
+      };
       const proposal = proposalOf(owner, group);
       before = proposal?.prompt;
       if (proposal) dropPending(proposal);
@@ -64,6 +80,7 @@ export function previewChange(
       after = proposalOf(owner, group)?.prompt;
     },
     announce() {
+      takeBack = undefined;
       for (const target of targets) displayChanged(undefined, target);
       if (before !== after) showPrompt(after, before);
       before = after = undefined;

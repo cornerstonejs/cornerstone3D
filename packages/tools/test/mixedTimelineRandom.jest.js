@@ -16,6 +16,9 @@ import { random } from './editTimelineRandom';
 // series. `SEEDS=500` runs more, and `FIRST_SEED` names where they begin.
 const count = Number(process.env.SEEDS ?? 8);
 const first = Number(process.env.FIRST_SEED ?? 1);
+// Each of these found a bug. In 44780 a step of the application fails during
+// Undo, after its group moved the segment of a proposal to another layer.
+const KNOWN = [44780];
 jest.setTimeout(Math.max(60000, count * 3000));
 
 const SLICES = 3;
@@ -557,7 +560,8 @@ it.each([
   `${count} random sequences of every kind of edit replay exactly, with overwriteMode %s and %i phases`,
   async (mode, phases) => {
     const failures = [];
-    for (let seed = first; seed < first + count; seed++) {
+    const seeds = Array.from({ length: count }, (_, n) => first + n);
+    for (const seed of new Set([...KNOWN, ...seeds])) {
       const actions = actionsOf(seed);
       if (!(await play(actions, mode, phases))) continue;
       failures.push(`seed ${seed}:\n${await shorten(actions, mode, phases)}`);

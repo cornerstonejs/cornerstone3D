@@ -120,6 +120,23 @@ export function renewProposal(owner: Entry, group?: number) {
   proposals.get(owner).set(group, next);
 }
 
+/** The result brings the proposal back as it is now, with its request and for
+ * the handles that are out. */
+export function keepProposal(owner: Entry, group?: number): () => void {
+  const proposal = proposalOf(owner, group);
+  if (!proposal) return () => {};
+  const { pending } = proposal;
+  const strokes = [...proposal.strokes];
+  const retry = waiting.get(pending);
+  return () => {
+    proposals.get(owner).set(group, proposal);
+    proposal.strokes.clear();
+    for (const stroke of strokes) proposal.strokes.add(stroke);
+    proposal.pending = pending;
+    if (pending) waiting.set(pending, retry);
+  };
+}
+
 export function hasSession(owner: Entry, group?: number) {
   return !!proposalOf(owner, group)?.strokes.size;
 }
