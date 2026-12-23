@@ -29,6 +29,18 @@ export function promoteVoxelManager(
   promotions.get(manager)?.(type);
 }
 
+// The volume that owns a voxel manager follows a write that widens the storage.
+// The cache does not know every volume: an application can keep one to itself.
+const owners = new WeakMap<object, Promote>();
+
+export function onVolumeWidenedByWrite(manager: object, widen: Promote) {
+  owners.set(manager, widen);
+}
+
+export function widenOwner(manager: object, type: PixelDataTypedArrayString) {
+  owners.get(manager)?.(type);
+}
+
 /** Gives a volume a wider type: its readers, its own type and its texture. */
 export function promoteVolume(
   volume: IImageVolume,

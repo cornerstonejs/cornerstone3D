@@ -2,7 +2,6 @@ import StreamingImageVolume from '../cache/classes/StreamingImageVolume';
 import type { IRetrieveConfiguration } from '../types';
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
 import decimate from '../utilities/decimate';
-import VoxelManager from '../utilities/VoxelManager';
 import {
   applyDecimatedVolumeModifiers,
   inPlaneDecimationModifier,
@@ -205,21 +204,6 @@ export function decimatedVolumeLoader(
         vtkImageData.setDimensions(streamingImageVolume.dimensions);
         vtkImageData.setSpacing(streamingImageVolume.spacing);
         vtkImageData.modified();
-      }
-
-      const newVoxelManager = VoxelManager.createImageVolumeVoxelManager({
-        dimensions: streamingImageVolume.dimensions,
-        imageIds: streamingImageVolume.imageIds,
-        numberOfComponents: numberOfComponents,
-        dataType: streamingImageVolume.dataType,
-      });
-
-      streamingImageVolume.voxelManager = newVoxelManager;
-
-      if (vtkImageData) {
-        vtkImageData.set({
-          voxelManager: newVoxelManager,
-        });
       }
     }
 

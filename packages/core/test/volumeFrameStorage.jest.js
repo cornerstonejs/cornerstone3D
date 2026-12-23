@@ -10,10 +10,12 @@ import cache from '../src/cache/cache';
 import ImageVolume from '../src/cache/classes/ImageVolume';
 import StreamingDynamicImageVolume from '../src/cache/classes/StreamingDynamicImageVolume';
 import StreamingImageVolume from '../src/cache/classes/StreamingImageVolume';
+import { promoteVolume, setVolumeTextureType } from '../src/cache/compactFrame';
 import {
   getVolumeDataType,
   getVolumeTextureDataType,
 } from '../src/cache/volumeDataType';
+import * as volumeLoader from '../src/loaders/volumeLoader';
 import * as metaData from '../src/metaData';
 import VoxelManager from '../src/utilities/VoxelManager';
 import { coreLog } from '../src/utilities/logger';
@@ -85,7 +87,10 @@ function putVolume(volume) {
 }
 
 /** A streaming volume of two frames, or of two dimension groups of two. */
-function streamingVolume(header, { dynamic = false, modality = 'MR' } = {}) {
+function streamingVolume(
+  header,
+  { dynamic = false, modality = 'MR', cached = true } = {}
+) {
   const imageIds = dynamic ? ids : ids.slice(0, 2);
   const imageIdGroups = [ids.slice(0, 2), ids.slice(2)];
   const metadata = { ...header, Modality: modality };
@@ -118,7 +123,7 @@ function streamingVolume(header, { dynamic = false, modality = 'MR' } = {}) {
     }
   );
   volume.totalNumFrames = imageIds.length;
-  return putVolume(volume);
+  return cached ? putVolume(volume) : volume;
 }
 
 function volumeOver(imageIds, dataType, volumeId = 'volume') {
@@ -342,6 +347,117 @@ describe('a voxel written through a volume', () => {
 
     voxelManager.setAtIndex(0, 300);
     expect(voxelManager._getWritableSlice(0)[0]).toBe(300);
+  });
+});
+
+describe('a volume that the cache does not hold', () => {
+  const types = (volume) => [
+    volume.dataType,
+    getVolumeTextureDataType(volume),
+    volume.voxelManager.getCompleteScalarDataArray().constructor.name,
+  ];
+
+  it.each([
+    ['Uint8Array', 300, 'Uint16Array'],
+    ['Uint8Array', -5, 'Int16Array'],
+    ['Uint16Array', 0.5, 'Float32Array'],
+  ])('says that a %s became wider for %s', (dataType, value, expected) => {
+    const Type = { Uint8Array, Uint16Array }[dataType];
+    cacheFrame(ids[0], Type.of(1, 2, 3, 4));
+    cacheFrame(ids[1], Type.of(5, 6, 7, 8));
+    const own = new ImageVolume({
+      ...grid,
+      volumeId: 'own',
+      imageIds: ids.slice(0, 2),
+      dataType,
+      metadata: {},
+    });
+    const cached = volumeOver([ids[1], ids[0]], dataType);
+    const modified = jest.spyOn(own, 'invalidate');
+
+    own.voxelManager.setAtIndex(2, value);
+
+    expect(types(own)).toEqual([expected, expected, expected]);
+    // The texture takes every slice again in its new type.
+    expect(modified).toHaveBeenCalledTimes(1);
+    expect(own.voxelManager.getAtIndex(2)).toBe(value);
+    expect(types(cached)).toEqual([expected, expected, expected]);
+    expect(cache.getVolume('own')).toBeUndefined();
+
+    own.voxelManager.setAtIndex(3, value);
+    expect(modified).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows a write of the whole array', () => {
+    ids.slice(0, 2).forEach((id) => cacheFrame(id, Uint8Array.of(1, 2, 3, 4)));
+    const own = new ImageVolume({
+      ...grid,
+      volumeId: 'own',
+      imageIds: ids.slice(0, 2),
+      dataType: 'Uint8Array',
+      metadata: {},
+    });
+
+    own.voxelManager.setCompleteScalarDataArray(
+      Float32Array.of(0, 1, 2, 3, 4, 5, 6, 7.5)
+    );
+
+    expect(types(own)).toEqual(Array(3).fill('Float32Array'));
+  });
+
+  it('follows a write to any dimension group, with every group', () => {
+    ids.forEach((id, i) => cacheFrame(id, Uint8Array.of(i, 1, 2, 3)));
+    const volume = streamingVolume(UNSIGNED_8, {
+      dynamic: true,
+      cached: false,
+    });
+    // A pane that shows a group of its own writes through that group.
+    const second = volume.voxelManager.getDimensionGroupVoxelManager(2);
+
+    second.setAtIndex(4, 1000);
+
+    expect(types(volume)).toEqual(Array(3).fill('Uint16Array'));
+    expect(second.getAtIndex(4)).toBe(1000);
+    expect(second.getConstructor()).toBe(Uint16Array);
+  });
+
+  it('gives a CT with a 16 bit texture a float one for a fraction', () => {
+    ids.slice(0, 2).forEach((id) => cacheFrame(id, Int16Array.of(1, 2, 3, 4)));
+    const volume = streamingVolume(SIGNED_16, {
+      modality: 'CT',
+      cached: false,
+    });
+    // The state after a load of a CT whose header asked for floats.
+    promoteVolume(volume, 'Float32Array');
+    setVolumeTextureType(volume, 'Int16Array');
+
+    volume.voxelManager.setAtIndex(1, 7);
+    expect(getVolumeTextureDataType(volume)).toBe('Int16Array');
+    volume.voxelManager.setAtIndex(1, 0.5);
+
+    expect(types(volume)).toEqual(Array(3).fill('Float32Array'));
+    expect(volume.voxelManager.getAtIndex(1)).toBe(0.5);
+  });
+
+  it('keeps one voxel manager for a local volume, in the cache or not', () => {
+    [true, false].forEach((preventCache) => {
+      const volume = volumeLoader.createLocalVolume(`local-${preventCache}`, {
+        ...grid,
+        metadata: {},
+        scalarData: Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8),
+        preventCache,
+      });
+      expect(volume.imageData.get('voxelManager').voxelManager).toBe(
+        volume.voxelManager
+      );
+
+      volume.voxelManager.setAtIndex(6, 900);
+
+      expect(types(volume)).toEqual(Array(3).fill('Uint16Array'));
+      expect(
+        Array.from(volume.voxelManager.getCompleteScalarDataArray())
+      ).toEqual([1, 2, 3, 4, 5, 6, 900, 8]);
+    });
   });
 });
 

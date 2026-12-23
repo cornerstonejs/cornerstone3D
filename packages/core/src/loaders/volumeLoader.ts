@@ -11,7 +11,6 @@ import { deepClone } from '../utilities/deepClone';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 
 import uuidv4 from '../utilities/uuidv4';
-import VoxelManager from '../utilities/VoxelManager';
 import type {
   IViewport,
   Point3,
@@ -527,16 +526,6 @@ export function createLocalVolume(
     referencedVolumeId,
     referencedImageIds,
   });
-
-  // Create and set voxel manager
-  const voxelManager = VoxelManager.createImageVolumeVoxelManager({
-    imageIds,
-    dimensions,
-    numberOfComponents: 1,
-    id: volumeId,
-    dataType,
-  });
-  imageVolume.voxelManager = voxelManager;
 
   // use sync
   if (!preventCache) {

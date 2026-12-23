@@ -3,6 +3,7 @@ import imageIdToURI from '../../utilities/imageIdToURI';
 import VoxelManager from '../../utilities/VoxelManager';
 import CompositeVoxelManager from '../../utilities/CompositeVoxelManager';
 import volumeTextureStore from '../volumeTextureStore';
+import { onVolumeWidenedByWrite, promoteVolume } from '../compactFrame';
 import { getVolumeTextureDataType } from '../volumeDataType';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
 import { planeHasPixelSpacing } from '../../utilities/pixelSize';
@@ -22,6 +23,7 @@ import type {
   Mat3,
   ImageVolumeProps,
   IImage,
+  IImageVolume,
   PixelDataTypedArrayString,
   RGB,
   IVoxelManager,
@@ -229,6 +231,10 @@ export class ImageVolume {
         id: volumeId,
         dataType,
       });
+
+    onVolumeWidenedByWrite(this.voxelManager, (type) =>
+      promoteVolume(this as unknown as IImageVolume, type)
+    );
 
     this.numVoxels =
       this.dimensions[0] * this.dimensions[1] * this.dimensions[2];

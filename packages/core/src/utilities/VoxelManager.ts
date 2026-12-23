@@ -3,10 +3,12 @@ import {
   fitsCompactFrame,
   markFrameRangeDirty,
   onVolumePromotion,
+  onVolumeWidenedByWrite,
   promoteVolume,
   promoteVoxelManager,
   refreshFrameRange,
   widenFrame,
+  widenOwner,
 } from '../cache/compactFrame';
 import { widenDataType } from '../cache/volumeDataType';
 import { InterpolationType } from '../enums';
@@ -1448,11 +1450,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         }
         const pixels = imageVoxelManager.scalarData;
         if (pixels && !fitsCompactFrame(pixels, v)) {
-          widenFrame(
-            imageIds[sliceIndex],
-            imageVoxelManager as IVoxelManager<number>,
-            pixels
-          );
+          widenCompactFrame(sliceIndex, pixels);
         }
         markFrameRangeDirty(imageVoxelManager);
       } else if (
@@ -1479,6 +1477,19 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       return true;
     }
 
+    /** Gives a slice of a float volume, which an integer array holds, floats. */
+    function widenCompactFrame(
+      sliceIndex: number,
+      pixels: PixelDataTypedArray
+    ) {
+      widenFrame(
+        imageIds[sliceIndex],
+        sliceVoxelManagers[sliceIndex] as IVoxelManager<number>,
+        pixels
+      );
+      widenOwner(voxelManager, 'Float32Array');
+    }
+
     /**
      * Makes room in one slice for values that its array cannot hold. The slice
      * gets the type of the volume. A stack gives each image the smallest array
@@ -1497,6 +1508,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
       if (dataType && type !== dataType) {
         promote(type);
+        widenOwner(voxelManager, type);
         for (const volume of cache.getVolumes()) {
           if (volume.getImageIdIndex(imageId) === undefined) continue;
           const widened = widenDataType(volume.dataType, range);
@@ -1822,11 +1834,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
           // Choose the storage from the values in the precision of the volume.
           const value = floatVolume ? Math.fround(sliceData[i]) : sliceData[i];
           if (compact && !fitsCompactFrame(pixels, value)) {
-            widenFrame(
-              imageIds[sliceIndex],
-              imageVoxelManager as IVoxelManager<number>,
-              pixels
-            );
+            widenCompactFrame(sliceIndex, pixels);
             compact = false;
           }
           if (value < min) min = value;
@@ -2034,6 +2042,13 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     onVolumePromotion(voxelManager, (type) => {
       voxelGroups.forEach((group) => promoteVoxelManager(group, type));
     });
+    // A write reaches one group, and every group has the type of the volume.
+    voxelGroups.forEach((group) =>
+      onVolumeWidenedByWrite(group, (type) => {
+        promoteVoxelManager(voxelManager, type);
+        widenOwner(voxelManager, type);
+      })
+    );
 
     // Every dimension group lies on the grid of the volume, so the length is
     // the grid's, whatever group is active and whether its images have
