@@ -15,7 +15,11 @@ import {
   type EditMarks,
 } from '../../utilities/segmentation/labelmapWrite';
 import { prepareTarget } from './prepareTarget';
-import { matchesStroke, strokeTarget } from './labelmapContourStroke';
+import {
+  matchesStroke,
+  strokePolicy,
+  strokeTarget,
+} from './labelmapContourStroke';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 
@@ -538,7 +542,9 @@ export default class LabelmapBaseTool extends BaseTool {
         }))
           visit(pixels.toIndex(ijk), paint);
       });
+      const policy = strokePolicy(annotation);
       edits.push({
+        ...(policy && { policy }),
         target: editEntry(
           start && check(viewport, 'paint', from).allowed ? from : target
         ),

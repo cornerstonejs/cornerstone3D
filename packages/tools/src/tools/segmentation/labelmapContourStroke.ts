@@ -12,9 +12,17 @@ import {
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
+import {
+  resolveOverwritePolicy,
+  type OverwritePolicy,
+} from '../../utilities/segmentation/overwritePolicy';
 
 type Viewport = Types.IViewport;
-const strokes = new WeakMap<Annotation, (viewport: Viewport) => boolean>();
+type Stroke = {
+  matches: (viewport: Viewport) => boolean;
+  policy?: OverwritePolicy;
+};
+const strokes = new WeakMap<Annotation, Stroke>();
 
 export function strokeTarget(viewport: Viewport) {
   const segmentationId = getActiveSegmentation(viewport)?.segmentationId;
@@ -46,16 +54,20 @@ export function trackStroke(
   }
   const entry = getEntry(target);
   const group = viewport.getViewReference()?.dimensionGroupNumber;
-  strokes.set(
-    annotation,
-    (pane) =>
+  strokes.set(annotation, {
+    matches: (pane) =>
       pane === viewport &&
       isCurrent(entry) &&
       pane.getViewReference()?.dimensionGroupNumber === group &&
       getActiveSegmentation(pane)?.segmentationId === target.segmentationId &&
       getActiveSegmentIndex(target.segmentationId) === target.segmentIndex &&
-      check(pane, 'paint', target).allowed
-  );
+      check(pane, 'paint', target).allowed,
+    // A trace that fills itself is one gesture, so the rule of its start holds.
+    // The application fills any other trace later, with a call of its own.
+    policy: onComplete
+      ? resolveOverwritePolicy(entry?.parent, viewport)
+      : undefined,
+  });
 
   const complete = (evt: CustomEvent) => {
     if (evt.detail.annotation !== annotation) return;
@@ -86,5 +98,9 @@ export function matchesStroke(
   annotation: Annotation,
   viewport: Viewport
 ): boolean {
-  return strokes.get(annotation)?.(viewport) ?? false;
+  return strokes.get(annotation)?.matches(viewport) ?? false;
+}
+
+export function strokePolicy(annotation: Annotation) {
+  return strokes.get(annotation)?.policy;
 }

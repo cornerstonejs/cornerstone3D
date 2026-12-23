@@ -3,11 +3,16 @@ import { clearHover, hasDraft, openStroke } from '../../display/draft';
 import type { LabelmapDraft } from '../../display/draft';
 import { trackInteraction } from '../../display/interactions';
 import { inputHeld } from '../../eventListeners/pointerState';
+import { withPolicy } from '../../internal/strokePolicy';
 import {
   editEntry,
   onAccessChange,
   rejectChange,
 } from '../../stateManagement/records';
+import {
+  resolveOverwritePolicy,
+  type OverwritePolicy,
+} from '../../utilities/segmentation/overwritePolicy';
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3, vec2 } from 'gl-matrix';
@@ -56,6 +61,7 @@ class BrushTool extends LabelmapBaseTool {
   private _drawStartTimeStamp = 0;
   private _addingToDraft = false;
   private strokeViewport?: Types.IViewport;
+  private strokePolicy?: OverwritePolicy;
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -175,6 +181,7 @@ class BrushTool extends LabelmapBaseTool {
 
     // A release can get lost. The user saw that stroke, so keep it.
     if (this.strokeTarget) this.finishStroke(!this._previewData.isDrag);
+    const policy = resolveOverwritePolicy(editEntry(target).parent, viewport);
     this.clearHoverTimer();
     this._previewData.preview = null;
     this._previewData.element = element;
@@ -224,6 +231,7 @@ class BrushTool extends LabelmapBaseTool {
     this._activateDraw(element);
     this.strokeTarget = target;
     this.strokeViewport = viewport;
+    this.strokePolicy = policy;
     // Revoke this gesture immediately. Restoring access before pointer-up
     // must not let the remaining events resume an interrupted stroke.
     const unsubscribe = onAccessChange(() => {
@@ -443,7 +451,7 @@ class BrushTool extends LabelmapBaseTool {
 
     this._calculateCursor(element, currentCanvas);
 
-    const operationData = this.getOperationData(element);
+    const operationData = this.getStrokeData(element);
     if (!operationData) {
       return;
     }
@@ -472,6 +480,12 @@ class BrushTool extends LabelmapBaseTool {
     this._previewData.isDrag = true;
     this._previewData.startPoint = currentCanvasClone;
   };
+
+  /** Each part of the stroke follows the overwrite rule of the press. */
+  private getStrokeData(element: HTMLDivElement) {
+    const data = this.getOperationData(element);
+    return data && withPolicy(data, this.strokePolicy);
+  }
 
   /** An application replaced the voxels under the stroke. The rest of the
    * gesture must not be stored as if it were all of it. */
@@ -507,6 +521,7 @@ class BrushTool extends LabelmapBaseTool {
     resetElementCursor(element);
     this.strokeTarget = undefined;
     this.strokeViewport = undefined;
+    this.strokePolicy = undefined;
     this._editData = null;
     this._lastDragInfo = null;
     // Last, because a listener can already start something else.
@@ -551,7 +566,7 @@ class BrushTool extends LabelmapBaseTool {
 
     const enabledElement = getEnabledElement(element);
 
-    const operationData = this.getOperationData(element);
+    const operationData = this.getStrokeData(element);
     if (!operationData) {
       this.cancel(element);
       return;

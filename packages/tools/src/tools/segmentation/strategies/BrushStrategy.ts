@@ -21,6 +21,8 @@ import type {
 } from '../../../types/LabelmapToolOperationData';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { forFrame } from '../../../internal/frameStroke';
+import { policyOf } from '../../../internal/strokePolicy';
+import { resolveOverwritePolicy } from '../../../utilities/segmentation/overwritePolicy';
 import type { BrushVoxelSlabFill } from './utils/brushVoxelSlab';
 
 function otherBrushFrames(data: InitializedOperationData) {
@@ -389,6 +391,11 @@ export default class BrushStrategy {
           direct:
             !operationData.previewEnabled &&
             operationName !== StrategyCallbacks.AddPreview,
+          // A request for a preview begins here. Its result can come later.
+          policy:
+            entry && operationName === StrategyCallbacks.AddPreview
+              ? resolveOverwritePolicy(entry.parent, viewport)
+              : policyOf(operationData),
         })
       : undefined;
 

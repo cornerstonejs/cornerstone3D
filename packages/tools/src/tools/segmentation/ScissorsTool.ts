@@ -9,10 +9,15 @@ import { editEntry, rejectChange } from '../../stateManagement/records';
 import { captureRevision } from '../../utilities/captureRevision';
 import { drawCircle, drawRect } from '../../drawingSvg';
 import { Events } from '../../enums';
+import { withPolicy } from '../../internal/strokePolicy';
 import type { EventTypes, SVGDrawingHelper } from '../../types';
 import getCenterAndRadiusInCanvas from '../../utilities/getCenterAndRadiusInCanvas';
 import getEllipseWorldCoordinates from '../../utilities/getEllipseWorldCoordinates';
 import getViewportICamera from '../../utilities/getViewportICamera';
+import {
+  resolveOverwritePolicy,
+  type OverwritePolicy,
+} from '../../utilities/segmentation/overwritePolicy';
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import LabelmapBaseTool from './LabelmapBaseTool';
 
@@ -28,6 +33,8 @@ type Outline = {
   viewport: Types.IViewport;
   start: Types.Point3;
   target: { segmentationId: string; segmentIndex: number };
+  /** The rule of the press. The cut follows it on release. */
+  policy: OverwritePolicy;
   current: () => boolean;
   finish?: () => void;
   points?: Types.Point3[];
@@ -57,6 +64,7 @@ export default abstract class ScissorsTool extends LabelmapBaseTool {
       viewport,
       start: [...currentPoints.world],
       target,
+      policy: resolveOverwritePolicy(entry.parent, viewport),
       current: captureRevision(target, viewport),
     };
     this.outline = outline;
@@ -111,7 +119,7 @@ export default abstract class ScissorsTool extends LabelmapBaseTool {
     const outline = this.outline;
     if (!outline?.points) return;
     this.cancel(element);
-    const { viewport, target, current, points } = outline;
+    const { viewport, target, policy, current, points } = outline;
     const decision = check(viewport, 'paint', target);
     if ('reason' in decision)
       return rejectChange(decision.reason, target, viewport);
@@ -126,7 +134,7 @@ export default abstract class ScissorsTool extends LabelmapBaseTool {
     const data = this.createEditData(element);
     if (!data) return rejectChange('representation', target, viewport);
     const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
-    this.applyActiveStrategy(getEnabledElement(element), {
+    const operation = {
       ...data,
       ...target,
       points,
@@ -134,7 +142,11 @@ export default abstract class ScissorsTool extends LabelmapBaseTool {
       viewUp,
       segmentColor: active.segmentColor,
       toolGroupId: this.toolGroupId,
-    });
+    };
+    this.applyActiveStrategy(
+      getEnabledElement(element),
+      withPolicy(operation, policy)
+    );
   };
 
   renderAnnotation = (

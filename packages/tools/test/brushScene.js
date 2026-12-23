@@ -22,7 +22,6 @@ import {
   SphereScissorsTool,
   ToolGroupManager,
 } from '../src';
-import { getConfig, setConfig } from '../src/config';
 import { visibleIn } from '../src/display/draft';
 import { draftPixels } from '../src/display/draftProjection';
 import { proposalsOf } from '../src/display/proposals';
@@ -126,13 +125,15 @@ function start() {
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One real planar pane with real brushes over a stack of `slices` images.
- * `value(x, y)` gives the pixels that a threshold brush reads. With several
- * `phases` the stack is a 4D series with `slices` images for each time point. */
+ * `value(x, y, slice)` gives the pixels that a threshold brush reads. With
+ * several `phases` the stack is a 4D series with `slices` images for each time
+ * point. With `heights` that are not one step apart no volume can hold it. */
 export async function openBrushScene({
   slices = 1,
   phases = 1,
   segments = { 1: {}, 2: {}, 3: {} },
   value = () => 100,
+  heights,
 } = {}) {
   start();
   const key = 'brush-scene-' + ++serial;
@@ -146,7 +147,7 @@ export async function openBrushScene({
         ? { TemporalPositionIdentifier: 1 + Math.floor(n / slices) }
         : {}),
       pixels: Int16Array.from({ length: SIZE * SIZE }, (_, i) =>
-        value(i % SIZE, Math.floor(i / SIZE))
+        value(i % SIZE, Math.floor(i / SIZE), n % slices)
       ),
       imagePlaneModule: {
         frameOfReferenceUID: key,
@@ -155,7 +156,7 @@ export async function openBrushScene({
         imageOrientationPatient: [1, 0, 0, 0, 1, 0],
         rowCosines: [1, 0, 0],
         columnCosines: [0, 1, 0],
-        imagePositionPatient: [0, 0, n % slices],
+        imagePositionPatient: [0, 0, heights?.[n % slices] ?? n % slices],
         pixelSpacing: [1, 1],
         rowPixelSpacing: 1,
         columnPixelSpacing: 1,
@@ -513,11 +514,9 @@ export async function openBrushScene({
     select: (index) =>
       segmentation.segmentIndex.setActiveSegmentIndex(key, index),
     segment: (index) => segmentation.get(key).segment(index),
-    setMode: (overwriteMode) =>
-      setConfig({ ...getConfig(), segmentation: { overwriteMode } }),
+    setMode: segmentation.setOverwriteMode,
     close() {
-      const { segmentation: _mode, ...config } = getConfig();
-      setConfig(config);
+      segmentation.setOverwriteMode('all');
       ToolGroupManager.destroyToolGroup(key);
       engine.destroy();
       segmentation.removeAllSegmentations();
