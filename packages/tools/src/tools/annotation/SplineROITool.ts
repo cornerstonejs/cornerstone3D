@@ -90,6 +90,11 @@ enum SplineToolActions {
   DeleteControlPoint = 'deleteControlPoint',
 }
 
+/** A copy, or a record from JSON, has only the data of the curve that drew the
+ * original. */
+const isCurve = (instance: unknown): instance is ISpline =>
+  typeof (instance as ISpline)?.setControlPoints === 'function';
+
 const splineToolNames = [
   'CatmullRomSplineROI',
   'LinearSplineROI',
@@ -379,11 +384,8 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     const { instance: spline } = annotation.data.spline;
 
-    if (!spline) {
-      return false;
-    }
-
-    return spline.isPointNearCurve(canvasCoords, proximity);
+    // The first drawing makes the curve.
+    return isCurve(spline) && spline.isPointNearCurve(canvasCoords, proximity);
   };
 
   toolSelectedCallback = (
@@ -895,19 +897,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     const { drawPreviewEnabled } = this.configuration.spline;
 
-    // Rehydrated annotations restored from SR have type but no instance — create it lazily.
-    if (annotation.data.spline && !annotation.data.spline.instance) {
-      annotation.data.spline.instance = new (this._getSplineConfig(
-        annotation.data.spline.type
-      ).Class)();
-    }
-
-    const splineType = annotation.data.spline.type;
-    const splineConfig = this._getSplineConfig(splineType);
-    const spline = annotation.data.spline.instance;
+    const splineConfig = this._getSplineConfig(data.spline.type);
 
     if (this._isSplineROIAnnotation(annotation))
       this.updateOutline(annotation, viewport);
+    const spline = data.spline.instance;
     super.renderAnnotationInstance(renderContext);
 
     this.updateCachedStats(annotation, targetId, enabledElement);
@@ -1295,8 +1289,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const { viewport } = enabledElement;
     const { worldToCanvas } = viewport;
     const { data } = annotation;
-    const { type: splineType, instance: spline } = annotation.data.spline;
-    const splineConfig = this._getSplineConfig(splineType);
+    const splineConfig = this._getSplineConfig(data.spline.type);
+    // A record that was restored, copied or read from an SR gets its curve here.
+    if (!isCurve(data.spline.instance))
+      data.spline.instance = new splineConfig.Class();
+    const spline = data.spline.instance;
     const worldPoints = data.handles.points;
     const canvasPoints = worldPoints.map(worldToCanvas);
     const resolution =
