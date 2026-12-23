@@ -12,9 +12,26 @@ async function git(...args) {
   return stdout;
 }
 
+// git exits with 1 when the commit is no ancestor. Any other code is a fault,
+// such as a missing commit, and says nothing about the history.
+async function isInHistory(commit, readGit) {
+  try {
+    await readGit('merge-base', '--is-ancestor', commit, 'HEAD');
+    return true;
+  } catch (error) {
+    if (error.exitCode === 1) return false;
+    throw error;
+  }
+}
+
 // The tag was pushed atomically with its version commit before npm was
 // contacted. Only that tree tells us which packages npm should already hold.
 // A package can have been added, renamed or removed since the release.
+//
+// A squash merge of beta brings the version to main without its tagged commit.
+// The next release can follow when npm holds every package of that version. It
+// cannot complete the version from here, because nothing shows that the tagged
+// tree is the code of this branch.
 export async function releasePlan(
   version,
   readGit = git,
@@ -25,7 +42,7 @@ export async function releasePlan(
   }
   const tag = `refs/tags/v${version}`;
   const commit = await readGit('rev-parse', '--verify', `${tag}^{commit}`);
-  await readGit('merge-base', '--is-ancestor', commit, 'HEAD');
+  const inHistory = await isInHistory(commit, readGit);
   const tree = await readGit(
     'ls-tree',
     '-rz',
@@ -55,6 +72,13 @@ export async function releasePlan(
     return { mode: 'recover', commit, directory: '.' };
   }
   const absent = await missing(packages);
+  if (absent.length && !inHistory) {
+    throw new Error(
+      `v${version} is not in the history of this branch, and npm does not ` +
+        `hold ${absent.join(', ')}. Start a manual run on the branch that ` +
+        `holds ${tag} to publish them, then run this branch again.`
+    );
+  }
   if (absent.length) {
     return { mode: 'recover', commit, directory: 'recovery', absent };
   }
