@@ -76,6 +76,7 @@ const all = () => ({
 describe('an outline inside a segment clears the area', () => {
   it.each([
     ['all', {}, [0, 0]],
+    ['all', { hide: true }, [0, 0]],
     ['none', {}, [0, 9]],
     ['visible', {}, [0, 0]],
     ['visible', { hide: true }, [0, 9]],
