@@ -21,7 +21,7 @@ import {
 
 // Random edits of an application on every kind of storage, against a model that
 // knows no layers and no images: a set of voxels for each segment, and one more
-// for each while a proposal is open. Both overwrite modes, every kind of grid.
+// for each while a proposal is open. Every overwrite mode and kind of grid.
 
 const SLICES = 3;
 const SIZE = 16;
@@ -182,6 +182,7 @@ const KINDS = [
   'lock',
   'lock',
   'purge',
+  'hide',
 ];
 export function actionsOf(seed, length) {
   const next = random(seed);
@@ -215,6 +216,15 @@ export async function play(actions, scene, groups, overwriteMode) {
   /** The marks of an open proposal that changed something, edit by edit. */
   let proposal;
   const locked = new Set();
+  /** The segments whose eyes are closed. That is no step. */
+  const hidden = new Set();
+  /** Which other segments give way to an edit of this moment. */
+  function policy() {
+    const closed = new Set(hidden);
+    return (index) =>
+      overwriteMode === 'all' ||
+      (overwriteMode === 'visible' && !closed.has(index));
+  }
   const holes = missing(scene, groups);
   const regular = !scene.gap;
   const copyOf = (sets) =>
@@ -235,8 +245,8 @@ export async function play(actions, scene, groups, overwriteMode) {
       for (const voxel of erase) result.get(index).delete(voxel);
       for (const voxel of paint) {
         if (isHeld(index, voxel)) continue;
-        if (overwriteMode === 'all')
-          for (const [, own] of result) own.delete(voxel);
+        for (const [other, own] of result)
+          if (proposal.replaces(other)) own.delete(voxel);
         result.get(index).add(voxel);
       }
     }
@@ -247,9 +257,17 @@ export async function play(actions, scene, groups, overwriteMode) {
    * proposal keeps the others for later. */
   function apply(parts, group, places) {
     const result = copyOf(stored);
+    const replaces = policy();
     const edits = parts.map(({ segment: index, operation, start, end }) => {
       const own = result.get(index);
-      const marks = { index, operation, all: new Map(), paint: [], erase: [] };
+      const marks = {
+        index,
+        operation,
+        replaces,
+        all: new Map(),
+        paint: [],
+        erase: [],
+      };
       places.forEach((z, n) => {
         for (let i = 0; i < SIZE && z !== undefined; i++) {
           const voxel = group * 100 + z * SIZE + i;
@@ -268,7 +286,7 @@ export async function play(actions, scene, groups, overwriteMode) {
             continue;
           }
           marks.all.set(voxel, true);
-          const lost = overwriteMode === 'all' ? others : [];
+          const lost = others.filter(([other]) => replaces(other));
           if (!own.has(voxel) || lost.length) marks.paint.push(voxel);
           own.add(voxel);
           for (const [, set] of lost) set.delete(voxel);
@@ -287,7 +305,7 @@ export async function play(actions, scene, groups, overwriteMode) {
         (edit) =>
           edit.all.has(voxel) &&
           (edit.index === index ||
-            (edit.all.get(voxel) && overwriteMode === 'all'))
+            (edit.all.get(voxel) && edit.replaces(index)))
       );
       lost ||= taken;
       return !taken;
@@ -354,6 +372,9 @@ export async function play(actions, scene, groups, overwriteMode) {
         };
       }
     );
+    // Only a pane knows what is visible. It then has a say in the access too.
+    const viewport =
+      overwriteMode === 'visible' ? viewports[group - 1] : undefined;
     // A finished region must not mark a slice that the phase does not have.
     const isOutside = ({ operation, start, end }) =>
       operation !== 'remove' &&
@@ -361,11 +382,15 @@ export async function play(actions, scene, groups, overwriteMode) {
         (z, n) => !has(z) && start < (n + 1) * SIZE && end > n * SIZE
       );
     const isRefused =
-      action.parts.some(({ segment: index }) => locked.has(index)) ||
+      action.parts.some(
+        ({ segment: index }) =>
+          locked.has(index) || (viewport && hidden.has(index))
+      ) ||
       (kind === 'whole' && action.parts.some(isOutside));
     const done = await modifySegments(edits, {
       overwriteMode,
       preview,
+      viewport,
       dimensionGroupNumber:
         groups > 1 && ['whole', 'function'].includes(kind) ? group : undefined,
     });
@@ -381,6 +406,7 @@ export async function play(actions, scene, groups, overwriteMode) {
       if (effect)
         proposal = {
           group,
+          replaces: next.edits[0].replaces,
           marks: next.edits,
           targets: drawn.map(({ index }) => index),
         };
@@ -445,7 +471,9 @@ export async function play(actions, scene, groups, overwriteMode) {
     // all that is left. The proposal then stays open.
     const waits =
       accepts &&
-      (proposal.targets.some((index) => locked.has(index)) ||
+      (proposal.targets.some(
+        (index) => locked.has(index) || hidden.has(index)
+      ) ||
         (text(now) === text(stored) &&
           proposal.marks.some(({ index, paint }) =>
             paint.some((voxel) => isHeld(index, voxel))
@@ -479,6 +507,11 @@ export async function play(actions, scene, groups, overwriteMode) {
       }
     },
     purge: () => void cache.purgeVolumeCache(),
+    hide({ segment: index }) {
+      const isHidden = !hidden.delete(index);
+      if (isHidden) hidden.add(index);
+      segment(index).display.setVisible(!isHidden);
+    },
   };
   let problem;
   let n = 0;

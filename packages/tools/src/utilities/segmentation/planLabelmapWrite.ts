@@ -70,6 +70,8 @@ export type LabelmapPlan = {
   slices?: number[];
   /** No segment gains or loses a voxel. */
   empty: boolean;
+  /** A lock holds marks of a preview back. */
+  held: boolean;
   /** The result of a plan for a preview. Such a plan has no writes. It has no
    * records either while a segment needs another layer, because the marks are
    * drawn where the segment is stored. A mark that a lock blocks now is part of
@@ -211,6 +213,8 @@ class Recorder {
   codes?: Uint8Array;
   /** At least one mark has an effect now. */
   shows = false;
+  /** At least one waits for a lock to go. */
+  holds = false;
   constructor(private readonly size: number) {}
 
   mark(offset: number, code: MaskCode) {
@@ -225,6 +229,7 @@ class Recorder {
 
   /** A lock blocks this mark for the moment. */
   hold(offset: number) {
+    this.holds = true;
     (this.codes ??= new Uint8Array(this.size))[offset] = MaskCode.Paint;
   }
 }
@@ -263,7 +268,12 @@ function penFor(
   const pen: Pen = {
     paint(offset) {
       if (!exists) return edit.onMissing?.(base + offset);
-      if (blocked(offset)) return recorder?.hold(offset);
+      if (blocked(offset)) {
+        if (!recorder) return;
+        // The mark needs a place for the time without the lock.
+        if (!single) throw new Overlap(rules.target);
+        return recorder.hold(offset);
+      }
       edit.onMark?.(base + offset, true);
       if (edit.scope === 'background') {
         const taken =
@@ -445,6 +455,7 @@ function* simulate(
   const drawn = new Set<number>();
   let samePlaces = !splits.size;
   let shows = false;
+  let held = false;
   let first = 0;
   for (const { frame, edits } of groups) {
     const rules = edits.map(({ target, policy }) => {
@@ -503,6 +514,7 @@ function* simulate(
         );
         if (!recorder?.codes) continue;
         marked ||= recorder.shows;
+        held ||= recorder.holds;
         if (!splits.size)
           record(records, first + n, frame, rules[n], slots, recorder.codes);
       }
@@ -524,6 +536,7 @@ function* simulate(
     writes,
     affected,
     empty: !writes.length && !shows,
+    held,
     covers: splits.size
       ? [...new Set(groups.flatMap(({ frame }) => frame.sources()))]
       : [],

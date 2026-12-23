@@ -958,7 +958,7 @@ export class LabelmapDraft {
     };
     let planned = plan();
     let storage: StorageChange[] = [];
-    if (planned.splits.size && !planned.empty) {
+    if (planned.splits.size && (!planned.empty || planned.held)) {
       storage = separateLayers(planned.splits, planned.covers);
       // This place moves along with its segment.
       this.follow();

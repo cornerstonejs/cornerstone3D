@@ -450,6 +450,7 @@ export function planClear(entry: Entry): LabelmapPlan | undefined {
     covers: [],
     affected: new Set([entry]),
     empty: !changed.length,
+    held: false,
     records: [],
     valid: () => true,
   };

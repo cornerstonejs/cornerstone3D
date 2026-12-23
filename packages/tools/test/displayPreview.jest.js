@@ -872,6 +872,22 @@ describe('undo order of a preview', () => {
     expect(segmentation.getPreview(viewport)?.accept()).toBe(false);
     expect(segmentation.getPreview(viewport)).toBeDefined();
   });
+  it('shows an AI mask that a lock held back when the lock goes', () => {
+    setReadOnly(vessel, true);
+    expect(prepareMask(viewport, source).publish(new Set([0]))).toBe(true);
+    expect(view()).toEqual([1, 0, 2, 255]);
+    expect(segmentation.getPreview(viewport)?.accept()).toBe(false);
+    setReadOnly(vessel, false);
+    expect(view()).toEqual([2, 0, 2, 255]);
+    expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
+    expect([...original]).toEqual([2, 0, 2, 255]);
+    // Undo gives the proposal back, and then nothing of it is left.
+    expect(history.undo()).toBe(true);
+    expect(view()).toEqual([2, 0, 2, 255]);
+    expect(history.undo()).toBe(true);
+    expect(segmentation.getPreview(viewport)).toBeUndefined();
+    expect([...original]).toEqual([1, 0, 2, 255]);
+  });
   it('retries marker work on release, keeps manual fixes above later predictions and cancels late results', () => {
     const restore = jest.fn(),
       retry = jest.fn();

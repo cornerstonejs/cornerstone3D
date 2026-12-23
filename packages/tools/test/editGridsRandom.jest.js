@@ -7,7 +7,7 @@ jest.setTimeout(Math.max(30000, count * 1000));
 
 const cases = Object.keys(SCENES).flatMap((name) =>
   [1, 2].flatMap((groups) =>
-    ['all', 'none'].map((mode) => [name, groups, mode])
+    ['all', 'visible', 'none'].map((mode) => [name, groups, mode])
   )
 );
 // Found by a longer search, and cut down to the actions that matter.
@@ -34,6 +34,33 @@ it('draws a proposal on the volume that a time point gets again after Redo (6029
   ];
   const scene = SCENES['a layer for the outer slices'];
   expect(await play(actions, scene, 2, 'all')).toBeUndefined();
+});
+
+it('gives marks a place that a lock holds back on a slice without an image', async () => {
+  const actions = [
+    {
+      kind: 'edit',
+      group: 1,
+      grid: 'images',
+      parts: [{ segment: 1, operation: 'add', start: 2, end: 9 }],
+    },
+    { kind: 'lock', segment: 1 },
+    // Segment 3 has a layer for the last slice only.
+    {
+      kind: 'preview',
+      group: 1,
+      grid: 'images',
+      parts: [
+        { segment: 3, operation: 'add', start: 4, end: 7 },
+        { segment: 2, operation: 'add', start: 20, end: 22 },
+      ],
+    },
+    { kind: 'lock', segment: 1 },
+    { kind: 'accept' },
+  ];
+  for (const name of ['a phase without its first slice', 'one layer'])
+    for (const mode of ['all', 'visible', 'none'])
+      expect(await play(actions, SCENES[name], 1, mode)).toBeUndefined();
 });
 
 // Few seeds lock a segment that a proposal takes voxels from.
