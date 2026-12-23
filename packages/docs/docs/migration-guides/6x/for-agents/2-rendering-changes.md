@@ -5672,6 +5672,22 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   ID that `add` returns, and do not build one from an index. Images of a removed
   file that are still open keep working. Loading the ID of a removed file that
   was never read rejects.
+- **Close a local or a WADO-URI file with its metadata.** The `NATURALIZED`
+  metadata of a Part 10 file hold all its pixels. Neither
+  `wadouri.fileManager.remove()` and `purge()` nor `cache.purgeCache()` clear
+  them, because an open image needs them. As IDs are not used again, an
+  application that opens and closes local files has to call
+  `utilities.clearTypedCacheData(Enums.MetadataModules.NATURALIZED, imageId)` of
+  `@cornerstonejs/metadata` for each image that it closes, or
+  `utilities.clearCacheData()` when it closes everything.
+- **Clearing `NATURALIZED` for an image ID clears the whole file.** The ID can be
+  that of the file or of any frame, and what was derived for each frame goes too.
+  Before, the metadata of the frames stayed, with the pixels, and the ID of a
+  frame did not clear the file.
+- **Metadata that are cleared while they load stay cleared.** The promise of
+  `addDicomPart10Instance` still gives the instance, but it is not stored, and an
+  image load that waits for it rejects. This holds for `clearCacheData()` too,
+  which the `init` of the DICOM image loader calls: add metadata after `init`.
 - **`renderingEngine.hasBeenDestroyed` is a getter** that gives the right
   answer. It was always `undefined` on an engine that you made yourself. It
   has no setter, and neither has `offscreenMultiRenderWindow`.

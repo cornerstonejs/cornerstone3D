@@ -100,10 +100,37 @@ A stack still shows it. A volume counts it as failed and asks again later.
 
 ### Close local files
 
-`wadouri.fileManager.purge()` lets go of the files that the user opened. The next
-file gets a new image ID, so it never shows the picture or the pixel size of an
-earlier one. In 5.x the IDs started again at `dicomfile:0`. Always use the ID that
-`fileManager.add(file)` returns.
+A local file is held in three places: the file itself, the decoded image and the
+parsed file, which has all its pixels too. Cornerstone does not know when you are
+done with a study, so let go of all three when the user closes it:
+
+```ts
+import { wadouri } from '@cornerstonejs/dicom-image-loader';
+import * as metadata from '@cornerstonejs/metadata';
+
+const { NATURALIZED } = metadata.Enums.MetadataModules;
+
+// First take the study out of the viewports, and remove its volumes
+for (const imageId of imageIdsOfStudy) {
+  if (cache.getImageLoadObject(imageId)) {
+    cache.removeImageLoadObject(imageId);
+  }
+  // The parsed file, with the metadata of all its frames
+  metadata.utilities.clearTypedCacheData(NATURALIZED, imageId);
+  wadouri.fileManager.remove(Number(wadouri.parseImageId(imageId).url));
+}
+```
+
+If you skip the metadata, the files take their full size in memory once more each
+time the user opens them. Remote DICOM files (`wadouri:`) need the same line.
+
+Do not clear the metadata of an image that is still open: its measurements need
+them. `wadouri.fileManager.purge()` forgets every file, but no image and no
+metadata, so open images keep working.
+
+The next file gets a new image ID, so it never shows the picture or the pixel size
+of an earlier one. In 5.x the IDs started again at `dicomfile:0` after `purge()`.
+Always use the ID that `fileManager.add(file)` returns.
 
 ## Voxels can change their type
 

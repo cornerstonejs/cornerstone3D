@@ -193,6 +193,7 @@ const humanInputs = {
     import { createNiftiImageIdsAndCacheMetadata } from '@cornerstonejs/nifti-volume-loader';
     declare const viewport: Pane, volume: Types.IImageVolume;
     declare const derivedImageIds: string[], imageIdsOfMyReport: string[];
+    declare const imageIdsOfStudy: string[];
     declare const voxels: Float32Array, url: string;
     declare function computeHistogram(volume: Types.IImageVolume): void;
     declare function useVoxel(values: Float32Array): void;
