@@ -1,12 +1,13 @@
 ---
 id: basic-segmentation-tools
 title: Segmentation Tools
-summary: Comprehensive guide to implementing segmentation tools in Cornerstone3D, including brush tools, volume loading, and rendering segmentations across multiple viewports
+summary: Paint a labelmap with a brush in three planes, undo a stroke, and change a segment from your own code with a preview
 ---
 
 # Segmentation Tools
 
-In this tutorial, you will learn how to use the segmentation tools to draw and edit segmentations.
+In this tutorial, you will paint a segment with a brush, take a stroke back, and
+change the segment from your own code.
 
 ## Preface
 
@@ -119,6 +120,7 @@ Then, add the created segmentation to the `Cornerstone3DTools` segmentation stat
 segmentation.addSegmentations([
   {
     segmentationId,
+    segments: { 1: { label: 'Bone' } },
     representation: {
       // The type of segmentation
       type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -182,12 +184,12 @@ toolGroup.addViewport(viewportId2, renderingEngineId);
 toolGroup.addViewport(viewportId3, renderingEngineId);
 ```
 
-Load the volume, mount it in the three panes, then choose the brush target
+Start the load, mount the volume in the three panes, then choose the brush target
 with `context.forViewport(viewport)` from `@cornerstonejs/tools`.
 
 ```js
-// Set the volume to load
-await volume.load();
+// Start the load. The panes draw each slice as it arrives.
+volume.load();
 
 // Register the volume once and show it on the viewports
 const displaySetId = 'ctVolume';
@@ -218,6 +220,75 @@ one slice. The other views will show the same edits at the intersection.
 renderingEngine.render();
 ```
 
+## Undo a stroke
+
+Everything that the user does is a step on one list: a stroke, a measurement, a
+decision about a preview. One call gives the usual shortcuts for the viewport
+that has the focus: Ctrl or Cmd+Z, Redo, Enter to accept and Escape to cancel.
+
+```js
+hotkeys.bind(viewportGrid);
+```
+
+For buttons, call the list yourself:
+
+```js
+const history = utilities.HistoryMemo.DefaultHistoryMemo;
+
+history.undo();
+history.redo();
+```
+
+## Edit the segment from your code
+
+An algorithm, a server or a model gives you voxels. Pass them to
+`segmentation.modifySegment` with the live segment and the grid that they belong
+to. This is the editor of the brush, so locks, overlap, all viewports and Undo
+work alike.
+
+```js
+/** Mark everything above 300 HU, as a preview. */
+async function findBone(viewport) {
+  const [width, height, slices] = volume.dimensions;
+  const bone = segmentation.get(segmentationId).segment(1);
+  const data = new Uint8Array(width * height * slices);
+  // Your own code reads the voxels, so the CT has to be complete.
+  await new Promise((resolve) => volume.load(resolve));
+  const voxels = volume.voxelManager.getCompleteScalarDataArray();
+  for (let i = 0; i < data.length; i++) data[i] = voxels[i] > 300 ? 1 : 0;
+
+  return segmentation.modifySegment(
+    bone,
+    'add', // or 'remove' or 'set'
+    { grid: volume, data },
+    { viewport, preview: true }
+  );
+}
+```
+
+- `'add'` keeps what the segment has, `'remove'` erases the marked voxels of this
+  segment only, and `'set'` replaces its whole shape.
+- The grid is compared with the mask. A result for another resolution is
+  rejected, and nothing is stored at a wrong place.
+- `false` means that nothing changed, or that the edit was refused, for example
+  by a lock.
+
+The preview shows in all three panes and is not stored yet. The user decides:
+
+```js
+acceptButton.onclick = () => segmentation.getPreview(viewport)?.accept();
+rejectButton.onclick = () => segmentation.getPreview(viewport)?.reject();
+```
+
+Accept is a step of its own. One Undo opens the preview again, and the next one
+takes it away.
+
+Without `preview: true` the voxels are stored at once, as one step. To keep the
+voxels of other segments under the new ones, pass `overwriteMode: 'none'`. For a
+model that runs for seconds, pass a function instead of `data`, so that it can be
+cancelled and never overwrites a newer stroke. See
+[Edit segments from your application](../migration-guides/6x/for-humans/10-edit-segments.md).
+
 ## Final code
 
 <details>
@@ -230,6 +301,7 @@ import {
   Enums,
   volumeLoader,
   displaySetRegistry,
+  utilities,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import {
@@ -239,9 +311,13 @@ import {
   addTool,
   BrushTool,
   context,
+  hotkeys,
   segmentation,
 } from '@cornerstonejs/tools';
-import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
+import {
+  addButtonToToolbar,
+  createImageIdsAndCacheMetaData,
+} from '../../../../utils/demo/helpers';
 
 const { ViewportType } = Enums;
 
@@ -322,6 +398,7 @@ async function run() {
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: { 1: { label: 'Bone' } },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -372,8 +449,8 @@ async function run() {
   toolGroup.addViewport(viewportId2, renderingEngineId);
   toolGroup.addViewport(viewportId3, renderingEngineId);
 
-  // Set the volume to load
-  await volume.load();
+  // Start the load. The panes draw each slice as it arrives.
+  volume.load();
 
   // Register the volume once and show it on the viewports
   const displaySetId = 'ctVolume';
@@ -401,6 +478,42 @@ async function run() {
 
   // Render the image
   renderingEngine.render();
+
+  // Undo, Redo, Enter to accept and Escape to cancel, for the focused pane
+  hotkeys.bind(viewportGrid);
+
+  const viewport = renderingEngine.getViewport(viewportId1);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+
+  /** Mark everything above 300 HU, as a preview. */
+  async function findBone() {
+    const [width, height, slices] = volume.dimensions;
+    const bone = segmentation.get(segmentationId).segment(1);
+    const data = new Uint8Array(width * height * slices);
+    // Your own code reads the voxels, so the CT has to be complete.
+    await new Promise((resolve) => volume.load(resolve));
+    const voxels = volume.voxelManager.getCompleteScalarDataArray();
+    for (let i = 0; i < data.length; i++) data[i] = voxels[i] > 300 ? 1 : 0;
+
+    return segmentation.modifySegment(
+      bone,
+      'add',
+      { grid: volume, data },
+      { viewport, preview: true }
+    );
+  }
+
+  addButtonToToolbar({ title: 'Find bone', onClick: findBone });
+  addButtonToToolbar({
+    title: 'Accept',
+    onClick: () => segmentation.getPreview(viewport)?.accept(),
+  });
+  addButtonToToolbar({
+    title: 'Reject',
+    onClick: () => segmentation.getPreview(viewport)?.reject(),
+  });
+  addButtonToToolbar({ title: 'Undo', onClick: () => history.undo() });
+  addButtonToToolbar({ title: 'Redo', onClick: () => history.redo() });
 }
 
 run();
@@ -408,7 +521,8 @@ run();
 
 </details>
 
-You should be able to draw segmentations with the brush tool
+You should be able to draw segmentations with the brush tool, take a stroke back
+with Undo, and accept or reject the bone that your code found.
 
 ![](../assets/basic-segmentation-tools.png)
 
@@ -418,6 +532,11 @@ Learn more about:
 
 - [Segmentation](../concepts/cornerstone-tools/segmentation/index.md)
 - [SegmentationTools](../concepts/cornerstone-tools/segmentation/segmentation-tools.md)
+- [Edit segments from your application](../migration-guides/6x/for-humans/10-edit-segments.md)
+- [Undo and previews](../migration-guides/6x/for-humans/11-undo-and-previews.md)
+
+The <a href="/live-examples/editSegments.html" target="_blank">Edit Segments from Your Application</a>
+example has every operation, overlap, a model for two organs and Cancel.
 
 :::note Tip
 

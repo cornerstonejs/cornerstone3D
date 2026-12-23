@@ -260,8 +260,24 @@ const concepts = [
   'segmentation/state',
 ];
 
+// The package READMEs. A page that shows calls without their setup gets it here.
+const readmes = {
+  core: '',
+  tools: '',
+  dicomImageLoader: '',
+  'nifti-volume-loader': '',
+  'polymorphic-segmentation': '',
+  'labelmap-interpolation': `
+    import type { Types } from '@cornerstonejs/core';
+    declare const viewport: Types.IViewport;
+    declare const acceptButton: HTMLButtonElement;
+    declare const rejectButton: HTMLButtonElement;
+  `,
+};
+
 const coreConcepts = ['volumeLoader'];
 for (const name of [
+  ...Object.keys(readmes),
   ...Object.keys(humanInputs),
   ...agentGuides,
   ...concepts,
@@ -271,11 +287,14 @@ for (const name of [
     ? 'cornerstone-core'
     : 'cornerstone-tools';
   const human = Object.hasOwn(humanInputs, name);
-  const path = human
-    ? resolve(migrationDir, name)
-    : agentGuides.includes(name)
-      ? resolve(migrationDir, 'for-agents', name)
-      : resolve('packages/docs/docs/concepts', section, name + '.md');
+  const readme = Object.hasOwn(readmes, name);
+  const path = readme
+    ? resolve('packages', name, 'README.md')
+    : human
+      ? resolve(migrationDir, name)
+      : agentGuides.includes(name)
+        ? resolve(migrationDir, 'for-agents', name)
+        : resolve('packages/docs/docs/concepts', section, name + '.md');
   let inExample = false;
   const start = examples;
   const code = readFileSync(path, 'utf8')
@@ -291,6 +310,7 @@ for (const name of [
       return inExample ? line : '';
     });
   if (examples === start) throw new Error('No TypeScript examples in ' + path);
+  if (readme) code.push('export {};', readmes[name]);
   if (human) {
     code.push(
       "export {}; type Pane = import('@cornerstonejs/core').PlanarViewport;",

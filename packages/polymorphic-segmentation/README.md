@@ -47,7 +47,8 @@ To rasterize a contour or surface without changing the display, call
 `await polySeg.computeLabelmapData(id, { reference: { volumeId } })`.
 Use `{ reference: { imageIds } }` for individual frames. Alternatively
 pass `{ viewport }` to use the segmentation's source and the dimension
-group shown in that viewport. In a fusion, provide the intended grid
+group shown in that viewport. If neither names the group of a 4D
+series, pass `dimensionGroupNumber`. In a fusion, provide the intended grid
 explicitly if the source is ambiguous. Load the source first.
 
 An obsolete request can return `undefined`. Check the result before using

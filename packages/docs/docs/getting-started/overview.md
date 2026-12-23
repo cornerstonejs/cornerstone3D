@@ -82,7 +82,9 @@ You can:
 - Convert the label maps to surfaces in the 3D viewport and apply the same color.
 - View segmentations in any orientation (e.g. axial, sagittal, coronal) even in oblique slices
 - Change labelmap configuration (e.g. color, opacity, outline rendering, outline thickness etc.)
-- Edit/draw a segment in 3D Axial, Sagittal, Coronal using scissor tools such as Rectangle, Ellipse scissors
+- Edit/draw a segment in 3D Axial, Sagittal, Coronal with brushes and with scissor tools such as Rectangle, Ellipse scissors
+- Change segments from your own code, for example with the result of a model, and let the user accept or reject it first
+- Undo and redo strokes, predictions, contours and measurements in the order in which the user made them
 - Apply a certain threshold to a labelmap for the region of interest
 
 ### Synchronization
@@ -107,7 +109,7 @@ Our documentation can be broken down into the following sections:
 - [**How-to-Guides**](/docs/category/how-to-guides): provides guides for more advanced tasks such as custom loaders, custom metadata providers
 - [**Concepts**](/docs/category/concepts): explains an in-depth look at various technical concepts that are used in the library
 - [**Contributing**](/docs/category/contributing/): explains how to contribute to the project and how to report bugs
-- [**Migration Guides**](/docs/migration-guides/2x/general): includes instructions for upgrading from legacy to new versions of the library, and also upgrading from 1.x to 2.x
+- [**Migration Guides**](../migration-guides/6x/index.md): how to upgrade an application to 6.0, and the guides of earlier versions
 - [**FAQ**](/docs/faq): provides answers to frequently asked questions
 - [**Help**](/docs/help): provides information of how to get help with the library
 - [**Examples**](/docs/examples): Displays the live examples of the library

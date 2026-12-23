@@ -92,7 +92,8 @@ const viewportInput = [
 
 renderingEngine.setViewports(viewportInput);
 
-await volume.load();
+// Start the load. The viewports draw each slice as it arrives.
+volume.load();
 ```
 
 In order for us to use tools, add them inside `Cornerstone3DTools` internal state via the `addTool` API.
@@ -117,14 +118,13 @@ toolGroup.addViewport(viewportId2, renderingEngineId);
 
 :::note Tip
 
-Why do we add renderingEngineUID to the ToolGroup? Because viewportId is unique within each renderingEngine.
+Why do we add the `renderingEngineId` to the ToolGroup? Because a `viewportId` is unique within its rendering engine only.
 
 :::
 
 Next, set the Tool to be active, which means we also need to define a bindings for the tool (which mouse button makes it active).
 
 ```js
-// Set the
 toolGroup.setToolActive(BidirectionalTool.toolName, {
   bindings: [
     {
@@ -177,8 +177,6 @@ import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader'
 import {
   init as cornerstoneToolsInit,
   ToolGroupManager,
-  WindowLevelTool,
-  ZoomTool,
   Enums as csToolsEnums,
   addTool,
   BidirectionalTool,
@@ -250,7 +248,8 @@ async function run() {
 
   renderingEngine.setViewports(viewportInput);
 
-  await volume.load();
+  // Start the load. The viewports draw each slice as it arrives.
+  volume.load();
 
   addTool(BidirectionalTool);
 

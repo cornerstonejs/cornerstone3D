@@ -230,6 +230,39 @@ viewports start the load when they show the volume.
 Without the `volumeId` in the registration, the viewports would not use this
 volume: they would create another volume of the same images.
 
+The viewports draw each image as it arrives. Wait for the load only if your own
+code reads the whole volume, for example for a histogram:
+
+```js
+volume.load(() => {
+  // The load has ended. It is complete if every image arrived.
+  if (volume.loadStatus.loaded) computeHistogram(volume);
+});
+```
+
+### A 4D series
+
+A 3D volume takes one image for each slice. If the series has several time
+points, b-values or cardiac phases, a 3D volume refuses it and names the number
+of groups. Ask first, and choose the scheme of the `volumeId`:
+
+```js
+const { imageIdGroups } = utilities.splitImageIdsBy4DTags(imageIds);
+
+displaySetRegistry.add(
+  'series',
+  imageIdGroups.length > 1
+    ? { imageIds, volumeId: 'cornerstoneStreamingDynamicImageVolume:series' }
+    : { imageIds }
+);
+```
+
+Each viewport then chooses its own group, for example the third:
+
+```js
+viewport.setViewState({ dimensionGroupNumber: 3 });
+```
+
 ## Final code
 
 <details>
@@ -347,6 +380,7 @@ Learn more about:
 - [rendering engine](../concepts/cornerstone-core/renderingEngine.md)
 - [viewport](../concepts/cornerstone-core/viewports.md)
 - [volumes](../concepts/cornerstone-core/volumes.md)
+- [loading and memory](../migration-guides/6x/for-humans/12-loading-and-memory.md): when a volume is complete, and what the cache keeps
 
 To load one image, then the series, and change the plane in one viewport,
 please visit the <a href="/live-examples/basicPlanar.html" target="_blank">Basic Planar Viewport</a> example page.

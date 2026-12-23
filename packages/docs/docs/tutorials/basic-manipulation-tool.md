@@ -105,7 +105,7 @@ toolGroup.addViewport(viewportId, renderingEngineId);
 
 :::note Tip
 
-Why do add renderingEngineUID to the ToolGroup? Because viewportId is unique within each renderingEngine.
+Why do we add the `renderingEngineId` to the ToolGroup? Because a `viewportId` is unique within its rendering engine only.
 
 :::
 
@@ -216,7 +216,7 @@ async function run() {
   toolGroup.addTool(ZoomTool.toolName);
   toolGroup.addTool(WindowLevelTool.toolName);
 
-  toolGroup.addViewport(viewportId);
+  toolGroup.addViewport(viewportId, renderingEngineId);
 
   toolGroup.setToolActive(WindowLevelTool.toolName, {
     bindings: [

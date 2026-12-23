@@ -22,16 +22,17 @@ How to run it?
 
 ```bash
 # from the root of the library
-yarn install --frozen-lockfile
+corepack enable
+pnpm install --frozen-lockfile
 
 # run the tutorial example
-yarn run example tutorial
+pnpm run example tutorial
 ```
 
 :::danger
-In general run `yarn install` with the `--frozen-lockfile` flag to help avoid
+In general run `pnpm install` with the `--frozen-lockfile` flag to help avoid
 supply chain attacks by enforcing reproducible dependencies. That is, if the
-`yarn.lock` file is clean and does NOT reference compromised packages, then
+`pnpm-lock.yaml` file is clean and does NOT reference compromised packages, then
 no compromised packages should land on your machine by using this flag.
 :::
 
@@ -49,13 +50,14 @@ For curious learners, here are some components that are used (behind the scene) 
 Therefore, proper image and volume loaders should be registered with `Cornerstone3D` so that it can work as intended. Examples of such loaders are
 
 - imageLoader: `cornerstoneDICOMImageLoader`
-- volumeLoader: `cornerstoneStreamingImageVolumeLoader`
+- volumeLoader: `cornerstoneStreamingImageVolumeLoader` for a 3D series, and `cornerstoneStreamingDynamicImageVolumeLoader` for a 4D one. `Cornerstone3D` registers both.
 
 ### Metadata Providers
 
 In order for `Cornerstone3D` to properly show the properties of an image such
 as voi, suv values, etc., it needs metadata (in addition to the image data itself).
-Therefore, proper metadata providers should be registered with `Cornerstone3D` so that it can work as intended. Examples of such providers are
+Therefore, proper metadata providers should be registered with `Cornerstone3D` so that it can work as intended. The DICOM image loader registers its own. See
+[Metadata Providers](../concepts/cornerstone-core/metadataProvider.md) for yours.
 
 ### Library Initialization
 

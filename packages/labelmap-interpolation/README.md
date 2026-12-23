@@ -31,14 +31,13 @@ const ready = await interpolate({
   configuration: { axis: 2 },
 });
 
-if (ready) {
-  const preview = segmentation.getPreview(viewport);
-  acceptButton.onclick = () => preview.accept();
-  rejectButton.onclick = () => preview.reject();
-}
+acceptButton.disabled = rejectButton.disabled = !ready;
+// Ask for the preview on each click. Undo and Redo open another one.
+acceptButton.onclick = () => segmentation.getPreview(viewport)?.accept();
+rejectButton.onclick = () => segmentation.getPreview(viewport)?.reject();
 ```
 
-Use an actual viewport for a preview. Accepting rechecks access and records a single undo step. Rejecting leaves the stored mask alone. In 6.0 `preview` belongs beside `viewport`. The old nested flag under `configuration` did not create a preview.
+Use an actual viewport for a preview. The preview is one undo step, and accepting it is another: undoing the acceptance opens the preview again. Rejecting leaves the stored mask alone. In 6.0 `preview` belongs beside `viewport`. The old nested flag under `configuration` did not create a preview.
 
 The optional `configuration` object passes `axis`, `noHeuristicAlignment`, `noUseDistanceTransform` and `useCustomSlicePositions` to ITK. To run offline, serve the contents of the installed ITK interpolation package's `dist/pipelines` directory and pass its absolute URL as `configuration.pipelinesBaseUrl`.
 

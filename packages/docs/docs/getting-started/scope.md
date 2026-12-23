@@ -52,8 +52,14 @@ CPU fallback that we have implemented in `Cornerstone3D` for such scenarios.
 
 `Cornerstone3D` is a monorepo that contains the following packages:
 
-- `/packages/core`: The core library responsible for rendering images and volumesand caching.
+- `/packages/core`: The core library responsible for rendering and caching images and volumes.
 - `/packages/tools`: The tool library for manipulation, annotation and segmentation rendering and tools.
-- `/packages/dicom-image-loader`: The image loader for `wadors` and `wadouri` DICOM P10 instances over HTTP.
-- `/packages/nifti-volume-loader`: The image loader for NIfTI files.
+- `/packages/dicomImageLoader`: The image loader for `wadors` and `wadouri` DICOM P10 instances over HTTP.
+- `/packages/nifti-volume-loader`: The image loader for 3D and 4D NIfTI files.
+- `/packages/metadata`: DICOM metadata, and the rules that split a series into display sets.
+- `/packages/adapters`: Reads and writes DICOM SEG, SR and RTSTRUCT.
+- `/packages/polymorphic-segmentation`: Converts between labelmaps, contours and surfaces.
+- `/packages/labelmap-interpolation`: Fills the gap between two drawn slices of a segment.
+- `/packages/ai`: Runs ONNX models such as SAM in the browser.
+- `/packages/codemods`: Rewrites an application for a new version.
 - `/packages/docs`: Documentation for all the packages including guides, examples, and API reference.
