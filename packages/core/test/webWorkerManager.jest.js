@@ -348,6 +348,108 @@ describe('The web worker manager makes and chooses instances', () => {
     expect(new Set(manager.workerRegistry.three.nativeWorkers).size).toBe(3);
   });
 
+  describe('ended before the first idle period', () => {
+    let enterIdlePeriod;
+
+    beforeEach(() => {
+      const callbacks = [];
+
+      globalThis.requestIdleCallback = (callback) => callbacks.push(callback);
+      enterIdlePeriod = () => callbacks.splice(0).forEach((run) => run());
+    });
+
+    afterEach(() => {
+      delete globalThis.requestIdleCallback;
+    });
+
+    const alive = (created) => created.filter((worker) => !worker.terminated);
+
+    it('makes no instance after terminate()', () => {
+      const manager = new CentralizedWorkerManager();
+      const created = [];
+
+      registerCountingWorker(manager, created, { createInstances: 'whenIdle' });
+      manager.terminate('three');
+      enterIdlePeriod();
+
+      expect(created.length).toBe(0);
+      expect(manager.workerRegistry.three.instances).toEqual([
+        null,
+        null,
+        null,
+      ]);
+    });
+
+    it('ends the instance of an early task and makes none of the others', async () => {
+      const manager = new CentralizedWorkerManager();
+      const created = [];
+
+      registerCountingWorker(manager, created, { createInstances: 'whenIdle' });
+
+      const early = manager.executeTask('three', 'run', { delay: 50 });
+
+      await sleep(1);
+      manager.terminate('three');
+      enterIdlePeriod();
+
+      await expect(early).rejects.toThrow(/terminated/i);
+      expect(created.length).toBe(1);
+      expect(alive(created)).toEqual([]);
+    });
+
+    it('still makes the one instance that a task after terminate() needs', async () => {
+      const manager = new CentralizedWorkerManager();
+      const created = [];
+
+      registerCountingWorker(manager, created, { createInstances: 'whenIdle' });
+      manager.terminate('three');
+
+      await expect(
+        manager.executeTask('three', 'run', { delay: 1 })
+      ).resolves.toBe(1);
+      enterIdlePeriod();
+
+      expect(created.length).toBe(1);
+      expect(alive(created).length).toBe(1);
+    });
+
+    it('makes only the instances that were not terminated one by one', () => {
+      const manager = new CentralizedWorkerManager();
+      const created = [];
+
+      registerCountingWorker(manager, created, { createInstances: 'whenIdle' });
+      manager.terminateWorkerInstance('three', 1);
+      enterIdlePeriod();
+
+      const { instances } = manager.workerRegistry.three;
+
+      expect(created.length).toBe(2);
+      expect(instances.map((instance) => instance !== null)).toEqual([
+        true,
+        false,
+        true,
+      ]);
+    });
+
+    it('makes only the instances of the registration that replaced another one', () => {
+      const manager = new CentralizedWorkerManager();
+      const replaced = [];
+      const created = [];
+
+      registerCountingWorker(manager, replaced, {
+        createInstances: 'whenIdle',
+      });
+      registerCountingWorker(manager, created, {
+        createInstances: 'whenIdle',
+        overwrite: true,
+      });
+      enterIdlePeriod();
+
+      expect(replaced.length).toBe(0);
+      expect(created.length).toBe(3);
+    });
+  });
+
   it('terminates an idle instance and makes it again for the next task', async () => {
     const manager = new CentralizedWorkerManager();
     const created = [];

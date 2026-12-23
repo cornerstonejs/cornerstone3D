@@ -31,7 +31,8 @@ export type WebWorkerManagerOptions = {
    *   main thread after registration (`requestIdleCallback`), so each loads
    *   its script before the first task without adding to the start-up work;
    *   a task that comes first makes the instance it needs at once, as with
-   *   `'onFirstTask'`.
+   *   `'onFirstTask'`. An instance that is terminated before that period is
+   *   made only when a task needs it.
    * The decode workers of the DICOM image loader are made when idle: their
    * first task is the first image of a load, which would otherwise wait for
    * a worker to start.
@@ -54,6 +55,8 @@ type WebWorkerProperties = {
   loadCounters: number[];
   lastActiveTime: (number | null)[];
   nativeWorkers: Worker[];
+  /** The instances that the first idle period makes. A termination takes them out. */
+  awaitingIdle: Set<number>;
   autoTerminateOnIdle: boolean;
   idleCheckIntervalId: NodeJS.Timeout | null;
   idleTimeThreshold: number;
@@ -127,6 +130,7 @@ class CentralizedWorkerManager {
       lastActiveTime: [],
       // used for termination
       nativeWorkers: [],
+      awaitingIdle: new Set(),
       // auto termination
       autoTerminateOnIdle: autoTerminateOnIdle.enabled,
       idleCheckIntervalId: null,
@@ -140,29 +144,33 @@ class CentralizedWorkerManager {
 
     this.workerRegistry[workerName] = workerProperties;
 
+    const { instances, awaitingIdle } = workerProperties;
+
     if (createInstances === 'atRegistration') {
-      this.createMissingInstances(workerProperties);
+      this.createMissingInstances(workerProperties, instances.keys());
     } else if (createInstances === 'whenIdle') {
+      instances.forEach((_, index) => awaitingIdle.add(index));
       whenIdle(() => {
-        if (this.workerRegistry[workerName] === workerProperties) {
-          try {
-            this.createMissingInstances(workerProperties);
-          } catch (error) {
-            // This is speculative startup. A real request can retry the factory.
-            registrationLog.warn('Could not prewarm worker', error);
-          }
+        try {
+          this.createMissingInstances(workerProperties, awaitingIdle);
+        } catch (error) {
+          // This is speculative startup. A real request can retry the factory.
+          registrationLog.warn('Could not prewarm worker', error);
         }
       });
     }
   }
 
-  /** Makes every instance of a worker that does not exist. */
-  private createMissingInstances(workerProperties: WebWorkerProperties) {
-    workerProperties.instances.forEach((instance, index) => {
-      if (instance === null) {
+  /** Makes those of the given instances of a worker that do not exist. */
+  private createMissingInstances(
+    workerProperties: WebWorkerProperties,
+    indices: Iterable<number>
+  ) {
+    for (const index of indices) {
+      if (workerProperties.instances[index] === null) {
         this.createInstance(workerProperties, index);
       }
-    });
+    }
   }
 
   /** Makes the instance of a worker at an index. */
@@ -349,6 +357,11 @@ class CentralizedWorkerManager {
     });
   }
 
+  /**
+   * Ends every instance of a worker, and the ones that wait for the first idle
+   * period are not made. The worker stays registered, so a later task makes
+   * the instance that it needs.
+   */
   terminate(workerName: string) {
     const workerProperties = this.workerRegistry[workerName];
     if (!workerProperties) {
@@ -363,7 +376,9 @@ class CentralizedWorkerManager {
 
   terminateWorkerInstance(workerName: string, index: number) {
     const pool = this.workerRegistry[workerName];
-    if (pool) this.dispose(pool, index);
+    if (!pool) return;
+    pool.awaitingIdle.delete(index);
+    this.dispose(pool, index);
   }
 
   private dispose(
