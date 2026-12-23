@@ -13,8 +13,8 @@ import { random } from './editTimelineRandom';
 // One timeline for everything: two masks, contours with interpolation, and
 // measurements. Groups hold any of them, also a step of the application that
 // fails or refuses, and a listener can edit in the middle of an event. Every
-// position in history has to give the same scene at each visit. `SEEDS=500`
-// runs more, and `FIRST_SEED` names where they begin.
+// position in history has to give the same scene at each visit, also in a 4D
+// series. `SEEDS=500` runs more, and `FIRST_SEED` names where they begin.
 const count = Number(process.env.SEEDS ?? 25);
 const first = Number(process.env.FIRST_SEED ?? 1);
 jest.setTimeout(Math.max(30000, count * 1000));
@@ -48,6 +48,7 @@ function actionsOf(seed) {
     return {
       kind,
       z: int(SLICES),
+      phase: int(2),
       pick: int(60),
       at: [5 + int(6), 5 + int(6)],
       radius: 2 + int(3),
@@ -64,7 +65,7 @@ function actionsOf(seed) {
 }
 
 const nameOf = (action) =>
-  `${action.kind} z${action.z} p${action.pick} (${action.at}) r${action.radius}` +
+  `${action.kind} z${action.z}/${action.phase} p${action.pick} (${action.at}) r${action.radius}` +
   ` ${action.start}+${action.size}` +
   (action.listens ? ` heard at ${action.listens}` : '') +
   (action.members ? ` [${action.members.map(nameOf).join(', ')}]` : '');
@@ -88,8 +89,10 @@ const APPLICATION = 'the application failed';
 const HEARD =
   /SEGMENTATION_DATA_MODIFIED|SEGMENTATION_MODIFIED|ANNOTATION_MODIFIED|ANNOTATION_ADDED/;
 
-async function play(actions, overwriteMode) {
-  const scene = await openContourScene({ slices: SLICES });
+async function play(actions, overwriteMode, phases) {
+  const scene = await openContourScene({ slices: SLICES, phases });
+  /** The image of an action in the stack. */
+  const imageOf = ({ z, phase }) => z + (phase % phases) * SLICES;
   const { viewport, key: contours, maskKey, imageIds, group } = scene;
   const second = maskKey + '-second';
   const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
@@ -131,7 +134,6 @@ async function play(actions, overwriteMode) {
     }
     return result;
   }
-  const stored = (id) => read(id, (pixels) => pixels);
   const measurements = () =>
     annotation.state
       .getAllAnnotations()
@@ -139,7 +141,7 @@ async function play(actions, overwriteMode) {
   const look = () => ({
     contours: scene.state(),
     masks: [maskKey, second].map((id) => ({
-      stored: stored(id),
+      stored: read(id, (pixels) => pixels),
       shown: read(id, draftPixels),
       order: [...(maskOf(id).segmentOrder ?? [])],
       rows: Object.entries(maskOf(id).segments).map(([index, row]) => [
@@ -147,9 +149,10 @@ async function play(actions, overwriteMode) {
         row.label,
         !!row.locked,
       ]),
-      strokes: [...proposalsOf(segmentationEntry(id))].map(
-        ({ strokes }) => strokes.size
-      ),
+      // An open request without a result has none.
+      strokes: [...proposalsOf(segmentationEntry(id))]
+        .map(({ strokes }) => strokes.size)
+        .filter(Boolean),
     })),
     measurements: measurements()
       .map(({ annotationUID, data }) => [
@@ -216,7 +219,7 @@ async function play(actions, overwriteMode) {
           { mouseButton: 1, modifierKey: Enums.KeyboardBindings.Shift },
         ],
       });
-      await scene.go(action.z);
+      await scene.go(imageOf(action));
       segmentation.segmentIndex.setActiveSegmentIndex(
         contours,
         rowOf(contours, action)
@@ -263,7 +266,7 @@ async function play(actions, overwriteMode) {
       const index = rowOf(maskKey, action);
       if (!index) return;
       activate(maskKey);
-      await viewport.setImageIdIndex(action.z);
+      await viewport.setImageIdIndex(imageOf(action));
       if (maskOf(maskKey).activeSegmentIndex !== index)
         segmentation.segmentIndex.setActiveSegmentIndex(maskKey, index);
       const [x, y] = action.at;
@@ -275,10 +278,12 @@ async function play(actions, overwriteMode) {
       const operation = ['add', 'remove', 'set'][action.pick % 3];
       return (
         segment &&
-        segmentation.modifySegment(segment, operation, region(action))
+        segmentation.modifySegment(segment, operation, region(action), {
+          viewport,
+        })
       );
     },
-    group2: (action) => both(action),
+    group2: (action) => both(action, { viewport }),
     propose(action) {
       const id = maskFor(action);
       activate(id);
@@ -301,7 +306,9 @@ async function play(actions, overwriteMode) {
       activate(id);
       const shown = JSON.stringify(read(id, draftPixels));
       if (!segmentation.getPreview(viewport)?.accept()) return;
-      if (!action.listens && JSON.stringify(stored(id)) !== shown)
+      // Another phase can still have a proposal of its own.
+      const now = JSON.stringify(read(id, draftPixels));
+      if (!action.listens && now !== shown)
         throw new Error('Accept stored something else than the panes showed');
     },
     reject(action) {
@@ -526,23 +533,28 @@ async function play(actions, overwriteMode) {
 }
 
 /** Drop actions while the sequence still fails. */
-async function shorten(actions, mode) {
+async function shorten(actions, mode, phases) {
   let list = actions;
   for (let n = list.length - 1; n >= 0; n--) {
     const rest = list.filter((_, i) => i !== n);
-    if (await play(rest, mode)) list = rest;
+    if (await play(rest, mode, phases)) list = rest;
   }
-  return [...list.map(nameOf), await play(list, mode)].join('\n');
+  return [...list.map(nameOf), await play(list, mode, phases)].join('\n');
 }
 
-it.each(['all', 'none'])(
-  `${count} random sequences of every kind of edit replay exactly, with overwriteMode %s`,
-  async (mode) => {
+it.each([
+  ['all', 1],
+  ['none', 1],
+  ['all', 2],
+  ['none', 2],
+])(
+  `${count} random sequences of every kind of edit replay exactly, with overwriteMode %s and %i phases`,
+  async (mode, phases) => {
     const failures = [];
     for (let seed = first; seed < first + count; seed++) {
       const actions = actionsOf(seed);
-      if (!(await play(actions, mode))) continue;
-      failures.push(`seed ${seed}:\n${await shorten(actions, mode)}`);
+      if (!(await play(actions, mode, phases))) continue;
+      failures.push(`seed ${seed}:\n${await shorten(actions, mode, phases)}`);
       if (failures.length === 2) break;
     }
     expect(failures).toEqual([]);

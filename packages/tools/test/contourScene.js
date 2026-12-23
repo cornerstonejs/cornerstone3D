@@ -37,12 +37,14 @@ export const area = (polyline) =>
   );
 
 /** A pane with the real contour tools over a stack of images of 16 x 16 mm.
- * Points are pixel positions of the image. */
+ * Points are pixel positions of the image. With several `phases` it is a 4D
+ * series, and the images of the second phase follow those of the first. */
 export async function openContourScene({
   slices = 5,
+  phases = 1,
   interpolation = true,
 } = {}) {
-  const scene = await openBrushScene({ slices });
+  const scene = await openBrushScene({ slices, phases });
   const { viewport, imageIds } = scene;
   if (!started) for (const tool of tools) addTool(tool);
   started = true;
