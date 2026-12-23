@@ -60,9 +60,13 @@ export class VoxelRuns {
     }
   }
 
-  /** Whether a replay would change a voxel. Stops at the first one. */
-  restorable(undo: boolean): boolean {
-    const { pixels, replay, runs } = this;
+  /** Whether a replay would change a voxel. Stops at the first one. `pixels`
+   * tells the values while they are still stored somewhere else. */
+  restorable(
+    undo: boolean,
+    pixels: Pick<Pixels, 'getAtIndex'> = this.pixels
+  ): boolean {
+    const { replay, runs } = this;
     for (let n = 0; n < runs.length; n += 4) {
       const left = undo ? runs[n + 3] : runs[n + 2];
       for (let index = runs[n]; index < runs[n + 1]; index++)

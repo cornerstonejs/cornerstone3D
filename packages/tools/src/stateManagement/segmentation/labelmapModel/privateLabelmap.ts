@@ -24,7 +24,6 @@ import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
 import {
   addSpareLayer,
   ensureLabelmapState,
-  hasPromises,
   reservedPlace,
   reservePlace,
 } from './normalizeLabelmapSegmentationData';
@@ -466,9 +465,7 @@ function addSpareLabelmap(
     canRestore(undo) {
       const mask = current();
       const there = !!getLabelmap(mask, labelmapId);
-      const inUse =
-        getSegmentsOnLabelmap(mask, labelmapId).length > 0 ||
-        hasPromises(mask, layer);
+      const inUse = getSegmentsOnLabelmap(mask, labelmapId).length > 0;
       return (
         (undo ? there && !inUse : !there) &&
         stores.every((store) => store.current() && isEmpty(store))

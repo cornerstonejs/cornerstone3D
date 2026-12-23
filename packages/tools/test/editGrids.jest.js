@@ -919,6 +919,69 @@ describe('a segment after the last label of a byte', () => {
   });
 });
 
+describe('another layer that changes under a proposal', () => {
+  const open = async () => {
+    openScene({
+      layers: { A: undefined, C: undefined },
+      segments: { 1: ['A', 1], 2: ['C', 1] },
+    });
+    imagePixels('C').setAtIndex(5, 1);
+    for (const layer of layers()) getOrCreateLabelmapVolume(layer);
+    const viewport = pane();
+    expect(
+      await modifySegment(segment(1), 'add', images([0], 4, 7), {
+        viewport,
+        preview: true,
+      })
+    ).toBe(true);
+    return viewport;
+  };
+  const other = () => getOrCreateLabelmapVolume(layers()[1]);
+
+  it('shows the loss on a volume that is made again', async () => {
+    await open();
+    const before = other();
+    expect(draw(before, 5)).toBe(0);
+    cache.removeVolumeLoadObject(before.volumeId);
+    const volume = other();
+    expect(volume).not.toBe(before);
+    await Promise.resolve();
+    expect(draw(volume, 5)).toBe(0);
+    // Undo closed the proposal while the cache dropped the volume once more.
+    expect(history.undo()).toBe(true);
+    expect(draw(volume, 5)).toBe(1);
+    cache.removeVolumeLoadObject(volume.volumeId);
+    const last = other();
+    expect(history.redo()).toBe(true);
+    expect(draw(last, 5)).toBe(0);
+    expect(utilities.VoxelManager.forRender(volume.voxelManager)).toBe(
+      volume.voxelManager
+    );
+  });
+
+  it('takes the voxels of an image that the application puts there', async () => {
+    const viewport = await open();
+    const [layer] = layers().slice(1);
+    imageLoader.createAndCacheLocalImage('C:1:9', {
+      dimensions: [4, 4],
+      spacing: [1, 1],
+      origin: [0, 0, 0],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      frameOfReferenceUID: 'frame',
+      referencedImageId: source(0),
+      scalarData: Uint8Array.from({ length: SIZE }, (_, i) => Number(i > 3)),
+    });
+    cache.getImage('C:1:0').voxelManager = cache.getImage('C:1:9').voxelManager;
+    if (layer.geometryVolumeId)
+      cache.removeVolumeLoadObject(layer.geometryVolumeId);
+    expect(getPreview(viewport)).toBeDefined();
+    const after = { 1: [4, 5, 6], 2: [7, 8, 9, 10, 11, 12, 13, 14, 15] };
+    expect({ ...shown(), 1: after[1] }).toEqual(after);
+    expect(getPreview(viewport).accept()).toBe(true);
+    expect(voxels()).toEqual(after);
+  });
+});
+
 describe('a layer that the library adds', () => {
   const cached = () =>
     [...layers().flatMap(({ imageIds }) => imageIds)].filter((id) =>
@@ -1028,6 +1091,46 @@ describe('a layer that the library adds', () => {
 });
 
 describe('Redo and a move of the storage', () => {
+  /** The first part overlaps segment 2, and the second one takes it back. */
+  const moveAndErase = async () => {
+    openScene();
+    imagePixels('A').setAtIndex(3, 1);
+    imagePixels('A').setAtIndex(4, 1);
+    imagePixels('A').setAtIndex(5, 2);
+    const target = segment(1);
+    const { data } = imageOf([3], 1);
+    const edits = [
+      { target, operation: 'add', input: images([0], 5, 6) },
+      { target, operation: 'set', input: { ...images([0]), data } },
+    ];
+    expect(await modifySegments(edits, { overwriteMode: 'none' })).toBe(true);
+    expect(layerCount()).toBe(2);
+    return { 1: [3], 2: [5] };
+  };
+
+  it('repeats a step that moves a segment and only takes voxels from it', async () => {
+    const after = await moveAndErase();
+    for (let round = 0; round < 2; round++)
+      expectOneStep({ 1: [3, 4], 2: [5] }, after);
+    // An application took the other voxel too, so nothing is left to repeat.
+    expect(history.undo()).toBe(true);
+    imagePixels('A').setAtIndex(4, 0);
+    expect(history.canRedo).toBe(false);
+  });
+
+  it('repeats it also when the segment could not move back', async () => {
+    await moveAndErase();
+    // An application gives segment 2 a voxel that segment 1 had there.
+    imagePixels('A').setAtIndex(4, 2);
+    for (let round = 0; round < 2; round++) {
+      expect(history.undo()).toBe(true);
+      expect(voxels()).toEqual({ 1: [3, 4], 2: [4, 5] });
+      expect(layerCount()).toBe(2);
+      expect(history.redo()).toBe(true);
+      expect(voxels()).toEqual({ 1: [3], 2: [4, 5] });
+    }
+  });
+
   const add = (index, voxel) =>
     modifySegment(segment(index), 'add', imageOf([voxel]));
 

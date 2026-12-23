@@ -103,6 +103,20 @@ const PHASES = [
   ...TRAVEL,
 ];
 
+const LABELS = [
+  ...STROKES,
+  'first',
+  'predict',
+  'edit',
+  'add',
+  'add',
+  'copy',
+  'clear',
+  'remove',
+  'lock',
+  ...TRAVEL,
+];
+
 async function search(kinds, options, run = play) {
   const failures = [];
   for (let seed = first; seed < first + count; seed++) {
@@ -137,6 +151,9 @@ describe.each(['all', 'none', 'visible'])(
 
     it(`${count} sequences replay on two time points`, () =>
       search(PHASES, { mode, phases: 2 }));
+
+    it(`${count} sequences replay around the last label of a byte`, () =>
+      search(LABELS, { mode, count: 253, slices: 1 }));
 
     it(`${count} sequences replay beside writes of the application`, () =>
       search(APPLICATION, { mode }));
@@ -245,6 +262,27 @@ describe('sequences that went wrong before', () => {
        undo0 9,2 8,3 7,9
        reject3 11,13 7,5 10,4
        lock3 9,13 8,2 10,13 + first3 5,12 7,8 7,3`,
+    ],
+    [
+      'a group that adds a segment where it rejected a stroke (40530)',
+      'all',
+      `first0 8,12 13,9 + reject4 7,12 11,5 + add5 8,12 9,6`,
+    ],
+    [
+      'a stroke at the number that its segment had before (1281)',
+      'visible',
+      `preview0 11,7 3,6 5,12
+       first3 8,11 2,11 4,12 + paint5 2,11 3,8 + predict0 4,10 11,12 7,13
+       preview1 8,8 13,6
+       move1 9,7 11,12
+       remove5 2,9 5,9 + first4 7,4 11,4 12,11`,
+      { count: 253, slices: 1 },
+    ],
+    [
+      'a group that accepts the first stroke of a segment (40642)',
+      'none',
+      `preview3 3,3 12,10 + erase2 7,9 11,4
+       first4 2,7 10,10 2,6 + accept2 4,12 10,11`,
     ],
   ])('%s, with overwriteMode %s', async (_name, mode, steps, ...[options]) =>
     expect(await play(sequence(steps), { mode, ...options })).toBeUndefined()

@@ -264,6 +264,7 @@ function getOrCreateDynamicLabelmapVolume(
     if (volume) {
       layer.geometryVolumeId = volumeId;
       volumeOverImages(volume, layer.imageIds);
+      madeVolume();
     }
   }
 

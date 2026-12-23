@@ -48,10 +48,14 @@ function boxAt([[x, y]], width = 3) {
 }
 
 /** What each action does to a scene. `report` hears of a broken rule. */
-function performer(scene, { slices, phases = 1 }, report = () => {}) {
+function performer(scene, { slices, phases = 1, count }, report = () => {}) {
   const { key, viewport } = scene;
   const rows = () => scene.state().rows;
-  const pick = ({ segment }) => rows()[segment % rows().length];
+  // With many segments, the first and the last ones are of interest.
+  const pick = ({ segment }) =>
+    count && segment > 2
+      ? rows().at(segment - 6)
+      : rows()[segment % rows().length];
   const select = (action) => {
     const index = pick(action);
     if (index && segmentation.get(key).activeSegmentIndex !== index)
@@ -186,19 +190,23 @@ function performer(scene, { slices, phases = 1 }, report = () => {}) {
  * every earlier state back, and Redo every later one. Each action that changes
  * something is exactly one step. Returns the first difference.
  *
- * A `capacity` limits the history. An action `write` comes from the
+ * A `capacity` limits the history, and `count` segments fill the labels of the
+ * mask, which has three without it. An action `write` comes from the
  * application. It uses the second image, where a stroke on the first one never
  * gets, and Undo and Redo never touch it there.
  */
 export async function play(
   actions,
-  { mode = 'all', slices = 2, value, phases, capacity, inspect } = {}
+  { mode = 'all', slices = 2, value, phases, capacity, count, inspect } = {}
 ) {
-  const scene = await openBrushScene({ slices, value, phases });
+  const segments =
+    count &&
+    Object.fromEntries(Array.from({ length: count }, (_, n) => [n + 1, {}]));
+  const scene = await openBrushScene({ slices, value, phases, segments });
   scene.setMode(mode);
   if (capacity) history.size = capacity;
   let problem;
-  const run = performer(scene, { slices, phases }, (text) => {
+  const run = performer(scene, { slices, phases, count }, (text) => {
     problem ??= text;
   });
   /** The segment of each voxel that the application wrote. */

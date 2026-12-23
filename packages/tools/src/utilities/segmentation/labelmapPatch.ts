@@ -232,6 +232,8 @@ export function createPatch(
   const mask = () => owner.data() as Segmentation;
   // A segment that leaves its layer was edited on the images of that one.
   const origins: Pick<LayerWrite, 'labelmapId' | 'stores'>[] = [];
+  /** Its voxels there, with the label that they get on the new layer. */
+  const former = new Map<LayerWrite, Pick<Pixels, 'getAtIndex'>>();
   const rows = newRows(
     targets.filter((target) => everyone.includes(target)),
     options
@@ -250,7 +252,8 @@ export function createPatch(
 
   function move(segment: Entry) {
     const { segmentIndex } = segment.target;
-    const before = getSegmentBinding(mask(), segmentIndex)?.labelmapId;
+    const { labelmapId: before, labelValue } =
+      getSegmentBinding(mask(), segmentIndex) ?? {};
     moveSegmentToPrivateLabelmap(mask(), segmentIndex, {
       evenAlone: true,
       covers,
@@ -266,9 +269,20 @@ export function createPatch(
       );
       if (!stores.every(Boolean))
         throw new Error('Missing labelmap for the overlapping segment');
+      const { frame } = write;
       origins.push({
         labelmapId: before,
-        stores: write.slices.flatMap((slice) => write.frame.at(slice, before)),
+        stores: write.slices.flatMap((slice) => frame.at(slice, before)),
+      });
+      former.set(write, {
+        getAtIndex(index) {
+          const slice = Math.floor(index / frame.size);
+          const at = index - slice * frame.size;
+          const holds = frame.at(slice, before).some(({ pixels, offset }) => {
+            return pixels.getAtIndex(offset + at) === labelValue;
+          });
+          return Number(holds);
+        },
       });
       write.labelmapId = labelmapId;
       write.stores = stores;
@@ -357,8 +371,19 @@ export function createPatch(
         if (now?.labelmapId !== labelmapId || now.labelValue !== labelValue)
           return 'retired';
       }
-      // Nobody sees a move, so it is no reason to take a press.
-      return written.some(({ runs }) => runs.restorable(undo)) || 'superseded';
+      // Nobody sees a move, so it is no reason to take a press. Redo finds the
+      // voxels on the old layer, because the move comes back first.
+      const moved = ({ split, labelmapId }: LayerWrite) =>
+        getSegmentBinding(mask(), split?.target.segmentIndex)?.labelmapId ===
+        labelmapId;
+      return (
+        written.some((write) =>
+          write.runs.restorable(
+            undo,
+            undo || moved(write) ? undefined : former.get(write)
+          )
+        ) || 'superseded'
+      );
     },
     replay(undo, first) {
       if (first && !undo) apply();

@@ -1,5 +1,6 @@
 export {
   SOURCE_REPRESENTATION_NAME,
+  carryPlaces,
   ensureLabelmapState,
   getPrimaryLabelmapId,
   getSegmentOrder,

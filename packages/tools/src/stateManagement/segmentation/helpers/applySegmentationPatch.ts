@@ -5,7 +5,11 @@ import type {
   SegmentationPatch,
 } from '../../../types/SegmentationStateTypes';
 import { validateMask } from '../../segmentationStore';
-import { ensureLabelmapState, syncLegacyLabelmapData } from '../labelmapModel';
+import {
+  carryPlaces,
+  ensureLabelmapState,
+  syncLegacyLabelmapData,
+} from '../labelmapModel';
 
 /** Build the next snapshot without touching any live rows. Validation can
  * fail in a later item of the same batch. A patch never removes a row. */
@@ -70,10 +74,11 @@ export function applySegmentationPatch(
     (inserted || patch.representationData || patch.segmentOrder)
   ) {
     // The labelmap normalizer creates bindings and may change the layer maps.
-    next.representationData = {
-      ...next.representationData,
-      Labelmap: utilities.deepClone(next.representationData.Labelmap),
-    };
+    const { Labelmap } = next.representationData;
+    const copy = utilities.deepClone(Labelmap);
+    if (Labelmap === current.representationData?.Labelmap)
+      carryPlaces(Labelmap, copy);
+    next.representationData = { ...next.representationData, Labelmap: copy };
     ensureLabelmapState(next);
     syncLegacyLabelmapData(next);
   }

@@ -1,7 +1,10 @@
 import { cache, eventTarget, imageLoader } from '@cornerstonejs/core';
 import { display, Enums, segmentation, setReadOnly, unload } from '../src';
 import { draftFor } from '../src/display/draft';
-import { getLabelmaps } from '../src/stateManagement/segmentation/labelmapModel';
+import {
+  getLabelmaps,
+  resolveLabelmapForSegment,
+} from '../src/stateManagement/segmentation/labelmapModel';
 import { editEntry, getEntry, isCurrent } from '../src/stateManagement/records';
 import { history, openBrushScene, SIZE } from './brushScene';
 import {
@@ -527,6 +530,34 @@ describe('the lifetime of a segment number', () => {
     expect(taken.label).toBeUndefined();
   });
 
+  it('is not free for older work while a later segment stays there', async () => {
+    const scene = await open();
+    scene.select(NEW);
+    scene.stroke('previewPaint', line);
+    expect(preview(scene).accept()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(preview(scene).reject()).toBe(true);
+    // Another segment at the same number, which the application uses too.
+    scene.stroke('paint', away);
+    scene.write(NEW, 0);
+    expect(history.undo()).toBe(true);
+    const kept = scene.state();
+    expect(kept.stored).toEqual({ [NEW]: [0] });
+    while (history.undo());
+    expect(scene.state()).toEqual(kept);
+    expect(preview(scene)).toBeUndefined();
+  });
+
+  it('gets no label from an eraser or a question about the first layer', async () => {
+    const scene = await open();
+    scene.select(3);
+    for (const brush of ['erase', 'eraseSphere']) scene.stroke(brush, line);
+    const layer = resolveLabelmapForSegment(maskOf(scene), undefined);
+    expect(layer).toBe(getLabelmaps(maskOf(scene))[0]);
+    segmentation.addSegment(scene.key);
+    expect(placeOf(scene, NEW).labelValue).toBe(NEW);
+  });
+
   it('keeps the changes that the application made to a new row', async () => {
     const scene = await open();
     segmentation.addSegment(scene.key, { label: 'Lesion' });
@@ -671,6 +702,65 @@ describe('strokes that wait at a number without a segment', () => {
     expect(scene.state().stored).toEqual(
       Object.fromEntries(pending.map(([index, marks]) => [index, marks]))
     );
+  });
+
+  it('keep a layer of their own when the application loads a segment', async () => {
+    const scene = await open();
+    scene.setMode('none');
+    scene.select(1);
+    scene.stroke('paint', line);
+    scene.select(NEW);
+    scene.stroke('previewPaint', line);
+    expect(scene.layerCount()).toBe(2);
+    const { pending, shown } = scene.state();
+    segmentation.updateSegmentations([
+      { segmentationId: scene.key, payload: { segments: { 9: {} } } },
+    ]);
+    expect(scene.state()).toMatchObject({ pending, shown });
+    expect(preview(scene).accept()).toBe(true);
+    expect(scene.state().stored).toEqual({ ...shown, [NEW]: pending[0][1] });
+    expect(history.undo(2)).toBe(true);
+    expect(scene.state().stored).toEqual(shown);
+    expect(scene.layerCount()).toBe(1);
+  });
+
+  it('keep their label from a segment that the application loads', async () => {
+    const scene = await open();
+    // Bytes store no 300, so the stroke has the next free label.
+    scene.select(300);
+    scene.stroke('previewPaint', line);
+    const { pending } = scene.state();
+    segmentation.updateSegmentations([
+      { segmentationId: scene.key, payload: { segments: { 301: {} } } },
+    ]);
+    expect(scene.state().pending).toEqual(pending);
+    scene.select(301);
+    scene.stroke('paint', away);
+    expect(preview(scene).accept()).toBe(true);
+    expect(scene.state().stored[300]).toEqual(pending[0][1]);
+    expect(placeOf(scene, 300).labelValue).not.toBe(
+      placeOf(scene, 301).labelValue
+    );
+  });
+
+  it('end when the application gives their label to another segment', async () => {
+    const scene = await open();
+    scene.select(300);
+    scene.stroke('previewPaint', line);
+    const { labelmaps, segmentBindings } =
+      maskOf(scene).representationData.Labelmap;
+    const [labelmapId] = Object.keys(labelmaps);
+    segmentBindings[301] = { labelmapId, labelValue: NEW };
+    segmentation.updateSegmentations([
+      { segmentationId: scene.key, payload: { segments: { 301: {} } } },
+    ]);
+    expect(placeOf(scene, 301).labelValue).toBe(NEW);
+    expect(preview(scene)).toBeUndefined();
+    // The number is still good, with another label.
+    scene.stroke('paint', line);
+    expect(placeOf(scene, 300).labelValue).toBe(NEW + 1);
+    expect(scene.state().stored).toHaveProperty('300');
+    expect(scene.state().stored).not.toHaveProperty('301');
   });
 
   it('keep their number from a new segment, unless it is asked for', async () => {
@@ -845,6 +935,42 @@ describe('locks and copies', () => {
 });
 
 describe('a step of the application that edits whole segments', () => {
+  it('leaves the older steps their storage when a proposal has to make room', async () => {
+    const scene = await open({ segments: { 3: {} } });
+    scene.setMode('none');
+    scene.select(3);
+    const states = [scene.state()];
+    const push = (action) => {
+      action();
+      states.push(scene.state());
+    };
+    push(() => scene.stroke('paint', line));
+    // Alone on the layer, until the application adds a segment there.
+    push(() => scene.stroke('previewPaint', away));
+    push(() => {
+      history.push({
+        restoreMemo(undo) {
+          if (undo) segmentation.removeSegment(scene.key, NEW);
+          else segmentation.addSegment(scene.key, { segmentIndex: NEW });
+        },
+      });
+      expect([history.undo(), history.redo()]).toEqual([true, true]);
+    });
+    expect(states[3].rows).toEqual([3, NEW]);
+    expect(scene.layerCount()).toBe(2);
+    for (let round = 0; round < 2; round++) {
+      for (const state of states.slice(0, 3).reverse()) {
+        expect(history.undo()).toBe(true);
+        expect(scene.state()).toEqual(state);
+      }
+      expect(scene.layerCount()).toBe(1);
+      for (const state of states.slice(1)) {
+        expect(history.redo()).toBe(true);
+        expect(scene.state()).toEqual(state);
+      }
+    }
+  });
+
   it('adds and deletes without steps of its own', async () => {
     const scene = await open();
     const push = () => {

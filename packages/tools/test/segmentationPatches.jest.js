@@ -140,6 +140,29 @@ it('fills gaps around imported label bindings when adding rows in a batch', () =
   });
 });
 
+it('leaves a loaded segment the label of its own number', () => {
+  const layer = get('a').representationData.Labelmap;
+  const labelmapId = layer.primaryLabelmapId;
+  // The voxels of segment 3 have the value 3, and segment 27 has the value 2.
+  segmentation.updateSegmentations([
+    change('a', {
+      segments: { 2: {}, 3: {}, 27: {} },
+      representationData: {
+        Labelmap: {
+          ...layer,
+          segmentBindings: {
+            1: { labelmapId, labelValue: 1 },
+            27: { labelmapId, labelValue: 2 },
+          },
+        },
+      },
+    }),
+  ]);
+  const { segmentBindings } = get('a').representationData.Labelmap;
+  expect(segmentBindings[3].labelValue).toBe(3);
+  expect(segmentBindings[2].labelValue).toBe(4);
+});
+
 it('rejects duplicate UIDs without partially changing the stored rows', () => {
   const { segmentUID } = get('a').segments[1];
   expect(() =>

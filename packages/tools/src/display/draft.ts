@@ -681,18 +681,18 @@ export class LabelmapDraft {
     if (this.gone || !isCurrent(entry)) return false;
     const next = findHome(entry, home, origins, group, options.viewport);
     if (!next) return false;
-    if (next !== home || layout !== this.layout || !this.claimsAreDrawn)
+    if (next !== home || layout !== this.layout || !this.claimsHold)
       this.settle(next, layout);
     return true;
   }
 
-  /** What the stroke takes from another layer has to show on the volume that
-   * draws that layer now. */
-  private get claimsAreDrawn() {
+  /** The stroke takes voxels from the images that the other layers have now,
+   * and the volumes that draw them show it. */
+  private get claimsHold() {
     const mask = this.entry.parent.data() as Segmentation;
     return this.projection.claimedStores.every((store) => {
       const drawn = volumeShowing(mask, store, this.group);
-      return !drawn || drawn === store.volume;
+      return store.current() && (!drawn || drawn === store.volume);
     });
   }
 
@@ -733,8 +733,6 @@ export class LabelmapDraft {
         : undefined);
     this.swatch = addPreviewColor(layer, target.segmentIndex, label, color);
     this.projection.color = this.swatch;
-    // The volumes can be others than the last time.
-    this.frame = undefined;
     for (const slice of this.changes.slices) this.claim(slice);
     this.projection.open();
     this.projection.flush();

@@ -130,17 +130,17 @@ function storage(layer: LabelmapLayer) {
 export function freeLabel(
   layer: LabelmapLayer,
   index: number,
-  reserved?: Set<number>
+  isTaken: (label: number) => boolean
 ): number | undefined {
   const labels = layer.labelToSegmentIndex;
   if (
     (!labels?.[index] || labels[index] === index) &&
-    !reserved?.has(index) &&
+    !isTaken(index) &&
     (index <= 127 || fitsLabel(storage(layer), index))
   )
     return index;
   let next = 1;
-  while (labels?.[next] || reserved?.has(next)) next++;
+  while (labels?.[next] || isTaken(next)) next++;
   if (fitsLabel(storage(layer), next)) return next;
 }
 
@@ -221,7 +221,6 @@ function ensureLabelmapState(
     }
   );
 
-  const primary = labelmapData.labelmaps[primaryLabelmapId];
   const unbound = new Set(
     getSegmentOrder(segmentation).filter(
       (index) =>
@@ -230,15 +229,29 @@ function ensureLabelmapState(
         segmentation.segments[index]
     )
   );
+  const layers = sharedLayers(labelmapData);
+  const waiting = new Map(
+    layers.map((layer) => [
+      layer,
+      awaitedLabels(labelmapData, layer, segmentation.segmentationId),
+    ])
+  );
   for (const index of unbound) {
     unbound.delete(index);
-    const labelValue = freeLabel(primary, index, unbound);
-    if (!labelValue) throw noFreeLabel();
-    labelmapData.segmentBindings[index] = {
-      labelmapId: primaryLabelmapId,
-      labelValue,
-    };
-    primary.labelToSegmentIndex[labelValue] = index;
+    // A stroke that waits at another number keeps its label if it can.
+    const isNamed = (label: number) => unbound.has(label);
+    const place =
+      findPlace(layers, (layer) =>
+        freeLabel(
+          layer,
+          index,
+          (label) => isNamed(label) || waiting.get(layer).includes(label)
+        )
+      ) ?? findPlace(layers, (layer) => freeLabel(layer, index, isNamed));
+    if (!place) throw noFreeLabel();
+    labelmapData.segmentBindings[index] = place;
+    const { labelToSegmentIndex } = labelmapData.labelmaps[place.labelmapId];
+    labelToSegmentIndex[place.labelValue] = index;
   }
   if (order) normalized.set(labelmapData, { order, length: order.length });
   return labelmapData as LabelmapSegmentationWithState;
@@ -252,12 +265,38 @@ export {
 };
 export type { LabelmapSegmentationWithState };
 
-/** A number without a segment has no binding. Work that waits there can still
- * need a layer of its own, because it overlaps a segment on the shared one. */
-const reserved = new WeakMap<
-  LabelmapSegmentationData,
-  Map<number, SegmentLabelmapBindingState>
->();
+/**
+ * What is known about numbers without a segment. They have no binding, and work
+ * can wait there for a decision.
+ */
+type Places = {
+  /** Their labels on each shared layer. Strokes can wait at two numbers, so
+   * those cannot have the same one. */
+  promised: Map<string, Map<number, number>>;
+  /** A layer of its own, for work that overlaps a segment on the shared one. */
+  reserved: Map<number, SegmentLabelmapBindingState>;
+  /** Layers for the segments that the primary one has no label for. They stay
+   * without a segment, because a step or a stroke can still name them. */
+  spare: Set<string>;
+};
+const places = new WeakMap<LabelmapSegmentationData, Places>();
+
+function placesOf(data: LabelmapSegmentationData): Places {
+  let known = places.get(data);
+  if (!known) {
+    known = { promised: new Map(), reserved: new Map(), spare: new Set() };
+    places.set(data, known);
+  }
+  return known;
+}
+
+/** The copy of a map describes the same layers, so work goes on waiting there. */
+export function carryPlaces(
+  from: LabelmapSegmentationData,
+  to: LabelmapSegmentationData
+) {
+  places.set(to, structuredClone(placesOf(from)));
+}
 
 /** Undefined gives the place up again. */
 export function reservePlace(
@@ -265,18 +304,16 @@ export function reservePlace(
   segmentIndex: number,
   binding?: SegmentLabelmapBindingState
 ) {
-  const data = ensureLabelmapState(segmentation);
-  let places = reserved.get(data);
-  if (!places) reserved.set(data, (places = new Map()));
-  if (binding) places.set(segmentIndex, binding);
-  else places.delete(segmentIndex);
+  const { reserved } = placesOf(ensureLabelmapState(segmentation));
+  if (binding) reserved.set(segmentIndex, binding);
+  else reserved.delete(segmentIndex);
 }
 
 export function reservedPlace(
   data: LabelmapSegmentationData,
   segmentIndex: number
 ): SegmentLabelmapBindingState | undefined {
-  const place = reserved.get(data)?.get(segmentIndex);
+  const place = placesOf(data).reserved.get(segmentIndex);
   return place && data.labelmaps?.[place.labelmapId] ? place : undefined;
 }
 
@@ -285,71 +322,68 @@ export function isReservedLayer(
   data: LabelmapSegmentationData,
   labelmapId: string
 ) {
-  return [...(reserved.get(data)?.values() ?? [])].some(
+  return [...placesOf(data).reserved.values()].some(
     (place) => place.labelmapId === labelmapId
   );
 }
 
-/** Layers for the segments that the primary one has no label for. They stay
- * without a segment, because a step or a stroke can still name them. */
-const spare = new WeakMap<LabelmapSegmentationData, Set<string>>();
-
 export function addSpareLayer(segmentation: Segmentation, labelmapId: string) {
-  const data = ensureLabelmapState(segmentation);
-  const ids = spare.get(data) ?? new Set();
-  spare.set(data, ids.add(labelmapId));
+  placesOf(ensureLabelmapState(segmentation)).spare.add(labelmapId);
 }
 
 export function isSpareLayer(
   data: LabelmapSegmentationData,
   labelmapId: string
 ) {
-  return !!spare.get(data)?.has(labelmapId);
+  return placesOf(data).spare.has(labelmapId);
 }
 
 /** Every layer that takes new segments, in the order in which they fill up. */
-function sharedLayers(data: LabelmapSegmentationWithState): LabelmapLayer[] {
-  return [data.primaryLabelmapId, ...(spare.get(data) ?? [])].flatMap(
+function sharedLayers(data: LabelmapSegmentationData): LabelmapLayer[] {
+  return [data.primaryLabelmapId, ...placesOf(data).spare].flatMap(
     (labelmapId) => data.labelmaps[labelmapId] ?? []
   );
 }
 
-/** The labels of numbers that have no segment yet. Strokes can wait on two of
- * them, so they cannot share one. */
-const promised = new WeakMap<LabelmapLayer, Map<number, number>>();
-
-function promisedLabel(layer: LabelmapLayer, segmentIndex: number) {
-  const label = promised.get(layer)?.get(segmentIndex);
-  return label && !layer.labelToSegmentIndex?.[label] ? label : undefined;
+/** The labels of numbers where work waits that is not finished or decided. */
+function awaitedLabels(
+  data: LabelmapSegmentationData,
+  { labelmapId }: LabelmapLayer,
+  segmentationId: string
+): number[] {
+  const labels = placesOf(data).promised.get(labelmapId) ?? [];
+  return [...labels].flatMap(([segmentIndex, label]) =>
+    isAwaited({ segmentationId, segmentIndex }) ? label : []
+  );
 }
 
+/** Give a number without a segment a label, and keep it for that number. Work
+ * can wait there, and so can a step that Redo brings back. */
 function promiseLabel(
+  data: LabelmapSegmentationData,
   layer: LabelmapLayer,
-  segmentIndex: number,
-  segmentationId: string
+  segmentIndex: number
 ): number | undefined {
-  let labels = promised.get(layer);
-  if (!labels) promised.set(layer, (labels = new Map()));
+  const { promised } = placesOf(data);
+  const { labelmapId } = layer;
+  const labels = promised.get(labelmapId) ?? new Map<number, number>();
+  promised.set(labelmapId, labels);
   labels.delete(segmentIndex);
-  const free = () => freeLabel(layer, segmentIndex, new Set(labels.values()));
-  let label = free();
-  if (label === undefined) {
-    // Most of the others never get a segment. Work that waits keeps its label.
-    for (const other of labels.keys())
-      if (!isAwaited({ segmentationId, segmentIndex: other }))
-        labels.delete(other);
-    label = free();
-  }
+  const taken = new Set(labels.values());
+  const label = freeLabel(layer, segmentIndex, (other) => taken.has(other));
   if (label !== undefined) labels.set(segmentIndex, label);
   return label;
 }
 
-/** Whether work waits at a number that has its label on this layer. */
-export function hasPromises(segmentation: Segmentation, layer: LabelmapLayer) {
-  const { segmentationId } = segmentation;
-  return [...(promised.get(layer)?.keys() ?? [])].some((segmentIndex) =>
-    isAwaited({ segmentationId, segmentIndex })
-  );
+function findPlace(
+  layers: readonly LabelmapLayer[],
+  labelOn: (layer: LabelmapLayer) => number | undefined
+): SegmentLabelmapBindingState | undefined {
+  for (const layer of layers) {
+    const labelValue = labelOn(layer);
+    if (labelValue !== undefined)
+      return { labelmapId: layer.labelmapId, labelValue };
+  }
 }
 
 /** Where an edit stores the segment. */
@@ -358,18 +392,21 @@ export function placeForEdit(
   segmentIndex: number
 ): SegmentLabelmapBindingState | undefined {
   const data = ensureLabelmapState(segmentation);
-  if (!data || !Number.isInteger(segmentIndex)) return;
+  if (!data) return;
+  // An eraser names no segment. It starts on the first layer.
+  if (!segmentIndex)
+    return { labelmapId: data.primaryLabelmapId, labelValue: 0 };
   const place =
     data.segmentBindings[segmentIndex] ?? reservedPlace(data, segmentIndex);
   if (place) return place;
   const layers = sharedLayers(data);
   // Work that waits stays where it is, also when another layer gets room.
-  for (const read of [promisedLabel, promiseLabel])
-    for (const layer of layers) {
-      const labelValue = read(layer, segmentIndex, segmentation.segmentationId);
-      if (labelValue !== undefined)
-        return { labelmapId: layer.labelmapId, labelValue };
-    }
+  return (
+    findPlace(layers, ({ labelmapId, labelToSegmentIndex }) => {
+      const label = placesOf(data).promised.get(labelmapId)?.get(segmentIndex);
+      return labelToSegmentIndex?.[label] ? undefined : label;
+    }) ?? findPlace(layers, (layer) => promiseLabel(data, layer, segmentIndex))
+  );
 }
 
 /** The layer that stores a segment, or takes it with the first voxel. */

@@ -159,11 +159,12 @@ describe.each(['gpu', 'cpu'] as const)(
   'a layer with several mask images for a slice, on the %s',
   (renderBackend) => {
     /** `double` slices have a second image, for segment 2. Segment 3 has its
-     * own layer. */
+     * own layer. A `full` mask has a segment for every label of the first one. */
     async function open({
       double = [2],
       reformats = true,
-    }: { double?: number[]; reformats?: boolean } = {}) {
+      full = false,
+    }: { double?: number[]; reformats?: boolean; full?: boolean } = {}) {
       stack = registerHeldImageStack({
         name: 'ct',
         sliceCount: COUNT,
@@ -202,6 +203,10 @@ describe.each(['gpu', 'cpu'] as const)(
       const other = derive(imageIds);
       first.forEach((image) => fill(image, [4, 12], 1));
       second.forEach((image) => fill(image, [16, 24], 2));
+      const more = Array.from({ length: full ? 253 : 0 }, (_, n) =>
+        // Segment 3 left its label to another one.
+        n ? [n + 3, n + 3] : [300, 3]
+      );
       const layer = (labelmapId: string, images: Types.IImage[]) => ({
         labelmapId,
         storageKind: 'stack',
@@ -213,7 +218,10 @@ describe.each(['gpu', 'cpu'] as const)(
       segmentation.addSegmentations([
         {
           segmentationId: 'mask',
-          segments,
+          segments: {
+            ...segments,
+            ...Object.fromEntries(more.map(([index]) => [index, {}])),
+          },
           representation: {
             type: Labelmap,
             data: {
@@ -226,6 +234,12 @@ describe.each(['gpu', 'cpu'] as const)(
                 1: { labelmapId: 'shared', labelValue: 1 },
                 2: { labelmapId: 'shared', labelValue: 2 },
                 3: { labelmapId: 'other', labelValue: 1 },
+                ...Object.fromEntries(
+                  more.map(([index, labelValue]) => [
+                    index,
+                    { labelmapId: 'shared', labelValue },
+                  ])
+                ),
               },
             },
           },
@@ -565,6 +579,90 @@ describe.each(['gpu', 'cpu'] as const)(
         }
       }
     );
+
+    test('shows a proposal as it is stored when the application writes under it', async () => {
+      const { panes, other, shows } = await open();
+      const viewport = panes.stack;
+      expect(
+        await segmentation.modifySegment(
+          segmentation.get('mask').segment(1),
+          'add',
+          block([2, 5], 16, 28),
+          { viewport, preview: true }
+        )
+      ).toBe(true);
+      await shows(26, 5, 'red');
+      // Segment 3 has a layer above, and the proposal takes these voxels too.
+      const under = [2, 5].map((slice) => other[slice]);
+      for (const image of under) fill(image, [22, 34], 1);
+      triggerSegmentationDataModified('mask');
+      const proposed = async () => {
+        await shows(31, 5, 'green');
+        await shows(31, 2, 'green');
+        await shows(26, 5, 'red');
+        await shows(26, 2, 'red');
+      };
+      await proposed();
+      expect(segmentation.getPreview(viewport).accept()).toBe(true);
+      await proposed();
+      const at = Y * SIZE + 26;
+      const stored = () => under.map((i) => i.voxelManager.getAtIndex(at));
+      expect(stored()).toEqual([0, 0]);
+      expect(history.undo()).toBe(true);
+      expect(stored()).toEqual([1, 1]);
+      await proposed();
+      expect(segmentation.getPreview(viewport).reject()).toBe(true);
+      await shows(26, 5, 'green');
+      await shows(26, 2, 'green');
+    });
+
+    test('shows a segment that has no label left on the first layer', async () => {
+      const { panes, all, shows } = await open({ full: true });
+      const viewport = panes.stack;
+      const add = (color: number[], from: number, preview = false) => {
+        const index = segmentation.addSegment('mask', { color } as never);
+        return segmentation.modifySegment(
+          segmentation.get('mask').segment(index as number),
+          'add',
+          block([2, 5], from, from + 6),
+          { viewport, preview }
+        );
+      };
+      expect(await add([0, 255, 0], 9)).toBe(true);
+      const { labelmaps } =
+        segmentation.state.getSegmentation('mask').representationData.Labelmap;
+      expect(Object.keys(labelmaps)).toHaveLength(3);
+      const first = async () => {
+        await shows(6, 5, 'red');
+        await shows(12, 5, 'green');
+        await shows(12, 2, 'green');
+        await shows(20, 2, 'blue');
+      };
+      await first();
+      // The next one shares the new layer, and takes from both others.
+      expect(await add([0, 0, 255], 11, true)).toBe(true);
+      expect(Object.keys(labelmaps)).toHaveLength(3);
+      const second = async () => {
+        await shows(6, 5, 'red');
+        await shows(10, 5, 'green');
+        await expect
+          .poll(() => all.map((pane) => look(pane, [14, Y, 5])), {
+            interval: 20,
+            timeout: 4000,
+          })
+          .toEqual(all.map(() => 'blue'));
+      };
+      await second();
+      expect(segmentation.getPreview(viewport).accept()).toBe(true);
+      await second();
+      expect(history.undo(3)).toBe(true);
+      await first();
+      expect(history.undo(2)).toBe(true);
+      await shows(8, 5, 'red');
+      await shows(12, 5, 'picture');
+      expect(history.redo(5)).toBe(true);
+      await second();
+    });
 
     test('takes a brush where a slice has two images, also as a proposal', async () => {
       const { panes, shows } = await open({ double: [5] });

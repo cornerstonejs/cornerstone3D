@@ -1,5 +1,6 @@
 import { cache, imageLoader } from '@cornerstonejs/core';
 import { segmentation } from '../src';
+import { draftFor, visibleIn } from '../src/display/draft';
 import { getOrCreateLabelmapVolume } from '../src/stateManagement/segmentation/labelmapModel';
 import { history, openBrushScene, SIZE } from './brushScene';
 
@@ -231,6 +232,47 @@ describe('with overlap allowed', () => {
     expect(scene.state().shown[2]).toBeUndefined();
     expect(preview().reject()).toBe(true);
     expect(scene.state().shown).toEqual(overlap);
+  });
+
+  it('a direct eraser reads the stored voxel of a segment that it leaves', async () => {
+    scene = await openBrushScene();
+    scene.select(2);
+    scene.stroke('paint', line);
+    scene.select(1);
+    scene.stroke('previewPaint', line);
+    const { pixels, imageId } = visibleIn(scene.viewport)[0].place;
+    const stroke = draftFor({
+      viewport: scene.viewport,
+      target: { segmentationId: scene.key, segmentIndex: 1 },
+      pixels,
+      imageId,
+      direct: true,
+    });
+    const voxel = at(6, 8);
+    expect(stroke.view.getAtIndex(voxel)).toBe(2);
+    // This takes the pending mark, and the stored voxel is another segment's.
+    expect(stroke.view.setAtIndex(voxel, 0)).toBe(true);
+    expect(stroke.changes.get(voxel)).toBe(0);
+    expect(stroke.view.getAtIndex(voxel)).toBe(2);
+    expect(stroke.view.getScalarData()[voxel]).toBe(2);
+    stroke.cancel();
+  });
+
+  it('a proposal through several slices takes voxels in each of them', async () => {
+    scene = await openBrushScene({ slices: 2 });
+    scene.select(2);
+    scene.stroke('sphere', line);
+    segmentation.helpers.moveSegmentToPrivateLabelmap(scene.key, 2);
+    const both = stored()[2];
+    expect(both.some((voxel) => voxel >= SIZE * SIZE)).toBe(true);
+    scene.select(1);
+    scene.stroke('previewIsland', line);
+    const { shown, pending } = scene.state();
+    const marks = pending[0][1];
+    expect(marks.some((voxel) => voxel >= SIZE * SIZE)).toBe(true);
+    expect(shown[2] ?? []).toEqual(both.filter((v) => !marks.includes(v)));
+    expect(preview().accept()).toBe(true);
+    expect(stored()).toEqual(shown);
   });
 
   it('a new segment is visible beside the proposal that keeps it', async () => {

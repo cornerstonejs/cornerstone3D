@@ -4,6 +4,7 @@ import { DraftProjection, draftPixels } from '../src/display/draftProjection';
 import { StrokeMarks } from '../src/utilities/segmentation/strokeMarks';
 import { context, segmentation } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
+import { random } from './editTimelineRandom';
 import { history, setup, sibling, target, volume } from './labelmapEditSetup';
 
 const { VoxelManager } = utilities;
@@ -250,10 +251,108 @@ describe('what a stroke takes from another layer', () => {
     newer.open();
     older.open();
     expect(other.read()[0]).toEqual([0, REPLACED, 0, 0]);
+    // What a stroke replaced does not count its own mark.
+    expect([older.beneath(0), newer.beneath(1)]).toEqual([0, 0]);
+    expect(older.beneath(1)).toBe(REPLACED);
     stroke.close();
     expect(other.read()[0]).toEqual([REPLACED, REPLACED, 0, 0]);
     older.close();
     newer.close();
+  });
+
+  it('leaves out its own erase mark, and counts those of others', () => {
+    const pixels = image(Uint8Array.of(REPLACED, 0, 0, 0), 2);
+    const [own, other] = [REPLACED, 1].map((label) => {
+      const eraser = new DraftProjection(
+        { pixels },
+        StrokeMarks.from(new Map([[0, 0]]), FRAME)
+      );
+      eraser.takes = (value) => value === label;
+      eraser.open();
+      return eraser;
+    });
+    expect(draftPixels(pixels).getAtIndex(0)).toBe(0);
+    expect(own.beneath(0)).toBe(REPLACED);
+    expect(other.beneath(0)).toBe(0);
+    own.close();
+    other.close();
+  });
+
+  it('is uploaded where it takes a voxel of another stroke', () => {
+    const other = layer(0, 0, 0, 0, 0, 0, 0, 0);
+    const { volume } = other.store(1);
+    const older = new DraftProjection(
+      { pixels: other.images[1], volume },
+      StrokeMarks.from(new Map([[1, REPLACED]]), FRAME)
+    );
+    older.open();
+    older.flush();
+    expect(other.uploads()).toEqual([1]);
+    const { stroke } = strokeOver(other, [
+      [0, 1],
+      [5, 1],
+    ]);
+    expect(other.read()[1]).toEqual([0, 0, 0, 0]);
+    expect(other.uploads()).toEqual([1]);
+    stroke.close();
+    expect(other.read()[1]).toEqual([0, REPLACED, 0, 0]);
+    expect(other.uploads()).toEqual([1]);
+    older.close();
+  });
+
+  it('reads one voxel as a whole slice, however the strokes lie', () => {
+    const next = random(7);
+    const int = (n) => Math.floor(next() * n);
+    const SIDE = 8;
+    const COUNT = SIDE * SIDE;
+    for (let round = 0; round < 60; round++) {
+      const stored = Uint8Array.from({ length: COUNT }, () => int(4));
+      const pixels = image(stored.slice(), SIDE);
+      const expected = [...stored];
+      const colors = expected.map(() => undefined);
+      const strokes = Array.from({ length: 1 + int(5) }, (_, n) => {
+        const label = 1 + int(3);
+        const codes = Uint8Array.from({ length: COUNT }, () => int(3));
+        let changes = new MaskDelta(SIDE, SIDE, label);
+        // Runs of a prediction and single marks of a brush.
+        if (int(2)) codes.fill(1 + int(2), int(40), 40 + int(24));
+        changes.appendSlice(0, codes);
+        if (int(2)) {
+          const marks = new Map();
+          changes.forEach((value, index) => marks.set(index, value));
+          changes = StrokeMarks.from(marks, COUNT);
+        }
+        const stroke = new DraftProjection({ pixels }, changes);
+        stroke.takes = (value) => value === label;
+        if (int(2)) stroke.color = { key: 200 + label, label };
+        const covered = int(2) ? [int(COUNT), int(COUNT), int(COUNT)] : [];
+        if (covered.length) stroke.cover(covered, true);
+        // The same marks, one after another on a plain list.
+        for (let i = 0; i < COUNT; i++) {
+          const mark = changes.get(i);
+          if (mark === undefined || covered.includes(i)) continue;
+          if (mark) {
+            expected[i] = mark;
+            colors[i] = stroke.color?.key;
+          } else if (expected[i] === label) {
+            expected[i] = 0;
+            colors[i] = undefined;
+          }
+        }
+        return stroke;
+      });
+      for (const stroke of strokes.toReversed()) stroke.open();
+      const drawn = expected.map((value, i) => colors[i] ?? value);
+      for (const [view, values] of [
+        [draftPixels(pixels), expected],
+        [VoxelManager.forRender(pixels), drawn],
+      ]) {
+        expect([...view.getScalarData()]).toEqual(values);
+        expect(values.map((_, i) => view.getAtIndex(i))).toEqual(values);
+      }
+      for (const stroke of strokes) stroke.close();
+      expect([...pixels.getScalarData()]).toEqual([...stored]);
+    }
   });
 });
 

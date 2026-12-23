@@ -87,15 +87,11 @@ const entries = new Map<string, Entry>();
 // the same number, one after another.
 const destinations = new WeakMap<Entry, Map<string, WeakRef<Entry>[]>>();
 
-/** Also those that a segment hides for the moment. The latest comes last. */
-function offered(parent: Entry, key: string): Entry[] {
+/** The latest one comes last. There is none while a segment has the number. */
+function destinationsAt(parent: Entry, key: string): Entry[] {
+  if (entries.has(key)) return [];
   const refs = destinations.get(parent)?.get(key) ?? [];
   return refs.flatMap((ref) => ref.deref() ?? []);
-}
-
-/** There is none while a segment has the number. */
-function destinationsAt(parent: Entry, key: string): Entry[] {
-  return entries.has(key) ? [] : offered(parent, key);
 }
 
 function offerDestination(entry: Entry) {
@@ -500,18 +496,15 @@ export function retireActions(
   );
 }
 
-/** Whether the item is there when its member of a group replays. A stroke can
- * wait at the number of a segment that an earlier member deletes. */
-function willBeThere(entry: Entry, presence?: ReadonlyMap<object, boolean>) {
-  const known = presence?.get(entry);
-  if (known !== undefined) return known;
-  if (isCurrent(entry)) return true;
-  const occupant = entry.parent && entries.get(entry.key);
+/** Whether the item can be there when its member of a group replays. A stroke
+ * can wait at the number of a segment that another member takes away first, and
+ * that can be the segment of the stroke itself. History asks again after that. */
+function canBeThere(entry: Entry, presence?: ReadonlyMap<object, boolean>) {
+  const occupant = entries.get(entry.key);
   return (
-    !!occupant &&
-    presence?.get(occupant) === false &&
-    isCurrent(entry.parent) &&
-    offered(entry.parent, entry.key).includes(entry)
+    isCurrent(entry) ||
+    !!presence?.has(entry) ||
+    (!!occupant && presence?.get(occupant) === false)
   );
 }
 
@@ -520,8 +513,7 @@ export function replayStatus(
   affected: readonly Entry[],
   presence?: ReadonlyMap<object, boolean>
 ): ReplayStatus {
-  if (!affected.every((entry) => willBeThere(entry, presence)))
-    return 'retired';
+  if (!affected.every((entry) => canBeThere(entry, presence))) return 'retired';
   return !affected.some((entry) => protectedBy(entry, 'readOnly'));
 }
 

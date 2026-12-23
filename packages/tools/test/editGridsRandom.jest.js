@@ -10,6 +10,32 @@ const cases = Object.keys(SCENES).flatMap((name) =>
     ['all', 'none'].map((mode) => [name, groups, mode])
   )
 );
+// Found by a longer search, and cut down to the actions that matter.
+it('draws a proposal on the volume that a time point gets again after Redo (60296)', async () => {
+  const actions = [
+    {
+      kind: 'preview',
+      group: 1,
+      grid: 'reversed',
+      parts: [
+        { segment: 3, operation: 'add', start: 40, end: 60 },
+        { segment: 2, operation: 'set', start: 39, end: 43 },
+      ],
+    },
+    {
+      kind: 'edit',
+      group: 2,
+      grid: 'reversed',
+      parts: [
+        { segment: 3, operation: 'set', start: 22, end: 30 },
+        { segment: 1, operation: 'add', start: 17, end: 35 },
+      ],
+    },
+  ];
+  const scene = SCENES['a layer for the outer slices'];
+  expect(await play(actions, scene, 2, 'all')).toBeUndefined();
+});
+
 it.each(cases)(
   '%s, %i phases, overwriteMode %s',
   async (name, groups, mode) => {

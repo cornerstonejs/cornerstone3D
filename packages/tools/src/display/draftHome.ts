@@ -96,23 +96,27 @@ function holds(
   return true;
 }
 
-/** Every binding of the segmentation. A preview shows what it takes from other
- * segments, so it also depends on where those are stored. */
+const serials = new WeakMap<Entry, number>();
+let lastSerial = 0;
+function serialOf(entry: Entry) {
+  const known = serials.get(entry);
+  if (!known) serials.set(entry, ++lastSerial);
+  return known ?? lastSerial;
+}
+
+/** Where every segment is stored. A preview shows what it takes from the others,
+ * so it depends on that. One number can stand for several segments, one after
+ * another, and each has its own rules. */
 export function layoutOf(owner: Entry): string {
   const mask = owner.data() as Segmentation;
-  const { segmentBindings = {} } = mask?.representationData.Labelmap ?? {};
-  // A number without a segment gets its place with the first stroke.
-  const waiting = awaitedEntries(owner).flatMap(
-    ({ target: { segmentIndex } }) => {
-      const binding = bindingForEdit(mask, segmentIndex);
-      return binding ? [[segmentIndex, binding] as const] : [];
-    }
-  );
-  return [...Object.entries(segmentBindings), ...waiting]
-    .map(
-      ([index, { labelmapId, labelValue }]) =>
-        `${index}:${labelValue}@${labelmapId}`
-    )
+  return [...owner.children, ...awaitedEntries(owner)]
+    .flatMap((entry) => {
+      const { segmentIndex } = entry.target;
+      const place = segmentIndex && bindingForEdit(mask, segmentIndex);
+      return place
+        ? `${serialOf(entry)}:${place.labelValue}@${place.labelmapId}`
+        : [];
+    })
     .join();
 }
 

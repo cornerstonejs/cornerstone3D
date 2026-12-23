@@ -13,7 +13,12 @@ export class VoxelReplay {
 
   /** Whether the voxel still holds the value that this step left there. `key`
    * owns the exclusions when the pixels can get a new view. */
-  owns(pixels: Pixels, index: number, left: number, key: object = pixels) {
+  owns(
+    pixels: Pick<Pixels, 'getAtIndex'>,
+    index: number,
+    left: number,
+    key: object = pixels
+  ) {
     return (
       !this.skipped.get(key)?.get(index) &&
       (pixels.getAtIndex(index) ?? 0) === left

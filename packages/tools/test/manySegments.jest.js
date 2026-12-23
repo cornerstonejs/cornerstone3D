@@ -1,5 +1,7 @@
-import { cache } from '@cornerstonejs/core';
+import { cache, imageLoader } from '@cornerstonejs/core';
 import { segmentation } from '../src';
+import { insertSegment } from '../src/stateManagement/segmentation/segmentRow';
+import { volumeEdit } from '../src/utilities/segmentation/labelmapWrite';
 import { history, openBrushScene } from './brushScene';
 
 // A byte holds 255 labels. The segments after that get a layer that the library
@@ -224,6 +226,120 @@ describe('a mask with as many segments as a byte has labels', () => {
     scene.write(NEW, 5);
     while (history.undo());
     expect(scene.state().stored).toEqual({ [NEW]: [5] });
+  });
+
+  it('leaves the new layer to an application that uses it', async () => {
+    const scene = await open();
+    segmentation.addSegment(scene.key);
+    const layer = labelmapOf(scene).labelmaps[layerOf(scene, NEW)];
+    expect(history.undo()).toBe(true);
+    // A label without a segment is data of the application too.
+    const { voxelManager } = cache.getImage(layer.imageIds[0]);
+    voxelManager.setAtIndex(7, 9);
+    expect(history.undo()).toBe(true);
+    expect(scene.layerCount()).toBe(2);
+    voxelManager.setAtIndex(7, 0);
+    expect(history.redo()).toBe(true);
+    // So is a segment that it loads there, before anybody draws it.
+    segmentation.updateSegmentations([
+      { segmentationId: scene.key, payload: { segments: { [NEW]: {} } } },
+    ]);
+    expect(layerOf(scene, NEW)).toBe(layer.labelmapId);
+    while (history.undo());
+    expect(scene.layerCount()).toBe(2);
+    expect(scene.state().rows).toContain(NEW);
+    checkLabels(scene);
+  });
+
+  it('keeps the last label for a stroke that waits', async () => {
+    const scene = await openBrushScene({ segments: rowsOf(FULL - 1) });
+    scenes.push(scene);
+    await replays(scene, [
+      () => first(scene, FULL, 'previewPaint', line),
+      () => first(scene, NEW, 'previewPaint', away),
+      () => expect(preview(scene).accept()).toBe(true),
+    ]);
+    const [below, above] = [FULL, NEW].map((n) => scene.state().stored[n]);
+    expect(below.filter((voxel) => above.includes(voxel))).toEqual([]);
+    expect(layerOf(scene, FULL)).toBe(layerOf(scene, 1));
+    expect(layerOf(scene, NEW)).not.toBe(layerOf(scene, 1));
+  });
+
+  it('keeps the last label for a stroke that Redo brings back', async () => {
+    const scene = await openBrushScene({ segments: rowsOf(FULL - 1) });
+    scenes.push(scene);
+    first(scene, FULL, 'previewPaint', line);
+    const pending = scene.state();
+    expect(history.undo()).toBe(true);
+    // The user only looks at the next number, which has no label there.
+    scene.select(NEW);
+    scene.hover('previewPaint', away[0]);
+    expect(scene.layerCount()).toBe(1);
+    scene.select(FULL);
+    expect(history.redo()).toBe(true);
+    expect(scene.state()).toEqual(pending);
+  });
+
+  it('gives the last label to a segment that the application loads', async () => {
+    const scene = await openBrushScene({ segments: rowsOf(FULL - 1) });
+    scenes.push(scene);
+    first(scene, FULL, 'previewPaint', line);
+    // There is no other label, so the stroke has no place any more.
+    segmentation.updateSegmentations([
+      { segmentationId: scene.key, payload: { segments: { [NEW]: {} } } },
+    ]);
+    expect(layerOf(scene, NEW)).toBe(layerOf(scene, 1));
+    expect(preview(scene)).toBeUndefined();
+    expect(scene.state().stored).toEqual({});
+    checkLabels(scene);
+  });
+
+  it('takes an edit of a number without a segment, and never half a row', async () => {
+    const scene = await open();
+    const mask = segmentation.state.getSegmentation(scene.key);
+    const row = { segmentIndex: NEW, segmentUID: 'new', label: 'New' };
+    expect(() => insertSegment(mask, row)).toThrow(RangeError);
+    expect(mask.segments[NEW]).toBeUndefined();
+    expect(mask.segmentOrder ?? []).not.toContain(NEW);
+    scene.select(NEW);
+    const target = { segmentationId: scene.key, segmentIndex: NEW };
+    const edit = volumeEdit(target, {
+      viewport: scene.viewport,
+      singleImage: {
+        id: labelmapOf(scene).labelmaps[layerOf(scene, 1)].imageIds[0],
+      },
+    });
+    expect(edit).toBeUndefined();
+    const grid = { imageIds: scene.imageIds };
+    const whole = volumeEdit(target, { grids: [grid] });
+    const marks = { visit: (_slice, { paint }) => paint(3) };
+    expect(whole.commit([{ marks }])).toBe(true);
+    expect(scene.state().stored[NEW]).toEqual([3]);
+  });
+
+  it('ends a stroke that waits when the application replaces a full mask', async () => {
+    const scene = await open();
+    first(scene, NEW, 'previewPaint', line);
+    const images = imageLoader.createAndCacheDerivedLabelmapImages(
+      scene.imageIds
+    );
+    segmentation.updateSegmentations([
+      {
+        segmentationId: scene.key,
+        payload: {
+          representationData: {
+            Labelmap: {
+              imageIds: images.map(({ imageId }) => imageId),
+              referencedImageIds: scene.imageIds,
+            },
+          },
+        },
+      },
+    ]);
+    expect(preview(scene)).toBeUndefined();
+    expect(scene.layerCount()).toBe(1);
+    first(scene, NEW, 'paint', line);
+    expect(Object.keys(scene.state().stored)).toEqual([`${NEW}`]);
   });
 
   it('adds a layer whenever the last one is full', async () => {
