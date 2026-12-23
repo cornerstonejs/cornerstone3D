@@ -13,6 +13,7 @@ import {
   type PlanarViewport,
   type StreamingDynamicImageVolume,
 } from '@cornerstonejs/core';
+import { utilities } from '@cornerstonejs/tools';
 import {
   greyAt,
   registerHeldImageStack,
@@ -287,6 +288,28 @@ describe.each(BACKENDS)('panes over a 4D series on %s', (_name, backend) => {
     await series.answer(of(4, 5));
     panes.own.setViewState({ dimensionGroupNumber: undefined });
     await expectGreys(panes, { own: value(5, 4), follows: value(2, 4) });
+  });
+
+  test('give the region window the voxels of their phase', async () => {
+    const { extractWindowLevelRegionToolData: readRegion } =
+      utilities.voi.windowLevel;
+    const read = (pane: PlanarViewport) => {
+      const { minPixelValue, maxPixelValue } = readRegion(pane);
+
+      return [minPixelValue, maxPixelValue];
+    };
+    const own = await openSource('own', 3);
+    const follows = await openSource('follows', undefined, {
+      orientation: SAGITTAL,
+    });
+
+    await series.answer(of(3));
+    await series.answer(of(1));
+    await expectGreys({ own }, { own: value(2, 3) });
+    await expectAcross(follows, phaseGreys(1));
+
+    expect(read(own)).toEqual([value(2, 3), value(2, 3)]);
+    expect(read(follows)).toEqual([value(0, 1), value(5, 1)]);
   });
 
   test('fill a plane across the slices with the slices of their phase', async () => {

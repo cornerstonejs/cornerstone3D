@@ -7,3 +7,4 @@ export * from './captureViewportState';
 export * from './recordEvents';
 export * from './tools';
 export * from './heldImageStack';
+export * from './orientedSeries';
