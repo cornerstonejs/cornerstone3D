@@ -23,6 +23,8 @@ export interface HeldStackOptions {
   value?: (slice: number, column: number, row: number) => number;
   /** The position of an image along z, or undefined for an image without. */
   position?: (slice: number) => number | undefined;
+  /** The size of a pixel in millimetres. */
+  spacing?: (slice: number) => number;
 }
 
 export interface HeldImageStack {
@@ -44,6 +46,7 @@ export function registerHeldImageStack({
   pixelType = Uint8Array,
   value = (slice) => 20 * (slice + 1),
   position = (slice) => slice,
+  spacing = () => 1,
 }: HeldStackOptions = {}): HeldImageStack {
   const imageIds = Array.from(
     { length: sliceCount },
@@ -82,8 +85,8 @@ export function registerHeldImageStack({
       windowWidth: 256,
       minPixelValue: 0,
       maxPixelValue: 255,
-      rowPixelSpacing: 1,
-      columnPixelSpacing: 1,
+      rowPixelSpacing: spacing(slice),
+      columnPixelSpacing: spacing(slice),
       getPixelData: () => voxelManager.getScalarData(),
       sizeInBytes: scalarData.byteLength,
       imageFrame: { photometricInterpretation: 'MONOCHROME2' },
@@ -128,9 +131,9 @@ export function registerHeldImageStack({
         return {
           rows: size,
           columns: size,
-          pixelSpacing: [1, 1],
-          rowPixelSpacing: 1,
-          columnPixelSpacing: 1,
+          pixelSpacing: [spacing(slice), spacing(slice)],
+          rowPixelSpacing: spacing(slice),
+          columnPixelSpacing: spacing(slice),
           frameOfReferenceUID: 'held-frame',
           ...(z === undefined
             ? {}
