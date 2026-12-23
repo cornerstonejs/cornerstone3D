@@ -43,7 +43,7 @@ function resolveAlias(aliasId: string, leavingId?: string): void {
  * Takes `displaySet` out of the alias keys of `displaySetId` that still hold
  * it, except the keys in `keep`. Such a key goes back to another display set
  * with the same image id. A key that another display set wrote since then is
- * left as it is, and so is a key that is a display set id.
+ * left as it is.
  */
 function clearAliases(
   displaySetId: string,
@@ -53,7 +53,6 @@ function clearAliases(
   for (const aliasId of registrations.get(displaySetId)?.aliases ?? []) {
     if (
       !keep.has(aliasId) &&
-      !registrations.has(aliasId) &&
       displaySet !== undefined &&
       getCacheData(DISPLAY_SET, aliasId) === displaySet
     ) {

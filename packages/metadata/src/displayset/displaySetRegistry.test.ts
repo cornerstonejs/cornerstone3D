@@ -318,12 +318,14 @@ describe('displaySetRegistry', () => {
     });
 
     it('goes back from the newest display set to the one before it, and to none after the last', () => {
-      const sets = ['a', 'b', 'c'].map((id) => createDisplaySet(id));
+      const sets = ['a', 'b', 'c', 'd'].map((id) => createDisplaySet(id));
 
       for (const displaySet of sets) {
         registerDisplaySetMetadata(['image:0'], displaySet);
       }
 
+      expect(at('image:0')).toBe(sets[3]);
+      displaySetRegistry.remove('d');
       expect(at('image:0')).toBe(sets[2]);
       displaySetRegistry.remove('b');
       expect(at('image:0')).toBe(sets[2]);
