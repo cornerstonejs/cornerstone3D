@@ -117,7 +117,7 @@ async function open(
     });
     const viewport = engine.getViewport<PlanarViewport>(viewportId);
     await viewport.setDisplaySets({ displaySetId });
-    group.addViewport(viewportId, 'ai');
+    group.addViewport(viewportId, engine.id);
     return viewport;
   }
   const viewport = await pane('pane');
@@ -1132,5 +1132,59 @@ describe('a marker changes only the mask that the pane works on', () => {
     display(scene).setVisible(true);
     expect(await replayTwice()).toHaveLength(2);
     expect(preview().accept()).toBe(true);
+  });
+});
+
+describe('the engine of a pane goes away while the model gets its image', () => {
+  /** A pane of another engine with slice 3, on which nothing has asked yet. */
+  async function openNext({ pane }: PhasesScene) {
+    engine = new RenderingEngine('ai-next');
+    const next = await pane('next');
+    context.forViewport(next).configure({ activeSegmentationId: MASK });
+    next.setViewState({ dimensionGroupNumber: 10 });
+    await next.setImageIdIndex(3);
+    await renderAndWait(next.element, next);
+    return next;
+  }
+
+  test.each([
+    ['opens afterwards', false],
+    ['is connected already', true],
+  ])('and a pane with the same image that %s gets it', async (_, already) => {
+    const scene = await openPhases();
+    const { viewport, stored } = scene;
+    const old = engine;
+    const opened = already && (await openNext(scene));
+    // The controller draws the image in a hidden viewport of the engine.
+    const drawing = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (old.getViewports().length === 1) return;
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(document.body, { childList: true });
+    });
+    const moved = viewport.setImageIdIndex(3);
+    await drawing;
+    if (opened) ai.initViewport(opened);
+    else ai.disconnectViewport(viewport);
+    old.destroy();
+    await moved;
+    if (!opened) {
+      await expect.poll(() => ai['isGpuInUse']).toBe(false);
+      expect(ai.encoded).toBe(1);
+    }
+    const next = opened || (await openNext(scene));
+    if (!opened) ai.initViewport(next);
+
+    await expect.poll(() => ai.encoded).toBe(2);
+    mouseMove(next.element, A);
+    mouseClick(next.element, A);
+    await expect.poll(() => !!segmentation.getPreview(next)).toBe(true);
+    await renderAndWait(next.element, next);
+    expect(segmentation.getPreview(next).accept()).toBe(true);
+    const image = study.imageIds.indexOf(next.getCurrentImageId());
+    expect(Object.keys(stored())).toEqual([`${image}`]);
+    expect([ai.encoded, ai.requests]).toEqual([2, [[1]]]);
   });
 });
