@@ -111,7 +111,7 @@ export function segmentRow(
         insertSegment(data, record);
         const binding = getSegmentBinding(data, segmentIndex);
         home ??= binding && { ...binding };
-        attach(entry);
+        attach(entry, true);
         keepPlace(entry);
         parent.revision++;
       }

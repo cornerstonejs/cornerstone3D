@@ -18,7 +18,7 @@ export function actionsOf(seed, length, kinds) {
   const int = (n) => Math.floor(next() * n);
   const action = (nested) => {
     let kind = kinds[int(kinds.length)];
-    if (nested && ['undo', 'redo', 'group', 'convert'].includes(kind))
+    if (nested && ['undo', 'redo', 'group', 'convert', 'page'].includes(kind))
       kind = 'paint';
     return {
       kind,
@@ -47,17 +47,8 @@ function boxAt([[x, y]], width = 3) {
   };
 }
 
-/**
- * Run the actions on real brushes, segments and previews. Undo has to give
- * every earlier state back, and Redo every later one. Each action that changes
- * something is exactly one step. Returns the first difference.
- */
-export async function play(
-  actions,
-  { mode = 'all', slices = 2, value, inspect } = {}
-) {
-  const scene = await openBrushScene({ slices, value });
-  scene.setMode(mode);
+/** What each action does to a scene. `report` hears of a broken rule. */
+function performer(scene, { slices, phases = 1 }, report = () => {}) {
   const { key, viewport } = scene;
   const rows = () => scene.state().rows;
   const pick = ({ segment }) => rows()[segment % rows().length];
@@ -85,6 +76,20 @@ export async function play(
       { viewport, ...options }
     );
   const open = () => segmentation.getPreview(viewport);
+  let page = 0;
+  /** A decision is about one time point. */
+  const decided = (state) => {
+    const size = SIZE * SIZE * slices;
+    const phase = Math.floor(page / slices);
+    return JSON.stringify(
+      Object.entries(state)
+        .map(([index, own]) => [
+          index,
+          own.filter((voxel) => Math.floor(voxel / size) === phase),
+        ])
+        .filter(([, own]) => own.length)
+    );
+  };
   const run = {
     paint: stroke('paint', all),
     erase: stroke('erase', all),
@@ -116,7 +121,11 @@ export async function play(
     previewErase: stroke('previewErase', all),
     click: stroke('previewPaint', ({ points }) => points.slice(0, 1)),
     fill: (action) => select(action) && scene.fill(...action.points[0]),
-    accept: () => open()?.accept(),
+    accept: () => {
+      const expected = decided(scene.picture());
+      if (open()?.accept() && decided(scene.state().stored) !== expected)
+        report('Accept stored something else than the panes showed');
+    },
     reject: () => open()?.reject(),
     predict: predict({ preview: true }),
     edit: predict({}),
@@ -162,23 +171,90 @@ export async function play(
         history.endGroupRecording();
       }
     },
+    // None of the others is a step of the user.
+    evict: () => scene.dropVolumes(),
+    page: ({ segment }) => {
+      page = segment % (slices * phases);
+      return scene.page(page);
+    },
   };
+  return run;
+}
+
+/**
+ * Run the actions on real brushes, segments and previews. Undo has to give
+ * every earlier state back, and Redo every later one. Each action that changes
+ * something is exactly one step. Returns the first difference.
+ *
+ * A `capacity` limits the history. An action `write` comes from the
+ * application. It uses the second image, where a stroke on the first one never
+ * gets, and Undo and Redo never touch it there.
+ */
+export async function play(
+  actions,
+  { mode = 'all', slices = 2, value, phases, capacity, inspect } = {}
+) {
+  const scene = await openBrushScene({ slices, value, phases });
+  scene.setMode(mode);
+  if (capacity) history.size = capacity;
+  let problem;
+  const run = performer(scene, { slices, phases }, (text) => {
+    problem ??= text;
+  });
+  /** The segment of each voxel that the application wrote. */
+  const written = new Map();
+  run.write = ({ segment, points: [[x, y]] }) => {
+    const index = 1 + (segment % 3);
+    const voxel = (SIZE + y) * SIZE + x;
+    // With one label for a voxel, another layer would keep its own.
+    if (written.has(voxel)) return;
+    written.set(voxel, index);
+    scene.write(index, voxel);
+  };
+  /** The scene, and the voxels of the application apart from it. */
+  const split = (state) => {
+    const own = {};
+    const apart = (voxels) =>
+      Object.fromEntries(
+        Object.entries(voxels).flatMap(([index, list]) => {
+          const rest = list.filter((voxel) => !written.has(voxel));
+          for (const voxel of list)
+            if (written.has(voxel)) (own[voxel] ??= []).push(Number(index));
+          return rest.length ? [[index, rest]] : [];
+        })
+      );
+    return [
+      { ...state, stored: apart(state.stored), shown: apart(state.shown) },
+      own,
+    ];
+  };
+  /** Steps that a small history has forgotten. */
+  let dropped = 0;
   // The steps themselves are private. Their count is what this test is about.
-  const steps = () => history.cursor;
-  // With overlap a layer move can uncover a pending voxel.
-  const look = () => scene.state({ picture: mode === 'all' });
+  const steps = () => dropped + history.cursor;
+  /** A layer that comes along later is not the first member of the step. */
+  const latest = () => [history.entries[history.cursor - 1]].flat()[0];
+  const look = () => split(scene.state())[0];
   const states = [look()];
   const text = JSON.stringify;
-  let problem;
   const compare = (label, position) => {
-    if (steps() !== position) problem = `${label}: ${steps()} steps`;
-    else if (text(look()) !== text(states[position]))
+    const [state, own] = split(scene.state());
+    if (problem) problem = `${label}: ${problem}`;
+    else if (steps() !== position) problem = `${label}: ${steps()} steps`;
+    else if (text(state) !== text(states[position]))
       problem = `${label}: another state than after step ${position}`;
+    // Once in the stored voxels, and once in what the panes show.
+    else if (
+      [...written].some(
+        ([voxel, index]) => text(own[voxel]) !== text([index, index])
+      )
+    )
+      problem = `${label}: a voxel of the application is gone`;
     return !problem;
   };
   const walk = (undo) => {
     const position = steps() + (undo ? -1 : 1);
-    if (position < 0 || position >= states.length) return true;
+    if (position < dropped || position >= states.length) return true;
     const moved = undo ? history.undo() : history.redo();
     const label = `${undo ? 'undo' : 'redo'} to ${position} (${moved})`;
     return compare(label, position);
@@ -190,8 +266,11 @@ export async function play(
         continue;
       }
       const before = steps();
+      const newest = latest();
       await run[action.kind](action);
       const label = `${n} ${action.kind}`;
+      const full = history.cursor === history.size;
+      if (full && steps() === before && latest() !== newest) dropped++;
       if (steps() !== before) {
         states.length = before + 1;
         states.push(look());
@@ -204,7 +283,7 @@ export async function play(
     }
     for (let round = 0; round < 2 && !problem; round++) {
       while (steps() < states.length - 1 && walk(false));
-      while (!problem && steps() > 0 && walk(true));
+      while (!problem && steps() > dropped && walk(true));
       if (!problem && history.canUndo) problem = 'a step without an effect';
       while (!problem && steps() < states.length - 1 && walk(false));
       if (!problem && history.canRedo) problem = 'a redo without an effect';
@@ -213,6 +292,96 @@ export async function play(
     problem = error.stack;
   } finally {
     if (problem) inspect?.(scene, states[steps()]);
+    scene.close();
+    history.size = 50;
+  }
+  return problem;
+}
+
+/**
+ * The same actions while the application writes anywhere, also under pending
+ * marks. The steps cannot give such states back exactly. These rules hold: the
+ * panes show what Accept would store at any time, a decision and its Undo give
+ * the same scene back, and Undo of everything keeps the voxels where the
+ * application wrote last.
+ */
+export async function playWrites(
+  actions,
+  { mode = 'all', slices = 2, value } = {}
+) {
+  const scene = await openBrushScene({ slices, value });
+  scene.setMode(mode);
+  const run = performer(scene, { slices });
+  const text = JSON.stringify;
+  /** What the application wrote last, as `segment:voxel`. */
+  const last = new Map();
+  /** Every voxel that a segment ever had. */
+  const known = new Set();
+  const namesOf = (stored) =>
+    Object.entries(stored).flatMap(([index, own]) =>
+      own.map((voxel) => `${index}:${voxel}`)
+    );
+  const holds = (stored, name) => {
+    const [index, voxel] = name.split(':').map(Number);
+    return !!stored[index]?.includes(voxel);
+  };
+  run.write = ({ segment, points: [[x, y], [z]] }) => {
+    const rows = scene.state().rows;
+    const index = rows[segment % rows.length];
+    const voxel = ((z % slices) * SIZE + y) * SIZE + x;
+    const name = `${index}:${voxel}`;
+    const { stored } = scene.state();
+    const value = !holds(stored, name);
+    scene.write(index, voxel, value);
+    // It can replace what it wrote before.
+    const now = scene.state().stored;
+    forget(stored, now);
+    // A voxel that comes back looks like the one that an earlier step made.
+    last.set(name, value && known.has(name) ? undefined : value);
+  };
+  /** A later change of a voxel counts, and not the write before it. */
+  const forget = (before, after) => {
+    for (const name of last.keys())
+      if (holds(before, name) !== holds(after, name)) last.set(name);
+  };
+  function decide() {
+    const before = text(scene.state());
+    const expected = text(scene.picture());
+    if (!segmentation.getPreview(scene.viewport)?.accept()) return;
+    const accepted = text(scene.state());
+    if (text(scene.state().stored) !== expected)
+      return 'Accept stored something else than the panes showed';
+    if (!history.undo() || text(scene.state()) !== before)
+      return 'Undo of Accept gave another proposal back';
+    if (!history.redo() || text(scene.state()) !== accepted)
+      return 'Redo of Accept stored something else';
+    if (!history.undo() || text(scene.state()) !== before)
+      return 'the second Undo of Accept gave another proposal back';
+  }
+  let problem;
+  try {
+    for (const [n, action] of actions.entries()) {
+      const { stored } = scene.state();
+      await run[action.kind](action);
+      const now = scene.state().stored;
+      if (action.kind !== 'write') forget(stored, now);
+      for (const name of namesOf(now)) known.add(name);
+      problem = decide();
+      if (problem) problem = `${n} ${action.kind}: ${problem}`;
+      if (problem) break;
+    }
+    if (!problem) {
+      while (history.undo());
+      const { stored } = scene.state();
+      for (const [name, value] of last)
+        if (value !== undefined && holds(stored, name) !== value)
+          problem = `Undo changed ${name}, which the application wrote`;
+      while (history.redo());
+      while (history.undo());
+    }
+  } catch (error) {
+    problem = error.stack;
+  } finally {
     scene.close();
   }
   return problem;
@@ -226,11 +395,11 @@ const gridOf = (slices) => ({
 });
 
 /** Drop actions while the sequence still fails. */
-export async function shorten(actions, options) {
+export async function shorten(actions, options, run = play) {
   let list = actions;
   for (let n = list.length - 1; n >= 0; n--) {
     const rest = list.filter((_, i) => i !== n);
-    if (await play(rest, options)) list = rest;
+    if (await run(rest, options)) list = rest;
   }
-  return { actions: list, problem: await play(list, options) };
+  return { actions: list, problem: await run(list, options) };
 }

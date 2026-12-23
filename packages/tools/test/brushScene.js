@@ -25,6 +25,9 @@ import {
 import { getConfig, setConfig } from '../src/config';
 import { visibleIn } from '../src/display/draft';
 import { draftPixels } from '../src/display/draftProjection';
+import { proposalsOf } from '../src/display/proposals';
+import { segmentationEntry } from '../src/stateManagement/records';
+import { bindingForEdit } from '../src/stateManagement/segmentation/labelmapModel';
 
 const { Events, SegmentationRepresentations } = ToolEnums;
 export const history = utilities.HistoryMemo.DefaultHistoryMemo;
@@ -123,17 +126,25 @@ function start() {
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One real planar pane with real brushes over a stack of `slices` images.
- * `value(x, y)` gives the pixels that a threshold brush reads. */
+ * `value(x, y)` gives the pixels that a threshold brush reads. With several
+ * `phases` the stack is a 4D series with `slices` images for each time point. */
 export async function openBrushScene({
   slices = 1,
+  phases = 1,
   segments = { 1: {}, 2: {}, 3: {} },
   value = () => 100,
 } = {}) {
   start();
   const key = 'brush-scene-' + ++serial;
-  const ids = Array.from({ length: slices }, (_, z) => `brush:${key}/${z}`);
-  ids.forEach((id, z) =>
+  const ids = Array.from(
+    { length: slices * phases },
+    (_, n) => `brush:${key}/${n}`
+  );
+  ids.forEach((id, n) =>
     planes.set(id, {
+      ...(phases > 1
+        ? { TemporalPositionIdentifier: 1 + Math.floor(n / slices) }
+        : {}),
       pixels: Int16Array.from({ length: SIZE * SIZE }, (_, i) =>
         value(i % SIZE, Math.floor(i / SIZE))
       ),
@@ -144,7 +155,7 @@ export async function openBrushScene({
         imageOrientationPatient: [1, 0, 0, 0, 1, 0],
         rowCosines: [1, 0, 0],
         columnCosines: [0, 1, 0],
-        imagePositionPatient: [0, 0, z],
+        imagePositionPatient: [0, 0, n % slices],
         pixelSpacing: [1, 1],
         rowPixelSpacing: 1,
         columnPixelSpacing: 1,
@@ -318,6 +329,15 @@ export async function openBrushScene({
     drag.release();
     return true;
   }
+  /** Rest the pointer on a pixel position until a brush shows its preview. */
+  function hover(name, point) {
+    activate(name);
+    const tool = group.getToolInstance(name);
+    tool.isPrimary = true;
+    tool.mouseMoveCallback(event(Events.MOUSE_MOVE, canvasOf(point)));
+    window.clearTimeout(tool._previewData.timer);
+    tool.previewCallback();
+  }
   /** Cut from one pixel position to another. */
   function cut(shape, points, strategy = 'FILL_INSIDE') {
     const name = shape + 'Scissor';
@@ -335,42 +355,89 @@ export async function openBrushScene({
       );
   }
 
+  const maskOf = () => segmentation.state.getSegmentation(key);
+  /** The images that store a layer now. */
+  function imagesOf(labelmapId) {
+    const layer = maskOf().representationData.Labelmap.labelmaps[labelmapId];
+    const imageIds = layer.imageIds ?? cache.getVolume(layer.volumeId).imageIds;
+    return imageIds.map((id) => cache.getImage(id));
+  }
+  const sliceOf = (image) => ids.indexOf(image.referencedImageId);
+  /** The voxels that have this label, as `image * 256 + offset`. */
+  function voxelsOf({ labelmapId, labelValue }, view) {
+    const own = [];
+    for (const image of imagesOf(labelmapId)) {
+      const z = sliceOf(image);
+      const pixels = view(image.voxelManager);
+      for (let i = 0; i < SIZE * SIZE; i++)
+        if (pixels.getAtIndex(i) === labelValue) own.push(z * SIZE * SIZE + i);
+    }
+    return own.sort((a, b) => a - b);
+  }
+  function read(view, bindings = maskOf().representationData.Labelmap) {
+    const result = {};
+    for (const [index, binding] of Object.entries(bindings.segmentBindings)) {
+      const own = voxelsOf(binding, view);
+      if (own.length) result[index] = own;
+    }
+    return result;
+  }
+  const strokes = () =>
+    phases === 1
+      ? visibleIn(viewport)
+      : [...proposalsOf(segmentationEntry(key))].flatMap((item) => [
+          ...item.strokes,
+        ]);
+  /** What the panes show of every segment, also of the numbers that only have
+   * pending strokes. Accept has to store exactly this. */
+  function picture() {
+    const segmentBindings = {
+      ...maskOf().representationData.Labelmap.segmentBindings,
+    };
+    for (const { entry } of strokes()) {
+      const { segmentIndex } = entry.target;
+      segmentBindings[segmentIndex] ??= bindingForEdit(maskOf(), segmentIndex);
+    }
+    return read(draftPixels, { segmentBindings });
+  }
+
+  /** An application changes one stored voxel of a segment, or clears it for all
+   * of them, and tells the library. This is no step. */
+  function write(index, voxel, value = true) {
+    const { segmentBindings } = maskOf().representationData.Labelmap;
+    const { labelmapId, labelValue } = segmentBindings[index];
+    const z = Math.floor(voxel / (SIZE * SIZE));
+    const image = imagesOf(labelmapId).find((item) => sliceOf(item) === z);
+    image.voxelManager.setAtIndex(
+      voxel - z * SIZE * SIZE,
+      value ? labelValue : 0
+    );
+    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(key);
+  }
+
+  /** The cache drops the volumes that the library made over the mask images. */
+  function dropVolumes() {
+    const { labelmaps } = maskOf().representationData.Labelmap;
+    for (const { geometryVolumeId: id } of Object.values(labelmaps))
+      if (id && cache.getVolume(id)) cache.removeVolumeLoadObject(id);
+  }
+
   /** Everything that undo and redo have to bring back: the stored voxels of
    * every segment on every image, the rows and the proposal, both its marks
    * and its picture. The layer that stores a segment is not part of it. */
   function state() {
-    const mask = segmentation.state.getSegmentation(key);
-    const { labelmaps, segmentBindings } = mask.representationData.Labelmap;
-    const read = (view) => {
-      const result = {};
-      for (const [index, { labelmapId, labelValue }] of Object.entries(
-        segmentBindings
-      )) {
-        const layer = labelmaps[labelmapId];
-        const imageIds =
-          layer.imageIds ?? cache.getVolume(layer.volumeId).imageIds;
-        const own = [];
-        for (const id of imageIds) {
-          const image = cache.getImage(id);
-          const z = ids.indexOf(image.referencedImageId);
-          const pixels = view(image.voxelManager);
-          for (let i = 0; i < SIZE * SIZE; i++)
-            if (pixels.getAtIndex(i) === labelValue)
-              own.push(z * SIZE * SIZE + i);
-        }
-        if (own.length) result[index] = own.sort((a, b) => a - b);
-      }
-      return result;
-    };
+    const mask = maskOf();
     return {
       stored: read((pixels) => pixels),
       shown: read(draftPixels),
-      pending: visibleIn(viewport)
+      pending: strokes()
         .sort((a, b) => (a.above(b) ? 1 : -1))
         .map((draft) => {
           const { imageId } = draft.place;
           const image = imageId && cache.getImage(imageId);
-          const from = image ? ids.indexOf(image.referencedImageId) : 0;
+          const from = image
+            ? sliceOf(image)
+            : ((draft.group ?? 1) - 1) * slices;
           const marks = [];
           draft.forEachMark((index, paints) =>
             marks.push((from * SIZE * SIZE + index) * (paints ? 1 : -1))
@@ -380,7 +447,10 @@ export async function openBrushScene({
       rows: Object.keys(mask.segments).map(Number).filter(Boolean),
       order: [...(mask.segmentOrder ?? [])],
       locked: Object.values(mask.segments).map((row) => !!row.locked),
-      open: !!segmentation.getPreview(viewport),
+      open:
+        phases === 1
+          ? !!segmentation.getPreview(viewport)
+          : strokes().length > 0,
     };
   }
 
@@ -415,9 +485,15 @@ export async function openBrushScene({
     toolOf: (name) => group.getToolInstance(name),
     press,
     stroke,
+    hover,
     cut,
     fill,
     state,
+    picture,
+    write,
+    dropVolumes,
+    /** Scroll to another image of the stack. */
+    page: (n) => viewport.setImageIdIndex(n),
     layerCount: () =>
       Object.keys(
         segmentation.state.getSegmentation(key).representationData.Labelmap

@@ -87,11 +87,15 @@ const entries = new Map<string, Entry>();
 // the same number, one after another.
 const destinations = new WeakMap<Entry, Map<string, WeakRef<Entry>[]>>();
 
-/** The latest one comes last. There is none while a segment has the number. */
-function destinationsAt(parent: Entry, key: string): Entry[] {
-  if (entries.has(key)) return [];
+/** Also those that a segment hides for the moment. The latest comes last. */
+function offered(parent: Entry, key: string): Entry[] {
   const refs = destinations.get(parent)?.get(key) ?? [];
   return refs.flatMap((ref) => ref.deref() ?? []);
+}
+
+/** There is none while a segment has the number. */
+function destinationsAt(parent: Entry, key: string): Entry[] {
+  return entries.has(key) ? [] : offered(parent, key);
 }
 
 function offerDestination(entry: Entry) {
@@ -160,8 +164,8 @@ export function editEntry(target: DisplayTarget) {
     return destinationEntry(target);
 }
 
-/** Another item is stored at this number. A segment that Undo or Redo brings
- * back only hides the destination, because it leaves again first. */
+/** Another item is stored at this number. A segment that came with a step only
+ * hides the destination, because Undo takes it away again first. */
 function endDestinations(parent: Entry, key: string, hidden = false) {
   const ended = destinationsAt(parent, key);
   if (!hidden) destinations.get(parent)?.delete(key);
@@ -300,14 +304,15 @@ export function bindSegmentLock(entry: Entry) {
   }
 }
 
-export function attach(entry: Entry) {
+/** @param recorded - A step adds the item, and its Undo takes it away. */
+export function attach(entry: Entry, recorded = removedFrom.has(entry)) {
   if (entries.has(entry.key))
     throw new Error('Duplicate display target ' + entry.key);
   if (entry.target.segmentIndex) {
     const open = destinations.get(entry.parent);
     const others = open?.get(entry.key)?.filter((ref) => ref.deref() !== entry);
     if (others) open.set(entry.key, others);
-    endDestinations(entry.parent, entry.key, removedFrom.has(entry));
+    endDestinations(entry.parent, entry.key, recorded);
   }
   const place = places.get(entry.key)?.deref();
   if (place && removedFrom.get(entry) !== place) {
@@ -495,12 +500,27 @@ export function retireActions(
   );
 }
 
+/** Whether the item is there when its member of a group replays. A stroke can
+ * wait at the number of a segment that an earlier member deletes. */
+function willBeThere(entry: Entry, presence?: ReadonlyMap<object, boolean>) {
+  const known = presence?.get(entry);
+  if (known !== undefined) return known;
+  if (isCurrent(entry)) return true;
+  const occupant = entry.parent && entries.get(entry.key);
+  return (
+    !!occupant &&
+    presence?.get(occupant) === false &&
+    isCurrent(entry.parent) &&
+    offered(entry.parent, entry.key).includes(entry)
+  );
+}
+
 /** Only application restrictions block chronological history. */
 export function replayStatus(
   affected: readonly Entry[],
   presence?: ReadonlyMap<object, boolean>
 ): ReplayStatus {
-  if (affected.some((entry) => !(presence?.get(entry) ?? isCurrent(entry))))
+  if (!affected.every((entry) => willBeThere(entry, presence)))
     return 'retired';
   return !affected.some((entry) => protectedBy(entry, 'readOnly'));
 }
