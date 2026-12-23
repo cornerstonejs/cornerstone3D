@@ -66,12 +66,19 @@ export function postProcessDecodedPixels(
     !(fractional && options.allowFloatRendering === false) &&
     getScalingMode(params) !== 'NONE';
 
+  const { rows, columns, samplesPerPixel = 1 } = imageFrame;
+  const target = {
+    ...targetBuffer,
+    rows: targetBuffer?.rows || rows,
+    columns: targetBuffer?.columns || columns,
+  };
+  // Subsampled colors (4:2:2) and packed bits have fewer values than samples.
+  // Such a frame keeps its own size, because no pixel can be copied alone.
   if (
-    targetBuffer?.rows &&
-    (targetBuffer.rows !== imageFrame.rows ||
-      targetBuffer.columns !== imageFrame.columns)
+    (target.rows !== rows || target.columns !== columns) &&
+    imageFrame.pixelData.length >= rows * columns * samplesPerPixel
   ) {
-    scaleImageFrame(imageFrame, targetBuffer, imageFrame.pixelData.constructor);
+    scaleImageFrame(imageFrame, target, imageFrame.pixelData.constructor);
   }
   const source = imageFrame.pixelData;
   imageFrame.pixelDataLength = source.length;
@@ -163,7 +170,7 @@ function createDestinationImage(
   targetBuffer,
   TypedArrayConstructor
 ) {
-  const { samplesPerPixel } = imageFrame;
+  const { samplesPerPixel = 1 } = imageFrame;
   const { rows, columns } = targetBuffer;
   const typedLength = rows * columns * samplesPerPixel;
   const pixelData = new TypedArrayConstructor(typedLength);
