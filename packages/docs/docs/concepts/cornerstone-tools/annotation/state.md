@@ -37,7 +37,11 @@ A supplied `undefined` field is an error.
 
 ```ts
 const { state } = annotation;
-const query = { toolName: 'Length', collectionId: 'reader-a', FrameOfReferenceUID };
+const query = {
+  toolName: 'Length',
+  collectionId: 'reader-a',
+  FrameOfReferenceUID,
+};
 const lengths = state.getAnnotations(query);
 const count = lengths.length;
 ```
@@ -60,6 +64,20 @@ validates all records before adding them and returns a list of UIDs.
 ```ts
 const removed = state.removeAnnotation(probeUID, { recordHistory: true });
 ```
+
+### Undo is your choice here
+
+Applications use these calls to load a report and to carry out a wish of the
+user. Cornerstone cannot tell the two apart, so a call takes an undo step only
+with `recordHistory: true`:
+
+| Call                                                                                                              | Undo step                       |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `addAnnotation(s)`, `updateAnnotationData`, `removeAnnotation`, `copyAnnotations`, `utilities.setAnnotationLabel` | Only with `recordHistory: true` |
+| A drawing, an edit or a deletion with a tool                                                                      | Always                          |
+
+Leave the option out for imported data. Segments are different: their commands
+[always record](../segmentation/state.md#working-with-stored-data).
 
 Removing a parent also removes its children. `removeAnnotations(query)`
 checks all matching families first. An empty query matches the whole store.

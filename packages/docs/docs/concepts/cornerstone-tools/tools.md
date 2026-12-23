@@ -49,7 +49,7 @@ Below, you can see a screenshot of the annotation tools that are available in `C
 
 ### Dynamic tool statistics
 
-`Cornerstone3DTools` is capable of calculating dynamic statistics based on the modality of the volume being rendered. For instance, for CT volumes a `ProbeTool` will give Hounsfield Units and for PET it will calculate SUV stats.
+`Cornerstone3DTools` is capable of calculating dynamic statistics based on the modality of the volume being rendered. For instance, for CT volumes a `ProbeTool` will give Hounsfield Units and for PET it will calculate SUV stats, if the PET has a valid SUV factor. Lengths are in mm if the image states its pixel size, and in pixels otherwise.
 
 <div style={{textAlign: 'center', width:'85%'}}>
 
@@ -59,9 +59,12 @@ Below, you can see a screenshot of the annotation tools that are available in `C
 
 ### Annotation sharing in Frame of Reference
 
-Since, annotations are stored in the patient physical space, if there are
-two viewports that are displaying the same frame of reference, they will share
-the same annotations.
+Annotations are stored in the physical space of the patient, so one annotation can
+show in several viewports. By default it shows in the viewports with the display
+set that it was drawn on. A length on a CT shows on the CT in any plane and on a
+CT/PET fusion, and not on the PET alone. To share annotations across all series of
+a frame of reference, change the
+[scope of the viewport](../../migration-guides/6x/for-humans/5-scope.md).
 
 ### Segmentation Tools
 

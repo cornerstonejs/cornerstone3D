@@ -162,22 +162,23 @@ states map to the states of this specification: transiently lossy is
 
 `shownStateOf()`, `lineKind()` and `dataKindOf()` hold this decision.
 
-- **FIDELITY-STATE-1** The viewport reports its fidelity in one of five states.
+- **FIDELITY-STATE-1** The viewport reports its fidelity in one of six states.
   This serves FIDELITY-USER-1.
 
-| State     | What it means                                                                                                      | Expected to improve |
-| --------- | ------------------------------------------------------------------------------------------------------------------ | ------------------- |
-| `loading` | The viewport shows replicated, sub-resolution or lossy data that a later delivery replaces.                        | Yes                 |
-| `lod`     | An interaction samples the data more coarsely than when no interaction runs.                                       | When it stops       |
-| `lossy`   | A standing reduction: the data is reduced, decimated or lossy, or sampled coarsely, and this is the final quality. | No                  |
-| `done`    | The viewport shows a lossless image.                                                                               | Not applicable      |
-| `hidden`  | The viewport shows no image data yet.                                                                              | Not applicable      |
+| State         | What it means                                                                                                      | Expected to improve |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| `unavailable` | The data is there, but nothing of it shows, because the texture budget has no room and the volume has no CPU path. | When there is room  |
+| `loading`     | The viewport shows replicated, sub-resolution or lossy data that a later delivery replaces.                        | Yes                 |
+| `lod`         | An interaction samples the data more coarsely than when no interaction runs.                                       | When it stops       |
+| `lossy`       | A standing reduction: the data is reduced, decimated or lossy, or sampled coarsely, and this is the final quality. | No                  |
+| `done`        | The viewport shows a lossless image.                                                                               | Not applicable      |
+| `hidden`      | The viewport shows no image data yet.                                                                              | Not applicable      |
 
 - **FIDELITY-STATE-5** Each viewport reports its own fidelity. Two viewports
   that show one volume can report a different state at one time.
 - **FIDELITY-STATE-7** WHERE more than one cause applies, the viewport shows
   one indicator. The indicator shows the most urgent state, in this order:
-  `lossy`, `loading`, `lod`, `done`. A standing reduction comes first, so that
+  `unavailable`, `lossy`, `loading`, `lod`, `done`. A standing reduction comes first, so that
   a transient state never hides it (FIDELITY-STATE-4). Inside one line, the
   same order applies: a decimated or reduced grid is `lossy` also while the
   load or an interaction continues. When a standing reduction shows and
@@ -360,7 +361,12 @@ states map to the states of this specification: transiently lossy is
   application indicator can obey FIDELITY-USER-1 and FIDELITY-USER-2:
   - `shownState` is the state of FIDELITY-STATE-1, or `hidden` when there is
     no data. The built-in indicator uses the same decision.
-  - `lossy` is true when `shownState` is `loading`, `lod` or `lossy`.
+  - `lossy` is true when `shownState` is `unavailable`, `loading`, `lod` or
+    `lossy`.
+  - `unavailable` has cause `memoryBudget` and `transient` false. `issues` holds
+    an entry with the code `notEnoughTextureMemory`, whose `message` says what
+    cannot be shown. The label of the built-in indicator is
+    `Image Not Available`.
   - `progressive.lowest` is the lowest delivered quality (FIDELITY-RECORD-7).
     `progressive.status` falls to a replicate value while voxels have not
     arrived, also in an ordinary load. Thus `status` alone does not tell an
@@ -403,7 +409,7 @@ states map to the states of this specification: transiently lossy is
   top-right corner of the viewport element. `fidelityLabelOf()` takes the
   label from the shown state alone. The label uses a bright red foreground on
   a black background. The indicator is text only, with no icon. `.fi-root`
-  has `data-state` (`loading`, `lod` or `lossy`) only while the label shows,
+  has `data-state` (`unavailable`, `loading`, `lod` or `lossy`) only while the label shows,
   and `data-hover` while the hover details show. When the label goes, the
   indicator clears `data-hover`, so no details stay with no label. The styles
   go into `document.head` once.

@@ -115,6 +115,16 @@ dimension group of that plane, and `withOrientation` another plane.
   plane, `withOrientation` takes another plane when the images form a
   regular grid, and `asVolume` asks the same without the grid.
 
+- **A plane without an up direction shows a standard view.** A finding from a
+  DICOM SR often has only the points that span its plane
+  (`planeRestriction`). The viewport then takes the closest of the axial,
+  sagittal and coronal views, laid into that plane. A drawn line never becomes
+  the up direction.
+
+While a stack loads the image of a scroll, `getViewReference()` describes the
+image on the screen, and `isReferenceViewable` answers for it. To ask about the
+new image, await the jump, for example `await viewport.setImageIdIndex(40)`.
+
 _warning_ do not assume that the slice index of one view correlates to the
 slice index of another, even when both show the SAME image, or that the
 frame number has ANY correlation to slice index or vice-versa.

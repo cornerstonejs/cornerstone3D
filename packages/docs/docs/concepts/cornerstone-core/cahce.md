@@ -15,6 +15,47 @@ The cache has two main components: a volatile portion for images and a non-volat
 - Individual 2D images are volatile and will be replaced by new images hitting the cache.
 - When you allocate volumes, it tags the images used by the volume as non-volatile unless you release the volume.
 
+## Which images a full cache keeps
+
+When the cache needs room, it evicts images, starting with those that nobody
+used for the longest time. It never evicts an image that one of these holds:
+
+1. **A volume in the cache that contains it,** also when the image arrives after
+   the volume was made. If two volumes share an image, it stays until the last
+   of them is removed.
+2. **The cache itself, for a derived image.** No loader can bring back an image
+   that your application made with `createAndCacheDerivedImage`. It stays until
+   you release or remove it.
+3. **A retainer.** An owner outside the cache names the images that it needs. The
+   tools package keeps the mask images of every segmentation in this way, until
+   the segmentation is removed.
+
+A local image without a `referencedImageId` has no such protection, and can be
+evicted.
+
+```js
+import { cache } from '@cornerstonejs/core';
+
+// Derived images that you no longer need
+cache.releaseImages(derivedImageIds); // evicted when the cache needs room
+cache.removeImageLoadObject(imageId); // removed now
+
+// Keep some images while a report is open
+const release = cache.addImageRetainer(() => reportImageIds);
+release();
+```
+
+`createLocalVolume({ preventCache: true })` keeps its slices until
+`cache.releaseImages(volume.imageIds)`.
+
+**When nothing can be evicted,** a new image is not cached and
+`CACHE_SIZE_EXCEEDED` fires. A stack still shows the image. A volume counts it
+as failed, and asks for it again at the next `load()` once there is room.
+
+`removeVolumeLoadObject`, `removeImageLoadObject` and `purgeCache` are orders,
+not evictions: they remove what you name, masks too. A volume that is removed
+while a loader still makes it rejects its promise with an `AbortError`.
+
 ## Utilities for the cache
 
 There are various utility functions you can use to manage the cache.

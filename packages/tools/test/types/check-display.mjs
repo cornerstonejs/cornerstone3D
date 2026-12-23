@@ -218,6 +218,16 @@ const humanInputs = {
     declare const sliceCounter: HTMLElement;
     declare function measureRoi(): void;
   `,
+  '../../how-to-guides/custom-volume-loading-order.md': `
+    declare const viewport: Pane;
+    declare const ptVolumeId: string, ctVolumeId: string;
+    declare const ptImageIds: string[], ctImageIds: string[];
+  `,
+  '../../how-to-guides/custom-metadata-provider.md': `
+    declare function planeOf(
+      imageId: string
+    ): { pixelSpacing?: [number, number] } | undefined;
+  `,
   'for-humans/9-polyseg.md': `
     import type { Types } from '@cornerstonejs/core';
     import type { LiveSegmentation } from '@cornerstonejs/tools';

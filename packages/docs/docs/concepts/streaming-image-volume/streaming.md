@@ -19,17 +19,20 @@ as the 2D images are being loaded (progressive loading).
 
 ![](../../assets/volume-building.png)
 
-By pre-fetching the metadata from all images (`imageIds`), we don't need to create
-the [`Image`](../cornerstone-core/images.md) object for each imageId. Instead, we can
-just insert the pixelData of the image is directly inserted into the volume
-at the correct location. This guarantees speed and memory efficiency (but comes
-at minimal cost of pre-fetching the metadata).
+The metadata of all images (`imageIds`) gives the grid of the volume before the
+first pixel arrives. Each image that arrives is a slice of that grid.
 
-## Converting volumes from/to images
+## Volumes and images share their pixels
 
-`StreamingImageVolume` loads a volume based on a series of fetched images (2D), a `Volume` can implement functions to convert its 3D pixel data to 2D images without re-requesting them over the network. For instance, using `convertToCornerstoneImage`, `StreamingImageVolume` instance takes an imageId and its imageId index and return a Cornerstone Image object (ImageId Index is required since we want to locate the imageId pixelData in the 3D array and copy it over the Cornerstone Image).
+A `StreamingImageVolume` holds no voxels of its own. Its slices are the
+[`Image`](../cornerstone-core/images.md) objects in the cache. So a stack view and
+an MPR of the same series load each image once, and an image that a stack
+already loaded is there for the volume.
 
-This is a process that can be reverted; `Cornerstone3D` can create a volume from a set of `imageIds` if they have properties of a volume (Same FromOfReference, origin, dimension, direction and pixelSpacing).
+`Cornerstone3D` can make a volume from a set of `imageIds` if they form a regular
+grid: the same frame of reference, size, direction and pixel spacing, and an
+even distance between the slices. A series of several dimension groups needs the
+[dynamic scheme](../cornerstone-core/volumeLoader.md#decide-between-3d-and-4d).
 
 ## Usage
 
@@ -46,26 +49,31 @@ const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
 Then the volume can call its `load` method to actually load the pixel data of the images.
 
 ```js
-await ctVolume.load();
+ctVolume.load();
 ```
+
+`load` returns at once, and a viewport draws each slice as it arrives. Only code
+that reads all voxels has to wait for the end:
+
+```js
+eventTarget.addEventListener(
+  Enums.Events.IMAGE_VOLUME_LOADING_COMPLETED,
+  ({ detail }) => {
+    if (detail.volumeId !== ctVolumeId) return;
+    // False when an image failed. Another load() asks for it again.
+    if (ctVolume.loadStatus.loaded) computeHistogram(ctVolume);
+  }
+);
+```
+
+A viewport that mounts the volume calls `load` itself.
 
 ## imageLoader
 
-Since the volume loader does not need to create the [`Image`](../cornerstone-core/images.md) object for each imageId in
-the `StreamingImageVolume`, it will use the `skipCreateImage` option internally to skip the creation of the image object.
-Otherwise, the volume's image loader is the same as wadors image loader written in `cornerstone-wado-image-loader`.
-
-```js
-const imageIds = ['wadors:imageId1', 'wadors:imageId2'];
-
-const ctVolumeId = 'cornerstoneStreamingImageVolume:CT_VOLUME';
-
-const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
-  imageIds: ctImageIds,
-});
-
-await ctVolume.load();
-```
+The volume asks the image loader of each `imageId` for its images, the same
+loader that a stack uses. A request for the full image never settles for a
+lossy stage that another viewport is loading: the lossy image shows first, and
+the full one follows.
 
 ## Alternative implementations to consider
 

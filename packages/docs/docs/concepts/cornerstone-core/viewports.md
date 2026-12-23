@@ -54,6 +54,11 @@ volume. A `volumeId` names the volume in the cache and never chooses how the
 viewport draws. `viewport.getRenderPlan()` reports how each layer is drawn,
 for diagnostics only.
 
+While a stack loads the next image, the viewport keeps showing the image before.
+`getCurrentImageId()` and `getViewReference()` name the image on the screen, and
+`getCurrentImageIdIndex()` the one that was asked for. See
+[The image on the screen](../../migration-guides/6x/for-humans/2-planar-viewport.md#the-image-on-the-screen).
+
 ## 3D Viewport
 
 `VolumeViewport3D`, made with `ViewportType.VOLUME_3D`.
@@ -62,6 +67,8 @@ for diagnostics only.
 - For having different types of presets such as Bone, Soft Tissue, Lung, etc.,
   as the `preset` key of the appearance.
 - A surface is a geometry display set of a 3D viewport.
+- Its view state is a camera. A direction alone,
+  `setViewState({ viewPlaneNormal })`, turns it about the point that it looks at.
 
 :::note
 
@@ -76,12 +83,19 @@ Every viewport is created via the `RenderingEngine` API.
 - Suitable for rendering video data
 - Video can include MPEG 4 encoded vide streams. In theory, MPEG2 is also supported,
   but practically the browser doesn't support that.
+- `setFrameNumber(n)` and `seek(seconds)` return a promise that resolves when the
+  frame shows. Until then `getFrameNumber()` is the frame that was asked for, and
+  `getCurrentImageId()` the one on the screen.
+- `voiRange` in the appearance works as on an image: `lower` is black and `upper`
+  is white.
 
 ## Whole Slide Image Viewport
 
 `WSIViewport`, made with `ViewportType.WHOLE_SLIDE`.
 
 - Suitable for rendering whole slide images
+- `voiRange` and `averageWhite` in the appearance set the window and the white
+  balance.
 
 ## ECG Viewport
 

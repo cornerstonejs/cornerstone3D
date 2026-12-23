@@ -40,6 +40,21 @@ after prompting the user.
 `getRenderBackend()` returns the configured preference;
 `getEffectiveRenderBackend()` returns the resolved concrete backend.
 
+### When The GPU Has No Room
+
+`ImageVolume.setTextureBudget(bytes)` limits the memory of 3D textures. Without a
+budget nothing changes. When it is used up:
+
+- A slab of a planar viewport is cut on the CPU, with the same depth. The entry of
+  the layer in `viewport.getRenderPlan()` has the reason `textureBudget`. The
+  picture is not reduced.
+- A 3D viewport, or a color volume in a slab, has no other way to draw. It shows
+  nothing of that volume, and `getFidelityState().shownState` is `'unavailable'`. The
+  messages in `issues` are written for the user.
+
+Each layer goes back to its texture when there is room again. A viewport never
+shows another dimension group in place of the one that was asked for.
+
 ### WebGL Contexts With The CPU Backend
 
 A planar viewport that draws on the CPU needs no WebGL context. A rendering

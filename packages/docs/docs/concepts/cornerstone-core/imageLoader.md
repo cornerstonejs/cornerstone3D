@@ -17,6 +17,18 @@ an [`Image Object`](./images.md). Since loading images usually requires a call t
 4. The ImageLoader will return an `Image Load Object` containing a Promise which it will resolve with the corresponding Image Object once it has obtained the pixel data. Obtaining the pixel data may require a call to a remote server using `XMLHttpRequest`, decompression of the pixel data (e.g. from JPEG 2000), and conversion of the pixel data into the format that Cornerstone understands (e.g. RGB vs YBR color).
 5. The [Image Object](./images.md) passed back by the resolved Promise is then displayed using `renderingEngine` API.
 
+If something goes wrong, the promise rejects. This also holds when the loader
+itself throws, and when no loader is registered for the scheme of the `ImageId`.
+So one `catch` is enough:
+
+```js
+imageLoader.loadAndCacheImage(imageId).catch(showError);
+```
+
+Several viewports can ask for the same image. They share one request. If one of
+them asks for a quick, lossy version and another for the full image, the second
+promise waits for the full one.
+
 ## Register Image Loader
 
 You can use [`registerImageLoader`](/docs/api/core/namespaces/imageLoader/functions/registerImageLoader) to make an external image loader available to the
@@ -28,7 +40,7 @@ cornerstone library. This function accept a `scheme` which the image loader func
 | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Cornerstone DICOM Image Loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/dicomImageLoader)    | DICOM Part 10 images; Supports WADO-URI and WADO-RS; Supports multi-frame DICOM instances; Supports reading DICOM files from the File objects |
 | [Cornerstone Web Image Loader](https://github.com/cornerstonejs/cornerstoneWebImageLoader)                              | PNG and JPEG                                                                                                                                  |
-| [Cornerstone-nifti-image-loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/nifti-volume-loader) | NIFTI                                                                                                                                         |
+| [Cornerstone-nifti-image-loader](https://github.com/cornerstonejs/cornerstone3D/tree/main/packages/nifti-volume-loader) | NIFTI, 3D and [4D](./volumeLoader.md#decide-between-3d-and-4d)                                                                                |
 
 ### CornerstoneDICOMImageLoader
 

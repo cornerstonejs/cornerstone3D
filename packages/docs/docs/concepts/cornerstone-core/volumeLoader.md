@@ -48,6 +48,40 @@ The dynamic loader splits the images into dimension groups. A planar or
 3D viewport can select a group independently. See
 [the dimension group of a dynamic volume](../../migration-guides/6x/for-agents/2-rendering-changes.md#the-dimension-group-of-a-dynamic-volume).
 
+### Decide between 3D and 4D
+
+A 3D volume takes one image for each slice. It refuses a list with several
+dimension groups, and the error names their number. Look at the images before you
+choose the scheme:
+
+```ts
+import { utilities } from '@cornerstonejs/core';
+
+function openAny(seriesId: string, imageIds: string[]) {
+  const { imageIdGroups } = utilities.splitImageIdsBy4DTags(imageIds);
+  return openSeries(seriesId, imageIds, imageIdGroups.length > 1);
+}
+```
+
+To open a single group as a 3D volume, pass `imageIdGroups[0]`. The headers
+have to be there for this: while they are missing, a 4D series looks like a 3D
+one. `utilities.areDimensionGroupsKnown(imageIds)` tells whether the answer is
+final.
+
+NIfTI files work alike. `createNiftiImageIdsAndCacheMetadata` gives the images of
+every volume in the file, so a 4D file needs the dynamic scheme.
+
+### Know when a load has ended
+
+`load()` returns at once. `volume.loadStatus.loaded` becomes true only when every
+image is there. If images failed, the load still ends:
+`IMAGE_VOLUME_LOADING_COMPLETED` fires, `loading` is false and `loaded` stays
+false. The next `load()` asks for the failed images again.
+
+If the volume leaves the cache while the loader makes it, for example because
+the user opened another study, `createAndCacheVolume` rejects with an error
+whose `name` is `'AbortError'`.
+
 ## Register Volume Loaders
 
 Use [`registerVolumeLoader`](/docs/api/core/namespaces/volumeLoader/functions/registerVolumeLoader)

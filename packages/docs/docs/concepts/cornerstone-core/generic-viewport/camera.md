@@ -140,6 +140,9 @@ groupIndex` over the multiplex groups of the instance. With one group, the
 
 3D viewports are runtime-camera-backed. The VTK active camera remains the source
 of truth, `getViewState()` reads from VTK, and `setViewState()` applies to VTK.
+A patch with a direction (`viewPlaneNormal`) and no `position` turns the camera about
+its focal point, at the same distance. Without a `viewUp` the camera keeps its own
+as far as the new direction allows.
 
 Whole-slide image viewports have semantic `WSIViewState`, but they synchronize
 with OpenLayers before reads and after map interactions. Their projection

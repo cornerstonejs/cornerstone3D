@@ -201,5 +201,21 @@ You can disable any viewport by using its `viewportId`, after disabling,
 renderingEngine will resize its offScreen canvas.
 
 ```js
-renderingEngine.disableElement(viewportId: string)
+renderingEngine.disableElement(viewportId);
 ```
+
+`ELEMENT_DISABLED` fires, and `detail.viewport` is the viewport that closes. Use it
+instead of a lookup by ID. If your page opens a new viewport under the same IDs
+before the old one closes, the IDs already name the new one.
+
+#### Drawing
+
+`renderingEngine.render()`, `renderViewports(ids)` and `renderViewport(id)` draw in
+the next animation frame, on the GPU and on the CPU. Call one of them after you
+changed something that the viewport cannot notice, such as an annotation record.
+
+#### Closing the engine
+
+`renderingEngine.destroy()` closes its viewports and frees their GPU memory. Images
+and volumes stay in the [cache](./cahce.md). `renderingEngine.hasBeenDestroyed` tells
+whether an engine that you kept is still usable.

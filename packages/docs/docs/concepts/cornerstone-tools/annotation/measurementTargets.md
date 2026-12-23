@@ -60,6 +60,8 @@ The display set related parameters of each candidate include:
   `IDisplaySet` from `@cornerstonejs/metadata` via the `displaySetModule`
   metadata module, or the display set registered with the viewports)
 - `displaySetUID` — the uid of the display set, where known
+- `displaySetId` — the id under which the viewport shows the display set. This
+  is the id that you gave to `displaySetRegistry.add` and to `setDisplaySets`
 - `instance` — an exemplar (first) instance of the display set: naturalized
   DICOM metadata (with `Modality`, `Rows`, `SeriesInstanceUID`, ...), if
   available
@@ -173,6 +175,16 @@ toolGroup.addTool(CircleROITool.toolName, {
 });
 ```
 
+One display set, by the id that you mount it with. This works in every plane, on
+a slab and in a fusion viewport, and the registration needs no `volumeId`:
+
+```ts
+toolGroup.addTool(RectangleROITool.toolName, {
+  targetsFilter: measurementTargetFilters.allPixelData,
+  targetPredicate: measurementTargetFilters.forId('pet'),
+});
+```
+
 A specific volume by id (a substring match, so a series UID contained in the
 id also works). This replaces the deprecated `isPreferredTargetId`
 configuration:
@@ -245,7 +257,10 @@ The candidates passed to the filter are built by
 Statistics are keyed in `cachedStats` by view reference IDs. Volume candidates
 use IDs of the form
 `volumeId:<volumeId>?sliceIndex=...&viewPlaneNormal=...`; stack candidates keep
-using imageId-derived target IDs. For each volume candidate, if the annotation
+using imageId-derived target IDs, also when another viewport made a volume of
+the same series. To read the values, use
+[`getMeasurements()`](../../../migration-guides/6x/for-humans/7-measurements.md#read-annotation-measurements)
+instead of these keys. For each volume candidate, if the annotation
 already has a `cachedStats` key whose embedded volume ID exactly matches the
 candidate, that existing key is reused. The annotation's world-space geometry,
 and therefore its statistics, do not depend on the viewing orientation, so

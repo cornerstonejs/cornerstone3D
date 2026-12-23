@@ -76,6 +76,10 @@ function loadImage(imageId) {
 }
 ```
 
+Reject the promise when something goes wrong. The viewport then keeps the image
+before, and a volume counts the slice as failed and asks for it again at the
+next load.
+
 ### Step 2: Ensure Image metadata is also available
 
 Our image loader returns an `imageLoadObject` containing pixel data and related
@@ -92,8 +96,10 @@ wants to support the `custom1` scheme, then any imageId that starts with `custom
 handled by your image loader.
 
 ```js
+import { imageLoader } from '@cornerstonejs/core';
+
 // registration
-cornerstone.imageLoader.registerImageLoader('custom1', loadImage);
+imageLoader.registerImageLoader('custom1', loadImage);
 ```
 
 ## Usage
@@ -112,7 +118,8 @@ await viewport.setDisplaySets({ displaySetId: 'customStack' });
 Use Viewport API to load an image
 </summary>
 
-In previous versions of Cornerstone, you could use `loadImage` or `loadAndCacheImage` to load an image. However,
-in `Cornerstone3D`, this task can be achieved using `Viewports` APIs.
+A viewport loads its images itself, so most applications never call a loader. To
+load an image without showing it, use
+`imageLoader.loadAndCacheImage(imageId)`, which gives a promise.
 
 </details>

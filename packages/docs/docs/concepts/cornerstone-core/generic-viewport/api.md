@@ -227,6 +227,9 @@ a slice point of that volume internally.
 await viewport.setImageIdIndex(viewport.getCurrentImageIdIndex() + 1);
 ```
 
+The promise resolves when the image shows. The index changes at once, and
+`viewport.getCurrentImageId()` follows with the picture.
+
 ## Update Display Set Appearance
 
 The appearance of a display set is scoped to one mounted display set id. Call
@@ -253,6 +256,14 @@ viewport.render();
 
 This is the preferred place for VOI, opacity, colormap, invert, blend mode,
 interpolation, and visibility.
+
+- `voiRange` needs two finite numbers. Anything else is ignored with a warning,
+  and the other keys of the call apply.
+- A key given as `undefined`, and `resetDisplaySetAppearance()`, go back to the
+  look of the data.
+- On the display set of a segmentation, only `visible` and `opacity` count. They
+  hide or dim the whole mask. Its colors belong to the
+  [style of the segmentation](../../cornerstone-tools/segmentation/config.md).
 
 ## Labelmap Segmentations
 

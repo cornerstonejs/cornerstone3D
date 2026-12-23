@@ -49,6 +49,9 @@ The VoxelManager API replaces direct scalar data access with methods that provid
 - **`setDimensionGroupNumber(dimensionGroupNumber)`**: For 4D datasets, sets the active dimension group, from 1.
 - **`getAtIndexAndDimensionGroup(index, dimensionGroupNumber)`**: Retrieves the voxel value at a specified index of a dimension group, from 1.
 
+A dimension group can miss a slice that another group has. There is no voxel to
+read there, so check the value before you add it to a sum.
+
 ### Example: Migrating Data Access and Manipulation
 
 Instead of accessing `scalarData` directly, use VoxelManager for data manipulation. Here’s a migration example:
@@ -121,7 +124,9 @@ const streamingImageVolume = new StreamingImageVolume({
 
 - **Data Access Optimization**: Use `getAtIndex` and `setAtIndex` for bulk operations due to their efficiency. Use `forEach` for large-volume iteration.
 - **Memory Management**: Avoid `getCompleteScalarDataArray()` as it rebuilds large data arrays and can degrade performance.
-- **Handling RGB Data**: `getAtIndex` and `getAtIJK` return `[r, g, b]` arrays for RGB volumes.
+- **Handling RGB Data**: `getAtIndex` and `getAtIJK` return `[r, g, b]` arrays for RGB volumes. Whole arrays, such as `getCompleteScalarDataArray()`, hold three values for each voxel. This also holds for `YBR_*` and `PALETTE COLOR` images. Step by `voxelManager.numberOfComponents`.
+- **Read arrays again after a write or a load**: a value that does not fit the type of the array, such as 0.5 or -5 in a `Uint16Array`, widens the slice and the volume to a type that holds it. An array that you read before is then an old copy.
+- **Masks**: to change a segment, use [`segmentation.modifySegment`](../cornerstone-tools/segmentation/state.md#edit-voxels-from-your-application). A direct write to a mask image needs `triggerSegmentationDataModified` and has no undo step.
 
 ## More than one representation of one volume
 
