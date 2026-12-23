@@ -48,6 +48,7 @@ jest.mock('../src/store/ToolGroupManager', () => ({
   getToolGroupForViewport: jest.fn(() => undefined),
 }));
 
+import { mat4 } from 'gl-matrix';
 import {
   cache,
   getEnabledElement,
@@ -383,6 +384,39 @@ describe('LivewireContourTool edit data', () => {
     expect(tool.isDrawing).toBeFalsy();
     expect(getImageData).not.toHaveBeenCalled();
     expect(utilities.getCurrentSliceData).not.toHaveBeenCalled();
+  });
+
+  it('stops with a warning on a slice with another number of pixels than its size', () => {
+    const tool = new LivewireContourTool();
+    const viewport = makePlanar('volume', {
+      getImageData: () => ({
+        imageData: { worldToIndex: (point) => [...point] },
+      }),
+      getResolvedView: () => undefined,
+    });
+    getEnabledElement.mockReturnValue({ viewport });
+    utilities.getCurrentSliceData.mockReturnValueOnce({
+      width: 256,
+      height: 256,
+      scalarData: new Uint8Array(256 * 20),
+      sliceToIndexMatrix: mat4.create(),
+      indexToSliceMatrix: mat4.create(),
+    });
+
+    expect(tool.setupBaseEditData([128, 10, 0], viewport.element, {})).toBe(
+      false
+    );
+    expect(tool.isDrawing).toBeFalsy();
+    expect(tool.editData).toBeFalsy();
+  });
+
+  it('stops for a pane that closed', () => {
+    const tool = new LivewireContourTool();
+    getEnabledElement.mockReturnValue(undefined);
+
+    expect(
+      tool.setupBaseEditData([0, 0, 0], document.createElement('div'), {})
+    ).toBe(false);
   });
 
   it('does not add an annotation when the edit data cannot be set up', () => {

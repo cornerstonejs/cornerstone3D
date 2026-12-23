@@ -190,8 +190,10 @@ export class LivewireScissors {
       _getPointCoordinate: coord,
     } = this;
     // An out-of-bounds typed array read gives undefined. It can never
-    // reach the end marker when following the path back to the start.
+    // reach the end marker when following the path back to the start. With
+    // fewer pixels than the size says, points inside it are out of bounds too.
     if (
+      this.parents.length !== this.width * this.height ||
       !isLivewirePixel(targetPoint, this.width, this.height) ||
       !isLivewirePixel(startPoint, this.width, this.height)
     ) {
@@ -624,25 +626,27 @@ export class LivewireScissors {
    * @param pixelData - Raw pixel data
    * @param width - Width of the image
    * @param height - Height of the image
-   * @param voiRange - VOI Range
+   * @param voiRange - VOI Range, or the range of the pixels when not given
    * @returns A LivewireScissors instance
    */
   public static createInstanceFromRawPixelData(
     pixelData: Float32Array,
     width: number,
     height: number,
-    voiRange: Types.VOIRange
+    voiRange?: Types.VOIRange
   ) {
     const numPixels = pixelData.length;
     const grayscalePixelData = new Float32Array(numPixels);
-    const { lower: minPixelValue, upper: maxPixelValue } = voiRange;
-    const pixelRange = maxPixelValue - minPixelValue;
+    const { min, max } = voiRange
+      ? { min: voiRange.lower, max: voiRange.upper }
+      : utilities.getMinMax(pixelData);
+    const pixelRange = max - min;
 
     for (let i = 0, len = pixelData.length; i < len; i++) {
       // Grayscale values must be between 0 and 1
       grayscalePixelData[i] = Math.max(
         0,
-        Math.min(1, (pixelData[i] - minPixelValue) / pixelRange)
+        Math.min(1, (pixelData[i] - min) / pixelRange)
       );
     }
 

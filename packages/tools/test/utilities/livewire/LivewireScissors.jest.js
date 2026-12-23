@@ -40,6 +40,39 @@ describe('LivewireScissors:', function () {
     ]);
   });
 
+  it.each([
+    ['fewer', 256 * 20],
+    ['more', 256 * 300],
+    ['no', 0],
+  ])('ends a search over %s pixels than the size says', (_name, length) => {
+    const scissors = new LivewireScissors(new Uint8Array(length), 256, 256);
+
+    scissors.startSearch([128, 128]);
+    expect(scissors.findPathToPoint([128, 188])).toEqual([]);
+    // Inside the pixels that are there, too.
+    scissors.startSearch([10, 5]);
+    expect(scissors.findPathToPoint([10, 15])).toEqual([]);
+    expect(scissors.findMinNearby([128, 188], 1)).toEqual([128, 188]);
+  });
+
+  it('takes the range of the pixels without a window', () => {
+    const [lower, upper] = [0, 127];
+    const paths = [undefined, { lower, upper }].map((voiRange) => {
+      const scissors = LivewireScissors.createInstanceFromRawPixelData(
+        Float32Array.from(grayscaleGradient),
+        width,
+        height,
+        voiRange
+      );
+
+      scissors.startSearch([10, 40]);
+      return scissors.findPathToPoint([40, 10]);
+    });
+
+    expect(paths[0].length).toBeGreaterThan(2);
+    expect(paths[0]).toEqual(paths[1]);
+  });
+
   it('Should find central point for minNearby', () => {
     const scissors = new LivewireScissors(grayscaleGradient, width, height);
     const nearby = scissors.findMinNearby([4, 4], 3);

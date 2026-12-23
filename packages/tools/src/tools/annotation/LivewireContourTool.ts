@@ -180,6 +180,11 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     contourHoleProcessingEnabled?
   ): boolean {
     const enabledElement = getEnabledElement(element);
+
+    if (!enabledElement) {
+      return false;
+    }
+
     const viewport = enabledElement.viewport as PlanarViewport;
     // The pixels of a slice cut from a volume come from the volume.
     const isVolumeViewport = getViewportDrawing(viewport) === 'volume';
@@ -265,8 +270,16 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       return false;
     }
 
-    this.isDrawing = true;
     scalarData = csUtils.convertToGrayscale(scalarData, width, height);
+
+    if (scalarData.length !== width * height) {
+      cs3dLogger.warn(
+        `LivewireContourTool: a slice of ${width} x ${height} pixels has ${scalarData.length} values`
+      );
+      return false;
+    }
+
+    this.isDrawing = true;
     let voiRange: Types.VOIRange;
     const sourceViewport: Types.IViewport = viewport;
     if (csUtils.viewportSupportsDisplaySetAppearance(sourceViewport)) {
@@ -512,6 +525,9 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     } = this.editData;
     const { data } = annotation;
 
+    // A render applies the path of a move, and the last one may not have been
+    // drawn yet.
+    this.updateAnnotation(this.editData.currentPath);
     endDrawing(annotation);
     data.handles.activeHandleIndex = null;
 
@@ -693,8 +709,6 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       if (closePath) {
         annotation.data.isOpenUShapeContour = 'lineSegment';
       }
-      // Update the annotation because `editData` will be set to null
-      this.updateAnnotation(this.editData.confirmedPath);
       this._endCallback(evt);
     }
 
@@ -943,6 +957,8 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     if (newAnnotation) {
       this.discardAnnotation(annotation);
     } else {
+      // The edit stays, so its handle and its path have to agree.
+      this.updateAnnotation(this.editData.currentPath);
       this.doneEditMemo();
     }
     triggerAnnotationRender(viewportsToRender);
@@ -1112,6 +1128,12 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     }
 
     const enabledElement = getEnabledElement(element);
+
+    // The pane can close before the last throttled call.
+    if (!enabledElement) {
+      return;
+    }
+
     const { viewport } = enabledElement;
     const { cachedStats } = data;
     const { polyline: points } = data.contour;
