@@ -267,9 +267,7 @@ describe('dynamic labelmap volume', () => {
       };
       eventTarget.addEventListener(Events.SEGMENTATION_DATA_MODIFIED, listener);
       try {
-        expect(
-          copySegment({ from, to, dimensionGroupNumber, recordHistory: true })
-        ).toBe(2);
+        expect(copySegment({ from, to, dimensionGroupNumber })).toBe(2);
         expect(events).toEqual(dimensionGroupNumber ? [20] : [10, 20]);
         const read = () =>
           [9, 19].map((t) => pixel(dest[reference.indexOf('ref:' + t + ':0')]));
@@ -313,9 +311,7 @@ describe('dynamic labelmap volume', () => {
       manager.setAtIndex(0, 1);
       manager.setAtIndex(1, 2);
     }
-    expect(removeSegment(segmentationId, 1, { recordHistory: true })).toBe(
-      true
-    );
+    expect(removeSegment(segmentationId, 1)).toBe(true);
     expect([a, b].map((vm) => vm.getAtIndex(0))).toEqual([0, 0]);
     expect([a, b].map((vm) => vm.getAtIndex(1))).toEqual([2, 2]);
     expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);

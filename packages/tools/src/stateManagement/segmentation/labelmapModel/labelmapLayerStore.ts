@@ -10,14 +10,15 @@ import {
   isReconstruction,
   reconstructionForViewport,
 } from './labelmapReconstruction';
-import { getIrregularLabelmapFrames } from './labelmapImageIdMapping';
+import { getIrregularLabelmapFrames, sameList } from './labelmapImageIdMapping';
 import {
   createDynamicLabelmapVolume,
   isDynamicLabelmapVolume,
   renumberDynamicLabelmapVolume,
   setDynamicLabelmapVolumeId,
 } from './dynamicLabelmapVolume';
-import { retireMaskVolumes } from './maskImageLifetime';
+import { splitLabelmapFrames } from './labelmapFrames';
+import { keepRemovedLayer, retireMaskVolumes } from './maskImageLifetime';
 import {
   hasSeveralImagesPerSource,
   mergedImageIds,
@@ -71,8 +72,9 @@ function removeLabelmap(segmentation: Segmentation, labelmapId: string): void {
   }
 
   const layer = labelmapState.labelmaps[labelmapId];
-  // The layer is no part of the mask any more. A redo registers it again, and
-  // is refused when the cache needed the space of its images meanwhile.
+  // The layer is no part of the mask any more. Its images stay in the cache
+  // while a step in history can register it again.
+  if (layer) keepRemovedLayer(segmentation.segmentationId, layer);
   cache.releaseImages(layer?.imageIds ?? []);
 
   delete labelmapState.labelmaps[labelmapId];
@@ -92,27 +94,59 @@ function newGeometryId() {
   return 'labelmap-geometry:' + utilities.uuidv4();
 }
 
-/** The layer with one image for each slice, that a volume of the library shows. */
-const framesOf = new WeakMap<Types.IImageVolume, LabelmapLayer>();
+type Made = {
+  /** The images that the volume shows. */
+  imageIds: readonly string[];
+  /** The layer that lists them, when the mask has several for a slice. */
+  merged?: LabelmapLayer;
+  /** The volume took over as the storage of the layer. */
+  onReplaced?: () => void;
+};
+const madeOf = new WeakMap<Types.IImageVolume, Made>();
+
+/** The library made this volume over these images. It is only a view. */
+export function volumeOverImages(
+  volume: Types.IImageVolume,
+  imageIds: readonly string[],
+  made?: Omit<Made, 'imageIds'>
+) {
+  madeOf.set(volume, { ...made, imageIds: [...imageIds] });
+}
 
 /**
- * The cached volume of a layer. A layer with several mask images for a source
- * image can get, lose or replace one of them. The volume of its former images
- * then goes as soon as no viewport draws it, and the layer gets a new one.
+ * The cached volume of a layer. An application can add, remove or replace an
+ * image of the layer. The volume over the former images then goes as soon as
+ * no viewport draws it, and the layer gets a new one.
  */
-function cachedLabelmapVolume(
+export function cachedLabelmapVolume(
   layer: LabelmapLayer
 ): Types.IImageVolume | undefined {
   const { volumeId, geometryVolumeId } = layer;
   const id = volumeId ?? geometryVolumeId;
   const volume = id && cache.getVolume(id);
-  if (!volume || volumeId) return volume;
+  const made = volume && madeOf.get(volume);
+  if (!made) return volume;
+  // The volume of a 4D mask takes new images and phases in place.
+  if (
+    !made.merged &&
+    isDynamicLabelmapVolume(volume) &&
+    splitLabelmapFrames(layer)
+  ) {
+    renumberDynamicLabelmapVolume(volume, layer);
+    return volume;
+  }
   const frames = oneImagePerSource(layer);
-  const shown = framesOf.get(volume) ?? layer;
-  if (!frames || shown === frames) return volume;
-  delete layer.geometryVolumeId;
+  if (!frames || sameList(made.imageIds, frames.imageIds)) return volume;
+  if (volumeId) {
+    delete layer.volumeId;
+    layer.storageKind = 'stack';
+    made.onReplaced?.();
+  } else delete layer.geometryVolumeId;
   // The mask images belong to the application, also those that left the layer.
-  retireMaskVolumes([id], shown.imageIds.filter(mergedSources));
+  retireMaskVolumes(
+    [id],
+    made.imageIds.filter((imageId) => mergedSources(imageId))
+  );
 }
 
 function getOrCreateLabelmapVolume(
@@ -125,7 +159,7 @@ function getOrCreateLabelmapVolume(
     return tagLabelmapVolume(
       isReconstruction(cachedVolume)
         ? reconstructionForViewport(
-            framesOf.get(cachedVolume) ?? layer,
+            madeOf.get(cachedVolume)?.merged ?? layer,
             viewport,
             cachedVolume
           )
@@ -147,7 +181,10 @@ function getOrCreateLabelmapVolume(
   }
 
   const volume = createLabelmapVolume(volumeId, frames, viewport);
-  if (volume && frames !== layer) framesOf.set(volume, frames);
+  if (volume && !layer.volumeId)
+    volumeOverImages(volume, frames.imageIds, {
+      merged: frames === layer ? undefined : frames,
+    });
   return tagLabelmapVolume(volume);
 }
 
@@ -194,7 +231,10 @@ function getOrCreateDynamicLabelmapVolume(
   if (cachedVolume) {
     // shortcut: a merged voxel shows one label. The callers read or edit each
     // of several images, so only a viewport gets the merged volume.
-    if (isDynamicLabelmapVolume(cachedVolume) && !framesOf.has(cachedVolume)) {
+    if (
+      isDynamicLabelmapVolume(cachedVolume) &&
+      !madeOf.get(cachedVolume)?.merged
+    ) {
       volume = cachedVolume;
       renumberDynamicLabelmapVolume(volume, layer);
     }
@@ -205,7 +245,10 @@ function getOrCreateDynamicLabelmapVolume(
   ) {
     const volumeId = layer.geometryVolumeId ?? newGeometryId();
     volume = createDynamicLabelmapVolume(volumeId, layer);
-    if (volume) layer.geometryVolumeId = volumeId;
+    if (volume) {
+      layer.geometryVolumeId = volumeId;
+      volumeOverImages(volume, layer.imageIds);
+    }
   }
 
   if (!volume) {

@@ -18,9 +18,11 @@ import { EditRules, Role } from '../utilities/segmentation/editRules';
 import {
   GridMismatch,
   LabelmapFrame,
+} from '../utilities/segmentation/labelmapFrame';
+import {
   storedSlice,
   type SliceStore,
-} from '../utilities/segmentation/labelmapFrame';
+} from '../stateManagement/segmentation/labelmapModel/layerSlices';
 import { sparseMarks } from '../utilities/segmentation/editRegions';
 import { StrokeMarks } from '../utilities/segmentation/strokeMarks';
 import {
@@ -59,8 +61,10 @@ import {
   displayChanged,
   editEntry,
   isCurrent,
+  keepDestinations,
   onAttach,
   onDetach,
+  onWithdraw,
   pendingSegment,
 } from '../stateManagement/records';
 import type { Entry } from '../stateManagement/records';
@@ -82,6 +86,8 @@ type Viewport = Types.IViewport;
 type Changes = StrokeMarks | MaskDelta;
 type DraftOptions = {
   target: SegmentTarget;
+  /** The segment, when the caller has found it before. */
+  entry?: Entry;
   /** Missing for a prediction that an application adds without a pane. */
   viewport?: Viewport;
   pixels: Pixels;
@@ -111,6 +117,9 @@ export function drawStrokesWith(callback: typeof repaint) {
 
 /** The strokes on display. History alone holds the closed ones. */
 const drafts = new Set<LabelmapDraft>();
+keepDestinations((entry) =>
+  [...drafts].some((draft) => draft.entry === entry && !draft.options.hover)
+);
 const writing = new WeakMap<Pixels, LabelmapDraft>();
 
 /**
@@ -166,7 +175,7 @@ export function capturePreviewSession(owner: Entry, group?: number) {
 export class LabelmapDraft {
   readonly entry: Entry;
   readonly view: Pixels;
-  readonly options: Omit<DraftOptions, 'displaced'>;
+  readonly options: Omit<DraftOptions, 'displaced' | 'entry'>;
   readonly memo: ReturnType<typeof createDraftMemo>;
   readonly group?: number;
   readonly reference: Types.ViewReference;
@@ -210,7 +219,7 @@ export class LabelmapDraft {
     options: DraftOptions,
     changes: Changes | ReadonlyMap<number, number> = new Map()
   ) {
-    const { displaced, ...rest } = options;
+    const { displaced, entry, ...rest } = options;
     // An accepted edit may outlive every pane that showed it.
     const origin = options.viewport && new WeakRef(options.viewport);
     this.options = {
@@ -220,7 +229,7 @@ export class LabelmapDraft {
       },
     };
     const { target, pixels, viewport, imageId, volumeId } = options;
-    this.entry = editEntry(target);
+    this.entry = entry ?? editEntry(target);
     if (!this.entry) throw new Error('Cannot preview an unknown segment');
     this.changes =
       changes instanceof MaskDelta || changes instanceof StrokeMarks
@@ -922,6 +931,7 @@ export class LabelmapDraft {
     const result = new LabelmapDraft(
       {
         target: options.target,
+        entry,
         viewport: options.viewport,
         color: options.color,
         pixels: this.pixels,
@@ -1059,12 +1069,14 @@ onDetach((entry, remember) => {
   }
   if (pending.length) removed.set(entry, pending);
 });
-onAttach((entry) => {
+function bringBack(entry: Entry) {
   const pending = removed.get(entry);
   if (!pending) return;
   removed.delete(entry);
   for (const draft of pending) draft.open();
-});
+}
+onAttach(bringBack);
+onWithdraw(bringBack);
 
 /** The writer of a strategy. It writes into the stroke, and never into a stored
  * buffer. Like a history writer it knows only the voxels that it changed, gives

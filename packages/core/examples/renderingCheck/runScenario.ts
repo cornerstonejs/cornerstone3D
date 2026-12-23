@@ -1643,13 +1643,10 @@ async function fillEllipsoid(): Promise<void> {
 
   const mask = segmentation.get(SEGMENTATION_ID);
 
-  await segmentation.modifySegments(
-    [
-      { target: mask.segment(1), operation: 'set', input: shell(0, 0.25) },
-      { target: mask.segment(2), operation: 'set', input: shell(0.25, 0.5) },
-    ],
-    { recordHistory: false }
-  );
+  await segmentation.modifySegments([
+    { target: mask.segment(1), operation: 'set', input: shell(0, 0.25) },
+    { target: mask.segment(2), operation: 'set', input: shell(0.25, 0.5) },
+  ]);
 }
 
 /** The usual total tumour volume threshold: every voxel of SUV 2.5 or more. */
@@ -1666,8 +1663,7 @@ async function fillPetThreshold(series: SeriesKey): Promise<void> {
       }
 
       return mask;
-    },
-    { recordHistory: false }
+    }
   );
 }
 

@@ -5,6 +5,7 @@ import { ensureLabelmapState, syncLegacyLabelmapData } from '../labelmapModel';
 import { triggerSegmentationModified } from '../triggerSegmentationEvents';
 import { guard, segmentationEntry } from '../../records';
 import { getDynamicLabelmapImageIds } from '../labelmapModel/dynamicLabelmapVolume';
+import { retireMaskVolumes } from '../labelmapModel/maskImageLifetime';
 
 /** The labelmap images of a volume; every dimension group of a 4D labelmap. */
 function getStackImageIds(segmentationVolume: Types.IImageVolume): string[] {
@@ -36,8 +37,8 @@ export async function computeStackLabelmapFromVolume({
  * volume, also gets the list of the images of the volume, those of every
  * dimension group for a 4D labelmap, and `SEGMENTATION_MODIFIED` fires. With
  * `options.removeOriginal` the layer also drops the volume, is stored as
- * images from then on, and the volume leaves the cache. Other layers stay as
- * they are.
+ * images from then on, and the volume leaves the cache as soon as no viewport
+ * draws it. Other layers stay as they are.
  *
  * An application does not need it when a viewport changes plane or render
  * backend: a viewport draws and edits a labelmap given as images or as a
@@ -71,7 +72,8 @@ export async function convertVolumeToStackLabelmap({
     const { volumeId } = layer;
     delete layer.volumeId;
     layer.storageKind = 'stack';
-    cache.removeVolumeLoadObject(volumeId);
+    // A viewport can draw the volume until its next frame.
+    retireMaskVolumes([volumeId], []);
   }
   syncLegacyLabelmapData(segmentation);
   entry.revision++;

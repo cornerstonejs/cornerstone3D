@@ -105,7 +105,6 @@ export function copy(from: SegmentInfo, options: OperatorOptions) {
     color,
     label,
     viewport,
-    recordHistory: true,
   });
 }
 

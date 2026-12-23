@@ -307,23 +307,26 @@ describe('the volume and the images of a merged layer', () => {
     imagePixels('B', 1).setAtIndex(1, 2);
     imagePixels('A', 0).setAtIndex(0, 2);
     const before = drawn();
-    moveSegmentToPrivateLabelmap(segmentationId, 2, { recordHistory: true });
+    // The move has no step of its own. It belongs to the latest one.
+    expect(segmentation.helpers.clearSegmentValue(segmentationId, 1)).toBe(
+      true
+    );
+    moveSegmentToPrivateLabelmap(segmentationId, 2);
     const isolated = layers().find(
       ({ labelmapId }) => !'AC'.includes(labelmapId)
     );
     const after = () => [drawn(layer), drawn(isolated)];
-    expect(after()).toEqual([{ 1: [16] }, { 1: [0, 17] }]);
-    const [own] = mergedImageIds(isolated);
-    expect(cache.getImage(own)).toBeDefined();
+    expect(after()).toEqual([{}, { 1: [0, 17] }]);
+    // The new layer has one image for each slice, so every edit has one place.
+    expect(isolated.imageIds).toHaveLength(SLICES);
+    expect(mergedImageIds(isolated)).toEqual([]);
     for (let n = 0; n < 2; n++) {
       expect(history.undo()).toBe(true);
       expect(layers()).not.toContain(isolated);
       expect(drawn(layer)).toEqual(before);
-      // The images of the removed layer do not stay behind.
-      expect(cache.getImage(own)).toBeUndefined();
       expect(cache.getVolume(isolated.geometryVolumeId)).toBeUndefined();
       expect(history.redo()).toBe(true);
-      expect(after()).toEqual([{ 1: [16] }, { 1: [0, 17] }]);
+      expect(after()).toEqual([{}, { 1: [0, 17] }]);
     }
   });
 
@@ -332,7 +335,7 @@ describe('the volume and the images of a merged layer', () => {
     imagePixels('A', 1).setAtIndex(0, 1);
     imagePixels('B', 1).setAtIndex(1, 2);
     const before = drawn();
-    removeSegment(segmentationId, 2, { recordHistory: true });
+    removeSegment(segmentationId, 2);
     expect(drawn()).toEqual({ 1: [16] });
     expect(history.undo()).toBe(true);
     expect(drawn()).toEqual(before);

@@ -7,6 +7,7 @@ import type {
 import { onDetach, segmentationEntries } from '../../records';
 import { getDynamicLabelmapImageIds } from './dynamicLabelmapVolume';
 import { mergedImageIds } from './mergedLabelmap';
+import { isPrivateLabelmap } from './normalizeLabelmapSegmentationData';
 
 /**
  * No loader can bring the voxels of a mask back, so its images stay in the
@@ -24,20 +25,24 @@ function labelmapsOf(segmentation: Segmentation): {
   return { data, layers: Object.values(data?.labelmaps ?? {}) };
 }
 
-/** The images of every layer, and of every phase of a 4D labelmap. */
+/** The images of a layer, in every phase of a 4D labelmap. */
+function layerImageIds(
+  layer: LabelmapLayer | LabelmapSegmentationData | undefined
+): string[] {
+  const volume = layer?.volumeId && cache.getVolume(layer.volumeId);
+
+  return [
+    ...(layer?.imageIds ?? []),
+    ...(volume
+      ? (getDynamicLabelmapImageIds(volume) ?? volume.imageIds ?? [])
+      : []),
+  ];
+}
+
 function maskImageIds(segmentation: Segmentation): string[] {
   const { data, layers } = labelmapsOf(segmentation);
 
-  return [data, ...layers].flatMap((layer) => {
-    const volume = layer?.volumeId && cache.getVolume(layer.volumeId);
-
-    return [
-      ...(layer?.imageIds ?? []),
-      ...(volume
-        ? (getDynamicLabelmapImageIds(volume) ?? volume.imageIds ?? [])
-        : []),
-    ];
-  });
+  return [data, ...layers].flatMap(layerImageIds);
 }
 
 /**
@@ -46,20 +51,68 @@ function maskImageIds(segmentation: Segmentation): string[] {
  * id is the id of the layer. The volume that an application gave is its own.
  */
 function ownVolumeIds(segmentation: Segmentation): string[] {
-  return labelmapsOf(segmentation).layers.flatMap(
-    ({ labelmapId, geometryVolumeId, volumeId }) => [
-      ...(geometryVolumeId ? [geometryVolumeId] : []),
-      ...(volumeId && volumeId === labelmapId ? [volumeId] : []),
-    ]
-  );
+  return labelmapsOf(segmentation).layers.flatMap(layerVolumeIds);
 }
+
+function layerVolumeIds({
+  labelmapId,
+  geometryVolumeId,
+  volumeId,
+}: LabelmapLayer): string[] {
+  return [
+    ...(geometryVolumeId ? [geometryVolumeId] : []),
+    ...(volumeId && volumeId === labelmapId ? [volumeId] : []),
+  ];
+}
+
+// The layers that edits took out of a segmentation. Only the steps in history
+// hold them, to bring them back.
+const removedLayers = new Map<string, Set<WeakRef<LabelmapLayer>>>();
+
+/** Keeps the images of a layer in the cache as long as Undo or Redo can
+ * register the layer again. */
+export function keepRemovedLayer(segmentationId: string, layer: LabelmapLayer) {
+  const layers = removedLayers.get(segmentationId) ?? new Set();
+  removedLayers.set(segmentationId, layers);
+  for (const ref of layers) {
+    const known = ref.deref();
+    if (!known || known === layer) layers.delete(ref);
+  }
+  layers.add(new WeakRef(layer));
+}
+
+const layersOf = (segmentationId: string) =>
+  [...(removedLayers.get(segmentationId) ?? [])].flatMap(
+    (ref) => ref.deref() ?? []
+  );
 
 const masks = () =>
   Array.from(segmentationEntries(), (entry) => entry.data() as Segmentation);
 
 /** Keeps the images of every segmentation in the cache. Returns the undo. */
 export function retainMaskImages(): () => void {
-  return cache.addImageRetainer(() => masks().flatMap(maskImageIds));
+  return cache.addImageRetainer(() => [
+    ...masks().flatMap(maskImageIds),
+    ...[...removedLayers.keys()].flatMap(layersOf).flatMap(layerImageIds),
+  ]);
+}
+
+/**
+ * An application replaced the labelmap of a segmentation. The volumes and the
+ * layers that the library made for the former one have no other owner. The
+ * images of the application stay.
+ */
+export function releaseReplacedLabelmap(before: Segmentation): void {
+  const { segmentationId } = before;
+  const { layers } = labelmapsOf(before);
+  const now = new Set(masks().flatMap(maskImageIds));
+  const own = layers.filter(({ labelmapId }) =>
+    isPrivateLabelmap(segmentationId, labelmapId)
+  );
+  cache.releaseImages(
+    own.flatMap(layerImageIds).filter((imageId) => !now.has(imageId))
+  );
+  retireMaskVolumes(ownVolumeIds(before), layers.flatMap(mergedImageIds));
 }
 
 // The volumes of removed segmentations that a viewport may still draw, and the
@@ -92,7 +145,13 @@ export function removeRetiredMaskVolumes(): void {
     return;
   }
 
-  const inUse = new Set(masks().flatMap(ownVolumeIds));
+  // A mask can take a volume again that it had left before.
+  const inUse = new Set(
+    masks().flatMap((mask) => [
+      ...ownVolumeIds(mask),
+      ...labelmapsOf(mask).layers.flatMap(({ volumeId }) => volumeId ?? []),
+    ])
+  );
 
   for (const volumeId of retiredVolumeIds) {
     if (
@@ -139,10 +198,12 @@ onDetach(({ target, value }, remember) => {
   }
 
   const segmentation = value as Segmentation;
+  const removed = layersOf(target.segmentationId);
+  removedLayers.delete(target.segmentationId);
 
   cache.releaseImages(maskImageIds(segmentation));
   retireMaskVolumes(
-    ownVolumeIds(segmentation),
+    [...ownVolumeIds(segmentation), ...removed.flatMap(layerVolumeIds)],
     labelmapsOf(segmentation).layers.flatMap(mergedImageIds)
   );
 });

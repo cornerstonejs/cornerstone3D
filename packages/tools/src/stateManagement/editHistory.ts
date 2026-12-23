@@ -33,14 +33,21 @@ export type EditPart = {
   announce?(undo: boolean, first?: boolean): void;
 };
 
+/** An item that an edit creates or deletes. `stays` tells that Undo of a
+ * creation left it, because something else uses it by now. */
+export type EditItem = {
+  entry: Entry;
+  added: boolean;
+  stays?: () => boolean;
+};
+
 export type EditStep = {
   parts: readonly EditPart[];
   /** Existing items whose data the edit changes. A read-only one holds the
    * step, and a removed one ends it. */
   affected: readonly Entry[];
-  /** The item that the edit creates or deletes. `stays` tells that Undo of a
-   * creation left it, because something else uses it by now. */
-  item?: { entry: Entry; added: boolean; stays?: () => boolean };
+  /** What the edit creates or deletes. */
+  items?: readonly EditItem[];
   /** Items that the parts bring, take or check themselves. Unloading one ends
    * the step. Read once, after the edit ran. */
   owned?: () => Iterable<Entry>;
@@ -77,7 +84,7 @@ function announce({ parts }: EditStep, undo: boolean, first?: boolean) {
 
 /** The item has to be there to leave, and its place has to be free to return. */
 function itemStatus(
-  { entry, added, stays }: EditStep['item'],
+  { entry, added, stays }: EditItem,
   undo: boolean,
   presence?: Presence
 ): ReplayStatus {
@@ -99,16 +106,17 @@ export function memoOf(
   step: EditStep,
   memo: Partial<Types.Memo> = {}
 ): Types.Memo {
-  const { item, parts, id, operationType } = step;
-  const affected = step.affected.filter((entry) => entry !== item?.entry);
-  const owned = [...(step.owned?.() ?? [])];
+  const { items = [], parts, id, operationType } = step;
+  const own = items.map((item) => item.entry);
+  const affected = step.affected.filter((entry) => !own.includes(entry));
+  const all = [...own, ...affected, ...(step.owned?.() ?? [])];
   return dependOn<Types.Memo>(
     Object.assign(memo, {
       id,
       operationType,
       canRestore(undo: boolean, presence?: Presence) {
         const access = combineStatus([
-          ...(item ? [itemStatus(item, undo, presence)] : []),
+          ...items.map((item) => itemStatus(item, undo, presence)),
           replayStatus(affected, presence),
         ]);
         if (access === 'retired') return access;
@@ -119,17 +127,16 @@ export function memoOf(
         return status === true ? access : status;
       },
       onBlocked() {
-        const items = [...(item ? [item.entry] : []), ...affected, ...owned];
-        const held = items.find((entry) => protectedBy(entry, 'readOnly'));
+        const held = all.find((entry) => protectedBy(entry, 'readOnly'));
         rejectChange(
           held ? 'readOnly' : 'changedWhileRunning',
-          (held ?? items[0])?.target
+          (held ?? all[0])?.target
         );
       },
       restoreMemo: (undo = true) => run(step, undo),
       onRestored: (undo: boolean) => announce(step, undo),
     }),
-    [...(item ? [item.entry] : []), ...affected, ...owned]
+    all
   );
 }
 

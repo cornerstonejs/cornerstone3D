@@ -86,6 +86,28 @@ function getLabelToSegmentIndex(
   };
 }
 
+/** The labels of numbers that have no segment yet. Strokes can wait on two of
+ * them, so they cannot share one. */
+const promised = new WeakMap<LabelmapLayer, Map<number, number>>();
+
+function promisedLabel(layer: LabelmapLayer, segmentIndex: number) {
+  const stored = layer.labelToSegmentIndex ?? {};
+  let labels = promised.get(layer);
+  if (!labels) promised.set(layer, (labels = new Map()));
+  const known = labels.get(segmentIndex);
+  if (known && !stored[known]) return known;
+  labels.delete(segmentIndex);
+  let label: number;
+  try {
+    label = availableLabel(layer, segmentIndex, new Set(labels.values()));
+  } catch {
+    // The others may never get a segment.
+    label = availableLabel(layer, segmentIndex);
+  }
+  labels.set(segmentIndex, label);
+  return label;
+}
+
 /** Choose a free label without changing the primary layer. A sparse import
  * can already be using label 1 for segment 27. */
 function bindingForEdit(
@@ -97,7 +119,7 @@ function bindingForEdit(
   const binding = map.segmentBindings[segmentIndex];
   if (binding) return binding;
   const labelmapId = map.primaryLabelmapId;
-  const labelValue = availableLabel(map.labelmaps[labelmapId], segmentIndex);
+  const labelValue = promisedLabel(map.labelmaps[labelmapId], segmentIndex);
   return { labelmapId, labelValue };
 }
 

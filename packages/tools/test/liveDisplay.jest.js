@@ -625,9 +625,7 @@ describe.each(['eye', 'exclusion'])(
       expect(left.inspect(liver).visible).toBe(false);
       ctLayout = JSON.parse(JSON.stringify(left.snapshot()));
       history.clear();
-      expect(
-        segmentation.removeSegment('organs', 1, { recordHistory: true })
-      ).toBe(true);
+      expect(segmentation.removeSegment('organs', 1)).toBe(true);
     });
 
     it('follows the PET presentation restored after a source switch', () => {
@@ -685,7 +683,13 @@ describe.each(['eye', 'exclusion'])(
       expect(left.snapshot().scope.exclude).toBeUndefined();
       // The saved layout names the deleted lifetime, so it is refused.
       expect(left.restore(saved)).toBe(false);
-      expect(history.undo()).toBe(false);
+      // Undo frees the index again, and the first segment has its choice back.
+      expect(history.undo()).toBe(true);
+      expect(left.inspect(liver)).toBeUndefined();
+      expect(history.undo()).toBe(true);
+      expect(left.inspect(liver).visible).toBe(false);
+      expect(left.inspect(liver).eligible).toBe(form === 'eye');
+      expect(right.inspect(liver).visible).toBe(true);
     });
 
     it('carries the local choice to another viewport that restores the layout', () => {

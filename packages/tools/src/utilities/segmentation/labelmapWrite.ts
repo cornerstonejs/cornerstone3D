@@ -229,10 +229,12 @@ export function openLabelmapEdit(
       plan.records.flatMap((record, n) => {
         if (!record?.changes.size) return [];
         const { changes, displaced, stores } = record;
+        const segment = edits[n].target ?? entry;
         return {
           changes,
           options: {
-            target: (edits[n].target ?? entry).target,
+            target: segment.target,
+            entry: segment,
             pixels: stores[0].pixels,
             viewport,
             policy,
@@ -261,13 +263,10 @@ export function openLabelmapEdit(
           : planLabelmapWrite(groups(edits), preview);
       const done = preview
         ? show(plan, edits)
-        : storePlan(
-            plan,
-            targets,
-            [[frame, direct]],
+        : storePlan(plan, targets, [[frame, direct]], {
             dimensionGroupNumber,
-            along
-          );
+            along,
+          });
       // Protected neighbors can leave a part of a result out, or all of it.
       if (!done && locked && plan.empty) return refuse('locked');
       // A user's corrections are never replaced by a newer prediction.

@@ -16,7 +16,7 @@ import {
   validateMask,
 } from '../segmentationStore';
 import type { Types } from '@cornerstonejs/core';
-import { utilities as csUtils, volumeLoader } from '@cornerstonejs/core';
+import { cache, utilities as csUtils, volumeLoader } from '@cornerstonejs/core';
 
 import type {
   RepresentationsData,
@@ -38,6 +38,8 @@ import {
   syncLegacyLabelmapData,
 } from './labelmapModel';
 import { awaitsPhases } from './labelmapModel/labelmapFrames';
+import { volumeOverImages } from './labelmapModel/labelmapLayerStore';
+import { releaseReplacedLabelmap } from './labelmapModel/maskImageLifetime';
 const initialDefaultState: SegmentationState = {
   segmentations: [],
 };
@@ -182,6 +184,7 @@ export default class SegmentationStateManager {
           invalidateGeneratedSurfaces(entry);
         syncSegments(entry);
         entry.revision++;
+        if (replaced.has(id)) releaseReplacedLabelmap(prior);
       }
       if (replaced.has(id))
         this.labelmapImageReferenceResolver.removeSegmentation(id);
@@ -399,6 +402,12 @@ async function internalConvertStackToVolumeLabelmap({
     return false;
   layer.volumeId = volumeId;
   layer.storageKind = 'volume';
+  // An application can still give the mask other images. They win.
+  const volume = cache.getVolume(volumeId);
+  if (volume)
+    volumeOverImages(volume, imageIds, {
+      onReplaced: () => syncLegacyLabelmapData(entry.data() as Segmentation),
+    });
   syncLegacyLabelmapData(live);
   entry.revision++;
   return true;

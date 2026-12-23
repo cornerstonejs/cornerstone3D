@@ -209,9 +209,7 @@ addButtonToToolbar({
     history.startGroupRecording();
     try {
       for (const index of [1, 2, 3])
-        segmentation.helpers.clearSegmentValue(segmentationId, index, {
-          recordHistory: true,
-        });
+        segmentation.helpers.clearSegmentValue(segmentationId, index);
     } finally {
       history.endGroupRecording();
     }

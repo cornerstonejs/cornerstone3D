@@ -781,9 +781,7 @@ test('deleting a segment forgets its half drawing, even if the delete is undone'
     segmentation.state.getSegmentation(segmentationId).representationData
       .Contour.annotationUIDsMap;
   const indexed = index().has(1);
-  expect(
-    segmentation.removeSegment(segmentationId, 1, { recordHistory: true })
-  ).toBe(true);
+  expect(segmentation.removeSegment(segmentationId, 1)).toBe(true);
   expect(records()).toHaveLength(0);
   expect(history.undo()).toBe(true);
   expect(records()).toHaveLength(0);

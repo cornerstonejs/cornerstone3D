@@ -47,7 +47,6 @@ afterEach(() => {
 });
 
 const preview = () => segmentation.getPreview(scene.viewport);
-const recorded = { recordHistory: true };
 const copyOf = (index) =>
   segmentation.copySegment({
     from: { segmentationId: scene.key, segmentIndex: index },
@@ -680,7 +679,7 @@ describe('a stroke in progress', () => {
     const before = scene.voxels();
     const drag = scene.press('paint', line[0]);
     drag.move(line[1]);
-    segmentation.removeSegment(scene.key, 1, recorded);
+    segmentation.removeSegment(scene.key, 1);
     drag.release();
     expect(history.undo()).toBe(true);
     expect(scene.voxels()).toEqual(before);
@@ -794,7 +793,7 @@ describe('the first stroke of a number without a segment', () => {
     scene.stroke('paint', line);
     history.clear();
     const before = scene.state();
-    expect(segmentation.removeSegment(scene.key, 3, recorded)).toBe(true);
+    expect(segmentation.removeSegment(scene.key, 3)).toBe(true);
     scene.select(3);
     scene.stroke('paint', [[4, 3]]);
     const painted = scene.state();
@@ -857,8 +856,8 @@ describe('the first stroke of a number without a segment', () => {
       if (!selected) scene.select(1);
       expect(history.undo()).toBe(true);
       expect(preview()).toBeDefined();
-      // Without the selection the proposal needs the row.
-      expect(rows().includes(NEW)).toBe(!selected);
+      // The proposal keeps the number, so it needs no row.
+      expect(rows()).toEqual([1, 2, 3]);
       expect(scene.state().pending).toEqual(pending);
       expect(scene.voxels()).toEqual({});
       expect(history.redo()).toBe(true);

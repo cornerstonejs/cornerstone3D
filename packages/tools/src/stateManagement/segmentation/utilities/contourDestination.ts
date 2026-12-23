@@ -10,7 +10,7 @@ import {
   segmentationEntry,
 } from '../../records';
 import { syncSegments } from '../../segmentationStore';
-import { insertSegment, takeSegment } from '../addSegment';
+import { insertSegment, takeSegment } from '../segmentRow';
 import { editable } from './contourEdits';
 
 /** Call after computing and checking the entire operation. The row and its

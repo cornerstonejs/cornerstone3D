@@ -1133,7 +1133,7 @@ test('a tool switch and a phase change preserve the pending mask until explicit 
   expect(history.canUndo).toBe(false);
 });
 
-test('moves all phases when a stroke overlaps, and never drops a later edit on the other phase', async () => {
+test('moves all phases when a stroke overlaps, and keeps a later write on the other phase', async () => {
   const { left, right } = await pair();
   const { segmentationId } = target;
   const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
@@ -1209,10 +1209,16 @@ test('moves all phases when a stroke overlaps, and never drops a later edit on t
         .getPixelData()
         .every((value, index) => value === painted[index])
     ).toBe(true);
+    // The application adds a voxel to the segment. Undo takes back only the
+    // stroke, and the voxel goes along to the shared layer.
     moved.setAtIndex(56, 1);
-    expect(history.undo()).toBe(false);
+    expect(history.undo()).toBe(true);
+    expect(storage()).toBe(primary);
+    expect([54, 55, 56].map((i) => second.getAtIndex(i))).toEqual([0, 2, 2]);
+    expect(first.getAtIndex(54)).toBe(2);
+    expect(history.redo()).toBe(true);
     expect(storage()).toBe(layerId);
-    expect(moved.getAtIndex(56)).toBe(1);
+    expect([54, 55, 56].map((i) => moved.getAtIndex(i))).toEqual([0, 1, 1]);
   } finally {
     setConfig(previous);
   }

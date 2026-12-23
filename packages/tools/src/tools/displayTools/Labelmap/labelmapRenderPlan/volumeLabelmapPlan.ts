@@ -137,7 +137,7 @@ function showsLayerVolume(
         referencedId: labelmapId,
       })
   );
-  if (!mounted?.volumeId || !layer || layer.volumeId) return true;
+  if (!mounted?.volumeId || !layer) return true;
   const volume = getOrCreateLabelmapVolume(layer, viewport);
   return !volume || volume.volumeId === mounted.volumeId;
 }

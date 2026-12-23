@@ -278,6 +278,9 @@ type Dormant = {
   exclusion?: { index: number; target: FindingTarget };
 };
 let dormant = new WeakMap<Settings, Map<string, Dormant>>();
+// The same for an item whose ID another one uses at the moment. Undo removes
+// that one first.
+let covered = new WeakMap<Settings, WeakMap<Entry, Dormant>>();
 // The last deleted lifetime of each ID, so a restore can name it again.
 let deletedEntries = new Map<string, WeakRef<Entry>>();
 const forgotten = new FinalizationRegistry<string>((key) => {
@@ -302,10 +305,17 @@ onAttach((entry) => {
   forgotten.unregister(entry);
   eachStore((store) => {
     const records = dormant.get(store);
-    const record = records?.get(key);
+    const latest = records?.get(key);
+    records?.delete(key);
+    const owner = latest?.entry.deref();
+    let waiting = covered.get(store);
+    if (owner && owner !== entry) {
+      if (!waiting) covered.set(store, (waiting = new WeakMap()));
+      waiting.set(owner, latest);
+    }
+    const record = owner === entry ? latest : waiting?.get(entry);
     if (!record) return;
-    records.delete(key);
-    if (record.entry.deref() !== entry) return;
+    waiting?.delete(entry);
     if (record.override) store.overrides.set(key, record.override);
     const { exclusion } = record;
     const targets = [...(store.scope?.exclude ?? [])];
@@ -370,6 +380,7 @@ export function resetSettings() {
   shared = fresh();
   locals = new WeakMap();
   dormant = new WeakMap();
+  covered = new WeakMap();
   deletedEntries = new Map();
   clearScopeKeys();
   initialScope = defaultScope;
@@ -1299,6 +1310,8 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
     access: eligibility || fieldsChanged.includes('editing'),
     apply(eyes: Set<Entry>) {
       if (!current) settings(viewport, store);
+      if (commands.some(({ action }) => action === 'restore'))
+        covered.delete(store);
       if (staged?.size) dormant.set(store, staged);
       else if (staged) dormant.delete(store);
       for (const key of fieldsChanged) {

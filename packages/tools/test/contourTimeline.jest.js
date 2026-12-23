@@ -129,7 +129,7 @@ describe('interpolated contours (#125)', () => {
     [
       'delete the whole segment',
       0,
-      (s) => segmentation.removeSegment(s.key, 1, { recordHistory: true }),
+      (s) => segmentation.removeSegment(s.key, 1),
     ],
     ['delete all drawn contours', 0, (s) => deleteOperation(s.target())],
     [

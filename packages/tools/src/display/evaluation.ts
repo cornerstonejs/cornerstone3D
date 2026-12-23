@@ -26,6 +26,7 @@ import {
 } from './settings';
 import {
   allowed,
+  awaitedEntries,
   displayChanged,
   segmentationEntry,
   segmentationEntries,
@@ -161,6 +162,9 @@ export function visibleSegments(
     )
       visible.add(segment);
   }
+  // A pending stroke shows a segment that has no row and no scope yet.
+  for (const segment of awaitedEntries(owner))
+    if (eyesOpen(viewport, segment)) visible.add(segment);
   return visible;
 }
 

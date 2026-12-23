@@ -3,11 +3,17 @@ import { coverProposal, type DirectMarks } from '../../display/proposals';
 import { performEdit, type EditStep } from '../../stateManagement/editHistory';
 import type { Entry } from '../../stateManagement/records';
 import type { LabelmapFrame } from './labelmapFrame';
-import { createPatch } from './labelmapPatch';
+import { createPatch, type PatchOptions } from './labelmapPatch';
 import type { LabelmapPlan } from './planLabelmapWrite';
 
 /** What else belongs to the action, such as the outline that it uses up. */
 export type AlongWithPlan = Pick<EditStep, 'parts' | 'owned'>;
+
+type StoreOptions = PatchOptions & {
+  along?: AlongWithPlan;
+  id?: string;
+  operationType?: string;
+};
 
 /**
  * Store the plan of a direct edit as one history step, and announce it once.
@@ -19,22 +25,21 @@ export function storePlan(
   plan: LabelmapPlan,
   targets: readonly Entry[],
   direct: Iterable<readonly [LabelmapFrame, readonly DirectMarks[]]>,
-  dimensionGroupNumber?: number,
-  along?: AlongWithPlan
+  { along, id, operationType, ...options }: StoreOptions = {}
 ): boolean {
   const [{ parent: owner }] = targets;
   const patch = plan.empty
     ? undefined
-    : createPatch(owner, plan, targets, { dimensionGroupNumber });
+    : createPatch(owner, plan, targets, options);
   const covers = [...direct].flatMap(
     ([frame, marks]) => coverProposal(owner, frame, marks) ?? []
   );
   if (!patch && !covers.length) return false;
   performEdit({
-    id: patch && utilities.uuidv4(),
-    operationType: patch ? 'labelmap' : 'preview',
+    id: patch && (id ?? utilities.uuidv4()),
+    operationType: patch ? (operationType ?? 'labelmap') : 'preview',
     affected: patch?.affected ?? targets,
-    item: patch?.item,
+    items: patch?.items,
     owned: along?.owned,
     parts: [...(patch ? [patch] : []), ...covers, ...(along?.parts ?? [])],
   });

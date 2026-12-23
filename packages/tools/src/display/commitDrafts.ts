@@ -134,15 +134,8 @@ export function storeGesture(
         },
         onEdit
       );
-      // One event can name a time point only when all marks are in that one.
-      const [group, ...others] = new Set(drafts.map((draft) => draft.group));
       for (const draft of drafts) draft.discard();
-      stored = storePlan(
-        plan,
-        [entry],
-        direct,
-        others.length ? undefined : group
-      );
+      stored = storePlan(plan, [entry], direct);
     }
   } catch (error) {
     if (!(error instanceof GridMismatch)) throw error;
@@ -190,7 +183,6 @@ export function acceptDrafts(
   const stored = {
     dimensionGroupNumber,
     onConflict: conflictIn(omitted),
-    reopens: true,
   };
   const [only] = placed;
   const mask = placed.length === 1 ? only.draft.singleMask : undefined;
@@ -306,7 +298,7 @@ function decide(
     id: closed[0].memo.id,
     operationType,
     affected: [...affected],
-    item: patch?.item,
+    items: patch?.items,
     parts: [close, ...(patch ? [patch] : [])],
   });
 }

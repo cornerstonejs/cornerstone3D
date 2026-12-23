@@ -226,16 +226,16 @@ describe('overlap undo/redo bookkeeping', () => {
   });
 
   describe('segmentation.helpers.moveSegmentToPrivateLabelmap', () => {
-    it('moves a segment to a new layer on request, and undo puts it back', () => {
+    it('moves a segment to a new layer on request, and the undo of the step before it puts it back', () => {
       const segmentation = createSegmentation();
       (getSegmentation as jest.Mock).mockReturnValue(segmentation);
       const layerAVoxels = createVoxelManager([1, 2, 2, 0]);
       wireImages({ 'layerA-image': layerAVoxels });
       const { DefaultHistoryMemo } = utilities.HistoryMemo;
 
-      const labelmapId = moveSegmentToNewLayer('segmentation', 2, {
-        recordHistory: true,
-      });
+      const restoreMemo = jest.fn();
+      DefaultHistoryMemo.push({ restoreMemo });
+      const labelmapId = moveSegmentToNewLayer('segmentation', 2);
 
       expect(labelmapId).not.toBe('layerA');
       expect(getSegmentBinding(segmentation, 2)).toEqual({
@@ -248,6 +248,8 @@ describe('overlap undo/redo bookkeeping', () => {
       );
 
       DefaultHistoryMemo.undo();
+      expect(restoreMemo).toHaveBeenCalledTimes(1);
+      expect(DefaultHistoryMemo.canUndo).toBe(false);
       expect(getSegmentBinding(segmentation, 2)).toEqual({
         labelmapId: 'layerA',
         labelValue: 2,

@@ -116,8 +116,7 @@ const contoursOf = (index) =>
     .filter(({ data }) => data.segmentation?.segmentIndex === index)
     .map(({ data }) => data.contour.polyline[0][0])
     .sort();
-const copy = (options) =>
-  copySegment({ from, to, recordHistory: true, ...options });
+const copy = (options) => copySegment({ from, to, ...options });
 
 it.each([
   [1, 'by its number', [1]],

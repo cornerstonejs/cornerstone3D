@@ -1,5 +1,10 @@
 import { outsideBatch } from '../batchScope';
 import type { ReplayStatus } from '@cornerstonejs/core/utilities/historyMemo/bridge';
+import { finishInterpolation } from '../../utilities/contours/interpolation/interpolationQueue';
+import {
+  createPatch,
+  planClear,
+} from '../../utilities/segmentation/labelmapPatch';
 import { performEdit, type Presence } from '../editHistory';
 import { cancelSegmentDrawing } from '../../display/drawing';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
@@ -11,44 +16,49 @@ import {
   guard,
   isCurrent,
   rejectChange,
-  retireActions,
 } from '../records';
 import type { Annotation } from '../../types/AnnotationTypes';
 import { presencePart } from '../annotation/annotationPresence';
 import { getSegmentation } from './getSegmentation';
-import { planClear } from './helpers/clearSegmentValue';
 import {
   getSegmentBinding,
   getLabelmapForSegment,
+  registerLabelmap,
+  removeSegmentBinding,
   setSegmentBinding,
   syncLegacyLabelmapData,
-} from './helpers/labelmapSegmentationState';
+} from './labelmapModel';
 import {
   triggerSegmentationDataModified,
   triggerSegmentationModified,
 } from './triggerSegmentationEvents';
 
-/** Delete one segment. With recordHistory, pixels, contour families, metadata,
- * ordering, active selection and label mapping belong to the same step. */
+/** Another member of a group replays first, so only the storage can be checked. */
+const LATER: Presence = new Map();
+
+/** Delete one segment as one step in history. Pixels, contour families,
+ * metadata, ordering, active selection and label mapping belong to it. */
 export function removeSegment(
   segmentationId: string,
   segmentIndex: number,
-  options: { setNextSegmentAsActive?: boolean; recordHistory?: boolean } = {}
+  options: { setNextSegmentAsActive?: boolean } = {}
 ): boolean {
   outsideBatch();
+  finishInterpolation();
   const target = { segmentationId, segmentIndex };
   const entry = getEntry(target);
   if (!guard(entry, true)) return false;
   const mask = getSegmentation(segmentationId);
-  const segment = mask.segments[segmentIndex];
+  let segment = mask.segments[segmentIndex];
   const { Labelmap, Surface } = mask.representationData;
   const geometry = Surface?.geometryIds?.get(segmentIndex);
   const derived = mask.sourceRepresentation !== 'Surface';
   const position = mask.segmentOrder?.indexOf(segmentIndex) ?? -1;
   const binding = Labelmap && getSegmentBinding(mask, segmentIndex);
   const layer = binding && getLabelmapForSegment(mask, segmentIndex);
-  const pixels = binding && planClear(mask, segmentIndex);
-  if (binding && !pixels) return rejectChange('noTarget', target);
+  const plan = binding && planClear(entry);
+  if (binding && !plan) return rejectChange('noTarget', target);
+  const pixels = plan && createPatch(entry.parent, plan, [entry]);
   cancelSegmentDrawing(entry);
   if (!isCurrent(entry) || !guard(entry, true)) return false;
   const contours = [...entry.children]
@@ -57,13 +67,13 @@ export function removeSegment(
   const annotations = contours.length
     ? presencePart(contours, false, entry)
     : undefined;
-  const remember = !!options.recordHistory;
 
   let restored: ReturnType<typeof captureSegmentPixels>;
   let active = false;
   const remove = {
     check(undo: boolean, presence?: Presence): ReplayStatus {
-      if (pixels?.check(undo) === 'retired') return 'retired';
+      // The label comes back with the row, before the pixels.
+      if (pixels?.check(undo, LATER) === 'retired') return 'retired';
       if (
         !undo &&
         [...entry.children].some(
@@ -88,7 +98,7 @@ export function removeSegment(
       }
       return annotations?.check(undo, presence) ?? true;
     },
-    replay(undo: boolean) {
+    replay(undo: boolean, first?: boolean) {
       const data = getSegmentation(segmentationId);
       const { segments, representationData } = data;
       const map = representationData.Labelmap;
@@ -99,8 +109,8 @@ export function removeSegment(
         segments[segmentIndex] = segment;
         order.splice(position < 0 ? order.length : position, 0, segmentIndex);
         if (binding) {
-          map.labelmaps[binding.labelmapId] ??= layer;
-          setSegmentBinding(data, segmentIndex, binding);
+          if (!map.labelmaps[binding.labelmapId]) registerLabelmap(data, layer);
+          setSegmentBinding(data, segmentIndex, { ...binding });
         }
         // Only source geometry survives deletion. A derived surface is
         // regenerated from the restored pixels or contours.
@@ -111,23 +121,15 @@ export function removeSegment(
         annotations?.replay(true);
       } else {
         annotations?.replay(false);
-        pixels?.replay(false);
-        detach(entry, remember);
+        pixels?.replay(false, first);
+        detach(entry, true);
         active = data.activeSegmentIndex === segmentIndex;
         if (active) data.activeSegmentIndex = undefined;
+        // An application can have renamed it since the last Undo.
+        segment = segments[segmentIndex];
         delete segments[segmentIndex];
         data.segmentOrder = order.filter((i) => i !== segmentIndex);
-        if (binding) {
-          delete map.segmentBindings[segmentIndex];
-          const storage = map.labelmaps[binding.labelmapId];
-          delete storage.labelToSegmentIndex[binding.labelValue];
-          if (
-            storage.labelmapId !== map.primaryLabelmapId &&
-            !Object.keys(storage.labelToSegmentIndex).length
-          ) {
-            delete map.labelmaps[storage.labelmapId];
-          }
-        }
+        if (binding) removeSegmentBinding(data, segmentIndex);
         const removedGeometry = surfaces?.get(segmentIndex);
         surfaces?.delete(segmentIndex);
         if (derived && removedGeometry && cache.getGeometry(removedGeometry)) {
@@ -138,13 +140,12 @@ export function removeSegment(
           const next = remaining[position] ?? remaining.at(-1);
           data.activeSegmentIndex = next;
         }
-        if (!remember) retireActions([entry]);
       }
       if (map) syncLegacyLabelmapData(data);
     },
-    announce(undo: boolean) {
+    announce(undo: boolean, first?: boolean) {
       annotations?.announce(undo);
-      if (pixels?.changed) pixels.announce();
+      if (plan && !plan.empty) pixels.announce(undo, first);
       else
         triggerSegmentationDataModified(
           segmentationId,
@@ -154,16 +155,13 @@ export function removeSegment(
       triggerSegmentationModified(segmentationId);
     },
   };
-  performEdit(
-    {
-      id: segment.segmentUID ?? utilities.uuidv4(),
-      operationType: 'segmentation',
-      item: { entry, added: false },
-      affected: [],
-      owned: () => annotations?.entries ?? [],
-      parts: [remove],
-    },
-    remember
-  );
+  performEdit({
+    id: segment.segmentUID ?? utilities.uuidv4(),
+    operationType: 'segmentation',
+    items: [{ entry, added: false }],
+    affected: [],
+    owned: () => annotations?.entries ?? [],
+    parts: [remove],
+  });
   return true;
 }

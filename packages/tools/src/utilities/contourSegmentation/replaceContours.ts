@@ -173,7 +173,7 @@ export function replaceContours(
   performEdit({
     id: entry.key,
     operationType: 'annotation',
-    item: created ? { entry, added: true } : undefined,
+    items: created ? [{ entry, added: true }] : [],
     affected: created ? [] : [entry],
     owned: () => [
       ...(old?.entries ?? []),

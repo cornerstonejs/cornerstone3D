@@ -340,8 +340,7 @@ describe('the segment that the caller means', () => {
   it('accepts the same handle again after undo brings its segment back', async () => {
     openScene();
     const liver = segment(1);
-    const options = { recordHistory: true };
-    expect(segmentation.removeSegment(segmentationId, 1, options)).toBe(true);
+    expect(segmentation.removeSegment(segmentationId, 1)).toBe(true);
     expect(await modifySegment(liver, 'add', strokeOf(0, 1))).toBe(false);
     expect(history.undo()).toBe(true);
     expect(await modifySegment(liver, 'add', strokeOf(0, 1))).toBe(true);

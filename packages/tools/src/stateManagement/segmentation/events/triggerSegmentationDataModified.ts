@@ -4,8 +4,10 @@ import { segmentationEntry } from '../../records';
 import { invalidateGeneratedSurfaces } from '../generatedSurfaces';
 import { Events } from '../../../enums';
 import type { SegmentationDataModifiedEventDetail } from '../../../types/EventTypes';
+import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { setSegmentationDirty } from '../../../utilities/segmentation/utilities';
 import { getDynamicLabelmapDimensionGroupForSegmentation } from '../labelmapModel/dynamicLabelmapVolume';
+import { noteReplacedImages } from '../labelmapModel/stackLabelmapImageReferences';
 
 /**
  * Trigger an event that a segmentation data has been modified
@@ -36,6 +38,8 @@ export function triggerSegmentationDataModified(
   const entry = segmentationEntry(segmentationId);
   if (entry && !voxelsUnchanged) {
     entry.revision++;
+    const { Labelmap } = (entry.data() as Segmentation).representationData;
+    Object.values(Labelmap?.labelmaps ?? {}).forEach(noteReplacedImages);
     invalidateGeneratedSurfaces(entry, dimensionGroupNumber);
   }
   const eventDetail: SegmentationDataModifiedEventDetail = {

@@ -6,7 +6,6 @@ import { prepareMask } from '../src/display/maskPreview';
 import { history, openBrushScene, SIZE } from './brushScene';
 
 const { SEGMENTATION_DATA_MODIFIED } = Enums.Events;
-const recorded = { recordHistory: true };
 const line = [
   [4, 4],
   [6, 4],
@@ -47,7 +46,6 @@ const copyOf = (scene, index) =>
   segmentation.copySegment({
     from: { segmentationId: scene.key, segmentIndex: index },
     to: { segmentationId: scene.key },
-    ...recorded,
   });
 
 /** Run the actions and compare the scene after every Undo and every Redo.
@@ -96,10 +94,10 @@ describe('segments that come back', () => {
     await replays(
       scene,
       [
-        () => segmentation.removeSegment(scene.key, 3, recorded),
-        () => expect(segmentation.addSegment(scene.key, {}, recorded)).toBe(3),
+        () => segmentation.removeSegment(scene.key, 3),
+        () => expect(segmentation.addSegment(scene.key)).toBe(3),
         () => scene.stroke('paint', away),
-        () => segmentation.removeSegment(scene.key, 3, recorded),
+        () => segmentation.removeSegment(scene.key, 3),
         () => copyOf(scene, 1) === false || undefined,
       ].slice(0, 4)
     );
@@ -109,36 +107,41 @@ describe('segments that come back', () => {
     const scene = await open();
     scene.select(3);
     scene.stroke('paint', line);
-    segmentation.removeSegment(scene.key, 3, recorded);
-    segmentation.addSegment(scene.key, { segmentIndex: 3 });
     segmentation.removeSegment(scene.key, 3);
-    const before = scene.state();
-    history.undo();
-    expect(scene.state().rows).toEqual([1, 2]);
-    expect(scene.state().stored).toEqual(before.stored);
+    // Loading a row is no edit of the user.
+    segmentation.updateSegmentations([
+      { segmentationId: scene.key, payload: { segments: { 3: {} } } },
+    ]);
+    const loaded = scene.state();
+    segmentation.removeSegment(scene.key, 3);
+    expect(history.undo()).toBe(true);
+    expect(scene.state()).toEqual(loaded);
+    // The voxels of the first segment 3 never come back into this one.
+    expect(history.undo()).toBe(false);
+    expect(scene.state()).toEqual(loaded);
   });
 
   it.each([
     [
       'add and paint',
       (scene) => {
-        segmentation.addSegment(scene.key, {}, recorded);
+        segmentation.addSegment(scene.key);
         scene.stroke('paint', away);
       },
     ],
     [
       'delete and add at the same number',
       (scene) => {
-        segmentation.removeSegment(scene.key, 2, recorded);
-        segmentation.addSegment(scene.key, { segmentIndex: 2 }, recorded);
+        segmentation.removeSegment(scene.key, 2);
+        segmentation.addSegment(scene.key, { segmentIndex: 2 });
       },
     ],
     [
       'copy, clear and delete',
       (scene) => {
         const copy = copyOf(scene, 2);
-        segmentation.helpers.clearSegmentValue(scene.key, 2, recorded);
-        segmentation.removeSegment(scene.key, copy, recorded);
+        segmentation.helpers.clearSegmentValue(scene.key, 2);
+        segmentation.removeSegment(scene.key, copy);
       },
     ],
     [
@@ -198,7 +201,7 @@ describe('storage that changes under a step', () => {
   it('redoes a preview stroke after its segment (#31)', async () => {
     const scene = await open();
     await replays(scene, [
-      () => segmentation.addSegment(scene.key, {}, recorded),
+      () => segmentation.addSegment(scene.key),
       () => scene.stroke('previewPaint', line),
       () => expect(preview(scene).accept()).toBe(true),
     ]);
@@ -224,11 +227,8 @@ describe('storage that changes under a step', () => {
   );
 
   it.each([
-    ['delete', (scene) => segmentation.removeSegment(scene.key, 2, recorded)],
-    [
-      'clear',
-      (scene) => segmentation.helpers.clearSegmentValue(scene.key, 2, recorded),
-    ],
+    ['delete', (scene) => segmentation.removeSegment(scene.key, 2)],
+    ['clear', (scene) => segmentation.helpers.clearSegmentValue(scene.key, 2)],
     [
       'edit',
       (scene) => predict(scene, [at(1, 1), at(2, 1, 1)], { preview: false }),
@@ -261,7 +261,7 @@ describe('storage that changes under a step', () => {
     scene.select(2);
     scene.stroke('paint', line);
     const before = scene.state();
-    segmentation.addSegment(scene.key, {}, recorded);
+    segmentation.addSegment(scene.key);
     await segmentation.helpers.convertStackToVolumeLabelmap({
       segmentationId: scene.key,
     });
@@ -364,7 +364,6 @@ describe('a preview while its segment moves to another layer', () => {
   });
 
   it.each([
-    ['removed', (scene) => segmentation.removeSegment(scene.key, 2)],
     [
       'signed off',
       (scene) =>
@@ -410,14 +409,23 @@ describe('a preview while its segment moves to another layer', () => {
     scene.select(2);
     scene.stroke('previewPaint', line);
     const before = scene.state();
-    segmentation.helpers.moveSegmentToPrivateLabelmap(scene.key, 1, recorded);
+    segmentation.helpers.moveSegmentToPrivateLabelmap(scene.key, 1);
     expect(scene.layerCount()).toBe(2);
     expect(scene.state()).toEqual(before);
     expect(preview(scene).accept()).toBe(true);
-    expect(scene.state().stored).toEqual(before.shown);
-    expect(history.undo(2)).toBe(true);
-    expect(scene.layerCount()).toBe(1);
+    const accepted = scene.state();
+    expect(accepted.stored).toEqual(before.shown);
+    expect(history.undo()).toBe(true);
     expect(scene.state()).toEqual(before);
+    // The move takes no press. It leaves with the step before it.
+    expect(scene.layerCount()).toBe(2);
+    expect(history.undo()).toBe(true);
+    expect(scene.layerCount()).toBe(1);
+    expect(history.redo()).toBe(true);
+    expect(scene.layerCount()).toBe(2);
+    expect(scene.state()).toEqual(before);
+    expect(history.redo()).toBe(true);
+    expect(scene.state()).toEqual(accepted);
   });
 
   it('ends when the application points the segment at other storage', async () => {
@@ -782,7 +790,7 @@ describe('writes of the application', () => {
     [
       'a clear',
       (scene) => {
-        segmentation.helpers.clearSegmentValue(scene.key, 2, recorded);
+        segmentation.helpers.clearSegmentValue(scene.key, 2);
       },
     ],
   ])(
@@ -902,7 +910,7 @@ describe('listeners', () => {
     const before = scene.state();
     group(() => {
       scene.stroke('paint', line);
-      segmentation.addSegment(scene.key, {}, recorded);
+      segmentation.addSegment(scene.key);
       scene.stroke('previewPaint', away);
       preview(scene).accept();
     });
@@ -983,7 +991,7 @@ describe('a group with a step of the application', () => {
           },
         });
         scene.stroke('paint', line);
-        segmentation.addSegment(scene.key, {}, recorded);
+        segmentation.addSegment(scene.key);
         scene.stroke('previewPaint', away);
       });
       const before = scene.state();
@@ -1004,19 +1012,19 @@ describe('a group with a step of the application', () => {
   );
 });
 
-it('an edit after an unrecorded clear is the only step that is left', async () => {
+it('a clear and a refill with the same voxels are two steps (A1)', async () => {
   const scene = await open();
   scene.select(2);
-  scene.stroke('paint', line);
-  expect(segmentation.helpers.clearSegmentValue(scene.key, 2)).toBe(true);
-  // The same voxels again, now as another action.
   const all = Array.from({ length: SIZE * SIZE }, (_, i) => i);
-  expect(await predict(scene, all, { index: 2, preview: false })).toBe(true);
-  expect(history.undo()).toBe(true);
-  expect(scene.state().stored).toEqual({});
-  expect(history.undo()).toBe(false);
-  expect(history.redo()).toBe(true);
-  expect(scene.state().stored[2]).toHaveLength(all.length);
+  await replays(scene, [
+    () => scene.stroke('paint', line),
+    () =>
+      expect(segmentation.helpers.clearSegmentValue(scene.key, 2)).toBe(true),
+    async () =>
+      expect(await predict(scene, all, { index: 2, preview: false })).toBe(
+        true
+      ),
+  ]);
 });
 
 it('Redo does not decide about a proposal that was cancelled meanwhile', async () => {

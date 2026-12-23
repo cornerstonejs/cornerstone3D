@@ -161,12 +161,10 @@ async function play(actions) {
       segmentation.copySegment({
         from: scene.target(row(action)),
         to: { segmentationId: key },
-        ...recorded,
       }),
-    addRow: () => segmentation.addSegment(key, {}, recorded),
+    addRow: () => segmentation.addSegment(key),
     removeRow: (action) =>
-      rows().length > 1 &&
-      segmentation.removeSegment(key, row(action), recorded),
+      rows().length > 1 && segmentation.removeSegment(key, row(action)),
     // The application moves a drawn contour without a step.
     app(action) {
       const target = any(action);

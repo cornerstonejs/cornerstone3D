@@ -81,38 +81,96 @@ export type Entry = {
 // The canonical UID index. The tool and segmentation iterators are secondary
 // indexes over the same records and have no independent state.
 const entries = new Map<string, Entry>();
-// A selected, as-yet-unpainted index is a possible destination. A draft
-// or job can refer to it without publishing a segment, binding or panel row.
-const selections = new WeakMap<Entry, Entry>();
+// A number without a segment is a possible destination. A stroke, a job or a
+// step can name it without publishing a segment, binding or panel row. They
+// hold it, and nothing else does. Undo and Redo can pass several of them for
+// the same number, one after another.
+const destinations = new WeakMap<Entry, Map<string, WeakRef<Entry>[]>>();
 
+/** The latest one comes last. There is none while a segment has the number. */
+function destinationsAt(parent: Entry, key: string): Entry[] {
+  if (entries.has(key)) return [];
+  const refs = destinations.get(parent)?.get(key) ?? [];
+  return refs.flatMap((ref) => ref.deref() ?? []);
+}
+
+function offerDestination(entry: Entry) {
+  const { parent, key } = entry;
+  let open = destinations.get(parent);
+  if (!open) destinations.set(parent, (open = new Map()));
+  const others = (open.get(key) ?? []).filter(
+    (ref) => (ref.deref() ?? entry) !== entry
+  );
+  open.set(key, [...others, new WeakRef(entry)]);
+  return entry;
+}
+
+export function pendingSegment(entry: Entry) {
+  return (
+    !!entry?.parent && destinationsAt(entry.parent, entry.key).includes(entry)
+  );
+}
+
+const keepers = new Set<(entry: Entry) => boolean>();
+/** Tools can go on with work for a number while another one is selected. */
+export function keepDestinations(inUse: (entry: Entry) => boolean) {
+  keepers.add(inUse);
+}
+
+/** The numbers without a segment where work waits that is not finished or not
+ * decided. Other edits treat them as segments. */
+export function awaitedEntries(parent: Entry): Entry[] {
+  return [...(destinations.get(parent)?.keys() ?? [])].flatMap((key) =>
+    destinationsAt(parent, key).filter(hasWork)
+  );
+}
+
+const hasWork = (entry: Entry) => [...keepers].some((inUse) => inUse(entry));
+
+export function isAwaited(target: DisplayTarget) {
+  const parent = segmentationEntry(target.segmentationId);
+  const key = targetKey(target);
+  return !!parent && awaitedEntries(parent).some((entry) => entry.key === key);
+}
+
+/** The segment at this number, or the place where an edit creates one. */
+export function destinationEntry(target: DisplayTarget): Entry | undefined {
+  const entry = getEntry(target);
+  if (entry) return entry;
+  const parent = segmentationEntry(target.segmentationId);
+  if (!parent || !target.segmentIndex) return;
+  const open = destinationsAt(parent, targetKey(target)).reverse();
+  return (
+    open.find(hasWork) ??
+    // A segment that Undo took back is another one. Only Redo brings it back.
+    open.find((item) => !removedFrom.has(item)) ??
+    offerDestination(createEntry(target, parent))
+  );
+}
+
+/** What a tool can edit: a segment, the selected number, or a number with work
+ * that is not finished or not decided. */
 export function editEntry(target: DisplayTarget) {
   const entry = getEntry(target);
   if (entry || !target.segmentIndex) return entry;
   const parent = segmentationEntry(target.segmentationId);
-  if (
-    !parent ||
-    (parent.data() as Segmentation).activeSegmentIndex !== target.segmentIndex
-  )
-    return;
-  const selected = selections.get(parent);
-  if (selected?.target.segmentIndex === target.segmentIndex) return selected;
-  clearSelection(parent);
-  const candidate = createEntry(target, parent);
-  selections.set(parent, candidate);
-  return candidate;
+  if (!parent) return;
+  const { activeSegmentIndex } = parent.data() as Segmentation;
+  if (activeSegmentIndex === target.segmentIndex || isAwaited(target))
+    return destinationEntry(target);
 }
 
-export function clearSelection(parent: Entry) {
-  const selected = selections.get(parent);
-  if (!selected) return;
-  selections.delete(parent);
-  selected.revision++;
-  for (const cleanup of cleanups) cleanup(selected, false);
+/** Another item is stored at this number. A segment that Undo or Redo brings
+ * back only hides the destination, because it leaves again first. */
+function endDestinations(parent: Entry, key: string, hidden = false) {
+  const ended = destinationsAt(parent, key);
+  if (!hidden) destinations.get(parent)?.delete(key);
+  for (const entry of ended) {
+    entry.revision++;
+    for (const cleanup of cleanups) cleanup(entry, hidden);
+  }
 }
 
-export function pendingSegment(entry: Entry) {
-  return !!entry?.parent && selections.get(entry.parent) === entry;
-}
 const masks = new Set<Entry>();
 export function segmentationEntries() {
   return masks.values();
@@ -163,9 +221,7 @@ export function isCurrent(entry: Entry): boolean {
   return (
     !!entry &&
     (entries.get(entry.key) === entry ||
-      (pendingSegment(entry) &&
-        (entry.parent.data() as Segmentation).activeSegmentIndex ===
-          entry.target.segmentIndex))
+      (pendingSegment(entry) && isCurrent(entry.parent)))
   );
 }
 
@@ -247,12 +303,12 @@ export function bindSegmentLock(entry: Entry) {
 export function attach(entry: Entry) {
   if (entries.has(entry.key))
     throw new Error('Duplicate display target ' + entry.key);
-  if (pendingSegment(entry)) selections.delete(entry.parent);
-  else if (
-    entry.target.segmentIndex &&
-    selections.get(entry.parent)?.key === entry.key
-  )
-    clearSelection(entry.parent);
+  if (entry.target.segmentIndex) {
+    const open = destinations.get(entry.parent);
+    const others = open?.get(entry.key)?.filter((ref) => ref.deref() !== entry);
+    if (others) open.set(entry.key, others);
+    endDestinations(entry.parent, entry.key, removedFrom.has(entry));
+  }
   const place = places.get(entry.key)?.deref();
   if (place && removedFrom.get(entry) !== place) {
     places.delete(entry.key);
@@ -268,7 +324,8 @@ export function attach(entry: Entry) {
 
 export function detach(entry: Entry, remember = false) {
   if (!isCurrent(entry)) return;
-  clearSelection(entry);
+  for (const key of destinations.get(entry)?.keys() ?? [])
+    endDestinations(entry, key);
   for (const child of entry.children) detach(child, remember);
   entries.delete(entry.key);
   masks.delete(entry);
@@ -286,13 +343,18 @@ export function detach(entry: Entry, remember = false) {
   for (const cleanup of cleanups) cleanup(entry, remember);
 }
 
-/** Undo of the edit that created a segment. While its index stays selected it
- * is a destination without a row again, as it was before that edit. */
+/** Undo of the edit that created a segment. Its number is a destination without
+ * a row again, as it was before that edit. */
 export function withdraw(entry: Entry) {
   detach(entry, true);
-  const { parent, target } = entry;
-  const { activeSegmentIndex } = parent.data() as Segmentation;
-  if (activeSegmentIndex === target.segmentIndex) selections.set(parent, entry);
+  offerDestination(entry);
+  for (const fn of withdrawals) fn(entry);
+}
+
+const withdrawals = new Set<(entry: Entry) => void>();
+/** Work that waited at a number before it got a segment waits there again. */
+export function onWithdraw(callback: (entry: Entry) => void) {
+  withdrawals.add(callback);
 }
 
 const cleanups = new Set<(entry: Entry, remember: boolean) => void>();

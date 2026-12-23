@@ -1,8 +1,6 @@
 import { segmentation } from '../src';
 import { history, openBrushScene, SIZE } from './brushScene';
 
-const recorded = { recordHistory: true };
-
 /** Mulberry32, so that a seed names a sequence. */
 export function random(seed) {
   let s = seed >>> 0;
@@ -104,13 +102,15 @@ export async function play(
         action.points.slice(0, 2),
         action.segment % 2 ? 'FILL_INSIDE' : 'ERASE_INSIDE'
       ),
-    // The first stroke on a number without a segment creates it. In an open
-    // proposal it would stay pending, and selecting another segment drops it.
+    // The first stroke on a number without a segment creates it, or waits there
+    // for a decision while other segments are selected. Several can wait.
     first: (action) => {
-      const index = Math.max(0, ...rows()) + 1;
-      scene.select(index);
-      if (action.segment % 2 || open()) scene.stroke('paint', all(action));
-      else scene.stroke('previewPaint', all(action).slice(0, 1));
+      const { pending } = scene.state();
+      const taken = [...rows(), ...pending.map(([index]) => index)];
+      scene.select(Math.max(0, ...taken) + 1);
+      const name = action.segment % 2 ? 'paint' : 'previewPaint';
+      const click = action.segment % 3 ? all(action).slice(0, 1) : all(action);
+      scene.stroke(name, click);
     },
     preview: stroke('previewPaint', all),
     previewErase: stroke('previewErase', all),
@@ -120,27 +120,26 @@ export async function play(
     reject: () => open()?.reject(),
     predict: predict({ preview: true }),
     edit: predict({}),
-    add: () => segmentation.addSegment(key, {}, recorded),
+    add: () => segmentation.addSegment(key),
     remove: (action) =>
-      rows().length > 1 &&
-      segmentation.removeSegment(key, pick(action), recorded),
+      rows().length > 1 && segmentation.removeSegment(key, pick(action)),
     copy: (action) =>
       pick(action) &&
       segmentation.copySegment({
         from: { segmentationId: key, segmentIndex: pick(action) },
-        to: { segmentationId: key },
-        ...recorded,
+        to: {
+          segmentationId: key,
+          segmentIndex:
+            action.segment % 3
+              ? undefined
+              : pick({ segment: action.points[0][0] }),
+        },
       }),
     clear: (action) =>
-      pick(action) &&
-      segmentation.helpers.clearSegmentValue(key, pick(action), recorded),
+      pick(action) && segmentation.helpers.clearSegmentValue(key, pick(action)),
     move: (action) =>
       pick(action) &&
-      segmentation.helpers.moveSegmentToPrivateLabelmap(
-        key,
-        pick(action),
-        action.segment % 2 ? recorded : undefined
-      ),
+      segmentation.helpers.moveSegmentToPrivateLabelmap(key, pick(action)),
     // Undo of Accept leaves out what a later lock blocked, so lock without one.
     lock: (action) => {
       const row = !open() && scene.segment(pick(action));

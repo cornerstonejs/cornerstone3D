@@ -274,9 +274,7 @@ it('fails before publishing a segment when a byte layer has no free value', () =
   ]);
   const mask = masks.getSegmentation('full');
   const active = mask.activeSegmentIndex;
-  expect(() => addSegment('full', {}, { recordHistory: true })).toThrow(
-    /label/i
-  );
+  expect(() => addSegment('full')).toThrow(/label/i);
   expect(mask.activeSegmentIndex).toBe(active);
   expect(mask.segments[256]).toBeUndefined();
   expect(getSegmentBinding(mask, 256)).toBeUndefined();
@@ -962,7 +960,7 @@ describe('undo order of a preview', () => {
   it('restores only the deleted segment’s strokes on undo', () => {
     draw(target, 1, 2);
     draw(vessel, 3, 1);
-    removeSegment('mask', 2, { recordHistory: true });
+    removeSegment('mask', 2);
     expect(view()).toEqual([1, 0, 0, 1]);
     expect(history.undo()).toBe(true);
     expect(view()).toEqual([1, 2, 2, 1]);
@@ -1077,9 +1075,7 @@ describe('committed strokes', () => {
     (operation) => {
       if (operation === 'clear') {
         pixels.setAtIndex(1, 2);
-        expect(clearSegmentValue('mask', 2, { recordHistory: true })).toBe(
-          true
-        );
+        expect(clearSegmentValue('mask', 2)).toBe(true);
         expect([...original]).toEqual([1, 0, 0, 255]);
       } else {
         const { memo } = operation === 'accept' ? draft : strokeOn(target, []);
@@ -1152,11 +1148,10 @@ describe('committed strokes', () => {
 
 describe('overlapping paint', () => {
   it.each(['sparse', 'rle'])(
-    'checks %s labels by voxel position, independently of insertion order',
+    'lists %s labels by voxel position, independently of insertion order',
     (kind) => {
       const {
         labelRuns,
-        matchesLabelRuns,
       } = require('../src/stateManagement/segmentation/labelmapModel/segmentPixels');
       const dimensions = [2, 2, 1];
       const vm =
@@ -1167,12 +1162,10 @@ describe('overlapping paint', () => {
           : utilities.VoxelManager.createRLEVolumeVoxelManager({ dimensions });
       for (const index of [3, 1, 2]) vm.setAtIndex(index, 255);
       expect(labelRuns(vm, 255)).toEqual([1, 4]);
-      expect(matchesLabelRuns(vm, 255, [1, 4], true)).toBe(true);
       vm.setAtIndex(0, 1);
-      expect(matchesLabelRuns(vm, 255, [1, 4])).toBe(true);
-      expect(matchesLabelRuns(vm, 255, [1, 4], true)).toBe(false);
-      vm.setAtIndex(1, 0);
-      expect(matchesLabelRuns(vm, 255, [1, 4])).toBe(false);
+      expect(labelRuns(vm, 255)).toEqual([1, 4]);
+      vm.setAtIndex(2, 0);
+      expect(labelRuns(vm, 255)).toEqual([1, 2, 3, 4]);
     }
   );
   function overlap(test) {
@@ -1215,31 +1208,61 @@ describe('overlapping paint', () => {
     });
   });
 
+  // The stroke painted voxel 0, and the segment had voxel 2 before.
   it.each([
-    'private addition',
-    'private removal',
-    'new occupant',
-    'new label on private layer',
-    'reused label on source',
-  ])('retires the whole move on a %s before undo', (change) => {
+    [
+      'a voxel added to the segment',
+      (layer) => layer.setAtIndex(1, 1),
+      [1, 2, 2, 255],
+    ],
+    [
+      'a voxel removed from the segment',
+      (layer) => layer.setAtIndex(2, 0),
+      [1, 0, 0, 255],
+    ],
+  ])('Undo of a stroke with a move keeps %s', (_name, change, primary) => {
     overlap((id, layer) => {
-      if (change === 'private addition') layer.setAtIndex(1, 1);
-      if (change === 'private removal') layer.setAtIndex(2, 0);
-      if (change === 'new occupant') pixels.setAtIndex(2, 255);
-      if (change === 'new label on private layer') layer.setAtIndex(1, 9);
-      if (change === 'reused label on source') pixels.setAtIndex(1, 2);
-      const before = {
-        id: id(),
-        primary: [...original],
-        private: [...cache.getImage(id()).getPixelData()],
-      };
-      expect(history.undo()).toBe(false);
-      expect({
-        id: id(),
-        primary: [...original],
-        private: [...cache.getImage(id()).getPixelData()],
-      }).toEqual(before);
-      expect(!!segmentation.getPreview(viewport)).toBe(false);
+      change(layer);
+      const before = [...cache.getImage(id()).getPixelData()];
+      expect(history.undo()).toBe(true);
+      expect(id()).toBe(imageId);
+      expect([...original]).toEqual(primary);
+      expect(!!segmentation.getPreview(viewport)).toBe(true);
+      expect(history.redo()).toBe(true);
+      expect([...cache.getImage(id()).getPixelData()]).toEqual(before);
+    });
+  });
+
+  it.each([
+    [
+      'another segment took a voxel',
+      () => pixels.setAtIndex(2, 255),
+      [0, 0, 1, 0],
+    ],
+    [
+      'the new layer got another label',
+      (layer) => layer.setAtIndex(1, 9),
+      [0, 9, 1, 0],
+    ],
+    [
+      'the old label is in use again',
+      () => pixels.setAtIndex(1, 2),
+      [0, 0, 1, 0],
+    ],
+  ])('Undo leaves the segment on its layer when %s', (_name, change, own) => {
+    overlap((id, layer) => {
+      change(layer);
+      const moved = id();
+      const primary = [...original];
+      const after = [...cache.getImage(moved).getPixelData()];
+      expect(history.undo()).toBe(true);
+      expect(id()).toBe(moved);
+      expect([...original]).toEqual(primary);
+      expect([...cache.getImage(moved).getPixelData()]).toEqual(own);
+      expect(history.redo()).toBe(true);
+      expect(id()).toBe(moved);
+      expect([...original]).toEqual(primary);
+      expect([...cache.getImage(moved).getPixelData()]).toEqual(after);
     });
   });
 
@@ -1258,31 +1281,32 @@ describe('overlapping paint', () => {
     }
   );
 
-  it.each(['addition', 'removal'])(
-    'retires a move after a primary %s before redo',
-    (change) => {
-      overlap((id) => {
-        expect(history.undo()).toBe(true);
-        if (change === 'addition') pixels.setAtIndex(1, 2);
-        if (change === 'removal') pixels.setAtIndex(2, 0);
-        const before = [...original];
-        expect(history.redo()).toBe(false);
-        expect(id()).toBe(imageId);
-        expect([...original]).toEqual(before);
-      });
-    }
-  );
+  it.each([
+    ['added', () => pixels.setAtIndex(1, 2), [1, 1, 1, 0]],
+    ['removed', () => pixels.setAtIndex(2, 0), [1, 0, 0, 0]],
+  ])('Redo keeps a voxel that was %s meanwhile', (_name, change, own) => {
+    overlap((id) => {
+      expect(history.undo()).toBe(true);
+      change();
+      const between = [...original];
+      expect(history.redo()).toBe(true);
+      expect(id()).not.toBe(imageId);
+      expect([...original]).toEqual([1, 0, 0, 255]);
+      expect([...cache.getImage(id()).getPixelData()]).toEqual(own);
+      expect(history.undo()).toBe(true);
+      expect([...original]).toEqual(between);
+    });
+  });
 });
 describe('segment lifetime', () => {
-  const options = { recordHistory: true };
   const mask = () => masks.getSegmentation('mask');
 
   it('keeps a remapped binding on clear and records only changed pixels', () => {
     const binding = { ...getSegmentBinding(mask(), 2), labelValue: 9 };
     setSegmentBinding(mask(), 2, binding);
     pixels.setAtIndex(2, 9);
-    expect(clearSegmentValue('mask', 2, options)).toBe(true);
-    expect(clearSegmentValue('mask', 2, options)).toBe(false);
+    expect(clearSegmentValue('mask', 2)).toBe(true);
+    expect(clearSegmentValue('mask', 2)).toBe(false);
     expect([...original]).toEqual([1, 0, 0, 255]);
     expect(getSegmentBinding(mask(), 2)).toEqual(binding);
     setReadOnly(target, true);
@@ -1316,9 +1340,14 @@ describe('segment lifetime', () => {
     expect(mask().segments[7]).toBeUndefined();
     expect(history.canUndo).toBe(false);
     start();
+    // The stroke keeps its number while another one is selected.
     setActiveSegmentIndex('mask', 3);
-    expect(!!segmentation.getPreview(viewport)).toBe(false);
+    expect(!!segmentation.getPreview(viewport)).toBe(true);
     expect(mask().segments[7]).toBeUndefined();
+    expect(local.check('paint', selected)).toEqual({ allowed: true });
+    display.cancel({ collectionId: 'default' });
+    expect(!!segmentation.getPreview(viewport)).toBe(false);
+    expect(local.check('paint', selected).allowed).toBe(false);
     setActiveSegmentIndex('mask', 7);
     start();
     expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
@@ -1406,8 +1435,8 @@ describe('segment lifetime', () => {
   it('restores one segment, binding and order as one action, leaving protected neighbors alone', () => {
     const before = { ...mask().segments[2] };
     setReadOnly(vessel, true);
-    expect(removeSegment('mask', 1, options)).toBe(false);
-    expect(removeSegment('mask', 2, options)).toBe(true);
+    expect(removeSegment('mask', 1)).toBe(false);
+    expect(removeSegment('mask', 2)).toBe(true);
     expect(mask().segments[2]).toBeUndefined();
     expect(mask().activeSegmentIndex).toBe(255);
     expect([...original]).toEqual([1, 0, 0, 255]);
@@ -1428,7 +1457,7 @@ describe('segment lifetime', () => {
   });
 
   it('keeps a newly added segment if a later tool filled it without a step', () => {
-    addSegment('mask', { segmentIndex: 3 }, options);
+    addSegment('mask', { segmentIndex: 3 });
     pixels.setAtIndex(1, 3);
     expect(history.undo()).toBe(false);
     expect(mask().segments[3]).toBeDefined();
@@ -1436,7 +1465,7 @@ describe('segment lifetime', () => {
   });
 
   it('keeps a restored segment that acquired more pixels before redo', () => {
-    removeSegment('mask', 2, options);
+    removeSegment('mask', 2);
     expect(history.undo()).toBe(true);
     pixels.setAtIndex(1, 2);
     expect(history.redo()).toBe(false);
@@ -1444,10 +1473,10 @@ describe('segment lifetime', () => {
     expect([...original]).toEqual([1, 2, 2, 255]);
   });
 
-  it('retires a deletion if another segment acquires the same index', () => {
+  it('retires a deletion if the application loads a segment at the same index', () => {
     const uid = mask().segments[2].segmentUID;
-    removeSegment('mask', 2, options);
-    addSegment('mask', { segmentIndex: 2 });
+    removeSegment('mask', 2);
+    masks.updateSegmentation('mask', { segments: { 2: {} } });
     expect(mask().segments[2].segmentUID).toBeDefined();
     expect(mask().segments[2].segmentUID).not.toBe(uid);
     expect(history.undo()).toBe(false);

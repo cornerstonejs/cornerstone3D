@@ -11,6 +11,7 @@ import { outsideBatch } from '../stateManagement/batch';
 import {
   displayChanged,
   isCurrent,
+  keepDestinations,
   onDetach,
   rejectChange,
   type Entry,
@@ -29,6 +30,9 @@ type Interaction = {
 // Only work in progress belongs to its initiating viewport. Published
 // previews survive release and are resolved through the active segmentation.
 const interactions = new Set<Interaction>();
+keepDestinations((entry) =>
+  [...interactions].some((work) => work.entry === entry)
+);
 
 function finish(work: Interaction, cancel: boolean) {
   if (!interactions.delete(work)) return;

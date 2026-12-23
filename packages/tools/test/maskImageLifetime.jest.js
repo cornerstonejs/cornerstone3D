@@ -313,7 +313,7 @@ it('removes the merged copy of overlapping layers with the segmentation', async 
   expect(cached([...merged.imageIds, ...imageIds])).toEqual([]);
 });
 
-it('keeps the images of a layer that an edit split off, until undo or removal', async () => {
+it('keeps the images of a layer that an edit split off while a step can bring it back', async () => {
   const imageIds = paintedImages(series('ct'));
   addMask(
     'mask',
@@ -322,20 +322,82 @@ it('keeps the images of a layer that an edit split off, until undo or removal', 
   );
   let step;
   const mask = segmentation.state.getSegmentation('mask');
-  const layer = moveSegmentToPrivateLabelmap(mask, 1, {
+  const layerImages = moveSegmentToPrivateLabelmap(mask, 1, {
     moveStepCallback: (value) => (step = value),
-  });
-  expect(layer.imageIds).toHaveLength(COUNT);
+  }).imageIds;
+  expect(layerImages).toHaveLength(COUNT);
 
   await browseUntilFull();
-  expect(painted(layer.imageIds)).toBe(1);
+  expect(painted(layerImages)).toBe(1);
 
   step.undo();
   await browseUntilFull();
   expect(painted(imageIds)).toBe(1);
-  expect(cached(layer.imageIds)).toEqual([]);
-  // A redo without its storage is refused instead of losing the segment.
-  expect(step.canRestore(false)).toBe('retired');
+  // Nothing draws the layer now, but Redo needs its images.
+  expect(cached(layerImages)).toHaveLength(COUNT);
+  expect(step.canRestore(false)).toBe(true);
+  step.redo();
+  expect(painted(layerImages)).toBe(1);
+  step.undo();
+
+  // Without the step nobody can ask for them again.
+  step = undefined;
+  require('v8').setFlagsFromString('--expose_gc');
+  const collect = require('vm').runInNewContext('gc');
+  await wait(0);
+  collect();
+  await browseUntilFull();
+  expect(cached(layerImages)).toEqual([]);
+});
+
+it('keeps a converted volume until its pane lets go of it, or the mask takes it again', async () => {
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const references = series('ct');
+  const imageIds = paintedImages(references);
+  displaySetRegistry.add('ct', { imageIds: references });
+  const viewport = openPane(CoreEnums.OrientationAxis.SAGITTAL);
+  await viewport.setDisplaySets({
+    displaySetId: 'ct',
+    options: { orientation: CoreEnums.OrientationAxis.SAGITTAL },
+  });
+  await wait(50);
+  addMask('mask', { imageIds, referencedImageIds: references });
+  segmentation.get('mask').display.forViewport(viewport).setVisible(true);
+  const { convertStackToVolumeLabelmap, convertVolumeToStackLabelmap } =
+    segmentation.helpers;
+  const toVolume = () =>
+    convertStackToVolumeLabelmap({
+      segmentationId: 'mask',
+      options: { volumeId: 'converted' },
+    });
+  const toImages = () =>
+    convertVolumeToStackLabelmap({
+      segmentationId: 'mask',
+      options: { removeOriginal: true },
+    });
+  const drawn = () => utilities.getViewportsWithVolumeId('converted').length;
+  expect(await toVolume()).toBe(true);
+  await wait(100);
+  expect(drawn()).toBe(1);
+  const volume = cache.getVolume('converted');
+  expect(await toImages()).toBe(true);
+  expect(cache.getVolume('converted')).toBe(volume);
+  // The mask takes it back before the pane has drawn a frame.
+  expect(await toVolume()).toBe(true);
+  segmentation.get('mask').display.forViewport(viewport).setVisible(false);
+  await wait(100);
+  expect(cache.getVolume('converted')).toBe(volume);
+
+  segmentation.get('mask').display.forViewport(viewport).setVisible(true);
+  await wait(100);
+  expect(await toImages()).toBe(true);
+  await wait(100);
+  expect(drawn()).toBe(0);
+  expect(cache.getVolume('converted')).toBeUndefined();
+  expect(
+    errors.mock.calls.filter(([text]) => /Render path/.test(text))
+  ).toEqual([]);
+  errors.mockRestore();
 });
 
 it('keeps the volume of a removed mask until its pane lets go of it', async () => {

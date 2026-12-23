@@ -22,6 +22,14 @@ export class VoxelRuns {
     return this.runs.length === 0;
   }
 
+  /** The number of voxels. */
+  get size() {
+    let size = 0;
+    for (let n = 0; n < this.runs.length; n += 4)
+      size += this.runs[n + 1] - this.runs[n];
+    return size;
+  }
+
   add(index: number, before: number, after: number) {
     if (before === after) return;
     const runs = this.runs;
@@ -36,6 +44,10 @@ export class VoxelRuns {
     } else {
       runs.push(index, index + 1, before, after);
     }
+  }
+
+  addRun(start: number, end: number, before: number, after: number) {
+    this.runs.push(start, end, before, after);
   }
 
   forEach(visit: (index: number, before: number, after: number) => void) {

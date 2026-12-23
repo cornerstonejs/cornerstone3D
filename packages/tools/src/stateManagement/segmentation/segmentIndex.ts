@@ -1,5 +1,4 @@
 import { outsideBatch } from '../batchScope';
-import { clearSelection, segmentationEntry } from '../records';
 import { getToolGroupForViewport } from '../../store/ToolGroupManager';
 import { invalidateBrushCursor } from '../../utilities/segmentation/invalidateBrushCursor';
 import { getSegmentation } from './getSegmentation';
@@ -28,8 +27,8 @@ function setActiveSegmentIndex(
     throw new Error('Invalid segment index');
   if (segmentation.activeSegmentIndex === segmentIndex) return;
 
-  // Selection is presentation state, including on read-only imports.
-  clearSelection(segmentationEntry(segmentationId));
+  // Selection is presentation state, including on read-only imports. Strokes
+  // that wait for a decision stay with the segment they were drawn for.
   segmentation.activeSegmentIndex = segmentIndex;
   triggerSegmentationModified(segmentationId);
   const viewports = getViewportsWithSegmentation(segmentationId);

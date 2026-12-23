@@ -6,7 +6,14 @@ import {
   getOrCreateLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel';
 import { getLabelmapPixels } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
-import { mergedSources } from '../../stateManagement/segmentation/labelmapModel/mergedLabelmap';
+import {
+  storedSlice,
+  type SliceStore,
+} from '../../stateManagement/segmentation/labelmapModel/layerSlices';
+import {
+  hasSeveralImagesPerSource,
+  mergedSources,
+} from '../../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import {
   getLabelmapImageIdsForReferencedImageId,
   getReferencedImageIdForImageIndex,
@@ -20,23 +27,6 @@ import type {
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 
 type Pixels = Types.IVoxelManager<number>;
-
-/** Where one layer stores one slice of a frame. */
-export type SliceStore = {
-  labelmapId: string;
-  pixels: Pixels;
-  /** Index of the first voxel of the slice in `pixels`. */
-  offset: number;
-  /** The image behind the slice. */
-  imageId?: string;
-  /** Set when `pixels` belongs to that image alone. */
-  single?: boolean;
-  /** The volume that draws this layer, when it has one. */
-  volume?: Types.IImageVolume;
-  /** False after an application replaced the pixels behind this slice.
-   * A volume over the same images is only a view and may be rebuilt. */
-  current(): boolean;
-};
 
 /** Segments of one segmentation can be stored on grids that share no voxels. */
 export class GridMismatch extends Error {
@@ -233,8 +223,13 @@ export class LabelmapFrame {
     const { volume, imageId, viewport } = source;
     if (labelmapId === this.labelmapId) {
       if (!imageId) return this.volumeStores(labelmapId, this.pixels, volume);
-      const store = this.imageStore(labelmapId, imageId, volume);
-      return () => [store];
+      const stores = [
+        this.imageStore(labelmapId, imageId, volume),
+        ...this.imagesBeside(imageId).map((id) =>
+          this.imageStore(labelmapId, id)
+        ),
+      ];
+      return () => stores;
     }
     const layer = getLabelmap(mask, labelmapId);
     if (!layer) return () => [];
@@ -278,6 +273,17 @@ export class LabelmapFrame {
     };
   }
 
+  /** The other mask images of this layer for the same source image. */
+  private imagesBeside(imageId: string) {
+    const layer = getLabelmap(this.mask, this.labelmapId);
+    const index = layer?.imageIds?.indexOf(imageId) ?? -1;
+    if (index < 0 || !hasSeveralImagesPerSource(layer)) return [];
+    return getLabelmapImageIdsForReferencedImageId(
+      layer,
+      getReferencedImageIdForImageIndex(layer, index)
+    ).filter((id) => id !== imageId);
+  }
+
   /** The source image under a slice of a volume. */
   private referenceAt(slice: number) {
     const id = this.imageAt(slice);
@@ -290,23 +296,6 @@ export class LabelmapFrame {
     if (!reference) throw new GridMismatch();
     return reference;
   }
-}
-
-export type SliceValues = Types.PixelDataTypedArray | Int32Array;
-
-/** Read access to one stored slice. Never write through the result. */
-export function storedSlice(
-  { pixels, offset }: SliceStore,
-  size: number
-): SliceValues {
-  const all = pixels.getWritableScalarData?.();
-  if (all && all.length >= offset + size)
-    return all.subarray(offset, offset + size) as SliceValues;
-  const slice = pixels._getWritableSlice?.(offset / size);
-  if (slice?.length === size) return slice as SliceValues;
-  const values = new Int32Array(size);
-  for (let i = 0; i < size; i++) values[i] = pixels.getAtIndex(offset + i) ?? 0;
-  return values;
 }
 
 function getLabelmapGroupImages(volume: Types.IImageVolume, group?: number) {

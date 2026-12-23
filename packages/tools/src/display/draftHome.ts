@@ -1,5 +1,5 @@
 import { cache, type Types } from '@cornerstonejs/core';
-import type { Entry } from '../stateManagement/records';
+import { awaitedEntries, type Entry } from '../stateManagement/records';
 import {
   bindingForEdit,
   getLabelmap,
@@ -12,6 +12,8 @@ import {
   originalFrame,
   originalPlace,
 } from '../stateManagement/segmentation/labelmapModel/movedStorage';
+import { storedImageIds } from '../stateManagement/segmentation/labelmapModel/layerSlices';
+import { mergedSources } from '../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import type { LabelmapLayer } from '../types/LabelmapTypes';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import { layerVolume } from '../utilities/segmentation/labelmapFrame';
@@ -47,11 +49,15 @@ export function frameOf(
 ): object | undefined {
   if (imageId) return originalFrame(cache.getImage(imageId)?.voxelManager);
   if (!volume || pixels.getWritableScalarData?.()) return originalFrame(pixels);
+  const id = imageAt(volume, slice, group);
+  return originalFrame((id && cache.getImage(id)?.voxelManager) || pixels);
+}
+
+function imageAt(volume: Types.IImageVolume, slice: number, group?: number) {
   const ids =
     getDynamicLabelmapDimensionGroup(volume, group)?.imageIds ??
     volume.imageIds;
-  const id = ids?.[slice];
-  return originalFrame((id && cache.getImage(id)?.voxelManager) || pixels);
+  return ids?.[slice];
 }
 
 export function originsOf(
@@ -64,18 +70,43 @@ export function originsOf(
   );
 }
 
-function holds(home: DraftHome, origins: Origins, group?: number) {
-  for (const [slice, origin] of origins)
+/** The marked images are the same, and the layer still has them. An image that
+ * an application took out of the mask can stay in the cache. */
+function holds(
+  home: DraftHome,
+  origins: Origins,
+  group: number | undefined,
+  layer = home.layer
+) {
+  const images = layer && storedImageIds(layer);
+  for (const [slice, origin] of origins) {
     if (frameOf(home, slice, group) !== origin) return false;
+    const id =
+      home.imageId ??
+      (home.volume && !home.pixels.getWritableScalarData?.()
+        ? imageAt(home.volume, slice, group)
+        : undefined);
+    if (
+      id &&
+      images?.size &&
+      !(mergedSources(id) ?? [id]).every((source) => images.has(source))
+    )
+      return false;
+  }
   return true;
 }
 
 /** Every binding of the segmentation. A preview shows what it takes from other
  * segments, so it also depends on where those are stored. */
 export function layoutOf(owner: Entry): string {
-  const { segmentBindings = {} } =
-    (owner.data() as Segmentation)?.representationData.Labelmap ?? {};
-  return Object.entries(segmentBindings)
+  const mask = owner.data() as Segmentation;
+  const { segmentBindings = {} } = mask?.representationData.Labelmap ?? {};
+  // A number without a segment gets its place with the first stroke.
+  const waiting = awaitedEntries(owner).map(
+    ({ target: { segmentIndex } }) =>
+      [segmentIndex, bindingForEdit(mask, segmentIndex)] as const
+  );
+  return [...Object.entries(segmentBindings), ...waiting]
     .map(
       ([index, { labelmapId, labelValue }]) =>
         `${index}:${labelValue}@${labelmapId}`
@@ -120,7 +151,7 @@ export function findHome(
       ? volume
       : drawn;
   if (home.imageId) {
-    if (stays && holds(home, origins, group))
+    if (stays && holds(home, origins, group, layer))
       return kept === volume && layer === home.layer
         ? home
         : { ...home, layer, volume: kept };
@@ -133,7 +164,7 @@ export function findHome(
     const pixels = cache.getImage(imageId).voxelManager as Pixels;
     return { labelmapId, label, layer, pixels, volume: drawn, imageId };
   }
-  if (stays && kept === volume && holds(home, origins, group))
+  if (stays && kept === volume && holds(home, origins, group, layer))
     return layer === home.layer ? home : { ...home, layer };
   if (!volume) return;
   const next = layerVolume(mask, layer, viewport);

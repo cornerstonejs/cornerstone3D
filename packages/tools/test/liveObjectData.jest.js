@@ -225,9 +225,7 @@ describe('identity and labels', () => {
       mask.activeSegmentIndex = 2;
     }).toThrow(TypeError);
 
-    expect(
-      segmentation.removeSegment('organs', 1, { recordHistory: true })
-    ).toBe(true);
+    expect(segmentation.removeSegment('organs', 1)).toBe(true);
     expect(liver).toMatchObject({ segmentationId: 'organs', segmentIndex: 1 });
     expect(liver.label).toBeUndefined();
     expect(liver.segmentUID).toBeUndefined();

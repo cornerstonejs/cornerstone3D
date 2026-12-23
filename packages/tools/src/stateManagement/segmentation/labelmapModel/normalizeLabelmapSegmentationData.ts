@@ -32,6 +32,14 @@ function getPrimaryLabelmapId(segmentationId: string): string {
   return `${segmentationId}-storage-0`;
 }
 
+/** The library made this layer for a segment that overlaps others. */
+export function isPrivateLabelmap(segmentationId: string, labelmapId: string) {
+  return (
+    labelmapId.startsWith(`${segmentationId}-storage-`) &&
+    labelmapId !== getPrimaryLabelmapId(segmentationId)
+  );
+}
+
 function getPrimaryLabelmapType(
   labelmapData: LabelmapSegmentationData
 ): 'volume' | 'stack' {
@@ -124,6 +132,7 @@ export function availableLabel(
   const labels = layer.labelToSegmentIndex;
   if (
     (!labels?.[index] || labels[index] === index) &&
+    !reserved?.has(index) &&
     (index <= 127 || fitsLabel(storage(layer), index))
   )
     return index;
@@ -217,6 +226,7 @@ function ensureLabelmapState(
     )
   );
   for (const index of unbound) {
+    unbound.delete(index);
     const labelValue = availableLabel(primary, index, unbound);
     labelmapData.segmentBindings[index] = {
       labelmapId: primaryLabelmapId,

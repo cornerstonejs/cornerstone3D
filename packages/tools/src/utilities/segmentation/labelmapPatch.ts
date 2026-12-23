@@ -1,42 +1,36 @@
 import { cache, type Types } from '@cornerstonejs/core';
-import type { EditPart, EditStep } from '../../stateManagement/editHistory';
+import type { EditItem, EditPart } from '../../stateManagement/editHistory';
 import {
-  insertSegment,
-  prepareSelectedSegment,
-  takeSegment,
-} from '../../stateManagement/segmentation/addSegment';
+  segmentRow,
+  type SegmentRow,
+} from '../../stateManagement/segmentation/segmentRow';
 import {
   getLabelmap,
   getSegmentBinding,
   moveSegmentToPrivateLabelmap,
-  setSegmentBinding,
 } from '../../stateManagement/segmentation/labelmapModel';
+import {
+  slicesOf,
+  storedImageIds,
+} from '../../stateManagement/segmentation/labelmapModel/layerSlices';
 import type { LabelmapRestoreStep } from '../../stateManagement/segmentation/labelmapModel/restoreStep';
-import { holdsVoxels } from '../../stateManagement/segmentation/labelmapModel/segmentPixels';
+import { labelRuns } from '../../stateManagement/segmentation/labelmapModel/segmentPixels';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/events/triggerSegmentationDataModified';
 import { triggerSegmentationModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import {
   getDynamicLabelmapDimensionGroup,
   getLabelmapPixels,
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
-import {
-  attach,
-  keepPlace,
-  pendingSegment,
-  withdraw,
-  type Entry,
-} from '../../stateManagement/records';
+import { pendingSegment, type Entry } from '../../stateManagement/records';
 import type { SegmentLabelmapBindingState } from '../../types/LabelmapTypes';
 import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
-import {
-  layerVolume,
-  type LabelmapFrame,
-  type SliceStore,
-} from './labelmapFrame';
+import { LabelmapFrame, layerVolume } from './labelmapFrame';
+import { type SliceStore } from '../../stateManagement/segmentation/labelmapModel/layerSlices';
 import { EditRules } from './editRules';
 import type { MaskDelta } from './maskDelta';
 import type { OverwritePolicy } from './overwritePolicy';
 import type { LabelmapPlan, LayerWrite } from './planLabelmapWrite';
+import { VoxelRuns } from './voxelRuns';
 
 type Pixels = Types.IVoxelManager<number>;
 
@@ -47,79 +41,49 @@ export type Conflict = (write: LayerWrite, index: number) => void;
 export type LabelmapPatch = EditPart & {
   /** Every segment that gains or loses a voxel, or moves to a new layer. */
   readonly affected: Entry[];
-  /** The segment that this first edit of a selected index creates. */
-  readonly item?: EditStep['item'];
+  /** The segments that this edit creates. */
+  readonly items: readonly EditItem[];
   /** The voxels of the patch that later changes replaced. A patch without it
    * drops them from the marks that it shares with the stroke. */
   visitConflicts?(undo: boolean, visit: Conflict): void;
 };
 
-type Options = {
+export type PatchOptions = {
+  /** The time point to announce. The default is every one that changes. */
   dimensionGroupNumber?: number;
   onConflict?: Conflict;
-  /** Undo shows the marks again as a proposal, which needs its segment. */
-  reopens?: boolean;
+  /** What is known about a segment that this edit creates. */
+  segment?: Partial<Segment>;
+  /** Voxels that a locked segment kept. */
+  skippedVoxelCount?: number;
 };
 
-/**
- * An index can be selected before there is a segment. The first edit that
- * changes a voxel creates it, so Undo takes the row back as well. It stays
- * while something else uses it: voxels or contours that came without a step,
- * or a proposal that Undo opens again after another index was selected.
- */
-function firstRow(targets: readonly Entry[], { reopens }: Options) {
-  const entry = targets.find(pendingSegment);
-  if (!entry) return;
-  const { parent } = entry;
-  const { segmentIndex } = entry.target;
-  const mask = () => parent.data() as Segmentation;
-  let finish: ReturnType<typeof prepareSelectedSegment>;
-  let home: SegmentLabelmapBindingState;
-  let record: Segment;
-  let stays = false;
-  return {
-    item: { entry, added: true, stays: () => stays },
-    /** Bind the segment before the first write. */
-    begin() {
-      finish = prepareSelectedSegment(entry, false);
-      home = { ...getSegmentBinding(mask(), segmentIndex) };
-    },
-    end(changed: boolean) {
-      finish(changed);
-      if (changed) keepPlace(entry);
-    },
-    /** Redo needs the label that its voxels were stored with. */
-    get free() {
-      const layer = getLabelmap(mask(), home.labelmapId);
-      const occupant = layer?.labelToSegmentIndex?.[home.labelValue];
-      return !!layer && (occupant ?? segmentIndex) === segmentIndex;
-    },
-    get absent() {
-      return !!record && !stays;
-    },
-    undo() {
-      const data = mask();
-      stays =
-        entry.children.size > 0 ||
-        (!!reopens && data.activeSegmentIndex !== segmentIndex) ||
-        holdsVoxels(data, segmentIndex);
-      record = data.segments[segmentIndex];
-      if (stays) return;
-      takeSegment(data, segmentIndex);
-      withdraw(entry);
-      parent.revision++;
-    },
-    redo() {
-      if (!stays) {
-        setSegmentBinding(mask(), segmentIndex, { ...home });
-        insertSegment(mask(), record);
-        attach(entry);
-        parent.revision++;
-      }
-      stays = false;
-      record = undefined;
-    },
-  };
+/** A number can be without a segment until an edit stores something there. */
+const newRows = (
+  targets: Iterable<Entry>,
+  { segment }: PatchOptions
+): SegmentRow[] =>
+  [...targets]
+    .filter(pendingSegment)
+    .map((entry) => segmentRow(entry, segment));
+
+/** Whether the voxels are where they were. An application can replace an image
+ * or give the segment other images. The old ones may still be in the cache, but
+ * nobody sees them any more. */
+function inPlace(
+  mask: Segmentation,
+  places: readonly Pick<LayerWrite, 'labelmapId' | 'stores'>[]
+) {
+  const images = new Map<string, Set<string>>();
+  return places.every(({ labelmapId, stores }) => {
+    const layer = getLabelmap(mask, labelmapId);
+    let own = images.get(labelmapId);
+    if (layer && !own) images.set(labelmapId, (own = storedImageIds(layer)));
+    return stores.every(
+      ({ imageId, current }) =>
+        current() && (!own || !imageId || own.has(imageId))
+    );
+  });
 }
 
 /** Find the pixels again by layer. The images decide whether they are still
@@ -147,23 +111,25 @@ function livePixels(
     return getLabelmapPixels(volume, group);
 }
 
-/** One event for everything that a patch wrote. A listener sees a finished
+/** One event for each time point that a patch wrote. A listener sees a finished
  * step, because history has moved by then. */
 function tell(
   owner: Entry,
   affected: readonly Entry[],
   slices: number[] | undefined,
-  { dimensionGroupNumber }: Options,
-  created: boolean
+  groups: Iterable<number | undefined>,
+  created: boolean,
+  skippedVoxelCount?: number
 ) {
   const { segmentationId } = owner.target;
   if (created) triggerSegmentationModified(segmentationId);
-  triggerSegmentationDataModified(
-    segmentationId,
-    slices,
-    affected.length === 1 ? affected[0].target.segmentIndex : undefined,
-    { dimensionGroupNumber }
-  );
+  for (const dimensionGroupNumber of groups)
+    triggerSegmentationDataModified(
+      segmentationId,
+      slices,
+      affected.length === 1 ? affected[0].target.segmentIndex : undefined,
+      { dimensionGroupNumber, skippedVoxelCount }
+    );
 }
 
 /**
@@ -176,7 +142,7 @@ export function patchFromMask(
   policy: OverwritePolicy,
   frame: LabelmapFrame,
   changes: MaskDelta,
-  options: Options = {}
+  options: PatchOptions = {}
 ): LabelmapPatch | undefined {
   const rules = new EditRules(target, policy);
   if (
@@ -189,7 +155,7 @@ export function patchFromMask(
   const slices = [...changes.slices];
   const stores = slices.flatMap((slice) => frame.at(slice));
   const mask = () => target.parent.data() as Segmentation;
-  const row = firstRow([target], options);
+  const [row] = newRows([target], options);
   let { pixels } = frame;
   let changed = false;
   let created = false;
@@ -197,9 +163,10 @@ export function patchFromMask(
   let sameOrder = true;
   return {
     affected: [target],
-    item: row?.item,
+    items: row ? [row.item] : [],
     check(undo, presence) {
-      if (!stores.every((store) => store.current())) return 'retired';
+      if (!inPlace(mask(), [{ labelmapId: rules.labelmapId, stores }]))
+        return 'retired';
       if (presence) return true;
       if (row?.absent) {
         if (!row.free) return 'retired';
@@ -219,24 +186,23 @@ export function patchFromMask(
         const live = livePixels(mask(), rules.labelmapId, stores, frame);
         sameOrder = !!live;
         pixels = live ?? pixels;
-        if (!undo) row?.redo();
+        if (!undo) row?.insert();
         changed = changes.apply(pixels, undo, false);
-        if (undo) row?.undo();
+        if (undo) row?.remove();
         return;
       }
       if (undo) {
         changes.apply(pixels, true, false);
-        row?.undo();
+        row?.remove();
         return;
       }
-      row?.begin();
+      row?.insert();
       try {
         changes.apply(pixels, false, true);
       } catch (error) {
-        row?.end(false);
+        row?.remove();
         throw error;
       }
-      row?.end(true);
       changed = true;
     },
     announce() {
@@ -245,7 +211,7 @@ export function patchFromMask(
           target.parent,
           [target],
           sameOrder ? slices : undefined,
-          options,
+          [options.dimensionGroupNumber],
           created
         );
     },
@@ -256,14 +222,25 @@ export function createPatch(
   owner: Entry,
   { writes, splits, affected, slices }: LabelmapPlan,
   targets: readonly Entry[],
-  options: Options = {}
+  options: PatchOptions = {}
 ): LabelmapPatch {
   const moves: LabelmapRestoreStep[] = [];
   const everyone = [...new Set([...affected, ...splits])];
   const bindings = new Map<Entry, SegmentLabelmapBindingState>();
   const mask = () => owner.data() as Segmentation;
-  const row = firstRow(targets, options);
+  // A segment that leaves its layer was edited on the images of that one.
+  const origins: Pick<LayerWrite, 'labelmapId' | 'stores'>[] = [];
+  const rows = newRows(
+    targets.filter((target) => everyone.includes(target)),
+    options
+  );
   const written = writes.filter(({ runs }) => !runs.empty);
+  const { dimensionGroupNumber: named } = options;
+  const groups = new Set(
+    named === undefined && written.length
+      ? written.map(({ frame }) => frame.group)
+      : [named]
+  );
   let changed = false;
   let created = false;
   // The changed slices count from the first image of the planned volume.
@@ -273,6 +250,7 @@ export function createPatch(
     const { segmentIndex } = segment.target;
     const before = getSegmentBinding(mask(), segmentIndex)?.labelmapId;
     moveSegmentToPrivateLabelmap(mask(), segmentIndex, {
+      evenAlone: true,
       moveStepCallback: (step) => moves.push(step),
     });
     const { labelmapId } = getSegmentBinding(mask(), segmentIndex);
@@ -280,13 +258,12 @@ export function createPatch(
       throw new Error('Could not give an overlapping segment its own layer');
     for (const write of written) {
       if (write.split !== segment) continue;
-      const stores = write.stores.map((store) =>
-        write.frame.singleImage
-          ? write.frame.at(0, labelmapId)[0]
-          : write.frame.at(store.offset / write.frame.size, labelmapId)[0]
+      const stores = write.slices.map(
+        (slice) => write.frame.at(slice, labelmapId)[0]
       );
       if (!stores.every(Boolean))
         throw new Error('Missing labelmap for the overlapping segment');
+      origins.push({ labelmapId: before, stores: write.stores });
       write.labelmapId = labelmapId;
       write.stores = stores;
       write.runs.bind(stores[0].pixels);
@@ -294,9 +271,9 @@ export function createPatch(
   }
 
   function apply() {
-    row?.begin();
     const applied: LayerWrite[] = [];
     try {
+      for (const row of rows) row.insert();
       for (const segment of splits) move(segment);
       for (const write of written) {
         applied.push(write);
@@ -305,12 +282,10 @@ export function createPatch(
     } catch (error) {
       for (const { runs } of applied.reverse()) runs.revert();
       for (const step of moves.reverse()) step.undo();
-      row?.end(false);
+      for (const row of rows) if (!row.absent) row.remove();
       throw error;
     }
-    for (const step of moves) step.commit?.();
-    row?.end(true);
-    created = !!row;
+    created = rows.length > 0;
     for (const segment of everyone)
       bindings.set(segment, {
         ...getSegmentBinding(mask(), segment.target.segmentIndex),
@@ -320,7 +295,7 @@ export function createPatch(
 
   /** Every write or none, also when a later layer fails. */
   function restore(undo: boolean) {
-    created = !!row;
+    created = rows.length > 0;
     changed = moves.length > 0;
     sameOrder = true;
     const back: (() => unknown)[] = [];
@@ -330,7 +305,7 @@ export function createPatch(
     };
     try {
       if (!undo) {
-        if (row) run(row.redo, row.undo);
+        for (const row of rows) run(row.insert, row.remove);
         for (const step of moves) run(step.redo, step.undo);
       }
       for (const write of undo ? [...written].reverse() : written) {
@@ -348,7 +323,7 @@ export function createPatch(
       }
       if (undo) {
         for (const step of [...moves].reverse()) run(step.undo, step.redo);
-        if (row) run(row.undo, row.redo);
+        for (const row of rows) run(row.remove, row.insert);
       }
     } catch (error) {
       for (const reverse of back.reverse()) reverse();
@@ -358,14 +333,12 @@ export function createPatch(
 
   return {
     affected: everyone,
-    item: row?.item,
+    items: rows.map((row) => row.item),
     check(undo, presence) {
-      const current = written.every(({ stores }) =>
-        stores.every((store) => store.current())
-      );
-      if (!current) return 'retired';
+      if (!inPlace(mask(), [...written, ...origins])) return 'retired';
       if (presence) return true;
-      if (row?.absent && !row.free) return 'retired';
+      const absent = rows.filter((row) => row.absent);
+      if (!absent.every((row) => row.free)) return 'retired';
       for (const step of undo ? [...moves].reverse() : moves) {
         const result = step.canRestore?.(undo) ?? true;
         if (result !== true) return result;
@@ -373,26 +346,78 @@ export function createPatch(
       for (const [segment, { labelmapId, labelValue }] of bindings) {
         // The step of a move checks its own binding in both directions.
         if (splits.has(segment)) continue;
-        if (row?.absent && segment === row.item.entry) continue;
+        if (absent.some((row) => row.item.entry === segment)) continue;
         const now = getSegmentBinding(mask(), segment.target.segmentIndex);
         if (now?.labelmapId !== labelmapId || now.labelValue !== labelValue)
           return 'retired';
       }
-      return moves.length || written.some(({ runs }) => runs.restorable(undo))
-        ? true
-        : 'superseded';
+      // Nobody sees a move, so it is no reason to take a press.
+      return written.some(({ runs }) => runs.restorable(undo)) || 'superseded';
     },
     replay(undo, first) {
       if (first && !undo) apply();
       else restore(undo);
     },
-    announce() {
+    announce(_undo, first) {
       if (changed)
-        tell(owner, everyone, sameOrder ? slices : undefined, options, created);
+        tell(
+          owner,
+          everyone,
+          sameOrder ? slices : undefined,
+          groups,
+          created,
+          first ? options.skippedVoxelCount : undefined
+        );
     },
     visitConflicts(undo, visit) {
       for (const write of written)
         write.runs.forEachConflict(undo, (index) => visit(write, index));
     },
+  };
+}
+
+/**
+ * Erase all voxels of a segment, in every phase and on every image. Undefined
+ * when a part of its storage is not there.
+ */
+export function planClear(entry: Entry): LabelmapPlan | undefined {
+  const mask = entry.parent.data() as Segmentation;
+  const binding = getSegmentBinding(mask, entry.target.segmentIndex);
+  const layer = binding && getLabelmap(mask, binding.labelmapId);
+  const slices = layer && slicesOf(layer);
+  if (!slices) return;
+  const { labelmapId, labelValue } = binding;
+  const writes = new Map<Pixels, LayerWrite>();
+  for (const { stores, group } of slices.values()) {
+    for (const store of stores) {
+      const { pixels, imageId, volume, offset } = store;
+      let write = writes.get(pixels);
+      if (!write) {
+        const runs = new VoxelRuns(pixels);
+        const stored = labelRuns(pixels, labelValue);
+        for (let n = 0; n < stored.length; n += 2)
+          runs.addRun(stored[n], stored[n + 1], labelValue, 0);
+        const frame = new LabelmapFrame(
+          mask,
+          labelmapId,
+          pixels,
+          { volume, imageId },
+          group
+        );
+        write = { frame, labelmapId, runs, stores: [], slices: [] };
+        writes.set(pixels, write);
+      }
+      write.stores.push(store);
+      write.slices.push(offset / write.frame.size);
+    }
+  }
+  const changed = [...writes.values()].filter(({ runs }) => !runs.empty);
+  return {
+    writes: changed,
+    splits: new Set(),
+    affected: new Set([entry]),
+    empty: !changed.length,
+    records: [],
+    valid: () => true,
   };
 }

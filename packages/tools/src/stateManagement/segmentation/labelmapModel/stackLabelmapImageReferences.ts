@@ -4,6 +4,7 @@ import {
   forEachLabelmapImageReference,
   getIrregularLabelmapFrames,
   getReferencedImageIdForImageIndex,
+  sameList,
 } from './labelmapImageIdMapping';
 import OverlayImageCandidates from './overlayImageCandidates';
 
@@ -11,6 +12,24 @@ type ImageIdSource = {
   imageIds?: string[];
   volumeId?: string;
 };
+
+const knownLists = new WeakMap<
+  ImageIdSource,
+  { imageIds: string[]; version: number }
+>();
+
+/**
+ * Compares the images of a layer one by one. An application can put another
+ * image into the list in place, which the signature below cannot see. This is
+ * too slow for every scroll, so it runs when the data has changed.
+ */
+export function noteReplacedImages(layer: ImageIdSource): void {
+  const { imageIds = [] } = layer;
+  const known = knownLists.get(layer);
+  if (known && sameList(known.imageIds, imageIds)) return;
+  const version = (known?.version ?? 0) + 1;
+  knownLists.set(layer, { imageIds: [...imageIds], version });
+}
 
 /**
  * The facts that the labelmap images of the images of a stack are made of:
@@ -36,6 +55,7 @@ function getSignature(
     signature.push(
       source.imageIds,
       source.imageIds?.length,
+      knownLists.get(source)?.version,
       source.referencedImageIds,
       source.referencedImageIds?.length,
       volumeImageIds,

@@ -1045,13 +1045,10 @@ async function addLabelmap(): Promise<void> {
 
   const mask = segmentation.get(SEGMENTATION_ID);
 
-  await segmentation.modifySegments(
-    [
-      { target: mask.segment(1), operation: 'set', input: shell(0, 0.5) },
-      { target: mask.segment(2), operation: 'set', input: shell(0.5, 1) },
-    ],
-    { recordHistory: false }
-  );
+  await segmentation.modifySegments([
+    { target: mask.segment(1), operation: 'set', input: shell(0, 0.5) },
+    { target: mask.segment(2), operation: 'set', input: shell(0.5, 1) },
+  ]);
 }
 
 /** A labelmap drawn with fill and outline, then with smooth edges. */

@@ -2,7 +2,11 @@ import {
   bindingForEdit,
   getSegmentBinding,
 } from '../../stateManagement/segmentation/labelmapModel';
-import { checkWrite, type Entry } from '../../stateManagement/records';
+import {
+  awaitedEntries,
+  checkWrite,
+  type Entry,
+} from '../../stateManagement/records';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import { replaces, type OverwritePolicy } from './overwritePolicy';
 
@@ -45,10 +49,13 @@ export class EditRules {
     this.label = binding?.labelValue ?? target.target.segmentIndex;
     const relevant = new Set<string>();
     this.assign(this.labelmapId, this.label, target, Role.Self);
-    for (const segment of owner.children) {
+    const waiting = awaitedEntries(owner);
+    for (const segment of [...owner.children, ...waiting]) {
       const { segmentIndex } = segment.target;
       if (!segmentIndex || segment === target) continue;
-      const stored = getSegmentBinding(mask, segmentIndex);
+      const stored = waiting.includes(segment)
+        ? bindingForEdit(mask, segmentIndex)
+        : getSegmentBinding(mask, segmentIndex);
       if (!stored) continue;
       const role = !checkWrite(segment).allowed
         ? Role.Locked

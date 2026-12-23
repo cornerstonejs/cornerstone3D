@@ -2,13 +2,12 @@ import { fitsLabel } from '../../stateManagement/segmentation/labelmapModel/norm
 import type { Entry } from '../../stateManagement/records';
 import { captureSegments, EditRules, Role } from './editRules';
 import { wordsOf, type Marks, type Pen } from './editRegions';
+import { GridMismatch, type LabelmapFrame } from './labelmapFrame';
 import {
-  GridMismatch,
   storedSlice,
-  type LabelmapFrame,
   type SliceStore,
   type SliceValues,
-} from './labelmapFrame';
+} from '../../stateManagement/segmentation/labelmapModel/layerSlices';
 import { MaskCode, MaskDelta } from './maskDelta';
 import type { OverwritePolicy } from './overwritePolicy';
 import { VoxelRuns } from './voxelRuns';
@@ -39,6 +38,8 @@ export type LayerWrite = {
   labelmapId: string;
   runs: VoxelRuns;
   stores: SliceStore[];
+  /** The slice of the frame that each store holds. */
+  slices: number[];
   split?: Entry;
 };
 
@@ -128,8 +129,10 @@ class SliceSlots {
   /** The place where the target is stored, or will be after its move. */
   own({ target, labelmapId }: EditRules): Slot | undefined {
     const stored = this.on(labelmapId);
+    const [moved] = this.slots.get(target) ?? [];
+    if (moved) return moved;
     if (stored.length > 1) throw new GridMismatch();
-    return this.slots.get(target)?.[0] ?? stored[0];
+    return stored[0];
   }
 
   /** Every other layer that a mark of this target has to look at. */
@@ -163,7 +166,9 @@ class SliceSlots {
       // stored voxels along, so they are no part of the difference.
       const rest = stored.slice() as SliceValues;
       for (const { target, label } of moving) {
-        const alone = new Uint8Array(frame.size);
+        // The voxels of several images for a slice come together.
+        const before = this.slots.get(target)?.[0].before;
+        const alone = (before as Uint8Array) ?? new Uint8Array(frame.size);
         for (let i = 0; i < alone.length; i++) {
           if (stored[i] !== label) continue;
           alone[i] = SPLIT_LABEL;
@@ -385,9 +390,11 @@ function collect(
               split,
               runs: new VoxelRuns(split ? undefined : store.pixels),
               stores: [],
+              slices: [],
             })
           );
         write.stores.push(store);
+        write.slices.push(slice);
       }
       if (from !== lastFrom || to !== lastTo) {
         labels.add((lastFrom = from)).add((lastTo = to));
@@ -473,13 +480,15 @@ function* simulate(
 /**
  * Resolve every membership before anything is written. The plan holds the
  * storage values of all layers that change, including the layer that an
- * overlapping segment will get. Nothing visible changes here.
+ * overlapping segment will get. `moving` names segments that get one in any
+ * case. Nothing visible changes here.
  */
 export function* planning(
   groups: readonly FrameEdits[],
-  recording = false
+  recording = false,
+  moving: Iterable<Entry> = []
 ): Generator<void, LabelmapPlan> {
-  const splits = new Set<Entry>();
+  const splits = new Set(moving);
   const valid = groups.length
     ? captureSegments(groups[0].edits[0].target.parent)
     : () => true;
@@ -496,9 +505,10 @@ export function* planning(
 
 export function planLabelmapWrite(
   groups: readonly FrameEdits[],
-  recording = false
+  recording = false,
+  moving?: Iterable<Entry>
 ): LabelmapPlan {
-  const steps = planning(groups, recording);
+  const steps = planning(groups, recording, moving);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value as LabelmapPlan;

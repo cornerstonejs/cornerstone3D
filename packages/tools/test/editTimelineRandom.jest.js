@@ -10,7 +10,7 @@ const PREVIEWS = [
   'accept',
   'reject',
 ];
-const ROWS = ['add', 'remove', 'copy', 'move', 'lock'];
+const ROWS = ['add', 'remove', 'copy', 'move', 'lock', 'first'];
 const BRUSHES = [
   'paint',
   'erase',

@@ -1156,7 +1156,7 @@ describe('field history', () => {
     const segment = () => masks.getSegmentation('liver').segments[2];
     history.startGroupRecording();
     updateSegment(lesion, { label: 'renamed' }, options);
-    removeSegment('liver', 2, options);
+    removeSegment('liver', 2);
     history.endGroupRecording();
     expect(segment()).toBeUndefined();
     expect(history.undo()).toBe(true);
@@ -1288,8 +1288,7 @@ describe('real edit history', () => {
 describe('adding a segment', () => {
   const get = () => masks.getSegmentation('liver');
   const target = { ...liver, segmentIndex: 3 };
-  const add = (props = {}) =>
-    addSegment('liver', props, { recordHistory: true });
+  const add = (props = {}) => addSegment('liver', props);
 
   it('restores selection and binding, holds for sign-off, and retires after reuse', () => {
     mask();
@@ -1310,19 +1309,30 @@ describe('adding a segment', () => {
     expect(get().segments[3].segmentUID).toEqual(uid);
     expect(get().segmentOrder).toEqual([1, 2, 3]);
     history.undo();
-    addSegment('liver', { segmentIndex: 3, label: 'Reused' });
+    masks.updateSegmentation('liver', { segments: { 3: { label: 'Reused' } } });
     history.redo();
     expect(get().segments[3].label).toBe('Reused');
   });
 
-  it('protects the parent and excludes locked imports from history', () => {
+  it('protects the parent and records a locked segment like any other', () => {
     mask();
     setReadOnly(liver, true);
     expect(add()).toBe(false);
     setReadOnly(liver, false);
     expect(add({ locked: true })).toBe(3);
-    expect(history.canUndo).toBe(false);
     expect(left.inspect(target).locked).toBe(true);
+    // Undo cannot reach an older step past this one.
+    expect(history.undo()).toBe(true);
+    expect(get().segments[3]).toBeUndefined();
+    expect(history.redo()).toBe(true);
+    expect(left.inspect(target).locked).toBe(true);
+  });
+
+  it('is no step for the rows that an application loads', () => {
+    mask();
+    masks.updateSegmentation('liver', { segments: { 3: {} } });
+    expect(get().segments[3]).toBeDefined();
+    expect(history.canUndo).toBe(false);
   });
 });
 
@@ -1404,9 +1414,7 @@ describe('reader copies', () => {
     expect(copySegment({ from: source, to })).toBe(8);
     expect(segments()[8]).toMatchObject({ label: 'Original', color });
     const chosen = { label: 'Segment 9', color: [30, 80, 100, 255] };
-    expect(
-      copySegment({ from: source, to, ...chosen, recordHistory: true })
-    ).toBe(9);
+    expect(copySegment({ from: source, to, ...chosen })).toBe(9);
     expect(segments()[9]).toMatchObject(chosen);
     expect(history.undo()).toBe(true);
     expect(segments()[9]).toBeUndefined();
@@ -1481,9 +1489,7 @@ describe('reader copies', () => {
       masks
         .getSegmentation('target')
         .representationData.Contour.annotationUIDsMap.get(2);
-    expect(copySegment({ from: source, to: target, recordHistory: true })).toBe(
-      2
-    );
+    expect(copySegment({ from: source, to: target })).toBe(2);
     expect(index().size).toBe(2);
     expect(masks.getSegmentation('target').segments[2].label).toBe('Consensus');
     expect(history.undo()).toBe(true);
@@ -1523,7 +1529,6 @@ describe('reader copies', () => {
       copySegment({
         from: { segmentationId: 'source', segmentIndex: 1 },
         to: destination,
-        recordHistory: true,
       })
     ).toBe(false);
     expect(Object.keys(masks.getSegmentation('target').segments)).toEqual([
@@ -1532,7 +1537,7 @@ describe('reader copies', () => {
     expect(history.canUndo).toBe(false);
   });
 
-  it('never removes a copied segment that gained an unrecorded voxel', () => {
+  it('takes back a copy but not a voxel that the application added to it', () => {
     addImage('input', [1, 0, 0, 0]);
     const pixels = addImage('output', [0, 1, 0, 0]);
     addSegmentations([
@@ -1563,13 +1568,15 @@ describe('reader copies', () => {
       copySegment({
         from: { segmentationId: 'source', segmentIndex: 1 },
         to: destination,
-        recordHistory: true,
       })
     ).toBe(2);
     pixels[3] = 2;
-    expect(history.undo()).toBe(false);
-    expect([...pixels]).toEqual([2, 1, 0, 2]);
+    expect(history.undo()).toBe(true);
+    expect([...pixels]).toEqual([0, 1, 0, 2]);
     expect(masks.getSegmentation('target').segments[2]).toBeDefined();
+    expect(history.canUndo).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect([...pixels]).toEqual([2, 1, 0, 2]);
   });
 
   it('copies a remapped label without overwriting signed-off voxels or a reused segment index', () => {
@@ -1600,9 +1607,7 @@ describe('reader copies', () => {
       },
     ]);
     setReadOnly(readerA, true);
-    expect(
-      copySegment({ from: source, to: destination, recordHistory: true })
-    ).toBe(2);
+    expect(copySegment({ from: source, to: destination })).toBe(2);
     expect([...pixels]).toEqual([2, 1, 0, 2]);
     expect(masks.getSegmentation('target').segments[2].cachedStats).toEqual({});
     expect([...original]).toEqual([1, 1, 0, 1]);
