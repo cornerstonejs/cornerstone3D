@@ -268,8 +268,9 @@ describe('Tools on a direct next 3D viewport -- ', () => {
     await waitFor(() => next.getWidgets().length === 1);
 
     const [widget] = next.getWidgets();
-    const marker =
-      toolGroup.getToolInstance(toolName).orientationMarkers[next.id];
+    const [marker] = Object.values(
+      toolGroup.getToolInstance(toolName).orientationMarkers
+    );
 
     expect(next.getWidget).toBeUndefined();
     expect(widget).toBeDefined();

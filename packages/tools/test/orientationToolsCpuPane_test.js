@@ -39,7 +39,7 @@ const TOOLS = [
   {
     Tool: OrientationMarkerTool,
     hasMarker: (tool, viewport) =>
-      Boolean(tool.orientationMarkers[viewport.id]) &&
+      Object.keys(tool.orientationMarkers).length === 1 &&
       viewport.getWidgets().some((widget) => widget.getEnabled?.()),
     color: 'blue',
     pixels: 400,
@@ -252,7 +252,7 @@ describe('The orientation tools on a viewport that draws on the CPU -- ', () => 
     expect(viewport.getRenderPlan()).toEqual([]);
     expect(contexts.requests).toEqual([]);
     expect(renderingEngine._implementation.contextPool).toBeUndefined();
-    expect(tool.orientationMarkers[viewport.id]).toBeUndefined();
+    expect(tool.orientationMarkers).toEqual({});
     expect(viewport.getWidgets().length).toBe(0);
   });
 });

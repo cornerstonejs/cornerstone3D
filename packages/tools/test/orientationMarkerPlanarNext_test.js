@@ -137,9 +137,10 @@ describe('The orientation marker on a direct next planar viewport -- ', () => {
       await showMarker(viewport);
 
       const [widget] = viewport.getWidgets();
-      const marker =
+      const [marker] = Object.values(
         ToolGroupManager.getToolGroup(toolGroupId).getToolInstance(toolName)
-          .orientationMarkers[viewport.id];
+          .orientationMarkers
+      );
 
       expect(viewport.getCurrentMode()).toBe(mode);
       expect(widget).toBe(marker.orientationWidget);
@@ -264,15 +265,15 @@ describe('The orientation marker on a direct next planar viewport -- ', () => {
           renderer.getDraw() !== undefined &&
           renderer.getViewProps().length > 0
       );
+    const markedViewports = ({ orientationMarkers }) =>
+      Object.values(orientationMarkers).map((marker) => marker.viewport);
     const firstInstance =
       ToolGroupManager.getToolGroup(toolGroupId).getToolInstance(toolName);
     const secondInstance = secondToolGroup.getToolInstance(toolName);
 
     expect(markerRenderers.length).toBe(2);
-    expect(Object.keys(firstInstance.orientationMarkers)).toEqual([axial.id]);
-    expect(Object.keys(secondInstance.orientationMarkers)).toEqual([
-      sagittal.id,
-    ]);
+    expect(markedViewports(firstInstance)).toEqual([axial]);
+    expect(markedViewports(secondInstance)).toEqual([sagittal]);
     expect(cornerFaceColors(axial).blue).toBeGreaterThan(FACE_PIXELS);
     expect(cornerFaceColors(axial).yellow).toBeLessThan(FACE_PIXELS / 10);
     expect(cornerFaceColors(sagittal).yellow).toBeGreaterThan(FACE_PIXELS);
