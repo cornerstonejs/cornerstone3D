@@ -758,15 +758,21 @@ test('a contour on an axial pane of a tilted series covers that plane alone', as
     const colors = points.map((point) => colorAt(viewport as never, point));
     return colors.filter((color) => color === 'red').length / points.length;
   };
-  await wait(() => expect(red(true)).toBe(1));
-  expect(red(false)).toBe(0);
+  // A volume pane cuts the mask for a new plane in the frame after the scroll,
+  // so a frame that was already requested still shows the cut before it. Let
+  // the cut arrive, then check the picture that stays.
+  const covers = async (parts: [number, number]) => {
+    await wait(() => expect([red(true), red(false)]).toEqual(parts));
+    await renderAndWait(ctx.element, viewport);
+    expect([red(true), red(false)]).toEqual(parts);
+  };
+  await covers([1, 0]);
   for (const slices of [1, 1, 1, -4, -1, -1]) {
     await viewport.scroll(slices);
-    await renderAndWait(ctx.element, viewport);
     const { cameraFocalPoint } = viewport.getViewReference();
     expect(Math.abs(cameraFocalPoint[2] - z)).toBeGreaterThan(1);
-    expect([red(true), red(false)]).toEqual([0, 0]);
+    await covers([0, 0]);
   }
   await viewport.scroll(3);
-  await wait(() => expect(red(true)).toBe(1));
+  await covers([1, 0]);
 }, 30000);
