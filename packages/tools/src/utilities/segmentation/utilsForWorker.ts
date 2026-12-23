@@ -167,6 +167,9 @@ export const getSegmentationDataForWorker = (
  * @param imageIds - the source image of each labelmap image, for a labelmap
  * without a volume
  * @param asImages - gives the images also when one volume would do
+ * @returns the images, and whether a volume could hold them (`fitsVolume`): a
+ * pane shows a regular 4D series as images, and its volume is not in the cache.
+ * What is loaded must not change a result.
  */
 export function getStatisticsImages(
   { operationData, segVolumeId, segImageIds, reconstructableVolume, reference },
@@ -174,9 +177,15 @@ export function getStatisticsImages(
   viewport?: Types.IViewport,
   asImages = false
 ):
-  | { segImageIds: string[]; imageIds: string[]; slices: MeasuredSlices }
+  | {
+      segImageIds: string[];
+      imageIds: string[];
+      slices: MeasuredSlices;
+      fitsVolume: boolean;
+    }
   | undefined {
   const { selection, segmentationId } = operationData;
+  let fitsVolume = false;
   if (segVolumeId) {
     const phase = getDynamicLabelmapDimensionGroup(
       cache.getVolume(segVolumeId),
@@ -187,12 +196,8 @@ export function getStatisticsImages(
       phase &&
       !reference &&
       !cache.getVolumeContainingImageId(phase.referencedImageIds.find(Boolean));
-    if (
-      !asImages &&
-      !isImagesOnly &&
-      !getIrregularLabelmapFrames(selection.source)
-    )
-      return;
+    fitsVolume = !getIrregularLabelmapFrames(selection.source);
+    if (!asImages && !isImagesOnly && fitsVolume) return;
     const stack = selection.stack(
       phase ? new Set(phase.referencedImageIds.filter(Boolean)) : undefined
     );
@@ -210,7 +215,7 @@ export function getStatisticsImages(
   // the masked slices alone would miss the slices next to them.
   const isWhole = reference || !slices.hasOtherSlices();
   if (!asImages && !segVolumeId && reconstructableVolume && isWhole) return;
-  return { segImageIds, imageIds, slices };
+  return { segImageIds, imageIds, slices, fitsVolume };
 }
 
 /**

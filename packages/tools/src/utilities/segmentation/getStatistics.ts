@@ -45,6 +45,9 @@ type MaxLocation = NamedStatistics['maxIJKs'][number];
 type GetSphereMean = (
   testMax: MaxLocation
 ) => number | undefined | Promise<number | undefined>;
+type Peak = { value: number; testMax: MaxLocation };
+/** Finds the SUV peak of a segment from its hottest voxels. */
+type FindPeak = (maxima: MaxLocation[]) => Promise<Peak | undefined>;
 
 /**
  * Get statistics for a segmentation.
@@ -72,6 +75,12 @@ type GetSphereMean = (
  * the acquired images, so a missing slice is not filled in. A series of one
  * image uses the slice thickness of its file. When the images state no depth or
  * no pixel spacing (US, MG, DX, video), the volume is a number of `voxels`.
+ *
+ * The SUV peak of a PET is the mean of the voxels in a sphere of 1 cm³. In a
+ * regular volume it is the highest mean of the spheres around the ten hottest
+ * voxels, as in 5.x. When no volume can be built (a missing slice, uneven
+ * spacing, masks for only some slices), it is the mean around the hottest
+ * voxel, over the slices that exist, each at its real position.
  *
  * Images under the segment that have not arrived are loaded, and the promise
  * rejects when one does not load.
@@ -159,6 +168,7 @@ async function measureLayer(segData, mode, viewport?: Types.IViewport) {
         mode,
         referencedImageIds: images.imageIds,
         slices: images.slices,
+        fitsVolume: images.fitsVolume,
       })
     : calculateVolumeStatistics({ segData, unit, mode, viewport });
 }
@@ -260,7 +270,7 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
   );
 
   const radiusIJK = getSphereRadiusIJK(spacing);
-  return processStatistics(stats, mode, unit, async (testMax) => {
+  const getSphereMean: GetSphereMean = async (testMax) => {
     const [, , k] = testMax.pointIJK;
     const around = Array.from(
       { length: 2 * radiusIJK[2] + 1 },
@@ -274,7 +284,10 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
       imageVoxelManager,
       spacing
     )?.mean.value as number;
-  });
+  };
+  return processStatistics(stats, mode, unit, (maxima) =>
+    findHottestSphere(maxima, getSphereMean)
+  );
 }
 
 /** Finishes the statistics of the union, or of each segment. */
@@ -282,17 +295,17 @@ async function processStatistics(
   stats,
   mode: 'collective' | 'individual',
   unit: string,
-  getSphereMean: GetSphereMean
+  findPeak: FindPeak
 ) {
   if (mode === 'collective') {
-    return processSegmentationStatistics({ stats, unit, getSphereMean });
+    return processSegmentationStatistics({ stats, unit, findPeak });
   }
   const finalStats: { [segmentIndex: string]: NamedStatistics } = {};
   for (const [segmentIndex, stat] of Object.entries(stats)) {
     finalStats[segmentIndex] = await processSegmentationStatistics({
       stats: stat,
       unit,
-      getSphereMean,
+      findPeak,
     });
   }
   return finalStats;
@@ -322,8 +335,11 @@ const getSphereRadiusIJK = (spacing: number[]) =>
   spacing.map((s) => Math.max(1, Math.round((1.1 * radiusForVol1) / s)));
 
 /** The hottest 1 cm^3 sphere, of those around the maxima of a segment. */
-async function findPeak(maxima: MaxLocation[], getSphereMean: GetSphereMean) {
-  let peak: { value: number; testMax: MaxLocation };
+async function findHottestSphere(
+  maxima: MaxLocation[],
+  getSphereMean: GetSphereMean
+) {
+  let peak: Peak;
   for (const testMax of maxima) {
     const value = await getSphereMean(testMax);
     if (Number.isFinite(value) && (!peak || peak.value <= value)) {
@@ -333,11 +349,13 @@ async function findPeak(maxima: MaxLocation[], getSphereMean: GetSphereMean) {
   return peak;
 }
 
-const processSegmentationStatistics = async ({
-  stats,
-  unit,
-  getSphereMean,
-}) => {
+/** The hottest voxel of a segment. Several voxels can be equally hot. */
+function getHottest(maxima: MaxLocation[]) {
+  const hottest = Math.max(...maxima.map(({ value }) => value));
+  return maxima.filter(({ value }) => value === hottest);
+}
+
+const processSegmentationStatistics = async ({ stats, unit, findPeak }) => {
   const { integral } = stats;
   delete stats.integral;
   stats.mean.unit = unit;
@@ -350,7 +368,7 @@ const processSegmentationStatistics = async ({
 
   // The peak needs images around the segment. The other statistics do not, so
   // they never fail with it.
-  const peak = await findPeak(stats.maxIJKs, getSphereMean).catch((error) => {
+  const peak = await findPeak(stats.maxIJKs).catch((error) => {
     cs3dLogger.warn('getStatistics: no SUV peak:', error);
   });
   if (peak) {
@@ -445,6 +463,7 @@ async function calculateStackStatistics({
   stackData = undefined,
   referencedImageIds = undefined,
   slices = undefined,
+  fitsVolume = false,
 }) {
   // A pane loads the images that it shows, so a mask can lie on others. An
   // image that fails to load is reported below.
@@ -475,11 +494,10 @@ async function calculateStackStatistics({
     }
   );
 
-  return processStatistics(
-    stats,
-    mode,
-    unit,
-    slices && getStackSphereMean(referencedImageIds, slices)
+  const getSphereMean =
+    slices && getStackSphereMean(referencedImageIds, slices);
+  return processStatistics(stats, mode, unit, (maxima) =>
+    findHottestSphere(fitsVolume ? maxima : getHottest(maxima), getSphereMean)
   );
 }
 
