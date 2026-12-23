@@ -921,7 +921,9 @@ needs to push or splice, make a private copy with `Array.from` first.
 In the Cornerstone3D checkout, `packages/codemods/test/viewer` contains
 the same small viewer at three stages. `before.ts` uses the 5.x public
 API. `automatic.ts` records the output of the pinned CLI. `after.ts`
-includes the manual choices above. Run these checks after building the
+includes the manual choices above. `packages/codemods/test/editor` has the
+same three stages for a small editor: a Reset button, undo steps, loaded
+names, a preview and a 4D NIfTI file. Run these checks after building the
 packages.
 
 ```sh
@@ -929,10 +931,11 @@ node --test packages/codemods/test/runner.test.mjs
 pnpm run test:display-api
 ```
 
-Run `tests/vitest-browser/migrateViewer.browser.test.ts` with the browser
-suite. It opens a signed Length and an editable two-segment mask. Verify
-that hiding masks leaves the Length alone, one segment can be reopened
-without revealing a hidden sibling, a hidden Length remains in the export,
-and the protected import survives Undo and a user delete. Closing that
-import explicitly releases it. A 5.x lock alone allowed code to delete
+Run `tests/vitest-browser/migrateViewer.browser.test.ts` and
+`migrateEditor.browser.test.ts` with the browser suite. The first one tests
+the viewer. It opens a signed Length and an editable two-segment mask.
+Verify that hiding masks leaves the Length alone, one segment can be
+reopened without revealing a hidden sibling, a hidden Length remains in the
+export, and the protected import survives Undo and a user delete. Closing
+that import explicitly releases it. A 5.x lock alone allowed code to delete
 the prior record. The migrated viewer makes that lifetime choice explicit.

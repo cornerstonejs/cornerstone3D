@@ -1274,9 +1274,10 @@ second row, so they record only when you ask. Pass `recordHistory: true`
 for an action of the user, and leave it out for an import. `setSliceRange`
 records a step unless you pass `recordHistory: false`.
 
-Remove `recordHistory` from the calls of the first row. TypeScript reports
-it. JavaScript ignores it, also when it is `false`, so a loading path that
-used these calls without a step now gives the user something to undo.
+Remove `recordHistory` from the calls of the first row. The `api-names`
+codemod drops a literal `true` and reports every other value. JavaScript
+ignores it, also when it is `false`, so a loading path that used these calls
+without a step now gives the user something to undo.
 
 **Writing voxels yourself.** You can write to a mask image directly and
 report it. Undo then takes back only the voxels that are still the user's.
