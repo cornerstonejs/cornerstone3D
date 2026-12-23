@@ -122,7 +122,7 @@ async function run() {
   });
 
   // Set the volume to load
-  await ctVolume.load();
+  ctVolume.load();
 
   // Define a volume in memory
   const ptVolume = await volumeLoader.createAndCacheVolume(ptVolumeId, {
@@ -130,7 +130,7 @@ async function run() {
   });
 
   // Set the volume to load
-  await ptVolume.load();
+  ptVolume.load();
 
   // Set the volume on the viewport
   displaySetRegistry.add(ctDisplaySetId, {

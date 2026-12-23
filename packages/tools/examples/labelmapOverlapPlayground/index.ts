@@ -316,7 +316,7 @@ async function run() {
     imageIds,
   });
 
-  await volume.load();
+  volume.load();
   await addSegmentationToState(imageIds);
 
   const renderingEngine = new RenderingEngine(renderingEngineId);

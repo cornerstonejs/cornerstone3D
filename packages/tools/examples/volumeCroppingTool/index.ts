@@ -414,7 +414,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  await volume.load();
+  volume.load();
 
   // Only set volumes for the active viewport IDs
   const activeViewportIds = [

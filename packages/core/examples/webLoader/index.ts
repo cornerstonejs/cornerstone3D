@@ -230,7 +230,7 @@ async function run() {
     )
   );
 
-  await volume.load();
+  volume.load();
 
   // Render every viewport
   renderingEngine.render();

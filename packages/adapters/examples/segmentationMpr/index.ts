@@ -148,7 +148,7 @@ async function loadDicom() {
   toolGroup.addViewport(viewportIds[1], renderingEngineId);
   toolGroup.addViewport(viewportIds[2], renderingEngineId);
 
-  await volume.load();
+  volume.load();
 
   const displaySetId = `segmentationMpr:${state.volumeId}`;
 

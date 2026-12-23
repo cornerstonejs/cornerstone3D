@@ -251,7 +251,7 @@ async function _handleSagittalViewports(volumeImageIds, renderingEngine) {
   )) as IStreamingImageVolume;
 
   // Set the volume to load
-  await volume.load();
+  volume.load();
 
   // Set volumes on the viewports
   cornerstone.displaySetRegistry.add(volumeDisplaySetId, {
