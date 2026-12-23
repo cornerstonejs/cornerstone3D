@@ -32,9 +32,13 @@ import getDevicePixelSize from './helpers/getDevicePixelSize';
  * viewport, when it sets its viewports and when it resizes, so the first
  * frame of a viewport is drawn at the size that a resize keeps. A hidden
  * element gives a canvas of no size.
+ *
+ * It measures the box that holds the canvas, as the context pool engine does:
+ * a planar viewport hides this canvas while it draws on the CPU, and a hidden
+ * canvas has no size of its own.
  */
 function sizeCanvasToElement(canvas: HTMLCanvasElement): void {
-  const { width, height } = getDevicePixelSize(canvas);
+  const { width, height } = getDevicePixelSize(canvas.parentElement ?? canvas);
 
   canvas.width = width;
   canvas.height = height;
