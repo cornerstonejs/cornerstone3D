@@ -558,6 +558,13 @@ class BrushTool extends LabelmapBaseTool {
     const click = !this._previewData.isDrag;
     const drawn = this._previewData.preview?.draft;
     this._previewData.isDrag = false;
+    // A click can tremble by a few pixels. Paint all of the way.
+    const { canvas } = eventData.currentPoints;
+    if (click && !vec2.exactEquals(this._lastDragInfo.canvas, canvas))
+      operationData.strokePointsWorld = [
+        vec3.clone(this._lastDragInfo.world) as Types.Point3,
+        enabledElement.viewport.canvasToWorld([canvas[0], canvas[1]]),
+      ];
 
     try {
       if (click) this.applyActiveStrategy(enabledElement, operationData);

@@ -214,6 +214,26 @@ describe('a click that the preview brush accepts itself (#33)', () => {
     expect(scene.voxels()).toEqual({});
   });
 
+  it('a press that trembles paints all of its way', async () => {
+    await open();
+    scene.select(1);
+    const way = [
+      [8, 8],
+      [8.3, 8],
+    ];
+    const painted = [];
+    for (const [point] of [[way[0]], [way[1]]]) {
+      scene.stroke('paint', [point]);
+      painted.push(scene.voxels()[1]);
+      history.undo();
+    }
+    scene.stroke('paint', way);
+    const { 1: all } = scene.voxels();
+    expect(painted[0]).not.toEqual(painted[1]);
+    for (const part of painted)
+      expect(all).toEqual(expect.arrayContaining(part));
+  });
+
   it('a short stroke that ends where the last one ended keeps its path', async () => {
     await open();
     scene.select(1);
