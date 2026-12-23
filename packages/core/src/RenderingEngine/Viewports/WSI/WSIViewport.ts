@@ -678,7 +678,9 @@ export default class WSIViewport extends BaseViewport<
   /**
    * Applies the window and the average white of a slide to the layers of
    * the map that draws it. Each slide has a map of its own, so a slide that
-   * is not the source keeps its own window.
+   * is not the source keeps its own window. The filter goes on the elements
+   * that hold the canvases: the map makes the canvases at its first draw,
+   * after the mount.
    */
   private applySlideWindow(displaySetId: string): void {
     const rendering = this.getBinding(displaySetId)?.rendering;
@@ -701,8 +703,8 @@ export default class WSIViewport extends BaseViewport<
       return;
     }
 
-    viewport.querySelectorAll('.ol-layers canvas').forEach((canvas) => {
-      (canvas as HTMLCanvasElement).style.filter = filter || '';
+    viewport.querySelectorAll<HTMLElement>('.ol-layers').forEach((layers) => {
+      layers.style.filter = filter || '';
     });
   }
 

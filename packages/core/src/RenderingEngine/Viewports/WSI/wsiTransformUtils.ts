@@ -112,6 +112,15 @@ export function buildWSIImageData(args: {
   };
 }
 
+/** The narrowest window, in grey levels: it makes each value black or white. */
+const MIN_WINDOW_WIDTH = 1e-3;
+
+/**
+ * The CSS filter of a window and a white balance, for a picture that the
+ * browser draws itself: a slide or a video. The average white is balanced
+ * first, to equal red, green and blue. The window then maps `lower` to black
+ * and `upper` to white, on the values of the file, as on the other viewports.
+ */
 export function buildWSIColorTransform(
   voiRange?: VOIRange,
   averageWhite?: [number, number, number]
@@ -124,12 +133,13 @@ export function buildWSIColorTransform(
   const maxWhite = Math.max(...white);
   const scaleWhite = white.map((value) => maxWhite / value);
   const { lower = 0, upper = 255 } = voiRange || {};
-  const wlScale = (upper - lower + 1) / 255;
-  const wlDelta = lower / 255;
+  const width = Math.max(upper - lower, MIN_WINDOW_WIDTH);
+  const wlScale = 255 / width;
+  const wlDelta = -lower / width;
 
   return `url('data:image/svg+xml,\
       <svg xmlns="http://www.w3.org/2000/svg">\
-        <filter id="colour" color-interpolation-filters="linearRGB">\
+        <filter id="colour" color-interpolation-filters="sRGB">\
         <feColorMatrix type="matrix" \
         values="\
           ${scaleWhite[0] * wlScale} 0 0 0 ${wlDelta} \

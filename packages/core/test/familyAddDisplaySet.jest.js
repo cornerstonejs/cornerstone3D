@@ -950,7 +950,7 @@ describe('The current display set of a whole slide viewport with two slides', ()
       map.getViewport().innerHTML =
         '<div class="ol-layers"><canvas></canvas></div>';
 
-      return map.getViewport().querySelector('canvas');
+      return map.getViewport().querySelector('.ol-layers');
     };
     const [sourceLayer, overlayLayer] = maps.map(layerOf);
     const sourceWindow = { lower: 10, upper: 200 };
