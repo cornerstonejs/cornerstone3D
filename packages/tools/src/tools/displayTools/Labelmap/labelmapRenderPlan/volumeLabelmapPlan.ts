@@ -23,6 +23,7 @@ import {
   getLabelmaps,
   getOrCreateLabelmapVolume,
 } from '../../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { getLabelmapActorEntries } from '../../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { tagLabelmapVolume } from '../../../../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
 import { sourceSlabThickness } from '../../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
@@ -81,19 +82,7 @@ function createVolumeLabelmapPlan({
     isActorEntryCompatible: (actorEntry) =>
       !isImageMountedActorEntry(viewport, actorEntry) &&
       showsLayerVolume(viewport, segmentation, segmentationId, actorEntry),
-    update: ({ actorEntries }) => {
-      if (!isPlanarVolumeViewport(viewport)) {
-        return;
-      }
-      const slabThickness = sourceSlabThickness(viewport, segmentation);
-      for (const { displaySetId } of actorEntries) {
-        if (!displaySetId) continue;
-        const current = viewport.getDisplaySetAppearance?.(displaySetId);
-        if (current && (current.slabThickness ?? 0) !== slabThickness) {
-          viewport.setDisplaySetAppearance(displaySetId, { slabThickness });
-        }
-      }
-    },
+    update: () => syncVolumeLabelmapSlab(viewport, segmentation),
     mount: ({ labelMapData }) =>
       mountVolumeLabelmap({
         config,
@@ -103,6 +92,35 @@ function createVolumeLabelmapPlan({
         viewport,
       }),
   });
+}
+
+/**
+ * Gives the labelmap layers that a viewport draws from their volume the slab of
+ * the image under them.
+ */
+export function syncVolumeLabelmapSlab(
+  viewport: Types.IViewport,
+  segmentation: Segmentation
+): void {
+  if (!isPlanarVolumeViewport(viewport)) {
+    return;
+  }
+
+  const slabThickness = sourceSlabThickness(viewport, segmentation);
+
+  getLabelmapActorEntries(viewport, segmentation.segmentationId)?.forEach(
+    (actorEntry) => {
+      const { displaySetId } = actorEntry;
+      const current =
+        displaySetId &&
+        !isImageMountedActorEntry(viewport, actorEntry) &&
+        viewport.getDisplaySetAppearance?.(displaySetId);
+
+      if (current && (current.slabThickness ?? 0) !== slabThickness) {
+        viewport.setDisplaySetAppearance(displaySetId, { slabThickness });
+      }
+    }
+  );
 }
 
 /**

@@ -34,9 +34,6 @@ jest.mock(
   '../../stateManagement/segmentation/helpers/labelmapImageMapperSupport',
   () => ({
     canRenderVolumeViewportLabelmapAsImage: jest.fn(() => true),
-    getVolumeViewportLabelmapImageMapperState: jest.fn(() => ({
-      key: 'supported',
-    })),
   })
 );
 
@@ -56,10 +53,8 @@ jest.mock('../../tools/displayTools/Labelmap/syncStackLabelmapActors', () => ({
 }));
 
 jest.mock(
-  '../../tools/displayTools/Labelmap/volumeLabelmapImageMapper',
-  () => ({
-    placeVolumeLabelmapImageMapperActors: jest.fn(),
-  })
+  '../../tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan',
+  () => ({ syncVolumeLabelmapSlab: jest.fn() })
 );
 
 import {
@@ -71,6 +66,7 @@ import { SegmentationRepresentations } from '../../enums';
 import imageChangeEventListener from './imageChangeEventListener';
 import { getSegmentationRepresentations } from '../../stateManagement/segmentation/getSegmentationRepresentation';
 import { triggerSegmentationRender } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
+import { syncVolumeLabelmapSlab } from '../../tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan';
 import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 
 const viewportId = 'viewport';
@@ -134,6 +130,8 @@ describe('segmentation imageChangeEventListener on a slab change of a planar vie
     expect(mockedTriggerRender).toHaveBeenCalledWith(
       getEnabledElement(element).viewport
     );
+    // At once, for the frame that comes before the segmentation render.
+    expect(syncVolumeLabelmapSlab).toHaveBeenCalledTimes(3);
   });
 
   it('ignores its own updates, in-plane movement, missing masks and disabled elements', () => {
@@ -144,6 +142,7 @@ describe('segmentation imageChangeEventListener on a slab change of a planar vie
     imageChangeEventListener.disable(element);
     changeDepth(element, 20, 0);
     expect(mockedTriggerRender).not.toHaveBeenCalled();
+    expect(syncVolumeLabelmapSlab).not.toHaveBeenCalled();
   });
 });
 

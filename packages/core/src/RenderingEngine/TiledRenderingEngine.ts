@@ -527,6 +527,7 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     this._throwIfDestroyed();
     this._runBeforeRenderTasks();
     this._deferHeldViewports();
+    this._runBeforeDrawTasksOfViewports();
 
     if (this._needsRender.size === 0) {
       this._animationFrameSet = false;

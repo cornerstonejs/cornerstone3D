@@ -14,6 +14,7 @@ import {
 
 import type { SegmentationRenderedEventDetail } from '../../types/EventTypes';
 import { segmentationEntry } from '../records';
+import { invalidateLabelmapCuts } from './helpers/labelmapCutRevision';
 import { getSegmentation } from './getSegmentation';
 import { getSegmentationRepresentations } from './getSegmentationRepresentation';
 import type { SegmentationRepresentation } from '../../types/SegmentationStateTypes';
@@ -115,7 +116,8 @@ class SegmentationRenderingEngine {
   }
 
   /**
-   * Flags the viewports for the next animation frame. The flags are a set, so
+   * Flags the viewports for the next animation frame, and lets their next draw
+   * cut the labelmaps again, as the voxels can be what changed. The flags are a set, so
    * many requests for one viewport before a frame cause one render of that
    * viewport. A request made while a frame renders goes into the set for the
    * frame after it, because `_renderFlaggedSegmentations` takes and clears the
@@ -127,6 +129,11 @@ class SegmentationRenderingEngine {
     // Add the viewports to the set of flagged viewports
     viewportIds.forEach((viewportId) => {
       this._needsRender.add(viewportId);
+      const viewport =
+        typeof viewportId === 'string'
+          ? getEnabledElementByViewportId(viewportId)?.viewport
+          : viewportId;
+      if (viewport) invalidateLabelmapCuts(viewport);
     });
     // Render any flagged viewports
     this._render();

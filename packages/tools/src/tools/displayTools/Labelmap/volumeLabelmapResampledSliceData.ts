@@ -1,6 +1,7 @@
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { type Types, utilities } from '@cornerstonejs/core';
+import { vec3 } from 'gl-matrix';
 import { screenSliceGeometry } from '@cornerstonejs/core/utilities/volumeSliceGeometry';
 import {
   createSliceImageData,
@@ -87,6 +88,18 @@ function createResampledSliceImageData(
         : Object.create(shown, { voxelManager: { value: voxelManager } }),
     geometry,
   });
+
+  return {
+    imageData: createSliceGeometryImageData(geometry, pixelData),
+    sliceIndex: geometry.sliceIndex,
+  };
+}
+
+/** The image of a slice with the given geometry, in world coordinates. */
+function createSliceGeometryImageData(
+  geometry: Omit<ResampledSliceGeometry, 'sliceIndex'>,
+  pixelData: ArrayLike<number>
+): vtkImageData {
   const dataType = vtkDataArray.getDataType(pixelData as never);
   const scalarArray = vtkDataArray.newInstance({
     dataType,
@@ -110,10 +123,7 @@ function createResampledSliceImageData(
   imageData.getPointData().setScalars(scalarArray);
   imageData.modified();
 
-  return {
-    imageData,
-    sliceIndex: geometry.sliceIndex,
-  };
+  return imageData;
 }
 
 /**
@@ -144,31 +154,53 @@ function createPlanarSliceImageData(
       }
     : createResampledSliceImageData(volume, viewport, camera);
 
-  // A ready frame can still be a reconstruction. Pass just the source grid
-  // to the render plan without retaining a reference to the volume's pixels.
-  slice?.imageData.set(
-    {
-      sliceSourceGrid: { direction: volume.direction, spacing: volume.spacing },
-    },
-    true
-  );
+  setSliceSourceGrid(slice?.imageData, volume);
+
   return slice;
 }
 
 /**
- * Whether a planar viewport can show a labelmap slice of the volume in a view
- * that is not aligned with the rows and columns of the volume.
+ * A ready frame can still be a reconstruction. Pass just the source grid to
+ * the render plan without retaining a reference to the volume's pixels.
  */
-function canCreateResampledSliceImageData(
+function setSliceSourceGrid(
+  imageData: vtkImageData | undefined,
+  { direction, spacing }: Types.IImageVolume
+): void {
+  imageData?.set({ sliceSourceGrid: { direction, spacing } }, true);
+}
+
+/**
+ * The labelmap slice image of a view plane that does not cut the volume: one
+ * pixel without a label, on that plane. The layer of the labelmap stays
+ * mounted and shows nothing.
+ */
+function createEmptySliceImageData(
   volume: Types.IImageVolume,
-  viewport: SliceRenderingViewport,
-  camera: SliceRenderingCamera | undefined = getSliceRenderingCamera(viewport)
-): boolean {
-  return !!getResampledSliceGeometry(viewport, volume, camera);
+  { focalPoint, viewPlaneNormal, viewUp }: SliceRenderingCamera
+): PlanarSliceImageData {
+  const xDirection = vec3.cross(vec3.create(), viewUp, viewPlaneNormal);
+  const LabelArray = volume.voxelManager.getConstructor();
+  const imageData = createSliceGeometryImageData(
+    {
+      origin: focalPoint,
+      xDirection: vec3.normalize(xDirection, xDirection) as Types.Point3,
+      yDirection: viewUp,
+      zDirection: viewPlaneNormal,
+      spacing: [1, 1],
+      width: 1,
+      height: 1,
+    },
+    new LabelArray(1)
+  );
+
+  setSliceSourceGrid(imageData, volume);
+
+  return { imageData, sliceIndex: 0 };
 }
 
 export {
-  canCreateResampledSliceImageData,
+  createEmptySliceImageData,
   createPlanarSliceImageData,
   createResampledSliceImageData,
   getResampledSliceGeometry,

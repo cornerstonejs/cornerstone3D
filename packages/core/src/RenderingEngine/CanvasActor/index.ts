@@ -238,6 +238,10 @@ export default class CanvasActor {
     this.visibility = visibility;
   }
 
+  public getVisibility() {
+    return this.visibility;
+  }
+
   public getMapper() {
     return this.mapper;
   }

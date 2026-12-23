@@ -4,7 +4,6 @@ import type { Segmentation } from '../../../../types/SegmentationStateTypes';
 import {
   addVolumeLabelmapImageMapperActors,
   getVolumeLabelmapImageMapperRepresentationUIDs,
-  updateVolumeLabelmapImageMapperActors,
 } from '../volumeLabelmapImageMapper';
 import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
 import {
@@ -44,6 +43,8 @@ function createVolumeSliceImageMapperPlan({
         segmentationId,
         segmentation
       ),
+    // There is nothing to update: every draw checks the cuts
+    // (`updateVolumeLabelmapImageMapperActors`).
     // An actor surviving from a volume mount (e.g. remounted in place by a
     // live render-backend switch back to the GPU) shares this plan's
     // representation UID but not its shape; force a remount through the
@@ -55,14 +56,6 @@ function createVolumeSliceImageMapperPlan({
         viewport,
         segmentation,
         segmentationId,
-        outlineAtImageEdges,
-      }),
-    update: ({ actorEntries }) =>
-      updateVolumeLabelmapImageMapperActors({
-        viewport,
-        segmentation,
-        segmentationId,
-        actorEntries,
         outlineAtImageEdges,
       }),
   });

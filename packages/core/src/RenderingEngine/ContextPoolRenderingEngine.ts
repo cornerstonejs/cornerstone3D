@@ -454,6 +454,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     this._throwIfDestroyed();
     this._runBeforeRenderTasks();
     this._deferHeldViewports();
+    this._runBeforeDrawTasksOfViewports();
 
     const viewports = this._getViewportsAsArray();
     const viewportsToRender = viewports.filter(

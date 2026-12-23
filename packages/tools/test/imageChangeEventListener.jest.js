@@ -38,7 +38,6 @@ jest.mock(
   () => ({
     canRenderVolumeViewportLabelmapAsImage: jest.fn(() => false),
     cutsLabelmapOfOtherImages: jest.fn(() => false),
-    getVolumeViewportLabelmapImageMapperState: jest.fn(),
   })
 );
 
@@ -58,11 +57,8 @@ jest.mock('../src/tools/displayTools/Labelmap/syncStackLabelmapActors', () => ({
 }));
 
 jest.mock(
-  '../src/tools/displayTools/Labelmap/volumeLabelmapImageMapper',
-  () => ({
-    placeVolumeLabelmapImageMapperActors: jest.fn(),
-    updateVolumeLabelmapImageMapperActors: jest.fn(),
-  })
+  '../src/tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan',
+  () => ({ syncVolumeLabelmapSlab: jest.fn() })
 );
 
 import {
@@ -76,14 +72,9 @@ import { getSegmentationRepresentations } from '../src/stateManagement/segmentat
 import {
   canRenderVolumeViewportLabelmapAsImage,
   cutsLabelmapOfOtherImages,
-  getVolumeViewportLabelmapImageMapperState,
 } from '../src/stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { triggerSegmentationRender } from '../src/stateManagement/segmentation/SegmentationRenderingEngine';
 import { syncStackLabelmapActors } from '../src/tools/displayTools/Labelmap/syncStackLabelmapActors';
-import {
-  placeVolumeLabelmapImageMapperActors,
-  updateVolumeLabelmapImageMapperActors,
-} from '../src/tools/displayTools/Labelmap/volumeLabelmapImageMapper';
 
 const viewportId = 'viewport';
 const renderingEngineId = 'rendering-engine';
@@ -153,95 +144,13 @@ describe('segmentation imageChangeEventListener', () => {
   });
 });
 
-describe('segmentation imageChangeEventListener on a planar viewport with slice-rendered labelmaps', () => {
-  let element;
-  let viewport;
-
-  /**
-   * Fires CAMERA_MODIFIED on the element the way a camera change does.
-   */
-  function fireCameraModified() {
-    element.dispatchEvent(
-      new CustomEvent(Enums.Events.CAMERA_MODIFIED, {
-        detail: { viewportId, renderingEngineId },
-      })
-    );
-  }
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    element = document.createElement('div');
-    viewport = {
-      id: viewportId,
-      type: Enums.ViewportType.PLANAR,
-      element,
-      getCurrentImageId: () => 'image:0',
-    };
-
-    getEnabledElement.mockReturnValue({ viewport });
-    getEnabledElementByIds.mockReturnValue({ viewport });
-    getSegmentationRepresentations.mockReturnValue([
-      {
-        segmentationId: 'segmentation',
-        type: SegmentationRepresentations.Labelmap,
-      },
-    ]);
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    getVolumeViewportLabelmapImageMapperState.mockReturnValue({
-      key: 'supported:0,0,1:10',
-    });
-    imageChangeEventListener.enable(element);
-  });
-
-  afterEach(() => {
-    imageChangeEventListener.disable(element);
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
-  });
-
-  it('puts the labelmap slices back on the view plane on each camera change', () => {
-    fireCameraModified();
-    fireCameraModified();
-
-    expect(placeVolumeLabelmapImageMapperActors).toHaveBeenCalledTimes(2);
-    expect(placeVolumeLabelmapImageMapperActors).toHaveBeenCalledWith({
-      viewport,
-      segmentationId: 'segmentation',
-      segmentation: expect.any(Object),
-    });
-  });
-
-  it('asks for a new slice image only when the slice state changes', () => {
-    fireCameraModified();
-    fireCameraModified();
-
-    expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
-
-    getVolumeViewportLabelmapImageMapperState.mockReturnValue({
-      key: 'supported:0,0,1:11',
-    });
-    fireCameraModified();
-
-    expect(triggerSegmentationRender).toHaveBeenCalledTimes(2);
-    expect(placeVolumeLabelmapImageMapperActors).toHaveBeenCalledTimes(3);
-  });
-
-  it('leaves the actors alone when no labelmap is drawn as a slice image', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
-    fireCameraModified();
-
-    expect(placeVolumeLabelmapImageMapperActors).not.toHaveBeenCalled();
-  });
-});
-
 /**
  * Audit row 9 (Vikunja #94): a planar viewport that draws its images cuts a
- * labelmap of another series at the plane of the image on display. Its
- * camera reaches the plane of a new image when the image is shown, after the
- * CAMERA_MODIFIED of the request, so the labelmap is cut again at the
- * NEW_IMAGE of that image. A labelmap made on its images keeps the pairing,
- * also next to a cut one.
+ * labelmap of another series at the plane of the image on display. Each draw
+ * brings the cuts to that plane, so they need no event. A labelmap made on its
+ * images follows the image, also next to a cut one.
  */
-describe('segmentation imageChangeEventListener on a planar viewport that draws its images, with a labelmap of another series', () => {
+describe('segmentation imageChangeEventListener on a planar viewport with labelmaps that are cut at the plane of the view', () => {
   let element;
   let viewport;
 
@@ -267,76 +176,35 @@ describe('segmentation imageChangeEventListener on a planar viewport that draws 
       { segmentationId: 'other', type: SegmentationRepresentations.Labelmap },
       { segmentationId: 'own', type: SegmentationRepresentations.Labelmap },
     ]);
-
-    const cuts = (_, segmentation) => segmentation?.segmentationId === 'other';
-
-    canRenderVolumeViewportLabelmapAsImage.mockImplementation(cuts);
-    cutsLabelmapOfOtherImages.mockImplementation(cuts);
-    getVolumeViewportLabelmapImageMapperState.mockReturnValue({
-      key: 'supported:images:0,0,1:10',
-    });
+    cutsLabelmapOfOtherImages.mockImplementation(
+      (_, segmentation) => segmentation?.segmentationId === 'other'
+    );
     imageChangeEventListener.enable(element);
   });
 
   afterEach(() => {
     imageChangeEventListener.disable(element);
-    canRenderVolumeViewportLabelmapAsImage.mockReset();
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
     cutsLabelmapOfOtherImages.mockReset();
     cutsLabelmapOfOtherImages.mockReturnValue(false);
   });
 
-  it('cuts the labelmap again at the NEW_IMAGE of an image on another plane, and syncs the labelmap made on its images there, not while the image loads', () => {
-    fire(Enums.Events.NEW_IMAGE);
-
-    expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
-    expect(syncStackLabelmapActors.mock.calls).toEqual([[viewport, 'own']]);
-
-    updateVolumeLabelmapImageMapperActors.mockClear();
+  it('syncs the labelmap made on the images at their NEW_IMAGE, not while the image loads', () => {
     viewport.viewportStatus = Enums.ViewportStatus.LOADING;
     fire(Enums.Events.CAMERA_MODIFIED);
+    expect(syncStackLabelmapActors).not.toHaveBeenCalled();
 
-    expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
-    expect(syncStackLabelmapActors).toHaveBeenCalledTimes(1);
-    expect(updateVolumeLabelmapImageMapperActors).not.toHaveBeenCalled();
-
-    getVolumeViewportLabelmapImageMapperState.mockReturnValue({
-      key: 'supported:images:0,0,1:13',
-    });
     fire(Enums.Events.NEW_IMAGE);
-
-    expect(triggerSegmentationRender).toHaveBeenCalledTimes(2);
-    expect(getVolumeViewportLabelmapImageMapperState).toHaveBeenLastCalledWith(
-      viewport,
-      { segmentationId: 'other' }
-    );
-    expect(placeVolumeLabelmapImageMapperActors).toHaveBeenCalledWith({
-      viewport,
-      segmentationId: 'other',
-      segmentation: { segmentationId: 'other' },
-    });
-    // Cut at once, for a draw that comes before the segmentation render.
-    expect(updateVolumeLabelmapImageMapperActors.mock.calls).toEqual([
-      [
-        {
-          viewport,
-          segmentationId: 'other',
-          segmentation: { segmentationId: 'other' },
-          outlineAtImageEdges: true,
-        },
-      ],
-    ]);
+    expect(syncStackLabelmapActors.mock.calls).toEqual([[viewport, 'own']]);
+    expect(triggerSegmentationRender).not.toHaveBeenCalled();
   });
 
-  it('only syncs the labelmaps made on the images at a NEW_IMAGE when none is cut at the plane', () => {
-    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
-    cutsLabelmapOfOtherImages.mockReturnValue(false);
+  it('does nothing on a viewport that cuts every labelmap', () => {
+    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
+    fire(Enums.Events.CAMERA_MODIFIED);
     fire(Enums.Events.NEW_IMAGE);
 
+    expect(syncStackLabelmapActors).not.toHaveBeenCalled();
     expect(triggerSegmentationRender).not.toHaveBeenCalled();
-    expect(syncStackLabelmapActors.mock.calls).toEqual([
-      [viewport, 'other'],
-      [viewport, 'own'],
-    ]);
   });
 });

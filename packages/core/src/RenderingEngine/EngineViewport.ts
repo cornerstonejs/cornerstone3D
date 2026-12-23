@@ -29,6 +29,11 @@ interface EngineViewport extends IViewport {
    * `IMAGE_RENDERED`.
    */
   customRenderViewportToCanvas?(): unknown;
+  /**
+   * Runs the tasks that bring the layers of the viewport up to date with the
+   * view. The engine calls it right before it draws the viewport.
+   */
+  runBeforeDrawTasks?(): void;
   /** The vtk.js renderer of a viewport that draws through vtk.js. */
   getRenderer?(): vtkRenderer;
   /** The actors of a viewport that draws through vtk.js. */

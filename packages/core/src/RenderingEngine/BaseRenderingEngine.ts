@@ -872,6 +872,18 @@ abstract class BaseRenderingEngine {
     });
   }
 
+  /**
+   * Lets the viewports of the frame that is about to be drawn bring their
+   * layers up to date (`registerBeforeDrawTask` of a planar viewport), so a
+   * layer that follows the view shows with the view of this frame, whatever
+   * changed the view and however late.
+   */
+  protected _runBeforeDrawTasksOfViewports(): void {
+    this._needsRender.forEach((viewportId) => {
+      this._viewports.get(viewportId)?.runBeforeDrawTasks?.();
+    });
+  }
+
   private _setViewportsToBeRenderedNextFrame(viewportIds: string[]) {
     // Add the viewports to the set of flagged viewports
     viewportIds.forEach((viewportId) => {

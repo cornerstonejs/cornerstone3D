@@ -104,7 +104,7 @@ jest.mock(
 );
 
 import {
-  canCreateResampledSliceImageData,
+  createEmptySliceImageData,
   createPlanarSliceImageData,
   createResampledSliceImageData,
 } from './volumeLabelmapResampledSliceData';
@@ -778,9 +778,6 @@ describe('createResampledSliceImageData for an oblique view', () => {
     expect(
       createResampledSliceImageData(makeVolume() as never, viewport as never)
     ).toBeUndefined();
-    expect(
-      canCreateResampledSliceImageData(makeVolume() as never, viewport as never)
-    ).toBe(false);
   });
 
   it('returns undefined when the viewport reports no camera', () => {
@@ -888,9 +885,6 @@ describe('createPlanarSliceImageData', () => {
     expect(
       comparePixelsWithNearestVoxels(volume, getImageState(result)).mismatches
     ).toBe(0);
-    expect(
-      canCreateResampledSliceImageData(volume as never, viewport as never)
-    ).toBe(true);
   });
 
   it('returns undefined when the view plane does not cut the volume', () => {
@@ -903,5 +897,27 @@ describe('createPlanarSliceImageData', () => {
     expect(
       createPlanarSliceImageData(makeVolume() as never, viewport as never)
     ).toBeUndefined();
+  });
+});
+
+describe('createEmptySliceImageData', () => {
+  it('is one pixel without a label, on the view plane and in the type of the labelmap', () => {
+    const volume = makeVolume();
+    const focalPoint = [100, 100, 100];
+    const { imageData } = createEmptySliceImageData(
+      volume as never,
+      {
+        focalPoint,
+        viewPlaneNormal: obliqueNormal,
+        viewUp: [0, 1, 0],
+      } as never
+    );
+    const { dimensions, origin, scalars } = getImageState({ imageData });
+    const values = scalars.getData();
+
+    expect(dimensions).toEqual([1, 1, 1]);
+    expect(origin).toEqual(focalPoint);
+    expect(Array.from(values as ArrayLike<number>)).toEqual([0]);
+    expect(values.constructor).toBe(volume.voxelManager.getConstructor());
   });
 });

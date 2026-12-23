@@ -195,8 +195,10 @@ export async function syncStackLabelmapActors(
 
     if (!segmentationActorEntry) {
       const replacesImage = Boolean(layerActorEntry && representation);
-      const styleReplacement = (actor: unknown) => {
-        if (replacesImage) {
+      // A layer that comes back with the slice also has its colours in its
+      // first draw, and not after the next segmentation render.
+      const styleActor = (actor: unknown) => {
+        if (representation) {
           setLabelmapColorAndOpacity(
             viewport,
             {
@@ -225,7 +227,7 @@ export async function syncStackLabelmapActors(
               representationUID,
               // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
               excludeFromFidelity: true,
-              callback: ({ imageActor }) => styleReplacement(imageActor),
+              callback: ({ imageActor }) => styleActor(imageActor),
             },
           ])
         );
@@ -271,7 +273,7 @@ export async function syncStackLabelmapActors(
                   imageActor as never,
                   inheritedLabelmapStyle
                 );
-                styleReplacement(imageActor);
+                styleActor(imageActor);
               },
             },
           ])

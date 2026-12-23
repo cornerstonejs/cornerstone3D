@@ -215,6 +215,31 @@ describe.each([
 
     expect(draws(order)).toEqual(['drawn', 'drawn']);
   });
+
+  it('runs the tasks of a viewport right before each of its draws, also of a draw that was asked for earlier', async () => {
+    const { engine, viewportId, order } = await createEngine(
+      Engine,
+      `${name}-before-draw`
+    );
+    const viewport = engine.getViewport(viewportId);
+
+    engine.renderViewport(viewportId);
+    viewport.registerBeforeDrawTask(() => {
+      throw new Error('a failing task');
+    });
+    const remove = viewport.registerBeforeDrawTask(() => order.push('task'));
+    engine.runBeforeNextRender(() => order.push('frame'));
+    await frames(1);
+    expect(draws(order)).toEqual(['frame', 'task', 'drawn']);
+
+    // A frame that draws nothing of it runs none.
+    engine.runBeforeNextRender(() => order.push('frame'));
+    await frames(1);
+    remove();
+    engine.renderViewport(viewportId);
+    await frames(1);
+    expect(draws(order)).toEqual(['frame', 'task', 'drawn', 'frame', 'drawn']);
+  });
 });
 
 /**

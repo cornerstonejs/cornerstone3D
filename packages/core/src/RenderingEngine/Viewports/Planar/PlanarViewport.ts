@@ -565,6 +565,8 @@ class PlanarViewport extends BaseViewport<
   private showsPicture = false;
   /** A `setDisplaySets` removes the shown display sets and mounts new ones. */
   private replacesDisplaySets = false;
+  /** See `registerBeforeDrawTask`. */
+  private readonly beforeDrawTasks = new Set<() => void>();
   /** Set when a render path draws in `render()` instead of the engine. */
   private drewOutsideEngine = false;
   /**
@@ -4212,6 +4214,13 @@ class PlanarViewport extends BaseViewport<
     if (this.awaitsFirstImage()) {
       return;
     }
+    if (
+      getRenderSurfaceForRenderMode(
+        this.renderContext.renderPath.renderMode
+      ) === 'cpu'
+    ) {
+      this.runBeforeDrawTasks();
+    }
     this.renderContext.cpu.composition.renderPassId += 1;
     this.drewOutsideEngine = false;
 
@@ -4248,6 +4257,38 @@ class PlanarViewport extends BaseViewport<
         this.notifyFidelityStateChanged();
       }
     }
+  }
+
+  /**
+   * Registers a task that runs right before every draw of this viewport, on
+   * the GPU in the frame of the rendering engine and on the CPU in `render`.
+   * A tool that makes a layer for the view, as the cut of a labelmap at the
+   * plane of the view, brings it up to date there. The view can change after
+   * a draw was asked for, and an event of that change can come after the draw,
+   * so a layer that follows an event can show the view before for a frame. A
+   * task that throws is logged and the draw goes on.
+   *
+   * @internal
+   * @param task - What to run. It asks for no draw.
+   * @returns A function that removes the task
+   */
+  registerBeforeDrawTask(task: () => void): () => void {
+    this.beforeDrawTasks.add(task);
+
+    return () => {
+      this.beforeDrawTasks.delete(task);
+    };
+  }
+
+  /** @internal Runs the tasks of `registerBeforeDrawTask`. */
+  runBeforeDrawTasks(): void {
+    this.beforeDrawTasks.forEach((task) => {
+      try {
+        task();
+      } catch (error) {
+        log.error('A task before a draw of the viewport failed', error);
+      }
+    });
   }
 
   // ====================================================================
@@ -4448,6 +4489,7 @@ class PlanarViewport extends BaseViewport<
     );
     this.clearResolvedViewCache();
     this.overlayImageRequests.clear();
+    this.beforeDrawTasks.clear();
     this.temporaryImage?.release();
     this.temporaryImage = undefined;
     this.cpuCanvas?.remove();

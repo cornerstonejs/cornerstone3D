@@ -1,9 +1,16 @@
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
-import { Enums, type Types } from '@cornerstonejs/core';
+import { Enums, utilities, type Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
-import { canRenderVolumeViewportLabelmapAsImage } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import {
+  canRenderVolumeViewportLabelmapAsImage,
+  getVolumeViewportLabelmapImageMapperState,
+} from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import { getLabelmapCutRevision } from '../../../stateManagement/segmentation/helpers/labelmapCutRevision';
+import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
+import { getSegmentationRepresentations } from '../../../stateManagement/segmentation/getSegmentationRepresentation';
+import { SegmentationRepresentations } from '../../../enums';
 import {
   getRenderPlanLayer,
   isImageLayer,
@@ -22,12 +29,13 @@ import {
 import {
   applyPlanarOverlayDepthOffset,
   getSliceRenderingCamera,
-  getSliceState,
+  type SliceRenderingCamera,
   type SliceRenderingViewport,
 } from './volumeLabelmapSliceData';
 import {
-  canCreateResampledSliceImageData,
+  createEmptySliceImageData,
   createPlanarSliceImageData,
+  type PlanarSliceImageData,
 } from './volumeLabelmapResampledSliceData';
 
 type SegmentationReference = {
@@ -51,9 +59,16 @@ type PlanarSliceRenderingViewport = SliceRenderingViewport & {
     }>
   ) => void | Promise<void>;
   getCurrentImageId: () => string | undefined;
+  registerBeforeDrawTask?: (task: () => void) => () => void;
   render: () => void;
   type: string;
 };
+
+/** The key (`getCutKey`) of the cut that a labelmap slice actor holds. */
+const cutKeys = new WeakMap<object, string>();
+
+/** The viewports whose labelmap cuts are checked before each draw. */
+const viewportsWithCuts = new WeakSet<Types.IViewport>();
 
 function isPlanarSliceRenderingViewport(
   viewport: Types.IViewport
@@ -96,27 +111,46 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
     return [];
   }
 
-  const camera = getSliceRenderingCamera(viewport);
+  if (!getSliceRenderingCamera(viewport)) {
+    return [];
+  }
 
+  // A plane beside the volume gets an empty cut and keeps the layer: a layer
+  // that comes and goes with the slice is mounted a frame after the picture.
   return getLabelmaps(segmentation)
-    .map((layer) => {
-      const volume = getOrCreateLabelmapVolume(layer, viewport);
-      if (!volume) {
-        return;
-      }
+    .filter((layer) => getOrCreateLabelmapVolume(layer, viewport))
+    .map((layer) =>
+      createLabelmapRepresentationUID({
+        segmentationId,
+        referencedId: layer.labelmapId,
+      })
+    );
+}
 
-      const state = getSliceState(viewport, volume, camera);
-      const canShowSlice =
-        !!state || canCreateResampledSliceImageData(volume, viewport, camera);
+/** What the cut of a labelmap volume depends on, except its voxels. */
+function getCutKey(
+  viewport: Types.IViewport,
+  segmentation: Segmentation,
+  volume: Types.IImageVolume
+): string {
+  return [
+    getLabelmapCutRevision(viewport),
+    volume.volumeId,
+    utilities.getViewportDimensionGroup(viewport, volume) ?? '',
+    getVolumeViewportLabelmapImageMapperState(viewport, segmentation).key,
+  ].join('|');
+}
 
-      return canShowSlice
-        ? createLabelmapRepresentationUID({
-            segmentationId,
-            referencedId: layer.labelmapId,
-          })
-        : undefined;
-    })
-    .filter((value): value is string => !!value);
+/** The cut of a labelmap volume at the plane of the view, empty beside it. */
+function cutLabelmap(
+  volume: Types.IImageVolume,
+  viewport: PlanarSliceRenderingViewport,
+  camera: SliceRenderingCamera
+): PlanarSliceImageData {
+  return (
+    createPlanarSliceImageData(volume, viewport, camera) ??
+    createEmptySliceImageData(volume, camera)
+  );
 }
 
 export async function addVolumeLabelmapImageMapperActors(args: {
@@ -142,34 +176,73 @@ export async function addVolumeLabelmapImageMapperActors(args: {
   });
 }
 
+/**
+ * Brings the labelmap slice actors of a segmentation to the plane of the view:
+ * cuts the labelmap again when its cut is of another view or of older voxels,
+ * and puts the actors on the plane, in front of the images. A hidden actor
+ * keeps the cut that it has, until it shows.
+ */
 export function updateVolumeLabelmapImageMapperActors(args: {
   viewport: Types.IViewport;
   segmentation: Segmentation;
   segmentationId: string;
-  actorEntries?: Types.ActorEntry[];
   outlineAtImageEdges?: boolean;
 }): void {
-  const {
-    viewport,
-    segmentation,
-    segmentationId,
-    actorEntries,
-    outlineAtImageEdges,
-  } = args;
+  const { viewport, segmentation, segmentationId, outlineAtImageEdges } = args;
 
-  if (
-    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) ||
-    !isPlanarSliceRenderingViewport(viewport)
-  ) {
+  if (!isPlanarSliceRenderingViewport(viewport)) {
     return;
   }
 
-  updatePlanarLabelmapImageMapperActors({
+  // A slab takes the labelmap from its volume. Until that is mounted, the cut
+  // that is still there follows the view.
+  const cutsLabelmap = canRenderVolumeViewportLabelmapAsImage(
     viewport,
-    segmentation,
-    segmentationId,
-    actorEntries,
-    outlineAtImageEdges,
+    segmentation
+  );
+  const actorEntries = viewport
+    .getActors()
+    .filter(
+      ({ actor, displaySetId, representationUID }) =>
+        isLabelmapRepresentationUID(representationUID, segmentationId) &&
+        (cutsLabelmap || cutKeys.has(actor)) &&
+        actor.getVisibility?.() !== false &&
+        isImageLayer(viewport, getRenderPlanLayer(viewport, displaySetId))
+    );
+  const camera = actorEntries.length && getSliceRenderingCamera(viewport);
+
+  if (!camera) {
+    return;
+  }
+
+  actorEntries.forEach((actorEntry) => {
+    const layer = getLabelmaps(segmentation).find(
+      ({ labelmapId }) => labelmapId === actorEntry.referencedId
+    );
+    const volume = layer && getOrCreateLabelmapVolume(layer, viewport);
+
+    if (!volume) {
+      return;
+    }
+
+    const actor = actorEntry.actor as vtkImageSlice;
+    const mapper = actor.getMapper() as vtkImageMapper;
+    const cutKey = getCutKey(viewport, segmentation, volume);
+
+    if (cutKeys.get(actor) !== cutKey) {
+      mapper.setInputData(cutLabelmap(volume, viewport, camera).imageData);
+      mapper.modified();
+      setLabelOutlineAtImageEdges(mapper, !!outlineAtImageEdges);
+      actor.modified();
+      cutKeys.set(actor, cutKey);
+    }
+
+    applyPlanarOverlayDepthOffset(
+      actor,
+      mapper.getInputData(),
+      camera,
+      getPlanarOverlayOrder(viewport, actor)
+    );
   });
 }
 
@@ -198,6 +271,10 @@ async function addPlanarLabelmapImageMapperActors(args: {
   const { viewport, segmentation, segmentationId, outlineAtImageEdges } = args;
   const camera = getSliceRenderingCamera(viewport);
 
+  if (!camera) {
+    return;
+  }
+
   for (const layer of getLabelmaps(segmentation)) {
     const volume = getOrCreateLabelmapVolume(layer, viewport);
 
@@ -205,11 +282,8 @@ async function addPlanarLabelmapImageMapperActors(args: {
       continue;
     }
 
-    const sliceData = createPlanarSliceImageData(volume, viewport, camera);
-
-    if (!sliceData) {
-      continue;
-    }
+    const cutKey = getCutKey(viewport, segmentation, volume);
+    const sliceData = cutLabelmap(volume, viewport, camera);
 
     const currentImageId =
       viewport.getCurrentImageId() ??
@@ -249,14 +323,14 @@ async function addPlanarLabelmapImageMapperActors(args: {
           mapper.setInputData(sliceData.imageData);
           mapper.modified();
           setLabelOutlineAtImageEdges(mapper, !!outlineAtImageEdges);
-          if (camera) {
-            applyPlanarOverlayDepthOffset(
-              imageActor,
-              sliceData.imageData,
-              camera,
-              getPlanarOverlayOrder(viewport, imageActor)
-            );
-          }
+          applyPlanarOverlayDepthOffset(
+            imageActor,
+            sliceData.imageData,
+            camera,
+            getPlanarOverlayOrder(viewport, imageActor)
+          );
+          cutKeys.set(imageActor, cutKey);
+          keepCutsWithView(viewport);
         },
       },
     ]);
@@ -265,129 +339,35 @@ async function addPlanarLabelmapImageMapperActors(args: {
   viewport.render();
 }
 
-function updatePlanarLabelmapImageMapperActors(args: {
-  viewport: PlanarSliceRenderingViewport;
-  segmentation: Segmentation;
-  segmentationId: string;
-  actorEntries?: Types.ActorEntry[];
-  outlineAtImageEdges?: boolean;
-}): void {
-  const {
-    viewport,
-    segmentation,
-    segmentationId,
-    actorEntries,
-    outlineAtImageEdges,
-  } = args;
-  const actorEntriesByLabelmapId = new Map(
-    (actorEntries ?? viewport.getActors())
-      .filter((actorEntry) =>
-        isLabelmapRepresentationUID(
-          actorEntry.representationUID,
-          segmentationId
-        )
-      )
-      .map((actorEntry) => [actorEntry.referencedId, actorEntry] as const)
-  );
-  const camera = getSliceRenderingCamera(viewport);
-
-  getLabelmaps(segmentation).forEach((layer) => {
-    const actorEntry = actorEntriesByLabelmapId.get(layer.labelmapId);
-
-    if (!actorEntry) {
-      return;
-    }
-
-    const volume = getOrCreateLabelmapVolume(layer, viewport);
-
-    if (!volume) {
-      return;
-    }
-
-    const sliceData = createPlanarSliceImageData(volume, viewport, camera);
-
-    if (!sliceData) {
-      return;
-    }
-
-    const mapper = actorEntry.actor.getMapper() as vtkImageMapper;
-
-    mapper.setInputData(sliceData.imageData);
-    mapper.modified();
-    setLabelOutlineAtImageEdges(mapper, !!outlineAtImageEdges);
-
-    if (camera) {
-      applyPlanarOverlayDepthOffset(
-        actorEntry.actor as vtkImageSlice,
-        sliceData.imageData,
-        camera,
-        getPlanarOverlayOrder(viewport, actorEntry.actor as vtkImageSlice)
-      );
-    }
-    actorEntry.actor.modified?.();
-  });
-}
-
 /**
- * Puts the labelmap slice actors of a segmentation back on the view plane of
- * a planar viewport, with the slice images that they hold now.
- *
- * A camera move along the view normal moves the view plane at once, and the
- * slice image for the new plane arrives with the next segmentation render.
- * Without this placement in between, the actors stay on the old plane for one
- * frame, where the image hides them when the plane moved toward the camera.
- * A viewport that draws its source from its images has such actors only for
- * the labelmap of other images of `segmentation`.
+ * Cuts the labelmaps of a viewport before a draw when the view, or a voxel,
+ * changed since their last cut. So every frame shows a labelmap at the plane
+ * of its picture, and many changes between two draws take one cut.
  */
-export function placeVolumeLabelmapImageMapperActors(args: {
-  viewport: Types.IViewport;
-  segmentationId: string;
-  segmentation?: Segmentation;
-}): void {
-  const { viewport, segmentationId, segmentation } = args;
-
-  if (
-    !isPlanarSliceRenderingViewport(viewport) ||
-    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)
-  ) {
+function keepCutsWithView(viewport: PlanarSliceRenderingViewport): void {
+  if (viewportsWithCuts.has(viewport) || !viewport.registerBeforeDrawTask) {
     return;
   }
 
-  const camera = getSliceRenderingCamera(viewport);
+  viewportsWithCuts.add(viewport);
+  viewport.registerBeforeDrawTask(() => {
+    getSegmentationRepresentations(viewport)?.forEach(
+      ({ segmentationId, type }) => {
+        const segmentation =
+          type === SegmentationRepresentations.Labelmap &&
+          getSegmentation(segmentationId);
 
-  if (!camera) {
-    return;
-  }
-
-  viewport
-    .getActors()
-    .filter((actorEntry) => {
-      const layer = getRenderPlanLayer(viewport, actorEntry.displaySetId);
-
-      return (
-        layer?.draw === 'webgl' &&
-        isImageLayer(viewport, layer) &&
-        isLabelmapRepresentationUID(
-          actorEntry.representationUID,
-          segmentationId
-        )
-      );
-    })
-    .forEach((actorEntry) => {
-      const actor = actorEntry.actor as vtkImageSlice;
-      const imageData = (actor.getMapper() as vtkImageMapper).getInputData();
-
-      if (!imageData) {
-        return;
+        if (segmentation) {
+          updateVolumeLabelmapImageMapperActors({
+            viewport,
+            segmentation,
+            segmentationId,
+            outlineAtImageEdges: true,
+          });
+        }
       }
-
-      applyPlanarOverlayDepthOffset(
-        actor,
-        imageData,
-        camera,
-        getPlanarOverlayOrder(viewport, actor)
-      );
-    });
+    );
+  });
 }
 
 /**
