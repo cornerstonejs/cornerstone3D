@@ -62,6 +62,10 @@ import {
   type Volume3DProjectionFraming,
 } from './Volume3DProjectionTypes';
 import {
+  getVolume3DViewUpInPlane,
+  withPositionOfDirection,
+} from './volume3DProjectionCamera';
+import {
   getVolume3DZeroRotationViewUp,
   setVolume3DZeroRotationViewUp,
 } from './volume3DProjectionSnapshot';
@@ -729,6 +733,9 @@ class VolumeViewport3D extends BaseViewport<
    * `clippingRange` of the patch, as the camera read before a zoom or a pan
    * gives it, is not applied.
    *
+   * A `viewPlaneNormal` without a `position` turns the camera about its focal
+   * point and keeps its distance, so the content stays in view.
+   *
    * @param viewStatePatch - The camera fields to change.
    * @throws RangeError if the mounted dynamic volume has no such dimension group.
    */
@@ -751,7 +758,10 @@ class VolumeViewport3D extends BaseViewport<
 
     const previousCamera = this.getCameraForEvent();
     const previous = this.viewState.dimensionGroupNumber;
-    applyVolume3DCamera(this.renderContext, viewStatePatch);
+    applyVolume3DCamera(
+      this.renderContext,
+      withPositionOfDirection(this.getRuntimeCamera(), viewStatePatch)
+    );
     this.viewState = this.getRuntimeCamera();
     if ('dimensionGroupNumber' in viewStatePatch) {
       this.viewState.dimensionGroupNumber = viewStatePatch.dimensionGroupNumber;
@@ -1812,22 +1822,10 @@ function getViewReferenceCamera(
     vec3.create(),
     referenceNormal ?? camera.viewPlaneNormal
   );
-  const viewUp = [
+  const viewUp = getVolume3DViewUpInPlane(viewPlaneNormal, [
     viewRef.viewUp ?? planeRestriction?.inPlaneVector1,
     camera.viewUp,
-    [0, 0, 1],
-    [0, 1, 0],
-  ]
-    .filter(Boolean)
-    .map((vector) =>
-      vec3.scaleAndAdd(
-        vec3.create(),
-        vector as Point3,
-        viewPlaneNormal,
-        -vec3.dot(vector as Point3, viewPlaneNormal)
-      )
-    )
-    .find((vector) => !isEqual(vec3.length(vector), 0));
+  ]);
   const distance = vec3.distance(camera.position, camera.focalPoint);
   const alongNormal = point
     ? vec3.dot(
@@ -1847,7 +1845,7 @@ function getViewReferenceCamera(
     position: [
       ...vec3.scaleAndAdd(vec3.create(), focalPoint, viewPlaneNormal, distance),
     ] as Point3,
-    viewUp: [...vec3.normalize(viewUp, viewUp)] as Point3,
+    viewUp,
   };
 }
 

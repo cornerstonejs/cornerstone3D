@@ -4,6 +4,7 @@ import type { ProjectionWriteOptions } from '../ViewportProjectionTypes';
 import {
   cloneVolume3DCamera,
   rollVolume3DCamera,
+  withPositionOfDirection,
   withVolume3DProjectionZoomPan,
 } from './volume3DProjectionCamera';
 import type {
@@ -140,7 +141,9 @@ export function getVolume3DProjectionFraming(
  * `worldPan`, the same world point at the centre of the canvas. A `worldPan`
  * is taken in place of `pan`. A
  * patch without one applies its camera fields, then its `rotation`, then its
- * `zoom` and its `pan` against the fit, see `Volume3DProjectionFraming`. The rotation
+ * `zoom` and its `pan` against the fit, see `Volume3DProjectionFraming`. A
+ * camera that names a view plane normal and no position turns about its focal
+ * point (`withPositionOfDirection`). The rotation
  * is absolute, as on the legacy 3D viewport: the view up turns about the view
  * plane normal until the rotation of the snapshot, measured from the view up
  * of the orientation of the viewport options, is the one asked for. A zoom
@@ -154,9 +157,13 @@ export function withVolume3DProjectionFraming(
   framing: Partial<Volume3DProjectionFraming>,
   options: ProjectionWriteOptions = {}
 ): Volume3DCamera {
+  const cameraPatch = withPositionOfDirection(
+    snapshot.metrics.camera,
+    getCameraPatch(framing)
+  );
   const patchedCamera = cloneVolume3DCamera({
     ...snapshot.metrics.camera,
-    ...getCameraPatch(framing),
+    ...cameraPatch,
   } as Volume3DCamera);
   const rotation =
     !hasOwn(framing, 'camera') && typeof framing.rotation === 'number'
@@ -172,7 +179,7 @@ export function withVolume3DProjectionFraming(
   const zoom = hasOwn(framing, 'zoom') ? framing.zoom : undefined;
   const pan = hasOwn(framing, 'pan') ? framing.pan : undefined;
   const worldPan = hasOwn(framing, 'worldPan') ? framing.worldPan : undefined;
-  const fit = hasOwn(framing, 'camera')
+  const fit = cameraPatch.viewPlaneNormal
     ? (snapshot.resolvedView?.getFitFor?.(camera) ?? snapshot.fit)
     : snapshot.fit;
 

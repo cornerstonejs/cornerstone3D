@@ -1,5 +1,6 @@
 import { quat, vec3 } from 'gl-matrix';
 import type { ICamera, Point2, Point3 } from '../../../types';
+import isEqual from '../../../utilities/isEqual';
 import type { ProjectionScale } from '../ViewportProjectionTypes';
 import type { Volume3DProjectionFit } from './Volume3DProjectionTypes';
 import type { Volume3DCamera } from './viewport3DTypes';
@@ -169,6 +170,80 @@ export function rollVolume3DCamera(
   return {
     ...camera,
     viewUp: [turnedViewUp[0], turnedViewUp[1], turnedViewUp[2]],
+  };
+}
+
+/**
+ * The first of some vectors that gives a direction in the plane of a view,
+ * taken into that plane as a unit vector: the view up of a camera that turned.
+ *
+ * @param viewPlaneNormal - The unit view plane normal of the view.
+ * @param candidates - The vectors, the preferred one first.
+ */
+export function getVolume3DViewUpInPlane(
+  viewPlaneNormal: ArrayLike<number>,
+  candidates: Array<Point3 | undefined>
+): Point3 {
+  const normal = viewPlaneNormal as vec3;
+  const viewUp = [...candidates, [0, 0, 1], [0, 1, 0]]
+    .filter(Boolean)
+    .map((vector) =>
+      vec3.scaleAndAdd(
+        vec3.create(),
+        vector as Point3,
+        normal,
+        -vec3.dot(vector as Point3, normal)
+      )
+    )
+    .find((vector) => !isEqual(vec3.length(vector), 0));
+
+  return [...vec3.normalize(viewUp, viewUp)] as Point3;
+}
+
+/**
+ * Completes a camera patch that names a direction and no position: the camera
+ * turns about its focal point, or the one of the patch, and keeps its
+ * distance. vtk.js by itself keeps the position and moves the focal point,
+ * which takes the content out of the view, and the position that a merge with
+ * the camera now gives undoes the turn. Without a view up in the patch the
+ * camera keeps its own, taken into the plane of the view.
+ *
+ * @param camera - The camera now.
+ * @param patch - The camera fields to change.
+ * @returns The patch, with the focal point, the position and the view up of
+ *   the turn.
+ */
+export function withPositionOfDirection(
+  camera: Pick<Volume3DCamera, 'focalPoint' | 'position' | 'viewUp'>,
+  patch: Partial<Volume3DCamera>
+): Partial<Volume3DCamera> {
+  const { viewPlaneNormal, ...others } = patch;
+
+  if (!viewPlaneNormal || patch.position) {
+    return patch;
+  }
+
+  const normal = vec3.normalize(vec3.create(), viewPlaneNormal);
+
+  // Three zeros, or not numbers: no direction to turn to.
+  if (!(vec3.length(normal) > 0)) {
+    return others;
+  }
+
+  const focalPoint = patch.focalPoint ?? camera.focalPoint;
+
+  return {
+    ...patch,
+    focalPoint,
+    position: [
+      ...vec3.scaleAndAdd(
+        vec3.create(),
+        focalPoint,
+        normal,
+        vec3.distance(camera.position, camera.focalPoint)
+      ),
+    ] as Point3,
+    viewUp: patch.viewUp ?? getVolume3DViewUpInPlane(normal, [camera.viewUp]),
   };
 }
 
