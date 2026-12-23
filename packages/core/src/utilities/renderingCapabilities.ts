@@ -1348,8 +1348,8 @@ export function detectRenderingCapabilities({
     if (measured) {
       return formats;
     }
-    measured = true;
-    // A detached profile must never update a different renderer's record.
+    // A detached profile must never update a different renderer's record. A
+    // wait for WebGL allows no probe: the next read after it measures.
     if (
       !record ||
       record.renderer !== contextInfo.renderer ||
@@ -1357,6 +1357,7 @@ export function detectRenderingCapabilities({
     ) {
       return formats ?? NO_GPU_FORMATS;
     }
+    measured = true;
     unconfirmedEdgeTested = true;
     const start = performance.now();
     const probed = probeRenderingLimits(
@@ -1381,6 +1382,10 @@ export function detectRenderingCapabilities({
         applyEdgeSearch(target, probed, searchStartEdge());
       });
       edgeRetest = false;
+    } else if (isWebGLBlocked()) {
+      // The browser refused the context of the probe, which started a wait.
+      measured = false;
+      return formats ?? NO_GPU_FORMATS;
     }
 
     formats = probed?.formats ?? formats ?? { ...NO_GPU_FORMATS };

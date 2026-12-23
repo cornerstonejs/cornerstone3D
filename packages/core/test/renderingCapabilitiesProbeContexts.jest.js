@@ -13,6 +13,11 @@ import {
 } from '../src/utilities/renderingCapabilities';
 import { probeRenderingLimits } from '../src/utilities/textureSupport';
 import { init, resetInitialization } from '../src/init';
+import {
+  endWebGLBlock,
+  resetWebGLAvailability,
+  startWebGLBlock,
+} from '../src/utilities/webglAvailability';
 
 jest.mock('../src/utilities/textureSupport', () => ({
   ...jest.requireActual('../src/utilities/textureSupport'),
@@ -140,6 +145,56 @@ describe('The contexts of the capability probe', () => {
     getContextSpy.mockRestore();
     globalThis.requestIdleCallback = originalRequestIdleCallback;
     resetRenderingCapabilities({ clearStorage: true });
+  });
+
+  describe('during a wait for WebGL', () => {
+    afterEach(() => resetWebGLAvailability());
+
+    it.each(['cooldown', 'chrome', 'calibration'])(
+      'answers no format, probes nothing, and measures at the first read after it (%s)',
+      (reason) => {
+        const capabilities = getRenderingCapabilities();
+
+        startWebGLBlock(Date.now() + 60000, reason);
+        // Each read: the first one used to spoil all that followed.
+        for (let read = 0; read < 2; read++) {
+          expect(capabilities.norm16).toBe(false);
+          expect(capabilities.floatLinear).toBe(false);
+          expect(capabilities.max3DTextureSize).toBe(2048);
+        }
+        expect(probeRenderingLimits).not.toHaveBeenCalled();
+        expect(storedProfile()).toBeNull();
+
+        endWebGLBlock(reason);
+        expect(getRenderingCapabilities()).toMatchObject(ALL_FORMATS);
+        expect(capabilities.norm16).toBe(true);
+        expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('measures after a wait that the refused probe itself started', () => {
+      const capabilities = getRenderingCapabilities();
+
+      probeRenderingLimits.mockImplementationOnce(() => {
+        startWebGLBlock(Date.now() + 60000, 'chrome');
+        return null;
+      });
+      expect(capabilities.norm16).toBe(false);
+      expect(capabilities.norm16).toBe(false);
+      expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
+      endWebGLBlock('chrome');
+      expect(capabilities.norm16).toBe(true);
+      expect(probeRenderingLimits).toHaveBeenCalledTimes(2);
+    });
+
+    it('probes once when the probe fails without a wait', () => {
+      const capabilities = getRenderingCapabilities();
+
+      probeRenderingLimits.mockReturnValue(null);
+      expect(capabilities.norm16).toBe(false);
+      expect(capabilities.floatLinear).toBe(false);
+      expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('opens one WebGL context and releases it, with no texture probe and no canvas copy', () => {
