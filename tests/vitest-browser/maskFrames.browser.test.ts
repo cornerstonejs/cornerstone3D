@@ -6,6 +6,7 @@ import {
   imageLoader,
   init as coreInit,
   RenderingEngine,
+  setRenderBackend,
   utilities,
   type PlanarViewport,
   type Types,
@@ -512,57 +513,65 @@ describe.each(['gpu', 'cpu'] as const)(
         .toBe(true);
     });
 
-    test('when a slab goes', async () => {
-      const at = alongZ;
-      const stack = addSeries('ct', at);
-      const viewport = openPane();
-      const [masked, shown] = [10, 12];
+    test.each(['auto', '3d', '2d'])(
+      'when a slab comes, moves to another path and goes, with texture mode %s',
+      async (textureMode) => {
+        const stack = addSeries('ct', alongZ);
+        const viewport = openPane();
+        const [masked, shown] = [10, 12];
 
-      await mount(viewport, { orientation: OrientationAxis.AXIAL });
-      const images = imageLoader.createAndCacheDerivedLabelmapImages(
-        stack.imageIds
-      );
-      // Only one image has a mask. A slab around the plane shows it.
-      images[masked].voxelManager.getScalarData().fill(masked + 1);
-      addMask(images, stack.imageIds);
-      viewport.setViewState({
-        slice: { kind: 'volumePoint', sliceWorldPoint: [16, 16, shown] },
-      });
-      viewport.setDisplaySetAppearance({
-        slabThickness: 10,
-        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-      });
+        await mount(viewport, {
+          orientation: OrientationAxis.AXIAL,
+          textureMode,
+        });
+        const images = imageLoader.createAndCacheDerivedLabelmapImages(
+          stack.imageIds
+        );
 
-      const showsMask = () => {
-        const canvas = viewport.getCanvas();
-        const copy = document.createElement('canvas').getContext('2d');
+        // Only one image has a mask. A slab around the plane shows it, and a
+        // picture of the images on both sides of the plane.
+        for (let i = (COUNT * COUNT) / 2; i < COUNT * COUNT; i++) {
+          images[masked].voxelManager.setAtIndex(i, masked + 1);
+        }
+        addMask(images, stack.imageIds);
+        viewport.setViewState({
+          slice: { kind: 'volumePoint', sliceWorldPoint: [16, 16, shown] },
+        });
+        await wait(400);
 
-        copy.drawImage(canvas, PANE / 2, PANE / 2, 1, 1, 0, 0, 1, 1);
+        const isRight = (look: Look) =>
+          look.length > 0 &&
+          look.every(({ picture, mask }) =>
+            picture > shown + 1 ? mask === masked : mask === 'none'
+          );
+        const painted: Look[] = [];
+        const draws = recordDraws(viewport);
+        let watching = true;
+        const watch = () => {
+          painted.push(read(viewport));
+          if (watching) requestAnimationFrame(watch);
+        };
 
-        return isMask(copy.getImageData(0, 0, 1, 1).data);
-      };
+        requestAnimationFrame(watch);
+        for (const slabThickness of [6, 14, 0, 14, 0]) {
+          await frame();
+          viewport.setDisplaySetAppearance({
+            slabThickness,
+            blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          });
+          await wait(250);
 
-      await expect.poll(showsMask, { timeout: 3000 }).toBe(true);
-      await wait(150);
-      await frame();
+          const [{ picture }] = painted.at(-1);
 
-      const labelled: boolean[] = [];
-
-      viewport.element.addEventListener(Enums.Events.IMAGE_RENDERED, () =>
-        labelled.push(showsMask())
-      );
-      viewport.setDisplaySetAppearance({ slabThickness: 0 });
-      // The CPU draws at once, and again with the mask before the screen does.
-      if (renderBackend === 'cpu') await frames(2);
-      const drawn = renderBackend === 'cpu' ? labelled.length : 0;
-
-      expect(viewport.getRenderPlan()[0].slab).toBe(0);
-      await wait(150);
-      viewport.render();
-      await wait(50);
-      expect(labelled.length).toBeGreaterThan(drawn);
-      expect(labelled.slice(drawn)).not.toContain(true);
-    });
+          expect(picture > shown + 1).toBe(slabThickness > 0);
+          painted.splice(0).forEach((look) => expect(look).toSatisfy(isRight));
+          // The CPU draws more than once before the screen does.
+          if (renderBackend === 'gpu')
+            draws.take().forEach((look) => expect(look).toSatisfy(isRight));
+        }
+        watching = false;
+      }
+    );
 
     test.each([
       ['a slice', {}],
@@ -662,5 +671,63 @@ describe.each(['gpu', 'cpu'] as const)(
         }
       }
     );
+  }
+);
+
+test.each([
+  ['a slice', {}],
+  [
+    'a slab',
+    {
+      appearance: {
+        slabThickness: 14,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      },
+    },
+  ],
+])(
+  'A mask on %s of a volume stays on screen when the render backend changes',
+  async (_name, options: { appearance?: object }) => {
+    const stack = addSeries('ct', () => 12);
+    const viewport = openPane();
+
+    setRenderBackend('gpu');
+    try {
+      await viewport.setDisplaySets({
+        displaySetId: 'ct',
+        options: {
+          orientation: turnedBy(90),
+          appearance: {
+            voiRange: { lower: 0, upper: 255 },
+            ...options.appearance,
+          },
+        },
+      });
+      maskSeries(stack, () => 12);
+      await expect
+        .poll(() => matches(read(viewport)), { timeout: 3000 })
+        .toBe(true);
+      await wait(200);
+
+      const painted: Look[] = [];
+      let watching = true;
+      const watch = () => {
+        painted.push(read(viewport));
+        if (watching) requestAnimationFrame(watch);
+      };
+
+      requestAnimationFrame(watch);
+      for (const backend of ['cpu', 'gpu', 'cpu', 'gpu'] as const) {
+        setRenderBackend(backend);
+        await wait(250);
+        expect(viewport.getRenderPlan()[0].draw).toBe(
+          backend === 'cpu' ? 'canvas' : 'webgl'
+        );
+        painted.splice(0).forEach((look) => expect(look).toSatisfy(matches));
+      }
+      watching = false;
+    } finally {
+      setRenderBackend('auto');
+    }
   }
 );
