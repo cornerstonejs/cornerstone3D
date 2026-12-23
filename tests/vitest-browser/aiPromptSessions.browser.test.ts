@@ -153,7 +153,7 @@ async function open(
     await change();
     viewport.render();
     await expect.poll(() => ai.encoded).toBeGreaterThan(encoded);
-    await wait(50);
+    await settled();
   };
   const phase = (dimensionGroupNumber: number) =>
     encoded(() => viewport.setViewState({ dimensionGroupNumber }));
@@ -208,14 +208,14 @@ async function open(
   const preview = () => segmentation.getPreview(viewport);
   /** All panes have drawn, one that follows another shows its slice, and the
    * controller has seen the image and has nothing left to do. What has not come
-   * by then never comes, however late the frames are. */
+   * by then never comes, however late the frames are. The engine also has the
+   * hidden viewport in which the controller draws an image for the model. */
   async function settled() {
-    for (const pane of engine.getViewports<PlanarViewport>())
-      await renderAndWait(pane.element, pane);
-    const slices = () =>
-      engine
-        .getViewports<PlanarViewport>()
-        .map((pane) => pane.getCurrentImageIdIndex());
+    const panes = engine
+      .getViewports<PlanarViewport>()
+      .filter((pane) => elements.includes(pane.element));
+    for (const pane of panes) await renderAndWait(pane.element, pane);
+    const slices = () => panes.map((pane) => pane.getCurrentImageIdIndex());
     await expect.poll(() => new Set(slices()).size).toBe(1);
     await renderAndWait(element, viewport);
     await expect
@@ -692,11 +692,11 @@ describe('a late result', () => {
     async (_, leave) => {
       const scene = await openPhases();
       const { viewport, mark, markers, preview, stored, segment, ten } = scene;
+      const { settled } = scene;
       const back = async () => {
         viewport.setViewState({ dimensionGroupNumber: 10 });
         await viewport.setImageIdIndex(2);
-        viewport.render();
-        await wait(300);
+        await settled();
       };
       // Right after the click, and with a slow model.
       mouseMove(viewport.element, A);
