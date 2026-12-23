@@ -22,6 +22,7 @@ import {
   init,
   PlanarFreehandContourSegmentationTool as Freehand,
   segmentation,
+  setReadOnly,
   ToolGroupManager,
   utilities,
 } from '@cornerstonejs/tools';
@@ -723,6 +724,90 @@ describe.each(['gpu', 'cpu'] as const)(
         .poll(seen, { interval: 20, timeout: 4000 })
         .toEqual(['red', 'picture', 'red', 'picture']);
     });
+
+    test.each([
+      ['its own layer', 2, 'blue'],
+      ['another layer', 3, 'green'],
+    ])(
+      'shows what a lock holds back from a proposal on %s, and its return',
+      async (_, index, colour) => {
+        const { panes, shows } = await open({ double: [] });
+        const liver = { segmentationId: 'mask', segmentIndex: 1 };
+        const { grid, runs } = block([5, 6], 8, 20);
+        expect(
+          await segmentation.modifySegment(
+            segmentation.get('mask').segment(index),
+            'add',
+            { grid, runs },
+            { viewport: panes.stack, preview: true }
+          )
+        ).toBe(true);
+        const both = async (over: string) => {
+          await shows(10, 5, over);
+          await shows(10, 6, over);
+          await shows(16, 5, colour);
+          await shows(5, 5, 'red');
+        };
+        await both(colour);
+        segmentation.get('mask').segment(1).lock();
+        await both('red');
+        segmentation.get('mask').segment(1).unlock();
+        await both(colour);
+        setReadOnly(liver, true);
+        await both('red');
+        expect(segmentation.getPreview(panes.stack).accept()).toBe(true);
+        await both('red');
+        expect(history.undo()).toBe(true);
+        setReadOnly(liver, false);
+        await both(colour);
+        expect(segmentation.getPreview(panes.stack).accept()).toBe(true);
+        await both(colour);
+      }
+    );
+
+    test.each([
+      ['every pane', true],
+      ['a stack alone', false],
+    ])(
+      'shows in %s an edit after the mask images came back',
+      async (_, reformats) => {
+        const { layer, shows } = await open({ double: [], reformats });
+        // The volume of the edits is there before.
+        const edit = (index: number, from: number, to: number) =>
+          segmentation.modifySegment(
+            segmentation.get('mask').segment(index),
+            'add',
+            block([5, 8], from, to)
+          );
+        expect(await edit(2, 50, 54)).toBe(true);
+        const fresh = imageLoader.createAndCacheDerivedLabelmapImages(
+          stack.imageIds
+        );
+        // The same images under the same IDs, with other voxels behind them.
+        layer.imageIds.forEach((imageId, slice) => {
+          const image = cache.getImage(imageId);
+          const { voxelManager } = fresh[slice];
+          cache.removeImageLoadObject(imageId, { force: true });
+          cache.putImageSync(imageId, {
+            ...image,
+            voxelManager,
+            getPixelData: () => voxelManager.getScalarData(),
+          } as Types.IImage);
+          fill(cache.getImage(imageId), [4, 12], 1);
+        });
+        triggerSegmentationDataModified('mask');
+        expect(await edit(2, 30, 40)).toBe(true);
+        const both = async (colour: string) => {
+          for (const slice of reformats ? [5, 8] : [5]) {
+            await shows(35, slice, colour);
+            await shows(8, slice, 'red');
+          }
+        };
+        await both('blue');
+        expect(history.undo()).toBe(true);
+        await both('picture');
+      }
+    );
 
     test.each([
       ['a layer with one image for each slice', []],
