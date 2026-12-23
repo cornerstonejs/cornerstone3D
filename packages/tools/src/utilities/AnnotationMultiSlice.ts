@@ -9,17 +9,34 @@ import {
 
 export type FramesRange = [number, number] | number;
 
+/**
+ * The index of the slice on display. While a stack loads the image of a scroll,
+ * and after that load failed, `getCurrentImageIdIndex` is already the index of
+ * the image that was asked for. The user marks the one that they see. A video
+ * always shows the frame of that index, and refers to its range while it plays.
+ */
+function shownSliceIndex(viewport): number {
+  const sliceIndex =
+    viewport.type === Enums.ViewportType.VIDEO
+      ? undefined
+      : viewport.getViewReference()?.sliceIndex;
+
+  return typeof sliceIndex === 'number'
+    ? sliceIndex
+    : viewport.getCurrentImageIdIndex();
+}
+
 /** A range is specified as zero-based slice indices. Frame numbers in the
  * user interface and the video playback range start at one. */
 export default class AnnotationMultiSlice {
   /**
    * Sets the given annotation start slice index to the provided value (or
-   * the current image index).
+   * the index of the image on display).
    */
   public static setStartRange(
     viewport,
     annotation,
-    startRange = viewport.getCurrentImageIdIndex()
+    startRange = shownSliceIndex(viewport)
   ) {
     return this.setRange(viewport, annotation, startRange);
   }
@@ -31,7 +48,7 @@ export default class AnnotationMultiSlice {
   public static setEndRange(
     viewport,
     annotation,
-    endRange = viewport.getCurrentImageIdIndex()
+    endRange = shownSliceIndex(viewport)
   ) {
     return this.setRange(viewport, annotation, undefined, endRange);
   }
@@ -98,7 +115,7 @@ export default class AnnotationMultiSlice {
   public static setSingle(
     viewport,
     annotation,
-    current = viewport.getCurrentImageIdIndex()
+    current = shownSliceIndex(viewport)
   ) {
     return this.setRange(viewport, annotation, current, current);
   }

@@ -115,6 +115,29 @@ describe('editing the plane of a stored measurement', () => {
     expect(record.metadata.cameraFocalPoint).toEqual([0, 0, 3]);
   });
 
+  it('marks the image on display while a stack loads the next one', () => {
+    // The view reference stays at image 3 until image 9 is there.
+    const loading = { ...pane, getCurrentImageIdIndex: () => 9 };
+    expect(AnnotationMultiSlice.setStartRange(loading, record)).toBe(true);
+    expect(record.metadata.sliceIndex).toBe(3);
+    expect(AnnotationMultiSlice.setStartRange(loading, record, 0)).toBe(true);
+    expect(AnnotationMultiSlice.setEndRange(loading, record)).toBe(true);
+    expect(AnnotationMultiSlice.getFrameRange(record)).toEqual([1, 4]);
+    expect(AnnotationMultiSlice.setSingle(loading, record)).toBe(true);
+    expect(AnnotationMultiSlice.getFrameRange(record)).toBe(4);
+  });
+
+  it('marks the frame on display of a video, which refers to its range while it plays', () => {
+    const playing = {
+      ...pane,
+      type: Enums.ViewportType.VIDEO,
+      getDisplaySets: () => [{}],
+      getCurrentImageIdIndex: () => 9,
+    };
+    expect(AnnotationMultiSlice.setSingle(playing, record)).toBe(true);
+    expect(record.metadata.sliceIndex).toBe(9);
+  });
+
   it('moves the depth reference along with the handles', () => {
     expect(moveAnnotationToViewPlane(record, pane)).toBe(record);
     expect(record.metadata.planeRestriction.point).toEqual(
