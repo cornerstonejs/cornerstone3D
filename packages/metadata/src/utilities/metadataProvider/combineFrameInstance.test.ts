@@ -28,6 +28,40 @@ describe('combineFrameInstance fallbacks', () => {
     expect(Object.keys(instance)).not.toContain('ImagePositionPatient');
   });
 
+  // The frames run on over the time slots, and the slices start again in each.
+  it.each([
+    ['every slot has all slices', [1, 2, 3, 1, 2, 3], [0, 2, 4, 0, 2, 4]],
+    ['a slot misses a slice', [1, 2, 3, 1, 3, 2], [0, 2, 4, 0, 4, 2]],
+    ['the slices count from 0', [0, 1, 2, 0, 1, 2], [0, 2, 4, 0, 2, 4]],
+  ])(
+    'gives the frames of a gated NM one slice position when %s',
+    (_name, slices, expected) => {
+      const gated = {
+        NumberOfFrames: 6,
+        SpacingBetweenSlices: 2,
+        TimeSlotVector: [1, 1, 1, 2, 2, 2],
+        SliceVector: slices,
+        DetectorInformationSequence: [
+          {
+            ImagePositionPatient: [1, 2, 3],
+            ImageOrientationPatient: [1, 0, 0, 0, 1, 0],
+          },
+        ],
+      };
+      const depths = (instance) =>
+        [1, 2, 3, 4, 5, 6].map(
+          (frame) =>
+            combineFrameInstance(frame, instance).ImagePositionPatient[2] - 3
+        );
+
+      expect(depths(gated)).toEqual(expected);
+      // Without a slice for every frame, the frames count as they did.
+      expect(depths({ ...gated, SliceVector: [1, 2] })).toEqual([
+        0, 2, 4, 6, 8, 10,
+      ]);
+    }
+  );
+
   it('gives the RTDOSE frame position from GridFrameOffsetVector', () => {
     const instance = {
       NumberOfFrames: 3,

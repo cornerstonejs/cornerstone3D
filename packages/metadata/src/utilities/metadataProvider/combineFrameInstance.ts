@@ -48,6 +48,25 @@ function rtdosePosition(view, dataset, frameNumber) {
 }
 
 /**
+ * How many slices a frame of an NM object lies after the first slice. The frames
+ * run on over the time slots of a gated object, and its SliceVector starts again
+ * in each slot.
+ */
+function slicesBeforeFrame(
+  { NumberOfFrames, SliceVector, TimeSlotVector },
+  frameNumber
+) {
+  const isGated =
+    Array.isArray(TimeSlotVector) &&
+    Array.isArray(SliceVector) &&
+    SliceVector.length === Number(NumberOfFrames);
+  const slices = isGated ? SliceVector.map(Number) : [];
+  const offset = slices[frameNumber - 1] - Math.min(...slices);
+
+  return Number.isFinite(offset) ? offset : frameNumber - 1;
+}
+
+/**
  * The computed attributes of a frame view: the split ImageType, and the
  * position and orientation that a modality keeps outside the functional
  * groups.
@@ -56,8 +75,8 @@ function rtdosePosition(view, dataset, frameNumber) {
  *   a DetectorInformationSequence and no root position or orientation: the
  *   NM orientation comes from the detector when the frame has none. When the
  *   root has no position, the NM position is the detector position moved
- *   `SpacingBetweenSlices * (frameNumber - 1)` along the normal, and it
- *   replaces a per-frame position.
+ *   `SpacingBetweenSlices` along the normal for each slice before the frame
+ *   (`slicesBeforeFrame`), and it replaces a per-frame position.
  * - Otherwise RTDOSE: the position from GridFrameOffsetVector.
  * - Any frame that still has no position gets `[0, 0, frameNumber]`, so the
  *   frames of a multi-frame image with no position (US, XA) stay distinct.
@@ -90,7 +109,7 @@ function frameAttributes(view, { dataset, frameNumber }) {
       attributes.ImagePositionPatient = alongNormal(
         detector.ImagePositionPatient.map(Number),
         rootOrientation.map(Number),
-        spacing * (frameNumber - 1)
+        spacing * slicesBeforeFrame(dataset, frameNumber)
       );
     }
   } else if (dataset.GridFrameOffsetVector) {
