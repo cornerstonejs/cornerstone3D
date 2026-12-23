@@ -131,7 +131,7 @@
       },
       "volumePriorityLoading": {
         "name": "Prioritizing Slices during Volume Loading",
-        "description": "Demonstrates how to customize the slice loading order using the streaming-image volume loader"
+        "description": "Load two volumes side by side, from the middle outwards."
       },
       "programaticPanZoom": {
         "name": "Programmatic Pan and Zoom",
@@ -455,6 +455,10 @@
         "name": "Advanced Labelmap Editing",
         "description": "Rotate a plane, paint a stroke, and change the slab depth and edge smoothing while inspecting the render plan."
       },
+      "editSegments": {
+        "name": "Edit Segments from Your Application",
+        "description": "Add, remove or set voxels from code, run a cancellable model for two organs, accept or reject the preview and undo each action in one step."
+      },
       "labelmapOverlapPlayground": {
         "name": "Labelmap Overlap Playground",
         "description": "Minimal overlap demo with brush and eraser variants, segment selection, and an Allow Overlap toggle, with or without cpu=true."
@@ -691,7 +695,7 @@
       },
       "generateImageFromTimeData": {
         "name": "Generate 3D Volume From 4D Data",
-        "description": "Demonstrates generating a 3D volume from 4D data using subtract, average or sum."
+        "description": "Sum, average or subtract dimension groups of a 4D series once they have loaded."
       },
       "dynamicallyAddAnnotations": {
         "name": "Dynamically Add Annotations",
@@ -795,7 +799,7 @@
     "nifti": {
       "niftiBasic": {
         "name": "Load Nifti Volume",
-        "description": "Demonstrates how to load and render a nifti volume"
+        "description": "Open a 3D or a 4D NIfTI file and step through the volumes of the 4D one."
       },
       "niftiWithTools": {
         "name": "Tool Usage in Nifti",
