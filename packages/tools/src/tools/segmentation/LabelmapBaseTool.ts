@@ -354,10 +354,14 @@ export default class LabelmapBaseTool extends BaseTool {
   /** @internal The markers of the open mask, also those on another slice. */
   public static askedIn = askedIn;
 
-  /** @internal Whether a change of a prompt asks for a mask, and whether a new
-   * prompt can change the open one. Undo and Redo ask for nothing. */
+  /** @internal Whether a change of a prompt asks for a mask. Undo and Redo ask
+   * for nothing. */
   public static promptChanged = promptChanged;
+
+  /** @internal Whether a new prompt can lead to a mask. */
   public static canPrompt = canPrompt;
+
+  /** @internal Whether the pane still shows the place where Undo or Redo went. */
   public static showsReplay = showsReplay;
 
   /** @internal Group the mask and the cursor move in one action. */
