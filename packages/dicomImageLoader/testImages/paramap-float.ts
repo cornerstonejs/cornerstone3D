@@ -85,6 +85,7 @@ const WADO_URI_IMAGE_PLANE_MODULE: Types.ImagePlaneModule = {
   rows: 256,
   sliceLocation: undefined,
   sliceThickness: 2.999902,
+  spacingBetweenSlices: 2.999902,
   hasPixelSpacing: true,
   usingDefaultValues: false,
 };
