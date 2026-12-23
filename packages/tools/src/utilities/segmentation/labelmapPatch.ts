@@ -188,25 +188,15 @@ export function patchFromMask(
         const live = livePixels(mask(), rules.labelmapId, stores, frame);
         sameOrder = !!live;
         pixels = live ?? pixels;
-        if (!undo) row?.insert();
-        changed = changes.apply(pixels, undo, false);
-        if (undo) row?.remove();
-        return;
       }
-      if (undo) {
-        changes.apply(pixels, true, false);
-        row?.remove();
-        return;
-      }
-      row?.insert();
+      if (!undo) row?.insert();
       try {
-        changes.apply(pixels, false, true);
+        changed = changes.apply(pixels, undo, !!first && !undo) || !!first;
       } catch (error) {
-        changes.revert(pixels);
-        row?.remove();
+        if (!undo) row?.remove();
         throw error;
       }
-      changed = true;
+      if (undo) row?.remove();
     },
     announce() {
       if (changed)

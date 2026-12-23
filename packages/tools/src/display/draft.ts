@@ -109,6 +109,8 @@ type DraftOptions = {
   beneathStrokes?: boolean;
 };
 
+const log = utilities.logger.toolsLog.getLogger('display.draft');
+
 /** Voxels of a layer where a locked segment can be. */
 type Held = Pick<SliceStore, 'pixels' | 'offset'> &
   Partial<Pick<SliceStore, 'current'>> & { roles: Uint8Array };
@@ -169,7 +171,12 @@ function makeRoom(segmentationId?: string) {
       continue;
     // One move settles every stroke of the segment.
     if (draft.active && draft.finished && draft.proposed && draft.sharesLayer)
-      for (const change of draft.moveAway()) recordStorage(change);
+      try {
+        for (const change of draft.moveAway()) recordStorage(change);
+      } catch (error) {
+        // The edit that brought the segment is stored already.
+        log.error('Cannot show a proposal on a layer of its own', error);
+      }
   }
 }
 

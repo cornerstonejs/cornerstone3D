@@ -1067,9 +1067,14 @@ describe('a layer that the library adds', () => {
       operation: 'add',
       input: imageOf([index + 3]),
     }));
-    await expect(
-      modifySegments(edits, { preview: true, overwriteMode: 'none', viewport })
-    ).rejects.toThrow('no room');
+    expect(
+      await modifySegments(edits, {
+        preview: true,
+        overwriteMode: 'none',
+        viewport,
+      })
+    ).toBe(false);
+    expect(lastRefusal()).toBe('representation');
     expect(calls).toBe(2);
     expect(layerCount()).toBe(1);
     expect(voxels()).toEqual(before);

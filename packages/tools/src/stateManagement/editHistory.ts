@@ -57,8 +57,12 @@ export type EditStep = {
 };
 
 /** Run every part or none. */
-function run({ parts }: EditStep, undo: boolean, first?: boolean) {
-  const done: EditPart[] = [];
+export function replayAll(
+  parts: readonly Pick<EditPart, 'replay'>[],
+  undo: boolean,
+  first?: boolean
+) {
+  const done: (typeof parts)[number][] = [];
   try {
     for (const part of undo ? [...parts].reverse() : parts) {
       part.replay(undo, first);
@@ -133,7 +137,7 @@ export function memoOf(
           (held ?? all[0])?.target
         );
       },
-      restoreMemo: (undo = true) => run(step, undo),
+      restoreMemo: (undo = true) => replayAll(parts, undo),
       onRestored: (undo: boolean) => announce(step, undo),
     }),
     all
@@ -210,7 +214,7 @@ export function performEdit(
   storage: readonly StorageChange[] = []
 ) {
   try {
-    run(step, false, true);
+    replayAll(step.parts, false, true);
   } catch (error) {
     for (const { part } of [...storage].reverse()) part.replay(true);
     throw error;

@@ -277,20 +277,43 @@ export class MaskDelta {
     return !!this.size;
   }
 
-  /** Take back a first write that stopped halfway. `matches` has checked the
-   * stored voxels before it, so each one is either old or new. */
-  revert(pixels: Pixels) {
-    const { label } = this;
-    this.forEach((value, index) => {
-      if (pixels.getAtIndex(index) === value)
-        pixels.setAtIndex(index, value ? 0 : label);
-    });
+  /** Take back a write that failed in the row `last`. The rows before it hold
+   * what the write put there, because it dropped every other voxel. */
+  private takeBack(pixels: Pixels, undo: boolean, last: number) {
+    for (const [base, row] of this.rows) {
+      const restore = (x: number, paint: boolean) => {
+        const [from, to] = paint === undo ? [this.label, 0] : [0, this.label];
+        if (pixels.getAtIndex(base + x) === to)
+          pixels.setAtIndex(base + x, from);
+      };
+      if (row instanceof Uint32Array) visitBits(row, restore);
+      else
+        for (let x = row.start; x < row.end; x++)
+          restore(x, row.code === PAINT);
+      if (base === last) return;
+    }
   }
 
   /** A subsequent edit can win individual voxels during replay. Remove those
    * voxels permanently so neither a reopened preview nor Redo can claim them.
-   * Write both ends through the managers for exact dirty slices and bounds. */
+   * Write both ends through the managers for exact dirty slices and bounds.
+   * When a write fails, nothing stays. */
   apply(pixels: Pixels, undo: boolean, first: boolean) {
+    let at: number;
+    try {
+      return this.write(pixels, undo, first, (base) => (at = base));
+    } catch (error) {
+      if (at !== undefined) this.takeBack(pixels, undo, at);
+      throw error;
+    }
+  }
+
+  private write(
+    pixels: Pixels,
+    undo: boolean,
+    first: boolean,
+    enter: (base: number) => void
+  ) {
     const volume = pixels.getWritableScalarData?.();
     const paint = undo ? 0 : this.label;
     const erase = undo ? this.label : 0;
@@ -298,6 +321,7 @@ export class MaskDelta {
     let data: Values;
     let slice = -1;
     for (const [base, row] of this.rows) {
+      enter(base);
       const k = Math.floor(base / this.frame);
       if (slice !== k) {
         slice = k;

@@ -5,7 +5,7 @@ import {
   createPatch,
   planClear,
 } from '../../utilities/segmentation/labelmapPatch';
-import { performEdit, type Presence } from '../editHistory';
+import { performEdit, replayAll, type Presence } from '../editHistory';
 import { cancelSegmentDrawing } from '../../display/drawing';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
 import { cache, utilities } from '@cornerstonejs/core';
@@ -70,6 +70,59 @@ export function removeSegment(
 
   let restored: ReturnType<typeof captureSegmentPixels>;
   let active = false;
+  /** The segment itself, with its place in the list, its label and surface. */
+  const row = {
+    replay(undo: boolean) {
+      const data = getSegmentation(segmentationId);
+      const { segments, representationData } = data;
+      const map = representationData.Labelmap;
+      const surfaces = representationData.Surface?.geometryIds;
+      const order = (data.segmentOrder ??= Object.keys(segments).map(Number));
+      if (undo) {
+        // A row without a place would get a label of the shared layer.
+        if (binding) {
+          if (!map.labelmaps[binding.labelmapId]) registerLabelmap(data, layer);
+          setSegmentBinding(data, segmentIndex, { ...binding });
+        }
+        if (active) data.activeSegmentIndex = segmentIndex;
+        segments[segmentIndex] = segment;
+        order.splice(position < 0 ? order.length : position, 0, segmentIndex);
+        // Only source geometry survives deletion. A derived surface is
+        // regenerated from the restored pixels or contours.
+        if (geometry && !derived) surfaces?.set(segmentIndex, geometry);
+        attach(entry);
+        return;
+      }
+      detach(entry, true);
+      active = data.activeSegmentIndex === segmentIndex;
+      if (active) data.activeSegmentIndex = undefined;
+      // An application can have renamed it since the last Undo.
+      segment = segments[segmentIndex];
+      delete segments[segmentIndex];
+      data.segmentOrder = order.filter((i) => i !== segmentIndex);
+      if (binding) removeSegmentBinding(data, segmentIndex);
+      const removedGeometry = surfaces?.get(segmentIndex);
+      surfaces?.delete(segmentIndex);
+      if (derived && removedGeometry && cache.getGeometry(removedGeometry)) {
+        cache.removeGeometryLoadObject(removedGeometry);
+      }
+      if (active && options.setNextSegmentAsActive !== false) {
+        const remaining = data.segmentOrder.filter((i) => i && segments[i]);
+        const next = remaining[position] ?? remaining.at(-1);
+        data.activeSegmentIndex = next;
+      }
+    },
+  };
+  const voxels = {
+    replay(undo: boolean, first?: boolean) {
+      pixels?.replay(undo, first);
+      if (undo && binding)
+        restored = captureSegmentPixels(
+          getSegmentation(segmentationId),
+          segmentIndex
+        );
+    },
+  };
   const remove = {
     check(undo: boolean, presence?: Presence): ReplayStatus {
       // The label comes back with the row, before the pixels.
@@ -99,50 +152,11 @@ export function removeSegment(
       return annotations?.check(undo, presence) ?? true;
     },
     replay(undo: boolean, first?: boolean) {
+      // Undo goes backwards. The voxels and the contours need the row.
+      const parts = [...(annotations ? [annotations] : []), voxels, row];
+      replayAll(parts, undo, first);
       const data = getSegmentation(segmentationId);
-      const { segments, representationData } = data;
-      const map = representationData.Labelmap;
-      const surfaces = representationData.Surface?.geometryIds;
-      const order = (data.segmentOrder ??= Object.keys(segments).map(Number));
-      if (undo) {
-        // A row without a place would get a label of the shared layer.
-        if (binding) {
-          if (!map.labelmaps[binding.labelmapId]) registerLabelmap(data, layer);
-          setSegmentBinding(data, segmentIndex, { ...binding });
-        }
-        if (active) data.activeSegmentIndex = segmentIndex;
-        segments[segmentIndex] = segment;
-        order.splice(position < 0 ? order.length : position, 0, segmentIndex);
-        // Only source geometry survives deletion. A derived surface is
-        // regenerated from the restored pixels or contours.
-        if (geometry && !derived) surfaces?.set(segmentIndex, geometry);
-        attach(entry);
-        pixels?.replay(true);
-        if (binding) restored = captureSegmentPixels(data, segmentIndex);
-        annotations?.replay(true);
-      } else {
-        annotations?.replay(false);
-        pixels?.replay(false, first);
-        detach(entry, true);
-        active = data.activeSegmentIndex === segmentIndex;
-        if (active) data.activeSegmentIndex = undefined;
-        // An application can have renamed it since the last Undo.
-        segment = segments[segmentIndex];
-        delete segments[segmentIndex];
-        data.segmentOrder = order.filter((i) => i !== segmentIndex);
-        if (binding) removeSegmentBinding(data, segmentIndex);
-        const removedGeometry = surfaces?.get(segmentIndex);
-        surfaces?.delete(segmentIndex);
-        if (derived && removedGeometry && cache.getGeometry(removedGeometry)) {
-          cache.removeGeometryLoadObject(removedGeometry);
-        }
-        if (active && options.setNextSegmentAsActive !== false) {
-          const remaining = data.segmentOrder.filter((i) => i && segments[i]);
-          const next = remaining[position] ?? remaining.at(-1);
-          data.activeSegmentIndex = next;
-        }
-      }
-      if (map) syncLegacyLabelmapData(data);
+      if (data.representationData.Labelmap) syncLegacyLabelmapData(data);
     },
     announce(undo: boolean, first?: boolean) {
       annotations?.announce(undo);

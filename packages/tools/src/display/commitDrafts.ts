@@ -233,39 +233,47 @@ export function acceptDrafts(
   // A decision about a stroke that is still open completes that stroke.
   for (const draft of drafts) draft.finishStroke();
   const change = previewChange([], drafts, omitted);
-  decide(
-    'labelmap',
-    patch,
-    {
-      ...change,
-      check(undo, presence) {
-        const status = change.check(undo, presence);
-        if (
-          status !== true ||
-          !undo ||
-          presence ||
-          patch?.check(undo) !== 'superseded'
-        )
-          return status;
-        // Something else is stored everywhere. The strokes only return for
-        // marks that Accept had nothing to store for.
-        const replaced: Omitted = new Map();
-        for (const list of [blocked, omitted])
-          list.forEach((indices, draft) => {
-            for (const index of indices) omit(replaced, draft, index);
-          });
-        patch.visitConflicts?.(undo, conflictIn(replaced));
-        return drafts.some(
-          (draft) =>
-            !!draft.prompt ||
-            (!!patch.visitConflicts && draft.hasMarks(replaced.get(draft)))
-        )
-          ? true
-          : 'superseded';
+  const store = () =>
+    decide(
+      'labelmap',
+      patch,
+      {
+        ...change,
+        check(undo, presence) {
+          const status = change.check(undo, presence);
+          if (
+            status !== true ||
+            !undo ||
+            presence ||
+            patch?.check(undo) !== 'superseded'
+          )
+            return status;
+          // Something else is stored everywhere. The strokes only return for
+          // marks that Accept had nothing to store for.
+          const replaced: Omitted = new Map();
+          for (const list of [blocked, omitted])
+            list.forEach((indices, draft) => {
+              for (const index of indices) omit(replaced, draft, index);
+            });
+          patch.visitConflicts?.(undo, conflictIn(replaced));
+          return drafts.some(
+            (draft) =>
+              !!draft.prompt ||
+              (!!patch.visitConflicts && draft.hasMarks(replaced.get(draft)))
+          )
+            ? true
+            : 'superseded';
+        },
       },
-    },
-    drafts
-  );
+      drafts
+    );
+  try {
+    store();
+  } catch (error) {
+    // A segment needs a layer that cannot be made. The proposal is open again.
+    if (error instanceof GridMismatch) return refuse('representation');
+    throw error;
+  }
   return true;
 }
 

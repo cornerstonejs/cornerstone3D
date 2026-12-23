@@ -11,12 +11,14 @@ import { cachedLabelmapVolume } from './labelmapLayerStore';
 
 type Pixels = Types.IVoxelManager<number>;
 
-/** An edit needs voxels that some segment under it does not have. */
+/** An edit needs voxels that some segment under it does not have, or a layer
+ * that cannot be made. It is refused as a whole then. */
 export class GridMismatch extends Error {
   constructor(
-    message = 'The segments under this edit are stored on different voxel grids'
+    message = 'The segments under this edit are stored on different voxel grids',
+    options?: { cause: unknown }
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
