@@ -1213,10 +1213,12 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     const sliceVoxelManagers = new Array<
       VoxelManager<number> | VoxelManager<RGB> | null | undefined
     >(depth);
-    // The image generation of the cache when a slice found no image. A miss is
-    // reused only while no image has reached the cache since, so a frame that
-    // arrives without a call to invalidateSlice still becomes visible.
-    const sliceMissGenerations = new Array<number>(depth);
+    // The image generation of the cache when a slice found no image, or one that
+    // a better image can replace: a reduced stage, or the copy of a neighbour.
+    // Such an answer is reused only while no image has reached the cache since,
+    // so an image that arrives without a call to invalidateSlice still becomes
+    // visible. `undefined` for a slice that has its final image.
+    const sliceGenerations = new Array<number | undefined>(depth);
     let lastSliceIndex = -1;
     let lastSliceVoxelManager: VoxelManager<number> | VoxelManager<RGB> | null =
       null;
@@ -1312,14 +1314,12 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       }
 
       const cachedVoxelManager = sliceVoxelManagers[sliceIndex];
-      if (cachedVoxelManager) {
-        return cachedVoxelManager;
-      }
+      const generation = sliceGenerations[sliceIndex];
       if (
-        cachedVoxelManager === null &&
-        sliceMissGenerations[sliceIndex] === cache.getImageGeneration()
+        cachedVoxelManager !== undefined &&
+        (generation === undefined || generation === cache.getImageGeneration())
       ) {
-        return null;
+        return cachedVoxelManager;
       }
 
       const imageId = imageIds[sliceIndex];
@@ -1329,7 +1329,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
           log.warn(`ImageId not found for sliceIndex: ${sliceIndex}`);
         }
         sliceVoxelManagers[sliceIndex] = null;
-        sliceMissGenerations[sliceIndex] = cache.getImageGeneration();
+        sliceGenerations[sliceIndex] = cache.getImageGeneration();
         return null;
       }
 
@@ -1344,7 +1344,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         // Cache the absence; `invalidateSlice` or the next cached image
         // expires it.
         sliceVoxelManagers[sliceIndex] = null;
-        sliceMissGenerations[sliceIndex] = cache.getImageGeneration();
+        sliceGenerations[sliceIndex] = cache.getImageGeneration();
 
         return null;
       }
@@ -1356,6 +1356,9 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       const imageHeight = image.height ?? imageVoxelManager.dimensions?.[1];
 
       sliceVoxelManagers[sliceIndex] = imageVoxelManager;
+      sliceGenerations[sliceIndex] = cache.isImageComplete(imageId)
+        ? undefined
+        : cache.getImageGeneration();
       // The image loader gives an image its true decoded size, so a
       // sub-resolution frame and a thumbnail hold fewer voxels than one slice
       // of this volume. The image stays in the cache exactly as the loader
@@ -1388,6 +1391,17 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       return scaling ? scaleIndex(scaling, pixelIndex) : pixelIndex;
     };
 
+    /** Resolves a slice, and remembers it for the next voxel when it is final. */
+    const resolveLastSlice = (sliceIndex: number) => {
+      const imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
+
+      lastSliceIndex = sliceIndex;
+      lastSliceVoxelManager =
+        sliceGenerations[sliceIndex] === undefined ? imageVoxelManager : null;
+
+      return imageVoxelManager;
+    };
+
     function getVoxelValue(index) {
       const sliceIndex = Math.floor(index / pixelsPerSlice);
       if (sliceIndex < 0 || sliceIndex >= depth) {
@@ -1401,9 +1415,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         // A slice that holds no image resolves again, which is cheap:
         // `resolveSliceVoxelManager` remembers the miss until an image reaches
         // the cache, and the next image may be the image of this slice.
-        imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
-        lastSliceIndex = sliceIndex;
-        lastSliceVoxelManager = imageVoxelManager;
+        imageVoxelManager = resolveLastSlice(sliceIndex);
       }
 
       if (!imageVoxelManager) {
@@ -1428,9 +1440,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       if (sliceIndex === lastSliceIndex && lastSliceVoxelManager) {
         imageVoxelManager = lastSliceVoxelManager;
       } else {
-        imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
-        lastSliceIndex = sliceIndex;
-        lastSliceVoxelManager = imageVoxelManager;
+        imageVoxelManager = resolveLastSlice(sliceIndex);
       }
 
       if (!imageVoxelManager) {

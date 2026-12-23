@@ -38,6 +38,7 @@ import {
   type RegisteredVolumeLoader,
 } from '../internal/volumeLoaderRegistry';
 import VoxelStatistics from '../enums/VoxelStatistics';
+import { createStreamingImageVolume } from './cornerstoneStreamingImageVolumeLoader';
 
 interface VolumeLoaderOptions {
   imageIds: string[];
@@ -65,6 +66,11 @@ export interface LocalVolumeOptions {
   imageIds?: string[];
   referencedImageIds?: string[];
   referencedVolumeId?: string;
+  /**
+   * Leaves the volume out of the cache. The cache still holds its slices, and
+   * keeps them until the application is done with the volume and calls
+   * `cache.releaseImages(volume.imageIds)`.
+   */
   preventCache?: boolean;
   targetBuffer?: {
     type: PixelDataTypedArrayString;
@@ -331,9 +337,9 @@ export function createAndCacheDerivedVolume(
 }
 
 /**
- * Creates and caches a volume of images. When every image is loaded, the volume
- * reads them from the cache. Otherwise it is a streaming volume, and its `load`
- * brings the images that are missing or partial.
+ * Creates and caches a volume of images. When the cache has the full image of
+ * each slice, the volume reads them from there. Otherwise it is a streaming
+ * volume, and its `load` brings the images that are missing or partial.
  *
  * @param volumeId - the id of the volume
  * @param imageIds - the ids of its images
@@ -363,9 +369,7 @@ export async function createAndCacheVolumeFromImages(
 
   // A partial image, such as the copy of a neighbouring slice that a cancelled
   // progressive load left, still has to load.
-  const imageIdsToLoad = imageIds.filter((imageId) => !cache.isLoaded(imageId));
-
-  if (imageIdsToLoad.length === 0) {
+  if (imageIds.every((imageId) => cache.isImageComplete(imageId))) {
     return createAndCacheVolumeFromImagesSync(volumeId, imageIds);
   }
 
@@ -376,6 +380,19 @@ export async function createAndCacheVolumeFromImages(
   return volume;
 }
 
+/**
+ * Creates and caches a volume over images without waiting for them, for example
+ * over the images of a stack that a tool needs as a volume.
+ *
+ * Only the metadata of the images is needed. While the cache does not have the
+ * full image of each slice, the volume is a streaming one: it reads what is there
+ * (`null` for a slice without an image), `loadStatus.loaded` is false, and `load`
+ * brings the rest. A viewport that shows the volume calls `load` itself.
+ *
+ * @param volumeId - the id of the volume
+ * @param imageIds - the ids of its images
+ * @returns the volume, or the cached one with this id
+ */
 export function createAndCacheVolumeFromImagesSync(
   volumeId: string,
   imageIds: string[]
@@ -402,30 +419,25 @@ export function createAndCacheVolumeFromImagesSync(
 
   const volumeProps = generateVolumePropsFromImageIds(imageIds, volumeId);
 
-  const derivedVolume = new ImageVolume({
-    volumeId,
-    dataType: volumeProps.dataType,
-    metadata: deepClone(volumeProps.metadata),
-    dimensions: volumeProps.dimensions,
-    spacing: volumeProps.spacing,
-    origin: volumeProps.origin,
-    direction: volumeProps.direction,
-    referencedVolumeId: volumeProps.referencedVolumeId,
-    imageIds: volumeProps.imageIds,
-    referencedImageIds: volumeProps.referencedImageIds,
-    numberOfComponents: volumeProps.numberOfComponents,
-  }) as IImageVolume;
+  volumeProps.metadata = deepClone(volumeProps.metadata);
 
-  cache.putVolumeSync(volumeId, derivedVolume);
+  const volume = (
+    imageIds.every((imageId) => cache.isImageComplete(imageId))
+      ? new ImageVolume(volumeProps)
+      : createStreamingImageVolume(volumeProps)
+  ) as IImageVolume;
 
-  return derivedVolume;
+  cache.putVolumeSync(volumeId, volume);
+
+  return volume;
 }
 
 /**
  * Creates and cache a volume based on a set of provided properties including
  * dimensions, spacing, origin, direction, metadata, scalarData. It should be noted that
  * scalarData should be provided for this function to work. If a volume with the same
- * Id exists in the cache it returns it immediately.
+ * Id exists in the cache it returns it immediately. An id can be used again once
+ * its volume left the cache and nothing uses the slices of that volume any more.
  * @param volumeId - Id of the generated volume
  * @param options - Object containing scalarData, metadata, dimensions, spacing, origin, direction
  * @returns ImageVolume
@@ -483,19 +495,29 @@ export function createLocalVolume(
     );
   }
 
-  // Create derived images
-  const imageIds = [];
-  const derivedImages = [];
-  for (let i = 0; i < dimensions[2]; i++) {
-    const imageId = `${volumeId}_slice_${i}`;
-    imageIds.push(imageId);
+  const imageIds = Array.from(
+    { length: dimensions[2] },
+    (_, i) => `${volumeId}_slice_${i}`
+  );
 
+  // A volume that left the cache leaves its slices behind until their space is
+  // needed. They are not the slices of the new volume.
+  const heldImageId = cache.removeUnheldImages(imageIds);
+
+  if (heldImageId) {
+    throw new Error(
+      `createLocalVolume: the image ${heldImageId} of an earlier volume with the id ${volumeId} is still in use. Remove or release it first (cache.removeImageLoadObject, cache.releaseImages), or use another volume id.`
+    );
+  }
+
+  // Create derived images
+  imageIds.forEach((imageId, i) => {
     const sliceData = scalarData.subarray(
       i * sliceLength,
       (i + 1) * sliceLength
     );
 
-    const derivedImage = createAndCacheLocalImage(imageId, {
+    createAndCacheLocalImage(imageId, {
       scalarData: sliceData,
       dimensions: [dimensions[0], dimensions[1]],
       spacing: [spacing[0], spacing[1]],
@@ -504,14 +526,7 @@ export function createLocalVolume(
       referencedImageId: referencedImageIds?.[i],
       targetBuffer: { type: dataType },
     });
-
-    if (!preventCache) {
-      // The slices live as long as the volume, which keeps them.
-      cache.releaseImages([imageId]);
-    }
-
-    derivedImages.push(derivedImage);
-  }
+  });
 
   // Create the image volume
   const imageVolume = new ImageVolume({
@@ -527,9 +542,13 @@ export function createLocalVolume(
     referencedImageIds,
   });
 
-  // use sync
-  if (!preventCache) {
+  if (preventCache) {
+    // The cache does not know the volume, and no loader can bring a slice back.
+    cache.keepImages(imageIds);
+  } else {
     cache.putVolumeSync(volumeId, imageVolume);
+    // The slices live as long as the volume, which keeps them from here on.
+    cache.releaseImages(imageIds);
   }
 
   return imageVolume;

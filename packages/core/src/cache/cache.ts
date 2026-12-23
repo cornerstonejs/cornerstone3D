@@ -114,14 +114,14 @@ class Cache {
    * @param byteLength - The number of bytes to be cached.
    * @returns {boolean} True if the cache can accommodate the requested size, false otherwise.
    */
-  public isCacheable = (byteLength) => {
-    const bytesAvailable = this.getBytesAvailable();
+  public isCacheable = (byteLength: number): boolean =>
     // Skip the scan of every cached image when the free space is enough.
-    if (bytesAvailable >= byteLength) {
-      return true;
-    }
+    this.getBytesAvailable() >= byteLength ||
+    this._canMakeRoom(byteLength, this._retainedImageIds());
 
-    const retained = this._retainedImageIds();
+  /** Whether the free space and the images that can go are enough together. */
+  private _canMakeRoom(byteLength: number, retained: Set<string>): boolean {
+    const bytesAvailable = this.getBytesAvailable();
     let evictableBytes = 0;
 
     for (const entry of this._imageCache.values()) {
@@ -131,7 +131,7 @@ class Cache {
     }
 
     return bytesAvailable + evictableBytes >= byteLength;
-  };
+  }
 
   /**
    * Whether the cache may evict an image to make room. It keeps an image that a
@@ -162,6 +162,47 @@ class Cache {
         entry.pinned = false;
       }
     }
+  }
+
+  /**
+   * Keeps images that no loader can bring back, until `releaseImages`.
+   *
+   * @internal
+   */
+  public keepImages(imageIds: Iterable<string>): void {
+    for (const imageId of imageIds) {
+      const entry = this._imageCache.get(imageId);
+
+      if (entry) {
+        entry.pinned = true;
+      }
+    }
+  }
+
+  /**
+   * Removes these images from the cache when nothing holds any of them
+   * (`isImageEvictable`). Otherwise all of them stay.
+   *
+   * @returns the id of an image that is held, else undefined
+   * @internal
+   */
+  public removeUnheldImages(imageIds: string[]): string | undefined {
+    const cachedIds = imageIds.filter((id) => this._imageCache.has(id));
+
+    if (!cachedIds.length) {
+      return;
+    }
+
+    const retained = this._retainedImageIds();
+    const heldId = cachedIds.find(
+      (id) => !isEvictable(this._imageCache.get(id), retained)
+    );
+
+    if (heldId === undefined) {
+      cachedIds.forEach((id) => this.removeImageLoadObject(id));
+    }
+
+    return heldId;
   }
 
   /**
@@ -407,18 +448,23 @@ class Cache {
     numBytes: number,
     volumeImageIds?: string[]
   ): number | undefined {
-    let bytesAvailable = this.getBytesAvailable();
+    const bytesAvailable = this.getBytesAvailable();
 
     // If max cache size has not been exceeded, do nothing
-    if (bytesAvailable >= numBytes) {
-      return bytesAvailable;
-    }
+    return bytesAvailable >= numBytes
+      ? bytesAvailable
+      : this._evictUntil(numBytes, this._retainedImageIds(), volumeImageIds);
+  }
 
+  private _evictUntil(
+    numBytes: number,
+    retained: Set<string>,
+    volumeImageIds?: string[]
+  ): number | undefined {
     // A pending request has no bytes to reclaim. In particular, it may
     // be the request for which we are currently making room. A partial image
     // whose load ended counts no bytes either, but it keeps pixels alive, so
     // it goes in its turn.
-    const retained = this._retainedImageIds();
     const candidates = Array.from(this._imageCache.values()).filter(
       (entry) =>
         isEvictable(entry, retained) &&
@@ -449,7 +495,7 @@ class Cache {
         continue;
       }
       this.removeImageLoadObject(entry.imageId);
-      bytesAvailable = this.getBytesAvailable();
+      const bytesAvailable = this.getBytesAvailable();
       if (bytesAvailable >= numBytes) {
         return bytesAvailable;
       }
@@ -490,8 +536,12 @@ class Cache {
       throw new Error('_putImageCommon: image.sizeInBytes is not a number');
     }
 
+    const isFull = this.getBytesAvailable() < image.sizeInBytes;
+    // Collecting these costs time with many large masks, so do it once.
+    const retained = isFull ? this._retainedImageIds() : undefined;
+
     // check if there is enough space in unallocated + image Cache
-    if (!this.isCacheable(image.sizeInBytes)) {
+    if (isFull && !this._canMakeRoom(image.sizeInBytes, retained)) {
       const eventDetails: EventTypes.CacheSizeExceededEventDetail = {
         imageId,
         sizeInBytes: image.sizeInBytes,
@@ -501,7 +551,9 @@ class Cache {
     }
 
     // if there is, decache if necessary
-    this.decacheIfNecessaryUntilBytesAvailable(image.sizeInBytes);
+    if (isFull) {
+      this._evictUntil(image.sizeInBytes, retained);
+    }
     // Eviction notifies listeners synchronously. A listener can end the
     // session or replace this entry before the allocation is committed.
     if (this._imageCache.get(imageId) !== cachedImage) {
@@ -718,6 +770,21 @@ class Cache {
     }
 
     return cachedImage.loaded;
+  }
+
+  /**
+   * Whether the cache holds the full image of an id, and not a reduced stage or
+   * the copy of a neighbouring frame, which a better image can still replace.
+   *
+   * @internal
+   */
+  public isImageComplete(imageId: string): boolean {
+    const cachedImage = this._imageCache.get(imageId);
+
+    return (
+      !!cachedImage?.loaded &&
+      this.getImageQuality(imageId) === ImageQualityStatus.FULL_RESOLUTION
+    );
   }
 
   /**

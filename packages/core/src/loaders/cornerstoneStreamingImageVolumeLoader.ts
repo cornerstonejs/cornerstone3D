@@ -2,7 +2,7 @@ import cache from '../cache/cache';
 import StreamingImageVolume from '../cache/classes/StreamingImageVolume';
 import { RequestType } from '../enums';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
-import type { IRetrieveConfiguration } from '../types';
+import type { ImageVolumeProps, IRetrieveConfiguration } from '../types';
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
 import { loadImage } from './imageLoader';
 import { coreLog } from '../utilities/logger';
@@ -16,6 +16,25 @@ interface IVolumeLoader {
   promise: Promise<StreamingImageVolume>;
   cancel: () => void;
   decache: () => void;
+}
+
+/** A volume that has loaded nothing yet, and brings its images with `load`. */
+export function createStreamingImageVolume(
+  volumeProps: ImageVolumeProps
+): StreamingImageVolume {
+  const { imageIds } = volumeProps;
+
+  return new StreamingImageVolume(volumeProps, {
+    imageIds,
+    loadStatus: {
+      // todo: loading and loaded should be on ImageVolume
+      loaded: false,
+      loading: false,
+      cancelled: false,
+      cachedFrames: [],
+      callbacks: [],
+    },
+  });
 }
 
 /**
@@ -90,45 +109,7 @@ function cornerstoneStreamingImageVolumeLoader(
       volumeId
     );
 
-    const {
-      dimensions,
-      spacing,
-      origin,
-      direction,
-      metadata,
-      imageIds,
-      dataType,
-      numberOfComponents,
-    } = volumeProps;
-
-    const streamingImageVolume = new StreamingImageVolume(
-      // ImageVolume properties
-      {
-        volumeId,
-        metadata,
-        dimensions,
-        spacing,
-        origin,
-        direction,
-        imageIds,
-        dataType,
-        numberOfComponents,
-      },
-      // Streaming properties
-      {
-        imageIds,
-        loadStatus: {
-          // todo: loading and loaded should be on ImageVolume
-          loaded: false,
-          loading: false,
-          cancelled: false,
-          cachedFrames: [],
-          callbacks: [],
-        },
-      }
-    );
-
-    return streamingImageVolume;
+    return createStreamingImageVolume(volumeProps);
   }
 
   const streamingImageVolumePromise = getStreamingImageVolume();

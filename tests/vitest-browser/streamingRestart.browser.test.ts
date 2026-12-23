@@ -14,6 +14,7 @@ import {
   type PlanarViewport,
   type StreamingImageVolume,
 } from '@cornerstonejs/core';
+import { utilities as toolsUtilities } from '@cornerstonejs/tools';
 import { greyAt } from './harness/heldImageStack';
 import {
   LOSSY_RENDITION,
@@ -337,6 +338,28 @@ describe.each(['gpu', 'cpu'] as const)('on the %s', (renderBackend) => {
     const again = createPane('again');
     await openVolume(again);
     await expectSlices(again);
+  });
+
+  test('an MPR shows every slice when a tool made the volume of the stack before', async () => {
+    series.answerAtOnce(true);
+    const viewport = createPane('pane');
+    await openStack(viewport, 3);
+    await settle();
+    // What a threshold brush needs. Only the image on display is there.
+    const volume = toolsUtilities.getOrCreateImageVolume(series.imageIds);
+    expect(series.sent).toHaveLength(1);
+
+    await viewport.setDisplaySets({
+      displaySetId: 'stack',
+      options: { renderBackend, orientation: OrientationAxis.SAGITTAL },
+    });
+    viewport.setDisplaySetAppearance('stack', {
+      voiRange: { lower: 0, upper: 255 },
+    });
+
+    expect(cache.getVolume(viewport.getVolumeId())).toBe(volume);
+    await expectSlices(viewport);
+    expect(series.sent).toHaveLength(SLICES);
   });
 
   test('slices that a full cache refuses are missing until it has room', async () => {

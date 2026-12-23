@@ -335,6 +335,74 @@ describe('derived images', () => {
     }
   );
 
+  it.each([
+    ['as deep', 4],
+    ['deeper', 6],
+    ['less deep', 2],
+  ])(
+    'make room for a volume that takes the id of a removed one: %s',
+    async (_name, depth) => {
+      const make = (count, value) =>
+        volumeLoader.createLocalLabelmapVolume(
+          {
+            ...geometry(count),
+            scalarData: new Uint8Array(16 * count).fill(value),
+            referencedImageIds: series('ct', count),
+          },
+          'mask'
+        );
+      make(4, 1);
+      cache.removeVolumeLoadObject('mask');
+
+      const again = make(depth, 2);
+
+      expect(voxels(again)).toEqual(Array(depth).fill(2));
+      expect(cache.getImageByReferencedImageId('test:ct:1')).toBe(
+        cache.getImage('mask_slice_1')
+      );
+      await fillTheCache();
+      expect(voxels(again)).toEqual(Array(depth).fill(2));
+    }
+  );
+
+  it('stay when a new volume wants the id of a removed one whose slices are in use', () => {
+    const make = () =>
+      volumeLoader.createLocalLabelmapVolume(
+        { ...geometry(4), referencedImageIds: series('ct', 4) },
+        'mask'
+      );
+    const { imageIds } = make();
+    const slices = cached(imageIds);
+    const release = cache.addImageRetainer(() => [imageIds[2]]);
+
+    cache.removeVolumeLoadObject('mask');
+    expect(make).toThrow('mask_slice_2 of an earlier volume');
+    expect(cached(imageIds)).toEqual(slices);
+    expect(cache.getVolume('mask')).toBeUndefined();
+
+    release();
+    expect(make().imageIds).toEqual(imageIds);
+  });
+
+  it('stay for a local volume that is not in the cache, until the application is done with it', async () => {
+    const make = () =>
+      volumeLoader.createLocalVolume('own', {
+        ...geometry(4),
+        scalarData: new Uint8Array(16 * 4).fill(7),
+        preventCache: true,
+      });
+    const volume = make();
+
+    await fillTheCache();
+    expect(voxels(volume)).toEqual([7, 7, 7, 7]);
+    // Another one must not take over its slices.
+    expect(make).toThrow('is still in use');
+
+    cache.releaseImages(volume.imageIds);
+    await fillTheCache();
+    expect(cached(volume.imageIds)).toEqual([]);
+  });
+
   it('are not left behind by a call that does not fit or finds its volume id taken', () => {
     cacheVolume('source', series('ct', 4));
     cache.setMaxCacheSize(2 * 16); // two of four 8 bit masks
