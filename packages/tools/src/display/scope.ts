@@ -62,6 +62,7 @@ function imagePlane(imageId: string) {
   return imageId
     ? (metaData.get('imagePlaneModule', imageId) as {
         frameOfReferenceUID?: string;
+        imagePositionPatient?: Types.Point3;
       })
     : undefined;
 }
@@ -177,6 +178,29 @@ function sameSource(item: ScopePlace, source: Source) {
   // A point without a source has no display set restriction. It does still
   // need a matching frame, even where the renderer supplies a local ID.
   return undefined;
+}
+
+/**
+ * Whether a finding and the image on display are known to be of two phases
+ * although their numbers are not. The phases of a stack are numbered once the
+ * headers of all its images are there, and two of its images at one position
+ * cannot be the same phase.
+ */
+function isOnOtherPhase(item: Place, source: Source, same?: boolean) {
+  const [drawn, shown] = [item.referencedImageId, source.referencedImageId];
+  if (
+    !same ||
+    !drawn ||
+    !shown ||
+    drawn === shown ||
+    utilities.areDimensionGroupsKnown(source.descriptor?.imageIds)
+  )
+    return false;
+  const position = imagePlane(drawn)?.imagePositionPatient;
+  return (
+    !!position &&
+    utilities.isEqual(position, imagePlane(shown)?.imagePositionPatient)
+  );
 }
 
 function publicPlace(place: ScopePlace): ScopePlace {
@@ -378,8 +402,11 @@ function matchPlace(
       // Each candidate has to satisfy the *whole* rule. For a phase-specific
       // finding, a static fusion partner cannot stand in for its own series.
       let mismatch: string;
+      // A shared mask belongs to every phase.
+      const onOtherPhase = !sharedMask && isOnOtherPhase(item, source, same);
       for (const [key, value] of keys) {
         if (
+          (onOtherPhase && key === 'dimensionGroup') ||
           !matchesKey(
             context,
             key,

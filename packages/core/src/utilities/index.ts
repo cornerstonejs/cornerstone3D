@@ -378,6 +378,7 @@ export {
   getPublicUrl,
 };
 export {
+  areDimensionGroupsKnown,
   getImageDimensionGroup,
   getViewportDimensionGroup,
   getViewportVolume,
