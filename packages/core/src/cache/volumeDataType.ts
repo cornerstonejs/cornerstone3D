@@ -124,7 +124,12 @@ export function getVolumeDataType(
   imageIds: string[],
   volumeMetadata: Metadata
 ): PixelDataTypedArrayString {
-  const type = typeFromSeries(imageIds, volumeMetadata);
+  // The bits of a palette image are those of its indices, and the loader gives
+  // the colours that they stand for, in bytes.
+  const type =
+    volumeMetadata.PhotometricInterpretation === 'PALETTE COLOR'
+      ? 'Uint8Array'
+      : typeFromSeries(imageIds, volumeMetadata);
   if ((volumeMetadata.SamplesPerPixel ?? 1) !== 1) {
     return type;
   }

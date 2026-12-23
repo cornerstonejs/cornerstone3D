@@ -2,8 +2,10 @@ import { vec3 } from 'gl-matrix';
 import makeVolumeMetadata from './makeVolumeMetadata';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
 import { inPlaneTolerance } from '../internal/sliceGrid';
-import type { ImageVolumeProps, Mat3, Point3 } from '../types';
+import type { ImageVolumeProps, Mat3, Metadata, Point3 } from '../types';
+import cache from '../cache/cache';
 import { getVolumeDataType } from '../cache/volumeDataType';
+import { getNumCompsFromPhotometricInterpretation } from './getImageDataMetadata';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 
@@ -85,6 +87,31 @@ function getVolumeGeometryFromImageIds(imageIds: string[]): {
 }
 
 /**
+ * How many values a voxel of a volume has: 3 for images in colour, else 1. The
+ * loader decodes YBR and palette images to RGB, and a volume leaves out the alpha
+ * value of an RGBA image. A decoded image tells more than the header, because a
+ * loader can also keep the indices of a palette.
+ */
+function getVolumeNumberOfComponents(
+  imageIds: string[],
+  { PhotometricInterpretation }: Metadata
+): number {
+  if (PhotometricInterpretation === 'RGB') {
+    return 3;
+  }
+
+  for (const imageId of imageIds) {
+    const { numberOfComponents } = cache.getImage(imageId)?.voxelManager ?? {};
+
+    if (numberOfComponents) {
+      return numberOfComponents > 1 ? 3 : 1;
+    }
+  }
+
+  return getNumCompsFromPhotometricInterpretation(PhotometricInterpretation);
+}
+
+/**
  * Generates volume properties from a list of image IDs.
  *
  * @param imageIds - An array of image IDs.
@@ -109,8 +136,10 @@ function generateVolumePropsFromImageIds(
     imageIds: sortedImageIds,
     volumeId,
     voxelManager: null,
-    numberOfComponents:
-      volumeMetadata.PhotometricInterpretation === 'RGB' ? 3 : 1,
+    numberOfComponents: getVolumeNumberOfComponents(
+      sortedImageIds,
+      volumeMetadata
+    ),
   };
 }
 

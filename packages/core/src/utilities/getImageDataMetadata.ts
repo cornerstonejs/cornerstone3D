@@ -119,7 +119,7 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
   }
   const numberOfComponents =
     image.numberOfComponents ||
-    _getNumCompsFromPhotometricInterpretation(
+    getNumCompsFromPhotometricInterpretation(
       imagePixelModule.photometricInterpretation
     );
 
@@ -144,10 +144,11 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
 /**
  * Calculates number of components based on the dicom metadata
  *
+ * @internal
  * @param photometricInterpretation - string dicom tag
  * @returns number representing number of components
  */
-function _getNumCompsFromPhotometricInterpretation(
+export function getNumCompsFromPhotometricInterpretation(
   photometricInterpretation: string
 ): number {
   // TODO: this function will need to have more logic later
