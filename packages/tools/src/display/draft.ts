@@ -21,7 +21,10 @@ import {
   volumeShowing,
   type FrameLink,
 } from '../utilities/segmentation/labelmapFrame';
-import type { SliceStore } from '../stateManagement/segmentation/labelmapModel/layerSlices';
+import {
+  storedSlice,
+  type SliceStore,
+} from '../stateManagement/segmentation/labelmapModel/layerSlices';
 import { sparseMarks } from '../utilities/segmentation/editRegions';
 import { StrokeMarks } from '../utilities/segmentation/strokeMarks';
 import { planLabelmapWrite } from '../utilities/segmentation/planLabelmapWrite';
@@ -61,6 +64,7 @@ import {
   editEntry,
   isCurrent,
   keepDestinations,
+  onAccessChange,
   onAttach,
   onDetach,
   onWithdraw,
@@ -104,6 +108,10 @@ type DraftOptions = {
   /** Stays below the strokes of the user, also when it is newer. */
   beneathStrokes?: boolean;
 };
+
+/** Voxels of a layer where a locked segment can be. */
+type Held = Pick<SliceStore, 'pixels' | 'offset'> &
+  Partial<Pick<SliceStore, 'current'>> & { roles: Uint8Array };
 
 let repaint = (segmentationId: string) =>
   displayChanged(undefined, { segmentationId });
@@ -166,6 +174,7 @@ function makeRoom(segmentationId?: string) {
 }
 
 followEdits(() => refreshDrafts());
+onAccessChange(() => refreshDrafts());
 
 // A stroke itself can ask for the volume, so wait until it is done.
 let volumeMade = false;
@@ -206,8 +215,6 @@ export class LabelmapDraft {
   readonly reference: Types.ViewReference;
   /** The markers that this result was calculated from. */
   prompt?: Prompt;
-  /** A lock kept some voxels of this prediction out of the proposal. */
-  locked = false;
   /** An eraser clears every segment that the policy lets it take, and not the
    * selected one alone. */
   everySegment = false;
@@ -220,6 +227,8 @@ export class LabelmapDraft {
   private overwrite?: OverwritePolicy;
   private rules?: EditRules;
   private frame?: LabelmapFrame;
+  /** Where locked segments can be, by slice of the marks. */
+  private readonly held = new Map<number, Held[]>();
   private shown = false;
   /** The gesture is complete, so history and a decision can own it. */
   private sealed = false;
@@ -227,7 +236,7 @@ export class LabelmapDraft {
   private closed = false;
   private gone = false;
   private updateQueued = false;
-  /** Voxels that Accept could not store. */
+  /** Voxels that the application changed after Accept. */
   private readonly omitted = new Set<number>();
   private readonly projection: DraftProjection;
   /** The slices whose marks reach the other layers. */
@@ -393,12 +402,14 @@ export class LabelmapDraft {
     return this.options.direct ? [shown, pixels.getAtIndex(index)] : [shown];
   }
 
-  /** What an erase mark clears on the layer of the segment. */
+  /** What an erase mark clears on the layer of the segment. No mark counts on a
+   * stored voxel of a locked segment. */
   private erases(value: number) {
     if (!this.everySegment) return value === this.home.label;
     const { appliedRules: rules } = this;
-    const role = rules.rolesOn(rules.labelmapId)[value];
-    return !!value && role !== Role.Kept && role !== Role.Locked;
+    return (
+      !!value && rules.pendingRolesOn(rules.labelmapId)[value] !== Role.Kept
+    );
   }
 
   /** Whether no segment of any layer holds the voxel, stored or pending. */
@@ -465,25 +476,56 @@ export class LabelmapDraft {
     }
   }
 
-  /** The other layers under a voxel, with the rules that Accept applies. */
-  private besides(
-    index: number,
-    visit: (store: SliceStore, at: number, roles: Uint8Array) => void
-  ) {
-    const { appliedRules: rules } = this;
-    this.visitLayers(index, rules.others, (store, at) =>
-      visit(store, at, rules.rolesOn(store.labelmapId))
+  /** Whether a locked segment has the voxel, on any layer. Accept leaves such a
+   * mark out. */
+  private blocked(index: number) {
+    if (!this.appliedRules.locks) return false;
+    const size = frameSizeOf(this.pixels);
+    const slice = Math.floor(index / size);
+    const at = index - slice * size;
+    return this.heldOn(slice).some(
+      ({ pixels, offset, roles }) =>
+        roles[pixels.getAtIndex(offset + at)] === Role.Locked
     );
   }
 
-  private blocked(index: number) {
-    let locked = false;
-    this.besides(index, ({ pixels }, at, roles) => {
-      if (roles[pixels.getAtIndex(at)] === Role.Locked) locked = true;
-    });
-    const { appliedRules: rules } = this;
-    const occupant = this.pixels.getAtIndex(index);
-    return locked || rules.rolesOn(rules.labelmapId)[occupant] === Role.Locked;
+  /** The same for a whole slice, with the values that it has now. */
+  private lockedIn(slice: number) {
+    const size = frameSizeOf(this.pixels);
+    const layers = this.heldOn(slice).map((store) => ({
+      values: storedSlice(store, size),
+      roles: store.roles,
+    }));
+    if (!layers.length) return;
+    return (offset: number) => {
+      for (const { values, roles } of layers)
+        if (roles[values[offset]] === Role.Locked) return true;
+      return false;
+    };
+  }
+
+  private heldOn(slice: number): Held[] {
+    const known = this.held.get(slice);
+    if (known) return known;
+    const { appliedRules: rules, pixels } = this;
+    const size = frameSizeOf(pixels);
+    const held: Held[] = [];
+    this.held.set(slice, held);
+    const own = rules.rolesOn(rules.labelmapId);
+    if (own.includes(Role.Locked))
+      held.push({ pixels, offset: slice * size, roles: own });
+    try {
+      for (const id of rules.others) {
+        const roles = rules.rolesOn(id);
+        if (!roles.includes(Role.Locked)) continue;
+        for (const store of this.frameHere.at(slice, id))
+          held.push({ ...store, roles });
+      }
+    } catch (error) {
+      // Accept refuses this storage and names the reason.
+      if (!(error instanceof GridMismatch)) throw error;
+    }
+    return held;
   }
 
   private get appliedRules() {
@@ -492,8 +534,10 @@ export class LabelmapDraft {
 
   /** Whether a paint mark takes the voxel from a segment on another layer. */
   private takesBeside(index: number) {
+    const { appliedRules: rules } = this;
     let takes = false;
-    this.besides(index, ({ pixels }, at, roles) => {
+    this.visitLayers(index, rules.others, ({ labelmapId, pixels }, at) => {
+      const roles = rules.pendingRolesOn(labelmapId);
       takes ||= this.below(at, pixels).some(
         (value) => roles[value] === Role.Replaced
       );
@@ -509,7 +553,7 @@ export class LabelmapDraft {
     const { appliedRules: rules } = this;
     try {
       for (const id of rules.others) {
-        const roles = rules.rolesOn(id);
+        const roles = rules.pendingRolesOn(id);
         if (!roles.includes(Role.Replaced)) continue;
         const takes = (value: number) => roles[value] === Role.Replaced;
         for (const store of this.frameHere.at(slice, id))
@@ -623,9 +667,9 @@ export class LabelmapDraft {
     );
   }
 
-  /** Whether a mark is left, apart from the given voxels and those that an
-   * earlier Accept left out. A mark under a newer edit counts, because Undo of
-   * that edit shows it again. */
+  /** Whether a mark is left, apart from the given voxels and those that a write
+   * of the application won. A mark under a newer edit counts, because Undo of
+   * that edit shows it again, and so does one that a lock blocks. */
   hasMarks(except?: ReadonlySet<number>) {
     const { changes, omitted } = this;
     if (!except?.size && !omitted.size) return changes.size > 0;
@@ -661,8 +705,8 @@ export class LabelmapDraft {
     this.projection.cover(indices, cover);
   }
 
-  /** Leave out voxels that Accept could not store. A reopened preview then
-   * shows what Redo will store. */
+  /** Leave out voxels where the application stored something else after Accept.
+   * A reopened preview then shows what Redo will store. */
   omit(indices: Iterable<number>) {
     const next = [...indices].filter(
       (index) => this.changes.has(index) && !this.covered(index)
@@ -687,13 +731,18 @@ export class LabelmapDraft {
   }
 
   /** The stroke takes voxels from the images that the other layers have now,
-   * and the volumes that draw them show it. */
+   * and the volumes that draw them show it. It leaves the locked ones there. */
   private get claimsHold() {
     const mask = this.entry.parent.data() as Segmentation;
-    return this.projection.claimedStores.every((store) => {
-      const drawn = volumeShowing(mask, store, this.group);
-      return store.current() && (!drawn || drawn === store.volume);
-    });
+    return (
+      [...this.held.values()]
+        .flat()
+        .every(({ current }) => current?.() ?? true) &&
+      this.projection.claimedStores.every((store) => {
+        const drawn = volumeShowing(mask, store, this.group);
+        return store.current() && (!drawn || drawn === store.volume);
+      })
+    );
   }
 
   /** Show the same marks on the current layers. */
@@ -709,6 +758,7 @@ export class LabelmapDraft {
     this.layout = layout;
     this.rules = undefined;
     this.frame = undefined;
+    this.held.clear();
     const { changes } = this;
     if (next.label !== home.label) {
       if (changes instanceof MaskDelta)
@@ -733,6 +783,14 @@ export class LabelmapDraft {
         : undefined);
     this.swatch = addPreviewColor(layer, target.segmentIndex, label, color);
     this.projection.color = this.swatch;
+    // An erase of one segment never touches another one.
+    this.projection.locks = this.appliedRules.locks
+      ? {
+          has: (index) => this.blocked(index),
+          within: (slice) => this.lockedIn(slice),
+          erases: this.everySegment,
+        }
+      : undefined;
     for (const slice of this.changes.slices) this.claim(slice);
     this.projection.open();
     this.projection.flush();
@@ -771,8 +829,8 @@ export class LabelmapDraft {
     );
   }
 
-  /** The step that made this stroke runs again. A later Accept had left out
-   * voxels, and Undo has taken that Accept back. */
+  /** The step that made this stroke runs again, so what the application did
+   * after a later Accept counts no more. */
   restart() {
     this.projection.cover([...this.omitted], false);
     this.omitted.clear();
@@ -888,18 +946,14 @@ export class LabelmapDraft {
     const { entry, policy, options } = this;
     const length = this.pixels.getScalarDataLength();
     const { frameHere: frame } = this;
-    let locked = false;
     const marks = sparseMarks(frame.size, (visit) => {
       for (const index of indices)
         if (Number.isSafeInteger(index) && index >= 0 && index < length)
           visit(index, true);
     });
-    const onBlocked = () => {
-      locked = true;
-    };
     const plan = () => {
       const { frameHere: frame } = this;
-      const edits = [{ target: entry, policy, marks, onBlocked }];
+      const edits = [{ target: entry, policy, marks }];
       return planLabelmapWrite([{ frame, edits }], true);
     };
     let planned = plan();
@@ -929,7 +983,6 @@ export class LabelmapDraft {
       },
       record?.changes
     );
-    result.locked = locked;
     result.seal();
     return { result, storage };
   }

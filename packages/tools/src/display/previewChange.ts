@@ -14,8 +14,8 @@ import {
  * holds the closed strokes, so Undo shows the same marks again without asking
  * a model, and dropping the step frees them.
  *
- * @param omitted - Voxels that Accept could not store. They stay out of the
- *   reopened preview.
+ * @param omitted - Voxels where the application stored something else after
+ *   Accept. They stay out of the reopened preview.
  */
 export function previewChange(
   opened: readonly LabelmapDraft[],

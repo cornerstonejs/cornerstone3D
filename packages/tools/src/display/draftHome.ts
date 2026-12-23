@@ -1,5 +1,5 @@
 import { cache, type Types } from '@cornerstonejs/core';
-import { awaitedEntries, type Entry } from '../stateManagement/records';
+import { awaitedEntries, isHeld, type Entry } from '../stateManagement/records';
 import {
   bindingForEdit,
   getLabelmap,
@@ -104,17 +104,18 @@ function serialOf(entry: Entry) {
   return known ?? lastSerial;
 }
 
-/** Where every segment is stored. A preview shows what it takes from the others,
- * so it depends on that. One number can stand for several segments, one after
- * another, and each has its own rules. */
+/** Where every segment is stored, and whether it is locked. A preview shows
+ * what it takes from the others, so it depends on both. One number can stand for
+ * several segments, one after another, and each has its own rules. */
 export function layoutOf(owner: Entry): string {
   const mask = owner.data() as Segmentation;
   return [...owner.children, ...awaitedEntries(owner)]
     .flatMap((entry) => {
       const { segmentIndex } = entry.target;
       const place = segmentIndex && bindingForEdit(mask, segmentIndex);
+      const lock = isHeld(entry) ? '!' : '';
       return place
-        ? `${serialOf(entry)}:${place.labelValue}@${place.labelmapId}`
+        ? `${serialOf(entry)}${lock}:${place.labelValue}@${place.labelmapId}`
         : [];
     })
     .join();

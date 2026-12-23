@@ -1,4 +1,5 @@
 import { segmentation } from '../src';
+import { setReadOnly } from '../src/stateManagement/records';
 import { history, openBrushScene, SIZE } from './brushScene';
 
 /** Mulberry32, so that a seed names a sequence. */
@@ -153,10 +154,9 @@ function performer(scene, { slices, phases = 1, count }, report = () => {}) {
     move: (action) =>
       pick(action) &&
       segmentation.helpers.moveSegmentToPrivateLabelmap(key, pick(action)),
-    // Undo of Accept leaves out what a later lock blocked, so lock without one.
     lock: (action) => {
-      const row = !open() && scene.segment(pick(action));
-      return row && (row.locked ? row.unlock() : row.lock());
+      const row = scene.segment(pick(action));
+      return row && (row.isLocked ? row.unlock() : row.lock());
     },
     convert: ({ segment }) =>
       segment % 2
@@ -347,6 +347,21 @@ export async function playWrites(
     // A voxel that comes back looks like the one that an earlier step made.
     last.set(name, value && known.has(name) ? undefined : value);
   };
+  /** The application protects a segment, or gives it free again. */
+  run.protect = ({ segment: n }) => {
+    const { rows } = scene.state();
+    const target = {
+      segmentationId: scene.key,
+      segmentIndex: rows[n % rows.length],
+    };
+    if (!target.segmentIndex) return;
+    const { isReadOnly } = scene.segment(target.segmentIndex);
+    setReadOnly(target, !isReadOnly);
+  };
+  const release = () => {
+    for (const segmentIndex of scene.state().rows)
+      setReadOnly({ segmentationId: scene.key, segmentIndex }, false);
+  };
   /** A later change of a voxel counts, and not the write before it. */
   const forget = (before, after) => {
     for (const name of last.keys())
@@ -379,6 +394,7 @@ export async function playWrites(
       if (problem) break;
     }
     if (!problem) {
+      release();
       while (history.undo());
       const { stored } = scene.state();
       for (const [name, value] of last)

@@ -72,7 +72,8 @@ export type LabelmapPlan = {
   empty: boolean;
   /** The result of a plan for a preview. Such a plan has no writes. It has no
    * records either while a segment needs another layer, because the marks are
-   * drawn where the segment is stored. */
+   * drawn where the segment is stored. A mark that a lock blocks now is part of
+   * the result, and shows when the lock is gone. */
   records: EditRecord[];
   /** False when a lock or a binding changed after planning. */
   valid(): boolean;
@@ -208,14 +209,23 @@ function fillRun(values: SliceValues, value: number, from: number, to: number) {
 /** What one edit does within one slice, for its preview. */
 class Recorder {
   codes?: Uint8Array;
+  /** At least one mark has an effect now. */
+  shows = false;
   constructor(private readonly size: number) {}
 
   mark(offset: number, code: MaskCode) {
+    this.shows = true;
     (this.codes ??= new Uint8Array(this.size))[offset] = code;
   }
 
   fill(from: number, to: number, code: MaskCode) {
+    this.shows = true;
     fillRun((this.codes ??= new Uint8Array(this.size)), code, from, to);
+  }
+
+  /** A lock blocks this mark for the moment. */
+  hold(offset: number) {
+    (this.codes ??= new Uint8Array(this.size))[offset] = MaskCode.Paint;
   }
 }
 
@@ -253,7 +263,7 @@ function penFor(
   const pen: Pen = {
     paint(offset) {
       if (!exists) return edit.onMissing?.(base + offset);
-      if (blocked(offset)) return;
+      if (blocked(offset)) return recorder?.hold(offset);
       edit.onMark?.(base + offset, true);
       if (edit.scope === 'background') {
         const taken =
@@ -492,7 +502,7 @@ function* simulate(
           )
         );
         if (!recorder?.codes) continue;
-        marked = true;
+        marked ||= recorder.shows;
         if (!splits.size)
           record(records, first + n, frame, rules[n], slots, recorder.codes);
       }

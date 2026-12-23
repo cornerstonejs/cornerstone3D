@@ -363,7 +363,8 @@ export function onDetach(cleanup: (entry: Entry, remember: boolean) => void) {
   cleanups.add(cleanup);
 }
 
-// Only active gestures need to respond synchronously to lost edit access.
+// An active gesture ends at once when it loses its access, and an open preview
+// shows what it can still store.
 const accessListeners = new Set<() => void>();
 export function onAccessChange(callback: () => void) {
   accessListeners.add(callback);
@@ -392,6 +393,12 @@ export function protectedBy(entry: Entry, field: 'locked' | 'readOnly') {
     if (current[field]) return true;
   }
   return false;
+}
+
+/** A restriction on the item itself. One on its parent covers all siblings, so
+ * it stops an edit before any of them matters. */
+export function isHeld(entry: Entry) {
+  return entry.locked || entry.readOnly;
 }
 
 /** A write to the entire segmentation must also protect each segment. */
@@ -526,7 +533,7 @@ export function setReadOnly(target: DisplayTarget, readOnly: boolean): boolean {
   if (entry.readOnly === readOnly) return false;
   entry.readOnly = readOnly;
   entry.revision++;
-  if (readOnly) accessChanged();
+  accessChanged();
   displayChanged(undefined, entry.target);
   utilities.HistoryMemo.DefaultHistoryMemo.notify();
   return true;

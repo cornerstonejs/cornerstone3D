@@ -36,6 +36,30 @@ it('draws a proposal on the volume that a time point gets again after Redo (6029
   expect(await play(actions, scene, 2, 'all')).toBeUndefined();
 });
 
+// Few seeds lock a segment that a proposal takes voxels from.
+it.each(cases)(
+  'a lock comes and goes under a proposal: %s, %i phases, overwriteMode %s',
+  async (name, groups, mode) => {
+    const edit = (kind, segment, start, end) => ({
+      kind,
+      group: 1,
+      grid: 'images',
+      parts: [{ segment, operation: 'add', start, end }],
+    });
+    const lock = (segment) => ({ kind: 'lock', segment });
+    const [accept, undo] = [{ kind: 'accept' }, { kind: 'undo' }];
+    const actions = [
+      edit('edit', 2, 2, 9),
+      edit('edit', 3, 11, 13),
+      edit('preview', 1, 5, 15),
+      ...[lock(2), accept, undo, lock(3), accept, undo, lock(2)],
+      ...[accept, undo, lock(3), accept, undo, lock(1), accept, lock(1)],
+      accept,
+    ];
+    expect(await play(actions, SCENES[name], groups, mode)).toBeUndefined();
+  }
+);
+
 it.each(cases)(
   '%s, %i phases, overwriteMode %s',
   async (name, groups, mode) => {

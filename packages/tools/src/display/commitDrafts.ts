@@ -176,8 +176,11 @@ export function acceptDrafts(
     ...item,
     labelmapId: item.draft.labelmapId,
   }));
-  const omitted: Omitted = new Map();
+  /** Voxels that a locked segment keeps. Their marks stay in the proposal, which
+   * shows them when it reopens and the lock is gone. */
+  const blocked: Omitted = new Map();
   /** An application changed a stored voxel since. It leaves the proposal. */
+  const omitted: Omitted = new Map();
   const conflictIn =
     (list: Omitted): Conflict =>
     (write, index) => {
@@ -203,7 +206,7 @@ export function acceptDrafts(
   if (!patch) {
     try {
       const plan = planDrafts(placed, (draft, index) =>
-        omit(omitted, draft, index)
+        omit(blocked, draft, index)
       );
       if (!plan.empty)
         patch = createPatch(
@@ -219,8 +222,7 @@ export function acceptDrafts(
   }
   if (!patch) {
     // Nothing can be stored. Keep the proposal while a lock is the reason.
-    if (omitted.size || drafts.some((draft) => draft.locked))
-      return refuse('locked');
+    if (blocked.size) return refuse('locked');
     // An unfinished gesture is no proposal, so there is nothing to decide.
     if (!drafts.some((draft) => draft.finished)) {
       for (const draft of drafts) draft.cancel();
@@ -247,9 +249,10 @@ export function acceptDrafts(
         // Something else is stored everywhere. The strokes only return for
         // marks that Accept had nothing to store for.
         const replaced: Omitted = new Map();
-        omitted.forEach((indices, draft) =>
-          replaced.set(draft, new Set(indices))
-        );
+        for (const list of [blocked, omitted])
+          list.forEach((indices, draft) => {
+            for (const index of indices) omit(replaced, draft, index);
+          });
         patch.visitConflicts?.(undo, conflictIn(replaced));
         return drafts.some(
           (draft) =>

@@ -15,6 +15,17 @@ import {
 type Pixels = Types.IVoxelManager<number>;
 const { VoxelManager } = utilities;
 
+/** Where locked segments hold the voxels under the marks of a stroke. */
+export type LockTest = {
+  /** Whether one of them has this voxel. */
+  has(index: number): boolean;
+  /** The same for one slice, by the offset in it. It reads the slice once, for
+   * a pass over many marks. */
+  within(slice: number): ((offset: number) => boolean) | undefined;
+  /** They hold an erase mark back too. */
+  erases: boolean;
+};
+
 type Source = { draft: DraftProjection; offset: number };
 const layers = new WeakMap<Pixels, Layer>();
 let nextOrder = 0;
@@ -29,8 +40,9 @@ export function draftPixels(pixels: Pixels) {
  *
  * A mark with a value paints it. A zero takes away what lies under it: the
  * stored value or an older pending one, when it is one that the stroke clears.
- * So a read always gives what Accept would store now, also after another edit
- * or an application changed the voxels under the marks.
+ * A mark on a voxel of a locked segment does nothing while the lock is there.
+ * So a read always gives what Accept would store now, also after another edit,
+ * an application or a lock changed what is under the marks.
  */
 class Layer {
   /** From the bottom up, in the order in which Accept applies them. */
@@ -130,15 +142,14 @@ class Layer {
     const labels = new Map<number, number>();
     for (const { draft, offset } of this.sources) {
       const from = first + offset;
-      const { changes, hasCover } = draft;
+      const { changes, filters } = draft;
       const color = render && draft.color;
-      if (changes instanceof MaskDelta && !hasCover && !color && !labels.size) {
+      if (changes instanceof MaskDelta && !filters && !color && !labels.size) {
         changes.project(values, from);
         continue;
       }
-      changes.forEach(
+      draft.forEachMark(
         (mark, i) => {
-          if (hasCover && draft.covered(i)) return;
           const at = i - from;
           if (mark) values[at] = mark === color?.label ? color.key : mark;
           else if (
@@ -256,16 +267,14 @@ class Claims implements VoxelChanges {
     to = Infinity
   ) {
     const { draft, frame } = this;
-    const { hasCover } = draft;
     for (const [slice, own] of this.own) {
       const shift = (slice - own) * frame;
       const first = Math.max(from, slice * frame) - shift;
       const last = Math.min(to, (slice + 1) * frame) - shift;
       if (first >= last) continue;
-      draft.changes.forEach(
+      draft.forEachMark(
         (mark, index) => {
-          if (this.counts(mark) && !(hasCover && draft.covered(index)))
-            visit(0, index + shift);
+          if (this.counts(mark)) visit(0, index + shift);
         },
         first,
         last
@@ -284,6 +293,9 @@ export class DraftProjection {
   color?: { key: number; label: number };
   /** Whether a zero of this stroke clears a stored or an older pending value. */
   takes: (value: number) => boolean = () => true;
+  /** Missing without a locked segment. The stroke keeps the marks that a lock
+   * holds back, because the lock can go before the decision. */
+  locks?: LockTest;
   private manual?: Set<number>;
   private readonly claimed = new Map<Pixels, Claimed>();
   changes: VoxelChanges;
@@ -350,10 +362,47 @@ export class DraftProjection {
     this.invalidate?.();
   }
 
+  /** Some marks may not count. */
+  get filters(): boolean {
+    return this.hasCover || !!this.locks;
+  }
+
   /** The mark that counts at this voxel. */
   markAt(index: number): number | undefined {
     const mark = this.changes.get(index);
-    return mark !== undefined && this.covered(index) ? undefined : mark;
+    if (mark === undefined || this.covered(index)) return;
+    const { locks } = this;
+    return locks && (mark || locks.erases) && locks.has(index)
+      ? undefined
+      : mark;
+  }
+
+  /** The marks that count, in the order of `changes`. */
+  forEachMark(
+    visit: (mark: number, index: number) => void,
+    from?: number,
+    to?: number
+  ) {
+    const { changes, hasCover, locks, frameSize } = this;
+    if (!hasCover && !locks) return changes.forEach(visit, from, to);
+    let first = 0;
+    let next = 0;
+    let isLocked: ReturnType<LockTest['within']>;
+    changes.forEach(
+      (mark, index) => {
+        if (hasCover && this.covered(index)) return;
+        if (locks && (index < first || index >= next)) {
+          const slice = Math.floor(index / frameSize);
+          first = slice * frameSize;
+          next = first + frameSize;
+          isLocked = locks.within(slice);
+        }
+        if (isLocked?.(index - first) && (mark || locks.erases)) return;
+        visit(mark, index);
+      },
+      from,
+      to
+    );
   }
 
   private markDirty(slice: number) {

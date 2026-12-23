@@ -65,13 +65,13 @@ const STROKES = [
   'eraseSphere',
   'first',
   'move',
+  'lock',
 ];
 const TRAVEL = ['group', 'undo', 'undo', 'redo'];
 /** Nothing here gets to the second image, where the application writes. */
 const APPLICATION = [
   ...STROKES.filter((kind) => !/sphere/i.test(kind)),
   'add',
-  'lock',
   'convert',
   'write',
   'write',
@@ -89,6 +89,8 @@ const WRITES = [
   'write',
   'write',
   'evict',
+  'lock',
+  'protect',
 ];
 const PHASES = [
   ...STROKES,
@@ -113,7 +115,6 @@ const LABELS = [
   'copy',
   'clear',
   'remove',
-  'lock',
   ...TRAVEL,
 ];
 
@@ -133,8 +134,8 @@ describe.each([
   ['all', MIXED],
   ['none', MIXED],
   ['visible', MIXED],
-  ['none', [...PREVIEWS, 'paint', 'move', 'undo', 'redo']],
-  ['all', [...PREVIEWS, 'add', 'remove', 'undo', 'redo']],
+  ['none', [...PREVIEWS, 'paint', 'move', 'lock', 'undo', 'redo']],
+  ['all', [...PREVIEWS, 'add', 'remove', 'lock', 'undo', 'redo']],
   ['all', TOOLS],
   ['none', TOOLS],
   ['visible', TOOLS],
@@ -276,6 +277,16 @@ describe('sequences that went wrong before', () => {
        preview1 8,8 13,6
        move1 9,7 11,12
        remove5 2,9 5,9 + first4 7,4 11,4 12,11`,
+      { count: 253, slices: 1 },
+    ],
+    [
+      'a locked segment that waits below another one on its own layer (700116)',
+      'visible',
+      `preview3 11,7 7,3 5,8
+       remove4 3,13 2,11 + remove2 11,5 13,12 4,3 + remove0 3,5 10,10 7,9
+       lock4 9,10 5,2 2,11
+       preview1 9,3 11,10 11,10
+       first4 3,13 7,11`,
       { count: 253, slices: 1 },
     ],
     [

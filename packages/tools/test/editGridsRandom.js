@@ -180,6 +180,7 @@ const KINDS = [
   'redo',
   'move',
   'lock',
+  'lock',
   'purge',
 ];
 export function actionsOf(seed, length) {
@@ -219,13 +220,21 @@ export async function play(actions, scene, groups, overwriteMode) {
   const copyOf = (sets) =>
     new Map(Array.from(sets, ([i, own]) => [i, new Set(own)]));
 
-  /** What is on display: the marks of the proposal over the stored voxels. */
+  /** Another segment is locked and has the voxel. */
+  const isHeld = (index, voxel) =>
+    [...locked].some(
+      (other) => other !== index && stored.get(other).has(voxel)
+    );
+
+  /** What is on display: the marks of the proposal over the stored voxels. A
+   * lock hides marks, and they return when it goes. */
   function shown() {
     if (!proposal) return stored;
     const result = copyOf(stored);
     for (const { index, paint, erase } of proposal.marks) {
       for (const voxel of erase) result.get(index).delete(voxel);
       for (const voxel of paint) {
+        if (isHeld(index, voxel)) continue;
         if (overwriteMode === 'all')
           for (const [, own] of result) own.delete(voxel);
         result.get(index).add(voxel);
@@ -234,7 +243,8 @@ export async function play(actions, scene, groups, overwriteMode) {
     return result;
   }
 
-  /** Every mark of an action that no lock blocks, and those with an effect. */
+  /** Every mark of an action that no lock blocks, and those with an effect. A
+   * proposal keeps the others for later. */
   function apply(parts, group, places) {
     const result = copyOf(stored);
     const edits = parts.map(({ segment: index, operation, start, end }) => {
@@ -253,7 +263,10 @@ export async function play(actions, scene, groups, overwriteMode) {
           const others = [...result].filter(
             ([other, set]) => other !== index && set.has(voxel)
           );
-          if (others.some(([other]) => locked.has(other))) continue;
+          if (others.some(([other]) => locked.has(other))) {
+            marks.paint.push(voxel);
+            continue;
+          }
           marks.all.set(voxel, true);
           const lost = overwriteMode === 'all' ? others : [];
           if (!own.has(voxel) || lost.length) marks.paint.push(voxel);
@@ -362,7 +375,15 @@ export async function play(actions, scene, groups, overwriteMode) {
     const next = apply(action.parts, group, places);
     let effect = text(next.result) !== text(stored);
     if (preview) {
-      if (effect) proposal = { group, marks: next.edits };
+      const drawn = next.edits.filter(
+        ({ paint, erase }) => paint.length + erase.length
+      );
+      if (effect)
+        proposal = {
+          group,
+          marks: next.edits,
+          targets: drawn.map(({ index }) => index),
+        };
     } else {
       if (proposal?.group === group && trim(next.edits)) effect = true;
       stored = next.result;
@@ -419,9 +440,20 @@ export async function play(actions, scene, groups, overwriteMode) {
   const decide = (accepts) => {
     const handle = getPreview(viewports[(proposal?.group ?? 1) - 1]);
     if (!proposal) return handle && 'a proposal that is not expected';
+    const now = shown();
+    // Nothing is stored for a locked segment, and nothing when locks hold back
+    // all that is left. The proposal then stays open.
+    const waits =
+      accepts &&
+      (proposal.targets.some((index) => locked.has(index)) ||
+        (text(now) === text(stored) &&
+          proposal.marks.some(({ index, paint }) =>
+            paint.some((voxel) => isHeld(index, voxel))
+          )));
+    if (waits) return handle?.accept() !== false && 'an Accept under a lock';
     if (!(accepts ? handle?.accept() : handle?.reject()))
       return 'a decision that is refused';
-    if (accepts) stored = shown();
+    if (accepts) stored = now;
     proposal = undefined;
     steps = 1;
   };
@@ -438,7 +470,6 @@ export async function play(actions, scene, groups, overwriteMode) {
       helpers.moveSegmentToPrivateLabelmap(segmentationId, index);
     },
     lock({ segment: index }) {
-      if (proposal) return;
       steps = 1;
       const row = segment(index);
       if (locked.delete(index)) row.unlock();
