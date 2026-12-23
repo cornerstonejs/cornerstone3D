@@ -1492,7 +1492,7 @@ test('an invalid labelmap transform cannot redirect an edit into a previous grid
   expect(pick()).toBe(2);
 });
 
-test('paint checks reject a merged layer with multiple masks per source frame', async () => {
+test('a brush paints a merged layer with multiple masks per source frame', async () => {
   ctx = await setupTools({
     tools: [BrushTool],
     viewport: { ...viewport, stack: { sliceCount: 9, barWidth: 0 } },
@@ -1515,14 +1515,29 @@ test('paint checks reject a merged layer with multiple masks per source frame', 
   pane.configure({ activeSegmentationId: 'mask' });
   expect(
     pane.check('paint', { segmentationId: 'mask', segmentIndex: 1 })
-  ).toMatchObject({ allowed: false, reason: 'representation' });
+  ).toEqual({ allowed: true });
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
   setBrush();
+  await center([32, 32, 4]);
   mouseClick(ctx.element, [128, 128], {
     button: Enums.MouseBindings.Secondary,
   });
-  await renderAndWait(ctx.element, v);
+  // A click waits for a second one before it paints.
+  await expect.poll(() => history.canUndo, { timeout: 3000 }).toBe(true);
+  // The segment has its own layer now, with one image for each slice.
+  const { labelmaps, segmentBindings } =
+    segmentation.state.getSegmentation('mask').representationData.Labelmap;
+  const own = labelmaps[segmentBindings[1].labelmapId].imageIds;
+  const painted = () =>
+    own.filter((id) => cache.getImage(id).getPixelData().some(Boolean)).length;
+  expect(own).toHaveLength(imageIds.length);
+  expect(painted()).toBe(1);
   expect(frames.some((f) => f.getPixelData().some(Boolean))).toBe(false);
-  expect(utilities.HistoryMemo.DefaultHistoryMemo.canUndo).toBe(false);
+  expect(history.undo()).toBe(true);
+  expect(painted()).toBe(0);
+  expect(history.canUndo).toBe(false);
+  expect(history.redo()).toBe(true);
+  expect(painted()).toBe(1);
 });
 
 test('brush events index the spatial mask grid and leave out earlier strokes', async () => {

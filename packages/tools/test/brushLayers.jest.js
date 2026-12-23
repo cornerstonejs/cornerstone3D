@@ -1,0 +1,219 @@
+import { cache, imageLoader } from '@cornerstonejs/core';
+import { segmentation } from '../src';
+import { getOrCreateLabelmapVolume } from '../src/stateManagement/segmentation/labelmapModel';
+import { history, openBrushScene, SIZE } from './brushScene';
+
+// Real strokes where the segment has several mask images for a slice, or none,
+// and where it overlaps a segment on the same layer.
+
+let scene;
+afterEach(() => scene.close());
+const line = [
+  [4, 8],
+  [11, 8],
+];
+const at = (x, y) => y * SIZE + x;
+const preview = () => segmentation.getPreview(scene.viewport);
+const labelmap = () =>
+  segmentation.state.getSegmentation(scene.key).representationData.Labelmap;
+const primary = () => Object.values(labelmap().labelmaps)[0];
+
+/** The first slice gets a second mask image, with segment 2 on it. */
+async function openMerged(options) {
+  scene = await openBrushScene({ slices: 2, ...options });
+  const [extra] = imageLoader.createAndCacheDerivedLabelmapImages([
+    scene.imageIds[0],
+  ]);
+  const layer = primary();
+  layer.imageIds = [...layer.imageIds, extra.imageId];
+  layer.referencedImageIds = [...layer.referencedImageIds, scene.imageIds[0]];
+  extra.voxelManager.setAtIndex(at(6, 8), 2);
+  cache.getImage(layer.imageIds[0]).voxelManager.setAtIndex(at(1, 1), 1);
+  history.clear();
+  return layer;
+}
+const stored = () => scene.state().stored;
+
+describe('a slice with several mask images', () => {
+  it.each([
+    ['paint', { 1: 'more' }],
+    ['sphere', { 1: 'more' }],
+    ['threshold', { 1: 'more' }],
+  ])('takes a stroke of %s', async (brush) => {
+    await openMerged();
+    const before = stored();
+    scene.select(1);
+    expect(scene.stroke(brush, line)).toBe(true);
+    const after = stored();
+    // The other image shows segment 2, which gives way like any neighbor.
+    expect(after[1]).toEqual(expect.arrayContaining([at(1, 1), at(6, 8)]));
+    expect(after[2]).toBeUndefined();
+    expect(history.undo()).toBe(true);
+    expect(stored()).toEqual(before);
+    expect(history.canUndo).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect(stored()).toEqual(after);
+  });
+
+  it('takes an eraser, scissors and a fill', async () => {
+    await openMerged();
+    scene.select(2);
+    expect(scene.stroke('erase', line)).toBe(true);
+    expect(stored()).toEqual({ 1: [at(1, 1)] });
+    expect(history.undo()).toBe(true);
+    expect(stored()).toEqual({ 1: [at(1, 1)], 2: [at(6, 8)] });
+    scene.cut('Rectangle', [
+      [3, 3],
+      [5, 5],
+    ]);
+    expect(stored()[2]).toEqual(expect.arrayContaining([at(4, 4), at(6, 8)]));
+    expect(history.undo()).toBe(true);
+    scene.select(1);
+    expect(scene.fill(12, 12)).toBe(true);
+    expect(stored()[1]).toContain(at(12, 12));
+    expect(history.undo()).toBe(true);
+    expect(stored()).toEqual({ 1: [at(1, 1)], 2: [at(6, 8)] });
+  });
+
+  it('takes a preview, and its volume shows what the neighbor loses', async () => {
+    const layer = await openMerged();
+    const volume = getOrCreateLabelmapVolume(layer);
+    const { utilities } = require('@cornerstonejs/core');
+    const drawn = () =>
+      utilities.VoxelManager.forRender(volume.voxelManager).getAtIndex(
+        at(6, 8)
+      );
+    expect(drawn()).toBe(2);
+    scene.select(1);
+    expect(scene.stroke('previewPaint', line)).toBe(true);
+    await scene.rendered();
+    expect(drawn()).toBe(0);
+    const { shown } = scene.state();
+    expect(shown[2]).toBeUndefined();
+    expect(preview().accept()).toBe(true);
+    expect(stored()).toEqual(shown);
+    expect(history.undo(2)).toBe(true);
+    expect(drawn()).toBe(2);
+    expect(scene.state().shown).toEqual({ 1: [at(1, 1)], 2: [at(6, 8)] });
+  });
+
+  it('costs nothing when the stroke is cancelled', async () => {
+    await openMerged();
+    scene.select(3);
+    scene.stroke('paint', [
+      [13, 13],
+      [13, 14],
+    ]);
+    const painted = stored();
+    expect(history.undo()).toBe(true);
+    scene.select(1);
+    const before = scene.state();
+    scene.press('paint', [8, 8]).move([10, 8]);
+    scene.toolOf('paint').cancel(scene.viewport.element);
+    expect(scene.state()).toEqual(before);
+    expect(history.canUndo).toBe(false);
+    // The segment has its own layer now, and nobody can tell.
+    expect(scene.layerCount()).toBe(3);
+    expect(history.redo()).toBe(true);
+    expect(stored()).toEqual(painted);
+    expect(history.undo()).toBe(true);
+    expect(scene.state()).toEqual(before);
+  });
+
+  it('takes the first stroke of a number without a segment', async () => {
+    await openMerged();
+    const before = scene.state();
+    scene.select(9);
+    expect(scene.stroke('previewPaint', line)).toBe(true);
+    expect(scene.state().pending).toHaveLength(1);
+    expect(preview().accept()).toBe(true);
+    expect(stored()[9]).toContain(at(6, 8));
+    expect(stored()[2]).toBeUndefined();
+    expect(history.undo(2)).toBe(true);
+    expect(scene.state()).toEqual(before);
+    expect(history.redo(2)).toBe(true);
+    expect(stored()[9]).toContain(at(6, 8));
+  });
+});
+
+it('a layer without an image for the slice gets one with the stroke', async () => {
+  scene = await openBrushScene({ slices: 2 });
+  const [only] = imageLoader.createAndCacheDerivedLabelmapImages([
+    scene.imageIds[1],
+  ]);
+  const map = labelmap();
+  map.labelmaps.sparse = {
+    labelmapId: 'sparse',
+    storageKind: 'stack',
+    imageIds: [only.imageId],
+    referencedImageIds: [scene.imageIds[1]],
+  };
+  delete map.labelmaps[primary().labelmapId].labelToSegmentIndex[3];
+  map.segmentBindings[3] = { labelmapId: 'sparse', labelValue: 1 };
+  map.labelmaps.sparse.labelToSegmentIndex = { 1: 3 };
+  only.voxelManager.setAtIndex(at(2, 2), 1);
+  history.clear();
+  const before = stored();
+  expect(before).toEqual({ 3: [SIZE * SIZE + at(2, 2)] });
+  scene.select(3);
+  expect(scene.stroke('paint', line)).toBe(true);
+  expect(stored()[3]).toEqual(
+    expect.arrayContaining([at(6, 8), SIZE * SIZE + at(2, 2)])
+  );
+  expect(history.undo()).toBe(true);
+  expect(stored()).toEqual(before);
+  expect(history.canUndo).toBe(false);
+});
+
+describe('with overlap allowed', () => {
+  const both = expect.arrayContaining([at(4, 8), at(11, 8)]);
+  const neighbor = async (index) => {
+    scene = await openBrushScene({ slices: 2 });
+    scene.setMode('none');
+    scene.select(1);
+    scene.stroke('paint', line);
+    history.clear();
+    scene.select(index);
+    return scene.state();
+  };
+
+  it.each([
+    ['a segment', 2],
+    ['a number without a segment', 9],
+  ])('a pending stroke of %s shows both', async (_name, index) => {
+    const before = await neighbor(index);
+    expect(scene.stroke('previewPaint', line)).toBe(true);
+    const pending = scene.state();
+    // The voxels of a number without a row are only in its marks.
+    const [[owner, marks]] = pending.pending;
+    expect([owner, marks]).toEqual([index, both]);
+    expect(pending.shown[1]).toEqual(before.stored[1]);
+    expect(preview().accept()).toBe(true);
+    const after = scene.state();
+    expect(after.stored).toEqual({ 1: before.stored[1], [index]: both });
+    expect(history.undo()).toBe(true);
+    expect(scene.state()).toEqual(pending);
+    expect(preview().reject()).toBe(true);
+    expect(scene.state()).toEqual(before);
+    expect(history.undo()).toBe(true);
+    expect(scene.state()).toEqual(pending);
+    expect(history.undo()).toBe(true);
+    expect(scene.state()).toEqual(before);
+    expect(scene.layerCount()).toBe(1);
+    expect(history.canUndo).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect(scene.state()).toEqual(pending);
+  });
+
+  it('a stored stroke under a proposal stays visible', async () => {
+    await neighbor(2);
+    scene.stroke('previewPaint', line);
+    scene.select(3);
+    expect(scene.stroke('paint', line)).toBe(true);
+    const { shown, stored: now } = scene.state();
+    expect(now[3]).toEqual(both);
+    expect(shown).toEqual({ 1: now[1], 2: both, 3: now[3] });
+    expect(preview().accept()).toBe(true);
+    expect(stored()).toEqual(shown);
+  });
+});
