@@ -2,6 +2,7 @@ import * as comlink from 'comlink';
 import { utilities } from '@cornerstonejs/core';
 import '../src/workers/computeWorker';
 import contourFinder from '../src/utilities/contours/contourFinder';
+import AnnotationToPointData from '../src/utilities/contours/AnnotationToPointData';
 import { processContourHoles } from '../src/utilities/contours/detectContourHoles';
 import { getDeduplicatedVTKPolyDataPoints } from '../src/utilities/contours/getDeduplicatedVTKPolyDataPoints';
 import {
@@ -243,6 +244,11 @@ it.each([
 ])('writes %d as the decimal string %s', (value, text) => {
   expect(decimalString(value)).toBe(text);
   expect(decimalString(value).length).toBeLessThanOrEqual(16);
+});
+it('gives applications the same decimal strings', () => {
+  expect(AnnotationToPointData.decimalString(12.345678901234567)).toBe(
+    '12.3457'
+  );
 });
 it('refuses a coordinate that is not a number', () => {
   expect(() => decimalString(NaN)).toThrow('Invalid contour coordinate');
