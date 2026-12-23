@@ -31,6 +31,7 @@ import {
 
 import {
   checkHistoryOption,
+  checkLabelLookup,
   checkOverwriteMode,
   checkOwnMemos,
   checkRowLoop,
@@ -684,6 +685,7 @@ export function rewrite(run: Run) {
       run.edits.covers(call);
     checkHistoryOption(run, path, call, pathOfEdit);
     checkRowLoop(run, path, call);
+    checkLabelLookup(run, path, call);
     checkOverwriteMode(run, path, args);
     if (isInterpolation) {
       movePreview(run, call, args[0], unsafe);

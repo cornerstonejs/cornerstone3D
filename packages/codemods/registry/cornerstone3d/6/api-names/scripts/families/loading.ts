@@ -78,7 +78,7 @@ const TIME_DATA = new Set(
 
 function checkTimeData(run: Run, call: Node) {
   const path = pathIn(call.field('function'), tools);
-  if (!path || !TIME_DATA.has(path) || isGuarded(call)) return;
+  if (!path || !TIME_DATA.has(path) || catchOf(call)) return;
   report(
     run,
     'review',
@@ -88,19 +88,18 @@ function checkTimeData(run: Run, call: Node) {
   );
 }
 
-/** A `try` around the call in its own function handles what it throws. */
-function isGuarded(call: Node) {
+/** The `catch` that gets what a call throws, in the function of the call. */
+export function catchOf(call: Node): Node | undefined {
   let node = call;
   for (const parent of call.ancestors()) {
     if (
       parent.kind() === 'try_statement' &&
       parent.field('body')?.id() === node.id()
     )
-      return !!parent.field('handler');
-    if (/function|method_definition/.test(parent.kind())) return false;
+      return parent.field('handler') ?? undefined;
+    if (/function|method_definition/.test(parent.kind())) return;
     node = parent;
   }
-  return false;
 }
 
 const VOLUME_TYPES = new Set([

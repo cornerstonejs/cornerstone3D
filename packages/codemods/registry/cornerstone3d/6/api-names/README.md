@@ -588,6 +588,11 @@ segmentation.removeSegment(id, 1, { recordHistory: false }); // manual
   `map`, which is how an application loads rows. Use `addSegmentations` or
   `updateSegmentations` there. Other calls without the option have no entry,
   although they are undo steps now.
+- **Review:** `segmentation.helpers.getLabelValueForSegment` in a `try`, if the
+  code drops the answer or its `catch` names `RangeError`. The betas threw
+  that error for a mask without a free label, for example at segment 256 of an
+  8-bit mask. It gives the index now, and the library adds the layer. A call
+  that uses the answer has no entry, and 5.x never threw here.
 - **Review:** `DefaultHistoryMemo.push` in a function that also edits a
   segmentation. The edit is a step by itself, so Undo would need two presses.
 - **Manual:** `segmentation.editSegmentMask` and `Types.SegmentMaskOptions`

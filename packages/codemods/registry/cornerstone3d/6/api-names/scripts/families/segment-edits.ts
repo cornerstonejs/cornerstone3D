@@ -11,6 +11,7 @@ import type { Node } from '../lib.ts';
 import { entryOf, noteRewritten, pathOf, report } from '../rules.ts';
 import type { Run } from '../rules.ts';
 import { constValue } from './display-sets.ts';
+import { catchOf } from './loading.ts';
 
 /**
  * The edits of segments and contours. Each of them is one undo step in 6.0,
@@ -65,9 +66,11 @@ const OPTIONS_AT: Record<string, number> = {
   interpolate: 0,
 };
 
+const labelLookup = 'segmentation.helpers.getLabelValueForSegment';
+
 /** The last part of each path, to find the calls that can be one of them. */
 export const editNames = new Set(
-  Object.keys(OPTIONS_AT).map((path) => path.split('.').pop())
+  [...Object.keys(OPTIONS_AT), labelLookup].map((path) => path.split('.').pop())
 );
 
 const move = 'segmentation.helpers.moveSegmentToPrivateLabelmap';
@@ -222,6 +225,31 @@ export function checkRowLoop(run: Run, path: string, call: Node) {
       run,
       'review',
       path + ' in a loop: each call is one undo step' + loadRows,
+      call
+    );
+}
+
+/** The betas threw a RangeError for a mask without a free label. Report code
+ * that waits for it: it drops the answer, or its `catch` names the error. 5.x
+ * never threw here, so any other call reads the label and has no entry. */
+export function checkLabelLookup(run: Run, path: string, call: Node) {
+  const handler = path === labelLookup && catchOf(call);
+  if (!handler) return;
+  const dropsAnswer = call.parent()?.kind() === 'expression_statement';
+  const namesError = handler.find({
+    rule: {
+      any: [
+        { kind: 'identifier', regex: '^RangeError$' },
+        { kind: 'string_fragment', regex: '^RangeError$' },
+      ],
+    },
+  });
+  if (dropsAnswer || namesError)
+    report(
+      run,
+      'review',
+      path +
+        ': it no longer throws when a mask has no free label. It gives the segment index then, which the mask images cannot store. Delete the layer that the application adds for that case: segmentation.addSegment and the edits add one. Then read labelmapId and labelValue from segmentBindings of the labelmap',
       call
     );
 }
