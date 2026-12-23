@@ -275,7 +275,7 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
   public filterInteractableAnnotationsForElement(
     element: HTMLDivElement,
     annotations: Annotations
-  ): Annotations {
+  ): Annotations | undefined {
     if (!annotations || !annotations.length) {
       return;
     }

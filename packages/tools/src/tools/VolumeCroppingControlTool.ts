@@ -728,7 +728,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
 
   mouseMoveCallback = (
     evt: EventTypes.MouseMoveEventType,
-    filteredToolAnnotations: Annotations
+    filteredToolAnnotations?: Annotations
   ): boolean => {
     if (!filteredToolAnnotations) {
       return;

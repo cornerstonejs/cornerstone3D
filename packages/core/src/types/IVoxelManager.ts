@@ -121,7 +121,7 @@ export interface IVoxelManager<T> {
   _getSliceData?: (args: {
     sliceIndex: number;
     slicePlane: number;
-  }) => PixelDataTypedArray;
+  }) => PixelDataTypedArray | undefined;
 
   /**
    * Gets the value at position i,j,k. Use this method, and not `getAtIJKPoint`,

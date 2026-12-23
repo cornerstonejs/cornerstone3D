@@ -81,7 +81,7 @@ abstract class ContourBaseTool extends AnnotationTool {
     viewport: Types.IViewport,
     image: Types.IImageData | Types.CPUIImageData,
     points: Types.Point3[],
-    holes: Annotation['data']['contour']['holes'] = []
+    holes: NonNullable<Annotation['data']['contour']>['holes'] = []
   ) {
     const calibrate = this.getContourCalibration(image, points);
 

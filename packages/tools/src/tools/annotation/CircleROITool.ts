@@ -197,7 +197,9 @@ class CircleROITool extends AnnotationTool {
    * @returns The annotation object.
    *
    */
-  addNewAnnotation = (evt: EventTypes.InteractionEventType): Annotation => {
+  addNewAnnotation = (
+    evt: EventTypes.InteractionEventType
+  ): Annotation | null => {
     const eventDetail = evt.detail;
     const { currentPoints, element } = eventDetail;
     const worldPos = currentPoints.world;

@@ -32,8 +32,8 @@ export type VolumetricStatistics = NamedStatistics & { integral?: number };
  * and the index of its image. */
 type VolumetricVoxel = {
   value: number | Types.RGB;
-  pointLPS?: Types.Point3;
-  pointIJK?: Types.Point3;
+  pointLPS?: Types.Point3 | null;
+  pointIJK?: Types.Point3 | null;
   voxelVolume?: number | null;
   sliceIndex?: number;
 };
@@ -164,7 +164,7 @@ export class VolumetricCalculator extends BasicStatsCalculator {
     volumetricStatsCallback(this.volumetricState, data);
   }
 
-  public static getStatistics(options: {
+  public static getStatistics(options?: {
     spacing?: number[] | number;
     unit?: string;
     calibration?: unknown;

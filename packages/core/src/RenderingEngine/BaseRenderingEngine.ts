@@ -713,9 +713,9 @@ abstract class BaseRenderingEngine {
   /**
    * Returns the renderer for a given viewportId.
    * @param viewportId - The Id of the viewport.
-   * @returns The renderer for the viewport.
+   * @returns The renderer for the viewport, or undefined for an unknown one.
    */
-  public getRenderer(viewportId) {
+  public getRenderer(viewportId: string): vtkRenderer | undefined {
     return (
       this._renderersWaitingForWebGL?.get(viewportId) ??
       this.offscreenMultiRenderWindow.getRenderer(viewportId)

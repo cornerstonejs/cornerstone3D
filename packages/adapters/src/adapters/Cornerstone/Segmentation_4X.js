@@ -508,7 +508,7 @@ export function _createSegFromImages(
  * @param  {string[]} referencedImageIds - An array for referenced image imageIds.
  * @param  {ArrayBuffer} arrayBuffer - The SEG arrayBuffer.
  * @param  {*} metadataProvider.
- * @param  {obj} options - Options object.
+ * @param  {Object} options - Options object.
  *
  * @return {[]ArrayBuffer}a list of array buffer for each labelMap
  * @return {Object} an object from which the segment metadata can be derived
@@ -1022,10 +1022,10 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
  *      cannot identify the frame. Other top-level item counts give no item.
  *
  * @param  {Object}      multiframe        dicom metadata
- * @param  {Int}         frameSegment      frame dicom index
+ * @param  {number}      frameSegment      frame dicom index
  * @param  {String[]}    imageIds          A list of imageIds.
  * @param  {Object}      metadataProvider  The metadata provider, for the geometry match
- * @param  {Float}       tolerance         The tolerance parameter
+ * @param  {number}      tolerance         The tolerance parameter
  * @param  {Object}      sopUIDImageIdIndexMap  A map of SOPInstanceUID to the
  *                                         list of imageIds of that instance
  *                                         (see buildSopUIDImageIdIndexMap)
@@ -1855,7 +1855,7 @@ function isMultiframeImage(imageMetadata) {
  * @param  {Object}    PerFrameFunctionalGroup        Sequence describing segmentation reference attributes per frame.
  * @param  {String[]}  imageIds                       A list of imageIds.
  * @param  {Object}    sopUIDImageIdIndexMap          A map of SOPInstanceUIDs to imageIds.
- * @param  {Float}     tolerance                      The tolerance parameter
+ * @param  {number}    tolerance                      The tolerance parameter
  *
  * @return {String}                                   The corresponding imageId.
  */
@@ -2001,12 +2001,12 @@ const ORIENTATION_ALIGNMENTS = [
  * values are not truncated. A frame that is not aligned already is copied in
  * one pass.
  *
- * @param {Ndarray} pixelData2D - The SEG frame, with shape [Rows, Columns].
+ * @param {Object} pixelData2D - The SEG frame, with shape [Rows, Columns].
  * @param {Number[6]|String[6]} iop - The orientation of the SEG frame. DS
  *   strings are converted to numbers.
  * @param {Number[8][6]} orientations - The result of getValidOrientations.
  * @param {Number} tolerance - The tolerance of the IOP comparison.
- * @return {Ndarray|undefined} The aligned frame, with shape
+ * @return {Object|undefined} The aligned frame, with shape
  *   [source Rows, source Columns], or undefined when the frame is not in-plane.
  */
 export function alignPixelDataWithSourceData(

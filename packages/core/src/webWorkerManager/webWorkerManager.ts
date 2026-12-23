@@ -58,7 +58,7 @@ type WebWorkerProperties = {
   /** The instances that the first idle period makes. A termination takes them out. */
   awaitingIdle: Set<number>;
   autoTerminateOnIdle: boolean;
-  idleCheckIntervalId: NodeJS.Timeout | null;
+  idleCheckIntervalId: ReturnType<typeof setInterval> | null;
   idleTimeThreshold: number;
   readonly processing: boolean;
 };
