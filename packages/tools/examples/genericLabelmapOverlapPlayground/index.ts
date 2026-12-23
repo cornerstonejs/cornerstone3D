@@ -15,13 +15,6 @@ import {
   setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-// An application sets overwriteMode once, with `init`, or for one edit of its own,
-// with `segmentation.modifySegment`. This page switches it for the brushes while it
-// runs, which only the source of the library can do.
-import {
-  getConfig as getToolsConfig,
-  setConfig as setToolsConfig,
-} from '../../src/config';
 
 console.warn(
   'Click on index.ts to open source code for this example --------->'
@@ -129,18 +122,6 @@ viewportContainer.appendChild(topRow);
 viewportContainer.appendChild(bottomRow);
 content.appendChild(viewportContainer);
 
-function setAllowOverlap(allowOverlap: boolean): void {
-  const config = getToolsConfig();
-
-  setToolsConfig({
-    ...config,
-    segmentation: {
-      ...config.segmentation,
-      overwriteMode: allowOverlap ? 'none' : 'all',
-    },
-  });
-}
-
 function setActiveBrush(toolName: string): void {
   const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
 
@@ -228,7 +209,8 @@ addToggleButtonToToolbar({
   title: 'Allow Overlap',
   defaultToggle: false,
   onClick: (toggle) => {
-    setAllowOverlap(toggle);
+    // Holds from the next edit. A stroke in progress keeps its mode.
+    segmentation.setOverwriteMode(toggle ? 'none' : 'all');
   },
 });
 

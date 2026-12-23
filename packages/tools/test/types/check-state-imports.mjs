@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -31,6 +31,8 @@ test('state and rendering internals are private for require and dynamic import',
     '@cornerstonejs/tools/annotation/annotationState',
     '@cornerstonejs/tools/segmentation/getSegmentation',
     '@cornerstonejs/tools/internal/imageVolume',
+    // The settings that change while an application runs have a public call.
+    '@cornerstonejs/tools/config',
     // These replay voxels for Undo and Redo, past the history of the user.
     '@cornerstonejs/tools/utilities/segmentation/maskDelta',
     '@cornerstonejs/tools/utilities/segmentation/voxelReplay',
@@ -89,6 +91,46 @@ test('no published utility takes the internal records, the edit recorder or a cl
     [],
     'Move the file to src/internal, or close its path with null in the exports'
   );
+});
+
+test('an application changes the overwrite mode without a DOM', () => {
+  assert.equal(typeof HTMLDivElement, 'undefined');
+  const { segmentation } = require('@cornerstonejs/tools');
+  const {
+    getOverwriteMode,
+    setOverwriteMode,
+  } = require('@cornerstonejs/tools/segmentation');
+  assert.equal(segmentation.getOverwriteMode(), 'all');
+  setOverwriteMode('none');
+  assert.equal(segmentation.getOverwriteMode(), 'none');
+  assert.throws(() => setOverwriteMode('some'), RangeError);
+  assert.equal(getOverwriteMode(), 'none');
+  segmentation.setOverwriteMode('all');
+  assert.equal(getOverwriteMode(), 'all');
+});
+
+// An example that needs a private file shows that the public API lacks something.
+test('no example imports the source of a package', () => {
+  const root = fileURLToPath(new URL('../../../..', import.meta.url));
+  const packages = join(root, 'packages');
+  const found = readdirSync(packages)
+    .map((name) => join(packages, name, 'examples'))
+    .filter((folder) => existsSync(folder))
+    .flatMap((folder) =>
+      readdirSync(folder, { recursive: true })
+        .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+        .map((file) => join(folder, file))
+    )
+    .flatMap((file) => {
+      const code = readFileSync(file, 'utf8');
+      return [
+        ...code.matchAll(/(?:from\s+|import\s*\(?\s*)['"](\.[^'"]+)['"]/g),
+      ]
+        .map(([, path]) => relative(root, resolve(dirname(file), path)))
+        .filter((path) => /^packages[\\/][^\\/]+[\\/]src([\\/]|$)/.test(path))
+        .map((path) => `${relative(root, file)} takes ${path}`);
+    });
+  assert.deepEqual(found, []);
 });
 
 test('annotations load as plain data without a DOM', () => {
