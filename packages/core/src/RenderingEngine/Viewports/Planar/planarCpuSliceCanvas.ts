@@ -470,7 +470,11 @@ export class PlanarCpuSliceCanvas {
         props: appearance,
       });
     } else {
-      this.appearanceActor.applyAppearance(appearance, defaultVOIRange);
+      this.appearanceActor.applyAppearance(
+        appearance,
+        defaultVOIRange,
+        InterpolationType.LINEAR
+      );
     }
 
     this.appliedLut = voiLUT;

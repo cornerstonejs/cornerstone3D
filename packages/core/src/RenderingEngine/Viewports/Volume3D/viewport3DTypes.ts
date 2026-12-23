@@ -256,6 +256,8 @@ export type Volume3DGeometryRendering = MountedRendering<{
   renderMode: 'vtkGeometry3d';
   actors: ActorEntry[];
   frameOfReferenceUID?: string;
+  /** The appearance that the actors show now, undefined before the first. */
+  appliedAppearance?: Volume3DDisplaySetAppearance;
   /**
    * The points and the polys of the surface that the actor draws, with
    * their number of values when the actor took them. A render builds the

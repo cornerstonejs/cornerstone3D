@@ -3,7 +3,7 @@ import type vtkPlane from '@kitware/vtk.js/Common/DataModel/Plane';
 import type vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
-import { Events, ViewportType } from '../../../enums';
+import { Events, InterpolationType, ViewportType } from '../../../enums';
 import eventTarget from '../../../eventTarget';
 import createVolumeSliceActor from '../../helpers/createVolumeSliceActor';
 import {
@@ -420,6 +420,9 @@ export class VtkGpuVolumeSliceRenderPath
       defaultVOIRange: rendering.isSegmentationOverlay
         ? undefined
         : getPlanarDefaultVOIRange(rendering),
+      defaultInterpolationType: rendering.isSegmentationOverlay
+        ? undefined
+        : InterpolationType.LINEAR,
       mapper: rendering.mapper,
       props: withPlanarVolumeDefaults(rendering),
     });

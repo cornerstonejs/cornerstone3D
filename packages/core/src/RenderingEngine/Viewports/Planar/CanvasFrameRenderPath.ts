@@ -750,10 +750,9 @@ function applyAppearance(
 
   rendering.renderingInvalidated = true;
 
-  if (props?.interpolationType !== undefined) {
-    viewport.pixelReplication =
-      props.interpolationType !== InterpolationType.LINEAR;
-  }
+  viewport.pixelReplication =
+    (props?.interpolationType ?? InterpolationType.LINEAR) !==
+    InterpolationType.LINEAR;
 }
 
 function getCPUFallbackScalarScale(scale?: number | Point2): number {

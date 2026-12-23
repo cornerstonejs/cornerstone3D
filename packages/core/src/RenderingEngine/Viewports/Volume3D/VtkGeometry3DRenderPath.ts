@@ -2,6 +2,7 @@ import '@kitware/vtk.js/Rendering/Profiles/Geometry';
 import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
+import type { RGBColor } from '@kitware/vtk.js/types';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import { GeometryType, ViewportType } from '../../../enums';
 import uuidv4 from '../../../utilities/uuidv4';
@@ -323,29 +324,57 @@ function createActorEntries(payload: Volume3DGeometryPayload): ActorEntry[] {
   );
 }
 
+/**
+ * The colour and the opacity that an override replaced on an actor. It is
+ * kept by actor because the viewports that show a mesh share its actors.
+ */
+const replacedLooks = new WeakMap<
+  vtkActor,
+  { color?: RGBColor; opacity?: number }
+>();
+
+/**
+ * Gives the actors of a geometry the overrides of an appearance. An override
+ * that goes puts back what it replaced; a colour or an opacity that no
+ * override of this viewport replaced is not touched, so one that the
+ * application gave the actor itself stays.
+ */
 function applyAppearance(
   rendering: Volume3DGeometryRendering,
   props?: Volume3DDisplaySetAppearance
 ): void {
+  const previous = rendering.appliedAppearance;
+
   rendering.actors.forEach((actorEntry) => {
     const actor = actorEntry.actor as vtkActor;
+    const property = actor.getProperty();
+    const replaced = replacedLooks.get(actor) ?? {};
 
+    replacedLooks.set(actor, replaced);
     actor.setVisibility(props?.visible === false ? false : true);
 
     if (props?.opacity !== undefined) {
-      actor.getProperty().setOpacity(props.opacity);
+      replaced.opacity ??= property.getOpacity();
+      property.setOpacity(props.opacity);
+    } else if (previous?.opacity !== undefined) {
+      property.setOpacity(replaced.opacity ?? property.getOpacity());
+      replaced.opacity = undefined;
     }
 
     if (props?.color) {
-      actor
-        .getProperty()
-        .setColor(
-          props.color[0] / 255,
-          props.color[1] / 255,
-          props.color[2] / 255
-        );
+      replaced.color ??= [...property.getColor()] as RGBColor;
+      property.setColor(
+        props.color[0] / 255,
+        props.color[1] / 255,
+        props.color[2] / 255
+      );
+    } else if (previous?.color) {
+      property.setColor(...(replaced.color ?? property.getColor()));
+      replaced.color = undefined;
     }
   });
+
+  rendering.appliedAppearance = { ...props };
 }
 
 /**

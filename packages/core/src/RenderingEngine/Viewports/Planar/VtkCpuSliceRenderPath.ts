@@ -1,7 +1,7 @@
 import { fidelityIssuesOfVolume } from '../../helpers/fidelityIndicator/fidelityIssues';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
-import { Events, ViewportType } from '../../../enums';
+import { Events, InterpolationType, ViewportType } from '../../../enums';
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type { IImageData, IImageVolume } from '../../../types';
@@ -414,7 +414,8 @@ export class VtkCpuSliceRenderPath
       withPlanarVolumeDefaults(rendering),
       rendering.isSegmentationOverlay
         ? undefined
-        : getPlanarDefaultVOIRange(rendering)
+        : getPlanarDefaultVOIRange(rendering),
+      rendering.isSegmentationOverlay ? undefined : InterpolationType.LINEAR
     );
     this.updateSlice(mount, getPlanarRenderPathActiveSourceICamera(ctx));
     ctx.vtk.renderer.resetCameraClippingRange();

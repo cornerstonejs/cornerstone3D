@@ -4,6 +4,7 @@ import vtkPlane from '@kitware/vtk.js/Common/DataModel/Plane';
 import vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import { mat3, mat4, vec3 } from 'gl-matrix';
+import type { InterpolationType } from '../../../enums';
 import type { Point3, VOIRange } from '../../../types';
 import type {
   PlanarDisplaySetAppearance,
@@ -258,15 +259,19 @@ export class PlanarCpuSliceActor {
    * opacity, visibility, interpolation) with the appearance function of the
    * volume path. A layer with no opacity ramp gets an opacity function of 1
    * (`ensureFullOpacityFunction`), so that vtk.js keeps its opacity texture.
+   * The defaults apply where the appearance has no value. A mask has none:
+   * the style of its segmentation gives them.
    */
   applyAppearance(
     props: PlanarDisplaySetAppearance | undefined,
-    defaultVOIRange: VOIRange | undefined
+    defaultVOIRange: VOIRange | undefined,
+    defaultInterpolationType?: InterpolationType
   ): void {
     applyPlanarVolumeAppearance({
       actor: this.actor,
       mapper: this.mapper,
       defaultVOIRange,
+      defaultInterpolationType,
       props,
     });
 

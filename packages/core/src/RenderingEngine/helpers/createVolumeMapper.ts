@@ -80,6 +80,16 @@ export function setIdleSampleDistanceMultiplier(
 }
 
 /**
+ * Forgets the multiplier that a viewport set for a mapper, which then samples
+ * with the one of the configuration.
+ *
+ * @returns Whether a viewport had set one.
+ */
+export function clearIdleSampleDistanceMultiplier(mapper: object): boolean {
+  return idleSampleDistanceMultipliers.delete(mapper);
+}
+
+/**
  * The multiplier that a mapper samples with when no interaction runs: the last
  * one that a viewport set, else the one of the configuration.
  */

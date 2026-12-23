@@ -15,6 +15,7 @@ import {
 } from '../../../utilities/colormap';
 import invertRgbTransferFunction from '../../../utilities/invertRgbTransferFunction';
 import {
+  clearIdleSampleDistanceMultiplier,
   idleSampleDistanceMultiplierOf,
   sampleDistanceOf,
   setIdleSampleDistanceMultiplier,
@@ -26,12 +27,16 @@ import type {
 } from './viewport3DTypes';
 
 /**
- * The lighting of a volume property that a preset sets. A reset of the
- * appearance puts back the values that the actor had at its mount.
+ * The lighting and the interpolation of a volume property, which a preset
+ * sets. A reset of the appearance puts back the values that the actor had at
+ * its mount.
  */
 interface Volume3DLook {
   ambient: number;
   diffuse: number;
+  interpolationType: ReturnType<
+    ReturnType<VolumeActor['getProperty']>['getInterpolationType']
+  >;
   shade: boolean;
   specular: number;
   specularPower: number;
@@ -69,9 +74,7 @@ export function applyVolume3DAppearance(
     );
   }
 
-  if (props.sampleDistanceMultiplier !== undefined) {
-    applySampleDistanceMultiplier(rendering, props.sampleDistanceMultiplier);
-  }
+  applySampleDistanceMultiplier(rendering, props.sampleDistanceMultiplier);
 
   if (!previous || previous.blendMode !== props.blendMode) {
     mapper.setBlendMode(
@@ -97,7 +100,7 @@ export function resolveVolume3DPreset(
 
 /**
  * The first appearance: transfer functions built from the appearance
- * alone, with the lighting of the mount.
+ * alone, with the lighting and the interpolation of the mount.
  */
 function buildTransferFunctions(
   rendering: Volume3DVolumeRendering,
@@ -110,6 +113,7 @@ function buildTransferFunctions(
   if (mountedLook) {
     property.setAmbient(mountedLook.ambient);
     property.setDiffuse(mountedLook.diffuse);
+    property.setInterpolationType(mountedLook.interpolationType);
     property.setShade(mountedLook.shade);
     property.setSpecular(mountedLook.specular);
     property.setSpecularPower(mountedLook.specularPower);
@@ -118,6 +122,7 @@ function buildTransferFunctions(
     mountedLooks.set(actor, {
       ambient: property.getAmbient(),
       diffuse: property.getDiffuse(),
+      interpolationType: property.getInterpolationType(),
       shade: property.getShade(),
       specular: property.getSpecular(),
       specularPower: property.getSpecularPower(),
@@ -232,9 +237,14 @@ function applyPresetOf(
   updateOpacityMapping(actor, mapping);
 }
 
+/**
+ * Samples with a multiplier of the appearance, and without one again with the
+ * one of the configuration. A distance that the application gave the mapper
+ * itself stays while no appearance names a multiplier.
+ */
 function applySampleDistanceMultiplier(
   rendering: Volume3DVolumeRendering,
-  multiplier: number
+  multiplier: number | undefined
 ): void {
   const { mapper } = rendering;
   const imageData = mapper.getInputData?.();
@@ -243,7 +253,11 @@ function applySampleDistanceMultiplier(
     return;
   }
 
-  setIdleSampleDistanceMultiplier(mapper, multiplier);
+  if (multiplier !== undefined) {
+    setIdleSampleDistanceMultiplier(mapper, multiplier);
+  } else if (!clearIdleSampleDistanceMultiplier(mapper)) {
+    return;
+  }
 
   const texture = (
     mapper as unknown as { getScalarTexture?: () => unknown }

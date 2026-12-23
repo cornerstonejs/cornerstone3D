@@ -3,6 +3,7 @@ import type { CPUFallbackLUT } from '../../../types';
 import type vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import type vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
+import type { InterpolationType } from '../../../enums';
 import type { VOIRange } from '../../../types';
 import {
   applyPlanarOpacityRamp,
@@ -25,24 +26,28 @@ import {
  * (`applyPlanarOpacityRamp`), which the vtk.js mappers multiply for a volume
  * of one component. A volume of three or four components has no value per
  * pixel for a ramp: its alpha is the opacity.
+ *
+ * Without an interpolation in the appearance the actor gets the default one.
+ * A mask has no default here: the style of its segmentation sets it.
  */
 export function applyPlanarVolumeAppearance(args: {
   actor: vtkImageSlice;
   mapper: vtkImageResliceMapper | vtkImageMapper;
   defaultVOIRange?: VOIRange;
+  defaultInterpolationType?: InterpolationType;
   props?: PlanarDisplaySetAppearance & { voiLUT?: CPUFallbackLUT };
 }): void {
   const { actor, defaultVOIRange, mapper, props } = args;
+  const interpolationType =
+    props?.interpolationType ?? args.defaultInterpolationType;
   const property = actor.getProperty();
   const voiRange = props?.voiRange ?? defaultVOIRange;
 
   actor.setVisibility(props?.visible === false ? false : true);
 
-  if (props?.interpolationType !== undefined) {
+  if (interpolationType !== undefined) {
     property.setInterpolationType(
-      props.interpolationType as Parameters<
-        typeof property.setInterpolationType
-      >[0]
+      interpolationType as Parameters<typeof property.setInterpolationType>[0]
     );
   }
 
