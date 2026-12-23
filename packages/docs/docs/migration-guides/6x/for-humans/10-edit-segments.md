@@ -142,6 +142,15 @@ Set the mode for the whole application, brushes included, at startup:
 init({ segmentation: { overwriteMode: 'none' } });
 ```
 
+Or let the user choose while the application runs:
+
+```ts
+segmentation.setOverwriteMode('none');
+```
+
+It holds from the next edit. A stroke in progress, a running calculation and an
+open preview keep the mode that they began with.
+
 **A locked segment keeps its voxels in every mode.** If your own segment is
 locked, or every marked voxel is, the edit is refused.
 

@@ -63,6 +63,18 @@ init({
 This holds for brushes, scissors, thresholds, predictions and
 `segmentation.modifySegment`, which can also take a mode for one call.
 
+To change the mode while the application runs, for example with an "Allow
+overlap" button, set it again:
+
+```ts
+const allowed = segmentation.getOverwriteMode() === 'none';
+segmentation.setOverwriteMode(allowed ? 'all' : 'none');
+```
+
+The new mode holds from the next edit. Whatever has begun keeps its mode: a
+stroke in progress, a running calculation, and a preview until it is accepted
+or rejected. The setting is no undo step, and Undo and Redo do not depend on it.
+
 **The eraser follows it too.** With `'all'` it clears every unlocked segment
 under it. With `'visible'` it leaves the hidden ones. With `'none'` it clears
 only the selected segment.

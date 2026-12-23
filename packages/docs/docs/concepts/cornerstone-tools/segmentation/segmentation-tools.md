@@ -46,6 +46,9 @@ The brush erases with the strategies `ERASE_INSIDE_CIRCLE` and
 | `'visible'`       | Every visible unlocked segment  |
 | `'none'`          | The selected segment only       |
 
+`segmentation.setOverwriteMode` [changes the mode](./locking.md#choose-which-segments-an-edit-may-overwrite)
+for the next stroke.
+
 To erase one segment from your code, whatever the mode, use
 `segmentation.modifySegment(segment, 'remove', region)`.
 

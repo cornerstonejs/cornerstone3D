@@ -1361,9 +1361,9 @@ async function storeResult(ct: CoreTypes.IImageVolume, data: Uint8Array) {
 | `'set'`    | Becomes exactly the given shape. The rest of it goes | As with `'add'`, for the whole new shape                                             |
 
 `overwriteMode` says which other segments may lose voxels. The option of
-the call wins, then `segmentation.overwriteMode` of the tools `init`, then
-`'all'`. The same rule holds for brushes, scissors, predictions and your
-own edits. A locked segment keeps its voxels in every mode.
+the call wins, then the mode of the application, then `'all'`. The same rule
+holds for brushes, scissors, predictions and your own edits. A locked segment
+keeps its voxels in every mode.
 
 - `'all'` takes voxels from every editable segment, hidden ones too.
 - `'visible'` takes them only from segments that show in the viewport, so
@@ -1375,6 +1375,22 @@ The eraser follows it too. With `'all'` it clears every editable segment
 under it, on every layer. With `'visible'` it leaves the hidden ones, and
 with `'none'` it clears only the selected segment. `modifySegment` with
 `'remove'` always erases its target alone.
+
+The application sets its mode with `segmentation.overwriteMode` of the tools
+`init`, and changes it later with `segmentation.setOverwriteMode`:
+
+```ts
+function allowOverlap(allowed: boolean) {
+  segmentation.setOverwriteMode(allowed ? 'none' : 'all');
+  return segmentation.getOverwriteMode();
+}
+```
+
+Another value throws a `RangeError` and changes nothing. The new mode holds
+from the next edit. A stroke in progress, a running calculation and a preview
+keep the mode that they began with, also after Undo and Redo. In a session of
+AI markers that is the mode of its first request, until Accept or Reject.
+Setting the mode is no undo step and sends no event.
 
 For example, a tumor inside the liver takes its voxels from the liver
 with `'all'`. With `'none'` the liver stays whole, and removing the tumor

@@ -43,7 +43,8 @@ This will load the SAM model in the browser and allow you to perform segmentatio
 A mask of the model is a preview until the user accepts it, and each published
 mask is one step of Undo. It follows the same rules as a brush: with the default
 `overwriteMode` it can take voxels from other unlocked segments. To keep those,
-initialize the tools with `init({ segmentation: { overwriteMode: 'none' } })`.
+initialize the tools with `init({ segmentation: { overwriteMode: 'none' } })`, or
+call `segmentation.setOverwriteMode('none')` before the prediction.
 
 To use a model of your own without this package, pass it to
 `segmentation.modifySegment` of `@cornerstonejs/tools`. See
