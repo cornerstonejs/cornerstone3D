@@ -208,6 +208,70 @@ function getSliceState(
   return { xAxis, yAxis, sliceAxis, sliceIndex };
 }
 
+/** The members of a voxel manager that find what holds a slice only once. */
+type SliceAccess = Types.IVoxelManager<number> & {
+  _getSliceView?: (k: number) => Types.PixelDataTypedArray | undefined;
+  _getSliceReader?: (k: number) => ((i: number, j: number) => number) | null;
+};
+
+/**
+ * Copies one slice of voxels. Every pane does this at every move of a brush, and
+ * a read through the volume for each voxel takes longer than all the rest.
+ *
+ * The camera already orients the slice in the world, so the voxel indices
+ * increase along both axes. Reversing a row or column also reverses which label
+ * wins when a screen pixel lies exactly between two voxels.
+ */
+function copySlice(
+  voxelManager: SliceAccess,
+  dimensions: Types.Point3,
+  { xAxis, yAxis, sliceAxis, sliceIndex }: ImageMapperSliceState
+): Types.PixelDataTypedArray {
+  const [columns, rows] = dimensions;
+  const width = dimensions[xAxis];
+  const SliceDataConstructor = voxelManager.getConstructor();
+  const pixelData = new SliceDataConstructor(width * dimensions[yAxis]);
+  const first: Types.Point3 = [0, 0, 0];
+  const end: Types.Point3 = [...dimensions];
+  const step: Types.Point3 = [0, 0, 0];
+
+  first[sliceAxis] = sliceIndex;
+  end[sliceAxis] = sliceIndex + 1;
+  step[xAxis] = 1;
+  step[yAxis] = width;
+
+  // Only a slice along the images reads all of one, so only it takes a view.
+  const view =
+    sliceAxis === 2 ? voxelManager._getSliceView?.(sliceIndex) : undefined;
+  const image = view?.length === columns * rows ? view : undefined;
+
+  if (image && xAxis === 0) {
+    pixelData.set(image);
+    return pixelData;
+  }
+
+  for (let k = first[2]; k < end[2]; k++) {
+    let read = voxelManager._getSliceReader?.(k);
+
+    if (image) {
+      read = (i, j) => image[j * columns + i];
+    } else if (read === null) {
+      // The slice has no image.
+      continue;
+    }
+
+    read ??= (i, j) => voxelManager.getAtIJK(i, j, k);
+
+    for (let j = first[1]; j < end[1]; j++) {
+      for (let i = first[0]; i < end[0]; i++) {
+        pixelData[i * step[0] + j * step[1] + k * step[2]] = Number(read(i, j));
+      }
+    }
+  }
+
+  return pixelData;
+}
+
 function createSliceImageData(
   volume: Types.IImageVolume,
   viewport: SliceRenderingViewport,
@@ -226,25 +290,7 @@ function createSliceImageData(
   );
   const width = dimensions[state.xAxis];
   const height = dimensions[state.yAxis];
-  const SliceDataConstructor = voxelManager.getConstructor();
-  const pixelData = new SliceDataConstructor(width * height);
-
-  const ijk: Types.Point3 = [0, 0, 0];
-  ijk[state.sliceAxis] = state.sliceIndex;
-
-  // The camera already orients this world-space slice. Preserve increasing
-  // voxel indices along each axis. Reversing a row or column also reverses
-  // which label wins when a screen pixel lies exactly between two voxels.
-  for (let y = 0; y < height; y++) {
-    ijk[state.yAxis] = y;
-    const rowOffset = y * width;
-    for (let x = 0; x < width; x++) {
-      ijk[state.xAxis] = x;
-      pixelData[rowOffset + x] = Number(
-        voxelManager.getAtIJK(ijk[0], ijk[1], ijk[2])
-      );
-    }
-  }
+  const pixelData = copySlice(voxelManager as SliceAccess, dimensions, state);
 
   const originIndex: Types.Point3 = [0, 0, 0];
   originIndex[state.sliceAxis] = state.sliceIndex;

@@ -59,6 +59,10 @@ export class MaskDelta {
     this.frame = width * height;
   }
 
+  touches(slice: number) {
+    return this.slices.has(slice);
+  }
+
   /** Add the changes of one slice. Slices arrive in ascending order. */
   appendSlice(base: number, codes: ArrayLike<MaskCode>) {
     for (let row = 0; row < codes.length; row += this.width)
@@ -218,6 +222,27 @@ export class MaskDelta {
           visit(value, base + x);
       }
     });
+  }
+
+  someIn(slice: number, test: (value: number, index: number) => boolean) {
+    const { width, frame, label } = this;
+    const first = slice * frame;
+    for (let base = first; base < first + frame; base += width) {
+      const row = this.rows.get(base);
+      if (!row) continue;
+      if (!(row instanceof Uint32Array)) {
+        const value = row.code === PAINT ? label : 0;
+        for (let x = row.start; x < row.end; x++)
+          if (test(value, base + x)) return true;
+        continue;
+      }
+      let found = false;
+      visitBits(row, (x, paint) => {
+        found ||= test(paint ? label : 0, base + x);
+      });
+      if (found) return true;
+    }
+    return false;
   }
 
   /** The fast path can represent only zero <-> label. Leave overlapping

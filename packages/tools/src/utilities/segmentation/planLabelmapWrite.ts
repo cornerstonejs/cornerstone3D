@@ -248,6 +248,9 @@ function penFor(
   const label = own?.split ? SPLIT_LABEL : rules.label;
   const ownRoles = own?.split ? NO_ROLES : rules.rolesOn(rules.labelmapId);
   const siblings = slots.besides(rules);
+  const guarded = [ownRoles, ...siblings.map(({ roles }) => roles)].some(
+    (roles) => roles.includes(Role.Locked)
+  );
   // Nobody can tell which of several images should take a new voxel.
   const single =
     exists &&
@@ -263,6 +266,20 @@ function penFor(
         siblings[n].roles[siblings[n].slot.values[offset]] === Role.Locked;
     if (locked) edit.onBlocked?.(base + offset);
     return locked;
+  }
+
+  /** Take painted voxels from the segments on the other layers. The preview has
+   * the voxels that the target gains already, and not those that it had. */
+  function displace(from: number, to: number, gained: boolean) {
+    for (const { slot, roles } of siblings) {
+      let { values } = slot;
+      for (let i = from; i < to; i++) {
+        if (roles[values[i]] !== Role.Replaced) continue;
+        values = slot.edited();
+        values[i] = 0;
+        if (!gained) recorder?.mark(i, MaskCode.Paint);
+      }
+    }
   }
 
   const pen: Pen = {
@@ -325,15 +342,15 @@ function penFor(
       const { length } = image;
       const removes = operation === 'remove';
       const whole = operation === 'set';
-      if (!single || siblings.length || edit.scope || edit.onMark) {
+      if (!single || guarded || edit.scope || edit.onMark) {
         for (let i = 0; i < length; i++) {
           if (image[i]) (removes ? pen.erase : pen.paint)(i);
           else if (whole) pen.erase(i);
         }
         return;
       }
-      // Only the layer of the target counts. Handle runs of empty and of own
-      // voxels here, and leave another segment to the rules above.
+      // Without a lock, every voxel of a run with one mark over one label has
+      // the same result. A paint run also takes what the other layers have.
       let values = own.values;
       const marks = wordsOf(image);
       const stored = marks && wordsOf(values);
@@ -346,20 +363,21 @@ function penFor(
         const inside = image[from];
         const held = values[from];
         const paints = !!inside && !removes;
-        if (paints ? held === label : held !== label || !(inside || whole))
+        const holds = held === label;
+        if (paints ? holds && !siblings.length : !holds || !(inside || whole))
           continue;
-        if (held && paints) {
-          pen.paint(from);
-          values = own.values;
-          continue;
-        }
+        if (paints && ownRoles[held] === Role.Kept)
+          throw new Overlap(rules.target);
         while (i < length && image[i] === inside && values[i] === held) {
           const full = paints && stored && !(i & 3);
           i += full && marks[i >> 2] === FULL && !stored[i >> 2] ? 4 : 1;
         }
-        values = own.edited();
-        fillRun(values, paints ? label : 0, from, i);
-        recorder?.fill(from, i, paints ? MaskCode.Paint : MaskCode.Erase);
+        if (!paints || !holds) {
+          values = own.edited();
+          fillRun(values, paints ? label : 0, from, i);
+          recorder?.fill(from, i, paints ? MaskCode.Paint : MaskCode.Erase);
+        }
+        if (paints) displace(from, i, !holds);
       }
     },
   };
@@ -410,7 +428,14 @@ function collect(
     const labels = new Set<number>();
     let write: LayerWrite;
     let lastFrom: number, lastTo: number;
+    // Most of a changed slice stays as it was.
+    const old = wordsOf(before);
+    const now = old && wordsOf(values);
     for (let i = 0; i < values.length; i++) {
+      if (now && !(i & 3) && old[i >> 2] === now[i >> 2]) {
+        i += 3;
+        continue;
+      }
       const from = before[i],
         to = values[i];
       if (from === to) continue;

@@ -5,6 +5,7 @@ import { getLabelmaps } from '../../stateManagement/segmentation/labelmapModel';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import { storedSlice } from '../../stateManagement/segmentation/labelmapModel/layerSlices';
 import type { EditRegion } from './editGrid';
+import { wordsOf } from './editRegions';
 import type { OpenLabelmapEdit } from './labelmapWrite';
 
 type Pixels = Types.IVoxelManager<number>;
@@ -16,19 +17,21 @@ type Copy = { mask: Uint8Array; label: number };
 // backing buffer, including siblings that live on a private layer.
 function fingerprint(pixels: Pixels, copies: readonly Copy[] = []) {
   const data = pixels.getWritableScalarData?.();
-  const length = data?.length ?? pixels.getScalarDataLength();
+  // A group can ask for several segments of the same layer.
+  for (const { mask, label } of copies)
+    for (let i = 0; i < data.length; i++) mask[i] = data[i] === label ? 1 : 0;
+  // Bytes are hashed four at a time. A mask of several layers has millions.
+  const values = (data && wordsOf(data)) ?? data;
+  const length = values?.length ?? pixels.getScalarDataLength();
   let a = 0x811c9dc5,
     b = 0;
-  const [first] = copies;
   for (let i = 0; i < length; i++) {
-    const value = data ? data[i] : (pixels.getAtIndex(i) ?? 0);
-    if (first) first.mask[i] = value === first.label ? 1 : 0;
+    const value = values ? values[i] : (pixels.getAtIndex(i) ?? 0);
     a = Math.imul(a ^ value, 16777619);
+    // A change in the last byte of a word has to reach the lower bits too.
+    a ^= a >>> 15;
     b = (Math.imul(b, 31) + value) | 0;
   }
-  // A group can ask for several segments of the same layer.
-  for (const { mask, label } of copies.slice(1))
-    for (let i = 0; i < length; i++) mask[i] = data[i] === label ? 1 : 0;
   return `${length}:${a}:${b}`;
 }
 

@@ -816,7 +816,9 @@ describe('createPlanarSliceImageData', () => {
     expect(pixelToWorld(state, 5, 4)).toEqual([5, 4, 2]);
     expect(state.scalars.getData()[0]).toBe(voxelValue(0, 0, 1));
     expect(state.scalars.getData()[29]).toBe(voxelValue(5, 4, 1));
-    expect(volume.voxelManager._getSliceView).not.toHaveBeenCalled();
+    // One read gives the whole slice, and no other slice is looked at.
+    expect(volume.voxelManager._getSliceView).toHaveBeenCalledTimes(1);
+    expect(volume.voxelManager._getSliceView).toHaveBeenCalledWith(1);
   });
 
   it('samples a view with a small tilt that the aligned copy would accept', () => {

@@ -3,6 +3,8 @@ export interface VoxelChanges {
   readonly size: number;
   /** Every slice that has a change, and maybe some that lost theirs. */
   readonly slices: Iterable<number>;
+  /** Whether `slices` has this one. */
+  touches(slice: number): boolean;
   get(index: number): number | undefined;
   has(index: number): boolean;
   forEach(
@@ -10,6 +12,11 @@ export interface VoxelChanges {
     from?: number,
     to?: number
   ): void;
+  /** Whether the test holds for a change of one slice. Stops at the first. */
+  someIn(
+    slice: number,
+    test: (value: number, index: number) => boolean
+  ): boolean;
 }
 
 /**
@@ -32,6 +39,10 @@ export class StrokeMarks implements VoxelChanges {
 
   get slices() {
     return this.frames.keys();
+  }
+
+  touches(slice: number) {
+    return this.frames.has(slice);
   }
 
   private at(index: number) {
@@ -78,5 +89,11 @@ export class StrokeMarks implements VoxelChanges {
       for (const [index, value] of marks)
         if (whole || (index >= from && index < to)) visit(value, index);
     }
+  }
+
+  someIn(slice: number, test: (value: number, index: number) => boolean) {
+    for (const [index, value] of this.frames.get(slice) ?? [])
+      if (test(value, index)) return true;
+    return false;
   }
 }

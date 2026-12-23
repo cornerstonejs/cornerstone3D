@@ -27,6 +27,11 @@ export type LockTest = {
 };
 
 type Source = { draft: DraftProjection; offset: number };
+type SliceReads = Pixels & {
+  _getSliceReader?: (
+    slice: number
+  ) => ((i: number, j: number) => number) | null;
+};
 const layers = new WeakMap<Pixels, Layer>();
 let nextOrder = 0;
 
@@ -91,12 +96,25 @@ class Layer {
         return values;
       },
     });
-    // The CPU draws one slice of a volume, and never the whole of it.
+    // A pane draws one slice of a volume, and never the whole of it.
     const [width, height] = pixels.dimensions;
+    const size = width * height;
     view._getSliceView = (slice) => {
       const data = pixels._getWritableSlice?.(slice);
-      if (data?.length === width * height)
-        return this.compose(data, slice * width * height, render);
+      if (data?.length !== size) return;
+      const first = slice * size;
+      return this.hasMarks(first, size) ||
+        data.constructor !== this.scalarType(render)
+        ? this.compose(data, first, render)
+        : data;
+    };
+    // A cut across the slices takes few voxels of each, so it composes none.
+    view._getSliceReader = (slice) => {
+      const first = slice * size;
+      const stored = (pixels as SliceReads)._getSliceReader?.(slice);
+      return stored === undefined || this.hasMarks(first, size)
+        ? (i, j) => this.valueAt(first + j * width + i, render)
+        : stored;
     };
     return view;
   }
@@ -166,12 +184,12 @@ class Layer {
     return values;
   }
 
-  /** Whether another stroke has marks in the slice from voxel `first` on. */
-  sharesSlice(draft: DraftProjection, first: number, size: number) {
+  /** Whether a stroke has marks in the slice from voxel `first` on. `except`
+   * leaves out one stroke. */
+  hasMarks(first: number, size: number, except?: DraftProjection) {
     return this.sources.some(
-      ({ draft: other, offset }) =>
-        other !== draft &&
-        [...other.changes.slices].includes((first + offset) / size)
+      ({ draft, offset }) =>
+        draft !== except && draft.changes.touches((first + offset) / size)
     );
   }
 
@@ -235,6 +253,10 @@ class Claims implements VoxelChanges {
     return this.own.keys();
   }
 
+  touches(slice: number) {
+    return this.own.has(slice);
+  }
+
   /** The place of a mark on the other layer. */
   placeOf(index: number): number | undefined {
     return this.move(index, this.there);
@@ -280,6 +302,18 @@ class Claims implements VoxelChanges {
         last
       );
     }
+  }
+
+  someIn(slice: number, test: (value: number, index: number) => boolean) {
+    const own = this.own.get(slice);
+    if (own === undefined) return false;
+    const { draft, frame } = this;
+    const shift = (slice - own) * frame;
+    return draft.changes.someIn(
+      own,
+      (_mark, index) =>
+        test(0, index + shift) && this.counts(draft.markAt(index))
+    );
   }
 }
 
@@ -471,17 +505,13 @@ export class DraftProjection {
     if (!this.volume) return;
     const { pixels, frameSize: size } = this;
     const first = slice * size;
-    let differs = layers.get(pixels).sharesSlice(this, first, size);
+    let differs = layers.get(pixels).hasMarks(first, size, this);
     if (!differs) {
       const stored = storedSlice({ pixels, offset: first }, size);
-      this.changes.forEach(
-        (_mark, index) => {
-          const value = stored[index - first];
-          differs ||= !!value && this.takes(value);
-        },
-        first,
-        first + size
-      );
+      differs = this.changes.someIn(slice, (_mark, index) => {
+        const value = stored[index - first];
+        return !!value && this.takes(value);
+      });
     }
     if (differs) this.markDirty(slice);
   }
