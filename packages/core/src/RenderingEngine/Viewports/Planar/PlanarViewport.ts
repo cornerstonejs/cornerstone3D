@@ -3951,6 +3951,19 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
+   * @internal Whether the display sets are drawn on the CPU canvas, so that
+   * `render` draws them at once. The rendering engine then calls `render` in its
+   * frame: the vtk.js canvas is hidden and has nothing to show.
+   */
+  drawsOnOwnCanvas(): boolean {
+    return (
+      getRenderSurfaceForRenderMode(
+        this.renderContext.renderPath.renderMode
+      ) === 'cpu'
+    );
+  }
+
+  /**
    * Marks the viewport as waiting for a draw. While the source loads the
    * image of a scroll the status is LOADING, and LOAD_FAILED after that load
    * failed: every draw then shows the image before, and the status tells the
@@ -4129,22 +4142,17 @@ class PlanarViewport extends BaseViewport<
   /**
    * Draws the display sets on the CPU canvas that a resize cleared (a new
    * size of a canvas clears it), in the task of the resize, so that no frame
-   * shows the cleared canvas. On a device with WebGL the rendering engine
-   * does not draw a planar viewport whose display sets are drawn on the CPU,
-   * and the canvas stayed blank until the next draw of the view. On a device
-   * without WebGL the engine draws the viewport in its next frame, so it does
-   * not draw here. The resize calls it only when nothing drew the view since
+   * shows the cleared canvas: a resize can come after the frame of the
+   * rendering engine and before the browser paints. The engine leaves the
+   * viewport out of the draw that ends the resize. On a device without WebGL
+   * the engine draws the viewport in its next frame, so it does not draw
+   * here. The resize calls it only when nothing drew the view since
    * the clear (a listener of the CAMERA_MODIFIED of the resize, as the sync
    * of a stack labelmap, or a framing written while the element had no
    * size), so a resize draws once.
    */
   private drawClearedCpuCanvas(): void {
-    if (
-      this.getUseCustomRenderingPipeline() ||
-      getRenderSurfaceForRenderMode(
-        this.renderContext.renderPath.renderMode
-      ) !== 'cpu'
-    ) {
+    if (this.getUseCustomRenderingPipeline() || !this.drawsOnOwnCanvas()) {
       return;
     }
 
@@ -4261,11 +4269,7 @@ class PlanarViewport extends BaseViewport<
     if (this.awaitsFirstImage()) {
       return;
     }
-    if (
-      getRenderSurfaceForRenderMode(
-        this.renderContext.renderPath.renderMode
-      ) === 'cpu'
-    ) {
+    if (this.drawsOnOwnCanvas()) {
       this.runBeforeDrawTasks();
     }
     this.renderContext.cpu.composition.renderPassId += 1;
@@ -4387,11 +4391,7 @@ class PlanarViewport extends BaseViewport<
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, canvas.width, canvas.height);
 
-    if (
-      getRenderSurfaceForRenderMode(
-        this.renderContext.renderPath.renderMode
-      ) !== 'cpu'
-    ) {
+    if (!this.drawsOnOwnCanvas()) {
       this.requestRenderingEngineRender();
     }
   }
@@ -5262,9 +5262,7 @@ class PlanarViewport extends BaseViewport<
   private holdsCpuDrawForMount(): boolean {
     if (
       (this.mountCpuDrawHoldRequestId === undefined && !this.mountCommit) ||
-      getRenderSurfaceForRenderMode(
-        this.renderContext.renderPath.renderMode
-      ) !== 'cpu'
+      !this.drawsOnOwnCanvas()
     ) {
       return false;
     }

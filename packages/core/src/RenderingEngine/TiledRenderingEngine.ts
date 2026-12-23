@@ -506,17 +506,20 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       this._resize(drawnViewports, offScreenCanvasWidth, offScreenCanvasHeight);
     }
 
-    vtkDrivenViewports.forEach((vp) => {
-      vp.resize?.();
+    const resize = () =>
+      vtkDrivenViewports.forEach((vp) => {
+        vp.resize?.();
 
-      if (!keepCamera) {
-        vp.resetViewStateForResize?.();
-      }
-    });
+        if (!keepCamera) {
+          vp.resetViewStateForResize?.();
+        }
+      });
 
     // 4. If render is immediate: Render all
     if (immediate) {
-      this.render();
+      this._resizeAndRender(vtkDrivenViewports, resize);
+    } else {
+      resize();
     }
   }
 
@@ -527,11 +530,15 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     this._throwIfDestroyed();
     this._runBeforeRenderTasks();
     this._deferHeldViewports();
+
+    const withOwnCanvas = this._takeViewportsWithOwnCanvas();
+
     this._runBeforeDrawTasksOfViewports();
 
     if (this._needsRender.size === 0) {
       this._animationFrameSet = false;
       this._animationFrameHandle = null;
+      this._runAfterRenderTasks(this._drawOnOwnCanvases(withOwnCanvas));
       return;
     }
 
@@ -583,7 +590,10 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       triggerEvent(eventDetail.element, Events.IMAGE_RENDERED, eventDetail);
     });
 
-    this._runAfterRenderTasks(renderedViewports);
+    this._runAfterRenderTasks([
+      ...renderedViewports,
+      ...this._drawOnOwnCanvases(withOwnCanvas),
+    ]);
 
     // Fidelity event after IMAGE_RENDERED so consumers can query the frame
     // that was just drawn.

@@ -873,6 +873,80 @@ abstract class BaseRenderingEngine {
   }
 
   /**
+   * Takes the viewports that draw on a canvas of their own
+   * (`drawsOnOwnCanvas`) out of the frame that is about to be drawn, for
+   * `_drawOnOwnCanvases`. Their vtk.js canvas is hidden.
+   */
+  protected _takeViewportsWithOwnCanvas(): EngineViewport[] {
+    const viewports = [...this._needsRender].flatMap(
+      (viewportId) => this._viewports.get(viewportId) ?? []
+    ) as EngineViewport[];
+    const taken = viewports.filter((viewport) => viewport.drawsOnOwnCanvas?.());
+
+    taken.forEach(({ id }) => this._needsRender.delete(id));
+
+    return taken;
+  }
+
+  /**
+   * Draws the viewports that draw on a canvas of their own, in the frame of the
+   * engine. Each fires its own `IMAGE_RENDERED` and fidelity event, so this runs
+   * when the frame of the others is over: a listener that asks for a render
+   * gets the next frame. A viewport without a size is left out, as by a draw
+   * through vtk.js. One that a listener of an earlier draw closed ignores
+   * `render`.
+   *
+   * @returns the viewports that drew
+   */
+  protected _drawOnOwnCanvases(viewports: EngineViewport[]): EngineViewport[] {
+    return viewports.filter((viewport) => {
+      const { clientWidth, clientHeight } = viewport.element;
+
+      if (clientWidth < VIEWPORT_MIN_SIZE || clientHeight < VIEWPORT_MIN_SIZE) {
+        return false;
+      }
+
+      const { drawCount } = viewport;
+
+      try {
+        viewport.render();
+      } catch (error) {
+        log.error(`The draw of viewport ${viewport.id} failed`, error);
+      }
+
+      return viewport.drawCount !== drawCount;
+    });
+  }
+
+  /**
+   * Draws after a resize of these viewports, except those that drew in it: a
+   * viewport with a canvas of its own draws at once when the new size clears
+   * that canvas.
+   *
+   * @param resize - Resizes the viewports
+   */
+  protected _resizeAndRender(
+    viewports: EngineViewport[],
+    resize: () => void
+  ): void {
+    const drawCounts = viewports.map(({ drawCount }) => drawCount);
+
+    resize();
+
+    const drawn = new Set(
+      viewports.filter(
+        (viewport, index) => viewport.drawCount !== drawCounts[index]
+      )
+    );
+
+    this.renderViewports(
+      this._getViewportsAsArray()
+        .filter((viewport) => !drawn.has(viewport))
+        .map(({ id }) => id)
+    );
+  }
+
+  /**
    * Lets the viewports of the frame that is about to be drawn bring their
    * layers up to date (`registerBeforeDrawTask` of a planar viewport), so a
    * layer that follows the view shows with the view of this frame, whatever

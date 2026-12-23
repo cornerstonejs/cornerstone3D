@@ -434,16 +434,19 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       this._resize(vtkDrivenViewports as EngineViewport[]);
     }
 
-    vtkDrivenViewports.forEach((vp) => {
-      vp.resize?.();
+    const resize = () =>
+      vtkDrivenViewports.forEach((vp) => {
+        vp.resize?.();
 
-      if (!keepCamera) {
-        vp.resetViewStateForResize?.();
-      }
-    });
+        if (!keepCamera) {
+          vp.resetViewStateForResize?.();
+        }
+      });
 
     if (immediate) {
-      this.render();
+      this._resizeAndRender(vtkDrivenViewports, resize);
+    } else {
+      resize();
     }
   }
 
@@ -454,6 +457,9 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     this._throwIfDestroyed();
     this._runBeforeRenderTasks();
     this._deferHeldViewports();
+
+    const withOwnCanvas = this._takeViewportsWithOwnCanvas();
+
     this._runBeforeDrawTasksOfViewports();
 
     const viewports = this._getViewportsAsArray();
@@ -464,6 +470,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     if (viewportsToRender.length === 0) {
       this._animationFrameSet = false;
       this._animationFrameHandle = null;
+      this._runAfterRenderTasks(this._drawOnOwnCanvases(withOwnCanvas));
       return;
     }
 
@@ -502,7 +509,10 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       (_vp, index) => !waiting[index]
     );
 
-    this._runAfterRenderTasks(renderedViewports);
+    this._runAfterRenderTasks([
+      ...renderedViewports,
+      ...this._drawOnOwnCanvases(withOwnCanvas),
+    ]);
 
     // Fidelity event after IMAGE_RENDERED so consumers can query the frame
     // that was just drawn.

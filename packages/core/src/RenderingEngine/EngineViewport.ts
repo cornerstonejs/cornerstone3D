@@ -30,6 +30,14 @@ interface EngineViewport extends IViewport {
    */
   customRenderViewportToCanvas?(): unknown;
   /**
+   * Whether the viewport draws on a canvas of its own now, as a planar viewport
+   * on the CPU. A frame of the engine then calls its `render`, which draws at
+   * once and fires its events, and not the vtk.js render window.
+   */
+  drawsOnOwnCanvas?(): boolean;
+  /** How many times the viewport was drawn. */
+  readonly drawCount: number;
+  /**
    * Runs the tasks that bring the layers of the viewport up to date with the
    * view. The engine calls it right before it draws the viewport.
    */

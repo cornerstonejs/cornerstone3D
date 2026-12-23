@@ -243,6 +243,9 @@ abstract class BaseViewport<
   abstract readonly renderingEngineId: string;
   public viewportStatus: ViewportStatus = ViewportStatus.NO_DATA;
 
+  /** @internal How many times the viewport was drawn. */
+  public drawCount = 0;
+
   // ── Protected fields ─────────────────────────────────────────────────
 
   protected dataProvider: DataProvider;
@@ -1319,6 +1322,8 @@ abstract class BaseViewport<
    * their render paths own concrete runtime state.
    */
   setRendered(): void {
+    this.drawCount++;
+
     const size = this.keepCanvasSize();
     const pending = this.pendingViewFraming;
 

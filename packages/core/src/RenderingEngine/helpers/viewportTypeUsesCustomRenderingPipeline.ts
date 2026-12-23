@@ -27,8 +27,8 @@ export function viewportUsesCustomRenderingPipeline(
 /**
  * Draws a viewport that draws itself, for a frame of the rendering engine,
  * and gives the detail of the `IMAGE_RENDERED` that the engine fires. A
- * viewport with no `customRenderViewportToCanvas`, as a planar viewport on a
- * device without WebGL, draws in its `render()` and fires its own
+ * viewport with no `customRenderViewportToCanvas`, as an empty planar viewport
+ * on a device without WebGL, draws in its `render()` and fires its own
  * `IMAGE_RENDERED`, so the engine gets no detail and fires none for it. It
  * draws in a microtask, after the engine ends the frame, as the engine fires
  * the events of the other viewports after it: a listener that asks the
