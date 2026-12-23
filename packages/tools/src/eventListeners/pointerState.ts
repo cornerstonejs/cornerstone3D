@@ -7,6 +7,19 @@ export function afterRelease(callback: () => void) {
   else waiting.add(callback);
   return () => waiting.delete(callback);
 }
+let finishWaiting: (() => void) | undefined;
+/** The input handling says how it delivers a click or a tap that waits for a
+ * possible second one. */
+export function connectWaitingInput(finish: () => void) {
+  finishWaiting = finish;
+  return () => {
+    if (finishWaiting === finish) finishWaiting = undefined;
+  };
+}
+/** Call it before something changes what a click means, such as the active
+ * segment: a click that still waits belongs to what was there before. */
+export const finishWaitingInput = () => finishWaiting?.();
+
 const held = new Set<Pointer>();
 export const inputHeld = () => held.size > 0;
 

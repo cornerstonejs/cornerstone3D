@@ -40,7 +40,11 @@ function upstream(viewport: Types.IViewport) {
   return panes;
 }
 
-function follows(pane: Types.IViewport, volume: Types.IDynamicImageVolume) {
+/** Whether a change of the shared dimension group changes the pane. */
+export function follows(
+  pane: Types.IViewport,
+  volume: Types.IDynamicImageVolume
+) {
   if (
     ownGroup(pane, volume) !== undefined ||
     getViewportDrawing(pane) === 'stack'

@@ -2,6 +2,7 @@ import { utilities } from '@cornerstonejs/core';
 import { ToolModes } from '../../enums';
 import type { BaseTool } from '../../tools';
 import { state } from '../state';
+import { finishWaitingInput } from '../../eventListeners/pointerState';
 // ToolGroups function entirely by their "state" being queried and leveraged
 // removing a ToolGroup from state is equivalent to killing it
 
@@ -27,6 +28,7 @@ function destroyToolGroup(toolGroupId: string): void {
   );
 
   if (toolGroupIndex > -1) {
+    finishWaitingInput();
     disableTools(
       state.toolGroups[toolGroupIndex].getToolInstances() as Record<
         string,

@@ -1,4 +1,5 @@
 import { outsideBatch } from '../batchScope';
+import { finishWaitingInput } from '../../eventListeners/pointerState';
 import { getToolGroupForViewport } from '../../store/ToolGroupManager';
 import { invalidateBrushCursor } from '../../utilities/segmentation/invalidateBrushCursor';
 import { getSegmentation } from './getSegmentation';
@@ -26,6 +27,7 @@ function setActiveSegmentIndex(
   if (!Number.isSafeInteger(segmentIndex) || segmentIndex < 1)
     throw new Error('Invalid segment index');
   if (segmentation.activeSegmentIndex === segmentIndex) return;
+  finishWaitingInput();
 
   // Selection is presentation state, including on read-only imports. Strokes
   // that wait for a decision stay with the segment they were drawn for.

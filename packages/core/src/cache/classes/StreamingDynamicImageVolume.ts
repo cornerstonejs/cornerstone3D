@@ -11,6 +11,7 @@ import type {
 import type CompositeVoxelManager from '../../utilities/CompositeVoxelManager';
 import triggerEvent from '../../utilities/triggerEvent';
 import validateDimensionGroup from '../../utilities/validateDimensionGroup';
+import { announceViewChange } from '../../utilities/viewChangeBridge';
 import BaseStreamingImageVolume from './BaseStreamingImageVolume';
 
 type GroupVoxelManagers = {
@@ -145,6 +146,7 @@ export default class StreamingDynamicImageVolume
     }
 
     validateDimensionGroup(dimensionGroupNumber, this.numDimensionGroups);
+    announceViewChange(this);
     // @ts-expect-error
     this.voxelManager.setDimensionGroupNumber(dimensionGroupNumber);
     this._dimensionGroupNumber = dimensionGroupNumber;

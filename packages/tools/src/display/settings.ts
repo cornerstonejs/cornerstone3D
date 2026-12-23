@@ -1,6 +1,7 @@
 import { color as parseColor } from 'd3-color';
 import { stage, outsideBatch, type Prepared } from '../stateManagement/batch';
 import { deferRegistration } from '../stateManagement/batchScope';
+import { finishWaitingInput } from '../eventListeners/pointerState';
 import { released } from './lifetime';
 import {
   defaultScope,
@@ -1336,7 +1337,14 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
   };
 }
 
+const changesSelection = ({ viewport, input }: Command) =>
+  Object.hasOwn(input, 'activeSegmentationId') &&
+  input.activeSegmentationId !== activeId(viewport);
+
 function prepareSettings(commands: readonly Command[]): Prepared {
+  // Before planning: the click can change what the plan reads.
+  if (commands.some(changesSelection)) finishWaitingInput();
+
   const byViewport = new Map<Viewport, Command[]>();
   for (const command of commands) {
     const { viewport, owner, input } = command;

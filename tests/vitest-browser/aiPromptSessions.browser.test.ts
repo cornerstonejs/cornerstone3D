@@ -322,6 +322,66 @@ describe('markers of two masks in one pane', () => {
   });
 });
 
+// The tools hold a click back, since it can be the first half of a double click.
+describe('a marker belongs to what was there at its click, not 60 ms later', () => {
+  async function markBefore(
+    scene: Awaited<ReturnType<typeof openPhases>>,
+    change: () => unknown
+  ) {
+    mouseMove(scene.viewport.element, A);
+    mouseClick(scene.viewport.element, A);
+    await wait(60);
+    expect(ai.requests).toEqual([]);
+    await change();
+    // The view changed during the calculation, so the model can run once more.
+    await expect.poll(() => ai.requests.length).toBeGreaterThan(0);
+    await wait(500);
+  }
+
+  /** The mask and its acceptance, and nothing anywhere else. */
+  async function acceptOn(
+    { markers, preview, stored }: Awaited<ReturnType<typeof openPhases>>,
+    image: number
+  ) {
+    await expect.poll(() => !!preview()).toBe(true);
+    expect(markers()).toEqual([A]);
+    expect(new Set(ai.requests.map(String))).toEqual(new Set(['1']));
+    expect(preview().accept()).toBe(true);
+    expect(Object.keys(stored())).toEqual([`${image}`]);
+    expect(stored(OTHER)).toEqual({});
+    expect(replay(() => [markers(), stored()])).toEqual([
+      [[], {}],
+      [[A], {}],
+      [[], stored()],
+    ]);
+  }
+
+  test('another time point', async () => {
+    const scene = await openPhases();
+    await markBefore(scene, () =>
+      scene.viewport.setViewState({ dimensionGroupNumber: 20 })
+    );
+    expect(scene.preview()).toBeUndefined();
+    await scene.phase(10);
+    await acceptOn(scene, scene.ten);
+  });
+
+  test('another slice', async () => {
+    const scene = await openPhases();
+    await markBefore(scene, () => scene.viewport.setImageIdIndex(3));
+    await scene.slice(2);
+    await acceptOn(scene, scene.ten);
+  });
+
+  test('another mask', async () => {
+    const scene = await openPhases();
+    await markBefore(scene, () => scene.select(OTHER));
+    expect(scene.preview()).toBeUndefined();
+    scene.select(MASK);
+    await acceptOn(scene, scene.ten);
+  });
+});
+
 describe('a late result', () => {
   test('is asked for again when a stored edit refused it', async () => {
     const { viewport, segment, mark, markers, preview, stored, ten } =

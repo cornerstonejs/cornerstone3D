@@ -64,6 +64,7 @@ import cache from '../../../cache/cache';
 import type { PlaneRestriction } from '../../../types/IViewport';
 import { deepClone } from '../../../utilities/deepClone';
 import { deepEqual } from '../../../utilities/deepEqual';
+import { announceViewChange } from '../../../utilities/viewChangeBridge';
 import imageIdToURI from '../../../utilities/imageIdToURI';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
 import { getNormalizedAspectRatio } from '../../../utilities/getNormalizedAspectRatio';
@@ -1066,6 +1067,13 @@ class PlanarViewport extends BaseViewport<
         if (isStale()) {
           return;
         }
+      }
+
+      // The scene before stays until here.
+      announceViewChange(this);
+
+      if (isStale()) {
+        return;
       }
 
       const removedIndex = loaded.findIndex(isRemovedVolume);
@@ -2330,6 +2338,8 @@ class PlanarViewport extends BaseViewport<
    * with one warning.
    */
   public override setViewState(viewStatePatch: Partial<PlanarViewState>): void {
+    this.announceViewState(() => viewStatePatch);
+
     if (this.isDestroyed) {
       return;
     }
@@ -2938,12 +2948,13 @@ class PlanarViewport extends BaseViewport<
    * behavior; a tuple intentionally changes the displayed aspect ratio.
    */
   setScale(scale: PlanarScaleInput, canvasPoint?: Point2): void {
-    const resolvedView = this.getResolvedView();
     const nextScale = normalizePlanarScale(scale);
 
-    if (resolvedView) {
+    if (this.getResolvedView()) {
       this.applyResolvedViewState(
-        resolvedView.withScale(nextScale, canvasPoint).state.viewState
+        () =>
+          this.getResolvedView().withScale(nextScale, canvasPoint).state
+            .viewState
       );
       return;
     }
@@ -2967,17 +2978,10 @@ class PlanarViewport extends BaseViewport<
 
   /** @deprecated Legacy shim for `setPan(...)`. */
   setPan(nextPan: Point2): void {
-    const resolvedView = this.getResolvedView();
-
-    if (resolvedView) {
-      this.applyResolvedViewState(
-        resolvedView.withPan(nextPan).state.viewState
-      );
-      return;
-    }
-
     this.applyResolvedViewState(
-      this.getFallbackViewStateWithPan(this.viewState, nextPan)
+      () =>
+        this.getResolvedView()?.withPan(nextPan).state.viewState ??
+        this.getFallbackViewStateWithPan(this.viewState, nextPan)
     );
   }
 
@@ -2985,12 +2989,13 @@ class PlanarViewport extends BaseViewport<
    * Sets the zoom scale anchored to a specific canvas point.
    */
   setScaleAtCanvasPoint(scale: PlanarScaleInput, canvasPoint: Point2): void {
-    const resolvedView = this.getResolvedView();
     const nextScale = normalizePlanarScale(scale);
 
-    if (resolvedView) {
+    if (this.getResolvedView()) {
       this.applyResolvedViewState(
-        resolvedView.withScale(nextScale, canvasPoint).state.viewState
+        () =>
+          this.getResolvedView().withScale(nextScale, canvasPoint).state
+            .viewState
       );
       return;
     }
@@ -6473,7 +6478,15 @@ class PlanarViewport extends BaseViewport<
     ];
   }
 
-  private applyResolvedViewState(nextCamera: PlanarViewState): void {
+  /** @param resolve - gives the next view state, from the one of now. */
+  private applyResolvedViewState(resolve: () => PlanarViewState): void {
+    this.announceViewState(resolve);
+
+    if (this.isDestroyed) {
+      return;
+    }
+
+    const nextCamera = resolve();
     const previousCamera = this.getResolvedCameraForEvent();
     const previousOrientation = this.viewState.orientation;
 

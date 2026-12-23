@@ -1,21 +1,25 @@
 import { isShortcutEvent } from './keyboard/shortcutTarget';
 import { released } from '../display/lifetime';
 import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
+import { beforeViewChange } from '@cornerstonejs/core/utilities/viewChangeBridge';
 import { utilities, type Types } from '@cornerstonejs/core';
 import { clearHover, refreshDrafts } from '../display/draft';
 import { cancelLastPending, hasPending } from '../display/proposals';
+import { inBatch } from '../stateManagement/batchScope';
 import { canMoveNode, clearNodeRedo, moveNode } from '../display/drawing';
-import { pauseOnPointer } from '../utilities/cine/pauseOnPointer';
+import { follows, pauseOnPointer } from '../utilities/cine/pauseOnPointer';
 import { finishInterpolation } from '../utilities/contours/interpolation/interpolationQueue';
-import { inputHeld } from './pointerState';
+import { connectWaitingInput, inputHeld } from './pointerState';
 export { inputHeld } from './pointerState';
 import {
+  clickedViewport,
   flushMouseClick,
   finishMouseInput,
   clearMouseInput,
 } from './mouse/mouseDownListener';
 import {
   flushTouchTap,
+  tappedViewport,
   finishTouchInput,
   clearTouchInput,
 } from './touch/touchStartListener';
@@ -28,6 +32,27 @@ export function flushInput() {
   flushMouseClick();
   flushTouchTap();
 }
+
+/** Code can change something in a batch too, which takes no edit. A click whose
+ * picture goes there is dropped. */
+function beforeChange() {
+  if (!inBatch()) flushInput();
+}
+
+/** A click belongs to the picture under it. Finish it while the pane still
+ * shows that picture, also when code and not the user moves on. */
+function beforeView(subject: object, changes: () => boolean) {
+  const panes = [clickedViewport(), tappedViewport()].filter(
+    (pane) =>
+      pane &&
+      (pane === subject || (isDynamicVolume(subject) && follows(pane, subject)))
+  );
+  if (panes.length && changes()) beforeChange();
+}
+
+const isDynamicVolume = (
+  subject: object
+): subject is Types.IDynamicImageVolume => 'dimensionGroupNumber' in subject;
 
 /** Remove one point or cancel an unfinished drawing in this pane. A held
  * gesture consumes the operation. False lets the application act on its
@@ -99,6 +124,10 @@ export function installInteractionHistory() {
     onPush: clearNodeRedo,
     onClear: clearHover,
   });
+  const disconnect = [
+    beforeViewChange(beforeView),
+    connectWaitingInput(beforeChange),
+  ];
   const reset = () => {
     clearMouseInput();
     clearTouchInput();
@@ -110,6 +139,7 @@ export function installInteractionHistory() {
   window.addEventListener('blur', lostFocus);
   return () => {
     dispose();
+    disconnect.forEach((stop) => stop());
     window.removeEventListener('keydown', beforeKey, true);
     window.removeEventListener('wheel', flushInput, true);
     window.removeEventListener('pointerdown', beforePointer, true);

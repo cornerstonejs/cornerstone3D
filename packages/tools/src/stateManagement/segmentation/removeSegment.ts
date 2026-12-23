@@ -1,6 +1,7 @@
 import { outsideBatch } from '../batchScope';
 import type { ReplayStatus } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { finishInterpolation } from '../../utilities/contours/interpolation/interpolationQueue';
+import { finishWaitingInput } from '../../eventListeners/pointerState';
 import {
   createPatch,
   planClear,
@@ -44,6 +45,7 @@ export function removeSegment(
   options: { setNextSegmentAsActive?: boolean } = {}
 ): boolean {
   outsideBatch();
+  finishWaitingInput();
   finishInterpolation();
   const target = { segmentationId, segmentIndex };
   const entry = getEntry(target);

@@ -49,14 +49,20 @@ interface IMouseDownListenerState {
   preventClickTimeout: ReturnType<typeof setTimeout>;
   startPoints: IPoints;
   lastPoints: IPoints;
+  /** Tells whether the pane still shows the picture that was pressed on. */
+  isOnPicture: () => boolean;
 }
 
 interface IDoubleClickState {
   doubleClickTimeout: ReturnType<typeof setTimeout>;
   mouseDownEvent: MouseEvent;
   mouseUpEvent: MouseEvent;
+  /** Where the button went up, on the picture of that moment. */
+  mouseUpPoints: IPoints;
   ignoreDoubleClick: boolean;
 }
+
+const always = () => true;
 
 // STATE
 const defaultState: IMouseDownListenerState = {
@@ -81,6 +87,7 @@ const defaultState: IMouseDownListenerState = {
     canvas: [0, 0],
     world: [0, 0, 0],
   },
+  isOnPicture: always,
 };
 
 let state: IMouseDownListenerState = {
@@ -105,12 +112,14 @@ let state: IMouseDownListenerState = {
     canvas: [0, 0],
     world: [0, 0, 0],
   },
+  isOnPicture: always,
 };
 
 const doubleClickState: IDoubleClickState = {
   doubleClickTimeout: null,
   mouseDownEvent: null,
   mouseUpEvent: null,
+  mouseUpPoints: null,
   ignoreDoubleClick: false,
 };
 
@@ -205,6 +214,7 @@ function mouseDownListener(evt: MouseEvent) {
 
   state.startPoints = _copyPoints(startPoints);
   state.lastPoints = _copyPoints(startPoints);
+  state.isOnPicture = _watchPicture(enabledElement.viewport);
 
   document.addEventListener('mouseup', _onMouseUp);
   document.addEventListener('mousemove', _onMouseDrag);
@@ -327,7 +337,13 @@ function _onMouseDrag(evt: MouseEvent) {
  * @private
  * @param evt - The mouse event.
  */
-function _onMouseUp(evt: MouseEvent, interrupted = false): void {
+function _onMouseUp(
+  evt: MouseEvent,
+  interrupted = false,
+  points = interrupted
+    ? _copyPoints(state.lastPoints)
+    : getMouseEventPoints(evt, state.element)
+): void {
   // Cancel the timeout preventing the click event from triggering
   clearTimeout(state.preventClickTimeout);
 
@@ -337,6 +353,7 @@ function _onMouseUp(evt: MouseEvent, interrupted = false): void {
     if (!doubleClickState.mouseUpEvent) {
       // this is the first mouse up during the double click timeout; we'll need it later if the timeout expires
       doubleClickState.mouseUpEvent = evt;
+      doubleClickState.mouseUpPoints = getMouseEventPoints(evt, state.element);
 
       state.element.addEventListener('mousemove', _onMouseMove);
       setPointerHeld('mouse', false);
@@ -352,9 +369,7 @@ function _onMouseUp(evt: MouseEvent, interrupted = false): void {
     const eventName =
       !interrupted && state.isClickEvent ? MOUSE_CLICK : MOUSE_UP;
 
-    const currentPoints = interrupted
-      ? _copyPoints(state.lastPoints)
-      : getMouseEventPoints(evt, state.element);
+    const currentPoints = points;
     if (!currentPoints) {
       _cleanUp();
       return;
@@ -460,16 +475,35 @@ function _preventClickHandler() {
 function _doStateMouseDownAndUp() {
   doubleClickState.ignoreDoubleClick = true;
 
-  const mouseDownEvent = doubleClickState.mouseDownEvent;
-  const mouseUpEvent = doubleClickState.mouseUpEvent;
+  const { mouseDownEvent, mouseUpEvent, mouseUpPoints } = doubleClickState;
 
   _clearDoubleClickTimeoutAndEvents();
 
-  _doMouseDown(mouseDownEvent);
-
-  if (mouseUpEvent) {
-    _onMouseUp(mouseUpEvent);
+  if (!mouseUpEvent) {
+    // The button is still down, so the gesture starts on what the pane shows now.
+    state.startPoints = _updateMouseEventsLastPoints(
+      state.element,
+      state.startPoints
+    );
+    _doMouseDown(mouseDownEvent);
+  } else if (state.isOnPicture()) {
+    _doMouseDown(mouseDownEvent);
+    _onMouseUp(mouseUpEvent, false, mouseUpPoints);
+  } else {
+    // The picture of the click is gone, and it means nothing on another one.
+    _cleanUp();
   }
+}
+
+/** Watches the image, the plane and the time point that a pane shows, as an
+ * open drawing does. A pan or a zoom leaves them. */
+function _watchPicture(viewport: Types.IViewport): () => boolean {
+  const reference = viewport.getViewReference?.();
+
+  // Some views, as one between two slices, are not viewable by their own rule.
+  return reference && viewport.isReferenceViewable?.(reference)
+    ? () => viewport.isReferenceViewable(reference)
+    : always;
 }
 
 /**
@@ -484,7 +518,12 @@ function _clearDoubleClickTimeoutAndEvents() {
 
   doubleClickState.mouseDownEvent = null;
   doubleClickState.mouseUpEvent = null;
+  doubleClickState.mouseUpPoints = null;
 }
+
+/** The pane of a completed click that waits for a possible second one. */
+export const clickedViewport = () =>
+  doubleClickState.mouseUpEvent && getEnabledElement(state.element)?.viewport;
 
 export function flushMouseClick(next?: PointerEvent) {
   if (

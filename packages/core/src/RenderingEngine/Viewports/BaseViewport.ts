@@ -13,6 +13,7 @@ import { isInvalidNumber } from '../helpers/isInvalidNumber';
 import renderingEngineCache from '../renderingEngineCache';
 import { deepClone } from '../../utilities/deepClone';
 import { deepEqual } from '../../utilities/deepEqual';
+import { announceViewChange } from '../../utilities/viewChangeBridge';
 import type ViewportInputOptions from '../../types/ViewportInputOptions';
 import type DisplayArea from '../../types/displayArea';
 import type { PlanarDisplayArea } from './Planar/PlanarViewportTypes';
@@ -1058,6 +1059,8 @@ abstract class BaseViewport<
    * propagates the result to every active binding.
    */
   setViewState(viewStatePatch: Partial<TViewState>): void {
+    this.announceViewState(() => viewStatePatch);
+
     if (this.isDestroyed) {
       return;
     }
@@ -1070,6 +1073,19 @@ abstract class BaseViewport<
 
     this.viewState = this.normalizeViewState(next);
     this.modified(previousCamera);
+  }
+
+  /**
+   * Tells of a view state before it is applied, and before it is worked out
+   * from the one that the pane still shows. The patch is read only when
+   * something waits for the change.
+   */
+  protected announceViewState(getPatch: () => Partial<TViewState>): void {
+    announceViewChange(this, () =>
+      Object.entries(getPatch()).some(
+        ([key, value]) => !deepEqual(this.viewState[key], value)
+      )
+    );
   }
 
   /**
@@ -1553,6 +1569,8 @@ abstract class BaseViewport<
   }
 
   protected removeAllData(): void {
+    announceViewChange(this);
+
     for (const displaySetId of Array.from(this.bindings.keys())) {
       this.removeDisplaySetBinding(displaySetId);
     }

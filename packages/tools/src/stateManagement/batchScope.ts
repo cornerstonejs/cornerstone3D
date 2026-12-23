@@ -18,6 +18,7 @@ type Context = {
   error?: Error;
 };
 let collecting: Context | undefined;
+export const inBatch = () => !!collecting;
 
 function invalid(message: string): never {
   const error = new Error(message);

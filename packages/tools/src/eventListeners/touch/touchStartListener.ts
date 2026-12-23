@@ -408,6 +408,10 @@ function releaseTouch() {
   setPointerHeld('touch', false);
 }
 
+/** The pane of a tap that waits for a possible second one. */
+export const tappedViewport = () =>
+  pendingTap && getEnabledElement(tapState.element)?.viewport;
+
 export function flushTouchTap(next?: PointerEvent) {
   if (
     !pendingTap ||

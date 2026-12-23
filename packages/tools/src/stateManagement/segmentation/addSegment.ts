@@ -2,6 +2,7 @@ import { utilities, type Types } from '@cornerstonejs/core';
 import { check } from '../../display/evaluation';
 import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
 import { performEdit } from '../editHistory';
+import { finishWaitingInput } from '../../eventListeners/pointerState';
 import {
   destinationEntry,
   getEntry,
@@ -25,6 +26,7 @@ export function addSegment(
   properties: Partial<Segment> = {},
   options: { select?: boolean; viewport?: Types.IViewport } = {}
 ): number | false {
+  if (options.select !== false) finishWaitingInput();
   const parent = segmentationEntry(segmentationId);
   if (!guard(parent)) return false;
   if (options.viewport) {
