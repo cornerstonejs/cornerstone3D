@@ -9,6 +9,7 @@ import type { Types } from '@cornerstonejs/core';
 import type { SegmentTarget, SegmentationTarget } from '../../display/types';
 import type { Entry } from '../records';
 import {
+  annotationEntry,
   attach,
   checkWrite,
   detach,
@@ -23,6 +24,7 @@ import { check } from '../../display/evaluation';
 import { segmentColor } from '../../display/colors';
 import { segmentationPlace } from '../../display/scope';
 import { syncSegments } from '../segmentationStore';
+import type { Annotation } from '../../types/AnnotationTypes';
 import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 import { VoxelReplay } from '../../utilities/segmentation/voxelReplay';
@@ -36,6 +38,10 @@ import {
   cloneFamilies,
   copiedAnnotationsMemo,
 } from '../annotation/copyAnnotations';
+import {
+  contourPhaseReader,
+  mayHavePhase,
+} from '../../utilities/contourSegmentation/contourPhases';
 import { insertSegment, takeSegment } from './addSegment';
 import {
   getLabelmapForSegment,
@@ -56,6 +62,8 @@ export type CopySegmentOptions = {
   label?: string;
   /** Override the source color when creating a new segment. */
   color?: Segment['color'];
+  /** Copy one time point of a 4D segment. The default is all of them. A
+   * contour of a 3D series has no time point, and is copied with each. */
   dimensionGroupNumber?: number;
   viewport?: Types.IViewport;
   recordHistory?: boolean;
@@ -259,6 +267,22 @@ function copyVoxels(
   };
 }
 
+/** The contours that one phase shows. A contour of a 3D series, or of another
+ * series of a fusion, belongs to every phase that it is shown with. */
+function contoursOfPhase(uids: readonly string[], phase: number) {
+  const phaseOf = contourPhaseReader();
+  const places = uids.map(
+    (uid) => (annotationEntry(uid)?.data() as Annotation)?.metadata
+  );
+  const found = uids.filter((_, i) => {
+    const own = phaseOf(places[i]);
+    return own === undefined || own === phase;
+  });
+  if (!found.length && uids.length && !mayHavePhase(places, phase))
+    throw new Error('Unknown dimension group');
+  return found;
+}
+
 /**
  * Add to an existing segment or create a new one. The source may be signed
  * off. A new target gets its own lifetime even if an index has been reused.
@@ -306,10 +330,15 @@ export function copySegment(options: CopySegmentOptions): number | false {
   const plan = maps
     ? planVoxels(original, mask, from.segmentIndex, index, dimensionGroupNumber)
     : undefined;
+  const contours = maps
+    ? []
+    : [...(contour.annotationUIDsMap?.get(from.segmentIndex) ?? [])];
   const records =
     !maps &&
     cloneFamilies(
-      [...(contour.annotationUIDsMap?.get(from.segmentIndex) ?? [])],
+      dimensionGroupNumber === undefined
+        ? contours
+        : contoursOfPhase(contours, dimensionGroupNumber),
       mask.collectionId,
       target
     ).records;

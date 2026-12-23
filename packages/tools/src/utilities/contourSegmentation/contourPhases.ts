@@ -37,6 +37,20 @@ export function contourPhase(place?: ContourPlace): number | undefined {
   }
 }
 
+/** False when the images of every series that these contours were drawn on are
+ * known, and none has this phase. */
+export function mayHavePhase(places: ContourPlace[], phase: number): boolean {
+  const series = new Set(places.flatMap(seriesOf));
+  for (const id of series) {
+    const imageIds = displaySetRegistry.get(id)?.imageIds ?? [];
+    const phases = new Set(
+      imageIds.map((image) => utilities.getImageDimensionGroup(imageIds, image))
+    );
+    if (phases.has(phase) || phases.has(undefined) || !phases.size) return true;
+  }
+  return !series.size;
+}
+
 /** `contourPhase` for a pass over many contours, which share few images. */
 export function contourPhaseReader() {
   const phases = new Map<string, number | undefined>();
