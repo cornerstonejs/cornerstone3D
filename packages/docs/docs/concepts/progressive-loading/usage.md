@@ -48,7 +48,7 @@ For loading a volume as progressive loading, you can use the `volumeId` as the k
 ```js
 import { utilities } from '@cornerstonejs/core';
 
-const volumeId = ....get volume id....
+const volumeId = 'cornerstoneStreamingImageVolume:CT_VOLUME';
 utilities.imageRetrieveMetadataProvider.add(volumeId, retrieveConfiguration);
 ```
 

@@ -104,9 +104,12 @@ Bq/mL.
 
 - If only some slices under a segment have a factor, the unit of the mean is
   `unknown`, and there is no peak and no glycolysis.
-- The SUV peak is the mean value in a sphere of 1 cm³ in the patient, taken
-  from the source slices at their real positions. Places outside the image do
-  not count. Compare your saved peaks for lesions at the edge of the scan.
+- The SUV peak is the mean value in a sphere of 1 cm³. In a regular series it is
+  the highest one around the ten hottest voxels, as in 5.x. If slices are
+  missing or uneven, or the mask has images for only some slices, it is the
+  sphere around the hottest voxel, over the slices that exist. Places outside
+  the image do not count, so a peak at the edge of the scan can be higher than
+  in 5.x. If a slice for the sphere does not load, only the peak is missing.
 - `computeMetabolicStats` gives `tmtv` always and `tlg` only for SUV. Check
   `tlg` before you show it.
 

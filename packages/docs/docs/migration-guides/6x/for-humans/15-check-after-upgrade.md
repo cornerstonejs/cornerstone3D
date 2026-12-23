@@ -29,6 +29,10 @@ difference in this table is expected.
 
 Values of a report that you load stay as they were written.
 
+The SUV peak of a lesion inside a regular series is found as in 5.x. In a
+series with missing or uneven slices the sphere sits around the
+[hottest voxel](./7-measurements.md#units-you-can-trust).
+
 ## Code to remove
 
 - Your own correction of a slice thickness, a NIfTI scale, or colors of an
@@ -52,6 +56,10 @@ Values of a report that you load stay as they were written.
 - **Catch promises that can reject:** a SEG that cannot be read, a NIfTI file that is
   not supported, an `AbortError` when a study closes while it opens.
 - **`hasPixelSpacing`** in your own metadata provider.
+- **Decide what a model may overwrite.** An AI mask now follows the same
+  [overwrite mode](./10-edit-segments.md#overlap-and-locks) as a brush, so by
+  default it takes voxels from other unlocked segments. Set `'none'` to keep
+  them.
 - **Choose the target of a drawing** when several segmentations fit a viewport:
   `view.configure({ activeSegmentationId })`.
 

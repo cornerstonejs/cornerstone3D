@@ -44,14 +44,10 @@ In your custom `imageLoader` or `volumeLoader`, to properly use the
 poolManagers inside cornerstone, you need to define a `sendRequest` function to make an load image request.
 
 ```js
-import {
-  imageLoadPoolManager,
-  loadAndCacheImage,
-  RequestType,
-} from '@cornerstonejs/core';
+import { Enums, imageLoader, imageLoadPoolManager } from '@cornerstonejs/core';
 
 function sendRequest(imageId, imageIdIndex, options) {
-  return loadAndCacheImage(imageId, options).then(
+  return imageLoader.loadAndCacheImage(imageId, options).then(
     (image) => {
       // render
       successCallback.call(this, image, imageIdIndex, imageId);
@@ -65,7 +61,7 @@ function sendRequest(imageId, imageIdIndex, options) {
 const imageId = 'schema://image';
 const imageIdIndex = 10;
 
-const requestType = RequestType.INTERACTION;
+const requestType = Enums.RequestType.INTERACTION;
 const priority = -5;
 const additionalDetails = { imageId };
 const options = {

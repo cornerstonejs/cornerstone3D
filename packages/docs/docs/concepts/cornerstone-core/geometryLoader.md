@@ -28,7 +28,7 @@ import {
   geometryLoader,
   cornerstoneMeshLoader,
   Enums,
-  Types,
+  type Types,
   VolumeViewport3D,
 } from '@cornerstonejs/core';
 
