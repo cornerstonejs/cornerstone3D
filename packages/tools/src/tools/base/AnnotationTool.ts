@@ -3,7 +3,6 @@ import {
   displaySetRegistry,
   Enums,
   getEnabledElement,
-  metaData,
   utilities as csUtils,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -53,6 +52,7 @@ import { state } from '../../store/state';
 import { Events } from '../../enums';
 import { drawLinkedTextBox } from '../../drawingSvg';
 import { getTextBoxCoordsCanvas } from '../../utilities/drawing';
+import { hasSuvFactor, isSuvFactor } from '../../utilities/suvFactor';
 import type { SVGDrawingHelper } from '../../types';
 import getViewportICamera from '../../utilities/getViewportICamera';
 const { DefaultHistoryMemo } = csUtils.HistoryMemo;
@@ -605,10 +605,12 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
   }
 
   /**
-   * Returns true if the viewport is scaled to SUV units
+   * Returns true if the pixels of a target are in SUV. The loader ignores a
+   * factor of 0 or Infinity, as for a patient weight of 0, and leaves the
+   * pixels in the units of the file.
    * @param viewport - The viewport
    * @param targetId - The annotation targetId
-   * @param imageId - The annotation imageId
+   * @param imageId - The annotation imageId, for a target that names no image
    * @returns
    */
   public static isSuvScaled(
@@ -623,11 +625,13 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     // target volume's scaling whenever one exists, regardless of the viewport
     // class, so a secondary PT binding in a fused viewport reports SUV units.
     if (volume) {
-      return volume?.scaling?.PT !== undefined;
+      const scaling = volume.scaling?.PT as Types.ScalingParameters | undefined;
+      return !!scaling && (!('suvbw' in scaling) || isSuvFactor(scaling.suvbw));
     }
-    const scalingModule: Types.ScalingParameters | undefined =
-      imageId && metaData.get('scalingModule', imageId);
-    return typeof scalingModule?.suvbw === 'number';
+    const targetImageId = targetId.startsWith('imageId:')
+      ? targetId.substring('imageId:'.length)
+      : imageId;
+    return hasSuvFactor(targetImageId);
   }
 
   isSuvScaled = AnnotationTool.isSuvScaled;

@@ -1,0 +1,112 @@
+import { cache, metaData } from '@cornerstonejs/core';
+import AnnotationTool from '../src/tools/base/AnnotationTool';
+import { getPixelValueUnits } from '../src/utilities/getPixelValueUnits';
+import { isViewportPreScaled } from '../src/utilities/viewport/isViewportPreScaled';
+import { getImageReferenceInfo } from '../src/utilities/segmentation/utilsForWorker';
+
+// A stack shows a PET image that the loader rescaled to Bq/mL. The metadata
+// give a factor to SUV, which the loader applies only when it is finite and
+// above 0.
+const PET = 'suv:pet';
+const CT = 'suv:ct';
+let suvbw;
+
+const provider = (type, imageId) =>
+  ({
+    [PET]: {
+      generalSeriesModule: { modality: 'PT' },
+      petSeriesModule: { units: 'BQML' },
+      scalingModule: { suvbw },
+    },
+    [CT]: { generalSeriesModule: { modality: 'CT' } },
+  })[imageId]?.[type];
+
+let preScale;
+
+beforeAll(() => metaData.addProvider(provider, 100000));
+afterAll(() => metaData.removeProvider(provider));
+beforeEach(() => {
+  preScale = { enabled: true, scaled: true };
+  jest
+    .spyOn(cache, 'getImage')
+    .mockImplementation((imageId) =>
+      imageId === PET ? { imageId, preScale } : undefined
+    );
+});
+afterEach(() => jest.restoreAllMocks());
+
+/** The unit of an ROI on the PET image, for an annotation drawn on `imageId`. */
+const roiUnit = (imageId = PET) => {
+  const viewport = {};
+  const targetId = `imageId:${PET}`;
+
+  return getPixelValueUnits('PT', PET, {
+    isPreScaled: isViewportPreScaled(viewport, targetId),
+    isSuvScaled: AnnotationTool.isSuvScaled(viewport, targetId, imageId),
+  });
+};
+
+const segmentUnit = () => {
+  const { refImageId, modalityUnitOptions } = getImageReferenceInfo(
+    undefined,
+    undefined,
+    [PET]
+  );
+
+  return getPixelValueUnits('PT', refImageId, modalityUnitOptions);
+};
+
+it.each([
+  [0.0003, 'SUV'],
+  [0, 'BQML'],
+  [Infinity, 'BQML'],
+  [-1, 'BQML'],
+  [NaN, 'BQML'],
+  ['0.0003', 'BQML'],
+  [undefined, 'BQML'],
+])('names the values of a stack with a factor of %s %s', (factor, unit) => {
+  suvbw = factor;
+
+  expect(roiUnit()).toBe(unit);
+  expect(segmentUnit()).toBe(unit);
+});
+
+it('asks the image that is measured, not the one the ROI was drawn on', () => {
+  suvbw = 0.0003;
+
+  expect(roiUnit(CT)).toBe('SUV');
+  expect(roiUnit(undefined)).toBe('SUV');
+});
+
+it('names no unit when the loader did not scale the image', () => {
+  suvbw = 0.0003;
+  preScale = undefined;
+
+  expect(roiUnit()).toBe('raw');
+  expect(segmentUnit()).toBe('raw');
+});
+
+it('reads the image of the viewport when the cache dropped it', () => {
+  cache.getImage.mockReturnValue(undefined);
+
+  const shown = (scaled) => ({
+    getImageData: () => ({ preScale: { scaled } }),
+  });
+
+  expect(isViewportPreScaled(shown(true), `imageId:${PET}`)).toBe(true);
+  expect(isViewportPreScaled(shown(false), `imageId:${PET}`)).toBe(false);
+  expect(isViewportPreScaled({}, `imageId:${PET}`)).toBe(false);
+});
+
+it.each([
+  [{ PT: { suvbw: 0.0003 } }, true],
+  [{ PT: { suvbwToSuvlbm: 0.8 } }, true],
+  [{ PT: { suvbw: 0 } }, false],
+  [{ PT: { suvbw: Infinity } }, false],
+  [{}, false],
+  [undefined, false],
+])('a volume with the scaling %j is in SUV: %s', (scaling, expected) => {
+  jest.spyOn(cache, 'getVolume').mockReturnValue({ scaling });
+
+  expect(AnnotationTool.isSuvScaled({}, 'volumeId:pet', PET)).toBe(expected);
+});

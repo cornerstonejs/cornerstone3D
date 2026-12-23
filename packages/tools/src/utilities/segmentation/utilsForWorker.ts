@@ -9,6 +9,7 @@ import {
   type VideoViewport,
 } from '@cornerstonejs/core';
 import getOrCreateImageVolume from './getOrCreateImageVolume';
+import { hasSuvFactor } from '../suvFactor';
 import { getLabelmapReferenceVolume } from './getReferenceVolumeForSegmentation';
 import {
   getOrCreateLabelmapVolume,
@@ -538,11 +539,10 @@ export const getImageReferenceInfo = (
 /** The image id and the options of the unit of the values of an image. */
 function getModalityUnitInfo(refImageId: string) {
   const refImage = refImageId ? cache.getImage(refImageId) : undefined;
-  const scalingModule = metaData.get('scalingModule', refImageId);
 
   const modalityUnitOptions = {
     isPreScaled: Boolean(refImage?.preScale?.scaled),
-    isSuvScaled: typeof scalingModule?.suvbw === 'number',
+    isSuvScaled: hasSuvFactor(refImageId),
   };
 
   return { refImageId, modalityUnitOptions };
