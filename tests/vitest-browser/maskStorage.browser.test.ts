@@ -3,6 +3,7 @@ import {
   cache,
   displaySetRegistry,
   Enums,
+  eventTarget,
   imageLoader,
   init as coreInit,
   metaData,
@@ -52,12 +53,23 @@ let stack: HeldImageStack | undefined;
 let engine: RenderingEngine | undefined;
 const cleanups: Array<() => void> = [];
 
+// A pane that draws a volume that is gone reports it here, and the next frame
+// can look right again. The log keeps its own reference to the console.
+const renderErrors: unknown[] = [];
+const onRenderError = ({ detail }: CustomEvent) => renderErrors.push(detail);
+
 beforeEach(() => {
   coreInit();
   init();
+  eventTarget.addEventListener(Enums.Events.RENDER_PATH_ERROR, onRenderError);
 });
 
 afterEach(() => {
+  eventTarget.removeEventListener(
+    Enums.Events.RENDER_PATH_ERROR,
+    onRenderError
+  );
+  const errors = renderErrors.splice(0);
   segmentation.removeAllSegmentations();
   annotation.state.removeAllAnnotations();
   ToolGroupManager.destroy();
@@ -72,6 +84,7 @@ afterEach(() => {
   imageLoader.unregisterAllImageLoaders();
   destroy();
   vi.restoreAllMocks();
+  expect(errors).toEqual([]);
 });
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -285,6 +298,108 @@ describe.each(['gpu', 'cpu'] as const)(
       await shows(45, 5, 'red');
       expect(history.redo()).toBe(true);
       await shows(49, 5, 'blue');
+    });
+
+    test('shows edits of whole segments, also when the storage changes in between', async () => {
+      const { shows } = await open({ double: [] });
+      const { helpers } = segmentation;
+      const mask = { segmentationId: 'mask' };
+      const both = async (move: 'undo' | 'redo', colour: string) => {
+        expect(history[move](2)).toBe(true);
+        for (const slice of [5, 9]) await shows(8, slice, colour);
+      };
+      const copy = segmentation.copySegment({
+        from: { ...mask, segmentIndex: 1 },
+        to: mask,
+        color: [0, 255, 0, 255],
+      });
+      expect(copy).toBe(4);
+      expect(segmentation.removeSegment('mask', 1)).toBe(true);
+      await shows(8, 5, 'green');
+      await both('undo', 'red');
+      // Nobody sees a move or a conversion, and Undo goes on after each.
+      helpers.moveSegmentToPrivateLabelmap('mask', 1);
+      await shows(8, 5, 'red');
+      expect(history.canRedo).toBe(false);
+      expect(helpers.clearSegmentValue('mask', 1)).toBe(true);
+      await shows(8, 5, 'picture');
+      expect(history.undo()).toBe(true);
+      await shows(8, 5, 'red');
+      expect(history.redo()).toBe(true);
+      expect(await helpers.convertStackToVolumeLabelmap(mask)).toBe(true);
+      await shows(8, 5, 'picture');
+      expect(history.undo()).toBe(true);
+      await shows(8, 5, 'red');
+      const options = { removeOriginal: true };
+      expect(
+        await helpers.convertVolumeToStackLabelmap({ ...mask, options })
+      ).toBe(true);
+      await shows(8, 5, 'red');
+      expect(history.redo()).toBe(true);
+      await shows(8, 5, 'picture');
+    });
+
+    test('keeps the picture when a mask leaves its volume', async () => {
+      const { shows } = await open({ double: [] });
+      const { helpers } = segmentation;
+      const segmentationId = 'mask';
+      expect(
+        await helpers.convertStackToVolumeLabelmap({ segmentationId })
+      ).toBe(true);
+      expect(helpers.clearSegmentValue('mask', 1)).toBe(true);
+      await shows(8, 5, 'picture');
+      expect(
+        await helpers.convertVolumeToStackLabelmap({
+          segmentationId,
+          options: { removeOriginal: true },
+        })
+      ).toBe(true);
+      expect(history.undo()).toBe(true);
+      await shows(8, 5, 'red');
+    });
+
+    test('lets a segment leave a slice with two images, and edits it there', async () => {
+      const { shows } = await open();
+      const { helpers, modifySegment } = segmentation;
+      const layer = helpers.moveSegmentToPrivateLabelmap('mask', 2);
+      expect(layer).not.toBe('shared');
+      await shows(20, 2, 'blue');
+      const row = (Y * SIZE + 40) as number;
+      const add = () =>
+        modifySegment(
+          segmentation.get('mask').segment(2),
+          'add',
+          ({ mask }) => {
+            for (let y = -4; y < 4; y++)
+              mask.fill(
+                1,
+                2 * SIZE * SIZE + row + y * SIZE,
+                2 * SIZE * SIZE + row + y * SIZE + 8
+              );
+            return mask;
+          }
+        );
+      expect(await add()).toBe(true);
+      await shows(43, 2, 'blue');
+      await shows(20, 2, 'blue');
+      expect(history.undo()).toBe(true);
+      await shows(43, 2, 'picture');
+      await shows(20, 2, 'blue');
+    });
+
+    test('shows an image that the application puts in the place of another', async () => {
+      const { layer, panes, shows } = await open({ double: [] });
+      const [image] = imageLoader.createAndCacheDerivedLabelmapImages([
+        layer.referencedImageIds[5],
+      ]);
+      fill(image, [40, 48], 2);
+      layer.imageIds[5] = image.imageId;
+      triggerSegmentationDataModified('mask');
+      await shows(43, 5, 'blue');
+      await shows(8, 9, 'red');
+      // A slab on the GPU also shows a label of the slices beside this one.
+      for (const pane of [panes.stack, panes.coronal])
+        await expect.poll(() => look(pane, [8, Y, 5])).toBe('picture');
     });
 
     test('shows a stroke while it is a proposal, and no longer when it is rejected', async () => {
@@ -632,7 +747,6 @@ describe('a 4D series', () => {
         from: { segmentationId: 'rt', segmentIndex: 1 },
         to: { segmentationId: 'rt', segmentIndex },
         dimensionGroupNumber,
-        recordHistory: true,
       });
     history.clear();
     expect(copy(1)).toBe(2);
