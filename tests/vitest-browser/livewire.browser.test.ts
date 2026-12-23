@@ -297,6 +297,12 @@ describe('An edit of a livewire contour', () => {
 
   test('leaves nothing behind for a pane that closes right after it', async () => {
     const { viewport, contour } = await openContour();
+
+    // The first statistics of a contour come at once and hold up no later ones.
+    await expect
+      .poll(() => Object.values(contour.data.cachedStats)[0]?.area)
+      .toBeGreaterThan(0);
+
     const errors: string[] = [];
     const listen = (event: ErrorEvent) => {
       errors.push(event.message);
