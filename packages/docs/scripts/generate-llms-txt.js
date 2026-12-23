@@ -38,13 +38,11 @@ async function getDirectorySections() {
   return Array.from(directories).sort();
 }
 
-// Generate links for a specific section
-async function generateSectionLinks(section) {
-  const sectionPath = path.join(llmDir, section);
+// Generate links for the files that a pattern finds in the llm directory
+async function generateSectionLinks(pattern) {
   const links = [];
 
-  // Get all markdown files for this section
-  const markdownFiles = await glob(`${sectionPath}/**/*.md`);
+  const markdownFiles = await glob(`${llmDir}/${pattern}`);
 
   for (const filePath of markdownFiles) {
     // Get the relative path from the llm dir
@@ -108,13 +106,16 @@ async function generateLlmsTxt() {
     'Cornerstone3D is a complete rewrite of the original Cornerstone library, with a focus on 3D rendering and improved performance. It includes a suite of tools for annotation, segmentation, and manipulation of medical images.\n\n';
   content += 'The documentation is organized into the following sections:\n\n';
 
-  // Get all sections
-  const sections = await getDirectorySections();
+  // The pages beside the directories, such as the list of examples, come first
+  const sections = [
+    ['general', '*.md'],
+    ...(await getDirectorySections()).map((name) => [name, `${name}/**/*.md`]),
+  ];
 
   // Process each section
-  for (const section of sections) {
+  for (const [section, pattern] of sections) {
     // Get all links for this section
-    const links = await generateSectionLinks(section);
+    const links = await generateSectionLinks(pattern);
 
     if (links.length > 0) {
       // Add section header

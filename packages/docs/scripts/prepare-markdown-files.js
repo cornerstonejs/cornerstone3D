@@ -20,6 +20,18 @@ function createDirectoryIfNotExists(directoryPath) {
   }
 }
 
+// The images that a page shows, by their relative links. The rendered site
+// bundles these under other names, so a raw page needs the originals.
+function copyImages(filePath, content) {
+  const links = content.matchAll(/!\[[^\]]*\]\((\.[^)\s]+)/g);
+  for (const [, link] of links) {
+    const source = path.resolve(path.dirname(filePath), link);
+    const target = path.join(outputDir, path.relative(baseDocsDir, source));
+    createDirectoryIfNotExists(path.dirname(target));
+    fs.copyFileSync(source, target);
+  }
+}
+
 // Process a markdown file
 function processMarkdownFile(filePath) {
   try {
@@ -36,8 +48,12 @@ function processMarkdownFile(filePath) {
     // Create the directory if it doesn't exist
     createDirectoryIfNotExists(outputFileDir);
 
-    // Write the content to the new location
-    fs.writeFileSync(outputFilePath, content);
+    // Only Docusaurus knows `pathname://`. The path behind it is on this site.
+    fs.writeFileSync(
+      outputFilePath,
+      content.replaceAll('](pathname:///', '](/')
+    );
+    copyImages(filePath, content);
 
     console.log(`Processed: ${relativePath}`);
   } catch (error) {
@@ -50,8 +66,8 @@ async function prepareMarkdownFiles() {
   // Create the base output directory
   createDirectoryIfNotExists(outputDir);
 
-  // Raw guides use relative links to their diagrams. The rendered site
-  // bundles these separately, so keep the originals beside the Markdown.
+  // Older links name the diagrams of the guides without their pages, so
+  // copy all of them and not only the ones that a page shows.
   const diagrams = await glob('migration-guides/**/diagrams/*.svg', {
     cwd: baseDocsDir,
   });

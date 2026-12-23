@@ -231,7 +231,7 @@ async function processRootFiles() {
     // Add file header (as h2, since root is h1)
     rootContent.push(`\n\n## ${title}\n`);
     rootContent.push(
-      `Source: https://cornerstonejs.org/docs/llm/${fileName}\n`
+      `Source: https://cornerstonejs.org/docs/llm/${fileName}.md\n`
     );
 
     // Process the file content with adjusted heading levels (h1->h3, h2->h4, etc.)
