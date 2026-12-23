@@ -2,6 +2,7 @@ import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { eventTarget, Enums, getEnabledElement } from '@cornerstonejs/core';
 import { Colorbar } from './Colorbar';
 import type { ViewportColorbarProps, ColorbarVOIRange } from './types';
+import { areColorbarRangesEqual, isRangeValid } from './common';
 import { getVOIMultipliers } from '../../getVOIMultipliers';
 
 const { Events } = Enums;
@@ -10,7 +11,10 @@ const defaultImageRange = { lower: -1000, upper: 1000 };
 /** The queries of a planar or 3D viewport that a colorbar reads. */
 type ColorbarViewport = Types.IViewport &
   Partial<
-    Pick<PlanarViewport, 'getDisplaySetIdForVolumeId' | 'getScalarRange'>
+    Pick<
+      PlanarViewport,
+      'getDisplaySetIdForVolumeId' | 'getScalarRange' | 'getVolumeIds'
+    >
   >;
 
 /**
@@ -61,14 +65,36 @@ class ViewportColorbar extends Colorbar {
   }
 
   protected getVOIMultipliers(): [number, number] {
-    const { viewport } = this.enabledElement;
-    return getVOIMultipliers(viewport, this._volumeId);
+    const viewport = this.enabledElement?.viewport;
+
+    if (!viewport) {
+      return super.getVOIMultipliers();
+    }
+
+    const { _volumeId: id } = this;
+    const volumeId = (viewport as ColorbarViewport)
+      .getVolumeIds?.()
+      .find((volumeId) => getDisplaySetId(viewport, volumeId) === id);
+
+    return getVOIMultipliers(viewport, volumeId ?? id);
   }
 
   protected onVoiChange(voiRange: ColorbarVOIRange) {
     super.onVoiChange(voiRange);
 
-    const viewport: Types.IViewport = this.enabledElement.viewport;
+    const viewport: Types.IViewport = this.enabledElement?.viewport;
+
+    // The colorbar follows the viewport too. Written back, the default window
+    // of one image would become a window that the user set, for every image.
+    if (
+      !viewport ||
+      areColorbarRangesEqual(
+        voiRange,
+        ViewportColorbar._getVOIRange(this._element, this._volumeId)
+      )
+    ) {
+      return;
+    }
 
     // Viewports have no setProperties; VOI is applied
     // through the display-set appearance. _volumeId names the bound data
@@ -90,33 +116,30 @@ class ViewportColorbar extends Colorbar {
    * The image range of the colorbar: the scalar range of the data that
    * `volumeId` names (the source when it names none), as the viewport gives
    * it on every render path, or the default range while the viewport has
-   * none.
+   * none and for an image of one value.
    */
   private static _getImageRange(element, volumeId?) {
-    const { viewport } = getEnabledElement(element);
-    const imageRange = (viewport as ColorbarViewport).getScalarRange?.(
+    const viewport = getEnabledElement(element)?.viewport;
+    const imageRange = (viewport as ColorbarViewport)?.getScalarRange?.(
       volumeId ? getDisplaySetId(viewport, volumeId) : undefined
     );
 
-    return !imageRange || (imageRange[0] === 0 && imageRange[1] === 0)
-      ? defaultImageRange
-      : { lower: imageRange[0], upper: imageRange[1] };
+    const range = imageRange && { lower: imageRange[0], upper: imageRange[1] };
+
+    return isRangeValid(range) ? range : defaultImageRange;
   }
 
-  private static _getVOIRange(element, volumeId) {
-    const enabledElement = getEnabledElement(element);
-    const viewport = enabledElement.viewport as PlanarViewport;
+  /**
+   * The window that the data are drawn with, the default one included, or the
+   * default range while the viewport does not show them.
+   */
+  private static _getVOIRange(element, volumeId?) {
+    const viewport = getEnabledElement(element)?.viewport;
+    const { voiRange } = (viewport?.getEffectiveDisplaySetAppearance(
+      volumeId ? getDisplaySetId(viewport, volumeId) : undefined
+    ) ?? {}) as { voiRange?: Types.VOIRange };
 
-    const actor = viewport.getImageActor(volumeId);
-    if (!actor) {
-      return defaultImageRange;
-    }
-
-    const voiRange = actor.getProperty().getRGBTransferFunction(0).getRange();
-
-    return voiRange[0] === 0 && voiRange[1] === 0
-      ? defaultImageRange
-      : { lower: voiRange[0], upper: voiRange[1] };
+    return isRangeValid(voiRange) ? { ...voiRange } : defaultImageRange;
   }
 
   private autoHideTicks = () => {
