@@ -9,9 +9,7 @@ export type OverwriteMode = 'all' | 'visible' | 'none';
 /** A mode resolved for one action. Preview and Accept share the same value,
  * so a later change of an eye or of the configuration cannot alter the
  * proposal. Locks are never part of it. Every write checks them again. */
-export type OverwritePolicy = 'all' | ReadonlySet<Entry>;
-
-const NOTHING: ReadonlySet<Entry> = new Set();
+export type OverwritePolicy = 'all' | 'none' | ReadonlySet<Entry>;
 
 export function checkOverwriteMode(mode: OverwriteMode) {
   if (mode !== 'all' && mode !== 'visible' && mode !== 'none')
@@ -35,8 +33,7 @@ export function resolveOverwritePolicy(
   mode: OverwriteMode = getOverwriteMode()
 ): OverwritePolicy {
   checkOverwriteMode(mode);
-  if (mode === 'all') return mode;
-  if (mode === 'none') return NOTHING;
+  if (mode !== 'visible') return mode;
   if (!viewport)
     throw new Error(
       "overwriteMode 'visible' needs the viewport that shows the segments"
@@ -45,5 +42,5 @@ export function resolveOverwritePolicy(
 }
 
 export function replaces(policy: OverwritePolicy, segment: Entry) {
-  return policy === 'all' || policy.has(segment);
+  return policy === 'all' || (policy !== 'none' && policy.has(segment));
 }

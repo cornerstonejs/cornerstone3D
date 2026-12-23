@@ -106,6 +106,14 @@ export class EditRules {
   pendingRolesOn(labelmapId: string): Roles {
     return this.pending.get(labelmapId) ?? NO_ROLES;
   }
+
+  /** Whether an eraser of every segment takes a label on the layer of the
+   * target. One without a segment is data of the application. It goes with all
+   * the others, and stays when the eraser is for the target alone. */
+  clears(label: number): boolean {
+    const role = this.pendingRolesOn(this.labelmapId)[label] || Role.None;
+    return role === Role.None ? this.policy !== 'none' : role !== Role.Kept;
+  }
 }
 
 function setRole(

@@ -19,7 +19,8 @@ export type LabelmapEdit = {
   marks: Marks;
   /** `background` paints only voxels without a label on the target's layer.
    * `everySegment` makes an erase mark take the voxel from the target and from
-   * every segment that the policy replaces, as a paint mark does. */
+   * every segment that the policy replaces, as a paint mark does. Labels without
+   * a segment stay with the policy `none`. */
   scope?: 'background' | 'everySegment';
   /** A locked segment holds this voxel of the frame. */
   onBlocked?(index: number): void;
@@ -329,7 +330,7 @@ function penFor(
       edit.onMark?.(base + offset, false);
       for (const place of places) {
         const held = place.values[offset];
-        if (!held || (every ? ownRoles[held] === Role.Kept : held !== label))
+        if (!held || (held !== label && !(every && rules.clears(held))))
           continue;
         place.set(offset, 0);
         if (!every) recorder?.mark(offset, MaskCode.Erase);

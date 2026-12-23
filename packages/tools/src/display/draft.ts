@@ -441,10 +441,7 @@ export class LabelmapDraft {
    * stored voxel of a locked segment. */
   private erases(value: number) {
     if (!this.everySegment) return value === this.home.label;
-    const { appliedRules: rules } = this;
-    return (
-      !!value && rules.pendingRolesOn(rules.labelmapId)[value] !== Role.Kept
-    );
+    return !!value && this.appliedRules.clears(value);
   }
 
   /** Whether no segment of any layer holds the voxel, stored or pending. */

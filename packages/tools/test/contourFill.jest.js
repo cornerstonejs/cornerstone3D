@@ -287,36 +287,45 @@ describe('a trace that starts beside the segments', () => {
     }
   );
 
-  // A mask that is added without a list of segments has such labels.
-  it('clears a label without a segment too, and Undo brings it back', async () => {
-    await openSideBySide();
-    segmentation.removeSegment(scene.maskKey, 2);
-    history.clear();
-    const { labelmaps, primaryLabelmapId } = segmentation.state.getSegmentation(
-      scene.maskKey
-    ).representationData.Labelmap;
-    const { voxelManager } = cache.getImage(
-      labelmaps[primaryLabelmapId].imageIds[0]
-    );
-    const right = [6, 7, 8, 9, 10].map((y) => y * SIZE + 11);
-    for (const voxel of right) voxelManager.setAtIndex(voxel, 9);
-    const read = () => ({
-      ...scene.voxels(),
-      loose: right.map((voxel) => voxelManager.getAtIndex(voxel)),
-    });
-    const before = read();
-    const [trace, rows] = traces.box;
-    scene.draw(trace);
-    const after = {
-      1: beside(before[1], rows),
-      loose: [9, 0, 0, 0, 9],
-    };
+  // A mask that is added without a list of segments has such labels. With none
+  // the trace is for the selected segment alone.
+  it.each([
+    ['all', [9, 0, 0, 0, 9]],
+    ['visible', [9, 0, 0, 0, 9]],
+    ['none', [9, 9, 9, 9, 9]],
+  ])(
+    'and labels without a segment, with overwriteMode %s',
+    async (mode, loose) => {
+      await openSideBySide();
+      scene.setMode(mode);
+      segmentation.removeSegment(scene.maskKey, 2);
+      history.clear();
+      const { labelmaps, primaryLabelmapId } =
+        segmentation.state.getSegmentation(scene.maskKey).representationData
+          .Labelmap;
+      const { voxelManager } = cache.getImage(
+        labelmaps[primaryLabelmapId].imageIds[0]
+      );
+      const right = [6, 7, 8, 9, 10].map((y) => y * SIZE + 11);
+      for (const voxel of right) voxelManager.setAtIndex(voxel, 9);
+      const read = () => ({
+        ...scene.voxels(),
+        loose: right.map((voxel) => voxelManager.getAtIndex(voxel)),
+      });
+      const before = read();
+      const [trace, rows] = traces.box;
+      scene.draw(trace);
+      const after = {
+        1: beside(before[1], rows),
+        loose,
+      };
 
-    expect(read()).toEqual(after);
-    expect(history.undo()).toBe(true);
-    expect(read()).toEqual(before);
-    expect(history.canUndo).toBe(false);
-    expect(history.redo()).toBe(true);
-    expect(read()).toEqual(after);
-  });
+      expect(read()).toEqual(after);
+      expect(history.undo()).toBe(true);
+      expect(read()).toEqual(before);
+      expect(history.canUndo).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(read()).toEqual(after);
+    }
+  );
 });
