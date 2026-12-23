@@ -62,7 +62,7 @@ import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
 import { BasicStatsCalculator } from '../../utilities/math/basic';
 import { filterAnnotationsWithinSamePlane } from '../../utilities/planar';
-import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
+import { getMeasuredUnit, trackSlices } from '../../internal/measuredUnit';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -414,10 +414,8 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     // statistics unitless instead of SUV.
     const modality = imageVolume?.metadata?.Modality;
 
-    const modalityUnit = getPixelValueUnits(
-      modality,
-      annotation.metadata.referencedImageId,
-      modalityUnitOptions
+    const { slices, onSample } = trackSlices(
+      this.configuration.statsCalculator.statsCallback
     );
 
     for (let i = 0; i < projectionPoints.length; i++) {
@@ -477,19 +475,23 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
           [kMin, kMax],
         ] as [Types.Point2, Types.Point2, Types.Point2];
 
-        const pointsInShape = voxelManager.forEach(
-          this.configuration.statsCalculator.statsCallback,
-          {
-            boundsIJK,
-            imageData,
-            returnPoints: this.configuration.storePointData,
-          }
-        );
+        const pointsInShape = voxelManager.forEach(onSample, {
+          boundsIJK,
+          imageData,
+          returnPoints: this.configuration.storePointData,
+        });
 
         if (pointsInShape) pointsInsideVolume.push(pointsInShape);
       }
     }
     const stats = this.configuration.statsCalculator.getStatistics();
+    const modalityUnit = getMeasuredUnit(
+      modality,
+      annotation.metadata.referencedImageId,
+      modalityUnitOptions,
+      targetId,
+      slices
+    );
     data.cachedStats.pointsInVolume = pointsInsideVolume;
     data.cachedStats.statistics = {
       Modality: modality,

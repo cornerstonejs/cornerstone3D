@@ -53,7 +53,7 @@ import type {
 } from '../../types';
 import type { RectangleROIAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
+import { getMeasuredUnit, trackSlices } from '../../internal/measuredUnit';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
 import { BasicStatsCalculator } from '../../utilities/math/basic';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
@@ -904,10 +904,8 @@ class RectangleROITool extends AnnotationTool {
           ),
         };
 
-        const modalityUnit = getPixelValueUnits(
-          metadata.Modality,
-          annotation.metadata.referencedImageId,
-          pixelUnitsOptions
+        const { slices, onSample } = trackSlices(
+          this.configuration.statsCalculator.statsCallback
         );
 
         // The older code walked the index bounding box and applied no shape
@@ -959,10 +957,17 @@ class RectangleROITool extends AnnotationTool {
             });
           },
           minimumPoints: 4,
-          onSample: this.configuration.statsCalculator.statsCallback,
+          onSample,
           storePointData: this.configuration.storePointData,
         });
         const stats = this.configuration.statsCalculator.getStatistics();
+        const modalityUnit = getMeasuredUnit(
+          metadata.Modality,
+          annotation.metadata.referencedImageId,
+          pixelUnitsOptions,
+          targetId,
+          slices
+        );
 
         cachedStats[targetId] = {
           Modality: metadata.Modality,

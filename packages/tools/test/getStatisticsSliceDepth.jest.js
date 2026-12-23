@@ -456,9 +456,13 @@ describe('a volume is never made up', () => {
   it('gives an empty segment a volume of 0', async () => {
     const ids = await createSeries('ct', [0, 3, 9]);
     createMask('seg', ids, () => 0);
-    const { count, volume } = await measure('seg');
+    const { count, volume, array, ...rest } = await measure('seg');
     expect(count.value).toBe(0);
     expect(`${volume.value} ${volume.unit}`).toBe('0 mm³');
+    // There is no voxel, so its extremes lie nowhere.
+    expect(rest).not.toHaveProperty('maxLPS');
+    expect(rest).not.toHaveProperty('minLPS');
+    expect(array.map(({ value }) => value)).not.toContain(null);
   });
 });
 
@@ -508,6 +512,70 @@ describe('a calibration of the user counts for segments as for the ROI tools', (
     expect(`${volume.value} ${volume.unit}`).toBe('3 mm³');
     for (const { pointIJK, pointLPS } of maxIJKs)
       expect(pointLPS.slice(0, 2)).toEqual(pointIJK.slice(0, 2));
+  });
+
+  // `usingDefaultValues` says that something was filled in, here the pixel
+  // spacing. The instance states the place of the image. The slices overlap, so
+  // their thickness would count tissue twice.
+  describe('on images whose file has no pixel spacing', () => {
+    const OVERLAPPING = [0, 2.5, 5, 7.5];
+
+    async function volumeWith(instanceOf) {
+      const plane = {
+        sliceThickness: 5,
+        usingDefaultValues: true,
+        hasPixelSpacing: false,
+      };
+      const ids = await createSeries('ct', OVERLAPPING, {
+        corner: [10, 20, 30],
+        plane,
+      });
+      const provider = (type, id) =>
+        type === 'instance' && ids.includes(id)
+          ? instanceOf(metaData.get('imagePlaneModule', id))
+          : undefined;
+      metaData.addProvider(provider);
+      ids.forEach((id) => calibrations.add(id, { type: USER, scale: 2 }));
+      createMask('one', pick(ids, [1]), square);
+      createMask('all', ids, square);
+      try {
+        const volumes = [];
+        for (const id of ['one', 'all']) {
+          const { volume } = await measure(id);
+          volumes.push(`${volume.value} ${volume.unit}`);
+        }
+        return volumes;
+      } finally {
+        metaData.removeProvider(provider);
+      }
+    }
+    const placed = (plane) => ({
+      ImagePositionPatient: plane.imagePositionPatient,
+      ImageOrientationPatient: plane.imageOrientationPatient,
+    });
+
+    it('takes the depth from the positions that the file states', async () => {
+      // 4 voxels of 0.5 x 0.5 mm on each slice.
+      expect(await volumeWith(placed)).toEqual(['2.5 mm³', '10 mm³']);
+    });
+
+    it.each([
+      [
+        'states no position',
+        () => ({ ImageOrientationPatient: [1, 0, 0, 0, 1, 0] }),
+      ],
+      ['states no orientation', () => ({ ImagePositionPatient: [0, 0, 0] })],
+      [
+        'has frames that got a position',
+        (plane) => ({ ...placed(plane), NumberOfFrames: 4 }),
+      ],
+      ['is not known', () => undefined],
+    ])(
+      'takes the stated thickness when the file %s',
+      async (_name, instanceOf) => {
+        expect(await volumeWith(instanceOf)).toEqual(['5 mm³', '20 mm³']);
+      }
+    );
   });
 
   // One slice cannot have other pixels than the slices next to it, and the same

@@ -232,15 +232,21 @@ export function getMeasuredSpacing(
     imageVolume,
   }: Pick<StrategyData, 'segmentationImageData' | 'imageVolume'>,
   viewport?: Types.IViewport
-): { spacing: Types.Point3; hasSize: boolean; voxelVolume?: number } {
+): {
+  spacing: Types.Point3;
+  /** Whether `spacing` holds the real size of a pixel. */
+  hasPixelSize: boolean;
+  hasSize: boolean;
+  voxelVolume?: number;
+} {
   const spacing = [...imageData.getSpacing()] as Types.Point3;
   const volume =
     operationData.volumeId && cache.getVolume(operationData.volumeId);
+  const hasPixelSize = ![volume, reference, imageVolume].some(
+    (source) => source?.hasPixelSpacing === false
+  );
   if (imageData.getDimensions()[2] !== 1) {
-    const isPixelSizeUnknown = [volume, reference, imageVolume].some(
-      (source) => source?.hasPixelSpacing === false
-    );
-    return { spacing, hasSize: !isPixelSizeUnknown };
+    return { spacing, hasPixelSize, hasSize: hasPixelSize };
   }
   const imageId: string =
     operationData.referencedImageIds?.[0] ??
@@ -248,7 +254,7 @@ export function getMeasuredSpacing(
     cache.getImage(volume?.imageIds?.[0])?.referencedImageId ??
     volume?.imageIds?.[0];
   const plane = imageId && metaData.get('imagePlaneModule', imageId);
-  if (!plane) return { spacing, hasSize: true };
+  if (!plane) return { spacing, hasPixelSize, hasSize: true };
   const { segmentationId } = operationData;
   const slices = getSourceSlices(
     [segmentationId],
@@ -264,6 +270,7 @@ export function getMeasuredSpacing(
     spacing[2] = depth;
     return {
       spacing,
+      hasPixelSize,
       hasSize: measured !== undefined,
       ...(isCalibrated && {
         voxelVolume: spacing[0] * spacing[1] * depth * (measured / stated),
@@ -272,7 +279,11 @@ export function getMeasuredSpacing(
   }
   // An application can give a volume of one slice its own depth.
   const standIn = utilities.calculateSpacingBetweenImageIds([imageId]);
-  return { spacing, hasSize: !utilities.isEqual(spacing[2], standIn) };
+  return {
+    spacing,
+    hasPixelSize,
+    hasSize: !utilities.isEqual(spacing[2], standIn),
+  };
 }
 
 /** Measures source images among the slices of the series that the panes show. */

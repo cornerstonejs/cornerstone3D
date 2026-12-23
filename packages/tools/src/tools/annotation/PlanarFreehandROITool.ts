@@ -51,7 +51,7 @@ import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScale
 import { BasicStatsCalculator } from '../../utilities/math/basic';
 import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
 import { KeyboardBindings, ChangeTypes, MeasurementType } from '../../enums';
-import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
+import { getMeasuredUnit, trackSlices } from '../../internal/measuredUnit';
 import sampleAreaAnnotationVoxels from '../../utilities/sampleAreaAnnotationVoxels';
 
 const { createPolylineShape } = csUtils.voxelSlab;
@@ -751,11 +751,14 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         ),
       };
 
-      const modalityUnit = getPixelValueUnits(
-        metadata.Modality,
-        annotation.metadata.referencedImageId,
-        modalityUnitOptions
-      );
+      const getModalityUnit = (slices: ReadonlySet<number> = new Set()) =>
+        getMeasuredUnit(
+          metadata.Modality,
+          annotation.metadata.referencedImageId,
+          modalityUnitOptions,
+          targetId,
+          slices
+        );
       // An open contour has no area, so it needs only the calibration.
       const { calibrate: calibratedScale, area } = closed
         ? this.getCalibratedContourArea(
@@ -778,7 +781,8 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         metadata,
         voxelManager,
         cachedStats,
-        modalityUnit,
+        modalityUnit: getModalityUnit(),
+        getModalityUnit,
         calibratedScale,
         area,
         // Voxel selection is driven by the annotation's own plane and
@@ -818,6 +822,8 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     cachedStats,
     targetId,
     modalityUnit,
+    /** The unit of the values on some slices, by default the one unit. */
+    getModalityUnit = (_slices: ReadonlySet<number>) => modalityUnit,
     calibratedScale,
     area,
     annotation,
@@ -857,11 +863,15 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     // this is also cheaper than sampling per canvas pixel: an ROI magnified 8x
     // costs the same as one at fit-to-window, where a canvas-driven sampler
     // pays ~64x.
+    const { slices, onSample } = trackSlices(
+      this.configuration.statsCalculator.statsCallback
+    );
     const pointsInShape = this.sampleVoxelsInContour({
       annotation,
       points,
       image,
       voxelManager,
+      onSample,
     });
 
     const stats = this.configuration.statsCalculator.getStatistics();
@@ -894,7 +904,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
        * unit is linear measurement unit, eg mm
        */
       areaUnit,
-      modalityUnit,
+      modalityUnit: getModalityUnit(slices),
       unit,
     };
   }
@@ -923,6 +933,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     points,
     image,
     voxelManager,
+    onSample = this.configuration.statsCalculator.statsCallback,
   }): { value: number; pointLPS: Types.Point3; pointIJK: Types.Point3 }[] {
     return sampleAreaAnnotationVoxels({
       annotation,
@@ -944,7 +955,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       minimumPoints: 3,
       // Statistics are accumulated regardless of storePointData; only the
       // returned list is conditional.
-      onSample: this.configuration.statsCalculator.statsCallback,
+      onSample,
       storePointData: this.configuration.storePointData,
     });
   }

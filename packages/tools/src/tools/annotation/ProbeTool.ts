@@ -55,7 +55,7 @@ import type {
 } from '../../types';
 import type { ProbeAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
+import { getMeasuredUnit } from '../../internal/measuredUnit';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
 import { markAnyOrientation } from '../../internal/anyOrientation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -699,10 +699,12 @@ class ProbeTool extends AnnotationTool {
             : 'raw';
         } else {
           value = voxelManager?.getAtIJKPoint(voxelIJK);
-          modalityUnit = getPixelValueUnits(
+          modalityUnit = getMeasuredUnit(
             modality,
             annotation.metadata.referencedImageId,
-            pixelUnitsOptions
+            pixelUnitsOptions,
+            targetId,
+            new Set([voxelIJK[2]])
           );
         }
 

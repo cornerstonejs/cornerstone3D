@@ -22,8 +22,9 @@ export type SourceSlice = {
   row: Types.Point3;
   column: Types.Point3;
   normal: Types.Point3;
-  /** The size of a pixel in mm along `row` and along `column`. */
-  pixelSpacing: Types.Point2;
+  /** The size of a pixel in mm along `row` and along `column`, when the file
+   * states it. */
+  pixelSpacing?: Types.Point2;
 };
 
 /** Parallel slices, sorted along `normal`, with one image for each position. */
@@ -36,9 +37,25 @@ function readPlane(imageId: string): Plane | undefined {
   return imageId ? metaData.get('imagePlaneModule', imageId) : undefined;
 }
 
+/**
+ * Whether the file of an image states where the image lies. The loaders fill in
+ * a position of 0, 0, 0 for a file without one, but `usingDefaultValues` can
+ * also be about the pixel spacing alone. Then the instance tells. The frames of
+ * a multiframe file get a position too when the file has none, so for them it
+ * does not.
+ */
+function hasStatedPlace(imageId: string, plane: Plane): boolean {
+  if (!plane.usingDefaultValues) return true;
+  const instance = metaData.get('instance', imageId);
+  return (
+    !(Number(instance?.NumberOfFrames) > 1) &&
+    instance?.ImagePositionPatient?.length === 3 &&
+    instance?.ImageOrientationPatient?.length === 6
+  );
+}
+
 function readSlice(imageId: string, plane: Plane): SourceSlice | undefined {
-  // The loaders fill in a position of 0, 0, 0 for a file without one.
-  if (plane.usingDefaultValues) return;
+  if (!hasStatedPlace(imageId, plane)) return;
   const origin = plane.imagePositionPatient;
   const orientation = plane.imageOrientationPatient ?? [
     ...(plane.rowCosines ?? []),
@@ -59,11 +76,17 @@ function readSlice(imageId: string, plane: Plane): SourceSlice | undefined {
   ) as Types.Point3;
   if (![...origin, ...normal].every(Number.isFinite) || !vec3.length(normal))
     return;
-  const pixelSpacing: Types.Point2 = [
-    plane.columnPixelSpacing,
-    plane.rowPixelSpacing,
-  ];
-  return { imageId, origin, row, column, normal, pixelSpacing };
+  const isSpacingStated = plane.hasPixelSpacing ?? !plane.usingDefaultValues;
+  return {
+    imageId,
+    origin,
+    row,
+    column,
+    normal,
+    ...(isSpacingStated && {
+      pixelSpacing: [plane.columnPixelSpacing, plane.rowPixelSpacing],
+    }),
+  };
 }
 
 /** What the file of one image states, in mm. */
@@ -254,11 +277,9 @@ function measureSlices(imageIds: string[], seriesImageIds: string[]) {
    */
   function pixelSizeOf(imageId: string): [number, number] | undefined {
     const { stack, slice } = found.get(imageId) ?? {};
-    const isStated =
-      readPlane(imageId)?.hasPixelSpacing !== false &&
-      slice?.pixelSpacing.every((size) => size > 0);
-    return stack?.slices.length > 1 && isStated
-      ? slice.pixelSpacing
+    const { pixelSpacing } = slice ?? {};
+    return stack?.slices.length > 1 && pixelSpacing?.every((size) => size > 0)
+      ? pixelSpacing
       : utilities.getCalibratedPixelSize(imageId);
   }
 

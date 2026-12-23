@@ -10,14 +10,18 @@ type VoxelManager = {
 export const loadImage = async (imageId: string): Promise<Types.IImage> =>
   cache.getImage(imageId) ?? imageLoader.loadAndCacheImage(imageId);
 
-/** The image of each slice of a volume. A phase of a 4D series can miss some. */
+/**
+ * The image of each slice of a volume. A phase of a 4D series can miss some.
+ * @param group - the phase, by default the one that the volume shows
+ */
 export function getSliceImageIds(
-  volume: Types.IImageVolume | undefined
+  volume: Types.IImageVolume | undefined,
+  group = (volume as Types.IDynamicImageVolume)?.dimensionGroupNumber
 ): (string | undefined)[] {
-  const { getDimensionGroupSliceImageIds, dimensionGroupNumber } = (volume ??
-    {}) as Partial<Types.IDynamicImageVolume>;
   return (
-    getDimensionGroupSliceImageIds?.call(volume, dimensionGroupNumber) ??
+    (volume as Types.IDynamicImageVolume)?.getDimensionGroupSliceImageIds?.(
+      group
+    ) ??
     volume?.imageIds ??
     []
   );

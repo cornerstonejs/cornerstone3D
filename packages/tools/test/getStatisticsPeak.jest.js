@@ -263,4 +263,22 @@ describe('the SUV peak of a labelmap without a volume', () => {
     expect(stats.peakValue).toBeUndefined();
     expect(stats.lesionGlycolysis).toBeUndefined();
   });
+
+  // The loader fills in 1 x 1, and a sphere of 1 cm³ needs a size in mm.
+  it.each([
+    ['an even series', [0, 2, 4, 6]],
+    ['a series with a missing slice', [0, 2, 6]],
+  ])('measures no peak on %s without a pixel size', async (_name, places) => {
+    const ids = await createSeries('pet', places, {
+      ...options,
+      spacing: [1, 1],
+      plane: { hasPixelSpacing: false },
+    });
+    createMask('seg', ids, square);
+    const stats = await measure('seg');
+    expect(stats.max).toMatchObject({ unit: 'SUV' });
+    expect(stats.volume.unit).toBe('voxels');
+    expect(stats.peakValue).toBeUndefined();
+    expect(stats.peakPoint).toBeUndefined();
+  });
 });

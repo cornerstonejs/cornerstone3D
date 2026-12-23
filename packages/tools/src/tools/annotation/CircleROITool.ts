@@ -56,7 +56,7 @@ import type { CircleROIAnnotation } from '../../types/ToolSpecificAnnotationType
 
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
+import { getMeasuredUnit, trackSlices } from '../../internal/measuredUnit';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
 import {
   getCanvasCircleCorners,
@@ -1039,10 +1039,8 @@ class CircleROITool extends AnnotationTool {
           ),
         };
 
-        const modalityUnit = getPixelValueUnits(
-          metadata.Modality,
-          annotation.metadata.referencedImageId,
-          pixelUnitsOptions
+        const { slices, onSample } = trackSlices(
+          this.configuration.statsCalculator.statsCallback
         );
 
         // A circle drawn on the viewport is a circle in the annotation
@@ -1076,10 +1074,17 @@ class CircleROITool extends AnnotationTool {
           },
           // A centre and one point on the circle are the whole definition.
           minimumPoints: 2,
-          onSample: this.configuration.statsCalculator.statsCallback,
+          onSample,
           storePointData: this.configuration.storePointData,
         });
         const stats = this.configuration.statsCalculator.getStatistics();
+        const modalityUnit = getMeasuredUnit(
+          metadata.Modality,
+          annotation.metadata.referencedImageId,
+          pixelUnitsOptions,
+          targetId,
+          slices
+        );
 
         cachedStats[targetId] = {
           ...cachedStats[targetId],

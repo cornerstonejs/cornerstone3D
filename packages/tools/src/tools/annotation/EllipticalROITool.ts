@@ -60,7 +60,7 @@ import type { EllipticalROIAnnotation } from '../../types/ToolSpecificAnnotation
 
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
+import { getMeasuredUnit, trackSlices } from '../../internal/measuredUnit';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
 import { BasicStatsCalculator } from '../../utilities/math/basic';
 import { vec2, vec3 } from 'gl-matrix';
@@ -1022,10 +1022,8 @@ class EllipticalROITool extends AnnotationTool {
           ),
         };
 
-        const modalityUnit = getPixelValueUnits(
-          metadata.Modality,
-          annotation.metadata.referencedImageId,
-          pixelUnitsOptions
+        const { slices, onSample } = trackSlices(
+          this.configuration.statsCalculator.statsCallback
         );
 
         // An ellipse drawn on the viewport is an ellipse in the annotation
@@ -1074,10 +1072,17 @@ class EllipticalROITool extends AnnotationTool {
             });
           },
           minimumPoints: 4,
-          onSample: this.configuration.statsCalculator.statsCallback,
+          onSample,
           storePointData: this.configuration.storePointData,
         });
         const stats = this.configuration.statsCalculator.getStatistics();
+        const modalityUnit = getMeasuredUnit(
+          metadata.Modality,
+          annotation.metadata.referencedImageId,
+          pixelUnitsOptions,
+          targetId,
+          slices
+        );
 
         cachedStats[targetId] = {
           Modality: metadata.Modality,

@@ -6,13 +6,16 @@ import {
   imageLoader,
   metaData,
   volumeLoader,
-  utilities as coreUtilities,
   type PlanarViewport,
   type Types,
 } from '@cornerstonejs/core';
 import {
   annotation,
+  CircleROITool,
+  EllipticalROITool,
   Enums,
+  PlanarFreehandROITool,
+  ProbeTool,
   RectangleROITool,
   segmentation,
   utilities,
@@ -42,8 +45,6 @@ afterEach(() => {
   displaySetRegistry.remove('source');
   cleanups.forEach((cleanup) => cleanup());
   cleanups = [];
-  // The next local files get the same image ids.
-  coreUtilities.calibratedPixelSpacingMetadataProvider.clear();
 });
 
 function provide(ids: string[], type: string, module: unknown) {
@@ -54,31 +55,43 @@ function provide(ids: string[], type: string, module: unknown) {
   cleanups.push(() => metaData.removeProvider(provider));
 }
 
+const TOOLS = [
+  RectangleROITool,
+  CircleROITool,
+  EllipticalROITool,
+  PlanarFreehandROITool,
+  ProbeTool,
+];
+
 async function startPane() {
   ctx = await setupTools({
-    tools: [RectangleROITool],
+    tools: TOOLS,
     viewport: { skipDisplaySets: true, width: 256, height: 256 },
   });
-  ctx.toolGroup.setToolEnabled(RectangleROITool.toolName);
+  TOOLS.forEach(({ toolName }) => ctx.toolGroup.setToolEnabled(toolName));
 
   return ctx.viewport as PlanarViewport;
 }
 
 /** Shows the source as a stack, or with an orientation as a volume. */
-async function show(orientation?: Core.OrientationAxis) {
+async function show(orientation?: Core.OrientationAxis, options = {}) {
   const pane = ctx.viewport as PlanarViewport;
 
   await pane.setDisplaySets({
     displaySetId: 'source',
-    ...(orientation && { options: { orientation } }),
+    options: { ...options, ...(orientation && { orientation }) },
   });
   await renderAndWait(ctx.element, pane);
 
   return pane;
 }
 
-/** Opens a PET of real files, all of them loaded. */
-async function openPet({ withFactor = true } = {}) {
+/**
+ * Opens a PET of real files, all of them loaded.
+ *
+ * @param withFactor - whether the files, or the first of them, have a factor
+ */
+async function openPet({ withFactor = true as boolean | number } = {}) {
   await startPane();
   cleanups.push(initPart10());
 
@@ -98,7 +111,12 @@ async function openPet({ withFactor = true } = {}) {
     )
   );
 
-  if (withFactor) provide(imageIds, 'scalingModule', { suvbw: FACTOR });
+  if (withFactor)
+    provide(
+      withFactor === true ? imageIds : imageIds.slice(0, withFactor),
+      'scalingModule',
+      { suvbw: FACTOR }
+    );
   displaySetRegistry.add('source', { imageIds });
   await show();
   await Promise.all(imageIds.map((id) => imageLoader.loadAndCacheImage(id)));
@@ -237,6 +255,172 @@ describe('a PET of real files', () => {
     expect(await measureRoi(await show())).toBe(`${PET_SUV} SUV`);
     addSegment(maskOf(imageIds));
     expectSegment(await measureSegment(), PET_SUV, 'SUV');
+  });
+});
+
+describe('a PET with a factor for the first three of its six files', () => {
+  const inSuv = `${PET_SUV} SUV`;
+  const inBqml = `${PET_BQML} raw`;
+
+  /** Measures `points` with a tool, on the plane that the pane shows. */
+  async function measureWith(
+    { toolName }: { toolName: string },
+    pane: PlanarViewport,
+    points: Types.Point3[]
+  ) {
+    const { viewPlaneNormal, viewUp } = pane.getResolvedView().toICamera();
+    const isContour = toolName === PlanarFreehandROITool.toolName;
+    const record = {
+      metadata: {
+        ...pane.getViewReference(),
+        toolName,
+        viewPlaneNormal,
+        viewUp,
+      },
+      data: {
+        cachedStats: {},
+        handles: {
+          points: isContour ? [] : points,
+          activeHandleIndex: null,
+          textBox: { hasMoved: false },
+        },
+        ...(isContour && { contour: { closed: true, polyline: points } }),
+      },
+      highlighted: false,
+      invalidated: true,
+      isLocked: false,
+      isVisible: true,
+    } as unknown as Parameters<typeof annotation.state.addAnnotation>[0];
+    const uid = annotation.state.addAnnotation(record, pane.element);
+    const result = () =>
+      Object.values(
+        annotation.state.getAnnotation(uid)?.data.cachedStats ?? {}
+      )[0] as { mean?: number; value?: number; modalityUnit?: string };
+    const valueOf = () => result()?.mean ?? result()?.value;
+
+    pane.render();
+    await expect.poll(valueOf).toBeDefined();
+
+    const text = `${valueOf()} ${result().modalityUnit}`;
+
+    annotation.state.removeAnnotation(uid);
+
+    return text;
+  }
+
+  /** The handles of each tool around the middle of an axial slice. */
+  const handlesAt = (z: number): [(typeof TOOLS)[number], Types.Point3[]][] => {
+    const at = (x: number, y: number): Types.Point3 => [30 + x, 30 + y, z];
+
+    return [
+      [RectangleROITool, [at(-8, -8), at(8, -8), at(-8, 8), at(8, 8)]],
+      [CircleROITool, [at(0, 0), at(8, 0)]],
+      // The bottom, the top, the left and the right end of the axes.
+      [EllipticalROITool, [at(0, 6), at(0, -6), at(-9, 0), at(9, 0)]],
+      [PlanarFreehandROITool, [at(-8, -8), at(8, -8), at(8, 8), at(-8, 8)]],
+      [ProbeTool, [at(0, 0)]],
+    ];
+  };
+
+  async function lookAt(pane: PlanarViewport, slice: number) {
+    pane.setViewReference({
+      ...pane.getViewReference(),
+      cameraFocalPoint: [30, 30, 3 * slice],
+    });
+    await renderAndWait(ctx.element, pane);
+  }
+
+  test.each([
+    ['cached images, GPU', false, {}],
+    ['images that load with it, GPU', true, {}],
+    ['cached images, CPU', false, { renderBackend: 'cpu' }],
+  ])(
+    'has the unit of the slices that a tool reads, on a volume of %s',
+    async (_name, isCold, options) => {
+      const imageIds = await openPet({ withFactor: 3 });
+
+      if (isCold)
+        imageIds
+          .slice(1)
+          .forEach((id) => cache.removeImageLoadObject(id, { force: true }));
+
+      const pane = await show(Core.OrientationAxis.AXIAL, options);
+
+      await expect
+        .poll(() => imageIds.every((id) => cache.getImage(id)))
+        .toBe(true);
+      // Not all of it is in SUV, so the volume does not say that it is.
+      expect(pane.getImageData().scaling).toBeUndefined();
+
+      for (const [slice, expected] of [
+        [1, inSuv],
+        [4, inBqml],
+      ] as const) {
+        await lookAt(pane, slice);
+        for (const [tool, points] of handlesAt(3 * slice))
+          expect(
+            await measureWith(tool, pane, points),
+            `${tool.toolName} on slice ${slice}`
+          ).toBe(expected);
+      }
+    }
+  );
+
+  test('has no unit across both kinds of slices', async () => {
+    await openPet({ withFactor: 3 });
+
+    const pane = await show(Core.OrientationAxis.SAGITTAL);
+    const [x] = pane.getViewReference().cameraFocalPoint;
+    const rectangle = (from: number, to: number) =>
+      [
+        [x, 20, from],
+        [x, 40, from],
+        [x, 20, to],
+        [x, 40, to],
+      ] as Types.Point3[];
+    const measureSlices = (from: number, to: number) =>
+      measureWith(RectangleROITool, pane, rectangle(3 * from, 3 * to));
+
+    expect(await measureSlices(0, 2)).toBe(inSuv);
+    expect(await measureSlices(3, 5)).toBe(inBqml);
+    expect(await measureSlices(0, 5)).toBe(
+      `${(PET_SUV + PET_BQML) / 2} unknown`
+    );
+  });
+
+  test('keeps the unit of each image on a stack', async () => {
+    await openPet({ withFactor: 3 });
+
+    const pane = await show();
+
+    for (const [slice, unit, scaling] of [
+      [0, inSuv, { PT: {} }],
+      [5, `${PET_BQML} BQML`, {}],
+    ] as const) {
+      await pane.setImageIdIndex(slice);
+      await renderAndWait(ctx.element, pane);
+      expect(pane.getImageData().scaling).toEqual(scaling);
+      for (const [tool, points] of handlesAt(3 * slice))
+        expect(await measureWith(tool, pane, points)).toBe(unit);
+    }
+  });
+
+  test('is in SUV once the other files have a factor too', async () => {
+    const imageIds = await openPet({ withFactor: 3 });
+
+    provide(imageIds.slice(3), 'scalingModule', { suvbw: FACTOR });
+    imageIds
+      .slice(3)
+      .forEach((id) => cache.removeImageLoadObject(id, { force: true }));
+
+    const pane = await show(Core.OrientationAxis.AXIAL);
+
+    await expect
+      .poll(() => imageIds.every((id) => cache.getImage(id)))
+      .toBe(true);
+    expect(pane.getImageData().scaling).toEqual({ PT: { suvbw: FACTOR } });
+    await lookAt(pane, 4);
+    expect(await measureRoi(pane)).toBe(inSuv);
   });
 });
 

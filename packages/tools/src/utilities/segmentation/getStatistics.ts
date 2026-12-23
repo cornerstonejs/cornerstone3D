@@ -203,7 +203,7 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
     return;
   }
 
-  const { spacing, hasSize, voxelVolume } = getMeasuredSpacing(
+  const { spacing, hasPixelSize, hasSize, voxelVolume } = getMeasuredSpacing(
     segData,
     strategyData,
     viewport
@@ -277,6 +277,8 @@ async function calculateVolumeStatistics({ segData, unit, mode, viewport }) {
 
   const radiusIJK = getSphereRadiusIJK(spacing);
   const getSphereMean: GetSphereMean = async (testMax) => {
+    // Without a pixel size nobody knows which voxels lie in the sphere.
+    if (!hasPixelSize) return;
     const [, , k] = testMax.pointIJK;
     const around = Array.from(
       { length: 2 * radiusIJK[2] + 1 },
@@ -528,7 +530,7 @@ function getStackSphereMean(
     const { depthOf, sliceOf, slicesNear } = await located;
     const imageId = imageIds[sliceIndex];
     const center = sliceOf(imageId);
-    if (!center) return;
+    if (!center?.pixelSpacing) return;
 
     // The depth of a single slice does not matter: it has no neighbours.
     const spacing = [...center.pixelSpacing, depthOf(imageId) ?? 1];
@@ -537,6 +539,7 @@ function getStackSphereMean(
     let count = 0;
     for (const slice of slicesNear(imageId, radius[2] * SPHERE_EDGE)) {
       const { origin, row, column, normal, pixelSpacing } = slice;
+      if (!pixelSpacing) return;
       const image = await loadImage(slice.imageId);
       const pixels = image.getPixelData();
       const offset = vec3.sub(vec3.create(), pointLPS, origin);

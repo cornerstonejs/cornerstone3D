@@ -36,8 +36,10 @@ export type NamedStatistics = {
    * for a PET in SUV, as `peakValue`.
    */
   lesionGlycolysis?: Statistics & { name: 'lesionGlycolysis' };
-  maxLPS?: Statistics & { name: 'maxLPS' };
-  minLPS?: Statistics & { name: 'minLPS' };
+  /** Where the maximum and the minimum lie in the patient. Missing without
+   * voxels, as for an empty segment. */
+  maxLPS?: Statistics & { name: 'maxLPS'; value: Types.Point3 };
+  minLPS?: Statistics & { name: 'minLPS'; value: Types.Point3 };
   center?: Statistics & { name: 'center' };
   /**
    * A set of stats callback arguments containing maximum values.

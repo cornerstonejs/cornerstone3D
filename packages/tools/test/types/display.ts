@@ -480,6 +480,9 @@ if (kidney) {
     const place: Core.Point3 | undefined = stats.peakPoint?.value;
     const units = [stats.peakValue?.unit, stats.lesionGlycolysis?.unit];
     console.info(peak, place, units, stats.frameNumber);
+    const hottest: Core.Point3 | undefined = stats.maxLPS?.value;
+    // @ts-expect-error An empty segment has no hottest voxel.
+    console.info(hottest, stats.maxLPS.value);
     // @ts-expect-error A segment that is not in SUV has no peak.
     console.info(stats.peakValue.value);
     // @ts-expect-error Nor a place for it.
