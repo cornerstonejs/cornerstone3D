@@ -12,6 +12,16 @@ const migrationDir = resolve('packages/docs/docs/migration-guides/6x');
 // The human pages show calls without imports or setup, so each page's
 // imports are here too.
 const humanInputs = {
+  'for-humans/index.md': `
+    import type { Types as Core } from '@cornerstonejs/core';
+    import { segmentation, type LiveSegment } from '@cornerstonejs/tools';
+    declare const viewport: Pane, tumor: LiveSegment;
+    declare function runModel(
+      mask: Uint8Array,
+      dimensions: Core.Point3,
+      signal: AbortSignal
+    ): Promise<Uint8Array>;
+  `,
   'for-humans/1-display-sets.md': `
     import { displaySetRegistry } from '@cornerstonejs/core';
     import {
@@ -35,12 +45,24 @@ const humanInputs = {
     import { Enums, setTextureMode } from '@cornerstonejs/core';
     declare const viewport: Pane;
     declare const displaySetId: string, petDisplaySetId: string;
+    declare function showCounter(imageId?: string, index?: number): void;
   `,
   'for-humans/3-dimension-groups.md': `
+    import {
+      displaySetRegistry,
+      Enums,
+      utilities,
+      type Types,
+    } from '@cornerstonejs/core';
+    import { utilities as toolUtilities } from '@cornerstonejs/tools';
     declare const left: Pane, right: Pane;
+    declare const imageIds: string[], volume: Types.IDynamicImageVolume;
   `,
   'for-humans/4-view-state.md': `
+    import type { Types, VolumeViewport3D } from '@cornerstonejs/core';
     declare const viewport: Pane, left: Pane, right: Pane;
+    declare const threeDViewport: VolumeViewport3D;
+    declare const reference: Types.ViewReference;
   `,
   'for-humans/5-scope.md': `
     import {
@@ -93,7 +115,8 @@ const humanInputs = {
     declare const kidney: LiveSegment;
     declare const view: Types.ViewportDisplay;
     declare const viewport: Pane;
-    declare const FrameOfReferenceUID: string;
+    declare const FrameOfReferenceUID: string, lengthUID: string;
+    declare const panel: HTMLElement;
   `,
   'for-humans/8-smooth-edges.md': `
     import {
@@ -104,6 +127,96 @@ const humanInputs = {
     declare const viewport: Pane;
     declare const view: Types.ViewportDisplay;
     declare const mask: LiveSegmentation;
+  `,
+  'for-humans/10-edit-segments.md': `
+    import { eventTarget, type Types as Core } from '@cornerstonejs/core';
+    import {
+      Enums,
+      init,
+      segmentation,
+      type LiveSegment,
+      type Types,
+    } from '@cornerstonejs/tools';
+    declare const viewport: Pane;
+    declare const ct: Core.IImageVolume;
+    declare const liver: LiveSegment, spleen: LiveSegment;
+    declare const tumor: LiveSegment, data: Uint8Array;
+    declare const liverMask: Uint8Array, spleenMask: Uint8Array;
+    declare const oneSlice: Uint8Array, imageId: string;
+    declare const x: number, y: number, slice: number;
+    declare function runModel(
+      mask: Uint8Array,
+      dimensions: Core.Point3,
+      signal: AbortSignal
+    ): Promise<Uint8Array>;
+    declare function showMessage(text: string): void;
+  `,
+  'for-humans/11-undo-and-previews.md': `
+    import {
+      Enums as CoreEnums,
+      eventTarget,
+      utilities,
+      type Types as Core,
+    } from '@cornerstonejs/core';
+    import {
+      annotation,
+      segmentation,
+      type LiveSegment,
+      type Types,
+    } from '@cornerstonejs/tools';
+    declare const viewport: Pane;
+    declare const liver: LiveSegment, tumor: LiveSegment;
+    declare const record: Types.Annotation, annotationUID: string;
+    declare const representation: Parameters<
+      typeof segmentation.addSegmentations
+    >[0][number]['representation'];
+    declare const undoButton: HTMLButtonElement, redoButton: HTMLButtonElement;
+    declare const acceptButton: HTMLButtonElement;
+    declare const rejectButton: HTMLButtonElement;
+    declare const report: { status: string };
+    declare function refreshReport(): void;
+    declare function runModel(
+      mask: Uint8Array,
+      dimensions: Core.Point3,
+      signal: AbortSignal
+    ): Promise<Uint8Array>;
+  `,
+  'for-humans/12-loading-and-memory.md': `
+    import {
+      cache,
+      displaySetRegistry,
+      utilities,
+      type Types,
+    } from '@cornerstonejs/core';
+    import { createNiftiImageIdsAndCacheMetadata } from '@cornerstonejs/nifti-volume-loader';
+    declare const viewport: Pane, volume: Types.IImageVolume;
+    declare const derivedImageIds: string[], imageIdsOfMyReport: string[];
+    declare const voxels: Float32Array, url: string;
+    declare function computeHistogram(volume: Types.IImageVolume): void;
+    declare function useVoxel(values: Float32Array): void;
+    declare function showError(error: unknown): void;
+    declare function showMessage(text: string): void;
+  `,
+  'for-humans/13-contours-and-geometry.md': `
+    import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
+    import { segmentation } from '@cornerstonejs/tools';
+    declare const viewport: Pane, dicomSeg: ArrayBuffer;
+    declare function keepMask(
+      mask: NonNullable<Awaited<ReturnType<typeof polySeg.computeLabelmapData>>>
+    ): void;
+    declare function loadSegmentation(file: ArrayBuffer): Promise<void>;
+    declare function showMessage(text: string): void;
+  `,
+  'for-humans/14-video-slides-and-cine.md': `
+    import {
+      Enums as CoreEnums,
+      type Types,
+      type VideoViewport,
+    } from '@cornerstonejs/core';
+    import { utilities } from '@cornerstonejs/tools';
+    declare const video: VideoViewport, element: HTMLDivElement;
+    declare const sliceCounter: HTMLElement;
+    declare function measureRoi(): void;
   `,
   'for-humans/9-polyseg.md': `
     import type { Types } from '@cornerstonejs/core';

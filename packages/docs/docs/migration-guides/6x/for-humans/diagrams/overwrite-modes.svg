@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 392" width="624" height="392" role="img" aria-labelledby="overwrite-title overwrite-desc">
+  <title id="overwrite-title">A tumor drawn inside the liver, with two overwrite modes</title>
+  <desc id="overwrite-desc">Two rows with three pictures each. Start: a whole liver. With overwriteMode all, adding a tumor takes its voxels from the liver, and removing the tumor later leaves a hole in the liver. With overwriteMode none, the tumor and the liver share the voxels, and removing the tumor later leaves the whole liver.</desc>
+  <rect width="624" height="392" rx="18" fill="#101e33"/>
+  <defs>
+    <path id="overwrite-liver" d="M18 70Q14 26 62 20Q120 12 146 40Q158 62 128 78Q98 84 78 100Q34 116 18 70Z"/>
+    <circle id="overwrite-tumor" cx="70" cy="58" r="19"/>
+    <mask id="overwrite-hole">
+      <rect width="164" height="124" fill="#fff"/>
+      <use href="#overwrite-tumor" fill="#000"/>
+    </mask>
+  </defs>
+  <g font-family="system-ui, sans-serif" fill="#ecf5ff" text-anchor="middle" font-size="16" font-weight="600">
+    <text x="194" y="36">Before</text>
+    <text x="370" y="36">Add the tumor</text>
+    <text x="536" y="36">Remove it again</text>
+    <g text-anchor="start">
+      <text x="24" y="112" font-size="20" fill="#ffe49a">'all'</text>
+      <text x="24" y="134" font-size="13" font-weight="500" fill="#c9d8ea">Tumor takes</text>
+      <text x="24" y="151" font-size="13" font-weight="500" fill="#c9d8ea">the voxels.</text>
+      <text x="24" y="276" font-size="20" fill="#ffe49a">'none'</text>
+      <text x="24" y="298" font-size="13" font-weight="500" fill="#c9d8ea">Both keep</text>
+      <text x="24" y="315" font-size="13" font-weight="500" fill="#c9d8ea">the voxels.</text>
+    </g>
+  </g>
+  <g fill="#06101d" stroke="#3c5772" stroke-width="2">
+    <rect x="128" y="52" width="148" height="140" rx="12"/>
+    <rect x="292" y="52" width="148" height="140" rx="12"/>
+    <rect x="456" y="52" width="148" height="140" rx="12"/>
+    <rect x="128" y="216" width="148" height="140" rx="12"/>
+    <rect x="292" y="216" width="148" height="140" rx="12"/>
+    <rect x="456" y="216" width="148" height="140" rx="12"/>
+  </g>
+  <g transform="translate(130 70) scale(.86)" fill="#26d08a" fill-opacity=".5" stroke="#7af2b3" stroke-width="3">
+    <use href="#overwrite-liver"/>
+    <use href="#overwrite-liver" y="190.7"/>
+  </g>
+  <g transform="translate(294 70) scale(.86)" stroke-width="3">
+    <g fill="#26d08a" fill-opacity=".5" stroke="#7af2b3">
+      <use href="#overwrite-liver" mask="url(#overwrite-hole)"/>
+      <use href="#overwrite-liver" y="190.7"/>
+    </g>
+    <use href="#overwrite-tumor" fill="#f2a93b" fill-opacity=".8" stroke="#ffe49a"/>
+    <use href="#overwrite-tumor" y="190.7" fill="#f2a93b" fill-opacity=".45" stroke="#ffe49a"/>
+  </g>
+  <g transform="translate(458 70) scale(.86)" stroke-width="3">
+    <g fill="#26d08a" fill-opacity=".5" stroke="#7af2b3">
+      <use href="#overwrite-liver" mask="url(#overwrite-hole)"/>
+      <use href="#overwrite-liver" y="190.7"/>
+    </g>
+    <use href="#overwrite-tumor" fill="none" stroke="#ff8f8f" stroke-dasharray="6 5"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" font-size="13" font-weight="500">
+    <text x="530" y="208" fill="#ff8f8f">The liver has a hole</text>
+    <text x="530" y="374" fill="#98f7cd">The liver is whole</text>
+  </g>
+</svg>

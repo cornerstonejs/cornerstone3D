@@ -33,8 +33,12 @@ Below, `length` is that `Length` annotation, `organs` is the labelmap
 segmentation, `contours` is the contour segmentation, and `kidney` is segment 1
 of `organs` (`undefined` if missing). Each object also exposes read-only fields
 (`length.toolName`, `length.label`, `kidney.segmentUID`,
-`organs.activeSegmentIndex`) while stored edits still go through the state
-functions with undo support.
+`organs.activeSegmentIndex`).
+
+Changes to the data itself go through commands: `segmentation.updateSegment`
+for a label, [`segmentation.modifySegment`](./10-edit-segments.md) for voxels and
+`annotation.state.updateAnnotationData` for a drawing. They check locks and work
+with [undo](./11-undo-and-previews.md).
 
 ## Same calls for annotations, labelmaps, contours, and segments
 
@@ -207,6 +211,7 @@ utilities.HistoryMemo.DefaultHistoryMemo.undo();
 ```
 
 Call `getPreview` again after `undo()` because the previous handle closes.
+[Undo and previews](./11-undo-and-previews.md) explains which actions take a step.
 
 Finally, tools no longer bind keyboard shortcuts on their own; opt in once if
 you want Cornerstone's defaults:

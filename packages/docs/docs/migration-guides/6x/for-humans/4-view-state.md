@@ -39,6 +39,14 @@ viewport.setViewState({ flipHorizontal: true });
 viewport.resetViewState();
 ```
 
+**A reset keeps the slice.** The 5.x `resetCamera()` of a volume viewport also went
+back to the middle slice. If your Reset button should do that, say so:
+
+```ts
+viewport.resetViewState();
+await viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2));
+```
+
 Use `getViewState()` to save and restore the exact state of a viewport. Code
 that still needs raw vectors can read `viewport.getResolvedView()?.toICamera()`,
 and jumping to a 3D world point still uses `setViewReference`.
@@ -75,6 +83,26 @@ Framing applies across viewports of the same series (to override pan, pass `pan`
 alone rather than spreading a copied framing). Between different series such as
 CT and PET, use the camera position synchronizer so physical scale and center
 match.
+
+## Jump to a finding
+
+`setViewReference` shows the place of a finding. A finding from a DICOM SR often
+says only where its points are and not which way is up. The viewport then takes
+the axial, sagittal or coronal view that is closest, so the picture is never
+turned by the angle of a drawn line.
+
+```ts
+if (viewport.isReferenceViewable(reference, { withNavigation: true })) {
+  viewport.setViewReference(reference);
+}
+```
+
+A **3D viewport** still has a camera. Give it only a direction, and it turns about
+the point that it looks at, at the same distance:
+
+```ts
+threeDViewport.setViewState({ viewPlaneNormal: [0, -1, 0] });
+```
 
 **Rule of thumb:** use **view state** for plane, slice, dimension group, and
 saving/restoring a viewport; use **framing** to transfer zoom, pan, rotation,

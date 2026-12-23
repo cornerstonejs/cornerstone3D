@@ -15,6 +15,10 @@ a viewport requests a representation a segmentation does not yet have.
 mask.display.forViewport(threeDViewport).setRepresentation('Surface');
 ```
 
+A conversion works group by group in a 4D series, and an open contour gives no
+voxels. [Contours, masks and geometry](./13-contours-and-geometry.md) lists what
+differs from 5.x.
+
 ## Moved into Cornerstone
 
 In 5.x, conversions ran inside the external package `@icr/polyseg-wasm` 0.4.0,

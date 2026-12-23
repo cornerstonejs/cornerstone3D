@@ -42,6 +42,8 @@ than parsing it.
 
 - **Pure read:** never triggers recalculation; returns frozen copies (or `[]`
   when unmeasured or while handles have moved and wait for re-measurement).
+- **Always the sharp image:** when an image loads in stages, a value that was
+  measured on a blurry stage is measured again on the final one.
 - **Viewport-aware:** in fusion or 4D layouts, passing `{ viewport }` returns
   the targets measured in that viewport's layers and dimension group.
 - **Independent of visibility:** hiding an annotation does not clear its values.
@@ -64,6 +66,94 @@ The result contains `mean`, `max`, `min`, `stdDev`, and `count`—plus `volume` 
 no data or the segment was removed before the worker finished). To compute
 multiple segments in one batch, `utilities.segmentation.getStatistics` still
 exists and now accepts an optional `viewport`.
+
+The answer is also `undefined` for a dimension group that the mask does not
+cover. During a cine over all groups that is normal, so check it:
+
+```ts
+const stats = await kidney.computeStatistics({ viewport });
+if (stats?.volume) {
+  panel.textContent = `${stats.volume.value} ${stats.volume.unit}`;
+} else {
+  panel.textContent = 'No mask in this phase';
+}
+```
+
+If an image under the segment is not loaded yet, the calculation loads it.
+The promise rejects when that fails. It never counts a missing image as 0.
+
+## Units you can trust
+
+**Print the unit that comes with the value.** Do not write mm³ or SUV yourself.
+
+| The file says                                                | Lengths and areas                   | Volume of a segment |
+| ------------------------------------------------------------ | ----------------------------------- | ------------------- |
+| A pixel spacing and a slice depth                            | `mm`, `mm²`                         | `mm³`               |
+| No pixel spacing, for example many X-rays, photos and videos | `px`, `px²`                         | `voxels`            |
+| No depth, for example a single ultrasound image              | `mm`, `mm²` if the spacing is known | `voxels`            |
+
+`utilities.getCalibratedPixelSize(imageId)` of core gives the pixel size in mm,
+or `undefined` when nobody knows it.
+
+If you have your own [metadata provider](../../../how-to-guides/custom-metadata-provider.md#tell-whether-the-pixel-size-is-known),
+let its `imagePlaneModule` say `hasPixelSpacing`. A spacing of 1 can mean
+"1 mm" or "unknown", and only you can tell them apart.
+
+**SUV needs a valid factor.** A PET without one keeps the unit of its file, such as
+Bq/mL.
+
+- If only some slices under a segment have a factor, the unit of the mean is
+  `unknown`, and there is no peak and no glycolysis.
+- The SUV peak is the mean value in a sphere of 1 cm³ in the patient, taken
+  from the source slices at their real positions. Places outside the image do
+  not count. Compare your saved peaks for lesions at the edge of the scan.
+- `computeMetabolicStats` gives `tmtv` always and `tlg` only for SUV. Check
+  `tlg` before you show it.
+
+### Calibrated images
+
+When the user calibrates an image, everything measured on that image uses the new
+size: lengths, areas and a segment on that single image. A volume of
+several slices keeps the size of its file, because one calibrated slice says
+nothing about the others.
+
+## The volume of a segment
+
+Each slice counts with its own depth, taken from the positions of the images:
+
+- **A missing slice is not filled in.** The slices beside a gap keep their
+  normal depth, so the volume is that of the slices you have.
+- **A real change of spacing counts.** In a series that goes from 5 mm to 10 mm
+  steps, the later slices are 10 mm deep.
+- **A single image** uses the slice thickness of its file.
+
+:::note Every second slice missing
+If a longer part of a series lacks every second slice, the positions look the
+same as a wider spacing. Unless the file states its slice spacing or a slice
+thickness that shows the difference, the wider gap is used and the volume is
+too large there. Check such a series before you report a volume.
+:::
+
+A mask on a few slices, a mask on every slice, and a mask of a volume now
+give the same volume. Numbers that you saved with 5.x can differ for series
+with gaps, tilted series and coronal or sagittal scans.
+
+## Values from a report
+
+When you load a report, its values stay as they were written. New pixels do
+not replace them, also when another viewport opens the series as an MPR. They
+are measured again when the user moves the finding or calibrates the image.
+A new label does not change them.
+
+To measure again on purpose, mark the finding as outdated:
+
+```ts
+const record = annotation.state.getAnnotation(lengthUID);
+if (record) {
+  record.invalidated = true;
+  viewport.render();
+}
+```
 
 ## Separate exports from viewport panels
 

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 300" width="624" height="300" role="img" aria-labelledby="timeline-title timeline-desc">
+  <title id="timeline-title">Three actions on one timeline</title>
+  <desc id="timeline-desc">Three actions in order: a brush stroke, a prediction that shows as a preview, and Accept. The first Undo opens the preview again, the second removes the prediction, and the third removes the stroke. Redo goes the other way and does not run the model again.</desc>
+  <rect width="624" height="300" rx="18" fill="#101e33"/>
+  <g font-family="system-ui, sans-serif" fill="#ecf5ff" text-anchor="middle" font-size="17" font-weight="600">
+    <text x="112" y="40">1 Brush stroke</text>
+    <text x="312" y="40">2 Prediction</text>
+    <text x="512" y="40">3 Accept</text>
+  </g>
+  <g fill="#06101d" stroke="#3c5772" stroke-width="2">
+    <rect x="28" y="56" width="168" height="104" rx="12"/>
+    <rect x="228" y="56" width="168" height="104" rx="12"/>
+    <rect x="428" y="56" width="168" height="104" rx="12"/>
+  </g>
+  <g stroke-width="3">
+    <path d="M62 128Q74 96 92 104T120 92" fill="none" stroke="#26d08a" stroke-width="16" stroke-linecap="round"/>
+    <path d="M262 128Q274 96 292 104T320 92" fill="none" stroke="#26d08a" stroke-width="16" stroke-linecap="round"/>
+    <ellipse cx="346" cy="112" rx="30" ry="26" fill="#f2a93b" fill-opacity=".25" stroke="#ffe49a" stroke-dasharray="6 5"/>
+    <path d="M462 128Q474 96 492 104T520 92" fill="none" stroke="#26d08a" stroke-width="16" stroke-linecap="round"/>
+    <ellipse cx="546" cy="112" rx="30" ry="26" fill="#f2a93b" fill-opacity=".8" stroke="#ffe49a"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#c9d8ea" text-anchor="middle" font-size="13" font-weight="500">
+    <text x="112" y="180">stored</text>
+    <text x="312" y="180">shown, not stored</text>
+    <text x="512" y="180">stored</text>
+  </g>
+  <defs>
+    <marker id="timeline-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#7fb6ff"/>
+    </marker>
+  </defs>
+  <g fill="none" stroke="#7fb6ff" stroke-width="3" marker-end="url(#timeline-arrow)">
+    <path d="M500 196C480 226 344 226 324 200"/>
+    <path d="M300 196C280 226 144 226 124 200"/>
+    <path d="M100 196C84 218 56 222 34 222"/>
+  </g>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" font-size="14" font-weight="600">
+    <g fill="#a9cdff">
+      <text x="412" y="242">Undo 1</text>
+      <text x="212" y="242">Undo 2</text>
+      <text x="84" y="246">Undo 3</text>
+    </g>
+    <text x="312" y="278" fill="#c9d8ea" font-weight="500">Redo goes the other way, without running the model again.</text>
+  </g>
+</svg>

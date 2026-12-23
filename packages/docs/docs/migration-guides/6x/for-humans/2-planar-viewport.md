@@ -48,6 +48,9 @@ series, axial is a reformat along patient axes).
 viewport.setOrientation(Enums.OrientationAxis.ACQUISITION);
 ```
 
+A turn lands on a slice, so the findings of that slice show at once. The point
+in view can move by up to half a slice for that.
+
 Any regular grid renders in any plane, including a single image (which appears
 as a one-pixel line in an orthogonal plane). Series with uneven spacing, missing
 slices, or duplicate positions stay in acquisition mode because a reformat would
@@ -106,6 +109,50 @@ downsampling.
   `fillAlpha` and dimmed opaque CT layers slightly).
 - **When 3D textures still run:** deep slabs, labelmaps under slabs, reformatted
   color volumes, explicit `setTextureMode('3d')`, and 3D viewports.
+
+## The image on the screen
+
+A stack loads the next image while the user scrolls. Until it arrives, the
+viewport keeps showing the image before. Pan, zoom and window still work on it.
+So for a moment there are two answers to "which image?":
+
+| The image that you see                                                          | The image that was asked for                  |
+| ------------------------------------------------------------------------------- | --------------------------------------------- |
+| `getCurrentImageId()`, `getViewReference()`, `getImageData()`, all measurements | `getCurrentImageIdIndex()`, `getSliceIndex()` |
+
+**Never combine an ID from the left with an index from the right.** In 5.x both
+sides named the image that was asked for, so a tool could store the values of
+the image before under the ID of the next one. Now nobody can draw while an
+image is on its way.
+
+```ts
+// Both belong to the picture on the screen
+const reference = viewport.getViewReference();
+showCounter(viewport.getCurrentImageId(), reference.sliceIndex);
+```
+
+To work with the new image, wait for it:
+
+```ts
+await viewport.setImageIdIndex(40);
+showCounter(viewport.getCurrentImageId(), 40);
+```
+
+If an image fails to load, the viewport stays on the image before, and
+`viewportStatus` is `LOAD_FAILED`.
+
+**While a volume loads,** a viewport draws each slice as it arrives. The picture
+gets sharp about a tenth of a second after the last movement, also before the
+load has ended.
+
+## Windows and colors
+
+- **A window needs two numbers.** `voiRange` with a missing or invalid end is
+  ignored with a warning, and the image keeps its window.
+- **A reset goes back to the look of the file,** for slices, volumes and
+  surfaces. A color image without a window shows its own colors.
+- **A mask has no window.** Style its [segmentation](./6-annotations-and-segmentations.md#same-calls-for-annotations-labelmaps-contours-and-segments).
+  On the display set of a mask, only `visible` and `opacity` count.
 
 ## Rendering fallbacks
 

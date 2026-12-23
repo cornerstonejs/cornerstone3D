@@ -1,0 +1,97 @@
+---
+id: check-after-upgrade
+title: Check after the upgrade
+summary: What to remove from your code, which numbers and pictures can differ from 5.x, and a short test for each area of the viewer.
+---
+
+# Check after the upgrade
+
+Your viewer compiles and shows images. This page lists what a compiler cannot
+tell you: behavior that changed under a name that stayed, and numbers that
+differ because they are right now.
+
+## Numbers that can differ from 5.x
+
+Measure a known study again before you compare it with saved values. A
+difference in this table is expected.
+
+| Value                                                | Why it differs                                                                      |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Lengths and areas in `px` where a reformat said `mm` | The file states no pixel size. See [Units](./7-measurements.md#units-you-can-trust) |
+| Volume of a segment in a series with gaps            | Each slice has its [own depth](./7-measurements.md#the-volume-of-a-segment)         |
+| Volume in `voxels`                                   | The depth or the pixel size is unknown                                              |
+| SUV peak near the edge of the scan                   | Places outside the image no longer count as 0                                       |
+| Start and end threshold ROIs, coronal and sagittal   | They now go through the slices, not through one line of pixels                      |
+| Longest diameter of a segment                        | [Outlines](./13-contours-and-geometry.md#contours-from-a-mask) go around the voxels |
+| Masks made from contours on a tilted series          | [One layer](./13-contours-and-geometry.md#masks-from-contours), not a slab          |
+| Areas with cutouts                                   | A hole is subtracted                                                                |
+| NIfTI values                                         | The [scale](./12-loading-and-memory.md#nifti-files) of the file is applied          |
+
+Values of a report that you load stay as they were written.
+
+## Code to remove
+
+- Your own correction of a slice thickness, a NIfTI scale, or colors of an
+  ultrasound file. The library does these now, and yours would apply twice.
+- Code that turns the rows of a sagittal or coronal slice around after
+  `utilities.getCurrentSliceData`. The first value is the top left of the screen.
+- Windows for videos and slides that were chosen to
+  [look right in 5.x](./14-video-slides-and-cine.md#window-a-video-or-a-slide).
+- `recordHistory` on segment calls, and undo steps that you built with
+  `LabelmapMemo`. See [Undo and previews](./11-undo-and-previews.md).
+- Code that hides the brush for overlapping segments, or stops at 255 segments.
+  Both work.
+- Code that converts a labelmap when a viewport changes its plane.
+
+## Code to add
+
+- **Let go of images that you derive.** Call `cache.releaseImages`, see
+  [What a full cache keeps](./12-loading-and-memory.md#what-a-full-cache-keeps).
+- **Handle an answer that can be missing:** `undefined` statistics, `tlg`
+  without SUV, `false` from an edit that was refused.
+- **Catch promises that can reject:** a SEG that cannot be read, a NIfTI file that is
+  not supported, an `AbortError` when a study closes while it opens.
+- **`hasPixelSpacing`** in your own metadata provider.
+- **Choose the target of a drawing** when several segmentations fit a viewport:
+  `view.configure({ activeSegmentationId })`.
+
+## Events that fire at another moment
+
+| Event                            | Now                                                                 |
+| -------------------------------- | ------------------------------------------------------------------- |
+| `SEGMENTATION_DATA_MODIFIED`     | Once for a stroke, when the button is released                      |
+| `NEW_IMAGE`                      | When the picture changes, with a `cause`                            |
+| `CAMERA_MODIFIED`                | Also when a stack is asked for an image. Read `cause`               |
+| `IMAGE_VOLUME_LOADING_COMPLETED` | At the end of each load, also when images failed. It can fire again |
+
+## Try these ten things
+
+They take a few minutes and cover the places where a viewer usually depends on
+the old behavior.
+
+1. Open a CT. Scroll fast, and zoom while an image is on its way.
+2. Turn a viewport to sagittal and back. Your measurements are still there.
+3. Paint a tumor inside the liver with the
+   [overwrite mode](./10-edit-segments.md#overlap-and-locks) that you want, and
+   erase it again.
+4. Lock the liver and paint over it. Then press Undo.
+5. Run your model with a preview. Paint while it runs, and see that your
+   message appears. Run it again, accept, and undo twice.
+6. Export the segmentation and open the file again.
+7. Open an old report. Its values stay, also beside an MPR.
+8. Open a PET/CT, and read an SUV on the PET and on the fusion.
+9. Open a 4D series in two viewports, and step one of them.
+10. Open three large studies one after the other. Go back to the first. Its
+    masks are still there.
+
+## Saved data from 5.x
+
+Open one file of each kind that your 5.x viewer wrote: a SEG, an RTSTRUCT and
+an SR. Two things to know:
+
+- **Layouts** that name `'stack'`, `'orthographic'` or `'perspective'` viewports
+  have to be changed to
+  [`'planar'` or `'volume3d'`](./2-planar-viewport.md#one-viewport-for-every-plane).
+- **RTSTRUCT files that 5.x made from a mask** keep the voxels that they showed
+  before, also where 5.x left an outline open at the edge of the image. What 5.x
+  already lost when it wrote the file does not come back.

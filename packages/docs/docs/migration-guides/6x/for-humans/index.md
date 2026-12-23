@@ -1,7 +1,7 @@
 ---
 id: index
 title: For humans
-summary: The structural limits in Cornerstone 5.x—viewport split, 3D textures, mobile GPUs, 4D locking, fragmented finding rules, and slow PolySeg conversions—that 6.0 was built to remove.
+summary: The structural limits in Cornerstone 5.x—viewport split, 3D textures, mobile GPUs, 4D locking, fragmented finding rules, separate ways to edit, and slow PolySeg conversions—that 6.0 was built to remove.
 ---
 
 import BeforeAfter from '@site/src/components/BeforeAfter';
@@ -12,6 +12,23 @@ Cornerstone 6.0 breaks the 5.x API on purpose. Every breaking change answers a
 real limit that clinical viewers and the Cornerstone community ran into in 5.x
 and earlier. Start here to see those limits side by side; the pages that follow
 walk through each 6.0 decision one at a time.
+
+## Find your page
+
+| You want to                                               | Read                                                                              |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Show images, and know what replaces image ids and volumes | [Display sets](./1-display-sets.md), [Planar viewport](./2-planar-viewport.md)    |
+| Work with a 4D series                                     | [Dimension groups](./3-dimension-groups.md)                                       |
+| Understand loading, a full cache and NIfTI files          | [Loading and memory](./12-loading-and-memory.md)                                  |
+| Zoom, link viewports, or save a view                      | [Camera and view state](./4-view-state.md)                                        |
+| Decide what shows in which viewport                       | [Viewport scope](./5-scope.md)                                                    |
+| Color, hide or lock a finding                             | [One API for annotations and segmentations](./6-annotations-and-segmentations.md) |
+| Store the result of a model or an algorithm               | [Edit segments](./10-edit-segments.md)                                            |
+| Get undo right, and show a proposal first                 | [Undo and previews](./11-undo-and-previews.md)                                    |
+| Trust a number: units, volumes, SUV, reports              | [Measurements and statistics](./7-measurements.md)                                |
+| Read and write RTSTRUCT and SEG, or convert contours      | [Contours, masks and geometry](./13-contours-and-geometry.md)                     |
+| Play a clip, or measure on a video                        | [Video, slides and cine](./14-video-slides-and-cine.md)                           |
+| Test an upgraded viewer                                   | [Check after the upgrade](./15-check-after-upgrade.md)                            |
 
 ## Two kinds of viewport for one purpose
 
@@ -215,6 +232,34 @@ afterCaption="One viewport scope keeps the Length annotation on CT and CT + PET 
 
 </BeforeAfter.After>
 </BeforeAfter>
+
+## Every edit in its own way
+
+In 5.x, each source of an edit had rules of its own:
+
+- **Your own code** wrote voxels directly. Locks, neighbors and undo were up to
+  you, so the result of a server or a model behaved unlike a brush stroke.
+- **Undo depended on the call.** Deleting or clearing a segment could be undone
+  only if the code had asked for it.
+- **A late result** had no protection. A model that finished after the user had
+  painted could overwrite the new work.
+
+In 6.0 the brush, a prediction and your code use the same editor and the same
+list of undo steps:
+
+```ts title="6.0"
+// The model runs inside the edit. The user sees a proposal first.
+await segmentation.modifySegment(
+  tumor,
+  'set',
+  ({ mask, dimensions, signal }) => runModel(mask, dimensions, signal),
+  { viewport, preview: true }
+);
+```
+
+If the user changes the mask while the model runs, the result is refused and
+nothing is lost. See [Edit segments](./10-edit-segments.md) and
+[Undo and previews](./11-undo-and-previews.md).
 
 ## Slow segmentation conversions with PolySeg
 

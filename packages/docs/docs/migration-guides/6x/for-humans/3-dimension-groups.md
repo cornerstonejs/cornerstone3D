@@ -45,6 +45,70 @@ right.setViewState({ dimensionGroupNumber: undefined });
 `resetViewState()` also returns the viewport to the volume's group unless called
 with `{ resetDimensionGroup: false }`.
 
+## Open a series as 3D or as 4D
+
+A 3D volume has one image for each slice. If you give the images of several
+dimension groups to a 3D volume, 6.0 refuses them and names the number of
+groups. Otherwise the groups would be stacked on top of each other: 5 slices of
+2 mm and 3 groups would look like 15 thin slices, with wrong distances.
+
+Split the images first, and then choose:
+
+```ts
+const { imageIdGroups } = utilities.splitImageIdsBy4DTags(imageIds);
+
+// All groups: the scheme of the 4D volume
+displaySetRegistry.add('perfusion', {
+  imageIds,
+  volumeId: 'cornerstoneStreamingDynamicImageVolume:perfusion',
+});
+
+// Or a single group: a plain 3D volume
+displaySetRegistry.add('first', { imageIds: imageIdGroups[0] });
+```
+
+Cornerstone can refuse only what the headers tell. Files whose headers have
+not arrived, or groups without a known tag, still pass as one 3D series.
+
+**Jump to another group** with `dimensionGroupNumber`. An image ID alone does
+not move a viewport to another group:
+
+```ts
+right.setViewReference({
+  ...right.getViewReference(),
+  dimensionGroupNumber: 12,
+});
+```
+
+## Groups that load, and groups with gaps
+
+- **A viewport waits only for its own group.** Group 10 shows as soon as its
+  images are there, while group 20 still loads.
+- **A group can miss a slice.** The missing slice stays empty, and no viewport
+  fills it with a slice of another group. A mask does the same.
+- **Calculations over time need complete groups.** A sum or a mean over groups
+  with a missing slice used to give a wrong number. Now it throws. Leave out
+  the groups that are not complete:
+
+```ts
+const complete = Array.from(
+  { length: volume.numDimensionGroups },
+  (_, i) => i + 1
+).filter((group) => volume.isDimensionGroupLoaded?.(group));
+
+if (complete.length > 1) {
+  const mean = toolUtilities.dynamicVolume.generateImageFromTimeData(
+    volume,
+    Enums.GenerateImageType.AVERAGE,
+    { dimensionGroupNumbers: complete }
+  );
+}
+```
+
+- **Masks belong to a group too.** A brush paints the group on display. Your
+  own code says which group it means, see
+  [Say where the voxels are](./10-edit-segments.md#say-where-the-voxels-are).
+
 ## Memory: no texture of the whole volume
 
 In 5.x, every dimension group change re-uploaded the entire 3D texture to the
