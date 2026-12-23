@@ -1,5 +1,5 @@
-import { getRenderingEngine } from '@cornerstonejs/core';
-import { annotation, segmentation, setReadOnly } from '../src';
+import { eventTarget, getRenderingEngine } from '@cornerstonejs/core';
+import { annotation, Enums, segmentation, setReadOnly } from '../src';
 import { pendingAnnotationEdit } from '../src/stateManagement/annotation/annotationEdit';
 import {
   captureShape,
@@ -568,6 +568,30 @@ describe('interpolated contours (#125)', () => {
     expect(scene.summary()).toBe('0');
     expect(history.redo()).toBe(true);
     expect(scene.summary()).toBe('0 1* 3* 4');
+  });
+
+  it('are in the step of the drawing when a listener accepts them at once', async () => {
+    const scene = await open({ slices: 9 });
+    const { ANNOTATION_INTERPOLATION_PROCESS_COMPLETED: DONE } = Enums.Events;
+    const acceptNow = () => accept({ viewport: scene.viewport });
+    eventTarget.addEventListener(DONE, acceptNow);
+    try {
+      const ring = (z, radius) => async () => {
+        await scene.go(z);
+        scene.ring([8, 8], radius);
+      };
+      await replays(scene, [
+        ring(0, 3),
+        ring(4, 5),
+        ring(2, 6),
+        ring(6, 3),
+        ring(8, 5),
+      ]);
+      // An accepted contour is no end for the next ones.
+      expect(scene.summary()).toBe('0 1 2 3 4 6 7 8');
+    } finally {
+      eventTarget.removeEventListener(DONE, acceptNow);
+    }
   });
 
   it('make room for a contour that reuses their ID or their place', async () => {

@@ -23,7 +23,10 @@ import type { ContourHole } from '../../../types';
 import { contourPlane } from '../../contourSegmentation/contourPlanes';
 import getSignedArea from '../../math/polyline/getSignedArea';
 import { modeFor } from '../../../display/settings';
-import { DerivedContours } from '../../../stateManagement/annotation/derivedContours';
+import {
+  DerivedContours,
+  whileCompleting,
+} from '../../../stateManagement/annotation/derivedContours';
 import { interpolateLater } from './interpolationQueue';
 const { PointsManager } = utilities;
 
@@ -158,16 +161,14 @@ function startInterpolation(
   };
 
   if (interpolationList.length) {
-    triggerEvent(
-      viewportData.viewport.element,
-      EventTypes.ANNOTATION_INTERPOLATION_PROCESS_COMPLETED,
-      eventDetails
-    );
-    triggerEvent(
-      eventTarget,
-      EventTypes.ANNOTATION_INTERPOLATION_PROCESS_COMPLETED,
-      eventDetails
-    );
+    whileCompleting(cause, () => {
+      for (const target of [element, eventTarget])
+        triggerEvent(
+          target,
+          EventTypes.ANNOTATION_INTERPOLATION_PROCESS_COMPLETED,
+          eventDetails
+        );
+    });
   }
 }
 
