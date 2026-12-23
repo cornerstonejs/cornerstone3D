@@ -20,7 +20,7 @@ import {
   checkSegmentOptions,
 } from './segmentations.ts';
 import { rewriteSignature } from './display-signatures.ts';
-import { reportDrawingChange } from './drawing.ts';
+import { reportDrawingChange, reportInheritedMembers } from './drawing.ts';
 import { constValue } from './display-sets.ts';
 import {
   contourCall,
@@ -29,6 +29,16 @@ import {
   contourChanges,
 } from './contours.ts';
 
+import {
+  checkHistoryOption,
+  checkOverwriteMode,
+  checkOwnMemos,
+  checkRowLoop,
+  checkStrategies,
+  editChanges,
+  editNames,
+  editorImport,
+} from './segment-edits.ts';
 import {
   movePreview,
   interpolationPackage,
@@ -69,6 +79,7 @@ const changes: Record<string, string> = {
   ...annotationChanges,
   ...segmentationChanges,
   ...contourChanges,
+  ...editChanges,
 };
 // Use the registry's binding, destructuring and mock rules for references
 // that a direct call rewrite did not consume.
@@ -257,9 +268,11 @@ const publicSubpaths = new Set([
 function stateImports(run: Run) {
   for (const value of run.rootNode.findAll({ rule: { kind: 'string' } })) {
     const source = value.text().slice(1, -1);
+    const editor = editorImport(source);
     if (
       publicSubpaths.has(source) ||
-      (!source.startsWith(tools + '/segmentation/') &&
+      (!editor &&
+        !source.startsWith(tools + '/segmentation/') &&
         !source.startsWith(tools + '/annotation/'))
     )
       continue;
@@ -278,7 +291,9 @@ function stateImports(run: Run) {
       run,
       'manual',
       source +
-        ': use the annotation, segmentation or display exports of @cornerstonejs/tools',
+        ': ' +
+        (editor ??
+          'use the annotation, segmentation or display exports of @cornerstonejs/tools'),
       value
     );
   }
@@ -457,6 +472,15 @@ function toolsPath(fn: Node) {
   }
 }
 
+/** The path of an edit: one of Tools, or the interpolation of its add-on. */
+function pathOfEdit(fn: Node | null) {
+  return pathOf(fn, interpolationPackage) === 'interpolate'
+    ? 'interpolate'
+    : fn
+      ? toolsPath(fn)
+      : undefined;
+}
+
 /** Never install a second handler or replace application shortcuts. */
 function checkKeyboard(run: Run, calls: Node[]) {
   if (!/keydown|keyup|Escape/.test(run.rootNode.text())) return;
@@ -589,6 +613,9 @@ export function rewrite(run: Run) {
   const imports = new PackageImports(run.rootNode, tools);
   rewritePresentation(run, calls, imports);
   checkKeyboard(run, calls);
+  checkStrategies(run);
+  reportInheritedMembers(run);
+  checkOwnMemos(run, calls, pathOfEdit);
   for (const call of calls.reverse()) {
     const fn = call.field('function');
     if (!fn) continue;
@@ -631,6 +658,8 @@ export function rewrite(run: Run) {
           name !== 'addSegmentations' &&
           name !== 'hydrate' &&
           name !== 'run' &&
+          name !== 'init' &&
+          !editNames.has(name) &&
           !statePaths.has(name)))
     )
       continue;
@@ -653,6 +682,9 @@ export function rewrite(run: Run) {
       call.find({ rule: { kind: 'optional_chain' } }) ||
       call.field('type_arguments') ||
       run.edits.covers(call);
+    checkHistoryOption(run, path, call, pathOfEdit);
+    checkRowLoop(run, path, call);
+    checkOverwriteMode(run, path, args);
     if (isInterpolation) {
       movePreview(run, call, args[0], unsafe);
       continue;

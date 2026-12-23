@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "10",
-        "rule": "createAnnotationMemo: use annotation.state.updateAnnotationData or removeAnnotation with recordHistory. Custom tool gestures must finish the edit before recording history"
+        "rule": "createAnnotationMemo: use annotation.state.updateAnnotationData or removeAnnotation with recordHistory. Custom tool gestures must finish the edit before recording history. restoreMemo of such a memo sends no events by itself: push the memo and use Undo"
       },
       "count": 1
     },
@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "11",
-        "rule": "createAnnotationMemo: use annotation.state.updateAnnotationData or removeAnnotation with recordHistory. Custom tool gestures must finish the edit before recording history"
+        "rule": "createAnnotationMemo: use annotation.state.updateAnnotationData or removeAnnotation with recordHistory. Custom tool gestures must finish the edit before recording history. restoreMemo of such a memo sends no events by itself: push the memo and use Undo"
       },
       "count": 1
     },
@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "20",
-        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
+        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.modifySegment with preview: true for custom previews"
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "21",
-        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
+        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.modifySegment with preview: true for custom previews"
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "22",
-        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
+        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.modifySegment with preview: true for custom previews"
       },
       "count": 1
     },

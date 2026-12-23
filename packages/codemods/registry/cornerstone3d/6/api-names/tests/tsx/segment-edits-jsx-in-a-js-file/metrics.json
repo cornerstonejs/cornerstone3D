@@ -1,0 +1,28 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "11",
+        "rule": "createNiftiImageIdsAndCacheMetadata: a 4D file gives the image ids of all its volumes, where 5.x gave the first one, and a 3D volume refuses them. Split them with utilities.splitImageIdsBy4DTags(imageIds) of the core. With more than one group, open imageIds as a cornerstoneStreamingDynamicImageVolume: volume, or one group as a 3D volume"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "8",
+        "rule": "segmentation.helpers.clearSegmentValue: recordHistory is gone and has no effect. Every call is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "9",
+        "rule": "utilities.segmentation.LabelmapMemo: use segmentation.modifySegment(segment, 'add' | 'remove' | 'set', input, { viewport, preview }). It applies locks and overwriteMode, and the edit is one undo step. Do not push a memo for it. Voxels that the application writes itself through a voxel manager take no undo step"
+      },
+      "count": 1
+    }
+  ]
+}

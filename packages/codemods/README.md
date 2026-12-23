@@ -26,10 +26,15 @@ the snippet and `inputLine` in the input to that step. Earlier edits can shift
 lines. Save `--work` in an empty directory when troubleshooting. If analysis
 is missing or unreadable, the runner fails before writing sources.
 
-See [the rules](registry/cornerstone3d/6/README.md) and
-[the viewer fixture](test/viewer). Compare `before.ts`, `automatic.ts` and
-`after.ts`. Applications make the choices in the final file. Run your type
-checker and verify visibility, editing, Undo and export in a real viewer.
+See [the rules](registry/cornerstone3d/6/README.md) and two small
+applications: [a viewer](test/viewer), and
+[an editor](test/editor) with calls of 5.x and of the 6.0 betas. In each,
+compare `before.ts`, `automatic.ts` and `after.ts`. Applications make the
+choices in the final file. Run your type checker and verify Reset,
+visibility, editing, Undo and export in a real viewer.
+
+From a 6.0 beta, run the same command. The steps change nothing in code that
+is up to date, and a second run changes nothing in their own output.
 
 For earlier 5.x upgrades, the separate registry packages below remain
 available. Run those with an installed Codemod CLI.
@@ -128,6 +133,11 @@ files of that folder, as inputs: a package changes nothing in its own
 output. A fixture that a package does not pass this way would be named in
 `idempotencySkips` of `scripts/test-registry-packages.mjs`, with the reason.
 None is.
+
+A fixture without a `metrics.json` reports nothing, and the test fails when a
+package reports a site in it. After a change that you want, `--update` writes
+the `expected` files and the `metrics.json`. Read the difference before you
+commit it.
 
 Run the fixtures of one package, or only those whose name holds a filter:
 
@@ -234,8 +244,9 @@ cannot detect a change in runtime behavior.
 
 ## Registry Publishing
 
-The package is intentionally private to npm. Publishing happens through the
-Codemod registry packages under `packages/codemods/registry`.
+The npm package `@cornerstonejs/codemods` holds the runner and the eight 6.0
+steps, and is released with the other packages. The packages of the Codemod
+registry under `packages/codemods/registry` are published on their own:
 
 Publish migration packages before aggregate packages that reference them.
 

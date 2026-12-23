@@ -30,8 +30,10 @@ function sandbox(t) {
 }
 
 const read = (path) => readFileSync(path, 'utf8');
-const viewer = (name) =>
-  fileURLToPath(new URL('./viewer/' + name + '.ts', import.meta.url));
+const consumer = (folder) => (name) =>
+  fileURLToPath(new URL(`./${folder}/${name}.ts`, import.meta.url));
+const viewer = consumer('viewer');
+const editor = consumer('editor');
 
 test('the API map and the agent guide run the full workflow in order', () => {
   const steps = workflowSteps();
@@ -251,6 +253,45 @@ test('a dry run predicts the report, edits and line numbers, then applying twice
   assert.equal(read(diff), '');
   assert.equal(repeat.summary.totals.filesChanged, 0);
   assert.equal(read(clean), 'const unrelated = 3;\n');
+});
+
+test('an editor gets each safe edit once and one entry for each decision', (t) => {
+  const root = sandbox(t);
+  const file = join(root, 'editor.ts');
+  const done = join(root, 'done.ts');
+  copyFileSync(editor('before'), file);
+  // The second file is the result of an earlier run. Nothing in it changes.
+  copyFileSync(editor('automatic'), done);
+  const result = migrate([file, done], { 'no-files': true });
+  assert.equal(read(file), read(editor('automatic')));
+  assert.equal(read(done), read(editor('automatic')));
+  const lines = read(file).split('\n');
+  const decisions = (target) =>
+    result.entries
+      .filter((e) => e.target === target && e.metric !== METRICS.rewritten)
+      .sort((a, b) => a.line - b.line)
+      .map(({ metric, rule, line, location, snippet }) => {
+        assert.equal(location, 'final');
+        assert.equal(lines[line - 1].trim(), snippet);
+        return [line, metric === METRICS.manual, rule.split(':')[0]];
+      });
+  const open = [
+    [15, true, 'createNiftiImageIdsAndCacheMetadata'],
+    [26, false, 'segmentation.updateSegment in a loop'],
+    [39, true, 'segmentation.updateSegment'],
+    [49, true, 'segmentation.editSegmentMask'],
+    [60, true, 'utilities.segmentation.LabelmapMemo'],
+  ];
+  // 5.x sent a volume pane to its middle slice. The new name does not.
+  const reset = [21, false, 'resetViewState'];
+  assert.deepEqual(decisions(file), [open[0], reset, ...open.slice(1)]);
+  assert.match(
+    result.entries.find(({ line }) => line === reset[0]).rule,
+    /keeps the slice.*middle slice.*setImageIdIndex/
+  );
+  // Only the edit itself can tell that a reset had another name before.
+  assert.deepEqual(decisions(done), open);
+  assert.equal(result.summary.totals.rewritten, 2);
 });
 
 test('beta display moves report ambiguous uses and migrate nested calls in one run', (t) => {

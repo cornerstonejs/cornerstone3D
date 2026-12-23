@@ -1,0 +1,110 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "17",
+        "rule": "createNiftiImageIdsAndCacheMetadata: a 4D file gives the image ids of all its volumes, where 5.x gave the first one, and a 3D volume refuses them. Split them with utilities.splitImageIdsBy4DTags(imageIds) of the core. With more than one group, open imageIds as a cornerstoneStreamingDynamicImageVolume: volume, or one group as a 3D volume"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "84",
+        "rule": "numFrames of a volume class: Cornerstone calculates it from the images now, and it has no setter. Delete this line"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "89",
+        "rule": "numFrames of a volume class: Cornerstone calculates it from the images now, and it has no setter. Delete this line"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "22",
+        "rule": "getDataInTime: it throws when a dimension group is missing or has not loaded a slice that it reads, where 5.x gave wrong numbers. Wait for DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED of each group, or leave that group out"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "29",
+        "rule": "generateImageFromTimeData: it throws when a dimension group is missing or has not loaded a slice that it reads, where 5.x gave wrong numbers. Wait for DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED of each group, or leave that group out"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "37",
+        "rule": "loadStatus.loaded: it is true only when every image has loaded. After a load with a failed image it is false, with loading false, where 5.x said true. To wait for the end of a load test !loading or listen to IMAGE_VOLUME_LOADING_COMPLETED"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "38",
+        "rule": "loadStatus.loaded: it is true only when every image has loaded. After a load with a failed image it is false, with loading false, where 5.x said true. To wait for the end of a load test !loading or listen to IMAGE_VOLUME_LOADING_COMPLETED"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "39",
+        "rule": "loadStatus.loaded: it is true only when every image has loaded. After a load with a failed image it is false, with loading false, where 5.x said true. To wait for the end of a load test !loading or listen to IMAGE_VOLUME_LOADING_COMPLETED"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "45",
+        "rule": "preventCache: the slices of the volume stay in the cache until the application lets them go, where 5.x could lose their voxels in a full cache. Call cache.releaseImages(volume.imageIds) when the volume is no longer used"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "51",
+        "rule": "computeLabelmapData: it can give { imageIds, referencedImageIds } in place of { volumeId }, for a series without a cached volume and for one dimension group. Read both forms, or give the result to addSegmentations as it is"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "52",
+        "rule": "computeLabelmapData: it can give { imageIds, referencedImageIds } in place of { volumeId }, for a series without a cached volume and for one dimension group. Read both forms, or give the result to addSegmentations as it is"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "62",
+        "rule": "getCurrentImageId after setImageIdIndex: it names the image on display, which is the one before until the new image is there. Await setImageIdIndex first, or read getCurrentImageIdIndex() for the image that was asked for"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "68",
+        "rule": "getViewReference after scroll: it names the image on display, which is the one before until the new image is there. Read it in a NEW_IMAGE listener, or read getCurrentImageIdIndex() for the image that was asked for"
+      },
+      "count": 1
+    }
+  ]
+}

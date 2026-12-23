@@ -30,7 +30,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.config.color.setSegmentIndexColor: A display color leaves SEG export unchanged. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true })"
+        "rule": "segmentation.config.color.setSegmentIndexColor: A display color leaves SEG export unchanged. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }), which is an undo step"
       },
       "count": 1
     }

@@ -48,13 +48,13 @@ const pane =
 const style =
   'use item.display.forViewport(viewport) or item.display for a loaded mask or segment. For defaults use segmentation.setDefaultStyle(type, style) or context.forViewport(viewport).setDefaultStyle(type, style)';
 const dataColor =
-  'A display color leaves SEG export unchanged. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true })';
+  'A display color leaves SEG export unchanged. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }), which is an undo step';
 const rows =
   "use view.list('segmentation') for eligible rows and wouldDraw for rendered rows";
 // setStyle without a viewport sets the shared display color, which
 // segment.display.getColor() returns, so an export that reads it writes it.
 const sharedColor =
-  'An export that reads segment.display.getColor() writes a shared display color. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true })';
+  'An export that reads segment.display.getColor() writes a shared display color. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }), which is an undo step';
 const palette =
   'Keep the palette in the application. Supply stored colors on segments or set segment.display.setStyle({ color }). ' +
   sharedColor;

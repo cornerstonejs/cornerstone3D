@@ -7,6 +7,7 @@ import * as events from './families/events.ts';
 import * as genericNames from './families/generic-names.ts';
 import * as geometry from './families/geometry.ts';
 import * as hiddenDrawPath from './families/hidden-draw-path.ts';
+import * as loading from './families/loading.ts';
 import * as polySeg from './families/polyseg.ts';
 import * as renderModes from './families/render-modes.ts';
 import * as removedMembers from './families/removed-members.ts';
@@ -33,4 +34,5 @@ export default familiesCodemod([
   dimensionGroups,
   geometry,
   display,
+  loading,
 ]);

@@ -122,6 +122,25 @@ export function viewportText(id: Node) {
   return object.text();
 }
 
+/** The class whose `this` a node sees, with the expression it extends. */
+export function classAround(
+  node: Node
+): { body: Node; base: Node } | undefined {
+  for (const parent of node.ancestors()) {
+    // A function has its own `this`. An arrow function has not.
+    if (/^(generator_)?function(_|$)/.test(parent.kind())) return;
+    if (parent.kind() !== 'class_body') continue;
+    const base = parent
+      .parent()
+      ?.children()
+      .find((child) => child.kind() === 'class_heritage')
+      ?.find({
+        rule: { any: [{ kind: 'identifier' }, { kind: 'member_expression' }] },
+      });
+    return base ? { body: parent, base } : undefined;
+  }
+}
+
 function sameScope(use: Node, declaration: Node) {
   const block = (node: Node) =>
     node

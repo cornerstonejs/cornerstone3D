@@ -1,0 +1,110 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "segmentation.updateSegment: recordHistory is gone and has no effect. Every call is one undo step. Give names and colors that the application loads to segmentation.addSegmentations or updateSegmentations, which take no step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "segmentation.removeSegment: recordHistory is gone and has no effect. Every call is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "segmentation.helpers.moveSegmentToPrivateLabelmap: recordHistory is gone and has no effect. The move belongs to the latest undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "segmentation.utilities.smoothContours: recordHistory is gone and has no effect. Every call is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "segmentation.utilities.decimateContours: recordHistory is gone and has no effect. Every call is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "segmentation.updateSegment: recordHistory is gone and has no effect. Every call is one undo step. Give names and colors that the application loads to segmentation.addSegmentations or updateSegmentations, which take no step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "utilities.segmentation.growCut.run: recordHistory is gone and has no effect. Every call is one undo step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "segmentation.addSegment: recordHistory is gone and has no effect. Every call is one undo step. Give names and colors that the application loads to segmentation.addSegmentations or updateSegmentations, which take no step"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "27",
+        "rule": "segmentation.addSegment in a loop: each call is one undo step. Give names and colors that the application loads to segmentation.addSegmentations or updateSegmentations, which take no step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "27",
+        "rule": "segmentation.addSegment: remove active from the segment and pass { select: true } or { select: false } as the third argument if present"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "29",
+        "rule": "segmentation.addSegment in a loop: each call is one undo step. Give names and colors that the application loads to segmentation.addSegmentations or updateSegmentations, which take no step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "31",
+        "rule": "segmentation.updateSegment in a loop: each call is one undo step. Give names and colors that the application loads to segmentation.addSegmentations or updateSegmentations, which take no step"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "38",
+        "rule": "DefaultHistoryMemo.push beside segmentation.removeSegment: that edit is an undo step by itself now. Delete the memo if it takes the same edit back, or Undo needs two presses"
+      },
+      "count": 1
+    }
+  ]
+}

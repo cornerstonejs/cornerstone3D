@@ -10,6 +10,7 @@ import {
 import { importOf, pathOf, report } from '../rules.ts';
 import type { Run } from '../rules.ts';
 import { constValue } from './display-sets.ts';
+import { classAround } from './display-targets.ts';
 
 const toolPackages = ['@cornerstonejs/tools', '@cornerstonejs/ai'];
 const preview = 'use segmentation.getPreview(viewport) to check for a draft';
@@ -18,7 +19,7 @@ const cancel =
 const guidance = new Map([
   [
     'previewData',
-    'use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews',
+    'use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.modifySegment with preview: true for custom previews',
   ],
   ['hasPreviewData', preview],
   [
@@ -34,13 +35,65 @@ const guidance = new Map([
   ['cancelInProgress', cancel],
   [
     'createAnnotationMemo',
-    'use annotation.state.updateAnnotationData or removeAnnotation with recordHistory. Custom tool gestures must finish the edit before recording history',
+    'use annotation.state.updateAnnotationData or removeAnnotation with recordHistory. Custom tool gestures must finish the edit before recording history. restoreMemo of such a memo sends no events by itself: push the memo and use Undo',
   ],
   [
     'createAnnotationState',
     'use annotation.state.updateAnnotationData with recordHistory to capture a data change',
   ],
 ]);
+
+/** What a tool of the application inherited from a labelmap tool of 5.x. */
+const inherited = new Map([
+  ['hasPreviewData', preview],
+  ['shouldResolvePreviewRequests', preview],
+  [
+    'createMemo',
+    'a labelmap tool makes no memo. Write through the operation data of the stroke, or call segmentation.modifySegment, and the edit is one undo step',
+  ],
+]);
+const labelmapTools =
+  /^(LabelmapBaseTool|BrushTool|(Circle|Rectangle|Sphere)ScissorsTool|(LabelmapSlicePropagation|MarkerLabelmap)Tool)$/;
+
+/** The members of a class that its own body declares. */
+function declares(body: Node, name: string) {
+  return body.children().some((child) => child.field('name')?.text() === name);
+}
+
+/** Report a use of an inherited member, and an override that nothing calls. */
+export function reportInheritedMembers(run: Run) {
+  if (![...inherited.keys()].some((name) => run.rootNode.text().includes(name)))
+    return;
+  for (const node of run.rootNode.findAll({
+    rule: {
+      any: [{ kind: 'member_expression' }, { kind: 'method_definition' }],
+    },
+  })) {
+    const method = node.kind() === 'method_definition';
+    const name = node.field(method ? 'name' : 'property')?.text() ?? '';
+    const note = inherited.get(name);
+    if (!note) continue;
+    if (!method && !['this', 'super'].includes(node.field('object')?.text()))
+      continue;
+    const owner = classAround(node);
+    if (
+      !owner ||
+      !toolPackages.some((pkg) =>
+        labelmapTools.test(pathOf(owner.base, pkg) ?? '')
+      ) ||
+      (!method && declares(owner.body, name))
+    )
+      continue;
+    report(
+      run,
+      'manual',
+      name +
+        (method ? ': Cornerstone calls no such method now, ' : ': ') +
+        note,
+      node
+    );
+  }
+}
 
 function isToolClass(node?: Node) {
   return (

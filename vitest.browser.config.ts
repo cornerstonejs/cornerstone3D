@@ -36,6 +36,10 @@ export default defineConfig({
         'packages/metadata/src'
       ),
       '@cornerstonejs/utils': path.resolve(__dirname, 'packages/utils/src'),
+      '@cornerstonejs/nifti-volume-loader': path.resolve(
+        __dirname,
+        'packages/nifti-volume-loader/src'
+      ),
       // The PolySeg worker imports this package, and CI runs this suite
       // without building the packages, as karma.conf.js does.
       '@cornerstonejs/polyseg-wasm': path.resolve(

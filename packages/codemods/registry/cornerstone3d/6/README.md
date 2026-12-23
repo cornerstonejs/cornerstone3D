@@ -77,6 +77,15 @@ guarantee that every call site or effect of a rewrite is covered.
   `NEW_IMAGE` for the slices of a volume too, or an `ORTHOGRAPHIC` viewport
   that got the 5.x default orientation `AXIAL` written out.
 
+One review rule changes what a user sees. In 5.x `resetCamera()` moved a
+volume viewport to its middle slice, and `resetViewState()` keeps the slice.
+Read each entry that starts with `resetViewState:` at your Reset buttons. The
+[viewport members](./viewport-members/README.md#review) have the two lines
+that go to the middle slice as before.
+
+A few review entries are at code that the codemod left as it is: the name
+stays and does something else now, for example `loadStatus.loaded`.
+
 Two review rules are about a rewrite that is right name by name and still
 changes what the code says:
 
@@ -138,13 +147,15 @@ In the order in which they run:
 5. `@cornerstonejs/cornerstone3d-6-display-sets`: `setStack`, `setVolumes`,
    `setVolumesForViewports`, `setVideo` and `setEcg`.
 6. `@cornerstonejs/cornerstone3d-6-viewport-members`: the legacy members with
-   a fixed 6.0 call, such as `resetCamera` and `setProperties`.
+   a fixed 6.0 call, such as `resetCamera` and `setProperties`. The step for
+   the viewport types already renames the reset of a stack.
 7. `@cornerstonejs/cornerstone3d-6-tools`: two moved modules of the tools,
    and the removed names of the tools.
 8. `@cornerstonejs/cornerstone3d-6-api-names` updates the remaining API
-   names, including [viewport display and editing](./api-names/README.md#measurements-segmentations-and-display).
+   names, including [viewport display and editing](./api-names/README.md#measurements-segmentations-and-display)
+   and [the undo steps of edits](./api-names/README.md#edits-of-segments-and-their-undo-steps).
    Use all eight steps for 5.x applications, including those that already
-   use generic viewports.
+   use generic viewports, and for applications on a 6.0 beta.
 
 Each package has a README with what it changes and what it reports.
 
