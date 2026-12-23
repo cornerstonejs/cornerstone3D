@@ -204,7 +204,9 @@ await Promise.all(
     const viewport = renderingEngine.getViewport(viewportId);
 
     await viewport.setDisplaySets({ displaySetId });
-    context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
+    context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
     viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { lower: -180, upper: 220 },
     });
@@ -254,6 +256,7 @@ async function findBone(viewport) {
   const data = new Uint8Array(width * height * slices);
   // Your own code reads the voxels, so the CT has to be complete.
   await new Promise((resolve) => volume.load(resolve));
+  if (!volume.loadStatus.loaded) throw new Error('An image did not load');
   const voxels = volume.voxelManager.getCompleteScalarDataArray();
   for (let i = 0; i < data.length; i++) data[i] = voxels[i] > 300 ? 1 : 0;
 
@@ -492,6 +495,7 @@ async function run() {
     const data = new Uint8Array(width * height * slices);
     // Your own code reads the voxels, so the CT has to be complete.
     await new Promise((resolve) => volume.load(resolve));
+    if (!volume.loadStatus.loaded) throw new Error('An image did not load');
     const voxels = volume.voxelManager.getCompleteScalarDataArray();
     for (let i = 0; i < data.length; i++) data[i] = voxels[i] > 300 ? 1 : 0;
 
