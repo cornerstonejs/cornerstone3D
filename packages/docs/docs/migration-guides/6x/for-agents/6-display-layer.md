@@ -1436,9 +1436,11 @@ function storeOrgans(
 ### Run slow work inside the call
 
 Pass a function when the result needs time. It gets a private copy of the
-segment, so a worker can take the buffer. If the segment changes, moves or
-goes away meanwhile, the result is refused. Work that you start before the
-call has no such check.
+segment, so a worker can take the buffer. The result is refused with
+`changedWhileRunning` when any voxel of the segmentation changes meanwhile,
+also one of another segment, layer or time point, or when its segments, its
+name or the label or color of the target change. Work that you start before
+the call has no such check.
 
 ```ts
 function smoothLesion(lesion: LiveSegment) {
