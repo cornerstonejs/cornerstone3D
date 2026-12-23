@@ -25,12 +25,15 @@ export default defineConfig({
       '@cornerstonejs/jpeg-lossless-decoder-js',
       'dicom-parser',
       'pako',
+      // The runtime of the models. The tests bring their own model.
+      'onnxruntime-web/webgpu',
     ],
   },
   resolve: {
     alias: {
       '@cornerstonejs/core': path.resolve(__dirname, 'packages/core/src'),
       '@cornerstonejs/tools': path.resolve(__dirname, 'packages/tools/src'),
+      '@cornerstonejs/ai': path.resolve(__dirname, 'packages/ai/src'),
       '@cornerstonejs/metadata': path.resolve(
         __dirname,
         'packages/metadata/src'
