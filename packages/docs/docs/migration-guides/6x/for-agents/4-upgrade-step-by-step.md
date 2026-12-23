@@ -214,8 +214,8 @@ status of either application.
 
 | Input                                                     | Files changed | Manual / review sites | Syntax errors introduced | Type errors before → after | New diagnostics in changed files | New diagnostics with no report on that line |
 | --------------------------------------------------------- | ------------- | --------------------- | ------------------------ | -------------------------- | -------------------------------- | ------------------------------------------- |
-| 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217           | 739 / 204             | 0                        | 1,381 → 692                | 219                              | 0                                           |
-| OHIF on 5.x (`18b95bc298`)                                | 35            | 573 / 59              | 0                        | 9,654 → 9,509              | 29                               | 0                                           |
+| 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217           | 742 / 218             | 0                        | 1,381 → 692                | 219                              | 0                                           |
+| OHIF on 5.x (`18b95bc298`)                                | 35            | 576 / 65              | 0                        | 9,669 → 9,523              | 29                               | 0                                           |
 
 In the examples, 897 of 1,363 matches for six families of removed
 names disappeared (65.8%). This count tracks source patterns. Test migrated
