@@ -150,7 +150,9 @@ function metaDataProvider(type, imageId) {
     let columnCosines = null;
 
     let usingDefaultValues = false;
-    if (pixelSpacing) {
+    // An empty or a zero value states no spacing.
+    const hasPixelSpacing = pixelSpacing?.[0] > 0 && pixelSpacing[1] > 0;
+    if (hasPixelSpacing) {
       rowPixelSpacing = pixelSpacing[0];
       columnPixelSpacing = pixelSpacing[1];
     } else {
@@ -201,6 +203,7 @@ function metaDataProvider(type, imageId) {
       pixelSpacing,
       rowPixelSpacing,
       columnPixelSpacing,
+      hasPixelSpacing,
       usingDefaultValues,
     };
   }

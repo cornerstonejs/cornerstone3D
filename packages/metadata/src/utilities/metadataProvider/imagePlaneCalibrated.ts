@@ -29,7 +29,11 @@ export const getImagePlaneCalibrated = (
   let isDefaultValueSetForRowCosine = false;
   let isDefaultValueSetForColumnCosine = false;
   let imageOrientationPatient: number[];
-  if (PixelSpacing) {
+  // An empty or a zero value states no spacing.
+  const hasPixelSpacing =
+    toFiniteNumber(PixelSpacing?.[0]) > 0 &&
+    toFiniteNumber(PixelSpacing?.[1]) > 0;
+  if (hasPixelSpacing) {
     [rowPixelSpacing, columnPixelSpacing] = PixelSpacing;
     const calibratedPixelSpacing = calibratedPixelSpacingMetadataProvider.get(
       'calibratedPixelSpacing',
@@ -95,6 +99,7 @@ export const getImagePlaneCalibrated = (
       'SpacingBetweenSlices'
     ),
     columnPixelSpacing: columnPixelSpacingNumber,
+    hasPixelSpacing,
   };
   Object.defineProperty(result, 'usingDefaultValues', {
     value: usingDefaultValues,

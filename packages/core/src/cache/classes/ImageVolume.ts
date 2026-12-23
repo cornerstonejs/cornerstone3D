@@ -5,6 +5,9 @@ import CompositeVoxelManager from '../../utilities/CompositeVoxelManager';
 import volumeTextureStore from '../volumeTextureStore';
 import { getVolumeTextureDataType } from '../volumeDataType';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
+import { planeHasPixelSpacing } from '../../utilities/pixelSize';
+import * as metaData from '../../metaData';
+import MetadataModules from '../../enums/MetadataModules';
 import { vtkStreamingOpenGLTexture } from '../../RenderingEngine/vtkClasses';
 import type {
   VoxelRepresentation,
@@ -139,7 +142,7 @@ export class ImageVolume {
   referencedVolumeId?: string;
   /** optional reference image ids if the volume is derived from a set of images in the image cache */
   referencedImageIds?: string[];
-  /** whether the metadata for the pixel spacing is not undefined  */
+  /** Whether the pixels have a size in mm: false when the images state none. */
   hasPixelSpacing: boolean;
   /** Property to store additional information */
   additionalDetails?: Record<string, unknown>;
@@ -206,11 +209,12 @@ export class ImageVolume {
     this.dataType = dataType;
     this.reductionStatistic = reductionStatistic;
     this._numberOfComponents = numberOfComponents || 1;
-    this.hasPixelSpacing =
-      Number.isFinite(spacing[0]) &&
-      spacing[0] > 0 &&
-      Number.isFinite(spacing[1]) &&
-      spacing[1] > 0;
+    this.hasPixelSpacing = planeHasPixelSpacing(
+      imageIds?.length
+        ? metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0])
+        : undefined,
+      spacing
+    );
 
     // The constructor builds no texture. A caller provisions a named texture
     // set when a render path needs one, so a volume that nothing draws costs no

@@ -86,6 +86,7 @@ const WADO_URI_IMAGE_PLANE_MODULE: Types.ImagePlaneModule = {
   rows: 400,
   sliceLocation: undefined,
   sliceThickness: undefined,
+  hasPixelSpacing: true,
   usingDefaultValues: false,
 };
 // Should be `Types.ImagePixelModule` the actual metadata doesn't conform to it.

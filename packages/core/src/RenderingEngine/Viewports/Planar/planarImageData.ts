@@ -4,6 +4,7 @@ import { mat4, vec3 } from 'gl-matrix';
 import * as metaData from '../../../metaData';
 import type { CPUIImageData, IImage, Point3 } from '../../../types';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
+import getCalibratedPixelSize from '../../../utilities/pixelSize';
 import { getPlanarImageScaling } from './planarOrientationAndScaling';
 
 /**
@@ -88,7 +89,11 @@ export function buildPlanarImageData(
     scaling:
       image.scaling ??
       (modality === 'PT' ? getPlanarImageScaling(image.imageId) : undefined),
-    hasPixelSpacing: Boolean(image.rowPixelSpacing || image.columnPixelSpacing),
+    // Not the spacing of the image object: the loaders fill in 1 x 1 there.
+    hasPixelSpacing: !!getCalibratedPixelSize(
+      image.imageId,
+      metadata.imagePlaneModule
+    ),
     calibration,
     preScale: image.preScale,
     voxelManager: image.voxelManager,

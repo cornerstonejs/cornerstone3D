@@ -541,8 +541,8 @@ const LEGACY_CAMERA_AT_FIT = {
 
 /**
  * What `getImageDataMetadata` of the legacy video viewport gave for a video
- * whose image plane module has 10 rows, 20 columns and a column pixel spacing
- * of 0.5. It read the metadata with `getVideoImageDataMetadata`.
+ * whose image plane module has 10 rows, 20 columns, a column pixel spacing of
+ * 0.5 and a row pixel spacing of 1. It read the metadata with `getVideoImageDataMetadata`.
  */
 const LEGACY_PIXEL_SPACED_METADATA = {
   dimensions: [20, 10, 1],
@@ -619,7 +619,12 @@ describe('Image plane metadata and frames of a video image', () => {
   it('reads the image plane metadata of a video image with VideoUtilities, as getImageDataMetadata of the legacy video viewport', () => {
     const provider = (type, imageId) =>
       type === 'imagePlaneModule' && imageId === VIDEO_ID
-        ? { rows: 10, columns: 20, columnPixelSpacing: 0.5 }
+        ? {
+            rows: 10,
+            columns: 20,
+            columnPixelSpacing: 0.5,
+            rowPixelSpacing: 1,
+          }
         : undefined;
 
     metaData.addProvider(provider, 100000);

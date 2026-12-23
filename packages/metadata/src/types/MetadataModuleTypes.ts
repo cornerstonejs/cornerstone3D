@@ -42,7 +42,13 @@ export interface ImagePlaneModuleMetadata {
   pixelSpacing: number[];
   rowPixelSpacing: number | null;
   columnPixelSpacing: number | null;
+  /** Whether a missing position, orientation or pixel spacing was filled in. */
   usingDefaultValues?: boolean;
+  /**
+   * Whether the file states the pixel spacing. False when `rowPixelSpacing`
+   * and `columnPixelSpacing` were filled in, so lengths are in pixels.
+   */
+  hasPixelSpacing?: boolean;
 }
 
 export interface ImagePixelModuleMetadata {

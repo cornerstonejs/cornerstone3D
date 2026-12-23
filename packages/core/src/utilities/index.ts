@@ -110,6 +110,7 @@ import FrameRange from './FrameRange';
 import fnv1aHash from './fnv1aHash';
 import { getImageDataMetadata } from './getImageDataMetadata';
 import { buildMetadata } from './buildMetadata';
+import getCalibratedPixelSize from './pixelSize';
 
 // solving the circular dependency issue
 import { _getViewportModality } from './getViewportModality';
@@ -353,6 +354,7 @@ export {
   calculateSpacingBetweenImageIds,
   getImageDataMetadata,
   buildMetadata,
+  getCalibratedPixelSize,
   calculateNeighborhoodStats,
   mapScalarToViewportVoiIntensity,
   mapViewportVoiIntensityToScalar,

@@ -224,6 +224,7 @@ describe('wadors metaDataProvider', () => {
       expect(result.pixelSpacing).toEqual([0.5, 0.6]);
       expect(result.rowPixelSpacing).toBe(0.5);
       expect(result.columnPixelSpacing).toBe(0.6);
+      expect(result.hasPixelSpacing).toBe(true);
       expect(result.usingDefaultValues).toBe(false);
     });
 
@@ -237,7 +238,34 @@ describe('wadors metaDataProvider', () => {
       expect(result.pixelSpacing).toBeUndefined();
       expect(result.rowPixelSpacing).toBe(1);
       expect(result.columnPixelSpacing).toBe(1);
+      expect(result.hasPixelSpacing).toBe(false);
       expect(result.usingDefaultValues).toBe(true);
+    });
+
+    it('takes a zero PixelSpacing as none', () => {
+      const metadata = buildCTMetadata();
+      metadata['00280030'] = { vr: 'DS', Value: [0, 0] };
+      metaDataManager.add(CT_IMAGE_ID, metadata as any);
+
+      expect(
+        metaDataProvider(MetadataModules.IMAGE_PLANE, CT_IMAGE_ID)
+      ).toMatchObject({
+        rowPixelSpacing: 1,
+        columnPixelSpacing: 1,
+        hasPixelSpacing: false,
+        usingDefaultValues: true,
+      });
+    });
+
+    it('tells a stated PixelSpacing of 1/1 from a missing one, also without a position', () => {
+      const metadata = buildCTMetadata();
+      metadata['00280030'] = { vr: 'DS', Value: [1, 1] };
+      delete metadata['00200032'];
+      metaDataManager.add(CT_IMAGE_ID, metadata as any);
+
+      expect(
+        metaDataProvider(MetadataModules.IMAGE_PLANE, CT_IMAGE_ID)
+      ).toMatchObject({ hasPixelSpacing: true, usingDefaultValues: true });
     });
 
     it('defaults orientation to identity cosines and flags usingDefaultValues when ImageOrientationPatient is missing (modality present)', () => {

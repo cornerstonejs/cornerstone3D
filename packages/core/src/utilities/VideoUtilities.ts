@@ -3,6 +3,7 @@ import { MetadataModules } from '../enums';
 import type { Point3 } from '../types';
 import * as metaData from '../metaData';
 import isVideoTransferSyntax from './isVideoTransferSyntax';
+import { planeHasPixelSpacing } from './pixelSize';
 
 export interface VideoImageMetadata {
   bitsAllocated: number;
@@ -71,7 +72,7 @@ export function getVideoImageDataMetadata(imageId: string): VideoImageMetadata {
     direction: [...rowCosineVec, ...colCosineVec, ...scanAxisNormal],
     dimensions: [xVoxels, yVoxels, zVoxels],
     spacing: [xSpacing, ySpacing, zSpacing],
-    hasPixelSpacing: !!imagePlaneModule.columnPixelSpacing,
+    hasPixelSpacing: planeHasPixelSpacing(imagePlaneModule),
     numVoxels: xVoxels * yVoxels * zVoxels,
     imagePlaneModule,
   };

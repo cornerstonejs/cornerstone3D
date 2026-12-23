@@ -246,6 +246,7 @@ describe('wadouri dataSet-layer', () => {
         expect(result.columnPixelSpacing).toBe(0.9);
         expect(result.sliceThickness).toBe(5);
         expect(result.sliceLocation).toBe(12.5);
+        expect(result.hasPixelSpacing).toBe(true);
         expect(result.usingDefaultValues).toBe(false);
       });
 
@@ -264,10 +265,23 @@ describe('wadouri dataSet-layer', () => {
         expect(result.pixelSpacing).toBeUndefined();
         expect(result.rowPixelSpacing).toBe(1);
         expect(result.columnPixelSpacing).toBe(1);
+        expect(result.hasPixelSpacing).toBe(false);
         expect(result.usingDefaultValues).toBe(true);
         expect(result.rowCosines).toBeNull();
         expect(result.columnCosines).toBeNull();
         expect(result.imageOrientationPatient).toBeUndefined();
+      });
+
+      it.each(['0\\0', '\\'])('takes a spacing of "%s" as none', (spacing) => {
+        const dataSet = fakeDataSet({ x00280030: spacing });
+
+        expect(
+          metadataForDataset('imagePlaneModule', 'imageId', dataSet as any)
+        ).toMatchObject({
+          rowPixelSpacing: 1,
+          columnPixelSpacing: 1,
+          hasPixelSpacing: false,
+        });
       });
     });
 
