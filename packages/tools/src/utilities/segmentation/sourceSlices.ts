@@ -247,19 +247,46 @@ function measureSlices(imageIds: string[], seriesImageIds: string[]) {
     return unknown.length ? stated && Math.min(stated, spacing) : spacing;
   }
 
+  /**
+   * The size of a pixel in mm. A calibration corrects the image that it was made
+   * on. The slices of a series have one size, the one of their files, or the
+   * volume of a segment would depend on which slices have a mask image.
+   */
+  function pixelSizeOf(imageId: string): [number, number] | undefined {
+    const { stack, slice } = found.get(imageId) ?? {};
+    const isStated =
+      readPlane(imageId)?.hasPixelSpacing !== false &&
+      slice?.pixelSpacing.every((size) => size > 0);
+    return stack?.slices.length > 1 && isStated
+      ? slice.pixelSpacing
+      : utilities.getCalibratedPixelSize(imageId);
+  }
+
   return {
     imageIds,
     seriesImageIds,
     unknown,
     depthOf,
-    /** Whether a depth needs the files that are not loaded yet. */
-    awaitsFiles: () =>
-      unknown.length > 0 && !imageIds.every((id) => statedDepthOf(id)),
+    /**
+     * The files that are not loaded yet and that the depths need: those next to
+     * an image of interest in the series, or all of them when an image states
+     * no depth. Slices can overlap, so a stated thickness is not enough.
+     */
+    awaitedFiles(): string[] {
+      if (!unknown.length || !imageIds.every((id) => statedDepthOf(id)))
+        return unknown;
+      const awaited = new Set<string>();
+      seriesImageIds.forEach((imageId, i) => {
+        if (!own.has(imageId)) return;
+        awaited.add(seriesImageIds[i - 1]).add(seriesImageIds[i + 1]);
+      });
+      return unknown.filter((imageId) => awaited.has(imageId));
+    },
     sliceOf: (imageId: string) => found.get(imageId)?.slice,
     /** The volume of one voxel in mm³, undefined without a size in mm. */
     voxelVolumeOf(imageId: string): number | undefined {
       const depth = depthOf(imageId);
-      const size = depth && utilities.getCalibratedPixelSize(imageId);
+      const size = depth && pixelSizeOf(imageId);
       return size ? size[0] * size[1] * depth : undefined;
     },
     /** Whether the images of interest are different slices of one series. */
@@ -303,7 +330,7 @@ export type MeasuredSlices = ReturnType<typeof measureSlices> & {
   /** Measures once more, when files that were not loaded have arrived. Only then
    * the phases of a 4D series are known for certain. */
   measureAgain(): MeasuredSlices;
-  /** Loads the other files of the series when a depth is not known without. */
+  /** Loads the files of the series that the depths need. */
   withFiles(): Promise<MeasuredSlices>;
 };
 
@@ -320,8 +347,9 @@ export function measureInSeries(
     ...slices,
     measureAgain,
     async withFiles() {
-      if (!slices.awaitsFiles()) return this;
-      await Promise.allSettled(slices.unknown.map(loadImage));
+      const files = slices.awaitedFiles();
+      if (!files.length) return this;
+      await Promise.allSettled(files.map(loadImage));
       return measureAgain();
     },
   };
@@ -345,7 +373,7 @@ function getPhaseOfImage(
 /**
  * The images of the series that some of its images belong to: of the volume,
  * the registered display set or the viewport that has them, the one with the
- * most images. Of a 4D series, only the images of the same phases.
+ * most images, in its order. Of a 4D series, only the images of the same phases.
  */
 function getSeriesOfImages(
   imageIds: string[],
@@ -355,7 +383,6 @@ function getSeriesOfImages(
   const series = new Set<string>();
   for (const imageId of imageIds) {
     if (series.has(imageId)) continue;
-    series.add(imageId);
     const phaseImageIds = getPhaseOfImage(volume, imageId);
     if (phaseImageIds) {
       phaseImageIds.forEach((id) => series.add(id));
@@ -370,7 +397,10 @@ function getSeriesOfImages(
         (viewport as { getImageIds?: () => string[] })?.getImageIds?.()
       ),
     ].filter((ids) => ids?.includes(imageId));
-    if (!lists.length) continue;
+    if (!lists.length) {
+      series.add(imageId);
+      continue;
+    }
     const all = lists.reduce((a, b) => (b.length > a.length ? b : a));
     const phase = utilities.getImageDimensionGroup(all, imageId);
     for (const id of all) {

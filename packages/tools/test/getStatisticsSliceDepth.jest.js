@@ -1,4 +1,10 @@
-import { Enums, metaData, utilities, volumeLoader } from '@cornerstonejs/core';
+import {
+  cache,
+  Enums,
+  metaData,
+  utilities,
+  volumeLoader,
+} from '@cornerstonejs/core';
 
 jest.mock('comlink', () => ({
   ...jest.requireActual('comlink'),
@@ -117,6 +123,48 @@ describe('the volume of a segment takes its depth from the source images', () =>
     [1, 2, 4, 5].forEach((k) => hideMetadataUntilLoaded(ids[k]));
     createMask('seg', pick(ids, [0, 3]), square);
     expect((await measure('seg')).volume.value).toBe(24);
+  });
+});
+
+// The loader of WADO-URI and local files knows a position only from the file.
+describe('overlapping slices whose neighbours have not loaded', () => {
+  const POSITIONS = [0, 2.5, 5, 7.5, 10, 12.5, 15];
+
+  async function open(masked) {
+    const ids = await createSeries('ct', POSITIONS, {
+      plane: { sliceThickness: 5 },
+      loaded: masked,
+    });
+    ids.forEach((id, k) => masked.includes(k) || hideMetadataUntilLoaded(id));
+    createMask('seg', pick(ids, masked), square);
+    return ids;
+  }
+
+  it.each([
+    ['a lone slice', [3], 10],
+    ['the first slice', [0], 10],
+    ['slices apart, not in the order of the series', [5, 1], 20],
+  ])('count tissue once, for %s', async (_name, masked, volume) => {
+    await open(masked);
+    expect((await measure('seg')).volume).toMatchObject({
+      value: volume,
+      unit: 'mm³',
+    });
+  });
+
+  it('load the files next to the slice only', async () => {
+    const ids = await open([3]);
+    await measure('seg');
+    expect(ids.map((id) => !!cache.getImage(id))).toEqual(
+      POSITIONS.map((_, k) => k >= 2 && k <= 4)
+    );
+  });
+
+  it('take the stated thickness when those do not load', async () => {
+    const ids = await open([3]);
+    breakImage(ids[2]);
+    breakImage(ids[4]);
+    expect((await measure('seg')).volume.value).toBe(20);
   });
 });
 
@@ -461,4 +509,80 @@ describe('a calibration of the user counts for segments as for the ROI tools', (
     for (const { pointIJK, pointLPS } of maxIJKs)
       expect(pointLPS.slice(0, 2)).toEqual(pointIJK.slice(0, 2));
   });
+
+  // One slice cannot have other pixels than the slices next to it, and the same
+  // tissue has one volume, whichever slices have a mask image.
+  it.each([
+    ['a scale', { type: USER, scale: 2 }],
+    ['a mark as uncalibrated', { type: UNCALIBRATED }],
+  ])('one slice of a series with %s changes no volume', async (_name, mark) => {
+    const ids = await createSeries('ct', EVEN, { spacing: [0.5, 2] });
+    calibrations.add(ids[2], mark);
+    const onSlices = (i, j, id) =>
+      pick(ids, [2, 3]).includes(id) ? square(i, j) : 0;
+    createMask('full', ids, onSlices);
+    createMask('partial', pick(ids, [2, 3]), onSlices);
+    createMask('alone', pick(ids, [2]), onSlices);
+    const volumes = [];
+    for (const id of ['full', 'partial', 'alone']) {
+      const { volume } = await measure(id);
+      volumes.push(`${volume.value} ${volume.unit}`);
+    }
+    expect(volumes).toEqual(['24 mm³', '24 mm³', '12 mm³']);
+  });
+
+  it('one slice of a series without a pixel spacing gives that slice a size', async () => {
+    const plane = { hasPixelSpacing: false };
+    const ids = await createSeries('ct', EVEN, { plane });
+    calibrations.add(ids[2], { type: USER, scale: 2 });
+    createMask('alone', pick(ids, [2]), square);
+    createMask('partial', pick(ids, [2, 3]), square);
+    expect((await measure('alone')).volume).toMatchObject({
+      value: 3,
+      unit: 'mm³',
+    });
+    expect((await measure('partial')).volume).toMatchObject({
+      value: 8,
+      unit: 'voxels',
+    });
+  });
 });
+
+it.each([1, 6])(
+  'measures a volume that an application made, of %s slices',
+  async (count) => {
+    const size = 16 * 16 * count;
+    const geometry = {
+      dimensions: [16, 16, count],
+      spacing: [0.5, 0.5, 2],
+      origin: [3, 4, 5],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      metadata: { FrameOfReferenceUID: 'frame' },
+    };
+    const labels = new Uint8Array(size);
+    for (const i of [68, 69, 84, 85]) labels[i] = 1;
+    volumeLoader.createLocalVolume('source', {
+      ...geometry,
+      scalarData: new Float32Array(size).fill(5),
+    });
+    volumeLoader.createLocalVolume('labels', {
+      ...geometry,
+      scalarData: labels,
+      referencedVolumeId: 'source',
+    });
+    segmentation.addSegmentations([
+      {
+        segmentationId: 'seg',
+        segments: { 1: {} },
+        representation: {
+          type: 'Labelmap',
+          data: { volumeId: 'labels', referencedVolumeId: 'source' },
+        },
+      },
+    ]);
+    const { volume, mean } = await measure('seg');
+    expect(`${volume.value} ${volume.unit}`).toBe('2 mm³');
+    // Nothing says what the values are.
+    expect(`${mean.value} ${mean.unit}`).toBe('5 ');
+  }
+);
