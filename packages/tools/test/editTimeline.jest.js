@@ -691,18 +691,28 @@ describe('markers', () => {
       collect();
       return results.flatMap((ref, n) => (ref.deref() ? n : []));
     };
+    /** Work in progress, such as a frame, can hold a result for a moment more.
+     * One that nobody lets go of is still there after many of them. */
+    const expectAlive = async (expected) => {
+      let now = await alive();
+      for (let n = 0; n < 20 && String(now) !== String(expected); n++) {
+        await scene.rendered();
+        now = await alive();
+      }
+      expect(now).toEqual(expected);
+    };
     history.size = 2;
     for (let n = 1; n <= 6; n++) show(n);
     // Two steps and the state before the older one.
-    expect(await alive()).toEqual([3, 4, 5]);
+    await expectAlive([3, 4, 5]);
     history.undo(2);
     show(9);
-    expect(await alive()).toEqual([3, 6]);
+    await expectAlive([3, 6]);
     history.clear();
-    expect(await alive()).toEqual([6]);
+    await expectAlive([6]);
     expect(preview(scene).accept()).toBe(true);
     history.clear();
-    expect(await alive()).toEqual([]);
+    await expectAlive([]);
   });
 });
 
