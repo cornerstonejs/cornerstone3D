@@ -472,6 +472,21 @@ describe('the lifetime of a segment number', () => {
     expect(scene.segment(3)).toBe(old);
   });
 
+  it('waits while the application protects a segment that a step made', async () => {
+    const scene = await open();
+    const index = segmentation.addSegment(scene.key);
+    const target = { segmentationId: scene.key, segmentIndex: index };
+    setReadOnly(target, true);
+    expect(history.canUndo).toBe(false);
+    expect(history.undo()).toBe(false);
+    expect(scene.state().rows).toContain(index);
+    setReadOnly(target, false);
+    expect(history.undo()).toBe(true);
+    expect(scene.state().rows).not.toContain(index);
+    expect(history.redo()).toBe(true);
+    expect(scene.state().rows).toContain(index);
+  });
+
   it('keeps a destination while Undo passes the segment that had its number', async () => {
     const scene = await open();
     const target = { segmentationId: scene.key, segmentIndex: 3 };

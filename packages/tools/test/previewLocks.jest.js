@@ -1,4 +1,6 @@
+import { cache, utilities } from '@cornerstonejs/core';
 import { segmentation, setReadOnly } from '../src';
+import { draftPixels } from '../src/display/draftProjection';
 import { collections } from '../src/stateManagement/locking';
 import {
   changed,
@@ -11,7 +13,7 @@ import {
   segment,
   segmentationId,
   setMode,
-  shown,
+  shown as shownByVoxel,
   voxels,
 } from './labelmapScene';
 
@@ -33,6 +35,17 @@ const locks = {
   lock: (on) => segment(LIVER)[on ? 'lock' : 'unlock'](),
   protection: (on) => setReadOnly(target, on),
 };
+
+/** What the panes show. They draw whole slices, and tools read voxels. */
+function shown(group = 1) {
+  const byVoxel = shownByVoxel(group);
+  const bySlice = voxels(group, (pixels) => {
+    const values = draftPixels(pixels).getScalarData();
+    return { getAtIndex: (i) => values[i] };
+  });
+  expect(bySlice).toEqual(byVoxel);
+  return byVoxel;
+}
 
 let viewport;
 function open(storage) {
@@ -103,7 +116,6 @@ describe.each(everyStorage)('a lock after a proposal, on %s', (storage) => {
     const { labelmaps, segmentBindings } =
       segmentation.state.getSegmentation(segmentationId).representationData
         .Labelmap;
-    const { cache } = require('@cornerstonejs/core');
     const { labelmapId, labelValue } = segmentBindings[LIVER];
     const [first] = labelmaps[labelmapId].imageIds;
     segment(LIVER).lock();
@@ -192,7 +204,6 @@ describe.each(everyStorage)('a proposal under a lock, on %s', (storage) => {
     setReadOnly(target, true);
     expect(preview().accept()).toBe(true);
     // The application replaces all that this Accept stored.
-    const { cache } = require('@cornerstonejs/core');
     const { labelmaps, segmentBindings } =
       segmentation.state.getSegmentation(segmentationId).representationData
         .Labelmap;
@@ -207,6 +218,61 @@ describe.each(everyStorage)('a proposal under a lock, on %s', (storage) => {
     expect(voxels()).toEqual({});
   });
 });
+
+it('an erase of one segment does not ask about its neighbors', async () => {
+  open('two layers');
+  setMode('none');
+  await add(LIVER, [4, 5]);
+  await add(TUMOR, [5, 6]);
+  await add(SPLEEN, [5]);
+  expect(voxels()).toEqual({
+    [LIVER]: [4, 5],
+    [SPLEEN]: [5],
+    [TUMOR]: [5, 6],
+  });
+  await segmentation.modifySegment(segment(TUMOR), 'remove', imageOf([5]), {
+    viewport,
+    preview: true,
+  });
+  const erased = { [LIVER]: [4, 5], [SPLEEN]: [5], [TUMOR]: [6] };
+  expect(shown()).toEqual(erased);
+  segment(LIVER).lock();
+  segment(SPLEEN).lock();
+  expect(shown()).toEqual(erased);
+  expect(preview().accept()).toBe(true);
+  expect(voxels()).toEqual(erased);
+});
+
+it.each(['all', 'none'])(
+  'follows an image of the locked segment that the application replaces (%s)',
+  async (mode) => {
+    open('two layers');
+    setMode(mode);
+    // The proposal is on another layer than the lock.
+    await add(SPLEEN, [4, 5]);
+    segment(SPLEEN).lock();
+    expect(await propose(LIVER, [5, 6, 7])).toBe(true);
+    expect(shown()).toEqual({ [SPLEEN]: [4, 5], [LIVER]: [6, 7] });
+    const { labelmaps } =
+      segmentation.state.getSegmentation(segmentationId).representationData
+        .Labelmap;
+    const image = cache.getImage(labelmaps.B.imageIds[0]);
+    image.voxelManager = utilities.VoxelManager.createImageVoxelManager({
+      width: 4,
+      height: 4,
+      scalarData: Uint8Array.from({ length: 16 }, (_, i) => Number(i === 7)),
+      numberOfComponents: 1,
+    });
+    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
+      segmentationId
+    );
+    expect(preview()).toBeDefined();
+    const now = { [SPLEEN]: [7], [LIVER]: [5, 6] };
+    expect(shown()).toEqual(now);
+    expect(preview().accept()).toBe(true);
+    expect(voxels()).toEqual(now);
+  }
+);
 
 it.each(everyStorage)(
   'two proposed segments look the same whether one is locked or not, on %s',

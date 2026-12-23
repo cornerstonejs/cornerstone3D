@@ -20,6 +20,7 @@ import {
   imagePixels,
   lastRefusal,
   openScene,
+  pane,
   segment,
   segmentationId,
   voxels,
@@ -361,6 +362,45 @@ describe('volumes that store their own voxels', () => {
     ]);
     return () => [...pixels].flatMap((label, i) => (label ? [[i, label]] : []));
   }
+
+  it('show on each slice what a lock there holds back', async () => {
+    const { draftPixels } = require('../src/display/draftProjection');
+    openScene({ slices: 1 });
+    const stored = addVolume('own', { 1: {}, 2: {} });
+    const { voxelManager } = cache.getVolume('own');
+    // Segment 1 is on the last two slices only.
+    for (const i of [20, 21, 37]) voxelManager.setAtIndex(i, 1);
+    const live = (index) => segmentation.get('own').segment(index);
+    live(1).lock();
+    const viewport = pane('own-pane');
+    require('../src')
+      .context.forViewport(viewport)
+      .configure({ activeSegmentationId: 'own' });
+    expect(
+      await modifySegment(
+        live(2),
+        'add',
+        { grid: grid(SLICES), runs: [4, 6, 20, 23, 36, 38] },
+        { viewport, preview: true }
+      )
+    ).toBe(true);
+    const partly = [
+      [4, 2],
+      [5, 2],
+      [20, 1],
+      [21, 1],
+      [22, 2],
+      [36, 2],
+      [37, 1],
+    ];
+    const whole = () =>
+      [...draftPixels(voxelManager).getScalarData()].flatMap((label, i) =>
+        label ? [[i, label]] : []
+      );
+    expect(whole()).toEqual(partly);
+    expect(segmentation.getPreview(viewport).accept()).toBe(true);
+    expect(stored()).toEqual(partly);
+  });
 
   it('are copied, cleared and restored like images', () => {
     openScene({ slices: 1 });

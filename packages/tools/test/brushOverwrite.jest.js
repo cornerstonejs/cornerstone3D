@@ -218,6 +218,40 @@ describe('a brush preview', () => {
     expect(scene.voxels()).toEqual(shown);
   });
 
+  it.each([false, true])(
+    'an eraser that waits leaves alone what is locked by now (own layer %s)',
+    async (moved) => {
+      scene = await openBrushScene();
+      scene.select(1);
+      scene.stroke('paint', line);
+      scene.select(2);
+      scene.stroke('paint', [
+        [12, 8],
+        [13, 8],
+      ]);
+      if (moved)
+        segmentation.helpers.moveSegmentToPrivateLabelmap(scene.key, 1);
+      const before = scene.voxels();
+      scene.stroke('previewErase', [
+        [8, 8],
+        [13, 8],
+      ]);
+      const erased = scene.shown();
+      expect(erased[1].length).toBeLessThan(before[1].length);
+      scene.segment(1).lock();
+      const spared = scene.shown();
+      expect(spared).toEqual({
+        1: before[1],
+        ...(erased[2] && { 2: erased[2] }),
+      });
+      scene.segment(1).unlock();
+      expect(scene.shown()).toEqual(erased);
+      scene.segment(1).lock();
+      expect(accept()).toBe(true);
+      expect(scene.voxels()).toEqual(spared);
+    }
+  );
+
   it('with none, a pending stroke never covers the segment below it', async () => {
     scene = await openBrushScene();
     scene.setMode('none');

@@ -888,6 +888,28 @@ describe('undo order of a preview', () => {
     expect(segmentation.getPreview(viewport)).toBeUndefined();
     expect([...original]).toEqual([1, 0, 2, 255]);
   });
+  it('gives an AI mask its own layer although a lock holds all of it back', () => {
+    const { getConfig, setConfig } = require('../src/config');
+    const prior = getConfig();
+    setConfig({ ...prior, segmentation: { overwriteMode: 'none' } });
+    cacheReference();
+    try {
+      setReadOnly(vessel, true);
+      expect(prepareMask(viewport, source).publish(new Set([0]))).toBe(true);
+      expect(segmentation.getPreview(viewport)?.accept()).toBe(false);
+      setReadOnly(vessel, false);
+      expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
+      const mask = masks.getSegmentation('mask');
+      const { labelmapId, labelValue } = getSegmentBinding(mask, 2);
+      const { labelmaps } = mask.representationData.Labelmap;
+      const own = cache.getImage(labelmaps[labelmapId].imageIds[0]);
+      expect(own.voxelManager.getAtIndex(0)).toBe(labelValue);
+      // Both have the voxel.
+      expect(original[0]).toBe(1);
+    } finally {
+      setConfig(prior);
+    }
+  });
   it('retries marker work on release, keeps manual fixes above later predictions and cancels late results', () => {
     const restore = jest.fn(),
       retry = jest.fn();
