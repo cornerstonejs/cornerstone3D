@@ -116,9 +116,9 @@ function resolveOperation(
  * performing AVERAGE, SUM or SUBTRACT operations.
  *
  * Every group must be fully loaded: a voxel that is not there yet would count as
- * 0. Wait for `IMAGE_VOLUME_LOADING_COMPLETED` of the volume, for
- * `DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED` of the groups, or ask
- * `dynamicVolume.isDimensionGroupLoaded(dimensionGroupNumber)`.
+ * 0. Ask `dynamicVolume.isDimensionGroupLoaded(dimensionGroupNumber)` first, and
+ * again at each `DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED` of the volume. At
+ * `IMAGE_VOLUME_LOADING_COMPLETED` the load has ended, but images can have failed.
  *
  * @param dynamicVolume - volume to compute dimension group data from
  * @param operation - operation to perform on dimension group data, operations include

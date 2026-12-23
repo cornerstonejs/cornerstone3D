@@ -233,7 +233,7 @@ interface ImageVolumeModifiedEventDetail {
  * IMAGE_VOLUME_LOADING_COMPLETED Event's data
  */
 interface ImageVolumeLoadingCompletedEventDetail {
-  /** the loaded volume */
+  /** the volume whose load ended */
   volumeId: string;
   /** FrameOfReferenceUID where the volume belongs to */
   FrameOfReferenceUID: string;
@@ -522,8 +522,8 @@ type ImageVolumeModifiedEvent = CustomEventType<ImageVolumeModifiedEventDetail>;
 
 /**
  * IMAGE_VOLUME_LOADING_COMPLETED Event type
- * This event is fired when a volume is fully loaded, means all the frames
- * are loaded and cached.
+ * This event is fired at the end of each load of a volume, also when images
+ * failed. `volume.loadStatus.loaded` tells whether every image is there.
  */
 type ImageVolumeLoadingCompletedEvent =
   CustomEventType<ImageVolumeLoadingCompletedEventDetail>;

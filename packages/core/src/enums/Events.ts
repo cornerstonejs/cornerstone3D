@@ -93,8 +93,11 @@ enum Events {
    */
   IMAGE_VOLUME_MODIFIED = 'CORNERSTONE_IMAGE_VOLUME_MODIFIED',
   /**
-   * Triggers on the eventTarget when the image volume loading is completed and all
-   * frames are loaded and inserted into a volume.
+   * Triggers on the eventTarget at the end of each load of a streaming volume,
+   * also when images failed. `volume.loadStatus.loaded` is true only when every
+   * image is there. Add the listener before the load starts: the event is not
+   * repeated for a later one, and a load of cached images ends inside
+   * `volume.load()`. A cancelled load triggers `IMAGE_VOLUME_LOADING_CANCELLED`.
    *
    * Make use of {@link EventTypes.ImageVolumeLoadingCompletedEvent | ImageVolumeLoadingCompleted Event Type } for typing your
    * event listeners for IMAGE_VOLUME_LOADING_COMPLETED event, and see what event detail is included
