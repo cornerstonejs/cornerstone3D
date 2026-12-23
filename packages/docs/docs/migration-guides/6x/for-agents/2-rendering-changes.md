@@ -2860,9 +2860,10 @@ await viewport.setDisplaySets({
 - **A cancelled load has no end.** `cancelLoading()`, and the removal of the
   volume from the cache, fire `IMAGE_VOLUME_LOADING_CANCELLED`. The callback and
   `IMAGE_VOLUME_LOADING_COMPLETED` do not come.
-- **A volume that has nothing to load has no `loadStatus`.** That is a local
-  volume, or one that `createAndCacheVolumeFromImages` made when all images were
-  in the cache. It fires no event, and `load(callback)` does not call back.
+- **A volume that has nothing to load has no `loadStatus`.** That is a local or
+  derived volume, or one that `createAndCacheVolumeFromImages` made when all
+  images were in the cache. It fires no event, and `load(callback)` does not call
+  back.
 - **A later `load()` asks for the failed images again.** Each mount calls it,
   so `IMAGE_VOLUME_LOADING_COMPLETED` can fire once more.
 - **`imageLoader.loadAndCacheImage(imageId, options, signal?)`** resolves with
