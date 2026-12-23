@@ -322,6 +322,11 @@ describe.each(['gpu', 'cpu'] as const)('on the %s', (renderBackend) => {
     const mpr = createPane('mpr');
     await openVolume(mpr);
     await series.answer();
+    // The first frames of a page decode slowly: close the pane once each slice
+    // has an image or the copy of a neighbour.
+    await expect
+      .poll(() => series.imageIds.every((id) => cache.getImage(id)))
+      .toBe(true);
     engine.disableElement('mpr');
     cache.removeVolumeLoadObject(VOLUME_ID);
     await series.answer();
