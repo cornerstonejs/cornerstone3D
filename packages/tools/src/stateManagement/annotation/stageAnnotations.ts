@@ -11,6 +11,7 @@ import {
   initializeHoles,
   validateRegion,
 } from '../../utilities/contours/region';
+import { makePlace } from '../../utilities/segmentation/separateLayers';
 import {
   annotationOptions,
   ownerOf,
@@ -21,6 +22,7 @@ import { outsideBatch } from '../batch';
 import {
   annotationEntry,
   assertId,
+  destinationEntry,
   getEntry,
   rejectChange,
   targetKey,
@@ -153,17 +155,23 @@ export function stageAnnotations(
     return { segmentationId, segmentIndex: segment.segmentIndex };
   }
 
+  /** Each segment that the batch creates, once. */
+  const newSegments = () => [
+    ...new Map(
+      ordered
+        .map(missingSegment)
+        .filter(Boolean)
+        .map((target) => [targetKey(target), target])
+    ).values(),
+  ];
+  // A mask with a labelmap too needs a label for each of them. This throws
+  // before anything changes when there is none.
+  for (const target of newSegments())
+    if (!getEntry(target)) makePlace(destinationEntry(target));
+
   return {
     ids: [...ids],
-    /** Each segment that the batch creates, once. */
-    newSegments: () => [
-      ...new Map(
-        ordered
-          .map(missingSegment)
-          .filter(Boolean)
-          .map((target) => [targetKey(target), target])
-      ).values(),
-    ],
+    newSegments,
     recordHistory:
       options.recordHistory &&
       !options.readOnly &&

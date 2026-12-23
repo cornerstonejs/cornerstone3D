@@ -3,6 +3,7 @@ import type { Annotation, Segment, Segmentation } from '../../../types';
 import type { SegmentTarget, SegmentationTarget } from '../../../display/types';
 import {
   attach,
+  destinationEntry,
   detach,
   getEntry,
   keepPlace,
@@ -12,6 +13,7 @@ import {
 import { syncSegments } from '../../segmentationStore';
 import { drawnRow } from '../drawnRows';
 import { insertSegment, takeSegment } from '../segmentRow';
+import { makePlace } from '../../../utilities/segmentation/separateLayers';
 import { editable } from './contourEdits';
 
 /** Call after computing and checking the entire operation. The row and its
@@ -47,6 +49,7 @@ export function contourDestination(
         cachedStats: {},
       };
   if (!existing) {
+    makePlace(destinationEntry(target));
     insertSegment(mask(), record);
     syncSegments(parent);
   }

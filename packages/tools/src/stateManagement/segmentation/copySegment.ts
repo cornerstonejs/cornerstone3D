@@ -239,6 +239,7 @@ export function copySegment(options: CopySegmentOptions): number | false {
     target
   );
   if (!records.length) return existing ? index : false;
+  if (!existing) makePlace(entry);
   storeContours(
     records,
     entry,

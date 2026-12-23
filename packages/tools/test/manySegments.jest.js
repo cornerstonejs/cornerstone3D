@@ -1,8 +1,10 @@
 import { cache, imageLoader } from '@cornerstonejs/core';
-import { segmentation } from '../src';
+import { annotation, segmentation } from '../src';
+import { add } from '../src/utilities/contourSegmentation/logicalOperators';
 import { insertSegment } from '../src/stateManagement/segmentation/segmentRow';
 import { volumeEdit } from '../src/utilities/segmentation/labelmapWrite';
 import { history, openBrushScene } from './brushScene';
+import { openContourScene, settled } from './contourScene';
 
 // A byte holds 255 labels. The segments after that get a layer that the library
 // adds, and nobody sees a difference: not the other segments, not Undo and not
@@ -352,5 +354,93 @@ describe('a mask with as many segments as a byte has labels', () => {
     const last = 2 * FULL + 1;
     expect(scene.state().rows.at(-1)).toBe(last);
     expect(Object.keys(scene.state().stored)).toEqual([`${FULL}`, `${last}`]);
+  });
+});
+
+describe('contours of a mask that also has a full labelmap', () => {
+  const recorded = { recordHistory: true };
+  async function openContours() {
+    const scene = await openContourScene({ slices: 2 });
+    scenes.push(scene);
+    const { key: segmentationId, imageIds } = scene;
+    segmentation.updateSegmentations([
+      { segmentationId, payload: { segments: rowsOf(FULL) } },
+    ]);
+    const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+    segmentation.addRepresentationData({
+      segmentationId,
+      type: 'Labelmap',
+      data: {
+        imageIds: images.map(({ imageId }) => imageId),
+        referencedImageIds: imageIds,
+      },
+    });
+    history.clear();
+    await scene.go(0);
+    for (const index of [1, 2]) {
+      segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, index);
+      scene.ring([7 + index, 8], 4);
+    }
+    return scene;
+  }
+
+  it.each([
+    [
+      'a drawing',
+      (scene) => {
+        segmentation.segmentIndex.setActiveSegmentIndex(scene.key, NEW);
+        scene.ring([8, 8], 3);
+      },
+    ],
+    ['a copy', (scene) => expect(copy(scene, 1)).toBe(NEW)],
+    [
+      'a combination',
+      (scene) =>
+        expect(
+          add(scene.target(1), scene.target(2), { segmentationId: scene.key })
+        ).toBe(NEW),
+    ],
+    [
+      'an import',
+      (scene) => {
+        const contour = JSON.parse(JSON.stringify(scene.contours()[0]));
+        contour.annotationUID = 'imported';
+        contour.data.segmentation.segmentIndex = NEW;
+        annotation.state.addAnnotation(contour, recorded);
+      },
+    ],
+  ])('get a label for the next segment with %s', async (_name, edit) => {
+    const scene = await openContours();
+    const { cursor } = history;
+    const before = scene.state();
+    edit(scene);
+    await settled();
+    const after = scene.state();
+    expect(history.cursor).toBe(cursor + 1);
+    expect(after.rows).toContain(NEW);
+    expect(scene.on(0, NEW)).toHaveLength(1);
+    checkLabels(scene);
+    expect(layerOf(scene, NEW)).not.toBe(layerOf(scene, 1));
+    for (let round = 0; round < 2; round++) {
+      expect(history.undo()).toBe(true);
+      expect(scene.state()).toEqual(before);
+      expect(history.redo()).toBe(true);
+      expect(scene.state()).toEqual(after);
+      checkLabels(scene);
+    }
+  });
+
+  it('change nothing when no layer can be added', async () => {
+    const scene = await openContours();
+    const { cursor } = history;
+    const before = scene.state();
+    // Nobody can tell where the slices of another layer have to be.
+    const [layer] = Object.values(labelmapOf(scene).labelmaps);
+    cache.removeImageLoadObject(layer.imageIds[1], { force: true });
+    expect(() =>
+      add(scene.target(1), scene.target(2), { segmentationId: scene.key })
+    ).toThrow(RangeError);
+    expect(scene.state()).toEqual(before);
+    expect(history.cursor).toBe(cursor);
   });
 });
