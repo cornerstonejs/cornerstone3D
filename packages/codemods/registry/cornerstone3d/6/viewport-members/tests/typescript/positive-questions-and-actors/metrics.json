@@ -21,6 +21,14 @@
     {
       "cardinality": {
         "file": "input.ts",
+        "line": "12",
+        "rule": "getCurrentSlicePixelData: getCurrentSliceData gives the pixels as the view shows them, from its top left. 5.x gave the rows of a sagittal and a coronal view from the bottom up, and ignored flips and turns. Remove code that turned the rows around"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
         "line": "15",
         "rule": "getAllVolumeIds: getVolumeIds gives the source first, [] while the viewport shows a stack, and no labelmap that the tools draw as images beside a slice cut on the CPU"
       },

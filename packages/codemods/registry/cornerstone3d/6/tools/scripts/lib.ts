@@ -111,6 +111,18 @@ const FAMILY_OF_VIEWPORT_TYPE: Record<string, ViewportFamily> = {
   ECG_NEXT: 'ecg',
 };
 
+/** The 5.x types of a stack viewport. */
+const STACK_TYPES = new Set(['IStackViewport', 'StackViewport']);
+
+/** The 6.0 names of the calls that reset the view of a viewport. */
+const RESET_METHODS: Record<string, string> = {
+  resetCamera: 'resetViewState',
+  resetCameraForResize: 'resetViewStateForResize',
+};
+
+/** The options of `resetCamera` that `resetViewState` has too. */
+const RESET_KEYS = new Set(['resetPan', 'resetZoom', 'resetOrientation']);
+
 /** The keys of a viewport input that hold its type. */
 const VIEWPORT_TYPE_KEYS = new Set(['type', 'viewportType']);
 
@@ -2737,6 +2749,168 @@ export function viewportFamily(
   return declaration.value
     ? viewportFamily(declaration.value, depth + 1)
     : undefined;
+}
+
+/**
+ * Returns the id in the `getViewport(id)` that a viewport expression comes
+ * from, also through a `const`.
+ */
+function viewportIdOf(node: Node, depth = 0): Node | undefined {
+  const inner = unwrap(node);
+
+  if (inner.kind() === 'identifier') {
+    const value = depth < 4 ? declarationOf(inner)?.value : undefined;
+
+    return value ? viewportIdOf(value, depth + 1) : undefined;
+  }
+
+  const parts = methodCall(inner);
+
+  return parts?.method === 'getViewport' ? parts.args[0] : undefined;
+}
+
+/**
+ * Tells whether the inputs of the file that name a viewport id (of
+ * `enableElement`, `setViewports` or a helper) all create a viewport whose
+ * 5.x reset kept its slice: a stack, or a viewport that is not planar.
+ * Undefined when no input has the id and a type.
+ */
+function inputsKeepSlice(id: Node): boolean | undefined {
+  const found: boolean[] = [];
+
+  for (const object of (id.ancestors().pop() ?? id).findAll({
+    rule: { kind: 'object' },
+  })) {
+    const entries = object.children();
+    const entry = (keys: Set<string>) =>
+      entries.find((child) =>
+        child.kind() === 'pair'
+          ? keys.has(staticKeyName(child.field('key')) ?? '')
+          : child.kind() === 'shorthand_property_identifier' &&
+            keys.has(child.text())
+      );
+    const idEntry = entry(new Set(['viewportId']));
+    const typeEntry = entry(VIEWPORT_TYPE_KEYS);
+    const idNode = idEntry?.field('value') ?? idEntry;
+
+    if (!idNode || !typeEntry || !isSameViewportId(idNode, id)) {
+      continue;
+    }
+
+    const type = typeEntry.field('value') && unwrap(typeEntry.field('value'));
+    const owner =
+      type?.kind() === 'member_expression' ? type.field('object') : undefined;
+    const member =
+      owner && isCoreEnum(owner, 'ViewportType')
+        ? (type.field('property')?.text() ?? '')
+        : '';
+    const family = FAMILY_OF_VIEWPORT_TYPE[member];
+
+    found.push(
+      member === 'STACK' ||
+        (family !== undefined && family !== 'planar') ||
+        /^['"]stack['"]$/.test(type?.text() ?? '')
+    );
+  }
+
+  return found.length ? found.every(Boolean) : undefined;
+}
+
+/**
+ * Tells whether the file proves that the 5.x reset of a viewport kept its
+ * slice. That of a volume viewport went to the middle slice. A cast to a
+ * stack proves nothing: code that serves every viewport casts to one to reach
+ * its members. A parameter of that type and a call of `setStack` do.
+ */
+function resetKeptSlice(viewport: Node): boolean {
+  const id = viewportIdOf(viewport);
+  const byInputs = id ? inputsKeepSlice(id) : undefined;
+
+  if (byInputs !== undefined) {
+    return byInputs;
+  }
+
+  const family = viewportFamily(viewport);
+
+  if (family && family !== 'planar') {
+    return true;
+  }
+
+  const target = unwrap(viewport);
+  const binding =
+    target.kind() === 'identifier' ? stableBinding(target) : undefined;
+  const parameter = binding?.parent();
+
+  if (!binding || !parameter) {
+    return false;
+  }
+
+  const types = PARAMETER_KINDS.has(parameter.kind())
+    ? topLevelCoreTypes(
+        parameter.children().find((child) => child.kind() === 'type_annotation')
+      )
+    : [];
+
+  return (
+    (types.length > 0 && types.every((name) => STACK_TYPES.has(name))) ||
+    referencesOf(binding).some((reference) => {
+      const member = reference.parent();
+
+      return (
+        member?.kind() === 'member_expression' &&
+        member.field('object')?.id() === reference.id() &&
+        member.field('property')?.text() === 'setStack'
+      );
+    })
+  );
+}
+
+/** A 5.x call that resets the view of a viewport. */
+export interface LegacyReset {
+  /** The name of the call in 6.0. */
+  name: string;
+  /** The edit that writes it, or undefined for options that 6.0 has not. */
+  edit?: Edit;
+  /**
+   * Whether the call could move the viewport to its middle slice, where the
+   * call of 6.0 keeps the slice.
+   */
+  movedSlice: boolean;
+}
+
+/**
+ * Reads a call of `resetCamera` or `resetCameraForResize`, or returns
+ * undefined for another call.
+ */
+export function legacyReset(call: Node): LegacyReset | undefined {
+  const parts = methodCall(call);
+
+  if (!parts || !Object.hasOwn(RESET_METHODS, parts.method)) {
+    return undefined;
+  }
+
+  const { object, property, method, args } = parts;
+  const options =
+    args.length === 1 && args[0].kind() === 'object'
+      ? objectEntries(args[0])
+      : undefined;
+  const hasTwin =
+    method !== 'resetCamera' ||
+    !args.length ||
+    Boolean(
+      options &&
+        !options.hasSpread &&
+        options.keys.every((key) => RESET_KEYS.has(key))
+    );
+  // With the pan kept, 5.x kept the point in view and its slice too.
+  const keepsPan =
+    options?.pairs.get('resetPan')?.field('value')?.kind() === 'false';
+
+  return {
+    name: RESET_METHODS[method],
+    edit: hasTwin ? property.replace(RESET_METHODS[method]) : undefined,
+    movedSlice: !keepsPan && !resetKeptSlice(object),
+  };
 }
 
 /**

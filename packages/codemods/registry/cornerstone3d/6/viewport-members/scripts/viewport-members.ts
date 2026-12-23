@@ -16,6 +16,7 @@ import {
   isMountedBefore,
   isRenderingEngine,
   keptValue,
+  legacyReset,
   viewportEvidence,
   memberRule,
   methodCall,
@@ -36,7 +37,6 @@ const review = new HeldMetric(useMetricAtom('cornerstone3d-6-review'));
 
 /** The members whose call keeps its arguments under a new name. */
 const RENAMED_METHODS: Record<string, string> = {
-  resetCameraForResize: 'resetViewStateForResize',
   getTargetImageIdIndex: 'getCurrentImageIdIndex',
   getViewPresentation: 'getViewFraming',
   setViewPresentation: 'setViewFraming',
@@ -49,6 +49,21 @@ const RENAMED_METHOD_REVIEWS: Record<string, string> = {
   setViewPresentation:
     'setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale); a whole framing spread into the patch keeps its own zoom and pan, so pass only the keys that change',
 };
+
+/** The review note of a reset that could move a 5.x viewport to another slice. */
+const RESET_KEEPS_SLICE =
+  'it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it';
+
+/** The review note of a window of a video or a slide. */
+const MEDIA_WINDOW =
+  'lower is black and upper is white on a video and a slide now, so a narrower window gives more contrast. 5.x applied a window the other way round: drop a value that was tuned to its look';
+
+/** The review note of the white of a video or a slide. */
+const MEDIA_WHITE =
+  'setAverageWhite: the average white becomes a neutral white now. Compare the colors with the picture, and drop a value that was tuned to the look of 5.x';
+
+/** The families whose picture the browser draws. */
+const MEDIA_FAMILIES = new Set(['video', 'wsi']);
 
 /**
  * The members whose call becomes a fixed read of `getActors()`, of
@@ -89,7 +104,7 @@ const ORIENTATION_CHANGEABLE =
 /** The members whose call becomes a function of the core `utilities`. */
 const UTILITY_CALLS: Record<
   string,
-  { name: string; arity: number; suffix?: string }
+  { name: string; arity: number; suffix?: string; review?: string }
 > = {
   isInAcquisitionPlane: { name: 'isInAcquisitionPlane', arity: 0 },
   getSlicesClippingPlanes: { name: 'getSlicesClippingPlanes', arity: 0 },
@@ -98,6 +113,8 @@ const UTILITY_CALLS: Record<
     name: 'getCurrentSliceData',
     arity: 0,
     suffix: '.scalarData',
+    review:
+      'getCurrentSlicePixelData: getCurrentSliceData gives the pixels as the view shows them, from its top left. 5.x gave the rows of a sagittal and a coronal view from the bottom up, and ignored flips and turns. Remove code that turned the rows around',
   },
 };
 
@@ -266,9 +283,6 @@ const ECG_VIEW_KEYS: Record<string, string> = {
   traceLayout: 'traceLayout',
   layoutType: 'traceLayout',
 };
-
-/** The keys of `resetCamera` that `resetViewState` takes. */
-const RESET_KEYS = new Set(['resetPan', 'resetZoom', 'resetOrientation']);
 
 /** The keys of `setCamera` that the view state of a planar viewport takes. */
 const FLIP_KEYS = new Set(['flipHorizontal', 'flipVertical']);
@@ -679,11 +693,20 @@ function rewriteSetProperties(
 
   const method = isEcgView ? 'setViewState' : 'setDisplaySetAppearance';
   const names = isEcgView ? ECG_VIEW_KEYS : RENAMED_APPEARANCE_KEYS;
-
-  return run.edits.add(
+  const isRewritten = run.edits.add(
     property.replace(method),
     args[0].replace(renameKeys(args[0], names, colormap.edits))
   );
+
+  if (
+    isRewritten &&
+    keys.includes('voiRange') &&
+    MEDIA_FAMILIES.has(viewportFamily(object) ?? '')
+  ) {
+    review.increment(site(run.root, `voiRange: ${MEDIA_WINDOW}`, call));
+  }
+
+  return isRewritten;
 }
 
 /**
@@ -863,7 +886,7 @@ function rewriteCall(run: Run, call: Node): void {
   }
 
   if (UTILITY_CALLS[method]) {
-    const { name, arity, suffix = '' } = UTILITY_CALLS[method];
+    const { name, arity, suffix = '', review: note } = UTILITY_CALLS[method];
     const utilities =
       args.length === arity
         ? run.imports.ensure('utilities', { at: call })
@@ -875,23 +898,22 @@ function rewriteCall(run: Run, call: Node): void {
       !run.edits.add(call.replace(`${utilities}.${name}(${callArgs})${suffix}`))
     ) {
       reportSite(run, method, call);
+    } else if (note) {
+      review.increment(site(run.root, note, call));
     }
 
     return;
   }
 
   switch (method) {
-    case 'resetCamera': {
-      const keys = args.length === 0 ? [] : literalKeys(args[0]);
+    case 'resetCamera':
+    case 'resetCameraForResize': {
+      const { name, edit, movedSlice } = legacyReset(call);
 
-      if (
-        args.length > 1 ||
-        !keys ||
-        keys.some((key) => !RESET_KEYS.has(key))
-      ) {
-        reportSite(run, 'resetCamera: options without a twin', call);
-      } else {
-        run.edits.add(property.replace('resetViewState'));
+      if (!edit || !run.edits.add(edit)) {
+        reportSite(run, `${method}: options without a twin`, call);
+      } else if (movedSlice) {
+        review.increment(site(run.root, `${name}: ${RESET_KEEPS_SLICE}`, call));
       }
 
       return;
@@ -969,6 +991,7 @@ function rewriteCall(run: Run, call: Node): void {
           property.replace('setDisplaySetAppearance'),
           call.field('arguments').replace(`({ averageWhite: ${argTexts[0]} })`)
         );
+        review.increment(site(run.root, MEDIA_WHITE, call));
       } else {
         reportSite(run, method, call);
       }
@@ -1179,6 +1202,7 @@ const codemod: Codemod<TSX> = (root) => {
     ...REPORTED_METHODS,
     ...FAMILY_METHODS,
     'resetCamera',
+    'resetCameraForResize',
     'setProperties',
     'setCamera',
     'isOrientationChangeable',

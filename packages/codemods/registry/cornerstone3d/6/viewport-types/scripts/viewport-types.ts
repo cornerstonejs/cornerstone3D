@@ -13,6 +13,7 @@ import {
   isCoreEnum,
   isRenderingEngine,
   isStableBinding,
+  legacyReset,
   mergedOperands,
   methodCall,
   objectEntries,
@@ -864,12 +865,45 @@ function reportMergedOperands(run: Run): void {
 }
 
 /**
+ * Renames the reset of a viewport that kept its slice in 5.x as it does in
+ * 6.0, such as a stack. It is done here because the types tell a stack from
+ * a volume viewport only until this step and the next one: any other reset
+ * is left for `viewport-members`, which lists it for review.
+ */
+function renameKeptResets(run: Run): void {
+  for (const call of run.rootNode.findAll({
+    rule: {
+      kind: 'call_expression',
+      has: {
+        field: 'function',
+        kind: 'member_expression',
+        has: {
+          field: 'property',
+          regex: '^(resetCamera|resetCameraForResize)$',
+        },
+      },
+    },
+  })) {
+    const reset = legacyReset(call);
+
+    if (
+      reset?.edit &&
+      !reset.movedSlice &&
+      viewportEvidence(methodCall(call)?.object) === 'core'
+    ) {
+      run.edits.add(reset.edit);
+    }
+  }
+}
+
+/**
  * Rewrites the removed and deprecated viewport types of Cornerstone3D 5.x:
  * `STACK` and `ORTHOGRAPHIC` in a viewport input become `PLANAR`, a comparison
  * with `viewport.type` asks for the content mode, the `_NEXT` members and
  * the `*Next` strings get their plain names. `PERSPECTIVE` and every other
  * site are reported. A function that now returns one type where it returned
- * two, and two operands that are now the same, are reported for review.
+ * two, and two operands that are now the same, are reported for review. The
+ * reset of a stack gets its 6.0 name while its type still shows the stack.
  */
 const codemod: Codemod<TSX> = (root) => {
   const rootNode = root.root();
@@ -921,6 +955,7 @@ const codemod: Codemod<TSX> = (root) => {
   reportBracketMembers(run);
   reportMergedReturns(run);
   reportMergedOperands(run);
+  renameKeptResets(run);
 
   if (!run.edits.all().length) {
     return null;

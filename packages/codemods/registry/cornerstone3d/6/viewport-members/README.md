@@ -25,7 +25,9 @@ its name, and so is a legacy member in brackets
 (`viewport['getProperties']()`). A `renderer.resetCamera()` of vtk.js stays.
 
 - `resetCamera()` and `resetCamera({ resetPan, resetZoom, resetOrientation })`
-  become `resetViewState(...)`.
+  become `resetViewState(...)`, and `resetCameraForResize()` becomes
+  `resetViewStateForResize()`. Both are listed for [review](#review) where
+  5.x could go to another slice.
 - `setProperties({ ... })` with one object of appearance keys becomes
   `setDisplaySetAppearance({ ... })`, which sets the source display set;
   `VOILUTFunction` becomes `voiLUTFunction`, also as a quoted key, which
@@ -35,8 +37,7 @@ its name, and so is a legacy member in brackets
   becomes `traceLayout`). In its `colormap` literal a number in `opacity`
   becomes the `opacity` of the appearance beside the colormap, and a list in
   `opacity` becomes `opacityMapping` (6.0 has one opacity).
-- `resetCameraForResize()` becomes `resetViewStateForResize()`,
-  `getTargetImageIdIndex()` `getCurrentImageIdIndex()`.
+- `getTargetImageIdIndex()` becomes `getCurrentImageIdIndex()`.
 - `getViewPresentation(selector)` and `setViewPresentation(presentation)`
   become `getViewFraming(selector)` and `setViewFraming(framing)`, each listed
   for review: zoom and pan of the framing are against the fit, the framing
@@ -132,6 +133,37 @@ The step also reports removed helpers of the core
 `renderViewports` with the ids of the viewports of that frame of reference.
 
 ## Review
+
+**A reset keeps the slice now.** In 5.x the reset of a volume viewport went
+to its middle slice, and that of a stack viewport kept its image. An MPR pane
+with a Reset button behaves differently, so each such rewrite has an entry.
+To go to the middle slice as well:
+
+```ts
+viewport.resetViewState();
+viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2));
+```
+
+There is no entry where 5.x kept the slice too:
+
+- `resetCamera({ resetPan: false })`.
+- A viewport that is not planar.
+- A stack, when the file proves it: every input of `enableElement` or
+  `setViewports` with that viewport id has the type `STACK`, a parameter has
+  a stack type, or the file calls `setStack` on it. The `viewport-types` step
+  renames these, before it writes one type for stacks and volumes.
+
+A cast such as `viewport as Types.IStackViewport` proves nothing. A viewer
+uses it to reach the members of a stack on every kind of pane.
+
+Other rewrites that change what the user sees:
+
+- `getCurrentSlicePixelData()`: the pixels come as the view shows them, from
+  its top left. 5.x gave a sagittal and a coronal view from the bottom up and
+  ignored flips and turns.
+- `voiRange` of a video or a slide, and `setAverageWhite()`: 5.x applied the
+  window and the white the wrong way round. Drop values that were tuned to
+  its look.
 
 The rewrite of `getAllVolumeIds()` is listed for review: `getVolumeIds`
 gives the source first (5.x gave the order in which the volumes were

@@ -41,6 +41,12 @@ an alias of `Enums`, the namespace import, or `const { ViewportType } = Enums`.
   shows to come from Cornerstone. The strings `'stack'` and
   `'orthographic'` become `'planar'` in such a viewport input.
 
+- `resetCamera()` and `resetCameraForResize()` of a viewport that kept its
+  slice in 5.x, such as a proven stack, become `resetViewState()` and
+  `resetViewStateForResize()`. It happens here because later steps cannot
+  tell a stack from a volume viewport any more. `viewport-members` renames
+  the others and [lists them for review](../viewport-members/README.md#review).
+
 ## Reported
 
 - Manual: a comparison of the type of a viewport with `STACK` or

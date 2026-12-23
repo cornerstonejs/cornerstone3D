@@ -16,5 +16,15 @@
       },
       "count": 1
     }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "29",
+        "rule": "setAverageWhite: the average white becomes a neutral white now. Compare the colors with the picture, and drop a value that was tuned to the look of 5.x"
+      },
+      "count": 1
+    }
   ]
 }
