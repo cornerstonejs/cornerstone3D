@@ -561,6 +561,10 @@ class PlanarViewport extends BaseViewport<
    */
   private initialDisplayArea?: PlanarDisplayArea;
   private readonly stopWatchingCanvases: () => void;
+  /** Whether a canvas shows a draw of display sets, see `clearLastPicture`. */
+  private showsPicture = false;
+  /** A `setDisplaySets` removes the shown display sets and mounts new ones. */
+  private replacesDisplaySets = false;
   /** Set when a render path draws in `render()` instead of the engine. */
   private drewOutsideEngine = false;
   /**
@@ -876,6 +880,7 @@ class PlanarViewport extends BaseViewport<
             return;
           }
 
+          this.carryPictureOver(renderMode);
           this.renderContext.renderPath.renderMode = renderMode;
           this.setRenderModeVisibility(renderMode, cpuCanvas, vtkCanvas);
         },
@@ -1095,10 +1100,17 @@ class PlanarViewport extends BaseViewport<
     loaded: PlanarDataLoad[]
   ): Promise<void> {
     this.clearResolvedViewCache();
-    this.removeReplaceableData(mounts, loaded);
+    this.replacesDisplaySets = true;
 
-    for (const [index, { displaySetId, options }] of mounts.entries()) {
-      await this.addDisplaySetInternal(displaySetId, options, loaded[index]);
+    try {
+      this.removeReplaceableData(mounts, loaded);
+
+      for (const [index, { displaySetId, options }] of mounts.entries()) {
+        await this.addDisplaySetInternal(displaySetId, options, loaded[index]);
+      }
+    } finally {
+      this.replacesDisplaySets = false;
+      this.clearLastPicture();
     }
   }
 
@@ -3893,9 +3905,15 @@ class PlanarViewport extends BaseViewport<
    * Marks the viewport as waiting for a draw. While the source loads the
    * image of a scroll the status is LOADING, and LOAD_FAILED after that load
    * failed: every draw then shows the image before, and the status tells the
-   * tools that no drawing can start on it.
+   * tools that no drawing can start on it. Without a display set the status
+   * stays NO_DATA, also when the rendering engine draws the empty pane.
    */
   override setNeedsRender(): void {
+    if (!this.bindings.size) {
+      this.viewportStatus = ViewportStatus.NO_DATA;
+      return;
+    }
+
     const rendering = this.getSourceBehindItsRequest();
 
     if (!rendering) {
@@ -3936,6 +3954,7 @@ class PlanarViewport extends BaseViewport<
       this.drawnRenderings.add(rendering);
     }
 
+    this.showsPicture = this.bindings.size > 0;
     super.setRendered();
   }
 
@@ -4175,6 +4194,7 @@ class PlanarViewport extends BaseViewport<
 
     if (!this.bindings.size) {
       this.viewportStatus = ViewportStatus.NO_DATA;
+      this.clearLastPicture();
       return;
     }
 
@@ -4233,6 +4253,39 @@ class PlanarViewport extends BaseViewport<
   // ====================================================================
   // Protected & private
   // ====================================================================
+
+  /**
+   * Takes the last picture off the screen once no display set is left. The
+   * canvases keep their pixels until the next draw, and nothing asks for one.
+   * The CPU canvas is cleared at once. On the GPU the rendering engine draws
+   * the pane without a display set, so the props that an application added to
+   * the renderer and the widgets stay. While `setDisplaySets` replaces the
+   * display sets, the picture stays until the first draw of the new ones.
+   */
+  private clearLastPicture(): void {
+    if (
+      !this.showsPicture ||
+      this.bindings.size ||
+      this.replacesDisplaySets ||
+      this.isDestroyed
+    ) {
+      return;
+    }
+
+    const { canvas, context } = this.renderContext.cpu;
+
+    this.showsPicture = false;
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (
+      getRenderSurfaceForRenderMode(
+        this.renderContext.renderPath.renderMode
+      ) !== 'cpu'
+    ) {
+      this.requestRenderingEngineRender();
+    }
+  }
 
   /**
    * Applies the sharpening or the smoothing of the source display set to the
@@ -5251,6 +5304,38 @@ class PlanarViewport extends BaseViewport<
     if (renderingEngine) {
       renderingEngine.renderViewport(this.id);
     }
+  }
+
+  /**
+   * A mount that moves the pane from the CPU to the GPU, or back, shows its
+   * other canvas at once, and the first draw comes later. That canvas still has
+   * the last frame that was drawn on it, which can be of another display set.
+   * It takes the picture that the pane shows, so a change of the backend looks
+   * like any other mount.
+   */
+  private carryPictureOver(renderMode: PlanarEffectiveRenderMode): void {
+    const surface = getRenderSurfaceForRenderMode(renderMode);
+    const { cpu, renderPath, vtk } = this.renderContext;
+
+    if (
+      surface === getRenderSurfaceForRenderMode(renderPath.renderMode) ||
+      (this.bindings.size && !this.remountRenderHolds)
+    ) {
+      return;
+    }
+
+    const [shown, next] =
+      surface === 'cpu' ? [vtk.canvas, cpu.canvas] : [cpu.canvas, vtk.canvas];
+    const context = next.getContext('2d');
+
+    context.save();
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, next.width, next.height);
+    if (this.showsPicture && shown.width && shown.height) {
+      context.globalAlpha = 1;
+      context.drawImage(shown, 0, 0, next.width, next.height);
+    }
+    context.restore();
   }
 
   private setRenderModeVisibility(
