@@ -1,9 +1,9 @@
 import { viewportKey } from './viewportKey';
+import areIdsOfAnotherElement from './areIdsOfAnotherElement';
 import { finishInput } from '../eventListeners/interactionHistory';
 import { releaseDisplay } from '../display';
 import { stopClip } from '../utilities/cine/playClip';
 import type { Types } from '@cornerstonejs/core';
-import { getEnabledElement } from '@cornerstonejs/core';
 import {
   mouseEventListeners,
   wheelEventListener,
@@ -44,13 +44,17 @@ function removeEnabledElement(
   elementDisabledEvt: Types.EventTypes.ElementDisabledEvent
 ): void {
   // Is DOM element
-  const { element, viewportId } = elementDisabledEvt.detail;
+  const { element, viewport, viewportId, renderingEngineId } =
+    elementDisabledEvt.detail;
+  const ids = { renderingEngineId, viewportId };
+  const ownsIds = !areIdsOfAnotherElement({ element, ...ids });
 
-  const viewport = getEnabledElement(element)?.viewport;
   stopClip(element, { stopDynamicCine: false });
   finishInput(element);
   releaseDisplay(viewport, true);
-  _resetSvgNodeCache(element);
+  if (ownsIds) {
+    delete state.svgNodeCache[viewportKey(ids)];
+  }
   _removeSvgNode(element);
 
   // Remove this element from the annotation rendering engine
@@ -79,53 +83,38 @@ function removeEnabledElement(
 
   // State
   // @TODO: We used to "disable" the tool before removal. Should we preserve the hook that would call on tools?
-  _removeViewportFromSynchronizers(element);
-  _removeViewportFromToolGroup(element);
-  _removeSurfaceSliceProps(element);
-  if (viewport) removeContourCutsOfViewport(viewport);
+  if (ownsIds) {
+    _removeViewportFromSynchronizers(ids);
+    _removeViewportFromToolGroup(ids);
+  }
+  if (viewport) {
+    removeSurfaceSlicePropsOfDisabledViewport(viewport);
+    removeContourCutsOfViewport(viewport);
+  }
   _disableStackPrefetch(element);
 
   // _removeAllToolsForElement(canvas)
   _removeEnabledElement(element);
 }
 
-const _removeViewportFromSynchronizers = (element: HTMLDivElement) => {
-  const enabledElement = getEnabledElement(element);
-  if (!enabledElement) {
-    return;
-  }
+const _removeViewportFromSynchronizers = (ids: Types.IViewportId) => {
   const synchronizers = getSynchronizersForViewport(
-    enabledElement.viewportId,
-    enabledElement.renderingEngineId
+    ids.viewportId,
+    ids.renderingEngineId
   );
   synchronizers.forEach((sync) => {
-    sync.remove(enabledElement);
+    sync.remove(ids);
   });
 };
 
-const _removeViewportFromToolGroup = (element: HTMLDivElement) => {
-  const enabledElement = getEnabledElement(element);
-  if (!enabledElement) {
-    return;
-  }
-  const { renderingEngineId, viewportId } = enabledElement;
-
+const _removeViewportFromToolGroup = ({
+  renderingEngineId,
+  viewportId,
+}: Types.IViewportId) => {
   const toolGroup = getToolGroupForViewport(viewportId, renderingEngineId);
 
   if (toolGroup) {
     toolGroup.removeViewports(renderingEngineId, viewportId);
-  }
-};
-
-/**
- * Lets go of the surfaces that a planar viewport shows as props of its
- * renderer, and of the camera listener that keeps them at the slice.
- */
-const _removeSurfaceSliceProps = (element: HTMLDivElement) => {
-  const enabledElement = getEnabledElement(element);
-
-  if (enabledElement) {
-    removeSurfaceSlicePropsOfDisabledViewport(enabledElement.viewport);
   }
 };
 
@@ -152,14 +141,6 @@ const _removeAllToolsForElement = function (element) {
     });
   });
 };
-
-function _resetSvgNodeCache(element: HTMLDivElement) {
-  const { viewportUid: viewportId, renderingEngineUid: renderingEngineId } =
-    element.dataset;
-  const elementHash = viewportKey({ renderingEngineId, viewportId });
-
-  delete state.svgNodeCache[elementHash];
-}
 
 function _removeSvgNode(element: HTMLDivElement) {
   const internalViewportNode = element.querySelector(`div.${VIEWPORT_ELEMENT}`);

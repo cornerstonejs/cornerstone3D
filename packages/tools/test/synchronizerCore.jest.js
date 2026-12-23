@@ -128,6 +128,41 @@ describe('Synchronizer', () => {
     world = createWorld();
   });
 
+  describe('when an old engine goes after a new one took its ids', () => {
+    const ids = { renderingEngineId: 'page', viewportId: 'pane' };
+    const disable = (element) =>
+      eventTarget.dispatchEvent(
+        new CustomEvent('CORNERSTONE_ELEMENT_DISABLED', {
+          detail: { ...ids, element },
+        })
+      );
+
+    it('keeps the new viewport and hears it on its own element', () => {
+      const callback = jest.fn();
+      const sync = new Synchronizer('remount', 'my-event', callback);
+      const old = world.addViewport('page', 'pane').element;
+
+      sync.add(ids);
+      sync.addTarget(world.addViewport('page', 'other'));
+
+      const { element } = world.addViewport('page', 'pane');
+
+      sync.add(ids);
+      disable(old);
+      expect(sync.getSourceViewports()).toEqual([ids]);
+      old.dispatchEvent(new CustomEvent('my-event'));
+      expect(callback).not.toHaveBeenCalled();
+      element.dispatchEvent(new CustomEvent('my-event'));
+      expect(callback).toHaveBeenCalledTimes(1);
+
+      disable(element);
+      expect(sync.getSourceViewports()).toEqual([]);
+      callback.mockClear();
+      element.dispatchEvent(new CustomEvent('my-event'));
+      expect(callback).not.toHaveBeenCalled();
+    });
+  });
+
   describe.each([
     ['its event', { eventSource: 'eventTarget' }, 'my-event'],
     [

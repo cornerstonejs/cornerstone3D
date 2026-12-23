@@ -30,7 +30,9 @@ import { viewportHasFrameOfReferenceUID } from './RenderingEngine/Viewports/View
  *
  * @param element - a reference to an EnabledElement/Viewport's div element
  * @returns the associated EnabledElement, or undefined if no matching EnabledElement
- * can be found
+ * can be found. An application can mount a view again under the same ids before
+ * it destroys the old one: the ids then name the viewport of the new element, and
+ * the old element has none.
  */
 export default function getEnabledElement(
   element: HTMLDivElement | undefined
@@ -40,8 +42,13 @@ export default function getEnabledElement(
   }
 
   const { viewportUid, renderingEngineUid } = element.dataset;
+  const enabledElement = getEnabledElementByIds(
+    viewportUid,
+    renderingEngineUid
+  );
+  const owner = enabledElement?.viewport.element;
 
-  return getEnabledElementByIds(viewportUid, renderingEngineUid);
+  return !owner || owner === element ? enabledElement : undefined;
 }
 
 /**

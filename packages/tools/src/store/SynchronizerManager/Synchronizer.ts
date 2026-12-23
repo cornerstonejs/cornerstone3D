@@ -1,4 +1,5 @@
 import { viewportKey } from '../viewportKey';
+import areIdsOfAnotherElement from '../areIdsOfAnotherElement';
 import type { Types } from '@cornerstonejs/core';
 import {
   getRenderingEngine,
@@ -474,14 +475,21 @@ class Synchronizer {
 
   /**
    * Takes the viewport of a disabled element out of the synchronizer, by the
-   * rendering engine id and the viewport id of the event.
+   * rendering engine id and the viewport id of the event. When another element
+   * has those ids now, its viewport stays, and a source is heard there.
    */
   private _onElementDisabled = (
     evt: Types.EventTypes.ElementDisabledEvent
   ): void => {
     const { renderingEngineId, viewportId } = evt.detail;
+    const viewportInfo = { renderingEngineId, viewportId };
 
-    this.remove({ renderingEngineId, viewportId });
+    if (!areIdsOfAnotherElement(evt.detail)) {
+      this.remove(viewportInfo);
+    } else if (_containsViewport(this._sourceViewports, viewportInfo)) {
+      this._stopListeningToSource(viewportInfo);
+      this._listenToSource(viewportInfo);
+    }
   };
 
   /**

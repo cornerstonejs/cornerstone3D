@@ -534,7 +534,12 @@ abstract class BaseRenderingEngine {
       delete this.offscreenMultiRenderWindow;
     }
 
-    renderingEngineCache.delete(this.id);
+    // An application can make a new engine under this id before it destroys
+    // this one. The id then belongs to the new engine.
+    if (renderingEngineCache.get(this.id) === this) {
+      renderingEngineCache.delete(this.id);
+    }
+
     this._afterRenderTasks.clear();
     eventTarget.removeEventListener(
       Events.WEBGL_AVAILABILITY_CHANGED,
@@ -880,9 +885,14 @@ abstract class BaseRenderingEngine {
   }
 
   /**
-   * Sets up animation frame if necessary
+   * Sets up animation frame if necessary. A late call, from a timer or a
+   * viewport that outlived the engine, asks for no frame.
    */
   private _render() {
+    if (this.hasBeenDestroyed) {
+      return;
+    }
+
     // If we have viewports that need rendering and we have not already
     // set the RAF callback to run on the next frame.
     if (
@@ -1036,6 +1046,7 @@ abstract class BaseRenderingEngine {
 
     const eventDetail: EventTypes.ElementDisabledEventDetail = {
       element,
+      viewport,
       viewportId,
       renderingEngineId,
     };

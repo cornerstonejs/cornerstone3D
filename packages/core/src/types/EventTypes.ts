@@ -1,3 +1,4 @@
+import type { IViewport } from './IViewport';
 import type { mat4 } from 'gl-matrix';
 import type { vtkImageData } from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type CustomEventType from '../types/CustomEventType';
@@ -156,6 +157,12 @@ interface ViewportDimensionGroupChangedEventDetail {
 interface ElementDisabledEventDetail {
   /** Viewport HTML element in the DOM */
   element: HTMLDivElement;
+  /**
+   * The viewport that closes, not destroyed yet. Its ids can name the viewport
+   * of another engine already, when an application mounts a view again before it
+   * destroys the old one.
+   */
+  viewport: IViewport;
   /** Viewport Unique ID in the renderingEngine */
   viewportId: string;
   /** Unique ID for the renderingEngine */
@@ -306,6 +313,8 @@ interface CacheSizeExceededEventDetail {
  * VOLUME_CACHE_VOLUME_REMOVED Event's data
  */
 interface VolumeCacheVolumeRemovedEventDetail {
+  /** the cache entry that is removed; its volume still has its geometry */
+  volume: ICachedVolume;
   /** the removed volume id */
   volumeId: string;
 }
