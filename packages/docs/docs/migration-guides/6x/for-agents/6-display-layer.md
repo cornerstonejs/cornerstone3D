@@ -27,8 +27,9 @@ import {
   segmentation,
   setReadOnly,
   unload,
+  type LiveSegment,
 } from '@cornerstonejs/tools';
-import { utilities, type Types as CoreTypes } from '@cornerstonejs/core';
+import { cache, utilities, type Types as CoreTypes } from '@cornerstonejs/core';
 
 const left = context.forViewport(leftViewport);
 const right = context.forViewport(rightViewport);
@@ -146,8 +147,10 @@ rightViewport.render();
 
 A pane with no fixed group follows the volume. A phase-specific item
 follows its phase. A shared labelmap can appear across phases. Sampling,
-painting and statistics follow the pane's displayed group. Undo targets
-the pixels of the original edit even if the viewer has moved on.
+painting and statistics follow the pane's displayed group. A mask without
+images for that group shows nothing there, has no statistics and refuses
+an edit. Undo targets the pixels of the original edit even if the viewer
+has moved on.
 
 ### Add application rules
 
@@ -400,11 +403,12 @@ locks on the data it would overwrite.
 
 Exactly halfway between two mask voxels, picking, single-slice painting
 and mask rendering use the higher index in the mask's own grid. This
-also applies in a reconstructed view. A layer with multiple mask frames
-for the same source frame can be displayed as a merged image. Painting
-that image has no unique destination, so `check('paint', target)` can
-return `{ allowed: false, reason: 'representation' }`. Keep overlapping
-masks in separate layers with explicit segment bindings to edit them.
+also applies in a reconstructed view. A layer can hold several mask images
+for one source image, as a SEG with overlapping segments does. You can
+paint it like any other layer. The edited segment then
+[gets a layer of its own](#editing-overlapping-masks). A `check('paint', target)`
+with `reason: 'representation'` means that the pane cannot edit this
+data, such as a derived surface.
 
 Use a CSS color name, hex, RGB or HSL string, or a numeric RGB or RGBA
 array with channels from 0 to 255. Use `leftLesion.getColor()` for a
@@ -427,7 +431,8 @@ answers `visible: false` with `reason: 'representation'`. The pane refuses
 `'Labelmap'` and `'Contour'` chosen for it, and skips a shared choice or
 an application default of either, a preference for planar views, see
 [Choose the representation](#choose-the-representation).
-For a 4D labelmap, each dimension group has its own generated surface.
+A 4D labelmap and the contours of a 4D series have one generated surface
+for each dimension group.
 A 3D pane has no slice on which to draw contour lines. Use
 `renderInactiveSegmentations: false` for a pane that draws only the
 active labelmap or contour.
@@ -439,7 +444,10 @@ last 3D pane, keep editing and reopen it with the same
 share the conversion. Switching from group 10 to 20 and back can reuse
 both meshes. Painting on group 10 invalidates its mesh alone. For a
 contour segmentation the contours remain the source even when a derived
-labelmap exists. Hiding a segment, changing its color or rejecting a
+labelmap exists. An edit of the contours replaces the labelmap that a pane
+made from them, so do not keep its volume or image IDs. Call
+[`computeLabelmapData`](./7-display-migration.md#choose-a-mask-grid-for-conversion)
+for data of your own. Hiding a segment, changing its color or rejecting a
 preview keeps the existing mesh. You remain responsible for updating
 independently supplied surfaces.
 
@@ -497,10 +505,15 @@ For the default color at an index, use `display.defaultSegmentColor(index)`.
 If you need the whole palette, replace `CONSTANTS.COLOR_LUT` with the
 named import `COLOR_LUT` from `@cornerstonejs/tools/constants`.
 
-Use `segmentation.addSegment` for a row and `segmentation.updateSegment`
-for the stored label or color. A selected index need not have pixels yet.
+Use `segmentation.addSegment` for a row that the user adds and
+`segmentation.updateSegment` for a stored label or color. Each call is
+[one undo step](#undo-and-redo). Give the rows, labels and colors that
+your application loads to `addSegmentations` or `updateSegmentations`,
+which take no step. A selected index need not have pixels yet.
 Overlapping segments may use different labelmaps and label values.
-Pass the public segment index to data operations.
+Pass the public segment index to data operations. A mask with 8-bit
+images can have more than 255 segments: `addSegment` returns 256 and the
+library adds a layer for the next ones.
 
 ### Choose the representation
 
@@ -667,6 +680,22 @@ function addOverlappingMasks(first: string[], second: string[]) {
   ]);
   left.configure({ activeSegmentationId: segmentationId });
   return left.check('paint', { segmentationId, segmentIndex: 7 });
+}
+```
+
+The library makes layers too. When overlap is allowed, a segment moves to
+its own layer as soon as a stroke or a preview covers a neighbor that keeps
+its voxels. An edit of a layer with several mask images for one source image
+does the same. Nothing changes on screen. Look the layer up again after an
+edit if you read mask images yourself.
+
+```ts
+function layerOf(segmentationId: string, segmentIndex: number) {
+  const record = segmentation.state.getSegmentation(segmentationId);
+  const labelmap = record?.representationData.Labelmap;
+  const binding = labelmap?.segmentBindings?.[segmentIndex];
+  const layer = binding && labelmap?.labelmaps?.[binding.labelmapId];
+  return layer && { imageIds: layer.imageIds, label: binding.labelValue };
 }
 ```
 
@@ -1018,10 +1047,10 @@ function renameFindings(annotationUID: string, segmentationId: string) {
     { label: 'Lesion 1' },
     { recordHistory: true }
   );
+  // A segment edit is always one undo step.
   segmentation.updateSegment(
     { segmentationId, segmentIndex: 1 },
-    { label: 'Liver' },
-    { recordHistory: true }
+    { label: 'Liver' }
   );
 }
 ```
@@ -1056,7 +1085,10 @@ box hides part of a video, gives an empty list and no error.
   measure it.
 - A result that arrives with the annotation, such as a value from an
   imported report, belongs to its handles. It stays, also without its
-  image, until the handles change.
+  image, until the handles change, the image is calibrated, or your
+  application sets `annotation.invalidated`. Pixels that arrive later do
+  not replace it. A pane that shows the series as a volume stores its own
+  result beside it, so the list can have both.
 - An instance added with `addToolInstance` reports the values of its parent
   tool, under the parent's name. Register the tool with `addTool`, or the
   list is empty.
@@ -1093,8 +1125,10 @@ group.
 `utilities.segmentation.getStatistics` for this segment. A viewport selects
 the dimension group or the video frame that it shows, as in the utility. It
 does not change the source volume of the segmentation. The result is
-`undefined` when the utility has no data, and when the segment is removed or
-replaced before the calculation ends. Nothing starts for a removed segment.
+`undefined` when the utility has no data, as in a phase that the mask does
+not cover, and when the segment is removed or replaced before the
+calculation ends. Nothing starts for a removed segment. Show the
+[unit that comes with each value](./7-display-migration.md#check-units-and-segment-statistics).
 For several segments, or one result for a group of segments, call the utility.
 
 ```ts
@@ -1196,11 +1230,11 @@ Handle a `false` result from user deletes. This applies to
 `clearSegmentValue`. A protected child can block the whole operation.
 Listen for `Enums.Events.CHANGE_REFUSED` for the refusal reason.
 
-| Intent                               | Operation                                                                 | Other panes and history                                                                          |
-| ------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Hide the drawings in one pane        | `leftMask.setVisible(false)`                                              | The row stays available. The data and history remain.                                            |
-| Edit or delete                       | Use the data API with `{ viewport, recordHistory: true }` where supported | Checks locks and pane access. An undoable edit follows the data.                                 |
-| End the lifetime of a loaded dataset | `unload({ segmentationId: 'liver' })`                                     | Removes this segmentation, its owned data and related work everywhere, including protected data. |
+| Intent                               | Operation                                                                                       | Other panes and history                                                                          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Hide the drawings in one pane        | `leftMask.setVisible(false)`                                                                    | The row stays available. The data and history remain.                                            |
+| Edit or delete                       | Use the data API with `{ viewport }`. Annotation calls also need `recordHistory: true` for Undo | Checks locks and pane access. An undoable edit follows the data.                                 |
+| End the lifetime of a loaded dataset | `unload({ segmentationId: 'liver' })`                                                           | Removes this segmentation, its owned data and related work everywhere, including protected data. |
 
 `unload` is an explicit application operation. Use it for a standalone
 annotation, a segmentation or a collection. It requires no unlock and
@@ -1213,12 +1247,59 @@ function closeReading(collectionId: string) {
 }
 ```
 
-One history timeline spans the viewer. Unloading one collection retires
+### Undo and redo
+
+One history timeline spans the viewer. Each finished action is one step, in
+the order in which the user saw it: a stroke, a prediction, a correction,
+an Accept, a new segment, a contour command. Undo takes back the latest
+step, whatever made it. Redo brings back the recorded result and runs no
+model again.
+
+For a stroke followed by a prediction, the first Undo removes the
+prediction and the second one removes the stroke. A prediction is a step
+even when nobody touches it, and it ends Redo. A hover, an unfinished
+calculation and a request that was cancelled before a result showed take
+no step.
+
+| Call                                                                                                                                                                                                          | Undo step                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `modifySegment(s)`, `addSegment`, `removeSegment`, `copySegment`, `updateSegment` with a label or a color, `helpers.clearSegmentValue`, the threshold helpers, `growCut.run`, `interpolate`, contour commands | Always one. These calls have no `recordHistory` option                    |
+| `addAnnotation(s)`, `updateAnnotationData`, `removeAnnotation`, `copyAnnotations`, `setAnnotationLabel`                                                                                                       | With `recordHistory: true`, because applications also load data with them |
+| `addSegmentations`, `updateSegmentations`, `updateSegment` with statistics only, a direct voxel write                                                                                                         | None                                                                      |
+| `helpers.moveSegmentToPrivateLabelmap`, `helpers.convertStackToVolumeLabelmap`, `helpers.convertVolumeToStackLabelmap`                                                                                        | None. Nothing changes on screen, and earlier steps still work             |
+
+`setSliceRange` records a step unless you pass `recordHistory: false`.
+
+Remove `recordHistory` from the calls of the first row. TypeScript reports
+it. JavaScript ignores it, also when it is `false`, so a loading path that
+used these calls without a step now gives the user something to undo.
+
+**Writing voxels yourself.** You can write to a mask image directly and
+report it. Undo then takes back only the voxels that are still the user's.
+A step that your writes replaced completely takes no press. If you write
+the value that a voxel already has, Undo cannot tell. Use
+[`modifySegment`](#edit-a-segment-from-the-application) for a change that
+the user should be able to undo.
+
+```ts
+function writeVoxels(imageId: string, indices: number[], label: number) {
+  const pixels = cache.getImage(imageId)?.voxelManager;
+  if (!pixels) return;
+  for (const index of indices) pixels.setAtIndex(index, label);
+  segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
+    liver.segmentationId
+  );
+}
+```
+
+Unloading one collection retires
 dependent undo and redo steps. An atomic step affecting two collections
-retires as a whole. Independent steps keep their order. Application memos
-that refer to stored items can declare those dependencies using live handles.
-A read-only restriction holds a step until access returns. Changing the
-layout leaves the timeline intact.
+retires as a whole. Independent steps keep their order. A deleted segment
+comes back while only recorded steps reused its number. If your
+application gives a mask other images, the steps that wrote to the old
+images end. A read-only or locked segment holds the step until access
+returns, and Undo does not skip to an older one. Changing the layout
+leaves the timeline intact.
 
 ```ts
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
@@ -1230,6 +1311,163 @@ function undoOnce() {
 Use `canUndo` and `canRedo` for toolbar state. `undo(3)` and `redo(3)`
 apply up to three presses, including points of an unfinished drawing.
 They return true if anything moved and stop at a refusal.
+
+An application memo that refers to stored items can declare them as
+`dependencies` with live handles. Change data in `restoreMemo` and send
+your events in `onRestored`, which runs when the whole step is back.
+`canRestore` can return `'superseded'` when nothing is left to restore.
+An edit that a listener makes during Undo or Redo is a step of its own.
+
+## Edit a segment from the application
+
+Use `segmentation.modifySegment` for the result of an algorithm, a server
+or a model. Tools use the same editor, so locks, overlap, layers and Undo
+work alike. The target is the live segment, not a pair of IDs. A handle
+whose segment was removed or replaced is refused, also when another
+segment now has its number.
+
+```ts
+async function storeResult(ct: CoreTypes.IImageVolume, data: Uint8Array) {
+  const tumor = segmentation.get('organs')?.segment(3);
+  if (!tumor) return false;
+  // 1 inside and 0 outside, one value for each voxel of the grid.
+  return segmentation.modifySegment(tumor, 'set', { grid: ct, data });
+}
+```
+
+| Operation  | The target segment                                   | Other segments                                                                       |
+| ---------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `'add'`    | Gains the marked voxels and keeps the rest           | Lose marked voxels as `overwriteMode` allows, also where the target already had them |
+| `'remove'` | Loses the marked voxels                              | Stay. It does not bring back a label that an earlier edit replaced. Undo does        |
+| `'set'`    | Becomes exactly the given shape. The rest of it goes | As with `'add'`, for the whole new shape                                             |
+
+`overwriteMode` says which other segments may lose voxels. The option of
+the call wins, then `segmentation.overwriteMode` of the tools `init`, then
+`'all'`. The same rule holds for brushes, scissors, predictions and your
+own edits. A locked segment keeps its voxels in every mode.
+
+- `'all'` takes voxels from every editable segment, hidden ones too.
+- `'visible'` takes them only from segments that show in the viewport, so
+  pass `viewport`. Without one the edit fails with an error. It reads the
+  eyes and the scope of that moment.
+- `'none'` keeps every other segment, so segments can overlap.
+
+The eraser follows it too. With `'all'` it clears every editable segment
+under it, on every layer. With `'visible'` it leaves the hidden ones, and
+with `'none'` it clears only the selected segment. `modifySegment` with
+`'remove'` always erases its target alone.
+
+For example, a tumor inside the liver takes its voxels from the liver
+with `'all'`. With `'none'` the liver stays whole, and removing the tumor
+later leaves no hole.
+
+### Say where the voxels are
+
+- **A volume.** `grid` is an image volume, or an object with the same
+  `dimensions`, `origin`, `spacing` and `direction`. It has to match the
+  grid of the mask.
+- **Images.** `grid: { imageIds }` names source images in the order of the
+  slices of your data: one image of a stack, an X-ray, or a series that is
+  no regular volume. `'set'` replaces the shape on these images and keeps
+  the others.
+- **Runs.** Give `runs` in place of `data` for a small part of the grid:
+  sorted `[start, end)` pairs of voxel indices. `'add'` and `'remove'` take them.
+
+```ts
+function paintOneImage(
+  lesion: LiveSegment,
+  imageId: string,
+  start: number,
+  end: number
+) {
+  return segmentation.modifySegment(
+    lesion,
+    'add',
+    { grid: { imageIds: [imageId] }, runs: [start, end] },
+    { overwriteMode: 'none' }
+  );
+}
+```
+
+In a 4D series `imageIds` also name the phase. For a volume grid pass the
+`viewport` that shows the phase, or `dimensionGroupNumber`.
+
+### Change several segments together
+
+`modifySegments` takes one edit for each segment of the same segmentation
+and phase. All of them are checked before the first write. The edits
+apply in order, so the last one wins a shared voxel in the mode `'all'`.
+The group is one undo step.
+
+```ts
+function storeOrgans(
+  grid: CoreTypes.IImageVolume,
+  liverMask: Uint8Array,
+  spleenMask: Uint8Array
+) {
+  const organs = segmentation.get('organs');
+  const liverSegment = organs?.segment(1);
+  const spleenSegment = organs?.segment(2);
+  if (!liverSegment || !spleenSegment) return Promise.resolve(false);
+  return segmentation.modifySegments(
+    [
+      {
+        target: liverSegment,
+        operation: 'set',
+        input: { grid, data: liverMask },
+      },
+      {
+        target: spleenSegment,
+        operation: 'set',
+        input: { grid, data: spleenMask },
+      },
+    ],
+    { viewport: leftViewport, preview: true }
+  );
+}
+```
+
+### Run slow work inside the call
+
+Pass a function when the result needs time. It gets a private copy of the
+segment, so a worker can take the buffer. If the segment changes, moves or
+goes away meanwhile, the result is refused. Work that you start before the
+call has no such check.
+
+```ts
+function smoothLesion(lesion: LiveSegment) {
+  return segmentation.modifySegment(
+    lesion,
+    'set',
+    ({ mask, dimensions, signal }) => smoothMask(mask, dimensions, signal),
+    { viewport: leftViewport }
+  );
+}
+```
+
+Return a binary image with the size of `mask`, or `undefined` to cancel.
+`signal` aborts when the user cancels. The input also has `imageIds`, one
+for each slice, with `undefined` where a phase has no image. `origin`,
+`spacing` and `direction` are missing for images that are no regular grid.
+The second argument builds a mask of all other segments when you call it.
+
+### Read the result
+
+- `true`: the edit is stored, or its preview shows.
+- `false`: nothing changed, or the edit was cancelled or refused. A refusal
+  fires `CHANGE_REFUSED` with the reason.
+- A rejected promise: the input is wrong, such as another grid, a value
+  other than 0 and 1, or images of two phases. Nothing was written.
+
+| Reason                          | Meaning                                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `noTarget`                      | The segment was removed or replaced. Get it again                                                                  |
+| `locked`, `readOnly`            | The target, or every marked voxel, is protected                                                                    |
+| `hidden`, `collection`, `scope` | The given viewport hides the segment or leaves it out. `scope` is also the answer when a 4D mask has no such phase |
+| `imageUnavailable`              | The mask has no image for a marked slice of that phase                                                             |
+| `representation`                | The source is a contour or a surface, or the cache has no room for another layer                                   |
+| `changedWhileRunning`           | The voxels changed while your function ran                                                                         |
+| `maskPending`                   | The user corrected the open preview, so a new prediction does not replace it. Accept or reject first               |
 
 ## Preview without changing stored pixels
 
@@ -1246,7 +1484,8 @@ preview disabled the stroke commits immediately, even with an AI result
 pending in the same phase. Reject or Escape keeps the committed stroke.
 Accept preserves the newer stroke where they overlap. Undo Accept restores
 the pending preview and leaves the stroke in place. The stroke has its
-own undo step.
+own undo step. A preview brush that accepts a single click by itself makes
+one step of the click and its acceptance.
 
 An ordinary eraser trims a proposal even where the stored mask is empty.
 Every pane showing that phase sees the correction. Accept omits the
@@ -1255,9 +1494,10 @@ made to stored voxels. To work entirely inside the draft, enable brush
 preview.
 
 ```ts
-async function previewSmoothing() {
-  const ready = await segmentation.editSegmentMask(
+async function previewSmoothing(lesion: LiveSegment) {
+  const ready = await segmentation.modifySegment(
     lesion,
+    'set',
     ({ mask, dimensions, signal }) => smoothMask(mask, dimensions, signal),
     { viewport: leftViewport, preview: true }
   );
@@ -1271,29 +1511,35 @@ function finishPreview(accept: boolean) {
 }
 ```
 
-The callback gets a private binary mask. A worker can take ownership of
-it. Return the same number of elements with values 0 and 1, or `undefined`
-to cancel. For a direct edit omit `preview` and set `recordHistory: true`
-to record the edit. Discard stale results when the operation returns false.
-The library rechecks data and access before publishing.
+Add `preview: true` to any [edit from the application](#edit-a-segment-from-the-application).
+The panes show what Accept will store, for every affected segment, with
+the `overwriteMode` of the call. A new prediction replaces one that nobody
+touched, and Undo shows the earlier one again. A prediction with
+corrections of the user stays until they accept or reject it.
 
-With history enabled, **Accept and Reject each record one decision** for
+**Accept and Reject each record one decision** for
 a published preview on that segmentation and phase. Undo reopens the corrected result, including
 erasures and completed prompts, without running inference again. Ask for
 a fresh handle with `segmentation.getPreview(viewport)` after Undo.
 The old handle stays closed. Only Accept and its replay write stored
-pixels or emit a mask data change.
+pixels or emit a mask data change. Accept also succeeds when the
+corrections cancel out: it closes the preview, records the decision and
+sends no data event.
 
-If the application replaces the underlying mask pixels or moves the
-segment to a new layer, Cornerstone discards the affected draft without
-recording a Reject. Other strokes and phases remain available. Reacquire
+A preview follows its segment when the library moves it to another layer,
+through Undo and Redo too. If your application replaces the mask images or
+the segment, the preview on them ends without a Reject. Other strokes and
+phases remain available. Reacquire
 the preview handle before acting on them. A stale handle cannot change
 the replacement data.
 
-If a protected region blocks part of an Accept, Undo reopens only the
-accepted part. Redo reapplies that same edit. Reject has operation type
-`preview`. History retains the changes needed to reopen the preview
-until the entry is evicted or cleared.
+**Locks count at the moment you look.** A segment that is locked while a
+preview is open keeps its voxels, and the panes show that at once. Accept
+stores the rest. When the lock goes, the held part of the preview shows
+again, also after Undo of that Accept. If a lock covers the whole preview
+or the target segment, Accept returns `false` and the preview stays open.
+Redo stores what the Accept stored. History retains the changes needed to
+reopen the preview until the entry is evicted or cleared.
 
 | Decision | Undo                                               | Redo                                           |
 | -------- | -------------------------------------------------- | ---------------------------------------------- |
@@ -1327,6 +1573,7 @@ Escape records Reject when it dismisses a published preview. Cancelling
 an unfinished stroke or a request with no result, closing a pane and
 unloading a collection create no Reject step. Unloading retires the
 associated history. Clearing history keeps any open preview editable.
+Undo while a marker request is still running takes the marker back.
 
 For low-level cleanup, give `utilities.segmentation.IslandRemoval` from
 the **tools** package a separate binary prediction. It modifies its input.
@@ -1420,14 +1667,26 @@ or `undefined`.
   The static `createAnnotationMemo` returns a pending step. A caller
   using it directly must check the result and push the memo to
   `utilities.HistoryMemo.DefaultHistoryMemo` from core only if
-  `memo.commitMemo?.()` returns true.
+  `memo.commitMemo?.()` returns true. Then use Undo. Calling
+  `restoreMemo()` yourself sends no event.
+- Add `onNewImage(evt)` to a tool that follows the slice of a stack. The
+  library calls it like `onCameraModified`. A stack fires the camera event
+  when an image is asked for and `NEW_IMAGE` when it shows.
+- A custom brush strategy marks voxels through the voxel manager of its
+  operation data. The stroke stores them once, on release, with locks and
+  `overwriteMode` applied. Remove `createMemo`, `segmentsLocked` and
+  `overwriteSegmentIndices` from the strategy.
+- A custom contour tool with `calculateStats` clears
+  `annotation.invalidated` when it has measured.
 - `cancelActiveManipulations(element)` keeps the last geometry of a simple
   measurement. Use `view.cancel()` to discard an unfinished drawing.
   For a new arrow or label, `getTextCallback(reply, detail)` receives
   `detail.signal`. Close the dialog when it aborts. A late reply cannot
   create a finding after cancellation.
 - Draw temporary guides with `static annotationKind = 'toolState' as const`.
-  Use `static viewportLocal = true` for guides tied to one pane.
+  Use `static viewportLocal = true` for guides tied to one pane. Add
+  `static erasable = true` if the eraser and `removeAllAnnotations()`
+  should remove them, as they remove a magnifying glass.
   The AI package exports `MarkerIncludeTool`, `MarkerExcludeTool` and
   `BoxPromptTool` for that purpose. Prompts belong to their pending mask.
 - For `getMeasurements()`, give a measuring tool a static

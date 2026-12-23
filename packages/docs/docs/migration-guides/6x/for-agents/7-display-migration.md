@@ -38,7 +38,7 @@ changes together.
 | `LengthTool.hydrate`                                                                                                              | Callers often used the event and ignored the return value.                                                                  | Read `result?.annotationUID` on the returned annotation. Other tools have their own signatures.                                                                                                                                                                                        | [Hydrate in a live viewport](#import-without-duplicate-rows). Compare the ID with the event and check both origin IDs.                                                       |
 | `annotation.state.getAllAnnotations`                                                                                              | An annotation could represent one hole. Tool guides could appear in state.                                                  | One region includes its holes. Temporary guides and projected cuts do not count as stored findings.                                                                                                                                                                                    | [Import a region with two holes](#convert-a-contour-with-holes). Expect one row and two inner boundaries.                                                                    |
 | `annotation.state.removeAnnotation`, `segmentation.removeSegment`, `removeSegmentation`, `segmentation.helpers.clearSegmentValue` | Code could delete locked data.                                                                                              | A protected record or affected child can block the operation.                                                                                                                                                                                                                          | [Check the result](#delete-restore-or-close-a-study). Lock a segment and try to delete the segmentation. Expect `false` and the original data.                               |
-| `annotation.state.removeAllAnnotations`, `segmentation.removeAllSegmentations`                                                    | Bulk cleanup could remove locked entries.                                                                                   | These release data, including protected data, and retire history that depends on it.                                                                                                                                                                                                   | Use only for teardown. Make an independent edit in the other store first. Its Undo must still work.                                                                          |
+| `annotation.state.removeAllAnnotations`, `segmentation.removeAllSegmentations`                                                    | Bulk cleanup could remove locked entries.                                                                                   | These release data, including protected data, and retire history that depends on it. The first also removes magnifying glasses, which `getAllAnnotations` does not list.                                                                                                               | Use only for teardown. Make an independent edit in the other store first. Its Undo must still work.                                                                          |
 | `segmentation.addSegmentations`                                                                                                   | An application installed each representation on each pane.                                                                  | Registration displays compatible data. The sole eligible segmentation becomes the initial target. With multiple candidates, choose the target with `context.forViewport(viewport).configure({ activeSegmentationId: id })`. Each viewport chooses one representation per segmentation. | Switch one pane to `'Contour'`. The other pane keeps its labelmap. To compare them use [two panes](./6-display-layer.md#add-the-data-once).                                  |
 | `annotation.state.getAnnotation`                                                                                                  | A contour's child UIDs could point to cutouts.                                                                              | Lookup uses the region owner. A legacy hole UID is absent.                                                                                                                                                                                                                             | Keep the import mapping if a report references old child UIDs. [Inspect every ring](#convert-a-contour-with-holes) in the export.                                            |
 | `ToolGroup.setToolActive`                                                                                                         | Some tools supplied their own Z and Y actions.                                                                              | Activating a tool supplies no application-wide undo shortcuts.                                                                                                                                                                                                                         | [Bind once per viewer](./6-display-layer.md#connect-navigation-and-input) or keep the application's commands. Activate two tools and verify one keystroke consumes one edit. |
@@ -80,16 +80,16 @@ and a saved layout. See [Choose the representation](./6-display-layer.md#choose-
 
 ### Other retained calls to check
 
-| 5.x pattern                                                                                      | 6.0 behavior and check                                                                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read a missing annotation or parent and immediately use its fields                               | Guard `getAnnotation` and `getParentAnnotation`. Both can return `undefined`. Verify a saved link after closing a reading.                                                                                                                                                                                           |
-| Use `annotation.selection.deselectAnnotation` with one UID                                       | One UID still works. You can also pass an array. Check that other selected rows stay selected.                                                                                                                                                                                                                       |
-| Ignore `segmentation.addSegmentations`, `updateSegmentations` or `addRepresentationData` results | Check the returned boolean before updating a panel. Attempt a protected edit and verify the old data remains. A duplicate segmentation ID throws.                                                                                                                                                                    |
-| Convert a labelmap between images and a volume when a viewport changes plane or backend          | Delete the call: a viewport draws and edits either form on any plane and backend. `segmentation.helpers.convertStackToVolumeLabelmap` and `convertVolumeToStackLabelmap` change segmentation state; await their boolean. `computeVolumeLabelmapFromStack` and `computeStackLabelmapFromVolume` return data           |
-| Treat `utilities.contourSegmentation.getContourHolesData` as a list of annotation links          | Each cutout has a `holeId` and canvas `polyline`. The owner supplies the annotation. [Convert old links](#convert-a-contour-with-holes) and check the ring count.                                                                                                                                                    |
-| Assume all contour, threshold and label edits succeed                                            | Check `false` from `utilities.setAnnotationLabel`, the `AnnotationMultiSlice` range setters, `segmentation.utilities.smoothContours`, `decimateContours`, `removeContourHoles`, `removeContourIslands`, `removeCompleteContourAnnotation` and the threshold helpers. Verify a locked edit leaves geometry unchanged. |
-| Ignore the destination of a contour operation                                                    | `copyContourSegment`, `convertContourSegmentationAnnotation`, `intersect`, `subtract`, `xor` and `segmentation.utilities.convertContourHoles` return the segment index or `false`. Check the returned index before selecting it.                                                                                     |
-| Read pixels from a segmentation without a pane                                                   | Pass the viewport to volume lookup, thresholds, statistics and `getUniqueSegmentIndices` when a pane can show a different phase. Check groups 10 and 20 separately. `getLabelmapImageIds` returns an array or `undefined`.                                                                                           |
+| 5.x pattern                                                                                      | 6.0 behavior and check                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read a missing annotation or parent and immediately use its fields                               | Guard `getAnnotation` and `getParentAnnotation`. Both can return `undefined`. Verify a saved link after closing a reading.                                                                                                                                                                                                                                                                                  |
+| Use `annotation.selection.deselectAnnotation` with one UID                                       | One UID still works. You can also pass an array. Check that other selected rows stay selected.                                                                                                                                                                                                                                                                                                              |
+| Ignore `segmentation.addSegmentations`, `updateSegmentations` or `addRepresentationData` results | Check the returned boolean before updating a panel. Attempt a protected edit and verify the old data remains. A duplicate segmentation ID throws.                                                                                                                                                                                                                                                           |
+| Convert a labelmap between images and a volume when a viewport changes plane or backend          | Delete the call: a viewport draws and edits either form on any plane and backend. `segmentation.helpers.convertStackToVolumeLabelmap` and `convertVolumeToStackLabelmap` change segmentation state; await their boolean. The first gives `false` while the headers that name the phases are missing: call it again later. `computeVolumeLabelmapFromStack` and `computeStackLabelmapFromVolume` return data |
+| Treat `utilities.contourSegmentation.getContourHolesData` as a list of annotation links          | Each cutout has a `holeId` and canvas `polyline`. The owner supplies the annotation. [Convert old links](#convert-a-contour-with-holes) and check the ring count.                                                                                                                                                                                                                                           |
+| Assume all contour, threshold and label edits succeed                                            | Check `false` from `utilities.setAnnotationLabel`, the `AnnotationMultiSlice` range setters, `segmentation.utilities.smoothContours`, `decimateContours`, `removeContourHoles`, `removeContourIslands`, `removeCompleteContourAnnotation` and the threshold helpers. Verify a locked edit leaves geometry unchanged. Each success is one undo step.                                                         |
+| Ignore the destination of a contour operation                                                    | `copyContourSegment`, `convertContourSegmentationAnnotation`, `intersect`, `subtract`, `xor` and `segmentation.utilities.convertContourHoles` return the segment index or `false`. Check the returned index before selecting it.                                                                                                                                                                            |
+| Read pixels from a segmentation without a pane                                                   | Pass the viewport to volume lookup, thresholds, statistics and `getUniqueSegmentIndices` when a pane can show a different phase. Check groups 10 and 20 separately. `getLabelmapImageIds` returns an array or `undefined`. `copySegment` takes `dimensionGroupNumber` to copy one phase of a labelmap or a contour segment, and copies every phase without it.                                              |
 
 ### Replace a worker only after handling its tasks
 
@@ -506,8 +506,7 @@ in the restored region and the exported geometry. When exporting RT
 Structure Sets follow the [DICOM contour rules](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.8.6.html).
 Keep the referenced image and phase of each ring when available. A
 missing reference may be inferred when there is one unambiguous source
-on the plane. Validate cutouts and contours that touch the image border
-separately when generating contours from a labelmap.
+on the plane.
 
 When a labelmap has uneven slice spacing, contour and RT Structure Set
 export trace each committed mask image on its own plane. The export keeps
@@ -515,6 +514,47 @@ the image reference, layer and selected phase. For example, with frames at
 0, 2, 4, 6 and 12 mm, the last ring stays at 12 mm. A previously opened
 MPR does not move it. Keep those mask images in the cache during export.
 Generating a 3D surface still requires a suitable volume grid.
+
+### Check contours from masks and RT Structure Sets
+
+Compare a file that 5.x exported with one from 6.0. These points differ.
+
+- **Outlines go around the voxels.** They are half a voxel larger on each
+  side than in 5.x, and a segment of one voxel has a contour. Export and
+  import give every voxel back. The largest bidirectional grows with them:
+  12.04 mm for 9 x 9 voxels of 1 mm, where 5.x gave 11.31 mm.
+- **A cavity stays a cavity.** A mask with a hole gives
+  `CLOSEDPLANAR_XOR` contours, and a mask at the image border gives a
+  closed contour. In DICOM one such contour makes its whole ROI XOR. The
+  export refuses a marker or an open line in the same ROI, so give it a
+  segment of its own.
+- **Markers and lines keep their type.** `POINT`, `OPEN_PLANAR` and
+  `OPEN_NONPLANAR` (`Enums.ContourType` of core) come back from an import
+  with `contour.closed` false and `contour.geometricType`, and go out the
+  same. Set `renderOnePointAsCrosshairs: true` in the Contour style to see
+  a marker.
+- **An open contour encloses nothing.** It has no fill and gives no voxels.
+  5.x filled every contour. Pieces that 5.x wrote for a mask at the image
+  border still count as a region.
+- **Coordinates move a little.** The export writes four decimals. The import
+  puts a closed contour onto its image, which moves it by up to 0.01 mm, or
+  0.09 mm in a file with one decimal. To tell whether a user edited a
+  contour, compare it with the imported annotation, not with the file.
+- **Long contours lose no shape.** Above 64 KB the export leaves out points
+  inside straight runs. A contour from a mask no longer repeats its first
+  point. If you write contour items yourself, use
+  `AnnotationToPointData.contourData(points, closed)` from
+  `utilities.contours` of the tools package.
+- **A broken SEG rejects.** `createLabelmapsFromDICOMBuffer` rejects with the
+  error of a bad frame and removes the images it made. It could wait for
+  ever. Catch it and tell the user.
+
+A cut through a stored spline or livewire outline makes it a freehand
+contour, and Undo gives the spline back with its control points. Register
+`PlanarFreehandContourSegmentationTool`, or the cut is refused. A cut inside
+a hole leaves the spline as it is. Interpolated contours belong to the step
+of the drawing that made them, so Undo and Redo move them together and send
+no `ANNOTATION_INTERPOLATION_PROCESS_COMPLETED`.
 
 ### Recalculate and exchange ROI measurements
 
@@ -557,9 +597,58 @@ one-based positions in input order across contour sets and groups
 consecutive positions into ranges. Review the unresolved references
 before re-exporting. Check an outer ring and its hole together.
 
+### Check units and segment statistics
+
+The numbers below are right now and can differ from 5.x. Measure a known
+study again before you compare saved values.
+
+- **Lengths say mm only when mm is known.** That needs a pixel spacing in the
+  file or a calibration by the user. Otherwise the units are `px` and `px²`,
+  as on the 5.x stack viewport. If your application has its own metadata
+  provider, return `hasPixelSpacing` in the `imagePlaneModule`. Without it a
+  real spacing of 1 x 1 mm can read as pixels.
+  `utilities.getCalibratedPixelSize(imageId)` of core gives the size in mm,
+  or `undefined`.
+- **SUV needs a valid factor.** A PET whose factor is 0 or not finite says
+  the unit of its file. If only some slices under a segment have a factor,
+  `mean.unit` is `unknown`, and there is no peak and no glycolysis.
+- **The volume of a segment follows the slice positions.** A missing slice is
+  not filled in, and a single image uses the thickness of its file. Without
+  a depth or a pixel spacing (US, MG, DX, video) the volume is a number of
+  `voxels`. Show `volume.unit` and do not assume mm³.
+- **The SUV peak** averages the voxels in a sphere of 1 cm³ at their real
+  positions and skips places outside the image. If one of its slices does
+  not load, only the peak is missing.
+- **A phase without a mask has no statistics.** The result is `undefined`.
+- **A location** in `maxIJKs` is `pointLPS`. The third index of `pointIJK` is
+  0 when a mask is measured image by image.
+- **An image under the segment that has not arrived is loaded.** The promise
+  rejects when it does not load. It used to count as 0.
+- **`utilities.segmentation.computeMetabolicStats`** gives no `tlg` for a PET
+  that is not in SUV, and rejects without a size in mm. It now measures
+  series with missing slices too.
+- **A rectangle or a circle on a stack** keeps its result under `imageId:`,
+  also when a volume of the series exists.
+- **Start and end threshold ROIs** use the voxel axis along which the scan is
+  stacked, so coronal and sagittal series give other values than in 5.x.
+
+```ts
+async function volumeText(viewport: Types.IViewport, segmentationId: string) {
+  const segment = segmentation.get(segmentationId)?.segment(1);
+  const stats = await segment?.computeStatistics({ viewport });
+  if (!stats?.volume) return 'No mask in this phase';
+  return `${stats.volume.value} ${stats.volume.unit}`;
+}
+```
+
+Values that came with a report stay until the user changes the finding or
+calibrates the image. New pixels do not replace them. A new label does not
+measure the finding again.
+
 ### Recheck statistics for all imported 2D SR measurements
 
-Provide the image plane metadata for the exact referenced frame. When
+Provide the image plane metadata for the exact referenced frame. These
+measurements are an exception to the rule above. When
 Cornerstone recovers the plane, it marks the cached statistics for
 recalculation, including for square pixels. The report values can still
 be present before the first render. Compare the results after the tool
@@ -604,7 +693,9 @@ When no common slice numbering exists, refresh the affected mask as a
 whole. See [preview and history](./6-display-layer.md#preview-without-changing-stored-pixels)
 for Accept, Reject and storage replacement.
 
-`SEGMENTATION_DATA_MODIFIED` reports zero-based `modifiedSlicesToUse`
+`SEGMENTATION_DATA_MODIFIED` fires once for a stroke, when the button is
+released. The panes draw the stroke before that. A cancelled stroke fires
+nothing. The event reports zero-based `modifiedSlicesToUse`
 in the edited labelmap's spatial grid. A stroke reports its own changes.
 For example, if the 16 image IDs arrived in reverse order, slice 0 can
 be the last input image. A sagittal brush can change several grid slices.
@@ -628,18 +719,21 @@ function editedMaskFrames(
     segmentIndex
   );
   if (!grid || !modifiedSlicesToUse) return undefined;
-  const ids =
-    dimensionGroupNumber !== undefined && 'getDimensionGroupImageIds' in grid
-      ? (grid as Types.IDynamicImageVolume).getDimensionGroupImageIds(
+  // One entry for each slice, undefined where the phase has no image.
+  const phase =
+    dimensionGroupNumber !== undefined && 'numDimensionGroups' in grid
+      ? (grid as Types.IDynamicImageVolume).getDimensionGroupSliceImageIds?.(
           dimensionGroupNumber
         )
-      : grid.imageIds;
+      : undefined;
+  const ids = phase ?? grid.imageIds;
   return modifiedSlicesToUse.map((k) => ids[k]);
 }
 ```
 
 If the event has no slice list or the layer has no regular volume,
-refresh from the segmentation as a whole. A local in-memory grid can
+refresh from the segmentation as a whole. The list is also missing when an
+edit changed different slices on several layers. A local in-memory grid can
 also have no image IDs. The indices still identify its voxel slices.
 
 ## Keep ordered lists and shared palettes in the app
@@ -660,18 +754,16 @@ const colors = new Map<number, Types.RGB>([[1, [225, 98, 60]]]);
 function applyColors(segmentationIds: string[]) {
   for (const segmentationId of segmentationIds) {
     for (const [segmentIndex, color] of colors) {
-      segmentation.updateSegment(
-        { segmentationId, segmentIndex },
-        { color },
-        { recordHistory: true }
-      );
+      segmentation.updateSegment({ segmentationId, segmentIndex }, { color });
     }
   }
 }
 ```
 
 An application owns its palette. Applying it to the data changes the
-stored color and can be recorded in history. SEG export reads the stored
+stored color. Each changed color is one undo step, so use this for a
+choice of the user. For data that you load, put the colors into
+`addSegmentations`, which takes no step. SEG export reads the stored
 color, with a palette fallback, independently of viewport and selection.
 For a screen-only override, get the segment with
 `segmentation.get(id)?.segment(index)`, then call
@@ -786,9 +878,19 @@ async function rasterizeOnCT(segmentationId: string, volumeId: string) {
     reference: { volumeId },
   });
   if (!mask) return; // The source changed during conversion.
-  return mask;
+  // A volume gives its ID. A stack and a named phase give image IDs.
+  return 'imageIds' in mask && mask.imageIds
+    ? { imageIds: mask.imageIds }
+    : { volumeId: 'volumeId' in mask ? mask.volumeId : undefined };
 }
 ```
+
+Contours of a 4D series are converted phase by phase, and never merged.
+Pass the `viewport` that shows the phase, or `dimensionGroupNumber`. If
+nothing says which phase you mean, the call rejects and names the option.
+The same holds for `computeSurfaceData`. A result that you asked for
+belongs to you. The masks and surfaces that the display makes for itself
+come and go with the contours.
 
 For irregular acquisitions use `reference: { imageIds }`. The result refers
 to cached mask data. Display choices stay independent of this calculation.
@@ -796,8 +898,13 @@ On a contour conversion failure, check `detail.error` on
 `WEB_WORKER_PROGRESS` and handle the rejected promise. The event describes
 the failed task and may have no segment ID. A failure on one contour can
 reject the entire conversion. Keep the source data until the operation
-succeeds. Verify oblique contours and pixels on contour boundaries. A
-missing label produces empty geometry.
+succeeds. A missing label produces empty geometry.
+
+On a tilted or turned series a contour fills one layer: the voxels that
+its plane goes through. In 5.x an axial contour on a series tilted by 10
+degrees filled a slab with about six times the voxels, and a contour on a
+series turned within its slice lost voxels. Volumes from such conversions
+change. Stored labelmaps stay as they are.
 
 ## Read surface coordinates without copying
 
