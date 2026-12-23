@@ -230,7 +230,7 @@ describe('label outline at the edges of the image', () => {
     );
   });
 
-  it('resolves in-plane ties for both kinds of label fill and leaves scalar images and slabs alone', () => {
+  it('resolves in-plane ties for both kinds of label fill, in a slab too, and leaves scalar images alone', () => {
     for (const outline of [false, true]) {
       const fragment = buildResliceFragment({ outline });
       expect(fragment).toContain('labelOffset = sign(fwidth(');
@@ -242,15 +242,41 @@ describe('label outline at the edges of the image', () => {
         'vec4 tvalue = texture(volumeTexture[0], fragTexCoord);'
       );
     }
-    for (const fragment of [
-      buildResliceFragment({ overlay: false, outline: false }),
-      buildResliceFragment({ slab: 5 }),
-    ]) {
-      expect(fragment).not.toContain('labelOffset = sign(fwidth(');
+    const slab = buildResliceFragment({ slab: 5 });
+    const image = buildResliceFragment({ overlay: false, outline: false });
+
+    expect(slab).toContain('fragTexCoord += labelOffset;');
+    expect(image).not.toContain('labelOffset = sign(fwidth(');
+    for (const fragment of [slab, image]) {
       expect(fragment).toContain(
         'vec4 tvalue = rawSampleTexture(fragWorldPos);'
       );
     }
+  });
+
+  it.each([0, 5])(
+    'dims the outline of a label with its display set, at slab %d',
+    (slab) => {
+      const fragment = buildResliceFragment({ slab });
+
+      expect(fragment).toContain(
+        slab
+          ? 'vec4(edgeColor, edgeOpacity * opacity)'
+          : 'vec4(tColor, outlineOpacity * opacity)'
+      );
+    }
+  );
+
+  it('looks for the labels above 31 in a slab, which vtk.js leaves out', () => {
+    const fragment = buildResliceFragment({ slab: 5 });
+
+    // Both hooks into the shader of vtk.js, so an upgrade cannot drop them.
+    expect(fragment).toContain('int cs3dSlabLabel(');
+    expect(fragment).toContain('if (frontLabel <= 31) {');
+    expect(fragment.indexOf('int cs3dSlabLabel(')).toBeLessThan(
+      fragment.indexOf('int frontLabel = 0;')
+    );
+    expect(buildResliceFragment({})).not.toContain('cs3dSlabLabel');
   });
 
   it('reads a neighbour outside the image from the edge pixel by default', () => {

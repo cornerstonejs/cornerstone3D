@@ -403,8 +403,7 @@ describe.each(['gpu', 'cpu'] as const)(
       triggerSegmentationDataModified('mask');
       await shows(43, 5, 'blue');
       await shows(8, 9, 'red');
-      // A slab on the GPU also shows a label of the slices beside this one.
-      for (const pane of [panes.stack, panes.coronal])
+      for (const pane of Object.values(panes))
         await expect.poll(() => look(pane, [8, Y, 5])).toBe('picture');
     });
 

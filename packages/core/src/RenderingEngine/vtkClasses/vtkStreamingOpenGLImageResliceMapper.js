@@ -6,6 +6,7 @@ import {
 } from './pixelCenterShader';
 import macro from '@kitware/vtk.js/macros';
 import { resliceShader } from './physicalSlabShader';
+import slabLabelOutlineShader from './slabLabelOutlineShader';
 import labelmapFragmentShader from './labelmapFragmentShader';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
@@ -281,7 +282,18 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
           : vertexWCVSOutput.xyz;`
       );
     }
-    if (isOverlay && !model.multiTexturePerVolumeEnabled && !thickness) {
+    // vtk.js gives the outline of a label its own opacity only, so a labelmap
+    // that is dimmed or has an opacity of 0 kept it at full strength.
+    shaders.Fragment = slabLabelOutlineShader(shaders.Fragment)
+      .replace(
+        'vec4(tColor, outlineOpacity)',
+        'vec4(tColor, outlineOpacity * opacity)'
+      )
+      .replace(
+        'vec4(edgeColor, edgeOpacity)',
+        'vec4(edgeColor, edgeOpacity * opacity)'
+      );
+    if (isOverlay && !model.multiTexturePerVolumeEnabled) {
       // Round an in-plane tie to the same voxel as the 2D labelmap.
       // At fractional pixel ratios, interpolating the world position can
       // put a whole edge one Float32 epsilon below a texel boundary.
@@ -292,8 +304,14 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         `vec3 labelOffset = sign(fwidth((WCTCMatrix0 * vec4(vertexWCVSOutput.xyz, 1.0)).xyz)) * 1.1920929e-7;`
       ).replace(
         'vec4 tvalue = rawSampleTexture(fragWorldPos);',
+        // A slab samples along a ray of its own and has this rule there. Its
+        // outline starts from the texture coordinate.
         `fragTexCoord += labelOffset;
-        vec4 tvalue = texture(volumeTexture[0], fragTexCoord);`
+        vec4 tvalue = ${
+          thickness
+            ? 'rawSampleTexture(fragWorldPos)'
+            : 'texture(volumeTexture[0], fragTexCoord)'
+        };`
       );
     }
   };

@@ -21,16 +21,14 @@ it.each([0, 2])(
   'preserves interpolation per input at thickness %d',
   (thickness) => {
     const shader = resliceShader(fragment, thickness, false);
-    if (thickness) expect(shader).not.toContain('fwidth(');
-    else {
-      expect(shader.match(/fwidth\(/g)).toHaveLength(3);
-      expect(shader.lastIndexOf('fwidth(')).toBeLessThan(
-        shader.indexOf('if (outside) return;')
-      );
-    }
+    // A slab has the in-plane rule of the slice, so it reads the same rows.
+    expect(shader.match(/fwidth\(/g)).toHaveLength(3);
+    expect(shader.lastIndexOf('fwidth(')).toBeLessThan(
+      shader.indexOf('if (outside) return;')
+    );
     for (let i = 0; i < 3; i++) {
       expect(shader).toContain(
-        `rawSample[${i}] = sampleImage(volumeTexture[${i}], tc${i}, ${1 << i}${thickness ? '' : ', cs3dSpan' + i})[0];`
+        `rawSample[${i}] = sampleImage(volumeTexture[${i}], tc${i}, ${1 << i}, cs3dSpan${i})[0];`
       );
     }
   }

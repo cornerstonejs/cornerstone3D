@@ -14,57 +14,50 @@ export function resliceShader(
 ): string {
   if (slabThickness > 0) return physicalSlabShader(fragment);
   // Single-slice labelmaps have their own texel boundary rules.
-  return isSegmentationOverlay ? fragment : withNearestSampling(fragment, true);
+  return isSegmentationOverlay ? fragment : withNearestSampling(fragment);
 }
 
-function withNearestSampling(source: string, singleSlice = false): string {
+function withNearestSampling(source: string): string {
   // vtk emits one texture read per input, including when several inputs
   // share a mapper. At a face between slices use the lower sample, as the
   // CPU reslicer does. In the plane of a straight cut, match 2D texture
-  // filtering (upper texel). A slab keeps the ray sampler's tie rule.
+  // filtering (upper texel). A slab has the same rules, so its rows and
+  // columns are those of the slice: with the lower texel in the plane, a label
+  // showed a pixel away from its slice, over the empty slice beside it.
   const sampler = 'vec4 rawSampleTexture(';
   const read = /texture\(volumeTexture\[(\d+)\], tc\1\)/g;
   if (!source.includes(sampler) || !source.match(read)) {
     throw new Error('Unsupported vtk.js reslice shader: missing texture read');
   }
   const declarations: string[] = [];
-  if (singleSlice) {
-    const gradients: string[] = [];
-    for (const [, i] of source.matchAll(read)) {
-      declarations.push(`vec3 cs3dSpan${i};`);
-      gradients.push(
-        `cs3dSpan${i} = fwidth((WCTCMatrix${i} * vec4(vertexWCVSOutput.xyz, 1.0)).xyz * vec3(textureSize(volumeTexture[${i}], 0)));`
-      );
-    }
-    source = beforeClipping(source, gradients.join('\n'));
+  const gradients: string[] = [];
+  for (const [, i] of source.matchAll(read)) {
+    declarations.push(`vec3 cs3dSpan${i};`);
+    gradients.push(
+      `cs3dSpan${i} = fwidth((WCTCMatrix${i} * vec4(vertexWCVSOutput.xyz, 1.0)).xyz * vec3(textureSize(volumeTexture[${i}], 0)));`
+    );
   }
-  return source
+  return beforeClipping(source, gradients.join('\n'))
     .replace(
       read,
       (_, i) =>
-        `sampleImage(volumeTexture[${i}], tc${i}, ${1 << Number(i)}${singleSlice ? ', cs3dSpan' + i : ''})`
+        `sampleImage(volumeTexture[${i}], tc${i}, ${1 << Number(i)}, cs3dSpan${i})`
     )
     .replace(
       sampler,
       `
     uniform int nearestInputMask;
     ${declarations.join('\n')}
-    vec4 sampleImage(highp sampler3D image, vec3 tc, int bit${singleSlice ? ', vec3 span' : ''}) {
+    vec4 sampleImage(highp sampler3D image, vec3 tc, int bit, vec3 span) {
       if ((nearestInputMask & bit) == 0) return texture(image, tc);
       ivec3 size = textureSize(image, 0);
       vec3 position = tc * vec3(size);
       vec3 tolerance = max(vec3(${NEAREST_VOXEL_TIE_EPSILON}), abs(position) * 1.1920929e-7);
       vec3 lower = floor(position) - step(fract(position), tolerance);
-      ${
-        singleSlice
-          ? `
       bvec3 inPlane = greaterThan(span, tolerance);
       if (!all(inPlane)) {
         vec3 upper = floor(position + max(tolerance, vec3(size) * 1.1920929e-7));
         lower = mix(lower, upper, inPlane);
-      }
-      `
-          : ''
       }
       return texelFetch(image, clamp(ivec3(lower), ivec3(0), size - 1), 0);
     }
