@@ -163,8 +163,8 @@ export default class LabelmapBaseTool extends BaseTool {
       rejectChange(decision.reason, target, viewport);
       return;
     }
-    prepareTarget(viewport, target);
-    return target;
+    if (prepareTarget(viewport, target)) return target;
+    rejectChange('representation', target, viewport);
   }
 
   protected createEditData(element: HTMLDivElement): EditDataReturnType {

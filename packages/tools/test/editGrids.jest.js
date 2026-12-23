@@ -838,6 +838,87 @@ describe('labels above 255', () => {
   });
 });
 
+describe('a segment after the last label of a byte', () => {
+  const FULL = 255;
+  const full = Object.fromEntries(
+    Array.from({ length: FULL }, (_, i) => [i + 1, ['A', i + 1]])
+  );
+  const image = imageOf([3, 4, 20]);
+  const add = (index, options) =>
+    segmentation.modifySegment(segment(index), 'add', image, options);
+
+  it('is stored in the time point of the edit', async () => {
+    openScene({ groups: 2, segments: full });
+    expect(await add(FULL, { dimensionGroupNumber: 1 })).toBe(true);
+    expect(segmentation.addSegment(segmentationId)).toBe(FULL + 1);
+    expect(await add(FULL + 1, { dimensionGroupNumber: 2 })).toBe(true);
+    const before = [{ [FULL]: [3, 4, 20] }, { [FULL + 1]: [3, 4, 20] }];
+    expect([voxels(1), voxels(2)]).toEqual(before);
+    expect(await add(FULL + 1, { dimensionGroupNumber: 1 })).toBe(true);
+    expect([voxels(1), voxels(2)]).toEqual([before[1], before[1]]);
+    expect(history.undo(2)).toBe(true);
+    expect([voxels(1), voxels(2)]).toEqual([before[0], {}]);
+    expect(history.redo(2)).toBe(true);
+    expect([voxels(1), voxels(2)]).toEqual([before[1], before[1]]);
+  });
+
+  it('has one image for each slice, also beside several or none', async () => {
+    openScene({
+      slices: 3,
+      layers: { A: [0, 1], B: undefined },
+      segments: { ...full, 200: ['B', 200] },
+    });
+    const { labelmaps } =
+      masks.getSegmentation(segmentationId).representationData.Labelmap;
+    // The first slice gets a second image, and the last one has none here.
+    labelmaps.A.imageIds = [...labelmaps.A.imageIds, 'B:1:0'];
+    labelmaps.A.referencedImageIds = [
+      ...labelmaps.A.referencedImageIds,
+      'source:1:0',
+    ];
+    labelmaps.B.imageIds = labelmaps.B.imageIds.slice(1);
+    labelmaps.B.referencedImageIds = labelmaps.B.referencedImageIds.slice(1);
+    expect(segmentation.addSegment(segmentationId, { segmentIndex: 300 })).toBe(
+      300
+    );
+    // Label 200 of the first layer is still free.
+    expect(segmentation.addSegment(segmentationId, { segmentIndex: 301 })).toBe(
+      301
+    );
+    const place = (index) =>
+      masks.getSegmentation(segmentationId).representationData.Labelmap
+        .segmentBindings[index];
+    expect(place(300)).toEqual({ labelmapId: 'A', labelValue: 200 });
+    const { labelmapId } = place(301);
+    expect(['A', 'B']).not.toContain(labelmapId);
+    expect(
+      masks.getSegmentation(segmentationId).representationData.Labelmap
+        .labelmaps[labelmapId].referencedImageIds
+    ).toEqual(['source:1:0', 'source:1:1', 'source:1:2']);
+    const indices = [3, 20, 40];
+    expect(
+      await segmentation.modifySegment(segment(301), 'add', imageOf(indices, 3))
+    ).toBe(true);
+    expect(voxels()[301]).toEqual(indices);
+    expect(history.undo(3)).toBe(true);
+    expect(segment(301)).toBeUndefined();
+    expect(voxels()).toEqual({});
+  });
+
+  it('is refused when the library cannot add a layer', () => {
+    openScene({ segments: full });
+    // Nobody knows what this image holds, or how large it is.
+    const [first] =
+      masks.getSegmentation(segmentationId).representationData.Labelmap
+        .labelmaps.A.imageIds;
+    cache.removeImageLoadObject(first, { force: true });
+    expect(() => segmentation.addSegment(segmentationId)).toThrow(RangeError);
+    expect(segment(FULL + 1)).toBeUndefined();
+    expect(layerCount()).toBe(1);
+    expect(history.canUndo).toBe(false);
+  });
+});
+
 describe('a layer that the library adds', () => {
   const cached = () =>
     [...layers().flatMap(({ imageIds }) => imageIds)].filter((id) =>

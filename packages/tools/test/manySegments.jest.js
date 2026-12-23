@@ -1,0 +1,240 @@
+import { cache } from '@cornerstonejs/core';
+import { segmentation } from '../src';
+import { history, openBrushScene } from './brushScene';
+
+// A byte holds 255 labels. The segments after that get a layer that the library
+// adds, and nobody sees a difference: not the other segments, not Undo and not
+// the panes.
+
+const FULL = 255;
+const NEW = FULL + 1;
+const line = [
+  [4, 4],
+  [6, 4],
+];
+const away = [
+  [10, 11],
+  [12, 11],
+];
+const rowsOf = (count) =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [i + 1, {}]));
+
+const scenes = [];
+async function open(options) {
+  const scene = await openBrushScene({ segments: rowsOf(FULL), ...options });
+  scenes.push(scene);
+  // The first and the last one have voxels next to the new strokes.
+  for (const [index, points] of [
+    [1, line],
+    [FULL, away],
+  ]) {
+    scene.select(index);
+    scene.stroke('paint', points);
+  }
+  return scene;
+}
+afterEach(() => {
+  for (const scene of scenes.splice(0)) scene.close();
+  history.size = 50;
+});
+
+const preview = (scene) => segmentation.getPreview(scene.viewport);
+const labelmapOf = (scene) =>
+  segmentation.state.getSegmentation(scene.key).representationData.Labelmap;
+const layerOf = (scene, index) =>
+  labelmapOf(scene).segmentBindings[index]?.labelmapId;
+const copy = (scene, from) =>
+  segmentation.copySegment({
+    from: { segmentationId: scene.key, segmentIndex: from },
+    to: { segmentationId: scene.key },
+  });
+/** Draw on a number that has no segment. */
+const first = (scene, index, brush, points) => {
+  scene.select(index);
+  expect(scene.stroke(brush, points)).toBe(true);
+};
+/** No label is out of the range of the voxels, and no two segments share one. */
+function checkLabels(scene) {
+  const { labelmaps, segmentBindings } = labelmapOf(scene);
+  const used = Object.values(segmentBindings).map(
+    ({ labelmapId, labelValue }) => `${labelmapId}:${labelValue}`
+  );
+  expect(new Set(used).size).toBe(used.length);
+  for (const { labelmapId, labelValue } of Object.values(segmentBindings)) {
+    const [imageId] = labelmaps[labelmapId].imageIds;
+    const Values = cache.getImage(imageId).voxelManager.getConstructor();
+    expect(Values.of(labelValue)[0]).toBe(labelValue);
+  }
+}
+
+/** Compare the scene after every Undo and every Redo. */
+async function replays(scene, actions) {
+  const { cursor } = history;
+  const states = [scene.state()];
+  for (const action of actions) {
+    await action();
+    states.push(scene.state());
+    checkLabels(scene);
+  }
+  expect(history.cursor).toBe(cursor + actions.length);
+  for (let round = 0; round < 2; round++) {
+    for (let n = actions.length - 1; n >= 0; n--) {
+      expect([n, history.undo()]).toEqual([n, true]);
+      expect([n, scene.state()]).toEqual([n, states[n]]);
+    }
+    for (let n = 1; n <= actions.length; n++) {
+      expect([n, history.redo()]).toEqual([n, true]);
+      expect([n, scene.state()]).toEqual([n, states[n]]);
+    }
+    expect(history.canRedo).toBe(false);
+  }
+}
+
+describe('a mask with as many segments as a byte has labels', () => {
+  it('takes more of them, and each keeps its own voxels', async () => {
+    const scene = await open();
+    const { stored } = scene.state();
+    await replays(scene, [
+      () => expect(segmentation.addSegment(scene.key)).toBe(NEW),
+      () => scene.stroke('paint', away),
+      () => expect(segmentation.addSegment(scene.key)).toBe(NEW + 1),
+      () => scene.stroke('paint', line),
+    ]);
+    const now = scene.state().stored;
+    // The new ones take the voxels of the old ones, as on one layer.
+    expect(now[NEW]).toEqual(stored[FULL]);
+    expect(now[NEW + 1]).toEqual(stored[1]);
+    expect(now[FULL]).toBeUndefined();
+    expect(now[1]).toBeUndefined();
+    // One more layer is enough for both.
+    expect(scene.layerCount()).toBe(2);
+    expect(layerOf(scene, NEW)).toBe(layerOf(scene, NEW + 1));
+  });
+
+  it.each(['paint', 'previewPaint'])(
+    'takes the first stroke at the next numbers (%s)',
+    async (brush) => {
+      const scene = await open();
+      const decide = () =>
+        brush === 'previewPaint'
+          ? [() => expect(preview(scene).accept()).toBe(true)]
+          : [];
+      await replays(scene, [
+        () => first(scene, NEW, brush, line),
+        () => first(scene, NEW + 1, brush, away),
+        ...decide(),
+      ]);
+      const { rows, stored } = scene.state();
+      expect(rows).toHaveLength(FULL + 2);
+      expect(Object.keys(stored)).toEqual([`${NEW}`, `${NEW + 1}`]);
+      expect(scene.layerCount()).toBe(2);
+    }
+  );
+
+  it('gets no layer for a pointer that only rests on the image', async () => {
+    const scene = await open();
+    const before = scene.state();
+    const picture = () => Object.keys(scene.picture());
+    // A number with a label shows what a click would paint.
+    scene.select(3);
+    scene.hover('previewPaint', line[0]);
+    expect(scene.state().shown).toHaveProperty('3');
+    scene.select(NEW);
+    scene.hover('previewPaint', line[0]);
+    expect(scene.state().shown).toEqual(before.stored);
+    expect(picture()).toEqual(Object.keys(before.stored));
+    expect(scene.layerCount()).toBe(1);
+    first(scene, NEW, 'previewPaint', line);
+    expect(scene.layerCount()).toBe(2);
+    expect(picture()).toContain(`${NEW}`);
+  });
+
+  it.each(['none', 'visible'])(
+    'lets the new ones overlap with overwriteMode %s',
+    async (mode) => {
+      const scene = await open();
+      scene.setMode(mode);
+      const { stored } = scene.state();
+      await replays(scene, [
+        () => segmentation.addSegment(scene.key, {}, { select: false }),
+        () => segmentation.addSegment(scene.key, {}, { select: false }),
+        () => first(scene, NEW, 'previewPaint', line),
+        () => first(scene, NEW + 1, 'previewPaint', line),
+        () => expect(preview(scene).accept()).toBe(true),
+      ]);
+      const now = scene.state().stored;
+      expect(now[NEW + 1]).toEqual(stored[1]);
+      if (mode === 'none')
+        expect([now[1], now[NEW]]).toEqual([stored[1], stored[1]]);
+    }
+  );
+
+  it('takes a copy and gives a deleted one back', async () => {
+    const scene = await open();
+    const { stored } = scene.state();
+    await replays(scene, [
+      () => expect(copy(scene, 1)).toBe(NEW),
+      () => expect(copy(scene, FULL)).toBe(NEW + 1),
+      () => segmentation.removeSegment(scene.key, NEW),
+      () => segmentation.removeSegment(scene.key, NEW + 1),
+      () => expect(segmentation.addSegment(scene.key)).toBe(NEW),
+    ]);
+    expect(scene.state().stored).toEqual(stored);
+    expect(history.undo(3)).toBe(true);
+    expect(scene.state().stored).toEqual({
+      ...stored,
+      [NEW]: stored[1],
+      [NEW + 1]: stored[FULL],
+    });
+  });
+
+  it('keeps a waiting stroke while others come and go around it', async () => {
+    const scene = await open();
+    let pending;
+    await replays(scene, [
+      () => segmentation.addSegment(scene.key, {}, { select: false }),
+      () => {
+        first(scene, NEW + 1, 'previewPaint', line);
+        ({ pending } = scene.state());
+      },
+      // Its only neighbor on the new layer goes.
+      () => segmentation.removeSegment(scene.key, NEW),
+      // The first layer gets room again.
+      () => segmentation.removeSegment(scene.key, 7),
+      () => segmentation.addSegment(scene.key, { segmentIndex: 300 }),
+      () => expect(preview(scene).accept()).toBe(true),
+    ]);
+    expect(scene.state().stored[NEW + 1]).toEqual(pending[0][1]);
+    expect(layerOf(scene, 300)).toBe(layerOf(scene, 1));
+    expect(layerOf(scene, NEW + 1)).not.toBe(layerOf(scene, 1));
+  });
+
+  it('leaves no layer behind after Undo of the step that it came with', async () => {
+    const scene = await open();
+    segmentation.addSegment(scene.key);
+    expect(scene.layerCount()).toBe(2);
+    expect(history.undo()).toBe(true);
+    // The step before it takes the layer along. An older one does not need it.
+    expect(history.undo()).toBe(true);
+    expect(scene.layerCount()).toBe(1);
+    expect(history.redo(2)).toBe(true);
+    expect(scene.layerCount()).toBe(2);
+    expect(scene.state().rows).toContain(NEW);
+    // Now an application uses it, so it stays with its voxels.
+    scene.write(NEW, 5);
+    while (history.undo());
+    expect(scene.state().stored).toEqual({ [NEW]: [5] });
+  });
+
+  it('adds a layer whenever the last one is full', async () => {
+    const scene = await open();
+    history.size = 5;
+    for (let n = 0; n <= FULL; n++) segmentation.addSegment(scene.key);
+    expect(scene.layerCount()).toBe(3);
+    checkLabels(scene);
+    scene.stroke('paint', line);
+    const last = 2 * FULL + 1;
+    expect(scene.state().rows.at(-1)).toBe(last);
+    expect(Object.keys(scene.state().stored)).toEqual([`${FULL}`, `${last}`]);
+  });
+});

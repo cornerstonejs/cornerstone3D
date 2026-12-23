@@ -371,6 +371,12 @@ export default class BrushStrategy {
     const binding =
       entry &&
       bindingForEdit(entry.parent.data() as Segmentation, segmentIndex);
+    if (editing && entry && !binding) {
+      // Every label is in use. A press adds a layer, and a hover never does.
+      if (!operationData.previewOnHover)
+        rejectChange('representation', target, viewport);
+      return null;
+    }
     const draft = editing
       ? draftFor({
           viewport,

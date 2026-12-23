@@ -10,6 +10,7 @@ import {
   segmentationEntry,
 } from '../records';
 import { validateSegmentOptions } from '../segmentationStore';
+import { makePlace } from '../../utilities/segmentation/separateLayers';
 import { nextSegmentIndex, segmentRow } from './segmentRow';
 import { triggerSegmentationModified } from './triggerSegmentationEvents';
 
@@ -46,7 +47,9 @@ export function addSegment(
     throw new Error('Duplicate segmentUID ' + segmentUID);
   }
   // A stroke can wait for a decision at this number. It gets this segment.
-  const row = segmentRow(destinationEntry(target), {
+  const entry = destinationEntry(target);
+  makePlace(entry);
+  const row = segmentRow(entry, {
     ...(utilities.deepClone(properties) as Partial<Segment>),
     segmentUID,
     label: properties.label ?? 'Segment ' + segmentIndex,

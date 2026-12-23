@@ -4,10 +4,10 @@ import type {
   SegmentLabelmapBindingState,
 } from '../../../types/LabelmapTypes';
 import {
-  availableLabel,
   ensureLabelmapState,
   isReservedLayer,
-  reservedPlace,
+  isSpareLayer,
+  placeForEdit,
   resolveLabelmapForSegment,
 } from './normalizeLabelmapSegmentationData';
 import { getLabelmap, removeLabelmap } from './labelmapLayerStore';
@@ -88,42 +88,15 @@ function getLabelToSegmentIndex(
   };
 }
 
-/** The labels of numbers that have no segment yet. Strokes can wait on two of
- * them, so they cannot share one. */
-const promised = new WeakMap<LabelmapLayer, Map<number, number>>();
-
-function promisedLabel(layer: LabelmapLayer, segmentIndex: number) {
-  const stored = layer.labelToSegmentIndex ?? {};
-  let labels = promised.get(layer);
-  if (!labels) promised.set(layer, (labels = new Map()));
-  const known = labels.get(segmentIndex);
-  if (known && !stored[known]) return known;
-  labels.delete(segmentIndex);
-  let label: number;
-  try {
-    label = availableLabel(layer, segmentIndex, new Set(labels.values()));
-  } catch {
-    // The others may never get a segment.
-    label = availableLabel(layer, segmentIndex);
-  }
-  labels.set(segmentIndex, label);
-  return label;
-}
-
-/** Choose a free label without changing the primary layer. A sparse import
- * can already be using label 1 for segment 27. */
+/** Where an edit stores the segment. A number without one gets a free label on a
+ * shared layer. A sparse import can already be using label 1 for segment 27.
+ * Undefined when every label is in use. `makePlace` then adds a layer. */
 function bindingForEdit(
   segmentation: Segmentation,
   segmentIndex: number
 ): SegmentLabelmapBindingState | undefined {
-  const map = ensureLabelmapState(segmentation);
-  if (!map) return;
-  const binding =
-    map.segmentBindings[segmentIndex] ?? reservedPlace(map, segmentIndex);
-  if (binding) return { ...binding };
-  const labelmapId = map.primaryLabelmapId;
-  const labelValue = promisedLabel(map.labelmaps[labelmapId], segmentIndex);
-  return { labelmapId, labelValue };
+  const place = placeForEdit(segmentation, segmentIndex);
+  return place && { ...place };
 }
 
 function getLabelValueForSegment(
@@ -165,6 +138,7 @@ function removeSegmentBinding(
   if (
     binding.labelmapId !== labelmapState.primaryLabelmapId &&
     !isReservedLayer(labelmapState, binding.labelmapId) &&
+    !isSpareLayer(labelmapState, binding.labelmapId) &&
     getSegmentsOnLabelmap(segmentation, binding.labelmapId).length === 0
   ) {
     removeLabelmap(segmentation, binding.labelmapId);

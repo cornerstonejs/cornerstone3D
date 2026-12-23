@@ -11,13 +11,17 @@ import {
   removeSegmentBinding,
   setSegmentBinding,
 } from './labelmapModel';
+import { noFreeLabel } from './labelmapModel/normalizeLabelmapSegmentationData';
 import { holdsVoxels } from './labelmapModel/segmentPixels';
 
 export function insertSegment(mask: Segmentation, record: Segment) {
   const { segmentIndex } = record;
-  const binding = bindingForEdit(mask, segmentIndex);
-  if (binding)
-    ensureLabelmapState(mask).segmentBindings[segmentIndex] = binding;
+  const map = ensureLabelmapState(mask);
+  if (map) {
+    const binding = bindingForEdit(mask, segmentIndex);
+    if (!binding) throw noFreeLabel();
+    map.segmentBindings[segmentIndex] = binding;
+  }
   mask.segments[segmentIndex] = record;
   mask.segmentOrder ??= Object.keys(mask.segments).map(Number);
   if (!mask.segmentOrder.includes(segmentIndex))

@@ -560,14 +560,34 @@ describe('the lifetime of a segment number', () => {
     expect(scene.segment(2).label).toBe('Renamed');
   });
 
-  it('adds nothing when the storage has no free label', async () => {
+  it('adds nothing when the storage has no free label and the cache no room for a layer', async () => {
     const scene = await open({
       segments: Object.fromEntries(
         Array.from({ length: 255 }, (_, i) => [i + 1, {}])
       ),
     });
     const before = scene.state();
-    expect(() => segmentation.addSegment(scene.key)).toThrow(RangeError);
+    const create = jest
+      .spyOn(imageLoader, 'createAndCacheDerivedImages')
+      .mockImplementation(() => {
+        throw new Error('Cache size exceeded');
+      });
+    const { heard, stop } = listen(CHANGE_REFUSED);
+    try {
+      expect(() => segmentation.addSegment(scene.key)).toThrow(RangeError);
+      expect(create).toHaveBeenCalledTimes(1);
+      // A press is refused, and says so once.
+      scene.select(256);
+      expect(scene.stroke('paint', line)).toBe(false);
+      expect(heard.mock.calls.map(([evt]) => evt.detail.reason)).toEqual([
+        'representation',
+      ]);
+      scene.select(before.rows[0]);
+    } finally {
+      create.mockRestore();
+      stop();
+    }
+    expect(scene.layerCount()).toBe(1);
     expect(scene.state()).toEqual(before);
     expect(getEntry({ segmentationId: scene.key, segmentIndex: 256 })).toBe(
       undefined

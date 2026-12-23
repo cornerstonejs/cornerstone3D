@@ -102,9 +102,11 @@ export function layoutOf(owner: Entry): string {
   const mask = owner.data() as Segmentation;
   const { segmentBindings = {} } = mask?.representationData.Labelmap ?? {};
   // A number without a segment gets its place with the first stroke.
-  const waiting = awaitedEntries(owner).map(
-    ({ target: { segmentIndex } }) =>
-      [segmentIndex, bindingForEdit(mask, segmentIndex)] as const
+  const waiting = awaitedEntries(owner).flatMap(
+    ({ target: { segmentIndex } }) => {
+      const binding = bindingForEdit(mask, segmentIndex);
+      return binding ? [[segmentIndex, binding] as const] : [];
+    }
   );
   return [...Object.entries(segmentBindings), ...waiting]
     .map(

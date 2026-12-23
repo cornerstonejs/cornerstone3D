@@ -12,6 +12,7 @@ import {
 } from '../../utilities/contourSegmentation/contourPhases';
 import { finishInterpolation } from '../../utilities/contours/interpolation/interpolationQueue';
 import { planCopy } from '../../utilities/segmentation/copyVoxels';
+import { makePlace } from '../../utilities/segmentation/separateLayers';
 import { storePlan } from '../../utilities/segmentation/storePlan';
 import {
   presencePart,
@@ -211,6 +212,7 @@ export function copySegment(options: CopySegmentOptions): number | false {
       },
     });
   if (maps) {
+    makePlace(entry);
     const { plan, skipped, reason, direct } = planCopy(
       source,
       entry,

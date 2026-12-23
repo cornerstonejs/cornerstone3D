@@ -49,7 +49,7 @@ import {
   type LabelmapEdit,
   type LabelmapPlan,
 } from './planLabelmapWrite';
-import { separateLayers } from './separateLayers';
+import { makePlace, separateLayers } from './separateLayers';
 import { storePlan, type AlongWithPlan } from './storePlan';
 
 export type LabelmapEditOptions = {
@@ -132,6 +132,13 @@ export function openLabelmapEdit(
   if (!allowed()) return;
   const mask = owner.data() as Segmentation;
   if (mask.sourceRepresentation && mask.sourceRepresentation !== 'Labelmap') {
+    refuse('representation');
+    return;
+  }
+  try {
+    targets.forEach(makePlace);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
     refuse('representation');
     return;
   }

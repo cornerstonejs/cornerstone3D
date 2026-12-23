@@ -36,6 +36,7 @@ export {
   setSegmentBinding,
 } from './labelmapSegmentBindings';
 export {
+  addSpareLabelmap,
   createPrivateLabelmap,
   moveSegmentToPrivateLabelmap,
 } from './privateLabelmap';

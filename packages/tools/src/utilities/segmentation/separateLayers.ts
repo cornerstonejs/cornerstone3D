@@ -2,6 +2,7 @@ import type { StorageChange } from '../../stateManagement/editHistory';
 import { recordStorage } from '../../stateManagement/editHistory';
 import { displayChanged, type Entry } from '../../stateManagement/records';
 import {
+  addSpareLabelmap,
   bindingForEdit,
   getLabelmap,
   getLabelmaps,
@@ -9,6 +10,7 @@ import {
 } from '../../stateManagement/segmentation/labelmapModel';
 import { forEachLabelmapImageReference } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { GridMismatch } from '../../stateManagement/segmentation/labelmapModel/layerSlices';
+import { noFreeLabel } from '../../stateManagement/segmentation/labelmapModel/normalizeLabelmapSegmentationData';
 import { hasSeveralImagesPerSource } from '../../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import type { LabelmapRestoreStep } from '../../stateManagement/segmentation/labelmapModel/restoreStep';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
@@ -64,21 +66,61 @@ function sourceImages(mask: Segmentation): string[] {
 }
 
 /**
+ * A new segment needs a label. When the shared layers have none left, add one
+ * that the next segments can share too. This is no edit, as `prepareLayer`.
+ *
+ * @throws RangeError when there is no way to add a layer, such as for a source
+ *   image that is not in the cache
+ */
+export function makePlace(entry: Entry): void {
+  const mask = entry.parent.data() as Segmentation;
+  if (
+    !mask.representationData.Labelmap ||
+    bindingForEdit(mask, entry.target.segmentIndex)
+  )
+    return;
+  let step: LabelmapRestoreStep;
+  try {
+    step = addSpareLabelmap(mask, sourceImages(mask));
+  } catch (error) {
+    throw noFreeLabel(error);
+  }
+  const announce = () => displayChanged(undefined, entry.parent.target);
+  recordStorage({
+    entry: entry.parent,
+    part: {
+      check: (undo) => step.canRestore(undo),
+      replay: (undo) => (undo ? step.undo() : step.redo()),
+      announce,
+    },
+  });
+  announce();
+}
+
+/**
  * A stroke draws on one image for each slice of the mask, also where the segment
  * has none yet. Prepare that when the pointer goes down, because the first mark
  * needs it. This is no edit: Undo, Redo and listeners do not notice, also when
  * the stroke is cancelled.
+ *
+ * @returns false when the segment has no label and cannot get one
  */
-export function prepareLayer(entry: Entry) {
+export function prepareLayer(entry: Entry): boolean {
+  try {
+    makePlace(entry);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return false;
+  }
   const mask = entry.parent.data() as Segmentation;
   const binding = bindingForEdit(mask, entry.target.segmentIndex);
   const layer = binding && getLabelmap(mask, binding.labelmapId);
-  if (!layer?.imageIds?.length) return;
+  if (!layer?.imageIds?.length) return true;
   const covers = sourceImages(mask);
   const covered = new Set<string>();
   forEachLabelmapImageReference(layer, (reference) => covered.add(reference));
   const lacks = covers.length > covered.size;
-  if (!lacks && !hasSeveralImagesPerSource(layer)) return;
+  if (!lacks && !hasSeveralImagesPerSource(layer)) return true;
   try {
     for (const change of separateLayers([entry], covers)) recordStorage(change);
   } catch (error) {
@@ -86,4 +128,5 @@ export function prepareLayer(entry: Entry) {
     if (!(error instanceof GridMismatch)) throw error;
   }
   displayChanged(undefined, entry.target);
+  return true;
 }

@@ -22,7 +22,9 @@ import {
 } from './labelmapSegmentBindings';
 import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
 import {
+  addSpareLayer,
   ensureLabelmapState,
+  hasPromises,
   reservedPlace,
   reservePlace,
 } from './normalizeLabelmapSegmentationData';
@@ -435,4 +437,50 @@ function moveSegmentToPrivateLabelmap(
   return privateLabelmap;
 }
 
-export { createPrivateLabelmap, moveSegmentToPrivateLabelmap };
+/**
+ * Add an empty layer for the segments that the shared ones have no label for. A
+ * byte has 255 of them. Undo takes it back as long as nobody uses it.
+ *
+ * @param covers - Source images that the layer needs besides those of the
+ *   primary one.
+ */
+function addSpareLabelmap(
+  segmentation: Segmentation,
+  covers: readonly string[]
+): LabelmapRestoreStep {
+  const { labelmaps, primaryLabelmapId } = ensureLabelmapState(segmentation);
+  const primary = labelmaps[primaryLabelmapId];
+  if (!slicesOf(primary))
+    throw new GridMismatch('Cannot copy a layer with a missing source frame');
+  const layer = createPrivateLabelmap(segmentation, primary, covers);
+  const { labelmapId } = layer;
+  const stores = [...slicesOf(layer).values()].flatMap((slice) => slice.stores);
+  const entry = segmentationEntry(segmentation.segmentationId);
+  const current = () => (entry ? (entry.data() as Segmentation) : segmentation);
+  function install() {
+    registerLabelmap(current(), layer);
+    addSpareLayer(current(), labelmapId);
+  }
+  install();
+  return {
+    canRestore(undo) {
+      const mask = current();
+      const there = !!getLabelmap(mask, labelmapId);
+      const inUse =
+        getSegmentsOnLabelmap(mask, labelmapId).length > 0 ||
+        hasPromises(mask, layer);
+      return (
+        (undo ? there && !inUse : !there) &&
+        stores.every((store) => store.current() && isEmpty(store))
+      );
+    },
+    undo: () => removeLabelmap(current(), labelmapId),
+    redo: install,
+  };
+}
+
+export {
+  addSpareLabelmap,
+  createPrivateLabelmap,
+  moveSegmentToPrivateLabelmap,
+};

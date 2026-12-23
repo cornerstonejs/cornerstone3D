@@ -105,13 +105,14 @@ export function removeSegment(
       const surfaces = representationData.Surface?.geometryIds;
       const order = (data.segmentOrder ??= Object.keys(segments).map(Number));
       if (undo) {
-        if (active) data.activeSegmentIndex = segmentIndex;
-        segments[segmentIndex] = segment;
-        order.splice(position < 0 ? order.length : position, 0, segmentIndex);
+        // A row without a place would get a label of the shared layer.
         if (binding) {
           if (!map.labelmaps[binding.labelmapId]) registerLabelmap(data, layer);
           setSegmentBinding(data, segmentIndex, { ...binding });
         }
+        if (active) data.activeSegmentIndex = segmentIndex;
+        segments[segmentIndex] = segment;
+        order.splice(position < 0 ? order.length : position, 0, segmentIndex);
         // Only source geometry survives deletion. A derived surface is
         // regenerated from the restored pixels or contours.
         if (geometry && !derived) surfaces?.set(segmentIndex, geometry);
