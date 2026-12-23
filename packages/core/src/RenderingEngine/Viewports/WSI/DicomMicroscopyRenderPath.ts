@@ -8,6 +8,7 @@ import type {
   RenderPathDefinition,
   RenderPath,
 } from '../ViewportArchitectureTypes';
+import mountOverCanvas from '../mountOverCanvas';
 import type {
   WSIDisplaySetAppearance,
   WSIRendering,
@@ -39,7 +40,10 @@ export class DicomMicroscopyRenderPath
     microscopyElement.style.position = 'absolute';
     microscopyElement.style.left = '0';
     microscopyElement.style.top = '0';
-    ctx.element.appendChild(microscopyElement);
+    // The controls of the viewer have z-indices of their own, which would lift
+    // them over the annotations.
+    microscopyElement.style.isolation = 'isolate';
+    mountOverCanvas(ctx, microscopyElement, '.DicomMicroscopyViewer');
 
     const viewer = new DicomMicroscopyViewer.viewer.VolumeImageViewer({
       client: payload.client,

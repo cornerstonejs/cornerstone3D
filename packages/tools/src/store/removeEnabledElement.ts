@@ -144,7 +144,8 @@ const _removeAllToolsForElement = function (element) {
 
 function _removeSvgNode(element: HTMLDivElement) {
   const internalViewportNode = element.querySelector(`div.${VIEWPORT_ELEMENT}`);
-  const svgLayer = internalViewportNode.querySelector('svg');
+  // A slide viewer in the same layer can hold an svg of its own.
+  const svgLayer = internalViewportNode.querySelector(':scope > .svg-layer');
   if (svgLayer) {
     internalViewportNode.removeChild(svgLayer);
   }

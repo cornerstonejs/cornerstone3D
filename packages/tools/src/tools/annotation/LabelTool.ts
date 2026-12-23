@@ -89,7 +89,7 @@ class LabelTool extends AnnotationTool {
     }
 
     // Check if point is over the text box
-    const svgLayer = element.querySelector('svg');
+    const svgLayer = element.querySelector('.viewport-element > .svg-layer');
     if (!svgLayer) {
       return false;
     }

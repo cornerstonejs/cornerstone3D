@@ -112,6 +112,11 @@ export interface WSIViewportRenderContext extends BaseViewportRenderContext {
   type: 'wsi';
   element: HTMLDivElement;
   /**
+   * The canvas of the viewport. The microscopy viewer is put just above it,
+   * so that the layers of the tools draw over the slide.
+   */
+  canvas?: HTMLCanvasElement;
+  /**
    * Tells the viewport that the map has drawn the tiles of its view, at the
    * `rendercomplete` of the map: the viewport is then rendered.
    */

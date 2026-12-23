@@ -80,6 +80,7 @@ export default class WSIViewport extends BaseViewport<
       renderingEngineId: this.renderingEngineId,
       type: 'wsi',
       element: this.element,
+      canvas: this.canvas,
       markRendered: () => this.markMapRendered(),
     };
     this.viewState = {

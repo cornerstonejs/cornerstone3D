@@ -24,6 +24,7 @@ import {
   resolveVideoCanvasMapping,
 } from './videoViewportCamera';
 import { buildWSIColorTransform } from '../WSI/wsiTransformUtils';
+import mountOverCanvas from '../mountOverCanvas';
 import { setVideoTime } from './setVideoTime';
 import { videoLoadError } from './videoLoadError';
 
@@ -98,7 +99,7 @@ export class HtmlVideoRenderPath
       element.addEventListener('loadedmetadata', onLoadedMetadata);
       element.addEventListener('error', onError);
       signal?.addEventListener('abort', onAbort);
-      mountVideoElement(ctx, element);
+      mountOverCanvas(ctx, element, 'video');
     });
 
     const playbackInfo = normalizeVideoPlaybackInfo({
@@ -272,32 +273,6 @@ function dropVideoElement(element: HTMLVideoElement): void {
   element.remove();
   element.removeAttribute('src');
   element.load();
-}
-
-/**
- * Puts a video element in the layer of the viewport canvas, after the canvas
- * and the videos mounted before it, and under the layers that come after
- * them: the labelmap layer of the viewport and the SVG layer of the tools.
- * Without a canvas in a layer the video goes at the end of the element.
- */
-function mountVideoElement(
-  ctx: VideoElementRenderContext,
-  element: HTMLVideoElement
-): void {
-  const layer = ctx.canvas?.parentElement;
-
-  if (!layer) {
-    ctx.element.appendChild(element);
-    return;
-  }
-
-  let before = ctx.canvas.nextSibling;
-
-  while (before instanceof HTMLVideoElement) {
-    before = before.nextSibling;
-  }
-
-  layer.insertBefore(element, before);
 }
 
 /** @internal */
