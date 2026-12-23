@@ -71,6 +71,14 @@ async function place(point: Types.Point2) {
   await waitForAnnotationRendered(ctx.element);
 }
 
+function canCreateTouch(): boolean {
+  try {
+    return !!new Touch({ identifier: 1, target: document.body });
+  } catch {
+    return false;
+  }
+}
+
 describe('drawing history', () => {
   test('a Length released outside the image before the next render leaves no record or undo step', async () => {
     const { toolGroup, element } = await start(LengthTool);
@@ -457,7 +465,8 @@ describe('drawing history', () => {
     'touchcancel',
     'touch-blur',
   ] as const) {
-    test(
+    // Desktop Firefox and Safari let no page create a touch.
+    test.skipIf(cause.startsWith('touch') && !canCreateTouch())(
       cause +
         ' during a handle drag ends one undoable step and releases history',
       async () => {

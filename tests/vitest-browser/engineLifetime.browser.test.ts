@@ -490,45 +490,49 @@ describe('a wait for WebGL that another tab starts', () => {
     resetRenderingCapabilities({ clearStorage: true });
   });
 
-  test('ends for a pane that read the formats of the GPU during it', async () => {
-    resetRenderingCapabilities({ clearStorage: true });
+  // Safari has no idle callback, so its warm-up cannot be held back.
+  test.skipIf(!('requestIdleCallback' in window))(
+    'ends for a pane that read the formats of the GPU during it',
+    async () => {
+      resetRenderingCapabilities({ clearStorage: true });
 
-    const expected = { ...getRenderingCapabilities() };
+      const expected = { ...getRenderingCapabilities() };
 
-    resetRenderingCapabilities({ clearStorage: true });
-    // Hold back the idle warm-up, which would read the formats before the wait.
-    vi.spyOn(window, 'requestIdleCallback').mockReturnValue(0);
-    // The profile of the page is there, its formats are not read yet.
-    expect(getRenderingCapabilities().webgl).toBe(true);
-    localStorage.setItem(
-      BLOCK_KEY,
-      JSON.stringify({
-        until: Date.now() + 900,
-        reason: 'cooldown',
-        at: Date.now(),
-      })
-    );
-    expect(isWebGLBlocked()).toBe(true);
-    expect(getRenderingCapabilities().floatLinear).toBe(false);
-    expect(getRenderingCapabilities().norm16).toBe(false);
+      resetRenderingCapabilities({ clearStorage: true });
+      // Hold back the idle warm-up, which would read the formats before the wait.
+      vi.spyOn(window, 'requestIdleCallback').mockReturnValue(0);
+      // The profile of the page is there, its formats are not read yet.
+      expect(getRenderingCapabilities().webgl).toBe(true);
+      localStorage.setItem(
+        BLOCK_KEY,
+        JSON.stringify({
+          until: Date.now() + 900,
+          reason: 'cooldown',
+          at: Date.now(),
+        })
+      );
+      expect(isWebGLBlocked()).toBe(true);
+      expect(getRenderingCapabilities().floatLinear).toBe(false);
+      expect(getRenderingCapabilities().norm16).toBe(false);
 
-    const engine = new RenderingEngine('waiting');
-    const during = addPane(engine, 'during');
-    const options = {
-      orientation: SAGITTAL,
-      renderBackend: RenderBackends.GPU,
-      appearance: { voiRange },
-    };
+      const engine = new RenderingEngine('waiting');
+      const during = addPane(engine, 'during');
+      const options = {
+        orientation: SAGITTAL,
+        renderBackend: RenderBackends.GPU,
+        appearance: { voiRange },
+      };
 
-    await during.setDisplaySets({ displaySetId: 'ct', options });
-    await expect.poll(() => isWebGLBlocked(), { timeout: 3000 }).toBe(false);
+      await during.setDisplaySets({ displaySetId: 'ct', options });
+      await expect.poll(() => isWebGLBlocked(), { timeout: 3000 }).toBe(false);
 
-    const after = addPane(engine, 'after');
+      const after = addPane(engine, 'after');
 
-    await after.setDisplaySets({ displaySetId: 'ct', options });
-    await expect
-      .poll(() => [greyAt(during), greyAt(after)].map((grey) => grey > 170))
-      .toEqual([true, true]);
-    expect({ ...getRenderingCapabilities() }).toEqual(expected);
-  });
+      await after.setDisplaySets({ displaySetId: 'ct', options });
+      await expect
+        .poll(() => [greyAt(during), greyAt(after)].map((grey) => grey > 170))
+        .toEqual([true, true]);
+      expect({ ...getRenderingCapabilities() }).toEqual(expected);
+    }
+  );
 });
