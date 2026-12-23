@@ -1,10 +1,12 @@
-// The markers of the AI package with several masks and time points, and results
-// that arrive after something else has changed. `aiPrompts` has the gestures.
+// The markers of the AI package with several masks and time points, results that
+// arrive after something else has changed, and what Undo and Redo may ask for.
+// `aiPrompts` has the gestures.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   cache,
   displaySetRegistry,
   Enums,
+  eventTarget,
   imageLoader,
   init as coreInit,
   RenderingEngine,
@@ -18,13 +20,22 @@ import {
   destroy,
   Enums as ToolEnums,
   init,
+  ProbeTool,
   segmentation,
+  SynchronizerManager,
+  synchronizers,
   ToolGroupManager,
 } from '@cornerstonejs/tools';
 import { MarkerIncludeTool } from '@cornerstonejs/ai';
 import { getToolCandidates } from '../../packages/tools/src/stateManagement/annotation/toolAnnotations';
 import { createStudy } from '../../packages/tools/examples/viewportDisplay/createStudy';
-import { mouseClick, mouseMove } from './harness/tools';
+import {
+  dispatchMouseDownOnElement,
+  dispatchMouseMoveOnDocument,
+  dispatchMouseUpOnDocument,
+  mouseClick,
+  mouseMove,
+} from './harness/tools';
 import { SquareModel } from './harness/squareModel';
 
 type Point = [number, number];
@@ -54,6 +65,7 @@ afterEach(() => {
   ai?.release();
   for (const viewport of engine.getViewports())
     ai?.disconnectViewport(viewport);
+  SynchronizerManager.destroy();
   ToolGroupManager.destroy();
   annotation.state.removeAllAnnotations();
   engine.destroy();
@@ -69,26 +81,44 @@ afterEach(() => {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function open(displaySetId: string, imageIds: string[]) {
+async function open(
+  displaySetId: string,
+  imageIds: string[],
+  options: ConstructorParameters<typeof SquareModel>[0] = {}
+) {
   engine = new RenderingEngine('ai');
   const group = ToolGroupManager.createToolGroup('ai');
-  addTool(MarkerIncludeTool);
-  group.addTool(INCLUDE);
-  group.setToolActive(INCLUDE, {
-    bindings: [{ mouseButton: MouseBindings.Primary }],
-  });
-  const element = document.createElement('div');
-  element.style.cssText = `width:${SIZE}px;height:${SIZE}px;position:absolute;left:0;top:0`;
-  document.body.append(element);
-  elements.push(element);
-  engine.enableElement({
-    viewportId: 'pane',
-    type: Enums.ViewportType.PLANAR,
-    element,
-  });
-  const viewport = engine.getViewport<PlanarViewport>('pane');
-  await viewport.setDisplaySets({ displaySetId });
-  group.addViewport('pane', 'ai');
+  for (const tool of [MarkerIncludeTool, ProbeTool]) {
+    addTool(tool);
+    group.addTool(tool.toolName);
+  }
+  const use = (toolName: string) => {
+    for (const other of [INCLUDE, ProbeTool.toolName])
+      group.setToolPassive(other, { removeAllBindings: true });
+    group.setToolActive(toolName, {
+      bindings: [{ mouseButton: MouseBindings.Primary }],
+    });
+  };
+  use(INCLUDE);
+  async function pane(viewportId: string) {
+    const element = document.createElement('div');
+    element.style.cssText = `width:${SIZE}px;height:${SIZE}px;position:absolute;left:0;top:${
+      elements.length * SIZE
+    }px`;
+    document.body.append(element);
+    elements.push(element);
+    engine.enableElement({
+      viewportId,
+      type: Enums.ViewportType.PLANAR,
+      element,
+    });
+    const viewport = engine.getViewport<PlanarViewport>(viewportId);
+    await viewport.setDisplaySets({ displaySetId });
+    group.addViewport(viewportId, 'ai');
+    return viewport;
+  }
+  const viewport = await pane('pane');
+  const { element } = viewport;
 
   const images: Record<string, string[]> = {};
   const newImages = () =>
@@ -126,7 +156,7 @@ async function open(displaySetId: string, imageIds: string[]) {
     encoded(() => viewport.setViewState({ dimensionGroupNumber }));
   const slice = (index: number) =>
     encoded(() => viewport.setImageIdIndex(index));
-  ai = new SquareModel();
+  ai = new SquareModel(options);
   ai.enabled = true;
   await ai.initModel();
 
@@ -138,14 +168,24 @@ async function open(displaySetId: string, imageIds: string[]) {
     await expect.poll(() => ai.requests.length).toBe(count);
     await wait(50);
   }
-  const markers = () =>
-    getToolCandidates(INCLUDE, element).map(({ data }) =>
+  /** A drag with the mouse, once it can no longer become a double click. */
+  async function drag(from: Point, to: Point) {
+    mouseMove(element, from);
+    dispatchMouseDownOnElement(element, from, 1);
+    await wait(450);
+    dispatchMouseMoveOnDocument(element, to, 1);
+    dispatchMouseUpOnDocument(element, to);
+    await wait(300);
+  }
+  const markers = (toolName = INCLUDE) =>
+    getToolCandidates(toolName, element).map(({ data }) =>
       viewport.worldToCanvas(data.handles.points[0]).map(Math.round)
     );
   /** The stored voxels of a segment by image, on the layer that holds it. */
   const stored = (id = MASK, segmentIndex = 1) => {
     const { labelmaps, segmentBindings } =
       segmentation.state.getSegmentation(id).representationData.Labelmap;
+    if (!segmentBindings[segmentIndex]) return {};
     const { labelmapId, labelValue } = segmentBindings[segmentIndex];
     return Object.fromEntries(
       labelmaps[labelmapId].imageIds.flatMap((imageId, image) => {
@@ -158,8 +198,43 @@ async function open(displaySetId: string, imageIds: string[]) {
   const segment = (index: number, id = MASK) =>
     segmentation.get(id).segment(index);
   const preview = () => segmentation.getPreview(viewport);
+  /** All that Undo and Redo restore. */
+  const state = () => ({
+    slice: viewport.getCurrentImageIdIndex(),
+    markers: markers().sort(),
+    probes: markers(ProbeTool.toolName),
+    preview: !!preview(),
+    stored: stored(),
+  });
+  /** Undo and Redo everything twice. The model has nothing to do. Undo and Redo
+   * of a finding both show its slice, so those places differ. */
+  async function replayTwice(samePlaces = true) {
+    const asked = ai.requests.length;
+    const look = () => ({ ...state(), ...(!samePlaces && { slice: null }) });
+    const back = [look()];
+    while (history.undo()) {
+      await wait(150);
+      back.unshift(look());
+    }
+    for (const again of [false, true]) {
+      if (again) while (history.undo()) await wait(150);
+      const forth = [look()];
+      while (history.redo()) {
+        await wait(150);
+        forth.push(look());
+      }
+      expect(forth).toEqual(back);
+    }
+    expect(ai.requests).toHaveLength(asked);
+    return back;
+  }
   return {
     viewport,
+    use,
+    pane,
+    drag,
+    state,
+    replayTwice,
     labelmap,
     select,
     phase,
@@ -173,9 +248,9 @@ async function open(displaySetId: string, imageIds: string[]) {
 }
 
 /** A 4D series in a pane at time point 10. Its images start at 45. */
-async function openPhases() {
+async function openPhases(options = {}) {
   study = createStudy();
-  const scene = await open(study.displaySetId, study.imageIds);
+  const scene = await open(study.displaySetId, study.imageIds, options);
   scene.viewport.setViewState({ dimensionGroupNumber: 10 });
   scene.viewport.render();
   await wait(100);
@@ -185,6 +260,8 @@ async function openPhases() {
   // Slice 2 is on display.
   return { ...scene, ten: 9 * 5 + 2, twenty: 19 * 5 + 2 };
 }
+
+type PhasesScene = Awaited<ReturnType<typeof openPhases>>;
 
 /** Undo to the beginning and Redo to the end, with the scene at each step. */
 function replay(state: () => unknown) {
@@ -436,6 +513,71 @@ describe('a late result', () => {
     ]);
   });
 
+  test.each([
+    ['another slice', (scene) => scene.viewport.setImageIdIndex(3)],
+    [
+      'another time point',
+      (scene) => scene.viewport.setViewState({ dimensionGroupNumber: 20 }),
+    ],
+  ] as [string, (scene: PhasesScene) => unknown][])(
+    'waits while the user looks at %s, and the model runs once',
+    async (_, leave) => {
+      const scene = await openPhases();
+      const { viewport, mark, markers, preview, stored, segment, ten } = scene;
+      const back = async () => {
+        viewport.setViewState({ dimensionGroupNumber: 10 });
+        await viewport.setImageIdIndex(2);
+        viewport.render();
+        await wait(300);
+      };
+      // Right after the click, and with a slow model.
+      mouseMove(viewport.element, A);
+      mouseClick(viewport.element, A);
+      await leave(scene);
+      viewport.render();
+      await wait(700);
+      expect(ai.requests).toHaveLength(1);
+      await back();
+      expect([markers(), !!preview()]).toEqual([[A], true]);
+      expect(preview().accept()).toBe(true);
+      ai.hold();
+      await mark(B);
+      await leave(scene);
+      viewport.render();
+      ai.release();
+      await wait(300);
+      // The mask can change meanwhile, and a lock holds the result back.
+      const add = ({ mask }) => mask.fill(1, 0, 10);
+      await segmentation.modifySegment(segment(2), 'add', add, { viewport });
+      segment(1).lock();
+      await back();
+      expect(preview().accept()).toBe(false);
+      segment(1).unlock();
+      await expect.poll(() => preview().accept()).toBe(true);
+      expect(ai.requests).toHaveLength(2);
+      expect(Object.keys(stored())).toEqual([`${ten}`]);
+      // Two masks, each accepted, with an edit, a lock and an unlock.
+      const steps = replay(() => [markers(), stored(), stored(MASK, 2)]);
+      expect(steps).toHaveLength(8);
+      expect(ai.requests).toHaveLength(2);
+    }
+  );
+
+  test('waits for a button to go up, and the model runs once', async () => {
+    const { viewport, use, mark, preview } = await openPhases();
+    ai.hold();
+    await mark(A);
+    use(ProbeTool.toolName);
+    dispatchMouseDownOnElement(viewport.element, B, 1);
+    await wait(450);
+    ai.release();
+    await wait(200);
+    expect(history.canUndo).toBe(false);
+    dispatchMouseUpOnDocument(viewport.element, B);
+    await expect.poll(() => preview().accept()).toBe(true);
+    expect(ai.requests).toHaveLength(1);
+  });
+
   test('goes into the images that the mask has by then', async () => {
     const { labelmap, mark, preview, stored, ten } = await openPhases();
     ai.hold();
@@ -487,4 +629,341 @@ test('a marker marks its own image in a stack that no volume can hold', async ()
   expect(Object.keys(stored())).toEqual(['1']);
   expect(stored(MASK, 2)).toEqual({});
   expect(replay(() => [markers(), stored()])).toHaveLength(4);
+});
+
+describe('the next slice, with markers that go along', () => {
+  type Scene = Awaited<ReturnType<typeof openPhases>>;
+  /** The mask of A is stored, and the model works on the next slice. */
+  async function moveOn(hold = true) {
+    const scene = await openPhases();
+    await scene.mark(A);
+    if (hold) ai.hold();
+    expect(ai.interpolateScroll(scene.viewport, 1)).toBe(true);
+    await expect.poll(() => ai.requests.length).toBe(2);
+    await wait(50);
+    expect(scene.state()).toMatchObject({
+      slice: 3,
+      markers: [A],
+      preview: true,
+    });
+    return scene;
+  }
+
+  test('Undo and Redo of a move with its mask restore both', async () => {
+    const { replayTwice, preview, stored, ten } = await moveOn(false);
+    const [, , moved, ...rest] = await replayTwice();
+    expect(rest).toEqual([]);
+    expect(moved).toMatchObject({ slice: 3, markers: [A], preview: true });
+    expect(preview().accept()).toBe(true);
+    expect(Object.keys(stored())).toEqual([`${ten - 1}`, `${ten}`]);
+    expect(ai.requests).toHaveLength(2);
+  });
+
+  test.each<[string, (scene: Scene) => unknown]>([
+    ['Reject', ({ preview }) => preview().reject()],
+    ['Escape', ({ viewport }) => context.forViewport(viewport).cancel()],
+    ['Undo', () => history.undo()],
+    ['Clear', ({ viewport }) => ai.clear(viewport)],
+    [
+      'Reject on another slice',
+      async ({ viewport, preview }) => {
+        await viewport.setImageIdIndex(1);
+        preview().reject();
+        await viewport.setImageIdIndex(3);
+      },
+    ],
+  ])('a request that %s took back never returns', async (_, stop) => {
+    const scene = await moveOn();
+    const { state, replayTwice, mark, ten } = scene;
+    await stop(scene);
+    const left = {
+      slice: 3,
+      markers: [],
+      preview: false,
+      stored: { [ten]: expect.any(Number) },
+    };
+    expect(state()).toMatchObject(left);
+    // The answer comes after the user went back and forth.
+    history.undo();
+    history.redo();
+    ai.release();
+    await wait(300);
+    expect(state()).toMatchObject(left);
+    // The first mask, and the move that accepted it.
+    expect(await replayTwice()).toHaveLength(3);
+    expect(state()).toMatchObject(left);
+    expect(ai.requests).toHaveLength(2);
+    // The slice takes a new marker.
+    await mark(B);
+    expect(state()).toMatchObject({ markers: [B], preview: true });
+  });
+
+  test('a marker of the user replaces the request, and Redo gives both back', async () => {
+    const { mark, replayTwice } = await moveOn();
+    mouseMove(elements[0], B);
+    mouseClick(elements[0], B);
+    await wait(550);
+    ai.release();
+    await expect.poll(() => ai.requests.length).toBe(3);
+    await wait(50);
+    expect(ai.requests[2]).toEqual([1, 1]);
+    const steps = await replayTwice();
+    expect(steps.map((step) => step.markers)).toEqual([
+      [],
+      [A],
+      [],
+      [A, B].sort(),
+    ]);
+    await mark(C);
+    expect(ai.requests[3]).toEqual([1, 1, 1]);
+  });
+
+  test('a deleted segment takes the request along for good', async () => {
+    const { replayTwice } = await moveOn();
+    expect(segmentation.removeSegment(MASK, 1)).toBe(true);
+    ai.release();
+    await wait(200);
+    const steps = await replayTwice();
+    expect(steps.map((step) => step.markers)).toEqual([[], [A], [], []]);
+  });
+});
+
+describe('markers that go before their mask', () => {
+  test('Clear leaves no step, and the late mask never shows', async () => {
+    const { viewport, mark, state } = await openPhases();
+    const empty = state();
+    ai.hold();
+    await mark(A);
+    ai.clear(viewport);
+    expect([state(), history.canUndo]).toEqual([empty, false]);
+    ai.release();
+    await wait(300);
+    expect([state(), history.canUndo]).toEqual([empty, false]);
+  });
+
+  test('without the newest marker the mask on display is still right', async () => {
+    const { viewport, mark, state, replayTwice } = await openPhases();
+    await mark(A);
+    const shown = state();
+    ai.hold();
+    await mark(B);
+    const last = getToolCandidates(INCLUDE, viewport.element).at(-1);
+    annotation.state.removeAnnotation(last.annotationUID);
+    ai.release();
+    await wait(300);
+    expect(state()).toEqual(shown);
+    expect(await replayTwice()).toHaveLength(2);
+    expect(ai.requests).toHaveLength(2);
+  });
+
+  test('Clear after Undo still empties the mask', async () => {
+    const { viewport, mark, markers, preview, stored } = await openPhases();
+    await mark(A);
+    ai.interpolateScroll(viewport, 1);
+    await expect.poll(() => ai.requests.length).toBe(2);
+    await wait(50);
+    expect(history.undo()).toBe(true);
+    await wait(300);
+    ai.clear(viewport);
+    expect([markers(), history.canRedo]).toEqual([[], false]);
+    expect(preview().accept()).toBe(true);
+    expect(stored()).toEqual({});
+  });
+});
+
+describe('Undo and Redo ask the model for nothing', () => {
+  /** Segment 1 has a square on slice 2, which its neighbors take over. */
+  async function openPropagation() {
+    const scene = await openPhases({
+      autoSegmentMode: true,
+      numRandomPoints: 1,
+      searchBreadth: 3,
+    });
+    await segmentation.modifySegment(
+      scene.segment(1),
+      'add',
+      ({ mask }) => {
+        for (let row = 24; row < 40; row++) {
+          const start = (2 * 64 + row) * 64;
+          mask.fill(1, start + 24, start + 40);
+        }
+        return mask;
+      },
+      { viewport: scene.viewport }
+    );
+    return scene;
+  }
+
+  test('when they restore a measurement that is a prompt', async () => {
+    const scene = await openPhases({
+      promptAnnotationTypes: [ProbeTool.toolName],
+    });
+    const { use, mark, drag, slice, replayTwice } = scene;
+    use(ProbeTool.toolName);
+    await mark(A);
+    await drag(A, [116, 116]);
+    await expect.poll(() => ai.requests.length).toBe(2);
+    await slice(3);
+    await mark(B);
+    // Three changes of a Probe, each with its mask.
+    expect(await replayTwice(false)).toHaveLength(7);
+    // The user can go on.
+    await drag(B, C);
+    await expect.poll(() => ai.requests.length).toBe(4);
+  });
+
+  test('when they show a slice again, in propagation mode', async () => {
+    const { viewport, slice, replayTwice } = await openPropagation();
+    await slice(3);
+    await expect.poll(() => ai.requests.length).toBe(1);
+    await wait(50);
+    ai.interpolateScroll(viewport, 1);
+    await expect.poll(() => ai.requests.length).toBe(2);
+    await wait(50);
+    // The square, its copy, the move, and the next copy.
+    const steps = await replayTwice();
+    expect(steps.map((step) => step.slice)).toEqual([3, 3, 3, 4, 4]);
+    // Scrolling by hand propagates as before.
+    await slice(3);
+    await slice(4);
+    await expect.poll(() => ai.requests.length).toBeGreaterThan(2);
+  });
+
+  test.each([
+    ['its slices', synchronizers.createImageSliceSynchronizer],
+    ['its camera', synchronizers.createCameraPositionSynchronizer],
+  ])('when they move a pane that this one follows by %s', async (_, link) => {
+    const scene = await openPropagation();
+    const { viewport, use, replayTwice } = scene;
+    const lead = await scene.pane('lead');
+    lead.setViewState({ dimensionGroupNumber: 10 });
+    lead.render();
+    const sync = link('linked');
+    for (const { id } of [lead, viewport])
+      sync.add({ renderingEngineId: engine.id, viewportId: id });
+    const go = async (index: number) => {
+      await lead.setImageIdIndex(index);
+      lead.render();
+      await expect.poll(() => viewport.getCurrentImageIdIndex()).toBe(index);
+      await wait(300);
+    };
+    await go(3);
+    expect(ai.requests).toHaveLength(1);
+    use(ProbeTool.toolName);
+    mouseMove(lead.element, B);
+    mouseClick(lead.element, B);
+    await wait(550);
+    await go(1);
+    expect(ai.requests).toHaveLength(2);
+    // The square, its copy, the Probe and the other copy.
+    expect(await replayTwice(false)).toHaveLength(5);
+  });
+});
+
+describe('a marker changes only the mask that the pane works on', () => {
+  const D: Point = [116, 116];
+
+  test('the marker of another mask stays where it is', async () => {
+    const { select, slice, drag, markers, preview, stored } =
+      await openPhases();
+    const own = async () => {
+      select(MASK);
+      await slice(3);
+      await slice(2);
+    };
+    mouseMove(elements[0], A);
+    mouseClick(elements[0], A);
+    await expect.poll(() => ai.requests.length).toBe(1);
+    await wait(550);
+    select(OTHER);
+    await drag(A, D);
+    // The press belongs to the selected mask, which gets a marker of its own.
+    await expect.poll(() => ai.requests.length).toBe(2);
+    expect(markers()).toEqual([A, D]);
+    await own();
+    expect(ai.requests).toEqual([[1], [1]]);
+    // With its mask selected it moves.
+    await drag(A, B);
+    await expect.poll(() => ai.requests.length).toBe(3);
+    await wait(50);
+    expect(markers().sort()).toEqual([B, D].sort());
+    expect(preview().accept()).toBe(true);
+    expect([markers(), stored(OTHER)]).toEqual([[D], {}]);
+  });
+
+  const display = (scene: Awaited<ReturnType<typeof openPhases>>) =>
+    segmentation.get(MASK).display.forViewport(scene.viewport);
+  const holds = [
+    [
+      'hidden',
+      (scene) => display(scene).setVisible(false),
+      (scene) => display(scene).setVisible(true),
+    ],
+    [
+      'locked',
+      (scene) => scene.segment(1).lock(),
+      (scene) => scene.segment(1).unlock(),
+    ],
+  ] as const;
+
+  test.each(holds)(
+    'a %s mask refuses to move its marker and to take another',
+    async (reason, hold, free) => {
+      const scene = await openPhases();
+      const { mark, drag, slice, markers, preview, stored } = scene;
+      await mark(A);
+      expect(preview().accept()).toBe(true);
+      const accepted = stored();
+      history.undo();
+      hold(scene);
+      const refused: string[] = [];
+      const listener = ({ detail }: CustomEvent) => refused.push(detail.reason);
+      eventTarget.addEventListener(ToolEnums.Events.CHANGE_REFUSED, listener);
+      await drag(A, D);
+      eventTarget.removeEventListener(
+        ToolEnums.Events.CHANGE_REFUSED,
+        listener
+      );
+      expect(refused).toContain(reason);
+      free(scene);
+      await slice(3);
+      await slice(2);
+      expect([markers(), ai.requests.length]).toEqual([[A], 1]);
+      expect(preview().accept()).toBe(true);
+      expect(stored()).toEqual(accepted);
+    }
+  );
+
+  test.each(holds)(
+    'a first click on a %s mask leaves no marker that asks later',
+    async (_, hold, free) => {
+      const scene = await openPhases();
+      const { slice, mark, markers, preview } = scene;
+      hold(scene);
+      mouseMove(elements[0], A);
+      mouseClick(elements[0], A);
+      await wait(550);
+      expect(markers()).toEqual([]);
+      free(scene);
+      await slice(3);
+      await slice(2);
+      expect([ai.requests, preview()]).toEqual([[], undefined]);
+      await mark(A);
+      expect([markers(), !!preview()]).toEqual([[A], true]);
+    }
+  );
+
+  test('a mask that is hidden while the model runs keeps what it had', async () => {
+    const scene = await openPhases();
+    const { mark, markers, preview, replayTwice } = scene;
+    await mark(A);
+    ai.hold();
+    await mark(B);
+    display(scene).setVisible(false);
+    ai.release();
+    await expect.poll(markers).toEqual([A]);
+    display(scene).setVisible(true);
+    expect(await replayTwice()).toHaveLength(2);
+    expect(preview().accept()).toBe(true);
+  });
 });
