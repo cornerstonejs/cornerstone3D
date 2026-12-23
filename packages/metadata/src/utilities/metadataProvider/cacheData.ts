@@ -33,6 +33,15 @@ export class CacheData {
     string,
     Set<string>
   >();
+  /**
+   * The frames that metadata were derived for, as they were asked for, by the
+   * base image id of their file. What is derived for a frame refers to the whole
+   * NATURALIZED entry of the file, pixels included.
+   */
+  protected static readonly frameImageIdsByBase = new Map<
+    string,
+    Set<string>
+  >();
 
   protected static setCacheDataInternal(
     type: string,
@@ -45,7 +54,24 @@ export class CacheData {
       this.mapCacheData.set(type, valueMap);
     }
     valueMap.set(query, value);
+    if (
+      this.secondaryTypesByBaseType.get(MetadataModules.NATURALIZED)?.has(type)
+    ) {
+      const baseImageId = this.getBaseImageId(query);
+      if (baseImageId !== query) {
+        const frameImageIds = this.frameImageIdsByBase.get(baseImageId);
+        if (frameImageIds) {
+          frameImageIds.add(query);
+        } else {
+          this.frameImageIdsByBase.set(baseImageId, new Set([query]));
+        }
+      }
+    }
     this.clearRelatedDerivedCache(type, query);
+  }
+
+  private static getBaseImageId(imageId: string): string {
+    return (getMetaData(BASE_IMAGE_ID, imageId) as string) ?? imageId;
   }
 
   protected static clearRelatedDerivedCache(type: string, query: string) {
@@ -97,11 +123,16 @@ export class CacheData {
     this.mapCacheData.clear();
     if (registrations)
       this.mapCacheData.set(MetadataModules.DISPLAY_SET, registrations);
-    this.secondaryTypesByBaseType.clear();
+    this.frameImageIdsByBase.clear();
     clear(FRAME_IMAGE_IDS);
     clear(BASE_IMAGE_ID);
   }
 
+  /**
+   * Clears a type, with the types that are derived from it, for one query or
+   * for all. For NATURALIZED the query is any image id of a file: the entry of
+   * the file goes, and what was derived for each of its frames.
+   */
   static clearTypedCacheData(type: string, query?: string) {
     if (type === MetadataModules.DISPLAY_SET) {
       clearDisplaySetIndex(query);
@@ -110,19 +141,31 @@ export class CacheData {
     const valueMap = this.mapCacheData.get(type);
 
     if (query) {
-      valueMap?.delete(query);
+      const queries = new Set([query]);
+      if (type === MetadataModules.NATURALIZED) {
+        const baseImageId = this.getBaseImageId(query);
+        queries.add(baseImageId);
+        this.frameImageIdsByBase
+          .get(baseImageId)
+          ?.forEach((frameImageId) => queries.add(frameImageId));
+        this.frameImageIdsByBase.delete(baseImageId);
+      }
 
-      if (secondaryTypes?.size) {
-        for (const secondaryType of secondaryTypes) {
-          this.mapCacheData.get(secondaryType)?.delete(query);
+      for (const cleared of queries) {
+        valueMap?.delete(cleared);
+        secondaryTypes?.forEach((secondaryType) =>
+          this.mapCacheData.get(secondaryType)?.delete(cleared)
+        );
+
+        if (type === MetadataModules.NATURALIZED || secondaryTypes?.size) {
+          clearQuery(FRAME_IMAGE_IDS, cleared);
+          clearQuery(BASE_IMAGE_ID, cleared);
         }
       }
-
-      if (type === MetadataModules.NATURALIZED || secondaryTypes?.size) {
-        clearQuery(FRAME_IMAGE_IDS, query);
-        clearQuery(BASE_IMAGE_ID, query);
-      }
       return;
+    }
+    if (type === MetadataModules.NATURALIZED) {
+      this.frameImageIdsByBase.clear();
     }
     valueMap?.clear();
     if (secondaryTypes?.size) {
@@ -254,15 +297,21 @@ export function createTypeWritableCacheProvider(type: string) {
       return nextValue;
     }
 
+    // The query can be cleared, and added again, while this value is on its way.
+    // Nobody would clear a value that is stored after that.
+    const isCurrent = () =>
+      CacheData.getCacheData(addType, query) === managedPromise;
     const managedPromise = nextValue
       .then((resolvedValue) => {
-        if (resolvedValue !== undefined) {
+        if (resolvedValue !== undefined && isCurrent()) {
           WritableCacheData.setCacheData(type, query, resolvedValue);
         }
         return resolvedValue;
       })
       .finally(() => {
-        CacheData.clearTypedCacheData(addType, query);
+        if (isCurrent()) {
+          CacheData.clearTypedCacheData(addType, query);
+        }
       });
 
     WritableCacheData.setCacheData(addType, query, managedPromise);
