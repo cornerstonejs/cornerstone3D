@@ -4,6 +4,7 @@ import {
   imageLoader,
   volumeLoader,
   displaySetRegistry,
+  utilities,
 } from '@cornerstonejs/core';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -30,7 +31,7 @@ const { segmentation } = cornerstoneTools;
 
 setTitleAndDescription(
   'Basic Single-Viewport AI Segmentation',
-  'This example demonstrates a simplified setup of a single viewport on the acquisition plane. It includes minimal AI segmentation tools (MarkerInclude, MarkerExclude, BoxPrompt) and basic navigation tools (Pan, Zoom, Stack Scroll). Logging is also retained to show decoding and inference times.  Use ctrl+click to MarkerExclude'
+  'Click a structure to include it, Ctrl+click to exclude a part, or draw a box. The mask of the model is a preview: press Enter to accept it or Escape to reject it. Undo takes back the last prediction or decision. The page also shows the time that the model takes.'
 );
 
 // Logging elements and function
@@ -205,6 +206,25 @@ addButtonToToolbar({
     ai.removePromptAnnotationsWithCache(activeViewport);
   },
 });
+// Ask for the preview on each click. A prediction, Undo and Redo open another one.
+addButtonToToolbar({
+  title: 'Accept',
+  onClick: () => segmentation.getPreview(viewport)?.accept(),
+});
+addButtonToToolbar({
+  title: 'Reject',
+  onClick: () => segmentation.getPreview(viewport)?.reject(),
+});
+addButtonToToolbar({
+  title: 'Undo',
+  onClick: () => utilities.HistoryMemo.DefaultHistoryMemo.undo(),
+});
+addButtonToToolbar({
+  title: 'Redo',
+  onClick: () => utilities.HistoryMemo.DefaultHistoryMemo.redo(),
+});
+// The same with the keyboard, for the focused viewport.
+cornerstoneTools.hotkeys.bind(content);
 const segmentationId = 'segmentationId';
 
 addSegmentIndexDropdown(segmentationId);
