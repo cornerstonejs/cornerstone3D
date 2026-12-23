@@ -33,7 +33,11 @@ import {
 export type { Prompts };
 
 /** The markers of this session, or new ones that wait for a result. */
-function ask(source: Source, prompts: Prompts): Prompt {
+function ask(
+  viewport: Types.IViewport,
+  source: Source,
+  prompts: Prompts
+): Prompt {
   const { entry, group } = source.draft;
   const proposal = openProposal(entry.parent, group);
   const { prompt } = proposal;
@@ -41,6 +45,7 @@ function ask(source: Source, prompts: Prompts): Prompt {
   const next: Prompt = {
     ...prompts,
     annotations: structuredClone(prompts.annotations),
+    viewport,
     source,
   };
   waitFor(proposal, next);
@@ -107,7 +112,7 @@ export function prepareMask(
   let prompt: Prompt;
   if (prompts) {
     clearHover(viewport);
-    prompt = ask(source, prompts);
+    prompt = ask(viewport, source, prompts);
     // Without markers there is nothing to calculate.
     if (!prompt.result && !prompts.annotations.length && draft.follow())
       publish(draft, new Set(), prompt);

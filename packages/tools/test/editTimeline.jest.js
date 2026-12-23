@@ -1,11 +1,13 @@
 import { cache, eventTarget, utilities } from '@cornerstonejs/core';
-import { Enums, segmentation, setReadOnly, unload } from '../src';
+import { display, Enums, segmentation, setReadOnly, unload } from '../src';
 import { draftFor, visibleIn } from '../src/display/draft';
 import { draftPixels } from '../src/display/draftProjection';
 import { prepareMask } from '../src/display/maskPreview';
 import { history, openBrushScene, SIZE } from './brushScene';
 
 const { SEGMENTATION_DATA_MODIFIED } = Enums.Events;
+const { triggerSegmentationDataModified } =
+  segmentation.triggerSegmentationEvents;
 const line = [
   [4, 4],
   [6, 4],
@@ -673,6 +675,61 @@ describe('markers', () => {
       () => step(() => place('AB').publish(new Set([at(9, 8), at(9, 9)]))),
       () => step(() => preview(scene).accept()),
     ]);
+  });
+
+  it('leave with a deleted segment, and Undo brings them back', async () => {
+    const scene = await open();
+    const { place, last } = markers(scene);
+    scene.select(1);
+    scene.stroke('paint', line);
+    expect(place('A').publish(new Set([1]))).toBe(true);
+    const shown = scene.state();
+    place('AB');
+    segmentation.removeSegment(scene.key, 1);
+    expect([last(), preview(scene)]).toEqual(['', undefined]);
+    expect(history.undo()).toBe(true);
+    expect([last(), scene.state()]).toEqual(['A', shown]);
+    expect(history.redo()).toBe(true);
+    expect(last()).toBe('');
+  });
+
+  it.each([
+    ['is unloaded', (scene) => segmentation.removeSegmentation(scene.key)],
+    ['loses its collection', () => display.cancel({ collectionId: 'default' })],
+    [
+      'gets other images',
+      (scene) => {
+        const { Labelmap } = segmentation.state.getSegmentation(
+          scene.key
+        ).representationData;
+        const [{ imageIds }] = Object.values(Labelmap.labelmaps);
+        const image = cache.getImage(imageIds[0]);
+        image.voxelManager = utilities.VoxelManager.createImageVoxelManager({
+          width: SIZE,
+          height: SIZE,
+          scalarData: new Uint8Array(SIZE * SIZE),
+          numberOfComponents: 1,
+        });
+        triggerSegmentationDataModified(scene.key);
+      },
+    ],
+  ])('leave with a mask that %s', async (_, end) => {
+    const scene = await open();
+    const { place, last } = markers(scene);
+    expect(place('A').publish(new Set([1]))).toBe(true);
+    end(scene);
+    expect([last(), preview(scene)]).toEqual(['', undefined]);
+  });
+
+  it('that wait for a mask leave with its segment', async () => {
+    const scene = await open();
+    const { place, last } = markers(scene);
+    scene.select(1);
+    scene.stroke('paint', line);
+    const late = place('A');
+    segmentation.removeSegment(scene.key, 1);
+    expect([last(), preview(scene)]).toEqual(['', undefined]);
+    expect(late.publish(new Set([1]))).toBe(false);
   });
 
   it('keeps a result only while a step or the screen needs it', async () => {

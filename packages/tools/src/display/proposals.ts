@@ -16,6 +16,7 @@ export type Prompts = {
   carry?: object;
   key: string;
   annotations: Annotation[];
+  /** Puts these markers in place of the ones in the pane. */
   restore: (annotations: Annotation[], needsMask: boolean) => void;
 };
 
@@ -28,7 +29,21 @@ export type Source = {
 };
 
 /** One set of markers. It has no step before its result is published. */
-export type Prompt = Prompts & { source: Source; result?: LabelmapDraft };
+export type Prompt = Prompts & {
+  /** The pane with the markers. */
+  viewport: Types.IViewport;
+  source: Source;
+  result?: LabelmapDraft;
+};
+
+const place = ({ restore }: Prompt, annotations: Annotation[]) =>
+  restore(structuredClone(annotations), false);
+
+/** Markers are on display for as long as their mask is. */
+export function showPrompt(next?: Prompt, last?: Prompt) {
+  if (last && last.viewport !== next?.viewport) place(last, []);
+  if (next) place(next, next.annotations);
+}
 
 /** Requests in the order of the markers, for an Undo that comes first. */
 const waiting = new Set<Prompt>();
@@ -140,8 +155,11 @@ export function coverProposal(
   };
 }
 
-/** Markers start to wait for a result, in place of earlier ones. */
+/** Markers start to wait for a result, in place of earlier ones. Those of
+ * another pane leave with the mask that the result replaces. */
 export function waitFor(proposal: Proposal, prompt: Prompt) {
+  const last = proposal.prompt;
+  if (last && last.viewport !== prompt.viewport) place(last, []);
   waiting.delete(proposal.pending);
   proposal.pending = prompt;
   waiting.add(prompt);
@@ -159,11 +177,21 @@ export function cancelPending(proposal: Proposal) {
   const { pending } = proposal;
   if (!pending) return false;
   dropPending(proposal);
-  const { restore } = pending;
-  restore(structuredClone(proposal.prompt?.annotations ?? []), false);
+  showPrompt(proposal.prompt, pending);
   displayChanged(undefined, pending.source.draft.entry.target);
   utilities.HistoryMemo.DefaultHistoryMemo.notify();
   return true;
+}
+
+/** Requests for a segment that goes away. */
+export function cancelPendingOf(matches: (entry: Entry) => boolean) {
+  let changed = false;
+  for (const prompt of [...waiting]) {
+    const { draft } = prompt.source;
+    if (matches(draft.entry) && draft.proposal?.pending === prompt)
+      changed = cancelPending(draft.proposal) || changed;
+  }
+  return changed;
 }
 
 function pendingProposals(viewport?: Types.IViewport): Proposal[] {
@@ -173,9 +201,7 @@ function pendingProposals(viewport?: Types.IViewport): Proposal[] {
       waiting.delete(prompt);
       return [];
     }
-    return !viewport || draft.options.viewport === viewport
-      ? draft.proposal
-      : [];
+    return !viewport || prompt.viewport === viewport ? draft.proposal : [];
   });
 }
 

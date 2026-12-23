@@ -72,12 +72,14 @@ import {
 } from '../stateManagement/records';
 import type { Entry } from '../stateManagement/records';
 import {
+  cancelPendingOf,
   closeIfEmpty,
   leavePending,
   openProposal,
   proposalOf,
   proposalsOf,
   renewProposal,
+  showPrompt,
   type DirectMarks,
   type Prompt,
   type Proposal,
@@ -155,7 +157,10 @@ export function refreshDrafts(segmentationId?: string) {
   for (const draft of stale) draft.discard();
   for (const proposal of changed)
     if (proposal) renewProposal(proposal.owner, proposal.group);
-  for (const { entry } of stale) displayChanged(undefined, entry.target);
+  for (const draft of stale) {
+    displayChanged(undefined, draft.entry.target);
+    draft.leavePrompt();
+  }
   if (stale.length) utilities.HistoryMemo.DefaultHistoryMemo.notify();
   if (!replaying()) makeRoom(segmentationId);
 }
@@ -981,11 +986,19 @@ export class LabelmapDraft {
     this.projection.place(this.home, this.changes);
   }
 
+  /** The mask is gone without a step, and its markers go with it. */
+  leavePrompt() {
+    if (this.prompt) showPrompt(this.proposal?.prompt, this.prompt);
+  }
+
   cancel() {
     if (this.gone) return;
     const { shown, entry } = this;
     this.discard();
-    if (shown) displayChanged(undefined, entry.target);
+    if (shown) {
+      displayChanged(undefined, entry.target);
+      this.leavePrompt();
+    }
     utilities.HistoryMemo.DefaultHistoryMemo.notify();
   }
 
@@ -1150,7 +1163,7 @@ export function leaveDrafts(viewport?: Viewport) {
 }
 
 export function cancelDrafts(collectionId: string) {
-  let changed = false;
+  let changed = cancelPendingOf((entry) => entry.collectionId === collectionId);
   for (const draft of drafts) {
     if (draft.entry.collectionId !== collectionId) continue;
     draft.cancel();
@@ -1162,11 +1175,13 @@ export function cancelDrafts(collectionId: string) {
 // A deleted segment takes its strokes along, and Undo brings both back.
 const removed = new WeakMap<Entry, LabelmapDraft[]>();
 onDetach((entry, remember) => {
+  cancelPendingOf((target) => target === entry);
   const pending: LabelmapDraft[] = [];
   for (const draft of drafts) {
     if (draft.entry !== entry) continue;
     if (remember && draft.proposed) {
       draft.conceal();
+      draft.leavePrompt();
       pending.push(draft);
     } else draft.cancel();
   }
@@ -1176,7 +1191,8 @@ function bringBack(entry: Entry) {
   const pending = removed.get(entry);
   if (!pending) return;
   removed.delete(entry);
-  for (const draft of pending) draft.open();
+  for (const draft of pending)
+    if (draft.open() && draft.prompt) showPrompt(draft.prompt);
 }
 onAttach(bringBack);
 onWithdraw(bringBack);

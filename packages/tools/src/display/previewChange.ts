@@ -5,6 +5,7 @@ import {
   dropPending,
   proposalOf,
   renewProposal,
+  showPrompt,
   type Prompt,
 } from './proposals';
 
@@ -64,10 +65,7 @@ export function previewChange(
     },
     announce() {
       for (const target of targets) displayChanged(undefined, target);
-      if (before !== after) {
-        const { restore } = after ?? before;
-        restore(structuredClone(after?.annotations ?? []), false);
-      }
+      if (before !== after) showPrompt(after, before);
       before = after = undefined;
     },
   };
