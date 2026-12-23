@@ -12,7 +12,6 @@ import {
   segmentation,
   utilities as toolUtilities,
 } from '@cornerstonejs/tools';
-import { getConfig, setConfig } from '@cornerstonejs/tools/config';
 import {
   dispatchMouseDownOnElement,
   dispatchMouseMoveOnDocument,
@@ -254,7 +253,6 @@ test.each(
   async (renderMode, preview) => {
     const { pixels } = await open(renderMode, { preview });
     const { element, viewport, toolGroup } = ctx;
-    const config = getConfig();
 
     // Both segments have to show at half their strength, and in the color that
     // they have after Accept.
@@ -272,10 +270,7 @@ test.each(
     toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 5);
     mouseDrag(element, [160, 256], [350, 256], { steps: 6 });
     if (preview) segmentation.getPreview(viewport).accept();
-    setConfig({
-      ...config,
-      segmentation: { ...config.segmentation, overwriteMode: 'none' },
-    });
+    segmentation.setOverwriteMode('none');
     toolGroup.setToolPassive('paint');
     toolGroup.setToolActive('stroke', { bindings: [{ mouseButton: 1 }] });
     toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 5);
@@ -311,7 +306,7 @@ test.each(
       expect((await look())[0]).toEqual(alone);
       expect(pixels()).toEqual(before);
     } finally {
-      setConfig(config);
+      segmentation.setOverwriteMode('all');
     }
   },
   20000

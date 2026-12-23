@@ -6,7 +6,6 @@ import {
   utilities,
 } from '@cornerstonejs/core';
 import { segmentation } from '../src';
-import { getConfig, setConfig } from '../src/config';
 import { resetDisplay } from '../src/display';
 import { draftPixels } from '../src/display/draftProjection';
 import { Events } from '../src/enums';
@@ -141,8 +140,7 @@ export const segment = (index) =>
   segmentation.get(segmentationId)?.segment(index);
 export const imagePixels = (layer, z = 0, group = 1) =>
   cache.getImage(idOf(layer, group, z)).voxelManager;
-export const setMode = (overwriteMode) =>
-  setConfig({ ...getConfig(), segmentation: { overwriteMode } });
+export const setMode = segmentation.setOverwriteMode;
 
 const labelmap = () =>
   masks.getSegmentation(segmentationId).representationData.Labelmap;
@@ -214,8 +212,7 @@ export function closeScene() {
   metaData.removeProvider(provider);
   disconnect?.();
   disconnect = undefined;
-  const { segmentation: _mode, ...config } = getConfig();
-  setConfig(config);
+  setMode('all');
   resetDisplay();
   masks.resetState();
   cache.purgeCache();

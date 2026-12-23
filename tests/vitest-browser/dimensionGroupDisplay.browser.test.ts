@@ -48,7 +48,6 @@ import {
   segmentation,
   utilities as toolUtilities,
 } from '@cornerstonejs/tools';
-import { getConfig, setConfig } from '../../packages/tools/src/config';
 import type { ScopeResolver } from '../../packages/tools/src/display/types';
 import {
   mountLoupeSource,
@@ -1182,12 +1181,8 @@ test('moves all phases when a stroke overlaps, and keeps a later write on the ot
       .poll(() => pane.getActors().filter((a) => a.representationUID).length)
       .toBe(1);
   }
-  const previous = getConfig();
   try {
-    setConfig({
-      ...previous,
-      segmentation: { ...previous.segmentation, overwriteMode: 'none' },
-    });
+    segmentation.setOverwriteMode('none');
     mouseDrag(left.element, [75, 110], [126, 110], { steps: 8 });
     await expect.poll(storage).not.toBe(primary);
     const layerId = storage();
@@ -1227,7 +1222,7 @@ test('moves all phases when a stroke overlaps, and keeps a later write on the ot
     expect(storage()).toBe(layerId);
     expect([54, 55, 56].map((i) => moved.getAtIndex(i))).toEqual([0, 1, 1]);
   } finally {
-    setConfig(previous);
+    segmentation.setOverwriteMode('all');
   }
 });
 

@@ -1,7 +1,6 @@
 import { cache, eventTarget, imageLoader } from '@cornerstonejs/core';
 import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { annotation, context, Enums, segmentation } from '../src';
-import { getConfig, setConfig } from '../src/config';
 import { draftPixels } from '../src/display/draftProjection';
 import { proposalsOf } from '../src/display/proposals';
 import { segmentationEntry } from '../src/stateManagement/records';
@@ -112,7 +111,7 @@ async function play(actions, overwriteMode, phases) {
       },
     },
   ]);
-  setConfig({ ...getConfig(), segmentation: { overwriteMode } });
+  segmentation.setOverwriteMode(overwriteMode);
   history.clear();
 
   const maskOf = (id) => segmentation.state.getSegmentation(id);
@@ -533,8 +532,7 @@ async function play(actions, overwriteMode, phases) {
     problem = error.stack;
   } finally {
     eventTarget.dispatchEvent = send;
-    const { segmentation: _mode, ...config } = getConfig();
-    setConfig(config);
+    segmentation.setOverwriteMode('all');
     scene.close();
   }
   return problem;

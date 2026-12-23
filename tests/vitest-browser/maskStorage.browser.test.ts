@@ -26,7 +26,6 @@ import {
   ToolGroupManager,
   utilities,
 } from '@cornerstonejs/tools';
-import { getConfig, setConfig } from '../../packages/tools/src/config';
 import {
   mouseDrag,
   mouseDragPath,
@@ -814,11 +813,8 @@ describe.each(['gpu', 'cpu'] as const)(
     ])('shows a segment that moves out of %s, and back', async (_, double) => {
       const errors = vi.spyOn(console, 'error');
       const { panes, layer, shows } = await open({ double });
-      setConfig({ ...getConfig(), segmentation: { overwriteMode: 'none' } });
-      cleanups.push(() => {
-        const { segmentation: _mode, ...config } = getConfig();
-        setConfig(config);
-      });
+      segmentation.setOverwriteMode('none');
+      cleanups.push(() => segmentation.setOverwriteMode('all'));
       const stroke = useBrush(panes.stack);
       segmentation.segmentIndex.setActiveSegmentIndex('mask', 2);
       const count = () =>

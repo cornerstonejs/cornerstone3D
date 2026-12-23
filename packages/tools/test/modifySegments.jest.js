@@ -1,5 +1,4 @@
 import { segmentation } from '../src';
-import { getConfig } from '../src/config';
 import { setReadOnly } from '../src/stateManagement/records';
 import {
   changed,
@@ -158,7 +157,7 @@ describe('overlap', () => {
       });
       expect(result).toBe(expected !== both);
       expect(voxels()).toEqual(expected);
-      expect(getConfig().segmentation.overwriteMode).toBe(configured);
+      expect(segmentation.getOverwriteMode()).toBe(configured);
     }
   );
 

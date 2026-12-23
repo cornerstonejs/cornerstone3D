@@ -820,9 +820,7 @@ describe('undo order of a preview', () => {
   it.each(['all', 'none'])(
     'an AI mask follows overwriteMode %s when shown and when accepted',
     (overwriteMode) => {
-      const { getConfig, setConfig } = require('../src/config');
-      const prior = getConfig();
-      setConfig({ ...prior, segmentation: { overwriteMode } });
+      segmentation.setOverwriteMode(overwriteMode);
       cacheReference();
       try {
         const prediction = prepareMask(viewport, source);
@@ -856,7 +854,7 @@ describe('undo order of a preview', () => {
         expect(history.redo()).toBe(true);
         shows();
       } finally {
-        setConfig(prior);
+        segmentation.setOverwriteMode('all');
       }
     }
   );
@@ -919,9 +917,7 @@ describe('undo order of a preview', () => {
     expect(segmentation.getPreview(viewport)).toBeDefined();
   });
   it('gives an AI mask its own layer although a lock holds all of it back', () => {
-    const { getConfig, setConfig } = require('../src/config');
-    const prior = getConfig();
-    setConfig({ ...prior, segmentation: { overwriteMode: 'none' } });
+    segmentation.setOverwriteMode('none');
     cacheReference();
     try {
       setReadOnly(vessel, true);
@@ -937,7 +933,7 @@ describe('undo order of a preview', () => {
       // Both have the voxel.
       expect(original[0]).toBe(1);
     } finally {
-      setConfig(prior);
+      segmentation.setOverwriteMode('all');
     }
   });
   it('retries marker work on release, keeps manual fixes above later predictions and cancels late results', () => {
@@ -1277,7 +1273,7 @@ describe('overlapping paint', () => {
       expect([...cache.getImage(id()).getPixelData()]).toEqual([1, 0, 1, 0]);
       test(id, cache.getImage(id()).voxelManager);
     } finally {
-      setConfig(prior);
+      segmentation.setOverwriteMode('all');
     }
   }
   it('moves a segment to a private layer for a reversible stroke', () => {
