@@ -1,5 +1,6 @@
 import { HistoryMemo } from '../../src/utilities/historyMemo';
 import { timelineOf } from '../../src/utilities/historyMemo/bridge';
+import Events from '../../src/enums/Events';
 import eventTarget from '../../src/eventTarget';
 
 describe('guarded history', () => {
@@ -205,6 +206,27 @@ describe('guarded history', () => {
       expect(calls).toEqual([]);
     });
 
+    it('tells about a change that came along with a step without an effect', () => {
+      const events = [];
+      const listener = () => events.push(history.canUndo);
+      const moved = { undone: false };
+      history.push(step('replaced', () => 'superseded'));
+      timelineOf(history).amend({
+        canRestore: () => 'superseded',
+        restoreMemo: (undo) => (moved.undone = undo),
+        onRestored: (undo) => calls.push(`told ${undo} ${moved.undone}`),
+      });
+      eventTarget.addEventListener(Events.UNDO_STATE_CHANGED, listener);
+      try {
+        expect(history.undo()).toBe(false);
+      } finally {
+        eventTarget.removeEventListener(Events.UNDO_STATE_CHANGED, listener);
+      }
+      expect(calls).toEqual(['-replaced', 'told true true']);
+      // A button that listens learns that there is nothing to undo any more.
+      expect(events).toEqual([false]);
+    });
+
     it.each(['retired', 'superseded'])(
       'takes a group back that turns out to be %s, and goes on to the next step',
       (late) => {
@@ -228,7 +250,8 @@ describe('guarded history', () => {
         expect(calls).toEqual(
           late === 'retired' ? ['-b', '+b', '-older'] : ['-b', '-a', '-older']
         );
-        expect(told).not.toHaveBeenCalled();
+        // Only the members that stay restored are told, also without a press.
+        expect(told).toHaveBeenCalledTimes(late === 'retired' ? 0 : 2);
         expect(history.canUndo).toBe(false);
       }
     );

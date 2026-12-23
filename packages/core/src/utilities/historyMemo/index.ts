@@ -42,7 +42,8 @@ export type Memo = {
   /**
    * Called after every member of the step was restored and the position in
    * history has moved. A listener then sees the finished step. It can record
-   * a new edit, but another undo or redo returns false.
+   * a new edit, but another undo or redo returns false. A step with nothing
+   * left to restore is dropped, and its members that ran are told as well.
    */
   onRestored?: (undo: boolean) => void;
 
@@ -323,6 +324,7 @@ export class HistoryMemo {
     // clear() replaces this list. A synchronous listener may close the read
     // from a restore or a history event.
     const entries = this.entries;
+    const { length } = entries;
     try {
       while (count-- > 0 && this.entries === entries && !this.depth) {
         // Each press can finish another point or close a drawing. Flushing
@@ -338,15 +340,20 @@ export class HistoryMemo {
           if (this.entries !== entries || this.depth) break;
         }
         this.phase = 'restore';
-        const ordered = this.replay(undo, condition);
+        const passed: Memo[] = [];
+        let ordered: readonly Memo[];
+        try {
+          ordered = this.replay(undo, passed, condition);
+        } finally {
+          // A listener that records another edit moves the cursor.
+          const { cursor } = this;
+          this.phase = 'notify';
+          if (this.entries === entries)
+            this.announce(passed, ordered ?? [], undo);
+          if (this.cursor !== cursor) count = 0;
+        }
         if (!ordered) break;
         moved = true;
-        if (this.entries !== entries) break;
-        const { cursor } = this;
-        this.phase = 'notify';
-        this.announce(ordered, undo);
-        // A listener recorded another edit. It is the latest step now.
-        if (this.cursor !== cursor) break;
       }
     } catch (error) {
       // The list has lost the broken step.
@@ -354,15 +361,20 @@ export class HistoryMemo {
       throw error;
     } finally {
       this.phase = 'idle';
-      if (moved) this.notify();
+      // A press can also only find steps without an effect, and drop them.
+      if (moved || (this.entries === entries && entries.length < length))
+        this.notify();
       this.flush();
     }
     return moved;
   }
 
-  /** Restore the next step that still has an effect, and move past it. */
+  /** Restore the next step that still has an effect, and move past it.
+   * `passed` gets the members of the steps that had none. A change that came
+   * along with such a step is taken back all the same. */
   private replay(
     undo: boolean,
+    passed: Memo[],
     condition?: (item: Entry) => boolean
   ): readonly Memo[] | undefined {
     const { entries } = this;
@@ -394,6 +406,7 @@ export class HistoryMemo {
         return ordered;
       }
       // The members are restored, so the older steps find their data.
+      if (status !== 'retired') passed.push(...ordered);
       this.drop(index);
     }
   }
@@ -439,7 +452,11 @@ export class HistoryMemo {
   /** Observers can change permissions or clear the list. History inspects
    * both again before the next step. An observer that throws cannot undo the
    * move, so the others still hear about it first. */
-  private announce(ordered: readonly Memo[], undo: boolean) {
+  private announce(
+    passed: readonly Memo[],
+    ordered: readonly Memo[],
+    undo: boolean
+  ) {
     const { entries } = this;
     const errors: unknown[] = [];
     const tell = (callback: () => void) => {
@@ -450,7 +467,8 @@ export class HistoryMemo {
         errors.push(error);
       }
     };
-    for (const memo of ordered) tell(() => memo.onRestored?.(undo));
+    for (const memo of [...passed, ...ordered])
+      tell(() => memo.onRestored?.(undo));
     for (const memo of ordered) {
       if (!memo.id) continue;
       tell(() =>
