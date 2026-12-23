@@ -1,10 +1,12 @@
 import {
+  cache,
   Enums,
   eventTarget,
   getEnabledElement,
   type Types,
 } from '@cornerstonejs/core';
 import type { Annotation, AnnotationQuery } from '../../types/AnnotationTypes';
+import type { Segmentation } from '../../types/SegmentationStateTypes';
 import { state } from '../../store/state';
 import {
   allEntries,
@@ -12,7 +14,13 @@ import {
   assertId,
   onAttach,
   onDetach,
+  segmentationEntries,
 } from '../records';
+import {
+  hasOnlyReportedResults,
+  isMeasuredOnVolume,
+  measuredOnWorseImage,
+} from './resultFreshness';
 import {
   checkAndDefineCachedStatsProperty,
   checkAndDefineTextBoxProperty,
@@ -190,19 +198,61 @@ export function recordsForElement(toolName: string, element: HTMLDivElement) {
   return { items, viewport };
 }
 
+/** Whether the voxels of a volume are the labels of a segmentation. */
+function isMaskVolume(volumeId: string): boolean {
+  if (
+    cache.getVolume(volumeId)?.reductionStatistic ===
+    Enums.VoxelStatistics.ForegroundMajority
+  )
+    return true;
+  for (const entry of segmentationEntries()) {
+    const mask = (entry.data() as Segmentation)?.representationData?.Labelmap;
+    for (const layer of Object.values(mask?.labelmaps ?? {}))
+      if ([layer.volumeId, layer.geometryVolumeId].includes(volumeId))
+        return true;
+  }
+  return false;
+}
+
+/** More intensities can change a measurement. They cannot change a
+ * segmentation boundary or its derived mesh, or what a report says. */
+function pixelsChanged(record: Annotation) {
+  if (
+    record.invalidated !== undefined &&
+    !(record.data?.segmentation && record.data.contour) &&
+    !hasOnlyReportedResults(record)
+  )
+    record.invalidated = true;
+}
+
 eventTarget.addEventListener(
   Enums.Events.IMAGE_VOLUME_MODIFIED,
   (event: Types.EventTypes.ImageVolumeModifiedEvent) => {
-    const frame = event.detail.FrameOfReferenceUID;
+    const { FrameOfReferenceUID, volumeId } = event.detail;
+    // A stroke changes the volume of a mask, which says nothing about the
+    // images under it. Only a tool set up to measure the mask reads its voxels.
+    const isMask = !!volumeId && isMaskVolume(volumeId);
     for (const record of allRecords()) {
       if (
-        record.metadata.FrameOfReferenceUID === frame &&
-        // Loading more intensities can invalidate measurements. It cannot
-        // change a segmentation boundary or its derived mesh.
-        !(record.data?.segmentation && record.data.contour) &&
-        record.invalidated !== undefined
+        record.metadata.FrameOfReferenceUID === FrameOfReferenceUID &&
+        (!isMask || isMeasuredOnVolume(record, volumeId))
       )
-        record.invalidated = true;
+        pixelsChanged(record);
     }
   }
 );
+
+/**
+ * Marks the measurements that a tool made on worse pixels of an image than the
+ * ones on display now: a better stage of a progressive load replaced them, or
+ * arrived while the viewport showed another image.
+ */
+export function onImageShown({
+  cause,
+  image,
+}: Types.EventTypes.NewImageEventDetail) {
+  // A volume shows no image of its own, see IMAGE_VOLUME_MODIFIED.
+  if (!image) return;
+  const isOutdated = measuredOnWorseImage(image, cause === 'betterStage');
+  allRecords().filter(isOutdated).forEach(pixelsChanged);
+}

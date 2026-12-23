@@ -1,3 +1,4 @@
+import { cache, Enums, utilities, type Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
 import { onAttach } from '../records';
 
@@ -5,12 +6,20 @@ import { onAttach } from '../records';
 // result of other handles is outdated. It is never shown as current.
 const measuredWith = new WeakMap<object, string>();
 
+// The results that arrived with their annotation, such as those of a report.
+const arrived = new WeakSet<object>();
+
+// The quality of the image that a result was measured on.
+const measuredQuality = new WeakMap<object, number>();
+
 const TARGET_PREFIXES = [
   'imageId:',
   'volumeId:',
   'videoId:',
   'frameOfReference:',
 ];
+
+const { FULL_RESOLUTION } = Enums.ImageQualityStatus;
 
 /** A cached stats key that names a measured image, volume, video or frame
  * of reference. Other keys belong to the tool. */
@@ -63,6 +72,65 @@ export function isOutdated(
   return measured === undefined ? undefined : measured !== geometry;
 }
 
+/** A result that a tool measured holds its samples, which a report does not. */
+function isReported(result: object): boolean {
+  return arrived.has(result) && !('statsArray' in result);
+}
+
+function resultsOf(annotation: Annotation): [string, object][] {
+  return Object.entries(annotation.data?.cachedStats ?? {}).filter(
+    (item): item is [string, object] =>
+      isTargetId(item[0]) && !!item[1] && typeof item[1] === 'object'
+  );
+}
+
+/**
+ * Whether all results of an annotation came with it, as from a report. They say
+ * what was read elsewhere, on the full pixels, so pixels that arrive here do not
+ * make them outdated. A change of the annotation does.
+ */
+export function hasOnlyReportedResults(annotation: Annotation): boolean {
+  const results = resultsOf(annotation);
+  return (
+    results.length > 0 && results.every(([, result]) => isReported(result))
+  );
+}
+
+/** Whether a tool measured the annotation on this volume. */
+export function isMeasuredOnVolume(
+  annotation: Annotation,
+  volumeId: string
+): boolean {
+  return resultsOf(annotation).some(
+    ([targetId]) =>
+      targetId.startsWith('volumeId:') &&
+      utilities.getVolumeId(targetId) === volumeId
+  );
+}
+
+/**
+ * Tells which annotations a tool measured on worse pixels of an image than the
+ * ones that a viewport shows now.
+ *
+ * @param isBetterStage - the image on display was replaced by a better stage
+ */
+export function measuredOnWorseImage(
+  image: Types.IImage,
+  isBetterStage: boolean
+): (annotation: Annotation) => boolean {
+  const targetId = 'imageId:' + image.imageId;
+  const quality = qualityOf(image);
+  return (annotation) => {
+    const result = annotation.data?.cachedStats?.[targetId];
+    if (!result || typeof result !== 'object' || isReported(result))
+      return false;
+    return isBetterStage || measuredQuality.get(result) < quality;
+  };
+}
+
+const qualityOf = (image: Types.IImage | undefined): number =>
+  image?.imageQualityStatus ?? FULL_RESOLUTION;
+
 /** Records a result that the tool measured from the current handles. */
 export function markMeasured(annotation: Annotation, result: object) {
   if (result && typeof result === 'object')
@@ -92,8 +160,15 @@ export function startStatsPass(annotation: Annotation): () => void {
     for (const [targetId, result] of Object.entries(stats)) {
       if (!isTargetId(targetId) || !result || typeof result !== 'object')
         continue;
-      if (before.get(targetId) !== result) measuredWith.set(result, geometry);
-      else if (isOutdated(annotation, result, geometry)) delete stats[targetId];
+      if (before.get(targetId) !== result) {
+        measuredWith.set(result, geometry);
+        if (targetId.startsWith('imageId:'))
+          measuredQuality.set(
+            result,
+            qualityOf(cache.getImage(targetId.slice('imageId:'.length)))
+          );
+      } else if (isOutdated(annotation, result, geometry))
+        delete stats[targetId];
     }
   };
 }
@@ -107,7 +182,9 @@ onAttach((entry) => {
   if (!stats || typeof stats !== 'object') return;
   let geometry: string;
   for (const result of Object.values(stats)) {
-    if (result && typeof result === 'object' && !measuredWith.has(result))
+    if (result && typeof result === 'object' && !measuredWith.has(result)) {
       measuredWith.set(result, (geometry ??= geometryOf(annotation)));
+      arrived.add(result);
+    }
   }
 });

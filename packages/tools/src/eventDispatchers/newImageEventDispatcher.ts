@@ -1,6 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import { Enums } from '@cornerstonejs/core';
 import { ToolModes } from '../enums';
+import { onImageShown } from '../stateManagement/annotation/annotationIndex';
 import getToolsWithModesForMouseEvent from './shared/getToolsWithModesForMouseEvent';
 
 const { Active, Passive, Enabled } = ToolModes;
@@ -9,12 +10,16 @@ const { Active, Passive, Enabled } = ToolModes;
  * When a viewport shows another image, check what tools need to react to
  * this.
  *
- * - First we get all tools which are active, passive or enabled on the element.
+ * - Measurements made on worse pixels of the image are marked as outdated,
+ *   whatever the mode of their tool is.
+ * - Then we get all tools which are active, passive or enabled on the element.
  * - If any of these tools have a `onNewImage` method, we call it.
  *
  * @param evt - The NEW_IMAGE event.
  */
 const onNewImage = function (evt: Types.EventTypes.NewImageEvent) {
+  onImageShown(evt.detail);
+
   // @ts-ignore
   const enabledTools = getToolsWithModesForMouseEvent(evt, [
     Active,
