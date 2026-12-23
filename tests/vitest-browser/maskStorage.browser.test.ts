@@ -857,6 +857,12 @@ describe('a 4D series', () => {
     return imageIds;
   }
 
+  const addCine = (imageIds: string[]) =>
+    displaySetRegistry.add('cine', {
+      imageIds,
+      volumeId: 'cornerstoneStreamingDynamicImageVolume:cine',
+    });
+
   const phasePane = async (phase: number, options: Record<string, unknown>) => {
     const pane = await openPane(`phase-${phase}`, 'cine', options);
     pane.setViewState({ dimensionGroupNumber: phase });
@@ -897,7 +903,7 @@ describe('a 4D series', () => {
       ).toBe(false);
 
       tagged = true;
-      displaySetRegistry.add('cine', { imageIds });
+      addCine(imageIds);
       const panes = [];
       for (const phase of [1, 2]) {
         const pane = await phasePane(phase, {
@@ -935,7 +941,7 @@ describe('a 4D series', () => {
     'shows no other phase where one has no mask image, on the %s',
     async (renderBackend) => {
       const imageIds = addSeries();
-      displaySetRegistry.add('cine', { imageIds });
+      addCine(imageIds);
       // Phase 2 has no mask image for slice 4.
       const covered = imageIds.filter((_, n) => n !== SLICES + 4);
       const images = imageLoader.createAndCacheDerivedLabelmapImages(covered);
@@ -1030,8 +1036,8 @@ describe('a 4D series', () => {
   );
 
   test('shows the copy of one phase of a drawn segment on that phase only', async () => {
-    const imageIds = addSeries();
-    displaySetRegistry.add('cine', { imageIds });
+    // Each pane shows the images one by one, as a stack.
+    displaySetRegistry.add('cine', { imageIds: addSeries() });
     addTool(Freehand);
     const group = ToolGroupManager.createToolGroup('group');
     group.addTool(Freehand.toolName);

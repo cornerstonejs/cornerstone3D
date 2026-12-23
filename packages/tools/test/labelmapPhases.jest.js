@@ -389,6 +389,39 @@ describe('a mask with other slices in each phase', () => {
     ]);
   });
 
+  it('has a 3D source volume for the images of one phase only', () => {
+    const { getOrCreateImageVolume } = utilities;
+    const seriesOf = (type) =>
+      ({
+        generalSeriesModule: { modality: 'PT', seriesInstanceUID: 'series' },
+        imagePixelModule: {
+          photometricInterpretation: 'MONOCHROME2',
+          bitsAllocated: 16,
+          bitsStored: 16,
+          pixelRepresentation: 0,
+        },
+      })[type];
+    metaData.addProvider(seriesOf, 20000);
+    slots = [
+      [1, 0],
+      [1, 1],
+      [2, 0],
+      [2, 1],
+    ];
+
+    expect(getOrCreateImageVolume(idsOf('pet'))).toBeUndefined();
+    expect(getOrCreateImageVolume([1, 2, 3, 4].map(frameId))).toBeUndefined();
+    expect(getOrCreateImageVolume(idsOf('pet', [2])).dimensions).toEqual([
+      2,
+      2,
+      SLICES,
+    ]);
+    expect(getOrCreateImageVolume([3, 4].map(frameId)).dimensions).toEqual([
+      2, 2, 2,
+    ]);
+    metaData.removeProvider(seriesOf);
+  });
+
   it('belongs to every phase when it has one image for each slice', () => {
     displaySetRegistry.add('pet', { imageIds: idsOf('pet') });
     addMask({ phases: [2] });

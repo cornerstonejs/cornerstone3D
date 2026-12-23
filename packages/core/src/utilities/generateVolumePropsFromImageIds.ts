@@ -1,6 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import makeVolumeMetadata from './makeVolumeMetadata';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
+import splitImageIdsBy4DTags from './splitImageIdsBy4DTags';
 import { inPlaneTolerance } from '../internal/sliceGrid';
 import type { ImageVolumeProps, Mat3, Metadata, Point3 } from '../types';
 import cache from '../cache/cache';
@@ -112,16 +113,48 @@ function getVolumeNumberOfComponents(
 }
 
 /**
+ * Refuses images that their headers divide into several dimension groups, such as
+ * all the time points of a 4D series. A 3D volume has one image for each slice.
+ * The images of more groups lie on the same slices, and one after the other they
+ * make a grid that looks like a real one, with too many slices too close together.
+ *
+ * Images whose headers have not arrived, or do not tell them apart, pass.
+ */
+function assertOneDimensionGroup(imageIds: string[], volumeId: string): void {
+  // One image of a multiframe file stands for all its frames in the split.
+  if (imageIds.length < 2) {
+    return;
+  }
+
+  const { imageIdGroups, splittingTag } = splitImageIdsBy4DTags(imageIds);
+  // The split of a multiframe file names all its frames, also for the images of
+  // one time slot.
+  const given = new Set(imageIds);
+  const groupCount = imageIdGroups.filter((group) =>
+    group.some((imageId) => given.has(imageId))
+  ).length;
+
+  if (groupCount > 1) {
+    throw new Error(
+      `Volume ${volumeId} cannot be 3D: its ${imageIds.length} images are ${groupCount} dimension groups of a 4D series (${splittingTag}). Give the volume an id with the scheme cornerstoneStreamingDynamicImageVolume: to open all of them, or pass the images of one group (utilities.splitImageIdsBy4DTags).`
+    );
+  }
+}
+
+/**
  * Generates volume properties from a list of image IDs.
  *
  * @param imageIds - An array of image IDs.
  * @param volumeId - The ID of the volume.
  * @returns The generated ImageVolumeProps object.
+ * @throws when the images are several dimension groups of a 4D series
  */
 function generateVolumePropsFromImageIds(
   imageIds: string[],
   volumeId: string
 ): ImageVolumeProps {
+  assertOneDimensionGroup(imageIds, volumeId);
+
   const volumeMetadata = makeVolumeMetadata(imageIds);
   const { dimensions, spacing, origin, direction, sortedImageIds } =
     getVolumeGeometryFromImageIds(imageIds);
@@ -143,4 +176,8 @@ function generateVolumePropsFromImageIds(
   };
 }
 
-export { generateVolumePropsFromImageIds, getVolumeGeometryFromImageIds };
+export {
+  assertOneDimensionGroup,
+  generateVolumePropsFromImageIds,
+  getVolumeGeometryFromImageIds,
+};

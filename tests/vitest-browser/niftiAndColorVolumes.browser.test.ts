@@ -245,6 +245,33 @@ test('a stack goes through the volumes of a 4D file one after the other', async 
   }
 });
 
+test('a pane refuses a 4D file without the 4D scheme, and shows one volume of it', async () => {
+  const viewport = await open();
+  const imageIds = await addPhases();
+  const { imageIdGroups } = utilities.splitImageIdsBy4DTags(imageIds);
+  const options = { orientation: SAGITTAL };
+  displaySetRegistry.add('phases', { imageIds });
+  displaySetRegistry.add('one', { imageIds: imageIdGroups[1] });
+
+  await expect(
+    viewport.setDisplaySets({ displaySetId: 'phases', options })
+  ).rejects.toThrow('are 3 dimension groups of a 4D series');
+  expect(viewport.getDisplaySets()).toEqual([]);
+  expect(cache.getVolumes()).toEqual([]);
+
+  await viewport.setDisplaySets({ displaySetId: 'one', options });
+  viewport.setDisplaySetAppearance('one', {
+    voiRange: { lower: 0, upper: 255 },
+  });
+  await showWholeVolume(viewport);
+
+  for (const k of [2, 9, 14]) {
+    expect(
+      Math.abs(greyAt(viewport, [-16, -16, k]) - phaseGrey(k, 1))
+    ).toBeLessThan(3);
+  }
+});
+
 const COLOURS = [
   [200, 40, 40],
   [40, 200, 40],

@@ -57,10 +57,12 @@ jest.mock('../src/cache/classes/StreamingDynamicImageVolume', () => ({
     }
   },
 }));
+// The images are one 3D series, or for the dynamic loader one phase each.
+let mockIsDynamic = false;
 jest.mock('../src/utilities/splitImageIdsBy4DTags', () => ({
   __esModule: true,
   default: (ids) => ({
-    imageIdGroups: [[ids[0]], [ids[1]], [ids[2]]],
+    imageIdGroups: mockIsDynamic ? ids.map((id) => [id]) : [ids],
   }),
 }));
 jest.mock('../src/utilities/VoxelManager', () => ({
@@ -85,7 +87,10 @@ function dataType(
 }
 
 describe('volume data type from the scaled stored range', () => {
-  afterEach(() => mockImages.clear());
+  afterEach(() => {
+    mockImages.clear();
+    mockIsDynamic = false;
+  });
 
   const frame = {
     dataType: 'Int16Array',
@@ -110,6 +115,7 @@ describe('volume data type from the scaled stored range', () => {
       rescaleSlope: id === 'c' ? 0.25 : 1,
       rescaleIntercept: -1024,
     });
+    mockIsDynamic = true;
     const result = await loadDynamic('dynamic', { imageIds: ['a', 'b', 'c'] })
       .promise;
     expect(result.dataType).toBe('Float32Array');

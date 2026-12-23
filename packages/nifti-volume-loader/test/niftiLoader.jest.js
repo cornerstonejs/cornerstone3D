@@ -2,6 +2,7 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import {
   cache,
+  decimatedVolumeLoader,
   Enums,
   eventTarget,
   imageLoader,
@@ -481,6 +482,38 @@ describe('a NIfTI file of four dimensions', () => {
 
         expect(voxelManager.getAtIJK(2, 1, k)).toBe(valueAt(2, 1, inFile, t));
       });
+    }
+  });
+
+  it('does not open as a 3D volume, but each of its volumes does', async () => {
+    const imageIds = await imageIdsOf(
+      niftiFile({ type: 'INT16', raw, dims: DIMS, spacing: [1, 1, 2.5] })
+    );
+    const open3D = (ids) =>
+      volumeLoader.createAndCacheVolume(
+        `cornerstoneStreamingImageVolume:nifti-${volumeCount++}`,
+        { imageIds: ids }
+      );
+
+    await expect(open3D(imageIds)).rejects.toThrow(
+      'its 15 images are 3 dimension groups of a 4D series (TemporalPositionIdentifier). Give the volume an id with the scheme cornerstoneStreamingDynamicImageVolume:'
+    );
+
+    // Every second image: 3, 2 and 3 slices of the volumes, which no longer split.
+    await expect(
+      decimatedVolumeLoader('decimated', {
+        imageIds: [...imageIds],
+        ijkDecimation: [1, 1, 2],
+      }).promise
+    ).rejects.toThrow('its 15 images are 3 dimension groups');
+
+    for (const [t, group] of split(imageIds).imageIdGroups.entries()) {
+      const volume = await open3D(group);
+
+      await new Promise((resolve) => volume.load(resolve));
+      expect(volume.dimensions).toEqual([columns, rows, slices]);
+      expect(volume.spacing[2]).toBeCloseTo(2.5, 5);
+      expect(volume.voxelManager.getAtIJK(2, 1, 3)).toBe(valueAt(2, 1, 3, t));
     }
   });
 

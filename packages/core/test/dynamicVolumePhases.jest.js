@@ -7,6 +7,7 @@ import {
   registerImageLoader,
   unregisterAllImageLoaders,
 } from '../src/loaders/imageLoader';
+import { decimatedVolumeLoader } from '../src/loaders/decimatedVolumeLoader';
 import * as volumeLoader from '../src/loaders/volumeLoader';
 import { cornerstoneStreamingDynamicImageVolumeLoader } from '../src/loaders/cornerstoneStreamingDynamicImageVolumeLoader';
 import * as metaData from '../src/metaData';
@@ -644,4 +645,70 @@ describe('a phase without the image of slice 0', () => {
     expect(second.setAtIndex(slice, 5)).toBe(true);
     expect(cache.getImage(ids[2]).voxelManager.getAtIndex(0)).toBe(5);
   });
+});
+
+describe('a 3D volume of the images of a 4D series', () => {
+  const allFrames = () =>
+    object.slots.map((_, i) => `nm:object?frame=${i + 1}`);
+  const cacheAll = (imageIds) =>
+    imageIds.forEach((imageId) =>
+      cache.putImageSync(
+        imageId,
+        makeImage(imageId, ImageQualityStatus.FULL_RESOLUTION)
+      )
+    );
+  const make = {
+    'the streaming scheme': (imageIds) =>
+      volumeLoader.createAndCacheVolume('cornerstoneStreamingImageVolume:3d', {
+        imageIds,
+      }),
+    'the decimating loader': (imageIds) =>
+      decimatedVolumeLoader('3d', { imageIds, ijkDecimation: [1, 1, 1] })
+        .promise,
+    'cached images': (imageIds) => {
+      cacheAll(imageIds);
+      return volumeLoader.createAndCacheVolumeFromImages('3d', imageIds);
+    },
+    'cached images at once': async (imageIds) => {
+      cacheAll(imageIds);
+      return volumeLoader.createAndCacheVolumeFromImagesSync('3d', imageIds);
+    },
+  };
+
+  it('is refused before the loader leaves out every second image', async () => {
+    describeObject([
+      [0, 1, 2],
+      [0, 1, 2],
+    ]);
+
+    await expect(
+      decimatedVolumeLoader('3d', {
+        imageIds: allFrames(),
+        ijkDecimation: [1, 1, 2],
+      }).promise
+    ).rejects.toThrow('are 2 dimension groups of a 4D series');
+  });
+
+  it.each(Object.keys(make))(
+    'is refused with several phases, and holds one: %s',
+    async (name) => {
+      describeObject([
+        [0, 1, 2],
+        [0, 1, 2],
+      ]);
+      const imageIds = allFrames();
+
+      await expect(make[name](imageIds)).rejects.toThrow(
+        'its 6 images are 2 dimension groups of a 4D series (TimeSlotVector)'
+      );
+      expect(cache.getVolumes()).toEqual([]);
+      cache.purgeCache();
+
+      const volume = await make[name](imageIds.slice(3));
+      expect(volume.dimensions).toEqual([SIZE, SIZE, 3]);
+      expect(volume.spacing).toEqual([1, 1, 1]);
+      expect(volume.isDynamicVolume()).toBe(false);
+      expect(volume.imageIds).toEqual(imageIds.slice(3));
+    }
+  );
 });

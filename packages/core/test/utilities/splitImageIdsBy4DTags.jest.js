@@ -116,6 +116,24 @@ describe('splitImageIdsBy4DTags - Multiframe 4D Functions', () => {
       ]);
     });
 
+    it('keeps the numbers of the whole file for a part of its frames', () => {
+      mockMetaDataGet.mockReturnValue({
+        NumberOfFrames: 6,
+        TimeSlotVector: [1, 1, 2, 2, 3, 3],
+        SliceVector: [1, 2, 1, 2, 1, 2],
+        NumberOfSlices: 2,
+      });
+      const frame = (n) => baseImageId.replace('/frames/1', `/frames/${n}`);
+      const { imageIdGroups } = splitImageIdsBy4DTags([frame(5), frame(6)]);
+
+      // A mask or a measurement on the third phase is not on the first one.
+      expect(imageIdGroups).toEqual([
+        [frame(1), frame(2)],
+        [frame(3), frame(4)],
+        [frame(5), frame(6)],
+      ]);
+    });
+
     it('should return null when TimeSlotVector length does not match NumberOfFrames', () => {
       const loggerWarnSpy = jest
         .spyOn(
