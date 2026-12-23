@@ -610,9 +610,18 @@ study again before you compare saved values.
   real spacing of 1 x 1 mm can read as pixels.
   `utilities.getCalibratedPixelSize(imageId)` of core gives the size in mm,
   or `undefined`.
-- **SUV needs a valid factor.** A PET whose factor is 0 or not finite says
-  the unit of its file. If only some slices under a segment have a factor,
-  `mean.unit` is `unknown`, and there is no peak and no glycolysis.
+- **SUV needs a factor that the loader used.** A PET whose factor is 0 or not
+  finite says the unit of its file. So does a PET whose factor you registered
+  after its images were loaded, because that changes no pixel: register the
+  `scalingModule` first, or drop the images from the cache and load them again.
+  If only some slices under a segment are in SUV, `mean.unit` is `unknown`.
+- **`peakValue`, `peakPoint` and `lesionGlycolysis` exist only for SUV.** They
+  are optional in `Types.NamedStatistics`. `peakPoint.value` is the center of
+  the sphere in the patient.
+- **A volume that your application makes says what its values are.** Set
+  `metadata.Modality` in `createLocalVolume`, and set `volume.scaling` when the
+  voxels of a PET are in SUV. Without it, `mean.unit` is `raw`, and there is no
+  peak, no glycolysis and no `tlg`. ROI tools follow the same rule.
 - **The volume of a segment follows the slice positions.** A missing slice is
   not filled in, and a single image uses the thickness of its file. Without
   a depth or a pixel spacing (US, MG, DX, video) the volume is a number of
@@ -630,11 +639,19 @@ study again before you compare saved values.
   rejects when it does not load. It used to count as 0.
 - **`utilities.segmentation.computeMetabolicStats`** gives no `tlg` for a PET
   that is not in SUV, and rejects without a size in mm. It now measures
-  series with missing slices too.
+  series with missing slices too. For another or an unknown modality `tlg` is
+  the plain sum of value times volume, and nothing says that it is SUV·mL.
 - **A rectangle or a circle on a stack** keeps its result under `imageId:`,
   also when a volume of the series exists.
 - **Start and end threshold ROIs** use the voxel axis along which the scan is
   stacked, so coronal and sagittal series give other values than in 5.x.
+
+```ts
+/** For a volume of `createLocalVolume` whose voxels are in SUV already. */
+function markAsSuv(pet: Types.IImageVolume, suvbw: number) {
+  pet.scaling = { PT: { suvbw } };
+}
+```
 
 ```ts
 async function volumeText(viewport: Types.IViewport, segmentationId: string) {

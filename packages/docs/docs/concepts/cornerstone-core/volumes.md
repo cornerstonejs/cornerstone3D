@@ -27,7 +27,9 @@ interface IImageVolume {
   origin: Point3
   /** volume scaling metadata */
   scaling?: {
-    PET?: {
+    PT?: {
+      /** the values are in SUV body weight */
+      suvbw?: number
       SUVlbmFactor?: number
       SUVbsaFactor?: number
       suvbwToSuvlbm?: number

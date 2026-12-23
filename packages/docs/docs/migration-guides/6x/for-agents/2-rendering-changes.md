@@ -5658,6 +5658,13 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
 - **A new local volume can take the ID of one that you removed.**
   `createLocalVolume` replaces the old slices when nothing uses them. Otherwise
   it throws and changes nothing.
+- **Each slice of a local volume has its own place.** The `imagePlaneModule` of
+  the images of `createLocalVolume` gives the position of the slice and
+  `spacingBetweenSlices`. Before, every slice had the position of the first.
+- **A PET volume over cached images knows that it is in SUV.**
+  `createAndCacheVolumeFromImages` sets `scaling` and `isPreScaled` when the
+  loader turned every image into SUV. So an ROI reads `SUV` there, and the
+  default window is 0 to 5, as on a volume that loads its images itself.
 - **`renderingEngine.hasBeenDestroyed` is a getter** that gives the right
   answer. It was always `undefined` on an engine that you made yourself. It
   has no setter, and neither has `offscreenMultiRenderWindow`.

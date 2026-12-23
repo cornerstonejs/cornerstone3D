@@ -99,13 +99,26 @@ If you have your own [metadata provider](../../../how-to-guides/custom-metadata-
 let its `imagePlaneModule` say `hasPixelSpacing`. A spacing of 1 can mean
 "1 mm" or "unknown", and only you can tell them apart.
 
-**SUV needs a valid factor.** A PET without one keeps the unit of its file, such as
-Bq/mL.
+**SUV needs a valid factor, and the loader has to use it.** A PET without one keeps
+the unit of its file, such as Bq/mL.
 
-- If only some slices under a segment have a factor, the unit of the mean is
-  `unknown`, and there is no peak and no glycolysis.
-- `computeMetabolicStats` gives `tmtv` always and `tlg` only for SUV. Check
-  `tlg` before you show it.
+- Register the factor before the images load. One that comes later changes no
+  pixel, so the values stay in Bq/mL and say so.
+- If only some slices under a segment are in SUV, the unit of the mean is
+  `unknown`.
+- `peakValue`, `peakPoint` and `lesionGlycolysis` are in the result only for SUV.
+- `computeMetabolicStats` gives `tmtv` always. For a PET it gives `tlg` only in
+  SUV, so check `tlg` before you show it. For any other image `tlg` is the plain
+  sum of value times volume.
+
+**A volume that you make yourself has to say what it holds.** Give it a
+`metadata.Modality`. If the voxels of a PET are in SUV, say so:
+
+```ts
+pet.scaling = { PT: { suvbw } };
+```
+
+Without this line the values read `raw`, with no peak and no glycolysis.
 
 ### The SUV peak
 
@@ -153,7 +166,8 @@ Each slice counts with its own depth, taken from the positions of the images:
   normal depth, so the volume is that of the slices you have.
 - **A real change of spacing counts.** In a series that goes from 5 mm to 10 mm
   steps, the later slices are 10 mm deep.
-- **A single image** uses the slice thickness of its file.
+- **A single image** uses the slice thickness of its file, or else the spacing
+  between slices that the file states.
 
 :::note Every second slice missing
 If a longer part of a series lacks every second slice, the positions look the
