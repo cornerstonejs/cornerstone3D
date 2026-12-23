@@ -630,15 +630,25 @@ describe('previews', () => {
       ],
       { preview: true, overwriteMode: 'none' }
     );
-    expect(layerCount()).toBe(1);
+    // Both are visible, so they are on different layers already.
+    const both = { 1: [0, 1], 2: [1, 2] };
+    expect(shown()).toEqual(both);
+    expect(layerCount()).toBeGreaterThan(1);
+    expect(changed).not.toHaveBeenCalled();
     expect(segmentation.getPreview(viewport).accept()).toBe(true);
-    expect(voxels()).toEqual({ 1: [0, 1], 2: [1, 2] });
+    expect(voxels()).toEqual(both);
+    expect(history.undo()).toBe(true);
+    expect(voxels()).toEqual({});
+    expect(shown()).toEqual(both);
+    expect(segmentation.getPreview(viewport)).toBeDefined();
     expect(history.undo()).toBe(true);
     expect(layerCount()).toBe(1);
-    expect(voxels()).toEqual({});
-    expect(segmentation.getPreview(viewport)).toBeDefined();
+    expect(shown()).toEqual({});
+    expect(history.canUndo).toBe(false);
     expect(history.redo()).toBe(true);
-    expect(voxels()).toEqual({ 1: [0, 1], 2: [1, 2] });
+    expect(shown()).toEqual(both);
+    expect(history.redo()).toBe(true);
+    expect(voxels()).toEqual(both);
   });
 
   it('rechecks a sibling that was locked while the proposal was open', async () => {
@@ -794,12 +804,15 @@ describe('time points', () => {
       overwriteMode: 'none',
       dimensionGroupNumber: 2,
     });
-    expect(shown(2)).toMatchObject({ 1: [3] });
+    expect(shown(2)).toEqual({ 1: [3], 2: [3] });
     expect(shown(1)).toEqual({ 1: [9] });
     expect(segmentation.getPreview(viewport).accept()).toBe(true);
     expect([voxels(1), voxels(2)]).toEqual([{ 1: [9] }, { 1: [3], 2: [3] }]);
     expect(history.undo()).toBe(true);
     expect([voxels(1), voxels(2)]).toEqual([{ 1: [9] }, { 2: [3] }]);
+    expect(shown(2)).toEqual({ 1: [3], 2: [3] });
+    expect(history.undo()).toBe(true);
+    expect([shown(1), shown(2)]).toEqual([{ 1: [9] }, { 2: [3] }]);
     expect(layerCount()).toBe(1);
   });
 });

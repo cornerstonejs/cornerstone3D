@@ -2,6 +2,10 @@ import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { MaskDelta } from '../utilities/segmentation/maskDelta';
 import type { VoxelChanges } from '../utilities/segmentation/strokeMarks';
+import {
+  drawsItsImages,
+  sliceOfImage,
+} from '../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import { getDynamicLabelmapDimensionGroup } from '../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 
 type Pixels = Types.IVoxelManager<number>;
@@ -62,13 +66,17 @@ class Layer {
     const shown = ({ color }: DraftProjection, value: number) =>
       render && value === color?.label ? color.key : value;
     const read = (index: number) => {
-      const source = this.single ?? this.sourceAt(index);
-      const { draft, offset } = source;
+      let source = this.single ?? this.sourceAt(index);
       // Most voxels have no mark, so look for that first.
-      const value = draft.changes.get(index + offset);
-      return value === undefined || draft.covered(index + offset)
+      let value = source.draft.changes.get(index + source.offset);
+      if (value !== undefined && source.draft.covered(index + source.offset)) {
+        // An older pending stroke shows again where a newer one gave up.
+        source = this.single ? undefined : this.uncoveredAt(index);
+        value = source?.draft.changes.get(index + source.offset);
+      }
+      return value === undefined
         ? pixels.getAtIndex(index)
-        : shown(draft, value);
+        : shown(source.draft, value);
     };
     /** The stored values from voxel `first` on, with the marks over them. */
     const compose = (stored: ArrayLike<number>, first: number) => {
@@ -173,19 +181,28 @@ class Layer {
 
   /** The value without this draft: an older stroke or the stored voxel. */
   beneath(draft: DraftProjection, index: number) {
+    const winner = this.uncoveredAt(index, draft);
+    return winner
+      ? winner.draft.changes.get(index + winner.offset)
+      : this.pixels.getAtIndex(index);
+  }
+
+  /** The top writer that has not given up the voxel. */
+  private uncoveredAt(
+    index: number,
+    except?: DraftProjection
+  ): Source | undefined {
     let winner: Source;
     for (const source of this.sources) {
       if (
-        source.draft !== draft &&
+        source.draft !== except &&
         source.draft.changes.has(index + source.offset) &&
         !source.draft.covered(index + source.offset) &&
         (!winner || source.draft.above(winner.draft))
       )
         winner = source;
     }
-    return winner
-      ? winner.draft.changes.get(index + winner.offset)
-      : this.pixels.getAtIndex(index);
+    return winner;
   }
 
   changed(source: Source, index: number) {
@@ -284,8 +301,11 @@ export class DraftProjection {
     this.frameSize = pixels.dimensions[0] * pixels.dimensions[1];
     this.frameIndex =
       this.volumePixels !== pixels && imageId
-        ? this.imageIds.indexOf(imageId)
+        ? sliceOfImage(this.imageIds, imageId)
         : -1;
+    // This volume does not show the image.
+    if (this.volumePixels !== pixels && imageId && this.frameIndex < 0)
+      this.volume = undefined;
   }
 
   get hasCover(): boolean {
@@ -368,8 +388,11 @@ export class DraftProjection {
   private slice(z: number) {
     this.touched.add(z);
     this.dirty.add(z);
-    if (this.frameIndex !== -1)
+    if (this.frameIndex !== -1) {
+      // Another image of the slice can have a label under the marks.
+      if (drawsItsImages(this.volume)) return;
       return this.bind(this.volumePixels, -z * this.frameSize);
+    }
     if (!this.imageIds[z]) return;
     const frame = cache.getImage(this.imageIds[z])?.voxelManager as Pixels;
     if (frame !== this.pixels) return this.bind(frame, z * this.frameSize);

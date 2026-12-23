@@ -7,6 +7,9 @@ import {
   resolveLabelmapForSegment,
 } from '../../stateManagement/segmentation/labelmapModel';
 import { oneImagePerSource } from '../../stateManagement/segmentation/labelmapModel/mergedLabelmap';
+import { splitLabelmapFrames } from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import type { LabelmapLayer } from '../../types/LabelmapTypes';
+import type { Segmentation } from '../../types/SegmentationStateTypes';
 
 /** Share one geometry volume per layer between rendering, statistics and edits. */
 export default function getOrCreateSegmentationVolume(
@@ -18,14 +21,28 @@ export default function getOrCreateSegmentationVolume(
   const layer = segmentIndex
     ? resolveLabelmapForSegment(mask, segmentIndex)
     : getLabelmap(mask, mask.representationData.Labelmap.primaryLabelmapId);
-  if (!layer) return;
+  return layer && volumeOfLayer(mask, layer);
+}
+
+/** The volume over the images of one layer, or the one that stores it. A view
+ * over images costs no voxels. Undefined for images that are not one regular
+ * grid, because no volume has their slices in the right place. */
+export function volumeOfLayer(
+  mask: Segmentation,
+  layer: LabelmapLayer
+): Types.IImageVolume | undefined {
   const dynamic = getOrCreateDynamicLabelmapVolume(mask, layer);
   if (dynamic) return dynamic;
   const id = layer.volumeId ?? layer.geometryVolumeId;
   if (id && cache.getVolume(id)) return getOrCreateLabelmapVolume(layer);
   if (!layer.imageIds?.length) return;
   // The answer must not depend on whether a pane has drawn the mask before.
-  const imageIds = oneImagePerSource(layer)?.imageIds;
-  if (!imageIds || !utilities.isRegularVolumeGrid(imageIds)) return;
+  const frames = oneImagePerSource(layer);
+  if (!frames) return;
+  if (
+    !splitLabelmapFrames(frames) &&
+    !utilities.isRegularVolumeGrid(frames.imageIds)
+  )
+    return;
   return getOrCreateLabelmapVolume(layer);
 }

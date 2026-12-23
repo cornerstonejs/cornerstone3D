@@ -1,7 +1,10 @@
 import { released } from './lifetime';
 import { utilities, type Types } from '@cornerstonejs/core';
 import { inputHeld, afterRelease } from '../eventListeners/pointerState';
-import { performEdit } from '../stateManagement/editHistory';
+import {
+  performEdit,
+  type StorageChange,
+} from '../stateManagement/editHistory';
 import {
   checkWrite,
   displayChanged,
@@ -52,8 +55,9 @@ function publish(
   prompt?: Prompt
 ) {
   let result: LabelmapDraft;
+  let storage: StorageChange[];
   try {
-    result = source.predict(indices, !prompt);
+    ({ result, storage } = source.predict(indices, !prompt));
   } catch (error) {
     if (!(error instanceof GridMismatch)) throw error;
     const { target, viewport } = source.options;
@@ -71,7 +75,8 @@ function publish(
       affected: [source.entry],
       parts: [previewChange([result], replaced)],
     },
-    !prompt?.carry
+    !prompt?.carry,
+    storage
   );
   return true;
 }

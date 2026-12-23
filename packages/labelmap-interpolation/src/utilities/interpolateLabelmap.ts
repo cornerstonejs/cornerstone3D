@@ -35,7 +35,8 @@ function progress(value: number) {
  * Interpolate one segment on its committed phase. The result only fills empty
  * voxels: a segment that lies between the drawn slices keeps its shape, as the
  * filter keeps every other label of its input. A stale, empty, canceled or
- * refused result returns false. A preview stays separate until acceptance.
+ * refused result returns false, and so do images that are no regular grid. A
+ * preview stays separate until acceptance.
  */
 export default function interpolateLabelmap({
   segmentationId,
@@ -57,6 +58,12 @@ export default function interpolateLabelmap({
       { mask, signal, dimensions, origin, spacing, direction },
       otherSegments
     ) => {
+      if (!spacing) {
+        utilities.logger.labelmapInterpolationLog.warn(
+          'Interpolation needs images that are one regular grid'
+        );
+        return;
+      }
       registerInterpolationWorker();
       progress(0);
       try {

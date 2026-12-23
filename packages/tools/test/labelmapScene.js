@@ -26,7 +26,7 @@ function provider(type, imageId) {
   if (z === undefined || !['source', 'A', 'B', 'C'].includes(prefix)) return;
   if (type === 'imagePlaneModule')
     return {
-      imagePositionPatient: [0, 0, Number(z)],
+      imagePositionPatient: [0, 0, heightOf(z)],
       imageOrientationPatient: [1, 0, 0, 0, 1, 0],
       pixelSpacing: [1, 1],
       rows: WIDTH,
@@ -47,6 +47,9 @@ function provider(type, imageId) {
   if (type === 'TemporalPositionIdentifier' && phases > 1) return Number(group);
 }
 let phases = 1;
+// With a gap, the last slices lie further away and no volume can hold them all.
+let gap = false;
+const heightOf = (z) => Number(z) + (gap && z > 1 ? 5 : 0);
 let disconnect;
 
 /**
@@ -59,15 +62,20 @@ export function openScene({
   groups = 1,
   layers = { A: undefined },
   segments = { 1: ['A', 1], 2: ['A', 2] },
+  /** Room for labels above 255. */
+  wide = false,
+  gap: hasGap = false,
 } = {}) {
   phases = groups;
+  gap = hasGap;
+  const Mask = wide ? Uint16Array : Uint8Array;
   // Undo reaches an open preview through the same handler as in a viewer.
   disconnect ??= installInteractionHistory();
   metaData.addProvider(provider, 100000);
   const geometry = (z) => ({
     dimensions: [WIDTH, WIDTH],
     spacing: [1, 1],
-    origin: [0, 0, z],
+    origin: [0, 0, heightOf(z)],
     direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     frameOfReferenceUID: 'frame',
   });
@@ -89,7 +97,7 @@ export function openScene({
         imageLoader.createAndCacheLocalImage(id, {
           ...geometry(z),
           referencedImageId: idOf('source', g, z),
-          scalarData: new Uint8Array(SIZE),
+          scalarData: new Mask(SIZE),
         });
         imageIds.push(id);
         referencedImageIds.push(idOf('source', g, z));
@@ -178,7 +186,7 @@ export function imageOf(indices, slices = 2) {
 export const strokeOf = (...runs) => ({ grid: grid(), runs });
 
 /** A pane that shows this segmentation. The planner needs no rendering. */
-export function pane(id = 'pane', dimensionGroupNumber) {
+export function pane(id = 'pane', dimensionGroupNumber, referencedImageId) {
   const { context } = require('../src');
   const viewport = {
     id,
@@ -186,6 +194,7 @@ export function pane(id = 'pane', dimensionGroupNumber) {
     getViewReference: () => ({
       FrameOfReferenceUID: 'frame',
       dimensionGroupNumber,
+      referencedImageId,
     }),
     getViewState: () => ({ dimensionGroupNumber }),
     isReferenceViewable: () => true,

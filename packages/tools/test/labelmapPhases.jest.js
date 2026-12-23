@@ -50,6 +50,20 @@ function provider(type, imageId) {
   if (type === 'instance' && header) return { SOPInstanceUID: imageId };
 }
 const all = () => ({ position: true, tag: true });
+
+/** A gated NM object says the time slot and the slice of each frame itself. */
+let slots;
+const frameId = (frame) => `nm:object?frame=${frame}`;
+function gated(type, imageId) {
+  if (!String(imageId).startsWith('nm:object')) return;
+  const frame = Number(/frame=(\d+)/.exec(imageId)[1]) - 1;
+  const [TimeSlotVector, SliceVector] = [0, 1].map((n) =>
+    slots.map((slot) => slot[n])
+  );
+  if (type === 'instance')
+    return { NumberOfFrames: slots.length, TimeSlotVector, SliceVector };
+  if (type === 'imagePlaneModule') return plane(SliceVector[frame]);
+}
 const none = () => ({});
 
 const idsOf = (name, phases = PHASES, slices = SLICES) =>
@@ -87,8 +101,14 @@ function addMask({ phases = PHASES, slices, z = (value) => value } = {}) {
 const mask = () => masks.getSegmentation('seg');
 const layer = () => getLabelmaps(mask())[0];
 
-beforeAll(() => metaData.addProvider(provider, 100000));
-afterAll(() => metaData.removeProvider(provider));
+beforeAll(() => {
+  metaData.addProvider(provider, 100000);
+  metaData.addProvider(gated, 100000);
+});
+afterAll(() => {
+  metaData.removeProvider(provider);
+  metaData.removeProvider(gated);
+});
 beforeEach(() => (known = all));
 afterEach(() => {
   resetDisplay();
@@ -269,5 +289,142 @@ describe('a mask of phases 2 and 4', () => {
       'mask:3:1',
       'mask:3:2',
     ]);
+  });
+});
+
+describe('a mask with other slices in each phase', () => {
+  /** `frames` of the object have a mask image, filled with their number. */
+  function addGatedMask(frames) {
+    const imageIds = frames.map((frame) => `mask:gated:${frame}`);
+    frames.forEach((frame, n) =>
+      imageLoader.createAndCacheLocalImage(imageIds[n], {
+        dimensions: [2, 2],
+        spacing: [1, 1],
+        origin: [0, 0, slots[frame - 1][1]],
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        frameOfReferenceUID: 'frame',
+        scalarData: new Uint8Array(4).fill(frame),
+        referencedImageId: frameId(frame),
+      })
+    );
+    segmentation.addSegmentations([
+      {
+        segmentationId: 'seg',
+        segments: { 1: {} },
+        representation: {
+          type: 'Labelmap',
+          data: { imageIds, referencedImageIds: frames.map(frameId) },
+        },
+      },
+    ]);
+    return getOrCreateSegmentationVolume('seg');
+  }
+  const label = (volume, group, z) =>
+    volume.voxelManager.getAtIndexAndDimensionGroup(4 * z, group) || 0;
+
+  it('lies on the slices that a gated object names', () => {
+    // Slot 2 has no frame for slice 1, and slot 3 only that one.
+    slots = [
+      [1, 0],
+      [1, 1],
+      [1, 2],
+      [2, 0],
+      [2, 2],
+      [3, 1],
+    ];
+    const volume = addGatedMask([1, 2, 3, 4, 5, 6]);
+    expect(volume.dimensions).toEqual([2, 2, 3]);
+    expect(volume.numDimensionGroups).toBe(3);
+    const seen = [1, 2, 3].map((g) =>
+      [0, 1, 2].map((z) => label(volume, g, z))
+    );
+    // No phase shows the image of another one in a gap.
+    expect(seen).toEqual([
+      [1, 2, 3],
+      [4, 0, 5],
+      [0, 6, 0],
+    ]);
+    expect(labelmapFrameGroup(layer(), frameId(5))).toBe(2);
+    expect(labelmapReferenceGroups(layer()).map((ids) => ids.length)).toEqual([
+      3, 2, 1,
+    ]);
+  });
+
+  it('keeps the numbers of the phases that it covers', () => {
+    slots = [
+      [1, 0],
+      [1, 1],
+      [2, 0],
+      [2, 1],
+      [3, 0],
+      [3, 1],
+    ];
+    const volume = addGatedMask([3, 4, 6]);
+    expect(labelmapFrameGroup(layer(), frameId(3))).toBe(2);
+    expect(labelmapFrameGroup(layer(), frameId(6))).toBe(3);
+    expect(volume.getDimensionGroupImageIds(1)).toEqual([]);
+    expect([0, 1].map((z) => label(volume, 3, z))).toEqual([0, 6]);
+  });
+
+  it('is told by the series when its own images do not say so', () => {
+    displaySetRegistry.add('pet', { imageIds: idsOf('pet') });
+    addMask();
+    const own = layer();
+    // As many images in both phases, but on different slices.
+    own.imageIds = ['mask:2:0', 'mask:2:1', 'mask:4:1', 'mask:4:2'];
+    own.referencedImageIds = own.imageIds.map((id) =>
+      id.replace('mask', 'pet')
+    );
+    const volume = getOrCreateSegmentationVolume('seg');
+    expect(volume.dimensions).toEqual([2, 2, 3]);
+    expect(volume.getDimensionGroupSliceImageIds(2)).toEqual([
+      'mask:2:0',
+      'mask:2:1',
+      undefined,
+    ]);
+    expect(volume.getDimensionGroupSliceImageIds(4)).toEqual([
+      undefined,
+      'mask:4:1',
+      'mask:4:2',
+    ]);
+  });
+
+  it('belongs to every phase when it has one image for each slice', () => {
+    displaySetRegistry.add('pet', { imageIds: idsOf('pet') });
+    addMask({ phases: [2] });
+    const volume = getOrCreateSegmentationVolume('seg');
+    expect(volume.isDynamicVolume()).toBe(false);
+    expect(labelmapFrameGroup(layer(), 'pet:2:0')).toBeUndefined();
+  });
+
+  it('is no volume when a phase has two images on a slice', () => {
+    displaySetRegistry.add('pet', { imageIds: idsOf('pet') });
+    addMask({ z: (z) => Math.min(z, 1) });
+    expect(getOrCreateDynamicLabelmapVolume(mask())).toBeUndefined();
+  });
+
+  it('takes no edit of the whole mask before its phases are known', async () => {
+    known = early['positions only'];
+    addMask();
+    const { modifySegment } = segmentation;
+    const one = segmentation.get('seg').segment(1);
+    expect(await modifySegment(one, 'add', ({ mask }) => mask.fill(1))).toBe(
+      false
+    );
+    const grid = { imageIds: idsOf('pet', [1]) };
+    const erase = { grid, runs: [0, 1] };
+    expect(await modifySegment(one, 'remove', erase)).toBe(false);
+    expect(cache.getImage('mask:1:0').voxelManager.getAtIndex(0)).toBe(1);
+    // One image needs no phase.
+    const first = { imageIds: ['pet:1:2'] };
+    expect(
+      await modifySegment(one, 'remove', { grid: first, runs: [0, 1] })
+    ).toBe(true);
+    known = all;
+    expect(await modifySegment(one, 'remove', { grid, runs: [0, 1] })).toBe(
+      true
+    );
+    expect(cache.getImage('mask:1:0').voxelManager.getAtIndex(0)).toBe(0);
+    expect(cache.getImage('mask:2:0').voxelManager.getAtIndex(0)).toBe(2);
   });
 });

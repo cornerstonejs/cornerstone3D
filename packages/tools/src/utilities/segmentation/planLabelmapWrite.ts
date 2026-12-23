@@ -2,7 +2,7 @@ import { fitsLabel } from '../../stateManagement/segmentation/labelmapModel/norm
 import type { Entry } from '../../stateManagement/records';
 import { captureSegments, EditRules, Role } from './editRules';
 import { wordsOf, type Marks, type Pen } from './editRegions';
-import { GridMismatch, type LabelmapFrame } from './labelmapFrame';
+import { drawnSlice, type LabelmapFrame } from './labelmapFrame';
 import {
   storedSlice,
   type SliceStore,
@@ -23,6 +23,8 @@ export type LabelmapEdit = {
   scope?: 'background' | 'everySegment';
   /** A locked segment holds this voxel of the frame. */
   onBlocked?(index: number): void;
+  /** This phase has no image for the slice of a voxel to paint. */
+  onMissing?(index: number): void;
   /** Every mark that no lock blocks, whether or not it changes a voxel. */
   onMark?(index: number, inside: boolean): void;
 };
@@ -38,18 +40,20 @@ export type LayerWrite = {
   labelmapId: string;
   runs: VoxelRuns;
   stores: SliceStore[];
-  /** The slice of the frame that each store holds. */
+  /** The changed slices of the frame. */
   slices: number[];
   split?: Entry;
 };
 
-/** What a preview shows for one edit. The claimed voxels are also what
- * Accept plans again. Displaced voxels belong to segments on other layers. */
+/** What a preview shows for one edit in one volume or image of the target. The
+ * claimed voxels are also what Accept plans again. Displaced voxels belong to
+ * segments on other layers. */
 export type EditRecord = {
+  /** The place of the edit in the list. */
+  edit: number;
+  store: SliceStore;
   changes: MaskDelta;
   displaced: DisplacedVoxels[];
-  /** The storage of every slice, first the one of the target. */
-  stores: SliceStore[];
 };
 
 export type DisplacedVoxels = {
@@ -61,23 +65,29 @@ export type DisplacedVoxels = {
 
 export type LabelmapPlan = {
   writes: LayerWrite[];
-  /** Segments that need a layer of their own, because they now overlap a
-   * segment that keeps its voxels on the shared layer. */
+  /** Segments that need a layer of their own: they now overlap a segment that
+   * keeps its voxels on the shared layer, or that layer has no image for a
+   * slice, or several. */
   splits: ReadonlySet<Entry>;
+  /** The source images that such a layer has to have. */
+  covers: readonly string[];
   /** Every segment that gains or loses a voxel. */
   affected: ReadonlySet<Entry>;
-  /** Changed slices of the grid. Undefined when they need a full refresh. */
+  /** Changed slices of the volumes that draw the layers. Undefined when they
+   * differ from layer to layer, so all of them need a full refresh. */
   slices?: number[];
   /** No segment gains or loses a voxel. */
   empty: boolean;
-  /** One for each edit, in order, of a plan for a preview. Such a plan has no
-   * writes. */
-  records: (EditRecord | undefined)[];
+  /** The result of a plan for a preview. Such a plan has no writes. It has no
+   * records either while a segment needs another layer, because the marks are
+   * drawn where the segment is stored. */
+  records: EditRecord[];
   /** False when a lock or a binding changed after planning. */
   valid(): boolean;
 };
 
-/** Raised inside a pass. The next pass gives the segment its own layer. */
+/** Raised inside a pass: the target has no single place for a voxel. The next
+ * pass gives the segment its own layer. */
 class Overlap {
   constructor(readonly target: Entry) {}
 }
@@ -89,7 +99,8 @@ class Slot {
   constructor(
     readonly before: SliceValues,
     readonly labelmapId: string,
-    readonly store: SliceStore,
+    /** Missing for a slice that only the future layer has. */
+    readonly store?: SliceStore,
     readonly split?: Entry
   ) {
     this.values = before;
@@ -126,13 +137,18 @@ class SliceSlots {
     return [...this.slots.values()].flat();
   }
 
-  /** The place where the target is stored, or will be after its move. */
-  own({ target, labelmapId }: EditRules): Slot | undefined {
+  changed() {
+    return this.all().some(
+      ({ before, values }) =>
+        before !== values && values.some((value, i) => value !== before[i])
+    );
+  }
+
+  /** Every image that stores the target on this slice, or its place after a
+   * move. */
+  places({ target, labelmapId }: EditRules): readonly Slot[] {
     const stored = this.on(labelmapId);
-    const [moved] = this.slots.get(target) ?? [];
-    if (moved) return moved;
-    if (stored.length > 1) throw new GridMismatch();
-    return stored[0];
+    return this.slots.get(target) ?? stored;
   }
 
   /** Every other layer that a mark of this target has to look at. */
@@ -158,23 +174,25 @@ class SliceSlots {
     let slots = this.slots.get(labelmapId);
     if (slots) return slots;
     const { frame, slice } = this;
+    const moving = this.moving.get(labelmapId);
+    for (const { target } of moving ?? [])
+      this.slots.set(target, [
+        new Slot(new Uint8Array(frame.size), labelmapId, undefined, target),
+      ]);
     slots = frame.at(slice, labelmapId).map((store) => {
       const stored = storedSlice(store, frame.size);
-      const moving = this.moving.get(labelmapId);
       if (!moving) return new Slot(stored, labelmapId, store);
       // Plan on the state after the move. A segment that leaves takes its
       // stored voxels along, so they are no part of the difference.
       const rest = stored.slice() as SliceValues;
       for (const { target, label } of moving) {
         // The voxels of several images for a slice come together.
-        const before = this.slots.get(target)?.[0].before;
-        const alone = (before as Uint8Array) ?? new Uint8Array(frame.size);
+        const [{ before: alone }] = this.slots.get(target);
         for (let i = 0; i < alone.length; i++) {
           if (stored[i] !== label) continue;
           alone[i] = SPLIT_LABEL;
           rest[i] = 0;
         }
-        this.slots.set(target, [new Slot(alone, labelmapId, store, target)]);
       }
       return new Slot(rest, labelmapId, store);
     });
@@ -222,16 +240,24 @@ function penFor(
   rules: EditRules,
   slots: SliceSlots,
   base: number,
+  exists: boolean,
   recorder?: Recorder
 ): Pen {
-  const own = slots.own(rules);
+  const places = slots.places(rules);
+  const [own] = places;
   const label = own?.split ? SPLIT_LABEL : rules.label;
   const ownRoles = own?.split ? NO_ROLES : rules.rolesOn(rules.labelmapId);
   const siblings = slots.besides(rules);
+  // Nobody can tell which of several images should take a new voxel.
+  const single =
+    exists &&
+    places.length === 1 &&
+    (own.split || fitsLabel(own.store.pixels, label));
 
   function blocked(offset: number) {
-    // A sparse layer can have no image for this slice.
-    let locked = !own || ownRoles[own.values[offset]] === Role.Locked;
+    let locked = false;
+    for (let n = 0; !locked && n < places.length; n++)
+      locked = ownRoles[places[n].values[offset]] === Role.Locked;
     for (let n = 0; !locked && n < siblings.length; n++)
       locked =
         siblings[n].roles[siblings[n].slot.values[offset]] === Role.Locked;
@@ -241,17 +267,31 @@ function penFor(
 
   const pen: Pen = {
     paint(offset) {
+      if (!exists) return edit.onMissing?.(base + offset);
       if (blocked(offset)) return;
       edit.onMark?.(base + offset, true);
-      const occupant = own.values[offset];
       if (edit.scope === 'background') {
-        if (!occupant) own.set(offset, label);
-        return;
+        const taken =
+          places.some(({ values }) => values[offset]) ||
+          // The segments that the target shared a layer with.
+          siblings.some(
+            ({ slot }) =>
+              slot.labelmapId === rules.labelmapId && slot.values[offset]
+          );
+        if (taken) return;
       }
-      let claimed = occupant !== label;
+      let claimed = !places.some(({ values }) => values[offset] === label);
       if (claimed) {
-        if (ownRoles[occupant] === Role.Kept) throw new Overlap(rules.target);
+        if (!single || ownRoles[own.values[offset]] === Role.Kept)
+          throw new Overlap(rules.target);
         own.set(offset, label);
+      } else if (places.length > 1) {
+        // Another image of the slice can show a segment over the target.
+        for (const place of places) {
+          if (ownRoles[place.values[offset]] !== Role.Replaced) continue;
+          place.set(offset, 0);
+          claimed = true;
+        }
       }
       // The target can hold the voxel already and still displace others.
       for (const { slot, roles } of siblings) {
@@ -268,21 +308,22 @@ function penFor(
       const every = edit.scope === 'everySegment';
       if (every && blocked(offset)) return;
       edit.onMark?.(base + offset, false);
-      if (every) {
-        const held = own.values[offset];
-        if (held && ownRoles[held] !== Role.Kept) own.set(offset, 0);
-        for (const { slot, roles } of siblings)
-          if (roles[slot.values[offset]] === Role.Replaced) slot.set(offset, 0);
-      } else if (own?.values[offset] === label) {
-        own.set(offset, 0);
-        recorder?.mark(offset, MaskCode.Erase);
+      for (const place of places) {
+        const held = place.values[offset];
+        if (!held || (every ? ownRoles[held] === Role.Kept : held !== label))
+          continue;
+        place.set(offset, 0);
+        if (!every) recorder?.mark(offset, MaskCode.Erase);
       }
+      if (!every) return;
+      for (const { slot, roles } of siblings)
+        if (roles[slot.values[offset]] === Role.Replaced) slot.set(offset, 0);
     },
     stamp(image, operation) {
       const { length } = image;
       const removes = operation === 'remove';
       const whole = operation === 'set';
-      if (!own || siblings.length || edit.scope || edit.onMark) {
+      if (!single || siblings.length || edit.scope || edit.onMark) {
         for (let i = 0; i < length; i++) {
           if (image[i]) (removes ? pen.erase : pen.paint)(i);
           else if (whole) pen.erase(i);
@@ -331,16 +372,21 @@ function record(
   slots: SliceSlots,
   { codes, displaced }: Recorder
 ) {
-  if (!codes) return;
   const { width, size } = frame;
   const height = size / width;
   const [{ store }] = slots.on(rules.labelmapId);
-  const entry = (records[n] ??= {
-    changes: new MaskDelta(width, height, rules.label),
-    displaced: [],
-    stores: [],
-  });
-  entry.stores.push(store, ...[...displaced.keys()].map((slot) => slot.store));
+  let entry = records.find(
+    (known) => known.edit === n && known.store.pixels === store.pixels
+  );
+  if (!entry)
+    records.push(
+      (entry = {
+        edit: n,
+        store,
+        changes: new MaskDelta(width, height, rules.label),
+        displaced: [],
+      })
+    );
   entry.changes.appendSlice(store.offset, codes);
   for (const [slot, erased] of displaced) {
     let part = entry.displaced.find(
@@ -358,15 +404,17 @@ function record(
   }
 }
 
-/** Add the difference of one slice to the writes of each layer. */
+/** Add the difference of one slice to the writes of each layer.
+ *
+ * @returns the images that change */
 function collect(
   slots: Slot[],
   frame: LabelmapFrame,
   slice: number,
   writes: Map<object, LayerWrite>,
   touched: (slot: Slot, labels: ReadonlySet<number>) => void
-) {
-  let changed = false;
+): SliceStore[] {
+  const changed: SliceStore[] = [];
   for (const slot of slots) {
     const { before, values, store, labelmapId, split } = slot;
     if (before === values) continue;
@@ -393,7 +441,7 @@ function collect(
               slices: [],
             })
           );
-        write.stores.push(store);
+        if (store) write.stores.push(store);
         write.slices.push(slice);
       }
       if (from !== lastFrom || to !== lastTo) {
@@ -402,7 +450,7 @@ function collect(
       write.runs.add(base + i, from, to);
     }
     if (!write) continue;
-    changed = true;
+    if (store) changed.push(store);
     touched(slot, labels);
   }
   return changed;
@@ -417,20 +465,30 @@ function* simulate(
   const writes: LayerWrite[] = [];
   const affected = new Set<Entry>();
   const records: EditRecord[] = [];
-  const changedSlices: number[] = [];
+  const drawn = new Set<number>();
+  let samePlaces = !splits.size;
+  let shows = false;
   let first = 0;
   for (const { frame, edits } of groups) {
     const rules = edits.map(({ target, policy }) => {
       const rule = new EditRules(target, policy);
-      const [store] = frame.at(0, rule.labelmapId);
-      if (store && !fitsLabel(store.pixels, rule.label))
-        throw new RangeError('Label does not fit the target voxel type');
+      // The marks of a preview are drawn over one image for each slice, and a
+      // segment that keeps its voxels under them stays visible.
+      if (
+        recording &&
+        !splits.has(target) &&
+        (rule.sharesLayer || frame.merges(rule.labelmapId))
+      )
+        throw new Overlap(target);
       return rule;
     });
-    const moving = rules.filter(
-      (rule, n) =>
-        splits.has(rule.target) &&
-        rules.findIndex(({ target }) => target === rule.target) === n
+    // A segment leaves its layer in every frame, also where it is only a
+    // neighbor.
+    const moving = Array.from(
+      splits,
+      (target) =>
+        rules.find((rule) => rule.target === target) ??
+        new EditRules(target, 'all')
     );
     const layers = new Map<object, LayerWrite>();
     const touched = (slot: Slot, labels: ReadonlySet<number>) => {
@@ -451,18 +509,35 @@ function* simulate(
       if (slice >= frame.depth)
         throw new RangeError('Voxel outside the labelmap');
       const slots = new SliceSlots(frame, slice, moving);
+      let marked = false;
       for (const [n, edit] of edits.entries()) {
         if (edit.marks.slices && !edit.marks.slices.has(slice)) continue;
         const recorder = recording ? new Recorder(frame.size) : undefined;
         edit.marks.visit(
           slice,
-          penFor(edit, rules[n], slots, slice * frame.size, recorder)
+          penFor(
+            edit,
+            rules[n],
+            slots,
+            slice * frame.size,
+            frame.has(slice),
+            recorder
+          )
         );
-        if (recorder)
+        if (!recorder?.codes) continue;
+        marked = true;
+        if (!splits.size)
           record(records, first + n, frame, rules[n], slots, recorder);
       }
-      if (!recording && collect(slots.all(), frame, slice, layers, touched))
-        changedSlices.push(slice);
+      // One edit of a group can take back what another one did.
+      shows ||= marked && (edits.length === 1 || slots.changed());
+      if (!recording) {
+        const stores = collect(slots.all(), frame, slice, layers, touched);
+        const places = new Set(stores.map((store) => drawnSlice(store, frame)));
+        places.delete(undefined);
+        if (places.size > 1) samePlaces = false;
+        for (const place of places) drawn.add(place);
+      }
       yield;
     }
     writes.push(...layers.values());
@@ -471,9 +546,14 @@ function* simulate(
   return {
     writes,
     affected,
-    empty: !writes.length && !records.some((item) => item?.changes.size),
-    records,
-    slices: groups.length === 1 && !splits.size ? changedSlices : undefined,
+    empty: !writes.length && !shows,
+    covers: splits.size
+      ? [...new Set(groups.flatMap(({ frame }) => frame.sources()))]
+      : [],
+    // A later edit lies above an earlier one, whichever has the first slice.
+    records: records.sort((a, b) => a.edit - b.edit),
+    slices:
+      samePlaces && drawn.size ? [...drawn].sort((a, b) => a - b) : undefined,
   };
 }
 

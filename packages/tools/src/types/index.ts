@@ -206,8 +206,10 @@ export type {
   SegmentMaskInput,
 } from '../stateManagement/segmentation/modifySegments';
 export type {
+  ImageGrid,
   SegmentGrid,
   SegmentImage,
   SegmentOperation,
   SegmentStroke,
+  VoxelGrid,
 } from '../utilities/segmentation/editRegions';

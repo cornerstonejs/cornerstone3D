@@ -185,10 +185,12 @@ export function getStatisticsImages(
     const isImagesOnly =
       phase &&
       !reference &&
-      !cache.getVolumeContainingImageId(phase.referencedImageIds[0]);
+      !cache.getVolumeContainingImageId(phase.referencedImageIds.find(Boolean));
     if (!isImagesOnly && !getIrregularLabelmapFrames(selection.source)) return;
     const stack = selection.stack(
-      isImagesOnly ? new Set(phase.referencedImageIds) : undefined
+      isImagesOnly
+        ? new Set(phase.referencedImageIds.filter(Boolean))
+        : undefined
     );
     segImageIds = stack.imageIds;
     imageIds = reference?.isDynamicVolume?.()
@@ -269,9 +271,9 @@ function sourceSlices(
 
 /**
  * The source images of the phase on display that have a mask, or undefined for
- * a mask that is not 4D. A 4D mask over an uneven series has no volume that
- * selects the phase, and masks of the other phases never belong to the images
- * on display. Empty when the phase has no masks.
+ * a mask that is not 4D. A 4D mask over images that are no regular grid has no
+ * volume that selects the phase, and masks of the other phases never belong to
+ * the images on display. Empty when the phase has no masks.
  */
 function referencesOnDisplay(
   layer: LabelmapLayer,

@@ -13,6 +13,7 @@ import {
 import { getIrregularLabelmapFrames, sameList } from './labelmapImageIdMapping';
 import {
   createDynamicLabelmapVolume,
+  getDynamicLabelmapGroups,
   isDynamicLabelmapVolume,
   renumberDynamicLabelmapVolume,
   setDynamicLabelmapVolumeId,
@@ -20,6 +21,7 @@ import {
 import { splitLabelmapFrames } from './labelmapFrames';
 import { keepRemovedLayer, retireMaskVolumes } from './maskImageLifetime';
 import {
+  drawThroughImages,
   hasSeveralImagesPerSource,
   mergedImageIds,
   mergedSources,
@@ -181,11 +183,25 @@ function getOrCreateLabelmapVolume(
   }
 
   const volume = createLabelmapVolume(volumeId, frames, viewport);
+  if (volume && frames !== layer)
+    drawThroughImages(
+      volume,
+      isDynamicLabelmapVolume(volume)
+        ? getDynamicLabelmapGroups(volume)
+        : [{ voxelManager: volume.voxelManager, imageIds: volume.imageIds }]
+    );
   if (volume && !layer.volumeId)
     volumeOverImages(volume, frames.imageIds, {
       merged: frames === layer ? undefined : frames,
     });
+  if (volume) madeVolume();
   return tagLabelmapVolume(volume);
+}
+
+let madeVolume = () => {};
+/** A pane can start to draw a volume over images that have a proposal. */
+export function onVolumeMade(callback: () => void) {
+  madeVolume = callback;
 }
 
 function createLabelmapVolume(

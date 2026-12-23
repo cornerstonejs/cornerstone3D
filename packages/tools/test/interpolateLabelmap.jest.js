@@ -92,3 +92,14 @@ it('returns false for a missing segment and for a failed worker', async () => {
   expect(segment(2)).toBeDefined();
   expect(history.canUndo).toBe(false);
 });
+
+it('needs images that are one regular grid', async () => {
+  closeScene();
+  openScene({ slices: 4, gap: true });
+  imagePixels('A', 0).setAtIndex(5, 1);
+  imagePixels('A', 3).setAtIndex(5, 1);
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  expect(await interpolate(target)).toBe(false);
+  expect(getWebWorkerManager().executeTask).not.toHaveBeenCalled();
+  expect(voxels()).toEqual({ 1: [5, 53] });
+});

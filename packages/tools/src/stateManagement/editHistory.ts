@@ -151,11 +151,13 @@ export function recordEdit(step: EditStep) {
   follow();
 }
 
-/** The library moved the voxels of an item, and nobody can see it. The change
- * belongs to the latest step, so it takes no press of its own. That step can be
- * about something else, so nothing that happens to this item stops it. */
-export function recordStorage(entry: Entry | undefined, part: EditPart) {
-  follow();
+/** Voxels that the library moved to another place, where nobody can see a
+ * change. The move has happened already. */
+export type StorageChange = { entry?: Entry; part: EditPart };
+
+/** The change goes along with a step. That step can be about something else, so
+ * nothing that happens to this item stops it. */
+function storageMemo({ entry, part }: StorageChange): Types.Memo {
   let runs = false;
   const memo: Types.Memo = {
     canRestore(undo, presence) {
@@ -172,13 +174,36 @@ export function recordStorage(entry: Entry | undefined, part: EditPart) {
       part.announce?.(undo);
     },
   };
-  timelineOf(history).amend(dependOn(memo, entry ? [entry] : []));
+  return dependOn(memo, entry ? [entry] : []);
+}
+
+/** The change belongs to the latest step, so it takes no press of its own. The
+ * steps that Redo would run stay. */
+export function recordStorage(change: StorageChange) {
+  follow();
+  timelineOf(history).amend(storageMemo(change));
 }
 
 /** Apply an edit, record it and then tell everyone. An error leaves the data
- * and history as they were. */
-export function performEdit(step: EditStep, record = true) {
-  run(step, false, true);
-  if (record) recordEdit(step);
+ * and history as they were. `storage` was made for this edit. It returns before
+ * the edit on Redo, and leaves after it on Undo. */
+export function performEdit(
+  step: EditStep,
+  record = true,
+  storage: readonly StorageChange[] = []
+) {
+  try {
+    run(step, false, true);
+  } catch (error) {
+    for (const { part } of [...storage].reverse()) part.replay(true);
+    throw error;
+  }
+  if (record && storage.length) {
+    history.startGroupRecording();
+    for (const change of storage) history.push(storageMemo(change));
+    recordEdit(step);
+    history.endGroupRecording();
+  } else if (record) recordEdit(step);
+  else for (const change of storage) recordStorage(change);
   announce(step, false, true);
 }

@@ -1,3 +1,4 @@
+import { imageLoader } from '@cornerstonejs/core';
 import { segmentation } from '../src';
 import { random } from './editTimelineRandom';
 import { history, openBrushScene, SIZE } from './brushScene';
@@ -52,6 +53,24 @@ function apply(sets, { brush, target, region }, { mode, locked, hidden }) {
   }
 }
 
+/** The slice gets a second mask image, as an application can load it, with
+ * voxels of some segments. */
+function addImage({ key, imageIds }, sets, int) {
+  const [image] = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+  const { labelmaps, primaryLabelmapId } =
+    segmentation.state.getSegmentation(key).representationData.Labelmap;
+  const layer = labelmaps[primaryLabelmapId];
+  layer.imageIds = [...layer.imageIds, image.imageId];
+  layer.referencedImageIds = [...layer.referencedImageIds, ...imageIds];
+  for (let n = 0; n < 40; n++) {
+    const voxel = (3 + int(10)) * SIZE + 3 + int(10);
+    const index = 1 + int(4);
+    if ([...sets.values()].some((own) => own.has(voxel))) continue;
+    image.voxelManager.setAtIndex(voxel, index);
+    sets.get(index).add(voxel);
+  }
+}
+
 const plain = (sets) =>
   Object.fromEntries(
     [...sets]
@@ -73,6 +92,7 @@ async function check(seed) {
   const sets = new Map([1, 2, 3, 4].map((index) => [index, new Set()]));
   const state = { locked: new Set(), hidden: new Set() };
   const log = [];
+  if (int(2)) addImage(scene, sets, int);
   try {
     for (let step = 0; step < 9; step++) {
       state.mode = MODES[int(3)];
@@ -116,7 +136,7 @@ async function check(seed) {
         log: JSON.stringify(log),
       });
       const differs = (expected) =>
-        JSON.stringify(scene.voxels()) !== JSON.stringify(expected);
+        JSON.stringify(scene.state().stored) !== JSON.stringify(expected);
       if (differs(plain(sets))) return problem('stroke');
       const changed = JSON.stringify(before) !== JSON.stringify(plain(sets));
       if (history.canUndo !== changed) return problem('step');

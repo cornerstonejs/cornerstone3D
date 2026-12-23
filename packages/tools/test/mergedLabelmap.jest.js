@@ -23,7 +23,6 @@ import {
   history,
   imageOf,
   imagePixels,
-  lastRefusal,
   openScene,
   pane,
   segment,
@@ -197,44 +196,56 @@ describe('an edit of a layer with several mask images for a slice', () => {
     const actions = [
       () => add(1, [0, 4, 40, 42]),
       () => add(2, [2, 6]),
-      () => modifySegment(segment(1), 'remove', imageOf([0], SLICES)),
+      () => modifySegment(segment(1), 'remove', imageOf([0, 41], SLICES)),
     ];
-    // The last one looks at every slice, so it meets the slice with two images.
     expect(await actions[0]()).toBe(true);
     states.push(drawn());
     expect(await actions[1]()).toBe(true);
+    states.push(drawn());
+    // The last one looks at every slice, also at the one with two images.
+    expect(await actions[2]()).toBe(true);
     states.push(drawn());
     expect(states).toEqual([
       {},
       { 1: [0, 1, 2, 3, 40, 41] },
       { 1: [0, 1, 40, 41], 2: [2, 3, 4, 5] },
+      { 1: [1, 40], 2: [2, 3, 4, 5] },
     ]);
     expect(drawn()).toEqual(voxels());
     expect(getOrCreateLabelmapVolume(layer)).toBe(volume);
-    for (const n of [1, 0]) {
+    for (const n of [2, 1, 0]) {
       expect(history.undo()).toBe(true);
       expect(drawn()).toEqual(states[n]);
     }
-    for (const n of [1, 2]) {
+    for (const n of [1, 2, 3]) {
       expect(history.redo()).toBe(true);
       expect(drawn()).toEqual(states[n]);
     }
-    expect(await actions[2]()).toBe(false);
-    expect(lastRefusal()).toBe('representation');
-    expect(drawn()).toEqual(states[2]);
+    // None of them had to choose an image, so nothing moved.
+    expect(layers()).toHaveLength(2);
   });
 
   it.each([[true], [false]])(
-    'is refused where two images could take it (volume drawn before: %s)',
+    'gets a layer of its own where two images could take it (volume drawn before: %s)',
     async (before) => {
       const layer = openMerged();
       imagePixels('B', 1).setAtIndex(1, 2);
+      imagePixels('B', 1).setAtIndex(2, 1);
       if (before) getOrCreateLabelmapVolume(layer);
-      expect(await add(1, [20, 22])).toBe(false);
-      expect(lastRefusal()).toBe('representation');
-      expect(history.canUndo).toBe(false);
-      expect(voxels()).toEqual({ 2: [17] });
+      const stored = { 1: [18], 2: [17] };
+      expect(await add(1, [20, 22])).toBe(true);
+      const edited = { 1: [18, 20, 21], 2: [17] };
+      expect(voxels()).toEqual(edited);
       expect(drawn()).toEqual({ 2: [17] });
+      expect(drawn(layers().at(-1))).toEqual({ 1: [18, 20, 21] });
+      expect(history.undo()).toBe(true);
+      expect(voxels()).toEqual(stored);
+      expect(drawn()).toEqual(stored);
+      expect(imagePixels('B', 1).getAtIndex(2)).toBe(1);
+      expect(layers()).toHaveLength(2);
+      expect(history.canUndo).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(voxels()).toEqual(edited);
     }
   );
 
@@ -277,7 +288,7 @@ describe('an edit of a layer with several mask images for a slice', () => {
     expect(voxels()).toEqual({ 1: [0], 3: [SIZE] });
   });
 
-  it('groups with an edit of another layer, or not at all', async () => {
+  it('groups with an edit of another layer', async () => {
     openMerged();
     getOrCreateLabelmapVolume(layers()[0]);
     const part = (index, runs) => ({
@@ -288,8 +299,10 @@ describe('an edit of a layer with several mask images for a slice', () => {
     expect(await modifySegments([part(1, [0, 2]), part(3, [4, 6])])).toBe(true);
     expect(voxels()).toEqual({ 1: [0, 1], 3: [4, 5] });
     expect(await modifySegments([part(3, [8, 9]), part(1, [17, 18])])).toBe(
-      false
+      true
     );
+    expect(voxels()).toEqual({ 1: [0, 1, 17], 3: [4, 5, 8] });
+    expect(history.undo()).toBe(true);
     expect(voxels()).toEqual({ 1: [0, 1], 3: [4, 5] });
     expect(history.undo()).toBe(true);
     expect(drawn()).toEqual({});
@@ -456,7 +469,9 @@ it('has one volume for each phase of a 4D mask', () => {
   const layer = openMerged({ groups: 2 });
   imagePixels('A', 1, 1).setAtIndex(0, 1);
   imagePixels('B', 1, 2).setAtIndex(1, 2);
-  const volume = getOrCreateLabelmapVolume(layer);
+  // A caller gets it before a pane, as for a mask that is not 4D.
+  const volume = getOrCreateSegmentationVolume(segmentationId, 1);
+  expect(getOrCreateLabelmapVolume(layer)).toBe(volume);
   expect(volume.dimensions).toEqual([4, 4, SLICES]);
   expect(volume.numDimensionGroups).toBe(2);
   expect(read(volume)).toEqual({ 1: [16] });

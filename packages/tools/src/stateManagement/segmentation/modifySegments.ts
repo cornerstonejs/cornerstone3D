@@ -1,35 +1,39 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
+import type { EditRegion } from '../../utilities/segmentation/editGrid';
 import {
   binaryImage,
-  checkGrid,
   imageMarks,
   strokeMarks,
   type Marks,
-  type SegmentGrid,
   type SegmentImage,
   type SegmentOperation,
   type SegmentStroke,
+  type VoxelGrid,
 } from '../../utilities/segmentation/editRegions';
 import { GridMismatch } from '../../utilities/segmentation/labelmapFrame';
 import { runLabelmapJob } from '../../utilities/segmentation/labelmapJob';
-import {
-  openLabelmapEdit,
-  type OpenLabelmapEdit,
-} from '../../utilities/segmentation/labelmapWrite';
+import { openLabelmapEdit } from '../../utilities/segmentation/labelmapWrite';
 import type { OverwriteMode } from '../../utilities/segmentation/overwritePolicy';
+import type { SegmentLabelmapBindingState } from '../../types/LabelmapTypes';
 import { entryOf, type LiveSegment } from '../locking';
 import { rejectChange } from '../records';
 
 /** What a calculation gets. The mask is a private copy of the target: 1
- * inside and 0 outside. The function may change it or transfer it to a worker. */
-export type SegmentMaskInput = SegmentGrid & {
-  mask: Uint8Array;
-  signal: AbortSignal;
-};
+ * inside and 0 outside. The function may change it or transfer it to a worker.
+ * A mask over images that are not one regular grid has no origin, spacing and
+ * direction. `imageIds` names the source image of each slice, when the mask
+ * knows it. A time point of a 4D mask can miss a slice. Its place is undefined
+ * then, and a result that marks it is refused. */
+export type SegmentMaskInput = Pick<VoxelGrid, 'dimensions'> &
+  Partial<VoxelGrid> & {
+    imageIds: readonly (string | undefined)[];
+    mask: Uint8Array;
+    signal: AbortSignal;
+  };
 
 /**
- * Calculates a binary image on the grid of the segmentation: 1 where the
+ * Calculates a binary image with the dimensions of the mask: 1 where the
  * operation applies and 0 elsewhere. Return undefined to cancel. The second
  * argument builds a binary image of the voxels that hold any other segment.
  */
@@ -42,7 +46,8 @@ export type ModifySegmentOptions = {
   /** Checks access in this pane and supplies its time point. A preview needs
    * none. With overwriteMode 'visible' it decides which segments are visible. */
   viewport?: Types.IViewport;
-  /** The time point of a 4D segmentation. The viewport is the default. */
+  /** The time point of a 4D segmentation. The viewport is the default. A grid
+   * of `imageIds` names it already. */
   dimensionGroupNumber?: number;
   /** For this action only. The default is the configured
    * `segmentation.overwriteMode`, or 'all'. Locks apply in every mode. */
@@ -69,46 +74,50 @@ function replayEnds(): Promise<void> | undefined {
 
 /** Validate a finished region. Nothing has been written at this point. */
 function marksOf(
-  { frame, volume }: OpenLabelmapEdit,
+  region: EditRegion,
   operation: SegmentOperation,
   input: SegmentImage | SegmentStroke
 ): Marks {
-  checkGrid(input?.grid, {
-    dimensions: volume.dimensions,
-    origin: volume.origin,
-    spacing: volume.spacing,
-    direction: volume.direction,
-    FrameOfReferenceUID: volume.metadata?.FrameOfReferenceUID,
-  });
-  const { size, length } = frame;
+  const { size, length } = sizeOf(region);
   if (input.data)
     return imageMarks(binaryImage(input.data, length), size, operation);
   if (operation === 'set')
-    throw new TypeError("'set' needs an image of the whole grid");
+    throw new TypeError("'set' needs an image of its grid");
   return strokeMarks(input.runs, size, length, operation);
 }
 
+function sizeOf({ dimensions: [width, height, depth] }: EditRegion) {
+  const size = width * height;
+  return { size, length: size * depth };
+}
+
 function calculate(
-  edit: OpenLabelmapEdit,
-  n: number,
+  { geometry, dimensions, imageIds, slices }: EditRegion,
+  binding: SegmentLabelmapBindingState,
   calculation: SegmentCalculation,
   mask: Uint8Array,
   signal: AbortSignal
 ) {
-  const { dimensions, origin, spacing, direction, metadata } = edit.volume;
   return calculation(
     {
+      ...geometry,
+      dimensions: [...dimensions],
+      imageIds: [...imageIds],
       mask,
       signal,
-      dimensions: [...dimensions],
-      origin: [...origin],
-      spacing: [...spacing],
-      direction: Array.from(direction) as Types.Mat3,
-      FrameOfReferenceUID: metadata?.FrameOfReferenceUID,
     },
-    () => edit.frame.occupied(edit.bindings[n])
+    () => {
+      const others = new Uint8Array(mask.length || length(dimensions));
+      const size = others.length / slices.length;
+      slices.forEach(({ frame, slice }, k) =>
+        frame.markOthers(binding, slice, others.subarray(k * size))
+      );
+      return others;
+    }
   );
 }
+
+const length = ([width, height, depth]: Types.Point3) => width * height * depth;
 
 /**
  * Change several segments of one segmentation and one time point as a single
@@ -144,27 +153,38 @@ export async function modifySegments(
   const replay = replayEnds();
   // Without one, a finished region is stored before this call returns.
   if (replay) await replay;
-  const edit = openLabelmapEdit(targets, { ...options, preview });
+  for (const { input } of edits)
+    if (typeof input !== 'function' && !input?.grid)
+      throw new RangeError('A finished region needs its grid');
+  const edit = openLabelmapEdit(targets, {
+    ...options,
+    preview,
+    grids: edits.map(({ input }) =>
+      typeof input === 'function' ? undefined : input.grid
+    ),
+  });
   if (!edit) return false;
-  if (
-    edit.dimensionGroupNumber &&
-    !viewport &&
-    options.dimensionGroupNumber === undefined
-  )
-    return rejectChange('scope', targets[0].target);
 
   const inputs = edits.map(({ input }) =>
     typeof input === 'function' ? input : undefined
   );
-  const ready = edits.map(({ operation, input }) =>
-    typeof input === 'function' ? undefined : marksOf(edit, operation, input)
+  const { regions, bindings } = edit;
+  const ready = edits.map(({ operation, input }, n) =>
+    typeof input === 'function'
+      ? undefined
+      : marksOf(regions[n], operation, input)
   );
   const group = (marks: readonly Marks[]) =>
-    marks.map((mark, n) => ({ target: targets[n], marks: mark }));
+    marks.map((mark, n) => ({
+      target: targets[n],
+      marks: mark,
+      region: regions[n],
+    }));
   if (!inputs.some(Boolean)) return edit.commit(group(ready));
 
-  const { size, length } = edit.frame;
-  const masks = inputs.map((input) => input && new Uint8Array(length));
+  const masks = inputs.map(
+    (input, n) => input && new Uint8Array(sizeOf(regions[n]).length)
+  );
   try {
     return await runLabelmapJob(
       edit,
@@ -175,8 +195,8 @@ export async function modifySegments(
               input &&
               // The comparison before a preview reads the original again.
               calculate(
-                edit,
-                n,
+                regions[n],
+                bindings[n],
                 input,
                 preview ? masks[n].slice() : masks[n],
                 signal
@@ -185,11 +205,15 @@ export async function modifySegments(
         );
         if (signal.aborted) return;
         if (results.some((result, n) => inputs[n] && !result)) return;
-        const marks = results.map((result, n) =>
-          result
-            ? imageMarks(binaryImage(result, length), size, edits[n].operation)
-            : ready[n]
-        );
+        const marks = results.map((result, n) => {
+          if (!result) return ready[n];
+          const { size, length } = sizeOf(regions[n]);
+          return imageMarks(
+            binaryImage(result, length),
+            size,
+            edits[n].operation
+          );
+        });
         return edit.prepare(group(marks), signal);
       },
       (publish) => !!publish && publish(),
@@ -204,14 +228,18 @@ export async function modifySegments(
 
 /**
  * Change one segment. `add` extends it, `remove` erases only this segment
- * inside the region, and `set` replaces its whole shape. `add` and `set` take
- * voxels from other segments as `overwriteMode` allows, also where the target
- * already was. The library manages overlap, layers, locks and undo.
+ * inside the region, and `set` replaces its whole shape on the grid. `add` and
+ * `set` take voxels from other segments as `overwriteMode` allows, also where
+ * the target already was. The library manages overlap, layers, locks and undo.
  *
  * ```ts
  * const liver = segmentation.get('organs')?.segment(1);
  * if (liver) await segmentation.modifySegment(liver, 'add', { grid, data });
  * ```
+ *
+ * The grid is an image volume or another regular grid, or names source images:
+ * `{ imageIds: [imageId] }` is one image of a stack. `set` then replaces the
+ * shape on these images and keeps the others.
  */
 export function modifySegment(
   segment: LiveSegment,

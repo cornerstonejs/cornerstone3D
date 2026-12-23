@@ -1,8 +1,6 @@
 import { cache, Enums as CoreEnums, utilities } from '@cornerstonejs/core';
 import { released } from './lifetime';
 import { hasNoDisplaySet } from '../internal/viewportDrawing';
-import { resolveLabelmapForSegment } from '../stateManagement/segmentation/labelmapModel/normalizeLabelmapSegmentationData';
-import { hasAmbiguousLabelmapFrame } from '../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { getAddOns } from '../config';
 import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types/AnnotationTypes';
@@ -410,11 +408,6 @@ export function check(
     (action === 'addContour' && representation !== Representation.Contour)
   ) {
     return refused('representation');
-  }
-  if (action === 'paint' && source) {
-    const layer = resolveLabelmapForSegment(source, target.segmentIndex);
-    if (layer && !layer.volumeId && hasAmbiguousLabelmapFrame(layer, viewport))
-      return refused('representation');
   }
   return presentation(context, entry, representation);
 }

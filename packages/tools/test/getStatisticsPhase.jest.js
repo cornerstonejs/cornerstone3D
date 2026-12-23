@@ -16,7 +16,10 @@ const PHASES = [1, 2, 3, 4];
  * A 4D PET whose value is 100 times its phase, and a mask that covers phases 1
  * (16 voxels a slice) and 3 (64 voxels a slice).
  */
-async function setup(positions, { volume: withVolume = true } = {}) {
+async function setup(
+  positions,
+  { volume: withVolume = true, missing = [] } = {}
+) {
   const count = positions.length;
   const ids = await createSeries(
     'pet',
@@ -61,7 +64,7 @@ async function setup(positions, { volume: withVolume = true } = {}) {
   }
   createMask(
     'seg',
-    [...groups[0], ...groups[2]],
+    [...groups[0], ...groups[2].filter((_, z) => !missing.includes(z))],
     (i, j, id) => {
       const end = groups[0].includes(id) ? 8 : 12;
       return i >= 4 && i < end && j >= 4 && j < end ? 1 : 0;
@@ -163,6 +166,23 @@ describe.each([
     expect(found).toEqual([1, 0, 1, 0, 0, 1]);
   });
 });
+
+it.each([
+  ['the first slice', 0],
+  ['a slice in between', 1],
+])(
+  'measures a phase whose mask misses %s where its masks are',
+  async (_name, missing) => {
+    const { volume, groups } = await setup([0, 2, 4], { missing: [missing] });
+    for (const phase of ORDER) {
+      volume.dimensionGroupNumber = phase;
+      const expected = phase === 3 ? 'mean 300 over 128' : EXPECTED[phase];
+      expect(summary(await measure('seg'))).toBe(expected);
+      const viewport = pane(groups, volume, phase);
+      expect(summary(await measure('seg', { viewport }))).toBe(expected);
+    }
+  }
+);
 
 it('lists no segments on a phase without masks', async () => {
   const { volume, groups } = await setup([0, 2, 4]);

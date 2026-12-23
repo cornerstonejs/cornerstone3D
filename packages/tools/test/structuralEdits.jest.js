@@ -701,11 +701,13 @@ describe('previews around whole segments (M1 to M3)', () => {
     'a proposal follows its segment when a %s changes the layer',
     async (kind) => {
       const scene = await open({ slices: 2 });
-      scene.setMode('none');
       scene.select(1);
       scene.stroke('paint', line);
       scene.select(2);
+      // With 'none' the proposal would have its own layer from the start.
+      scene.setMode('all');
       scene.stroke('previewPaint', away);
+      scene.setMode('none');
       const { shown } = scene.state();
       const stale = preview(scene);
       if (kind === 'move') helpers.moveSegmentToPrivateLabelmap(scene.key, 2);

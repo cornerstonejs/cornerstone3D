@@ -504,24 +504,24 @@ describe('segments on other layers (#94)', () => {
     scene.stroke('paint', [[8, 11]]);
     scene.stroke('paint', [[3, 3]]);
     history.clear();
-    const before = scene.state({ picture: false });
+    const before = scene.state();
     const layers = scene.layerCount();
     scene.select(1);
     scene.stroke('paint', [
       [6, 11],
       [10, 11],
     ]);
-    const after = scene.state({ picture: false });
+    const after = scene.state();
     const { 1: painted, 3: locked } = scene.voxels();
     expect(scene.layerCount()).toBe(layers + 1);
     expect(after.stored[2]).toEqual(before.stored[2]);
     expect(painted.some((i) => locked.includes(i))).toBe(false);
     for (let round = 0; round < 2; round++) {
       expect(history.undo()).toBe(true);
-      expect(scene.state({ picture: false })).toEqual(before);
+      expect(scene.state()).toEqual(before);
       expect(scene.layerCount()).toBe(layers);
       expect(history.redo()).toBe(true);
-      expect(scene.state({ picture: false })).toEqual(after);
+      expect(scene.state()).toEqual(after);
     }
   });
 });

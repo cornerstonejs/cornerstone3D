@@ -826,23 +826,35 @@ describe('undo order of a preview', () => {
       cacheReference();
       try {
         const prediction = prepareMask(viewport, source);
+        // With none the other segments keep their voxels, and 2 gets its own
+        // layer as soon as it shows.
+        const alone = overwriteMode === 'none';
+        const own = () => {
+          const mask = masks.getSegmentation('mask');
+          const { labelmapId } = getSegmentBinding(mask, 2);
+          const { labelmaps } = mask.representationData.Labelmap;
+          return cache.getImage(labelmaps[labelmapId].imageIds[0]);
+        };
+        const drawn = () => [...renderImage(own()).getPixelData()];
+        const shows = () => {
+          expect(view()).toEqual(alone ? [1, 0, 0, 255] : [2, 2, 2, 2]);
+          expect(drawn()).toEqual(alone ? [1, 1, 1, 1] : [2, 2, 2, 2]);
+        };
         expect(prediction.publish(new Set([0, 1, 2, 3]))).toBe(true);
-        expect(view()).toEqual([2, 2, 2, 2]);
-        expect([...original]).toEqual([1, 0, 2, 255]);
+        shows();
+        const stored = [...original];
+        expect(stored).toEqual(alone ? [1, 0, 0, 255] : [1, 0, 2, 255]);
         expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
-        const binding = getSegmentBinding(masks.getSegmentation('mask'), 2);
-        if (overwriteMode === 'none') {
-          // The other segments keep their voxels, and 2 has its own layer.
-          expect([...original]).toEqual([1, 0, 0, 255]);
-          const [id] =
-            masks.getSegmentation('mask').representationData.Labelmap.labelmaps[
-              binding.labelmapId
-            ].imageIds;
-          expect([...cache.getImage(id).getPixelData()]).toEqual([1, 1, 1, 1]);
-        } else expect([...original]).toEqual([2, 2, 2, 2]);
+        shows();
+        expect([...own().getPixelData()]).toEqual(drawn());
+        expect(history.undo()).toBe(true);
+        expect([...original]).toEqual(stored);
+        shows();
         expect(history.undo()).toBe(true);
         expect([...original]).toEqual([1, 0, 2, 255]);
-        expect(view()).toEqual([2, 2, 2, 2]);
+        expect(view()).toEqual([1, 0, 2, 255]);
+        expect(history.redo()).toBe(true);
+        shows();
       } finally {
         setConfig(prior);
       }
@@ -1168,7 +1180,7 @@ describe('overlapping paint', () => {
       expect(labelRuns(vm, 255)).toEqual([1, 2, 3, 4]);
     }
   );
-  function overlap(test) {
+  function overlap(test, preview = false) {
     const { getConfig, setConfig } = require('../src/config');
     const {
       getLabelmapForSegment,
@@ -1179,9 +1191,11 @@ describe('overlapping paint', () => {
     const id = () =>
       getLabelmapForSegment(masks.getSegmentation('mask'), 2).imageIds[0];
     try {
-      draft.view.setAtIndex(0, 2);
-      expect(id()).toBe(imageId);
-      expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
+      if (preview) {
+        draft.view.setAtIndex(0, 2);
+        expect(id()).toBe(imageId);
+        expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
+      } else expect(strokeOn(target, [[0, 2]]).accept()).toBe(true);
       expect(id()).not.toBe(imageId);
       const {
         getLabelmapImageIdsForImageId,
@@ -1198,7 +1212,7 @@ describe('overlapping paint', () => {
       setConfig(prior);
     }
   }
-  it('moves a segment to a private layer for a reversible preview', () => {
+  it('moves a segment to a private layer for a reversible stroke', () => {
     overlap((id) => {
       expect(history.undo()).toBe(true);
       expect(id()).toBe(imageId);
@@ -1206,6 +1220,29 @@ describe('overlapping paint', () => {
       expect(history.redo()).toBe(true);
       expect([...cache.getImage(id()).getPixelData()]).toEqual([1, 0, 1, 0]);
     });
+  });
+  it('shows both segments of a reopened preview, each on its own layer', () => {
+    overlap((id) => {
+      const view = () => [...renderImage(image).getPixelData()];
+      const own = () => [...renderImage(cache.getImage(id())).getPixelData()];
+      const { labelmaps } =
+        masks.getSegmentation('mask').representationData.Labelmap;
+      expect(Object.keys(labelmaps)).toHaveLength(2);
+      expect(history.undo()).toBe(true);
+      expect(!!segmentation.getPreview(viewport)).toBe(true);
+      expect([...cache.getImage(id()).getPixelData()]).toEqual([0, 0, 1, 0]);
+      expect(own()).toEqual([1, 0, 1, 0]);
+      expect(view()).toEqual([1, 0, 0, 255]);
+      // The stroke and the layer that it needed leave together.
+      expect(history.undo()).toBe(true);
+      expect(id()).toBe(imageId);
+      expect(view()).toEqual([1, 0, 2, 255]);
+      expect(history.canUndo).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(own()).toEqual([1, 0, 1, 0]);
+      expect(history.redo()).toBe(true);
+      expect([...cache.getImage(id()).getPixelData()]).toEqual([1, 0, 1, 0]);
+    }, true);
   });
 
   // The stroke painted voxel 0, and the segment had voxel 2 before.
@@ -1227,7 +1264,6 @@ describe('overlapping paint', () => {
       expect(history.undo()).toBe(true);
       expect(id()).toBe(imageId);
       expect([...original]).toEqual(primary);
-      expect(!!segmentation.getPreview(viewport)).toBe(true);
       expect(history.redo()).toBe(true);
       expect([...cache.getImage(id()).getPixelData()]).toEqual(before);
     });

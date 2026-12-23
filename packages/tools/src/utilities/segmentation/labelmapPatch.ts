@@ -24,7 +24,7 @@ import {
 import { pendingSegment, type Entry } from '../../stateManagement/records';
 import type { SegmentLabelmapBindingState } from '../../types/LabelmapTypes';
 import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
-import { LabelmapFrame, layerVolume } from './labelmapFrame';
+import { drawnSlice, LabelmapFrame, layerVolume } from './labelmapFrame';
 import { type SliceStore } from '../../stateManagement/segmentation/labelmapModel/layerSlices';
 import { EditRules } from './editRules';
 import type { MaskDelta } from './maskDelta';
@@ -152,8 +152,10 @@ export function patchFromMask(
     !changes.matches(frame.pixels)
   )
     return;
-  const slices = [...changes.slices];
-  const stores = slices.flatMap((slice) => frame.at(slice));
+  const stores = [...changes.slices].flatMap((slice) => frame.at(slice));
+  const slices = stores
+    .map((store) => drawnSlice(store, frame))
+    .filter((slice) => slice !== undefined);
   const mask = () => target.parent.data() as Segmentation;
   const [row] = newRows([target], options);
   let { pixels } = frame;
@@ -210,7 +212,7 @@ export function patchFromMask(
         tell(
           target.parent,
           [target],
-          sameOrder ? slices : undefined,
+          sameOrder && slices.length ? slices : undefined,
           [options.dimensionGroupNumber],
           created
         );
@@ -220,7 +222,7 @@ export function patchFromMask(
 
 export function createPatch(
   owner: Entry,
-  { writes, splits, affected, slices }: LabelmapPlan,
+  { writes, splits, covers, affected, slices }: LabelmapPlan,
   targets: readonly Entry[],
   options: PatchOptions = {}
 ): LabelmapPatch {
@@ -251,6 +253,7 @@ export function createPatch(
     const before = getSegmentBinding(mask(), segmentIndex)?.labelmapId;
     moveSegmentToPrivateLabelmap(mask(), segmentIndex, {
       evenAlone: true,
+      covers,
       moveStepCallback: (step) => moves.push(step),
     });
     const { labelmapId } = getSegmentBinding(mask(), segmentIndex);
@@ -263,7 +266,10 @@ export function createPatch(
       );
       if (!stores.every(Boolean))
         throw new Error('Missing labelmap for the overlapping segment');
-      origins.push({ labelmapId: before, stores: write.stores });
+      origins.push({
+        labelmapId: before,
+        stores: write.slices.flatMap((slice) => write.frame.at(slice, before)),
+      });
       write.labelmapId = labelmapId;
       write.stores = stores;
       write.runs.bind(stores[0].pixels);
@@ -415,6 +421,7 @@ export function planClear(entry: Entry): LabelmapPlan | undefined {
   return {
     writes: changed,
     splits: new Set(),
+    covers: [],
     affected: new Set([entry]),
     empty: !changed.length,
     records: [],

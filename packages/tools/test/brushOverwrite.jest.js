@@ -218,7 +218,7 @@ describe('a brush preview', () => {
     expect(scene.voxels()).toEqual(shown);
   });
 
-  it('with none, erasing a pending stroke uncovers the segment below it', async () => {
+  it('with none, a pending stroke never covers the segment below it', async () => {
     scene = await openBrushScene();
     scene.setMode('none');
     scene.select(2);
@@ -226,10 +226,12 @@ describe('a brush preview', () => {
     const { 2: below } = scene.voxels();
     scene.select(1);
     scene.stroke('previewPaint', wide);
+    const { 1: whole, 2: under } = scene.shown();
+    expect(under).toEqual(below);
     scene.stroke('previewErase', line);
     const { 1: rest, 2: uncovered } = scene.shown();
-    expect(uncovered).toEqual(below.filter((i) => !rest.includes(i)));
-    expect(uncovered.length).toBeGreaterThan(0);
+    expect(uncovered).toEqual(below);
+    expect(rest.length).toBeLessThan(whole.length);
     expect(accept()).toBe(true);
     expect(scene.voxels()).toEqual({ 1: rest, 2: below });
   });

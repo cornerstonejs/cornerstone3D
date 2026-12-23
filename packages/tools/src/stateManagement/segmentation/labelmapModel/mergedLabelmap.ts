@@ -13,6 +13,7 @@ import {
  * image itself in the volume, as in any other layer.
  */
 
+const { VoxelManager } = utilities;
 type Pixels = Types.IVoxelManager<number>;
 type Merge = {
   /** The lists of the layer that `frames` was made of. */
@@ -33,6 +34,60 @@ export function mergedSources(imageId: string): readonly string[] | undefined {
   return image ? sourcesOf.get(image) : undefined;
 }
 
+const mergedVolumes = new WeakSet<Types.IImageVolume>();
+
+/** Whether a volume draws what its images draw, so nothing has to be drawn over
+ * the volume itself. */
+export const drawsItsImages = (volume: Types.IImageVolume) =>
+  mergedVolumes.has(volume);
+
+/** Let every pane of a volume with merged images show the marks that a proposal
+ * draws over the mask images behind them. `parts` has one item for each phase. */
+export function drawThroughImages(
+  volume: Types.IImageVolume,
+  parts: readonly { voxelManager: unknown; imageIds: readonly string[] }[]
+) {
+  mergedVolumes.add(volume);
+  for (const { voxelManager, imageIds } of parts) {
+    const pixels = voxelManager as Pixels;
+    const [width, height] = pixels.dimensions;
+    const size = width * height;
+    const drawn = (slice: number) => {
+      const image = imageIds[slice] && cache.getImage(imageIds[slice]);
+      return image && (VoxelManager.forRender(image.voxelManager) as Pixels);
+    };
+    const view = new VoxelManager<number>(pixels.dimensions, {
+      _get(index) {
+        const slice = Math.floor(index / size);
+        return drawn(slice)?.getAtIndex(index - slice * size) ?? 0;
+      },
+      _getConstructor: () => pixels.getConstructor(),
+      _getScalarData() {
+        const values = new (pixels.getConstructor())(
+          pixels.getScalarDataLength()
+        );
+        for (let slice = 0; slice * size < values.length; slice++) {
+          const data = drawn(slice)?.getScalarData();
+          if (data) values.set(data, slice * size);
+        }
+        return values;
+      },
+    });
+    view._getSliceView = (slice) =>
+      drawn(slice)?.getScalarData() as Types.PixelDataTypedArray;
+    VoxelManager.setRenderOverlay(pixels, view);
+  }
+}
+
+/** The slice of a volume that shows a mask image, alone or merged with others.
+ * -1 when the volume does not show it. */
+export function sliceOfImage(imageIds: readonly string[], imageId: string) {
+  const slice = imageIds.indexOf(imageId);
+  return slice >= 0
+    ? slice
+    : imageIds.findIndex((id) => mergedSources(id)?.includes(imageId));
+}
+
 /** The merged images of a layer. The cache can hold them only for a volume. */
 export function mergedImageIds(layer: LabelmapLayer | undefined): string[] {
   return [...((layer && merges.get(layer)?.merged.keys()) ?? [])];
@@ -49,10 +104,13 @@ const widest = (images: Types.IImage[]) =>
     b.voxelManager.bytePerVoxel > a.voxelManager.bytePerVoxel ? b : a
   );
 
-/** The later image wins a voxel, as when the images are drawn in order. */
+/** The later image wins a voxel, as when the images are drawn in order.
+ *
+ * @param pixelsOf - The stored voxels of an image, or the ones to draw. */
 function mergedPixels(
   sourceIds: readonly string[],
-  [width, height]: Types.Point3
+  [width, height]: Types.Point3,
+  pixelsOf = (image: Types.IImage) => image.voxelManager as Pixels
 ): Pixels {
   const size = width * height;
   let generation: number;
@@ -66,9 +124,9 @@ function mergedPixels(
     return images;
   };
   const read = (image: Types.IImage, index: number) =>
-    image.voxelManager.getAtIndex(index) as number;
+    pixelsOf(image).getAtIndex(index);
 
-  return new utilities.VoxelManager<number>([width, height, 1], {
+  return new VoxelManager<number>([width, height, 1], {
     _get(index) {
       const from = sources();
       for (let n = from.length - 1; n >= 0; n--) {
@@ -100,8 +158,8 @@ function mergedPixels(
     _getScalarData() {
       const Scalar = widest(sources()).voxelManager.getConstructor();
       const result = new Scalar(size);
-      for (const [n, { voxelManager }] of sources().entries()) {
-        const values = voxelManager.getScalarData();
+      for (const [n, image] of sources().entries()) {
+        const values = pixelsOf(image).getScalarData();
         if (!n && values.length === size) {
           result.set(values);
           continue;
@@ -133,7 +191,17 @@ function cacheMergedImage(
       type,
       metadata: metaData.get(type, model.imageId),
     });
-  const voxelManager = mergedPixels(sourceIds, model.voxelManager.dimensions);
+  const { dimensions } = model.voxelManager;
+  const voxelManager = mergedPixels(sourceIds, dimensions);
+  // A proposal draws its marks over the mask images.
+  VoxelManager.setRenderOverlay(
+    voxelManager,
+    mergedPixels(
+      sourceIds,
+      dimensions,
+      (image) => VoxelManager.forRender(image.voxelManager) as Pixels
+    )
+  );
   const image: Types.IImage = {
     ...model,
     imageId,

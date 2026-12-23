@@ -6,6 +6,8 @@ import type {
 import {
   availableLabel,
   ensureLabelmapState,
+  isReservedLayer,
+  reservedPlace,
   resolveLabelmapForSegment,
 } from './normalizeLabelmapSegmentationData';
 import { getLabelmap, removeLabelmap } from './labelmapLayerStore';
@@ -116,8 +118,9 @@ function bindingForEdit(
 ): SegmentLabelmapBindingState | undefined {
   const map = ensureLabelmapState(segmentation);
   if (!map) return;
-  const binding = map.segmentBindings[segmentIndex];
-  if (binding) return binding;
+  const binding =
+    map.segmentBindings[segmentIndex] ?? reservedPlace(map, segmentIndex);
+  if (binding) return { ...binding };
   const labelmapId = map.primaryLabelmapId;
   const labelValue = promisedLabel(map.labelmaps[labelmapId], segmentIndex);
   return { labelmapId, labelValue };
@@ -161,6 +164,7 @@ function removeSegmentBinding(
 
   if (
     binding.labelmapId !== labelmapState.primaryLabelmapId &&
+    !isReservedLayer(labelmapState, binding.labelmapId) &&
     getSegmentsOnLabelmap(segmentation, binding.labelmapId).length === 0
   ) {
     removeLabelmap(segmentation, binding.labelmapId);

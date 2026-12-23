@@ -337,10 +337,8 @@ export async function openBrushScene({
 
   /** Everything that undo and redo have to bring back: the stored voxels of
    * every segment on every image, the rows and the proposal, both its marks
-   * and its picture. The layer that stores a segment is not part of it. One
-   * layer shows one label for each voxel, so with overlap the picture can
-   * depend on the layers. Leave `picture` out to compare across a move. */
-  function state({ picture = true } = {}) {
+   * and its picture. The layer that stores a segment is not part of it. */
+  function state() {
     const mask = segmentation.state.getSegmentation(key);
     const { labelmaps, segmentBindings } = mask.representationData.Labelmap;
     const read = (view) => {
@@ -366,7 +364,7 @@ export async function openBrushScene({
     };
     return {
       stored: read((pixels) => pixels),
-      ...(picture ? { shown: read(draftPixels) } : {}),
+      shown: read(draftPixels),
       pending: visibleIn(viewport)
         .sort((a, b) => (a.above(b) ? 1 : -1))
         .map((draft) => {

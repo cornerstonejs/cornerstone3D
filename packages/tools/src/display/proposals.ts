@@ -119,10 +119,10 @@ export function coverProposal(
 ): EditPart | undefined {
   const covered: { draft: WeakRef<LabelmapDraft>; indices: number[] }[] = [];
   for (const draft of proposalOf(owner, frame.group)?.strokes ?? []) {
-    const shift = frame.shiftOf(draft.place);
-    if (shift === undefined) continue;
+    const link = frame.linkTo(draft.place);
+    if (!link) continue;
     const indices = [
-      ...new Set(edits.flatMap((edit) => draft.claimsOf(edit, shift))),
+      ...new Set(edits.flatMap((edit) => draft.claimsOf(edit, link))),
     ];
     if (indices.length) covered.push({ draft: new WeakRef(draft), indices });
   }

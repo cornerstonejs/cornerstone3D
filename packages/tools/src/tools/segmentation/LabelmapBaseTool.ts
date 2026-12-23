@@ -14,6 +14,7 @@ import {
   volumeEdit,
   type EditMarks,
 } from '../../utilities/segmentation/labelmapWrite';
+import { prepareTarget } from './prepareTarget';
 import { matchesStroke, strokeTarget } from './labelmapContourStroke';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
@@ -162,6 +163,7 @@ export default class LabelmapBaseTool extends BaseTool {
       rejectChange(decision.reason, target, viewport);
       return;
     }
+    prepareTarget(viewport, target);
     return target;
   }
 
@@ -348,7 +350,11 @@ export default class LabelmapBaseTool extends BaseTool {
   ) {
     return prepareMask(
       viewport,
-      () => this.addPreview(viewport.element),
+      () => {
+        const active = this.getActiveSegmentationData(viewport);
+        if (active) prepareTarget(viewport, active);
+        return this.addPreview(viewport.element);
+      },
       prompts,
       retry
     );
@@ -451,6 +457,7 @@ export default class LabelmapBaseTool extends BaseTool {
     const removeContours = options?.removeContours ?? true;
     const target = strokeTarget(viewport);
     if (!target) return false;
+    prepareTarget(viewport, target);
     const { segmentationId, segmentIndex } = target;
     const candidates = filterAnnotationsForDisplay(
       viewport,

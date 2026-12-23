@@ -112,8 +112,6 @@ describe('a layer with several mask images for a slice', () => {
     openMerged();
     const edit = () =>
       modifySegment(segment(1), 'add', { grid: grid(SLICES), runs: [20, 22] });
-    expect(await edit()).toBe(false);
-    expect(lastRefusal()).toBe('representation');
     const id = helpers.moveSegmentToPrivateLabelmap(segmentationId, 1);
     const layer = layers().find(({ labelmapId }) => labelmapId === id);
     expect(layer.referencedImageIds).toEqual(sources());

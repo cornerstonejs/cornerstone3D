@@ -1,7 +1,7 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 
-/** The voxel grid that an edit refers to. An image volume is one. */
-export type SegmentGrid = {
+/** A regular voxel grid. An image volume is one. */
+export type VoxelGrid = {
   dimensions: Types.Point3;
   origin: Types.Point3;
   spacing: Types.Point3;
@@ -10,7 +10,16 @@ export type SegmentGrid = {
   FrameOfReferenceUID?: string;
 };
 
-/** A binary image of the whole grid: 1 inside and 0 outside. */
+/** Images of the series in the order of the slices of an input. They name the
+ * voxels without a volume: one image, some images of a stack, or images that
+ * are no regular grid. In a 4D series they also name the time point. An edit
+ * leaves the other images alone, and `set` replaces the shape on these. */
+export type ImageGrid = { imageIds: readonly string[] };
+
+/** The voxels that an edit refers to. */
+export type SegmentGrid = VoxelGrid | ImageGrid;
+
+/** A binary image of the grid: 1 inside and 0 outside. */
 export type SegmentImage = {
   grid: SegmentGrid;
   data: ArrayLike<number>;
@@ -45,23 +54,20 @@ export type Marks = {
 
 export type SegmentOperation = 'add' | 'remove' | 'set';
 
-export function checkGrid(grid: SegmentGrid, expected: SegmentGrid) {
+export function matchesGrid(grid: VoxelGrid, expected: VoxelGrid): boolean {
   const { isEqual } = utilities;
   const uid = grid?.FrameOfReferenceUID;
-  if (
-    !grid ||
-    !(['dimensions', 'origin', 'spacing', 'direction'] as const).every(
+  return (
+    !!grid &&
+    (['dimensions', 'origin', 'spacing', 'direction'] as const).every(
       (key) =>
         grid[key]?.length === expected[key].length &&
         isEqual(Array.from(grid[key]), Array.from(expected[key]))
-    ) ||
-    (uid &&
-      expected.FrameOfReferenceUID &&
-      uid !== expected.FrameOfReferenceUID)
-  )
-    throw new RangeError(
-      'The region must use the voxel grid of the segmentation'
-    );
+    ) &&
+    (!uid ||
+      !expected.FrameOfReferenceUID ||
+      uid === expected.FrameOfReferenceUID)
+  );
 }
 
 /** Four voxels at a time, when the bytes allow it. */

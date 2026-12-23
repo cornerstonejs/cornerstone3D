@@ -10,9 +10,10 @@ import { moveSegmentToPrivateLabelmap as moveSegmentToPrivateLayer } from '../la
  * An app can request this before painting. An edit also separates layers when
  * the overwrite policy would otherwise discard existing pixels.
  *
- * Nothing on screen changes, so the move takes no press of Undo. It belongs to
- * the latest step in history: Undo of that step also takes the move back.
- * Older steps then find the voxels where they left them.
+ * Nothing on screen changes, so the move takes no press of Undo, and Redo keeps
+ * its steps. The move belongs to the latest step in history: Undo of that step
+ * also takes the move back, and so does Redo of a later one. Every step then
+ * finds the voxels where it left them.
  *
  * @param segmentationId - The unique identifier of the segmentation.
  * @param segmentIndex - The index of the segment to move.
@@ -36,10 +37,13 @@ export function moveSegmentToPrivateLabelmap(
   const layer = moveSegmentToPrivateLayer(segmentation, segmentIndex, {
     moveStepCallback: (step) => {
       moved = true;
-      recordStorage(entry, {
-        check: (undo) => step.canRestore?.(undo) ?? true,
-        replay: (undo) => (undo ? step.undo() : step.redo()),
-        announce: () => triggerSegmentationDataModified(segmentationId),
+      recordStorage({
+        entry,
+        part: {
+          check: (undo) => step.canRestore?.(undo) ?? true,
+          replay: (undo) => (undo ? step.undo() : step.redo()),
+          announce: () => triggerSegmentationDataModified(segmentationId),
+        },
       });
     },
   });

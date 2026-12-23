@@ -51,7 +51,7 @@ function seriesGroups(layer: LabelmapLayer, groups: string[][]) {
   }
   // Also keep trailing holes. A group larger than the volume's count
   // would otherwise mean "follow the shared group" to the viewport.
-  if (source.length > groups.length * groups[0].length) {
+  if (source.length > groups.flat().length) {
     for (const id of source) {
       const n = utilities.getImageDimensionGroup(source, id);
       if (n > indexed.length) indexed.length = n;
@@ -129,6 +129,23 @@ function missingHeader(references: string[]): (() => boolean) | undefined {
   return told() ? () => true : () => told() || pair.every(hasHeader);
 }
 
+/** The headers of images split into phases only when every phase has the same
+ * slices. A mask can cover other slices in each phase, and the series still
+ * tells the phase of each image. */
+function groupsBySeries(layer: LabelmapLayer, references: string[]) {
+  const places = references.map(positionOf).map(String);
+  // One image for each position belongs to every phase.
+  if (new Set(places).size === places.length) return;
+  const source = seriesFor(layer, references[0]);
+  const groups: string[][] = [];
+  for (const id of references) {
+    const group = source && utilities.getImageDimensionGroup(source, id);
+    if (!group) return;
+    (groups[group - 1] ??= []).push(id);
+  }
+  return groups;
+}
+
 function findSplit(layer: LabelmapLayer): Omit<Answer, 'imageIds'> {
   const imageIdByReferencedImageId = new Map<string, string>();
 
@@ -143,20 +160,24 @@ function findSplit(layer: LabelmapLayer): Omit<Answer, 'imageIds'> {
     return { mayChange: () => true };
 
   const references = [...imageIdByReferencedImageId.keys()];
-  const { imageIdGroups: groups } = phasesOf(references);
+  const { imageIdGroups } = phasesOf(references);
+  const groups =
+    imageIdGroups.length > 1
+      ? imageIdGroups
+      : groupsBySeries(layer, references);
 
-  if (groups.length < 2) {
+  if (!groups) {
     return { mayChange: missingHeader(references) };
   }
 
-  const groupSize = groups[0].length;
-  if (
-    groups.some(
-      (group) =>
-        group.length !== groupSize ||
-        group.some((id) => !imageIdByReferencedImageId.has(id))
-    )
-  ) {
+  // The split of a multiframe object names every frame of it. A phase without
+  // a mask image keeps its number.
+  const covered: string[][] = [];
+  groups.forEach((group, i) => {
+    const own = group.filter((id) => imageIdByReferencedImageId.has(id));
+    if (own.length) covered[i] = own;
+  });
+  if (covered.flat().length !== references.length) {
     utilities.logger.toolsLog
       .getLogger('dynamicLabelmapVolume')
       .warn(
@@ -165,11 +186,11 @@ function findSplit(layer: LabelmapLayer): Omit<Answer, 'imageIds'> {
     return {};
   }
 
-  const numbered = seriesGroups(layer, groups);
+  const numbered = seriesGroups(layer, covered.filter(Boolean));
   return {
     split: {
       imageIdByReferencedImageId,
-      unsortedReferencedGroups: numbered ?? groups,
+      unsortedReferencedGroups: numbered ?? covered,
     },
     // A mask of phases 10 and 20 is numbered 1 and 2 until its series is known.
     mayChange: numbered ? undefined : () => !!seriesGroups(layer, groups),

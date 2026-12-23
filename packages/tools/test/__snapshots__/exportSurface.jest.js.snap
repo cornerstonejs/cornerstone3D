@@ -734,6 +734,7 @@ exports[`keeps the published package indexes and display entry points deliberate
     "IToolClassReference",
     "IToolGroup",
     "ITouchPoints",
+    "ImageGrid",
     "ImageInterpolationData",
     "InactiveLabelmapStyle",
     "InteractionTypes",
@@ -812,6 +813,7 @@ exports[`keeps the published package indexes and display entry points deliberate
     "ViewportScope",
     "ViewportSelector",
     "VolumeStats",
+    "VoxelGrid",
     "WhereConditions",
   ],
   "annotation": [

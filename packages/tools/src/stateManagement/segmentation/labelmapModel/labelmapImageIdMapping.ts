@@ -1,10 +1,4 @@
-import {
-  cache,
-  metaData,
-  utilities,
-  type Types,
-  type PlanarViewport,
-} from '@cornerstonejs/core';
+import { cache, metaData, utilities, type Types } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 
 const sourcesByVolume = new WeakMap<
@@ -144,25 +138,6 @@ function getLabelmapImageIdsForReferencedImageId(
   });
 
   return imageIds;
-}
-
-/** A merged display of multiple masks in one layer has no unique write
- * target. A separate layer per segment remains independently editable. */
-export function hasAmbiguousLabelmapFrame(
-  layer: LabelmapLayer,
-  viewport: Types.IViewport
-) {
-  if (!(layer.imageIds?.length > 1)) return false;
-  const refs = layer.referencedImageIds;
-  if (
-    refs?.length &&
-    layer.imageIds.length > refs.length &&
-    layer.imageIds.length % refs.length === 0
-  )
-    return true;
-  if (!hasMultipleLabelmapImagesPerReferencedImageId(layer)) return false;
-  const id = (viewport as PlanarViewport).getCurrentImageId?.();
-  return !id || getLabelmapImageIdsForReferencedImageId(layer, id).length !== 1;
 }
 
 function hasMultipleLabelmapImagesPerReferencedImageId(

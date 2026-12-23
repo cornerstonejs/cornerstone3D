@@ -298,15 +298,18 @@ describe('a preview while its segment moves to another layer', () => {
   /** Segment 1 is stored under `line`. The proposal for 2 lies apart. */
   async function proposal(kind) {
     const scene = await open({ slices: 2 });
-    scene.setMode('none');
     scene.select(1);
     scene.stroke('paint', line);
     scene.select(2);
+    // With 'none' the proposal would have its own layer from the start.
+    scene.setMode('all');
     if (kind === 'stroke') scene.stroke('previewPaint', away);
     else
       expect(
         await predict(scene, [at(11, 11), at(11, 11, 1)], { index: 2 })
       ).toBe(true);
+    expect(scene.layerCount()).toBe(1);
+    scene.setMode('none');
     return scene;
   }
 

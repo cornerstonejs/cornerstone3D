@@ -1,6 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import type { Marks } from '../utilities/segmentation/editRegions';
 import {
+  FrameLink,
   GridMismatch,
   LabelmapFrame,
 } from '../utilities/segmentation/labelmapFrame';
@@ -27,24 +28,27 @@ import {
   rejectChange,
 } from '../stateManagement/records';
 
-/** `shift` leads from an index of the draft to an index of the frame. */
-type Placed = { draft: LabelmapDraft; frame: LabelmapFrame; shift: number };
+/** A draft with the frame that plans its marks. */
+type Placed = { draft: LabelmapDraft; frame: LabelmapFrame; link: FrameLink };
 
 function place(drafts: readonly LabelmapDraft[]): Placed[] {
   const placed = new Map<LabelmapDraft, Placed>();
   const frames: LabelmapFrame[] = [];
-  // A volume holds the frames of single images, never the other way round.
-  const wide = [...drafts].sort(
-    (a, b) => Number(!!a.place.imageId) - Number(!!b.place.imageId)
-  );
+  // A volume holds the frames of single images, and the slices of a smaller
+  // one, never the other way round.
+  const depthOf = ({ place: { imageId }, pixels }: LabelmapDraft) =>
+    imageId ? 0 : pixels.dimensions[2];
+  const wide = [...drafts].sort((a, b) => depthOf(b) - depthOf(a));
   for (const draft of wide) {
-    let shift: number;
+    let link: FrameLink;
     let frame = frames.find((item) => {
-      shift = item.shiftOf(draft.place);
-      return shift !== undefined;
+      link = item.linkTo(draft.place);
+      return (
+        link &&
+        [...draft.slices].every((slice) => link.inFrame(slice) !== undefined)
+      );
     });
     if (!frame) {
-      shift = 0;
       const { viewport } = draft.options;
       const { imageId, volume } = draft.place;
       frame = new LabelmapFrame(
@@ -55,19 +59,19 @@ function place(drafts: readonly LabelmapDraft[]): Placed[] {
         draft.group
       );
       frames.push(frame);
+      link = new FrameLink(frame.size);
     }
-    placed.set(draft, { draft, frame, shift });
+    placed.set(draft, { draft, frame, link });
   }
   return drafts.map((draft) => placed.get(draft));
 }
 
 /** The marks of a stroke in the frame, one slice at a time. */
-function marksOf({ draft, frame: { size }, shift }: Placed): Marks {
-  const first = shift / size;
+function marksOf({ draft, frame: { size }, link }: Placed): Marks {
   return {
-    slices: new Set([...draft.slices].map((slice) => slice + first)),
+    slices: new Set(Array.from(draft.slices, (slice) => link.inFrame(slice))),
     visit(slice, { paint, erase }) {
-      const from = (slice - first) * size;
+      const from = link.outside(slice) * size;
       draft.forEachMark(
         (index, paints) => (paints ? paint : erase)(index - from),
         from,
@@ -87,7 +91,7 @@ function planDrafts(
 ) {
   const frames = new Map<LabelmapFrame, FrameEdits>();
   for (const item of placed) {
-    const { draft, frame, shift } = item;
+    const { draft, frame, link } = item;
     let edits = frames.get(frame);
     if (!edits) frames.set(frame, (edits = { frame, edits: [] }));
     const edit: LabelmapEdit = {
@@ -95,7 +99,7 @@ function planDrafts(
       policy: draft.policy,
       scope: draft.scope,
       marks: marksOf(item),
-      onBlocked: (index) => onBlocked(draft, index - shift),
+      onBlocked: (index) => onBlocked(draft, link.voxelOutside(index)),
     };
     onEdit?.(frame, edit);
     edits.edits.push(edit);
@@ -162,6 +166,8 @@ export function acceptDrafts(
     if ('reason' in decision)
       return rejectChange(decision.reason, target, viewport);
   }
+  // A stroke that is still open can need a layer of its own, like a closed one.
+  for (const draft of drafts) if (draft.needsLayer) draft.finishStroke();
   const [{ entry, options, group: dimensionGroupNumber }] = drafts;
   const refuse = (reason: 'locked' | 'representation') =>
     rejectChange(reason, options.target, initiator ?? options.viewport);
@@ -176,9 +182,15 @@ export function acceptDrafts(
     (list: Omitted): Conflict =>
     (write, index) => {
       if (write.split) return;
-      for (const { draft, shift, labelmapId } of placed)
-        if (labelmapId === write.labelmapId)
-          omit(list, draft, write.stores[0].single ? index : index - shift);
+      const { frame, stores, slices } = write;
+      // Every image has a write of its own, and it holds one slice.
+      const voxel = index + (stores[0].single ? slices[0] * frame.size : 0);
+      for (const item of placed) {
+        if (item.frame !== frame || item.labelmapId !== write.labelmapId)
+          continue;
+        const own = item.link.voxelOutside(voxel);
+        if (own !== undefined) omit(list, item.draft, own);
+      }
     };
   const stored = {
     dimensionGroupNumber,

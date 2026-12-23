@@ -246,12 +246,51 @@ export {
 };
 export type { LabelmapSegmentationWithState };
 
+/** A number without a segment has no binding. Work that waits there can still
+ * need a layer of its own, because it overlaps a segment on the shared one. */
+const reserved = new WeakMap<
+  LabelmapSegmentationData,
+  Map<number, SegmentLabelmapBindingState>
+>();
+
+/** Undefined gives the place up again. */
+export function reservePlace(
+  segmentation: Segmentation,
+  segmentIndex: number,
+  binding?: SegmentLabelmapBindingState
+) {
+  const data = ensureLabelmapState(segmentation);
+  let places = reserved.get(data);
+  if (!places) reserved.set(data, (places = new Map()));
+  if (binding) places.set(segmentIndex, binding);
+  else places.delete(segmentIndex);
+}
+
+export function reservedPlace(
+  data: LabelmapSegmentationData,
+  segmentIndex: number
+): SegmentLabelmapBindingState | undefined {
+  const place = reserved.get(data)?.get(segmentIndex);
+  return place && data.labelmaps?.[place.labelmapId] ? place : undefined;
+}
+
+/** Whether the layer has to stay for such a number, although it is empty. */
+export function isReservedLayer(
+  data: LabelmapSegmentationData,
+  labelmapId: string
+) {
+  return [...(reserved.get(data)?.values() ?? [])].some(
+    (place) => place.labelmapId === labelmapId
+  );
+}
+
 export function resolveLabelmapForSegment(
   segmentation: Segmentation,
   segmentIndex: number
 ): LabelmapLayer | undefined {
   const data = ensureLabelmapState(segmentation);
   if (!data) return;
-  const binding = data.segmentBindings?.[segmentIndex];
+  const binding =
+    data.segmentBindings?.[segmentIndex] ?? reservedPlace(data, segmentIndex);
   return data.labelmaps[binding?.labelmapId ?? data.primaryLabelmapId];
 }

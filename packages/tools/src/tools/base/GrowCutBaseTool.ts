@@ -12,6 +12,7 @@ import { check } from '../../display/evaluation';
 import { rejectChange } from '../../stateManagement/records';
 import { captureRevision } from '../../utilities/captureRevision';
 import { volumeEdit } from '../../utilities/segmentation/labelmapWrite';
+import { prepareTarget } from '../segmentation/prepareTarget';
 import { getReferenceVolumeForSegmentation } from '../../utilities/segmentation/getReferenceVolumeForSegmentation';
 import type { EventTypes, PublicToolProps, ToolProps } from '../../types';
 import { segmentIndex as segmentIndexController } from '../../stateManagement/segmentation';
@@ -121,6 +122,7 @@ class GrowCutBaseTool extends BaseTool {
     const result = check(viewport, 'paint', target);
     if ('reason' in result)
       return rejectChange(result.reason, target, viewport);
+    prepareTarget(viewport, target);
     const segmentation = this.getLabelmapSegmentationData(viewport);
     if (!segmentation) return rejectChange('noTarget', target, viewport);
     const { referencedVolumeId } = segmentation;

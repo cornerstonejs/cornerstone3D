@@ -13,7 +13,6 @@ import {
   history,
   imagePixels,
   openScene,
-  refused,
   segment,
   segmentationId,
   voxels,
@@ -130,12 +129,6 @@ async function play(actions, scene, groups) {
     model.get(2).add(118);
   }
   const pick = (n) => [...model.keys()][n % model.size];
-  /** A layer for some slices has another grid, and no place for the others. */
-  const isSparse = (index) => {
-    const { labelmaps, segmentBindings } = labelmap();
-    const { imageIds } = labelmaps[segmentBindings[index].labelmapId];
-    return imageIds.length < SLICES * groups;
-  };
   const phaseOf = ({ group }) => (groups > 1 ? Math.min(group, groups) : 1);
   const chosen = (action) => (groups > 1 ? phaseOf(action) : undefined);
   const heldByLock = (voxel, except) =>
@@ -161,7 +154,6 @@ async function play(actions, scene, groups) {
     copy(action) {
       const from = pick(action.segment);
       const to = action.other % 2 ? pick(action.other) : undefined;
-      if (to && isSparse(to)) return;
       const phase = action.other > 2 ? chosen(action) : undefined;
       const result = segmentation.copySegment({
         from: { segmentationId, segmentIndex: from },
@@ -184,10 +176,8 @@ async function play(actions, scene, groups) {
     },
     edit(action) {
       const index = pick(action.segment);
-      if (isSparse(index)) return;
       const [start, end] = action.run;
       const group = phaseOf(action);
-      refused.mockClear();
       const done = segmentation.modifySegment(
         segment(index),
         action.other % 3 ? 'add' : 'remove',
@@ -207,9 +197,7 @@ async function play(actions, scene, groups) {
               others.set(other, new Set([...own].filter((v) => v !== voxel)));
         }
       }
-      // A slice with several images has no place for an edit of the segment.
-      const blocked = !!scene.merge && refused.mock.calls.length > 0;
-      if (!locked.has(index) && !blocked) {
+      if (!locked.has(index)) {
         others.set(index, after);
         model = new Map([...model.keys()].map((i) => [i, others.get(i)]));
       }

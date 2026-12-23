@@ -11,6 +11,15 @@ import { cachedLabelmapVolume } from './labelmapLayerStore';
 
 type Pixels = Types.IVoxelManager<number>;
 
+/** An edit needs voxels that some segment under it does not have. */
+export class GridMismatch extends Error {
+  constructor(
+    message = 'The segments under this edit are stored on different voxel grids'
+  ) {
+    super(message);
+  }
+}
+
 /** Where one layer stores one slice of a frame. */
 export type SliceStore = {
   labelmapId: string;

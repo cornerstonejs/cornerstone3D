@@ -23,6 +23,7 @@ import {
   getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import type { StorageChange } from '../../stateManagement/editHistory';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import { labelmapFrameGroup } from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
 import {
@@ -30,6 +31,14 @@ import {
   getReferencedImageIdForImageIndex,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { captureRevision } from '../captureRevision';
+import {
+  EditGrids,
+  marksIn,
+  regionOf,
+  UnknownTimePoint,
+  type EditRegion,
+} from './editGrid';
+import type { SegmentGrid } from './editRegions';
 import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
 import { GridMismatch, LabelmapFrame } from './labelmapFrame';
 import { resolveOverwritePolicy, type OverwriteMode } from './overwritePolicy';
@@ -40,6 +49,7 @@ import {
   type LabelmapEdit,
   type LabelmapPlan,
 } from './planLabelmapWrite';
+import { separateLayers } from './separateLayers';
 import { storePlan, type AlongWithPlan } from './storePlan';
 
 export type LabelmapEditOptions = {
@@ -54,12 +64,18 @@ export type LabelmapEditOptions = {
   volume?: Types.IImageVolume;
   /** Edit one image, for a stack without a volume. */
   singleImage?: { id: string; volume?: Types.IImageVolume };
+  /** The voxels of each input of an application. An input without one is about
+   * the whole mask at this time point. Then no tool chose a grid. */
+  grids?: readonly (SegmentGrid | undefined)[];
 };
 
 /** Marks for one segment. The first target and the policy of the action are
  * the defaults. */
 export type EditMarks = Omit<LabelmapEdit, 'target' | 'policy'> &
-  Partial<Pick<LabelmapEdit, 'target' | 'policy'>>;
+  Partial<Pick<LabelmapEdit, 'target' | 'policy'>> & {
+    /** The voxels that the slices of the marks stand for. */
+    region?: EditRegion;
+  };
 
 export type OpenLabelmapEdit = NonNullable<ReturnType<typeof openLabelmapEdit>>;
 
@@ -120,60 +136,85 @@ export function openLabelmapEdit(
     return;
   }
   const policy = resolveOverwritePolicy(owner, viewport, options.overwriteMode);
-  const imageId = singleImage?.id;
-  const image = imageId ? cache.getImage(imageId) : undefined;
-  const volume = singleImage
-    ? singleImage.volume
-    : (options.volume ??
-      getOrCreateSegmentationVolume(segmentationId, segmentIndex));
-  const layer = resolveLabelmapForSegment(mask, segmentIndex);
-  const images = getIrregularLabelmapFrames(layer) ?? layer;
-  const imageIndex = images?.imageIds?.indexOf(imageId) ?? -1;
-  if (imageId ? !image || imageIndex < 0 : !volume) {
-    refuse('noTarget');
-    return;
+  const bindingOf = ({ target }: Entry) =>
+    bindingForEdit(owner.data() as Segmentation, target.segmentIndex);
+  const bindings = targets.map(bindingOf);
+
+  /** A tool works on the grid of the segment, or on one image that it chose. */
+  function ownRegion(): EditRegion | undefined {
+    const imageId = singleImage?.id;
+    const image = imageId ? cache.getImage(imageId) : undefined;
+    const volume = singleImage
+      ? singleImage.volume
+      : (options.volume ??
+        getOrCreateSegmentationVolume(segmentationId, segmentIndex));
+    const layer = resolveLabelmapForSegment(mask, segmentIndex);
+    const images = getIrregularLabelmapFrames(layer) ?? layer;
+    const imageIndex = images?.imageIds?.indexOf(imageId) ?? -1;
+    if (imageId ? !image || imageIndex < 0 : !volume) return;
+    const phase = getDynamicLabelmapDimensionGroup(
+      volume,
+      requestedGroup ?? viewport
+    );
+    if (isDynamicLabelmapVolume(volume) ? !phase : requestedGroup !== undefined)
+      throw new UnknownTimePoint();
+    const group =
+      phase?.dimensionGroupNumber ??
+      (imageId &&
+        labelmapFrameGroup(
+          images,
+          getReferencedImageIdForImageIndex(images, imageIndex)
+        )) ??
+      undefined;
+    const pixels = (image?.voxelManager ??
+      phase?.voxelManager ??
+      volume.voxelManager) as Types.IVoxelManager<number>;
+    const frame = new LabelmapFrame(
+      mask,
+      bindings[0].labelmapId,
+      pixels,
+      { volume, imageId, viewport },
+      group
+    );
+    return regionOf(frame);
   }
-  const groupNow = () =>
-    getDynamicLabelmapDimensionGroup(volume, requestedGroup ?? viewport);
-  const phase = groupNow();
-  if (isDynamicLabelmapVolume(volume) ? !phase : requestedGroup !== undefined) {
+
+  let regions: EditRegion[];
+  try {
+    if (options.grids) {
+      const grids = new EditGrids(
+        mask,
+        bindings.map(({ labelmapId }) => labelmapId),
+        { viewport, dimensionGroupNumber: requestedGroup }
+      );
+      let whole: EditRegion;
+      regions = options.grids.map((grid) =>
+        grid ? grids.find(grid) : (whole ??= grids.whole())
+      );
+    } else regions = [ownRegion()];
+  } catch (error) {
+    if (!(error instanceof UnknownTimePoint)) throw error;
     refuse('scope');
     return;
   }
-  const dimensionGroupNumber =
-    phase?.dimensionGroupNumber ??
-    (imageId &&
-      labelmapFrameGroup(
-        images,
-        getReferencedImageIdForImageIndex(images, imageIndex)
-      )) ??
-    undefined;
-  const pixels = (image?.voxelManager ??
-    phase?.voxelManager ??
-    volume.voxelManager) as Types.IVoxelManager<number>;
-  const bindingOf = ({ target }: Entry) =>
-    bindingForEdit(owner.data() as Segmentation, target.segmentIndex);
-  const { labelmapId, labelValue: label } = bindingOf(entry);
-  const bindings = targets.map(bindingOf);
-  const frame = new LabelmapFrame(
-    mask,
-    labelmapId,
-    pixels,
-    { volume, imageId, viewport },
-    dimensionGroupNumber
-  );
-  if (
-    targets.some(
-      (target, i) =>
-        target !== entry && !frame.sharesGrid(bindings[i].labelmapId)
-    )
-  ) {
-    refuse('representation');
+  if (!regions.every(Boolean)) {
+    refuse('noTarget');
     return;
   }
+  const [region] = regions;
+  const { group: dimensionGroupNumber } = region;
+  if (regions.some(({ group }) => group !== dimensionGroupNumber))
+    throw new RangeError('A grouped edit belongs to one time point');
+  const [{ frame }] = region.slices;
+  const { pixels, volume } = frame;
+  const { labelValue: label } = bindings[0];
+  const frames = new Set(
+    regions.flatMap(({ slices }) => slices.map((slice) => slice.frame))
+  );
   // An explicit time point does not follow the one that the pane shows.
+  const followsPane = requestedGroup === undefined;
   const revisions = targets.map(({ target }) =>
-    captureRevision(target, requestedGroup === undefined ? viewport : undefined)
+    captureRevision(target, followsPane ? viewport : undefined)
   );
   const current = () => revisions.every((unchanged) => unchanged());
   const samePreview =
@@ -182,9 +223,12 @@ export function openLabelmapEdit(
     if (
       !current() ||
       (samePreview && !samePreview()) ||
-      (volume && cache.getVolume(volume.volumeId) !== volume) ||
-      (imageId && cache.getImage(imageId) !== image) ||
-      groupNow()?.dimensionGroupNumber !== phase?.dimensionGroupNumber ||
+      ![...frames].every((item) => item.current()) ||
+      (followsPane &&
+        !options.grids &&
+        isDynamicLabelmapVolume(volume) &&
+        getDynamicLabelmapDimensionGroup(volume, viewport)
+          ?.dimensionGroupNumber !== dimensionGroupNumber) ||
       !targets.every((target, i) => {
         const now = bindingOf(target);
         return (
@@ -198,53 +242,76 @@ export function openLabelmapEdit(
   }
 
   let locked = false;
-  let direct: DirectMarks[];
+  let missing = false;
+  let direct: Map<LabelmapFrame, DirectMarks[]>;
   const groups = (edits: readonly EditMarks[]): FrameEdits[] => {
-    locked = false;
-    direct = [];
+    locked = missing = false;
+    direct = new Map();
     const open = !preview && hasSession(owner, dimensionGroupNumber);
-    return [
-      {
-        frame,
-        edits: edits.map((edit) => {
-          const item: LabelmapEdit = {
-            target: entry,
-            policy,
-            onBlocked() {
-              locked = true;
-            },
-            ...edit,
-          };
-          if (open) direct.push(directMarks(item));
-          return item;
-        }),
-      },
-    ];
+    const byFrame = new Map<LabelmapFrame, LabelmapEdit[]>();
+    for (const { region: place = region, ...edit } of edits) {
+      for (const item of new Set(place.slices.map((slice) => slice.frame))) {
+        const marks = marksIn(item, place, edit.marks);
+        if (!marks) continue;
+        const planned: LabelmapEdit = {
+          target: entry,
+          policy,
+          onBlocked() {
+            locked = true;
+          },
+          onMissing() {
+            missing = true;
+          },
+          ...edit,
+          marks,
+        };
+        byFrame.set(item, [...(byFrame.get(item) ?? []), planned]);
+        if (open)
+          direct.set(item, [...(direct.get(item) ?? []), directMarks(planned)]);
+      }
+    }
+    return Array.from(byFrame, ([item, list]) => ({
+      frame: item,
+      edits: list,
+    }));
   };
 
   /** Show a plan as one pending action. Accept plans the same marks again
    * with the policy of this edit, so it stores what the preview shows. */
-  function show(plan: LabelmapPlan, edits: readonly EditMarks[]) {
+  function show(edits: readonly EditMarks[], planned: LabelmapPlan) {
+    let plan = planned;
+    let storage: StorageChange[] = [];
+    let list = groups(edits);
+    if (plan.splits.size) {
+      // The marks are drawn where a segment is stored, so it moves first.
+      storage = separateLayers(plan.splits, plan.covers);
+      try {
+        list = groups(edits);
+        plan = planLabelmapWrite(list, true);
+      } catch (error) {
+        for (const { part } of storage.reverse()) part.replay(true);
+        throw error;
+      }
+    }
+    const items = list.flatMap((group) => group.edits);
     return LabelmapDraft.show(
-      plan.records.flatMap((record, n) => {
-        if (!record?.changes.size) return [];
-        const { changes, displaced, stores } = record;
-        const segment = edits[n].target ?? entry;
-        return {
+      plan.records
+        .filter(({ changes }) => changes.size)
+        .map(({ edit, store, changes, displaced }) => ({
           changes,
           options: {
-            target: segment.target,
-            entry: segment,
-            pixels: stores[0].pixels,
+            target: items[edit].target.target as SegmentTarget,
+            entry: items[edit].target,
+            pixels: store.pixels,
             viewport,
             policy,
             displaced,
-            volumeId: imageId ? undefined : stores[0].volume.volumeId,
-            imageId,
+            volumeId: store.single ? undefined : store.volume.volumeId,
+            imageId: store.single ? store.imageId : undefined,
           },
-        };
-      }),
-      viewport
+        })),
+      viewport,
+      storage
     );
   }
 
@@ -261,17 +328,19 @@ export function openLabelmapEdit(
         (preview || !hasSession(owner, dimensionGroupNumber))
           ? prepared
           : planLabelmapWrite(groups(edits), preview);
-      const done = preview
-        ? show(plan, edits)
-        : storePlan(plan, targets, [[frame, direct]], {
-            dimensionGroupNumber,
-            along,
-          });
+      // Another phase can have the slice. Its voxels say nothing about this one.
+      if (missing && options.grids) return refuse('imageUnavailable');
+      if (
+        !preview &&
+        storePlan(plan, targets, direct, { dimensionGroupNumber, along })
+      )
+        return true;
       // Protected neighbors can leave a part of a result out, or all of it.
-      if (!done && locked && plan.empty) return refuse('locked');
+      if (plan.empty) return locked && refuse('locked');
       // A user's corrections are never replaced by a newer prediction.
-      if (!done && preview && !plan.empty) return refuse('maskPending');
-      return done;
+      return LabelmapDraft.canShow(owner, dimensionGroupNumber, viewport)
+        ? show(edits, plan)
+        : refuse('maskPending');
     } catch (error) {
       if (error instanceof GridMismatch) return refuse('representation');
       throw error;
@@ -279,6 +348,7 @@ export function openLabelmapEdit(
   }
 
   return {
+    regions,
     volume,
     pixels,
     label,

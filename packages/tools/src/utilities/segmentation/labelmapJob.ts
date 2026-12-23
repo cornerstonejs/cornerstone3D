@@ -3,6 +3,8 @@ import { trackInteraction } from '../../display/interactions';
 import { rejectChange } from '../../stateManagement/records';
 import { getLabelmaps } from '../../stateManagement/segmentation/labelmapModel';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
+import { storedSlice } from '../../stateManagement/segmentation/labelmapModel/layerSlices';
+import type { EditRegion } from './editGrid';
 import type { OpenLabelmapEdit } from './labelmapWrite';
 
 type Pixels = Types.IVoxelManager<number>;
@@ -28,6 +30,33 @@ function fingerprint(pixels: Pixels, copies: readonly Copy[] = []) {
   for (const { mask, label } of copies.slice(1))
     for (let i = 0; i < length; i++) mask[i] = data[i] === label ? 1 : 0;
   return `${length}:${a}:${b}`;
+}
+
+// The images or the volume that a target is stored in, when it has exactly one
+// place for each slice of the input.
+function planesOf(
+  { slices }: EditRegion,
+  labelmapId: string,
+  mask: Uint8Array
+) {
+  const size = mask.length / slices.length;
+  const stores = slices.map(({ frame, slice }) => frame.at(slice, labelmapId));
+  if (stores.some(({ length }) => length !== 1)) return;
+  const [[first]] = stores;
+  if (
+    stores.every(
+      ([{ pixels, offset }], k) =>
+        pixels === first.pixels && offset === k * size
+    )
+  )
+    return maskPlanes(first.pixels, mask);
+  const planes = new Map<ArrayLike<number>, Uint8Array>();
+  for (const [k, [{ pixels, offset }]] of stores.entries()) {
+    const data = pixels.getWritableScalarData?.();
+    if (offset || data?.length !== size || planes.has(data)) return;
+    planes.set(data, mask.subarray(k * size, (k + 1) * size));
+  }
+  return planes;
 }
 
 // Use storage identity, not the order of a layer's source IDs. A volume
@@ -117,8 +146,7 @@ function captureBuffers(
   masks.forEach((mask, n) => {
     if (!mask) return;
     const { labelmapId, labelValue: label } = edit.bindings[n];
-    const [store] = edit.frame.at(0, labelmapId);
-    const planes = maskPlanes(store.pixels, mask);
+    const planes = planesOf(edit.regions[n], labelmapId, mask);
     missing.set(mask, planes?.size ?? 1);
     planes?.forEach((part, data) => {
       const copies = parts.get(data) ?? [];
@@ -160,13 +188,21 @@ function captureBuffers(
     }
   }
   // RLE, scaled frames and externally supplied managers need the logical
-  // voxel accessor. A partially matched fast path also comes through here.
+  // voxel accessor, and so does a slice with several images or none. A
+  // partially matched fast path also comes through here.
   masks.forEach((mask, n) => {
     if (!mask || !missing.get(mask)) return;
     const { labelmapId, labelValue } = edit.bindings[n];
-    const [{ pixels }] = edit.frame.at(0, labelmapId);
-    for (let i = 0; i < mask.length; i++)
-      mask[i] = pixels.getAtIndex(i) === labelValue ? 1 : 0;
+    const { slices } = edit.regions[n];
+    const size = mask.length / slices.length;
+    mask.fill(0);
+    slices.forEach(({ frame, slice }, k) => {
+      for (const store of frame.at(slice, labelmapId)) {
+        const values = storedSlice(store, size);
+        for (let i = 0; i < size; i++)
+          if (values[i] === labelValue) mask[k * size + i] = 1;
+      }
+    });
   });
   return () => checks.every((check) => check());
 }

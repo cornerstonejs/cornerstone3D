@@ -1,5 +1,6 @@
-import { cache, ImageVolume, utilities } from '@cornerstonejs/core';
+import { cache, ImageVolume, metaData, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import { vec3 } from 'gl-matrix';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import {
   framesByVolume,
@@ -17,10 +18,30 @@ const {
 } = utilities;
 
 type Groups = {
+  /** The mask image of each slice, with a hole where a phase has none. A phase
+   * without any images is a hole itself. */
   imageIdGroups: string[][];
+  /** The source images in the same places. */
   referencedImageIdGroups: string[][];
   groupIndexByReferencedImageId: Map<string, number>;
+  /** One image for each slice of the grid, of any phase. */
+  gridImageIds: string[];
 };
+
+/** The images of a phase without its holes. The result is always the same
+ * object, because a view of the phase is kept for it. */
+const listed = new WeakMap<string[], string[]>();
+function listOf(slices: string[] | undefined): string[] {
+  if (!slices) return NO_IMAGES;
+  let list = listed.get(slices);
+  if (!list) {
+    list = slices.filter(Boolean);
+    if (list.length === slices.length) list = slices;
+    listed.set(slices, list);
+  }
+  return list;
+}
+const NO_IMAGES: string[] = [];
 
 /**
  * An image-backed volume with storage for every phase. Core uses the same
@@ -52,8 +73,9 @@ class DynamicLabelmap extends ImageVolume {
       }
     ).setDimensionGroupNumber(group);
     this.imageIds = imageIds;
-    this.referencedImageIds =
-      this.groups.referencedImageIdGroups[this.groupIndex];
+    this.referencedImageIds = listOf(
+      this.groups.referencedImageIdGroups[this.groupIndex]
+    );
     this.invalidate();
   }
 
@@ -72,9 +94,11 @@ class DynamicLabelmap extends ImageVolume {
       this.volumeId
     );
     this.imageData.set({ voxelManager: this.voxelManager }, true);
-    this.imageIds = groups.imageIdGroups[this.groupIndex];
-    this.referencedImageIds = groups.referencedImageIdGroups[this.groupIndex];
-    framesByVolume.set(this, groups.referencedImageIdGroups);
+    this.imageIds = listOf(groups.imageIdGroups[this.groupIndex]);
+    this.referencedImageIds = listOf(
+      groups.referencedImageIdGroups[this.groupIndex]
+    );
+    framesByVolume.set(this, groups.referencedImageIdGroups.map(listOf));
     this.invalidate();
   }
 
@@ -90,7 +114,12 @@ class DynamicLabelmap extends ImageVolume {
     return this.imageIds;
   }
   getDimensionGroupImageIds(group: number) {
-    return this.groups.imageIdGroups[group - 1] ?? [];
+    return listOf(this.groups.imageIdGroups[group - 1]);
+  }
+  /** Undefined for a slice that the phase does not have, as in the volume of
+   * the series. */
+  getDimensionGroupSliceImageIds(group: number): (string | undefined)[] {
+    return this.groups.imageIdGroups[group - 1] ?? NO_IMAGES;
   }
 }
 
@@ -157,6 +186,75 @@ function renumberDynamicLabelmapVolume(
   followImageVolume(volume);
 }
 
+type Plane = { place: vec3; normal: vec3 };
+
+function planeOf(imageId: string): Plane | undefined {
+  const plane = metaData.get('imagePlaneModule', imageId);
+  const axes = plane?.imageOrientationPatient;
+  if (!plane?.imagePositionPatient || !axes) return;
+  return {
+    place: plane.imagePositionPatient,
+    normal: vec3.cross(vec3.create(), axes.slice(0, 3), axes.slice(3, 6)),
+  };
+}
+
+/** Two images lie on the same slice within this distance, in mm. */
+const SLICE_TOLERANCE = 1e-2;
+
+/**
+ * The slice of every image when the phases do not have the same ones. The grid
+ * has each slice that some phase has, and a phase keeps a hole for the others.
+ * Undefined when these slices are not a regular grid, or when a phase has two
+ * images on one.
+ */
+function placeOnSlices(groups: string[][]) {
+  const slices: { imageId: string; place: vec3 }[] = [];
+  const sliceOf = new Map<string, number>();
+  for (const imageId of groups.flat()) {
+    const plane = planeOf(imageId);
+    if (!plane) return;
+    let slice = slices.findIndex(
+      ({ place }) => vec3.distance(place, plane.place) < SLICE_TOLERANCE
+    );
+    if (slice < 0) slice = slices.push({ imageId, place: plane.place }) - 1;
+    sliceOf.set(imageId, slice);
+  }
+  const ids = slices.map(({ imageId }) => imageId);
+  if (!utilities.isRegularVolumeGrid(ids)) return;
+  const gridImageIds = sortImageIdsAndGetSpacing([...ids]).sortedImageIds;
+  const order = ids.map((id) => gridImageIds.indexOf(id));
+  const imageIdGroups = groups.map((group) => {
+    const places: string[] = new Array(ids.length);
+    for (const imageId of group) places[order[sliceOf.get(imageId)]] = imageId;
+    return places;
+  });
+  const complete = groups.every(
+    (group, g) => listOf(imageIdGroups[g]).length === group.length
+  );
+  return complete ? { imageIdGroups, gridImageIds } : undefined;
+}
+
+/** Whether slice k lies at the same place in every phase. */
+function sharesSlices(groups: string[][]) {
+  const [first] = groups.filter(Boolean);
+  const planes = first.map(planeOf);
+  return groups.every(
+    (group) =>
+      group.length === first.length &&
+      group.every((id, k) => {
+        const plane = group === first ? planes[k] : planeOf(id);
+        return (
+          !plane ||
+          !planes[k] ||
+          Math.abs(
+            vec3.dot(planes[k].normal, plane.place) -
+              vec3.dot(planes[k].normal, planes[k].place)
+          ) < SLICE_TOLERANCE
+        );
+      })
+  );
+}
+
 /** Sorts the mask images of each phase by position. Undefined when the images
  * of a phase are not a regular grid. A phase without images stays a hole. */
 function sortedGroups(
@@ -173,10 +271,14 @@ function sortedGroups(
   const groups = unsortedReferencedGroups.map((references) =>
     references.map((id) => imageIdByReferencedImageId.get(id))
   );
-  if (!groups.every(utilities.isRegularVolumeGrid)) return;
-  const imageIdGroups = groups.map(
-    (ids) => sortImageIdsAndGetSpacing(ids).sortedImageIds
-  );
+  const sorted = groups.every(utilities.isRegularVolumeGrid)
+    ? groups.map((ids) => sortImageIdsAndGetSpacing([...ids]).sortedImageIds)
+    : undefined;
+  const { imageIdGroups, gridImageIds } =
+    sorted && sharesSlices(sorted)
+      ? { imageIdGroups: sorted, gridImageIds: sorted.find(Boolean) }
+      : (placeOnSlices(groups) ?? {});
+  if (!imageIdGroups) return;
   const referencedImageIdGroups = imageIdGroups.map((imageIds) =>
     imageIds.map((imageId) => referencedImageIdByImageId.get(imageId))
   );
@@ -192,6 +294,7 @@ function sortedGroups(
     imageIdGroups,
     referencedImageIdGroups,
     groupIndexByReferencedImageId,
+    gridImageIds,
   };
 }
 
@@ -213,10 +316,10 @@ function createGroupedVolume(
   volumeId: string,
   groups: Groups
 ): Types.IImageVolume {
-  const { imageIdGroups, referencedImageIdGroups } = groups;
+  const { imageIdGroups, referencedImageIdGroups, gridImageIds } = groups;
   const first = imageIdGroups.findIndex(Boolean);
   const volumeProps = generateVolumePropsFromImageIds(
-    imageIdGroups[first],
+    [...gridImageIds],
     volumeId
   );
   const voxelManager = createGroupVoxelManager(
@@ -235,13 +338,13 @@ function createGroupedVolume(
       spacing: volumeProps.spacing,
       origin: volumeProps.origin,
       direction: volumeProps.direction,
-      imageIds: imageIdGroups[first],
-      referencedImageIds: referencedImageIdGroups[first],
+      imageIds: listOf(imageIdGroups[first]),
+      referencedImageIds: listOf(referencedImageIdGroups[first]),
       voxelManager,
     },
     groups
   );
-  framesByVolume.set(volume, referencedImageIdGroups);
+  framesByVolume.set(volume, referencedImageIdGroups.map(listOf));
   cache.putVolumeSync(volumeId, volume);
 
   followImageVolume(volume);
@@ -300,10 +403,16 @@ function syncDynamicLabelmapVolume(
       getCurrentDimensionGroupImageIds?: () => string[];
     }
   ).getCurrentDimensionGroupImageIds?.();
+  // The mask can miss the first slices of the phase.
+  const covered =
+    labelmapVolume instanceof DynamicLabelmap
+      ? currentImageIds?.find((id) =>
+          labelmapVolume.groups.groupIndexByReferencedImageId.has(id)
+        )
+      : undefined;
 
-  return Boolean(
-    currentImageIds?.length &&
-      syncDynamicLabelmapVolumeToImageId(labelmapVolume, currentImageIds[0])
+  return (
+    !!covered && syncDynamicLabelmapVolumeToImageId(labelmapVolume, covered)
   );
 }
 
@@ -399,7 +508,8 @@ function shownDimensionGroup(volume: DynamicLabelmap, pane?: Types.IViewport) {
  * change of dimension group restores the dimension group of the edit.
  *
  * @returns undefined for a volume that is not a dynamic labelmap volume, and
- *     for a dimension group that the labelmap does not cover
+ *     for a dimension group that the labelmap does not cover. The lists of images
+ *     have one place for each slice, with a hole where the group has no image.
  */
 function getDynamicLabelmapDimensionGroup(
   volume?: Types.IImageVolume,
@@ -410,8 +520,8 @@ function getDynamicLabelmapDimensionGroup(
   const dimensionGroupNumber =
     typeof pane === 'number' ? pane : shownDimensionGroup(volume, pane);
   if (!dimensionGroupNumber) return;
-  const imageIds = volume.getDimensionGroupImageIds(dimensionGroupNumber);
-  if (!imageIds.length) return;
+  const imageIds = volume.groups.imageIdGroups[dimensionGroupNumber - 1];
+  if (!imageIds) return;
   const voxelManager = (
     volume.voxelManager as unknown as {
       getDimensionGroupVoxelManager(n: number): Types.IVoxelManager<number>;

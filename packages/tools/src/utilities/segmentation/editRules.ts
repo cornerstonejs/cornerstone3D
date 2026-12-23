@@ -35,6 +35,9 @@ export class EditRules {
   readonly label: number;
   /** Other layers that a mark has to look at. */
   readonly others: readonly string[];
+  /** A segment on the same layer keeps its voxels under this policy. A layer
+   * shows one label for each voxel, so a proposal needs another one. */
+  readonly sharesLayer: boolean;
   readonly segments = new Map<string, Map<number, Entry>>();
   private readonly roles = new Map<string, Roles>();
 
@@ -49,6 +52,7 @@ export class EditRules {
     this.label = binding?.labelValue ?? target.target.segmentIndex;
     const relevant = new Set<string>();
     this.assign(this.labelmapId, this.label, target, Role.Self);
+    let shares = false;
     const waiting = awaitedEntries(owner);
     for (const segment of [...owner.children, ...waiting]) {
       const { segmentIndex } = segment.target;
@@ -63,10 +67,13 @@ export class EditRules {
           ? Role.Replaced
           : Role.Kept;
       this.assign(stored.labelmapId, stored.labelValue, segment, role);
+      shares ||=
+        stored.labelmapId === this.labelmapId && !replaces(policy, segment);
       if (role !== Role.Kept && stored.labelmapId !== this.labelmapId)
         relevant.add(stored.labelmapId);
     }
     this.others = [...relevant];
+    this.sharesLayer = shares;
   }
 
   private assign(layer: string, label: number, segment: Entry, role: Role) {

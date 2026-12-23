@@ -14,6 +14,7 @@ import {
   resolveLabelmapForSegment,
 } from '../../stateManagement/segmentation/labelmapModel';
 import { BaseTool } from '../base';
+import { prepareTarget } from './prepareTarget';
 import type { PublicToolProps, ToolProps, EventTypes } from '../../types';
 import { sparseMarks } from '../../utilities/segmentation/editRegions';
 import floodFill from '../../utilities/segmentation/floodFill';
@@ -48,6 +49,7 @@ class PaintFillTool extends BaseTool {
     const decision = check(viewport, 'paint', target);
     if ('reason' in decision)
       return rejectChange(decision.reason, target, viewport);
+    prepareTarget(viewport, target);
 
     const layer = resolveLabelmapForSegment(mask, segmentIndex);
     if (!layer) return rejectChange('noTarget', target, viewport);

@@ -7,6 +7,7 @@ import {
 import type { Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
+import { wordsOf } from '../../../utilities/segmentation/editRegions';
 import { VoxelRuns } from '../../../utilities/segmentation/voxelRuns';
 import {
   getLabelmap,
@@ -14,11 +15,17 @@ import {
   removeLabelmap,
 } from './labelmapLayerStore';
 import {
+  bindingForEdit,
   getSegmentBinding,
   getSegmentsOnLabelmap,
   setSegmentBinding,
 } from './labelmapSegmentBindings';
 import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
+import {
+  ensureLabelmapState,
+  reservedPlace,
+  reservePlace,
+} from './normalizeLabelmapSegmentationData';
 import { segmentationEntry } from '../../records';
 import {
   getDynamicLabelmapGroups,
@@ -26,6 +33,7 @@ import {
 } from './dynamicLabelmapVolume';
 import { forEachLabelmapImageReference } from './labelmapImageIdMapping';
 import {
+  GridMismatch,
   slicesOf,
   storedSlice,
   type LayerSlice,
@@ -58,6 +66,10 @@ type MoveSegmentToPrivateLabelmapOptions = {
   moveStepCallback?: (step: LabelmapRestoreStep) => void;
   /** Voxels without a segment can share the layer too. */
   evenAlone?: boolean;
+  /** Source images that the new layer needs besides those of the old one. */
+  covers?: readonly string[];
+  /** Also for a number that has no segment yet, where a stroke waits. */
+  awaited?: boolean;
 };
 
 function createPrivateVolumeLabelmap(
@@ -103,12 +115,15 @@ function sourcesOf(layer: LabelmapLayer): string[] {
 }
 
 /** The new layer has one image for each source image, also when several mask
- * images of the old one share it. */
+ * images of the old one share it, or none has it. */
 function createPrivateStackLabelmap(
   segmentation: Segmentation,
-  sourceLabelmap: LabelmapLayer
+  sourceLabelmap: LabelmapLayer,
+  covers: readonly string[]
 ): LabelmapLayer {
-  const referencedImageIds = [...new Set(sourcesOf(sourceLabelmap))];
+  const referencedImageIds = [
+    ...new Set([...sourcesOf(sourceLabelmap), ...covers]),
+  ];
   const sourceImageIds = sourceLabelmap.imageIds ?? [];
   const sourceImage = sourceImageIds[0]
     ? cache.getImage(sourceImageIds[0])
@@ -136,12 +151,21 @@ function createPrivateStackLabelmap(
 
 function createPrivateLabelmap(
   segmentation: Segmentation,
-  sourceLabelmap: LabelmapLayer
+  sourceLabelmap: LabelmapLayer,
+  covers: readonly string[] = []
 ): LabelmapLayer {
   const source = backingLayer(sourceLabelmap);
   return source.volumeId
     ? createPrivateVolumeLabelmap(segmentation, source)
-    : createPrivateStackLabelmap(segmentation, source);
+    : createPrivateStackLabelmap(segmentation, source, covers);
+}
+
+/** Nothing refers to the layer yet, so its images can go at once. */
+function discardLayer({ volumeId, imageIds }: LabelmapLayer) {
+  cache.releaseImages(imageIds);
+  if (volumeId) cache.removeVolumeLoadObject(volumeId);
+  for (const imageId of imageIds)
+    if (cache.getImageLoadObject(imageId)) cache.removeImageLoadObject(imageId);
 }
 
 /** One slice of a layer move. */
@@ -158,9 +182,12 @@ const sizeOf = ({ pixels: { dimensions } }: SliceStore) =>
 
 function isEmpty(store: SliceStore) {
   const values = storedSlice(store, sizeOf(store));
-  for (let i = 0; i < values.length; i++) if (values[i]) return false;
+  // Most slices of most segments are empty, so four voxels at a time.
+  const words = wordsOf(values) ?? values;
+  for (let i = 0; i < words.length; i++) if (words[i]) return false;
   return true;
 }
+const NO_MARKS = new Uint8Array(0);
 
 /** Change the marked voxels of one slice. */
 function relabel(
@@ -180,7 +207,8 @@ function relabel(
 }
 
 /** Pair the slices of the two layers by source image. A volume without names
- * for its slices has them in the same order as its copy. */
+ * for its slices has them in the same order as its copy. The copy can have more
+ * slices, which stay empty. */
 function pairSlices(
   source: Map<string, LayerSlice>,
   copy: Map<string, LayerSlice> | undefined
@@ -192,17 +220,25 @@ function pairSlices(
     const slice = named ? copy.get(reference) : ordered[k];
     const [target] = slice?.stores ?? [];
     if (
-      ordered.length !== source.size ||
+      (!named && ordered.length !== source.size) ||
+      !target ||
       !stores.every(({ pixels }) =>
         [0, 1].every(
-          (axis) => pixels.dimensions[axis] === target?.pixels.dimensions[axis]
+          (axis) => pixels.dimensions[axis] === target.pixels.dimensions[axis]
         )
       )
     )
-      throw new Error('Missing or incompatible private labelmap frame');
+      throw new GridMismatch('Missing or incompatible private labelmap frame');
     slices.set(reference, { target, sources: stores });
   });
-  return slices;
+  const paired = new Set(Array.from(slices.values(), ({ target }) => target));
+  return {
+    slices,
+    /** Slices that the old layer does not have. */
+    added: ordered
+      .flatMap(({ stores }) => stores)
+      .filter((store) => !paired.has(store)),
+  };
 }
 
 /**
@@ -215,7 +251,17 @@ function moveSegmentToPrivateLabelmap(
   segmentIndex: number,
   options: MoveSegmentToPrivateLabelmapOptions = {}
 ): LabelmapLayer | undefined {
-  const binding = getSegmentBinding(segmentation, segmentIndex);
+  const { covers, awaited } = options;
+  /** A number without a segment only has a place that waits for it. */
+  const waits = (mask: Segmentation) =>
+    awaited && !getSegmentBinding(mask, segmentIndex);
+  const placeOf = (mask: Segmentation) =>
+    waits(mask)
+      ? reservedPlace(ensureLabelmapState(mask), segmentIndex)
+      : getSegmentBinding(mask, segmentIndex);
+  const binding = awaited
+    ? bindingForEdit(segmentation, segmentIndex)
+    : getSegmentBinding(segmentation, segmentIndex);
   const sourceLabelmap =
     binding && getLabelmap(segmentation, binding.labelmapId);
   if (!sourceLabelmap) {
@@ -234,9 +280,20 @@ function moveSegmentToPrivateLabelmap(
     return sourceLabelmap;
   }
   if (!stored)
-    throw new Error('Cannot move a segment with a missing source frame');
-  const privateLabelmap = createPrivateLabelmap(segmentation, sourceLabelmap);
-  const slices = pairSlices(stored, slicesOf(privateLabelmap));
+    throw new GridMismatch('Cannot move a segment with a missing source frame');
+  const privateLabelmap = createPrivateLabelmap(
+    segmentation,
+    sourceLabelmap,
+    covers
+  );
+  let slices: Map<string, MovedSlice>;
+  let added: SliceStore[];
+  try {
+    ({ slices, added } = pairSlices(stored, slicesOf(privateLabelmap)));
+  } catch (error) {
+    discardLayer(privateLabelmap);
+    throw error;
+  }
   const { labelmapId, labelValue } = binding;
   const newBinding = { labelmapId: privateLabelmap.labelmapId, labelValue: 1 };
 
@@ -244,9 +301,9 @@ function moveSegmentToPrivateLabelmap(
     { layer: sourceLabelmap, label: labelValue },
     { layer: privateLabelmap, label: 1 }
   );
+  // Work that waits on one of several images can only be about the first.
   for (const { sources, target } of slices.values())
-    if (sources.length === 1)
-      recordMovedFrame(sources[0].pixels, target.pixels);
+    recordMovedFrame(sources[0].pixels, target.pixels);
 
   function leave(mask: Segmentation, now: Map<string, LayerSlice>) {
     registerLabelmap(mask, privateLabelmap);
@@ -256,6 +313,7 @@ function moveSegmentToPrivateLabelmap(
       slice.sources = now.get(reference)?.stores ?? [];
       const parts = slice.sources.map((store) => {
         const values = storedSlice(store, size);
+        if (!values.includes(labelValue)) return NO_MARKS;
         const marks = new Uint8Array(size);
         for (let i = 0; i < size; i++)
           if (values[i] === labelValue) marks[i] = 1;
@@ -267,7 +325,8 @@ function moveSegmentToPrivateLabelmap(
       });
       slice.parts = parts.length > 1 ? parts : undefined;
     }
-    setSegmentBinding(mask, segmentIndex, { ...newBinding });
+    if (awaited) reservePlace(mask, segmentIndex, newBinding);
+    if (!waits(mask)) setSegmentBinding(mask, segmentIndex, { ...newBinding });
     syncLegacyLabelmapData(mask);
   }
 
@@ -292,10 +351,11 @@ function moveSegmentToPrivateLabelmap(
   function inTheWay(slice: MovedSlice) {
     const { target, sources } = slice;
     const size = sizeOf(target);
-    const own = storedSlice(target, size);
-    for (let i = 0; i < size; i++) if (own[i] > 1) return true;
     for (const store of sources)
       if (storedSlice(store, size).includes(labelValue)) return true;
+    if (isEmpty(target)) return false;
+    const own = storedSlice(target, size);
+    for (let i = 0; i < size; i++) if (own[i] > 1) return true;
     for (const { store, marks } of returning(slice)) {
       const values = storedSlice(store, size);
       for (let i = 0; i < size; i++) if (marks[i] && values[i]) return true;
@@ -306,15 +366,20 @@ function moveSegmentToPrivateLabelmap(
   // The segment keeps its layer in that case. Its voxels are the same there.
   let stays = false;
   function comeBack(mask: Segmentation) {
-    stays = [...slices.values()].some(inTheWay);
+    stays =
+      [...slices.values()].some(inTheWay) ||
+      !added.every((store) => isEmpty(store));
     if (stays) return;
     for (const slice of slices.values()) {
+      const { target } = slice;
+      if (isEmpty(target)) continue;
       for (const { store, marks } of returning(slice))
         relabel(store, marks, 0, labelValue);
-      const { target } = slice;
       relabel(target, storedSlice(target, sizeOf(target)), 1, 0);
     }
-    setSegmentBinding(mask, segmentIndex, { ...binding });
+    // Without a place of its own, a number gets one on the shared layer.
+    if (awaited) reservePlace(mask, segmentIndex);
+    if (!waits(mask)) setSegmentBinding(mask, segmentIndex, { ...binding });
     removeLabelmap(mask, privateLabelmap.labelmapId);
     syncLegacyLabelmapData(mask);
   }
@@ -327,7 +392,7 @@ function moveSegmentToPrivateLabelmap(
     segmentIndex,
     canRestore(undo) {
       const mask = current();
-      const actual = getSegmentBinding(mask, segmentIndex);
+      const actual = placeOf(mask);
       const expected = undo || stays ? newBinding : binding;
       if (
         (actual || undo) &&
@@ -339,6 +404,12 @@ function moveSegmentToPrivateLabelmap(
       const occupant = source?.labelToSegmentIndex?.[labelValue];
       const now = source && slicesOf(source);
       if (!now || (occupant && occupant !== segmentIndex)) return 'retired';
+      if (
+        !added.every(
+          (store) => store.current() && (undo || stays || isEmpty(store))
+        )
+      )
+        return 'retired';
       for (const [reference, slice] of slices) {
         const { target, sources } = slice;
         if (!target.current()) return 'retired';

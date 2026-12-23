@@ -32,6 +32,7 @@ import {
 /** Another segment keeps every voxel, so the copy gets a layer of its own where
  * the two overlap. */
 const KEEP_OTHERS = new Set<Entry>();
+const NOTHING = new Uint8Array(0);
 
 const sizeOf = ({ pixels: { dimensions } }: SliceStore) =>
   dimensions[0] * dimensions[1];
@@ -72,6 +73,11 @@ export function planCopy(
   if (!input || !output)
     throw new Error('copySegment needs the images of both masks');
 
+  // A layer for some slices has no place for the others. The segment then gets a
+  // wider one, with the slices that another layer has.
+  const elsewhere = getLabelmaps(mask)
+    .filter((other) => other !== layer)
+    .map((other) => slicesOf(other));
   const groups = new Map<object, FrameEdits>();
   const direct = new Map<LabelmapFrame, DirectMarks[]>();
   let marked = 0;
@@ -84,7 +90,10 @@ export function planCopy(
     const size = sizeOf(slice.stores[0]);
     const marks = held(slice, binding.labelValue, size);
     if (!marks.includes(1)) continue;
-    const place = output.get(reference);
+    const known = output.get(reference);
+    const place =
+      known ??
+      elsewhere.find((slices) => slices?.has(reference))?.get(reference);
     if (
       !place?.stores.every(
         ({ pixels }) =>
@@ -96,8 +105,10 @@ export function planCopy(
         'copySegment requires the same source images and dimensions'
       );
     const offsets: number[] = [];
-    const own = held(place, home.labelValue, size);
-    const values = place.stores.map((store) => storedSlice(store, size));
+    const own = known ? held(known, home.labelValue, size) : NOTHING;
+    const values = (known?.stores ?? []).map((store) =>
+      storedSlice(store, size)
+    );
     for (let i = 0; i < size; i++) {
       if (!marks[i]) continue;
       offsets.push(i);
@@ -108,14 +119,13 @@ export function planCopy(
         (labels) => labels[i] && !layer.labelToSegmentIndex?.[labels[i]]
       );
     }
-    // Nobody can tell which of several images should take the copy.
-    move ||= place.stores.length > 1;
-    const [{ pixels, imageId, volume, offset, single }] = place.stores;
+    const [{ labelmapId, pixels, imageId, volume, offset, single }] =
+      place.stores;
     let group = groups.get(pixels);
     if (!group) {
       const frame = new LabelmapFrame(
         mask,
-        home.labelmapId,
+        labelmapId,
         pixels,
         { volume, imageId: single ? imageId : undefined },
         place.group ?? slice.group
