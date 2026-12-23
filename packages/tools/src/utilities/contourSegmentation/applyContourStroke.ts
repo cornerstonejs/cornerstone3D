@@ -2,6 +2,11 @@ import { utilities } from '@cornerstonejs/core';
 import { matchHoles } from '../contours/interpolation/matchHoles';
 import { sameSliceAs } from './contourPlanes';
 import { replaceContours } from './replaceContours';
+import { FREEHAND } from './freehandContour';
+import {
+  finishInterpolation,
+  forgetInterpolation,
+} from '../contours/interpolation/interpolationQueue';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
 import { scopeContext, atContourSource } from '../../display/scope';
 import { check } from '../../display/evaluation';
@@ -38,8 +43,6 @@ import {
   updateViewportsForAnnotations,
 } from './sharedOperations';
 import { getAllAnnotations } from '../../stateManagement/annotation/annotationState';
-import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
-import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 import areSameSegment from './areSameSegment';
 import isContourSegmentationAnnotation from './isContourSegmentationAnnotation';
 import { hasToolByName } from '../../store/addTool';
@@ -48,8 +51,6 @@ import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'utilities.contourSegmentation.applyContourStroke'
 );
-
-const DEFAULT_CONTOUR_SEG_TOOL_NAME = 'PlanarFreehandContourSegmentationTool';
 
 /** Add the stroke to the segment (§3.2). Always additive, never removes area. */
 export function addContourStroke(
@@ -77,13 +78,15 @@ function applyStroke(
     getAnnotation(sourceAnnotation.annotationUID) !== sourceAnnotation
   )
     return;
-  if (!hasToolByName(DEFAULT_CONTOUR_SEG_TOOL_NAME)) {
-    cs3dLogger.warn(
-      `${DEFAULT_CONTOUR_SEG_TOOL_NAME} is not registered. Cannot apply stroke.`
-    );
-    // The source stroke is meant to be consumed by the operation; discard it
-    // so we don't leave an orphaned, never-applied annotation in state.
-    removeAnnotationCompletely(sourceAnnotation);
+  // The operation uses the stroke up. Complete what follows from the contours
+  // before it, and nothing for the stroke itself.
+  forgetInterpolation(sourceAnnotation);
+  finishInterpolation();
+  const consume = () => removeRecords([sourceAnnotation], undefined, 'settled');
+  if (!hasToolByName(FREEHAND)) {
+    cs3dLogger.warn(`${FREEHAND} is not registered. Cannot apply stroke.`);
+    // Don't leave an orphaned, never-applied annotation in state.
+    consume();
     return;
   }
 
@@ -92,7 +95,7 @@ function applyStroke(
   const decision = check(viewport, 'addContour', target);
   if ('reason' in decision) {
     rejectChange(decision.reason, target, viewport);
-    removeRecords([sourceAnnotation]);
+    consume();
     return;
   }
   const sourcePolyline = convertContourPolylineToCanvasSpace(
@@ -101,7 +104,7 @@ function applyStroke(
   );
   if (sourcePolyline.length < 3) {
     // Degenerate stroke; remove it and bail.
-    removeAnnotationCompletely(sourceAnnotation);
+    consume();
     return;
   }
 
@@ -122,7 +125,7 @@ function applyStroke(
   // existing same-segment targets to boolean against.
   const clips: PolygonWithHoles[] = splitSelfIntersections(sourcePolyline);
   if (clips.length === 0) {
-    removeAnnotationCompletely(sourceAnnotation);
+    consume();
     return;
   }
 
@@ -147,16 +150,12 @@ function applyStroke(
   );
   // The stroke is temporary. A cut that leaves one connected region
   // edits the original record, including its eye and surviving controls.
-  removeRecords([sourceAnnotation]);
-  const options = { viewport, recordHistory: true };
+  consume();
   if (changed.length === 1 && added.length === 1) {
     const annotation = changed[0];
     const contour = editingResult(viewport, annotation, added[0]);
-    replaceContours(target, [], [], options, [{ annotation, contour }]);
-  } else if (replaceContours(target, changed, added, options)) {
-    for (const record of added)
-      triggerAnnotationModified(record, viewport.element);
-  }
+    replaceContours(target, [], [], { viewport }, [{ annotation, contour }]);
+  } else replaceContours(target, changed, added, { viewport, drawn: true });
   updateViewportsForAnnotations(viewport, [sourceAnnotation, ...changed]);
 }
 
@@ -242,12 +241,6 @@ function collectSamePlaneSegmentTargets(
     }
     return true;
   }) as ContourSegmentationAnnotation[];
-}
-
-function removeAnnotationCompletely(
-  annotation: ContourSegmentationAnnotation
-): void {
-  removeAnnotation(annotation.annotationUID);
 }
 
 function editingResult(

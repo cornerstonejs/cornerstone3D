@@ -120,9 +120,7 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.removeContourHoles(segmentationId, segmentIndex, {
-      recordHistory: true,
-    });
+    segmentation.utilities.removeContourHoles(segmentationId, segmentIndex);
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -135,7 +133,6 @@ addButtonToToolbar({
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
     segmentation.utilities.removeContourIslands(segmentationId, segmentIndex, {
       threshold: 3,
-      recordHistory: true,
     });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
@@ -147,9 +144,7 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.smoothContours(segmentationId, segmentIndex, {
-      recordHistory: true,
-    });
+    segmentation.utilities.smoothContours(segmentationId, segmentIndex);
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -160,9 +155,7 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.decimateContours(segmentationId, segmentIndex, {
-      recordHistory: true,
-    });
+    segmentation.utilities.decimateContours(segmentationId, segmentIndex);
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -185,7 +178,6 @@ addButtonToToolbar({
     segmentation.utilities.convertContourHoles({
       from: { segmentationId, segmentIndex },
       to: { segmentationId, segmentIndex: convertHolesOutputSegmentIndex },
-      recordHistory: true,
     });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();

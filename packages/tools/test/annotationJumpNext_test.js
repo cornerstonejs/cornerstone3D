@@ -225,7 +225,12 @@ describe('A jump to an annotation on a direct next planar viewport -- ', () => {
 
       expect(showsLineOf(viewport, length)).toBe(false);
 
-      LengthTool.createAnnotationMemo(viewport.element, length).restoreMemo();
+      const { DefaultHistoryMemo } = utilities.HistoryMemo;
+      const memo = LengthTool.createAnnotationMemo(viewport.element, length);
+      length.data.label = 'changed';
+      expect(memo.commitMemo()).toBe(true);
+      DefaultHistoryMemo.push(memo);
+      expect(DefaultHistoryMemo.undo()).toBe(true);
       await settle(viewport);
 
       expect(stateOf(viewport, series, length)).toEqual(onItsImage);

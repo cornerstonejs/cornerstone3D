@@ -3,17 +3,14 @@ import type { Segment, Segmentation } from '../../../types';
 import type { SegmentTarget, SegmentationTarget } from '../../../display/types';
 import {
   attach,
-  canReattach,
   detach,
   getEntry,
-  isCurrent,
-  protectedBy,
+  keepPlace,
   rejectChange,
   segmentationEntry,
 } from '../../records';
 import { syncSegments } from '../../segmentationStore';
 import { insertSegment, takeSegment } from '../addSegment';
-import { triggerSegmentationModified } from '../triggerSegmentationEvents';
 import { editable } from './contourEdits';
 
 /** Call after computing and checking the entire operation. The row and its
@@ -48,15 +45,12 @@ export function contourDestination(
     syncSegments(parent);
   }
   const entry = getEntry(target);
+  // Undo of this edit frees the number again for an older delete.
+  if (!existing) keepPlace(entry);
   return {
     target,
     entry,
     created: !existing,
-    canRestore(undo: boolean) {
-      if (!existing && !undo ? !canReattach(entry) : !isCurrent(entry))
-        return 'retired' as const;
-      return !protectedBy(entry, 'readOnly');
-    },
     restore() {
       if (existing) return;
       insertSegment(mask(), record);
@@ -66,9 +60,6 @@ export function contourDestination(
       if (existing) return;
       takeSegment(mask(), segmentIndex);
       detach(entry, true);
-    },
-    changed() {
-      if (!existing) triggerSegmentationModified(segmentationId);
     },
   };
 }

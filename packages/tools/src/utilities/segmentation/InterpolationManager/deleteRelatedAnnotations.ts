@@ -1,6 +1,6 @@
 import { triggerEvent } from '@cornerstonejs/core';
 import { annotationEntry, guard } from '../../../stateManagement/records';
-import { removeRecords } from '../../../stateManagement/annotation/removeRecords';
+import { DerivedContours } from '../../../stateManagement/annotation/derivedContours';
 import interpolate from '../../contours/interpolation/interpolate';
 import type { InterpolationViewportData } from '../../../types/InterpolationTypes';
 import getInterpolationData from '../../contours/interpolation/getInterpolationData';
@@ -11,12 +11,15 @@ import type { AnnotationInterpolationRemovedEventDetail } from '../../../types/E
 /**
  * deleteRelatedAnnotations - Delete the same interpolation uid on deleting one of them.
  *
- * @param eventData - Object.
- * @returns null
+ * @param viewportData - the deleted or changed annotation and its viewport
+ * @param bridgeGap - whether to interpolate again between its neighbours
+ * @param cause - the action whose step gets the changes
+ * @returns false when a protected contour stops it
  */
 export default function deleteRelatedAnnotations(
   viewportData: InterpolationViewportData,
-  bridgeGap = true
+  bridgeGap = true,
+  cause?: DerivedContours
 ) {
   if (!viewportData.interpolationUID) return false;
   const { annotation } = viewportData;
@@ -65,7 +68,7 @@ export default function deleteRelatedAnnotations(
       )
     )
       return false;
-    removeRecords(removedAnnotations);
+    DerivedContours.removed(removedAnnotations, cause);
     const eventDetails: AnnotationInterpolationRemovedEventDetail = {
       annotations: removedAnnotations,
       element: viewportData.viewport.element,
@@ -98,7 +101,7 @@ export default function deleteRelatedAnnotations(
       annotation: nextAnnotation,
       interpolationUID: nextAnnotation.interpolationUID,
     };
-    interpolate(viewportNewData);
+    interpolate(viewportNewData, cause);
   }
   return true;
 }

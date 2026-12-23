@@ -1,34 +1,25 @@
 import { isDrawing } from '../../../display/drawing';
-import { utilities, type Types } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 import { check } from '../../../display/evaluation';
 import { atContourSource, scopeContext } from '../../../display/scope';
-import {
-  annotationEntry,
-  getEntry,
-  guard,
-  rejectChange,
-  type Entry,
-} from '../../records';
+import { finishInterpolation } from '../../../utilities/contours/interpolation/interpolationQueue';
+import { getEntry, guard, rejectChange, type Entry } from '../../records';
 import type { SegmentTarget, SegmentationTarget } from '../../../display/types';
 import type {
   ContourSegmentationAnnotation as Contour,
   Segmentation,
 } from '../../../types';
-import { annotationPresence } from '../../annotation/annotationPresence';
-import { invalidateAnnotation } from '../../annotation/annotationState';
-import { triggerAnnotationModified } from '../../annotation/helpers/state';
-import { removeRecords } from '../../annotation/removeRecords';
-import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
 
+/** Every change of stored contours is one step in history. */
 export type ContourEditOptions = {
   viewport?: Types.IViewport;
-  recordHistory?: boolean;
 };
 
 export function editable(
   target: SegmentTarget | SegmentationTarget,
   viewport?: Types.IViewport
 ) {
+  finishInterpolation();
   const entry = getEntry(target);
   if (viewport) {
     const status = check(viewport, 'edit', target);
@@ -63,40 +54,4 @@ export function contours(target: SegmentTarget, viewport?: Types.IViewport) {
   }
   for (const entry of getEntry(target)?.children ?? []) visit(entry);
   return result;
-}
-
-export function notify(target: SegmentTarget, changed: Contour[] = []) {
-  for (const annotation of changed) invalidateAnnotation(annotation);
-  for (const annotation of changed) triggerAnnotationModified(annotation);
-  triggerSegmentationDataModified(
-    target.segmentationId,
-    undefined,
-    target.segmentIndex
-  );
-}
-
-/** Preflight the full set before removing the first contour. The presence
- * memo includes all of the stored boundaries and controls. */
-export function removeContours(
-  target: SegmentTarget,
-  records: Contour[],
-  options: ContourEditOptions
-) {
-  if (
-    !records.length ||
-    !records.every((a) => guard(annotationEntry(a.annotationUID), true))
-  )
-    return false;
-  const memo = options.recordHistory && annotationPresence(records, false);
-  if (memo) {
-    const { restoreMemo } = memo;
-    memo.restoreMemo = (undo) => {
-      restoreMemo(undo);
-      notify(target);
-    };
-  }
-  removeRecords(records);
-  if (memo) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
-  notify(target);
-  return true;
 }

@@ -6,6 +6,7 @@ import { clearHover, refreshDrafts } from '../display/draft';
 import { cancelLastPending, hasPending } from '../display/proposals';
 import { canMoveNode, clearNodeRedo, moveNode } from '../display/drawing';
 import { pauseOnPointer } from '../utilities/cine/pauseOnPointer';
+import { finishInterpolation } from '../utilities/contours/interpolation/interpolationQueue';
 import { inputHeld } from './pointerState';
 export { inputHeld } from './pointerState';
 import {
@@ -88,6 +89,8 @@ export function installInteractionHistory() {
     move(undo) {
       if (inputHeld()) return false;
       flushInput();
+      // Undo takes back an action with everything that follows from it.
+      finishInterpolation();
       clearHover();
       refreshDrafts();
       // Markers without a result are unfinished input, like an open drawing.

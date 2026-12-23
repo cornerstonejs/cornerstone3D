@@ -3,6 +3,7 @@ import { utilities as csUtils } from '@cornerstonejs/core';
 
 import LivewireContourTool from './LivewireContourTool';
 import { LivewirePath } from '../../utilities/livewire/LiveWirePath';
+import { refineDerived } from '../../stateManagement/annotation/derivedContours';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 import { ChangeTypes } from '../../enums';
 import type { ContourSegmentationAnnotation } from '../../types';
@@ -46,6 +47,7 @@ class LivewireContourSegmentationTool extends LivewireContourTool {
         return;
       }
       const { points } = annotation.data.handles;
+      const refined = refineDerived(annotation);
 
       const { element } = enabledElement.viewport;
       if (!this.setupBaseEditData(points[0], element, annotation)) {
@@ -104,6 +106,7 @@ class LivewireContourSegmentationTool extends LivewireContourTool {
       this.scissorsNext = null;
       this.editData = null;
       annotation.data.handles.interpolationSources = null;
+      refined();
 
       if (repeatInterpolation) {
         triggerAnnotationModified(

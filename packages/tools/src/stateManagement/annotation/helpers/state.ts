@@ -5,6 +5,7 @@ import {
 } from '@cornerstonejs/core';
 import { drawingViewport } from '../annotationIndex';
 import { annotationEntry } from '../../records';
+import { causedBy, type Cause } from '../eventCause';
 import { Events, ChangeTypes } from '../../../enums';
 import type { Annotation } from '../../../types/AnnotationTypes';
 import type {
@@ -74,6 +75,16 @@ function triggerAnnotationModified(
   element?: HTMLDivElement,
   changeType = ChangeTypes.HandlesUpdated
 ): void {
+  reportModified(annotation, element, changeType);
+}
+
+/** The same with the cause, which tells interpolation whose change this is. */
+export function reportModified(
+  annotation: Annotation,
+  element?: HTMLDivElement,
+  changeType = ChangeTypes.HandlesUpdated,
+  cause?: Cause
+) {
   const entry = annotationEntry(annotation.annotationUID);
   if (entry && entry.data() === annotation) entry.revision++;
   const enabledElement = element && getEnabledElement(element);
@@ -86,7 +97,7 @@ function triggerAnnotationModified(
     changeType,
   };
 
-  triggerEvent(eventTarget, eventType, eventDetail);
+  triggerEvent(eventTarget, eventType, causedBy(eventDetail, cause));
 }
 
 /**

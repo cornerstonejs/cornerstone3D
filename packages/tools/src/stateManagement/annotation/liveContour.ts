@@ -7,7 +7,7 @@ import {
   sameSliceAs,
 } from '../../utilities/contourSegmentation/contourPlanes';
 import { drawingViewport, queryRecords } from './annotationIndex';
-import { removeRecords } from './removeRecords';
+import { detachRecords, removeRecords } from './removeRecords';
 import {
   validRegion,
   holeFromAnnotation,
@@ -20,9 +20,7 @@ import type {
 } from '../../types';
 import { annotationEntry, guard, isCurrent, type Entry } from '../records';
 import { outsideBatch } from '../batch';
-import { pendingAnnotationEdit } from './annotationEdit';
-import { invalidateAnnotation } from './annotationIndex';
-import { triggerAnnotationModified } from './helpers/state';
+import { editAnnotation } from './annotationEdit';
 
 export interface LiveContour {
   readonly closed: boolean;
@@ -46,13 +44,9 @@ export function liveContour(entry: Entry): LiveContour {
       return false;
     if (record.data.segmentation) {
       const annotation = record as ContourSegmentationAnnotation;
-      return !!replaceContours(
-        annotation.data.segmentation,
-        [],
-        [],
-        { recordHistory: true },
-        [{ annotation, contour: { ...annotation.data.contour, holes } }]
-      );
+      return !!replaceContours(annotation.data.segmentation, [], [], {}, [
+        { annotation, contour: { ...annotation.data.contour, holes } },
+      ]);
     }
     const repaint = () =>
       triggerAnnotationRender(
@@ -64,19 +58,13 @@ export function liveContour(entry: Entry): LiveContour {
           )
           .map(({ viewport }) => viewport)
       );
-    const memo = pendingAnnotationEdit(entry);
-    if (holes.length) shape().holes = holes;
-    else delete shape().holes;
-    invalidateAnnotation(record);
-    if (!memo.commitMemo()) return false;
-    const restore = memo.restoreMemo;
-    memo.restoreMemo = (undo) => {
-      restore(undo);
-      repaint();
-    };
-    utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
-    triggerAnnotationModified(record);
-    repaint();
+    editAnnotation(entry, {
+      apply() {
+        if (holes.length) shape().holes = holes;
+        else delete shape().holes;
+      },
+      announce: repaint,
+    });
     return true;
   }
   return Object.freeze({
@@ -94,12 +82,10 @@ export function liveContour(entry: Entry): LiveContour {
       if (!isCurrent(entry)) return false;
       if (record.data.segmentation) {
         const annotation = record as ContourSegmentationAnnotation;
-        return !!fillRegions(
-          annotation.data.segmentation,
-          { recordHistory: true },
-          undefined,
-          { annotation, holeId }
-        );
+        return !!fillRegions(annotation.data.segmentation, {}, undefined, {
+          annotation,
+          holeId,
+        });
       }
       return change(holes.filter((h) => h.holeId !== holeId));
     },
@@ -143,12 +129,19 @@ export function consumeRoiCut(source: Annotation) {
     return true;
   }
   const entry = annotationEntry(owner.annotationUID);
-  const memo = pendingAnnotationEdit(entry, viewport);
   hole.holeId = utilities.uuidv4();
-  (owner.data.contour.holes ??= []).push(hole);
-  invalidateAnnotation(owner);
-  if (memo.commitMemo()) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
-  removeRecords([source]);
-  triggerAnnotationModified(owner, viewport.element);
+  // The outline was never a step of its own, so it goes with the first event.
+  let tellRemoved: ReturnType<typeof detachRecords>;
+  editAnnotation(entry, {
+    viewport,
+    apply() {
+      (owner.data.contour.holes ??= []).push(hole);
+      tellRemoved = detachRecords([source]);
+    },
+    announce() {
+      tellRemoved?.();
+      tellRemoved = undefined;
+    },
+  });
   return true;
 }

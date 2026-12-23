@@ -1,9 +1,5 @@
-import {
-  contours,
-  editable,
-  removeContours,
-  type ContourEditOptions,
-} from './contourEdits';
+import { contours, editable, type ContourEditOptions } from './contourEdits';
+import { removeContours } from '../../../utilities/contourSegmentation/replaceContours';
 import {
   contourPlane,
   ring,

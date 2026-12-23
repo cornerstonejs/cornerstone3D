@@ -14,7 +14,7 @@ import {
   retireActions,
 } from '../records';
 import type { Annotation } from '../../types/AnnotationTypes';
-import { annotationPresence } from '../annotation/annotationPresence';
+import { presencePart } from '../annotation/annotationPresence';
 import { getSegmentation } from './getSegmentation';
 import { planClear } from './helpers/clearSegmentValue';
 import {
@@ -55,7 +55,7 @@ export function removeSegment(
     .filter((child) => child.target.annotationUID)
     .map((child) => child.data() as Annotation);
   const annotations = contours.length
-    ? annotationPresence(contours, false, entry)
+    ? presencePart(contours, false, entry)
     : undefined;
   const remember = !!options.recordHistory;
 
@@ -86,7 +86,7 @@ export function removeSegment(
           if (!map || (occupant && occupant !== segmentIndex)) return 'retired';
         }
       }
-      return annotations?.canRestore(undo, presence) ?? true;
+      return annotations?.check(undo, presence) ?? true;
     },
     replay(undo: boolean) {
       const data = getSegmentation(segmentationId);
@@ -108,9 +108,9 @@ export function removeSegment(
         attach(entry);
         pixels?.replay(true);
         if (binding) restored = captureSegmentPixels(data, segmentIndex);
-        annotations?.restoreMemo(true);
+        annotations?.replay(true);
       } else {
-        annotations?.restoreMemo(false);
+        annotations?.replay(false);
         pixels?.replay(false);
         detach(entry, remember);
         active = data.activeSegmentIndex === segmentIndex;
@@ -142,7 +142,8 @@ export function removeSegment(
       }
       if (map) syncLegacyLabelmapData(data);
     },
-    announce() {
+    announce(undo: boolean) {
+      annotations?.announce(undo);
       if (pixels?.changed) pixels.announce();
       else
         triggerSegmentationDataModified(
@@ -159,6 +160,7 @@ export function removeSegment(
       operationType: 'segmentation',
       item: { entry, added: false },
       affected: [],
+      owned: () => annotations?.entries ?? [],
       parts: [remove],
     },
     remember

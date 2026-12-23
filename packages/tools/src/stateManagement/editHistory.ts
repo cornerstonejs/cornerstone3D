@@ -41,6 +41,9 @@ export type EditStep = {
   /** The item that the edit creates or deletes. `stays` tells that Undo of a
    * creation left it, because something else uses it by now. */
   item?: { entry: Entry; added: boolean; stays?: () => boolean };
+  /** Items that the parts bring, take or check themselves. Unloading one ends
+   * the step. Read once, after the edit ran. */
+  owned?: () => Iterable<Entry>;
   /** With an id, Undo and Redo send HISTORY_UNDO and HISTORY_REDO. */
   id?: string;
   operationType?: string;
@@ -90,14 +93,20 @@ function itemStatus(
   return !protectedBy(entry, 'readOnly');
 }
 
-function memoOf(step: EditStep): Types.Memo {
+/** The step as an entry of the history. A tool that made its memo when the
+ * gesture began passes it, and pushes it when the gesture ends. */
+export function memoOf(
+  step: EditStep,
+  memo: Partial<Types.Memo> = {}
+): Types.Memo {
   const { item, parts, id, operationType } = step;
   const affected = step.affected.filter((entry) => entry !== item?.entry);
+  const owned = [...(step.owned?.() ?? [])];
   return dependOn<Types.Memo>(
-    {
+    Object.assign(memo, {
       id,
       operationType,
-      canRestore(undo, presence) {
+      canRestore(undo: boolean, presence?: Presence) {
         const access = combineStatus([
           ...(item ? [itemStatus(item, undo, presence)] : []),
           replayStatus(affected, presence),
@@ -110,7 +119,7 @@ function memoOf(step: EditStep): Types.Memo {
         return status === true ? access : status;
       },
       onBlocked() {
-        const items = item ? [item.entry, ...affected] : affected;
+        const items = [...(item ? [item.entry] : []), ...affected, ...owned];
         const held = items.find((entry) => protectedBy(entry, 'readOnly'));
         rejectChange(
           held ? 'readOnly' : 'changedWhileRunning',
@@ -118,9 +127,9 @@ function memoOf(step: EditStep): Types.Memo {
         );
       },
       restoreMemo: (undo = true) => run(step, undo),
-      onRestored: (undo) => announce(step, undo),
-    },
-    item ? [item.entry, ...affected] : affected
+      onRestored: (undo: boolean) => announce(step, undo),
+    }),
+    [...(item ? [item.entry] : []), ...affected, ...owned]
   );
 }
 

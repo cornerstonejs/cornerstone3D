@@ -93,10 +93,9 @@ export function startHoleGesture(
     if (!check(viewport, 'edit', entry.target).allowed || !validRegion(record))
       return cancel();
     cleanup();
-    if (memo.commitMemo()) {
-      utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
-      triggerAnnotationModified(record, element);
-    }
+    // Interpolation follows the hole, so the event is part of the gesture.
+    if (shape.holes !== original) triggerAnnotationModified(record, element);
+    if (memo.commitMemo()) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
     triggerAnnotationRender(views);
   }
   state.isInteractingWithTool = true;

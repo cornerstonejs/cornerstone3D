@@ -132,13 +132,9 @@ export function createPolylineHole(
   const contour = { ...current, holes: [...(current.holes ?? []), hole] };
   if (!validRegion(target, contour)) return;
   if (
-    replaceContours(
-      target.data.segmentation,
-      [source],
-      [],
-      { viewport, recordHistory: true },
-      [{ annotation: target, contour }]
-    )
+    replaceContours(target.data.segmentation, [source], [], { viewport }, [
+      { annotation: target, contour },
+    ])
   )
     updateViewportsForAnnotations(viewport, [target, source]);
 }

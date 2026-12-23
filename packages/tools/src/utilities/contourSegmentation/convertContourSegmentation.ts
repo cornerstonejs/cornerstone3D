@@ -1,18 +1,23 @@
-import type { ContourSegmentationAnnotation as Contour } from '../../types';
-import { annotationEntry, guard } from '../../stateManagement/records';
+import { utilities } from '@cornerstonejs/core';
 import {
-  forgetAnnotation,
-  indexAnnotation,
-} from '../../stateManagement/annotation/annotationIndex';
-import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
-
-const FREEHAND = 'PlanarFreehandContourSegmentationTool';
+  captureShape,
+  shapePart,
+} from '../../stateManagement/annotation/annotationShape';
+import { reportModified } from '../../stateManagement/annotation/helpers/state';
+import { performEdit } from '../../stateManagement/editHistory';
+import { annotationEntry, guard } from '../../stateManagement/records';
+import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
+import type { ContourSegmentationAnnotation as Contour } from '../../types';
+import { finishInterpolation } from '../contours/interpolation/interpolationQueue';
+import { FREEHAND, becomeFreehand } from './freehandContour';
 
 /** Change the tool used to edit a contour. Keep its identity, family,
- * placement and presentation. Reindex it under its new tool. */
+ * placement and presentation. Reindex it under its new tool. Undo gives the
+ * controls of the former tool back. */
 export default function convertContourSegmentationAnnotation(
   annotation: Contour
 ): Contour | undefined {
+  finishInterpolation();
   const entry = annotationEntry(annotation.annotationUID);
   const polyline = annotation.data?.contour?.polyline;
   if (
@@ -23,21 +28,35 @@ export default function convertContourSegmentationAnnotation(
   )
     return;
   if (annotation.metadata.toolName === FREEHAND) return annotation;
-  forgetAnnotation(annotation);
-  const { metadata, data } = annotation;
-  metadata.originalToolName ??= metadata.toolName;
-  metadata.toolName = FREEHAND;
-  data.handles = {
-    ...data.handles,
-    points: [polyline[0], polyline[polyline.length - 1]].map((p) => [
-      p[0],
-      p[1],
-      p[2],
-    ]),
-  };
-  data.cachedStats = {};
-  annotation.invalidated = true;
-  indexAnnotation(annotation);
-  triggerAnnotationModified(annotation);
+  const shape = shapePart([captureShape(entry)], {
+    apply() {
+      becomeFreehand(annotation);
+      annotation.data.cachedStats = {};
+      annotation.invalidated = true;
+    },
+  });
+  performEdit({
+    id: utilities.uuidv4(),
+    operationType: 'annotation',
+    affected: [entry],
+    parts: [
+      {
+        ...shape,
+        announce(undo, first) {
+          // The outline is the same, so interpolation has nothing to follow.
+          if (first)
+            reportModified(annotation, undefined, undefined, 'settled');
+          else shape.announce(undo);
+          const { segmentation } = annotation.data;
+          if (segmentation)
+            triggerSegmentationDataModified(
+              segmentation.segmentationId,
+              undefined,
+              segmentation.segmentIndex
+            );
+        },
+      },
+    ],
+  });
   return annotation;
 }

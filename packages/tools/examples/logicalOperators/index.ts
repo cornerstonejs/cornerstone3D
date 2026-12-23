@@ -245,7 +245,6 @@ function performLogicalOperation(operation: csToolTypes.LogicalOperation) {
     segmentationId,
     segmentIndex: outputSegmentIndex,
     viewport,
-    recordHistory: true,
   };
   const combine = {
     [LogicalOperation.Union]: add,
@@ -255,7 +254,7 @@ function performLogicalOperation(operation: csToolTypes.LogicalOperation) {
   };
   if (operation === LogicalOperation.Copy) copy(first, result);
   else if (operation === LogicalOperation.Delete)
-    deleteOperation(first, { viewport, recordHistory: true });
+    deleteOperation(first, { viewport });
   else combine[operation](first, second, result);
 }
 

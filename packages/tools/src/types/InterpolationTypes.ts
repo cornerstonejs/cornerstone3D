@@ -34,8 +34,6 @@ export type InterpolationSource =
 export type AcceptInterpolationSelector = {
   /** Only accept contours belonging to this interpolation. */
   interpolationUID?: string;
-  /** Record acceptance as one reversible change. */
-  recordHistory?: boolean;
   /**
    *  Specify the tool names to apply this to, defaulting to all
    *  interpolation tools registered

@@ -11,12 +11,11 @@ import { copySegment } from '../../stateManagement/segmentation/copySegment';
 import {
   contours,
   editable,
-  removeContours,
   type ContourEditOptions,
 } from '../../stateManagement/segmentation/utilities/contourEdits';
 import { BooleanOp } from './clipperBooleanOps';
 import { combineContours } from './combineContours';
-import { replaceContours } from './replaceContours';
+import { removeContours, replaceContours } from './replaceContours';
 
 export type SegmentInfo = SegmentTarget;
 export type OperatorOptions = (SegmentTarget | SegmentationTarget) &
@@ -99,21 +98,14 @@ export const intersect = operation(BooleanOp.Intersection);
 export const xor = operation(BooleanOp.Xor);
 
 export function copy(from: SegmentInfo, options: OperatorOptions) {
-  const {
-    segmentationId,
-    segmentIndex,
-    color,
-    label,
-    viewport,
-    recordHistory,
-  } = options;
+  const { segmentationId, segmentIndex, color, label, viewport } = options;
   return copySegment({
     from,
     to: { segmentationId, segmentIndex },
     color,
     label,
     viewport,
-    recordHistory,
+    recordHistory: true,
   });
 }
 

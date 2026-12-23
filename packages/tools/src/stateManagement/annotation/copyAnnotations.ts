@@ -57,11 +57,21 @@ export function cloneFamilies(
   return { records, ids: uids.map((uid) => ids.get(uid)) };
 }
 
+/** For copySegment, which does not call `onRestored`. Its events therefore
+ * still go out during the replay. */
 export function copiedAnnotationsMemo(
   records: Annotation[],
   parent?: Entry
 ): Types.Memo {
-  return annotationPresence(records, true, parent);
+  const memo = annotationPresence(records, true, parent);
+  const { restoreMemo, onRestored } = memo;
+  return Object.assign(memo, {
+    restoreMemo(undo = true) {
+      restoreMemo(undo);
+      onRestored(undo);
+    },
+    onRestored: undefined,
+  });
 }
 
 /** Copy even a signed-off source into an editable read. Returns the new UIDs in input order. */
@@ -78,7 +88,7 @@ export function copyAnnotations(
   if (!added.length) return false;
   if (options.recordHistory)
     utilities.HistoryMemo.DefaultHistoryMemo.push(
-      copiedAnnotationsMemo(records)
+      annotationPresence(records, true)
     );
   return ids;
 }

@@ -1,50 +1,28 @@
 import { getAnnotation } from '../../annotation/annotationState';
-import {
-  getAnnotationsUIDMapFromSegmentation,
-  removeCompleteContourAnnotation,
-} from '../utilities';
+import { getAnnotationsUIDMapFromSegmentation } from '../utilities';
 import { isContourSegmentationAnnotation } from '../../../utilities/contourSegmentation';
+import { removeContours } from '../../../utilities/contourSegmentation/replaceContours';
 import type { ContourSegmentationAnnotation } from '../../../types';
 
 /**
- * Clears/removes all contour segment annotations for a given segment index.
- * With recordHistory, record one step per family of contours.
+ * Removes all contours of a segment as one step in history. A protected
+ * contour stops the whole removal.
  *
  * @param segmentationId - The unique identifier of the segmentation.
  * @param segmentIndex - The index of the segment to clear/remove the annotations from.
- * @param options - Optional. recordHistory: when true, record this removal in history.
  */
 export function removeContourSegmentAnnotations(
   segmentationId: string,
-  segmentIndex: number,
-  options?: { recordHistory?: boolean }
+  segmentIndex: number
 ) {
-  const annotationUIDsMap =
-    getAnnotationsUIDMapFromSegmentation(segmentationId);
-  if (!annotationUIDsMap) {
-    return;
-  }
-
-  const annotationUIDsSet = annotationUIDsMap.get(segmentIndex);
-  if (!annotationUIDsSet) {
-    return;
-  }
-
-  const annotationUIDs = Array.from(annotationUIDsSet);
-  const annotations: ContourSegmentationAnnotation[] = [];
-
-  for (const annotationUID of annotationUIDs) {
-    const annotation = getAnnotation(annotationUID);
-    if (isContourSegmentationAnnotation(annotation)) {
-      annotations.push(annotation as ContourSegmentationAnnotation);
-    }
-  }
-
-  if (annotations.length === 0) {
-    return;
-  }
-
-  for (const annotation of annotations) {
-    removeCompleteContourAnnotation(annotation, options);
-  }
+  const uids =
+    getAnnotationsUIDMapFromSegmentation(segmentationId)?.get(segmentIndex);
+  const contours = Array.from(uids ?? [], getAnnotation).filter((annotation) =>
+    isContourSegmentationAnnotation(annotation)
+  );
+  removeContours(
+    { segmentationId, segmentIndex },
+    contours as ContourSegmentationAnnotation[],
+    {}
+  );
 }

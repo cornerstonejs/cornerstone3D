@@ -54,7 +54,6 @@ const { addAnnotation, getAnnotation, removeAllAnnotations } = annotation.state;
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const from = { segmentationId: 'mask', segmentIndex: 1 };
 const other = { segmentationId: 'mask', segmentIndex: 2 };
-const save = { recordHistory: true };
 const next = { segmentationId: 'mask' };
 const pane = (group) => ({
   id: 'pane',
@@ -83,8 +82,9 @@ function square(
   uid,
   x = 0,
   width = 40,
-  { z = 5, group = 10, set = 'series', target = from, parent } = {}
+  { z = 5, set = 'series', target = from, parent, ...rest } = {}
 ) {
+  const group = 'group' in rest ? rest.group : 10;
   const polyline = [
     [x, x, z],
     [x + width / 2, x, z],
@@ -144,7 +144,7 @@ it('removes nested outlines only in the same slice and phase, whichever series t
   square('slice', 2, 8, { z: 6 });
   square('phase', 2, 8, { group: 20 });
   square('series', 2, 8, { set: 'other' });
-  expect(removeContourHoles('mask', 1, save)).toBe(true);
+  expect(removeContourHoles('mask', 1)).toBe(true);
   expect(roots()).toEqual(['parent', 'phase', 'slice']);
   expect(history.undo()).toBe(true);
   expect(getAnnotation('unlinked')).toBeDefined();
@@ -193,7 +193,7 @@ it('moves holes and creates the receiving segment as one reversible step', () =>
   const parent = square('parent');
   const a = square('a', 2, 5, { parent });
   const b = square('b', 15, 5, { parent });
-  const index = convertContourHoles({ from, to: next, viewport, ...save });
+  const index = convertContourHoles({ from, to: next, viewport });
   expect(index).toBe(3);
   const ids = roots(3);
   expect(ids).toHaveLength(2);
@@ -246,7 +246,6 @@ it.each([
         from,
         to: reason === 'locked target' ? other : next,
         viewport,
-        ...save,
       })
     ).toBe(false);
     expect(stored().segments[3]).toBeUndefined();
@@ -260,7 +259,7 @@ it('reduces each outline without moving it to another plane or changing another 
   const a = square('a');
   const b = square('b', 20, 30, { z: 6 });
   const c = square('c', 20, 30, { group: 20 });
-  expect(decimateContours('mask', 1, { viewport, ...save })).toBe(true);
+  expect(decimateContours('mask', 1, { viewport })).toBe(true);
   expect(a.data.contour.polyline).toHaveLength(4);
   expect(b.data.contour.polyline.map((p) => p[2])).toEqual([6, 6, 6, 6]);
   expect(c.data.contour.polyline).toHaveLength(5);
@@ -275,7 +274,7 @@ it('removes small islands by physical area, leaving open outlines intact', () =>
   square('large');
   square('small', 50, 8);
   square('open', 60, 5).data.contour.closed = false;
-  expect(removeContourIslands('mask', 1, { threshold: 3, ...save })).toBe(true);
+  expect(removeContourIslands('mask', 1, { threshold: 3 })).toBe(true);
   expect(roots()).toEqual(['large', 'open']);
   expect(history.undo()).toBe(true);
   expect(roots()).toEqual(['large', 'open', 'small']);
@@ -292,7 +291,7 @@ it.each([
     square('hole', 3, 3, { parent });
     liveSegmentation(from.segmentationId)?.segment(from.segmentIndex)?.lock();
     history.clear();
-    expect(op('mask', 1, save)).toBe(false);
+    expect(op('mask', 1)).toBe(false);
     expect(parent.data.contour.polyline).toHaveLength(5);
     expect(parent.data.contour.holes).toHaveLength(1);
     expect(history.canUndo).toBe(false);
@@ -307,7 +306,6 @@ it('creates one combined segment from protected inputs and replays the same hole
   history.clear();
   const index = subtract(from, other, {
     ...next,
-    ...save,
     label: 'Difference',
     color: [42, 82, 99],
   });
@@ -343,9 +341,9 @@ it('limits an in-place boolean operation to the initiating pane and undoes the l
   square('b', 20, 40, { target: other });
   square('phase20', 0, 15, { group: 20 });
   const label = stored().segments[1].label;
-  expect(
-    intersect(from, other, { ...from, viewport, ...save, label: 'Shared' })
-  ).toBe(1);
+  expect(intersect(from, other, { ...from, viewport, label: 'Shared' })).toBe(
+    1
+  );
   const result = roots().find((uid) => uid !== 'phase20');
   expect(roots()).toContain('phase20');
   expect(getAnnotation('a')).toBeUndefined();
@@ -367,10 +365,10 @@ it('limits an in-place boolean operation to the initiating pane and undoes the l
 it('does not combine coplanar rings across phases or create a row for an empty intersection', () => {
   square('one');
   square('two', 1, 10, { target: other, group: 20 });
-  expect(intersect(from, other, { ...next, ...save })).toBe(false);
+  expect(intersect(from, other, next)).toBe(false);
   expect(history.canUndo).toBe(false);
   expect(stored().segments[3]).toBeUndefined();
-  expect(xor(from, other, { ...next, ...save })).toBe(3);
+  expect(xor(from, other, next)).toBe(3);
   expect(
     roots(3)
       .map((id) => getAnnotation(id).metadata.dimensionGroupNumber)
@@ -380,10 +378,10 @@ it('does not combine coplanar rings across phases or create a row for an empty i
 it('rejects protected writes and records no step for unchanged polygons', () => {
   square('first');
   square('inside', 1, 10, { target: other });
-  expect(add(from, other, { ...from, ...save })).toBe(false);
+  expect(add(from, other, from)).toBe(false);
   setReadOnly(from, true);
-  expect(subtract(from, other, { ...from, ...save, label: 'New' })).toBe(false);
-  expect(deleteOperation(from, save)).toBe(false);
+  expect(subtract(from, other, { ...from, label: 'New' })).toBe(false);
+  expect(deleteOperation(from)).toBe(false);
   expect(roots()).toEqual(['first']);
   expect(stored().segments[1].label).not.toBe('New');
   expect(history.canUndo).toBe(false);
@@ -459,12 +457,9 @@ it('can undo accepting exactly one interpolation without accepting another', () 
   const a = generated('first');
   const b = generated('other');
   b.interpolationUID = 'unrelated';
-  expect(
-    accept(
-      { viewport },
-      { toolNames, interpolationUID: 'shared', recordHistory: true }
-    )
-  ).toBe(true);
+  expect(accept({ viewport }, { toolNames, interpolationUID: 'shared' })).toBe(
+    true
+  );
   expect(a.autoGenerated).toBe(false);
   expect(b.autoGenerated).toBe(true);
   expect(history.undo()).toBe(true);
@@ -491,26 +486,34 @@ it('leaves the full generated set alone when one intermediate slice is protected
   expect(getAnnotation('middle1')).toBeDefined();
   expect(getAnnotation('middle2')).toBeDefined();
 });
-it('interpolates geometry between slices and stops a queued write after a phase change', async () => {
-  const start = generated('start', { index: 0, z: 0 });
-  const end = generated('end', { index: 2, z: 2 });
-  start.autoGenerated = end.autoGenerated = false;
-  const request = interpolationData(start);
-  interpolate(request);
-  Object.assign(viewport, pane(20));
-  await Promise.resolve();
-  expect(annotation.state.getAllAnnotations()).toHaveLength(2);
-  Object.assign(viewport, pane(10));
-  interpolate(request);
-  await Promise.resolve();
-  expect(annotation.state.getAllAnnotations()).toHaveLength(3);
-  const middle = annotation.state
-    .getAllAnnotations()
-    .find((item) => item.autoGenerated);
-  expect(middle.metadata.sliceIndex).toBe(1);
-  expect(middle.data.contour.polyline[0][2]).toBeCloseTo(1);
-  expect(middle.autoGenerated).toBe(true);
-});
+it.each([
+  ['a phase', 10],
+  ['no phase', undefined],
+])(
+  'interpolates geometry between slices and stops a queued write after a phase change, for contours that name %s',
+  async (_, group) => {
+    // A contour without a phase shows with each one.
+    const place = group ? {} : { group };
+    const start = generated('start', { index: 0, z: 0, ...place });
+    const end = generated('end', { index: 2, z: 2, ...place });
+    start.autoGenerated = end.autoGenerated = false;
+    const request = interpolationData(start);
+    interpolate(request);
+    Object.assign(viewport, pane(20));
+    await Promise.resolve();
+    expect(annotation.state.getAllAnnotations()).toHaveLength(2);
+    Object.assign(viewport, pane(10));
+    interpolate(request);
+    await Promise.resolve();
+    expect(annotation.state.getAllAnnotations()).toHaveLength(3);
+    const middle = annotation.state
+      .getAllAnnotations()
+      .find((item) => item.autoGenerated);
+    expect(middle.metadata.sliceIndex).toBe(1);
+    expect(middle.data.contour.polyline[0][2]).toBeCloseTo(1);
+    expect(middle.autoGenerated).toBe(true);
+  }
+);
 it('starts a new contour mask with a drawing target unless explicitly empty', () => {
   const representation = { type: 'Contour' };
   segmentation.addSegmentations([
