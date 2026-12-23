@@ -47,6 +47,11 @@ const labelmapOf = (scene) =>
   segmentation.state.getSegmentation(scene.key).representationData.Labelmap;
 const layerOf = (scene, index) =>
   labelmapOf(scene).segmentBindings[index]?.labelmapId;
+const labelOf = (scene, index) =>
+  segmentation.helpers.getLabelValueForSegment(
+    segmentation.state.getSegmentation(scene.key),
+    index
+  );
 const copy = (scene, from) =>
   segmentation.copySegment({
     from: { segmentationId: scene.key, segmentIndex: from },
@@ -317,6 +322,97 @@ describe('a mask with as many segments as a byte has labels', () => {
     const marks = { visit: (_slice, { paint }) => paint(3) };
     expect(whole.commit([{ marks }])).toBe(true);
     expect(scene.state().stored[NEW]).toEqual([3]);
+  });
+
+  // The 6.0 betas threw a RangeError where no label is free, and applications
+  // used it to add a layer of their own.
+  it('answers with the number while there is no label, and changes nothing', async () => {
+    const scene = await open();
+    const before = scene.state();
+    const { cursor } = history;
+    expect(labelOf(scene, FULL)).toBe(FULL);
+    expect(labelOf(scene, NEW)).toBe(NEW);
+    // So the answer is no label that these images can hold.
+    expect(Uint8Array.of(labelOf(scene, NEW))[0]).toBe(0);
+    expect(labelmapOf(scene).segmentBindings).not.toHaveProperty(`${NEW}`);
+    expect(scene.state()).toEqual(before);
+    expect(scene.layerCount()).toBe(1);
+    expect(history.cursor).toBe(cursor);
+  });
+
+  it.each([
+    ['a new row', (scene) => segmentation.addSegment(scene.key) === NEW],
+    [
+      'the first stroke',
+      (scene) => {
+        scene.select(NEW);
+        return scene.stroke('paint', away);
+      },
+    ],
+  ])('stores where the binding says after %s', async (_name, make) => {
+    const scene = await open();
+    const { stored } = scene.state();
+    // A lock of another segment is no reason to refuse the layer.
+    segmentation.get(scene.key).segment(1).lock();
+    expect(make(scene)).toBe(true);
+    const live = segmentation.get(scene.key).segment(NEW);
+    const grid = { imageIds: scene.imageIds };
+    expect(
+      await segmentation.modifySegment(live, 'add', { grid, runs: [3, 5] })
+    ).toBe(true);
+    const { labelmaps, segmentBindings } = labelmapOf(scene);
+    const { labelmapId, labelValue } = segmentBindings[NEW];
+    expect(labelOf(scene, NEW)).toBe(labelValue);
+    expect(labelValue).not.toBe(NEW);
+    expect(labelmapId).not.toBe(layerOf(scene, 1));
+    expect(scene.layerCount()).toBe(2);
+    const { voxelManager } = cache.getImage(labelmaps[labelmapId].imageIds[0]);
+    expect([3, 4].map((i) => voxelManager.getAtIndex(i))).toEqual([
+      labelValue,
+      labelValue,
+    ]);
+    // Nothing went into the full layer.
+    expect(scene.state().stored[1]).toEqual(stored[1]);
+    checkLabels(scene);
+  });
+
+  it('takes the wide layer of an application, and adds none', async () => {
+    const scene = await open();
+    const labelmap = labelmapOf(scene);
+    const own = imageLoader.createAndCacheDerivedImages(scene.imageIds, {
+      targetBuffer: { type: 'Uint16Array' },
+    });
+    segmentation.updateSegmentations([
+      {
+        segmentationId: scene.key,
+        payload: {
+          representationData: {
+            Labelmap: {
+              ...labelmap,
+              primaryLabelmapId: 'own',
+              labelmaps: {
+                ...labelmap.labelmaps,
+                own: {
+                  labelmapId: 'own',
+                  storageKind: 'stack',
+                  imageIds: own.map(({ imageId }) => imageId),
+                  referencedImageIds: scene.imageIds,
+                },
+              },
+            },
+          },
+        },
+      },
+    ]);
+    expect(labelOf(scene, NEW)).toBe(NEW);
+    expect(segmentation.addSegment(scene.key)).toBe(NEW);
+    expect(scene.stroke('paint', away)).toBe(true);
+    expect(labelmapOf(scene).segmentBindings[NEW]).toEqual({
+      labelmapId: 'own',
+      labelValue: NEW,
+    });
+    expect(scene.layerCount()).toBe(2);
+    checkLabels(scene);
   });
 
   it('ends a stroke that waits when the application replaces a full mask', async () => {
