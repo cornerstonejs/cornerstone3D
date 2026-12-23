@@ -21,6 +21,7 @@ jest.mock('@cornerstonejs/core', () => {
 jest.mock(
   '../../stateManagement/segmentation/SegmentationRenderingEngine',
   () => ({
+    segmentationRenderingEngine: { renderNow: jest.fn() },
     triggerSegmentationRender: jest.fn(),
   })
 );
@@ -54,7 +55,10 @@ jest.mock('../../tools/displayTools/Labelmap/syncStackLabelmapActors', () => ({
 
 jest.mock(
   '../../tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan',
-  () => ({ syncVolumeLabelmapSlab: jest.fn() })
+  () => ({
+    changesLabelmapMount: jest.fn(() => false),
+    syncVolumeLabelmapSlab: jest.fn(),
+  })
 );
 
 import {
@@ -65,8 +69,14 @@ import {
 import { SegmentationRepresentations } from '../../enums';
 import imageChangeEventListener from './imageChangeEventListener';
 import { getSegmentationRepresentations } from '../../stateManagement/segmentation/getSegmentationRepresentation';
-import { triggerSegmentationRender } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
-import { syncVolumeLabelmapSlab } from '../../tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan';
+import {
+  segmentationRenderingEngine,
+  triggerSegmentationRender,
+} from '../../stateManagement/segmentation/SegmentationRenderingEngine';
+import {
+  changesLabelmapMount,
+  syncVolumeLabelmapSlab,
+} from '../../tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan';
 import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 
 const viewportId = 'viewport';
@@ -132,6 +142,32 @@ describe('segmentation imageChangeEventListener on a slab change of a planar vie
     );
     // At once, for the frame that comes before the segmentation render.
     expect(syncVolumeLabelmapSlab).toHaveBeenCalledTimes(3);
+  });
+
+  it('holds the draws until a labelmap that has to be mounted another way is there', async () => {
+    const release = jest.fn();
+    const { viewport } = getEnabledElement(element) as unknown as {
+      viewport: { holdDraws: () => () => void };
+    };
+    let mounted: () => void;
+
+    viewport.holdDraws = jest.fn(() => release);
+    (changesLabelmapMount as jest.Mock).mockReturnValueOnce(true);
+    (segmentationRenderingEngine.renderNow as jest.Mock).mockReturnValueOnce(
+      new Promise<void>((resolve) => (mounted = resolve))
+    );
+    changeDepth(element, 0, 4);
+
+    expect(viewport.holdDraws).toHaveBeenCalledTimes(1);
+    expect(segmentationRenderingEngine.renderNow).toHaveBeenCalledWith(
+      viewport
+    );
+    expect(mockedTriggerRender).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(release).not.toHaveBeenCalled();
+    mounted();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('ignores its own updates, in-plane movement, missing masks and disabled elements', () => {

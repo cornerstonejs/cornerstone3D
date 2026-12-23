@@ -4327,6 +4327,27 @@ class PlanarViewport extends BaseViewport<
     };
   }
 
+  /**
+   * Holds the draws of this viewport while a tool mounts a layer that belongs to
+   * a change of the picture, as the labelmap volume of a new slab. The picture
+   * before stays until then, and one draw shows both.
+   *
+   * @internal
+   * @returns A function that ends the hold, and draws when a draw was asked for
+   */
+  holdDraws(): () => void {
+    let holds = true;
+
+    this.remountRenderHolds += 1;
+
+    return () => {
+      if (holds) {
+        holds = false;
+        this.releaseRemountRenderHold();
+      }
+    };
+  }
+
   /** @internal Runs the tasks of `registerBeforeDrawTask`. */
   runBeforeDrawTasks(): void {
     this.beforeDrawTasks.forEach((task) => {

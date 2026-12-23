@@ -26,7 +26,10 @@ import {
 import { getLabelmapActorEntries } from '../../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { tagLabelmapVolume } from '../../../../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
-import { sourceSlabThickness } from '../../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import {
+  canRenderVolumeViewportLabelmapAsImage,
+  sourceSlabThickness,
+} from '../../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
 import {
   getRenderPlanLayer,
@@ -120,6 +123,25 @@ export function syncVolumeLabelmapSlab(
         viewport.setDisplaySetAppearance(displaySetId, { slabThickness });
       }
     }
+  );
+}
+
+/**
+ * Whether a labelmap that a viewport shows has to be mounted another way: as
+ * slice images where the picture is a slice, and from its volume in a slab.
+ */
+export function changesLabelmapMount(
+  viewport: Types.IViewport,
+  segmentation: Segmentation
+): boolean {
+  const drawsImages = canRenderVolumeViewportLabelmapAsImage(
+    viewport,
+    segmentation
+  );
+
+  return !!getLabelmapActorEntries(viewport, segmentation.segmentationId)?.some(
+    (actorEntry) =>
+      isImageMountedActorEntry(viewport, actorEntry) !== drawsImages
   );
 }
 

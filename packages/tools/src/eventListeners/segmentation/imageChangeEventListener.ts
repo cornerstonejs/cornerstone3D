@@ -8,7 +8,10 @@ import {
   Enums,
   getEnabledElementByIds,
 } from '@cornerstonejs/core';
-import { triggerSegmentationRender } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
+import {
+  segmentationRenderingEngine,
+  triggerSegmentationRender,
+} from '../../stateManagement/segmentation/SegmentationRenderingEngine';
 import { SegmentationRepresentations } from '../../enums';
 import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import {
@@ -17,7 +20,10 @@ import {
 } from '../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { getSegmentationRepresentations } from '../../stateManagement/segmentation/getSegmentationRepresentation';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { syncVolumeLabelmapSlab } from '../../tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan';
+import {
+  changesLabelmapMount,
+  syncVolumeLabelmapSlab,
+} from '../../tools/displayTools/Labelmap/labelmapRenderPlan/volumeLabelmapPlan';
 import { syncStackLabelmapActors } from '../../tools/displayTools/Labelmap/syncStackLabelmapActors';
 
 const enable = function (element: HTMLDivElement): void {
@@ -125,12 +131,24 @@ function onRenderPlanChanged({
   if (!labelmaps?.length) return;
 
   // The segmentation render comes a frame after the picture. A slab that goes
-  // would leave the labels of other slices on this one until then.
-  labelmaps.forEach(({ segmentationId }) => {
-    const segmentation = getSegmentation(segmentationId);
-    if (segmentation) syncVolumeLabelmapSlab(viewport, segmentation);
-  });
-  triggerSegmentationRender(viewport);
+  // would leave the labels of other slices on this one until then, and a slab
+  // that comes would miss the labels in its depth.
+  const segmentations = labelmaps
+    .map(({ segmentationId }) => getSegmentation(segmentationId))
+    .filter(Boolean);
+  segmentations.forEach((segmentation) =>
+    syncVolumeLabelmapSlab(viewport, segmentation)
+  );
+  if (
+    !segmentations.some((segmentation) =>
+      changesLabelmapMount(viewport, segmentation)
+    )
+  ) {
+    triggerSegmentationRender(viewport);
+    return;
+  }
+  const release = (viewport as PlanarViewport).holdDraws();
+  void segmentationRenderingEngine.renderNow(viewport).finally(release);
 }
 
 /**

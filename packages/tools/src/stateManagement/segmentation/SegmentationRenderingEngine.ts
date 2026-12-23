@@ -178,17 +178,41 @@ class SegmentationRenderingEngine {
     });
   };
 
-  _triggerRender(target: string | Types.IViewport) {
+  /**
+   * Renders the segmentations of a viewport at once, and not in the next
+   * animation frame.
+   *
+   * @returns A promise that resolves when its labelmaps are mounted. Another
+   * representation, such as a surface that is computed, can still be on its way.
+   */
+  public async renderNow(viewport: Types.IViewport): Promise<void> {
+    this._needsRender.delete(viewport);
+    invalidateLabelmapCuts(viewport);
+    try {
+      await Promise.all(
+        this._triggerRender(viewport)
+          .filter(({ type }) => type === SegmentationRepresentations.Labelmap)
+          .map(({ mounting }) => mounting)
+      );
+    } catch (error) {
+      cs3dLogger.error(error);
+    }
+  }
+
+  /** @returns the mounts that it started */
+  _triggerRender(
+    target: string | Types.IViewport
+  ): Array<{ type: string; mounting: Promise<unknown> }> {
     const viewport =
       typeof target === 'string'
         ? getEnabledElementByViewportId(target)?.viewport
         : target;
-    if (!viewport || viewport.isDestroyed) return;
+    if (!viewport || viewport.isDestroyed) return [];
     const mount = mountOf(viewport);
     mount?.reconcile();
     const segmentationRepresentations =
       getSegmentationRepresentations(viewport);
-    if (!segmentationRepresentations?.length) return;
+    if (!segmentationRepresentations?.length) return [];
 
     const isGone = () => viewport.isDestroyed || mount !== mountOf(viewport);
     // One render of the viewport shows every segmentation that is ready. One
@@ -213,15 +237,20 @@ class SegmentationRenderingEngine {
     };
 
     const started = segmentationRepresentations
-      .map((representation) => this._mount(viewport, mount, representation))
-      .filter(Boolean);
+      .map((representation) => ({
+        type: representation.type,
+        mounting: this._mount(viewport, mount, representation),
+      }))
+      .filter(({ mounting }) => mounting);
     waiting = started.length;
-    started.forEach((mounting) =>
-      mounting.then(settle, (error) => {
+
+    return started.map(({ type, mounting }) => ({
+      type,
+      mounting: mounting.then(settle, (error) => {
         cs3dLogger.error(error);
         settle();
-      })
-    );
+      }),
+    }));
   }
 
   /**
