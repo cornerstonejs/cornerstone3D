@@ -11,6 +11,8 @@ const {
   VolumeCroppingTool,
   OrientationControllerTool,
   OrientationMarkerTool,
+  AdvancedMagnifyTool,
+  SplineROITool,
   WindowLevelTool,
   PanTool,
   ToolGroupManager,
@@ -187,6 +189,26 @@ const CASES = [
     setUp: (toolGroup) =>
       toolGroup.setToolEnabled(OrientationMarkerTool.toolName),
   },
+  {
+    // The glass has a tool group of its own with a copy of the spline tool.
+    name: 'AdvancedMagnifyTool with a glass on a viewport',
+    tools: [AdvancedMagnifyTool, SplineROITool],
+    scene: 'mpr',
+    setUp: (toolGroup, [viewport]) => {
+      const canvas = [150, 150];
+
+      toolGroup.setToolPassive(SplineROITool.toolName);
+      toolGroup.setToolEnabled(SplineROITool.toolName);
+      toolGroup.setToolActive(AdvancedMagnifyTool.toolName);
+      toolGroup.getToolInstance(AdvancedMagnifyTool.toolName).addNewAnnotation({
+        detail: {
+          element: viewport.element,
+          currentPoints: { canvas, world: viewport.canvasToWorld(canvas) },
+        },
+        preventDefault() {},
+      });
+    },
+  },
 ];
 
 describe('The listeners of a tool group that is made, used and destroyed five times -- ', () => {
@@ -229,8 +251,8 @@ describe('The listeners of a tool group that is made, used and destroyed five ti
         viewports.forEach(({ id }) =>
           toolGroup.addViewport(id, renderingEngineId)
         );
-        setUp(toolGroup);
-        setUp(toolGroup);
+        setUp(toolGroup, viewports);
+        setUp(toolGroup, viewports);
         renderingEngine.render();
         await frames();
 

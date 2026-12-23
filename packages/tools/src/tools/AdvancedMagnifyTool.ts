@@ -8,6 +8,7 @@ import { AnnotationTool } from './base';
 import {
   cache,
   getEnabledElement,
+  getEnabledElementByIds,
   utilities as csUtils,
   eventTarget,
   Enums,
@@ -45,6 +46,7 @@ import type {
   ToolProps,
   SVGDrawingHelper,
   Annotation,
+  Annotations,
   IToolGroup,
 } from '../types';
 import type { AdvancedMagnifyAnnotation } from '../types/ToolSpecificAnnotationTypes';
@@ -61,7 +63,10 @@ import type { StyleSpecifier } from '../types/AnnotationStyle';
 import { getCanvasCircleRadius } from '../utilities/math/circle';
 
 import { vec2, vec3 } from 'gl-matrix';
-import { getToolGroupForViewport } from '../store/ToolGroupManager';
+import {
+  destroyToolGroup,
+  getToolGroupForViewport,
+} from '../store/ToolGroupManager';
 import debounce from '../utilities/debounce';
 import type {
   AnnotationRemovedEventType,
@@ -139,8 +144,9 @@ type SourceImageSize = Pick<
 
 type MagnifyViewportsMapEntry = {
   annotation: AdvancedMagnifyAnnotation;
-  magnifyViewport: AdvancedMagnifyViewport;
-  magnifyViewportInfo: MagnifyViewportInfo;
+  /** The picture, while the source viewport is open and can have one. */
+  magnifyViewport?: AdvancedMagnifyViewport;
+  magnifyViewportInfo: Omit<MagnifyViewportInfo, 'sourceEnabledElement'>;
   /** The size of the image that the source viewport showed last. */
   sourceImageSize?: SourceImageSize;
 };
@@ -156,19 +162,51 @@ function getSourceImageSize(image?: Types.IImage): SourceImageSize | undefined {
   return { rows, columns, numberOfComponents };
 }
 
+/** Whether a magnifying glass is on a viewport. A viewport that is opened again
+ * under its IDs is a new object and gets the glasses of the former one. */
+function isGlassOf(
+  annotation: Annotation,
+  viewport: Pick<Types.IViewport, 'id' | 'renderingEngineId'>
+): boolean {
+  const { sourceViewportId, sourceRenderingEngineId } =
+    annotation.data as AdvancedMagnifyAnnotation['data'];
+
+  return (
+    sourceViewportId === viewport.id &&
+    sourceRenderingEngineId === viewport.renderingEngineId
+  );
+}
+
+/** The handles of a glass: the top, right, bottom and left of its circle. */
+function getCanvasHandlePoints(
+  [x, y]: Types.Point2,
+  radius: number
+): Types.Point2[] {
+  return [
+    [x, y - radius],
+    [x + radius, y],
+    [x, y + radius],
+    [x - radius, y],
+  ];
+}
+
 // New abstraction layer
 interface MagnifyViewportManager {
   createViewport(
     annotation: AdvancedMagnifyAnnotation,
     viewportInfo: MagnifyViewportInfo
   ): AdvancedMagnifyViewport;
-  getViewport(magnifyViewportId: string): AdvancedMagnifyViewport;
+  getViewport(magnifyViewportId: string): AdvancedMagnifyViewport | undefined;
+  showOnly(viewport: Types.IViewport, annotations: Annotation[]): void;
   destroyViewport(magnifyViewportId: string): void;
   dispose(): void;
 }
 
 class AdvancedMagnifyTool extends AnnotationTool {
   static annotationKind = 'toolState' as const;
+  /** The user puts a glass on a pane, so the eraser and
+   * `removeAllAnnotations` take it away. */
+  static erasable = true;
   static toolName;
   static Actions = AdvancedMagnifyToolActions;
 
@@ -319,17 +357,34 @@ class AdvancedMagnifyTool extends AnnotationTool {
     return annotation;
   };
 
+  /** Removes the glasses of its tool group and those of closed viewports. */
   onSetToolDisabled = () => {
-    // reset
-    this.magnifyViewportManager.dispose();
-    // remove the annotations from the state for that toolGroup
-    const annotations = allRecords();
-    annotations.forEach((annotation) => {
-      if (annotation.metadata.toolName === this.getToolName()) {
+    for (const annotation of allRecords()) {
+      if (annotation.metadata.toolName !== this.getToolName()) continue;
+      const { sourceViewportId, sourceRenderingEngineId } = (
+        annotation as AdvancedMagnifyAnnotation
+      ).data;
+      const toolGroup = getToolGroupForViewport(
+        sourceViewportId,
+        sourceRenderingEngineId
+      );
+      if (!toolGroup || toolGroup.id === this.toolGroupId)
         removeAnnotation(annotation.annotationUID);
-      }
-    });
+    }
   };
+
+  /** A glass is only on the viewport that it was placed on. */
+  filterInteractableAnnotationsForElement(
+    element: HTMLDivElement,
+    annotations: Annotations
+  ): Annotations {
+    const { viewport } = getEnabledElement(element);
+
+    return super.filterInteractableAnnotationsForElement(
+      element,
+      annotations?.filter((annotation) => isGlassOf(annotation, viewport))
+    );
+  }
 
   /**
    * It returns if the canvas point is near the provided annotation in the provided
@@ -559,12 +614,10 @@ class AdvancedMagnifyTool extends AnnotationTool {
       canvasCenter,
       currentCanvasPoints,
     ]);
-    const newCanvasHandlePoints = this._getCanvasHandlePoints(
+    const newWorldHandlePoints = this._getWorldHandlePoints(
+      viewport,
       canvasCenter,
       newRadius
-    );
-    const newWorldHandlePoints = newCanvasHandlePoints.map((handle) =>
-      viewport.canvasToWorld(handle as Types.Point2)
     );
 
     // @ts-ignore
@@ -645,28 +698,15 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getToolCandidates(this.getToolName(), element);
-
-    if (!annotations?.length) {
-      return renderStatus;
-    }
-
-    annotations = annotations.filter((item) => {
-      const { sourceViewportId, sourceRenderingEngineId } = (
-        item as AdvancedMagnifyAnnotation
-      ).data;
-      return (
-        sourceViewportId === viewport.id &&
-        sourceRenderingEngineId === viewport.renderingEngineId
-      );
-    });
-
     const filteredAnnotations = this.filterInteractableAnnotationsForElement(
       element,
-      annotations
+      getToolCandidates(this.getToolName(), element)
     );
 
-    if (!filteredAnnotations?.length) {
+    // A picture without its circle would stay where the circle was last.
+    this.magnifyViewportManager.showOnly(viewport, filteredAnnotations);
+
+    if (!filteredAnnotations.length) {
       return renderStatus;
     }
 
@@ -682,6 +722,13 @@ class AdvancedMagnifyTool extends AnnotationTool {
       const { annotationUID, data } = annotation;
       const { magnifyViewportId, zoomFactor, handles } = data;
       const { points, activeHandleIndex } = handles;
+      const magnifyViewport =
+        this.magnifyViewportManager.getViewport(magnifyViewportId);
+
+      // The viewport was opened again and does not show its images yet.
+      if (!magnifyViewport) {
+        continue;
+      }
 
       const { center, radius, canvasPoints } = this._getCanvasCircleData(
         viewport,
@@ -741,9 +788,6 @@ class AdvancedMagnifyTool extends AnnotationTool {
         },
         dataId
       );
-
-      const magnifyViewport =
-        this.magnifyViewportManager.getViewport(magnifyViewportId);
 
       magnifyViewport.position = center;
       magnifyViewport.radius = radius;
@@ -825,11 +869,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const annotations = (getToolAnnotations(this.getToolName(), element) ??
       []) as AdvancedMagnifyAnnotation[];
     const annotation = annotations
-      .filter(
-        (a) =>
-          a.data.sourceViewportId === viewport.id &&
-          a.data.sourceRenderingEngineId === viewport.renderingEngineId
-      )
+      .filter((a) => isGlassOf(a, viewport))
       .find(
         (a) =>
           !isAnnotationLocked(a.annotationUID) &&
@@ -929,13 +969,8 @@ class AdvancedMagnifyTool extends AnnotationTool {
     canvasCenterPos: Types.Point2,
     canvasRadius: number
   ) => {
-    const canvasHandlePoints = this._getCanvasHandlePoints(
-      canvasCenterPos,
-      canvasRadius
-    );
-
-    return canvasHandlePoints.map((handlePoint) =>
-      viewport.canvasToWorld(handlePoint as Types.Point2)
+    return getCanvasHandlePoints(canvasCenterPos, canvasRadius).map(
+      (handlePoint) => viewport.canvasToWorld(handlePoint)
     );
   };
 
@@ -994,30 +1029,20 @@ class AdvancedMagnifyTool extends AnnotationTool {
       point[2] += worldDelta[2];
     }
   }
-
-  private _getCanvasHandlePoints = (canvasCenterPos, canvasRadius) => {
-    return [
-      [canvasCenterPos[0], canvasCenterPos[1] - canvasRadius, 0], // top
-      [canvasCenterPos[0] + canvasRadius, canvasCenterPos[1], 0], // right
-      [canvasCenterPos[0], canvasCenterPos[1] + canvasRadius, 0], // bottom
-      [canvasCenterPos[0] - canvasRadius, canvasCenterPos[1], 0], // left
-    ];
-  };
 }
 
 /**
  * Manager responsible for creating, storing and destroying magnifying glass
  * viewports. There are no restrictions to create a new instance of it but it
  * should be accessed through getInstance() method.
+ *
+ * A glass belongs to the IDs of its source viewport. While that viewport is
+ * closed, the glass has no picture. It gets a new one when the viewport is open
+ * again, shows its images and has a tool group.
  */
 class AdvancedMagnifyViewportManager {
   private static _singleton: AdvancedMagnifyViewportManager;
-  private _magnifyViewportsMap: Map<string, MagnifyViewportsMapEntry>;
-
-  constructor() {
-    this._magnifyViewportsMap = new Map();
-    this._initialize();
-  }
+  private _magnifyViewportsMap = new Map<string, MagnifyViewportsMapEntry>();
 
   /**
    * Creates a new magnifying glass viewport manager instance when this method is
@@ -1040,36 +1065,22 @@ class AdvancedMagnifyViewportManager {
    */
   public createViewport = (
     annotation: AdvancedMagnifyAnnotation,
-    viewportInfo: MagnifyViewportInfo
+    { sourceEnabledElement, ...magnifyViewportInfo }: MagnifyViewportInfo
   ): AdvancedMagnifyViewport => {
-    const {
-      magnifyViewportId,
-      sourceEnabledElement,
-      position,
-      radius,
-      zoomFactor,
-      autoPan,
-    } = viewportInfo;
     const { viewport: sourceViewport } = sourceEnabledElement;
-    const { element: sourceElement } = sourceViewport;
     const { currentImageId } = getNativeSourceProperties(sourceViewport);
-
     const magnifyViewport = new AdvancedMagnifyViewport({
-      magnifyViewportId,
+      ...magnifyViewportInfo,
       sourceEnabledElement,
-      radius,
-      position,
-      zoomFactor,
-      autoPan,
       annotation,
     });
 
-    if (!this._forSource(sourceViewport).length)
-      this._addSourceElementEventListener(sourceElement);
+    this._addEventListeners();
+    this._addSourceElementEventListener(sourceViewport.element);
     this._magnifyViewportsMap.set(magnifyViewport.viewportId, {
       annotation,
       magnifyViewport,
-      magnifyViewportInfo: viewportInfo,
+      magnifyViewportInfo,
       sourceImageSize: getSourceImageSize(
         currentImageId ? cache.getImage(currentImageId) : undefined
       ),
@@ -1081,10 +1092,21 @@ class AdvancedMagnifyViewportManager {
   /**
    * Find and return a magnifying glass viewport based on its id
    * @param magnifyViewportId - Magnifying glass viewport id
-   * @returns A magnifying glass viewport instance
+   * @returns A magnifying glass viewport instance, or undefined while its
+   * source viewport is closed
    */
-  public getViewport(magnifyViewportId: string): AdvancedMagnifyViewport {
+  public getViewport(
+    magnifyViewportId: string
+  ): AdvancedMagnifyViewport | undefined {
     return this._magnifyViewportsMap.get(magnifyViewportId)?.magnifyViewport;
+  }
+
+  /** Hides the pictures of a source viewport whose annotation it does not draw. */
+  public showOnly(source: Types.IViewport, annotations: Annotation[]): void {
+    for (const { annotation, magnifyViewport } of this._forSource(source)) {
+      if (magnifyViewport && !annotations.includes(annotation))
+        magnifyViewport.hide();
+    }
   }
 
   /**
@@ -1092,33 +1114,45 @@ class AdvancedMagnifyViewportManager {
    * listeners making all objects available to be garbage collected.
    */
   public dispose() {
-    this._removeEventListeners();
-    this._destroyViewports();
+    for (const magnifyViewportId of [...this._magnifyViewportsMap.keys()])
+      this.destroyViewport(magnifyViewportId);
   }
 
   public destroyViewport(magnifyViewportId: string) {
-    const magnifyViewportMapEntry =
-      this._magnifyViewportsMap.get(magnifyViewportId);
+    const entry = this._magnifyViewportsMap.get(magnifyViewportId);
 
-    if (magnifyViewportMapEntry) {
-      const { magnifyViewport } = magnifyViewportMapEntry;
-      const { viewport: sourceViewport } = magnifyViewport.sourceEnabledElement;
-      const { element: sourceElement } = sourceViewport;
-
-      if (this._forSource(sourceViewport).length === 1)
-        this._removeSourceElementEventListener(sourceElement);
-
-      magnifyViewport.dispose();
-      this._magnifyViewportsMap.delete(magnifyViewportId);
+    if (!entry) {
+      return;
     }
+
+    const { sourceViewportId, sourceRenderingEngineId } = entry.annotation.data;
+    const source = getEnabledElementByIds(
+      sourceViewportId,
+      sourceRenderingEngineId
+    )?.viewport;
+
+    this._removePicture(entry);
+    this._magnifyViewportsMap.delete(magnifyViewportId);
+
+    if (source && !this._forSource(source).length)
+      this._removeSourceElementEventListener(source.element);
+    if (!this._magnifyViewportsMap.size) this._removeEventListeners();
   }
 
-  private _destroyViewports() {
-    const magnifyViewportIds = Array.from(this._magnifyViewportsMap.keys());
+  /** Takes the picture off a glass and keeps the place where it was. */
+  private _removePicture(entry: MagnifyViewportsMapEntry) {
+    const { magnifyViewport } = entry;
 
-    magnifyViewportIds.forEach((magnifyViewportId) =>
-      this.destroyViewport(magnifyViewportId)
-    );
+    if (!magnifyViewport) {
+      return;
+    }
+
+    const { position, radius, zoomFactor } = magnifyViewport;
+
+    Object.assign(entry.magnifyViewportInfo, { position, radius, zoomFactor });
+    entry.magnifyViewport = undefined;
+    entry.sourceImageSize = undefined;
+    magnifyViewport.dispose();
   }
 
   private _annotationRemovedCallback = (evt: AnnotationRemovedEventType) => {
@@ -1128,19 +1162,64 @@ class AdvancedMagnifyViewportManager {
       return;
     }
 
-    // @ts-ignore
-    this.destroyViewport(annotation.data.magnifyViewportId);
+    this.destroyViewport(
+      (annotation as AdvancedMagnifyAnnotation).data.magnifyViewportId
+    );
   };
 
-  private _forSource(source: Types.IViewport) {
-    const magnifyViewportsMapEntries = Array.from(
-      this._magnifyViewportsMap.values()
-    );
+  /** The pictures go with their source viewport. The glasses wait for one that
+   * opens under its IDs. */
+  private _leave(source: Types.IViewport) {
+    this._removeSourceElementEventListener(source.element);
+    for (const entry of this._forSource(source)) {
+      if (entry.magnifyViewport?.sourceEnabledElement.viewport === source)
+        this._removePicture(entry);
+    }
+  }
 
-    return magnifyViewportsMapEntries.filter(({ magnifyViewport }) => {
-      const { viewport } = magnifyViewport.sourceEnabledElement;
-      return viewport === source;
-    });
+  private _elementDisabledCallback = (
+    evt: Types.EventTypes.ElementDisabledEvent
+  ) => this._leave(evt.detail.viewport);
+
+  private _elementEnabledCallback = (
+    evt: Types.EventTypes.ElementEnabledEvent
+  ) => {
+    const { element, viewportId, renderingEngineId } = evt.detail;
+    const glasses = this._forSource({ id: viewportId, renderingEngineId });
+
+    // An application can open a viewport under the same IDs, in a new engine,
+    // before it closes the old one.
+    for (const { magnifyViewport } of glasses) {
+      if (magnifyViewport)
+        this._leave(magnifyViewport.sourceEnabledElement.viewport);
+    }
+
+    if (glasses.length) this._addSourceElementEventListener(element);
+  };
+
+  /** A viewport can join its tool group before and after it shows its images. */
+  private _toolGroupViewportAddedCallback = (
+    evt: CustomEvent<Types.IViewportId>
+  ) => {
+    const { viewportId, renderingEngineId } = evt.detail;
+    const source = getEnabledElementByIds(
+      viewportId,
+      renderingEngineId
+    )?.viewport;
+
+    if (
+      source &&
+      this._forSource(source).some(({ magnifyViewport }) => !magnifyViewport)
+    )
+      this._reset(source);
+  };
+
+  private _forSource(
+    source: Pick<Types.IViewport, 'id' | 'renderingEngineId'>
+  ): MagnifyViewportsMapEntry[] {
+    return [...this._magnifyViewportsMap.values()].filter(({ annotation }) =>
+      isGlassOf(annotation, source)
+    );
   }
 
   /**
@@ -1242,15 +1321,34 @@ class AdvancedMagnifyViewportManager {
     });
   };
 
+  private _displaySetsChangedCallback = (
+    evt: Types.EventTypes.DisplaySetsChangedEvent
+  ) => {
+    if (evt.detail.sourceChanged)
+      this._reset(
+        getEnabledElement(evt.currentTarget as HTMLDivElement).viewport
+      );
+  };
+
+  /** Makes the pictures of a source viewport again for what it shows now. */
   private _reset(source: Types.IViewport) {
     const sourceEnabledElement = getEnabledElement(source.element);
     if (sourceEnabledElement?.viewport !== source) return;
-    for (const {
-      magnifyViewport,
-      annotation,
-      magnifyViewportInfo,
-    } of this._forSource(source)) {
-      this.destroyViewport(magnifyViewport.viewportId);
+    const toolGroup = getToolGroupForViewport(
+      source.id,
+      source.renderingEngineId
+    );
+    const canMagnify =
+      toolGroup?.hasTool(ADVANCED_MAGNIFY_TOOL_NAME) &&
+      source.type === Enums.ViewportType.PLANAR &&
+      !hasNoDisplaySet(source);
+
+    for (const entry of this._forSource(source)) {
+      const { annotation, magnifyViewportInfo } = entry;
+
+      this._removePicture(entry);
+      if (!canMagnify) continue;
+      this._moveToFrameOf(source, entry);
       this.createViewport(annotation, {
         ...magnifyViewportInfo,
         sourceEnabledElement,
@@ -1258,10 +1356,51 @@ class AdvancedMagnifyViewportManager {
     }
   }
 
+  /** World points mean nothing in another frame of reference. The glass then
+   * keeps its place on the screen. */
+  private _moveToFrameOf(
+    source: Types.IViewport,
+    { annotation, magnifyViewportInfo }: MagnifyViewportsMapEntry
+  ) {
+    const { metadata, data } = annotation;
+    const FrameOfReferenceUID = source.getFrameOfReferenceUID();
+
+    if (metadata.FrameOfReferenceUID === FrameOfReferenceUID) {
+      return;
+    }
+
+    const { position, radius } = magnifyViewportInfo;
+    const { viewPlaneNormal, viewUp } = getViewportICamera(source);
+
+    Object.assign(metadata, {
+      FrameOfReferenceUID,
+      viewPlaneNormal: [...viewPlaneNormal],
+      viewUp: [...viewUp],
+      referencedImageId: getNativeSourceProperties(source).currentImageId,
+    });
+    data.handles.points = getCanvasHandlePoints(position, radius).map((point) =>
+      source.canvasToWorld(point)
+    ) as typeof data.handles.points;
+    annotation.invalidated = true;
+  }
+
+  /** The event targets take a listener once, however often it is added. */
   private _addEventListeners() {
     eventTarget.addEventListener(
       cstEvents.ANNOTATION_REMOVED,
       this._annotationRemovedCallback
+    );
+    eventTarget.addEventListener(
+      csEvents.ELEMENT_DISABLED,
+      this._elementDisabledCallback
+    );
+    eventTarget.addEventListener(
+      csEvents.ELEMENT_ENABLED,
+      this._elementEnabledCallback
+    );
+    eventTarget.addEventListener(
+      cstEvents.TOOLGROUP_VIEWPORT_ADDED,
+      this._toolGroupViewportAddedCallback
     );
   }
 
@@ -1270,42 +1409,40 @@ class AdvancedMagnifyViewportManager {
       cstEvents.ANNOTATION_REMOVED,
       this._annotationRemovedCallback
     );
+    eventTarget.removeEventListener(
+      csEvents.ELEMENT_DISABLED,
+      this._elementDisabledCallback
+    );
+    eventTarget.removeEventListener(
+      csEvents.ELEMENT_ENABLED,
+      this._elementEnabledCallback
+    );
+    eventTarget.removeEventListener(
+      cstEvents.TOOLGROUP_VIEWPORT_ADDED,
+      this._toolGroupViewportAddedCallback
+    );
   }
 
-  private _addSourceElementEventListener(element) {
-    element.addEventListener(csEvents.NEW_IMAGE, this._newImageCallback);
-
-    const displaySetsChangedHandler = (
-      evt: Types.EventTypes.DisplaySetsChangedEvent
-    ) => {
-      if (evt.detail.sourceChanged)
-        this._reset(getEnabledElement(element).viewport);
-    };
-
+  private _addSourceElementEventListener(element: HTMLDivElement) {
+    element.addEventListener(
+      csEvents.NEW_IMAGE,
+      this._newImageCallback as EventListener
+    );
     element.addEventListener(
       csEvents.DISPLAY_SETS_CHANGED,
-      displaySetsChangedHandler
+      this._displaySetsChangedCallback as EventListener
     );
-
-    // Store the event handlers to remove later
-    element.displaySetsChangedHandler = displaySetsChangedHandler;
   }
 
-  private _removeSourceElementEventListener(element) {
-    element.removeEventListener(csEvents.NEW_IMAGE, this._newImageCallback);
-
-    // Remove using the stored handlers
+  private _removeSourceElementEventListener(element: HTMLDivElement) {
+    element.removeEventListener(
+      csEvents.NEW_IMAGE,
+      this._newImageCallback as EventListener
+    );
     element.removeEventListener(
       csEvents.DISPLAY_SETS_CHANGED,
-      element.displaySetsChangedHandler
+      this._displaySetsChangedCallback as EventListener
     );
-
-    // Clean up references
-    delete element.displaySetsChangedHandler;
-  }
-
-  private _initialize() {
-    this._addEventListeners();
   }
 }
 
@@ -1328,7 +1465,6 @@ class AdvancedMagnifyViewport {
   };
   public position: Types.Point2;
   public zoomFactor: number;
-  public visible: boolean;
 
   constructor({
     magnifyViewportId,
@@ -1361,7 +1497,6 @@ class AdvancedMagnifyViewport {
     this.radius = radius;
     this.position = position;
     this.zoomFactor = zoomFactor;
-    this.visible = true;
 
     this._browserMouseDownCallback = this._browserMouseDownCallback.bind(this);
     this._browserMouseUpCallback = this._browserMouseUpCallback.bind(this);
@@ -1400,7 +1535,7 @@ class AdvancedMagnifyViewport {
   }
 
   public update() {
-    const { radius, position, visible } = this;
+    const { radius, position } = this;
     const { viewport } = this._enabledElement;
     const { element } = viewport;
     const size = 2 * radius;
@@ -1412,7 +1547,7 @@ class AdvancedMagnifyViewport {
     }
 
     Object.assign(element.style, {
-      display: visible ? 'block' : 'hidden',
+      visibility: 'visible',
       width: `${size}px`,
       height: `${size}px`,
       left: `${-radius}px`,
@@ -1420,23 +1555,25 @@ class AdvancedMagnifyViewport {
       transform: `translate(${x}px, ${y}px)`,
     });
 
-    if (this._isViewportReady) {
-      this._syncViewports();
-      viewport.render();
-    }
+    this._draw();
+  }
+
+  /** Hides the picture until the next `update`. */
+  public hide() {
+    this._enabledElement.viewport.element.style.visibility = 'hidden';
   }
 
   public dispose() {
     const { viewport } = this._enabledElement;
     const { element } = viewport;
-    const renderingEngine = viewport.getRenderingEngine();
 
     this._removeEventListeners(element);
-    renderingEngine.disableElement(viewport.id);
-
-    if (element.parentNode) {
-      element.parentNode.removeChild(element);
-    }
+    // The rendering engine can already have gone, with all of its viewports, and
+    // its ID can name another one.
+    if (!(viewport as PlanarViewport).isDestroyed)
+      this._sourceEnabledElement.renderingEngine.disableElement(viewport.id);
+    element.remove();
+    destroyToolGroup(this._magnifyToolGroup.id);
   }
 
   private _handleToolModeChanged(evt: ToolModeChangedEventType) {
@@ -1589,7 +1726,9 @@ class AdvancedMagnifyViewport {
       }
 
       this._isViewportReady = true;
-      this.update();
+      this._draw();
+      // The picture shows where, and only if, the circle is drawn.
+      triggerAnnotationRender(sourceViewport.element);
     });
 
     // Prevent handling events outside of the magnifying glass because it has rounded border
@@ -1894,12 +2033,12 @@ class AdvancedMagnifyViewport {
       this._handleToolModeChanged
     );
 
-    element.addEventListener(
+    element.removeEventListener(
       cstEvents.MOUSE_MOVE,
       this._mouseDragCallback as EventListener
     );
 
-    element.addEventListener(
+    element.removeEventListener(
       cstEvents.MOUSE_DRAG,
       this._mouseDragCallback as EventListener
     );
@@ -1928,6 +2067,14 @@ class AdvancedMagnifyViewport {
     this._addEventListeners(magnifyElement);
     this._cloneViewport(sourceViewport, magnifyElement);
     this._enabledElement = getEnabledElement(magnifyElement);
+  }
+
+  /** Draws the picture, once it has its images. */
+  private _draw() {
+    if (this._isViewportReady) {
+      this._syncViewports();
+      this._enabledElement.viewport.render();
+    }
   }
 
   /**
@@ -1959,10 +2106,8 @@ class AdvancedMagnifyViewport {
   }
 
   private _resizeViewport() {
-    const { viewport } = this._enabledElement;
-    const renderingEngine = viewport.getRenderingEngine();
-
-    renderingEngine.resize();
+    // This runs a little later. The glass can be gone by then.
+    this._enabledElement.viewport.getRenderingEngine()?.resize();
   }
 }
 

@@ -37,6 +37,13 @@ export function isToolState(name: string) {
   return tool?.annotationKind === 'toolState';
 }
 
+/** The eraser and `removeAllAnnotations` take away findings, and tool state
+ * that a user put on a pane, as a magnifying glass. */
+export function isErasable(name: string) {
+  const tool = state?.tools[name]?.toolClass as { erasable?: boolean };
+  return !isToolState(name) || tool?.erasable === true;
+}
+
 function viewportLocal(toolName: string) {
   const Tool = state?.tools[toolName]?.toolClass as { viewportLocal?: boolean };
   return Tool?.viewportLocal && isToolState(toolName);

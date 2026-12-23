@@ -1,5 +1,7 @@
 import {
+  isErasable,
   isToolState,
+  queryGuides,
   getAnnotation,
   getAllAnnotations,
   matches,
@@ -352,12 +354,16 @@ function removeAnnotation(
   return true;
 }
 
-/** Unload all annotations, including protected data, and release history. */
+/** Unload all annotations, including protected data, and release history.
+ * Magnifying glasses go too. Crosshairs and other tool state stay. */
 function removeAllAnnotations(): void {
   outsideBatch();
   const records = getAllAnnotations();
   const entries = records.map((item) => annotationEntry(item.annotationUID));
-  removeRecords(records);
+  const placed = queryGuides({}).filter((item) =>
+    isErasable(item.metadata.toolName)
+  );
+  removeRecords([...records, ...placed]);
   retireActions(entries, 'annotations');
 }
 
