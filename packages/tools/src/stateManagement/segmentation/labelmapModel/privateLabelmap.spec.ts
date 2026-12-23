@@ -1,7 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
-import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
-import type { LabelmapRestoreStep } from '../../../utilities/segmentation/createLabelmapMemo';
+import type { LabelmapRestoreStep } from './restoreStep';
 
 jest.mock('@cornerstonejs/core', () => {
   const actual = jest.requireActual('@cornerstonejs/core');
@@ -34,12 +33,8 @@ import { moveSegmentToPrivateLabelmap } from './privateLabelmap';
 import { moveSegmentToPrivateLabelmap as moveSegmentToNewLayer } from '../helpers/moveSegmentToPrivateLabelmap';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
-import { beginLabelmapEditTransaction } from './labelmapEditTransaction';
 import { getLabelmap } from './labelmapLayerStore';
 import { getSegmentBinding } from './labelmapSegmentBindings';
-import { createLabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
-import type { LabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
-import { VoxelRuns } from '../../../utilities/segmentation/voxelRuns';
 
 const { cache: mockCache, imageLoader: mockImageLoader } = jest.requireMock(
   '@cornerstonejs/core'
@@ -134,10 +129,6 @@ function createSegmentation(): Segmentation {
     },
   } as unknown as Segmentation;
 }
-
-const imageData = {
-  indexToWorld: (point: Types.Point3) => point,
-} as vtkImageData;
 
 /** Wires cache.getImage to serve the given imageId -> voxelManager map and
  *  makes derived-image creation produce the private layer's image. */
@@ -234,54 +225,6 @@ describe('overlap undo/redo bookkeeping', () => {
     });
   });
 
-  describe('beginLabelmapEditTransaction', () => {
-    it('surfaces the move step when the default mover relocates the segment', () => {
-      const segmentation = createSegmentation();
-      const layerAVoxels = createVoxelManager([1, 2, 0]);
-      wireImages({ 'layerA-image': layerAVoxels });
-
-      const transaction = beginLabelmapEditTransaction(segmentation, {
-        segmentIndex: 2,
-        overwriteSegmentIndices: [],
-        segmentationVoxelManager: layerAVoxels,
-        segmentationImageData: imageData,
-        isInObject: () => true,
-      });
-
-      expect(transaction.movedSegment).toBe(true);
-      expect(transaction.moveStep).toBeDefined();
-
-      // and the step round-trips
-      transaction.moveStep.undo();
-      expect(layerAVoxels.values).toEqual([1, 2, 0]);
-      expect(getSegmentBinding(segmentation, 2)).toEqual({
-        labelmapId: 'layerA',
-        labelValue: 2,
-      });
-
-      transaction.moveStep.redo();
-      expect(layerAVoxels.values).toEqual([1, 0, 0]);
-    });
-
-    it('does not surface a move step when overlap is allowed (no move)', () => {
-      const segmentation = createSegmentation();
-      const layerAVoxels = createVoxelManager([1, 2, 0]);
-      wireImages({ 'layerA-image': layerAVoxels });
-
-      const transaction = beginLabelmapEditTransaction(segmentation, {
-        segmentIndex: 2,
-        // overwrite of the sibling is allowed, so no protection, no move
-        overwriteSegmentIndices: [1],
-        segmentationVoxelManager: layerAVoxels,
-        segmentationImageData: imageData,
-        isInObject: () => true,
-      });
-
-      expect(transaction.movedSegment).toBe(false);
-      expect(transaction.moveStep).toBeUndefined();
-    });
-  });
-
   describe('segmentation.helpers.moveSegmentToPrivateLabelmap', () => {
     it('moves a segment to a new layer on request, and undo puts it back', () => {
       const segmentation = createSegmentation();
@@ -311,104 +254,6 @@ describe('overlap undo/redo bookkeeping', () => {
       });
       expect(layerAVoxels.values).toEqual([1, 2, 2, 0]);
       expect(getLabelmap(segmentation, labelmapId)).toBeUndefined();
-    });
-  });
-
-  describe('full overlap stroke timeline', () => {
-    it('round-trips two strokes where the second moves the segment and erases another layer', () => {
-      const segmentation = createSegmentation();
-      const layerAVoxels = createVoxelManager([1, 0, 0, 0]);
-      const layerBVoxels = createVoxelManager([0, 0, 1, 1]);
-      wireImages({
-        'layerA-image': layerAVoxels,
-        'layerB-image': layerBVoxels,
-      });
-
-      // --- stroke 1: segment 2 paints alone on the shared layer ---
-      const memoA = createLabelmapMemo(
-        'segmentation',
-        layerAVoxels
-      ) as unknown as LabelmapMemo;
-      memoA.voxelManager.setAtIndex(1, 2);
-      expect(memoA.commitMemo()).toBe(true);
-      const afterStrokeA = [1, 2, 0, 0];
-      expect(layerAVoxels.values).toEqual(afterStrokeA);
-
-      // --- stroke 2: segment 2 paints over segment 1 with cross-layer
-      // overwrite of segment 3 - segment move + private write + erase ---
-      const transaction = beginLabelmapEditTransaction(segmentation, {
-        segmentIndex: 2,
-        overwriteSegmentIndices: [3],
-        segmentationVoxelManager: layerAVoxels,
-        segmentationImageData: imageData,
-        isInObject: () => true,
-      });
-      expect(transaction.movedSegment).toBe(true);
-
-      const privateLayerId = transaction.activeLayer.labelmapId;
-      const privateVM = mockCache.getImage('private-image')
-        .voxelManager as ReturnType<typeof createVoxelManager>;
-      // the segment move carried segment 2's stroke-1 voxel to the private layer
-      expect(privateVM.values).toEqual([0, 1, 0, 0]);
-      expect(layerAVoxels.values).toEqual([1, 0, 0, 0]);
-
-      const memoB = createLabelmapMemo(
-        'segmentation',
-        privateVM
-      ) as unknown as LabelmapMemo;
-      (memoB.priorSteps ||= []).push(transaction.moveStep);
-
-      // the stroke's own writes land on the private layer
-      memoB.voxelManager.setAtIndex(0, 1);
-
-      // cross-layer erase of segment 3, recorded as a post step - the same
-      // wiring crossLayerErase.ts performs
-      const erased = new VoxelRuns(
-        layerBVoxels as unknown as Types.IVoxelManager<number>
-      );
-      for (const index of [2, 3]) erased.add(index, 1, 0);
-      erased.apply(false, true);
-      (memoB.postSteps ||= []).push({
-        undo: () => erased.apply(true),
-        redo: () => erased.apply(false),
-      });
-      expect(layerBVoxels.values).toEqual([0, 0, 0, 0]);
-      expect(memoB.commitMemo()).toBe(true);
-
-      const finalPrivate = [1, 1, 0, 0];
-      expect(privateVM.values).toEqual(finalPrivate);
-
-      // --- undo stroke 2: private layer gone, segment 2 back on the shared
-      // layer with its stroke-1 voxel, segment 3 restored ---
-      memoB.restoreMemo(true);
-      expect(getLabelmap(segmentation, privateLayerId)).toBeUndefined();
-      expect(getSegmentBinding(segmentation, 2)).toEqual({
-        labelmapId: 'layerA',
-        labelValue: 2,
-      });
-      expect(layerAVoxels.values).toEqual(afterStrokeA);
-      expect(layerBVoxels.values).toEqual([0, 0, 1, 1]);
-      expect(privateVM.values).toEqual([0, 0, 0, 0]);
-
-      // --- undo stroke 1: back to the initial state ---
-      memoA.restoreMemo(true);
-      expect(layerAVoxels.values).toEqual([1, 0, 0, 0]);
-
-      // --- redo both strokes: the exact final state returns ---
-      memoA.restoreMemo(false);
-      expect(layerAVoxels.values).toEqual(afterStrokeA);
-
-      memoB.restoreMemo(false);
-      expect(getLabelmap(segmentation, privateLayerId)).toBe(
-        transaction.activeLayer
-      );
-      expect(getSegmentBinding(segmentation, 2)).toEqual({
-        labelmapId: privateLayerId,
-        labelValue: 1,
-      });
-      expect(layerAVoxels.values).toEqual([1, 0, 0, 0]);
-      expect(privateVM.values).toEqual(finalPrivate);
-      expect(layerBVoxels.values).toEqual([0, 0, 0, 0]);
     });
   });
 });

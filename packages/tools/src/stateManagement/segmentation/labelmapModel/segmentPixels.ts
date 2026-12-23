@@ -119,6 +119,24 @@ export function labelRuns(pixels: Pixels, label: number): number[] {
   return runs;
 }
 
+/** Whether the segment has a voxel left on any image. Storage that is not
+ * there cannot tell, so it counts as used. */
+export function holdsVoxels(mask: Segmentation, index: number): boolean {
+  const { labelValue } = getSegmentBinding(mask, index) ?? {};
+  const layer = getLabelmapForSegment(mask, index);
+  const sources = layer && pixelSources(layer);
+  if (!sources) return true;
+  return sources.some(({ pixels }) => {
+    const raw = pixels.getWritableScalarData?.();
+    if (raw) return raw.includes(labelValue);
+    let found = false;
+    forEachLabel(pixels, (_index, value) => {
+      found ||= value === labelValue;
+    });
+    return found;
+  });
+}
+
 /** A layer move owns one label on the source and all pixels on the private
  * layer. Compare directly with the recorded runs without allocating new runs. */
 export function matchesLabelRuns(

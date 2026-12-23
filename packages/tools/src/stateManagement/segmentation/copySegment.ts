@@ -32,7 +32,7 @@ import {
   getDynamicLabelmapGroups,
   isDynamicLabelmapVolume,
 } from './labelmapModel/dynamicLabelmapVolume';
-import type { LabelmapRestoreStep } from '../../utilities/segmentation/createLabelmapMemo';
+import type { LabelmapRestoreStep } from './labelmapModel/restoreStep';
 import { addAnnotations } from '../annotation/annotationState';
 import {
   cloneFamilies,

@@ -1,6 +1,7 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import { MaskCode, MaskDelta } from '../src/utilities/segmentation/maskDelta';
 import { DraftProjection } from '../src/display/draftProjection';
+import { StrokeMarks } from '../src/utilities/segmentation/strokeMarks';
 import { context, segmentation } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
 import { history, setup, sibling, target, volume } from './labelmapEditSetup';
@@ -95,7 +96,10 @@ test('closing a preview after volume disposal releases its layer without request
     imageData,
     markFrameTexturesDirty: jest.fn(),
   };
-  const projection = new DraftProjection({ pixels, volume }, new Map([[0, 1]]));
+  const projection = new DraftProjection(
+    { pixels, volume },
+    StrokeMarks.from(new Map([[0, 1]]), 4)
+  );
   projection.open();
   projection.flush();
   expect(VoxelManager.forRender(pixels).getAtIndex(0)).toBe(1);
@@ -117,14 +121,10 @@ test('brush and mask share a render layer, independently of binding and removal 
     1
   );
   const prediction = new DraftProjection({ pixels }, changes);
-  const brush = new DraftProjection(
-    { pixels },
-    new Map([
-      [15, 7],
-      [31, 0],
-    ])
-  );
-  const third = new DraftProjection({ pixels }, new Map([[15, 3]]));
+  const strokeOf = (...marks) =>
+    new DraftProjection({ pixels }, StrokeMarks.from(new Map(marks), 64));
+  const brush = strokeOf([15, 7], [31, 0]);
+  const third = strokeOf([15, 3]);
   const read = () => VoxelManager.forRender(pixels).getScalarData();
   brush.open();
   prediction.open();

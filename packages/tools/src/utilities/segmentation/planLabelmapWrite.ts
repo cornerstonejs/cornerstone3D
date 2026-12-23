@@ -19,7 +19,8 @@ export type LabelmapEdit = {
   policy: OverwritePolicy;
   marks: Marks;
   /** `background` paints only voxels without a label on the target's layer.
-   * `everySegment` erases all segments under an erase mark. */
+   * `everySegment` makes an erase mark take the voxel from the target and from
+   * every segment that the policy replaces, as a paint mark does. */
   scope?: 'background' | 'everySegment';
   /** A locked segment holds this voxel of the frame. */
   onBlocked?(index: number): void;
@@ -259,12 +260,14 @@ function penFor(
       if (claimed) recorder?.mark(offset, MaskCode.Paint);
     },
     erase(offset) {
+      const every = edit.scope === 'everySegment';
+      if (every && blocked(offset)) return;
       edit.onMark?.(base + offset, false);
-      if (edit.scope === 'everySegment') {
-        if (blocked(offset)) return;
-        if (own.values[offset]) own.set(offset, 0);
+      if (every) {
+        const held = own.values[offset];
+        if (held && ownRoles[held] !== Role.Kept) own.set(offset, 0);
         for (const { slot, roles } of siblings)
-          if (roles[slot.values[offset]]) slot.set(offset, 0);
+          if (roles[slot.values[offset]] === Role.Replaced) slot.set(offset, 0);
       } else if (own?.values[offset] === label) {
         own.set(offset, 0);
         recorder?.mark(offset, MaskCode.Erase);

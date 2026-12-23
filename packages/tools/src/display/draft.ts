@@ -1,14 +1,16 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../types/SegmentationStateTypes';
-import { acceptDrafts } from './commitDrafts';
+import { storeGesture } from './commitDrafts';
 import { previewChange } from './previewChange';
 import { inputHeld } from '../eventListeners/pointerState';
+import { segmentColor } from './colors';
 import { activeSegmentationEntry } from './evaluation';
 import { scopeContext } from './scope';
 import {
   getLabelmapForSegment,
   getLabelmap,
+  getLabelmapIds,
   bindingForEdit,
 } from '../stateManagement/segmentation/labelmapModel';
 import { MaskDelta } from '../utilities/segmentation/maskDelta';
@@ -20,6 +22,7 @@ import {
   type SliceStore,
 } from '../utilities/segmentation/labelmapFrame';
 import { sparseMarks } from '../utilities/segmentation/editRegions';
+import { StrokeMarks } from '../utilities/segmentation/strokeMarks';
 import {
   planLabelmapWrite,
   type DisplacedVoxels,
@@ -31,11 +34,7 @@ import {
 } from '../utilities/segmentation/overwritePolicy';
 import { labelmapFrameGroup } from '../stateManagement/segmentation/labelmapModel/labelmapFrames';
 import { getReferencedImageIdForImageIndex } from '../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
-import {
-  followEdits,
-  performEdit,
-  type EditPart,
-} from '../stateManagement/editHistory';
+import { followEdits, performEdit } from '../stateManagement/editHistory';
 import {
   findHome,
   frameOf,
@@ -56,11 +55,13 @@ import {
 } from '../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { released } from './lifetime';
 import {
+  checkWrite,
   displayChanged,
   editEntry,
   isCurrent,
   onAttach,
   onDetach,
+  pendingSegment,
 } from '../stateManagement/records';
 import type { Entry } from '../stateManagement/records';
 import {
@@ -70,6 +71,7 @@ import {
   proposalOf,
   proposalsOf,
   renewProposal,
+  type DirectMarks,
   type Prompt,
   type Proposal,
 } from './proposals';
@@ -77,7 +79,7 @@ import type { SegmentTarget } from './types';
 
 type Pixels = Types.IVoxelManager<number>;
 type Viewport = Types.IViewport;
-type Changes = Map<number, number> | MaskDelta;
+type Changes = StrokeMarks | MaskDelta;
 type DraftOptions = {
   target: SegmentTarget;
   /** Missing for a prediction that an application adds without a pane. */
@@ -87,6 +89,9 @@ type DraftOptions = {
   volumeId?: string;
   color?: Types.Color;
   hover?: boolean;
+  /** A stroke that is stored on release. It reads the stored voxels, is drawn
+   * above every pending one, and never becomes a part of the proposal. */
+  direct?: boolean;
   /** The policy of a planned edit. A stroke resolves it with its first mark. */
   policy?: OverwritePolicy;
   /** What a planned prediction takes from segments on other layers. */
@@ -96,6 +101,13 @@ type DraftOptions = {
   /** Stays below the strokes of the user, also when it is newer. */
   beneathStrokes?: boolean;
 };
+
+let repaint = (segmentationId: string) =>
+  displayChanged(undefined, { segmentationId });
+/** The panes draw the marks of a stroke in progress without an event. */
+export function drawStrokesWith(callback: typeof repaint) {
+  repaint = callback;
+}
 
 /** The strokes on display. History alone holds the closed ones. */
 const drafts = new Set<LabelmapDraft>();
@@ -120,7 +132,7 @@ export function refreshDrafts(segmentationId?: string) {
     const { place } = draft;
     const follows = draft.follow(layout);
     if (follows && draft.place === place) continue;
-    if (!draft.options.hover) changed.add(proposalOf(parent, draft.group));
+    if (draft.proposed) changed.add(proposalOf(parent, draft.group));
     if (!follows) stale.push(draft);
   }
   for (const draft of stale) draft.discard();
@@ -144,10 +156,12 @@ export function capturePreviewSession(owner: Entry, group?: number) {
 }
 
 /**
- * An edit stores only its marks: paint and erase of one segment. The read side
- * overlays them on the live buffer. A zero is a real erase and a missing entry
- * reads the committed data. A voxel that is put back leaves the marks again.
- * No preview value is allocated in the label space or in a shared color table.
+ * An edit in progress, or one that waits for a decision. It stores only its
+ * marks: paint and erase of one segment. The read side overlays them on the
+ * live buffer. A zero is a real erase and a missing entry reads the committed
+ * data. A voxel that is put back leaves the marks again. The planner decides
+ * again from these marks what is stored, so nothing here writes a voxel. No
+ * preview value is allocated in the label space or in a shared color table.
  */
 export class LabelmapDraft {
   readonly entry: Entry;
@@ -160,6 +174,9 @@ export class LabelmapDraft {
   prompt?: Prompt;
   /** A lock kept some voxels of this prediction out of the proposal. */
   locked = false;
+  /** An eraser clears every segment that the policy lets it take, and not the
+   * selected one alone. */
+  everySegment = false;
   /** The marks by voxel. A stroke has its own label for paint and any other
    * value for erase. */
   changes: Changes;
@@ -176,7 +193,6 @@ export class LabelmapDraft {
   private closed = false;
   private gone = false;
   private updateQueued = false;
-  private stroke?: Set<LabelmapDraft>;
   /** Voxels that Accept could not store. */
   private readonly omitted = new Set<number>();
   private readonly projection: DraftProjection;
@@ -190,7 +206,10 @@ export class LabelmapDraft {
   private readonly taken = new WeakMap<object, Set<number>>();
   private swatch?: ReturnType<typeof addPreviewColor>;
 
-  constructor(options: DraftOptions, changes: Changes = new Map()) {
+  constructor(
+    options: DraftOptions,
+    changes: Changes | ReadonlyMap<number, number> = new Map()
+  ) {
     const { displaced, ...rest } = options;
     // An accepted edit may outlive every pane that showed it.
     const origin = options.viewport && new WeakRef(options.viewport);
@@ -203,7 +222,10 @@ export class LabelmapDraft {
     const { target, pixels, viewport, imageId, volumeId } = options;
     this.entry = editEntry(target);
     if (!this.entry) throw new Error('Cannot preview an unknown segment');
-    this.changes = changes;
+    this.changes =
+      changes instanceof MaskDelta || changes instanceof StrokeMarks
+        ? changes
+        : StrokeMarks.from(changes, frameSizeOf(pixels));
     const mask = this.entry.parent.data() as Segmentation;
     const binding = bindingForEdit(mask, target.segmentIndex);
     const layer =
@@ -237,28 +259,28 @@ export class LabelmapDraft {
     this.reference = viewport?.getViewReference?.();
     this.overwrite = options.policy;
     this.view = new utilities.VoxelManager<number>(pixels.dimensions, {
-      _get: (i) => draftPixels(this.pixels).getAtIndex(i),
+      _get: (i) => this.read(i),
       _set: (i, value) => this.write(i, value),
       _getConstructor: () => this.pixels.getConstructor(),
-      _getScalarData: () => draftPixels(this.pixels).getScalarData(),
+      _getScalarData: () => this.readAll(),
       _id: 'draft-' + utilities.uuidv4(),
     });
     this.projection = new DraftProjection(
       this.home,
-      changes,
+      this.changes,
       this.group,
       () => this.invalidate(),
       options.beneathStrokes
     );
     for (const { store, changes: lost, shift } of displaced ?? [])
       this.takeFrom(store, shift, lost);
-    this.memo = createDraftMemo(this.view);
+    this.memo = createDraftMemo(this.view, (index) => this.replaced(index));
   }
 
   private takeFrom(
     { pixels, volume, imageId, single }: SliceStore,
     shift: number,
-    changes: Changes = new Map()
+    changes: Changes = new StrokeMarks(frameSizeOf(pixels))
   ) {
     const on = { pixels, volume, imageId: single ? imageId : undefined };
     const part = new DraftProjection(
@@ -274,7 +296,34 @@ export class LabelmapDraft {
     return taken;
   }
 
-  private write(index: number, value: number) {
+  /** What a strategy reads: the stroke over the older pending ones, or over
+   * the stored voxels when it is direct. */
+  private read(index: number) {
+    if (!this.options.direct) return draftPixels(this.pixels).getAtIndex(index);
+    return this.changes.get(index) ?? this.pixels.getAtIndex(index);
+  }
+
+  private readAll() {
+    if (!this.options.direct) return draftPixels(this.pixels).getScalarData();
+    const values = this.pixels.getScalarData().slice();
+    this.changes.forEach((value, index) => {
+      values[index] = value;
+    });
+    return values as ArrayLike<number>;
+  }
+
+  /** The value that a mark replaced. */
+  private replaced(index: number) {
+    if (!this.changes.has(index)) return;
+    return this.options.direct
+      ? this.pixels.getAtIndex(index)
+      : this.projection.beneath(index);
+  }
+
+  /** The label of the segment paints, 0 erases and null puts the voxel back.
+   * A stroke never paints another label. The result tells whether the voxel
+   * belongs to the region of the stroke, also when nothing had to change. */
+  private write(index: number, value: number | null) {
     if (
       this.changes instanceof MaskDelta ||
       this.closed ||
@@ -286,27 +335,59 @@ export class LabelmapDraft {
       index >= this.pixels.getScalarDataLength()
     )
       return false;
+    if (value === this.home.label) return this.paint(index, this.changes);
+    if (value === 0) return this.erase(index, this.changes);
+    return (
+      (value == null || value === this.replaced(index)) && this.putBack(index)
+    );
+  }
+
+  private paint(index: number, changes: StrokeMarks) {
     const { label } = this.home;
-    if (value === this.view.getAtIndex(index))
-      return value === label && this.claim(index);
-    // A stroke holds only what it changes. Restoring the value below it,
-    // stored or still pending in an older stroke, takes the voxel out again.
-    const beneath = this.projection.beneath(index);
-    if (
-      value == null ||
-      value === beneath ||
-      (value === 0 && beneath !== label)
-    )
-      return this.putBack(index);
-    if (value !== 0 && (value !== label || this.blocked(index))) return false;
-    this.changes.set(index, value || this.uncovered(index));
-    if (value) this.displace(index);
+    if (changes.get(index) === label) return true;
+    if (this.blocked(index)) return false;
+    this.putBack(index);
+    // Holding the voxel already is no reason to mark it, unless the mark takes
+    // it from a segment on another layer.
+    const held = this.below(index).every((value) => value === label);
+    if (!this.displace(index) && held) return true;
+    changes.set(index, label);
     this.reveal(index);
     return true;
   }
 
+  private erase(index: number, changes: StrokeMarks) {
+    const marked = changes.get(index);
+    if (marked !== undefined && marked !== this.home.label) return true;
+    if (this.everySegment && this.blocked(index)) return false;
+    this.putBack(index);
+    const found = this.below(index).some((value) => this.erases(value));
+    const displaced = this.everySegment && this.displace(index);
+    if (!found && !displaced) return true;
+    // Any value but the own label erases.
+    changes.set(index, this.uncovered(index));
+    this.reveal(index);
+    return true;
+  }
+
+  /** The values that a mark decides about. A direct stroke is newer than the
+   * proposal and writes the stored voxel under it. */
+  private below(index: number) {
+    const shown = this.projection.beneath(index);
+    return this.options.direct
+      ? [shown, this.pixels.getAtIndex(index)]
+      : [shown];
+  }
+
+  private erases(value: number) {
+    if (!this.everySegment) return value === this.home.label;
+    const { appliedRules: rules } = this;
+    const role = rules.rolesOn(rules.labelmapId)[value];
+    return !!value && role !== Role.Kept && role !== Role.Locked;
+  }
+
   /** What an erase shows. An older pending stroke can lie on a segment that
-   * keeps its voxels under this policy. Any value but the own label erases. */
+   * keeps its voxels under this policy. */
   private uncovered(index: number) {
     const { labelmapId } = this.appliedRules;
     const stored = this.pixels.getAtIndex(index);
@@ -315,35 +396,32 @@ export class LabelmapDraft {
       : 0;
   }
 
-  /** The target already holds this voxel. The mark still counts when it takes
-   * the voxel from a segment on another layer. */
-  claim(index: number) {
-    if (
-      this.changes instanceof MaskDelta ||
-      this.closed ||
-      this.sealed ||
-      this.changes.has(index) ||
-      this.blocked(index) ||
-      !this.displace(index)
-    )
-      return false;
-    this.changes.set(index, this.home.label);
-    this.reveal(index);
-    return true;
+  /** Whether no segment of any layer holds the voxel, stored or pending. */
+  isEmpty(index: number) {
+    let held = !!draftPixels(this.pixels).getAtIndex(index);
+    const layers = getLabelmapIds(this.entry.parent.data() as Segmentation);
+    this.visitLayers(index, layers, ({ pixels }, at) => {
+      held ||= !!draftPixels(pixels).getAtIndex(at);
+    });
+    return !held;
   }
 
   private reveal(index: number) {
     if (!this.shown) {
       if (!this.options.hover) clearHover(this.options.viewport);
       this.open();
-      displayChanged(undefined, this.entry.target);
+      // A color of its own has to reach the actors first.
+      if (this.swatch || !this.options.direct)
+        displayChanged(undefined, this.entry.target);
     } else this.projection.changed(index);
     this.invalidate();
   }
 
-  private putBack(index: number) {
-    const changes = this.changes as Map<number, number>;
-    if (!changes.delete(index)) return false;
+  /** Nothing of the stroke stays at this voxel: it shows, and Accept stores,
+   * what was there before, on every layer. */
+  putBack(index: number) {
+    if (this.changes instanceof MaskDelta || !this.changes.delete(index))
+      return false;
     for (const { part, changes: lost } of this.displaced.values()) {
       const at = index + part.shift;
       if (lost.has(at)) {
@@ -367,24 +445,34 @@ export class LabelmapDraft {
     ));
   }
 
+  private visitLayers(
+    index: number,
+    layers: readonly string[],
+    visit: (store: SliceStore, at: number) => void
+  ) {
+    if (!layers.length) return;
+    const frame = this.frameHere;
+    const slice = Math.floor(index / frame.size);
+    const offset = index - slice * frame.size;
+    try {
+      for (const id of layers)
+        for (const store of frame.at(slice, id))
+          visit(store, store.offset + offset);
+    } catch (error) {
+      // Accept refuses this storage and names the reason.
+      if (!(error instanceof GridMismatch)) throw error;
+    }
+  }
+
   /** The other layers under a voxel, with the rules that Accept applies. */
   private besides(
     index: number,
     visit: (store: SliceStore, at: number, roles: Uint8Array) => void
   ) {
     const { appliedRules: rules } = this;
-    if (!rules.others.length) return;
-    const frame = this.frameHere;
-    const slice = Math.floor(index / frame.size);
-    const offset = index - slice * frame.size;
-    try {
-      for (const id of rules.others)
-        for (const store of frame.at(slice, id))
-          visit(store, store.offset + offset, rules.rolesOn(id));
-    } catch (error) {
-      // Accept refuses this storage and names the reason.
-      if (!(error instanceof GridMismatch)) throw error;
-    }
+    this.visitLayers(index, rules.others, (store, at) =>
+      visit(store, at, rules.rolesOn(store.labelmapId))
+    );
   }
 
   private blocked(index: number) {
@@ -404,7 +492,7 @@ export class LabelmapDraft {
   private lose(store: SliceStore, at: number, index: number) {
     const { changes, part } =
       this.displaced.get(store.pixels) ?? this.takeFrom(store, at - index);
-    (changes as Map<number, number>).set(at, 0);
+    (changes as StrokeMarks).set(at, 0);
     if (this.shown) part.changed(at);
   }
 
@@ -434,8 +522,8 @@ export class LabelmapDraft {
     }[] = [];
     try {
       // A newer edit can cover a mark for now. Undo of it shows the mark again.
-      this.changes.forEach((mark: number, index: number) => {
-        if (mark !== this.home.label) return;
+      this.changes.forEach((mark, index) => {
+        if (mark !== this.home.label && !this.everySegment) return;
         const k = Math.floor(index / size);
         if (k !== slice) {
           slice = k;
@@ -478,7 +566,7 @@ export class LabelmapDraft {
     const size = width * height;
     for (const { changes, on } of this.displaced.values()) {
       const slices = new Map<number, Set<number>>();
-      changes.forEach((_value: number, at: number) => {
+      changes.forEach((_value, at) => {
         const slice = Math.floor(at / size);
         let taken = slices.get(slice);
         if (!taken) {
@@ -498,7 +586,11 @@ export class LabelmapDraft {
     queueMicrotask(() => {
       this.updateQueued = false;
       this.projection.flush();
-      if (this.shown) displayChanged(undefined, this.entry.target);
+      if (!this.shown) return;
+      const { target } = this.entry;
+      // The pointer only adds marks, so draw them and tell nobody.
+      if (this.sealed) displayChanged(undefined, target);
+      else repaint(target.segmentationId);
     });
   }
 
@@ -565,9 +657,13 @@ export class LabelmapDraft {
   }
   private placed?: DraftHome & { group?: number };
 
-  /** Marks of a prediction are stored slice by slice. */
-  get slices(): ReadonlySet<number> | undefined {
-    if (this.changes instanceof MaskDelta) return this.changes.slices;
+  /** What a direct edit does to the other segments under an erase mark. */
+  get scope() {
+    return this.everySegment ? ('everySegment' as const) : undefined;
+  }
+
+  get slices(): Iterable<number> {
+    return this.changes.slices;
   }
 
   /** The marks that are still part of the proposal, paint or erase. */
@@ -577,11 +673,13 @@ export class LabelmapDraft {
     to?: number
   ) {
     const { label } = this.home;
-    const mark = (value: number, index: number) => {
-      if (!this.covered(index)) visit(index, value === label);
-    };
-    if (this.changes instanceof MaskDelta) this.changes.forEach(mark, from, to);
-    else this.changes.forEach(mark);
+    this.changes.forEach(
+      (value, index) => {
+        if (!this.covered(index)) visit(index, value === label);
+      },
+      from,
+      to
+    );
   }
 
   /** Whether a mark is left, apart from the given voxels and those that an
@@ -591,7 +689,7 @@ export class LabelmapDraft {
     const { changes, omitted } = this;
     if (!except?.size && !omitted.size) return changes.size > 0;
     let left = false;
-    changes.forEach((_value: number, index: number) => {
+    changes.forEach((_value, index) => {
       if (!except?.has(index) && !omitted.has(index)) left = true;
     });
     return left;
@@ -603,19 +701,17 @@ export class LabelmapDraft {
   }
 
   /** The marks that a newer stored edit wins. */
-  claimsOf(
-    { target, policy }: { target: Entry; policy: OverwritePolicy },
-    marks: ReadonlyMap<number, boolean>,
-    shift: number
-  ) {
+  claimsOf({ target, policy, scope, marks }: DirectMarks, shift: number) {
     const own = this.entry === target;
     const lost: number[] = [];
-    if (own || replaces(policy, this.entry))
-      marks.forEach((inside, index) => {
-        const i = index - shift;
-        if ((own || inside) && this.changes.has(i) && !this.covered(i))
-          lost.push(i);
-      });
+    if (!own && !replaces(policy, this.entry)) return lost;
+    const erased =
+      own || (scope === 'everySegment' && checkWrite(this.entry).allowed);
+    marks.forEach((inside, index) => {
+      const i = index - shift;
+      if ((erased || inside) && this.changes.has(i) && !this.covered(i))
+        lost.push(i);
+    });
     return lost;
   }
 
@@ -678,11 +774,17 @@ export class LabelmapDraft {
   }
 
   private draw() {
-    const { color, target } = this.options;
+    const { target, viewport } = this.options;
     const { layer, label } = this.home;
+    // A segment without a row yet has no color on the actors.
+    const color =
+      this.options.color ??
+      (viewport && pendingSegment(this.entry)
+        ? segmentColor(viewport, target.segmentationId, target.segmentIndex)
+        : undefined);
     this.swatch = addPreviewColor(layer, target.segmentIndex, label, color);
     this.projection.color = this.swatch;
-    this.projection.open(this.slices);
+    this.projection.open();
     this.projection.flush();
   }
 
@@ -701,7 +803,7 @@ export class LabelmapDraft {
     this.closed = false;
     this.shown = true;
     drafts.add(this);
-    if (!this.options.hover)
+    if (this.proposed)
       openProposal(this.entry.parent, this.group).strokes.add(this);
     if (!this.sealed) writing.set(this.pixels, this);
     this.draw();
@@ -732,8 +834,7 @@ export class LabelmapDraft {
     drafts.delete(this);
     if (writing.get(this.pixels) === this) writing.delete(this.pixels);
     const { proposal } = this;
-    proposal?.strokes.delete(this);
-    if (proposal) closeIfEmpty(proposal);
+    if (proposal?.strokes.delete(this)) closeIfEmpty(proposal);
     this.undraw();
   }
 
@@ -746,32 +847,27 @@ export class LabelmapDraft {
   }
 
   private markedSlices(): Iterable<number> {
-    if (this.home.imageId) return [0];
-    if (this.slices) return this.slices;
-    const [width, height] = this.pixels.dimensions;
-    const slices = new Set<number>();
-    this.changes.forEach((_value: number, index: number) =>
-      slices.add(Math.floor(index / (width * height)))
-    );
-    return slices;
+    return this.home.imageId ? [0] : this.slices;
   }
 
-  /** The frames of a single brush gesture share its place in history. So do
-   * the segments of a grouped edit. */
-  joinStroke(frame: LabelmapDraft) {
-    const stroke = (this.stroke ??= new Set([this]));
-    stroke.add(frame);
-    frame.stroke = stroke;
+  /** The user decides about these marks later. */
+  get proposed() {
+    return !this.options.hover && !this.options.direct;
   }
 
+  /** Everything that the pointer drew since it went down. A brush can reach
+   * several images that have no common volume. They share one step. */
   private get gesture() {
-    return [...(this.stroke ?? [this])].filter((frame) => frame.active);
+    return strokesOf(this.options.viewport).filter(
+      ({ entry, options }) =>
+        entry === this.entry && !options.direct === !this.options.direct
+    );
   }
 
   /** The tool calls this once on release, regardless of the number of
    * pointer moves. A hover never owns a step or ends a redo. */
   finishStroke() {
-    if (!this.shown || this.sealed || this.options.hover) return;
+    if (!this.shown || this.sealed || !this.proposed) return;
     const frames = this.gesture;
     // Every mark was put back, so there is nothing to undo or to accept.
     if (!frames.some((frame) => frame.changes.size)) {
@@ -789,8 +885,7 @@ export class LabelmapDraft {
   discard() {
     this.gone = true;
     this.conceal();
-    this.stroke?.delete(this);
-    this.changes = new Map();
+    this.changes = new StrokeMarks(frameSizeOf(this.pixels));
     this.displaced.clear();
     this.projection.place(this.home, this.changes);
   }
@@ -874,55 +969,33 @@ export class LabelmapDraft {
   /** Store a gesture right away. It never was a proposal, so the stroke and
    * the decision are one step. */
   accept() {
-    if (!this.shown) return false;
-    return acceptDrafts(this.gesture, this.options.viewport, true);
+    if (!this.shown || this.sealed) return false;
+    return storeGesture(this.gesture, this.options.viewport);
+  }
+
+  /** Drop what the pointer drew so far. */
+  cancelGesture() {
+    for (const frame of this.gesture) frame.cancel();
   }
 }
 
-/** Marks of a direct edit, by voxel of its frame. The last one counts. */
-export type DirectMarks = {
-  target: Entry;
-  policy: OverwritePolicy;
-  marks: Map<number, boolean>;
-};
-
-export function hasSession(owner: Entry, group?: number) {
-  return !!proposalOf(owner, group)?.strokes.size;
+function frameSizeOf({ dimensions: [width, height] }: Pixels) {
+  return width * height;
 }
 
-/**
- * A direct edit is newer than an open proposal, so it wins every voxel that
- * both change. Accept leaves those voxels out, and Undo of the edit gives them
- * back. Without a stored change this is a correction of the proposal.
- */
-export function coverProposal(
-  owner: Entry,
-  frame: LabelmapFrame,
-  edits: readonly DirectMarks[]
-): EditPart | undefined {
-  const covered: { draft: WeakRef<LabelmapDraft>; indices: number[] }[] = [];
-  for (const draft of proposalOf(owner, frame.group)?.strokes ?? []) {
-    const shift = frame.shiftOf(draft.place);
-    if (shift === undefined) continue;
-    const indices = [
-      ...new Set(
-        edits.flatMap((edit) => draft.claimsOf(edit, edit.marks, shift))
-      ),
-    ];
-    if (indices.length) covered.push({ draft: new WeakRef(draft), indices });
-  }
-  if (!covered.length) return;
-  const live = () =>
-    covered.flatMap(({ draft, indices }) => {
-      const stroke = draft.deref();
-      return stroke && !stroke.removed ? [{ stroke, indices }] : [];
-    });
-  return {
-    check: () => (live().length ? true : 'superseded'),
-    replay(undo) {
-      for (const { stroke, indices } of live()) stroke.cover(indices, !undo);
-    },
-  };
+/** The strokes that a pane did not finish yet. */
+function strokesOf(viewport?: Viewport) {
+  return [...drafts].filter(
+    (draft) =>
+      !draft.finished &&
+      !draft.options.hover &&
+      draft.options.viewport === viewport
+  );
+}
+
+/** What the pointer draws in a pane at the moment. */
+export function openStroke(viewport: Viewport): LabelmapDraft | undefined {
+  return strokesOf(viewport)[0];
 }
 
 export function sessionFor(viewport: Viewport): Proposal | undefined {
@@ -979,7 +1052,7 @@ onDetach((entry, remember) => {
   const pending: LabelmapDraft[] = [];
   for (const draft of drafts) {
     if (draft.entry !== entry) continue;
-    if (remember && !draft.options.hover) {
+    if (remember && draft.proposed) {
       draft.conceal();
       pending.push(draft);
     } else draft.cancel();
@@ -993,14 +1066,24 @@ onAttach((entry) => {
   for (const draft of pending) draft.open();
 });
 
-// A strategy can use its normal history writer, but the only buffer it
-// can mutate is the sparse view. Accept owns the sole committed history entry.
-function createDraftMemo(view: Pixels) {
+/** The writer of a strategy. It writes into the stroke, and never into a stored
+ * buffer. Like a history writer it knows only the voxels that it changed, gives
+ * the value before the change, and takes a change back on null. */
+function createDraftMemo(
+  view: Pixels,
+  replaced: (index: number) => number | undefined
+) {
+  const voxelManager = new utilities.VoxelManager<number>(view.dimensions, {
+    _get: replaced,
+    _set: (index, value) => view.setAtIndex(index, value),
+    _getConstructor: () => view.getConstructor(),
+  });
+  voxelManager.sourceVoxelManager = view;
   return {
     id: utilities.uuidv4(),
     operationType: 'preview',
     segmentationVoxelManager: view,
-    voxelManager: utilities.VoxelManager.createRLEHistoryVoxelManager(view),
+    voxelManager,
     commitMemo: () => false,
     restoreMemo: () => {},
   };
@@ -1012,7 +1095,8 @@ export function draftFor(options: DraftOptions) {
   if (
     current?.entry === editEntry(options.target) &&
     current?.options.viewport === options.viewport &&
-    !!current.options.hover === !!options.hover
+    !!current.options.hover === !!options.hover &&
+    !!current.options.direct === !!options.direct
   ) {
     return current;
   }

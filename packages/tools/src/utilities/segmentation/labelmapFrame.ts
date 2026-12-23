@@ -12,7 +12,7 @@ import {
   getReferencedImageIdForImageIndex,
   hasMultipleLabelmapImagesPerReferencedImageId,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
-import { matchingFrames } from '../../stateManagement/segmentation/labelmapModel/labelmapEditTransaction';
+import { matchingFrames } from '../../stateManagement/segmentation/labelmapModel/matchingFrames';
 import type {
   LabelmapLayer,
   SegmentLabelmapBindingState,
@@ -127,17 +127,28 @@ export class LabelmapFrame {
   /**
    * Leads from a voxel index of other storage to this frame. A brush on a
    * stack draws on one image, while a prediction can cover the volume over the
-   * same images. Undefined when they have no voxel in common.
+   * same images. Either one can be the frame. Undefined when they have no voxel
+   * in common.
    */
   shiftOf(other: {
     labelmapId?: string;
     pixels: Pixels;
+    volume?: Types.IImageVolume;
     imageId?: string;
     group?: number;
   }): number | undefined {
-    const { imageId, pixels, labelmapId } = other;
+    const { imageId, pixels, volume, labelmapId } = other;
     if (other.group !== this.group) return;
     try {
+      if (this.singleImage && !imageId) {
+        const ids =
+          getLabelmapGroupImages(volume, this.group) ?? volume?.imageIds ?? [];
+        for (const store of this.at(0, labelmapId)) {
+          const slice = ids.indexOf(store.imageId);
+          if (slice >= 0) return -slice * this.size;
+        }
+        return;
+      }
       for (let slice = 0; slice < (imageId ? this.depth : 1); slice++) {
         for (const store of this.at(slice, labelmapId))
           if (imageId ? store.imageId === imageId : store.pixels === pixels)

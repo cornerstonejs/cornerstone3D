@@ -1,5 +1,5 @@
-import { utilities, type Types } from '@cornerstonejs/core';
-import { sparseMarks, type Marks } from '../utilities/segmentation/editRegions';
+import type { Types } from '@cornerstonejs/core';
+import type { Marks } from '../utilities/segmentation/editRegions';
 import {
   GridMismatch,
   LabelmapFrame,
@@ -13,12 +13,19 @@ import {
 import {
   planLabelmapWrite,
   type FrameEdits,
+  type LabelmapEdit,
 } from '../utilities/segmentation/planLabelmapWrite';
+import { storePlan } from '../utilities/segmentation/storePlan';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import type { LabelmapDraft } from './draft';
 import { previewChange } from './previewChange';
+import { directMarks, hasSession, type DirectMarks } from './proposals';
 import { performEdit, type EditPart } from '../stateManagement/editHistory';
-import { checkWrite, rejectChange } from '../stateManagement/records';
+import {
+  checkWrite,
+  displayChanged,
+  rejectChange,
+} from '../stateManagement/records';
 
 /** `shift` leads from an index of the draft to an index of the frame. */
 type Placed = { draft: LabelmapDraft; frame: LabelmapFrame; shift: number };
@@ -54,13 +61,8 @@ function place(drafts: readonly LabelmapDraft[]): Placed[] {
   return drafts.map((draft) => placed.get(draft));
 }
 
-/** The marks of a stroke in the frame. A prediction can be large, so read its
- * slices one at a time. */
+/** The marks of a stroke in the frame, one slice at a time. */
 function marksOf({ draft, frame: { size }, shift }: Placed): Marks {
-  if (!draft.slices)
-    return sparseMarks(size, (visit) =>
-      draft.forEachMark((index, paints) => visit(index + shift, paints))
-    );
   const first = shift / size;
   return {
     slices: new Set([...draft.slices].map((slice) => slice + first)),
@@ -75,19 +77,87 @@ function marksOf({ draft, frame: { size }, shift }: Placed): Marks {
   };
 }
 
+/** The strokes run again in order through the planner of a direct edit, each
+ * with the policy it started with. So a later stroke wins a voxel, a put-back
+ * voxel is no mark, and all segments that lose voxels are part of the plan. */
+function planDrafts(
+  placed: readonly Placed[],
+  onBlocked: (draft: LabelmapDraft, index: number) => void,
+  onEdit?: (frame: LabelmapFrame, edit: LabelmapEdit) => void
+) {
+  const frames = new Map<LabelmapFrame, FrameEdits>();
+  for (const item of placed) {
+    const { draft, frame, shift } = item;
+    let edits = frames.get(frame);
+    if (!edits) frames.set(frame, (edits = { frame, edits: [] }));
+    const edit: LabelmapEdit = {
+      target: draft.entry,
+      policy: draft.policy,
+      scope: draft.scope,
+      marks: marksOf(item),
+      onBlocked: (index) => onBlocked(draft, index - shift),
+    };
+    onEdit?.(frame, edit);
+    edits.edits.push(edit);
+  }
+  return planLabelmapWrite([...frames.values()]);
+}
+
 /**
- * Store everything that the preview shows, as one decision. The strokes run
- * again in order through the planner of a direct edit, each with the policy it
- * started with. So a later stroke wins a voxel, a put-back voxel is no mark,
- * and all segments that lose voxels are part of the same step.
- *
- * With `gesture` the tool accepts its own stroke on release. Nobody has seen a
- * proposal, so Undo goes back to the state before the gesture.
+ * Store a finished gesture as one step. Nobody has seen a proposal, so Undo
+ * goes back to the state before the gesture. Whatever happens, the marks have
+ * no further use.
  */
+export function storeGesture(
+  drafts: readonly LabelmapDraft[],
+  viewport?: Types.IViewport
+): boolean {
+  const [{ entry, options }] = drafts;
+  const { parent: owner, target } = entry;
+  const direct = new Map<LabelmapFrame, DirectMarks[]>();
+  let reason: Parameters<typeof rejectChange>[0];
+  let stored = false;
+  const onEdit = (frame: LabelmapFrame, edit: LabelmapEdit) => {
+    if (hasSession(owner, frame.group))
+      direct.set(frame, [...(direct.get(frame) ?? []), directMarks(edit)]);
+  };
+  try {
+    const access = checkWrite(entry);
+    if (!drafts.every((draft) => draft.follow()))
+      reason = 'changedWhileRunning';
+    else if ('reason' in access) ({ reason } = access);
+    else {
+      const plan = planDrafts(
+        place(drafts),
+        () => {
+          reason = 'locked';
+        },
+        onEdit
+      );
+      // One event can name a time point only when all marks are in that one.
+      const [group, ...others] = new Set(drafts.map((draft) => draft.group));
+      for (const draft of drafts) draft.discard();
+      stored = storePlan(
+        plan,
+        [entry],
+        direct,
+        others.length ? undefined : group
+      );
+    }
+  } catch (error) {
+    if (!(error instanceof GridMismatch)) throw error;
+    reason = 'representation';
+  } finally {
+    for (const draft of drafts) draft.discard();
+    if (!stored) displayChanged(undefined, target);
+  }
+  return stored || (!!reason && rejectChange(reason, options.target, viewport));
+}
+
+/** Store everything that the preview shows, as one decision. */
 export function acceptDrafts(
   group: readonly LabelmapDraft[],
-  initiator?: Types.IViewport,
-  gesture = false
+  initiator?: Types.IViewport
 ) {
   const drafts = [...group].sort((a, b) => (a.above(b) ? 1 : -1));
   for (const draft of drafts) {
@@ -117,26 +187,20 @@ export function acceptDrafts(
         if (labelmapId === write.labelmapId)
           omit(list, draft, write.stores[0].single ? index : index - shift);
     };
-  const stored = { dimensionGroupNumber, onConflict: conflictIn(omitted) };
+  const stored = {
+    dimensionGroupNumber,
+    onConflict: conflictIn(omitted),
+    reopens: true,
+  };
   const [only] = placed;
   const mask = placed.length === 1 ? only.draft.singleMask : undefined;
   let patch =
     mask && patchFromMask(entry, only.draft.policy, only.frame, mask, stored);
   if (!patch) {
-    const frames = new Map<LabelmapFrame, FrameEdits>();
-    for (const item of placed) {
-      const { draft, frame, shift } = item;
-      let edits = frames.get(frame);
-      if (!edits) frames.set(frame, (edits = { frame, edits: [] }));
-      edits.edits.push({
-        target: draft.entry,
-        policy: draft.policy,
-        marks: marksOf(item),
-        onBlocked: (index) => omit(omitted, draft, index - shift),
-      });
-    }
     try {
-      const plan = planLabelmapWrite([...frames.values()]);
+      const plan = planDrafts(placed, (draft, index) =>
+        omit(omitted, draft, index)
+      );
       if (!plan.empty)
         patch = createPatch(
           entry.parent,
@@ -154,14 +218,10 @@ export function acceptDrafts(
     if (omitted.size || drafts.some((draft) => draft.locked))
       return refuse('locked');
     // An unfinished gesture is no proposal, so there is nothing to decide.
-    if (gesture || !drafts.some((draft) => draft.finished)) {
+    if (!drafts.some((draft) => draft.finished)) {
       for (const draft of drafts) draft.cancel();
       return false;
     }
-  }
-  if (gesture) {
-    decide('labelmap', patch, endGesture(drafts), []);
-    return true;
   }
   // A decision about a stroke that is still open completes that stroke.
   for (const draft of drafts) draft.finishStroke();
@@ -231,19 +291,6 @@ export function rejectDrafts(
   return true;
 }
 
-/** The marks of a stored gesture have no further use. They only come back when
- * the store itself fails. */
-function endGesture(drafts: readonly LabelmapDraft[]): EditPart {
-  return {
-    replay(undo, first) {
-      if (!first) return;
-      for (const draft of drafts)
-        if (undo) draft.open();
-        else draft.conceal();
-    },
-  };
-}
-
 /** Close the proposal and store the result as one step. Undo reopens the same
  * strokes, and neither direction calls accept or reject. A decision without a
  * patch changes no voxel, so it sends no data event. */
@@ -256,9 +303,10 @@ function decide(
   const affected = new Set(closed.map((draft) => draft.entry));
   for (const entry of patch?.affected ?? []) affected.add(entry);
   performEdit({
-    id: closed[0]?.memo.id ?? utilities.uuidv4(),
+    id: closed[0].memo.id,
     operationType,
     affected: [...affected],
+    item: patch?.item,
     parts: [close, ...(patch ? [patch] : [])],
   });
 }

@@ -131,7 +131,7 @@ describe('a brush preview', () => {
       scene.select(1);
       scene.stroke('previewIsland', [
         [8, 8],
-        [8, 8.4],
+        [8, 8.6],
       ]);
       const shown = scene.shown();
       expect(shown[1]).toContain(at(8, 8));
@@ -157,7 +157,7 @@ describe('a brush preview', () => {
     });
     const island = [
       [8, 8],
-      [8, 8.4],
+      [8, 8.6],
     ];
     scene.select(1);
     scene.stroke('previewIsland', island);

@@ -39,18 +39,5 @@ export {
   createPrivateLabelmap,
   moveSegmentToPrivateLabelmap,
 } from './privateLabelmap';
-export {
-  beginLabelmapEditTransaction,
-  getLabelmapLayerImageId,
-  getLockedVoxelsOnOtherLayers,
-  getProtectedSegmentIndicesForLayer,
-  resolveLabelmapLayerEditTarget,
-} from './labelmapEditTransaction';
-export type {
-  BeginLabelmapEditTransactionOptions,
-  LabelmapEditTransaction,
-  LabelmapLayerEditTarget,
-  LockedLabelmapVoxels,
-  ResolveLabelmapLayerEditTargetOptions,
-} from './labelmapEditTransaction';
+export { getLabelmapLayerImageId } from './matchingFrames';
 export { default as LabelmapImageReferenceResolver } from './labelmapImageReferenceResolver';

@@ -1,33 +1,22 @@
+import type { Types } from '@cornerstonejs/core';
 import type { InitializedOperationData } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
-import type { Types } from '@cornerstonejs/core';
+import { sliceAxisOf } from '../utils/sliceAxisOf';
+
+/** Stands for a segment on another layer. A stroke paints only its own label. */
+const OTHER_LABEL = -1;
 
 /**
- * This function determines whether to fill or erase based on what the user
- * initially clicks on.  The behaviour is:
- * 1. If the user clicks on an area that has no active segment index in it,
- *    then assume the user using the active segment index for filling
- * 2. Find the segment index of the pixel the user clicked on, and assume they
- *    want to fill with that segment index.  Use the given segment index for
- *    the fill colour.
- *    a. If the user clicks on the active segment index, then they will fill
- *       with the active segment
- *    b. If the user clicks on the 0 segment index, they will clear the segment
- *       index, erasing the segment.
- *    c. If the user clicks on another segment index, they will "restore" that
- *       segment index, so that they can push back the segment area.
+ * With `useCenterSegmentIndex` the start of the stroke decides whether it fills
+ * or erases, so the user can push the border of a segment to either side:
  *
+ * 1. The active segment is nowhere under the brush: fill with it.
+ * 2. The pointer is on the active segment: fill with it.
+ * 3. The pointer is on an empty voxel, and the active segment is under another
+ *    part of the brush: erase the active segment.
+ * 4. The pointer is on another segment of any layer: paint nothing.
  */
 export default {
-  // [StrategyCallbacks.Initialize]: (operationData: InitializedOperationData) => {
-  //   const { centerSegmentIndex } = operationData.configuration || {};
-
-  //   if (!centerSegmentIndex) {
-  //     return;
-  //   }
-
-  //   operationData.segmentIndex = centerSegmentIndex.segmentIndex;
-  // },
   [StrategyCallbacks.OnInteractionStart]: (
     operationData: InitializedOperationData
   ) => {
@@ -36,53 +25,45 @@ export default {
       labelValue,
       segmentationVoxelManager,
       centerIJK,
+      centerSegmentIndexInfo: info,
+      isInObject,
+      isInObjectBoundsIJK,
       viewPlaneNormal,
       segmentationImageData,
       configuration,
+      draft,
     } = operationData;
 
-    // Reset center segment index info when the feature is disabled
-    if (!configuration?.useCenterSegmentIndex) {
-      operationData.centerSegmentIndexInfo.segmentIndex = null;
-      operationData.centerSegmentIndexInfo.hasSegmentIndex = false;
-
+    info.segmentIndex = null;
+    info.hasSegmentIndex = false;
+    if (
+      !configuration?.useCenterSegmentIndex ||
+      !centerIJK ||
+      !isInObjectBoundsIJK
+    )
       return;
-    }
 
-    // Get rid of the previous data
+    // Look under the brush. The voxel manager knows only the bounds of what
+    // was written through it, and nothing about a segment that was loaded.
+    const boundsIJK = [...isInObjectBoundsIJK] as Types.BoundsIJK;
+    const axis = sliceAxisOf(segmentationImageData, viewPlaneNormal);
+    if (axis !== undefined)
+      boundsIJK[axis] = [centerIJK[axis], centerIJK[axis]];
 
-    let hasSegmentIndex = false;
-
-    const nestedBounds = <Types.BoundsIJK>[
-      ...segmentationVoxelManager.getBoundsIJK(),
-    ];
-
-    if (Math.abs(viewPlaneNormal[0]) > 0.8) {
-      nestedBounds[0] = [centerIJK[0], centerIJK[0]];
-    } else if (Math.abs(viewPlaneNormal[1]) > 0.8) {
-      nestedBounds[1] = [centerIJK[1], centerIJK[1]];
-    } else if (Math.abs(viewPlaneNormal[2]) > 0.8) {
-      nestedBounds[2] = [centerIJK[2], centerIJK[2]];
-    }
-
-    const callback = ({ value }) => {
-      hasSegmentIndex ||= value === (labelValue ?? segmentIndex);
-    };
-
-    segmentationVoxelManager.forEach(callback, {
-      imageData: segmentationImageData,
-      isInObject: operationData.isInObject,
-      boundsIJK: nestedBounds,
-    });
-
-    if (!hasSegmentIndex) {
-      operationData.centerSegmentIndexInfo.segmentIndex = null;
+    segmentationVoxelManager.forEach(
+      ({ value }) => {
+        info.hasSegmentIndex ||= value === (labelValue ?? segmentIndex);
+      },
+      { imageData: segmentationImageData, isInObject, boundsIJK }
+    );
+    const { dimensions } = segmentationVoxelManager;
+    if (
+      !info.hasSegmentIndex ||
+      centerIJK.some((value, i) => value < 0 || value >= dimensions[i])
+    )
       return;
-    }
-
-    const existingValue = segmentationVoxelManager.getAtIJKPoint(centerIJK);
-
-    operationData.centerSegmentIndexInfo.segmentIndex = existingValue;
-    operationData.centerSegmentIndexInfo.hasSegmentIndex = hasSegmentIndex;
+    const center = segmentationVoxelManager.toIndex(centerIJK);
+    const held = segmentationVoxelManager.getAtIndex(center);
+    info.segmentIndex = held || draft?.isEmpty(center) ? held : OTHER_LABEL;
   },
 };

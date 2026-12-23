@@ -7,7 +7,10 @@ import { performStackLabelmapUpdate } from './performStackLabelmapUpdate';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import { getViewportsWithSegmentation } from '../../../stateManagement/segmentation/getViewportIdsWithSegmentation';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import { triggerSegmentationRender } from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
+import {
+  triggerSegmentationRender,
+  triggerSegmentationRenderForModified,
+} from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
 import { canRenderVolumeViewportLabelmapAsImage } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 
 /**
@@ -23,8 +26,26 @@ const segmentationsWithStaleVolume = new Set<string>();
 const onLabelmapSegmentationDataModified = function (
   evt: SegmentationDataModifiedEventType
 ): void {
-  const { segmentationId, modifiedSlicesToUse, voxelsUnchanged } = evt.detail;
+  refreshLabelmapViewports(evt.detail);
+};
 
+/**
+ * Draws the marks of a stroke in progress on the next frame, in every pane that
+ * shows the segmentation. They lie over the stored voxels, so this sends no
+ * data event. A projection waits until the pointer rests, as after an edit.
+ */
+export function repaintLabelmap(segmentationId: string): void {
+  if (!getSegmentation(segmentationId)?.representationData.Labelmap) return;
+  refreshLabelmapViewports({ segmentationId, voxelsUnchanged: true });
+  triggerSegmentationRenderForModified(segmentationId);
+}
+
+function refreshLabelmapViewports({
+  segmentationId,
+  modifiedSlicesToUse,
+  voxelsUnchanged,
+}: Pick<SegmentationDataModifiedEventType['detail'], 'segmentationId'> &
+  Partial<SegmentationDataModifiedEventType['detail']>): void {
   const segmentation = getSegmentation(segmentationId);
   const { representationData } = segmentation;
 
@@ -83,6 +104,6 @@ const onLabelmapSegmentationDataModified = function (
   imageMapperViewports.forEach((viewport) => {
     triggerSegmentationRender(viewport);
   });
-};
+}
 
 export default onLabelmapSegmentationDataModified;

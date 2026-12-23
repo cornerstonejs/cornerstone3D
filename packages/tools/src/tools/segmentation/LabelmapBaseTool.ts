@@ -18,7 +18,6 @@ import { matchesStroke, strokeTarget } from './labelmapContourStroke';
 import { getSegmentsOnLabelmap } from '../../stateManagement/segmentation/labelmapModel';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
-import { getLockedSegmentIndices } from '../../stateManagement/segmentation/segmentLocking';
 
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
@@ -34,7 +33,6 @@ import {
   getEntry,
   rejectChange,
 } from '../../stateManagement/records';
-import * as LabelmapMemo from '../../utilities/segmentation/createLabelmapMemo';
 import { allRecords } from '../../stateManagement/annotation/annotationIndex';
 import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
 import { filterAnnotationsForDisplay } from '../../utilities/planar';
@@ -75,12 +73,10 @@ type EditDataReturnType =
   | {
       volumeId: string;
       referencedVolumeId?: string;
-      segmentsLocked: number[];
     }
   | {
       imageId: string;
       referencedVolumeId?: string;
-      segmentsLocked: number[];
       override?: {
         voxelManager:
           | Types.IVoxelManager<number>
@@ -123,18 +119,15 @@ export default class LabelmapBaseTool extends BaseTool {
     viewport: Types.IViewport;
   };
 
+  /** The segment that the stroke in progress started on. Selecting another one
+   * meanwhile does not move the stroke. */
+  protected strokeTarget?: { segmentationId: string; segmentIndex: number };
+
   // Timer and cursor belong to the tool. Draft contents belong to the read.
   private pointerPreview?: PreviewData;
 
-  protected memoMap: WeakMap<
-    Types.IVoxelManager<number>,
-    LabelmapMemo.LabelmapMemo
-  >;
-  protected memo: LabelmapMemo.LabelmapMemo;
-
   constructor(toolProps, defaultToolProps) {
     super(toolProps, defaultToolProps);
-    this.memoMap = new WeakMap();
     this.centerSegmentIndexInfo = {
       segmentIndex: null,
       hasSegmentIndex: false,
@@ -154,43 +147,6 @@ export default class LabelmapBaseTool extends BaseTool {
 
   protected _setPreview(results) {
     this._previewData.preview = results?.modified ? results : null;
-  }
-
-  /**
-   * Creates a labelmap memo instance, which stores the changes made to the
-   * labelmap rather than the initial state.
-   */
-  public createMemo(segmentationId: string, segmentationVoxelManager) {
-    const voxelManagerId = segmentationVoxelManager;
-
-    if (
-      this.memo &&
-      this.memo.segmentationVoxelManager === segmentationVoxelManager
-    ) {
-      return this.memo;
-    }
-
-    let memo = this.memoMap.get(voxelManagerId);
-
-    if (!memo) {
-      memo = LabelmapMemo.createLabelmapMemo(
-        segmentationId,
-        segmentationVoxelManager
-      );
-      this.memoMap.set(voxelManagerId, memo);
-    } else {
-      // If the memo was previously committed, we need a fresh one
-      if (memo.redoVoxelManager || ('committed' in memo && memo.committed)) {
-        memo = LabelmapMemo.createLabelmapMemo(
-          segmentationId,
-          segmentationVoxelManager
-        );
-        this.memoMap.set(voxelManagerId, memo);
-      }
-    }
-
-    this.memo = memo;
-    return memo;
   }
 
   /** Preflight on pointer down only. Hover and cursor probes stay silent. */
@@ -213,7 +169,6 @@ export default class LabelmapBaseTool extends BaseTool {
     const active = getActiveSegmentation(viewport);
     if (!active) return;
     const { segmentationId } = active;
-    const segmentsLocked = getLockedSegmentIndices(segmentationId);
     const activeSegmentIndex = getActiveSegmentIndex(segmentationId);
     const layer =
       activeSegmentIndex &&
@@ -230,8 +185,8 @@ export default class LabelmapBaseTool extends BaseTool {
         : (getLabelmapReferenceVolume(viewport, active, layer)?.volumeId ??
           grid.volume?.referencedVolumeId));
     return grid.volume
-      ? { volumeId: grid.volume.volumeId, referencedVolumeId, segmentsLocked }
-      : { imageId: grid.imageId, referencedVolumeId, segmentsLocked };
+      ? { volumeId: grid.volume.volumeId, referencedVolumeId }
+      : { imageId: grid.imageId, referencedVolumeId };
   }
 
   protected createHoverData(element, centerCanvas?) {
@@ -319,10 +274,11 @@ export default class LabelmapBaseTool extends BaseTool {
       return;
     }
 
-    const { segmentIndex, segmentationId, brushCursor } = hoverData;
+    const { brushCursor } = hoverData;
+    const { segmentIndex, segmentationId } = this.strokeTarget ?? hoverData;
     const { data, metadata = {} } = brushCursor || {};
     const { viewPlaneNormal, viewUp } = metadata;
-    const points = data?.editPoints || data?.handles?.points;
+    const points = data?.handles?.points;
 
     const configColor =
       this.configuration.preview?.previewColors?.[segmentIndex];
@@ -373,7 +329,7 @@ export default class LabelmapBaseTool extends BaseTool {
       // Provide the preview information so that data can be used directly
       previewColor,
       previewEnabled,
-      createMemo: this.createMemo.bind(this),
+      keepsStrokeOpen: true,
       hoverData: this._hoverData,
     };
     return operationData;

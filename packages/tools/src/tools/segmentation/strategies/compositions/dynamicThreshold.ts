@@ -8,26 +8,7 @@ import type { InitializedOperationData } from '../BrushStrategy';
 import type BoundsIJK from '../../../../types/BoundsIJK';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import getViewportICamera from '../../../../utilities/getViewportICamera';
-
-/**
- * The centres of a whole stroke filled in one call, in IJK: the stroke of a
- * stroke with an overwrite policy, which holds the mouse down point
- * and every drag point. An eager stroke fills one segment of two points per
- * call and gives none.
- */
-function getWholeStrokeCentersIJK(
-  operationData: InitializedOperationData
-): Types.Point3[] {
-  const { strokePointsWorld, imageData } = operationData;
-
-  if (!strokePointsWorld || strokePointsWorld.length <= 2) {
-    return [];
-  }
-
-  return strokePointsWorld.map((point) =>
-    utilities.transformWorldToIndex(imageData, point)
-  );
-}
+import { sliceAxisOf } from '../utils/sliceAxisOf';
 
 /** The grey value of a voxel: its value, or the length of a colour. */
 function getGray(value: number | Types.RGB): number {
@@ -42,7 +23,6 @@ function getGray(value: number | Types.RGB): number {
  * If the threshold is already set, then the range will be extended by just the
  * center voxel at centerIJK.
  *
- * A stroke that needs to resolve an overwrite policy uses all its centers.
  * The radius and center are expressed in the grid of the intensity source.
  */
 export default {
@@ -63,10 +43,10 @@ export default {
       !operationData.centerWorld
     )
       return;
-    const strokeCentersIJK = getWholeStrokeCentersIJK(operationData);
-    const centerIJK =
-      strokeCentersIJK[1] ??
-      utilities.transformWorldToIndex(imageData, operationData.centerWorld);
+    const centerIJK = utilities.transformWorldToIndex(
+      imageData,
+      operationData.centerWorld
+    );
     if (
       operationName === StrategyCallbacks.RejectPreview ||
       operationName === StrategyCallbacks.OnInteractionEnd
@@ -92,17 +72,7 @@ export default {
         Math.min(max, centerIJK[idx] + useDelta),
       ];
     }) as BoundsIJK;
-    const axes = imageData.getDirection();
-    const fixed = [0, 1, 2].find((axis) => {
-      const base = axis * 3;
-      return (
-        Math.abs(
-          axes[base] * viewPlaneNormal[0] +
-            axes[base + 1] * viewPlaneNormal[1] +
-            axes[base + 2] * viewPlaneNormal[2]
-        ) > 0.8
-      );
-    });
+    const fixed = sliceAxisOf(imageData, viewPlaneNormal);
     if (fixed !== undefined)
       nestedBounds[fixed] = [centerIJK[fixed], centerIJK[fixed]];
     if (nestedBounds.some(([a, b], i) => a > b || a < 0 || b > boundsIJK[i][1]))
@@ -121,22 +91,6 @@ export default {
       threshold[1] = Math.max(gray, threshold[1]);
     };
     imageVoxelManager.forEach(callback, { boundsIJK: nestedBounds });
-
-    strokeCentersIJK.slice(2).forEach((strokeCenterIJK) => {
-      if (
-        strokeCenterIJK.some(
-          (value, axis) =>
-            value < boundsIJK[axis][0] || value > boundsIJK[axis][1]
-        )
-      ) {
-        return;
-      }
-
-      const gray = getGray(imageVoxelManager.getAtIJKPoint(strokeCenterIJK));
-      if (!Number.isFinite(gray)) return;
-      threshold[0] = Math.min(gray, threshold[0]);
-      threshold[1] = Math.max(gray, threshold[1]);
-    });
 
     configuration.threshold.range = threshold;
   },

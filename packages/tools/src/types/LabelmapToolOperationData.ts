@@ -5,22 +5,23 @@ import type {
   LabelmapSegmentationDataVolume,
 } from './LabelmapTypes';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
-import type { LabelmapMemo } from '../utilities/segmentation/createLabelmapMemo';
 
 type LabelmapToolOperationData = {
   segmentationId: string;
   segmentIndex: number;
   labelValue?: number;
   labelmapId?: string;
-  overwriteSegmentIndices?: number[];
   /**
    * The colours to use for previewing
    */
   previewColor?: [number, number, number, number];
   previewEnabled?: boolean;
   previewOnHover?: boolean;
-  //
-  segmentsLocked: number[];
+  /**
+   * The tool ends the stroke itself: several fills belong to one gesture.
+   * Without it a fill is stored at once, as one step in history.
+   */
+  keepsStrokeOpen?: boolean;
   viewPlaneNormal: number[];
   viewUp: number[];
   activeStrategy: string;
@@ -36,11 +37,6 @@ type LabelmapToolOperationData = {
     imageData: vtkImageData;
   };
   toolGroupId: string;
-  /** Reuse the memo for the same voxel manager during a stroke. */
-  createMemo: (
-    segmentationId: string,
-    segmentVoxels: Types.IVoxelManager<number>
-  ) => LabelmapMemo;
 };
 
 type LabelmapToolOperationDataStack = LabelmapToolOperationData &

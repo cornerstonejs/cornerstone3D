@@ -10,7 +10,7 @@ import { getSegmentation } from '../getSegmentation';
 import { removeAllSegmentations } from '../removeSegmentation';
 import { resolveLabelmapForSegment } from './normalizeLabelmapSegmentationData';
 import { labelAt, resolveLabelmapGrid } from './labelmapGrid';
-import { getLabelmapLayerImageId } from './labelmapEditTransaction';
+import { getLabelmapLayerImageId } from './matchingFrames';
 import { StackLabelmapImageReferences } from './stackLabelmapImageReferences';
 
 const SIZE = 4;

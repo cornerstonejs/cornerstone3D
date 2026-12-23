@@ -18,8 +18,6 @@ import {
 } from './dynamicLabelmapVolume';
 import { getOrCreateDynamicLabelmapVolume } from './labelmapLayerStore';
 import { computeStackLabelmapFromVolume } from '../helpers/computeStackLabelmapFromVolume';
-import { createLabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
-import type { LabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
 import addSegmentations from '../addSegmentations';
 import { copySegment } from '../copySegment';
 import { removeSegment } from '../removeSegment';
@@ -324,36 +322,6 @@ describe('dynamic labelmap volume', () => {
     expect([a, b].map((vm) => vm.getAtIndex(0))).toEqual([1, 1]);
     expect(utilities.HistoryMemo.DefaultHistoryMemo.redo()).toBe(true);
     expect([a, b].map((vm) => vm.getAtIndex(0))).toEqual([0, 0]);
-  });
-
-  it('restores the dimension group of an edit after a change of dimension group', () => {
-    cacheLabelmapImages();
-    const volume = createDynamicLabelmapVolume('labelmap-4d', {
-      storageKind: 'stack',
-      labelmapId: 'labelmap',
-      imageIds: ids('lm'),
-      referencedImageIds: ids('ref'),
-    });
-    cache.getImage('lm:1:0').voxelManager.setAtIndex(0, 3);
-
-    const dimensionGroup = getDynamicLabelmapDimensionGroup(volume);
-    expect(dimensionGroup.dimensionGroupNumber).toBe(1);
-    const memo = createLabelmapMemo(
-      'segmentation',
-      dimensionGroup.voxelManager
-    ) as unknown as LabelmapMemo;
-    memo.voxelManager.setAtIndex(0, 1);
-    memo.commitMemo();
-
-    // The paint shows only at its own dimension group.
-    expect(pixel('lm:0:0')).toBe(1);
-    expect(pixel('lm:1:0')).toBe(3);
-
-    syncDynamicLabelmapVolume(volume, imageVolumeAt(1));
-    memo.restoreMemo(true);
-
-    expect(pixel('lm:0:0')).toBe(0);
-    expect(pixel('lm:1:0')).toBe(3);
   });
 
   it('keeps every dimension group in a conversion back to a stack', async () => {

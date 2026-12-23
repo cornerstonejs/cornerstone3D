@@ -38,8 +38,9 @@ export type EditStep = {
   /** Existing items whose data the edit changes. A read-only one holds the
    * step, and a removed one ends it. */
   affected: readonly Entry[];
-  /** The item that the edit creates or deletes. */
-  item?: { entry: Entry; added: boolean };
+  /** The item that the edit creates or deletes. `stays` tells that Undo of a
+   * creation left it, because something else uses it by now. */
+  item?: { entry: Entry; added: boolean; stays?: () => boolean };
   /** With an id, Undo and Redo send HISTORY_UNDO and HISTORY_REDO. */
   id?: string;
   operationType?: string;
@@ -73,15 +74,16 @@ function announce({ parts }: EditStep, undo: boolean, first?: boolean) {
 
 /** The item has to be there to leave, and its place has to be free to return. */
 function itemStatus(
-  { entry, added }: EditStep['item'],
+  { entry, added, stays }: EditStep['item'],
   undo: boolean,
   presence?: Presence
 ): ReplayStatus {
   const leaves = undo === added;
+  const present = presence?.get(entry) ?? isCurrent(entry);
   if (
     leaves
-      ? !(presence?.get(entry) ?? isCurrent(entry))
-      : !canReattach(entry, undefined, presence)
+      ? !present
+      : !canReattach(entry, undefined, presence) && !(present && stays?.())
   )
     return 'retired';
   presence?.set(entry, !leaves);
@@ -89,7 +91,8 @@ function itemStatus(
 }
 
 function memoOf(step: EditStep): Types.Memo {
-  const { affected, item, parts, id, operationType } = step;
+  const { item, parts, id, operationType } = step;
+  const affected = step.affected.filter((entry) => entry !== item?.entry);
   return dependOn<Types.Memo>(
     {
       id,

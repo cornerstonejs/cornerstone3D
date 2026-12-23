@@ -50,8 +50,7 @@ export type Memo = {
    * An optional function that will be called to commit any changes that have
    * occurred in a memo.  This allows recording changes that are ongoing to a memo
    * and then being able to undo them without having to record the entire state at the
-   * time the memo is initially created.  See createLabelmapMemo for an example
-   * use.
+   * time the memo is initially created.
    *
    * @return true if this memo contains any data, if so it should go on the memo ring
    *    after the commit is completed.

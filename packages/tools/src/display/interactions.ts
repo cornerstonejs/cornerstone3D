@@ -111,13 +111,15 @@ export function getPreview(viewport: Viewport):
 }
 
 export function cancelInteractions(viewport: Viewport, all = false) {
-  if (released(viewport) || !editing(viewport) || inputHeld()) return false;
+  // While the pointer is down only its own gesture can be cancelled.
+  const held = inputHeld();
+  if (released(viewport) || !editing(viewport) || (held && !all)) return false;
   const active = activeSegmentationEntry(scopeContext(viewport));
   const group = viewport.getViewReference?.()?.dimensionGroupNumber;
   let changed = false;
   for (const work of [...interactions].reverse()) {
     if (
-      (work.gesture && work.viewport !== viewport) ||
+      (work.gesture ? work.viewport !== viewport : held) ||
       !isCurrent(work.entry) ||
       modeFor(viewport, work.entry.collectionId) !== 'edit'
     )
@@ -133,7 +135,7 @@ export function cancelInteractions(viewport: Viewport, all = false) {
     if (!all) return true;
     changed = true;
   }
-  return getPreview(viewport)?.reject() || changed;
+  return (!held && getPreview(viewport)?.reject()) || changed;
 }
 
 /** Explicit removal of a read reaches every draft and job it owns. */

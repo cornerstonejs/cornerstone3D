@@ -1,16 +1,14 @@
 jest.mock('../../../../../drawingSvg', () => ({
   drawCircle: jest.fn(),
-  drawPath: jest.fn(),
 }));
 
 import type { Types } from '@cornerstonejs/core';
 
-import { drawCircle, drawPath } from '../../../../../drawingSvg';
+import { drawCircle } from '../../../../../drawingSvg';
 import StrategyCallbacks from '../../../../../enums/StrategyCallbacks';
 import circularCursor from '../circularCursor';
 
 const drawCircleMock = drawCircle as jest.Mock;
-const drawPathMock = drawPath as jest.Mock;
 
 const renderCursor = circularCursor[StrategyCallbacks.RenderCursor];
 
@@ -76,7 +74,6 @@ function render(aspectRatio: Types.Point2, points: Types.Point3[]) {
 describe('circularCursor renderCursor', () => {
   beforeEach(() => {
     drawCircleMock.mockClear();
-    drawPathMock.mockClear();
   });
 
   it.each([[[1, 1]], [[1, 2]], [[2, 1]], [[1, 3]]] as Array<[Types.Point2]>)(
@@ -96,36 +93,4 @@ describe('circularCursor renderCursor', () => {
       );
     }
   );
-
-  it('draws the cursor at the latest circle of a lazy edit stroke', () => {
-    render(
-      [1, 2],
-      [
-        ...createCirclePoints([0, 0], BRUSH_RADIUS_MM),
-        ...createCirclePoints([10, 0], BRUSH_RADIUS_MM),
-      ]
-    );
-
-    expect(drawPathMock).toHaveBeenCalledWith(
-      svgDrawingHelper,
-      'cursor',
-      'stroke-preview',
-      [
-        [100, 100],
-        [120, 100],
-      ],
-      expect.objectContaining({
-        lineWidth: 2 * BRUSH_RADIUS_MM * PIXELS_PER_MM,
-      })
-    );
-    expect(drawCircleMock).toHaveBeenCalledWith(
-      svgDrawingHelper,
-      'cursor',
-      'current-circle',
-      [120, 100],
-      BRUSH_RADIUS_MM * PIXELS_PER_MM,
-      expect.any(Object),
-      'brush-cursor'
-    );
-  });
 });

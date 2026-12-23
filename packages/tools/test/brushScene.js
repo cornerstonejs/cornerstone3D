@@ -12,11 +12,14 @@ import {
 import {
   addTool,
   BrushTool,
+  CircleScissorsTool,
   context,
   Enums as ToolEnums,
   init as initTools,
   PaintFillTool,
+  RectangleScissorsTool,
   segmentation,
+  SphereScissorsTool,
   ToolGroupManager,
 } from '../src';
 import { getConfig, setConfig } from '../src/config';
@@ -27,6 +30,11 @@ const { Events, SegmentationRepresentations } = ToolEnums;
 export const history = utilities.HistoryMemo.DefaultHistoryMemo;
 export const SIZE = 16;
 const planes = new Map();
+const scissors = [
+  CircleScissorsTool,
+  RectangleScissorsTool,
+  SphereScissorsTool,
+];
 let serial = 0;
 let started = false;
 
@@ -34,6 +42,7 @@ let started = false;
  * picture here, so a context that accepts every call is enough. */
 function mockCanvas() {
   window.devicePixelRatio = 1;
+  URL.createObjectURL ??= () => 'blob:cursor';
   window.SVGElement.prototype.getBBox = () => ({ width: 50, height: 20 });
   global.ResizeObserver = class {
     observe() {}
@@ -73,8 +82,7 @@ function start() {
   init({});
   setRenderBackend('cpu');
   initTools();
-  addTool(BrushTool);
-  addTool(PaintFillTool);
+  for (const tool of [BrushTool, PaintFillTool, ...scissors]) addTool(tool);
   metaData.addProvider((type, id) => planes.get(id)?.[type], 30000);
   imageLoader.registerImageLoader('brush', (imageId) => ({
     promise: Promise.resolve().then(() => {
@@ -203,12 +211,32 @@ export async function openBrushScene({
   ]);
   context.forViewport(viewport).configure({ activeSegmentationId: key });
   const group = ToolGroupManager.createToolGroup(key);
+  const range = () => ({
+    threshold: { range: [50, 150], isDynamic: false, dynamicRadius: 0 },
+  });
   const brushes = {
     paint: { activeStrategy: 'FILL_INSIDE_CIRCLE' },
     erase: { activeStrategy: 'ERASE_INSIDE_CIRCLE' },
-    threshold: {
+    center: {
+      activeStrategy: 'FILL_INSIDE_CIRCLE',
+      useCenterSegmentIndex: true,
+    },
+    sphere: { activeStrategy: 'FILL_INSIDE_SPHERE' },
+    eraseSphere: { activeStrategy: 'ERASE_INSIDE_SPHERE' },
+    centerSphere: {
+      activeStrategy: 'FILL_INSIDE_SPHERE',
+      useCenterSegmentIndex: true,
+    },
+    threshold: { activeStrategy: 'THRESHOLD_INSIDE_CIRCLE', ...range() },
+    thresholdSphere: { activeStrategy: 'THRESHOLD_INSIDE_SPHERE', ...range() },
+    dynamic: {
       activeStrategy: 'THRESHOLD_INSIDE_CIRCLE',
-      threshold: { range: [50, 150], isDynamic: false, dynamicRadius: 0 },
+      threshold: { range: null, isDynamic: true, dynamicRadius: 1 },
+    },
+    island: {
+      activeStrategy: 'THRESHOLD_INSIDE_SPHERE_WITH_ISLAND_REMOVAL',
+      ...range(),
+      brushSize: 4,
     },
     previewPaint: {
       activeStrategy: 'FILL_INSIDE_CIRCLE',
@@ -220,7 +248,7 @@ export async function openBrushScene({
     },
     previewIsland: {
       activeStrategy: 'THRESHOLD_INSIDE_SPHERE_WITH_ISLAND_REMOVAL',
-      threshold: { range: [50, 150], isDynamic: false, dynamicRadius: 0 },
+      ...range(),
       preview: { enabled: true },
       brushSize: 4,
     },
@@ -230,11 +258,12 @@ export async function openBrushScene({
       brushSize: 3,
       ...configuration,
     });
-  group.addTool(PaintFillTool.toolName);
+  const others = [PaintFillTool, ...scissors].map((tool) => tool.toolName);
+  for (const name of others) group.addTool(name);
   group.addViewport(key, engine.id);
   history.clear();
 
-  const event = (type, canvas) => {
+  const event = (type, canvas, fingers = 1) => {
     const points = {
       page: canvas,
       client: canvas,
@@ -249,6 +278,7 @@ export async function openBrushScene({
         viewportId: key,
         renderingEngineId: engine.id,
         currentPoints: points,
+        currentPointsList: Array(fingers).fill(points),
         startPoints: points,
         lastPoints: points,
         deltaPoints: points,
@@ -257,24 +287,42 @@ export async function openBrushScene({
     });
   };
   function activate(name) {
-    for (const other of [...Object.keys(brushes), PaintFillTool.toolName])
+    for (const other of [...Object.keys(brushes), ...others])
       if (other !== name) group.setToolDisabled(other);
     group.setToolActive(name, { bindings: [{ mouseButton: 1 }] });
   }
-  /** Draw through pixel positions of the image. */
-  function stroke(name, points) {
+  const canvasOf = ([x, y]) => viewport.worldToCanvas([x, y, 0]);
+  /** Press on a pixel position of the image. The result continues the drag. */
+  function press(name, point) {
     activate(name);
-    const path = points.map(([x, y]) => viewport.worldToCanvas([x, y, 0]));
+    let last = canvasOf(point);
     if (
       !group
         .getToolInstance(name)
-        .preMouseDownCallback(event(Events.MOUSE_DOWN, path[0]))
+        .preMouseDownCallback(event(Events.MOUSE_DOWN, last))
     )
       return false;
-    for (const point of path.slice(1))
-      element.dispatchEvent(event(Events.MOUSE_DRAG, point));
-    element.dispatchEvent(event(Events.MOUSE_UP, path.at(-1)));
+    return {
+      move(next, fingers) {
+        last = canvasOf(next);
+        element.dispatchEvent(event(Events.MOUSE_DRAG, last, fingers));
+      },
+      release: () => element.dispatchEvent(event(Events.MOUSE_UP, last)),
+    };
+  }
+  /** Draw through pixel positions of the image. */
+  function stroke(name, points) {
+    const drag = press(name, points[0]);
+    if (!drag) return false;
+    for (const point of points.slice(1)) drag.move(point);
+    drag.release();
     return true;
+  }
+  /** Cut from one pixel position to another. */
+  function cut(shape, points, strategy = 'FILL_INSIDE') {
+    const name = shape + 'Scissor';
+    group.setActiveStrategy(name, strategy);
+    return stroke(name, points);
   }
 
   /** Paint fill from a pixel of the image. */
@@ -363,7 +411,13 @@ export async function openBrushScene({
   return {
     key,
     viewport,
+    imageIds: ids,
+    /** The stored voxels of the first image of the first layer. */
+    pixels: () => maps[0].voxelManager,
+    toolOf: (name) => group.getToolInstance(name),
+    press,
     stroke,
+    cut,
     fill,
     state,
     layerCount: () =>

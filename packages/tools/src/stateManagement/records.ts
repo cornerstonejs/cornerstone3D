@@ -286,6 +286,15 @@ export function detach(entry: Entry, remember = false) {
   for (const cleanup of cleanups) cleanup(entry, remember);
 }
 
+/** Undo of the edit that created a segment. While its index stays selected it
+ * is a destination without a row again, as it was before that edit. */
+export function withdraw(entry: Entry) {
+  detach(entry, true);
+  const { parent, target } = entry;
+  const { activeSegmentIndex } = parent.data() as Segmentation;
+  if (activeSegmentIndex === target.segmentIndex) selections.set(parent, entry);
+}
+
 const cleanups = new Set<(entry: Entry, remember: boolean) => void>();
 export function onDetach(cleanup: (entry: Entry, remember: boolean) => void) {
   cleanups.add(cleanup);

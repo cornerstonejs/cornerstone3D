@@ -30,7 +30,7 @@ import {
   isDynamicLabelmapVolume,
 } from './dynamicLabelmapVolume';
 import { recordMove, recordMovedFrame } from './movedStorage';
-import type { LabelmapRestoreStep } from '../../../utilities/segmentation/createLabelmapMemo';
+import type { LabelmapRestoreStep } from './restoreStep';
 
 // Work on the backing images of every phase, including when the volume
 // exposes only its current group through imageIds.

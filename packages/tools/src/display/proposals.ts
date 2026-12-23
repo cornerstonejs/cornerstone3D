@@ -1,10 +1,13 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
+import type { EditPart } from '../stateManagement/editHistory';
 import {
   displayChanged,
   isCurrent,
   type Entry,
 } from '../stateManagement/records';
+import type { LabelmapFrame } from '../utilities/segmentation/labelmapFrame';
+import type { LabelmapEdit } from '../utilities/segmentation/planLabelmapWrite';
 import type { LabelmapDraft } from './draft';
 
 export type Prompts = {
@@ -84,6 +87,57 @@ export function renewProposal(owner: Entry, group?: number) {
   for (const stroke of proposal.strokes) next.strokes.add(stroke);
   next.pending = proposal.pending;
   proposals.get(owner).set(group, next);
+}
+
+export function hasSession(owner: Entry, group?: number) {
+  return !!proposalOf(owner, group)?.strokes.size;
+}
+
+/** Marks of a direct edit, by voxel of its frame. The last one counts. */
+export type DirectMarks = Pick<LabelmapEdit, 'target' | 'policy' | 'scope'> & {
+  marks: Map<number, boolean>;
+};
+
+/** Collect the marks that no lock blocked while an edit is planned. */
+export function directMarks(edit: LabelmapEdit): DirectMarks {
+  const { target, policy, scope } = edit;
+  const marks = new Map<number, boolean>();
+  edit.onMark = (index, inside) => marks.set(index, inside);
+  return { target, policy, scope, marks };
+}
+
+/**
+ * A direct edit is newer than an open proposal, so it wins every voxel that
+ * both change, wherever the two segments are stored. Accept leaves those
+ * voxels out, and Undo of the edit gives them back. Without a stored change
+ * this is a correction of the proposal.
+ */
+export function coverProposal(
+  owner: Entry,
+  frame: LabelmapFrame,
+  edits: readonly DirectMarks[]
+): EditPart | undefined {
+  const covered: { draft: WeakRef<LabelmapDraft>; indices: number[] }[] = [];
+  for (const draft of proposalOf(owner, frame.group)?.strokes ?? []) {
+    const shift = frame.shiftOf(draft.place);
+    if (shift === undefined) continue;
+    const indices = [
+      ...new Set(edits.flatMap((edit) => draft.claimsOf(edit, shift))),
+    ];
+    if (indices.length) covered.push({ draft: new WeakRef(draft), indices });
+  }
+  if (!covered.length) return;
+  const live = () =>
+    covered.flatMap(({ draft, indices }) => {
+      const stroke = draft.deref();
+      return stroke && !stroke.removed ? [{ stroke, indices }] : [];
+    });
+  return {
+    check: () => (live().length ? true : 'superseded'),
+    replay(undo) {
+      for (const { stroke, indices } of live()) stroke.cover(indices, !undo);
+    },
+  };
 }
 
 /** Markers start to wait for a result, in place of earlier ones. */

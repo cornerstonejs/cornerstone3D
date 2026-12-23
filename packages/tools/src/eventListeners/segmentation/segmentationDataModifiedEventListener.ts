@@ -1,13 +1,17 @@
 import type { SegmentationDataModifiedEventType } from '../../types/EventTypes';
-import { refreshDrafts } from '../../display/draft';
+import { drawStrokesWith, refreshDrafts } from '../../display/draft';
 import {
   triggerSegmentationRenderBySegmentationId,
   triggerSegmentationRenderForModified,
 } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
 import { isPhaseChange } from '../../stateManagement/segmentation/events/triggerSegmentationDataModified';
-import onLabelmapSegmentationDataModified from './labelmap/onLabelmapSegmentationDataModified';
+import onLabelmapSegmentationDataModified, {
+  repaintLabelmap,
+} from './labelmap/onLabelmapSegmentationDataModified';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { updateContourCutsOfModifiedSegmentation } from '../../tools/displayTools/Contour/contourCuts';
+
+drawStrokesWith(repaintLabelmap);
 
 /** A callback function that is called when the segmentation data is modified which
  *  often is as a result of tool interactions e.g., scissors, eraser, etc.

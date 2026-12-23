@@ -1,14 +1,12 @@
 import { outsideBatch } from '../../stateManagement/batchScope';
-import { cache, utilities, type Types } from '@cornerstonejs/core';
-import { performEdit } from '../../stateManagement/editHistory';
-import {
-  capturePreviewSession,
-  coverProposal,
-  hasSession,
-  LabelmapDraft,
-  type DirectMarks,
-} from '../../display/draft';
+import { cache, type Types } from '@cornerstonejs/core';
+import { capturePreviewSession, LabelmapDraft } from '../../display/draft';
 import { check } from '../../display/evaluation';
+import {
+  directMarks,
+  hasSession,
+  type DirectMarks,
+} from '../../display/proposals';
 import type { SegmentTarget } from '../../display/types';
 import {
   editEntry,
@@ -34,12 +32,7 @@ import {
 import { captureRevision } from '../captureRevision';
 import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
 import { GridMismatch, LabelmapFrame } from './labelmapFrame';
-import { createPatch } from './labelmapPatch';
-import {
-  resolveOverwritePolicy,
-  type OverwriteMode,
-  type OverwritePolicy,
-} from './overwritePolicy';
+import { resolveOverwritePolicy, type OverwriteMode } from './overwritePolicy';
 import {
   planInTurns,
   planLabelmapWrite,
@@ -47,6 +40,7 @@ import {
   type LabelmapEdit,
   type LabelmapPlan,
 } from './planLabelmapWrite';
+import { storePlan } from './storePlan';
 
 export type LabelmapEditOptions = {
   viewport?: Types.IViewport;
@@ -221,32 +215,12 @@ export function openLabelmapEdit(
             },
             ...edit,
           };
-          if (!open) return item;
-          const marks = new Map<number, boolean>();
-          direct.push({ target: item.target, policy: item.policy, marks });
-          item.onMark = (index, inside) => marks.set(index, inside);
+          if (open) direct.push(directMarks(item));
           return item;
         }),
       },
     ];
   };
-
-  /** Store a plan as one history step, and announce it once. An open proposal
-   * gives up the voxels that this newer edit decides, in the same step. */
-  function store(plan: LabelmapPlan) {
-    const patch = plan.empty
-      ? undefined
-      : createPatch(owner, plan, targets, { dimensionGroupNumber });
-    const cover = coverProposal(owner, frame, direct);
-    if (!patch && !cover) return false;
-    performEdit({
-      id: patch && utilities.uuidv4(),
-      operationType: patch ? 'labelmap' : 'preview',
-      affected: patch?.affected ?? targets,
-      parts: [...(patch ? [patch] : []), ...(cover ? [cover] : [])],
-    });
-    return true;
-  }
 
   /** Show a plan as one pending action. Accept plans the same marks again
    * with the policy of this edit, so it stores what the preview shows. */
@@ -281,7 +255,9 @@ export function openLabelmapEdit(
         (preview || !hasSession(owner, dimensionGroupNumber))
           ? prepared
           : planLabelmapWrite(groups(edits), preview);
-      const done = preview ? show(plan, edits) : store(plan);
+      const done = preview
+        ? show(plan, edits)
+        : storePlan(plan, targets, [[frame, direct]], dimensionGroupNumber);
       // Protected neighbors can leave a part of a result out, or all of it.
       if (!done && locked && plan.empty) return refuse('locked');
       // A user's corrections are never replaced by a newer prediction.

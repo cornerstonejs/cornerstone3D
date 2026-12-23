@@ -134,9 +134,7 @@ export default abstract class ScissorsTool extends LabelmapBaseTool {
       viewUp,
       segmentColor: active.segmentColor,
       toolGroupId: this.toolGroupId,
-      createMemo: this.createMemo.bind(this),
     });
-    this.doneEditMemo();
   };
 
   renderAnnotation = (

@@ -17,10 +17,8 @@ import {
 import { cache, utilities, eventTarget } from '@cornerstonejs/core';
 import { display, releaseDisplay, resetDisplay } from '../src/display';
 import { advanceMask, prepareMask } from '../src/display/maskPreview';
-import { touchPendingVoxel } from '../src/display/draftProjection';
 import { setPointerHeld } from '../src/eventListeners/pointerState';
 import { installInteractionHistory } from '../src/eventListeners/interactionHistory';
-import { createLabelmapMemo as createPaintMemo } from '../src/utilities/segmentation/createLabelmapMemo';
 import {
   LabelmapDraft,
   draftFor,
@@ -48,6 +46,19 @@ const stubViewport = {
   isReferenceViewable: () => true,
 };
 let image, pixels, draft, original, local, other, modified;
+/** A normal brush stroke. Its marks are stored on release. */
+function strokeOn(segment, marks, options = {}) {
+  const stroke = draftFor({
+    viewport,
+    target: segment,
+    imageId,
+    pixels,
+    direct: true,
+    ...options,
+  });
+  for (const [index, value] of marks) stroke.view.setAtIndex(index, value);
+  return stroke;
+}
 function cacheReference() {
   const { imageLoader } = require('@cornerstonejs/core');
   imageLoader.createAndCacheLocalImage('image', {
@@ -348,10 +359,15 @@ describe('undo order of a preview', () => {
         { options: { viewport, target, pixels: vm }, changes: new Map(all) },
       ])
     ).toBe(true);
-    const eraser = createPaintMemo('mask', vm);
-    for (let i = 0; i < 66; i++) touchPendingVoxel(eraser, i);
-    expect(eraser.commitMemo()).toBe(true);
-    history.push(eraser);
+    const eraser = strokeOn(
+      target,
+      all.slice(0, 66).map(([i]) => [i, 0]),
+      {
+        imageId: undefined,
+        pixels: vm,
+      }
+    );
+    expect(eraser.accept()).toBe(true);
     expect(values()).toEqual(corrected);
     const stale = segmentation.getPreview(viewport);
     expect(stale.reject()).toBe(true);
@@ -382,11 +398,13 @@ describe('undo order of a preview', () => {
 
   it('keeps a mixed eraser stroke together across Reject and replay', () => {
     expect(predict()).toBe(true);
-    const eraser = createPaintMemo('mask', pixels);
-    touchPendingVoxel(eraser, 1);
-    eraser.voxelManager.setAtIndex(2, 0);
-    expect(eraser.commitMemo()).toBe(true);
-    history.push(eraser);
+    const eraser = strokeOn(target, [
+      [1, 0],
+      [2, 0],
+    ]);
+    expect(eraser.accept()).toBe(true);
+    expect(modified).toHaveBeenCalledTimes(1);
+    modified.mockClear();
     expect(segmentation.getPreview(viewport).reject()).toBe(true);
     expect(history.undo()).toBe(true);
     expect(view()).toEqual([1, 0, 0, 255]);
@@ -575,10 +593,7 @@ describe('undo order of a preview', () => {
   it('preserves a later manual change across a shared preview, acceptance and replay', () => {
     draw(target, 1, 2);
     draw(target, 2, 0);
-    const manual = createPaintMemo('mask', pixels);
-    manual.voxelManager.setAtIndex(1, 1);
-    expect(manual.commitMemo()).toBe(true);
-    history.push(manual);
+    expect(strokeOn(vessel, [[1, 1]]).accept()).toBe(true);
     expect(view()).toEqual([1, 1, 0, 255]);
     expect(history.undo()).toBe(true);
     expect(view()).toEqual([1, 2, 0, 255]);
@@ -596,6 +611,23 @@ describe('undo order of a preview', () => {
     expect(history.undo()).toBe(true);
     expect([...original]).toEqual([1, 0, 2, 255]);
     expect(view()).toEqual([1, 2, 0, 255]);
+  });
+
+  it('a pressed button lets only its own gesture be cancelled', () => {
+    const job = jest.fn();
+    const gesture = jest.fn();
+    const entry = getEntry(target);
+    trackInteraction({ viewport, entry, cancel: job });
+    trackInteraction({ viewport, entry, cancel: gesture, gesture: true });
+    draw(target, 1, 2);
+    setPointerHeld('mouse', true);
+    expect(local.cancel()).toBe(false);
+    expect(other.cancel({ all: true })).toBe(false);
+    expect(local.cancel({ all: true })).toBe(true);
+    setPointerHeld('mouse', false);
+    expect(gesture).toHaveBeenCalledTimes(1);
+    expect(job).not.toHaveBeenCalled();
+    expect(segmentation.getPreview(viewport)).toBeDefined();
   });
 
   it('cancels an older background fill before a newer stroke and drops the preview on the second Escape', () => {
@@ -1012,27 +1044,27 @@ it('undo restores an accepted preview on its mask after the originating pane clo
 });
 
 describe('committed strokes', () => {
-  const create = () =>
-    require('../src/utilities/segmentation/createLabelmapMemo').createLabelmapMemo(
-      'mask',
-      pixels
-    );
   it('holds the entire stroke for a signed-off overwritten segment, including remapped labels', () => {
-    const memo = create();
-    memo.labelToSegmentIndex = { 1: 255 };
-    memo.voxelManager.setAtIndex(0, 2);
-    memo.voxelManager.setAtIndex(1, 2);
-    expect(memo.commitMemo()).toBe(true);
-    history.push(memo);
-    setReadOnly(vessel, true);
+    const { labelmapId } = getSegmentBinding(masks.getSegmentation('mask'), 1);
+    setSegmentBinding(masks.getSegmentation('mask'), 1, {
+      labelmapId,
+      labelValue: 9,
+    });
+    pixels.setAtIndex(0, 9);
+    const stroke = strokeOn(target, [
+      [0, 2],
+      [1, 2],
+    ]);
+    expect([...original]).toEqual([9, 0, 2, 255]);
+    expect(stroke.accept()).toBe(true);
+    setReadOnly({ segmentationId: 'mask', segmentIndex: 255 }, true);
     expect(history.canUndo).toBe(true);
-    const neighbor = { segmentationId: 'mask', segmentIndex: 255 };
-    setReadOnly(neighbor, true);
+    setReadOnly(vessel, true);
     expect(history.undo()).toBe(false);
     expect([...original]).toEqual([2, 2, 2, 255]);
-    setReadOnly(neighbor, false);
+    setReadOnly(vessel, false);
     expect(history.undo()).toBe(true);
-    expect([...original]).toEqual([1, 0, 2, 255]);
+    expect([...original]).toEqual([9, 0, 2, 255]);
     setReadOnly(target, true);
     expect(history.redo()).toBe(false);
     setReadOnly(target, false);
@@ -1050,15 +1082,14 @@ describe('committed strokes', () => {
         );
         expect([...original]).toEqual([1, 0, 0, 255]);
       } else {
-        const memo = operation === 'accept' ? draft.memo : create();
+        const { memo } = operation === 'accept' ? draft : strokeOn(target, []);
         memo.voxelManager.setAtIndex(1, 2);
         memo.voxelManager.setAtIndex(2, 0);
-        if (operation === 'accept')
-          expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
-        else {
-          expect(memo.commitMemo()).toBe(true);
-          history.push(memo);
-        }
+        expect(
+          operation === 'accept'
+            ? segmentation.getPreview(viewport)?.accept()
+            : strokeOn(target, []).accept()
+        ).toBe(true);
       }
       pixels.setAtIndex(1, 255);
       expect(history.undo()).toBe(true);
@@ -1077,26 +1108,45 @@ describe('committed strokes', () => {
     }
   );
 
-  it('does not commit a stroke that went back to its initial value', () => {
-    const memo = create();
-    memo.voxelManager.setAtIndex(0, 2);
-    memo.voxelManager.setAtIndex(0, 1);
-    expect(memo.commitMemo()).toBe(false);
-    expect(memo.commitMemo()).toBe(false);
+  it('never joins an unfinished preview stroke', () => {
+    draft.view.setAtIndex(1, 2);
+    const stroke = strokeOn(target, [[0, 2]]);
+    expect(stroke).not.toBe(draft);
+    expect(stroke.accept()).toBe(true);
+    expect([...original]).toEqual([2, 0, 2, 255]);
+    expect([...renderImage(image).getPixelData()]).toEqual([2, 2, 2, 255]);
+    expect(segmentation.getPreview(viewport)?.accept()).toBe(true);
+    expect([...original]).toEqual([2, 2, 2, 255]);
   });
 
-  it('guards a cross-layer erase even if the active layer has no changes', () => {
-    const memo = create();
-    const undo = jest.fn();
-    memo.postSteps = [{ segmentIndex: 1, undo, redo: jest.fn() }];
-    expect(memo.commitMemo()).toBe(true);
-    history.push(memo);
-    setReadOnly(vessel, true);
-    expect(history.undo()).toBe(false);
-    expect(undo).not.toHaveBeenCalled();
-    setReadOnly(vessel, false);
-    expect(history.undo()).toBe(true);
-    expect(undo).toHaveBeenCalledTimes(1);
+  it('is refused when the voxels under it were replaced', () => {
+    const refused = jest.fn();
+    eventTarget.addEventListener(Events.CHANGE_REFUSED, refused);
+    const stroke = strokeOn(target, [[1, 2]]);
+    const next = original.slice();
+    image.voxelManager = utilities.VoxelManager.createImageVoxelManager({
+      width: 2,
+      height: 2,
+      scalarData: next,
+      numberOfComponents: 1,
+    });
+    expect(stroke.accept()).toBe(false);
+    eventTarget.removeEventListener(Events.CHANGE_REFUSED, refused);
+    expect(refused.mock.lastCall[0].detail.reason).toBe('changedWhileRunning');
+    expect([...next]).toEqual([1, 0, 2, 255]);
+    expect([...original]).toEqual([1, 0, 2, 255]);
+    expect(history.canUndo).toBe(false);
+  });
+
+  it('does not store a stroke that went back to its initial value', () => {
+    const { memo } = strokeOn(target, [[0, 2]]);
+    expect(memo.voxelManager.getAtIndex(0)).toBe(1);
+    expect(memo.voxelManager.getAtIndex(1)).toBeUndefined();
+    memo.voxelManager.setAtIndex(0, null);
+    expect(strokeOn(target, []).accept()).toBe(false);
+    expect(history.canUndo).toBe(false);
+    expect(modified).not.toHaveBeenCalled();
+    expect([...renderImage(image).getPixelData()]).toEqual([1, 0, 2, 255]);
   });
 });
 
@@ -1295,11 +1345,9 @@ describe('segment lifetime', () => {
       const BrushStrategy =
         require('../src/tools/segmentation/strategies/BrushStrategy').default;
       const { StrategyCallbacks } = require('../src/enums');
-      const {
-        createLabelmapMemo,
-      } = require('../src/utilities/segmentation/createLabelmapMemo');
       setActiveSegmentIndex('mask', 3);
-      const memo = createLabelmapMemo('mask', pixels);
+      const third = { segmentationId: 'mask', segmentIndex: 3 };
+      const stroke = strokeOn(third, []);
       const brush = new BrushStrategy('test', {
         [StrategyCallbacks.Fill]: (data) => {
           if (mode === 'throw') {
@@ -1309,23 +1357,37 @@ describe('segment lifetime', () => {
         },
       });
       brush.initialize = () => ({
-        segmentationId: 'mask',
-        segmentIndex: 3,
+        ...third,
         viewport,
-        segmentsLocked: [],
-        segmentationVoxelManager: pixels,
-        memo,
+        draft: stroke,
+        segmentationVoxelManager: stroke.view,
+        memo: stroke.memo,
       });
       if (mode === 'throw')
         expect(() => brush.fill({}, {})).toThrow('Mask computation failed');
-      else brush.fill({}, {});
+      else expect(brush.fill({}, {}).modified).toBe(false);
       expect(mask().segments[3]).toBeUndefined();
       expect(getSegmentBinding(mask(), 3)).toBeUndefined();
       expect([...original]).toEqual([1, 0, 2, 255]);
+      expect([...renderImage(image).getPixelData()]).toEqual([1, 0, 2, 255]);
       expect(modified).not.toHaveBeenCalled();
       expect(history.canUndo).toBe(false);
     }
   );
+
+  it('ends redo of a first stroke when another segment took its label', () => {
+    const { labelmapId } = getSegmentBinding(mask(), 1);
+    setActiveSegmentIndex('mask', 7);
+    const seventh = { segmentationId: 'mask', segmentIndex: 7 };
+    expect(strokeOn(seventh, [[1, 7]]).accept()).toBe(true);
+    expect([...original]).toEqual([1, 7, 2, 255]);
+    expect(history.undo()).toBe(true);
+    expect(mask().segments[7]).toBeUndefined();
+    setSegmentBinding(mask(), 1, { labelmapId, labelValue: 7 });
+    expect(history.redo()).toBe(false);
+    expect([...original]).toEqual([1, 0, 2, 255]);
+    expect(mask().segments[7]).toBeUndefined();
+  });
 
   it('selects any index on a read-only mask without creating data, a binding or history', () => {
     setReadOnly({ segmentationId: 'mask' }, true);

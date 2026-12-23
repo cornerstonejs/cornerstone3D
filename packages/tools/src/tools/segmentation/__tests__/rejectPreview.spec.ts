@@ -7,10 +7,6 @@ jest.mock('@cornerstonejs/core', () => {
   };
 });
 
-jest.mock('../utils/shouldUseLazyLabelmapEditing', () => ({
-  shouldUseLazyLabelmapEditing: jest.fn(() => true),
-}));
-
 jest.mock('../../../cursors/elementCursor', () => ({
   resetElementCursor: jest.fn(),
   hideElementCursor: jest.fn(),
@@ -123,55 +119,5 @@ describe.each([
     tool._setPreview({ modified: false });
 
     expect(tool._previewData.preview).toBeNull();
-  });
-});
-
-describe('BrushTool lazy stroke', () => {
-  const element = document.createElement('div');
-
-  /**
-   * The lazy stroke paints the whole path in one call, in `_endCallback`. The drag
-   * itself writes no voxels, so `_dragCallback` correctly leaves `preview` null.
-   * `_endCallback` has to store the result of the paint, or the reject at the end of
-   * the stroke finds no preview and leaves the stroke on the labelmap.
-   */
-  it('stores the lazy stroke result and clears the pointer without a strategy undo', () => {
-    const tool = new BrushTool({
-      configuration: { preview: { enabled: true } },
-    }) as BrushTool & MockedTool;
-
-    tool.applyActiveStrategyCallback = jest.fn();
-    tool.doneEditMemo = jest.fn();
-
-    Object.assign(tool, {
-      getOperationData: jest.fn(() => ({ segmentationId: 'segmentation' })),
-      applyActiveStrategy: jest.fn(() => ({ modified: true })),
-      _hoverData: { viewport: {}, viewportsToRender: [{ id: 'viewport' }] },
-      _lazyEdit: { getStrokePointsWorld: () => [] },
-      _deactivateDraw: jest.fn(),
-      _scheduleLazyPreviewCleanup: jest.fn(),
-      _isTouchInteraction: jest.fn(() => false),
-    });
-
-    // The drag set `isDrag`, and the lazy branch of `_dragCallback` left `preview`
-    // null because nothing was painted yet.
-    tool._previewData.element = element;
-    tool._previewData.isDrag = true;
-    tool._previewData.preview = null;
-
-    (tool as unknown as { _endCallback: (evt: unknown) => void })._endCallback({
-      detail: {
-        element,
-        eventName: 'CORNERSTONE_TOOLS_MOUSE_UP',
-        currentPoints: { canvas: [0, 0] },
-      },
-    });
-
-    expect(tool._previewData.preview).toEqual({ modified: true });
-
-    tool.rejectPreview(element);
-    expect(tool._previewData.preview).toBeNull();
-
-    expect(rejectCallbackCalls(tool)).toHaveLength(0);
   });
 });

@@ -30,7 +30,6 @@ export default {
 
     const callback = isWithinThreshold
       ? (data) => {
-          // setValue skips locked segments by segment index, not label value.
           if (!isWithinThreshold(data.index)) {
             return;
           }
@@ -52,6 +51,9 @@ export default {
       });
     }
 
-    segmentationVoxelManager.addPoint(centerIJK);
+    // The seeds of island removal. A pointer beside the image is none.
+    const { dimensions } = segmentationVoxelManager;
+    if (centerIJK.every((value, i) => value >= 0 && value < dimensions[i]))
+      segmentationVoxelManager.addPoint(centerIJK);
   },
 };
