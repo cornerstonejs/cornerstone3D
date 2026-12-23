@@ -27,6 +27,13 @@ export function importMicroscopyViewer(moduleId: string): Promise<unknown> {
   return viewerModule;
 }
 
+/**
+ * Loads the viewer, for a `beforeAll` with a time limit of its own. A cold run
+ * takes about 9 s to serve its 10 MB, which no test should have to fit in.
+ */
+export const loadMicroscopyViewer = () =>
+  importMicroscopyViewer('dicom-microscopy-viewer');
+
 const sequence = (item: Record<string, unknown>) => ({
   vr: 'SQ',
   Value: [item],

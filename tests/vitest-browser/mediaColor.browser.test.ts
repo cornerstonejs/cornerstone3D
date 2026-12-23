@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'vitest';
 import {
   cache,
   displaySetRegistry,
@@ -18,7 +25,11 @@ import {
   type GreyStepsVideo,
 } from './harness/greyStepsVideo';
 import { readScreen } from './harness/screenPixels';
-import { importMicroscopyViewer, registerSlide } from './harness/slide';
+import {
+  importMicroscopyViewer,
+  loadMicroscopyViewer,
+  registerSlide,
+} from './harness/slide';
 
 // The window and the white balance of slides and videos, measured on the
 // screen. The browser draws both by itself, with a filter beside the picture.
@@ -36,6 +47,8 @@ let video: GreyStepsVideo;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const filtersIn = (root: ParentNode = document) =>
   root.querySelectorAll('filter[id^="cornerstone-color-"]').length;
+
+beforeAll(loadMicroscopyViewer, 60000);
 
 beforeEach(() => {
   init({ peerImport: importMicroscopyViewer });
@@ -90,7 +103,9 @@ async function openSlide(viewportId: string, element = makeElement()) {
   const viewport = engine.getViewport(viewportId) as unknown as WSIViewport;
 
   await viewport.setDisplaySets({ displaySetId: 'slide' });
-  await expect.poll(() => viewport.viewportStatus).toBe('rendered');
+  await expect
+    .poll(() => viewport.viewportStatus, { timeout: 10000 })
+    .toBe('rendered');
 
   return viewport;
 }

@@ -47,6 +47,9 @@ export default defineConfig({
   test: {
     include: ['tests/vitest-browser/**/*.browser.test.ts'],
     fileParallelism: false,
+    // A wait ends as soon as it is true. One second, the default, is less than a
+    // busy machine takes for a first draw, a worker or a decoder.
+    expect: { poll: { timeout: 5000 } },
     browser: {
       enabled: true,
       expect: {

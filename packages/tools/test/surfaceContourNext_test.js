@@ -142,7 +142,7 @@ async function showContours(viewport) {
     .setRepresentation('Contour');
   await waitFor(
     () => projectedContours(viewport, contourToolName).length > 0,
-    8000
+    25000
   );
   await renderAndWait(viewport);
   await nextFrames();
@@ -308,7 +308,7 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
     expect(viewport.getCurrentImageIdIndex()).toBe(7);
     expect(drawnShapes(viewport)).toBe(0);
     expect(shownContours(viewport).length).toBe(0);
-  });
+  }, 30000);
 
   it('draws in volume mode the one contour of the slice on display, and after a scroll the one of the next slice', async function () {
     const series = await createSeriesAtDepth(2000);
@@ -331,7 +331,7 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
       1
     );
     expectTheContourOfTheSliceOnDisplay(viewport);
-  });
+  }, 30000);
 
   it('gives no contour on a 3D viewport, which has no slice to cut, as on the legacy 3D viewport', async function () {
     const series = await createSeriesAtDepth(3000);

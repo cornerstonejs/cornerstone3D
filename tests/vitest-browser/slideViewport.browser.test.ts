@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'vitest';
 import {
   cache,
   displaySetRegistry,
@@ -12,7 +19,11 @@ import {
 import * as tools from '@cornerstonejs/tools';
 import { mouseDrag, registerHeldImageStack } from './harness';
 import { readScreen } from './harness/screenPixels';
-import { importMicroscopyViewer, registerSlide } from './harness/slide';
+import {
+  importMicroscopyViewer,
+  loadMicroscopyViewer,
+  registerSlide,
+} from './harness/slide';
 
 // Slides in the real microscopy viewer: what the screen shows over them, their
 // window, and a view that is saved and set again.
@@ -27,6 +38,8 @@ let engine: RenderingEngine;
 let elements: HTMLDivElement[];
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+beforeAll(loadMicroscopyViewer, 60000);
 
 beforeEach(() => {
   init({ peerImport: importMicroscopyViewer });
@@ -70,7 +83,10 @@ async function openSlide(
   const viewport = engine.getViewport(viewportId) as unknown as WSIViewport;
 
   await viewport.setDisplaySets({ displaySetId: 'slide', options });
-  await expect.poll(() => viewport.viewportStatus).toBe('rendered');
+  // The viewer starts its decoders and fades the tiles in: 0.7 to 1.2 s.
+  await expect
+    .poll(() => viewport.viewportStatus, { timeout: 10000 })
+    .toBe('rendered');
   await wait(50);
 
   return viewport;
@@ -141,7 +157,11 @@ describe('the drawing layer', () => {
     const viewport = await openSlide('pane');
 
     await viewport.addDisplaySet('second');
-    await wait(400);
+    await expect
+      .poll(async () => (await readScreen(viewport.element))(110, 120), {
+        timeout: 10000,
+      })
+      .toEqual([160, 160, 160]);
 
     const { on, beside } = await drawnLine(viewport);
 
