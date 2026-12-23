@@ -57,6 +57,9 @@ export default defineConfig({
     // A wait ends as soon as it is true. One second, the default, is less than a
     // busy machine takes for a first draw, a worker or a decoder.
     expect: { poll: { timeout: 5000 } },
+    // The longest cases draw for 5 s in software on a fast machine. The default,
+    // 15 s, is too short for them on one that has other work.
+    testTimeout: 30000,
     browser: {
       enabled: true,
       expect: {

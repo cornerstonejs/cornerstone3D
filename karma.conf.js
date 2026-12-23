@@ -170,6 +170,9 @@ module.exports = function (config) {
       args: grepPattern ? ['--grep', grepPattern] : [],
       jasmine: {
         random: false, // don't randomize the order of tests
+        // A machine with other work takes longer than the 5 s of jasmine for
+        // some draws. Less than `browserNoActivityTimeout`.
+        timeoutInterval: 20000,
         stopOnFailure: false,
         failFast: false,
       },
