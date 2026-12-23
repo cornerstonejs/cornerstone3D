@@ -173,60 +173,29 @@ const computeWorker = {
 
     return stats;
   },
-  computeMetabolicStats({ segmentationInfo, imageInfo }) {
-    const { scalarData, dimensions, spacing, origin, direction } =
-      segmentationInfo;
+  // Each part has a mask, the values under it, and the volume of a voxel in mm³
+  computeMetabolicStats({ parts }) {
+    let tmtv = 0;
+    let tlg = 0;
 
-    const {
-      spacing: imageSpacing,
-      dimensions: imageDimensions,
-      direction: imageDirection,
-      origin: imageOrigin,
-      scalarData: imageScalarData,
-    } = imageInfo;
+    for (const { mask, values, voxelVolume } of parts) {
+      let count = 0;
+      let sum = 0;
 
-    const segVoxelManager = computeWorker.createVoxelManager(
-      segmentationInfo.dimensions,
-      segmentationInfo.scalarData
-    );
-
-    const refVoxelManager = computeWorker.createVoxelManager(
-      imageDimensions,
-      imageScalarData
-    );
-
-    let suv = 0;
-    let numVoxels = 0;
-    const scalarDataLength = segVoxelManager.getScalarDataLength();
-
-    // Single pass through the data
-    for (let i = 0; i < scalarDataLength; i++) {
-      // if not background
-      if (segVoxelManager.getAtIndex(i) !== 0) {
-        suv += refVoxelManager.getAtIndex(i);
-        numVoxels++;
+      for (let i = 0; i < mask.length; i++) {
+        if (mask[i]) {
+          count++;
+          sum += values[i];
+        }
       }
+
+      // mL
+      tmtv += 1e-3 * voxelVolume * count;
+      // SUV * mL
+      tlg += 1e-3 * voxelVolume * sum;
     }
 
-    // Calculate TMTV (total metabolic tumor volume)
-    const tmtv = 1e-3 * numVoxels * spacing[0] * spacing[1] * spacing[2];
-
-    // Average SUV for the merged labelmap
-    const averageSuv = numVoxels > 0 ? suv / numVoxels : 0;
-
-    // total Lesion Glycolysis [suv * ml]
-    const tlg =
-      averageSuv *
-      numVoxels *
-      imageSpacing[0] *
-      imageSpacing[1] *
-      imageSpacing[2] *
-      1e-3;
-
-    return {
-      tmtv,
-      tlg,
-    };
+    return { tmtv, tlg };
   },
 
   calculateSegmentsStatisticsStack: (args) => {
