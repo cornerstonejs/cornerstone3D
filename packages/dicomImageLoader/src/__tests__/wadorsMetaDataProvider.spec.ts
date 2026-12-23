@@ -268,6 +268,22 @@ describe('wadors metaDataProvider', () => {
       ).toMatchObject({ hasPixelSpacing: true, usingDefaultValues: true });
     });
 
+    // NM can state a negative value for slices in reverse order.
+    it.each([
+      ['4.5', 4.5],
+      ['-4.5', undefined],
+      ['0', undefined],
+    ])('takes a SpacingBetweenSlices of %s as %s', (value, expected) => {
+      const metadata = buildCTMetadata();
+      metadata['00180088'] = { vr: 'DS', Value: [value] };
+      metaDataManager.add(CT_IMAGE_ID, metadata as any);
+
+      expect(
+        metaDataProvider(MetadataModules.IMAGE_PLANE, CT_IMAGE_ID)
+          .spacingBetweenSlices
+      ).toBe(expected);
+    });
+
     it('defaults orientation to identity cosines and flags usingDefaultValues when ImageOrientationPatient is missing (modality present)', () => {
       const metadata = buildCTMetadata();
       delete metadata['00200037'];

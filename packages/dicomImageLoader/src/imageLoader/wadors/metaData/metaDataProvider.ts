@@ -143,6 +143,7 @@ function metaDataProvider(type, imageId) {
     let imageOrientationPatient = extractOrientationFromMetadata(metaData);
     let imagePositionPatient = extractPositionFromMetadata(metaData);
     const pixelSpacing = getNumberValues(metaData['00280030'], 2);
+    const spacingBetweenSlices = getNumberValue(metaData['00180088']);
 
     let columnPixelSpacing = null;
     let rowPixelSpacing = null;
@@ -199,6 +200,10 @@ function metaDataProvider(type, imageId) {
       columnCosines,
       imagePositionPatient,
       sliceThickness: getNumberValue(metaData['00180050']),
+      // NM can state a negative value for slices in reverse order. That is no
+      // distance.
+      spacingBetweenSlices:
+        spacingBetweenSlices > 0 ? spacingBetweenSlices : undefined,
       sliceLocation: getNumberValue(metaData['00201041']),
       pixelSpacing,
       rowPixelSpacing,

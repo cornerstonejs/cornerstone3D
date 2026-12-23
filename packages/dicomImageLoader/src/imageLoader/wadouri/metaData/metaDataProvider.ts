@@ -15,6 +15,7 @@ import {
   extractPositionFromDataset,
   extractSpacingFromDataset,
   extractSliceThicknessFromDataset,
+  extractSpacingBetweenSlicesFromDataset,
 } from './extractPositioningFromDataset';
 import isNMReconstructable from '../../isNMReconstructable';
 import { instanceModuleNames } from '../../getInstanceModule';
@@ -233,6 +234,7 @@ export function metadataForDataset(
       columnCosines,
       imagePositionPatient,
       sliceThickness,
+      spacingBetweenSlices: extractSpacingBetweenSlicesFromDataset(dataSet),
       sliceLocation: dataSet.floatString('x00201041'),
       pixelSpacing,
       rowPixelSpacing,

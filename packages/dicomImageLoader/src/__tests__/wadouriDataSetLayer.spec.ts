@@ -272,6 +272,38 @@ describe('wadouri dataSet-layer', () => {
         expect(result.imageOrientationPatient).toBeUndefined();
       });
 
+      // NM can state a negative value for slices in reverse order.
+      it.each([
+        ['4.5', 4.5],
+        ['-4.5', undefined],
+        ['0', undefined],
+      ])('takes a SpacingBetweenSlices of %s as %s', (value, expected) => {
+        const dataSet = fakeDataSet(
+          { x00180088: value },
+          { x00180088: { length: 1 } }
+        );
+
+        expect(
+          metadataForDataset('imagePlaneModule', 'imageId', dataSet as any)
+            .spacingBetweenSlices
+        ).toBe(expected);
+      });
+
+      it('reads the depth of a slice from the Pixel Measures Sequence', () => {
+        const measures = fakeDataSet(
+          { x00180050: '5', x00180088: '4.5' },
+          { x00180050: { length: 1 }, x00180088: { length: 1 } }
+        );
+        const dataSet = fakeDataSet(
+          {},
+          { x00289110: { items: [{ dataSet: measures }] } }
+        );
+
+        expect(
+          metadataForDataset('imagePlaneModule', 'imageId', dataSet as any)
+        ).toMatchObject({ sliceThickness: 5, spacingBetweenSlices: 4.5 });
+      });
+
       it.each(['0\\0', '\\'])('takes a spacing of "%s" as none', (spacing) => {
         const dataSet = fakeDataSet({ x00280030: spacing });
 

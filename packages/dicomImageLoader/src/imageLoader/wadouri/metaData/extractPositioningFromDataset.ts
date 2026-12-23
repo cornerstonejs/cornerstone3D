@@ -162,32 +162,40 @@ function extractSpacingFromDataset(dataSet: DataSet) {
 }
 
 /**
+ * Reads a number of the dataset, or else of its Pixel Measures Sequence.
+ */
+function extractPixelMeasure(dataSet: DataSet, tag: string) {
+  const measures = dataSet.elements.x00289110?.items?.[0]?.dataSet;
+  const source = [dataSet, measures].find((item) => item?.elements[tag]);
+
+  return source?.floatString(tag);
+}
+
+/**
  * Extract the sliceThickness information. If exists, extracts this information
  * from Pixel Measures Sequence
  * @param {*} dataSet
  * @returns
  */
 function extractSliceThicknessFromDataset(dataSet: DataSet) {
-  let sliceThickness: number | undefined;
+  return extractPixelMeasure(dataSet, 'x00180050');
+}
 
-  if (dataSet.elements.x00180050) {
-    sliceThickness = dataSet.floatString('x00180050');
-  } else if (
-    dataSet.elements.x00289110 &&
-    dataSet.elements.x00289110.items.length &&
-    dataSet.elements.x00289110.items[0].dataSet.elements.x00180050
-  ) {
-    sliceThickness =
-      dataSet.elements.x00289110.items[0].dataSet.floatString('x00180050');
-  }
+/**
+ * Extract the distance between slices in mm. NM can state a negative value for
+ * slices in reverse order, which is no distance.
+ */
+function extractSpacingBetweenSlicesFromDataset(dataSet: DataSet) {
+  const spacing = extractPixelMeasure(dataSet, 'x00180088');
 
-  return sliceThickness;
+  return spacing > 0 ? spacing : undefined;
 }
 
 export {
   extractOrientationFromDataset,
   extractPositionFromDataset,
   extractSliceThicknessFromDataset,
+  extractSpacingBetweenSlicesFromDataset,
   extractSpacingFromDataset,
   getImageTypeSubItemFromDataset,
 };
