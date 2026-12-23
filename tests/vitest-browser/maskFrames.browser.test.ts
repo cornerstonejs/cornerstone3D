@@ -708,10 +708,12 @@ describe.each(['gpu', 'cpu'] as const)(
 );
 
 test.each([
-  ['a slice', {}],
+  ['an image of a stack', { initialImageIdIndex: 12 }],
+  ['a slice of a volume', { orientation: turnedBy(90) }],
   [
-    'a slab',
+    'a slab of a volume',
     {
+      orientation: turnedBy(90),
       appearance: {
         slabThickness: 14,
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
@@ -719,7 +721,7 @@ test.each([
     },
   ],
 ])(
-  'A mask on %s of a volume stays on screen when the render backend changes',
+  'A mask on %s stays on screen when the render backend changes',
   async (_name, options: { appearance?: object }) => {
     const stack = addSeries('ct', () => 12);
     const viewport = openPane();
@@ -729,7 +731,7 @@ test.each([
       await viewport.setDisplaySets({
         displaySetId: 'ct',
         options: {
-          orientation: turnedBy(90),
+          ...options,
           appearance: {
             voiRange: { lower: 0, upper: 255 },
             ...options.appearance,

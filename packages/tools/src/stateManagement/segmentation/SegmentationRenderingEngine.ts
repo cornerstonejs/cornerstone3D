@@ -43,7 +43,11 @@ type SegmentationDetail = Pick<
 
 /** The mount of a segmentation that runs on a viewport. `again` tells that the
  * viewport asked for it meanwhile. */
-type Turn = { again: boolean };
+type Turn = {
+  type: SegmentationRepresentation['type'];
+  again: boolean;
+  ended?: Promise<unknown>;
+};
 
 /**
  * SegmentationRenderingEngine is a class that is responsible for rendering
@@ -186,6 +190,11 @@ class SegmentationRenderingEngine {
    * representation, such as a surface that is computed, can still be on its way.
    */
   public async renderNow(viewport: Types.IViewport): Promise<void> {
+    // A mount that runs already can be one of actors that are gone by now.
+    const running = [...(this._turns.get(viewport)?.values() ?? [])].filter(
+      ({ type }) => type === SegmentationRepresentations.Labelmap
+    );
+    await Promise.allSettled(running.map(({ ended }) => ended));
     this._needsRender.delete(viewport);
     invalidateLabelmapCuts(viewport);
     try {
@@ -275,7 +284,7 @@ class SegmentationRenderingEngine {
       running.again = true;
       return;
     }
-    const turn: Turn = { again: false };
+    const turn: Turn = { type, again: false };
     turns.set(key, turn);
     const isGone = () => viewport.isDestroyed || mount !== mountOf(viewport);
     const isWanted = () =>
@@ -306,11 +315,13 @@ class SegmentationRenderingEngine {
       return { segmentationId, type, isPending: result === 'pending' };
     };
 
-    return run().finally(() => {
+    const mounting = run().finally(() => {
       turns.delete(key);
       if (turn.again && !isGone())
         this.renderSegmentationsForViewport(viewport);
     });
+    turn.ended = mounting;
+    return mounting;
   }
 
   /** Renders the viewport, and tells that the segmentations are on screen. */
