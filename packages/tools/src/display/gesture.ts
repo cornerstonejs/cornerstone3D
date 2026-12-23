@@ -18,7 +18,8 @@ export function editableFinding(
   );
 }
 
-/** Selection and inspection remain available in view mode. Edits do not. */
+/** A pane in view mode shows its findings and navigates. The pointer neither
+ * selects nor edits one there. `setAnnotationSelected` still selects. */
 export function canEditAnnotation(
   element: HTMLDivElement,
   annotation: Annotation
