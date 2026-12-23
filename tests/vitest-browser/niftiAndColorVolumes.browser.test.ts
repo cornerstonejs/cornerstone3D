@@ -450,6 +450,41 @@ test.each(
   }
 );
 
+test.each([Core.RenderBackends.GPU, Core.RenderBackends.CPU])(
+  'a stack shows the colours of images that an application made (%s)',
+  async (renderBackend) => {
+    const viewport = await open();
+    const imageIds = COLOURS.map((colour, k) => {
+      const imageId = `local-colour-${renderBackend}:${k}`;
+      const image = imageLoader.createAndCacheLocalImage(imageId, {
+        scalarData: Uint8Array.from(
+          { length: 16 * 16 * 3 },
+          (_, i) => colour[i % 3]
+        ),
+        dimensions: [16, 16],
+        spacing: [1, 1],
+        origin: [0, 0, k],
+      });
+      expect(image.numberOfComponents).toBe(3);
+      return imageId;
+    });
+    displaySetRegistry.add('local', { imageIds });
+    await viewport.setDisplaySets({
+      displaySetId: 'local',
+      options: { renderBackend },
+    });
+    viewport.setDisplaySetAppearance('local', {
+      voiRange: { lower: 0, upper: 255 },
+    });
+
+    for (const k of [0, 3]) {
+      await viewport.setImageIdIndex(k);
+      await renderAndWait(ctx.element, viewport);
+      expect(colourAt(viewport, [8, 8, k])).toEqual(COLOURS[k]);
+    }
+  }
+);
+
 const SIZE = 64;
 
 /**

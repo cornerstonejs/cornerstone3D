@@ -655,7 +655,7 @@ export function createAndCacheLocalImage(
 
   // Prepare ImagePixelModuleMetadata
   const imagePixelModule = {
-    samplesPerPixel: 1,
+    samplesPerPixel: numberOfComponents,
     photometricInterpretation:
       scalarDataToUse.length > dimensions[0] * dimensions[1]
         ? 'RGB'
