@@ -1,9 +1,8 @@
 import StreamingDynamicImageVolume from '../cache/classes/StreamingDynamicImageVolume';
 import { getVolumeDataType } from '../cache/volumeDataType';
-import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
-import sortImageIdsAndGetSpacing from '../utilities/sortImageIdsAndGetSpacing';
 import splitImageIdsBy4DTags from '../utilities/splitImageIdsBy4DTags';
 import VoxelManager from '../utilities/VoxelManager';
+import { getDimensionGroupGrid } from './getDimensionGroupGrid';
 
 export const DYNAMIC_VOLUME_LOADER_SCHEME =
   'cornerstoneStreamingDynamicImageVolume';
@@ -39,11 +38,15 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
   }
 
   const { imageIds } = options;
-  const { splittingTag, imageIdGroups } = splitImageIdsBy4DTags(imageIds);
-  const middleIndex = Math.floor(imageIdGroups.length / 2);
-  const volumeProps = generateVolumePropsFromImageIds(
-    imageIdGroups[middleIndex],
-    volumeId
+  const {
+    splittingTag,
+    imageIdGroups: groups,
+    sliceNumbers,
+  } = splitImageIdsBy4DTags(imageIds);
+  const { volumeProps, imageIdGroups } = getDimensionGroupGrid(
+    volumeId,
+    groups,
+    sliceNumbers
   );
   const {
     metadata: volumeMetadata,
@@ -55,18 +58,14 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
     numberOfComponents,
   } = volumeProps;
 
-  const sortedImageIdGroups = imageIdGroups.map(
-    (group) => sortImageIdsAndGetSpacing(group).sortedImageIds
-  );
-
-  const sortedFlatImageIds = sortedImageIdGroups.flat();
-  // The middle group supplies the spatial geometry. A different group can
-  // still need wider or fractional values, even when the middle one is cached.
+  const sortedFlatImageIds = imageIdGroups.flat().filter(Boolean);
+  // One group supplies the spatial geometry. A different group can still need
+  // wider or fractional values, even when that one is cached.
   const dataType = getVolumeDataType(sortedFlatImageIds, volumeMetadata);
 
   const voxelManager = VoxelManager.createScalarDynamicVolumeVoxelManager({
     dimensions,
-    imageIdGroups: sortedImageIdGroups,
+    imageIdGroups,
     dimensionGroupNumber: 1,
     numberOfComponents,
     dataType,
@@ -83,7 +82,7 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
       direction,
       sizeInBytes,
       imageIds: sortedFlatImageIds,
-      imageIdGroups: sortedImageIdGroups,
+      imageIdGroups,
       splittingTag,
       voxelManager,
       numberOfComponents,

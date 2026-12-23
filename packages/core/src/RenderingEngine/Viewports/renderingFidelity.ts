@@ -5,6 +5,7 @@ import type {
   VoxelStatistic,
 } from '../../types';
 import type { DataAddOptions } from './ViewportArchitectureTypes';
+import { isShownDimensionGroupLoaded } from './volumeDimensionGroup';
 
 /**
  * Whether the load of a volume continues, so that a later delivery replaces
@@ -18,16 +19,31 @@ export function isVolumeLoading(imageVolume: unknown): boolean {
 }
 
 /**
+ * Whether a later delivery replaces the data that a pane shows of a volume: the
+ * load continues, and of a dynamic volume the dimension group of the pane is not
+ * complete yet.
+ *
+ * @param shownVolume - the volume at the dimension group that the pane shows
+ *   (`getShownVolume`)
+ */
+export function isShownDataLoading(shownVolume: IImageVolume): boolean {
+  return (
+    isVolumeLoading(shownVolume) && !isShownDimensionGroupLoaded(shownVolume)
+  );
+}
+
+/**
  * Whether a later delivery or fill replaces the data that a volume binding
- * shows: the load of the volume continues, or slices of the bound texture wait
- * for the budgeted fill and show 0 (FIDELITY-STATE-11). The fill ends with no
- * volume event, so a reader calls this at each read of the fidelity.
+ * shows: a delivery is to come (`isShownDataLoading`), or slices of the bound
+ * texture wait for the budgeted fill and show 0 (FIDELITY-STATE-11). The fill
+ * ends with no volume event, so a reader calls this at each read of the
+ * fidelity.
  */
 export function isBindingPending(
-  imageVolume: unknown,
+  shownVolume: IImageVolume,
   texture: { isFillPending?: () => boolean } | undefined
 ): boolean {
-  return isVolumeLoading(imageVolume) || texture?.isFillPending?.() === true;
+  return isShownDataLoading(shownVolume) || texture?.isFillPending?.() === true;
 }
 
 /** The grid and the statistic of the base texture that a mapper holds. */

@@ -384,25 +384,30 @@ export class ImageVolume {
   public get compositeVoxelManager(): CompositeVoxelManager<number | RGB> {
     const primary = this.voxelManager as IVoxelManager<number | RGB>;
 
-    if (
-      !this._compositeVoxelManager ||
-      this._compositeVoxelManager.primary !== primary
-    ) {
-      const delivered = this.deliveredRegions();
-      this._compositeVoxelManager = new CompositeVoxelManager<number | RGB>({
-        primary,
-        grid: this.voxelGrid,
-        delivered,
-        // A volume that states no deliveries holds every voxel.
-        quality:
-          delivered === undefined
-            ? ImageQualityStatus.FULL_RESOLUTION
-            : undefined,
-        id: `composite-${this.volumeId}`,
-      });
+    if (this._compositeVoxelManager?.primary !== primary) {
+      this._compositeVoxelManager = this.createCompositeVoxelManager(primary);
     }
 
     return this._compositeVoxelManager;
+  }
+
+  /** A composite of the voxels of `primary` and of what has arrived of them. */
+  protected createCompositeVoxelManager(
+    primary: IVoxelManager<number | RGB>
+  ): CompositeVoxelManager<number | RGB> {
+    const delivered = this.deliveredRegions();
+
+    return new CompositeVoxelManager<number | RGB>({
+      primary,
+      grid: this.voxelGrid,
+      delivered,
+      // A volume that states no deliveries holds every voxel.
+      quality:
+        delivered === undefined
+          ? ImageQualityStatus.FULL_RESOLUTION
+          : undefined,
+      id: `composite-${this.volumeId}`,
+    });
   }
 
   /**

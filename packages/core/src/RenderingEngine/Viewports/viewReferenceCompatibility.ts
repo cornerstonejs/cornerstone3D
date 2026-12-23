@@ -39,7 +39,8 @@ export type ViewReferenceContext = {
   displaySetIds?: string[];
   dimensionGroupNumber?: number;
   frameOfReferenceUID?: string;
-  imageIds?: string[];
+  /** The image of each slice, `undefined` for a slice without one. */
+  imageIds?: (string | undefined)[];
   /**
    * Image URIs that name the data as a whole and not one of its slices: the
    * images of a whole slide, or a video without a frame number. A reference
@@ -404,7 +405,9 @@ function isFrameOfReferenceUIDOfContext(
     frameOfReferenceUID === context.frameOfReferenceUID ||
     (isEarlierImagesFrameOfReferenceUID(
       frameOfReferenceUID,
-      context.imageIds
+      context.imageIds?.includes(undefined)
+        ? context.imageIds.filter(Boolean)
+        : context.imageIds
     ) &&
       getImageIndexOfURIs(context, getReferencedImageURIs(viewRef)) !== -1)
   );
@@ -971,7 +974,10 @@ function getImageIdsURIEntries(imageIds: string[]): string[][] {
   let entries = imageIdsURIEntriesCache.get(imageIds);
 
   if (!entries) {
-    entries = imageIds.map((imageId) => getImageIdCompatibleURIs(imageId));
+    // A dimension group can miss the image of a slice.
+    entries = Array.from(imageIds, (imageId) =>
+      imageId ? getImageIdCompatibleURIs(imageId) : []
+    );
     imageIdsURIEntriesCache.set(imageIds, entries);
   }
 

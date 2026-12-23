@@ -1681,8 +1681,11 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
     voxelManager.clear = () => {
       for (const imageId of imageIds) {
-        // An image can be evicted before its parent volume is destroyed.
-        cache.getImage(imageId)?.voxelManager?.clear();
+        // An image can be evicted before its parent volume is destroyed, and a
+        // dimension group of a 4D volume can miss the image of a slice.
+        if (imageId) {
+          cache.getImage(imageId)?.voxelManager?.clear();
+        }
       }
     };
 
@@ -1692,7 +1695,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       let minValue = Infinity;
       let maxValue = -Infinity;
       for (const imageId of imageIds) {
-        const image = cache.getImage(imageId);
+        const image = imageId ? cache.getImage(imageId) : undefined;
 
         // Skip if image not loaded yet
         if (!image) {
@@ -1961,7 +1964,8 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * active dimension group only. `getScalarDataLength` is the length of one
    * dimension group on the grid, whether or not any of its images has
    * arrived. `dataType` is the array type of every dimension group, as in
-   * `createImageVolumeVoxelManager`.
+   * `createImageVolumeVoxelManager`. A group can have a hole for a slice of which
+   * it has no image, which reads as a slice that has not arrived.
    */
   public static createScalarDynamicVolumeVoxelManager({
     imageIdGroups,
@@ -1982,7 +1986,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     let activeDimensionGroup = dimensionGroupNumber - 1;
 
     if (!numberOfComponents) {
-      const firstImage = cache.getImage(imageIdGroups[0][0]);
+      const firstImage = cache.getImage(imageIdGroups[0].find(Boolean));
       if (!firstImage) {
         throw new Error(
           'Unable to determine number of components: No image found'

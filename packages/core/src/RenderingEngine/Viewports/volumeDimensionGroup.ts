@@ -150,6 +150,43 @@ export function getShownVolume(
   });
 }
 
+/**
+ * Whether every image of the dimension group that a view of a dynamic volume
+ * shows has arrived, so that no later delivery changes it. False for a volume
+ * that is not dynamic.
+ *
+ * @param shownVolume - the volume at a dimension group (`getShownVolume`)
+ */
+export function isShownDimensionGroupLoaded(
+  shownVolume: IImageVolume
+): boolean {
+  const group = getShownDimensionGroupNumber(undefined, shownVolume);
+
+  return (
+    !!group &&
+    !!(shownVolume as IDynamicImageVolume).isDimensionGroupLoaded?.(group)
+  );
+}
+
+/**
+ * The image of each slice of a volume at the dimension group that a viewport
+ * shows. A dimension group with fewer images than slices has `undefined` where it
+ * has none, while `getShownVolume(...).imageIds` lists only its images.
+ */
+export function getShownSliceImageIds(
+  volume: IImageVolume,
+  viewState: DimensionGroupViewState | undefined
+): (string | undefined)[] {
+  const shown = getShownVolume(volume, viewState);
+  const dimensionGroupNumber = getShownDimensionGroupNumber(viewState, volume);
+
+  return dimensionGroupNumber
+    ? ((shown as IDynamicImageVolume).getDimensionGroupSliceImageIds?.(
+        dimensionGroupNumber
+      ) ?? shown.imageIds)
+    : shown.imageIds;
+}
+
 /** Sampling for display only. Public getImageData continues to see committed voxels. */
 export function getRenderVolume(
   volume: IImageVolume,

@@ -289,12 +289,13 @@ export function displayedFrames(
   source: Types.IDynamicImageVolume,
   refs: string[]
 ) {
-  const shown = source.getDimensionGroupImageIds(
-    utilities.getViewportDimensionGroup(viewport, source)
-  );
+  const slicesOf = (group: number) =>
+    source.getDimensionGroupSliceImageIds?.(group) ??
+    source.getDimensionGroupImageIds(group);
+  const shown = slicesOf(utilities.getViewportDimensionGroup(viewport, source));
   const indices = new Map<string, number>();
   for (let n = 1; n <= source.numDimensionGroups; n++) {
-    source.getDimensionGroupImageIds(n).forEach((id, z) => indices.set(id, z));
+    slicesOf(n).forEach((id, z) => indices.set(id, z));
   }
   return refs.map((id) => {
     const imageId = shown[indices.get(id)];

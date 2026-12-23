@@ -31,6 +31,22 @@ interface IDynamicImageVolume extends IImageVolume {
    * a dimension group of its own draws
    */
   getDimensionGroupImageIds(dimensionGroupNumber: number): string[];
+
+  /**
+   * The image of each slice of the grid in a dimension group (1-based), with
+   * `undefined` for a slice of which the group has no image. Without this member
+   * every group has an image of each slice, in the order of
+   * `getDimensionGroupImageIds`.
+   */
+  getDimensionGroupSliceImageIds?(
+    dimensionGroupNumber: number
+  ): (string | undefined)[];
+
+  /**
+   * Whether every image of a dimension group (1-based) has arrived. A volume
+   * without this member holds all its voxels from the start.
+   */
+  isDimensionGroupLoaded?(dimensionGroupNumber: number): boolean;
 }
 
 export type { IDynamicImageVolume as default };

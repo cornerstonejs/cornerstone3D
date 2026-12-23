@@ -355,3 +355,86 @@ describe('vtkStreamingOpenGLTexture allocation tracking', () => {
     }
   });
 });
+
+describe('the texture of a 4D volume', () => {
+  const [A, B, C] = ['a', 'b', 'c'];
+
+  /** Three slices, whose phases hold the images of `groups`. */
+  function phaseTexture(groups, sizeOf = () => 16) {
+    const imageIds = groups.flat().filter(Boolean);
+    const volume = {
+      dataType: 'Int16Array',
+      dimensions: [4, 4, 3],
+      isDynamicVolume: () => true,
+      dimensionGroupNumber: 1,
+      imageIds,
+      getDimensionGroupSliceImageIds: (group) => groups[group - 1],
+      getDimensionGroupImageIds: (group) => groups[group - 1].filter(Boolean),
+      getCurrentDimensionGroupImageIds: () =>
+        groups[volume.dimensionGroupNumber - 1].filter(Boolean),
+      voxelManager: {
+        getDimensionGroupVoxelManager: (group) => ({
+          getSliceData: ({ sliceIndex }) =>
+            new Int16Array(16).fill(10 * group + sliceIndex),
+        }),
+      },
+    };
+
+    imageIds.forEach((id, i) =>
+      mockImages.set(id, {
+        voxelManager: {
+          getScalarData: () => new Int16Array(sizeOf(id)).fill(i + 1),
+        },
+      })
+    );
+
+    const { texture, model } = reducedTexture(volume);
+    const shown = [0, 0, 0];
+
+    Object.assign(model, {
+      grid: undefined,
+      width: 4,
+      height: 4,
+      depth: 3,
+      components: 1,
+      inputDataType: 'Int16Array',
+      writtenSlices: new Uint8Array(3),
+    });
+    model.context.texSubImage3D.mockImplementation((...args) => {
+      expect(args.at(-1)).toHaveLength(16);
+      shown[args[4]] = args.at(-1)[0];
+    });
+
+    return (group) => {
+      volume.dimensionGroupNumber = group;
+      texture.markAllFramesUpdated();
+      texture.update3DFromRaw();
+      return [...shown];
+    };
+  }
+
+  it('holds the slices of the phase on display, and nothing where it has none', () => {
+    const show = phaseTexture([[A, B, C], [undefined, 'd', undefined], ['e']]);
+
+    expect(show(1)).toEqual([1, 2, 3]);
+    expect(show(2)).toEqual([0, 4, 0]);
+    expect(show(3)).toEqual([5, 0, 0]);
+    expect(show(1)).toEqual([1, 2, 3]);
+  });
+
+  it('keeps phases apart that have as many images together as the grid has slices', () => {
+    const show = phaseTexture([
+      [A, undefined, undefined],
+      [undefined, B, C],
+    ]);
+
+    expect(show(1)).toEqual([1, 0, 0]);
+    expect(show(2)).toEqual([0, 2, 3]);
+  });
+
+  it('scales a reduced image to the slice', () => {
+    const show = phaseTexture([[A, B, C]], (id) => (id === B ? 4 : 16));
+
+    expect(show(1)).toEqual([1, 11, 3]);
+  });
+});

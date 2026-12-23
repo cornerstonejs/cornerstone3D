@@ -45,6 +45,7 @@ import type { PlanarRendering } from './planarRuntimeTypes';
 import {
   getShownDimensionGroupNumber,
   getDimensionGroupVolume,
+  getShownSliceImageIds,
 } from '../volumeDimensionGroup';
 import { getImageDimensionGroup } from '../../../utilities/getViewportDimensionGroup';
 
@@ -122,8 +123,11 @@ export function getPlanarReferencedImageId(args: {
     ];
   }
 
+  const imageVolume = shownVolume ?? rendering.imageVolume;
+
   return getClosestImageIdOfVolume(
-    shownVolume ?? rendering.imageVolume,
+    imageVolume,
+    getShownSliceImageIds(imageVolume, args.viewState),
     resolvedView.focalPoint as Point3,
     resolvedView.viewPlaneNormal as Point3
   );
@@ -141,6 +145,7 @@ export function getPlanarReferencedImageId(args: {
  */
 function getClosestImageIdOfVolume(
   imageVolume: IImageVolume,
+  sliceImageIds: (string | undefined)[],
   worldPos: Point3,
   viewPlaneNormal: Point3
 ): string | undefined {
@@ -162,8 +167,8 @@ function getClosestImageIdOfVolume(
     vec3.dot(vec3.sub(vec3.create(), worldPos, origin), kVector) / separation
   );
   const nearImageIds = [slice - 1, slice, slice + 1]
-    .filter((index) => index >= 0 && index < imageIds.length)
-    .map((index) => imageIds[index]);
+    .map((index) => sliceImageIds[index])
+    .filter(Boolean);
 
   return getClosestImageId(
     { direction, spacing, imageIds: nearImageIds },

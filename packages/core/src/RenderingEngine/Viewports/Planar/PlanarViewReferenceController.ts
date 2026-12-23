@@ -1,5 +1,5 @@
 import { vec3 } from 'gl-matrix';
-import { getShownVolume } from '../volumeDimensionGroup';
+import { getShownSliceImageIds, getShownVolume } from '../volumeDimensionGroup';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type {
   ICamera,
@@ -61,7 +61,10 @@ import type {
 const PARALLEL_COSINE = 0.99;
 
 /** The image ids of a volume in the reverse order, one list for each. */
-const reversedImageIds = new WeakMap<string[], string[]>();
+const reversedImageIds = new WeakMap<
+  (string | undefined)[],
+  (string | undefined)[]
+>();
 
 export type PlanarReferenceContext = {
   displaySetId: string;
@@ -499,9 +502,11 @@ class PlanarViewReferenceController {
    */
   private getImageIdsBySliceIndex(
     referenceContext: PlanarReferenceContext
-  ): string[] {
-    const imageIds = this.getImageIdsForReferenceContext(referenceContext);
+  ): (string | undefined)[] {
     const { data, rendering } = referenceContext;
+    const imageIds = data.imageVolume
+      ? getShownSliceImageIds(data.imageVolume, this.host.getViewState())
+      : data.imageIds;
     const direction = data.imageVolume?.direction;
 
     if (
@@ -1191,6 +1196,7 @@ class PlanarViewReferenceController {
     if (typeof referencedImageIndex === 'number') {
       const target = this.toVolumeSliceTarget(
         rendering.imageVolume,
+        imageIds,
         referencedImageIndex
       );
 
@@ -1224,6 +1230,7 @@ class PlanarViewReferenceController {
       if (typeof closestImageIndex === 'number') {
         return this.toVolumeSliceTarget(
           rendering.imageVolume,
+          imageIds,
           closestImageIndex
         );
       }
@@ -1280,18 +1287,21 @@ class PlanarViewReferenceController {
   }
 
   /**
-   * Converts an index into the volume's imageId list to a slice target. The
-   * exact world center is preferred; when the volume has no vtkImageData to
-   * compute it from, falls back to treating the index as a camera-order
-   * index (the previous behavior).
+   * Converts an index into the imageId list of the volume, or of the dimension
+   * group on display, to a slice target. The exact world center is preferred;
+   * when the volume has no vtkImageData to compute it from, falls back to
+   * treating the index as a camera-order index (the previous behavior).
    */
   private toVolumeSliceTarget(
     imageVolume: Parameters<typeof getVolumeImageIdIndexWorldPoint>[0],
+    imageIds: string[],
     imageIdListIndex: number
   ): { imageIdIndex?: number; sliceWorldPoint?: Point3 } {
     const sliceWorldPoint = getVolumeImageIdIndexWorldPoint(
       imageVolume,
-      imageIdListIndex
+      // The place of an image in its dimension group does not tell its slice.
+      imageVolume?.getImageIdIndex?.(imageIds[imageIdListIndex]) ??
+        imageIdListIndex
     );
 
     return sliceWorldPoint

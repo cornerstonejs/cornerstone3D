@@ -455,10 +455,11 @@ describe('a cancelled load', () => {
     await fail();
     expect(ends).toHaveLength(0);
 
-    cache.removeImageLoadObject(groups[0][1], { force: true });
     expect(volume.isDimensionGroupLoaded(1)).toBe(true);
-    volume.load();
+    cache.removeImageLoadObject(groups[0][1], { force: true });
     // A phase without one of its images is not loaded.
+    expect(volume.isDimensionGroupLoaded(1)).toBe(false);
+    volume.load();
     expect(volume.isDimensionGroupLoaded(1)).toBe(false);
     await deliver();
 

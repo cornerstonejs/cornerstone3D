@@ -220,6 +220,45 @@ export async function createAndCacheVolume(
 
   return volumeLoadObject.promise;
 }
+
+/**
+ * The source image of each slice of a volume that is derived from another one: of
+ * a dynamic volume those of the dimension group on display. Where that group has
+ * no image of a slice, another one gives it, since the derived volume belongs to
+ * all of them.
+ */
+function getImageIdOfEachSlice(volume: IImageVolume): string[] {
+  if (!volume.isDynamicVolume()) {
+    return volume.imageIds ?? [];
+  }
+
+  const dynamicVolume = volume as StreamingDynamicImageVolume;
+  const slicesOf = (group: number) =>
+    dynamicVolume.getDimensionGroupSliceImageIds?.(group) ?? [];
+  const shown = slicesOf(dynamicVolume.dimensionGroupNumber);
+
+  if (!shown.includes(undefined)) {
+    return dynamicVolume.getCurrentDimensionGroupImageIds();
+  }
+
+  const groups = Array.from(
+    { length: dynamicVolume.numDimensionGroups },
+    (_, i) => slicesOf(i + 1)
+  );
+
+  return Array.from(shown, (imageId, slice) => {
+    const found = imageId ?? groups.find((group) => group[slice])?.[slice];
+
+    if (!found) {
+      throw new Error(
+        `Cannot derive from volume ${volume.volumeId}: no dimension group has an image of slice ${slice}`
+      );
+    }
+
+    return found;
+  });
+}
+
 /**
  * Creates and caches a new volume based on a reference volume's metadata.
  *
@@ -256,11 +295,7 @@ export function createAndCacheDerivedVolume(
 
   const { metadata, dimensions, spacing, origin, direction } = referencedVolume;
 
-  const referencedImageIds = referencedVolume.isDynamicVolume()
-    ? (
-        referencedVolume as StreamingDynamicImageVolume
-      ).getCurrentDimensionGroupImageIds()
-    : (referencedVolume.imageIds ?? []);
+  const referencedImageIds = getImageIdOfEachSlice(referencedVolume);
 
   // put the imageIds into the cache synchronously since they are just empty
   // images

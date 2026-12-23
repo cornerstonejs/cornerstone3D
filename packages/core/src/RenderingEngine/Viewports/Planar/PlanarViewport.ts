@@ -127,6 +127,7 @@ import {
 import type { SelectedPlanarRenderPath } from './planarRenderPathSelector';
 import { clonePlanarOrientation } from './planarOrientationAndScaling';
 import {
+  getShownSliceImageIds,
   getShownVolume,
   notifyDimensionGroup,
   getOwnDimensionGroupNumber,
@@ -1861,6 +1862,18 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
+   * The image of each slice, in the order of `getImageIds`. A dimension group
+   * without an image of every slice has `undefined` there.
+   */
+  private getSliceImageIds(): (string | undefined)[] {
+    const planarData = this.getPlanarData();
+
+    return planarData?.imageVolume
+      ? getShownSliceImageIds(planarData.imageVolume, this.viewState)
+      : this.getImageIds();
+  }
+
+  /**
    * The id of the volume of the source, by the rule of `hasVolumeId`: the
    * volume that its slices are cut from, or, while its images are drawn as
    * they are, the volume of those images that the cache holds. Undefined
@@ -3375,7 +3388,7 @@ class PlanarViewport extends BaseViewport<
     const FrameOfReferenceUID = this.getFrameOfReferenceUID();
 
     if (currentImageId) {
-      const imageIds = this.getImageIds();
+      const imageIds = this.getSliceImageIds();
       const imageIdIndex = Math.max(0, imageIds.indexOf(currentImageId));
       // The image data of images drawn as they are is that of the image on
       // display; that of a volume starts at its first slice.

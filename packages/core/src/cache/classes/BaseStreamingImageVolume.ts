@@ -143,11 +143,14 @@ export class BaseStreamingImageVolume
   }
 
   /**
-   * Whether an image belongs to the dimension group that the grid shows. A
-   * volume of one group holds every image in that group.
+   * Adds what arrived of an image, by its record in `cachedFrames`, to the
+   * composite that the readers of its slice ask.
    */
-  protected isInCurrentDimensionGroup(_imageIdIndex: number): boolean {
-    return true;
+  protected recordImageDelivery(imageIdIndex: number): void {
+    this.recordFrameDelivery(
+      this.imageIdIndexToFrameIndex(imageIdIndex),
+      this.cachedFrames[imageIdIndex]
+    );
   }
 
   protected invalidateVolume(immediate: boolean): void {
@@ -368,10 +371,9 @@ export class BaseStreamingImageVolume
     imageId,
     imageQualityStatus = ImageQualityStatus.FULL_RESOLUTION
   ) {
-    const frameIndex = this.imageIdIndexToFrameIndex(imageIdIndex);
     const { cachedFrames } = this;
-    // `cachedFrames` holds one entry for each image id, and not for each frame:
-    // the frames of the dimension groups of a dynamic volume share one index.
+    // `cachedFrames` holds one entry for each image id, and not for each slice:
+    // the dimension groups of a dynamic volume share the slices of the grid.
     const currentStatus = cachedFrames[imageIdIndex];
     if (currentStatus > imageQualityStatus) {
       // This is common for initial versus decimated images.
@@ -393,14 +395,8 @@ export class BaseStreamingImageVolume
 
     // Record the delivery before any event: a listener of the last frame's
     // LOADING_COMPLETED reads the record, and no later event clears its read.
-    this.markFrameTexturesDirty(frameIndex);
-
-    // The grid of a dynamic volume holds one dimension group, so the image of
-    // another group delivers nothing to it.
-    if (this.isInCurrentDimensionGroup(imageIdIndex)) {
-      this.recordFrameDelivery(frameIndex, imageQualityStatus);
-    }
-
+    this.markFrameTexturesDirty(this.imageIdIndexToFrameIndex(imageIdIndex));
+    this.recordImageDelivery(imageIdIndex);
     this.queueVolumeModified();
 
     if (complete) {
@@ -483,16 +479,10 @@ export class BaseStreamingImageVolume
 
       this.missingImages.delete(imageId);
       this.checkFrameStorage(imageId, event.detail.image.image);
-      const frameIndex = this.imageIdIndexToFrameIndex(imageIdIndex);
-      const quality = this.cachedFrames[imageIdIndex];
+      this.markFrameTexturesDirty(this.imageIdIndexToFrameIndex(imageIdIndex));
 
-      this.markFrameTexturesDirty(frameIndex);
-
-      if (
-        quality !== undefined &&
-        this.isInCurrentDimensionGroup(imageIdIndex)
-      ) {
-        this.recordFrameDelivery(frameIndex, quality);
+      if (this.cachedFrames[imageIdIndex] !== undefined) {
+        this.recordImageDelivery(imageIdIndex);
       }
     };
 
@@ -608,10 +598,7 @@ export class BaseStreamingImageVolume
       imageQualityStatus
     );
 
-    // Check if this completes a dimension group (for dynamic volumes)
-    if (this.isDynamicVolume()) {
-      this.checkDimensionGroupCompletion(imageIdIndex);
-    }
+    this.checkDimensionGroupCompletion(imageIdIndex);
   }
 
   public errorCallback(imageId, permanent, error) {
@@ -627,7 +614,7 @@ export class BaseStreamingImageVolume
    * Whether the cache holds the image of a frame at this quality. A volume whose
    * voxel manager holds the voxels itself needs no image.
    */
-  private holdsImage(
+  protected holdsImage(
     imageId: string,
     quality = ImageQualityStatus.FULL_RESOLUTION
   ): boolean {
@@ -955,21 +942,21 @@ export class BaseStreamingImageVolume
    * source voxel holds a value yet.
    */
   protected deliveredRegions(): DeliveredRegion[] {
+    return this.regionsOfImages(this.cachedFrames.keys());
+  }
+
+  /** The regions of those of these images that arrived. */
+  protected regionsOfImages(imageIdIndices: Iterable<number>) {
+    const { voxelGrid } = this;
     const regions: DeliveredRegion[] = [];
 
-    // `cachedFrames` holds one entry for each image id. A dynamic volume holds
-    // the images of every dimension group, and the grid shows one group.
-    for (
-      let imageIdIndex = 0;
-      imageIdIndex < this.cachedFrames.length;
-      imageIdIndex++
-    ) {
+    for (const imageIdIndex of imageIdIndices) {
       const quality = this.cachedFrames[imageIdIndex];
 
-      if (quality && this.isInCurrentDimensionGroup(imageIdIndex)) {
+      if (quality) {
         regions.push({
           bounds: boundsOfFrame(
-            this.voxelGrid,
+            voxelGrid,
             this.imageIdIndexToFrameIndex(imageIdIndex)
           ),
           quality,
@@ -1181,13 +1168,11 @@ export class BaseStreamingImageVolume
         ? this.callLoadImage(imageId, imageIdIndex, options)
         : undefined;
 
-    // 4D datasets load one dimension group at a time and the frameIndex is
-    // the position of the imageId in the current dimension group while the
-    // imageIdIndex is its absolute position in the array that contains
-    // all other imageIds. In a 4D dataset the frameIndex can also be
-    // calculated as `imageIdIndex % numFrames` where numFrames is the
-    // number of frames per dimension group. The frameIndex and imageIdIndex
-    // will be the same when working with 3D datasets.
+    // 4D datasets load one dimension group at a time. The frameIndex is the
+    // slice of the grid on which an image lies in its dimension group, while the
+    // imageIdIndex is its absolute position in the array that contains all
+    // other imageIds (`imageIdIndexToFrameIndex`). Both are the same for 3D
+    // datasets.
     const requests = imageIds.map((imageId) => {
       const imageIdIndex = this.getImageIdIndex(imageId);
 
@@ -1374,6 +1359,7 @@ export class BaseStreamingImageVolume
     this.scaling = { PT: petScaling };
   }
 
+  /** Called after each delivery. A 4D volume tells when a group is complete. */
   protected checkDimensionGroupCompletion(imageIdIndex: number): void {}
 
   /** Called when a loaded frame turns out to have left the cache. */

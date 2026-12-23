@@ -542,10 +542,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
     // A grouped volume that exposes one complete group as imageIds uses
     // dirty-slice uploads. A streaming 4D source holds every phase in imageIds.
-    if (
-      volume.isDynamicVolume() &&
-      volume.imageIds?.length !== volume.dimensions?.[2]
-    ) {
+    if (volume.isDynamicVolume() && !isOneGroupInImageIds(volume)) {
       updateDynamicVolumeTexture();
       return;
     }
@@ -558,6 +555,14 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       publicAPI.hasUpdatedFrames() && updateTextureImagesUsingVoxelManager()
     );
   };
+
+  /** Uneven groups can hold as many images together as the grid has slices. */
+  function isOneGroupInImageIds(volume) {
+    const { dimensions, imageIds } = volume;
+    const shown = volume.getCurrentDimensionGroupImageIds?.() ?? imageIds;
+
+    return imageIds?.length === dimensions?.[2] && shown === imageIds;
+  }
 
   /** States whether the grid of this texture is the grid of the volume. */
   function isGridOfVolume(volume, grid) {
@@ -1127,55 +1132,54 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     const volume = cache.getVolume(model.volumeId);
     const dataType = model.inputDataType ?? volume.dataType;
     const uploadSlice = sliceConverter(dataType);
-
-    // loop over imageIds of the dimension group of this texture and update it
-    const imageIds = model.dimensionGroupNumber
-      ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
-      : volume.getCurrentDimensionGroupImageIds();
+    const group = model.dimensionGroupNumber ?? volume.dimensionGroupNumber;
+    const imageIds =
+      volume.getDimensionGroupSliceImageIds?.(group) ??
+      volume.getDimensionGroupImageIds(group);
 
     if (!imageIds.length) {
       return false;
     }
 
-    let constructor;
+    const sliceLength = model.width * model.height * (model.components || 1);
+    const depth = volume.dimensions?.[2] ?? imageIds.length;
+    const gl = model.context;
 
-    for (let i = 0; i < imageIds.length; i++) {
-      const imageId = imageIds[i];
-      const image = cache.getImage(imageId);
+    for (let i = 0; i < depth; i++) {
+      const image = imageIds[i] ? cache.getImage(imageIds[i]) : undefined;
 
-      let data;
       if (!image && model.writtenSlices && !model.writtenSlices[i]) {
         continue;
       }
-      if (!image) {
-        // if there is no data we should set zero
-        constructor = getConstructorFromType(dataType, true);
-        data = new constructor(model.width * model.height);
-      } else {
-        data = VoxelManager.forRender(image.voxelManager, true).getScalarData();
-        constructor = data.constructor;
+
+      let data = image
+        ? VoxelManager.forRender(image.voxelManager, true).getScalarData()
+        : undefined;
+
+      // A progressive loader can cache a reduced image, which the voxel manager
+      // of the group scales to the slice.
+      if (data && data.length !== sliceLength) {
+        data = volume.voxelManager
+          .getDimensionGroupVoxelManager?.(group)
+          ?.getSliceData({ sliceIndex: i, slicePlane: 2 });
       }
 
-      const gl = model.context;
+      // A slice without data must not keep the data of another group.
+      data ??= new (getConstructorFromType(dataType, true))(sliceLength);
 
       const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [
         uploadSlice(data),
       ]);
 
-      // Bind the texture
       publicAPI.bind();
 
-      // Calculate the offset within the 3D texture
-      let zOffset = i;
-
-      // Update the texture sub-image
       // Todo: need to check other systems if it can handle it
       gl.texSubImage3D(
         model.target, // target
         0, // level
         0, // xoffset
         0, // yoffset
-        zOffset, // zoffset
+        i, // zoffset
         model.width, // width
         model.height, // height
         1, // depth (1 slice)
