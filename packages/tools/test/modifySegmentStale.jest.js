@@ -10,6 +10,7 @@ import {
   refused,
   segment,
   segmentationId,
+  shown,
   strokeOf,
   voxels,
 } from './labelmapScene';
@@ -211,13 +212,18 @@ describe('a pane that goes to another time point meanwhile', () => {
     expect(stored()).toEqual(before.voxels);
   });
 
-  it('does not concern an edit that names its time point', async () => {
-    const { viewport, goTo } = movingPane();
-    const options = { viewport, dimensionGroupNumber: RUNNING };
-    const { before, answer } = await during(() => goTo(3), options);
-    expect(answer).toBe(true);
-    expect(refused).not.toHaveBeenCalled();
-    const [first, running, last] = before.voxels;
-    expect(stored()).toEqual([first, { ...running, 1: [5, 21] }, last]);
-  });
+  it.each([false, true])(
+    'does not concern an edit that names its time point (preview: %s)',
+    async (preview) => {
+      const { viewport, goTo } = movingPane();
+      const options = { viewport, dimensionGroupNumber: RUNNING, preview };
+      const { before, answer } = await during(() => goTo(3), options);
+      expect(answer).toBe(true);
+      expect(refused).not.toHaveBeenCalled();
+      const [first, running, last] = before.voxels;
+      const after = [first, { ...running, 1: [5, 21] }, last];
+      expect(PHASES.map((group) => shown(group))).toEqual(after);
+      expect(stored()).toEqual(preview ? before.voxels : after);
+    }
+  );
 });
