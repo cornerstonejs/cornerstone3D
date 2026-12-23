@@ -38,6 +38,21 @@ pnpm run example SAMClientSide
 
 This will load the SAM model in the browser and allow you to perform segmentation tasks on images.
 
+### Markers and boxes
+
+Make `MarkerIncludeTool`, `MarkerExcludeTool` or `BoxPromptTool` active, and each
+finished click, drag or box asks the model for a mask. The markers of a pane
+belong to one mask, on one slice:
+
+- Scrolling away keeps the mask and its markers.
+- A marker on another slice or in another pane replaces them, and Undo brings
+  them back. To go on with the same markers, use
+  `controller.interpolateScroll(viewport, 1)`. It accepts the mask first.
+- Accept and Reject remove the markers, and Undo returns them with the preview.
+
+Markers are no findings: `annotation.state.getAnnotations` does not list them, and
+they are not saved.
+
 ### Predictions and other segments
 
 A mask of the model is a preview until the user accepts it, and each published
