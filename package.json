@@ -46,7 +46,7 @@
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright test --headed",
     "test:example-types": "tsc -p tsconfig.examples.json",
-    "test:display-api": "node packages/tools/test/types/check-state-imports.mjs && node packages/tools/test/types/check-declarations.mjs && node packages/tools/test/types/check-display.mjs",
+    "test:display-api": "node packages/tools/test/types/check-state-imports.mjs && node packages/tools/test/types/check-declarations.mjs && node packages/tools/test/types/check-display.mjs && node scripts/check-bundler-setup.mjs",
     "test:vitest:browser": "vitest --config vitest.browser.config.ts --browser --run --browser.headless",
     "test:vitest:browser:update": "vitest --config vitest.browser.config.ts --browser --run --browser.headless --update",
     "test:vitest:browser:ui": "vitest --config vitest.browser.config.ts --browser",

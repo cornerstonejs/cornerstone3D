@@ -1,7 +1,7 @@
 ---
 id: vue-angular-react-etc
 title: 'React, Vue, Angular, etc.'
-summary: Guide for integrating Cornerstone3D with popular frontend frameworks, including configuration examples for Vite and Webpack with troubleshooting tips
+summary: Guide for integrating Cornerstone3D with popular frontend frameworks, including configuration examples for Vite, webpack and Rspack with troubleshooting tips
 ---
 
 Here are some examples of how to use Cornerstone3D with React, Vue, Angular, and Vite-based frameworks.
@@ -106,7 +106,7 @@ Each decoder locates its WASM binary with a bare `@cornerstonejs/codec-...` spec
 
 | Bundler               | Behavior                                                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------------------------- |
-| webpack 5             | Resolves the specifier through the package `exports` map and emits the binary as an asset. Nothing to do.      |
+| webpack 5, Rspack     | Resolves the specifier through the package `exports` map and emits the binary as an asset. Nothing to do.      |
 | Vite / Rollup (build) | Same: resolves and emits the binary (or inlines it, when under the asset inline limit). Nothing to do.         |
 | esbuild               | Does **not** resolve it. `new URL(...)` is treated as ordinary code, so the bare specifier survives the build. |
 
@@ -288,19 +288,34 @@ export default defineConfig({
 });
 ```
 
-## Webpack
+## Webpack and Rspack
 
-### Basic Setup
+### DICOM image loader
 
-It should work out of the box with no configuration, so the following `nextjs.config.js` is the only thing you need to add.
+`@cornerstonejs/dicom-image-loader` needs one setting. Its decoders for JPEG,
+JPEG-LS, JPEG 2000 and HTJ2K name the Node modules `fs` and `path`. A browser
+never runs that code, but the build stops with `Can't resolve 'fs'` and
+`Can't resolve 'path'`. Turn both off, one of them is not enough:
 
-```js
+```js title="webpack.config.mjs, rspack.config.mjs"
+export default {
+  // Add your entry, output and other settings.
+  resolve: {
+    fallback: { fs: false, path: false },
+  },
+};
+```
+
+In a Next.js application that builds with webpack, add them to what Next.js sets:
+
+```js title="next.config.mjs"
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   webpack: (config) => {
-    // resolve fs for one of the dependencies
     config.resolve.fallback = {
+      ...config.resolve.fallback,
       fs: false,
+      path: false,
     };
 
     return config;
@@ -310,10 +325,19 @@ const nextConfig = {
 export default nextConfig;
 ```
 
-### Advanced Setup (PolySeg & Labelmap Interpolation)
+This is for webpack 5 and Rspack only. Vite needs no such setting. The other
+Cornerstone3D packages do not need it either.
 
-Both load WebAssembly from a worker. Add the rule for `.wasm` files under
-[Webpack](#4-webpack) below.
+### Workers and WebAssembly
+
+Both bundlers find the workers and the `.wasm` files by themselves, also those of
+[PolySeg](#polyseg) and [labelmap interpolation](#labelmap-interpolation). You need
+no plugin and no rule for them.
+
+Labelmap interpolation also downloads its ITK files from a public CDN when it first
+runs, with every bundler. To serve them yourself, copy the folder `dist/pipelines` of
+`@itk-wasm/morphological-contour-interpolation` into your public files, and pass
+its absolute URL as `configuration.pipelinesBaseUrl` to `interpolate`.
 
 ## Troubleshooting
 
@@ -354,7 +378,7 @@ These solutions have been tested primarily on macOS but may also apply to other 
 
 ### 4. Webpack
 
-For webpack, simply install the cornerstone3D library and import it into your project.
+See [Webpack and Rspack](#webpack-and-rspack) for the setup.
 
 If you previously used
 
@@ -362,14 +386,7 @@ If you previously used
 
 to avoid parsing codecs in your webpack module, remove that line. The cornerstone3D library now includes the codecs as an ES module.
 
-Also since we are using wasm, you will need to add the following to your webpack configuration in the `module.rules` section:
-
-```javascript
-{
-  test: /\.wasm/,
-  type: 'asset/resource',
-},
-```
+A rule for `.wasm` files with `type: 'asset/resource'` is no longer needed. It can stay.
 
 ### 5. Svelte + Vite
 
