@@ -432,6 +432,60 @@ test.each(byPreview)(
   20000
 );
 
+test.each(
+  modes.flatMap((renderMode) =>
+    ['Undo', 'Redo'].map((name) => [renderMode, name] as const)
+  )
+)(
+  '%s draws a proposal as before when an application makes %s fail',
+  async (renderMode, name) => {
+    await open(renderMode, { preview: true });
+    const { element, viewport } = ctx;
+    const undo = name === 'Undo';
+    const middle: Point = [256, 256];
+    const preview = () => segmentation.getPreview(viewport);
+    const move = () =>
+      segmentation.helpers.moveSegmentToPrivateLabelmap('mask', 1);
+    let fails = false;
+    const application = () =>
+      history.push({
+        restoreMemo() {
+          if (fails) throw new Error('the application failed');
+        },
+      });
+    const stroke = () =>
+      mouseDrag(element, [160, 256], [350, 256], { steps: 6 });
+    const isDrawn = () => !isGray(colorAt(middle));
+    if (!undo) stroke();
+    history.startGroupRecording();
+    application();
+    if (undo) stroke();
+    move();
+    if (!undo) preview().reject();
+    // The last member of Redo has to be the one that fails.
+    if (!undo) application();
+    history.endGroupRecording();
+    if (!undo) expect(history.undo()).toBe(true);
+    await expect.poll(isDrawn).toBe(true);
+    const color = colorAt(middle);
+
+    fails = true;
+    expect(() => (undo ? history.undo() : history.redo())).toThrow('failed');
+    fails = false;
+    // The pane draws again without asking for the proposal, as in a zoom.
+    viewport.setZoom(viewport.getZoom() * 1.5);
+    await renderAndWait(element, viewport);
+    for (let n = 0; n < 5; n++) {
+      await next();
+      expect(colorAt(middle)).toEqual(color);
+    }
+
+    expect(preview().accept()).toBe(true);
+    await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+  },
+  20000
+);
+
 const drags = [
   ['vtkFrame', 'FILL_INSIDE_CIRCLE', 25, false],
   ['vtkFrame', 'FILL_INSIDE_CIRCLE', 25, true],
