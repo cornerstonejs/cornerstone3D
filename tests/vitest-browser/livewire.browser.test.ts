@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   Enums as Core,
   type PlanarViewport,
@@ -20,6 +20,7 @@ import {
   setupTools,
   type OrientedSeriesOptions,
   type ToolsContext,
+  waitForAnnotationRendered,
 } from './harness';
 import { wait } from './harness/wait';
 
@@ -224,7 +225,14 @@ describe('An edit of a livewire contour', () => {
   };
 
   /** Presses on a handle and moves it, the last time in the frame of now. */
-  async function dragHandle(viewport: PlanarViewport, contour: Contour) {
+  async function dragHandle(
+    viewport: PlanarViewport,
+    contour: Contour,
+    afterFirstMove: () => Promise<unknown> = async () => {
+      await frame();
+      await frame();
+    }
+  ) {
     const at = viewport
       .worldToCanvas(contour.data.handles.points[1])
       .map(Math.round) as Point;
@@ -233,8 +241,7 @@ describe('An edit of a livewire contour', () => {
     mouseMove(ctx.element, at);
     dispatchMouseDownOnElement(ctx.element, at, 1);
     dispatchMouseMoveOnDocument(ctx.element, to(5), 1);
-    await frame();
-    await frame();
+    await afterFirstMove();
     dispatchMouseMoveOnDocument(ctx.element, to(20), 1);
 
     return to(20);
@@ -298,14 +305,25 @@ describe('An edit of a livewire contour', () => {
 
     window.addEventListener('error', listen);
     undo.push(() => window.removeEventListener('error', listen));
+    // The statistics run once in 100 ms of this clock. It stands still, so those
+    // of the last edit wait, however late the frames come.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    undo.push(() => vi.useRealTimers());
+    vi.advanceTimersByTime(250);
+
     // A first edit runs the statistics, so that the next one has to wait.
-    const end = await dragHandle(viewport, contour);
+    const end = await dragHandle(viewport, contour, async () => {
+      expect(contour.invalidated).toBe(true);
+      await expect.poll(() => contour.invalidated).toBe(false);
+    });
 
     dispatchMouseUpOnDocument(ctx.element, end);
-    await frame();
-    await frame();
+    // The draw of the last edit asks for them.
+    await waitForAnnotationRendered(ctx.element);
     expect(contour.invalidated).toBe(true);
     ctx.renderingEngine.disableElement(ctx.viewportId);
+    vi.advanceTimersByTime(250);
+    vi.useRealTimers();
     await wait(250);
 
     expect(errors).toEqual([]);
