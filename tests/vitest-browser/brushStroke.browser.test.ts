@@ -313,12 +313,33 @@ test.each(
   20000
 );
 
+/** Give every free voxel of the shown image a label that no segment has, and
+ * leave segment 1 alone on the layer. */
+function labelTheRest() {
+  segmentation.removeSegment('mask', 2);
+  const imageId = ctx.viewport.getCurrentImageId();
+  const { labelmaps, primaryLabelmapId } =
+    segmentation.state.getSegmentation('mask').representationData.Labelmap;
+  const layer = labelmaps[primaryLabelmapId];
+  const shown = cache.getImage(
+    layer.imageIds[layer.referencedImageIds.indexOf(imageId)]
+  ).voxelManager;
+  const size = shown.getScalarDataLength();
+  for (let i = 0; i < size; i++)
+    if (!shown.getAtIndex(i)) shown.setAtIndex(i, 9);
+  segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
+    'mask'
+  );
+  history.clear();
+}
+const unlisted = (values: number[]) =>
+  values.flatMap((value, i) => (value === 9 ? i : []));
+const byPreview = modes.flatMap((renderMode) =>
+  [false, true].map((preview) => [renderMode, preview] as const)
+);
+
 // A mask can be loaded without a segment for each of its labels.
-test.each(
-  modes.flatMap((renderMode) =>
-    [false, true].map((preview) => [renderMode, preview] as const)
-  )
-)(
+test.each(byPreview)(
   '%s erases the selected segment alone with overwriteMode none, preview %s',
   async (renderMode, preview) => {
     const { use, pixels } = await open(renderMode, {
@@ -329,26 +350,8 @@ test.each(
     const accept = () => segmentation.getPreview(viewport)?.accept();
     mouseDrag(element, [160, 256], [350, 256], { steps: 6 });
     if (preview) expect(accept()).toBe(true);
-    // Without a neighbor the segment stays on the layer of the other labels.
-    segmentation.removeSegment('mask', 2);
-    // Labels that no segment has, beside the stroke on the same image.
-    const imageId = viewport.getCurrentImageId();
-    const { labelmaps, primaryLabelmapId } =
-      segmentation.state.getSegmentation('mask').representationData.Labelmap;
-    const layer = labelmaps[primaryLabelmapId];
-    const shown = cache.getImage(
-      layer.imageIds[layer.referencedImageIds.indexOf(imageId)]
-    ).voxelManager;
-    const size = shown.getScalarDataLength();
-    for (let i = 0; i < size; i++)
-      if (!shown.getAtIndex(i)) shown.setAtIndex(i, 9);
-    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      'mask'
-    );
-    history.clear();
+    labelTheRest();
     const before = pixels();
-    const loose = (values: number[]) =>
-      values.flatMap((value, i) => (value === 9 ? i : []));
     segmentation.setOverwriteMode('none');
     use('erase');
     try {
@@ -362,10 +365,66 @@ test.each(
       }
       const after = pixels();
       expect(after).not.toEqual(before);
-      expect(loose(after)).toEqual(loose(before));
+      expect(unlisted(after)).toEqual(unlisted(before));
       expect(history.undo(preview ? 2 : 1)).toBe(true);
       expect(pixels()).toEqual(before);
       await expect.poll(() => isRed(colorAt(middle))).toBe(true);
+    } finally {
+      segmentation.setOverwriteMode('all');
+    }
+  },
+  20000
+);
+
+test.each(byPreview)(
+  '%s paints over such labels and keeps them with overwriteMode none, preview %s',
+  async (renderMode, preview) => {
+    const { pixels } = await open(renderMode, { preview });
+    const { element, viewport } = ctx;
+    const accept = () => segmentation.getPreview(viewport)?.accept();
+    const layers = () =>
+      Object.keys(
+        segmentation.state.getSegmentation('mask').representationData.Labelmap
+          .labelmaps
+      ).length;
+    mouseDrag(element, [100, 420], [140, 420], { steps: 3 });
+    if (preview) expect(accept()).toBe(true);
+    labelTheRest();
+    const before = pixels();
+    const middle: Point = [256, 256];
+    const own: Point = [120, 420];
+    const beside: Point = [420, 100];
+    segmentation.setOverwriteMode('none');
+    try {
+      // The pane draws the labels in a color of their own.
+      await expect.poll(() => isGray(colorAt(middle))).toBe(false);
+      const label = colorAt(middle);
+      const segment = colorAt(own);
+      expect(label).not.toEqual(segment);
+      // Two layers of the same opacity mix, as for two segments that overlap.
+      const showsBoth = () =>
+        colorAt(middle).every(
+          (value, i) => Math.abs(value - (label[i] + segment[i]) / 2) < 3
+        );
+      dispatchMouseDownOnElement(element, [200, 256], 1);
+      dispatchMouseMoveOnDocument(element, [230, 256], 1);
+      dispatchMouseMoveOnDocument(element, [300, 256], 1);
+      // A proposal has a lighter color until Accept.
+      const drawn = () =>
+        preview ? colorAt(middle)[1] > label[1] : showsBoth();
+      await expect.poll(drawn).toBe(true);
+      dispatchMouseUpOnDocument(element, [300, 256]);
+      if (preview) expect(accept()).toBe(true);
+      expect(unlisted(pixels())).toEqual(unlisted(before));
+      expect(layers()).toBe(2);
+      await expect.poll(showsBoth).toBe(true);
+      expect(colorAt(own)).toEqual(segment);
+      expect(colorAt(beside)).toEqual(label);
+      expect(history.undo(preview ? 2 : 1)).toBe(true);
+      expect(pixels()).toEqual(before);
+      expect(layers()).toBe(1);
+      await expect.poll(() => colorAt(middle)).toEqual(label);
+      expect(colorAt(own)).toEqual(segment);
     } finally {
       segmentation.setOverwriteMode('all');
     }
