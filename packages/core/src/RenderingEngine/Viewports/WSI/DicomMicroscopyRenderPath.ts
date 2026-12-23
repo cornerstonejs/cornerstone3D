@@ -135,7 +135,9 @@ export class DicomMicroscopyRenderPath
     microscopyElement.style.display = wsiProps?.visible === false ? 'none' : '';
     microscopyElement.style.opacity = String(wsiProps?.opacity ?? 1);
     colorFilter.apply(
-      map.getViewport()?.querySelectorAll<HTMLElement>('.ol-layers') ?? [],
+      Array.from(
+        map.getViewport()?.querySelectorAll<HTMLElement>('.ol-layers') ?? []
+      ),
       getMediaColorMatrix(wsiProps?.voiRange, wsiProps?.averageWhite)
     );
   }

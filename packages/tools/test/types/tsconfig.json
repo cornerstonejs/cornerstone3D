@@ -3,6 +3,9 @@
   "compilerOptions": {
     "noEmit": true,
     "declaration": false,
+    // Only what Node declares. Another ambient package can bring a lib that
+    // the source does not ask for, and hide an error from an application.
+    "types": ["node"],
     "baseUrl": "../../../..",
     "paths": {
       "@cornerstonejs/core": ["packages/core/src/index.ts"],
