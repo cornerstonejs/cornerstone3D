@@ -6,6 +6,7 @@ import type {
 } from '../../../types/LabelmapTypes';
 import { onDetach, segmentationEntries } from '../../records';
 import { getDynamicLabelmapImageIds } from './dynamicLabelmapVolume';
+import { mergedImageIds } from './mergedLabelmap';
 
 /**
  * No loader can bring the voxels of a mask back, so its images stay in the
@@ -62,7 +63,7 @@ export function retainMaskImages(): () => void {
 }
 
 // The volumes of removed segmentations that a viewport may still draw, and the
-// images of masks that nobody can ask for again.
+// images that the library made for masks that nobody can ask for again.
 const retiredVolumeIds = new Set<string>();
 const retiredImageIds = new Set<string>();
 
@@ -140,6 +141,8 @@ onDetach(({ target, value }, remember) => {
   const segmentation = value as Segmentation;
 
   cache.releaseImages(maskImageIds(segmentation));
-  ownVolumeIds(segmentation).forEach((id) => retiredVolumeIds.add(id));
-  removeRetiredMaskVolumes();
+  retireMaskVolumes(
+    ownVolumeIds(segmentation),
+    labelmapsOf(segmentation).layers.flatMap(mergedImageIds)
+  );
 });

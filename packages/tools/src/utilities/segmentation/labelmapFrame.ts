@@ -6,6 +6,7 @@ import {
   getOrCreateLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel';
 import { getLabelmapPixels } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import { mergedSources } from '../../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import {
   getLabelmapImageIdsForReferencedImageId,
   getReferencedImageIdForImageIndex,
@@ -178,6 +179,9 @@ export class LabelmapFrame {
   ) {
     return (slice: number): SliceStore[] => {
       const id = this.imageAt(slice, volume);
+      const sources = mergedSources(id);
+      if (sources)
+        return sources.map((source) => this.imageStore(labelmapId, source));
       const image = id && cache.getImage(id)?.voxelManager;
       return [
         {
@@ -249,7 +253,14 @@ export class LabelmapFrame {
               this.referenceAt(slice)
             );
         const drawn = cachedVolume(layer);
-        stores = ids.map((id) => this.imageStore(labelmapId, id, drawn));
+        stores = ids.map((id) =>
+          this.imageStore(
+            labelmapId,
+            id,
+            // A volume shows one image for a slice that has several.
+            showsImage(drawn, id, this.group) ? drawn : undefined
+          )
+        );
         known.set(slice, stores);
       }
       return stores;
@@ -295,6 +306,16 @@ function getLabelmapGroupImages(volume: Types.IImageVolume, group?: number) {
         }
       )?.getDimensionGroupImageIds?.(group)
     : undefined;
+}
+
+function showsImage(
+  volume: Types.IImageVolume | undefined,
+  imageId: string,
+  group?: number
+) {
+  return !!(
+    getLabelmapGroupImages(volume, group) ?? volume?.imageIds
+  )?.includes(imageId);
 }
 
 /** A layer that names only its volume still has one image per slice. */

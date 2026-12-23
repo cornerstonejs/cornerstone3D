@@ -76,8 +76,11 @@ function createVolumeLabelmapPlan({
     // live render-backend switch remounted it in place) shares this plan's
     // representation UID but not its shape; force a remount through the
     // volume path.
+    // The same holds for a layer that got a new volume, because one of its
+    // images was added or removed.
     isActorEntryCompatible: (actorEntry) =>
-      !isImageMountedActorEntry(viewport, actorEntry),
+      !isImageMountedActorEntry(viewport, actorEntry) &&
+      showsLayerVolume(viewport, segmentation, segmentationId, actorEntry),
     update: ({ actorEntries }) => {
       if (!isPlanarVolumeViewport(viewport)) {
         return;
@@ -114,6 +117,29 @@ function isImageMountedActorEntry(
     viewport,
     getRenderPlanLayer(viewport, actorEntry.displaySetId)
   );
+}
+
+function showsLayerVolume(
+  viewport: Types.IViewport,
+  segmentation: Segmentation,
+  segmentationId: string,
+  { displaySetId }: Types.ActorEntry
+): boolean {
+  const mounted = viewport
+    .getDisplaySets?.()
+    ?.find((displaySet) => displaySet.displaySetId === displaySetId)
+    ?.options as { volumeId?: string } | undefined;
+  const layer = getLabelmaps(segmentation).find(
+    ({ labelmapId }) =>
+      displaySetId ===
+      createLabelmapRepresentationUID({
+        segmentationId,
+        referencedId: labelmapId,
+      })
+  );
+  if (!mounted?.volumeId || !layer || layer.volumeId) return true;
+  const volume = getOrCreateLabelmapVolume(layer, viewport);
+  return !volume || volume.volumeId === mounted.volumeId;
 }
 
 function getExpectedVolumeLabelmapRepresentationUIDs(

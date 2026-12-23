@@ -6,6 +6,7 @@ import {
   getOrCreateLabelmapVolume,
   resolveLabelmapForSegment,
 } from '../../stateManagement/segmentation/labelmapModel';
+import { oneImagePerSource } from '../../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 
 /** Share one geometry volume per layer between rendering, statistics and edits. */
 export default function getOrCreateSegmentationVolume(
@@ -22,7 +23,9 @@ export default function getOrCreateSegmentationVolume(
   if (dynamic) return dynamic;
   const id = layer.volumeId ?? layer.geometryVolumeId;
   if (id && cache.getVolume(id)) return getOrCreateLabelmapVolume(layer);
-  if (!layer.imageIds?.length || !utilities.isRegularVolumeGrid(layer.imageIds))
-    return;
+  if (!layer.imageIds?.length) return;
+  // The answer must not depend on whether a pane has drawn the mask before.
+  const imageIds = oneImagePerSource(layer)?.imageIds;
+  if (!imageIds || !utilities.isRegularVolumeGrid(imageIds)) return;
   return getOrCreateLabelmapVolume(layer);
 }
