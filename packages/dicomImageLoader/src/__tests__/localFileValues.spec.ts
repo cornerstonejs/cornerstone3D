@@ -99,4 +99,46 @@ describe('the pixel values of a local file with the default providers', () => {
     expect(hot).toBeCloseTo(6, 2);
     expect(body).toBeCloseTo(1, 2);
   });
+
+  it('are HU at the right place for an enhanced CT with one frame', async () => {
+    const image = await loadLocalFile({
+      SOPClassUID: '1.2.840.10008.5.1.4.1.1.2.1',
+      SOPInstanceUID: '1.2.3.5',
+      Modality: 'CT',
+      NumberOfFrames: 1,
+      Rows: 1,
+      Columns: 2,
+      SharedFunctionalGroupsSequence: [
+        {
+          PixelMeasuresSequence: [{ PixelSpacing: [2, 1], SliceThickness: 3 }],
+          PlaneOrientationSequence: [
+            { ImageOrientationPatient: [1, 0, 0, 0, 1, 0] },
+          ],
+        },
+      ],
+      PerFrameFunctionalGroupsSequence: [
+        {
+          PlanePositionSequence: [{ ImagePositionPatient: [10, 20, 30] }],
+          PixelValueTransformationSequence: [
+            { RescaleSlope: 1, RescaleIntercept: -1024, RescaleType: 'HU' },
+          ],
+          FrameVOILUTSequence: [{ WindowCenter: 50, WindowWidth: 400 }],
+        },
+      ],
+      PixelData: new Uint16Array([1064, 24]).buffer,
+    });
+
+    expect([...image.voxelManager.getScalarData()]).toEqual([40, -1000]);
+    expect(image).toMatchObject({
+      rowPixelSpacing: 2,
+      columnPixelSpacing: 1,
+      windowCenter: 50,
+      windowWidth: 400,
+    });
+    expect(metaData.get('imagePlaneModule', image.imageId)).toMatchObject({
+      imagePositionPatient: [10, 20, 30],
+      pixelSpacing: [2, 1],
+      sliceThickness: 3,
+    });
+  });
 });
