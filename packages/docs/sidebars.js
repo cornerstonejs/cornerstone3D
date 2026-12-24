@@ -166,6 +166,7 @@ module.exports = {
             'concepts/cornerstone-core/renderingEngine',
             'concepts/cornerstone-core/requestPoolManager',
             'concepts/cornerstone-core/webWorker',
+            'concepts/cornerstone-core/settings',
           ],
         },
         {
