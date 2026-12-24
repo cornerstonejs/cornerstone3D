@@ -11,6 +11,8 @@ import {
 const files = new Map();
 /** The files whose download breaks off after the bytes that they have. */
 const breaking = new Set();
+/** The size of the first chunk of a URL, when it is not `CHUNK`. */
+const firstChunks = new Map();
 /** How many bytes the last `fetch` of a URL delivered. */
 const sentBytes = new Map();
 /** The bytes that a request delivers at a time. */
@@ -40,8 +42,9 @@ function installRequests() {
               }
               return { done: true };
             }
-            const value = new Uint8Array(file.slice(sent, sent + CHUNK));
-            sent += CHUNK;
+            const size = sent ? CHUNK : (firstChunks.get(url) ?? CHUNK);
+            const value = new Uint8Array(file.slice(sent, sent + size));
+            sent += size;
             sentBytes.set(url, sent);
             return { done: false, value };
           },
@@ -83,14 +86,26 @@ function installRequests() {
  *
  * @param options.compressed - whether the file is a .nii.gz file
  * @param options.breaks - whether the download fails after the given bytes
+ * @param options.firstChunk - how many bytes the first chunk has
+ * @param options.url - the URL, for one that does not end in .nii or .nii.gz
  */
-export function serve(file, { compressed = false, breaks = false } = {}) {
-  const url = `https://nifti.test/file-${fileCount++}.nii${compressed ? '.gz' : ''}`;
+export function serve(
+  file,
+  {
+    compressed = false,
+    breaks = false,
+    firstChunk,
+    url = `https://nifti.test/file-${fileCount++}.nii${compressed ? '.gz' : ''}`,
+  } = {}
+) {
   if (file) {
     files.set(url, file);
   }
   if (breaks) {
     breaking.add(url);
+  }
+  if (firstChunk) {
+    firstChunks.set(url, firstChunk);
   }
   return url;
 }
@@ -118,6 +133,7 @@ export function setupNiftiLoader() {
     files.clear();
     sentBytes.clear();
     breaking.clear();
+    firstChunks.clear();
   };
 }
 

@@ -639,6 +639,24 @@ describe('a compressed NIfTI file', () => {
     expect(images[1].getPixelData()[3]).toBe(raw(dims[0] * dims[1] + 3));
   });
 
+  it.each([
+    ['gzip at a blob URL', true, { url: 'blob:https://nifti.test/1f8b' }],
+    ['gzip at a URL that ends in .nii', true, {}],
+    ['gzip whose first chunk has one byte', true, { firstChunk: 1 }],
+    ['plain data at a URL that ends in .gz', false, { compressed: true }],
+    ['plain data whose first chunk has one byte', false, { firstChunk: 1 }],
+    ['gzip at a relative URL', true, { url: '/files/scan.nii.gz' }],
+    ['plain data at a relative URL', false, { url: 'files/scan.nii' }],
+  ])('is told by its bytes: %s', async (_name, compressed, options) => {
+    const file = niftiFile({ type: 'UINT16', raw: (i) => i });
+    const url = serve(compressed ? gzip(file) : file, options);
+    const imageIds = await createNiftiImageIdsAndCacheMetadata({ url });
+    const images = await loadImages(imageIds);
+
+    expect(images).toHaveLength(3);
+    expect(images[2].getPixelData()[7]).toBe(2 * SLICE + 7);
+  });
+
   it('rejects the metadata when the download breaks off', async () => {
     const file = gzip(niftiFile({ type: 'UINT16', raw: (i) => i }));
     const url = serve(file.slice(0, 20), { compressed: true, breaks: true });
@@ -658,6 +676,8 @@ describe('a NIfTI request that fails', () => {
     ['the server has no file', () => serve(), /404/],
     ['it is no NIfTI file', () => serve(new ArrayBuffer(2000)), /not a NIfTI/],
     ['it ends in the header', () => serve(file.slice(0, 100)), /Not enough/],
+    ['it has one byte', () => serve(file.slice(0, 1)), /Not enough/],
+    ['it is empty', () => serve(new ArrayBuffer(0)), /Not enough/],
     [
       'the download breaks off',
       () => serve(file.slice(0, 100), { breaks: true }),

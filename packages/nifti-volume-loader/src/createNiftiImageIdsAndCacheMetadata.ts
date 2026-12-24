@@ -37,8 +37,6 @@ export async function fetchArrayBuffer({
   onHeader,
   loadFullVolume = false,
 }) {
-  const _url = new URL(url);
-  const isCompressed = _url.pathname.endsWith('.gz');
   let receivedData = new Uint8Array(0);
   let niftiHeader = null;
   const sliceInfo = null;
@@ -70,6 +68,10 @@ export async function fetchArrayBuffer({
     contentLength = response.headers.get('Content-Length');
 
     const reader = response.body.getReader();
+    const start = await readStart(reader);
+    // The URL does not tell: a blob URL has no file name, and a server may
+    // unpack a .gz file on the way.
+    const isCompressed = start[0] === 0x1f && start[1] === 0x8b;
 
     const decompressionStream = isCompressed
       ? new DecompressionStream('gzip')
@@ -80,6 +82,7 @@ export async function fetchArrayBuffer({
 
     const reading = readStream(
       reader,
+      start,
       decompressionWriter,
       isCompressed,
       receivedLength,
@@ -159,17 +162,38 @@ export async function fetchArrayBuffer({
   }
 }
 
+/** The first bytes of a file: two at least, unless the file is shorter. */
+async function readStart(reader): Promise<Uint8Array> {
+  let start = new Uint8Array(0);
+
+  while (start.length < 2) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    const longer = new Uint8Array(start.length + value.length);
+    longer.set(start);
+    longer.set(value, start.length);
+    start = longer;
+  }
+
+  return start;
+}
+
 async function readStream(
   reader,
+  start: Uint8Array,
   decompressionWriter,
   isCompressed,
   receivedLength,
   processChunk,
   controller
 ) {
+  let next = { done: false, value: start };
+
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = next;
     if (done) {
       if (isCompressed) {
         decompressionWriter.close();
@@ -188,6 +212,8 @@ async function readStream(
     if (controller.signal.aborted) {
       break;
     }
+
+    next = await reader.read();
   }
 }
 
