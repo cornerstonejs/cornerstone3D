@@ -11,6 +11,7 @@ import {
   metaSRAnnotation,
   metaRTSSContour,
 } from '../adapters/Cornerstone3D/constants';
+import { getReferencedFrameNumber } from '../adapters/helpers/getReferencedFrameNumber';
 import { getWriterHeader } from './getWriterHeader';
 
 const { MetadataModules } = Enums;
@@ -38,6 +39,38 @@ export const IMAGE_MODULES = [
 ];
 
 /**
+ * The image sop instance reference from the SOP Common module, for when no
+ * provider answers the frame module, as with the default
+ * `@cornerstonejs/metadata` providers. A multi-frame image references the
+ * frame that its imageId names.
+ */
+function getSopCommonReference(imageId: string) {
+  const sopModule = metaData.get(MetadataModules.SOP_COMMON, imageId);
+  if (!sopModule) {
+    return undefined;
+  }
+  const reference: Record<string, unknown> = {
+    ReferencedSOPClassUID: sopModule.sopClassUID,
+    ReferencedSOPInstanceUID: sopModule.sopInstanceUID,
+  };
+  const numberOfFrames = Number(
+    metaData.get(MetadataModules.INSTANCE, imageId)?.NumberOfFrames
+  );
+  if (numberOfFrames > 1) {
+    const frameNumber = getReferencedFrameNumber(metaData, imageId);
+    if (frameNumber === undefined) {
+      cs3dLogger.warn(
+        `The image ${imageId} has ${numberOfFrames} frames and its imageId ` +
+          `names none, so the reference is to all of them.`
+      );
+    } else {
+      reference.ReferencedFrameNumber = frameNumber;
+    }
+  }
+  return reference;
+}
+
+/**
  * Contains a metadata provider which knows how to generate different types of
  * referenced metadata for things like creation a reference to an existing
  * image, creating a new DICOM object entirely etc.
@@ -58,11 +91,14 @@ export const metadataProvider = {
 
   /**
    * Returns an image sop instance reference for the given image, based on the
-   * frame module metadata.
+   * frame module metadata, or on the SOP Common module without it.
    * Note: UpperCamelCase for normalized response.
    */
   [MetadataModules.IMAGE_SOP_INSTANCE_REFERENCE]: function (imageId: string) {
     const frameModule = metaData.get(MetadataModules.FRAME_MODULE, imageId);
+    if (!frameModule) {
+      return getSopCommonReference(imageId);
+    }
     const { sopClassUID, sopInstanceUID, frameNumber, numberOfFrames } =
       frameModule;
     if (numberOfFrames > 1) {
