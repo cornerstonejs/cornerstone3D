@@ -5,10 +5,9 @@ import resolveDisplaySetVolumeId from '../../helpers/resolveDisplaySetVolumeId';
 import type { LoadedData } from '../ViewportArchitectureTypes';
 import {
   displaySetShapeError,
-  getVolumeOrImageDisplaySet,
   getDisplaySetDescriptor,
-  isImageDisplaySet,
 } from '../displaySetAccess';
+import { getVolume3DDisplaySet } from './volume3DDisplaySet';
 import type {
   Volume3DDataProvider,
   Volume3DGeometryPayload,
@@ -31,7 +30,7 @@ export class DefaultVolume3DDataProvider implements Volume3DDataProvider {
       );
     }
 
-    const dataSet = options.descriptor ?? this.getDataSet(displaySetId);
+    const dataSet = options.descriptor ?? getVolume3DDisplaySet(displaySetId);
 
     if (options.renderMode === 'vtkVolume3d') {
       const imageIds = dataSet?.imageIds;
@@ -84,55 +83,4 @@ export class DefaultVolume3DDataProvider implements Volume3DDataProvider {
       ...(dataSet?.reference ? { reference: dataSet.reference } : {}),
     };
   }
-
-  /**
-   * The registered display set of `displaySetId`: one with image ids, or a
-   * geometry display set with a `geometryId` and no image ids.
-   */
-  private getDataSet(
-    displaySetId: string
-  ): Volume3DDisplaySetDescriptor | undefined {
-    const dataSet =
-      getVolumeOrImageDisplaySet(displaySetId) ??
-      getDisplaySetDescriptor(displaySetId);
-
-    if (!isVolume3DDisplaySetDescriptor(dataSet)) {
-      return;
-    }
-
-    return dataSet;
-  }
-}
-
-/**
- * Whether a registered value is a display set that a 3D viewport loads: a
- * record with image ids, or a record with a `geometryId` and no image ids.
- */
-function isVolume3DDisplaySetDescriptor(
-  value: unknown
-): value is Volume3DDisplaySetDescriptor {
-  if (!isImageDisplaySet(value) && !isGeometryDataSet(value)) {
-    return false;
-  }
-
-  return (
-    (value.geometryId === undefined || typeof value.geometryId === 'string') &&
-    (value.volumeId === undefined || typeof value.volumeId === 'string') &&
-    (value.geometryLoadOptions === undefined ||
-      (typeof value.geometryLoadOptions === 'object' &&
-        !Array.isArray(value.geometryLoadOptions)))
-  );
-}
-
-/** Whether a registered value is a record that names a geometry and no images. */
-function isGeometryDataSet(
-  value: unknown
-): value is Record<string, unknown> & { geometryId: string } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    typeof (value as Record<string, unknown>).geometryId === 'string' &&
-    (value as Record<string, unknown>).imageIds === undefined
-  );
 }

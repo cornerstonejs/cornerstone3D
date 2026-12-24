@@ -49,10 +49,10 @@ import {
 } from '../viewReferenceCompatibility';
 import {
   getVolumeOrImageDisplaySet,
-  labelmapDescriptor,
   isImageDisplaySet,
 } from '../displaySetAccess';
 import { DefaultVolume3DDataProvider } from './DefaultVolume3DDataProvider';
+import { overlayDescriptor } from './volume3DDisplaySet';
 import { createVolume3DRenderPathResolver } from './Volume3DRenderPathResolver';
 import Volume3DResolvedView from './Volume3DResolvedView';
 import applyVolume3DCamera from './applyVolume3DCamera';
@@ -91,25 +91,6 @@ import type {
 } from './VolumeViewport3DTypes';
 
 const log = coreLog.getLogger('RenderingEngine', 'VolumeViewport3D');
-
-/** Keep the segmentation identity with its binding even across a round trip
- * through getDisplaySets(). Other viewports can use the same id independently.
- */
-function overlayDescriptor(
-  displaySetId: string,
-  options: Volume3DMountOptions
-): Volume3DDisplaySetDescriptor | undefined {
-  const overlay = options.segmentationOverlay;
-  if (!overlay) return;
-  if (options.role !== 'overlay') {
-    throw new Error(
-      'A segmentation overlay cannot replace the source display set'
-    );
-  }
-  return options.volumeId
-    ? labelmapDescriptor(options.volumeId, overlay)
-    : { geometryId: displaySetId, reference: { ...overlay } };
-}
 
 /**
  * What `setDisplaySets` loaded for one display set before it removed the
