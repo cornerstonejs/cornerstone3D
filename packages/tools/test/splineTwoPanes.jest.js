@@ -1,6 +1,12 @@
 import { Enums as CoreEnums, eventTarget } from '@cornerstonejs/core';
 import { Enums, utilities } from '../src';
-import { openContourScene, settled, Spline } from './contourScene';
+import {
+  area,
+  Freehand,
+  openContourScene,
+  settled,
+  Spline,
+} from './contourScene';
 
 const { Events } = Enums;
 
@@ -143,5 +149,83 @@ describe('an open spline contour in two panes of another scale', () => {
     expect(seen).toEqual([scene.key]);
     expect(JSON.stringify(record.data.contour.polyline)).not.toBe(outline);
     expect(await idle(panes)).toEqual(quiet);
+  });
+});
+
+describe('a spline that a pane of another scale drew last', () => {
+  const start = async () => {
+    scene = await openContourScene({ slices: 1 });
+    const second = await openSecondPane(scene, 113);
+    scene.group.setToolPassive(Freehand.toolName);
+    scene.group.setToolActive(Spline.toolName, {
+      bindings: [{ mouseButton: 1 }],
+    });
+    const tool = scene.group.getToolInstance(Spline.toolName);
+    // The pane of the scene draws, then the smaller one.
+    const redraw = async () => {
+      await scene.redraw();
+      await frames(3);
+      // A closed contour of a segmentation has no curve any more.
+      for (const record of scene.contours())
+        if (record.data.spline) tool.updateOutline(record, second);
+    };
+    const eventAt = (point) => ({
+      detail: {
+        element: scene.viewport.element,
+        currentPoints: { canvas: scene.viewport.worldToCanvas([...point, 0]) },
+      },
+    });
+    return { second, tool, redraw, eventAt };
+  };
+  const corners = [
+    [3, 3],
+    [12, 4],
+    [10, 12],
+  ];
+  const stored = (redraw) => {
+    const record = scene.store(Spline.toolName, corners, { uid: 'stored' });
+    record.data.spline.type = 'LINEAR';
+    return redraw().then(() => record);
+  };
+
+  it('closes with a click on its first point', async () => {
+    const { redraw } = await start();
+    for (const point of [...corners, corners[0]]) {
+      scene.press(point).release();
+      await redraw();
+    }
+    const [record, ...others] = scene.contours();
+    expect(others).toEqual([]);
+    expect(record.data.contour.closed).toBe(true);
+    expect(area(record.data.contour.polyline)).toBeGreaterThan(30);
+  });
+
+  it('is found under the pointer of either pane', async () => {
+    const { redraw, second, tool } = await start();
+    const record = await stored(redraw);
+    const near = (pane, [x, y], place = pane) =>
+      tool.isPointNearTool(
+        pane.element,
+        record,
+        place.worldToCanvas([x, y, 0]),
+        6
+      );
+    expect(near(scene.viewport, corners[1])).toBe(true);
+    expect(near(second, corners[1])).toBe(true);
+    // Where the other pane shows the corner, this one shows no line.
+    expect(near(scene.viewport, corners[1], second)).toBe(false);
+  });
+
+  it('gets and loses a point where the pointer is', async () => {
+    const { redraw, tool, eventAt } = await start();
+    const record = await stored(redraw);
+    const { handles } = record.data;
+    tool.addControlPointCallback(eventAt([7.5, 3.5]), record);
+    expect(handles.points).toHaveLength(4);
+    expect(handles.points[1][0]).toBeCloseTo(7.5, 1);
+    expect(handles.points[1][1]).toBeCloseTo(3.5, 1);
+    await redraw();
+    tool.deleteControlPointCallback(eventAt([7.5, 3.5]), record);
+    expect(handles.points.map(([x, y]) => [x, y])).toEqual(corners);
   });
 });

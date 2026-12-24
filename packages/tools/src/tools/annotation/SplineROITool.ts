@@ -383,10 +383,12 @@ class SplineROITool extends ContourSegmentationBaseTool {
       );
     }
 
-    const { instance: spline } = annotation.data.spline;
-
     // The first drawing makes the curve.
-    return isCurve(spline) && spline.isPointNearCurve(canvasCoords, proximity);
+    if (!isCurve(annotation.data.spline.instance)) return false;
+    return this._updateSplineInstance(element, annotation).isPointNearCurve(
+      canvasCoords,
+      proximity
+    );
   };
 
   toolSelectedCallback = (
@@ -586,7 +588,10 @@ class SplineROITool extends ContourSegmentationBaseTool {
 
     // Check if user clicked on the first point to close the curve
     if (data.handles.points.length >= 3) {
-      const { instance: spline } = data.spline;
+      const spline = this._updateSplineInstance(
+        eventDetail.element,
+        annotation
+      );
       const closeCurveDistance = isTouchEvent
         ? this.configuration.spline.touchCloseCurveDistance
         : SPLINE_CLICK_CLOSE_CURVE_DIST;
@@ -1145,7 +1150,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const { renderingEngine, viewport } = enabledElement;
     const { canvasToWorld } = viewport;
 
-    const { instance: spline } = data.spline;
+    const spline = this._updateSplineInstance(element, annotation);
     const canvasPos = evt.detail.currentPoints.canvas;
     const closestPointInfo = spline.getClosestPoint(canvasPos);
 
@@ -1229,7 +1234,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const eventDetail = evt.detail;
     const { element, currentPoints } = eventDetail;
     const { canvas: canvasPos } = currentPoints;
-    const { instance: spline } = annotation.data.spline;
+    const spline = this._updateSplineInstance(element, annotation);
     const closestControlPoint = spline.getClosestControlPointWithinDistance(
       canvasPos,
       maxDist
@@ -1299,6 +1304,8 @@ class SplineROITool extends ContourSegmentationBaseTool {
     );
   }
 
+  /** The curve of a spline in the canvas space of one pane. All panes share the
+   * curve object, so it holds the points of the pane that asked last. */
   private _updateSplineInstance(
     element: HTMLDivElement,
     annotation: SplineROIAnnotation
