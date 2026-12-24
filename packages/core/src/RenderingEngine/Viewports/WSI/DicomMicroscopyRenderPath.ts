@@ -21,6 +21,14 @@ import type {
 
 const EVENT_POSTRENDER = 'postrender';
 const EVENT_RENDERCOMPLETE = 'rendercomplete';
+/** The events with which an interaction starts. */
+const START_EVENTS = [
+  'pointerdown',
+  'mousedown',
+  'touchstart',
+  'dblclick',
+  'wheel',
+];
 
 /** @internal */
 export class DicomMicroscopyRenderPath
@@ -59,6 +67,14 @@ export class DicomMicroscopyRenderPath
     viewer.deactivateDragPanInteraction();
 
     const map = viewer.getMap();
+    // The controls of the viewer, such as the overview, lie in the viewport.
+    // Without this, a drag in the overview also draws on the slide.
+    const controls = map.getOverlayContainerStopEvent?.();
+    START_EVENTS.forEach((type) =>
+      controls?.addEventListener(type, (event) => event.stopPropagation(), {
+        passive: true,
+      })
+    );
     const slideRotation = map.getView()?.getRotation() ?? 0;
     const postrenderHandler = () => {
       triggerEvent(ctx.element, EVENTS.IMAGE_RENDERED, {

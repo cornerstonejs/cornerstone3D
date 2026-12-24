@@ -184,6 +184,41 @@ describe('the drawing layer', () => {
   });
 });
 
+describe('the overview', () => {
+  test('keeps its events from the tools of the slide', async () => {
+    registerSlide('slide', GREYS);
+
+    const { element, id } = await openSlide('pane');
+    const overview = element.querySelector<HTMLElement>('.ol-overviewmap-map');
+    const group = ToolGroupManager.createToolGroup('slides');
+    const reached: string[] = [];
+
+    group.addTool(LengthTool.toolName);
+    group.setToolActive(LengthTool.toolName, {
+      bindings: [{ mouseButton: ToolEnums.MouseBindings.Primary }],
+    });
+    group.addViewport(id, 'slides');
+
+    mouseDrag(overview, [6, 6], [40, 40], { steps: 4 });
+    expect(tools.annotation.state.getAllAnnotations()).toHaveLength(0);
+
+    for (const type of [
+      'pointerdown',
+      'mousedown',
+      'touchstart',
+      'dblclick',
+      'wheel',
+    ]) {
+      element.addEventListener(type, () => reached.push(type));
+      overview.dispatchEvent(new Event(type, { bubbles: true }));
+    }
+    expect(reached).toEqual([]);
+
+    mouseDrag(element, [200, 60], [280, 160], { steps: 4 });
+    expect(tools.annotation.state.getAllAnnotations()).toHaveLength(1);
+  });
+});
+
 describe('the window', () => {
   /** The four greys of the tiles, on the screen. */
   async function greysOnScreen(element: HTMLElement) {
