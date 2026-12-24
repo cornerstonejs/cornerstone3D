@@ -112,7 +112,15 @@ describe('The camera of a 3D viewport', () => {
   });
 
   it('fits the props from the direction of now, and turns only for an orientation that needs no volume', () => {
+    const untouched = cameraNow();
+
     renderer.addActor(boxOf(300, 20, 10));
+    turnToOrientationOption(contextOf());
+    turnToOrientationOption(
+      contextOf({ orientation: Enums.OrientationAxis.ACQUISITION })
+    );
+    expect(cameraNow()).toEqual(untouched);
+
     fitVolume3DCameraToProps(contextOf());
 
     // vtk.js looks along z at first: 300 mm of width on 100 by 50 pixels.
@@ -121,14 +129,6 @@ describe('The camera of a 3D viewport', () => {
       viewPlaneNormal: [0, 0, 1],
     });
     expect(cameraNow().parallelScale).toBeCloseTo(75);
-
-    const fitted = cameraNow();
-
-    turnToOrientationOption(contextOf());
-    turnToOrientationOption(
-      contextOf({ orientation: Enums.OrientationAxis.ACQUISITION })
-    );
-    expect(cameraNow()).toEqual(fitted);
 
     turnToOrientationOption(contextOf({ orientation: 'sagittal' }));
     expect(Math.abs(cameraNow().viewPlaneNormal[0])).toBe(1);
