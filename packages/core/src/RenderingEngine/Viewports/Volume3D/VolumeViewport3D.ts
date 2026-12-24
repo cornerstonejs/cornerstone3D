@@ -3,7 +3,6 @@ import {
   type ViewportContentMode,
 } from '../../../internal/viewportContentMode';
 import { watchCanvas } from '../../helpers/canvasRecovery';
-import { readVOILUTState } from '../../helpers/planarImageRendering';
 import { Events, ViewportType } from '../../../enums';
 import type {
   ActorEntry,
@@ -52,6 +51,10 @@ import {
 } from './volume3DDisplaySet';
 import { createVolume3DRenderPathResolver } from './Volume3DRenderPathResolver';
 import Volume3DResolvedView from './Volume3DResolvedView';
+import {
+  forgetVolume3DAppearance,
+  readVolume3DVOILUTState,
+} from './applyVolume3DAppearance';
 import applyVolume3DCamera, { readVolume3DCamera } from './applyVolume3DCamera';
 import {
   VOLUME3D_PROJECTION_ID,
@@ -1145,7 +1148,7 @@ class VolumeViewport3D extends BaseViewport<
     const rendering = getVolumeRendering(this.getBinding(displaySetId));
 
     if (rendering && Object.keys(previous).some((key) => !(key in props))) {
-      rendering.appliedAppearance = undefined;
+      forgetVolume3DAppearance(rendering);
     }
 
     super.setAppearanceState(displaySetId, props);
@@ -1190,9 +1193,10 @@ class VolumeViewport3D extends BaseViewport<
     if (!rendering) {
       return;
     }
-    const props = this.getDisplaySetAppearance(displaySetId);
-    const state = readVOILUTState(rendering, props);
-    return props?.preset ? { ...state, voiLUTSequenceApplied: false } : state;
+    return readVolume3DVOILUTState(
+      rendering,
+      this.getDisplaySetAppearance(displaySetId)
+    );
   }
 
   /**

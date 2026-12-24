@@ -3,7 +3,11 @@ import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
 import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
-import { applyVolume3DAppearance } from '../src/RenderingEngine/Viewports/Volume3D/applyVolume3DAppearance';
+import {
+  applyVolume3DAppearance,
+  forgetVolume3DAppearance,
+  readVolume3DVOILUTState,
+} from '../src/RenderingEngine/Viewports/Volume3D/applyVolume3DAppearance';
 import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 
 const lut = { firstValueMapped: 0, numBitsPerEntry: 8, lut: [0, 64, 255] };
@@ -163,6 +167,39 @@ describe('3D renderer and the reported VOI state', () => {
     applyVolume3DAppearance(pt, {});
     expect(view.getVOILUTState('pt-volume')).toEqual(sigmoid);
     expect(curve().getSize()).toBeGreaterThan(2);
+  });
+});
+
+describe('The appearance that a 3D volume remembers', () => {
+  it('has the colours of a preset in place of the sequence of the file', () => {
+    const { ct } = makeViewport(VolumeViewport3D);
+
+    applyVolume3DAppearance(ct);
+    expect(readVolume3DVOILUTState(ct, {})).toEqual(sequence);
+    expect(readVolume3DVOILUTState(ct, { preset: 'CT-Bone' })).toEqual({
+      ...sequence,
+      voiLUTSequenceApplied: false,
+    });
+  });
+
+  it('is built anew after it was forgotten, also where nothing differs', () => {
+    const { ct } = makeViewport(VolumeViewport3D);
+    const property = ct.actor.getProperty();
+
+    applyVolume3DAppearance(ct);
+    // The application changes the curve, which no appearance knows about.
+    property.setRGBTransferFunction(0, vtkColorTransferFunction.newInstance());
+
+    const replaced = property.getRGBTransferFunction(0);
+
+    applyVolume3DAppearance(ct);
+    expect(property.getRGBTransferFunction(0)).toBe(replaced);
+    forgetVolume3DAppearance(ct);
+    applyVolume3DAppearance(ct);
+    expect(property.getRGBTransferFunction(0)).not.toBe(replaced);
+    expect(property.getRGBTransferFunction(0).getRedValue(1)).toBeCloseTo(
+      64 / 255
+    );
   });
 });
 

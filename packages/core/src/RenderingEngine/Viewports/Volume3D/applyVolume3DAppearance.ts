@@ -1,12 +1,13 @@
 import {
   createPlanarRGBTransferFunction,
+  readVOILUTState,
   resolveVOILUTSequenceToApply,
 } from '../../helpers/planarImageRendering';
 import { ensureNonZeroVOIRange } from '../../../utilities/voiRangeGuards';
 import type { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import { VIEWPORT_PRESETS } from '../../../constants';
 import { BlendModes, VOILUTFunctionType } from '../../../enums';
-import type { ViewportPreset, VolumeActor } from '../../../types';
+import type { ViewportPreset, VOILUTState, VolumeActor } from '../../../types';
 import applyPreset from '../../../utilities/applyPreset';
 import {
   updateOpacity,
@@ -83,6 +84,31 @@ export function applyVolume3DAppearance(
   }
 
   rendering.appliedAppearance = { ...props };
+}
+
+/**
+ * Forgets the appearance that a volume shows, so that the next one builds its
+ * transfer functions anew from the defaults and does not only change what
+ * differs. The overrides that went leave no trace then.
+ */
+export function forgetVolume3DAppearance(
+  rendering: Volume3DVolumeRendering
+): void {
+  rendering.appliedAppearance = undefined;
+}
+
+/**
+ * The VOI LUT function and whether the VOI LUT sequence of the file is
+ * applied, as a volume shows them. The colours of a preset replace the
+ * sequence.
+ */
+export function readVolume3DVOILUTState(
+  rendering: Volume3DVolumeRendering,
+  props?: Volume3DDisplaySetAppearance
+): VOILUTState {
+  const state = readVOILUTState(rendering, props);
+
+  return props?.preset ? { ...state, voiLUTSequenceApplied: false } : state;
 }
 
 /**
