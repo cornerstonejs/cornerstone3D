@@ -79,7 +79,9 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
 
     // Initialize model only once
     if (!this._modelInitialized) {
-      await this.segmentAI.initModel();
+      // Without the model the tool stays as it was, and its next activation
+      // tries again.
+      if ((await this.segmentAI.initModel()) === false) return;
       this._modelInitialized = true;
     }
 

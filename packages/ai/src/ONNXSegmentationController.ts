@@ -477,6 +477,7 @@ export default class ONNXSegmentationController {
    * which resolves when the model is completed.  If the model is already loaded,
    * then the promise returned will be resolved already.  Can safely be called multiple
    * times to allow starting the model load early, and then waiting for it when done.
+   * The promise gives false when the model did not load, and a new call tries again.
    */
   public initModel(): Promise<unknown> {
     if (!this.loadingAI) {
@@ -866,7 +867,9 @@ export default class ONNXSegmentationController {
   }
 
   protected async load() {
-    const { sessions } = this;
+    // A new attempt does not go on with the sessions of a failed one.
+    const sessions = (this.sessions = []);
+    let loaded = true;
     this.canvas.style.cursor = 'wait';
 
     let loader;
@@ -888,14 +891,23 @@ export default class ONNXSegmentationController {
           sessions[i]
         ).catch((e) => {
           this.log(Loggers.Log, "Couldn't load models", e);
+          loaded = false;
+          this.loadingAI = undefined;
+          // An encoder is of no use without its decoder.
+          sessions[0].encoder = null;
         });
+        // An image that is asked for meanwhile waits for the model.
+        sessions[i].loader = loader;
         await loader;
       } else {
         // Only the encoder is needed otherwise
         sessions[i].encoder = sessions[0].encoder;
+        sessions[i].loader = loader;
       }
-      sessions[i].loader = loader;
     }
+    // A viewport that was connected after a failed attempt.
+    if (loaded) this.tryLoad();
+    return loaded;
   }
 
   /**
@@ -1064,6 +1076,10 @@ export default class ONNXSegmentationController {
           canvas.style.cursor = 'default';
         }
       } else {
+        // The model says how it takes the image, so it has to be there first.
+        await imageSession.loader;
+        const session = await imageSession.encoder;
+        if (!session) throw new Error('The model is not loaded');
         const t = await ort.Tensor.fromImage(this.imageImageData, {
           resizedWidth: this.modelWidth,
           resizedHeight: this.modelHeight,
@@ -1073,12 +1089,6 @@ export default class ONNXSegmentationController {
           (feedType === 'pixelValues' && { pixel_values: t }) || {
             input_image: t,
           };
-        await imageSession.loader;
-        const session = await imageSession.encoder;
-        if (!session) {
-          this.log(Loggers.Log, '****** No session');
-          return;
-        }
         const start = performance.now();
         imageSession.imageEmbeddings = session.run(feed);
         const data = await imageSession.imageEmbeddings;
