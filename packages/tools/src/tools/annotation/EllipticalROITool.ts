@@ -454,8 +454,13 @@ class EllipticalROITool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
-      this.editData;
+    const {
+      annotation,
+      viewportsToRender,
+      newAnnotation,
+      hasMoved,
+      movingTextBox,
+    } = this.editData;
     const { data } = annotation;
 
     if (newAnnotation && !hasMoved) {
@@ -476,6 +481,29 @@ class EllipticalROITool extends AnnotationTool {
 
     this.editData = null;
     this.isDrawing = false;
+
+    if (this.configuration.preventHandleOutsideImage) {
+      // The flag is shared by all ellipses and follows the last repaint. Decide
+      // from the final corners of this one. Its text can be anywhere.
+      const { viewport } = getEnabledElement(element);
+      const image = this.getTargetImageData(this.getTargetId(viewport, data));
+      const [index1, index2] = getCanvasEllipseCorners(
+        data.handles.points.map((p) => viewport.worldToCanvas(p)) as [
+          Types.Point2,
+          Types.Point2,
+          Types.Point2,
+          Types.Point2,
+        ]
+      ).map(
+        (corner) =>
+          image &&
+          transformWorldToIndex(image.imageData, viewport.canvasToWorld(corner))
+      );
+      this.isHandleOutsideImage =
+        !movingTextBox &&
+        !!image &&
+        !this._isInsideVolume(index1, index2, image.dimensions);
+    }
 
     if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
@@ -975,6 +1003,9 @@ class EllipticalROITool extends AnnotationTool {
     const targetIds = Object.keys(cachedStats);
     const worldPos1 = topLeftWorld;
     const worldPos2 = bottomRightWorld;
+
+    // Reset for this annotation; a target the handles leave sets it again.
+    this.isHandleOutsideImage = false;
 
     for (let i = 0; i < targetIds.length; i++) {
       const targetId = targetIds[i];

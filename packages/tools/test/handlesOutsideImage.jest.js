@@ -192,6 +192,7 @@ function draw(from, to) {
 const handle = (record, index) => record.data.handles.points[index];
 /** A position on the line of the finding at INSIDE, away from its handles. */
 const onOutline = {
+  EllipticalROI: [5 + 2 * Math.SQRT1_2, 5 + 3 * Math.SQRT1_2],
   Height: INSIDE,
 };
 
@@ -230,121 +231,124 @@ describe('a click on a saved finding with preventHandleOutsideImage', () => {
   });
 });
 
-describe.each(['Height'])('%s with preventHandleOutsideImage', (toolName) => {
-  beforeEach(() => open(toolName));
+describe.each(['Height', 'EllipticalROI'])(
+  '%s with preventHandleOutsideImage',
+  (toolName) => {
+    beforeEach(() => open(toolName));
 
-  it('keeps a drawing inside the image', () => {
-    expect(draw([5, 5], [7, 8])).toBeDefined();
-    expect(history.canUndo).toBe(true);
-  });
+    it('keeps a drawing inside the image', () => {
+      expect(draw([5, 5], [7, 8])).toBeDefined();
+      expect(history.canUndo).toBe(true);
+    });
 
-  it('removes a drawing past the edge before the first repaint', () => {
-    expect(draw([13, 13], [14, 20])).toBeUndefined();
-    expect(history.canUndo).toBe(false);
-  });
+    it('removes a drawing past the edge before the first repaint', () => {
+      expect(draw([13, 13], [14, 20])).toBeUndefined();
+      expect(history.canUndo).toBe(false);
+    });
 
-  it('keeps the next drawing after one was removed', async () => {
-    expect(draw([13, 13], [14, 20])).toBeUndefined();
-    await render();
-    expect(draw([5, 5], [7, 8])).toBeDefined();
-  });
+    it('keeps the next drawing after one was removed', async () => {
+      expect(draw([13, 13], [14, 20])).toBeUndefined();
+      await render();
+      expect(draw([5, 5], [7, 8])).toBeDefined();
+    });
 
-  it('keeps a drawing beside a saved finding past the edge', async () => {
-    const outside = store(OUTSIDE);
-    await render();
-    const drawn = draw([5, 5], [7, 8]);
-    await render();
+    it('keeps a drawing beside a saved finding past the edge', async () => {
+      const outside = store(OUTSIDE);
+      await render();
+      const drawn = draw([5, 5], [7, 8]);
+      await render();
 
-    expect(drawn && kept(drawn)).toBe(true);
-    expect(kept(outside)).toBe(true);
-  });
+      expect(drawn && kept(drawn)).toBe(true);
+      expect(kept(outside)).toBe(true);
+    });
 
-  it('uses the last position, not the one that was measured last', async () => {
-    const record = store(INSIDE);
-    await render();
-    const drag = press(handle(record, 1));
-    drag.move([5, 9]);
-    await render();
-    drag.move([5, 25]);
-    drag.release();
+    it('uses the last position, not the one that was measured last', async () => {
+      const record = store(INSIDE);
+      await render();
+      const drag = press(handle(record, 1));
+      drag.move([5, 9]);
+      await render();
+      drag.move([5, 25]);
+      drag.release();
 
-    expect(kept(record)).toBe(false);
-    expect(history.undo()).toBe(true);
-    expect(kept(record)).toBe(true);
-  });
+      expect(kept(record)).toBe(false);
+      expect(history.undo()).toBe(true);
+      expect(kept(record)).toBe(true);
+    });
 
-  it('keeps a finding that is clicked after another one was removed', async () => {
-    const [moved, clicked] = [store(INSIDE), store([10, 5])];
-    await render();
-    const drag = press(handle(moved, 1));
-    drag.move([5, 25]);
-    drag.release();
-    expect(kept(moved)).toBe(false);
+    it('keeps a finding that is clicked after another one was removed', async () => {
+      const [moved, clicked] = [store(INSIDE), store([10, 5])];
+      await render();
+      const drag = press(handle(moved, 1));
+      drag.move([5, 25]);
+      drag.release();
+      expect(kept(moved)).toBe(false);
 
-    press(handle(clicked, 1)).release();
-    expect(kept(clicked)).toBe(true);
-  });
+      press(handle(clicked, 1)).release();
+      expect(kept(clicked)).toBe(true);
+    });
 
-  it('removes a finding that is moved out of the image as a whole', async () => {
-    const record = store(INSIDE);
-    await render();
-    const drag = press(onOutline[toolName]);
-    drag.move([-6, 5]);
-    drag.release();
+    it('removes a finding that is moved out of the image as a whole', async () => {
+      const record = store(INSIDE);
+      await render();
+      const drag = press(onOutline[toolName]);
+      drag.move([-6, 5]);
+      drag.release();
 
-    expect(kept(record)).toBe(false);
-  });
+      expect(kept(record)).toBe(false);
+    });
 
-  it('waits for the second click of a drawing by two clicks', () => {
-    const pointer = press([13, 13]);
-    pointer.release();
-    expect(annotation.state.getAllAnnotations()).toHaveLength(1);
+    it('waits for the second click of a drawing by two clicks', () => {
+      const pointer = press([13, 13]);
+      pointer.release();
+      expect(annotation.state.getAllAnnotations()).toHaveLength(1);
 
-    pointer.hover([14, 20]);
-    pointer.release();
-    expect(annotation.state.getAllAnnotations()).toHaveLength(0);
-  });
+      pointer.hover([14, 20]);
+      pointer.release();
+      expect(annotation.state.getAllAnnotations()).toHaveLength(0);
+    });
 
-  it('keeps a finding that comes back into the image', async () => {
-    const record = store(INSIDE);
-    await render();
-    const drag = press(handle(record, 1));
-    drag.move([5, 25]);
-    await render();
-    drag.move([5, 9]);
-    drag.release();
+    it('keeps a finding that comes back into the image', async () => {
+      const record = store(INSIDE);
+      await render();
+      const drag = press(handle(record, 1));
+      drag.move([5, 25]);
+      await render();
+      drag.move([5, 9]);
+      drag.release();
 
-    expect(kept(record)).toBe(true);
-  });
+      expect(kept(record)).toBe(true);
+    });
 
-  it.each([
-    ['inside the image', INSIDE],
-    ['past the edge', OUTSIDE],
-  ])('keeps a finding %s when only its text moves', async (_, center) => {
-    const record = store(center);
-    if (center === INSIDE) store(OUTSIDE);
-    await render();
-    const { textBox } = record.data.handles;
-    tool.handleSelectedCallback(
-      { detail: { element }, preventDefault() {} },
-      record,
-      textBox
-    );
-    tool.editData.movingTextBox = true;
-    const world = [1, 1, 0];
-    element.dispatchEvent(
-      new CustomEvent(MOUSE_DRAG, {
-        detail: { element, deltaPoints: { world } },
-      })
-    );
-    element.dispatchEvent(new CustomEvent(MOUSE_UP, { detail: { element } }));
+    it.each([
+      ['inside the image', INSIDE],
+      ['past the edge', OUTSIDE],
+    ])('keeps a finding %s when only its text moves', async (_, center) => {
+      const record = store(center);
+      if (center === INSIDE) store(OUTSIDE);
+      await render();
+      const { textBox } = record.data.handles;
+      tool.handleSelectedCallback(
+        { detail: { element }, preventDefault() {} },
+        record,
+        textBox
+      );
+      tool.editData.movingTextBox = true;
+      const world = [1, 1, 0];
+      element.dispatchEvent(
+        new CustomEvent(MOUSE_DRAG, {
+          detail: { element, deltaPoints: { world } },
+        })
+      );
+      element.dispatchEvent(new CustomEvent(MOUSE_UP, { detail: { element } }));
 
-    expect(textBox.worldPosition).toEqual([2, 15, 0]);
-    expect(kept(record)).toBe(true);
-  });
-});
+      expect(textBox.worldPosition).toEqual([2, 15, 0]);
+      expect(kept(record)).toBe(true);
+    });
+  }
+);
 
-describe.each(['Height'])(
+describe.each(['Height', 'EllipticalROI'])(
   '%s without preventHandleOutsideImage',
   (toolName) => {
     it('keeps a drawing past the edge', async () => {
