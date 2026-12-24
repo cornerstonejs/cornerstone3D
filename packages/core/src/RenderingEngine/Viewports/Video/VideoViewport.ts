@@ -662,7 +662,7 @@ class VideoViewport extends BaseViewport<
     const resolvedView = this.getResolvedView();
 
     if (resolvedView) {
-      this.applyResolvedViewState(
+      this.setViewState(
         resolvedView.withZoom(zoom, canvasPoint).state.viewState
       );
       return;
@@ -695,9 +695,7 @@ class VideoViewport extends BaseViewport<
       return;
     }
 
-    this.applyResolvedViewState(
-      resolvedView.withCanvasPan(pan).state.viewState
-    );
+    this.setViewState(resolvedView.withCanvasPan(pan).state.viewState);
   }
 
   /**
@@ -1325,7 +1323,7 @@ class VideoViewport extends BaseViewport<
   }
 
   // ====================================================================
-  // Private
+  // The source video
   // ====================================================================
 
   protected getVideoElement(): HTMLVideoElement | undefined {
@@ -1405,13 +1403,6 @@ class VideoViewport extends BaseViewport<
       this.getVideoPicture()?.readPixels(this.frames.displayedFrameNumber) ??
       createFramePixels()
     );
-  }
-
-  /**
-   * Applies a resolved Video view state through the canonical mutation path.
-   */
-  private applyResolvedViewState(nextViewState: VideoViewState): void {
-    this.setViewState(nextViewState);
   }
 }
 
