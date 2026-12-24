@@ -4,7 +4,9 @@ import { rendererNote, styleText } from './display-targets.ts';
 import {
   bracketKey,
   importSource,
+  isStableBinding,
   PackageImports,
+  referencesOf,
   removeProperty,
   unwrap,
   staticKeyName,
@@ -482,6 +484,103 @@ function pathOfEdit(fn: Node | null) {
       : undefined;
 }
 
+const getDefaults = 'annotation.config.style.getDefaultToolStyles';
+const setDefaults = 'annotation.config.style.setDefaultToolStyles';
+
+/** The writes of the 5.x tool styles that this step moves, with their reads. */
+const styleReads: Record<string, string> = {
+  [setDefaults]: getDefaults,
+  'annotation.config.style.setViewportToolStyles':
+    'annotation.config.style.getViewportToolStyles',
+};
+
+/** `...styles.global` copies the shared style. Another use can keep or change it. */
+function copiesGlobal(styles: Node) {
+  const read = styles.parent();
+  return (
+    read?.kind() === 'member_expression' &&
+    read.field('object')?.id() === styles.id() &&
+    read.field('property')?.text() === 'global' &&
+    read.parent()?.kind() === 'spread_element'
+  );
+}
+
+/** The edit of a read of the old defaults that only copies the shared style:
+ * in place, or through a constant that every use copies it from. */
+function defaultsRead(call: Node, target: string) {
+  const text = target + '.getDefaultStyle()';
+  if (copiesGlobal(call)) {
+    // The rewrite of a write takes the text of its argument as it is.
+    const inWrite = call
+      .ancestors()
+      .some(
+        (outer) =>
+          outer.kind() === 'call_expression' &&
+          toolsPath(outer.field('function')) === setDefaults
+      );
+    return inWrite ? undefined : call.parent().replace(text);
+  }
+  const holder = call.parent();
+  const name = holder?.field('name');
+  if (
+    holder?.kind() !== 'variable_declarator' ||
+    name?.kind() !== 'identifier' ||
+    holder.field('type') ||
+    !isStableBinding(name) ||
+    holder.parent()?.parent()?.kind() === 'export_statement'
+  )
+    return;
+  const uses = referencesOf(name);
+  return uses.length && uses.every(copiesGlobal)
+    ? call.replace('{ global: ' + text + ' }')
+    : undefined;
+}
+
+/**
+ * Moves the reads of the old default styles of a file, or none of them, and
+ * returns the paths of the reads that stay. A new setter whose argument still
+ * calls a removed getter throws at start-up, so its call has to stay too.
+ */
+function moveStyleReads(
+  run: Run,
+  calls: Node[],
+  consumed: Set<number>,
+  use: (at: Node) => string | undefined
+) {
+  const reads = calls.filter((call) =>
+    Object.values(styleReads).includes(toolsPath(call.field('function')) ?? '')
+  );
+  const edits = reads.map((call) => {
+    const target =
+      toolsPath(call.field('function')) === getDefaults && use(call);
+    return target ? defaultsRead(call, target) : undefined;
+  });
+  if (!edits.every(Boolean) || !run.edits.add(...edits))
+    return new Set(reads.map((call) => toolsPath(call.field('function'))));
+  for (const call of reads) {
+    const fn = call.field('function');
+    const key = fn.field('property') ?? fn.field('index');
+    if (key) run.handled.add(key.range().start.index);
+    consumed.add(fn.range().start.index);
+    noteRewritten(run, getDefaults, call);
+  }
+  return new Set<string>();
+}
+
+/** Tells whether an argument holds a name or a call, and so maybe an old style. */
+function holdsValue(argument: Node) {
+  return !!argument.find({
+    rule: {
+      any: [
+        { kind: 'identifier' },
+        { kind: 'shorthand_property_identifier' },
+        { kind: 'call_expression' },
+        { kind: 'this' },
+      ],
+    },
+  });
+}
+
 /** Never install a second handler or replace application shortcuts. */
 function checkKeyboard(run: Run, calls: Node[]) {
   if (!/keydown|keyup|Escape/.test(run.rootNode.text())) return;
@@ -617,6 +716,9 @@ export function rewrite(run: Run) {
   checkStrategies(run);
   reportInheritedMembers(run);
   checkOwnMemos(run, calls, pathOfEdit);
+  const oldReads = moveStyleReads(run, calls, consumed, (at) =>
+    imports.ensure('annotation', { at })
+  );
   for (const call of calls.reverse()) {
     const fn = call.field('function');
     if (!fn) continue;
@@ -736,6 +838,7 @@ export function rewrite(run: Run) {
     }
     if (moved || unsafe || !Object.prototype.hasOwnProperty.call(changes, path))
       continue;
+    if (oldReads.has(styleReads[path]) && args.some(holdsValue)) continue;
     const use = (name: string) => imports.ensure(name, { at: call });
     const result =
       rewriteAnnotation(path, args, use) ??

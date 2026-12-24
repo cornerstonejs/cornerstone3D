@@ -767,6 +767,13 @@ lists removed names, including the old deep imports.
   declares the member, so the rule says
   `the object has a type of the application, which declares the member: change it there and here`
   with the 6.0 name.
+- Manual, `annotation.config.style.getDefaultToolStyles` and a
+  `setDefaultToolStyles` whose argument holds a name or a call, when the file
+  reads the old defaults for more than a copy of the shared style
+  (`...defaults.global`). A read that only copies it becomes
+  `annotation.getDefaultStyle()` together with the write. Otherwise both stay:
+  a new setter that still calls the removed getter throws at start-up. The
+  same holds for `setViewportToolStyles` beside `getViewportToolStyles`.
 - Manual, at line 1: `the file was not analysed:` with the reason, for a
   file whose names cannot be looked up. See the README of
   `@cornerstonejs/cornerstone3d-6`.
