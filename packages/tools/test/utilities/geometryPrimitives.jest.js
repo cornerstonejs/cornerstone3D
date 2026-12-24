@@ -255,6 +255,10 @@ describe('math/line/intersectLine', () => {
     expect(result).toBeUndefined();
   });
 
+  it('returns undefined when the second segment crosses the line of the first one beyond its end', () => {
+    expect(intersectLine([0, 0], [1, 0], [3, -1], [3, 1])).toBeUndefined();
+  });
+
   it('handles collinear, overlapping segments by treating endpoints as touching', () => {
     // Both segments lie on y=0. Segment A: (0,0)-(2,0). Segment B: (1,0)-(3,0).
     // r3/r4 (and r1/r2) will be 0 since all points are collinear, so signs
