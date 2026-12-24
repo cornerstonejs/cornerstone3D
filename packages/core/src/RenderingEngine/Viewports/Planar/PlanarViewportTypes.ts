@@ -560,7 +560,7 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
      * Decides the render path of each layer again, and holds the draws until
      * that is done.
      */
-    updateRenderingPipeline(): void;
+    updateRenderingPipeline?(): void;
     /**
      * Reads the render plan entry of `displaySetId` again after its render path
      * changed what the entry reads (`slabTooLarge`), and fires

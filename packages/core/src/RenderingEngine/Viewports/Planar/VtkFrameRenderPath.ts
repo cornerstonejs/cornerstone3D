@@ -606,7 +606,7 @@ async function updateRenderedImage(args: {
   // The source moves to the canvas, which shows this image, before a draw
   // uploads the texture that WebGL refuses.
   if (projection?.isSourceBinding && noteImageTextureSize(image)) {
-    ctx.viewport.updateRenderingPipeline();
+    ctx.viewport.updateRenderingPipeline?.();
   }
 
   // Only the source binding's slice change should drive the slice scrollbar; an
