@@ -1,3 +1,4 @@
+import { vec3 } from 'gl-matrix';
 import { utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { ContourAnnotation } from '../../types';
@@ -5,11 +6,19 @@ import type { ContourWindingDirection } from '../../types/ContourAnnotation';
 import * as math from '../math';
 import { invalidateAnnotation } from '../../stateManagement/annotation/annotationState';
 
+/** In canvas pixels. Another pane rounds an outline by less than this, and no
+ * pane shows a move of this size. */
+const OUTLINE_TOLERANCE = 0.001;
+
 /** Whether two outlines have the same points in the same order. */
-function isSameOutline(a: Types.Point3[] = [], b: Types.Point3[]): boolean {
+function isSameOutline(
+  a: Types.Point3[] = [],
+  b: Types.Point3[],
+  tolerance: number
+): boolean {
   return (
     a.length === b.length &&
-    a.every((point, i) => [0, 1, 2].every((axis) => point[axis] === b[i][axis]))
+    a.every((point, i) => vec3.squaredDistance(point, b[i]) <= tolerance ** 2)
   );
 }
 
@@ -111,11 +120,19 @@ export default function updateContourPolyline(
     polylineWorldPoints[i] = canvasToWorld(polyline[i]);
   }
 
-  const isChanged =
-    data.contour.closed !== closed ||
-    !isSameOutline(data.contour.polyline, polylineWorldPoints);
+  // The stored outline stays as long as it is the same one. Two panes of
+  // another scale round it differently, and each would take the outline of the
+  // other for a change, without end.
+  const [x, y] = polyline[0] ?? [0, 0];
+  const pixel = vec3.distance(canvasToWorld([x, y]), canvasToWorld([x + 1, y]));
+  const isSame = isSameOutline(
+    data.contour.polyline,
+    polylineWorldPoints,
+    pixel * OUTLINE_TOLERANCE
+  );
+  const isChanged = data.contour.closed !== closed || !isSame;
 
-  data.contour.polyline = polylineWorldPoints;
+  if (!isSame) data.contour.polyline = polylineWorldPoints;
   data.contour.closed = closed;
   data.contour.windingDirection = windingDirection;
 

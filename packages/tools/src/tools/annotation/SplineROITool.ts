@@ -1,3 +1,4 @@
+import { vec3 } from 'gl-matrix';
 import { completeContour } from '../../stateManagement/annotation/helpers/completeContour';
 import type {
   MeasurementValues,
@@ -1269,6 +1270,23 @@ class SplineROITool extends ContourSegmentationBaseTool {
   ) {
     const spline = this._updateSplineInstance(viewport.element, annotation);
     const closed = annotation.data.contour.closed;
+    const { worldToCanvas } = viewport;
+    const [anchor] = annotation.data.handles.points;
+    const normal = annotation.metadata?.viewPlaneNormal;
+    // A volume pane can cut the slice at another depth than the pane where the
+    // points were set. The outline stays in the plane of its points, so that
+    // two such panes do not move it back and forth.
+    const canvasToWorld = (canvasPoint: Types.Point2): Types.Point3 => {
+      const world = viewport.canvasToWorld(canvasPoint);
+      if (!anchor || !normal) return world;
+      const toAnchor = vec3.subtract([0, 0, 0], anchor, world);
+      return vec3.scaleAndAdd(
+        [0, 0, 0],
+        world,
+        normal,
+        vec3.dot(toAnchor, normal)
+      ) as Types.Point3;
+    };
     this.updateContourPolyline(
       annotation,
       {
@@ -1276,7 +1294,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
         closed,
         targetWindingDirection: ContourWindingDirection.Clockwise,
       },
-      viewport,
+      { canvasToWorld, worldToCanvas },
       { updateWindingDirection: closed }
     );
   }
