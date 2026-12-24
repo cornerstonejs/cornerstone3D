@@ -2020,9 +2020,10 @@ abstract class BaseViewport<
 
   /**
    * Fires a {@link Events.CAMERA_MODIFIED} event on the viewport element,
-   * unless the viewport was made with the `suppressEvents` option. The view
-   * changed, so a framing written while the element had no size is not set
-   * again at the next resize.
+   * unless the viewport was made with the `suppressEvents` option, or was
+   * destroyed: another viewport can have the element then. The view changed,
+   * so a framing written while the element had no size is not set again at the
+   * next resize.
    */
   protected triggerCameraModifiedEvent(
     previousCamera: ICamera,
@@ -2030,7 +2031,7 @@ abstract class BaseViewport<
   ): void {
     this.pendingViewFraming = undefined;
 
-    if (this.defaultOptions.suppressEvents) {
+    if (this.isDestroyed || this.defaultOptions.suppressEvents) {
       return;
     }
 
@@ -2048,10 +2049,11 @@ abstract class BaseViewport<
 
   /**
    * Fires a {@link Events.CAMERA_RESET} event on the viewport element,
-   * unless the viewport was made with the `suppressEvents` option.
+   * unless the viewport was made with the `suppressEvents` option or was
+   * destroyed.
    */
   protected triggerCameraResetEvent(): void {
-    if (this.defaultOptions.suppressEvents) {
+    if (this.isDestroyed || this.defaultOptions.suppressEvents) {
       return;
     }
 

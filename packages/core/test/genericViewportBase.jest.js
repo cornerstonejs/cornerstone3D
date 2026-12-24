@@ -1000,6 +1000,24 @@ describe('BaseViewport', () => {
       expect(viewport.onDestroySpy).toHaveBeenCalledTimes(1);
     });
 
+    it('ends the camera events, because another viewport can have the element then', () => {
+      const { element, viewport } = createHarness();
+      const events = [];
+
+      for (const type of [Events.CAMERA_MODIFIED, Events.CAMERA_RESET]) {
+        element.addEventListener(type, () => events.push(type));
+      }
+
+      viewport.triggerCameraModifiedEvent({});
+      viewport.triggerCameraResetEvent();
+      expect(events).toEqual([Events.CAMERA_MODIFIED, Events.CAMERA_RESET]);
+
+      viewport.destroy();
+      viewport.triggerCameraModifiedEvent({});
+      viewport.triggerCameraResetEvent();
+      expect(events).toHaveLength(2);
+    });
+
     it('dispose aliases destroy', () => {
       const { viewport } = createHarness();
 

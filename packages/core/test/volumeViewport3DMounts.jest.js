@@ -110,6 +110,7 @@ beforeEach(() => {
   for (const type of [
     Events.DISPLAY_SET_APPEARANCE_CHANGED,
     Events.CAMERA_MODIFIED,
+    Events.CAMERA_RESET,
     Events.DISPLAY_SETS_CHANGED,
   ]) {
     viewport.element.addEventListener(type, ({ detail }) =>
@@ -595,6 +596,7 @@ describe('The end of a 3D viewport', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
     viewport.setViewState({ parallelScale: 5 });
+    viewport.resetViewState();
     viewport.setDisplaySetAppearance('ct', { opacity: 0.5 });
     viewport.resize();
     viewport.render();
