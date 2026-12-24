@@ -66,7 +66,8 @@ change a requirement.
   PLANAR-U-18.
 - **PLANAR-U-10** Images that form no regular volume stay on display as
   acquired, whatever plane or slab is asked for. The application can know this
-  before it offers another plane.
+  before it offers another plane. The answer is the same in each viewport,
+  whatever the others show.
 
 ## Zoom, pan, rotation and flips
 
@@ -104,11 +105,13 @@ change a requirement.
 
 ## Layers
 
-- **PLANAR-U-20** A layer of another series whose images form a regular volume,
-  for example a PET over a CT, shows at its place in the patient, whatever the
-  number and the spacing of its images. Where a layer has no data, the layer
-  below shows. While the layer loads, it shows nothing rather than data of
-  another slice.
+- **PLANAR-U-20** A layer of another series, for example a PET over a CT, shows
+  at its place in the patient, whatever the number and the spacing of its
+  images. When slices are missing or uneven, each image shows within half a slice
+  of the place where it was acquired. Where a layer has no data, as in a gap of
+  its slices, the layer below shows. While the layer loads, it shows nothing
+  rather than data of another slice. A layer that cannot show a plane without
+  made-up data does not show there, and the viewport says so.
 - **PLANAR-U-21** Each layer has its own window, colours, opacity and slab, and
   can be hidden. A change of one layer does not change another, and does not
   move the view.

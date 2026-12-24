@@ -3224,8 +3224,8 @@ await viewport.setDisplaySets(
 ```
 
 - The layer makes a volume of its images and loads all of them, as on a pane
-  drawn from a volume. A layer whose images form no volume (images of other
-  sizes, or with no regular spacing) is still drawn from its images, by index.
+  drawn from a volume. A layer whose images form no regular grid is drawn from
+  its images ([below](#a-layer-with-missing-or-uneven-slices)).
 - Its mount waits for none of its images, as the mount of a volume: a layer
   whose images do not load is mounted with empty slices, and
   `setDisplaySets` does not reject for it.
@@ -3243,6 +3243,65 @@ await viewport.setDisplaySets(
 - With `textureMode: '3d'` a compatible source can use a 3D texture.
   The mask can still use a separate 2D texture.
 
+### A layer with missing or uneven slices
+
+A volume has one step between its slices. A layer whose images do not form a
+regular grid (`utilities.isRegularVolumeGrid(imageIds)` is false, for a 4D
+series in one of its dimension groups) is therefore drawn from its images. On
+each plane of the source the viewport shows the image that was acquired there.
+6.0 betas up to beta.33 made an evenly spaced volume of such a series, and
+showed slices at the wrong place: with 10 of 30 slices of 3 mm missing, up to
+9 mm off. 5.29.8 did the same in `setVolumes`, and in a generic planar viewport
+for a display set with a `volumeId`. Without one, that viewport took the image
+at the index of the source image.
+
+- **An image shows within half a slice of its place.** Half a slice is half the
+  distance to its nearer neighbour, and never more than half the usual distance
+  of the series, or half the slice thickness where that is larger. In a gap the
+  layer shows nothing, and the source shows.
+- **It loads each image when it comes on display**, as a stack does. Until then
+  the layer shows nothing. To avoid that, load the images before:
+  `imageLoader.loadAndCacheImage(imageId)`.
+- **Its window comes from each image**, as for any display set drawn from its
+  images. Set a `voiRange` to keep one window.
+- **It has no other plane and no slab.** When the source shows another plane,
+  as a sagittal reconstruction, the layer shows nothing, and
+  `viewport.canRenderOrientation(orientation, 'pt')` is false. The viewport
+  reports it to the user as a display issue:
+
+  ```ts
+  const { issues } = viewport.getFidelityState();
+
+  // [{ code: 'planeNotInLayer', message: 'A layer is not shown in this plane, ...' }]
+  ```
+
+- **It does not matter who made a volume of these images.** A cached volume of
+  them has the same wrong places, so the layer does not use it. To show such a
+  series in every plane, resample it to a regular grid and give that volume as
+  the `volumeId` of the display set. The viewport uses a volume that has a grid
+  of its own.
+- **Its dimension group** is the `dimensionGroupNumber` of the view state of the
+  viewport, or the first one. There is no volume whose group could change.
+
+### The references of a layer name what it shows
+
+`getViewReference({ volumeId })`, `getCurrentImageId({ volumeId })` and
+`getViewReferenceId({ volumeId })` of a layer name the image of the layer on
+the plane of the source. Where the layer has no slice, there is no
+`referencedImageId` and no `sliceIndex`, and `cameraFocalPoint` is on the plane
+of the source.
+
+```ts
+// A PET at 6, 12 and 18 mm over a CT with an image each 3 mm, on the CT image
+// at 18 mm.
+viewport.getCurrentImageId({ volumeId: petVolumeId });
+// Before, in 6.0 betas up to beta.33: the PET image at 6 mm.
+// After: the PET image at 18 mm. On the CT image at 0 mm: undefined.
+```
+
+When the source is removed, the layer that becomes the source stays on the
+place that showed.
+
 ### A segmentation of another series on a pane drawn from its images
 
 A labelmap of another series (a CT segmentation on a PET, a SEG of a T2 on
@@ -3255,6 +3314,11 @@ images. A labelmap made on the images of the pane keeps the pairing of its
 images with them (no resample): a labelmap image that references an image
 of the pane (`referencedImageIds`, or the `referencedImageId` of a derived
 labelmap image), lies on one, or has neither a reference nor a plane.
+
+The labelmap of a series with missing or uneven slices shows the labelmap image
+that lies on the plane, as the
+[layer of that series](#a-layer-with-missing-or-uneven-slices) does, and nothing
+in a gap.
 
 ```ts
 segmentation.addSegmentations([

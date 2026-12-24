@@ -57,6 +57,13 @@ slices, or duplicate positions stay in acquisition mode because a reformat would
 be geometrically wrong; `viewport.canRenderOrientation(orientation)` checks this
 up front.
 
+The same holds for a layer, such as a PET over a CT. With missing or uneven
+slices, it shows each image where it was acquired and nothing in between. A 5.x
+volume viewport spread the images evenly, which showed slices in the wrong
+place. In another plane such a layer does not show, and the viewport tells the
+user. See
+[A layer with missing or uneven slices](../for-agents/2-rendering-changes.md#a-layer-with-missing-or-uneven-slices).
+
 ## 2D textures by default, 3D only for deep slabs
 
 Instead of uploading an entire series to the GPU as a 3D texture just to draw

@@ -68,8 +68,9 @@ interface IImageVolume {
 `volume.hasPixelSpacing` is false. Tools then print `px` and `voxels`.
 
 A volume has one spacing between its slices. If slices are missing or uneven,
-the images form no regular volume. They show in their acquisition plane, and
-statistics read the position of each image instead of the spacing of the volume.
+the images form no regular volume. They show in their acquisition plane, also
+as a layer over another series, and statistics read the position of each image
+instead of the spacing of the volume.
 
 `sizeInBytes` of a 4D volume is the size of one dimension group.
 

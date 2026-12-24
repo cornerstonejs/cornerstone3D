@@ -593,8 +593,10 @@ await viewport.setDisplaySets({ displaySetId: 'ct' });
   for by the application, so it is stricter than the mount: it needs images that form a
   valid volume with every image at its own position and every gap between
   two neighbouring slices within 20% of the slice spacing (uneven spacing, a
-  missing slice and two images at one position are refused), or a volume of
-  those images that is in the cache already. For other images the call
+  missing slice and two images at one position are refused), or a named volume
+  with a grid of its own, as one that the application resampled. A volume of
+  those images that another viewport or the application put in the cache does
+  not count: its slices lie at the wrong places. For other images the call
   changes nothing, the viewport warns once, and
   `canRenderOrientation(orientation)` and `isReferenceViewable(reference, { withOrientation: true })`
   answer `false` for another plane. The crosshairs still move such a pane to its image nearest
