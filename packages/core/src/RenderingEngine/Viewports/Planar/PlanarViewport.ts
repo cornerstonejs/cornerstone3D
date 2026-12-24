@@ -158,6 +158,11 @@ import PlanarDimensionGroup from './PlanarDimensionGroup';
 import PlanarToolImages from './PlanarToolImages';
 import PlanarCanvasLayers from './PlanarCanvasLayers';
 import PlanarRendererContent from './PlanarRendererContent';
+import PlanarDrawHolds from './PlanarDrawHolds';
+import PlanarRequestedImage, {
+  getRequestedImageLoad,
+} from './PlanarRequestedImage';
+import PlanarRenderPathErrors from './PlanarRenderPathErrors';
 import {
   drawWithoutShowing,
   scheduleBeforeEngineFrame,
@@ -171,7 +176,6 @@ import {
   placePointOnGridSlice,
 } from './planarSliceBasis';
 import type {
-  PlanarCanvasFrameRendering,
   PlanarRendering,
   PlanarVtkFrameRendering,
   PlanarVtkGpuVolumeSliceRendering,
@@ -327,18 +331,6 @@ class PlanarViewport extends BaseViewport<
   private readonly beforeDrawTasks = new Set<() => void>();
   /** Set when a render path draws in `render()` instead of the engine. */
   private drewOutsideEngine = false;
-  /**
-   * The request of the mount of `mountDisplaySets` that holds a CPU draw now.
-   * Only the newest mount holds it: a mount that a newer one replaced neither
-   * holds nor releases it.
-   */
-  private mountCpuDrawHoldRequestId?: number;
-  /** Set when a CPU draw was asked for while a mount held it. */
-  private cpuDrawHeldByMount = false;
-  /** Only the most recent request can release a pending frame. */
-  private heldImageLoad?: Promise<void>;
-  /** The renderings of a source that a drawn frame showed. */
-  private readonly drawnRenderings = new WeakSet<PlanarRendering>();
   /** The widgets that tools keep on the viewport, by id. */
   protected readonly widgets = new Map<string, ViewportWidget>();
   protected renderContext: PlanarViewportRenderContext;
@@ -351,6 +343,17 @@ class PlanarViewport extends BaseViewport<
   private readonly toolImages: PlanarToolImages;
   private readonly canvasLayers: PlanarCanvasLayers;
   private readonly rendererContent: PlanarRendererContent;
+  private readonly drawHolds = new PlanarDrawHolds({
+    drawsOnOwnCanvas: () => this.drawsOnOwnCanvas(),
+    isCommittingMounts: () => Boolean(this.mountCommit),
+    setNeedsRender: () => this.setNeedsRender(),
+    render: () => this.render(),
+  });
+  private readonly requestedImage = new PlanarRequestedImage({
+    getCurrentBinding: () => this.getCurrentBinding(),
+    render: () => this.render(),
+  });
+  private readonly renderPathErrors: PlanarRenderPathErrors;
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
     displaySetId: string;
@@ -371,13 +374,6 @@ class PlanarViewport extends BaseViewport<
     update: Promise<void>;
     modes: Map<string, PlanarEffectiveRenderMode>;
   };
-  // Last reported render-path error message per display set; a successful
-  // render clears the entry so a genuine repeat failure after recovery is
-  // reported again.
-  private readonly lastRenderPathErrorByDisplaySetId = new Map<
-    string,
-    string
-  >();
   /**
    * What the viewport keeps of each mounted display set: the descriptor that
    * the mount read, the mode that it chose and its options. Every read after
@@ -418,10 +414,6 @@ class PlanarViewport extends BaseViewport<
    * form no regular grid, so they stay on the frame path.
    */
   private readonly warnedOfNoVolume = new Set<string>();
-  /** The passes of `applyRenderingPipelineUpdate` that hold the renders. */
-  private remountRenderHolds = 0;
-  /** Set when a render was asked for while a remount held the renders. */
-  private renderHeldByRemount = false;
 
   // ── Static ───────────────────────────────────────────────────────────
 
@@ -531,11 +523,9 @@ class PlanarViewport extends BaseViewport<
           this.applyViewStateToPlacedOverlays();
         },
         getAwaitedSourceImageId: () =>
-          this.getImageIds()[
-            this.getSourceBehindItsRequest()?.lastRequestedImageIdIndex
-          ],
+          this.getImageIds()[this.requestedImage.getAwaitedImageIdIndex()],
         whenSourceImageShown: (displaySetId) =>
-          this.whenSourceImageShown(displaySetId),
+          this.requestedImage.whenShown(displaySetId),
         getViewState: () => this.getViewState(),
         isCurrentDisplaySetId: (displaySetId) =>
           this.getCurrentBinding()?.data.id === displaySetId,
@@ -579,7 +569,7 @@ class PlanarViewport extends BaseViewport<
 
           if (
             surface !== getRenderSurfaceForRenderMode(renderPath.renderMode) &&
-            (!this.bindings.size || this.remountRenderHolds)
+            (!this.bindings.size || this.drawHolds.holdsEveryDraw)
           ) {
             this.canvasLayers.carryPictureTo(surface);
           }
@@ -632,6 +622,10 @@ class PlanarViewport extends BaseViewport<
           this.getResolvedView()?.toICamera()
         )?.viewPlaneNormal,
     });
+    this.renderPathErrors = new PlanarRenderPathErrors(
+      this.id,
+      this.renderingEngineId
+    );
     this.dimensionGroup = new PlanarDimensionGroup({
       viewport: {
         element: this.element,
@@ -774,7 +768,7 @@ class PlanarViewport extends BaseViewport<
       },
     }));
 
-    this.mountCpuDrawHoldRequestId = requestId;
+    this.drawHolds.startMount(signal);
 
     try {
       const loaded: PlanarDataLoad[] = [];
@@ -840,7 +834,7 @@ class PlanarViewport extends BaseViewport<
         }
       }
     } finally {
-      this.releaseMountCpuDrawHold(requestId);
+      this.drawHolds.endMount(signal);
     }
 
     this.triggerDisplaySetsChanged(
@@ -1177,7 +1171,7 @@ class PlanarViewport extends BaseViewport<
     this.mountedDisplaySets.delete(displaySetId);
     this.volumeMoves.delete(displaySetId);
     this.warnedOfNoVolume.delete(displaySetId);
-    this.lastRenderPathErrorByDisplaySetId.delete(displaySetId);
+    this.renderPathErrors.clear(displaySetId);
     this.renderPlan.forget(displaySetId);
     this.endGpuSlabHold(displaySetId);
 
@@ -1941,9 +1935,7 @@ class PlanarViewport extends BaseViewport<
 
     const startsVolumeMove = this.volumeMovePassNeeded;
 
-    if (startsVolumeMove) {
-      this.remountRenderHolds += 1;
-    }
+    const releaseDraws = startsVolumeMove ? this.drawHolds.hold() : undefined;
 
     const normalized = this.normalizeViewState(next);
     const planeChanged = !deepEqual(
@@ -1977,7 +1969,7 @@ class PlanarViewport extends BaseViewport<
 
     if (startsVolumeMove) {
       this.startRequestedVolumeMoves();
-      this.releaseRemountRenderHold();
+      releaseDraws();
     } else if (planeChanged) {
       this.refreshVolumeRouting({ planeChanged: true });
     }
@@ -2091,9 +2083,7 @@ class PlanarViewport extends BaseViewport<
 
     this.viewResolver.clear();
 
-    if (remounts) {
-      this.remountRenderHolds += 1;
-    }
+    const releaseDraws = remounts ? this.drawHolds.hold() : undefined;
 
     if (!movesAway || this.isDestroyed) {
       if (binding) {
@@ -2118,7 +2108,7 @@ class PlanarViewport extends BaseViewport<
     if (remounts) {
       this.volumeMovePassNeeded = false;
       this.startRenderingPipelineUpdate();
-      this.releaseRemountRenderHold();
+      releaseDraws();
     } else if (binding) {
       this.renderPlan.update(displaySetId, decision);
     }
@@ -3085,18 +3075,9 @@ class PlanarViewport extends BaseViewport<
 
     const resolvedImageId =
       imageIds[clampedImageIdIndex] || imageIds[imageIds.length - 1];
-    const imageLoads =
-      rendering?.renderMode === PlanarRenderModeId.VTK_FRAME ||
-      rendering?.renderMode === PlanarRenderModeId.CANVAS_FRAME
-        ? rendering
-        : undefined;
 
-    if (
-      readContentMode(this) === 'stack' &&
-      imageLoads?.failedImageIdIndex === clampedImageIdIndex
-    ) {
-      imageLoads.lastRequestedImageIdIndex = undefined;
-      imageLoads.failedImageIdIndex = undefined;
+    if (readContentMode(this) === 'stack') {
+      this.requestedImage.retry(clampedImageIdIndex);
     }
 
     this.setViewState({
@@ -3107,14 +3088,11 @@ class PlanarViewport extends BaseViewport<
     });
 
     // A second request for the same frame shares its pending load.
-    if (
-      imageLoads?.imageLoad &&
-      imageLoads.lastRequestedImageIdIndex === clampedImageIdIndex
-    ) {
-      return imageLoads.imageLoad.then(() => resolvedImageId);
-    }
+    const imageLoad = getRequestedImageLoad(rendering, clampedImageIdIndex);
 
-    return Promise.resolve(resolvedImageId);
+    return imageLoad
+      ? imageLoad.then(() => resolvedImageId)
+      : Promise.resolve(resolvedImageId);
   }
 
   /**
@@ -3520,102 +3498,30 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    const rendering = this.getSourceBehindItsRequest();
+    const loadStatus = this.requestedImage.followLoad();
 
-    if (!rendering) {
-      this.heldImageLoad = undefined;
+    if (loadStatus) {
+      this.viewportStatus = loadStatus;
+    } else {
       super.setNeedsRender();
-      return;
-    }
-
-    const { imageLoad, lastRequestedImageIdIndex } = rendering;
-    if (lastRequestedImageIdIndex === rendering.failedImageIdIndex) {
-      this.viewportStatus = ViewportStatus.LOAD_FAILED;
-      return;
-    }
-
-    this.viewportStatus = ViewportStatus.LOADING;
-    if (this.heldImageLoad !== imageLoad) {
-      this.heldImageLoad = imageLoad;
-      void imageLoad.then(() => {
-        // Placing the new image releases the hold. If the current load
-        // ended without placing it, redraw once with the previous image.
-        if (
-          this.heldImageLoad === imageLoad &&
-          rendering.imageLoad === imageLoad
-        ) {
-          this.heldImageLoad = undefined;
-          rendering.failedImageIdIndex = lastRequestedImageIdIndex;
-          this.render();
-        }
-      });
     }
   }
 
-  /** Remembers what the drawn frame shows, see `awaitsFirstImage`. */
+  /** Remembers what the drawn frame shows. */
   override setRendered(): void {
-    const rendering = this.getCurrentPlanarRendering();
-
-    if (rendering) {
-      this.drawnRenderings.add(rendering);
-    }
-
+    this.requestedImage.noteDrawn();
     this.canvasLayers.notePicture(this.bindings.size > 0);
     super.setRendered();
   }
 
   /**
-   * The source while it is drawn from its images and does not show the image
-   * that was asked for last: its load is running, or it failed.
-   */
-  private getSourceBehindItsRequest():
-    | PlanarVtkFrameRendering
-    | PlanarCanvasFrameRendering
-    | undefined {
-    const rendering = this.getCurrentPlanarRendering();
-
-    return (rendering?.renderMode === PlanarRenderModeId.CANVAS_FRAME ||
-      rendering?.renderMode === PlanarRenderModeId.VTK_FRAME) &&
-      rendering.imageLoad &&
-      rendering.lastRequestedImageIdIndex !== undefined &&
-      rendering.lastRequestedImageIdIndex !== rendering.currentImageIdIndex
-      ? rendering
-      : undefined;
-  }
-
-  /**
-   * For the image of a layer that is drawn from its images over the source:
-   * resolves once the source shows the image that was asked for last (true)
-   * or its load ended without it (false). A pan draws the pane while the
-   * source still loads, and must not show the layer of the next slice over
-   * the picture of this one.
-   */
-  private whenSourceImageShown(
-    displaySetId: string
-  ): Promise<boolean> | undefined {
-    const source = this.getSourceBehindItsRequest();
-
-    if (!source || this.getCurrentBinding()?.data.id === displaySetId) {
-      return;
-    }
-
-    const { lastRequestedImageIdIndex } = source;
-
-    return source.imageLoad.then(
-      () => source.currentImageIdIndex === lastRequestedImageIdIndex
-    );
-  }
-
-  /**
-   * Whether the source loads an image and has drawn nothing since its mount,
-   * as a stack that opens on an `initialViewReference`: there is no picture
-   * to keep on display, and the image that the mount started with is not the
-   * one of the view.
+   * Whether the source loads an image and has drawn nothing since its mount:
+   * a draw then waits for that image (`PlanarRequestedImage.hasDrawnSource`).
    */
   private awaitsFirstImage(): boolean {
     return (
       this.viewportStatus === ViewportStatus.LOADING &&
-      !this.drawnRenderings.has(this.getCurrentPlanarRendering())
+      !this.requestedImage.hasDrawnSource()
     );
   }
 
@@ -3793,7 +3699,7 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    if (this.holdsRenderForRemount() || this.holdsCpuDrawForMount()) {
+    if (this.drawHolds.defersDraw() || this.drawHolds.defersCpuDraw()) {
       return;
     }
 
@@ -3878,16 +3784,7 @@ class PlanarViewport extends BaseViewport<
    * @returns A function that ends the hold, and draws when a draw was asked for
    */
   holdDraws(): () => void {
-    let holds = true;
-
-    this.remountRenderHolds += 1;
-
-    return () => {
-      if (holds) {
-        holds = false;
-        this.releaseRemountRenderHold();
-      }
-    };
+    return this.drawHolds.hold();
   }
 
   /**
@@ -4031,8 +3928,7 @@ class PlanarViewport extends BaseViewport<
 
     this.updateBindingsCameraState();
 
-    const waitsForImage =
-      onlyScrolls && Boolean(this.getSourceBehindItsRequest());
+    const waitsForImage = onlyScrolls && this.requestedImage.isBehind();
 
     if (waitsForImage) {
       this.setNeedsRender();
@@ -4093,9 +3989,9 @@ class PlanarViewport extends BaseViewport<
 
       try {
         binding.render();
-        this.lastRenderPathErrorByDisplaySetId.delete(displaySetId);
+        this.renderPathErrors.clear(displaySetId);
       } catch (error) {
-        this.reportRenderPathError(error, displaySetId);
+        this.renderPathErrors.report(error, displaySetId);
       }
     };
 
@@ -4161,7 +4057,7 @@ class PlanarViewport extends BaseViewport<
    * one after the other. A binding whose decision, load or mount throws
    * keeps its render path and gets the stored appearance
    * (`releaseWithheldSlabAfterError`). From its start to its end it holds the renders of
-   * this viewport (`holdsRenderForRemount`), so no frame shows the new source
+   * this viewport (`PlanarDrawHolds`), so no frame shows the new source
    * with the old overlays while a mount waits for its data. An overlay that
    * has no backend of its own follows the backend of the render mode that the
    * pass chose for the source, as it follows the mounted source otherwise.
@@ -4188,7 +4084,7 @@ class PlanarViewport extends BaseViewport<
       : undefined;
     let changed = false;
 
-    this.remountRenderHolds += 1;
+    const releaseDraws = this.drawHolds.hold();
 
     try {
       changed = await this.remountBindings(swapId, pendingModes);
@@ -4198,7 +4094,7 @@ class PlanarViewport extends BaseViewport<
         this.moveUnavailableLayers();
       }
     } finally {
-      this.releaseRemountRenderHold();
+      releaseDraws();
     }
 
     if (!changed) {
@@ -4346,7 +4242,7 @@ class PlanarViewport extends BaseViewport<
           reason: selectedPath.reason,
         });
       } catch (error) {
-        this.reportRenderPathError(error, displaySetId);
+        this.renderPathErrors.report(error, displaySetId);
         this.releaseWithheldSlabAfterError(displaySetId, binding);
         this.endVolumeMove(displaySetId, false);
       }
@@ -4393,7 +4289,7 @@ class PlanarViewport extends BaseViewport<
 
         changed = changed || added;
       } catch (error) {
-        this.reportRenderPathError(error, displaySetId);
+        this.renderPathErrors.report(error, displaySetId);
         this.releaseWithheldSlabAfterError(displaySetId, binding);
       }
 
@@ -4648,21 +4544,6 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Ends the render hold of one remount pass. The last pass to end renders
-   * once when a render was asked for meanwhile.
-   */
-  private releaseRemountRenderHold(): void {
-    this.remountRenderHolds = Math.max(0, this.remountRenderHolds - 1);
-
-    if (this.remountRenderHolds || !this.renderHeldByRemount) {
-      return;
-    }
-
-    this.renderHeldByRemount = false;
-    this.render();
-  }
-
-  /**
    * @internal Whether a remount pass, or the load of the first image of a
    * mount, holds the renders of this viewport. A rendering engine asks this
    * before it draws a frame, because a frame it draws on its own
@@ -4671,71 +4552,7 @@ class PlanarViewport extends BaseViewport<
    * hold ends.
    */
   deferRenderWhileHeld(): boolean {
-    if (!this.remountRenderHolds) {
-      return this.awaitsFirstImage();
-    }
-
-    this.renderHeldByRemount = true;
-
-    return true;
-  }
-
-  /**
-   * Whether a remount pass holds the renders of this viewport. A render asked
-   * for meanwhile is marked and done when the hold ends.
-   */
-  private holdsRenderForRemount(): boolean {
-    if (!this.remountRenderHolds) {
-      return false;
-    }
-
-    this.renderHeldByRemount = true;
-    this.setNeedsRender();
-
-    return true;
-  }
-
-  /**
-   * Whether a mount holds the draw of a CPU path: the newest mount, and the
-   * commit that runs, which a newer mount does not stop. A draw asked for
-   * meanwhile is marked and done once when both have ended.
-   */
-  private holdsCpuDrawForMount(): boolean {
-    if (
-      (this.mountCpuDrawHoldRequestId === undefined && !this.mountCommit) ||
-      !this.drawsOnOwnCanvas()
-    ) {
-      return false;
-    }
-
-    this.cpuDrawHeldByMount = true;
-    this.setNeedsRender();
-
-    return true;
-  }
-
-  /**
-   * Ends the CPU draw hold of the mount of `requestId`, when that mount still
-   * holds it, and draws once when a draw was asked for meanwhile and neither
-   * a newer mount nor a commit holds the draw. A mount that a newer one
-   * replaced ends without a change. The mount of a commit calls this after
-   * its commit, so the draw comes when the last hold ends.
-   */
-  private releaseMountCpuDrawHold(requestId: number): void {
-    if (requestId === this.mountCpuDrawHoldRequestId) {
-      this.mountCpuDrawHoldRequestId = undefined;
-    }
-
-    if (
-      this.mountCpuDrawHoldRequestId !== undefined ||
-      this.mountCommit ||
-      !this.cpuDrawHeldByMount
-    ) {
-      return;
-    }
-
-    this.cpuDrawHeldByMount = false;
-    this.render();
+    return this.drawHolds.defersFrame() || this.awaitsFirstImage();
   }
 
   /**
@@ -4804,34 +4621,8 @@ class PlanarViewport extends BaseViewport<
     };
   }
 
-  /**
-   * Emits the RENDER_PATH_ERROR degradation signal (and logs) for a render
-   * path that threw while mounting or rendering. Repeated identical failures
-   * for a display set are reported once so a per-frame render error does not
-   * flood the event bus; a successful render of that display set clears the
-   * record, so a genuine failure after a recovery is reported again.
-   * Applications listen for this to offer a backend switch.
-   */
-  private reportRenderPathError(error: unknown, displaySetId?: string): void {
-    const message = error instanceof Error ? error.message : String(error);
-    const errorKey = displaySetId ?? '';
-
-    if (this.lastRenderPathErrorByDisplaySetId.get(errorKey) === message) {
-      return;
-    }
-
-    this.lastRenderPathErrorByDisplaySetId.set(errorKey, message);
-    log.error('[PlanarViewport] Render path error', displaySetId ?? '', error);
-    triggerEvent(eventTarget, Events.RENDER_PATH_ERROR, {
-      renderingEngineId: this.renderingEngineId,
-      viewportId: this.id,
-      displaySetId,
-      error,
-    });
-  }
-
   private requestRenderingEngineRender(): void {
-    if (this.holdsRenderForRemount()) {
+    if (this.drawHolds.defersDraw()) {
       return;
     }
 
