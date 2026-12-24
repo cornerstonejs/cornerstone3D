@@ -636,6 +636,16 @@ const [layer] = viewport.getRenderPlan();
   and GPU. Labelmap sampling is unchanged. A sample outside the volume
   does not shift the remaining positions. The step used for scrolling is a
   separate setting.
+- **A slab shows everything in its depth, on a tilted plane too.** Each pixel
+  is the projection of the voxels on its ray within half the thickness on each
+  side of the plane, for a source, a fused layer and a labelmap. The central
+  plane itself can lie beside the volume there: a pixel is empty only when that
+  part of its ray misses the volume. An average and a sum count the samples
+  inside the volume only. `utilities.sampleVolumeSlice` follows the same rule
+  and gives its `outsideValue` only to a ray that misses the volume. The 6.0
+  betas up to beta.33 and the opt-in `PLANAR_NEXT` viewport of 5.x left out the
+  sides of a tilted slab, up to 44% of a full depth maximum at 45 degrees. The
+  5.x volume viewport drew them.
 - **Check saved widths.** Negative, infinite and NaN thicknesses raise
   `RangeError`. The endpoints represent half the requested thickness
   on each side. Large finite requests stay bounded by available data.

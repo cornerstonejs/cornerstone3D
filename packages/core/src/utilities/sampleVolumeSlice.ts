@@ -22,6 +22,11 @@ import {
 } from '../RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
 import { getSlabSampleOffsets, getSlabStep } from './slabSampling';
 import {
+  getFootprintRun,
+  getRayInVolume,
+  getSlabFootprint,
+} from '../internal/slabFootprint';
+import {
   mapBlendModeToSlabType,
   resolveSlabThickness,
 } from '../RenderingEngine/Viewports/Planar/planarVolumeSliceBlendMode';
@@ -31,7 +36,6 @@ import sampleVolumeGrid, {
   getReadableFrames,
   getWholeSpan,
   getWholeStepAxis,
-  isIndexInsideVolume,
   sampleStraightCutGrid,
 } from './sampleVolumeGrid';
 import { transformWorldToIndexContinuous } from './transformWorldToIndex';
@@ -98,6 +102,8 @@ type SlicePlan = {
   slabType?: SlabTypes;
   /** The distances along the normal of the layers that are sampled, 0 first. */
   offsets: number[];
+  /** The reach of the slab on each side of the plane in mm, 0 for a slice. */
+  halfThickness: number;
   ArrayType: SliceArrayType;
   round: boolean;
 };
@@ -397,6 +403,19 @@ function getSlabLayerOffsets(
 }
 
 /**
+ * The reach of a slab on each side of its plane in mm. A thickness up to the
+ * smallest spacing is one slice, which has none.
+ */
+function getHalfThickness(
+  volume: Pick<IImageVolume, 'spacing'>,
+  slab: VolumeSliceSlab | undefined
+): number {
+  const thickness = resolveSlabThickness(slab?.thickness);
+
+  return thickness > Math.min(...volume.spacing) ? thickness / 2 : 0;
+}
+
+/**
  * Returns whether every point of a grid lies on a voxel centre: a whole
  * start index and whole steps.
  */
@@ -458,6 +477,7 @@ function planVolumeSlice(options: SampleVolumeSliceOptions): SlicePlan {
     grid,
     slabType,
     offsets,
+    halfThickness: slabType === undefined ? 0 : getHalfThickness(volume, slab),
     ArrayType:
       fractions || (isSlab && slabType === SlabTypes.SUM)
         ? Float32Array
@@ -491,44 +511,51 @@ function getVolumeSliceSampleCount(options: SampleVolumeSliceOptions): number {
 }
 
 /**
+ * The edges of the part of the grid of a slice that shows the volume
+ * (`getSlabFootprint`): the pixels whose ray crosses the volume within the
+ * slab, or, without a slab, those whose point lies in the volume.
+ *
+ * @internal
+ */
+function getVolumeSliceFootprint(
+  volume: IImageVolume,
+  geometry: VolumeSliceGeometry,
+  slab?: VolumeSliceSlab
+): Float64Array {
+  return getSlabFootprint(
+    getSliceGrid(volume, geometry),
+    volume.dimensions,
+    getHalfThickness(volume, slab)
+  );
+}
+
+/**
  * Returns the smallest rectangle of the grid of a slice that holds every pixel
- * whose point on the plane lies on a voxel (`isIndexInsideVolume`).
- * sampleVolumeSlice gives every other pixel the outside value, whatever its
- * slab crosses, so a caller can leave those pixels out. The edge is widened by
- * the tolerance of that rule once more, so that rounding leaves out no pixel
- * that the rule accepts. A grid beside the volume gives an empty rectangle.
+ * whose ray crosses the volume within the slab. sampleVolumeSlice gives every
+ * other pixel the outside value, so a caller can leave those pixels out. The
+ * edge is widened by the tolerance of the sampler (`isIndexInsideVolume`) once
+ * more, so that rounding leaves out no pixel that it accepts. A grid beside
+ * the volume gives an empty rectangle.
  */
 function getVolumeSlicePart(
   volume: IImageVolume,
-  geometry: VolumeSliceGeometry
+  geometry: VolumeSliceGeometry,
+  slab?: VolumeSliceSlab
 ): SliceGridPart {
-  const { startIndex, columnStep, rowStep } = getSliceGrid(volume, geometry);
   const { width, height } = geometry;
-  const lowest = -0.5 - 2 * SOURCE_SLICE_INDEX_TOLERANCE;
+  const footprint = getSlabFootprint(
+    getSliceGrid(volume, geometry),
+    volume.dimensions,
+    getHalfThickness(volume, slab),
+    2 * SOURCE_SLICE_INDEX_TOLERANCE
+  );
   let left = width;
   let right = -1;
   let top = height;
   let bottom = -1;
 
   for (let row = 0; row < height; row++) {
-    let first = 0;
-    let last = width - 1;
-
-    for (let axis = 0; axis < 3; axis++) {
-      const start = startIndex[axis] + row * rowStep[axis];
-      const highest = volume.dimensions[axis] - 1 - lowest;
-      const step = columnStep[axis];
-
-      if (step !== 0) {
-        const low = (lowest - start) / step;
-        const high = (highest - start) / step;
-
-        first = Math.max(first, Math.ceil(Math.min(low, high)));
-        last = Math.min(last, Math.floor(Math.max(low, high)));
-      } else if (start < lowest || start > highest) {
-        last = -1;
-      }
-    }
+    const [first, last] = getFootprintRun(footprint, width, row);
 
     if (first <= last) {
       left = Math.min(left, first);
@@ -590,48 +617,89 @@ function getValueRange(pixelData: PixelDataTypedArray): {
   return { min, max };
 }
 
+/** Gives the values of one point of a volume, by its continuous voxel index. */
+type PointSampler = (index: Point3) => Float64Array;
+
+/** What a pixel shows for which no layer of its slab has a sample. */
+type MissedRays = (column: number, row: number) => Float64Array | undefined;
+
+/** The values of a voxel without a value, for up to four components. */
+const NO_VALUE = new Float64Array(4).fill(NaN);
+
 /**
- * Returns a mask of the pixels of a slice grid whose sample on the plane lies
- * outside the volume, by the rule of sampleVolumeGrid, or undefined when no
- * pixel does. Only a pixel whose first value on the plane is NaN can lie
- * outside, since sampleVolumeGrid writes NaN there, so only those pixels are
- * tested.
+ * Returns the function that gives the values of a pixel for which no layer of
+ * the slab has a value, or undefined for a pixel whose ray misses the volume,
+ * which gets the outside value. A ray that clips a corner of the volume can
+ * pass it between two layers. It is sampled there, in the middle of its part
+ * in the volume, so the edge of the picture does not depend on the layers. A
+ * ray whose layers all read voxels without a value (NaN) has none either.
  */
-function getOutsidePixels(
+function createMissedRays(
   volume: IImageVolume,
-  grid: SliceGrid,
-  startIndex: Point3,
-  width: number,
-  height: number,
-  planeValues: Float64Array,
-  numberOfComponents: number
-): Uint8Array | undefined {
-  const { columnStep, rowStep } = grid;
-  let outside: Uint8Array | undefined;
+  plan: SlicePlan,
+  samplePoint: PointSampler
+): MissedRays {
+  const { dimensions } = volume;
+  const { grid, halfThickness, offsets } = plan;
+  const { startIndex, columnStep, rowStep, normalStep } = grid;
+  const footprint = getSlabFootprint(
+    grid,
+    dimensions,
+    halfThickness,
+    2 * SOURCE_SLICE_INDEX_TOLERANCE
+  );
+  // A layer this far inside the volume, in mm, had a sample there.
+  const margin =
+    SOURCE_SLICE_INDEX_TOLERANCE / Math.max(...normalStep.map(Math.abs));
+  let runOfRow = -1;
+  let first = 0;
+  let last = -1;
 
-  for (let row = 0; row < height; row++) {
-    for (let column = 0; column < width; column++) {
-      const pixelIndex = row * width + column;
-      const value = planeValues[pixelIndex * numberOfComponents];
-
-      if (
-        value === value ||
-        isIndexInsideVolume(
-          volume.dimensions,
-          startIndex[0] + column * columnStep[0] + row * rowStep[0],
-          startIndex[1] + column * columnStep[1] + row * rowStep[1],
-          startIndex[2] + column * columnStep[2] + row * rowStep[2]
-        )
-      ) {
-        continue;
-      }
-
-      outside ||= new Uint8Array(width * height);
-      outside[pixelIndex] = 1;
+  return (column, row) => {
+    if (row !== runOfRow) {
+      runOfRow = row;
+      [first, last] = getFootprintRun(footprint, Infinity, row);
     }
-  }
 
-  return outside;
+    // Most pixels without a value lie beside the volume.
+    if (column < first || column > last) {
+      return;
+    }
+
+    const index: Point3 = [
+      startIndex[0] + column * columnStep[0] + row * rowStep[0],
+      startIndex[1] + column * columnStep[1] + row * rowStep[1],
+      startIndex[2] + column * columnStep[2] + row * rowStep[2],
+    ];
+    const inVolume = getRayInVolume(
+      index,
+      normalStep,
+      dimensions,
+      halfThickness,
+      SOURCE_SLICE_INDEX_TOLERANCE
+    );
+
+    if (!inVolume) {
+      return;
+    }
+
+    const [near, far] = inVolume;
+
+    if (offsets.some((at) => at > near + margin && at < far - margin)) {
+      return NO_VALUE;
+    }
+
+    const middle = (near + far) / 2;
+
+    return samplePoint(
+      index.map((value, axis) =>
+        Math.min(
+          Math.max(value + middle * normalStep[axis], 0),
+          dimensions[axis] - 1
+        )
+      ) as Point3
+    );
+  };
 }
 
 /**
@@ -696,17 +764,17 @@ function addToSums(
 
 /**
  * Samples the slab around the slice plane and combines the samples of each
- * pixel with the slab type. A pixel whose sample on the plane lies outside the
- * volume gets the outside value. Any other sample outside the volume is left
- * out, as the vtk.js mapper does.
+ * pixel with the slab type. A sample outside the volume is left out, the one
+ * on the plane too, and only a pixel whose ray misses the volume within the
+ * slab gets the outside value, as in the shader (`createMissedRays`).
  *
  * A NaN voxel inside the volume is a sample without a value: it is left out
  * of the maximum, the minimum and the average, and a pixel whose samples are
  * all NaN is NaN, as in the plain slice. The vtk.js mapper combines the
  * samples with GLSL min, max and sum, whose result for a NaN operand the
  * GLSL specification leaves undefined, so there is no GPU picture to match.
- * sampleVolumeGrid marks a sample outside the volume with NaN too, so a NaN
- * on the plane is told apart by the position of the pixel.
+ * sampleVolumeGrid marks a sample outside the volume with NaN too, so a pixel
+ * with NaN alone is told apart by its ray.
  *
  * Each layer is sampled into one array of doubles and combined with a loop of
  * its own for the maximum, the minimum and the sum. The maximum and the
@@ -717,15 +785,13 @@ function addToSums(
 function sampleSlab(
   volume: IImageVolume,
   geometry: VolumeSliceGeometry,
-  grid: SliceGrid,
-  offsets: number[],
-  slabType: SlabTypes,
+  plan: SlicePlan,
   interpolationType: InterpolationType,
   pixelData: PixelDataTypedArray,
   outsideValue: number,
-  round: boolean,
   numberOfComponents: number
 ): void {
+  const { grid, offsets, slabType, round } = plan;
   const { width, height } = geometry;
   const valueCount = width * height * numberOfComponents;
   const combined = new Float64Array(valueCount);
@@ -733,34 +799,23 @@ function sampleSlab(
   const isSum = slabType === SlabTypes.MEAN || slabType === SlabTypes.SUM;
   const isMax = slabType === SlabTypes.MAX;
   const straightAxis = getStraightSlabAxis(grid, width, height);
-  const sampleLayer = (offset: number, target: Float64Array): Point3 => {
-    const startIndex = getSlabLayerStart(grid, offset, straightAxis);
-
+  const sampleLayer = (offset: number, target: Float64Array): void => {
     sampleVolumeGrid({
       volume,
       pixelData: target,
       width,
       height,
-      startIndex,
+      startIndex: getSlabLayerStart(grid, offset, straightAxis),
       columnStep: grid.columnStep,
       rowStep: grid.rowStep,
       interpolationType,
       outsideValue: NaN,
       numberOfComponents,
     });
-
-    return startIndex;
   };
-  const planeValues = isSum ? layer : combined;
-  const outside = getOutsidePixels(
-    volume,
-    grid,
-    sampleLayer(offsets[0], planeValues),
-    width,
-    height,
-    planeValues,
-    numberOfComponents
-  );
+
+  sampleLayer(offsets[0], isSum ? layer : combined);
+
   let missing = isSum ? addToSums(combined, layer, undefined) : undefined;
 
   for (let offsetIndex = 1; offsetIndex < offsets.length; offsetIndex++) {
@@ -777,39 +832,65 @@ function sampleSlab(
 
   const layerCount = offsets.length;
   const divide = slabType === SlabTypes.MEAN;
+  const pointValues = new Float64Array(numberOfComponents);
+  const missedRays = createMissedRays(volume, plan, (index) => {
+    sampleVolumeGrid({
+      volume,
+      pixelData: pointValues,
+      width: 1,
+      height: 1,
+      startIndex: index,
+      columnStep: [0, 0, 0],
+      rowStep: [0, 0, 0],
+      interpolationType,
+      outsideValue: NaN,
+      numberOfComponents,
+    });
 
-  for (let index = 0; index < valueCount; index++) {
-    const pixelIndex =
-      numberOfComponents === 1 ? index : Math.floor(index / numberOfComponents);
+    return pointValues;
+  });
 
-    if (outside?.[pixelIndex] === 1) {
-      pixelData[index] = outsideValue;
-      continue;
+  for (let index = 0; index < valueCount; index += numberOfComponents) {
+    let hasValue = false;
+
+    for (let at = index; at < index + numberOfComponents; at++) {
+      let value = combined[at];
+
+      if (isSum) {
+        const count = missing ? layerCount - missing[at] : layerCount;
+
+        value = count === 0 ? NaN : divide ? value / count : value;
+      }
+
+      hasValue ||= value === value;
+      pixelData[at] = round ? Math.round(value) : value;
     }
 
-    let value = combined[index];
+    if (!hasValue) {
+      const pixel = index / numberOfComponents;
+      const column = pixel % width;
+      const values = missedRays(column, (pixel - column) / width);
 
-    if (isSum) {
-      const count = missing ? layerCount - missing[index] : layerCount;
+      for (let component = 0; component < numberOfComponents; component++) {
+        const value = values ? values[component] : outsideValue;
 
-      value = count === 0 ? NaN : divide ? value / count : value;
+        pixelData[index + component] =
+          round && values ? Math.round(value) : value;
+      }
     }
-
-    pixelData[index] = round ? Math.round(value) : value;
   }
 }
 
 /**
- * The scratch arrays of the slab loops: one row of combined values, missing
- * samples and pixels outside the volume, the tables of the layers of a
+ * The scratch arrays of the slab loops: one row of combined values, of missing
+ * samples and of the samples of a layer, the tables of the layers of a
  * straight slab (where each layer reads, and its two weights), and the voxel
- * indices of the layers of an oblique slab. They grow to the largest slab sampled and are kept, so a slab
- * of a size seen before makes no array. `slabFrames` holds the frames that one
+ * indices of the layers of an oblique slab. They grow to the largest slab
+ * sampled and are kept, so a slab of a size seen before makes no array. `slabFrames` holds the frames that one
  * slab reads while it runs, and is emptied after, so it keeps no volume.
  */
 let slabRowValues = new Float64Array(0);
 let slabRowMissing = new Uint32Array(0);
-let slabRowOutside = new Uint8Array(0);
 let slabRowSamples = new Float64Array(0);
 let slabLayerReads = new Int32Array(0);
 let slabLayerWeights = new Float64Array(0);
@@ -818,26 +899,22 @@ const slabFrames: PixelDataTypedArray[] = [];
 
 /**
  * The scratch rows of a slab, at least `length` long: the combined values,
- * the missing samples and, for an oblique slab, the pixels whose plane lies
- * outside the volume and the samples of one layer.
+ * the missing samples and, for an oblique slab, the samples of one layer.
  */
 function getSlabRows(length: number): {
   values: Float64Array;
   missing: Uint32Array;
-  outside: Uint8Array;
   samples: Float64Array;
 } {
   if (slabRowValues.length < length) {
     slabRowValues = new Float64Array(length);
     slabRowMissing = new Uint32Array(length);
-    slabRowOutside = new Uint8Array(length);
     slabRowSamples = new Float64Array(length);
   }
 
   return {
     values: slabRowValues,
     missing: slabRowMissing,
-    outside: slabRowOutside,
     samples: slabRowSamples,
   };
 }
@@ -1410,14 +1487,14 @@ function getStraightSlabAxes(
  * each layer starts where that loop starts it (`getSlabLayerStart`), is read
  * as `sampleVolumeGrid` reads a straight cut, and is combined in the same
  * order with the same NaN rules; a layer outside the volume along the normal
- * gives nothing, and a
- * pixel whose plane lies outside the volume gets the outside value. Returns
- * false, with the pixels not all written, for any other slice: a grid that is
- * not such a cut, a layer whose start leaves the voxels of the plane, a
- * volume of several components, or a frame held in no array. The places and
- * steps that the loops index the frames with are held as integers (`| 0`, of
- * whole numbers): the grid holds them as floating point numbers, and a loop
- * that indexes a typed array with one runs at half the speed.
+ * gives nothing, the plane too, and a slab without a layer in the volume gives
+ * the outside value. Returns false, with the pixels not all written, for any
+ * other slice: a grid that is not such a cut, a layer whose start leaves the
+ * voxels of the plane, a volume of several components, or a frame held in no
+ * array. The places and steps that the loops index the frames with are held as
+ * integers (`| 0`, of whole numbers): the grid holds them as floating point
+ * numbers, and a loop that indexes a typed array with one runs at half the
+ * speed.
  */
 function gatherStraightSlab(
   volume: IImageVolume,
@@ -1444,7 +1521,6 @@ function gatherStraightSlab(
   const useNearest = interpolationType === InterpolationType.NEAREST;
   const { reads, weights } = getSlabLayerTables(offsets.length);
   let usedLayers = 0;
-  let planeInside = false;
   let lowestPlane = Infinity;
   let highestPlane = -Infinity;
 
@@ -1475,7 +1551,6 @@ function gatherStraightSlab(
     const upper = lower < fixedLast ? lower + 1 : fixedLast;
     const weight = useNearest ? 0 : clamped - lower;
 
-    planeInside ||= layer === 0;
     reads[2 * usedLayers] = fixedAxis === 2 ? lower : lower * fixedStride;
     reads[2 * usedLayers + 1] = fixedAxis === 2 ? upper : upper * fixedStride;
     weights[2 * usedLayers] = weight;
@@ -1499,7 +1574,7 @@ function gatherStraightSlab(
   );
 
   if (
-    !planeInside ||
+    !usedLayers ||
     columnSpan.first > columnSpan.last ||
     rowSpan.first > rowSpan.last
   ) {
@@ -1896,52 +1971,53 @@ function combineSlabSamples(
 }
 
 /**
- * Prepares the row of values of a slab after its first layer
- * (`sampleObliqueRow` with `first`): marks in `outside` each pixel whose
- * sample on the plane is NaN and whose index on the plane lies outside the
- * volume (`isIndexInsideVolume`, at the index that `getOutsidePixels`
- * computes), and, for a sum, turns the samples into sums that start at 0 with
- * a NaN counted as missing.
+ * Turns the samples of the first layer of a row into sums that start at 0,
+ * with a NaN counted as missing.
  */
-function startSlabRow(
-  dimensions: Point3,
-  plane: Point3,
-  columnStep: Point3,
-  rowStep: Point3,
-  row: number,
-  width: number,
-  isSum: boolean,
+function startSlabSums(
   values: Float64Array,
   missing: Uint32Array,
-  outside: Uint8Array
+  count: number
 ): void {
-  for (let column = 0; column < width; column++) {
-    const value = values[column];
+  for (let index = 0; index < count; index++) {
+    const value = values[index];
 
-    outside[column] =
-      value !== value &&
-      !isIndexInsideVolume(
-        dimensions,
-        plane[0] + column * columnStep[0] + row * rowStep[0],
-        plane[1] + column * columnStep[1] + row * rowStep[1],
-        plane[2] + column * columnStep[2] + row * rowStep[2]
-      )
-        ? 1
-        : 0;
-
-    if (isSum) {
-      values[column] = value === value ? 0 + value : 0;
-      missing[column] = value === value ? 0 : 1;
-    }
+    values[index] = value === value ? 0 + value : 0;
+    missing[index] = value === value ? 0 : 1;
   }
 }
 
 /**
+ * Whether a row of points in voxel index space misses the volume: both ends of
+ * it lie beyond the same face. The margin is far above the tolerance and the
+ * rounding of the sampler.
+ */
+function isRowBesideVolume(
+  slab: ObliqueSlabRows,
+  i: number,
+  j: number,
+  k: number,
+  width: number
+): boolean {
+  const last = width - 1;
+  const { columns, rows, slices, stepI, stepJ, stepK } = slab;
+
+  return (
+    (i < -0.51 && i + last * stepI < -0.51) ||
+    (j < -0.51 && j + last * stepJ < -0.51) ||
+    (k < -0.51 && k + last * stepK < -0.51) ||
+    (i > columns - 0.49 && i + last * stepI > columns - 0.49) ||
+    (j > rows - 0.49 && j + last * stepJ > rows - 0.49) ||
+    (k > slices - 0.49 && k + last * stepK > slices - 0.49)
+  );
+}
+
+/**
  * Writes `count` combined values of a slab into the pixels, from
- * `pixelIndex` on, `stride` apart: the outside value for a pixel marked in
- * `outside` (when given), else the value, the mean or the sum of the
- * samples that are not missing for a sum (`layerCount` samples per pixel,
- * NaN when every one is missing), rounded when `round` is set.
+ * `pixelIndex` on, `stride` apart: the outside value for a column beside the
+ * volume, marked in `outside` (when given), else the value, the mean or the
+ * sum of the samples that are not missing for a sum (`layerCount` samples per
+ * pixel, NaN when every one is missing), rounded when `round` is set.
  */
 function writeSlabRow(
   pixelData: PixelDataTypedArray,
@@ -1979,15 +2055,39 @@ function writeSlabRow(
   }
 }
 
+/** Writes the pixels of a row for which no layer has a value (NaN). */
+function writeMissedRays(
+  pixelData: PixelDataTypedArray,
+  row: number,
+  width: number,
+  values: Float64Array,
+  missedRays: MissedRays,
+  outsideValue: number,
+  round: boolean
+): void {
+  for (let column = 0; column < width; column++) {
+    if (values[column] !== values[column]) {
+      const missed = missedRays(column, row);
+
+      pixelData[row * width + column] = missed
+        ? round
+          ? Math.round(missed[0])
+          : missed[0]
+        : outsideValue;
+    }
+  }
+}
+
 /**
- * Combine all layers of one row before moving to the next. A row parallel
- * to the source frames needs only one frame pair per layer. If the column
- * coordinates also repeat, reuse their interpolation weights across the
- * whole cut, optionally projecting integer layers in SIMD.
+ * Combine all layers of one row before moving to the next. A layer beside the
+ * volume for the whole row is left out. A row parallel to the source frames
+ * needs only one frame pair per layer. If the column coordinates also repeat,
+ * reuse their interpolation weights across the whole cut, optionally
+ * projecting integer layers in SIMD.
  *
  * Every layer starts where sampleSlab starts it. Advance by repeated
- * additions, just like sampleVolumeGrid. A point outside the centre plane
- * retains the outside value even if another layer contains a sample.
+ * additions, just like sampleVolumeGrid. A pixel keeps the outside value only
+ * when its ray misses the volume (`createMissedRays`).
  * Defer multi-component data, voxel readers and whole-pixel gathers to
  * their own samplers.
  */
@@ -2093,15 +2193,21 @@ function sampleObliqueSlab(
         )
       : undefined;
   let sampleRow: ReturnType<typeof createRowSampler> | undefined;
-  const plane: Point3 = [rowStarts[0], rowStarts[1], rowStarts[2]];
-  const { values, missing, outside, samples } = getSlabRows(width);
+  const planeStart = rowStarts[0];
+  const { values, missing, samples } = getSlabRows(width);
+  const pointValue = new Float64Array(1);
+  const missedRays = createMissedRays(volume, plan, ([i, j, k]) => {
+    sampleObliqueRow(slab, i, j, k, 1, pointValue);
+
+    return pointValue;
+  });
 
   const projector =
     alignedRows && !slab.useNearest
       ? createRowProjector(
           volume.dimensions,
           width,
-          plane[0],
+          planeStart,
           slab.stepI,
           frames,
           firstFrame,
@@ -2127,11 +2233,25 @@ function sampleObliqueSlab(
       );
       continue;
     }
+    if (count === 0) {
+      // No layer reaches the volume in this row.
+      values.fill(NaN, 0, width);
+      writeMissedRays(
+        pixelData,
+        row,
+        width,
+        values,
+        missedRays,
+        outsideValue,
+        round
+      );
+      continue;
+    }
     if (alignedRows && !sampleRow) {
       sampleRow = createRowSampler(
         volume.dimensions,
         width,
-        plane[0],
+        planeStart,
         slab.stepI,
         slab.useNearest,
         NaN,
@@ -2139,6 +2259,7 @@ function sampleObliqueSlab(
       );
     }
     let dense = false;
+    let usedLayers = 0;
     for (let layer = 0; layer < layerCount; layer++) {
       const at = 3 * layer;
       const i = rowStarts[at];
@@ -2148,40 +2269,36 @@ function sampleObliqueSlab(
       rowStarts[at + 1] += rowStep[1];
       rowStarts[at + 2] += rowStep[2];
 
+      if (isRowBesideVolume(slab, i, j, k, width)) {
+        continue;
+      }
+
+      const isFirst = usedLayers === 0;
+      usedLayers++;
+
       // A clipped row can contain missing samples. Only accumulate directly
       // into the maximum when the row sampler can preserve the NaN rules.
       const maximize =
-        layer > 0 &&
+        !isFirst &&
         combine === COMBINE_MAXIMUM &&
         integerRows &&
         (dense || sampleFrame !== undefined);
-      const target = layer === 0 || maximize ? values : samples;
+      const target = isFirst || maximize ? values : samples;
       const sampled = sampleRow
         ? sampleRow(j, k, target, maximize)
         : sampleFrame?.(i, j, k, target, maximize);
       if (!sampled) {
-        sampleObliqueRow(slab, i, j, k, width, layer === 0 ? values : samples);
+        sampleObliqueRow(slab, i, j, k, width, isFirst ? values : samples);
       } else if (maximize) {
         continue;
       }
 
-      if (layer === 0) {
+      if (isFirst) {
         dense = integerRows && sampled === RowSample.Complete;
-        if (!dense) {
-          startSlabRow(
-            volume.dimensions,
-            plane,
-            columnStep,
-            rowStep,
-            row,
-            width,
-            isSum,
-            values,
-            missing,
-            outside
-          );
-        } else if (isSum) {
+        if (isSum && dense) {
           missing.fill(0, 0, width);
+        } else if (isSum) {
+          startSlabSums(values, missing, width);
         }
       } else if (dense && sampled === RowSample.Complete) {
         if (combine === COMBINE_MINIMUM) {
@@ -2195,20 +2312,41 @@ function sampleObliqueSlab(
       }
     }
 
-    writeSlabRow(
-      pixelData,
-      row * width,
-      1,
-      width,
-      values,
-      missing,
-      dense ? undefined : outside,
-      outsideValue,
-      isSum,
-      divide,
-      layerCount,
-      round
-    );
+    if (!usedLayers) {
+      values.fill(NaN, 0, width);
+    } else {
+      writeSlabRow(
+        pixelData,
+        row * width,
+        1,
+        width,
+        values,
+        missing,
+        undefined,
+        outsideValue,
+        isSum,
+        divide,
+        usedLayers,
+        round
+      );
+    }
+
+    if (!dense) {
+      if (isSum && usedLayers) {
+        for (let column = 0; column < width; column++) {
+          if (missing[column] === usedLayers) values[column] = NaN;
+        }
+      }
+      writeMissedRays(
+        pixelData,
+        row,
+        width,
+        values,
+        missedRays,
+        outsideValue,
+        round
+      );
+    }
   }
 
   frames.length = 0;
@@ -2243,11 +2381,10 @@ function sampleObliqueSlab(
  *   closer together (getStraightCutSlabOffsets).
  * - For any other cut they are those of a pixel whose samples all lie in the
  *   volume (getSlabSampleOffsets), and a sample outside the volume is left
- *   out. The mapper does not count such a sample and moves the later samples
- *   of that pixel nearer to the plane, so the two differ for a pixel whose
- *   slab leaves the volume. The layers that miss the volume for every pixel
- *   are not sampled (getObliqueSlabOffsets), so the work stays bounded for any
- *   thickness and the values do not change.
+ *   out. The layers that miss the volume for every pixel are not sampled, so
+ *   the work stays bounded for any thickness and the values do not change.
+ * A pixel gets the outside value only when its ray misses the volume within
+ * the slab. The plane itself can lie beside the volume there.
  * A slab with a sample spacing (`VolumeSliceSlab.sampleSpacing`) takes even
  * samples as far as the mapper's reach instead (getEvenSlabOffsets), for a
  * slab that no GPU picture has to match.
@@ -2305,8 +2442,8 @@ function sampleVolumeSliceWith(
     outsideValue = 0,
   } = options;
   const { width, height } = geometry;
-  const { grid, slabType, offsets, ArrayType, round } =
-    planVolumeSlice(options);
+  const plan = planVolumeSlice(options);
+  const { grid, offsets, ArrayType, round } = plan;
   const numberOfComponents = getNumberOfComponents(volume);
   const length = width * height * numberOfComponents;
   const pixelData =
@@ -2332,8 +2469,6 @@ function sampleVolumeSliceWith(
 
     return { pixelData, min, max };
   }
-
-  const plan = { grid, slabType, offsets, ArrayType, round };
 
   if (
     !(
@@ -2362,13 +2497,10 @@ function sampleVolumeSliceWith(
     sampleSlab(
       volume,
       geometry,
-      grid,
-      offsets,
-      slabType,
+      plan,
       interpolationType,
       pixelData,
       outsideValue,
-      round,
       numberOfComponents
     );
   }
@@ -2607,6 +2739,7 @@ export {
   getVolumeSliceArrayType,
   getVolumeSliceSampleCount,
   getVolumeSlicePart,
+  getVolumeSliceFootprint,
 };
 export type {
   SampleVolumeSliceOptions,

@@ -1,5 +1,5 @@
 import { vec3 } from 'gl-matrix';
-import type { Point3 } from '../types';
+import type { Point2, Point3 } from '../types';
 
 /**
  * The footprint of a slab: the part of the view plane whose rays, along the
@@ -7,6 +7,18 @@ import type { Point3 } from '../types';
  * volume. It is larger than the cut of the plane itself, because a ray beside
  * that cut can still enter the volume in front of the plane or behind it.
  */
+
+/** The coefficients of the edges of a footprint (`getSlabFootprint`). */
+export const FOOTPRINT_EDGES = 12;
+
+/** A slice in the voxel index space of its volume. */
+type IndexGrid = {
+  startIndex: Point3;
+  columnStep: Point3;
+  rowStep: Point3;
+  /** The change of the index for one millimetre along the normal. */
+  normalStep: Point3;
+};
 
 /** The pairs of corners of a box, by corner number, that an edge joins. */
 const BOX_EDGES = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((corner) =>
@@ -158,4 +170,137 @@ function getPlaneAxes(normal: Point3): [vec3, vec3] {
     right,
     vec3.cross([0, 0, 0] as unknown as vec3, normal as unknown as vec3, right),
   ];
+}
+
+/**
+ * The edges of the footprint of a slab on the grid of a slice, as
+ * `FOOTPRINT_EDGES` triples (a, b, c): the ray of the pixel (column, row)
+ * crosses the volume within the slab exactly when
+ * `a * column + b * row + c >= 0` for every triple.
+ *
+ * The ray lies between the two faces of an axis for a range of distances from
+ * the plane, and within the slab for another. The ranges have a distance in
+ * common when each of them starts before each other one ends, which gives one
+ * triple for each pair of a start and an end. With no thickness the triples
+ * are those of the faces, the cut of the plane.
+ *
+ * @param tolerance - A distance in voxels to widen the volume by
+ */
+export function getSlabFootprint(
+  grid: IndexGrid,
+  dimensions: ArrayLike<number>,
+  halfThickness: number,
+  tolerance = 0
+): Float64Array {
+  const edges = new Float64Array(3 * FOOTPRINT_EDGES);
+  let count = 0;
+  // A coordinate, times the direction of the ray along its axis, so that the
+  // distance grows with it: its value at pixel (0, 0), its steps, its rate per
+  // millimetre and the two faces.
+  const axes = [0, 1, 2].map((axis) => {
+    const sign = grid.normalStep[axis] < 0 ? -1 : 1;
+    const low = -0.5 - tolerance;
+    const high = dimensions[axis] - 0.5 + tolerance;
+
+    return {
+      start: sign * grid.startIndex[axis],
+      column: sign * grid.columnStep[axis],
+      row: sign * grid.rowStep[axis],
+      rate: Math.abs(grid.normalStep[axis]),
+      near: sign > 0 ? low : -high,
+      far: sign > 0 ? high : -low,
+    };
+  });
+  const add = (a: number, b: number, c: number) => {
+    const size = Math.hypot(a, b);
+    // An edge that no pixel can cross holds for all of them, or for none.
+    const scale = size > 1e-12 ? 1 / size : 1;
+
+    edges.set([a * scale, b * scale, c * scale], 3 * count++);
+  };
+
+  for (const one of axes) {
+    // The ray enters this axis before it leaves the slab, and leaves the axis
+    // after it enters the slab.
+    add(one.column, one.row, one.start - one.near + one.rate * halfThickness);
+    add(-one.column, -one.row, one.far - one.start + one.rate * halfThickness);
+
+    for (const other of axes) {
+      if (other !== one) {
+        // The ray enters `one` before it leaves `other`.
+        add(
+          other.rate * one.column - one.rate * other.column,
+          other.rate * one.row - one.rate * other.row,
+          other.rate * (one.start - one.near) +
+            one.rate * (other.far - other.start)
+        );
+      }
+    }
+  }
+
+  return edges;
+}
+
+/** The columns of a row of a grid that lie in a footprint. */
+export function getFootprintRun(
+  footprint: Float64Array,
+  width: number,
+  row: number,
+  sample: Point2 = [0.5, 0.5]
+): Point2 {
+  const column = sample[0] - 0.5;
+  const rowPosition = row + sample[1] - 0.5;
+  let first = 0;
+  let last = width - 1;
+
+  for (let edge = 0; edge < footprint.length; edge += 3) {
+    const step = footprint[edge];
+    const distance =
+      step * column + footprint[edge + 1] * rowPosition + footprint[edge + 2];
+
+    if (step > 0) {
+      first = Math.max(first, Math.ceil(-distance / step - 1e-6));
+    } else if (step < 0) {
+      last = Math.min(last, Math.floor(-distance / step + 1e-6));
+    } else if (distance < 0) {
+      first = width;
+    }
+  }
+
+  return [first, last];
+}
+
+/**
+ * The part of a ray that lies in the volume and in the slab, as the distances
+ * from the view plane in mm, or undefined for a ray that misses the volume.
+ *
+ * @param index - The voxel index of the ray on the view plane
+ * @param tolerance - A distance in voxels to widen the volume by
+ */
+export function getRayInVolume(
+  index: Point3,
+  normalStep: Point3,
+  dimensions: ArrayLike<number>,
+  halfThickness: number,
+  tolerance = 0
+): Point2 | undefined {
+  let near = -halfThickness;
+  let far = halfThickness;
+
+  for (let axis = 0; axis < 3; axis++) {
+    const rate = normalStep[axis];
+    const low = -0.5 - tolerance - index[axis];
+    const high = dimensions[axis] - 0.5 + tolerance - index[axis];
+
+    if (rate === 0) {
+      if (low > 0 || high < 0) {
+        return;
+      }
+    } else {
+      near = Math.max(near, Math.min(low / rate, high / rate));
+      far = Math.min(far, Math.max(low / rate, high / rate));
+    }
+  }
+
+  return near <= far ? [near, far] : undefined;
 }

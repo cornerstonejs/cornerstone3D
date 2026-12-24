@@ -274,8 +274,15 @@ export function createRowProjector(
     outside,
     first: exact ? start : 0,
     stride: exact ? step : 1,
+    /** Returns the number of layers of the row that lie in the volume. A slab
+     * advances the starts to the next row in any case, a single row does not
+     * when it lies beside the volume. */
     project(starts: Float64Array, layerCount: number, rowStep: Point3) {
-      if (!inside(starts[1], rows) || !inside(starts[2], slices)) return 0;
+      if (
+        combine === SINGLE_ROW &&
+        (!inside(starts[1], rows) || !inside(starts[2], slices))
+      )
+        return 0;
       if (combine !== SINGLE_ROW)
         values.fill(
           combine === COMBINE_MAXIMUM

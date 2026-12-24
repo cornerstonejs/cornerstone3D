@@ -11,7 +11,8 @@ import type {
 } from '../../../types';
 import {
   getExactSliceAxis,
-  getVolumeSliceGeometry,
+  getVolumeSlabGeometry,
+  isRayAlongAxis,
   screenSliceGeometry,
 } from '../../../utilities/volumeSliceGeometry';
 import type { VolumeSliceGeometry } from '../../../utilities/volumeSliceGeometry';
@@ -25,6 +26,7 @@ import {
   getVolumeSliceFrameRows,
   getVolumeSliceFrameSpan,
   getVolumeSlicePart,
+  getVolumeSliceFootprint,
   sampleVolumeSlice,
 } from '../../../utilities/sampleVolumeSlice';
 import { getFrameArray } from '../../../utilities/sampleVolumeGrid';
@@ -40,6 +42,7 @@ import { canvasToWorldPlanarViewState } from './planarAdapterCoordinateTransform
 import {
   MAX_CPU_SLICE_SAMPLES,
   getCpuSlabBounds,
+  hasSlab,
 } from './PlanarRenderPathDecisionService';
 
 const POSITION_TOLERANCE = 1e-6;
@@ -232,6 +235,13 @@ export type PlanarCpuSlice = {
    * volume path does, and needs no clip planes.
    */
   insideVolume: boolean;
+  /**
+   * The edges of the part of a slab that shows the volume
+   * (`getVolumeSliceFootprint`), for the draw step to clip it to. It takes the
+   * place of the faces of the volume, which cut the plane of the slab and not
+   * its depth. Undefined for a plain slice and for a slab inside the volume.
+   */
+  footprint?: Float64Array;
   /** The inputs that this slice was sampled for. */
   sampledFor: SampledInputs & { sliceIndex: number };
   /**
@@ -512,7 +522,7 @@ type CachedSlice = {
 
 /**
  * The sample step of the sampled slice render path. It cuts the slice of the
- * view plane out of a volume with getVolumeSliceGeometry and sampleVolumeSlice.
+ * view plane out of a volume with getVolumeSlabGeometry and sampleVolumeSlice.
  *
  * It keeps a small cache: the slice on screen and up to
  * CPU_SLICE_PREFETCH_NEIGHBOURS neighbours on each side along the view
@@ -601,7 +611,7 @@ export class PlanarSliceSampler {
 
   /**
    * Returns the slice of the view plane of a camera, sampled with the given
-   * inputs, or undefined when the plane does not cut the volume or, for a
+   * inputs, or undefined when the plane or its slab misses the volume or, for a
    * sampler that samples only arrived frames (`onlyArrivedFrames`), when no
    * frame that the plane reads has arrived and no slice of it is kept. The pixels
    * have about the size of a voxel. When the kept slice of the screen grid
@@ -846,7 +856,7 @@ export class PlanarSliceSampler {
       this.slabTooLarge = false;
 
       if (sampleCount > MAX_SLAB_SAMPLES_AT_ONCE) {
-        const part = getVolumeSlicePart(volume, geometry);
+        const part = getVolumeSlicePart(volume, geometry, inputs.slab);
 
         if (
           sampleCount > this.maxSlabSamples &&
@@ -1766,6 +1776,19 @@ export class PlanarSliceSampler {
     max: number,
     insideVolume: boolean
   ): PlanarCpuSlice {
+    // The rays of a slab leave the faces of the plane, unless they follow an
+    // axis of the volume.
+    const isTiltedSlab =
+      hasSlab(volume, inputs.slab?.thickness) &&
+      !(
+        insideVolume &&
+        isRayAlongAxis(
+          volume,
+          geometry.zDirection,
+          getExactSliceAxis(volume, geometry.zDirection)
+        )
+      );
+
     return {
       pixelData,
       numberOfComponents: getNumberOfComponents(volume),
@@ -1778,7 +1801,10 @@ export class PlanarSliceSampler {
       spacing: geometry.spacing,
       min,
       max,
-      insideVolume,
+      insideVolume: insideVolume && !isTiltedSlab,
+      footprint: isTiltedSlab
+        ? getVolumeSliceFootprint(volume, geometry, inputs.slab)
+        : undefined,
       sampledFor: { ...inputs, sliceIndex: geometry.sliceIndex },
     };
   }
@@ -1986,8 +2012,8 @@ function gatherFrameRows(
 
 /**
  * The geometry of the slice of a camera plane, with pixels of about the voxel
- * size. NEAREST puts an axis-aligned slice on the centre of its slice of
- * voxels.
+ * size. That of a slab covers every ray that crosses the volume. NEAREST puts
+ * an axis-aligned slice on the centre of its slice of voxels.
  */
 function getSliceGeometry(
   volume: IImageVolume,
@@ -1995,13 +2021,18 @@ function getSliceGeometry(
   inputs: PlanarCpuSliceInputs,
   maxSize: number
 ): VolumeSliceGeometry | undefined {
-  return getVolumeSliceGeometry(volume, camera, {
-    snapToSlice:
-      (!inputs.slab &&
-        inputs.interpolationType === InterpolationType.NEAREST) ||
-      inputs.snapToSlice === true,
-    maxSize,
-  });
+  return getVolumeSlabGeometry(
+    volume,
+    camera,
+    {
+      snapToSlice:
+        (!inputs.slab &&
+          inputs.interpolationType === InterpolationType.NEAREST) ||
+        inputs.snapToSlice === true,
+      maxSize,
+    },
+    hasSlab(volume, inputs.slab?.thickness) ? inputs.slab.thickness : 0
+  );
 }
 
 /**

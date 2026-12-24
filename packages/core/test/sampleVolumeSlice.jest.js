@@ -332,6 +332,69 @@ function referenceGrid(volume, geometry) {
 }
 
 /**
+ * The value of a pixel for which no layer of the slab has one: NaN when the
+ * layers in the volume read NaN, the outside value when the ray misses the
+ * volume, else the sample in the middle of the part of the ray in the volume,
+ * which lies between two layers there.
+ */
+function rayWithoutLayer(volume, grid, column, row, options, offsets) {
+  const { interpolationType, outsideValue, slab } = options;
+  const at = (offset) =>
+    [0, 1, 2].map(
+      (axis) =>
+        grid.startIndex[axis] +
+        column * grid.columnStep[axis] +
+        row * grid.rowStep[axis] +
+        offset * grid.normalStep[axis]
+    );
+  const isIn = (offset) =>
+    isIndexInsideVolume(volume.dimensions, ...at(offset));
+
+  if (offsets.some(isIn)) {
+    return NaN;
+  }
+
+  // The distances at which the ray crosses a face, with the ends of the slab.
+  const half = slab.thickness / 2;
+  const plane = at(0);
+  const crossings = [0, 1, 2]
+    .flatMap((axis) =>
+      [-0.5 - 1e-4, volume.dimensions[axis] - 0.5 + 1e-4].map(
+        (face) => (face - plane[axis]) / grid.normalStep[axis]
+      )
+    )
+    .filter((offset) => Math.abs(offset) <= half)
+    .concat(-half, half)
+    .filter((offset) =>
+      at(offset).every(
+        (value, axis) =>
+          value > -0.5 - 1.001e-4 &&
+          value < volume.dimensions[axis] - 0.5 + 1.001e-4
+      )
+    );
+
+  if (!crossings.length) {
+    return outsideValue;
+  }
+
+  const value = [NaN];
+
+  sampleVolumeGrid({
+    volume,
+    pixelData: value,
+    width: 1,
+    height: 1,
+    startIndex: at((Math.min(...crossings) + Math.max(...crossings)) / 2),
+    columnStep: [0, 0, 0],
+    rowStep: [0, 0, 0],
+    interpolationType,
+    outsideValue: NaN,
+  });
+
+  return value[0];
+}
+
+/**
  * A copy of the slab sampling of sampleVolumeSlice before it was made
  * faster: the slice grid of the geometry, one sampleVolumeGrid call per slab
  * layer into an array of doubles, and one combine loop with a count per
@@ -340,9 +403,10 @@ function referenceGrid(volume, geometry) {
  * straight cut whose slab stays inside the volume.
  */
 function sampleSlabReference(volume, geometry, options) {
-  const { interpolationType, outsideValue, slab } = options;
+  const { interpolationType, slab } = options;
+  const grid = referenceGrid(volume, geometry);
   const { startIndex, columnStep, rowStep, normalStep, snapToWholeIndex } =
-    referenceGrid(volume, geometry);
+    grid;
   const { width, height } = geometry;
   const pixelCount = width * height;
   const ArrayType = volume.voxelManager.getConstructor();
@@ -355,9 +419,8 @@ function sampleSlabReference(volume, geometry, options) {
   const planeValues = new Float64Array(pixelCount);
   const isMean = slabType === SlabTypes.MEAN || slabType === SlabTypes.SUM;
   const isMax = slabType === SlabTypes.MAX;
-  const insideVolume = new Uint8Array(pixelCount);
 
-  offsets.forEach((offset, offsetIndex) => {
+  offsets.forEach((offset) => {
     const layerStart = snapToWholeIndex(
       [0, 1, 2].map((axis) => startIndex[axis] + offset * normalStep[axis])
     );
@@ -377,21 +440,7 @@ function sampleSlabReference(volume, geometry, options) {
     for (let index = 0; index < pixelCount; index++) {
       const value = planeValues[index];
 
-      if (offsetIndex === 0) {
-        const column = index % width;
-        const row = (index - column) / width;
-        const [i, j, k] = [0, 1, 2].map(
-          (axis) =>
-            layerStart[axis] + column * columnStep[axis] + row * rowStep[axis]
-        );
-
-        insideVolume[index] =
-          value === value || isIndexInsideVolume(volume.dimensions, i, j, k)
-            ? 1
-            : 0;
-      }
-
-      if (value !== value || insideVolume[index] === 0) {
+      if (value !== value) {
         continue;
       }
 
@@ -413,18 +462,21 @@ function sampleSlabReference(volume, geometry, options) {
 
   for (let index = 0; index < pixelCount; index++) {
     const count = counts[index];
-    let value = insideVolume[index] === 1 ? NaN : outsideValue;
+    const column = index % width;
+    const value = !count
+      ? rayWithoutLayer(
+          volume,
+          grid,
+          column,
+          (index - column) / width,
+          options,
+          offsets
+        )
+      : slabType === SlabTypes.MEAN
+        ? combined[index] / count
+        : combined[index];
 
-    if (count > 0) {
-      value =
-        slabType === SlabTypes.MEAN ? combined[index] / count : combined[index];
-
-      if (round) {
-        value = Math.round(value);
-      }
-    }
-
-    pixelData[index] = value;
+    pixelData[index] = round ? Math.round(value) : value;
   }
 
   let min = Infinity;
@@ -443,11 +495,12 @@ function sampleSlabReference(volume, geometry, options) {
   return { pixelData: Array.from(pixelData), min, max };
 }
 
-/** Verify per-pixel clipping separately from the optimized row and layer passes. */
+/** Verify the rule per ray separately from the optimized row and layer passes. */
 function sampleSlabShaderReference(volume, geometry, options) {
-  const { interpolationType, outsideValue, slab } = options;
+  const { interpolationType, slab } = options;
+  const grid = referenceGrid(volume, geometry);
   const { startIndex, columnStep, rowStep, normalStep, snapToWholeIndex } =
-    referenceGrid(volume, geometry);
+    grid;
   const { width, height } = geometry;
   const ArrayType = volume.voxelManager.getConstructor();
   const round = ArrayType !== Float32Array && ArrayType !== Float64Array;
@@ -487,26 +540,18 @@ function sampleSlabShaderReference(volume, geometry, options) {
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {
       const pixel = row * width + column;
-      const centre = sampleAt(0, column, row);
-
-      if (
-        centre.value !== centre.value &&
-        !isIndexInsideVolume(volume.dimensions, ...centre.index)
-      ) {
-        pixelData[pixel] = outsideValue;
-        continue;
-      }
-
-      const values = [centre.value];
+      const values = [sampleAt(0, column, row).value];
       for (const offset of positions.slice(1)) {
         const sample = sampleAt(offset, column, row);
         if (isInside(sample.index)) values.push(sample.value);
       }
 
       const samples = values.filter((value) => value === value);
-      let value = NaN;
+      let value;
 
-      if (samples.length) {
+      if (!samples.length) {
+        value = rayWithoutLayer(volume, grid, column, row, options, positions);
+      } else {
         if (slabType === SlabTypes.MAX) {
           value = samples.reduce((a, b) => (b > a ? b : a));
         } else if (slabType === SlabTypes.MIN) {
@@ -519,13 +564,9 @@ function sampleSlabShaderReference(volume, geometry, options) {
           });
           value = slabType === SlabTypes.MEAN ? sum / samples.length : sum;
         }
-
-        if (round) {
-          value = Math.round(value);
-        }
       }
 
-      pixelData[pixel] = value;
+      pixelData[pixel] = round ? Math.round(value) : value;
     }
   }
 

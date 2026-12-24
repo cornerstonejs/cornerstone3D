@@ -14,6 +14,7 @@ import type {
   VOIRange,
 } from '../../../types';
 import VoxelManager from '../../../utilities/VoxelManager';
+import { getFootprintRun } from '../../../internal/slabFootprint';
 import { sampleVolumeGrid } from '../../../utilities/sampleVolumeGrid';
 import { transformWorldToIndexContinuous } from '../../../utilities/transformWorldToIndex';
 import { getExactSliceAxis } from '../../../utilities/volumeSliceGeometry';
@@ -378,10 +379,13 @@ export class PlanarCpuSliceCanvas {
       let edges: PlanarSliceEdgePixels | undefined;
 
       if (!slice.insideVolume) {
-        this.clipPlanes ||= getVolumeClipPlanes(this.volume);
         edges = clearOutsideVolume(
           slice,
-          this.clipPlanes,
+          slice.footprint ??
+            getEdgesOfFaces(
+              slice,
+              (this.clipPlanes ||= getVolumeClipPlanes(this.volume))
+            ),
           pixels,
           edgeSamples,
           this.volume,
@@ -1150,48 +1154,28 @@ export function colourChannels(
 }
 
 /**
- * The first and the last column of a row of a slice whose point at `sample`
- * of the pixel, from its top left corner, lies inside every plane. The run is
- * found from the distance of that point of the first pixel to each plane and
- * the change of that distance along the row; it is empty when the first is
- * after the last.
+ * The edges of the cut of a slice with the faces of a volume, in the form of a
+ * footprint (`getFootprintRun`): the distance of a pixel to each face, from its
+ * column and its row.
  */
-function getInsideRun(
+function getEdgesOfFaces(
   slice: PlanarCpuSlice,
-  planes: PlanarSliceClipPlane[],
-  row: number,
-  sample: Point2
-): Point2 {
-  const { width, origin, xDirection, yDirection, spacing } = slice;
-  const column = sample[0] - 0.5;
-  const rowPosition = row + sample[1] - 0.5;
-  let first = 0;
-  let last = width - 1;
+  planes: PlanarSliceClipPlane[]
+): Float64Array {
+  const { origin, xDirection, yDirection, spacing } = slice;
+  const edges = new Float64Array(3 * planes.length);
 
-  for (const plane of planes) {
-    let distance = 0;
-    let step = 0;
-
+  planes.forEach((plane, index) => {
     for (let axis = 0; axis < 3; axis++) {
-      distance +=
-        (origin[axis] +
-          xDirection[axis] * spacing[0] * column +
-          yDirection[axis] * spacing[1] * rowPosition -
-          plane.origin[axis]) *
-        plane.normal[axis];
-      step += xDirection[axis] * spacing[0] * plane.normal[axis];
-    }
+      const normal = plane.normal[axis];
 
-    if (step > 0) {
-      first = Math.max(first, Math.ceil(-distance / step - 1e-6));
-    } else if (step < 0) {
-      last = Math.min(last, Math.floor(-distance / step + 1e-6));
-    } else if (distance < 0) {
-      first = width;
+      edges[3 * index] += xDirection[axis] * spacing[0] * normal;
+      edges[3 * index + 1] += yDirection[axis] * spacing[1] * normal;
+      edges[3 * index + 2] += (origin[axis] - plane.origin[axis]) * normal;
     }
-  }
+  });
 
-  return [first, last];
+  return edges;
 }
 
 /**
@@ -1273,24 +1257,24 @@ function getValuesOnVoxelCentres(
 }
 
 /**
- * Clears the pixels of a slice that lie outside the faces of the volume as
- * the GPU draw step leaves them. With CENTRE_SAMPLE, a pixel whose centre
- * lies outside one face is cleared, which is what the clip planes of the GPU
- * draw step discard. With EDGE_SAMPLES, a pixel with none of its sample points
+ * Clears the pixels of a slice that lie outside `edges`, the faces of the
+ * volume or the footprint of a slab, as the GPU draw step leaves them. With
+ * CENTRE_SAMPLE, a pixel whose centre lies outside one edge is cleared, which
+ * is what the clip planes of the GPU draw step discard. With EDGE_SAMPLES, a pixel with none of its sample points
  * inside is cleared, and a pixel with some of them inside keeps that share of
  * its alpha, as a multisampled edge of a quad on the GPU. The GPU colours
  * such a pixel at its centre from a texture clamped to its edge, so a pixel
  * whose centre lies outside shows the colour of the values at its centre
  * moved onto the voxel centres (`getValuesOnVoxelCentres`), coloured with
  * the tables of the slice. A slab is drawn on the GPU volume path
- * (`hasSlab`), whose shader shows nothing of the slab on a pixel whose centre
- * lies outside the volume, so such a pixel of a slab is cleared.
+ * (`hasSlab`), whose shader shows nothing of the slab on a pixel whose ray
+ * misses the volume, so such a pixel of a slab is cleared.
  *
  * @returns the pixels that the slice covers in part, or undefined for none
  */
 function clearOutsideVolume(
   slice: PlanarCpuSlice,
-  planes: PlanarSliceClipPlane[],
+  edges: Float64Array,
   pixels: Uint32Array,
   samples: Point2[],
   volume: IImageVolume,
@@ -1300,14 +1284,14 @@ function clearOutsideVolume(
   const numberOfComponents = slice.numberOfComponents ?? 1;
   const isSlab = hasSlab(volume, slice.sampledFor.slab?.thickness);
   const centreRuns = Array.from({ length: height }, (_, row) =>
-    getInsideRun(slice, planes, row, CENTRE_SAMPLE[0])
+    getFootprintRun(edges, width, row, CENTRE_SAMPLE[0])
   );
   const isCentreInside = (column: number, row: number) =>
     row >= 0 &&
     row < height &&
     column >= centreRuns[row][0] &&
     column <= centreRuns[row][1];
-  const edges: Omit<PlanarSliceEdgePixels, 'values'> = {
+  const partial: Omit<PlanarSliceEdgePixels, 'values'> = {
     indices: [],
     coverage: [],
   };
@@ -1317,7 +1301,7 @@ function clearOutsideVolume(
     const runs =
       samples === CENTRE_SAMPLE
         ? [centreRuns[row]]
-        : samples.map((sample) => getInsideRun(slice, planes, row, sample));
+        : samples.map((sample) => getFootprintRun(edges, width, row, sample));
     const first = Math.min(...runs.map(([start]) => start));
     const last = Math.max(...runs.map(([, end]) => end));
     const wholeFirst = Math.max(...runs.map(([start]) => start));
@@ -1351,20 +1335,20 @@ function clearOutsideVolume(
         continue;
       }
 
-      edges.indices.push(rowStart + column);
-      edges.coverage.push(inside / samples.length);
+      partial.indices.push(rowStart + column);
+      partial.coverage.push(inside / samples.length);
       centreInside.push(isCentreInside(column, row));
     }
   }
 
-  if (!edges.indices.length) {
+  if (!partial.indices.length) {
     return;
   }
 
-  const values = new Float64Array(edges.indices.length * numberOfComponents);
-  const colours = new Uint32Array(edges.indices.length);
+  const values = new Float64Array(partial.indices.length * numberOfComponents);
+  const colours = new Uint32Array(partial.indices.length);
 
-  edges.indices.forEach((index, entry) => {
+  partial.indices.forEach((index, entry) => {
     values.set(
       centreInside[entry]
         ? pixelData.subarray(
@@ -1382,13 +1366,13 @@ function clearOutsideVolume(
     colourSlice(values, colours, tables);
   }
 
-  edges.indices.forEach((index, entry) => {
+  partial.indices.forEach((index, entry) => {
     pixels[index] =
       (colours[entry] & 0xffffff) |
-      (Math.round((colours[entry] >>> 24) * edges.coverage[entry]) << 24);
+      (Math.round((colours[entry] >>> 24) * partial.coverage[entry]) << 24);
   });
 
-  return { ...edges, values };
+  return { ...partial, values };
 }
 
 /**

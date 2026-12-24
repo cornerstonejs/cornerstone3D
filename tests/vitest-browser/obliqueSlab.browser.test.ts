@@ -62,6 +62,8 @@ type View = {
 
 const PATHS = {
   'the 3D texture': { renderBackend: 'gpu', textureMode: '3d' },
+  'a 2D texture': { renderBackend: 'gpu', textureMode: '2d' },
+  'the CPU canvas': { renderBackend: 'cpu', textureMode: 'auto' },
 } as const;
 type Path = keyof typeof PATHS;
 const paths = Object.keys(PATHS) as Path[];

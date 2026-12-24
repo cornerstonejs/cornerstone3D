@@ -62,7 +62,7 @@ import {
   RAY_AXIS_TOLERANCE,
 } from '../../../utilities/slabSampling';
 import { getPlanarViewStateVectors } from './planarOrientationVectors';
-import { getVolumeSliceGeometry } from '../../../utilities/volumeSliceGeometry';
+import { getVolumeSlabGeometry } from '../../../utilities/volumeSliceGeometry';
 import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { getOrientationAxes } from '../../../utilities/imageFrame';
 import { getOrientationFromScanAxisNormal } from '../../helpers/getCameraVectors';
@@ -243,10 +243,16 @@ export function getCpuSlabWork(
   const fastest = Math.max(i, j, k);
   if (i + j + k - fastest <= RAY_AXIS_TOLERANCE * fastest) return work;
 
-  const cut = getVolumeSliceGeometry(volume, {
-    viewPlaneNormal: normal,
-    focalPoint: imageData.getCenter?.() as Point3,
-  });
+  // The sides of a slab reach beyond the cut of its plane.
+  const cut = getVolumeSlabGeometry(
+    volume,
+    {
+      viewPlaneNormal: normal,
+      focalPoint: imageData.getCenter?.() as Point3,
+    },
+    {},
+    thickness
+  );
   const pixels = Math.max(
     ...sliceAreas,
     view.screenPixels ?? 0,

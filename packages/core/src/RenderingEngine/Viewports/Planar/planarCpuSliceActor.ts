@@ -109,10 +109,11 @@ export function drawLayersWithoutSlice(
  * uploaded whole. The range of the scalars is the range of the slice, so
  * vtk.js does not read the pixels again for it.
  *
- * The mapper clips the slice to the faces of the volume, so that the pixels
- * of an oblique slice outside the volume are not drawn, as with the GPU volume
- * path, which draws the cut of its slice plane with the faces and nothing
- * outside them. The planes follow the transform of the actor (appearance
+ * The mapper clips a slab to its footprint (`PlanarCpuSlice.footprint`), and
+ * any other slice to the faces of the volume, so that the pixels of an oblique
+ * slice outside the volume are not drawn, as with the GPU volume path, which
+ * draws the cut of its slice plane with the faces and nothing outside them.
+ * The planes follow the transform of the actor (appearance
  * scale and depth offset), because vtk.js compares them with the transformed
  * slice. A slice that lies inside the volume (`insideVolume`) is drawn
  * without clip planes: its image already ends on the faces, and the edges of
@@ -234,13 +235,21 @@ export class PlanarCpuSliceActor {
 
   /**
    * Gives the mapper the clip planes for a slice that can reach outside the
-   * volume, and none for a slice inside the volume (`insideVolume`) or for no
-   * slice, so that a layer drawn before its first slice (`drawWithoutSlice`)
-   * and the first slice of a plane of the volume grid draw with one program.
+   * volume, and none for a slab, which is clipped to its footprint
+   * (`installSlabFootprintShader`), for a slice inside the volume
+   * (`insideVolume`) or for no slice, so that a layer drawn before its first
+   * slice (`drawWithoutSlice`) and the first slice of a plane of the volume
+   * grid draw with one program.
    */
   private updateClipping(): void {
+    const slabFootprint = this.slice?.footprint;
     const clipping =
-      !!this.clipPlanes.length && !!this.slice && !this.slice.insideVolume;
+      !!this.clipPlanes.length &&
+      !!this.slice &&
+      !this.slice.insideVolume &&
+      !slabFootprint;
+
+    this.mapper.set({ slabFootprint }, true);
 
     if (clipping === this.clipping) {
       return;

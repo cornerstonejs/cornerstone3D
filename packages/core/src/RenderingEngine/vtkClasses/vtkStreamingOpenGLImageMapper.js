@@ -1,6 +1,7 @@
 import { smoothLabelmapShader } from './smoothLabelmapShader';
 import labelmapFragmentShader from './labelmapFragmentShader';
 import { installPlanarCropShader } from './planarCropShader';
+import { installSlabFootprintShader } from './slabFootprintShader';
 import {
   addPixelCenterShader,
   setPixelCenterViewport,
@@ -528,6 +529,7 @@ export function extend(publicAPI, model, initialValues = {}) {
 
   vtkStreamingOpenGLImageMapper(publicAPI, model);
   installPlanarCropShader(publicAPI, model);
+  installSlabFootprintShader(publicAPI, model);
 }
 
 export const newInstance = macro.newInstance(
