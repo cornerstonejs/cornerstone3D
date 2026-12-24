@@ -24,6 +24,15 @@ type CacheRegistrationOptions = CacheGetOptions & {
   secondaryOf?: string | string[];
 };
 
+/**
+ * Whether a value is still on its way. The class of a promise does not tell:
+ * zone.js, which Angular uses, replaces the global Promise, and a native async
+ * function still returns a native one.
+ */
+function isPromise<T>(value: T | Promise<T>): value is Promise<T> {
+  return typeof (value as Promise<T>)?.then === 'function';
+}
+
 export class CacheData {
   protected static readonly mapCacheData = new Map<
     string,
@@ -196,7 +205,7 @@ export class CacheData {
     if (lookupValue === undefined) {
       return undefined;
     }
-    if (!(lookupValue instanceof Promise)) {
+    if (!isPromise(lookupValue)) {
       if (!options?.noCache) {
         this.setCacheDataInternal(type, query, lookupValue);
       }
@@ -292,7 +301,7 @@ export function createTypeWritableCacheProvider(type: string) {
       return undefined;
     }
 
-    if (!(nextValue instanceof Promise)) {
+    if (!isPromise(nextValue)) {
       WritableCacheData.setCacheData(type, query, nextValue);
       return nextValue;
     }
