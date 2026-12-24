@@ -13,6 +13,7 @@ import {
 } from '../src';
 import { setPointerHeld } from '../src/eventListeners/pointerState';
 import { history, openBrushScene } from './brushScene';
+import { drawn, pass, passUntil, startVirtualTime } from './virtualTime';
 
 const { Events } = Enums;
 const { MOUSE_DOWN, MOUSE_DOWN_ACTIVATE, MOUSE_DRAG, MOUSE_UP } = Events;
@@ -20,7 +21,8 @@ const tools = [Freehand, Spline, Livewire];
 let started = false;
 
 export { Freehand, history, Livewire, Spline };
-export const settled = () => new Promise((resolve) => setTimeout(resolve));
+/** What waits for no time has run. */
+export const settled = () => pass(0);
 
 const round = (value) =>
   Array.isArray(value) || ArrayBuffer.isView(value)
@@ -44,7 +46,8 @@ export async function openContourScene({
   phases = 1,
   interpolation = true,
 } = {}) {
-  const scene = await openBrushScene({ slices, phases });
+  await startVirtualTime();
+  const scene = await passUntil(openBrushScene({ slices, phases }));
   const { viewport, imageIds } = scene;
   if (!started) for (const tool of tools) addTool(tool);
   started = true;
@@ -277,11 +280,11 @@ export async function openContourScene({
     /** Go to a slice and wait until it is drawn. */
     async go(z) {
       await viewport.setImageIdIndex(z);
-      await scene.rendered();
+      await drawn();
     },
     async redraw() {
       utilities.triggerAnnotationRender([viewport]);
-      await scene.rendered();
+      await drawn();
     },
     close() {
       annotation.state.removeAllAnnotations();

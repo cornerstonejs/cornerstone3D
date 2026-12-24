@@ -13,13 +13,13 @@ import {
   openContourScene,
   openSecondPane,
 } from './contourScene';
+import { pass } from './virtualTime';
 
 let scene, second, record;
 const box = { x: 0, y: 0, width: 50, height: 20 };
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Draw what the library asked for, without a request of its own. */
-const settle = () => wait(60);
+const settle = () => pass(60);
 const labels = () =>
   [scene.viewport, second]
     .filter((pane) => !pane.isDestroyed)
@@ -50,7 +50,7 @@ beforeEach(async () => {
     bindings: [{ mouseButton: 1 }],
   });
   await redraw();
-  await wait(150);
+  await pass(150);
   expect(labels()).toEqual([true, true]);
 });
 afterEach(() => scene.close());

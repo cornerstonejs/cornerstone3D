@@ -5,17 +5,14 @@ import {
   Freehand,
   openContourScene,
   openSecondPane,
-  settled,
   Spline,
 } from './contourScene';
+import { pass } from './virtualTime';
 
 const { Events } = Enums;
 
 const frames = async (count) => {
-  for (let i = 0; i < count; i++) {
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await settled();
-  }
+  for (let i = 0; i < count; i++) await pass(16);
 };
 
 let scene;

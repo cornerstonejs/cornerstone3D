@@ -18,6 +18,7 @@ import {
   utilities,
 } from '../src';
 import { openBrushScene } from './brushScene';
+import { drawn, pass, passUntil, startVirtualTime } from './virtualTime';
 
 /** Points on the 16 x 16 image with pixels of 1 mm. */
 export const shapes = new Map([
@@ -40,7 +41,8 @@ export const shapes = new Map([
 export async function openTextBoxScene(Tool, configuration = {}) {
   const { toolName } = Tool;
   addTool(Tool);
-  const scene = await openBrushScene();
+  await startVirtualTime();
+  const scene = await passUntil(openBrushScene());
   const box = { x: 0, y: 0, width: 50, height: 20 };
   window.SVGElement.prototype.getBBox = () => box;
   const { viewport } = scene;
@@ -82,11 +84,11 @@ export async function openTextBoxScene(Tool, configuration = {}) {
   annotation.state.addAnnotation(record, { viewport });
   const render = async () => {
     utilities.triggerAnnotationRender([viewport]);
-    await scene.rendered();
+    await drawn();
   };
   await render();
   // The first statistics of some tools are throttled
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await pass(150);
   record.invalidated = false;
 
   return {
