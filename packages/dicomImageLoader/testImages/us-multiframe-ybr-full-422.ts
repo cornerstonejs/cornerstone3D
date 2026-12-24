@@ -57,8 +57,7 @@ const EXPECTED_IMAGE: Types.IImage = {
     decodeTimeInMS: jasmine.any(Number),
     greenPaletteColorLookupTableData: undefined,
     greenPaletteColorLookupTableDescriptor: undefined,
-    // @ts-expect-error jasmine matcher
-    imageData: { data: jasmine.any(Uint8ClampedArray) },
+    highBit: 7,
     // @ts-expect-error jasmine matcher
     imageId: jasmine.any(String),
     largestPixelValue: 255,
@@ -82,7 +81,7 @@ const EXPECTED_IMAGE: Types.IImage = {
   minPixelValue: 0,
   numberOfComponents: 3,
   preScale: undefined,
-  rgba: undefined,
+  rgba: false,
   rowPixelSpacing: 1,
   rows: 600,
   sizeInBytes: 1440000,
