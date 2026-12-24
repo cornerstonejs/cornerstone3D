@@ -1,5 +1,8 @@
 import { announcePlanarImageOfNextSource } from './planarImageEvents';
-import { getViewStateOfNextSource } from './planarLayerImages';
+import {
+  dropAwaitedLayerImage,
+  getViewStateOfNextSource,
+} from './planarLayerImages';
 import {
   CONTENT_MODE_MEMBER,
   readContentMode,
@@ -1042,6 +1045,7 @@ class PlanarViewport extends BaseViewport<
     if (wasSource) {
       const rendering = nextSource.rendering as PlanarRendering;
 
+      dropAwaitedLayerImage(rendering as PlanarVtkFrameRendering);
       this.stageViewState(
         getViewStateOfNextSource(
           rendering,

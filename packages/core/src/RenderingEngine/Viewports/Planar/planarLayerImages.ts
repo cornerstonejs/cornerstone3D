@@ -143,6 +143,21 @@ export function getViewStateOfNextSource(
   };
 }
 
+/**
+ * Drops the image that a layer drawn from its images waits for, as the layer
+ * becomes the source: it is the one of the place that the source before was on
+ * its way to. The image on display stays, and is not asked for again.
+ */
+export function dropAwaitedLayerImage(rendering: {
+  loadRequestId?: number;
+  lastRequestedImageIdIndex?: number;
+}): void {
+  if (rendering.lastRequestedImageIdIndex !== undefined) {
+    rendering.loadRequestId++;
+    rendering.lastRequestedImageIdIndex = undefined;
+  }
+}
+
 /** Undoes `placeLayerImage`, as for a layer that becomes the source. */
 export function clearLayerPlace(
   rendering: PlanarLayerRendering,

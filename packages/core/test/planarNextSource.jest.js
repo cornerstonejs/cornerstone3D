@@ -159,6 +159,37 @@ describe('An uneven layer over a place in its gap', () => {
   });
 });
 
+describe('While the next image of the source loads', () => {
+  it.each([
+    ['even', EVEN, 27],
+    ['uneven', UNEVEN, 27],
+    ['uneven', UNEVEN, 36],
+  ])(
+    'an %s layer takes over at the place on display, with one event',
+    async (_name, places, next) => {
+      const ct = createHeldSeries('ct', { slices: 16 });
+
+      await open(places);
+      ct.hold(next / 3);
+      void viewport.setImageIdIndex(next / 3);
+      await settle();
+      announced.length = 0;
+      viewport.removeDisplaySet('ct');
+      await settle();
+      ct.release(next / 3);
+      await settle();
+      expect(announced).toEqual([
+        expect.objectContaining({
+          displaySetId: 'pt',
+          imageId: `heldSeries:pt:${places.indexOf(18)}`,
+          place: 18,
+        }),
+      ]);
+      expect(placeNow()).toBe(18);
+    }
+  );
+});
+
 describe('A mask that is left alone', () => {
   it('is no picture, and announces nothing', async () => {
     const { imageIds } = createHeldSeries('mask');
