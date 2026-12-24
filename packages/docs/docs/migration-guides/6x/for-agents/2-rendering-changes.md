@@ -5734,6 +5734,13 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   `SmallestImagePixelValue` and `LargestImagePixelValue` are `SmallestPixelValue`
   and `LargestPixelValue`, and `ReferencePixelPhysicalValueX` and `Y` of an
   ultrasound region are `ReferencePhysicalPixelValueX` and `Y`.
+- **The units of a PET say what its SUV factor needs.** The default
+  `scalingModule` needs the injected dose for values in Bq/mL only. A PET in g/mL
+  (`GML`) is in SUV already, and a Philips PET in counts (`CNTS`) takes the factor
+  of its private group, (7053,1000), or (7053,1009) with a dose. Before, such an
+  image had no factor when one of ten attributes was missing, and a Philips image
+  in counts never had one. The result for `GML` and for (7053,1000) has `suvbw`
+  only. A provider of the application still comes first.
 - **Clearing `NATURALIZED` for an image ID clears the whole file.** The ID can be
   that of the file or of any frame, and what was derived for each frame goes too.
   Before, the metadata of the frames stayed, with the pixels, and the ID of a

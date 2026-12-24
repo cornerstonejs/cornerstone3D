@@ -25,8 +25,11 @@ import { loadImageFromNaturalizedMetadata } from '../imageLoader/wadouri/loadIma
 
 const { denaturalizeDataset } = DicomMetaDictionary;
 
-/** The image of a local file of `dataset`, from the default loader. */
-async function loadLocalFile(dataset) {
+/**
+ * The image of a local file of `dataset`, from the default loader.
+ * `privateElements` are DICOM JSON by tag.
+ */
+async function loadLocalFile(dataset, privateElements = {}) {
   const file = new DicomDict(
     denaturalizeDataset({
       MediaStorageSOPClassUID: dataset.SOPClassUID,
@@ -44,6 +47,7 @@ async function loadLocalFile(dataset) {
     ...dataset,
     _vrMap: { PixelData: 'OW' },
   });
+  Object.assign(file.dict, privateElements);
 
   const imageId = fileManager.add(new Blob([file.write()]));
 
@@ -98,6 +102,26 @@ describe('the pixel values of a local file with the default providers', () => {
 
     expect(hot).toBeCloseTo(6, 2);
     expect(body).toBeCloseTo(1, 2);
+  });
+
+  it('are SUV for a Philips PET in counts without a dose', async () => {
+    const { RadiopharmaceuticalInformationSequence: _dose, ...counts } =
+      PET_FILE;
+    const { voxelManager } = await loadLocalFile(
+      {
+        ...counts,
+        Units: 'CNTS',
+        PixelData: new Uint16Array([30000, 2500]).buffer,
+      },
+      {
+        '70530010': { vr: 'LO', Value: ['Philips PET Private Group'] },
+        '70531000': { vr: 'DS', Value: [0.00042] },
+      }
+    );
+    const [hot, body] = voxelManager.getScalarData();
+
+    expect(hot).toBeCloseTo(12.6, 4);
+    expect(body).toBeCloseTo(1.05, 4);
   });
 
   it('are HU at the right place for an enhanced CT with one frame', async () => {
