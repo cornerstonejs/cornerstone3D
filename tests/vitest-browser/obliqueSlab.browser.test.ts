@@ -95,6 +95,19 @@ const turned = (degrees: number): Types.Point3 => {
   return [Math.sin(radians), -Math.cos(radians), 0];
 };
 
+const phantoms = new Map<string, ReturnType<typeof ballsPhantom>>();
+
+/** The balls of a size and a spacing, made once: nobody writes to them. */
+function phantomOf({ size, spacing }: Grid) {
+  const key = [...size, ...spacing].join();
+
+  if (!phantoms.has(key)) {
+    phantoms.set(key, ballsPhantom(size, spacing));
+  }
+
+  return phantoms.get(key);
+}
+
 /**
  * Registers a volume, of balls or of the voxels given, and gives its
  * projection from the voxels.
@@ -104,8 +117,8 @@ function addVolume(
   grid: Grid,
   voxels?: (index: number, dimensions: number[]) => number
 ) {
-  const { size, spacing, centre = [0, 0, 0], direction = IDENTITY } = grid;
-  const phantom = ballsPhantom(size, spacing);
+  const { spacing, centre = [0, 0, 0], direction = IDENTITY } = grid;
+  const phantom = phantomOf(grid);
   const { dimensions } = phantom;
   const scalarData = voxels
     ? Uint8Array.from(phantom.scalarData, (_, at) => voxels(at, dimensions))
@@ -505,10 +518,12 @@ describe.each(paths)('a tilted slab on %s', (path) => {
       const points: Array<[number, number, boolean]> = [];
 
       for (let y = 4; y < SIZE - 4; y += 6) {
+        const row = Array.from({ length: SIZE }, (_, x) =>
+          holds(x + 0.5, y + 0.5)
+        );
+
         for (let x = 2; x < SIZE - 2; x += 1) {
-          const near = [-2, -1, 0, 1, 2].map((dx) =>
-            holds(x + 0.5 + dx, y + 0.5)
-          );
+          const near = row.slice(x - 2, x + 3);
 
           // The outline can be a pixel beside the edge of the label.
           if (near.every((each) => each === near[2])) {
