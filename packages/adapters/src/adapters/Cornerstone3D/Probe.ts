@@ -10,6 +10,10 @@ const { Point: TID300Point, unit2CodingValue } = utilities.TID300;
 /** The UCUM code of a NUM item without a unit. */
 const NO_UNIT = '1';
 
+interface ProbePointInstance {
+  props: { value?: number | number[]; modalityUnit?: string | string[] };
+}
+
 /**
  * The dcmjs writer of a point gives its NUM item, which holds the point, the
  * value 0 without a unit. This one writes the value of the probe there. A
@@ -19,7 +23,9 @@ const NO_UNIT = '1';
 class ProbePoint extends TID300Point {
   contentItem() {
     const items = super.contentItem();
-    const { value, modalityUnit } = this.props;
+    // dcmjs keeps the arguments in props, which its types do not declare
+    const { value, modalityUnit } = (this as unknown as ProbePointInstance)
+      .props;
     if (value === undefined) {
       return items;
     }
