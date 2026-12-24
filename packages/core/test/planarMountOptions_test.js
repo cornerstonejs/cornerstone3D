@@ -480,11 +480,20 @@ describe('The mount options of a direct next planar viewport -- ', () => {
             ])
         );
 
+        // The source shows its image 3. The overlay is cut out of its volume,
+        // whose slices count along the view, against the order of the images.
+        const overlay = viewport.getViewReference({
+          volumeId: utilities.getDefaultVolumeId(pt.imageIds),
+        });
+        const alongTheView = pt.imageIds.length - 1 - 3;
+
         expect(viewport.getCurrentImageIdIndex()).toBe(3);
         expect(renderings).toEqual({
-          'overlayFirst:pt': 3,
+          'overlayFirst:pt': alongTheView,
           'overlayFirst:ct': 3,
         });
+        expect(overlay.sliceIndex).toBe(alongTheView);
+        expect(overlay.referencedImageId).toBe(pt.imageIds[3]);
         expect(viewport.getScalarRange('overlayFirst:pt')).toEqual(
           viewport.getScalarRange('overlayFirst:ct')
         );

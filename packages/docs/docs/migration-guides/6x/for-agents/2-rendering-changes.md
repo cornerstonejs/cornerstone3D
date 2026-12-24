@@ -3308,6 +3308,13 @@ viewport.getCurrentImageId({ volumeId: petVolumeId });
 // After: the PET image at 18 mm. On the CT image at 0 mm: undefined.
 ```
 
+The `sliceIndex` of such a reference counts the slices of the layer along the
+view, as for any volume, which can run against the order of its image IDs. A
+layer with 8 images that shows image 3 can have the slice index 4. In 5.29.8 a
+layer without a `volumeId` over a stack gave the index of its image. Do not use
+the slice index to look up an image: read `referencedImageId`. A layer that is
+drawn from its images still gives the index of the image.
+
 When the source is removed, the layer that becomes the source stays on the
 place that showed.
 
