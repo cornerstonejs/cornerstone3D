@@ -31,6 +31,14 @@ import type {
 
 const VOLUME_3D_RADIUS_MULTIPLIER = 10;
 
+/**
+ * The view angle in degrees of the fit of a 3D viewport, at a mount and at a
+ * reset.
+ *
+ * @internal
+ */
+export const VOLUME_3D_FIT_VIEW_ANGLE = 90;
+
 /** The orientation of the viewport options. */
 type Volume3DOrientation =
   Volume3DVtkVolumeAdapterContext['viewport']['options']['orientation'];
@@ -42,14 +50,6 @@ type Volume3DOrientation =
  * @internal
  */
 export type Volume3DFitContent = { imageData?: vtkImageData; bounds: number[] };
-
-/**
- * The view angle in degrees of the fit of a 3D viewport, at a mount and at a
- * reset.
- *
- * @internal
- */
-export const VOLUME_3D_FIT_VIEW_ANGLE = 90;
 
 /**
  * Opens a 3D viewport on its first volume: the fit of the image cube, seen
@@ -118,48 +118,74 @@ export function fitVolume3DCameraToProps(
   );
 }
 
-/** The direction of an orientation, else the one of the camera now. */
-function getOrientationOfCamera(
-  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'vtk'>,
-  orientation: Volume3DOrientation,
-  imageVolume?: IImageVolume
-): Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'> {
-  const vtkCamera = ctx.vtk.renderer.getActiveCamera();
-
-  return getOrientationVectors({
-    fallbackViewPlaneNormal: vtkCamera.getViewPlaneNormal() as Point3,
-    fallbackViewUp: vtkCamera.getViewUp() as Point3,
-    imageVolume,
-    orientation,
-  });
-}
-
 /**
- * Writes the camera that fits content (`getVolume3DFitCamera`) from a
- * direction.
+ * Fits the camera to content from the direction that it has now, as the
+ * legacy viewports reset it: with `resetZoom: false` the parallel scale
+ * stays, and with `resetPan: false` or `resetToCenter: false` the focal point
+ * is the one of `getResetFocalPoint`.
+ *
+ * @internal
  */
-function fitVolume3DCamera(
+export function resetVolume3DCamera(
   ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>,
   content: Volume3DFitContent,
-  view: Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'> &
-    Partial<Volume3DCamera>
+  camera: Volume3DCamera & ICamera,
+  {
+    resetPan = true,
+    resetZoom = true,
+    resetToCenter = true,
+  }: ResetCameraOptions
 ): void {
   const fit = getVolume3DFitCamera(
     ctx,
     content,
-    view.viewPlaneNormal,
-    view.viewUp
+    camera.viewPlaneNormal,
+    camera.viewUp
   );
+  const focalPoint = getResetFocalPoint(fit.focalPoint, camera, {
+    resetPan,
+    resetToCenter,
+  });
+  const position = vec3.add(
+    vec3.create(),
+    focalPoint,
+    vec3.subtract(vec3.create(), fit.position, fit.focalPoint)
+  ) as Point3;
 
   applyVolume3DCamera(ctx, {
-    ...view,
-    viewUp: fit.viewUpToUse,
-    focalPoint: fit.focalPoint,
-    position: fit.position,
-    parallelScale: fit.parallelScale,
+    parallelScale: resetZoom ? fit.parallelScale : camera.parallelScale,
+    focalPoint,
+    position,
     viewAngle: VOLUME_3D_FIT_VIEW_ANGLE,
+    viewUp: fit.viewUpToUse,
   });
-  setVolume3DPhysicalCamera(ctx, fit.radius, fit.focalPoint);
+  setVolume3DPhysicalCamera(ctx, fit.radius, focalPoint);
+}
+
+/**
+ * What a reset fits: the image cube of the volume of the current display set
+ * when that is a volume, else the bounds of every visible prop. A
+ * visible geometry display set that reaches outside the image cube is
+ * content too: the fit is then the bounds of the cube and of the geometry.
+ */
+export function getVolume3DFitContent(
+  renderer: vtkRenderer,
+  bindings: Volume3DBindings,
+  currentBinding: Volume3DBinding | undefined
+): Volume3DFitContent {
+  const rendering = getVolumeRendering(currentBinding);
+  const imageData =
+    rendering?.imageVolume.imageData ??
+    rendering?.actor.getMapper()?.getInputData();
+
+  if (!imageData) {
+    return { bounds: renderer.computeVisiblePropBounds() };
+  }
+
+  const imageBounds = imageData.getBounds();
+  const bounds = getBoundsWithGeometry(bindings, imageBounds);
+
+  return isEqual(bounds, imageBounds) ? { imageData, bounds } : { bounds };
 }
 
 /**
@@ -249,67 +275,6 @@ export function getVolume3DFitCamera(
 }
 
 /**
- * The focal point of a camera reset, as the legacy viewport chooses it: the
- * centre of the content when it resets the pan and the centre; the focal
- * point of the camera when it keeps the pan or both; with `resetToCenter`
- * false and `resetPan` true, the centre moved along the view plane normal
- * onto the plane of the focal point of the camera.
- */
-function getResetFocalPoint(
-  centeredFocalPoint: Point3,
-  camera: Pick<ICamera, 'focalPoint' | 'viewPlaneNormal'>,
-  { resetPan, resetToCenter }: { resetPan: boolean; resetToCenter: boolean }
-): Point3 {
-  if (resetToCenter && resetPan) {
-    return centeredFocalPoint;
-  }
-
-  if (!resetPan) {
-    return hasNaNValues(camera.focalPoint)
-      ? centeredFocalPoint
-      : camera.focalPoint;
-  }
-
-  const distanceAlongNormal = vec3.dot(
-    vec3.subtract(vec3.create(), centeredFocalPoint, camera.focalPoint),
-    camera.viewPlaneNormal
-  );
-
-  return [
-    ...vec3.scaleAndAdd(
-      vec3.create(),
-      centeredFocalPoint,
-      camera.viewPlaneNormal,
-      -distanceAlongNormal
-    ),
-  ] as Point3;
-}
-
-/**
- * Sets the physical scale and translation of the vtk.js camera to the radius
- * and the focal point of a fit, as the legacy reset does.
- */
-function setVolume3DPhysicalCamera(
-  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'vtk'>,
-  radius: number,
-  focalPoint: Point3
-): void {
-  const vtkCamera = ctx.vtk.renderer.getActiveCamera() as ReturnType<
-    vtkRenderer['getActiveCamera']
-  > & {
-    setPhysicalScale?(value: number): void;
-    setPhysicalTranslation?(x: number, y: number, z: number): void;
-  };
-
-  vtkCamera.setPhysicalScale?.(radius);
-  vtkCamera.setPhysicalTranslation?.(
-    -focalPoint[0],
-    -focalPoint[1],
-    -focalPoint[2]
-  );
-}
-
-/**
  * The view plane normal and the view up of an orientation of the viewport
  * options: a named axis, a reformat axis, the acquisition plane of the volume
  * or orientation vectors. The fallback vectors answer when there is no
@@ -379,106 +344,109 @@ export function getOrientationVectors(args: {
   };
 }
 
-/**
- * The width and the height of bounds in the view: their extent along the view
- * right and the view up, as the legacy viewports measure content that is not
- * an image.
- */
-function getBoundsSizeInView(
-  bounds: number[],
-  viewPlaneNormal: Point3,
-  viewUp: Point3
-): { widthWorld: number; heightWorld: number } {
-  const viewRight = vec3.normalize(
-    vec3.create(),
-    vec3.cross(vec3.create(), viewUp, viewPlaneNormal)
-  );
-  const viewUpUnit = vec3.normalize(vec3.create(), viewUp);
-  const along = { right: [] as number[], up: [] as number[] };
+/** The direction of an orientation, else the one of the camera now. */
+function getOrientationOfCamera(
+  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'vtk'>,
+  orientation: Volume3DOrientation,
+  imageVolume?: IImageVolume
+): Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'> {
+  const vtkCamera = ctx.vtk.renderer.getActiveCamera();
 
-  for (const x of [bounds[0], bounds[1]]) {
-    for (const y of [bounds[2], bounds[3]]) {
-      for (const z of [bounds[4], bounds[5]]) {
-        along.right.push(vec3.dot([x, y, z], viewRight));
-        along.up.push(vec3.dot([x, y, z], viewUpUnit));
-      }
-    }
-  }
-
-  return {
-    widthWorld: Math.max(...along.right) - Math.min(...along.right),
-    heightWorld: Math.max(...along.up) - Math.min(...along.up),
-  };
+  return getOrientationVectors({
+    fallbackViewPlaneNormal: vtkCamera.getViewPlaneNormal() as Point3,
+    fallbackViewUp: vtkCamera.getViewUp() as Point3,
+    imageVolume,
+    orientation,
+  });
 }
 
 /**
- * Fits the camera to content from the direction that it has now, as the
- * legacy viewports reset it: with `resetZoom: false` the parallel scale
- * stays, and with `resetPan: false` or `resetToCenter: false` the focal point
- * is the one of `getResetFocalPoint`.
- *
- * @internal
+ * Writes the camera that fits content (`getVolume3DFitCamera`) from a
+ * direction.
  */
-export function resetVolume3DCamera(
+function fitVolume3DCamera(
   ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>,
   content: Volume3DFitContent,
-  camera: Volume3DCamera & ICamera,
-  {
-    resetPan = true,
-    resetZoom = true,
-    resetToCenter = true,
-  }: ResetCameraOptions
+  view: Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'> &
+    Partial<Volume3DCamera>
 ): void {
   const fit = getVolume3DFitCamera(
     ctx,
     content,
-    camera.viewPlaneNormal,
-    camera.viewUp
+    view.viewPlaneNormal,
+    view.viewUp
   );
-  const focalPoint = getResetFocalPoint(fit.focalPoint, camera, {
-    resetPan,
-    resetToCenter,
-  });
-  const position = vec3.add(
-    vec3.create(),
-    focalPoint,
-    vec3.subtract(vec3.create(), fit.position, fit.focalPoint)
-  ) as Point3;
 
   applyVolume3DCamera(ctx, {
-    parallelScale: resetZoom ? fit.parallelScale : camera.parallelScale,
-    focalPoint,
-    position,
-    viewAngle: VOLUME_3D_FIT_VIEW_ANGLE,
+    ...view,
     viewUp: fit.viewUpToUse,
+    focalPoint: fit.focalPoint,
+    position: fit.position,
+    parallelScale: fit.parallelScale,
+    viewAngle: VOLUME_3D_FIT_VIEW_ANGLE,
   });
-  setVolume3DPhysicalCamera(ctx, fit.radius, focalPoint);
+  setVolume3DPhysicalCamera(ctx, fit.radius, fit.focalPoint);
 }
 
 /**
- * What a reset fits: the image cube of the volume of the current display set
- * when that is a volume, else the bounds of every visible prop. A
- * visible geometry display set that reaches outside the image cube is
- * content too: the fit is then the bounds of the cube and of the geometry.
+ * Sets the physical scale and translation of the vtk.js camera to the radius
+ * and the focal point of a fit, as the legacy reset does.
  */
-export function getVolume3DFitContent(
-  renderer: vtkRenderer,
-  bindings: Volume3DBindings,
-  currentBinding: Volume3DBinding | undefined
-): Volume3DFitContent {
-  const rendering = getVolumeRendering(currentBinding);
-  const imageData =
-    rendering?.imageVolume.imageData ??
-    rendering?.actor.getMapper()?.getInputData();
+function setVolume3DPhysicalCamera(
+  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'vtk'>,
+  radius: number,
+  focalPoint: Point3
+): void {
+  const vtkCamera = ctx.vtk.renderer.getActiveCamera() as ReturnType<
+    vtkRenderer['getActiveCamera']
+  > & {
+    setPhysicalScale?(value: number): void;
+    setPhysicalTranslation?(x: number, y: number, z: number): void;
+  };
 
-  if (!imageData) {
-    return { bounds: renderer.computeVisiblePropBounds() };
+  vtkCamera.setPhysicalScale?.(radius);
+  vtkCamera.setPhysicalTranslation?.(
+    -focalPoint[0],
+    -focalPoint[1],
+    -focalPoint[2]
+  );
+}
+
+/**
+ * The focal point of a camera reset, as the legacy viewport chooses it: the
+ * centre of the content when it resets the pan and the centre; the focal
+ * point of the camera when it keeps the pan or both; with `resetToCenter`
+ * false and `resetPan` true, the centre moved along the view plane normal
+ * onto the plane of the focal point of the camera.
+ */
+function getResetFocalPoint(
+  centeredFocalPoint: Point3,
+  camera: Pick<ICamera, 'focalPoint' | 'viewPlaneNormal'>,
+  { resetPan, resetToCenter }: { resetPan: boolean; resetToCenter: boolean }
+): Point3 {
+  if (resetToCenter && resetPan) {
+    return centeredFocalPoint;
   }
 
-  const imageBounds = imageData.getBounds();
-  const bounds = getBoundsWithGeometry(bindings, imageBounds);
+  if (!resetPan) {
+    return hasNaNValues(camera.focalPoint)
+      ? centeredFocalPoint
+      : camera.focalPoint;
+  }
 
-  return isEqual(bounds, imageBounds) ? { imageData, bounds } : { bounds };
+  const distanceAlongNormal = vec3.dot(
+    vec3.subtract(vec3.create(), centeredFocalPoint, camera.focalPoint),
+    camera.viewPlaneNormal
+  );
+
+  return [
+    ...vec3.scaleAndAdd(
+      vec3.create(),
+      centeredFocalPoint,
+      camera.viewPlaneNormal,
+      -distanceAlongNormal
+    ),
+  ] as Point3;
 }
 
 /**
@@ -519,6 +487,38 @@ function getBoundsWithGeometry(
   }
 
   return grown;
+}
+
+/**
+ * The width and the height of bounds in the view: their extent along the view
+ * right and the view up, as the legacy viewports measure content that is not
+ * an image.
+ */
+function getBoundsSizeInView(
+  bounds: number[],
+  viewPlaneNormal: Point3,
+  viewUp: Point3
+): { widthWorld: number; heightWorld: number } {
+  const viewRight = vec3.normalize(
+    vec3.create(),
+    vec3.cross(vec3.create(), viewUp, viewPlaneNormal)
+  );
+  const viewUpUnit = vec3.normalize(vec3.create(), viewUp);
+  const along = { right: [] as number[], up: [] as number[] };
+
+  for (const x of [bounds[0], bounds[1]]) {
+    for (const y of [bounds[2], bounds[3]]) {
+      for (const z of [bounds[4], bounds[5]]) {
+        along.right.push(vec3.dot([x, y, z], viewRight));
+        along.up.push(vec3.dot([x, y, z], viewUpUnit));
+      }
+    }
+  }
+
+  return {
+    widthWorld: Math.max(...along.right) - Math.min(...along.right),
+    heightWorld: Math.max(...along.up) - Math.min(...along.up),
+  };
 }
 
 function getBoundsRadius(bounds: number[]): number {
