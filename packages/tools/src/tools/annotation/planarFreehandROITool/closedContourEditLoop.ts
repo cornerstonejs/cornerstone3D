@@ -229,6 +229,10 @@ function finishEditAndStartNewEdit(evt: EventTypes.InteractionEventType): void {
   const { annotation, viewportsToRender } = this.commonData;
   const { fusedCanvasPoints, editCanvasPoints } = this.editData;
 
+  // The edit went back on itself before it met the contour a second time, so
+  // there is nothing to apply yet.
+  if (!fusedCanvasPoints) return;
+
   updateContourPolyline(
     annotation,
     {

@@ -127,7 +127,10 @@ describe('an open spline contour in two panes of another scale', () => {
   });
 
   it.each([
-    ['a small move of a point', ({ handles }) => (handles.points[1][0] += 0.01)],
+    [
+      'a small move of a point',
+      ({ handles }) => (handles.points[1][0] += 0.01),
+    ],
     ['closing', ({ contour }) => (contour.closed = true)],
     ['reopening', ({ contour }) => (contour.closed = false)],
   ])('still reports %s once', async (name, change) => {

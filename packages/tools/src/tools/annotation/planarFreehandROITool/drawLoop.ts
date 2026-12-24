@@ -469,6 +469,27 @@ function findCrossingIndexDuringCreate(
 }
 
 /**
+ * Whether the stroke only made a small loop at its end: every point since the
+ * crossing is close to the start of the stroke or to the crossing, while the
+ * stroke before it went further away.
+ */
+function isLoopAtEndOfStroke(
+  canvasPoints: Types.Point2[],
+  crossingIndex: number,
+  proximity: number
+): boolean {
+  const isNear = (index: number, point: Types.Point2) =>
+    pointsAreWithinCloseContourProximity(canvasPoints[index], point, proximity);
+
+  return (
+    canvasPoints
+      .slice(crossingIndex)
+      .every((point) => isNear(0, point) || isNear(crossingIndex, point)) &&
+    canvasPoints.slice(0, crossingIndex).some((point) => !isNear(0, point))
+  );
+}
+
+/**
  * On crossing of the draw line, create a closed contour, and then start an edit
  * since this occurs during a mouse drag.
  */
@@ -480,6 +501,20 @@ function applyCreateOnCross(
   const { element } = eventDetail;
   const { canvasPoints, contourHoleProcessingEnabled } = this.drawData;
   const { annotation, viewportsToRender } = this.commonData;
+
+  // The hand rests near the start with the button still down. The outline is
+  // the stroke before the loop, not the loop.
+  if (
+    isLoopAtEndOfStroke(
+      canvasPoints,
+      crossingIndex,
+      this.configuration.closeContourProximity
+    )
+  ) {
+    canvasPoints.splice(crossingIndex + 1);
+    this.drawData.polylineIndex = crossingIndex;
+    return;
+  }
 
   // Add points between the end point and crossing point
   addCanvasPointsToArray(
