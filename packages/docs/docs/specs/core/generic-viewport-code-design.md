@@ -466,6 +466,13 @@ group says which part of a viewport owns each piece of the fidelity.
   `<Family>RenderPathResolver.ts`, `Default<Family>DataProvider.ts`, and one
   file for each render path. The `Volume3D` family names the first two after
   its class: `VolumeViewport3D.ts` and `VolumeViewport3DTypes.ts`.
+  A family has one more file for each job that its class hands over, named by
+  the job. In the `Volume3D` family these are `volume3DDisplaySet.ts` (what a
+  registered display set is, and how it loads), `volume3DBindings.ts` (what the
+  mounted display sets are), `volume3DFitCamera.ts` (the fit of the camera),
+  `applyVolume3DCamera.ts` (the camera of vtk.js), `volume3DViewReference.ts`
+  (the view references) and `applyVolume3DAppearance.ts` (the look of a
+  volume). Each takes what it needs as arguments, and not the viewport.
 - **GENVIEW-FILE-4** Code that two or more families share lives in
   `Viewports/`, and not in `packages/core/src/utilities/`. Today
   `viewportProjection.ts`, `viewReferenceCompatibility.ts` and
