@@ -2195,13 +2195,15 @@ export function calculateCentroid(
       continue;
     }
 
-    const {
-      imagePositionPatient,
-      rowCosines,
-      columnCosines,
-      rowPixelSpacing,
-      columnPixelSpacing,
-    } = imagePlaneModule;
+    const { rowPixelSpacing, columnPixelSpacing } = imagePlaneModule;
+    // An image without a plane (an ultrasound image, a photograph): a provider
+    // can give null here. These are the values an image without a plane is
+    // shown with.
+    const imagePositionPatient = imagePlaneModule.imagePositionPatient ?? [
+      0, 0, 0,
+    ];
+    const rowCosines = imagePlaneModule.rowCosines ?? [1, 0, 0];
+    const columnCosines = imagePlaneModule.columnCosines ?? [0, 1, 0];
 
     // The buffer indices address the source image grid (the SEG frame is
     // aligned to it before insertion), so the row length is the source
