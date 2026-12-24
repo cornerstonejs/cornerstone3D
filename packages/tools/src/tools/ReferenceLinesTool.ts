@@ -1,4 +1,4 @@
-import { vec3 } from 'gl-matrix';
+import { vec2, vec3 } from 'gl-matrix';
 import {
   getRenderingEngines,
   CONSTANTS,
@@ -25,6 +25,28 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 );
 
 const { EPSILON } = CONSTANTS;
+
+/**
+ * The two points that are farthest apart. A line through a corner of the image,
+ * or next to one, crosses two edges there, and has its other end on a third.
+ */
+function getFarthestPoints(points: Types.Point2[]): Types.Point2[] {
+  let farthest = points.slice(0, 2);
+  let longest = 0;
+
+  points.forEach((start, index) => {
+    points.slice(index + 1).forEach((end) => {
+      const length = vec2.distance(start, end);
+
+      if (length > longest) {
+        longest = length;
+        farthest = [start, end];
+      }
+    });
+  });
+
+  return farthest;
+}
 
 /**
  * @public
@@ -376,7 +398,7 @@ class ReferenceLines extends AnnotationDisplayTool {
         ].map((world) => csUtils.worldToImageCoords(referencedImageId, world));
 
         // Calculate intersection points between line and image bounds
-        canvasCoordinates = [
+        const crossings = [
           [topLeftImageCoord, topRightImageCoord],
           [topRightImageCoord, bottomRightImageCoord],
           [bottomLeftImageCoord, bottomRightImageCoord],
@@ -398,6 +420,8 @@ class ReferenceLines extends AnnotationDisplayTool {
             );
             return targetViewport.worldToCanvas(world);
           });
+
+        canvasCoordinates = getFarthestPoints(crossings);
       } catch (err) {
         cs3dLogger.info(err);
       }
