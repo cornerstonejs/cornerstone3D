@@ -204,6 +204,9 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     if (
       !discard &&
       !(
+        // A click opens no edit. The flag follows the annotation that was
+        // measured last, so it says nothing about the one under the pointer.
+        (creating || this.memo) &&
         this.isHandleOutsideImage &&
         this.configuration.preventHandleOutsideImage
       )
