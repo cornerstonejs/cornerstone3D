@@ -101,12 +101,13 @@ class VideoResolvedView extends ResolvedViewportView<VideoResolvedViewState> {
     return this.state.frameOfReferenceUID;
   }
 
+  /** The view zoomed about a canvas point, by default the centre. */
   withZoom(zoom: number, canvasPoint?: Point2): VideoResolvedView {
     const nextZoom = Math.max(zoom, 0.001);
 
     if (!canvasPoint) {
       return this.cloneWithViewState({
-        ...this.state.viewState,
+        ...anchorAtCentre(this),
         scale: nextZoom,
         scaleMode: 'fit',
       });
@@ -216,8 +217,8 @@ class VideoResolvedView extends ResolvedViewportView<VideoResolvedViewState> {
 
 /**
  * The view state of the same picture with its anchor at the centre of the
- * canvas. A view turns about its anchor, which a zoom at a point moves to that
- * point.
+ * canvas. A view turns and scales about its anchor, which a zoom at a point
+ * moves to that point.
  */
 export function anchorAtCentre(view: VideoResolvedView): VideoViewState {
   const { viewState, containerWidth, containerHeight } = view.state;

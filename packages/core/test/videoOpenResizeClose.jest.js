@@ -232,6 +232,28 @@ describe('A turn of a video', () => {
   });
 });
 
+describe('A zoom of a video without a point', () => {
+  it.each([
+    ['setZoom', (zoom) => viewport.setZoom(zoom)],
+    ['its framing', (zoom) => viewport.setViewFraming({ zoom })],
+  ])(
+    'is about the centre of the viewport, also after a zoom at a point, by %s',
+    async (_name, setZoom) => {
+      await pane.setDisplaySets({ displaySetId: FIRST });
+      viewport.setViewState({ rotation: 30 });
+      viewport.setZoom(3, [70, 40]);
+
+      const point = centreOfPane();
+
+      setZoom(2);
+      expect(viewport.getZoom()).toBe(2);
+      expectPoint(centreOfPane(), point);
+      setZoom(5);
+      expectPoint(centreOfPane(), point);
+    }
+  );
+});
+
 describe('A reset of the view of a video', () => {
   it('shows the whole video again, on the same frame and with the same look', async () => {
     const resets = pane.recordEvents(Events.CAMERA_RESET);

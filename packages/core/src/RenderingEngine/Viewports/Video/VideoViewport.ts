@@ -662,7 +662,7 @@ class VideoViewport extends BaseViewport<
   }
 
   /**
-   * Sets the zoom level, optionally anchored to a canvas point.
+   * Sets the zoom level, about a canvas point or else the centre of the canvas.
    */
   setZoom(zoom: number, canvasPoint?: Point2): void {
     const resolvedView = this.getResolvedView();
