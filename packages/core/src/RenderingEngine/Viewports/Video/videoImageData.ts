@@ -66,11 +66,12 @@ export function createVideoImageData(
     },
     scalarData,
     imageData: {
-      getDirection: () => metadata.direction as CPUIImageData['direction'],
+      // The grid in the world, whose steps are one pixel along each axis.
+      getDirection: () => [1, 0, 0, 0, 1, 0, 0, 0, 1],
       getDimensions: () => metadata.dimensions,
       getRange: () => [0, 255],
       getScalarData: () => options.getPixels(),
-      getSpacing: () => metadata.spacing,
+      getSpacing: () => [1, 1, 1],
       ...imageData,
     },
     voxelManager: createFrameVoxelManager(

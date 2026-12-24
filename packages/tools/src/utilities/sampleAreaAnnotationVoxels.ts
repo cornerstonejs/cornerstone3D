@@ -4,6 +4,7 @@ import { cache, metaData, utilities as csUtils } from '@cornerstonejs/core';
 import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import { getImageFrame } from '@cornerstonejs/core/utilities/imageFrame';
 import { getBoundingBoxAroundShapeIJK } from './boundingBox';
+import getWorldGrid from './getWorldGrid';
 import { getSliceImageIds } from './segmentation/volumeSlices';
 
 const {
@@ -54,10 +55,9 @@ export interface AreaAnnotationVoxelsOptions {
     };
   };
   /**
-   * The target's `IImageData`, and NOT `image.imageData`. The inner image data
-   * of the CPU fallback supplies every geometry getter except `getOrigin`, so
-   * the four geometry fields are read from the enclosing object, where the GPU
-   * path and the CPU path both carry them as plain properties.
+   * The target's `IImageData`, and NOT `image.imageData`. The voxels are placed
+   * on the grid of the image in the world (`getWorldGrid`), whose steps are not
+   * the `spacing` of the image on a video.
    */
   image: AreaAnnotationVolume & { imageData };
   /** Where the values come from. */
@@ -167,8 +167,8 @@ export default function sampleAreaAnnotationVoxels({
   // the iterator must use the same anchor, so name it once here.
   let planePoint = planePointOverride ?? (points[0] as Types.Point3);
 
-  const { dimensions, direction, spacing, origin, imageData } = image;
-  const volume = { dimensions, direction, spacing, origin };
+  const { imageData } = image;
+  const volume = getWorldGrid(image);
   const voxelThickness = getVoxelThicknessAlongNormal(volume, viewPlaneNormal);
 
   // T: the annotation's own thickness, captured from the viewport slab when

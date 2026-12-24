@@ -111,9 +111,9 @@ function standInForVideo(video) {
 /**
  * Makes a video viewport in the document as the rendering engine does: a layer
  * with the canvas and the SVG layer of the tools. Its videos are `FIRST` and
- * `SECOND`.
+ * `SECOND`. `metadata` replaces parts of the metadata of both, as the spacing.
  */
-export function createVideoPane({ defaultOptions } = {}) {
+export function createVideoPane({ defaultOptions, metadata } = {}) {
   const element = document.createElement('div');
   const layer = document.createElement('div');
   const canvas = document.createElement('canvas');
@@ -160,6 +160,7 @@ export function createVideoPane({ defaultOptions } = {}) {
           hasPixelSpacing: true,
           numVoxels: VIDEO.width * VIDEO.height,
           imagePlaneModule: { frameOfReferenceUID: `frame of ${id}` },
+          ...metadata,
         },
       }),
     },

@@ -4484,6 +4484,11 @@ angle.
   give statistics. There are none during a seek. While the video plays, a
   value is stored only when the browser tells which frame it drew, so some
   frames have no value until a pause.
+  A world point of a video is a pixel. `getImageData().spacing` is the size of
+  that pixel in millimetres, as in 5.x. `getImageData().imageData` describes
+  the grid in the world, so its `getSpacing()` is `[1, 1, 1]`. In 5.x it gave
+  the millimetres too, and the ROI tools measured the wrong pixels on a video
+  with a pixel spacing other than 1.
 - **Await a frame.** `setFrameNumber(n)` and `seek(time)` return a promise
   that resolves when the frame shows. Until then `getFrameNumber()` is the
   frame that was asked for and `getCurrentImageId()` the one on screen, see

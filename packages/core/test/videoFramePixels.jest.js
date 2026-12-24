@@ -78,7 +78,8 @@ describe('The pixels of the frame on display', () => {
       preScale: { scaled: false },
     });
     expect(image.imageData.getDimensions()).toEqual(image.dimensions);
-    expect(image.imageData.getSpacing()).toEqual(image.spacing);
+    // The grid in the world, where a point of a video is its pixel.
+    expect(image.imageData.getSpacing()).toEqual([1, 1, 1]);
     expect(image.imageData.getDirection()).toEqual(image.direction);
     expect(image.imageData.getRange()).toEqual([0, 255]);
     expect(image.imageData.worldToIndex([12, 34, 5])).toEqual([12, 34, 0]);

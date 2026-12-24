@@ -599,7 +599,9 @@ class VideoViewport extends BaseViewport<
   /**
    * The image data of the frame on display, as the legacy video viewport
    * builds it: the geometry of the video, the RGBA pixels of the frame and a
-   * voxel manager over them. A world point of a video is its index point.
+   * voxel manager over them. A world point of a video is its index point, so
+   * `imageData`, the grid in the world, has steps of one along the axes, and
+   * `spacing` beside it is the size of a pixel in millimetres.
    * There is no voxel manager while the pixels are not known to be those of the
    * frame: during a seek, and for some frames of playback, more in Safari and
    * Firefox than in Chrome.
