@@ -36,6 +36,8 @@
       "import": "./dist/esm/adapters/Cornerstone3D/*.js",
       "default": "./dist/esm/adapters/Cornerstone3D/*.js"
     },
+    "./cornerstone3D/withShape": null,
+    "./cornerstone3D/withValidValues": null,
     "./enums": {
       "types": "./dist/esm/adapters/enums/index.d.ts",
       "import": "./dist/esm/adapters/enums/index.js",
@@ -56,6 +58,8 @@
       "import": "./dist/esm/adapters/helpers/*.js",
       "default": "./dist/esm/adapters/helpers/*.js"
     },
+    "./helpers/getReferencedFrameNumber": null,
+    "./helpers/getValidatedNumericValue": null,
     "./version": {
       "types": "./dist/esm/version.d.ts",
       "import": "./dist/esm/version.js",
