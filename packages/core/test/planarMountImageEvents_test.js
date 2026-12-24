@@ -458,4 +458,79 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       expectNoOldPair(events);
     });
   }
+
+  for (const [path, options, addSource, drawPath] of [
+    ...VOLUME_PATHS.map(([path, pathOptions, drawPath]) => [
+      `over a volume ${path}`,
+      { orientation: OrientationAxis.AXIAL, ...pathOptions },
+      addVolumeDisplaySet,
+      drawPath,
+    ]),
+    ...STACK_PATHS.map(([path, pathOptions, drawPath]) => [
+      `over a stack ${path}`,
+      { orientation: OrientationAxis.ACQUISITION, ...pathOptions },
+      addStackDisplaySet,
+      drawPath,
+    ]),
+  ]) {
+    it(`fires NEW_IMAGE once for a layer that becomes the source, and never for one that goes with its scene, ${path}`, async function () {
+      const series = await createSeries({ id: `goes-source-${drawPath}` });
+      const over = await createSeries({ id: `goes-over-${drawPath}` });
+      const viewport = createNextViewport(renderingEngine, 'nextMount');
+      const events = recordNewImageEvents(viewport.element);
+      const sourceId = addSource(viewport, series);
+      const layerId = addVolumeDisplaySet(viewport, over);
+      const scene = [
+        { displaySetId: sourceId, options },
+        { displaySetId: layerId, options },
+      ];
+
+      await viewport.setDisplaySets(...scene);
+      await firstRenderDone(viewport);
+      expect(drawPathOf(viewport)).toBe(drawPath);
+
+      // Another slice than the one of a mount, so a wrong event has its place.
+      await viewport.scroll(1);
+      await firstRenderDone(viewport);
+      clearEvents(events);
+
+      await viewport.setDisplaySets(...scene);
+      await firstRenderDone(viewport);
+      expect(
+        events.newImage.map(({ cause, displaySetId }) => [cause, displaySetId])
+      ).toEqual([['mount', sourceId]]);
+
+      await viewport.scroll(1);
+      await firstRenderDone(viewport);
+      clearEvents(events);
+
+      const place = viewport.getViewReference().cameraFocalPoint;
+
+      viewport.removeDisplaySet(sourceId);
+      await firstRenderDone(viewport);
+      expect(viewport.getSourceDisplaySetId()).toBe(layerId);
+      viewport
+        .getViewReference()
+        .cameraFocalPoint.forEach((value, axis) =>
+          expect(value).toBeCloseTo(place[axis], 3)
+        );
+      expect(events.newImage).toEqual(
+        newImageOfSlice(viewport, {
+          imageId: viewport.getCurrentImageId(),
+          cause: 'navigation',
+          imageIdIndex: viewport.getSliceIndex(),
+          numberOfSlices: over.size.slices,
+        })
+      );
+      expect(over.imageIds).toContain(viewport.getCurrentImageId());
+
+      await viewport.setDisplaySets(...scene);
+      await firstRenderDone(viewport);
+      clearEvents(events);
+      await viewport.setDisplaySets();
+      await frames();
+      expect(events.newImage).toEqual([]);
+      expectNoOldPair(events);
+    });
+  }
 });

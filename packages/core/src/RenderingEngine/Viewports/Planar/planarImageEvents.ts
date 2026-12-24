@@ -90,6 +90,22 @@ const boundStackRenderings = new WeakMap<
   'bound' | 'announced'
 >();
 
+/** The renderings that became the source, until NEW_IMAGE says so. */
+const renderingsThatTakeOver = new WeakSet<
+  PlanarVolumeEventRendering | PlanarStackEventRendering
+>();
+
+/**
+ * Lets the next view state of a rendering fire NEW_IMAGE, whatever its slice:
+ * its display set was a layer and is the source now, so the image, the index
+ * and the number of slices on display are others, at the same place.
+ */
+export function announcePlanarImageOfNextSource(
+  rendering: PlanarVolumeEventRendering | PlanarStackEventRendering
+): void {
+  renderingsThatTakeOver.add(rendering);
+}
+
 /**
  * Fires NEW_IMAGE for the image of a stack that the viewport shows now: the
  * display set of the stack, the image object and its image id, its index in
@@ -118,6 +134,7 @@ export function triggerPlanarNewImage(
   const isMount = state === 'bound' && rendering.loadRequestId <= 1;
 
   boundStackRenderings.set(rendering, 'announced');
+  renderingsThatTakeOver.delete(rendering);
 
   const detail: EventTypes.NewImageEventDetail = {
     cause: isMount ? 'mount' : isBetterStage ? 'betterStage' : 'navigation',
@@ -134,8 +151,9 @@ export function triggerPlanarNewImage(
 }
 
 /**
- * Fires the first NEW_IMAGE of a stack that was mounted as the source, for
- * the image that it shows. A render path calls it after each view state: the
+ * Fires the first NEW_IMAGE of a stack that was mounted as the source, or that
+ * became the source (`announcePlanarImageOfNextSource`), for the image that it
+ * shows. A render path calls it after each view state: the
  * first one comes when the binding is in place, so a listener finds the image
  * in the getters of the viewport. While another image is on its way, as after
  * an `initialViewReference`, the event waits for that image. When that image
@@ -159,7 +177,11 @@ export function triggerPlanarNewImageOfMount(
     lastRequestedImageIdIndex !== currentImageIdIndex &&
     lastRequestedImageIdIndex !== failedImageIdIndex;
 
-  if (!awaitsOtherImage && boundStackRenderings.get(rendering) === 'bound') {
+  if (
+    !awaitsOtherImage &&
+    (boundStackRenderings.get(rendering) === 'bound' ||
+      renderingsThatTakeOver.has(rendering))
+  ) {
     triggerPlanarNewImage(ctx, shown);
   }
 }
@@ -234,7 +256,8 @@ function triggerPlanarVolumeNewImage(
  *
  * NEW_IMAGE fires for the source only: once for the first slice that a mount
  * places, whatever its index, and then for each change of the slice index. A
- * rendering over the source shows the slice of the source and fires nothing.
+ * rendering over the source shows the slice of the source and fires nothing,
+ * until it becomes the source (`announcePlanarImageOfNextSource`).
  */
 export function triggerPlanarVolumeNewImageOfPlacedSlice(
   ctx: PlanarImageEventContext,
@@ -255,9 +278,11 @@ export function triggerPlanarVolumeNewImageOfPlacedSlice(
   } = args;
   const isFirstSlice = !renderingsWithPlacedSlice.has(rendering);
 
+  const takesOver = renderingsThatTakeOver.delete(rendering);
+
   renderingsWithPlacedSlice.add(rendering);
 
-  if (isSourceBinding && (isFirstSlice || imageIdIndexChanged)) {
+  if (isSourceBinding && (isFirstSlice || takesOver || imageIdIndexChanged)) {
     triggerPlanarVolumeNewImage(
       ctx,
       displaySetId,

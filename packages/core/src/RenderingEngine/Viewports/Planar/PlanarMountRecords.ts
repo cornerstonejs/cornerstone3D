@@ -70,8 +70,15 @@ class PlanarMountRecords {
   isSegmentationOverlay(displaySetId: string): boolean {
     return (
       this.bindings.get(displaySetId)?.role === 'overlay' &&
+      this.isSegmentation(displaySetId)
+    );
+  }
+
+  /** Whether a mounted display set is a segmentation, whatever its role. */
+  isSegmentation(displaySetId: string): boolean {
+    return (
       this.records.get(displaySetId)?.descriptor.reference?.kind ===
-        'segmentation'
+      'segmentation'
     );
   }
 

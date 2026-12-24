@@ -1,3 +1,4 @@
+import { announcePlanarImageOfNextSource } from './planarImageEvents';
 import { getViewStateOfNextSource } from './planarLayerImages';
 import {
   CONTENT_MODE_MEMBER,
@@ -1042,6 +1043,11 @@ class PlanarViewport extends BaseViewport<
           this.viewState
         )
       );
+
+      // A mask that is left alone is no image of its own.
+      if (!this.mountRecords.isSegmentation(nextSource.data.id)) {
+        announcePlanarImageOfNextSource(rendering);
+      }
     }
 
     this.updateBindingsCameraState();

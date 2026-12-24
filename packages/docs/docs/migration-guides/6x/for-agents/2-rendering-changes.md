@@ -2055,7 +2055,12 @@ remove();
   of a progressive load of the image on display fires it again, with the
   better image and `cause: 'betterStage'`. Return early for that cause in a
   listener that moves another pane. A display set that is mounted over the
-  source, such as the second volume of a fusion, fires none. In 5.x a next
+  source, such as the second volume of a fusion, fires none. When
+  `removeDisplaySet()` takes the source away, the first display set left is
+  the source, and it fires once with `cause: 'navigation'`: the place stays,
+  but the image, the index and the number of slices are its own. While
+  `setDisplaySets()` replaces or empties a scene, no old display set fires, so
+  a linked pane stays until the new source shows. In 5.x a next
   viewport fired the old pair twice at the mount of a volume, the first time
   for a slice that it never showed, and once more for each display set over
   the source at a mount and at every scroll. A listener that waited for the

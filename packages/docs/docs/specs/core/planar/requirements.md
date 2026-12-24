@@ -117,7 +117,8 @@ change a requirement.
   can be hidden. A change of one layer does not change another, and does not
   move the view.
 - **PLANAR-U-22** When a layer above the base goes, the slice and the view stay.
-  When the base goes, the next layer becomes the base.
+  When the base goes, the next layer becomes the base, and the view stays at its
+  place.
 
 ## Slabs
 

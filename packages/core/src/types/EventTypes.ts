@@ -333,7 +333,8 @@ interface VolumeCacheVolumeAddedEventDetail {
  * - `'mount'`: the first image that the source display set shows after it was
  *   mounted, also when a change of the render path mounted it again.
  * - `'navigation'`: another image, slice or frame of the source, after a
- *   scroll, a jump, a turn to another plane or while a video plays.
+ *   scroll, a jump, a turn to another plane or while a video plays. Also the
+ *   image of a layer that became the source, as the source before was removed.
  * - `'betterStage'`: a better stage of the image on display, from a
  *   progressive load. The image id and the index are the ones of the event
  *   before.

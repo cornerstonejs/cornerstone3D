@@ -374,7 +374,11 @@ describe('DISPLAY_SETS_CHANGED and NEW_IMAGE on a planar viewport', () => {
         displaySetId,
         sliceIndex,
       }))
-    ).toEqual([{ displaySetId: 'first', sliceIndex: 2 }]);
+    ).toEqual([
+      // The image at z = 0 that showed, as an image of the new source.
+      { displaySetId: 'first', sliceIndex: 3 },
+      { displaySetId: 'first', sliceIndex: 2 },
+    ]);
   });
 
   it('mounts the first display set that addDisplaySet gives without a role to an empty viewport as the source, a later one as an overlay', async () => {
