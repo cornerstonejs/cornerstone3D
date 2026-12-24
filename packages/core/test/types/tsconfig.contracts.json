@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "files": ["./viewportContracts.ts"]
+  "files": ["./nextViewportCalls.ts", "./viewportContracts.ts"]
 }
