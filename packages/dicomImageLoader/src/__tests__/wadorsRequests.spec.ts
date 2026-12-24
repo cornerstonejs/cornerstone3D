@@ -188,7 +188,9 @@ describe('a frame that is asked for by byte range', () => {
 
   it.each([
     ['one part with a length', 'application/octet-stream', true],
+    ['one part without a length', 'application/octet-stream', false],
     ['multipart with a length', 'multipart/related; boundary=part', true],
+    ['multipart without a length', 'multipart/related; boundary=part', false],
   ])(
     'decodes a native frame once, after its last range: %s',
     async (_, contentType, sendsLength) => {

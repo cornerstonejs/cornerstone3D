@@ -178,9 +178,11 @@ async function fetchRangeAndAppend(
   streamingData.encodedData = encodedData = newByteArray;
   streamingData.responseHeaders = response.headers;
 
+  // A server that does not know the length sends an asterisk: `bytes 0-99/*`.
   const contentRange = response.headers.get('Content-Range');
-  if (contentRange) {
-    streamingData.totalBytes = Number(contentRange.split('/')[1]);
+  const totalBytes = Number(contentRange?.split('/')[1]);
+  if (totalBytes) {
+    streamingData.totalBytes = totalBytes;
   } else if (status !== 206 || !range) {
     streamingData.totalBytes = encodedData?.byteLength;
   } else if (range[1] === '' || encodedData?.length < range[1]) {
