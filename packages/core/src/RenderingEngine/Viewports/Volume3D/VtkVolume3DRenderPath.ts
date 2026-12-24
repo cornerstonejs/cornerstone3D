@@ -44,7 +44,7 @@ import applyVolume3DCamera, {
   fitVolume3DClippingRange,
 } from './applyVolume3DCamera';
 import { applyVolume3DAppearance } from './applyVolume3DAppearance';
-import { getInitialVolume3DCamera } from './volume3DFitCamera';
+import { openVolume3DCamera } from './volume3DFitCamera';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 
 /** @internal */
@@ -91,11 +91,7 @@ export class VtkVolume3DRenderPath
 
     ctx.vtk.renderer.addVolume(actor);
     if (!hadVolume) {
-      const initialCamera = getInitialVolume3DCamera(ctx, payload.imageVolume);
-
-      if (initialCamera) {
-        applyVolume3DCamera(ctx, initialCamera);
-      }
+      openVolume3DCamera(ctx, payload.imageVolume);
     }
     fitVolume3DClippingRange(ctx);
 

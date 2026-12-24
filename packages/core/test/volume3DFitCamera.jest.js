@@ -1,0 +1,214 @@
+import { beforeEach, describe, expect, it } from '@jest/globals';
+import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
+import vtkCubeSource from '@kitware/vtk.js/Filters/Sources/CubeSource';
+import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
+import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
+import * as cornerstone3D from '../src/index';
+import {
+  fitVolume3DCameraToProps,
+  getVolume3DFitContent,
+  openVolume3DCamera,
+  resetVolume3DCamera,
+  turnToOrientationOption,
+} from '../src/RenderingEngine/Viewports/Volume3D/volume3DFitCamera';
+
+const { Enums, init } = cornerstone3D;
+
+/**
+ * The fit of the camera of a 3D viewport to its content, on a vtk.js renderer
+ * without a viewport.
+ */
+
+let renderer;
+
+/** The render context of a pane of 100 by 50 pixels. */
+function contextOf(options = {}) {
+  return {
+    viewport: {
+      element: document.createElement('div'),
+      options,
+      renderedSize: { width: 100, height: 50 },
+    },
+    vtk: { canvas: document.createElement('canvas'), renderer },
+  };
+}
+
+/** A box actor from the origin to these lengths, in mm. */
+function boxOf(xLength, yLength, zLength) {
+  const source = vtkCubeSource.newInstance({
+    xLength,
+    yLength,
+    zLength,
+    center: [xLength / 2, yLength / 2, zLength / 2],
+  });
+  const mapper = vtkMapper.newInstance();
+  const actor = vtkActor.newInstance();
+
+  mapper.setInputConnection(source.getOutputPort());
+  actor.setMapper(mapper);
+
+  return actor;
+}
+
+/** 20 by 40 by 60 mm, from -0.5 mm on each axis. */
+function imageDataOf() {
+  const imageData = vtkImageData.newInstance();
+
+  imageData.setDimensions([20, 40, 60]);
+
+  return imageData;
+}
+
+/** The camera, its vectors rounded to a thousandth and without a minus zero. */
+function cameraNow() {
+  const camera = renderer.getActiveCamera();
+  const rounded = (values) =>
+    Array.from(values, (value) => Math.round(value * 1000) / 1000 + 0);
+
+  return {
+    focalPoint: rounded(camera.getFocalPoint()),
+    parallelProjection: camera.getParallelProjection(),
+    parallelScale: camera.getParallelScale(),
+    viewPlaneNormal: rounded(camera.getViewPlaneNormal()),
+    viewUp: rounded(camera.getViewUp()),
+  };
+}
+
+beforeEach(() => {
+  init({});
+  renderer = vtkRenderer.newInstance();
+});
+
+describe('The camera of a 3D viewport', () => {
+  it('opens on the volume, from the side and with the projection of the options', () => {
+    openVolume3DCamera(contextOf({ orientation: 'sagittal' }), {
+      imageData: imageDataOf(),
+    });
+
+    const camera = cameraNow();
+
+    expect(camera.viewUp).toEqual([0, 0, 1]);
+    expect(Math.abs(camera.viewPlaneNormal[0])).toBe(1);
+    // 40 by 60 mm on a pane that is twice as wide as high.
+    expect(camera.parallelScale).toBeCloseTo(30);
+    expect(camera.parallelProjection).toBe(true);
+
+    openVolume3DCamera(contextOf({ parallelProjection: false }), {
+      imageData: imageDataOf(),
+    });
+    expect(cameraNow().parallelProjection).toBe(false);
+  });
+
+  it('keeps the camera of vtk.js for a volume without image data', () => {
+    const before = cameraNow();
+
+    openVolume3DCamera(contextOf({ orientation: 'sagittal' }), {});
+    expect(cameraNow()).toEqual(before);
+  });
+
+  it('fits the props from the direction of now, and turns only for an orientation that needs no volume', () => {
+    renderer.addActor(boxOf(300, 20, 10));
+    fitVolume3DCameraToProps(contextOf());
+
+    // vtk.js looks along z at first: 300 mm of width on 100 by 50 pixels.
+    expect(cameraNow()).toMatchObject({
+      focalPoint: [150, 10, 5],
+      viewPlaneNormal: [0, 0, 1],
+    });
+    expect(cameraNow().parallelScale).toBeCloseTo(75);
+
+    const fitted = cameraNow();
+
+    turnToOrientationOption(contextOf());
+    turnToOrientationOption(
+      contextOf({ orientation: Enums.OrientationAxis.ACQUISITION })
+    );
+    expect(cameraNow()).toEqual(fitted);
+
+    turnToOrientationOption(contextOf({ orientation: 'sagittal' }));
+    expect(Math.abs(cameraNow().viewPlaneNormal[0])).toBe(1);
+    expect(cameraNow().focalPoint).toEqual([150, 10, 5]);
+    expect(cameraNow().parallelScale).toBeCloseTo(5);
+  });
+
+  it('keeps at a reset the zoom, the pan or the side of the plane that it is told to keep', () => {
+    const content = { bounds: [0, 20, 0, 40, 0, 60] };
+    const camera = {
+      focalPoint: [1, 2, 3],
+      position: [1, 2, 103],
+      viewPlaneNormal: [0, 0, 1],
+      viewUp: [0, 1, 0],
+      parallelScale: 7,
+    };
+    const resetWith = (options) => {
+      resetVolume3DCamera(contextOf(), content, camera, options);
+
+      return cameraNow();
+    };
+
+    expect(resetWith({})).toMatchObject({
+      focalPoint: [10, 20, 30],
+      parallelScale: 20,
+    });
+    expect(resetWith({ resetZoom: false })).toMatchObject({
+      focalPoint: [10, 20, 30],
+      parallelScale: 7,
+    });
+    expect(resetWith({ resetPan: false })).toMatchObject({
+      focalPoint: [1, 2, 3],
+      parallelScale: 20,
+    });
+    expect(resetWith({ resetToCenter: false }).focalPoint).toEqual([10, 20, 3]);
+  });
+});
+
+describe('What the fit of a 3D viewport holds', () => {
+  const imageData = imageDataOf();
+  const volume = {
+    rendering: { renderMode: 'vtkVolume3d', imageVolume: { imageData } },
+  };
+  const surface = (...actors) => ({
+    rendering: {
+      renderMode: 'vtkGeometry3d',
+      actors: actors.map((actor) => ({ actor })),
+    },
+  });
+  const contentOf = (current, ...others) =>
+    getVolume3DFitContent(
+      renderer,
+      new Map([current, ...others].entries()),
+      current
+    );
+
+  it('is the image cube of the volume, also with a surface inside or a hidden one', () => {
+    const hidden = boxOf(500, 5, 5);
+
+    hidden.setVisibility(false);
+    expect(contentOf(volume, surface(boxOf(5, 5, 5), hidden))).toEqual({
+      imageData,
+      bounds: imageData.getBounds(),
+    });
+  });
+
+  it('is the bounds of both when a visible surface reaches outside', () => {
+    const { bounds, imageData: cube } = contentOf(
+      volume,
+      surface(boxOf(500, 5, 5))
+    );
+
+    expect(cube).toBeUndefined();
+    expect(bounds[1]).toBe(500);
+    expect(bounds.slice(2)).toEqual(imageData.getBounds().slice(2));
+  });
+
+  it('is all visible props when a surface is the current display set', () => {
+    renderer.addActor(boxOf(30, 20, 10));
+    expect(contentOf(surface(boxOf(5, 5, 5)), volume)).toEqual({
+      bounds: [0, 30, 0, 20, 0, 10],
+    });
+    expect(getVolume3DFitContent(renderer, new Map(), undefined)).toEqual({
+      bounds: [0, 30, 0, 20, 0, 10],
+    });
+  });
+});
