@@ -23,6 +23,7 @@ import {
 import Cornerstone3DCodingScheme from './CodingScheme';
 import { copySeriesTags } from '../helpers/copySeriesTags';
 import { toPoint3 } from '../helpers/toPoint3';
+import { getReferencedFrameNumber } from '../helpers/getReferencedFrameNumber';
 import {
   COMMENT_CODE,
   CONTROL_POINTS_CODE,
@@ -672,7 +673,9 @@ export default class MeasurementReport {
       derivationSourceDatasets.push(derivationSourceDataset);
     }
 
-    const frameNumber = metadataProvider.get('frameNumber', effectiveImageId);
+    const frameNumber =
+      metadataProvider.get('frameNumber', effectiveImageId) ??
+      getReferencedFrameNumber(metadataProvider, effectiveImageId);
 
     const ReferencedSOPSequence = {
       ReferencedSOPClassUID: sopClassUID,
