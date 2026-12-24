@@ -15,9 +15,11 @@ import { fileURLToPath } from 'node:url';
 import {
   METRICS,
   copyTargets,
+  keepLineEndings,
   locatedEntries,
   migrate,
   parseMetrics,
+  slashed,
   snapshot,
   summarize,
   workflowSteps,
@@ -227,6 +229,42 @@ test('do not overwrite edits while migrating or let a report replace a source', 
   );
   assert.equal(read(files[0]), 'before');
   assert.equal(read(files[1]), 'someone else edited this');
+});
+
+test('a Windows path gets the slashes that the report of the codemod tool has', () => {
+  assert.equal(slashed('src\\panes\\viewer.ts', '\\'), 'src/panes/viewer.ts');
+  // A backslash is a character of a file name on the other platforms.
+  assert.equal(slashed('src/a\\b.ts', '/'), 'src/a\\b.ts');
+});
+
+test('a migrated file keeps its line endings', (t) => {
+  assert.equal(keepLineEndings('a\nb\n', 'a\r\nc\r\nb\r\n'), 'a\nc\nb\n');
+  assert.equal(keepLineEndings('a\r\nb', 'a\r\nc\nb'), 'a\r\nc\r\nb');
+  // A file with both kinds has no single one to go back to.
+  assert.equal(keepLineEndings('a\r\nb\nc', 'a\r\nd\nc'), 'a\r\nd\nc');
+
+  const root = sandbox(t);
+  const lines = [
+    "import { Enums, RenderingEngine } from '@cornerstonejs/core';",
+    "const engine = new RenderingEngine('engine');",
+    'engine.enableElement({',
+    "  viewportId: 'axial',",
+    '  element,',
+    '  type: Enums.ViewportType.ORTHOGRAPHIC,',
+    '});',
+    '',
+  ];
+  const files = ['\n', '\r\n'].map((ending, index) => {
+    const file = join(root, `viewer-${index}.ts`);
+    writeFileSync(file, lines.join(ending));
+    return file;
+  });
+  const options = { steps: 'viewport-types', 'no-files': true };
+  migrate(files, options);
+  const [lf, crlf] = files.map(read);
+  assert.match(lf, /PLANAR,\n {2}defaultOptions: /);
+  assert.doesNotMatch(lf, /\r/);
+  assert.equal(crlf, lf.replaceAll('\n', '\r\n'));
 });
 
 test('no file is written if a step fails after a successful transform', (t) => {

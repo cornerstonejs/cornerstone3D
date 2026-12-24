@@ -15,7 +15,16 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -95,12 +104,22 @@ export function selectSteps(value, registry = defaultRegistry) {
 }
 
 /**
+ * Returns a relative path with `/` between its parts. The report of the
+ * codemod tool has `/` on Windows too, and the runner looks its files up.
+ */
+export function slashed(path, separator = sep) {
+  return separator === '/' ? path : path.replaceAll(separator, '/');
+}
+
+/**
  * Returns the source files under a path, relative to it, without the
  * folders that the steps leave out. A file gives itself.
  */
 export function sourceFiles(path, found = [], base = path) {
   if (statSync(path).isFile()) {
-    return SOURCE_FILE.test(path) ? [relative(dirname(base), path)] : [];
+    return SOURCE_FILE.test(path)
+      ? [slashed(relative(dirname(base), path))]
+      : [];
   }
 
   for (const entry of readdirSync(path)) {
@@ -112,7 +131,7 @@ export function sourceFiles(path, found = [], base = path) {
         sourceFiles(entryPath, found, base);
       }
     } else if (SOURCE_FILE.test(entry)) {
-      found.push(relative(base, entryPath));
+      found.push(slashed(relative(base, entryPath)));
     }
   }
 
@@ -293,6 +312,20 @@ export function runStep(registry, step, folder, files = snapshot(folder)) {
 }
 
 /**
+ * Returns the text after a step with the line endings of the text before it.
+ * A step writes `\n` for a line that it adds, and the codemod tool can write
+ * a whole file with the endings of the platform. A text that had both kinds
+ * stays as it is.
+ */
+export function keepLineEndings(before, after) {
+  if (!before.includes('\r\n')) {
+    return after.replaceAll('\r\n', '\n');
+  }
+
+  return /(^|[^\r])\n/.test(before) ? after : after.replace(/\r?\n/g, '\r\n');
+}
+
+/**
  * Runs steps one after the other on a folder in place. Before each step it
  * reads the files, so that each step's changed files and lines are known.
  * Returns the result of each step, the texts before the first and after
@@ -316,6 +349,14 @@ export function runSteps(registry, steps, folder, log = () => {}) {
       [...after.keys()].some((file) => !current.has(file))
     ) {
       throw new Error(`Step ${step} changed the source file list`);
+    }
+    for (const [path, text] of after) {
+      const kept = keepLineEndings(current.get(path), text);
+
+      if (kept !== text) {
+        writeFileSync(join(folder, path), kept);
+        after.set(path, kept);
+      }
     }
     const files = {};
 
@@ -344,8 +385,9 @@ export function runSteps(registry, steps, folder, log = () => {}) {
  */
 function targetLabel(target, used) {
   const inside = [process.cwd(), resolve(packageRoot, '../..')]
-    .map((base) => relative(base, target))
-    .find((path) => path && !path.startsWith('..'));
+    .map((base) => slashed(relative(base, target)))
+    // From another drive of Windows the relative path is the absolute one.
+    .find((path) => path && !path.startsWith('..') && !isAbsolute(path));
   const original = inside ?? basename(target);
   let label = original;
   const extension = extname(original);
@@ -486,7 +528,7 @@ export function copyTargets(targets, work, { markdown = false } = {}) {
       const key = realpathSync(from);
       if (sources.has(key)) continue;
       sources.add(key);
-      const to = isFile ? label : join(label, path);
+      const to = isFile ? label : `${label}/${path}`;
 
       if (SOURCE_FILE.test(path)) {
         if (existsSync(join(work, to)))
@@ -555,7 +597,7 @@ function markdownFiles(folder, found = [], base = folder) {
         markdownFiles(path, found, base);
       }
     } else if (MARKDOWN_FILE.test(entry)) {
-      found.push(relative(base, path));
+      found.push(slashed(relative(base, path)));
     }
   }
 
