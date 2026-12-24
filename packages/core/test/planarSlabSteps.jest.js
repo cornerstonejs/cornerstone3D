@@ -33,18 +33,30 @@ import {
 
 const DIMENSIONS = [192, 96, 80];
 
-/** A volume of real voxels with values that change from voxel to voxel. */
-function createVolume(ArrayType = Int16Array) {
-  const [columns, rows, slices] = DIMENSIONS;
-  const scalarData = new ArrayType(columns * rows * slices);
-  let seed = 7;
+const voxels = new Map();
 
-  for (let index = 0; index < scalarData.length; index++) {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    scalarData[index] =
-      ArrayType === Float32Array ? (seed % 100000) / 977 : seed % 3000;
+/** Values that change from voxel to voxel, made once: the sampler only reads. */
+function voxelsOf(ArrayType) {
+  if (!voxels.has(ArrayType)) {
+    const [columns, rows, slices] = DIMENSIONS;
+    const scalarData = new ArrayType(columns * rows * slices);
+    let seed = 7;
+
+    for (let index = 0; index < scalarData.length; index++) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      scalarData[index] =
+        ArrayType === Float32Array ? (seed % 100000) / 977 : seed % 3000;
+    }
+
+    voxels.set(ArrayType, scalarData);
   }
 
+  return voxels.get(ArrayType);
+}
+
+/** A volume of real voxels. */
+function createVolume(ArrayType = Int16Array) {
+  const scalarData = voxelsOf(ArrayType);
   const imageData = vtkImageData.newInstance({
     spacing: [1, 1, 1],
     origin: [0, 0, 0],
