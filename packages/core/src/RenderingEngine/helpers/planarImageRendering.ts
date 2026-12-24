@@ -36,6 +36,7 @@ import {
   getOpacityRampPoints,
   hasOpacityRamp,
 } from '../../utilities/opacityRamp';
+import { normalizeRGBAImageToRGB } from '../../utilities/normalizeRGBAImageToRGB';
 import { updateVTKImageDataWithCornerstoneImage } from '../../utilities/updateVTKImageDataWithCornerstoneImage';
 
 export interface PlanarCameraState {
@@ -104,6 +105,9 @@ export function createEmptyVTKImageData(args: {
 }
 
 export function createVTKImageDataFromImage(image: IImage): vtkImageData {
+  // Before anything takes its size from the image.
+  normalizeRGBAImageToRGB(image);
+
   const { dimensions, direction, numberOfComponents, origin, spacing } =
     getImageDataMetadata(image);
   // Own a PRIVATE copy of the scalars rather than wrapping the source image's

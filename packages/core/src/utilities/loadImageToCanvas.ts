@@ -177,8 +177,10 @@ export default function loadImageToCanvas(
 
     // IMPORTANT: Request type should be passed if not the 'interaction'
     // highest priority will be used for the request type in the imageRetrievalPool
+    // The image goes into the cache that the viewports share, and they draw
+    // color images with three components, on the CPU too. Never ask for RGBA here.
     const options = {
-      useRGBA: !!useCPURendering,
+      useRGBA: false,
       requestType,
     };
 
