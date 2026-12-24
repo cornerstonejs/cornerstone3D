@@ -41,9 +41,11 @@ export default function addEnabledElement(
   annotationRenderingEngine.addViewportElement(viewportId, element);
 
   // Listeners
+  // Touch comes first: it holds back the mouse events that a browser sends
+  // after a tap, and can do so only before the mouse listeners have run.
+  touchEventListeners.enable(element);
   mouseEventListeners.enable(element);
   wheelEventListener.enable(element);
-  touchEventListeners.enable(element);
   keyEventListener.enable(element);
   imageChangeEventListener.enable(element);
 
