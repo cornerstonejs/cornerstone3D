@@ -351,10 +351,13 @@ async function createImage(
             imageFrame.largestPixelValue = minMax.max;
           }
 
-          // Set numberOfComponents based on photometric interpretation
+          // The decoded colors decide the layout, not the request: RGB pixels
+          // that need no conversion stay RGB when RGBA is asked for.
+          const isRGBA =
+            isColorImage && imageFrame.pixelData.length === 4 * rows * columns;
           let numberOfComponents = imageFrame.samplesPerPixel;
-          if (imageFrame.photometricInterpretation === 'PALETTE COLOR') {
-            numberOfComponents = useRGBA ? 4 : 3;
+          if (isColorImage) {
+            numberOfComponents = isRGBA ? 4 : 3;
           }
 
           const voxelManager = utilities.VoxelManager.createImageVoxelManager({
@@ -423,7 +426,7 @@ async function createImage(
             floatPixelData: undefined,
             imageFrame,
             voxelManager,
-            rgba: isColorImage && useRGBA,
+            rgba: isRGBA,
             getPixelData: () => imageFrame.pixelData,
             getCanvas: undefined,
             numberOfComponents: numberOfComponents,
