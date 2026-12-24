@@ -1,6 +1,7 @@
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { pass as wait } from '../../../utils/test/clock';
 import { startListenerCounts } from '../../../utils/test/listenerCounts';
 
 const { utilities, Enums, volumeLoader, cache, eventTarget } = cornerstone3D;
@@ -33,11 +34,6 @@ async function frames(count = 3) {
   for (let index = 0; index < count; index++) {
     await new Promise((resolve) => requestAnimationFrame(resolve));
   }
-}
-
-/** Resolves after a number of milliseconds. */
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Makes and caches a small volume and registers it as a display set. */

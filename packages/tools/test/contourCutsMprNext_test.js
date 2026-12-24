@@ -4,6 +4,7 @@ import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as polySeg from '../../polymorphic-segmentation/src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { pass } from '../../../utils/test/clock';
 import { projectedContours } from '../src/display/projectedContours';
 import { getConfig, setConfig } from '../src/config';
 import {
@@ -279,7 +280,7 @@ async function waitForShownContours(viewport, timeout = 15000) {
 
 /** Waits until the cut of the plane on display is drawn (or none to draw). */
 async function settle(viewport) {
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await pass(100);
   await renderAndWait(viewport);
   await nextFrames();
 }

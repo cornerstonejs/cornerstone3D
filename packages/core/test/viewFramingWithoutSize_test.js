@@ -2,6 +2,7 @@ import * as cornerstone3D from '../src/index';
 import ContextPoolRenderingEngine from '../src/RenderingEngine/ContextPoolRenderingEngine';
 import TiledRenderingEngine from '../src/RenderingEngine/TiledRenderingEngine';
 import * as testUtils from '../../../utils/test/testUtils';
+import { pass } from '../../../utils/test/clock';
 import {
   TEST_VIDEO,
   addTestVideoMetadata,
@@ -257,7 +258,7 @@ async function countChangedPixelsAtRest(family, viewport, twin) {
       return changed;
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await pass(150);
   }
 }
 

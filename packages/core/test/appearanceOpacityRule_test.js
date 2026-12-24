@@ -1,5 +1,6 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { pass } from '../../../utils/test/clock';
 import { CPU_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 import {
   createSeries,
@@ -211,9 +212,7 @@ async function renderAndSettle(viewport) {
     viewport.element.addEventListener(Events.IMAGE_RENDERED, finish);
     viewport.render();
   });
-  await new Promise((resolve) =>
-    setTimeout(resolve, 3 * CPU_SLICE_REST_DELAY_MS)
-  );
+  await pass(3 * CPU_SLICE_REST_DELAY_MS);
 
   for (let frame = 0; frame < 3; frame++) {
     await new Promise((resolve) => requestAnimationFrame(resolve));

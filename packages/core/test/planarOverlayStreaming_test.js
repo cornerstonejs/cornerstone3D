@@ -1,5 +1,6 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { pass } from '../../../utils/test/clock';
 import {
   STRAIGHT_PLANE,
   createNextViewport,
@@ -116,10 +117,6 @@ function registerGatedLoader(id) {
   return requests;
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** The actor entry of a display set of a viewport. */
 function actorOf(viewport, displaySetId) {
   return viewport
@@ -180,7 +177,7 @@ async function streamOverlay(
 
       batch.forEach((request) => request.open());
       opened += batch.length;
-      await sleep(140);
+      await pass(140);
 
       if (mounted) {
         await renderAndWait(fused);
@@ -219,7 +216,7 @@ async function streamOverlay(
   });
   mounted = true;
   await steps;
-  await sleep(140);
+  await pass(140);
   await renderAndWait(fused);
   await renderAndWait(alone);
 

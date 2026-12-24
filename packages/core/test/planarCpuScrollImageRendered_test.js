@@ -1,5 +1,6 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { pass as wait } from '../../../utils/test/clock';
 import {
   createNextViewport,
   createSeries,
@@ -21,11 +22,6 @@ const LEGACY_IMAGE_RENDERED_PER_SCROLL = 1;
 
 /** Longer than the wait of the work at rest before the finer draw. */
 const REST_MS = 800;
-
-/** Resolves after the given number of milliseconds. */
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** Resolves after a few animation frames. */
 async function frames(count = 3) {

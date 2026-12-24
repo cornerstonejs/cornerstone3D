@@ -1,5 +1,6 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { pass } from '../../../utils/test/clock';
 import { CPU_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 import {
   createNextViewport,
@@ -12,7 +13,7 @@ import {
 } from './utils/planarSeriesBothModes';
 
 const { Enums, utilities } = cornerstone3D;
-const { OrientationAxis, Events } = Enums;
+const { OrientationAxis } = Enums;
 
 const renderingEngineId = utilities.uuidv4();
 const WIDTH = 400;
@@ -82,31 +83,13 @@ async function settle(viewport) {
  * of the new view at rest, for a read of the canvas. The first draw of a new
  * slice starts the work at rest just before its IMAGE_RENDERED, and on the CPU
  * a LINEAR slice is drawn once more by that work, sampled on the screen grid,
- * CPU_SLICE_REST_DELAY_MS later: one grey level up at the probe voxel. A
- * read three frames after the change came before that draw on an idle machine
- * and after it under load. A timer that ends that delay after the first
- * IMAGE_RENDERED fires after the work at rest at any load, and the render
- * after it waits for what that work asked for.
+ * CPU_SLICE_REST_DELAY_MS later: one grey level up at the probe voxel. The
+ * render after that time waits for what that work asked for.
  */
 async function changeAndSettleAtRest(viewport, change) {
-  let firstDrawAt;
-  const onRendered = () => {
-    firstDrawAt ??= performance.now();
-  };
-
-  viewport.element.addEventListener(Events.IMAGE_RENDERED, onRendered);
   change();
-  await settle(viewport);
-  viewport.element.removeEventListener(Events.IMAGE_RENDERED, onRendered);
-  await new Promise((resolve) =>
-    setTimeout(
-      resolve,
-      Math.max(
-        0,
-        Math.ceil(firstDrawAt + CPU_SLICE_REST_DELAY_MS - performance.now())
-      ) + 1
-    )
-  );
+  // Three frames for the first draw, and the rest after it.
+  await pass(50 + CPU_SLICE_REST_DELAY_MS);
   await renderAndWait(viewport);
 }
 
