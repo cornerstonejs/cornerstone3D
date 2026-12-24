@@ -1,8 +1,65 @@
 import macro from '@kitware/vtk.js/macros';
+import vtkBoundingBox from '@kitware/vtk.js/Common/DataModel/BoundingBox';
 import vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
+import { getSlabFootprintPoints } from '../../internal/slabFootprint';
+
+/**
+ * The corners of what a slab shows on its plane (`getSlabFootprintPoints`),
+ * or undefined for a mapper that shows one slice: a thickness up to the
+ * smallest spacing of the volume has no depth, as in the shader.
+ *
+ * @param image - The vtkImageData of the mapper
+ */
+export function getSlabPoints(mapper, image) {
+  const thickness = mapper.getSlabThickness();
+  const slicePlane = mapper.getSlicePlane();
+
+  if (
+    !image ||
+    !slicePlane ||
+    mapper.getSlicePolyData() ||
+    !(thickness > Math.min(...image.getSpacing()))
+  ) {
+    return;
+  }
+
+  const extent = image.getSpatialExtent();
+  const corners = Array.from({ length: 8 }, (_, corner) =>
+    image.indexToWorld(
+      [0, 1, 2].map((axis) => extent[2 * axis + ((corner >> axis) & 1)])
+    )
+  );
+  const normal = slicePlane.getNormal();
+  const length = Math.hypot(...normal);
+
+  return getSlabFootprintPoints(
+    corners,
+    slicePlane.getOrigin(),
+    normal.map((value) => value / length),
+    thickness / 2
+  );
+}
 
 function vtkSharedImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkSharedImageResliceMapper');
+
+  const computeBounds = publicAPI.computeBounds;
+  /**
+   * The bounds of what the mapper draws, which fit the camera to it. vtk.js
+   * cuts the bounds of the volume with the plane, and gives the volume itself
+   * for a slab whose plane lies beside it, away from the picture.
+   */
+  publicAPI.computeBounds = () => {
+    const points = getSlabPoints(publicAPI, publicAPI.getInputData());
+
+    if (!points?.length) {
+      computeBounds();
+      return;
+    }
+
+    vtkBoundingBox.reset(model.bounds);
+    points.forEach((point) => vtkBoundingBox.addPoint(model.bounds, ...point));
+  };
 
   const superDelete = publicAPI.delete;
   publicAPI.delete = () => {

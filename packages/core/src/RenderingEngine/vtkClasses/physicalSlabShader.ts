@@ -65,11 +65,43 @@ function withNearestSampling(source: string): string {
     );
 }
 
+const PLANE_BOUNDS_CHECK =
+  /if \(any\(greaterThan\(fragTexCoord, vec3\(1\.0\)\)\) \|\| any\(lessThan\(fragTexCoord, vec3\(0\.0\)\)\)\)/;
+
 /**
- * vtk.js 38 uses the count of valid samples as its next ray offset. A ray
- * with data on both sides then steps twice as far as intended. Replace just
- * that loop in our reslice mapper. Check the hook on vtk.js upgrades so a
- * changed shader cannot silently restore the old sampling rule.
+ * GLSL that finds the volume along a ray, in the coordinates of its texture.
+ * The outline of a projected label uses it too (`slabLabelOutlineShader`).
+ */
+const RAY_IN_VOLUME = `
+    bool cs3dIsInVolume(vec3 tc) {
+      return !(any(lessThan(tc, vec3(0.0))) || any(greaterThan(tc, vec3(1.0))));
+    }
+    // The part of a ray in the volume, at most \`reach\` steps on each side of
+    // its start. Empty, the first value above the second, for a ray that misses.
+    vec2 cs3dRayInVolume(vec3 tc, vec3 stepTC, float reach) {
+      vec2 part = vec2(-reach, reach);
+      for (int axis = 0; axis < 3; axis++) {
+        if (abs(stepTC[axis]) * reach < 1e-7) {
+          if (tc[axis] < 0.0 || tc[axis] > 1.0) return vec2(1.0, -1.0);
+        } else {
+          float low = -tc[axis] / stepTC[axis];
+          float high = (1.0 - tc[axis]) / stepTC[axis];
+          part = vec2(max(part.x, min(low, high)), min(part.y, max(low, high)));
+        }
+      }
+      return part;
+    }
+`;
+
+/**
+ * vtk.js casts a ray only where the plane itself lies in the volume, and uses
+ * the count of valid samples as its next ray offset, so a ray with data on
+ * both sides steps twice as far as intended. Replace the check and the loop in
+ * our reslice mapper: a pixel is empty only when its ray misses the volume
+ * within the slab. A ray that starts beside the volume skips the steps to it,
+ * so its samples lie at the same distances from the plane as those of its
+ * neighbours. Check the hooks on vtk.js upgrades so a changed shader cannot
+ * silently restore the old sampling rule.
  */
 function physicalSlabShader(fragment: string): string {
   const start = fragment.indexOf('int numSlices = 1;');
@@ -80,18 +112,35 @@ function physicalSlabShader(fragment: string): string {
       'Unsupported vtk.js reslice shader: missing slab sampling loop'
     );
   }
-  const declarations = withNearestSampling(fragment.slice(0, start)).replace(
+  const beforeLoop = withNearestSampling(fragment.slice(0, start)).replace(
     'uniform float slabThickness;',
-    'uniform float slabThickness;\nuniform vec4 slabValueOffset;\nuniform bool interactiveMIP;'
+    'uniform float slabThickness;\nuniform vec4 slabValueOffset;\nuniform bool interactiveMIP;' +
+      RAY_IN_VOLUME
   );
+  if (!PLANE_BOUNDS_CHECK.test(beforeLoop)) {
+    throw new Error(
+      'Unsupported vtk.js reslice shader: missing check of the plane'
+    );
+  }
   return (
-    declarations +
-    `
+    beforeLoop.replace(
+      PLANE_BOUNDS_CHECK,
+      `
     vec3 slabNormal = normalize(normalWCVSOutput);
     vec3 ray = slabNormal * vboScaling;
     // Convert one millimetre along the world ray to voxel index space.
     vec3 dims = vec3(textureSize(volumeTexture[0], 0));
     vec3 deltaTC = (WCTCMatrix0 * vec4(ray, 0.0)).xyz;
+    float halfDepth = slabThickness * 0.5;
+    // A thickness up to the smallest spacing is one slice.
+    bool hasDepth = slabThickness > min(spacing.x,min(spacing.y,spacing.z));
+    bool startsInside = cs3dIsInVolume(fragTexCoord);
+    vec2 inVolume = startsInside || !hasDepth
+      ? vec2(0.0)
+      : cs3dRayInVolume(fragTexCoord, deltaTC, halfDepth);
+    if (!startsInside && (!hasDepth || inVolume.x > inVolume.y))`
+    ) +
+    `
     vec3 stepIJK = abs(deltaTC * dims);
     float fastest = max(stepIJK.x, max(stepIJK.y, stepIJK.z));
     float other = stepIJK.x + stepIJK.y + stepIJK.z - fastest;
@@ -101,11 +150,14 @@ function physicalSlabShader(fragment: string): string {
     float samplesPerVoxel = other > fastest * ${RAY_AXIS_TOLERANCE}
       ? obliqueSamples : 1.0;
     float scaling = 1.0 / (fastest * samplesPerVoxel);
-    float halfDepth = slabThickness * 0.5;
-    int numSlices = 1;
+    int numSlices = startsInside ? 1 : 0;
     int maxSteps = int(max(dims.x, max(dims.y,dims.z)) * samplesPerVoxel) + 1;
-    for (int layer = 1; layer <= maxSteps; layer++) {
-      if (slabThickness <= min(spacing.x,min(spacing.y,spacing.z))) break;
+    // A ray that starts beside the volume has it on one side of the plane.
+    float nearest = max(0.0, max(inVolume.x, -inVolume.y));
+    float farthest = max(-inVolume.x, inVolume.y);
+    int firstLayer = max(1, int(nearest / scaling));
+    for (int layer = firstLayer; layer <= firstLayer + maxSteps; layer++) {
+      if (!hasDepth) break;
       float d = float(layer) * scaling;
       bool last = d >= halfDepth - scaling * ${SLAB_ENDPOINT_TOLERANCE};
       if (last) { d = halfDepth; }
@@ -113,13 +165,18 @@ function physicalSlabShader(fragment: string): string {
       for (int side = -1; side <= 1; side += 2) {
         float offset = float(side) * d;
         vec3 tc = fragTexCoord + offset * deltaTC;
-        if (any(lessThan(tc,vec3(0.0))) || any(greaterThan(tc,vec3(1.0)))) continue;
+        if (!cs3dIsInVolume(tc)) continue;
         inside = true;
         vec4 value = rawSampleTexture(fragWorldPos + ray * offset);
-        tvalue = compositeValue(tvalue, value, 0);
+        tvalue = numSlices == 0 ? value : compositeValue(tvalue, value, 0);
         numSlices++;
       }
-      if (last || !inside) break;
+      if (last || (!inside && d > farthest)) break;
+    }
+    if (numSlices == 0) {
+      // The ray clips a corner of the volume between two steps.
+      tvalue = rawSampleTexture(fragWorldPos + ray * 0.5 * (inVolume.x + inVolume.y));
+      numSlices = 1;
     }
     if (slabType == 2) tvalue /= float(numSlices);
     // Correct for normalized textures before the transfer function. Its

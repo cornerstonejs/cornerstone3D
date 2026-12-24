@@ -79,7 +79,7 @@ function createVector(): vec3 {
 /**
  * Returns the unit vectors of the volume axes i, j and k in world space.
  */
-function getVolumeAxes(volume: SliceVolume): Point3[] {
+function getVolumeAxes(volume: Pick<SliceVolume, 'direction'>): Point3[] {
   const { direction } = volume;
 
   return [
@@ -136,6 +136,33 @@ function getExactSliceAxis(
     EXACT_SLICE_ALIGNMENT
     ? sliceAxis
     : undefined;
+}
+
+/**
+ * Whether the rays along a view normal follow a volume axis, so that each of
+ * them keeps its place between the faces of the two other axes, at any depth.
+ * With gantry tilt the normal of the acquired plane does not: it crosses the
+ * frames, but the frames lie shifted against each other.
+ *
+ * @param axis - The axis of `getExactSliceAxis`, if any
+ * @internal
+ */
+function isRayAlongAxis(
+  volume: Pick<SliceVolume, 'direction'>,
+  viewPlaneNormal: Point3,
+  axis: number | undefined
+): boolean {
+  if (axis === undefined) {
+    return false;
+  }
+
+  const normal = vec3.normalize(
+    createVector(),
+    viewPlaneNormal as unknown as vec3
+  );
+  const alongAxis = getVolumeAxes(volume)[axis] as unknown as vec3;
+
+  return Math.abs(vec3.dot(normal, alongAxis)) >= EXACT_SLICE_ALIGNMENT;
 }
 
 /**
@@ -502,6 +529,7 @@ export {
   getVolumeSliceGeometry as default,
   getVolumeSliceGeometry,
   getExactSliceAxis,
+  isRayAlongAxis,
 };
 export type {
   VolumeSliceCamera,

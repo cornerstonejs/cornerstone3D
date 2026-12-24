@@ -6,7 +6,30 @@ const SLAB_LABEL_MASK =
   'int centerMask = labelSlabMask(fragTexCoord, outlineStepTC, halfSlab, scaling);';
 const SLAB_LABEL_HELPERS = 'int labelSlabMask(';
 
+// vtk.js looks along the slab from the plane and stops outside the volume. A ray
+// that starts beside the volume begins at its first sample in it.
+const MARCH_FORWARD = /vec3 tc = startTC;\s*float dist = 0\.0;/;
+const MARCH_BACK = /tc = startTC - stepTC;\s*dist = stepLen;/;
+
 const helpers = `
+// The number of steps from a point to the first sample of its ray in the
+// volume: 0 for a point in the volume, and for a ray that has none ahead.
+float cs3dStepsToVolume(vec3 tc, vec3 stepTC, float reach) {
+  if (cs3dIsInVolume(tc)) { return 0.0; }
+  vec2 part = cs3dRayInVolume(tc, stepTC, reach);
+  if (part.x > part.y || part.y < 0.0) { return 0.0; }
+  float first = ceil(part.x);
+  // The ray clips a corner of the volume between two steps.
+  return first > part.y ? 0.5 * (part.x + part.y) : first;
+}
+
+// The sample at a number of steps. Rounding can put the first sample in the
+// volume just outside it.
+vec3 cs3dSampleAt(vec3 tc, vec3 stepTC, float steps) {
+  vec3 at = tc + steps * stepTC;
+  return steps > 1.0 ? clamp(at, vec3(0.0), vec3(1.0)) : at;
+}
+
 int cs3dSlabLabelAt(vec3 tc) {
   return int(round(texture(volumeTexture[0], tc).r * labelScale0 + labelOffset0));
 }
@@ -17,8 +40,10 @@ int cs3dSlabLabel(vec3 center, vec3 towardCameraTC, float halfSlab, float stepLe
   int found = 0;
   for (int side = 1; side >= -1; side -= 2) {
     vec3 stepTC = float(side) * towardCameraTC;
-    vec3 tc = side > 0 ? center : center + stepTC;
-    for (float dist = side > 0 ? 0.0 : stepLen; dist <= halfSlab; dist += stepLen) {
+    float skipped = cs3dStepsToVolume(center, stepTC, halfSlab / stepLen);
+    if (side < 0) { skipped = max(skipped, 1.0); }
+    vec3 tc = cs3dSampleAt(center, stepTC, skipped);
+    for (float dist = skipped * stepLen; dist <= halfSlab; dist += stepLen) {
       if (any(greaterThan(tc, vec3(1.0))) || any(lessThan(tc, vec3(0.0)))) { break; }
       int label = cs3dSlabLabelAt(tc);
       if (wanted == 0 ? label > 0 : label == wanted) {
@@ -75,7 +100,25 @@ export default function slabLabelOutlineShader(fragment: string): string {
     return fragment;
   }
 
+  if (!MARCH_FORWARD.test(fragment) || !MARCH_BACK.test(fragment)) {
+    throw new Error(
+      'Unsupported vtk.js reslice shader: missing march along the slab'
+    );
+  }
+
   return fragment
+    .replace(
+      MARCH_FORWARD,
+      `float skipped = cs3dStepsToVolume(startTC, stepTC, halfSlab / stepLen);
+  vec3 tc = cs3dSampleAt(startTC, stepTC, skipped);
+  float dist = skipped * stepLen;`
+    )
+    .replace(
+      MARCH_BACK,
+      `skipped = max(1.0, cs3dStepsToVolume(startTC, -stepTC, halfSlab / stepLen));
+  tc = cs3dSampleAt(startTC, -stepTC, skipped);
+  dist = skipped * stepLen;`
+    )
     .replace(SLAB_LABEL_HELPERS, helpers + SLAB_LABEL_HELPERS)
     .replace(SLAB_LABEL_MASK, labelsAboveTracked);
 }

@@ -11,12 +11,18 @@ import labelmapFragmentShader from './labelmapFragmentShader';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
+import * as vtkMath from '@kitware/vtk.js/Common/Core/Math';
 import {
   computeObliqueSliceGeometryData,
   computeOrthoSliceGeometryData,
   computeResliceGeometryState,
 } from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/ResliceGeometryHelper';
-import { getExactSliceAxis } from '../../utilities/volumeSliceGeometry';
+import {
+  getExactSliceAxis,
+  isRayAlongAxis,
+} from '../../utilities/volumeSliceGeometry';
+import { getConvexPolygon } from '../../internal/slabFootprint';
+import { getSlabPoints } from './vtkSharedImageResliceMapper';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import { Representation } from '@kitware/vtk.js/Rendering/Core/Property/Constants';
 import InterpolationType from '../../enums/InterpolationType';
@@ -203,6 +209,29 @@ function findLabelOutlineProperties(actor, currentValidInputs) {
   return labelmapProperties;
 }
 
+/**
+ * The polygon that a slab draws on its plane, in the form of the geometry
+ * helpers of vtk.js: around everything that the slab shows, not only the cut of
+ * the plane. A slab beside the volume has none.
+ *
+ * @param points - The corners of what the slab shows (`getSlabPoints`)
+ */
+function computeSlabGeometryData(points, slicePlane) {
+  const normal = [...slicePlane.getNormal()];
+
+  vtkMath.normalize(normal);
+
+  const polygon = getConvexPolygon(points, normal);
+
+  return {
+    points: Float32Array.from(polygon.flat()),
+    polys: Uint16Array.from(
+      polygon.length ? [polygon.length, ...polygon.keys()] : []
+    ),
+    normalsData: Float32Array.from(polygon.flatMap(() => normal)),
+  };
+}
+
 function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLImageResliceMapper');
 
@@ -213,35 +242,50 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
     const image = model.currentValidInputs[0].imageData;
     const { resGeomString, slicePD, slicePlane, orthoSlicing, orthoAxis } =
       computeResliceGeometryState(model.renderable, image);
-    if (model.resliceGeom && model.resliceGeomUpdateString === resGeomString)
+    const thickness = model.renderable.getSlabThickness();
+    const geometryString = thickness
+      ? `${resGeomString}Slab${thickness}`
+      : resGeomString;
+    if (model.resliceGeom && model.resliceGeomUpdateString === geometryString)
       return;
     if (slicePD || !image || !slicePlane) return updateGeometry();
 
     // vtk.js tests whether the normal follows a grid step. With gantry
     // tilt that step can cross the acquired plane at an angle. A constant
     // index is valid only for a normal perpendicular to the other two axes.
-    const axis = getExactSliceAxis(
-      { direction: image.getDirection() },
-      slicePlane.getNormal()
-    );
-    if (axis === (orthoSlicing ? orthoAxis : undefined))
-      return updateGeometry();
+    const grid = { direction: image.getDirection() };
+    const normal = slicePlane.getNormal();
+    const axis = getExactSliceAxis(grid, normal);
+    // The rays of any other slab reach the volume beside the cut of the plane.
+    const slabPoints = isRayAlongAxis(grid, normal, axis)
+      ? undefined
+      : getSlabPoints(model.renderable, image);
+    if (!slabPoints && axis === (orthoSlicing ? orthoAxis : undefined)) {
+      updateGeometry();
+      model.resliceGeomUpdateString = geometryString;
+      return;
+    }
 
-    const { points, polys, normalsData } =
-      axis === undefined
-        ? computeObliqueSliceGeometryData(
-            image,
-            slicePlane,
-            model.outlineFilter,
-            model.cutter,
-            model.lineToSurfaceFilter
-          )
-        : computeOrthoSliceGeometryData(
-            image,
-            slicePlane,
-            axis,
-            model.transform
-          );
+    let data;
+    if (slabPoints) {
+      data = computeSlabGeometryData(slabPoints, slicePlane);
+    } else if (axis === undefined) {
+      data = computeObliqueSliceGeometryData(
+        image,
+        slicePlane,
+        model.outlineFilter,
+        model.cutter,
+        model.lineToSurfaceFilter
+      );
+    } else {
+      data = computeOrthoSliceGeometryData(
+        image,
+        slicePlane,
+        axis,
+        model.transform
+      );
+    }
+    const { points, polys, normalsData } = data;
     const geometry = (model.resliceGeom ??= vtkPolyData.newInstance());
     geometry.getPoints().setData(points, 3);
     geometry.getPolys().setData(polys, 1);
@@ -252,7 +296,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         name: 'Normals',
       })
     );
-    model.resliceGeomUpdateString = resGeomString;
+    model.resliceGeomUpdateString = geometryString;
     geometry.modified();
   };
 
