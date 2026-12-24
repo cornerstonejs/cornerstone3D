@@ -9,11 +9,8 @@ import type {
   EventTypes,
   ICamera,
   IStackInput,
-  IVoxelManager,
   Point2,
-  Point3,
   ReferenceViewableCheck,
-  RGB,
   ViewReference,
   ViewReferenceSpecifier,
 } from '../../../types';
@@ -21,7 +18,6 @@ import { Events, ViewportStatus, ViewportType } from '../../../enums';
 import triggerEvent from '../../../utilities/triggerEvent';
 import { frameNumberToTimeSeconds } from '../../../utilities/VideoUtilities';
 import FrameRange from '../../../utilities/FrameRange';
-import VoxelManager from '../../../utilities/VoxelManager';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import { generateFrameImageId } from '../../../utilities/splitImageIdsBy4DTags';
 import imageIdToURI from '../../../utilities/imageIdToURI';
@@ -60,6 +56,7 @@ import type VideoPicture from './VideoPicture';
 import { createFramePixels, type VideoFramePixels } from './VideoPicture';
 import { coreLog } from '../../../utilities/logger';
 import { videoLoadError } from './videoLoadError';
+import { createVideoImageData, getVideoImageGeometry } from './videoImageData';
 
 const log = coreLog.getLogger('RenderingEngine', 'VideoViewport');
 
@@ -91,9 +88,11 @@ class VideoViewport extends BaseViewport<
   private imageRenderedFrame?: number;
 
   /** The images drawn over the video. */
-  private readonly overlayImages = new VideoOverlayImages(() =>
-    this.getOverlayGeometry()
-  );
+  private readonly overlayImages = new VideoOverlayImages(() => {
+    const metadata = this.getVideoData()?.metadata;
+
+    return metadata && getVideoImageGeometry(metadata);
+  });
 
   /** The canvas just above the video that the overlay images draw on. */
   private readonly overlayLayer = new VideoOverlayLayer(this.element);
@@ -614,35 +613,14 @@ class VideoViewport extends BaseViewport<
       return;
     }
 
-    const { metadata } = videoData;
-    const scalarData = this.getFramePixels();
-    const worldToIndex = (point: Point3): Point3 => [point[0], point[1], 0];
+    const element = this.getVideoElement();
 
-    return {
-      dimensions: metadata.dimensions,
-      spacing: metadata.spacing,
-      origin: metadata.origin,
-      direction: metadata.direction as CPUIImageData['direction'],
-      metadata: {
-        Modality: videoData.modality,
-        FrameOfReferenceUID: this.getFrameOfReferenceUID(),
-      },
-      scalarData,
-      imageData: {
-        getDirection: () => metadata.direction as CPUIImageData['direction'],
-        getDimensions: () => metadata.dimensions,
-        getRange: () => [0, 255],
-        getScalarData: () => this.getFramePixels(),
-        getSpacing: () => metadata.spacing,
-        worldToIndex,
-        indexToWorld: worldToIndex,
-      },
-      voxelManager: this.getFrameVoxelManager(scalarData),
-      hasPixelSpacing: metadata.hasPixelSpacing,
-      preScale: {
-        scaled: false,
-      },
-    };
+    return createVideoImageData(videoData, {
+      frameOfReferenceUID: this.getFrameOfReferenceUID(),
+      getPixels: () => this.getFramePixels(),
+      frameSize: { width: element?.videoWidth, height: element?.videoHeight },
+      voxelManagerId: `videoFrame:${this.id}`,
+    });
   }
 
   /**
@@ -1565,68 +1543,6 @@ class VideoViewport extends BaseViewport<
       this.getVideoPicture()?.readPixels(this.getDisplayedFrameNumber()) ??
       createFramePixels()
     );
-  }
-
-  /**
-   * A voxel manager over the RGBA pixels of the frame, whose value at a pixel
-   * is its `[r, g, b]` triple, as on the legacy video viewport.
-   *
-   * @returns undefined when the pixels do not fill the frame, so that the
-   * tools report no statistics and never a wrong value.
-   */
-  private getFrameVoxelManager(
-    scalarData: VideoFramePixels
-  ): IVoxelManager<number> | IVoxelManager<RGB> | undefined {
-    const element = this.getVideoElement();
-    const width = element?.videoWidth;
-    const height = element?.videoHeight;
-
-    if (!width || !height || scalarData.length !== width * height * 4) {
-      return undefined;
-    }
-
-    return VoxelManager.createScalarVolumeVoxelManager({
-      dimensions: [width, height, 1],
-      scalarData,
-      numberOfComponents: 4,
-      id: `videoFrame:${this.id}:${scalarData.frameNumber}`,
-    });
-  }
-
-  /**
-   * The geometry of the video that a canvas actor over it reads: its size,
-   * spacing, origin and direction, and the index of a world point, which is
-   * the point itself, as `getImageData` gives it. It reads no pixels.
-   */
-  private getOverlayGeometry():
-    | (Pick<
-        CPUIImageData,
-        'dimensions' | 'spacing' | 'origin' | 'direction'
-      > & {
-        imageData: Pick<
-          CPUIImageData['imageData'],
-          'worldToIndex' | 'indexToWorld'
-        >;
-      })
-    | undefined {
-    const metadata = this.getVideoData()?.metadata;
-
-    if (!metadata) {
-      return;
-    }
-
-    const worldToIndex = (point: Point3): Point3 => [point[0], point[1], 0];
-
-    return {
-      dimensions: metadata.dimensions,
-      spacing: metadata.spacing,
-      origin: metadata.origin,
-      direction: metadata.direction as CPUIImageData['direction'],
-      imageData: {
-        worldToIndex,
-        indexToWorld: worldToIndex,
-      },
-    };
   }
 
   /**

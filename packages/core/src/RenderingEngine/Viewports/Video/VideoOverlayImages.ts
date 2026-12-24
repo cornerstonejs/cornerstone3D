@@ -1,20 +1,12 @@
 import cache from '../../../cache/cache';
 import type {
   ActorEntry,
-  CPUIImageData,
   IStackInput,
   IViewport,
   ImageActor,
 } from '../../../types';
 import CanvasActor from '../../CanvasActor';
-
-/** The geometry of a video that an image over it reads: no pixels. */
-export type VideoOverlayGeometry = Pick<
-  CPUIImageData,
-  'dimensions' | 'spacing' | 'origin' | 'direction'
-> & {
-  imageData: Pick<CPUIImageData['imageData'], 'worldToIndex' | 'indexToWorld'>;
-};
+import type { VideoImageGeometry } from './videoImageData';
 
 /**
  * The images over a video, one canvas actor each, in the order they were
@@ -27,7 +19,7 @@ export default class VideoOverlayImages {
 
   /** @param getGeometry - Gives the geometry of the video under the images. */
   constructor(
-    private readonly getGeometry: () => VideoOverlayGeometry | undefined
+    private readonly getGeometry: () => VideoImageGeometry | undefined
   ) {}
 
   /** The actor entries of the images, the lowest first. */
