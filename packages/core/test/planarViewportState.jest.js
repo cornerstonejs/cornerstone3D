@@ -308,6 +308,28 @@ describe('PlanarViewport view state', () => {
     expect(rotations).toEqual([30, 60, 90, 120]);
   });
 
+  it('takes the rendering engine and the camera of its events from the base viewport', () => {
+    const { viewport } = track(createViewport());
+
+    for (const name of ['getRenderingEngine', 'getCameraForEvent']) {
+      expect(Object.hasOwn(PlanarViewport.prototype, name)).toBe(false);
+    }
+
+    expect(viewport.getRenderingEngine()).toBe(
+      renderingEngineCache.get(viewport.renderingEngineId)
+    );
+    expect(viewport.getCameraForEvent()).toEqual(viewport.getViewState());
+
+    const image = createPlanarImage('base-camera-image-1');
+
+    addPlanarImageMetadata([image.imageId]);
+    mountStackBinding(viewport, [image]);
+
+    expect(viewport.getCameraForEvent()).toEqual(
+      viewport.getResolvedView().toICamera()
+    );
+  });
+
   it('does not expose view-presentation methods on Planar Next', () => {
     const { viewport } = track(createViewport());
 

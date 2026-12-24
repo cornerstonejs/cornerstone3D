@@ -3041,15 +3041,6 @@ class PlanarViewport extends BaseViewport<
   // ====================================================================
 
   /**
-   * Returns the rendering engine that owns this viewport.
-   *
-   * @returns The parent rendering engine, if it is still registered.
-   */
-  getRenderingEngine() {
-    return renderingEngineCache.get(this.renderingEngineId);
-  }
-
-  /**
    * Builds a spatial reference object for cross-viewport synchronization.
    *
    * @param viewRefSpecifier - Optional fields that refine the produced
@@ -6502,16 +6493,6 @@ class PlanarViewport extends BaseViewport<
     return this.getResolvedView()?.toICamera() as unknown as
       | ICamera
       | undefined;
-  }
-
-  protected getCameraForEvent(): ICamera {
-    const resolvedView = this.getResolvedView();
-
-    if (resolvedView) {
-      return resolvedView.toICamera() as unknown as ICamera;
-    }
-
-    return this.getViewState() as unknown as ICamera;
   }
 
   private getCurrentFraming(): DerivedPlanarFraming | undefined {
