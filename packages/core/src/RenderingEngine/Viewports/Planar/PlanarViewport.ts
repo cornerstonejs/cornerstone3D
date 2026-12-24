@@ -3515,17 +3515,23 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Sets the active image index and resolves the corresponding image id.
+   * Goes to a slice by its index, and resolves the id of its image.
    *
    * On a stack `getCurrentImageIdIndex` gives the new index at once, and the
    * promise resolves once the image is shown or its load failed. Asking for
    * the index that is shown resolves at once. Asking again for an index whose
    * image failed to load loads it again.
    *
-   * @param imageIdIndex - Requested zero-based image index.
-   * @returns The resolved image id after clamping.
+   * In a volume the index counts the slices along the view, which can run
+   * against the order of `getImageIds`. To go to an image by its id use
+   * `setViewReference({ referencedImageId })`.
+   *
+   * @param imageIdIndex - Requested zero-based index, kept between the first
+   * and the last slice of the view.
+   * @returns The id of the image of that slice. It is undefined, as
+   * `getCurrentImageId`, for a slice of a volume that shows no single image.
    */
-  setImageIdIndex(imageIdIndex: number): Promise<string> {
+  setImageIdIndex(imageIdIndex: number): Promise<string | undefined> {
     const imageIds = this.getImageIds();
 
     if (!imageIds.length) {
@@ -3538,8 +3544,6 @@ class PlanarViewport extends BaseViewport<
       Math.max(0, imageIdIndex),
       this.getMaxImageIdIndex()
     );
-    const resolvedImageId =
-      imageIds[clampedImageIdIndex] || imageIds[imageIds.length - 1];
     const rendering = this.getCurrentPlanarRendering();
 
     if (isVolumeRenderMode(rendering?.renderMode)) {
@@ -3555,9 +3559,11 @@ class PlanarViewport extends BaseViewport<
         });
       }
 
-      return Promise.resolve(resolvedImageId);
+      return Promise.resolve(this.getCurrentImageId());
     }
 
+    const resolvedImageId =
+      imageIds[clampedImageIdIndex] || imageIds[imageIds.length - 1];
     const imageLoads =
       rendering?.renderMode === PlanarRenderModeId.VTK_FRAME ||
       rendering?.renderMode === PlanarRenderModeId.CANVAS_FRAME
@@ -3604,9 +3610,8 @@ class PlanarViewport extends BaseViewport<
    * the slab thickness of the source in volume mode; `volumeId` names
    * another volume of the viewport whose spacing along the view gives the
    * step in volume mode.
-   * @returns The resolved image id after scrolling; with a step of a slab or
-   * of another volume, the image on display, undefined out of the
-   * acquisition plane.
+   * @returns The id of the image that it goes to, undefined for a slice of a
+   * volume that shows no single image, out of the acquisition plane.
    */
   scroll(
     delta: number,

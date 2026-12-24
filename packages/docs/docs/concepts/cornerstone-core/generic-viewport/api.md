@@ -227,8 +227,14 @@ a slice point of that volume internally.
 await viewport.setImageIdIndex(viewport.getCurrentImageIdIndex() + 1);
 ```
 
-The promise resolves when the image shows. The index changes at once, and
-`viewport.getCurrentImageId()` follows with the picture.
+The promise resolves with the ID of the image when the image shows. The index
+changes at once, and `viewport.getCurrentImageId()` follows with the picture.
+
+In a volume the index counts the slices along the view, which can run against
+the order of `viewport.getImageIds()`, and the promise gives `undefined` for a
+slice that shows no single image, such as a sagittal cut of axial images. To go
+to an image by its ID, use
+`viewport.setViewReference({ referencedImageId: imageId })`.
 
 ## Update Display Set Appearance
 
