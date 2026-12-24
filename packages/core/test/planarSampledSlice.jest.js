@@ -2049,8 +2049,8 @@ describe('PlanarViewport with automatic texture selection', () => {
     await mount();
 
     const remount = jest
-      .spyOn(viewport, 'applyRenderingPipelineUpdate')
-      .mockResolvedValue(undefined);
+      .spyOn(viewport.remounts, 'start')
+      .mockImplementation(() => undefined);
 
     viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { lower: 0, upper: 80 },
@@ -2224,7 +2224,7 @@ describe('PlanarViewport with automatic texture selection', () => {
   });
 
   it('keeps the GPU volume decision when a 3D texture is requested', async () => {
-    const remount = jest.spyOn(viewport, 'applyRenderingPipelineUpdate');
+    const remount = jest.spyOn(viewport.remounts, 'start');
 
     viewport.renderPathResolver = {
       resolve: (_type, _data, options) => ({

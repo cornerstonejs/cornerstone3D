@@ -1,25 +1,25 @@
-import type { Point3 } from '../../../types';
+import { Events } from '../../../enums';
+import eventTarget from '../../../eventTarget';
 import type { EffectiveRenderBackend } from '../../../types/RenderBackendRegistry';
 import {
   getRenderBackendForRenderMode,
   isImageRenderMode,
   isVolumeRenderMode,
 } from '../../helpers/renderBackendRegistry';
+import triggerEvent from '../../../utilities/triggerEvent';
 import type { LoadedData } from '../ViewportArchitectureTypes';
 import type PlanarDataLoader from './PlanarDataLoader';
+import type PlanarDrawHolds from './PlanarDrawHolds';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import { getMountedOptions } from './planarMountOptions';
 import type PlanarMountRecords from './PlanarMountRecords';
-import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
 import type PlanarRenderPathErrors from './PlanarRenderPathErrors';
 import type PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
-import { getPlanarViewStateOnVolumePath } from './planarSliceState';
 import type {
   PlanarDisplaySetAppearance,
   PlanarEffectiveRenderMode,
   PlanarMountOptions,
   PlanarPayload,
-  PlanarViewState,
   RenderPlanReason,
 } from './PlanarViewportTypes';
 import type { PlanarScene } from './planarScene';
@@ -39,14 +39,9 @@ export type PlanarRemountsHost = Pick<
   renderPlan: PlanarRenderPlanTracker;
   volumeMoves: PlanarVolumeMoves;
   withheldSlabs: PlanarWithheldSlabs;
+  drawHolds: PlanarDrawHolds;
   loader: Pick<PlanarDataLoader, 'load'>;
   errors: PlanarRenderPathErrors;
-  /** Writes a view state patch with no draw and no event. */
-  stageViewState(patch: Partial<PlanarViewState>): void;
-  getCurrentImageIdIndex(): number;
-  getFocalPoint(): Point3 | undefined;
-  /** Runs one pass: `remountBindings`, and what the viewport does around it. */
-  runPass(modes: Map<string, PlanarEffectiveRenderMode>): Promise<void>;
   /** Replaces a binding (`BaseViewport.addLoadedData`). */
   bind(
     displaySetId: string,
@@ -61,13 +56,29 @@ export type PlanarRemountsHost = Pick<
    * each default that changed since.
    */
   watchAppearance(displaySetId: string): () => void;
+  /**
+   * Remembers the camera. The function that it gives fires `CAMERA_MODIFIED`
+   * when the camera changed since.
+   */
+  watchCamera(): () => void;
+  /**
+   * Gives the view state the place of the image on display in the volume that
+   * the source moves to, with no draw and no event. The function that it gives
+   * puts the slice and the orientation back.
+   */
+  stageViewOnVolume(
+    displaySetId: string,
+    binding: PlanarDataBinding,
+    data: LoadedData<PlanarPayload>
+  ): () => void;
   /** What a binding draws with now. */
   getAppliedAppearance(
     displaySetId: string
   ): PlanarDisplaySetAppearance | undefined;
   /** Ends the requested move of a display set, made or failed. */
   endVolumeMove(displaySetId: string, moved: boolean): void;
-  render(): void;
+  /** Brings the view up to date after a pass changed the bindings, and draws. */
+  refresh(): void;
 };
 
 /** A pass that has not settled yet, and the render modes that it decided. */
@@ -104,7 +115,7 @@ class PlanarRemounts {
    */
   start(): void {
     const modes = new Map<string, PlanarEffectiveRenderMode>();
-    const update = this.host.runPass(modes);
+    const update = this.runPass(modes);
 
     this.pending = { update, modes };
     void update.finally(() => {
@@ -117,6 +128,58 @@ class PlanarRemounts {
   /** The end of the pending pass, also of one that failed, if one runs. */
   getPendingPass(): Promise<void> | undefined {
     return this.pending?.update.catch(() => undefined);
+  }
+
+  /**
+   * One pass (`remountBindings`). From its start to its end it holds the draws
+   * of the viewport (`PlanarDrawHolds`), so no frame shows the new source with
+   * the old overlays while a mount waits for its data. A pass that started with
+   * a requested move to the volume and mounted the source again fires
+   * `CAMERA_MODIFIED` once when the view changed, after its one draw.
+   */
+  private async runPass(
+    pendingModes: Map<string, PlanarEffectiveRenderMode>
+  ): Promise<void> {
+    if (this.host.isDestroyed()) {
+      return;
+    }
+
+    const sourceBinding = this.host.getCurrentBinding();
+    const announceCamera = this.host.volumeMoves.isEmpty()
+      ? undefined
+      : this.host.watchCamera();
+    let changed = false;
+
+    const releaseDraws = this.host.drawHolds.hold();
+
+    try {
+      changed = await this.remountBindings(pendingModes);
+
+      if (changed) {
+        this.host.refresh();
+      }
+    } finally {
+      releaseDraws();
+    }
+
+    if (!changed) {
+      return;
+    }
+
+    if (sourceBinding !== this.host.getCurrentBinding()) {
+      announceCamera?.();
+    }
+
+    // The rebuilt render paths replaced the actors of the viewport. Announce it
+    // so consumers that decorate actors (segmentation representations restyle
+    // their labelmap overlays through this) can re-reconcile against the new
+    // instances; the swap itself cannot know about them.
+    const { renderingEngineId, viewportId } = this.host.getRenderContext();
+
+    triggerEvent(eventTarget, Events.RENDERING_PIPELINE_CHANGED, {
+      renderingEngineId,
+      viewportId,
+    });
   }
 
   /**
@@ -144,7 +207,7 @@ class PlanarRemounts {
    * the pass has decided it.
    * @returns Whether the pass is still the current one and changed a binding.
    */
-  async remountBindings(
+  private async remountBindings(
     pendingModes: Map<string, PlanarEffectiveRenderMode>
   ): Promise<boolean> {
     const passId = ++this.passId;
@@ -319,8 +382,8 @@ class PlanarRemounts {
    *   a VOI LUT function that the user or the application set stays on display,
    *   and a key without one takes the default of the volume, the one of its
    *   canonical middle image, in place of the default of the image on display;
-   * - for the source, the view state gets the slice and the orientation of
-   *   `getPlanarViewStateOnVolumePath`.
+   * - for the source, the view state gets the place of that image in the
+   *   volume (`stageViewOnVolume`).
    *
    * @returns A function that puts the mount record and the view state back for
    * a mount that did not bind.
@@ -332,27 +395,11 @@ class PlanarRemounts {
   ): () => void {
     const { records } = this.host;
     const mounted = records.get(displaySetId);
-    const { slice, orientation } = this.host.getViewState();
-
-    if (binding === this.host.getCurrentBinding()) {
-      const { imageIds } = binding.data as LoadedData<PlanarPayload>;
-
-      this.host.stageViewState(
-        getPlanarViewStateOnVolumePath({
-          viewState: this.host.getViewState(),
-          imageVolume: data.imageVolume,
-          imageId: imageIds[this.host.getCurrentImageIdIndex()],
-          showsPlaneOfImages: (name) =>
-            !!mounted &&
-            defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
-              mounted.descriptor,
-              name
-            ),
-          getFocalPoint: () => this.host.getFocalPoint(),
-        })
-      );
-    }
-
+    const restoreView = this.host.stageViewOnVolume(
+      displaySetId,
+      binding,
+      data
+    );
     const restoreRecord =
       mounted &&
       records.stage(displaySetId, {
@@ -370,7 +417,7 @@ class PlanarRemounts {
       restoreRecord?.();
 
       if (this.host.getBindings().get(displaySetId) === binding) {
-        this.host.stageViewState({ slice, orientation });
+        restoreView();
       }
     };
   }
@@ -392,7 +439,7 @@ class PlanarRemounts {
 
     if (props !== undefined) {
       binding.updateAppearance(props);
-      this.host.render();
+      this.host.getRenderContext().display.renderNow();
     }
 
     this.host.renderPlan.update(displaySetId);

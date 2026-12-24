@@ -134,7 +134,9 @@ import { createPlanarSliceBand } from './planarSliceBand';
 import {
   getPlanarOpeningSlice,
   getPlanarSliceOfTurnedView,
+  getPlanarViewStateOnVolumePath,
 } from './planarSliceState';
+import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
 import PlanarRequestedImage, {
   getRequestedImageLoad,
 } from './PlanarRequestedImage';
@@ -151,6 +153,7 @@ import type {
 import type { FidelityDisplay } from '../../helpers/fidelityIndicator/displaySpacingOfViewport';
 import { type FidelityLine } from '../../helpers/fidelityIndicator/fidelityIndicatorState';
 import PlanarMountedData from './PlanarMountedData';
+import type { PlanarDataBinding } from './PlanarMountedData';
 import PlanarMountRecords from './PlanarMountRecords';
 import PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
 import PlanarViewReferenceController from './PlanarViewReferenceController';
@@ -465,12 +468,8 @@ class PlanarViewport extends BaseViewport<
       renderPlan: this.renderPlan,
       volumeMoves: this.volumeMoves,
       withheldSlabs: this.withheldSlabByBinding,
+      drawHolds: this.drawHolds,
       errors: this.renderPathErrors,
-      stageViewState: (patch) => this.stageViewState(patch),
-      getCurrentImageIdIndex: () => this.getCurrentImageIdIndex(),
-      getFocalPoint: () =>
-        this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined,
-      runPass: (modes) => this.applyRenderingPipelineUpdate(modes),
       loader: this.dataLoader,
       bind: (displaySetId, data, options, isStale) =>
         this.addLoadedData(displaySetId, data, options, isStale),
@@ -482,9 +481,20 @@ class PlanarViewport extends BaseViewport<
       },
       getAppliedAppearance: (displaySetId) =>
         this.getAppliedAppearance(displaySetId),
+      watchCamera: () => {
+        const before = this.getResolvedCameraForEvent();
+
+        return () => {
+          if (before && !deepEqual(before, this.getResolvedCameraForEvent())) {
+            this.triggerCameraModifiedEvent(before);
+          }
+        };
+      },
+      stageViewOnVolume: (displaySetId, binding, data) =>
+        this.stageViewOnVolume(displaySetId, binding, data),
       endVolumeMove: (displaySetId, moved) =>
         this.endVolumeMove(displaySetId, moved),
-      render: () => this.render(),
+      refresh: () => this.finishRemount(),
     });
     this.layerRouting = new PlanarLayerRouting({
       ...this.scene,
@@ -1859,7 +1869,7 @@ class PlanarViewport extends BaseViewport<
    * that is about to move, and gets every other field at once. The stored
    * appearance is the new one, and the remounted binding gets it. When the
    * change starts a remount, the render that it asks for is held with the
-   * renders of the remount (`applyRenderingPipelineUpdate`).
+   * renders of the remount (`PlanarRemounts`).
    *
    * A slab on a display set that is drawn from its images moves it to the
    * volume of its images in place, by the same remount (`ensureVolume`).
@@ -3228,60 +3238,44 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * One pass of the live remount (`PlanarRemounts.remountBindings`), with what
-   * the viewport does around it. From its start to its end it holds the renders
-   * of this viewport (`PlanarDrawHolds`), so no frame shows the new source
-   * with the old overlays while a mount waits for its data. A pass
-   * that started with a requested move to the volume and mounted the source
-   * again fires `CAMERA_MODIFIED` once when the view changed, after its one
-   * render.
+   * Gives the view state the slice and the orientation that the source keeps as
+   * it moves from its images to their volume
+   * (`getPlanarViewStateOnVolumePath`). A layer that moves leaves them alone.
+   *
+   * @returns A function that puts the slice and the orientation back, for a
+   * move that failed.
    */
-  private async applyRenderingPipelineUpdate(
-    pendingModes: Map<string, PlanarEffectiveRenderMode>
-  ): Promise<void> {
-    if (this.isDestroyed) {
-      return;
+  private stageViewOnVolume(
+    displaySetId: string,
+    binding: PlanarDataBinding,
+    data: LoadedData<PlanarPayload>
+  ): () => void {
+    const { slice, orientation } = this.viewState;
+    const { imageIds } = binding.data as LoadedData<PlanarPayload>;
+    const descriptor = this.mountRecords.get(displaySetId)?.descriptor;
+
+    if (binding === this.getCurrentBinding()) {
+      this.stageViewState(
+        getPlanarViewStateOnVolumePath({
+          viewState: this.viewState,
+          imageVolume: data.imageVolume,
+          imageId: imageIds[this.getCurrentImageIdIndex()],
+          showsPlaneOfImages: (name) =>
+            !!descriptor &&
+            defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
+              descriptor,
+              name
+            ),
+          getFocalPoint: () =>
+            this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined,
+        })
+      );
     }
 
-    const sourceBinding = this.getCurrentBinding();
-    const previousCamera = this.volumeMoves.isEmpty()
-      ? undefined
-      : this.getResolvedCameraForEvent();
-    let changed = false;
-
-    const releaseDraws = this.drawHolds.hold();
-
-    try {
-      changed = await this.remounts.remountBindings(pendingModes);
-
-      if (changed) {
-        this.finishRemount();
-        this.layerRouting.moveUnavailableLayers();
-      }
-    } finally {
-      releaseDraws();
-    }
-
-    if (!changed) {
-      return;
-    }
-
-    if (
-      previousCamera &&
-      sourceBinding !== this.getCurrentBinding() &&
-      !deepEqual(previousCamera, this.getResolvedCameraForEvent())
-    ) {
-      this.triggerCameraModifiedEvent(previousCamera);
-    }
-
-    // The rebuilt render paths replaced this viewport's actors. Announce it so
-    // consumers that decorate actors (segmentation representations restyle
-    // their labelmap overlays through this) can re-reconcile against the new
-    // instances; the swap itself cannot know about them.
-    triggerEvent(eventTarget, Events.RENDERING_PIPELINE_CHANGED, {
-      renderingEngineId: this.renderingEngineId,
-      viewportId: this.id,
-    });
+    return () => {
+      this.viewResolver.clear();
+      this.viewState = { ...this.viewState, slice, orientation };
+    };
   }
 
   /**
@@ -3313,7 +3307,8 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * Brings the viewport up to date after a pass changed its bindings. The
-   * render that it asks for is held until the pass releases its hold.
+   * render that it asks for is held until the pass releases its hold. A layer
+   * that found no room for its texture asks for another pass.
    */
   private finishRemount(): void {
     // Re-assert the source binding's render mode: every remounted path
@@ -3329,6 +3324,7 @@ class PlanarViewport extends BaseViewport<
     this.viewResolver.clear();
     this.updateBindingsCameraState();
     this.render();
+    this.layerRouting.moveUnavailableLayers();
   }
 
   /**
