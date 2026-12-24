@@ -284,6 +284,7 @@ class UltrasoundDirectionalTool extends AnnotationTool {
       handleIndex,
       annotation,
       viewportsToRender,
+      movingTextBox,
     };
     this._activateModify(element);
 
