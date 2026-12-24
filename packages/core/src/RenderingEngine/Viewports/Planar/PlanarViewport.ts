@@ -5,7 +5,6 @@ import {
   type ViewportContentMode,
 } from '../../../internal/viewportContentMode';
 import { type CropPlane, updatePlanarCrop } from './planarCrop';
-import { noteImageTextureSize } from './planarImageTextureLimit';
 import { canvasFrameReady } from '../../helpers/canvasRecovery';
 import type { VOILUTState } from '../../../types';
 import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
@@ -16,7 +15,6 @@ import {
 import { vec3 } from 'gl-matrix';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import {
-  getEffectiveRenderBackend,
   hasFailedDraw,
   isWebGLUnavailable,
   recordFailedDraw,
@@ -32,12 +30,10 @@ import {
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import { coreLog } from '../../../utilities/logger';
 import {
-  getRenderBackendForRenderMode,
   getRenderSurfaceForRenderMode,
   isImageRenderMode,
   isVolumeRenderMode,
 } from '../../helpers/renderBackendRegistry';
-import type { EffectiveRenderBackend } from '../../../types/RenderBackendRegistry';
 import type {
   ActorEntry,
   CPUIImageData,
@@ -109,11 +105,7 @@ import {
 } from './planarOrientationVectors';
 import { createPlanarRenderPathResolver } from './PlanarRenderPathResolver';
 import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
-import type { PlanarRenderPathDecisionOptions } from './PlanarRenderPathDecisionService';
-import {
-  normalizePlanarOrientation,
-  selectPlanarRenderPath,
-} from './planarRenderPathSelector';
+import { normalizePlanarOrientation } from './planarRenderPathSelector';
 import type { SelectedPlanarRenderPath } from './planarRenderPathSelector';
 import { clonePlanarOrientation } from './planarOrientationAndScaling';
 import { getShownSliceImageIds, getShownVolume } from '../volumeDimensionGroup';
@@ -157,6 +149,7 @@ import PlanarGpuSlabHolds from './PlanarGpuSlabHolds';
 import PlanarLayerRouting from './PlanarLayerRouting';
 import PlanarWithheldSlabs from './PlanarWithheldSlabs';
 import PlanarRemounts from './PlanarRemounts';
+import PlanarDataLoader from './PlanarDataLoader';
 import PlanarRequestedImage, {
   getRequestedImageLoad,
 } from './PlanarRequestedImage';
@@ -186,9 +179,7 @@ import {
   reductionFactorsOf,
 } from '../../helpers/fidelityIndicator/fidelityIndicatorState';
 import PlanarMountedData from './PlanarMountedData';
-import PlanarMountRecords, {
-  readRegisteredDescriptor,
-} from './PlanarMountRecords';
+import PlanarMountRecords from './PlanarMountRecords';
 import PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
 import PlanarViewReferenceController from './PlanarViewReferenceController';
 import { getOrientationOfReference } from './planarReferenceOrientation';
@@ -200,8 +191,6 @@ import {
 } from './planarViewReference';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses/createSharpeningSmoothingRenderPasses';
 import {
-  drawsFromOwnVolume,
-  getImageIdIndexOfInitialViewReference,
   getMountedOptions,
   getSourceFirstOrder,
   localImage,
@@ -210,10 +199,8 @@ import {
   warnOfMountMode,
 } from './planarMountOptions';
 import {
-  hasSameMountInputs,
   isRemovedVolume,
   type PlanarDataLoad,
-  type PlanarDataLoadContext,
   withBestCachedImage,
 } from './planarDataLoad';
 export type { PlanarReferenceContext } from './PlanarViewReferenceController';
@@ -317,6 +304,7 @@ class PlanarViewport extends BaseViewport<
   );
   private readonly layerRouting: PlanarLayerRouting;
   private readonly remounts: PlanarRemounts;
+  private readonly dataLoader: PlanarDataLoader;
   private readonly volumeMoves = new PlanarVolumeMoves({
     viewportId: this.id,
     bindings: this.bindings,
@@ -456,7 +444,7 @@ class PlanarViewport extends BaseViewport<
         getOverlayActors: () =>
           this.mountedData.getProjectedActorEntries('overlay'),
         canDrawAcquiredFrames: (displaySetId) =>
-          this.canDrawAcquiredFrames(displaySetId),
+          this.dataLoader.canDrawAcquiredFrames(displaySetId),
         updateRenderingPipeline: () => this.updateRenderingPipeline(),
         refreshRenderPlan: (displaySetId) =>
           this.renderPlan.update(displaySetId),
@@ -550,6 +538,21 @@ class PlanarViewport extends BaseViewport<
       this.id,
       this.renderingEngineId
     );
+    this.dataLoader = new PlanarDataLoader({
+      viewportId: this.id,
+      renderingEngineId: this.renderingEngineId,
+      renderContext: this.renderContext,
+      bindings: this.bindings,
+      records: this.mountRecords,
+      gpuSlabHolds: this.gpuSlabHolds,
+      getDataProvider: () => this.dataProvider as PlanarDataProvider,
+      getAppearance: (displaySetId) => this.getAppearanceState(displaySetId),
+      getViewState: () => this.viewState,
+      getSourceRenderMode: () => this.getCurrentPlanarRendering()?.renderMode,
+      hasFailedDraw: () => hasFailedDraw(this),
+      resolveRequestedOrientation: (orientation, imageIds) =>
+        this.resolveRequestedOrientation(orientation, imageIds),
+    });
     this.remounts = new PlanarRemounts({
       bindings: this.bindings,
       records: this.mountRecords,
@@ -567,7 +570,7 @@ class PlanarViewport extends BaseViewport<
         this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined,
       runPass: (modes) => this.applyRenderingPipelineUpdate(modes),
       load: (displaySetId, options, context) =>
-        this.loadPlanarData(displaySetId, options, context),
+        this.dataLoader.load(displaySetId, options, context),
       bind: (displaySetId, data, options, isStale) =>
         this.addLoadedData(displaySetId, data, options, isStale),
       watchAppearance: (displaySetId) => {
@@ -591,7 +594,7 @@ class PlanarViewport extends BaseViewport<
       isDestroyed: () => this.isDestroyed,
       getAppearance: (displaySetId) => this.getAppearanceState(displaySetId),
       getDecisionOptions: (displaySetId, options, appearance) =>
-        this.getRenderPathDecisionOptions(
+        this.dataLoader.getDecisionOptions(
           displaySetId,
           options,
           this.viewState.orientation,
@@ -753,19 +756,21 @@ class PlanarViewport extends BaseViewport<
 
       for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
         const { displaySetId, options } = mounts[index];
-        const load = await this.loadPlanarData(displaySetId, options, {
-          descriptor: overlayDescriptor(
-            displaySetId,
-            entries[index].options ?? options,
-            options.role
-          ),
-        }).catch((error) => {
-          // Nobody waits for the data of a call that a newer one or a destroy
-          // stopped, as when the study left the cache with its viewport.
-          if (!isStale()) {
-            throw error;
-          }
-        });
+        const load = await this.dataLoader
+          .load(displaySetId, options, {
+            descriptor: overlayDescriptor(
+              displaySetId,
+              entries[index].options ?? options,
+              options.role
+            ),
+          })
+          .catch((error) => {
+            // Nobody waits for the data of a call that a newer one or a destroy
+            // stopped, as when the study left the cache with its viewport.
+            if (!isStale()) {
+              throw error;
+            }
+          });
 
         if (!load || isStale()) {
           return;
@@ -918,7 +923,7 @@ class PlanarViewport extends BaseViewport<
       ...options,
       role,
     };
-    const planarLoad = await this.loadPlanarData(
+    const planarLoad = await this.dataLoader.load(
       displaySetId,
       resolvedOptions,
       { loaded, descriptor }
@@ -3765,72 +3770,6 @@ class PlanarViewport extends BaseViewport<
     return this.drawHolds.defersFrame() || this.awaitsFirstImage();
   }
 
-  /**
-   * Whether the volume slice path of `displaySetId` may draw the acquired frames
-   * (`PlanarRenderPathDecisionService.canDrawAcquiredFrames`). The render path
-   * reads this at each change of the view or the appearance.
-   */
-  private canDrawAcquiredFrames(displaySetId: string): boolean {
-    const binding = this.bindings.get(displaySetId);
-    const mounted = this.mountRecords.get(displaySetId);
-
-    if (!binding || !mounted) {
-      return false;
-    }
-
-    return defaultPlanarRenderPathDecisionService.canDrawAcquiredFrames(
-      mounted.descriptor,
-      this.getRenderPathDecisionOptions(
-        displaySetId,
-        {
-          ...mounted.options,
-          role: binding.role,
-        },
-        this.viewState.orientation
-      )
-    );
-  }
-
-  /**
-   * The inputs of the render-path decision for one display set, with the
-   * stored appearance of the display set, or the given one. A mount gives
-   * the stored appearance with its option `appearance` over it, so a slab
-   * that the mount asks for chooses the path of the first draw.
-   *
-   * Only the source may draw the acquired frames of a reduced volume.
-   */
-  private getRenderPathDecisionOptions(
-    displaySetId: string,
-    options: PlanarMountOptions,
-    orientation: PlanarViewState['orientation'],
-    appearance = this.getAppearanceState(displaySetId)
-  ): PlanarRenderPathDecisionOptions {
-    // resize() sizes the CPU canvas in device pixels for both backends.
-    // The context pool sizes the VTK canvas only when it copies a frame.
-    const canvas = this.renderContext.cpu.canvas;
-    return {
-      orientation,
-      screenPixels: canvas ? canvas.width * canvas.height : undefined,
-      volumeId: options.volumeId,
-      // Per-mount backend pin/override. Overlays without an explicit pin
-      // follow the source binding's mounted backend rather than the global
-      // configuration; only then does the global renderBackend decide.
-      renderBackend:
-        options.renderBackend ??
-        this.getInheritedOverlayRenderBackend(options.role),
-      preferAcquiredFrames: options.role === 'source',
-      slabThickness: appearance?.slabThickness,
-      blendMode: appearance?.blendMode,
-      textureMode: options.textureMode,
-      renderingEngineId: this.renderingEngineId,
-      drawFailed: hasFailedDraw(this),
-      viewportId: this.id,
-      dimensionGroupNumber: this.viewState.dimensionGroupNumber,
-      role: options.role,
-      holdsGpuSlab: this.gpuSlabHolds.has(displaySetId),
-    };
-  }
-
   private requestRenderingEngineRender(): void {
     if (this.drawHolds.defersDraw()) {
       return;
@@ -4025,186 +3964,6 @@ class PlanarViewport extends BaseViewport<
         this.removeDisplaySetBinding(displaySetId);
       }
     }
-  }
-
-  /**
-   * Choose a render path and load the data. A provider can create the
-   * cached volume during loading. Check its pixel type and dimensions
-   * again before selecting the texture. Both renderers use the same data.
-   *
-   * With `context.loaded`, what this gave for the display set before
-   * `setDisplaySets` removed the shown display sets, it gives that again
-   * when the inputs from the mounted display sets are the same
-   * (`hasSameMountInputs`) and the configuration gives the same backend as at
-   * that decision (a `setRenderBackend` meanwhile changes it), so the
-   * decision runs once. Else it decides again, and data that was loaded for
-   * the volume path keeps that path. It takes the loaded data with the
-   * render mode of the new decision in place of a load; only when the new
-   * decision moves a display set that was loaded as images to the volume
-   * path (a slab that came meanwhile) it loads again. With `loaded` it reads
-   * the registration that the load had, so a registration that goes or
-   * changes after the load does not count.
-   *
-   * Without `loaded` it reads the registration once (`context.descriptor`,
-   * which a remount of a mounted display set gives in its place) and gives
-   * it to the data provider with the `initialImageIdIndex` of the options.
-   * The decision takes the mount option `appearance` over the stored
-   * appearance, so a slab that the mount asks for chooses the path. The
-   * context says what the viewport knows beside the options: whether the
-   * display set keeps or takes the volume path, or keeps the frame path
-   * (`PlanarDataLoadContext`). An overlay of other images prefers the volume
-   * path whatever the path of the source (`drawsFromOwnVolume`).
-   */
-  private async loadPlanarData(
-    displaySetId: string,
-    options: PlanarMountOptions,
-    context: PlanarDataLoadContext = {}
-  ): Promise<PlanarDataLoad> {
-    const { loaded } = context;
-    const dataSet =
-      loaded?.dataSet ??
-      context.descriptor ??
-      readRegisteredDescriptor(displaySetId);
-    const resolvedOrientation = this.resolveRequestedOrientation(
-      options.orientation,
-      dataSet.imageIds
-    );
-    const storedAppearance = this.getAppearanceState(displaySetId);
-    const preferVolumePath = loaded
-      ? loaded.decisionOptions.preferVolumePath
-      : Boolean(context.preferVolumePath) ||
-        drawsFromOwnVolume(dataSet, options.role);
-    const decisionOptions: PlanarRenderPathDecisionOptions = {
-      ...this.getRenderPathDecisionOptions(
-        displaySetId,
-        options,
-        resolvedOrientation,
-        options.appearance
-          ? { ...(storedAppearance ?? {}), ...options.appearance }
-          : storedAppearance
-      ),
-      preferVolumePath,
-    };
-
-    // A slab requested on acquired frames may have been stored even when
-    // the images could not form a volume. Reopening the same frames should
-    // still work. An explicit slab on this mount keeps its usual validation.
-    if (
-      decisionOptions.slabThickness &&
-      options.appearance?.slabThickness === undefined &&
-      !preferVolumePath &&
-      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
-        dataSet,
-        resolvedOrientation,
-        decisionOptions
-      ) &&
-      !defaultPlanarRenderPathDecisionService.canMoveToVolumePath(
-        dataSet,
-        decisionOptions
-      )
-    ) {
-      decisionOptions.slabThickness = undefined;
-    }
-
-    const renderBackend = getEffectiveRenderBackend(
-      decisionOptions.renderBackend,
-      this.renderingEngineId
-    );
-
-    if (
-      loaded &&
-      loaded.renderBackend === renderBackend &&
-      hasSameMountInputs(loaded.decisionOptions, decisionOptions)
-    ) {
-      return loaded;
-    }
-
-    const loadedOnVolumePath =
-      !!loaded && isVolumeRenderMode(loaded.selectedPath.renderMode);
-    // addImages supplies an already sampled layer. An orientation inherited
-    // from the viewport must not turn that one frame into a 3D texture.
-    const selectedPath =
-      context.keepsFramePath || (options.role === 'overlay' && dataSet.image)
-        ? defaultPlanarRenderPathDecisionService.selectFramePath(
-            dataSet,
-            decisionOptions
-          )
-        : selectPlanarRenderPath(
-            dataSet,
-            loadedOnVolumePath
-              ? { ...decisionOptions, preferVolumePath: true }
-              : decisionOptions
-          );
-    context.pendingModes?.set(displaySetId, selectedPath.renderMode);
-    const data: LoadedData<PlanarPayload> =
-      loaded &&
-      isVolumeRenderMode(selectedPath.renderMode) === loadedOnVolumePath
-        ? { ...loaded.data, renderMode: selectedPath.renderMode }
-        : await (this.dataProvider as PlanarDataProvider).load(displaySetId, {
-            acquisitionOrientation: selectedPath.acquisitionOrientation,
-            orientation: resolvedOrientation,
-            renderMode: selectedPath.renderMode,
-            volumeId: selectedPath.volumeId,
-            initialImageIdIndex:
-              options.initialImageIdIndex ??
-              getImageIdIndexOfInitialViewReference(dataSet.imageIds, options),
-            descriptor: dataSet,
-          });
-    if (data.image) {
-      noteImageTextureSize(data.image);
-    }
-
-    const { renderMode, reason } = isVolumeRenderMode(selectedPath.renderMode)
-      ? defaultPlanarRenderPathDecisionService.selectVolumeRenderModeForDataSet(
-          dataSet,
-          decisionOptions
-        )
-      : defaultPlanarRenderPathDecisionService.selectImageRenderMode(
-          dataSet,
-          decisionOptions
-        );
-
-    context.pendingModes?.set(displaySetId, renderMode);
-    if (renderMode === selectedPath.renderMode) {
-      return {
-        dataSet,
-        data,
-        selectedPath: { ...selectedPath, reason },
-        resolvedOrientation,
-        decisionOptions,
-        renderBackend,
-      };
-    }
-
-    return {
-      dataSet,
-      data: { ...data, renderMode },
-      selectedPath: { ...selectedPath, renderMode, reason },
-      resolvedOrientation,
-      decisionOptions,
-      renderBackend,
-    };
-  }
-
-  /**
-   * Backend an overlay mount inherits when it carries no explicit
-   * renderBackend: the source binding's mounted backend. Source and overlays
-   * must render through the same backend -- each backend draws to its own
-   * canvas and skips the other's actors -- and the source may be pinned
-   * per-mount to a backend that differs from the global configuration.
-   * Returns undefined for source mounts (they resolve on their own) and when
-   * no source is mounted yet, leaving the global configuration to decide.
-   */
-  private getInheritedOverlayRenderBackend(
-    role: PlanarMountOptions['role']
-  ): EffectiveRenderBackend | undefined {
-    if (role === 'source') {
-      return undefined;
-    }
-
-    return getRenderBackendForRenderMode(
-      this.getCurrentPlanarRendering()?.renderMode
-    );
   }
 
   private applyLoadedPlanarViewState(

@@ -15,7 +15,7 @@ import type {
 } from './PlanarViewportTypes';
 
 /**
- * What `loadPlanarData` gives for a display set: its registration and its
+ * What `PlanarDataLoader.load` gives for a display set: its registration and its
  * loaded data, the render path decision, the inputs of that decision and the
  * backend that the configuration gave for it, and the orientation that the
  * options ask for.
@@ -87,7 +87,7 @@ export function hasSameMountInputs(
 }
 
 /**
- * What `loadPlanarData` takes beside the options of the mount.
+ * What `PlanarDataLoader.load` takes beside the options of the mount.
  */
 export type PlanarDataLoadContext = {
   /** Decisions already made by this remount, including loads still in flight. */
