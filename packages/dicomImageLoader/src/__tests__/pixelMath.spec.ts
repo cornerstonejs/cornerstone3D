@@ -358,6 +358,76 @@ describe('pixelMath', () => {
       ]);
     });
 
+    it.each([
+      ['green', [0, 0, 0, 0], [0, 16448, 32896, 65535], [0, 0, 0, 0]],
+      ['blue', [0, 0, 0, 0], [0, 0, 0, 0], [0, 16448, 32896, 65535]],
+    ])(
+      'shifts a 16-bit LUT when only the %s values exceed 255',
+      (_channel, red, green, blue) => {
+        // 0>>8=0, 16448>>8=64, 32896>>8=128, 65535>>8=255
+        const imageFrame = {
+          columns: 4,
+          rows: 1,
+          pixelData: [0, 1, 2, 3],
+          redPaletteColorLookupTableData: red,
+          greenPaletteColorLookupTableData: green,
+          bluePaletteColorLookupTableData: blue,
+          redPaletteColorLookupTableDescriptor: [4, 0, 16],
+        };
+        const colorBuffer = new Uint8ClampedArray(12);
+        convertPaletteColor(imageFrame as any, colorBuffer, false);
+        expect(Array.from(colorBuffer)).toEqual(
+          [0, 1, 2, 3].flatMap((i) => [
+            red[i] >> 8,
+            green[i] >> 8,
+            blue[i] >> 8,
+          ])
+        );
+      }
+    );
+
+    it.each([
+      ['RGB', false, 3],
+      ['RGBA', true, 4],
+    ])(
+      'keeps all 256 steps of a 16-bit blue ramp in %s, for 16-bit indices from 1000',
+      (_layout, useRGBA, step) => {
+        const black = new Uint16Array(256);
+        const ramp = Uint16Array.from({ length: 256 }, (_, i) => i * 257);
+        const imageFrame = {
+          columns: 256,
+          rows: 1,
+          pixelData: Uint16Array.from({ length: 256 }, (_, i) => 1000 + i),
+          redPaletteColorLookupTableData: black,
+          greenPaletteColorLookupTableData: black,
+          bluePaletteColorLookupTableData: ramp,
+          redPaletteColorLookupTableDescriptor: [256, 1000, 16],
+        };
+        const colorBuffer = new Uint8ClampedArray(256 * step);
+        convertPaletteColor(imageFrame as any, colorBuffer, useRGBA);
+        const blue = Array.from({ length: 256 }, (_, i) => [
+          ...colorBuffer.subarray(i * step, i * step + 3),
+        ]);
+        expect(blue).toEqual(Array.from({ length: 256 }, (_, i) => [0, 0, i]));
+      }
+    );
+
+    it('leaves a table of bytes alone next to a table of 16-bit values', () => {
+      // Malformed, but a file loads like this when one table has byte entries
+      const imageFrame = {
+        columns: 2,
+        rows: 1,
+        pixelData: Uint8Array.of(0, 1),
+        redPaletteColorLookupTableData: Uint8Array.of(200, 10),
+        greenPaletteColorLookupTableData: Uint16Array.of(0x8000, 0x1000),
+        bluePaletteColorLookupTableData: Uint8Array.of(0, 255),
+        redPaletteColorLookupTableDescriptor: [2, 0, 16],
+      };
+      const colorBuffer = new Uint8ClampedArray(6);
+      convertPaletteColor(imageFrame as any, colorBuffer, false);
+      expect(Array.from(colorBuffer)).toEqual([200, 0x80, 0, 10, 0x10, 255]);
+    });
+
     it('honors a non-zero descriptor start value', () => {
       const imageFrame = {
         columns: 3,
