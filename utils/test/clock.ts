@@ -38,8 +38,9 @@ const FRAME_MS = 1000 / 60;
 
 /** The time that was left out so far. */
 let skipped = 0;
-/** Counts what ran, to see whether anything did. */
+/** Counts what ran, and how much had run at the last frame of the display. */
 let work = 0;
+let shownWork = -1;
 /** What takes real time now: requests, downloads and the like. */
 let running = 0;
 /** The number of the last frame, and when it was. */
@@ -174,8 +175,12 @@ const isVideoAtWork = (video: HTMLMediaElement) =>
 
 const takesRealTime = () => running > 0 || [...videos].some(isVideoAtWork);
 
-const displayFrame = () =>
-  new Promise((resolve) => native.requestAnimationFrame(resolve));
+async function displayFrame() {
+  const before = work;
+
+  await new Promise((resolve) => native.requestAnimationFrame(resolve));
+  shownWork = before;
+}
 
 /** Lets everything run that waits for no time: promises, messages, tasks. */
 async function tasks() {
@@ -214,7 +219,6 @@ async function passUntil(end: number, ms: number) {
   let displayFrames = Math.floor(ms / FRAME_MS);
   let shown: Promise<void> | undefined;
   let checks = 2;
-  let seen = -1;
 
   for (;;) {
     await tasks();
@@ -267,8 +271,7 @@ async function passUntil(end: number, ms: number) {
     }
     // The browser reports a new size of an element with a frame of its own. A
     // page that draws in every frame never comes to rest.
-    if (work !== seen && checks > 0) {
-      seen = work;
+    if (work !== shownWork && checks > 0) {
       checks--;
       await displayFrame();
       continue;

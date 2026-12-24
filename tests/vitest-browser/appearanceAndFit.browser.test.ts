@@ -159,9 +159,19 @@ function colourAt(viewport: Pane, x = 0.5, y = 0.5): number[] {
 /** A short name for a picture: the same for the same pixels. */
 function digestOf(viewport: Pane): string {
   const values = new Uint32Array(pixelsOf(viewport).buffer);
-  const hash = values.reduce((sum, value) => (Math.imul(sum, 31) + value) | 0);
+  const colours = new Set<number>();
+  let hash = 0;
+  let last: number | undefined;
 
-  return `${hash} (${new Set(values).size} colours)`;
+  for (const value of values) {
+    hash = (Math.imul(hash, 31) + value) | 0;
+    if (value !== last) {
+      colours.add(value);
+      last = value;
+    }
+  }
+
+  return `${hash} (${colours.size} colours)`;
 }
 
 /** The picture of a pane at rest: the CPU draws a sharper one after a while. */
