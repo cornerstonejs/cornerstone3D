@@ -46,7 +46,10 @@ import {
   isRegularVolumeGrid,
   isValidVolume,
 } from '../../../utilities/isValidVolume';
-import { sliceGridStatus } from '../../../internal/sliceGrid';
+import {
+  countPositionsOfRepeatedScans,
+  sliceGridStatus,
+} from '../../../internal/sliceGrid';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import type { RenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import {
@@ -548,7 +551,7 @@ export class PlanarRenderPathDecisionService {
       throw new Error(
         useVolumePath
           ? '[PlanarViewport] Volume rendering requires a valid volume dataset'
-          : '[PlanarViewport] Non-acquisition rendering requires a valid volume dataset'
+          : `[PlanarViewport] Non-acquisition rendering requires a valid volume dataset${describeRepeatedScans(dataSet, options)}`
       );
     }
 
@@ -1082,8 +1085,48 @@ function supportsVolumeRendering(
   options: PlanarRenderPathDecisionOptions
 ): boolean {
   return (
-    hasExplicitCachedVolume(dataSet, options) || isValidVolume(dataSet.imageIds)
+    hasExplicitCachedVolume(dataSet, options) ||
+    (isValidVolume(dataSet.imageIds) &&
+      countPositionsOfMixedScans(dataSet, options) === undefined)
   );
+}
+
+/**
+ * The number of positions of a data set whose images are several scans of them
+ * that no known tag tells apart, such as a CT perfusion with an acquisition
+ * number for each scan. One volume of these images would mix the scans, so
+ * they form none. Undefined for any other data set. The loader of a 4D volume
+ * makes one volume of each group itself, and the loader of a 3D volume refuses
+ * a series whose tags give groups, with the advice to open it as 4D.
+ */
+function countPositionsOfMixedScans(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): number | undefined {
+  const { imageIds } = dataSet;
+  const positions = countPositionsOfRepeatedScans(imageIds);
+
+  if (
+    positions === undefined ||
+    hasDynamicVolume(dataSet, options) ||
+    splitImageIdsBy4DTags(imageIds).imageIdGroups.length > 1
+  ) {
+    return;
+  }
+
+  return positions;
+}
+
+/** What an error about data that form no volume says of mixed scans. */
+function describeRepeatedScans(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): string {
+  const positions = countPositionsOfMixedScans(dataSet, options);
+
+  return positions === undefined
+    ? ''
+    : `: its ${dataSet.imageIds.length} images lie at ${positions} positions, as several scans in one series do. Register the images of each scan as a display set of its own.`;
 }
 
 /**

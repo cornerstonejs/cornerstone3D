@@ -18,13 +18,18 @@ export function inPlaneTolerance(pixelSpacing: ArrayLike<number>): number {
   return 0.05 * Math.min(1, pixelSpacing?.[0] || 1, pixelSpacing?.[1] || 1);
 }
 
-/** @internal Explicit planar mounts have historically allowed uneven
- * slice gaps. Distinguish those from a displacement within the plane. */
-export function sliceGridStatus(
-  imageIds: string[]
-): 'regular' | 'uneven' | 'displaced' | 'unknown' {
-  if (imageIds.length === 1) return 'regular';
-  const { imageOrientationPatient, pixelSpacing } =
+interface SlicePosition {
+  /** Along the scan axis. */
+  depth: number;
+  /** Along the rows and along the columns. */
+  x: number;
+  y: number;
+}
+
+/** The positions of the images in the order of their depth, or undefined when
+ * one of them is unknown. */
+function readSlicePositions(imageIds: string[]): SlicePosition[] | undefined {
+  const { imageOrientationPatient } =
     metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]) ?? {};
 
   // Local images can carry the full 3x3 direction. The first two columns
@@ -33,14 +38,14 @@ export function sliceGridStatus(
     imageOrientationPatient?.length !== 6 &&
     imageOrientationPatient?.length !== 9
   ) {
-    return 'unknown';
+    return;
   }
 
   const { rowCosines: row, columnCosines: column } = getOrientationAxes(
     imageOrientationPatient
   );
   const scanAxis = vec3.cross(vec3.create(), row, column);
-  const positions: { depth: number; x: number; y: number }[] = [];
+  const positions: SlicePosition[] = [];
 
   for (const imageId of imageIds) {
     const position = metaData.get(
@@ -53,7 +58,7 @@ export function sliceGridStatus(
       position.length !== 3 ||
       !position.every(Number.isFinite)
     ) {
-      return 'unknown';
+      return;
     }
 
     positions.push({
@@ -63,7 +68,62 @@ export function sliceGridStatus(
     });
   }
 
-  positions.sort((a, b) => a.depth - b.depth);
+  return positions.sort((a, b) => a.depth - b.depth);
+}
+
+/** @internal The number of positions of a series that shows most of them more
+ * than once, as several scans of one region in a series do. Sorted by position
+ * its images make a grid that mixes the scans. Undefined for any other series:
+ * a few images that are there twice are no second scan, and images at one
+ * position only are no slices. */
+export function countPositionsOfRepeatedScans(
+  imageIds: string[]
+): number | undefined {
+  const positions = readSlicePositions(imageIds);
+
+  if (!positions) {
+    return;
+  }
+
+  const tolerance = inPlaneTolerance(
+    metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]).pixelSpacing
+  );
+  const imagesAtPosition: number[] = [];
+  let last: SlicePosition;
+
+  for (const position of positions) {
+    if (
+      last &&
+      position.depth - last.depth <= tolerance &&
+      Math.hypot(position.x - last.x, position.y - last.y) <= tolerance
+    ) {
+      imagesAtPosition[imagesAtPosition.length - 1]++;
+    } else {
+      imagesAtPosition.push(1);
+      last = position;
+    }
+  }
+
+  const { length: count } = imagesAtPosition;
+  const repeated = imagesAtPosition.filter((images) => images > 1).length;
+
+  return count > 1 && repeated > count / 2 ? count : undefined;
+}
+
+/** @internal Explicit planar mounts have historically allowed uneven
+ * slice gaps. Distinguish those from a displacement within the plane. */
+export function sliceGridStatus(
+  imageIds: string[]
+): 'regular' | 'uneven' | 'displaced' | 'unknown' {
+  if (imageIds.length === 1) return 'regular';
+  const positions = readSlicePositions(imageIds);
+
+  if (!positions) return 'unknown';
+
+  const { pixelSpacing } = metaData.get(
+    MetadataModules.IMAGE_PLANE,
+    imageIds[0]
+  );
   const steps = positions.length - 1;
   const first = positions[0];
   const last = positions[steps];

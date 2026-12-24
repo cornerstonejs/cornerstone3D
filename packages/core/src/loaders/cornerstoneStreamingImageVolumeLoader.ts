@@ -1,6 +1,7 @@
 import cache from '../cache/cache';
 import StreamingImageVolume from '../cache/classes/StreamingImageVolume';
 import { RequestType } from '../enums';
+import { countPositionsOfRepeatedScans } from '../internal/sliceGrid';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 import type { ImageVolumeProps, IRetrieveConfiguration } from '../types';
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
@@ -108,6 +109,13 @@ function cornerstoneStreamingImageVolumeLoader(
       options.imageIds,
       volumeId
     );
+    const positions = countPositionsOfRepeatedScans(options.imageIds);
+
+    if (positions !== undefined) {
+      log.warn(
+        `Volume ${volumeId} mixes several scans: its ${options.imageIds.length} images lie at ${positions} positions. Make a volume of the images of each scan.`
+      );
+    }
 
     return createStreamingImageVolume(volumeProps);
   }

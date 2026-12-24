@@ -5,6 +5,7 @@ import {
   describe,
   expect,
   it,
+  jest,
 } from '@jest/globals';
 import {
   cache,
@@ -15,7 +16,9 @@ import {
   metaData,
   setRenderBackend,
   utilities,
+  volumeLoader,
 } from '../src';
+import { coreLog } from '../src/utilities/logger';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 
 const { ACQUISITION, AXIAL, SAGITTAL } = Enums.OrientationAxis;
@@ -259,6 +262,60 @@ describe.each(['wadouri', 'wadors'])('A series of %s images', (scheme) => {
       await expect(viewport.setImageIdIndex(3)).resolves.toBeUndefined();
       expect(viewport.getCurrentImageId()).toBeUndefined();
       expect(viewport.getCurrentImageIdIndex()).toBe(3);
+    });
+  });
+
+  describe('of three scans of the same four slices, with no tag that tells the scans apart', () => {
+    const imageIds = [1, 2, 3].flatMap((scan) =>
+      [0, 1, 2, 3].map((slice) => `${scheme}:order:scan${scan}:${slice}`)
+    );
+
+    it('shows every image in the order of the list in an axial view, and does not turn', async () => {
+      const viewport = await mount(imageIds, { orientation: AXIAL });
+      const shown = [];
+
+      expect(viewport.getNumberOfSlices()).toBe(imageIds.length);
+      for (let index = 0; index < imageIds.length; index++) {
+        shown.push(await viewport.setImageIdIndex(index));
+        expect(viewport.getCurrentImageId()).toBe(shown[index]);
+      }
+      expect(shown).toEqual(imageIds);
+
+      expect(viewport.canRenderOrientation(SAGITTAL)).toBe(false);
+      viewport.setOrientation(SAGITTAL);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(viewport.getCurrentImageId()).toBe(imageIds.at(-1));
+      expect(viewport.getNumberOfSlices()).toBe(imageIds.length);
+    });
+
+    it('rejects a mount in another plane, which would mix the scans', async () => {
+      await expect(mount(imageIds, { orientation: SAGITTAL })).rejects.toThrow(
+        'its 12 images lie at 4 positions'
+      );
+    });
+
+    it('warns about a volume that the application makes of all of them', async () => {
+      const warn = jest
+        .spyOn(
+          coreLog.getLogger('loaders', 'cornerstoneStreamingImageVolumeLoader'),
+          'warn'
+        )
+        .mockImplementation(() => {});
+
+      try {
+        await volumeLoader.createAndCacheVolume('mixed', { imageIds });
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('12 images lie at 4 positions')
+        );
+
+        warn.mockClear();
+        await volumeLoader.createAndCacheVolume('oneScan', {
+          imageIds: imageIds.slice(4, 8),
+        });
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
     });
   });
 });

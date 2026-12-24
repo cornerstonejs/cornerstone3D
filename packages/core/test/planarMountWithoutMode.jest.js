@@ -32,6 +32,10 @@ const SERIES_POSITIONS = {
   single: [3],
   nogrid: [0, 2, 4, 6, 8],
   dynamic: [0, 2, 4, 0, 2, 4],
+  threeScans: [0, 2, 4, 6, 0, 2, 4, 6, 0, 2, 4, 6],
+  shorterScan: [0, 2, 4, 6, 0, 2, 4, 6, 0, 2],
+  onePosition: [4, 4, 4],
+  overlapping: [0, 2, 4, 6, 6, 8, 10, 12],
   tilt: [6, 4, 2, 0],
   tiltedGap: [0, 2, 4, 6, 12],
   shiftedGap: [0, 2, 4, 6, 12],
@@ -160,6 +164,16 @@ const MOUNT_TABLE = [
     gives: ['frame', 'frame', 'frame', 'error', 'error', 'error', 'error'],
   },
   {
+    data: 'several scans',
+    slab: 0,
+    gives: ['frame', 'frame', 'frame', 'error', 'error', 'error', 'error'],
+  },
+  {
+    data: 'several scans',
+    slab: 10,
+    gives: ['frame', 'frame', 'frame', 'error', 'error', 'error', 'error'],
+  },
+  {
     data: '4D',
     slab: 0,
     gives: [
@@ -237,6 +251,7 @@ describe('a planar mount decides its render path with no mode', () => {
     dataSets = {
       'a grid': { imageIds: imageIdsOf('grid') },
       'no grid': { imageIds: imageIdsOf('nogrid') },
+      'several scans': { imageIds: imageIdsOf('threeScans') },
       '4D': { imageIds: imageIdsOf('dynamic'), volumeId: 'dynamic-volume' },
       'volume only': {
         imageIds: imageIdsOf('grid'),
@@ -484,6 +499,74 @@ describe('the images that a planar viewport moves to the volume by itself', () =
       ).toBe(allowedByName);
     }
   );
+
+  describe('several scans of the same positions in one series', () => {
+    const sagittal = { orientation: OrientationAxis.SAGITTAL };
+
+    it.each([
+      ['threeScans', 4],
+      ['shorterScan', 4],
+    ])('are no volume, and the error of %s says why', (name, positions) => {
+      const imageIds = imageIdsOf(name);
+
+      expect(service.canRender({ imageIds }, sagittal)).toBe(false);
+      expect(() => service.select({ imageIds }, sagittal)).toThrow(
+        `its ${imageIds.length} images lie at ${positions} positions`
+      );
+    });
+
+    it.each([
+      ['repeated', 'one image that is there twice'],
+      ['overlapping', 'two scans that share one position'],
+      ['uneven', 'a wide gap'],
+      ['onePosition', 'frames at one position only'],
+    ])('do not count %s: %s', (name) => {
+      const imageIds = imageIdsOf(name);
+
+      expect(service.canRender({ imageIds }, sagittal)).toBe(true);
+    });
+
+    it('stay a volume that the application made, or that the 4D loader makes', () => {
+      const imageIds = imageIdsOf('threeScans');
+
+      expect(
+        service.canRender(
+          { imageIds, volumeId: `${DYNAMIC_VOLUME_LOADER_SCHEME}:scans` },
+          sagittal
+        )
+      ).toBe(true);
+
+      jest
+        .spyOn(cache, 'getVolume')
+        .mockImplementation((volumeId) =>
+          volumeId === 'made-by-the-application' ? { volumeId } : undefined
+        );
+      expect(
+        service.canRender(
+          { imageIds, volumeId: 'made-by-the-application' },
+          sagittal
+        )
+      ).toBe(true);
+    });
+
+    it('leave a series whose tags give the time points to the loader, which names them', () => {
+      const imageIds = imageIdsOf('threeScans');
+      const provider = (type, imageId) => {
+        const index = imageIds.indexOf(imageId);
+
+        return type === 'instance' && index >= 0
+          ? { TemporalPositionIdentifier: 1 + Math.floor(index / 4) }
+          : undefined;
+      };
+
+      metaData.addProvider(provider, 21000);
+      try {
+        expect(service.canRender({ imageIds }, sagittal)).toBe(true);
+      } finally {
+        metaData.removeProvider(provider);
+      }
+    });
+  });
 
   it('moves a series that is no regular grid when the display set names a volume of the cache', () => {
     const imageIds = imageIdsOf('uneven');
