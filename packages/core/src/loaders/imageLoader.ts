@@ -282,7 +282,10 @@ function ensureVoxelManager(image: IImage): void {
     image.voxelManager = voxelManager;
     image.getPixelData = () =>
       voxelManager.getScalarData() as PixelDataTypedArray;
-    delete image.imageFrame.pixelData;
+    // A loader of images that are not DICOM gives no image frame.
+    if (image.imageFrame) {
+      delete image.imageFrame.pixelData;
+    }
   }
 }
 
