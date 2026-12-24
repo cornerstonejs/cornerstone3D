@@ -1285,24 +1285,26 @@ export default class ONNXSegmentationController {
     this.worldPoints = [];
 
     for (const annotation of promptAnnotations) {
-      const handle = annotation.data.handles.points[0];
-      const point = this.mapAnnotationPoint(handle, useSession.canvasPosition);
-      this.points.push(...point);
+      const { points } = annotation.data.handles;
+      const mapped = points.map((point) =>
+        this.mapAnnotationPoint(point, useSession.canvasPosition)
+      );
       if (
         annotation.metadata.toolName === ONNXSegmentationController.BoxPrompt
       ) {
-        // 2 and 3 are the codes for the handles on a box prompt
+        // 2 and 3 are the codes for the top left and the bottom right corner
+        // of a box. Order them in the image, where the axes are the same in
+        // every plane, since the drag can start at any corner.
+        const xs = mapped.map(([x]) => x);
+        const ys = mapped.map(([, y]) => y);
+        this.points.push(Math.min(...xs), Math.min(...ys));
+        this.points.push(Math.max(...xs), Math.max(...ys));
         this.labels.push(2, 3);
-        this.points.push(
-          ...this.mapAnnotationPoint(
-            annotation.data.handles.points[3],
-            useSession.canvasPosition
-          )
-        );
       } else {
         const label = annotation.metadata.toolName === this.excludeTool ? 0 : 1;
+        this.points.push(...mapped[0]);
         if (label) {
-          this.worldPoints.push(handle);
+          this.worldPoints.push(points[0]);
         }
         this.labels.push(label);
       }
