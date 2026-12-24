@@ -218,6 +218,30 @@ describe('applyPerFrameFunctionalGroups', () => {
     ).toBeUndefined();
   });
 
+  it('reads frame=N of a multi-frame file when no provider knows the frame', () => {
+    // The default providers: no getFrameInformationFromURL, no frame module.
+    const providers = (NumberOfFrames) => ({
+      get: (type) => (type === 'instance' ? { NumberOfFrames } : undefined),
+    });
+
+    expect(getReferencedFrameNumber('dicomfile:0?frame=5', providers(6))).toBe(
+      5
+    );
+    expect(
+      getReferencedFrameNumber('wadouri:https://x/a?id=1&frame=2', providers(6))
+    ).toBe(2);
+    expect(getReferencedFrameNumber('dicomfile:0', providers(6))).toBe(
+      undefined
+    );
+    // One frame: the standard has no frame number for it.
+    expect(getReferencedFrameNumber('dicomfile:0?frame=1', providers(1))).toBe(
+      undefined
+    );
+    expect(
+      getReferencedFrameNumber('dicomfile:0?frame=1', providers(undefined))
+    ).toBe(undefined);
+  });
+
   it('prefers the instance NumberOfFrames over the frame module', () => {
     const metadata = {
       get: (type) =>
