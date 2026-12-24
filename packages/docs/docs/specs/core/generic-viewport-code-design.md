@@ -23,8 +23,11 @@ viewport is of a family of `BaseViewport`, and the types have plain names:
 [6.0 migration guide](../../migration-guides/6x/index.md) says what replaces
 each legacy name.
 
-This specification does not describe what a clinician sees. It does not replace
-the concept pages in
+This specification does not describe what a clinician sees. The user requirements
+do, for the [planar](./planar/requirements.md), the
+[3D](./volume3d/requirements.md), the [video](./video/requirements.md), the
+[whole slide](./wsi/requirements.md) and the [ECG](./ecg/requirements.md)
+viewport. It does not replace the concept pages in
 [`concepts/cornerstone-core/generic-viewport`](../../concepts/cornerstone-core/generic-viewport/index.md),
 which explain why the architecture exists. This page states the rules that a
 contributor must follow, and a reviewer must check.

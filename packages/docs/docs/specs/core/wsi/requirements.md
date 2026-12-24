@@ -1,0 +1,76 @@
+---
+id: wsi-requirements
+title: Whole slide viewport requirements
+summary: What a clinician must see and be able to do when Cornerstone3D shows a whole slide image
+---
+
+# Whole slide viewport requirements
+
+## Scope
+
+This specification gives the user requirements of the whole slide viewport: what
+a clinician sees, and what a clinician can do, with a digital slide of
+pathology. It names no class, file or algorithm. The "fit" is the view that
+shows the whole slide in the centre, as large as the viewport can show it.
+
+A slide has no frames and no slices, so there is nothing to scroll through. The
+viewport is made for one slide.
+
+The code design is in the
+[Viewport code design](../generic-viewport-code-design.md).
+
+Change rule: change a requirement of this document only when the requirement
+describes the behaviour wrongly, or when the intended behaviour for the
+clinician changes. An implementation that is inconvenient is not a reason to
+change a requirement.
+
+## Opening and loading
+
+- **WSI-U-1** A slide opens on the fit, in the orientation that its file gives.
+  Another slide in the same viewport opens on its own fit.
+- **WSI-U-2** The viewport shows the parts of the slide as they arrive, and loads
+  more detail when the clinician zooms in. The application can know when
+  everything that belongs to the view is drawn.
+- **WSI-U-3** When the description of a slide cannot be read, the application
+  gets an error, and the viewport shows no slide. The viewport can then open
+  another slide.
+- **WSI-U-4** The viewport shows a small overview of the slide with the part on
+  display, a scale bar, and the position of the pointer on the slide. Work with
+  the pointer in the overview does not draw on the slide.
+
+## Zoom, pan and rotation
+
+- **WSI-U-5** The clinician can zoom in from the fit. A zoom at a point keeps that
+  point in its place on the screen. The slide gets no smaller than the fit.
+- **WSI-U-6** The clinician can pan. The slide moves with the pointer at each
+  magnification and rotation, and stops at its edges.
+- **WSI-U-7** The clinician can rotate the slide by any angle, about the centre of
+  the viewport. The rotation counts from the orientation of the file, and a
+  reset of the view takes it back to that orientation.
+- **WSI-U-8** When the viewport gets another size, the point in the centre stays
+  in the centre, and the tissue keeps its size on the screen. In a viewport that
+  is larger than the slide, the slide grows to the fit. A viewport that is
+  hidden and shown again has the view that it had.
+
+## Stored views
+
+- **WSI-U-9** The application can store the view of a slide, with its place, zoom
+  and rotation, and show it again later, also in another viewport. The same
+  point of the tissue is then in the centre, at the same zoom against the fit
+  and the same rotation, also in a viewport of another size.
+
+## Window and colour
+
+- **WSI-U-10** The clinician can set the window and balance the white. A narrower
+  window gives more contrast. The setting holds for that viewport only.
+
+## Measurements
+
+- **WSI-U-11** A measurement stays on its place on the tissue when the clinician
+  zooms, pans or rotates, and when the viewport gets another size. It lies over
+  the slide.
+- **WSI-U-12** A measurement of a slide shows in each viewport that shows the same
+  slide.
+- **WSI-U-13** A length is in millimetres and an area in square millimetres, from
+  the size of the slide in its file. A measurement gives sizes and no pixel
+  values.
