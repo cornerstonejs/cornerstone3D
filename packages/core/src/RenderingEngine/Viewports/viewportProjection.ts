@@ -22,7 +22,7 @@ import type {
   Volume3DProjectionRequest,
   Volume3DProjectionSnapshot,
 } from './Volume3D/Volume3DProjectionTypes';
-import type { Volume3DCamera } from './Volume3D/viewport3DTypes';
+import type { Volume3DCamera } from './Volume3D/VolumeViewport3DTypes';
 import { videoProjectionAdapter } from './Video/videoProjectionAdapter';
 import type {
   VideoProjectionRequest,

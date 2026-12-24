@@ -14,7 +14,7 @@ import type {
   Volume3DGeometryPayload,
   Volume3DDisplaySetDescriptor,
   Volume3DVolumePayload,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 
 export class DefaultVolume3DDataProvider implements Volume3DDataProvider {
   async load(

@@ -2,7 +2,7 @@ import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransf
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
-import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
 import { applyVolume3DAppearance } from '../src/RenderingEngine/Viewports/Volume3D/applyVolume3DAppearance';
 import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 

@@ -95,7 +95,7 @@ import type {
 import BaseViewport from '../BaseViewport';
 import { disableViewportWidgets } from '../viewportWidgets';
 import { isSegmentationOverlayData } from '../renderingFidelity';
-import type { ViewportWidget } from '../Volume3D/viewport3DTypes';
+import type { ViewportWidget } from '../Volume3D/VolumeViewport3DTypes';
 import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import {
   getReferencedImageIdOfContexts,

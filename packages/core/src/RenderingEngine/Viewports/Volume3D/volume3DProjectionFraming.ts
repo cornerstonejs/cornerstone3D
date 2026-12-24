@@ -11,7 +11,7 @@ import type {
   Volume3DProjectionFraming,
   Volume3DProjectionSnapshot,
 } from './Volume3DProjectionTypes';
-import type { Volume3DCamera } from './viewport3DTypes';
+import type { Volume3DCamera } from './VolumeViewport3DTypes';
 
 function hasOwn<T extends object, K extends PropertyKey>(
   obj: T,

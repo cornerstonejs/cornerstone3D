@@ -20,7 +20,7 @@ import {
   isLabelmapActorEntry,
   maybeAttachFidelityIndicator,
 } from '../src/RenderingEngine/helpers/fidelityIndicator';
-import VolumeViewport3DNext from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import VolumeViewport3DNext from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
 import BaseViewport from '../src/RenderingEngine/Viewports/BaseViewport';
 import { fidelityLinesFromBindings } from '../src/RenderingEngine/helpers/fidelityIndicator/collectFidelityLines';
 

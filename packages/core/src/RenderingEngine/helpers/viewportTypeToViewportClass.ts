@@ -6,7 +6,7 @@ import type { ViewportType as ViewportTypeWire } from '../../types/ViewportTypeR
 import ECGViewport from '../Viewports/ECG/ECGViewport';
 import PlanarViewport from '../Viewports/Planar/PlanarViewport';
 import VideoViewport from '../Viewports/Video/VideoViewport';
-import VolumeViewport3D from '../Viewports/Volume3D/viewport3D';
+import VolumeViewport3D from '../Viewports/Volume3D/VolumeViewport3D';
 import WSIViewport from '../Viewports/WSI/WSIViewport';
 import type { ViewportTypeConstants } from '../../types/ViewportTypeRegistry';
 import type {

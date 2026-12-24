@@ -16,7 +16,7 @@ import {
   beforeAll,
   jest,
 } from '@jest/globals';
-import VolumeViewport3D from '../../core/src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import VolumeViewport3D from '../../core/src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
 import renderingEngineCache from '../../core/src/RenderingEngine/renderingEngineCache';
 import { createPlanarViewportOnStandInEngine } from '../../core/test/utils/planarViewportOnStandInEngine';
 import { resolveLabelmapRenderPlan } from '../src/tools/displayTools/Labelmap/labelmapRenderPlan';

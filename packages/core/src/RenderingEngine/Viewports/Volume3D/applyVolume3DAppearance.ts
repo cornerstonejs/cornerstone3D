@@ -24,7 +24,7 @@ import { isInvalidNumber } from '../../helpers/isInvalidNumber';
 import type {
   Volume3DDisplaySetAppearance,
   Volume3DVolumeRendering,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 
 /**
  * The lighting and the interpolation of a volume property, which a preset

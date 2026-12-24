@@ -13,7 +13,7 @@ import {
 import ViewportType from '../src/enums/ViewportType';
 import ViewportTypes from '../src/enums/ViewportTypes';
 import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
-import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
 import VideoViewport from '../src/RenderingEngine/Viewports/Video/VideoViewport';
 import WSIViewport from '../src/RenderingEngine/Viewports/WSI/WSIViewport';
 import ECGViewport from '../src/RenderingEngine/Viewports/ECG/ECGViewport';

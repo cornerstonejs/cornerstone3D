@@ -12,7 +12,7 @@ import type {
 import type {
   Volume3DCamera,
   Volume3DViewportRenderContext,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 
 export const VOLUME3D_PROJECTION_ID = 'volume3d';
 

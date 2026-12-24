@@ -1,4 +1,4 @@
-import type { ViewportWidget } from './Volume3D/viewport3DTypes';
+import type { ViewportWidget } from './Volume3D/VolumeViewport3DTypes';
 
 /**
  * Disables every widget and takes the actor of a widget out of its renderer.

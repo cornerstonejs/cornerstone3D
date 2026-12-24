@@ -16,7 +16,7 @@ import {
   type Volume3DProjectionRequest,
   type Volume3DProjectionSnapshot,
 } from './Volume3DProjectionTypes';
-import type { Volume3DCamera } from './viewport3DTypes';
+import type { Volume3DCamera } from './VolumeViewport3DTypes';
 
 /** The view up and the view plane normal of the view of rotation 0. */
 type ZeroRotationView = Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'>;

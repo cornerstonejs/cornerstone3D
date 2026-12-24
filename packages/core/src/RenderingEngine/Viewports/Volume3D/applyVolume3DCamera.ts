@@ -1,7 +1,7 @@
 import type {
   Volume3DCamera,
   Volume3DViewportRenderContext,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 import setVtkCameraClippingRange from '../setVtkCameraClippingRange';
 
 /**

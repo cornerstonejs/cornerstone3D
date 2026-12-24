@@ -32,7 +32,7 @@ import type {
   Volume3DDisplaySetAppearance,
   Volume3DViewportRenderContext,
   Volume3DVtkGeometryAdapterContext,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 import applyVolume3DCamera from './applyVolume3DCamera';
 import {
   VOLUME_3D_FIT_VIEW_ANGLE,

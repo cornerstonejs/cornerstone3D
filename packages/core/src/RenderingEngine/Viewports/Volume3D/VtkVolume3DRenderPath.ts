@@ -43,7 +43,7 @@ import type {
   Volume3DVolumePayload,
   Volume3DVolumeRendering,
   Volume3DVtkVolumeAdapterContext,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 import applyVolume3DCamera, {
   fitVolume3DClippingRange,
 } from './applyVolume3DCamera';

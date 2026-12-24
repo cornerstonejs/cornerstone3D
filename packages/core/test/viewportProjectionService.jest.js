@@ -8,7 +8,7 @@ import VideoResolvedView from '../src/RenderingEngine/Viewports/Video/VideoResol
 import ECGViewport from '../src/RenderingEngine/Viewports/ECG/ECGViewport';
 import ECGResolvedView from '../src/RenderingEngine/Viewports/ECG/ECGResolvedView';
 import WSIViewport from '../src/RenderingEngine/Viewports/WSI/WSIViewport';
-import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
 import BaseViewport from '../src/RenderingEngine/Viewports/BaseViewport';
 import { displaySetRegistry } from '@cornerstonejs/metadata';
 

@@ -12,7 +12,7 @@ import { getVolumeCenterIJK } from '../../helpers/getVolumeCenterIJK';
 import type {
   Volume3DCamera,
   Volume3DVtkVolumeAdapterContext,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 
 const VOLUME_3D_RADIUS_MULTIPLIER = 10;
 

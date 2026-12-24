@@ -11,7 +11,7 @@ import * as cornerstone3D from '../src/index';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import VideoViewport from '../src/RenderingEngine/Viewports/Video/VideoViewport';
 import ECGViewport from '../src/RenderingEngine/Viewports/ECG/ECGViewport';
-import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
 
 const { Enums, metaData } = cornerstone3D;
 const { Events, MetadataModules } = Enums;

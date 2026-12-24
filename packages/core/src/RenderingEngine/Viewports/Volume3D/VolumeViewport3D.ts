@@ -88,7 +88,7 @@ import type {
   Volume3DVolumeRendering,
   ViewportWidget,
   VolumeViewport3DInput,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';
 
 const log = coreLog.getLogger('RenderingEngine', 'VolumeViewport3D');
 

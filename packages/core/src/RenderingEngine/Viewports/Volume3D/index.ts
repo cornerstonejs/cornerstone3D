@@ -26,7 +26,7 @@ export type {
   Volume3DProjectionRequest,
   Volume3DProjectionSnapshot,
 } from './volume3DProjectionAdapter';
-export { default } from './viewport3D';
+export { default } from './VolumeViewport3D';
 export type {
   Volume3DCamera,
   Volume3DDisplaySetAppearance,
@@ -34,4 +34,4 @@ export type {
   Volume3DProperties,
   Volume3DMountOptions,
   VolumeViewport3DInput,
-} from './viewport3DTypes';
+} from './VolumeViewport3DTypes';

@@ -20,7 +20,7 @@ import { cornerstoneStreamingImageVolumeLoader } from '../src/loaders/cornerston
 import * as metaData from '../src/metaData';
 import imageLoadPoolManager from '../src/requestPool/imageLoadPoolManager';
 import VoxelManager from '../src/utilities/VoxelManager';
-import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import VolumeViewport3D from '../src/RenderingEngine/Viewports/Volume3D/VolumeViewport3D';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import { createCpuViewport, destroyViewport } from './utils/cpuPlanarViewport';
 

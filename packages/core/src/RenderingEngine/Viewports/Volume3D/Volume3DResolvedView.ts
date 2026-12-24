@@ -6,7 +6,7 @@ import {
 } from '../../helpers/vtkCanvasCoordinateTransforms';
 import ResolvedViewportView from '../ResolvedViewportView';
 import type { Volume3DProjectionFit } from './Volume3DProjectionTypes';
-import type { Volume3DCamera } from './viewport3DTypes';
+import type { Volume3DCamera } from './VolumeViewport3DTypes';
 
 type Volume3DResolvedViewState = {
   camera: Volume3DCamera & ICamera;

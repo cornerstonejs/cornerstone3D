@@ -3,7 +3,7 @@ import type { ICamera, Point2, Point3 } from '../../../types';
 import isEqual from '../../../utilities/isEqual';
 import type { ProjectionScale } from '../ViewportProjectionTypes';
 import type { Volume3DProjectionFit } from './Volume3DProjectionTypes';
-import type { Volume3DCamera } from './viewport3DTypes';
+import type { Volume3DCamera } from './VolumeViewport3DTypes';
 
 function clonePoint2(point?: Point2): Point2 | undefined {
   return point ? [point[0], point[1]] : undefined;
