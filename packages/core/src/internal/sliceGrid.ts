@@ -177,13 +177,16 @@ export function measureSliceGrid(imageIds: string[]): SliceGrid {
   const dy = (last.y - first.y) / steps;
   const tolerance = inPlaneTolerance(pixelSpacing);
   let even = true;
-  let drift = 0;
+  let furthest = 0;
   for (let index = 1; index <= steps; index++) {
     const { depth, x, y } = positions[index];
     const gap = depth - positions[index - 1].depth;
 
     // Gaps that are each almost right can still add up.
-    drift = Math.max(drift, Math.abs((depth - first.depth) / spacing - index));
+    const offset = depth - first.depth - index * spacing;
+
+    if (offset > furthest) furthest = offset;
+    else if (-offset > furthest) furthest = -offset;
 
     if (Math.abs(gap - spacing) > spacing * SLICE_SPACING_TOLERANCE) {
       even = false;
@@ -198,13 +201,13 @@ export function measureSliceGrid(imageIds: string[]): SliceGrid {
       if (
         Math.hypot(x - first.x - step * dx, y - first.y - step * dy) > tolerance
       ) {
-        return { status: 'displaced', drift };
+        return { status: 'displaced', drift: furthest / spacing };
       }
       even = false;
     }
   }
 
-  return { status: even ? 'regular' : 'uneven', drift };
+  return { status: even ? 'regular' : 'uneven', drift: furthest / spacing };
 }
 
 /** @internal Whether the even volume of some images shows each of them within

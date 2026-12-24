@@ -124,14 +124,18 @@ export class ImagesByPlace {
       return { state: 'shown', planeOffset: 0 };
     }
 
-    if (images && !this.showsPlane(images, plane)) {
-      return { state: 'otherPlane' };
-    }
-
     // An image of another time point is not the one that the view asks for.
-    return !images || this.groups.length === 1 || images.includes(image)
+    const isAskedFor =
+      !images || this.groups.length === 1 || images.includes(image);
+    const place: ImagePlace = isAskedFor
       ? getPlace(image, plane)
       : { state: 'elsewhere' };
+
+    return place.state === 'elsewhere' &&
+      images &&
+      !this.showsPlane(images, plane)
+      ? { state: 'otherPlane' }
+      : place;
   }
 
   /**
