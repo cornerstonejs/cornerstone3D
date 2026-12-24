@@ -1076,6 +1076,10 @@ and direct imports as well as application code.
 - Pointing at a segment with `SegmentLabelTool` no longer sends
   `SEGMENTATION_MODIFIED`, so that event always means a change. Remove
   overrides of its `_setHoveredSegment` and `_setHoveredSegmentForType`.
+- An override of `HeightTool._calculateHeight` gets other arguments:
+  `(imageData, pos1, pos2, calibrate, viewPlaneNormal)` in place of
+  `(pos1, pos2)`. It returns the calibrated height, or `undefined` on an
+  oblique slice.
 - For `LabelMapEditWithContourTool`, remove direct use of
   `annotationsToViewportMap`, `annotationCompleted`, `annotationModified`,
   `onSetToolActive` and `onSetToolEnabled`. Use tool group activation
