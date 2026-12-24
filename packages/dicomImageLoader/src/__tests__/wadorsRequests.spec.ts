@@ -23,6 +23,10 @@ const server = {
   sendsLength: true,
   /** The number of pieces in which a body arrives. */
   pieces: 1,
+  /** Whether an empty piece comes before the others. */
+  startsEmpty: false,
+  /** The bytes of the frame. */
+  content: frame,
 };
 
 /** A server that gives the frame, whole or by byte range. */
@@ -31,8 +35,8 @@ async function serveFrame(url: string, { headers }) {
 
   const [, first, last] = /bytes=(\d+)-(\d*)/.exec(headers.Range ?? '') ?? [];
   const content = server.contentType.startsWith('multipart')
-    ? multipart(frame)
-    : frame;
+    ? multipart(server.content)
+    : server.content;
   const body = first
     ? content.slice(Number(first), last ? Number(last) + 1 : undefined)
     : content;
@@ -50,10 +54,15 @@ async function serveFrame(url: string, { headers }) {
     );
   }
 
+  let readsAfterEnd = 0;
   const size = Math.ceil(body.length / server.pieces);
   const chunks = Array.from({ length: server.pieces }, (_, i) =>
     body.slice(i * size, (i + 1) * size)
   );
+
+  if (server.startsEmpty) {
+    chunks.unshift(new Uint8Array(0));
+  }
 
   return {
     status: first ? 206 : 200,
@@ -63,7 +72,13 @@ async function serveFrame(url: string, { headers }) {
     arrayBuffer: async () => body.slice().buffer,
     body: {
       getReader: () => ({
-        read: async () => ({ done: !chunks.length, value: chunks.shift() }),
+        read: async () => {
+          // A loop over a stream that ended would never let the test finish.
+          if (!chunks.length && ++readsAfterEnd > 10) {
+            throw new Error('read on after the end');
+          }
+          return { done: !chunks.length, value: chunks.shift() };
+        },
       }),
     },
   };
@@ -93,6 +108,8 @@ beforeEach(() => {
     contentType: 'application/octet-stream',
     sendsLength: true,
     pieces: 1,
+    startsEmpty: false,
+    content: frame,
   });
   globalThis.fetch = serveFrame as unknown as typeof fetch;
   (createImage as jest.Mock).mockImplementation(async (id, pixelData) => ({
@@ -172,6 +189,37 @@ describe('a stream that fails', () => {
     await expect(load({ streaming: true })).rejects.toThrow('503');
     // Jest fails a test in which a rejection stays unhandled.
     await new Promise((resolve) => setTimeout(resolve));
+  });
+});
+
+describe('a stream without a frame', () => {
+  const { errorInterceptor } = getOptions();
+
+  afterEach(() => setOptions({ errorInterceptor }));
+
+  it.each([
+    ['has no piece, with a length', 0, true],
+    ['has no piece, without a length', 0, false],
+    ['has an empty piece, with a length', 1, true],
+    ['has an empty piece, without a length', 1, false],
+  ])('fails the load when it %s', async (_, pieces, sendsLength) => {
+    const intercepted = jest.fn();
+    setOptions({ errorInterceptor: intercepted });
+    Object.assign(server, { content: new Uint8Array(0), pieces, sendsLength });
+
+    await expect(load({ streaming: true })).rejects.toThrow(
+      `Done but no image frame available ${imageId}`
+    );
+    expect(intercepted).toHaveBeenCalledTimes(1);
+    expect(decoded()).toEqual([]);
+  });
+
+  it('is told from one whose first piece is empty', async () => {
+    Object.assign(server, { startsEmpty: true, sendsLength: false });
+
+    await load({ streaming: true });
+
+    expect(decoded().map(({ length }) => length)).toEqual([1000]);
   });
 });
 

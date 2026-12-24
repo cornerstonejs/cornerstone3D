@@ -138,8 +138,8 @@ export default function streamRequest(
       while (!readDone) {
         const { done, value } = await responseReader.read();
         encodedData = appendChunk(encodedData, value);
-        if (!encodedData) {
-          if (readDone) {
+        if (!encodedData?.length) {
+          if (done) {
             throw new Error(`Done but no image frame available ${imageId}`);
           }
           continue;
