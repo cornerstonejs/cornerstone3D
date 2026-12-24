@@ -1,5 +1,5 @@
 import cache from '../../../cache/cache';
-import type { ActorEntry, IImage, IStackInput } from '../../../types';
+import type { IImage, IStackInput } from '../../../types';
 import {
   getRenderSurfaceForRenderMode,
   isImageRenderMode,
@@ -10,14 +10,17 @@ import {
   createPlanarImageFromVTKImageData,
   type PlanarStackInputImageData,
 } from './planarImageData';
+import type PlanarMountedData from './PlanarMountedData';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import type { PlanarDisplaySetDescriptor } from './PlanarViewportTypes';
 
 export type PlanarToolImagesHost = {
   bindings: ReadonlyMap<string, PlanarDataBinding>;
-  getCurrentBinding(): PlanarDataBinding | undefined;
+  mountedData: Pick<
+    PlanarMountedData,
+    'getCurrentBinding' | 'getActorForDisplaySetId'
+  >;
   getCurrentImageId(): string | undefined;
-  getActorForDisplaySetId(displaySetId: string): ActorEntry | undefined;
   /** How many mounts wait or run (`BaseViewport.getQueuedMountCount`). */
   getQueuedMountCount(): number;
   /** Runs a mount after those before it (`BaseViewport.queueAddDisplaySet`). */
@@ -62,7 +65,8 @@ class PlanarToolImages {
 
   /** See `PlanarViewport.addImages`. */
   async add(stackInputs: IStackInput[]): Promise<void> {
-    const renderMode = this.host.getCurrentBinding()?.rendering.renderMode;
+    const renderMode =
+      this.host.mountedData.getCurrentBinding()?.rendering.renderMode;
 
     // Overlay images mount on any registered image mode, and on volume modes
     // whose surface composites actors (the CPU volume path draws its slice
@@ -152,7 +156,8 @@ class PlanarToolImages {
               !!existing && reference.kind === 'segmentation'
             );
             if (!added || stale()) return;
-            const actorEntry = this.host.getActorForDisplaySetId(displaySetId);
+            const actorEntry =
+              this.host.mountedData.getActorForDisplaySetId(displaySetId);
             if (callback && actorEntry)
               callback({ imageActor: actorEntry.actor as never, imageId });
             if (!existing && !stale())

@@ -2,6 +2,7 @@ import { Events } from '../../../enums';
 import eventTarget from '../../../eventTarget';
 import type { IImageVolume, Point3 } from '../../../types';
 import triggerEvent from '../../../utilities/triggerEvent';
+import type PlanarMountedData from './PlanarMountedData';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import {
   createRenderPlanLayer,
@@ -20,7 +21,7 @@ export type PlanarRenderPlanHost = {
   renderingEngineId: string;
   element: HTMLDivElement;
   bindings: ReadonlyMap<string, PlanarDataBinding>;
-  getCurrentBinding(): PlanarDataBinding | undefined;
+  mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
   /**
    * The appearance that a binding draws: the slab that it keeps while a
    * remount for a new slab is pending, else its stored appearance.
@@ -56,7 +57,7 @@ class PlanarRenderPlanTracker {
 
   /** The entry of each mounted layer, the source first. */
   getLayers(): RenderPlanLayer[] {
-    const source = this.host.getCurrentBinding();
+    const source = this.host.mountedData.getCurrentBinding();
     const plan: RenderPlanLayer[] = [];
 
     for (const [displaySetId, binding] of this.host.bindings) {

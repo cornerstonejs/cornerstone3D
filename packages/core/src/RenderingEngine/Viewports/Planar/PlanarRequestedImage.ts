@@ -1,5 +1,5 @@
 import { ViewportStatus } from '../../../enums';
-import type { PlanarDataBinding } from './PlanarMountedData';
+import type PlanarMountedData from './PlanarMountedData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type {
   PlanarCanvasFrameRendering,
@@ -12,7 +12,7 @@ type PlanarFrameRendering =
   | PlanarCanvasFrameRendering;
 
 export type PlanarRequestedImageHost = {
-  getCurrentBinding(): PlanarDataBinding | undefined;
+  mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
   render(): void;
 };
 
@@ -93,7 +93,10 @@ class PlanarRequestedImage {
   whenShown(displaySetId: string): Promise<boolean> | undefined {
     const source = this.getSourceBehindItsRequest();
 
-    if (!source || this.host.getCurrentBinding()?.data.id === displaySetId) {
+    if (
+      !source ||
+      this.host.mountedData.getCurrentBinding()?.data.id === displaySetId
+    ) {
       return;
     }
 
@@ -153,7 +156,7 @@ class PlanarRequestedImage {
   }
 
   private getCurrentRendering(): PlanarRendering | undefined {
-    return this.host.getCurrentBinding()?.rendering as
+    return this.host.mountedData.getCurrentBinding()?.rendering as
       | PlanarRendering
       | undefined;
   }

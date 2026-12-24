@@ -1,9 +1,6 @@
 import { isVolumeRenderMode } from '../../helpers/renderBackendRegistry';
-import {
-  isRemovedVolume,
-  type PlanarDataLoad,
-  type PlanarDataLoadContext,
-} from './planarDataLoad';
+import { isRemovedVolume, type PlanarDataLoad } from './planarDataLoad';
+import type PlanarDataLoader from './PlanarDataLoader';
 import type PlanarDrawHolds from './PlanarDrawHolds';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import { getSourceFirstOrder, overlayDescriptor } from './planarMountOptions';
@@ -19,13 +16,8 @@ export type PlanarSceneMountsHost = {
   bindings: ReadonlyMap<string, PlanarDataBinding>;
   records: PlanarMountRecords;
   drawHolds: PlanarDrawHolds;
+  loader: Pick<PlanarDataLoader, 'load'>;
   getSourceDisplaySetId(): string | undefined;
-  /** Decides the render path of a display set and loads its data. */
-  load(
-    displaySetId: string,
-    options: PlanarMountOptions,
-    context: PlanarDataLoadContext
-  ): Promise<PlanarDataLoad>;
   /** Tells those who wait that what the pane shows changes now. */
   announceChange(): void;
   removeDisplaySet(displaySetId: string): void;
@@ -177,7 +169,7 @@ class PlanarSceneMounts {
 
     for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
       const { displaySetId, options } = mounts[index];
-      const load = await this.host
+      const load = await this.host.loader
         .load(displaySetId, options, {
           descriptor: overlayDescriptor(
             displaySetId,

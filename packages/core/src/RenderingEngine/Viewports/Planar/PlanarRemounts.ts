@@ -6,7 +6,8 @@ import {
   isVolumeRenderMode,
 } from '../../helpers/renderBackendRegistry';
 import type { LoadedData } from '../ViewportArchitectureTypes';
-import type { PlanarDataLoad, PlanarDataLoadContext } from './planarDataLoad';
+import type PlanarDataLoader from './PlanarDataLoader';
+import type PlanarMountedData from './PlanarMountedData';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import { getMountedOptions } from './planarMountOptions';
 import type PlanarMountRecords from './PlanarMountRecords';
@@ -33,10 +34,11 @@ export type PlanarRemountsHost = {
   renderPlan: PlanarRenderPlanTracker;
   volumeMoves: PlanarVolumeMoves;
   withheldSlabs: PlanarWithheldSlabs;
+  loader: Pick<PlanarDataLoader, 'load'>;
   errors: PlanarRenderPathErrors;
   renderer: PlanarViewportRenderContext['vtk']['renderer'];
   isDestroyed(): boolean;
-  getCurrentBinding(): PlanarDataBinding | undefined;
+  mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
   getViewState(): PlanarViewState;
   /** Writes a view state patch with no draw and no event. */
   stageViewState(patch: Partial<PlanarViewState>): void;
@@ -44,12 +46,6 @@ export type PlanarRemountsHost = {
   getFocalPoint(): Point3 | undefined;
   /** Runs one pass: `remountBindings`, and what the viewport does around it. */
   runPass(modes: Map<string, PlanarEffectiveRenderMode>): Promise<void>;
-  /** Decides the render path of a display set and loads its data. */
-  load(
-    displaySetId: string,
-    options: PlanarMountOptions,
-    context: PlanarDataLoadContext
-  ): Promise<PlanarDataLoad>;
   /** Replaces a binding (`BaseViewport.addLoadedData`). */
   bind(
     displaySetId: string,
@@ -165,7 +161,7 @@ class PlanarRemounts {
     // resolve to the new backend before the overlays re-run their decisions
     // (the source is not guaranteed to be first in insertion order after a
     // promoteSourceDisplaySetId).
-    const sourceBinding = this.host.getCurrentBinding();
+    const sourceBinding = this.host.mountedData.getCurrentBinding();
     const bindingEntries = Array.from(bindings.entries());
     const orderedEntries = [
       ...bindingEntries.filter(([, binding]) => binding === sourceBinding),
@@ -202,7 +198,7 @@ class PlanarRemounts {
         !mounted.onVolumePath && volumeMoves.has(displaySetId);
 
       try {
-        const { data, selectedPath } = await this.host.load(
+        const { data, selectedPath } = await this.host.loader.load(
           displaySetId,
           {
             ...options,
@@ -342,7 +338,7 @@ class PlanarRemounts {
         ),
       });
 
-    if (binding === this.host.getCurrentBinding()) {
+    if (binding === this.host.mountedData.getCurrentBinding()) {
       const { imageIds } = binding.data as LoadedData<PlanarPayload>;
 
       this.host.stageViewState(
