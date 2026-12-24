@@ -259,6 +259,11 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
       location
     );
 
+    // The view is too small, or too large, for every size
+    if (!scaleSize) {
+      return renderStatus;
+    }
+
     // Applies the scale with the predetermined size to the image in
     // world coordinates, then converts them to canvas coordinates
     const canvasCoordinates = this.computeWorldScaleCoordinates(

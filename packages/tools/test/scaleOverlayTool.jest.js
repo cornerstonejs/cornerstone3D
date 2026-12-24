@@ -200,6 +200,30 @@ describe('ScaleOverlayTool', () => {
     expect(scales(pane)).toHaveLength(1);
   });
 
+  describe('a view that no scale size fits', () => {
+    it('shows no scale until it is zoomed out again', () => {
+      const pane = createPane('zoomed');
+      group.push(pane);
+      tool.onSetToolEnabled();
+
+      zoom(tool, pane, 2);
+      expect(draw(tool, pane)).toBeNull();
+
+      zoom(tool, pane, 100);
+      expect(draw(tool, pane)).toEqual({ label: '5 cm', length: 300 });
+    });
+
+    it('shows no scale after a calibration that makes the view small', () => {
+      const pane = createPane('calibrated', {
+        image: { calibration: { type: 'User', scale: 50 } },
+      });
+      group.push(pane);
+      tool.onSetToolEnabled();
+
+      expect(draw(tool, pane)).toBeNull();
+    });
+  });
+
   describe('the unit', () => {
     it('is the pixel for an image without pixel spacing', () => {
       const pane = createPane('pixels', {
