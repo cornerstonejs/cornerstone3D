@@ -28,6 +28,7 @@
       "import": "./dist/esm/utilities/*.js",
       "default": "./dist/esm/utilities/*.js"
     },
+    "./utilities/getWorldGrid": null,
     "./utilities/math/polyline/booleanRings": null,
     "./utilities/segmentation/copyVoxels": null,
     "./utilities/segmentation/editRules": null,
@@ -72,6 +73,7 @@
       "import": "./dist/esm/tools/*.js",
       "default": "./dist/esm/tools/*.js"
     },
+    "./tools/displayTools/Labelmap/labelmapFrameAtPlane": null,
     "./segmentation": {
       "types": "./dist/esm/stateManagement/segmentation/index.d.ts",
       "import": "./dist/esm/stateManagement/segmentation/index.js",
