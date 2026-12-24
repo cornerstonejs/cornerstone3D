@@ -35,7 +35,6 @@ import {
   notifyDimensionGroup,
   getOwnDimensionGroupNumber,
 } from '../volumeDimensionGroup';
-import { isSegmentationOverlayData } from '../renderingFidelity';
 import { getVolumeScalarRange } from '../scalarRange';
 import { viewportProjection } from '../viewportProjection';
 import { disableViewportWidgets } from '../viewportWidgets';
@@ -45,11 +44,16 @@ import {
 } from '../viewReferenceCompatibility';
 import { DefaultVolume3DDataProvider } from './DefaultVolume3DDataProvider';
 import {
-  getActorEntriesForRendering,
-  getVolume3DPayload,
-  getVolume3DRendering,
+  findDynamicVolume,
+  findVolumeBinding,
+  getActorEntries,
+  getBindingFrameOfReferenceUID,
+  getMountOptions,
+  getShownVolumeIds,
   getVolumeBindingsSourceFirst,
+  getVolumePayload,
   getVolumeRendering,
+  isSegmentationBinding,
 } from './volume3DBindings';
 import {
   isRemovedVolume,
@@ -473,23 +477,10 @@ class VolumeViewport3D extends BaseViewport<
     displaySetId: string;
     options: Volume3DMountOptions;
   }> {
-    return this.displaySetBindings(options).map(([displaySetId, binding]) => {
-      const volumeId = getVolumeRendering(this.getBinding(displaySetId))
-        ?.imageVolume.volumeId;
-
-      const { reference } = binding.data;
-      return {
-        displaySetId,
-        options: {
-          role: binding.role,
-          ...(volumeId && { volumeId }),
-          ...(binding.role === 'overlay' &&
-            reference?.kind === 'segmentation' && {
-              segmentationOverlay: { ...reference },
-            }),
-        },
-      };
-    });
+    return this.displaySetBindings(options).map(([displaySetId, binding]) => ({
+      displaySetId,
+      options: getMountOptions(binding),
+    }));
   }
 
   /**
@@ -580,16 +571,12 @@ class VolumeViewport3D extends BaseViewport<
    * @returns The image ids of the volume.
    */
   getImageIds(volumeId?: string): string[] {
-    const binding = this.getVolumeBinding(volumeId);
-    const data = binding ? getVolume3DPayload(binding) : undefined;
+    const data = getVolumePayload(this.getVolumeBinding(volumeId));
 
-    if (data?.renderMode !== 'vtkVolume3d') {
-      return [];
-    }
-
-    return (
-      getShownVolume(data.imageVolume, this.viewState).imageIds ?? data.imageIds
-    );
+    return data
+      ? (getShownVolume(data.imageVolume, this.viewState).imageIds ??
+          data.imageIds)
+      : [];
   }
 
   /**
@@ -677,7 +664,7 @@ class VolumeViewport3D extends BaseViewport<
     // Check the phase before applying any camera fields. A geometry-only
     // pane can still pin a phase for its surfaces without an image volume.
     if (viewStatePatch.dimensionGroupNumber !== undefined) {
-      const volume = this.getMountedDynamicVolume();
+      const volume = findDynamicVolume(this.bindings);
       if (volume) {
         validateDimensionGroup(
           viewStatePatch.dimensionGroupNumber,
@@ -707,22 +694,9 @@ class VolumeViewport3D extends BaseViewport<
     if (id) this.notifyGroup(id);
   };
 
-  /** Prefer the source, then the first dynamic overlay, as in a planar fusion. */
-  private getMountedDynamicVolume(
-    id?: string
-  ): IDynamicImageVolume | undefined {
-    for (const volumeId of this.getVolumeIds()) {
-      if (id && id !== volumeId) continue;
-      const volume = getVolumeRendering(
-        this.getBinding(this.getDisplaySetIdForVolumeId(volumeId))
-      )?.imageVolume;
-      if (volume?.isDynamicVolume?.()) return volume as IDynamicImageVolume;
-    }
-  }
-
   private notifyGroup(changedVolumeId?: string) {
     if (this.isDestroyed || this.suppressEvents) return;
-    const volume = this.getMountedDynamicVolume(changedVolumeId);
+    const volume = findDynamicVolume(this.bindings, changedVolumeId);
     if (
       !volume ||
       (changedVolumeId && getOwnDimensionGroupNumber(this.viewState, volume))
@@ -869,7 +843,9 @@ class VolumeViewport3D extends BaseViewport<
     return new Volume3DResolvedView({
       camera: this.getViewState(),
       canvas: this.canvas,
-      frameOfReferenceUID: this.resolveFrameOfReferenceUID(),
+      frameOfReferenceUID: getBindingFrameOfReferenceUID(
+        this.getCurrentBinding()
+      ),
       renderer: this.getRenderer(),
       getCanvasSize: () => this.getFramingCanvasSize(),
       getFit: (direction) => this.getProjectionFit(direction),
@@ -879,10 +855,8 @@ class VolumeViewport3D extends BaseViewport<
   getViewReference(
     viewRefSpecifier: ViewReferenceSpecifier = {}
   ): ViewReference {
-    const binding = viewRefSpecifier.volumeId
-      ? this.getVolumeBinding(viewRefSpecifier.volumeId)
-      : this.getCurrentBinding();
-    const data = binding ? getVolume3DPayload(binding) : undefined;
+    const binding = this.getVolumeBinding(viewRefSpecifier.volumeId);
+    const data = getVolumePayload(binding);
     const camera = this.getViewState();
     const FrameOfReferenceUID = this.getFrameOfReferenceUID();
     const cameraFocalPoint = camera.focalPoint as Point3 | undefined;
@@ -896,7 +870,7 @@ class VolumeViewport3D extends BaseViewport<
       viewUp,
     };
 
-    if (data?.renderMode === 'vtkVolume3d') {
+    if (data) {
       viewReference.volumeId = data.volumeId;
       Object.assign(
         viewReference,
@@ -931,14 +905,8 @@ class VolumeViewport3D extends BaseViewport<
    * @returns The volume id, if the viewport shows it.
    */
   getVolumeId(specifier?: ViewReferenceSpecifier): string | undefined {
-    const binding = this.getVolumeBinding(specifier?.volumeId);
-    const data = binding ? getVolume3DPayload(binding) : undefined;
-
-    if (data?.renderMode !== 'vtkVolume3d') {
-      return;
-    }
-
-    return data.volumeId;
+    return getVolumePayload(this.getVolumeBinding(specifier?.volumeId))
+      ?.volumeId;
   }
 
   /**
@@ -964,23 +932,7 @@ class VolumeViewport3D extends BaseViewport<
    * @returns The volume ids, the source first.
    */
   getVolumeIds(options: { includeSegmentations?: boolean } = {}): string[] {
-    const volumeIds = new Set<string>();
-
-    for (const { binding, volumeId } of getVolumeBindingsSourceFirst(
-      this.bindings
-    )) {
-      if (
-        options.includeSegmentations ||
-        !isSegmentationOverlayData(
-          binding.data as { reference?: { kind?: string } },
-          { renderMode: binding.rendering.renderMode, role: binding.role }
-        )
-      ) {
-        volumeIds.add(volumeId);
-      }
-    }
-
-    return Array.from(volumeIds);
+    return getShownVolumeIds(this.bindings, options.includeSegmentations);
   }
 
   /**
@@ -1012,16 +964,16 @@ class VolumeViewport3D extends BaseViewport<
    * @returns The range, or undefined.
    */
   getScalarRange(displaySetId?: string): [number, number] | undefined {
-    const binding = displaySetId
-      ? this.getBinding(displaySetId)
-      : this.getSourceBinding();
-    const rendering = binding?.rendering as Volume3DRendering | undefined;
+    const rendering = getVolumeRendering(
+      displaySetId ? this.getBinding(displaySetId) : this.getSourceBinding()
+    );
 
-    return rendering?.renderMode === 'vtkVolume3d'
-      ? getVolumeScalarRange(
-          getShownVolume(rendering.imageVolume, this.viewState)
-        )
-      : undefined;
+    return (
+      rendering &&
+      getVolumeScalarRange(
+        getShownVolume(rendering.imageVolume, this.viewState)
+      )
+    );
   }
 
   /**
@@ -1044,11 +996,9 @@ class VolumeViewport3D extends BaseViewport<
    * @returns The image data, if the render path exposes it.
    */
   getImageData(volumeId?: string): IImageData | undefined {
-    const binding = volumeId
-      ? this.getVolumeBinding(volumeId)
-      : this.getCurrentBinding();
-
-    return binding?.getImageData?.() as IImageData | undefined;
+    return this.getVolumeBinding(volumeId)?.getImageData?.() as
+      | IImageData
+      | undefined;
   }
 
   /**
@@ -1059,21 +1009,9 @@ class VolumeViewport3D extends BaseViewport<
    * @returns Actor entries of the display sets.
    */
   getActors(): ActorEntry[] {
-    const actors: ActorEntry[] = [];
-
-    for (const binding of this.bindings.values()) {
-      const data = getVolume3DPayload(binding);
-
-      if (!data) {
-        continue;
-      }
-
-      actors.push(
-        ...getActorEntriesForRendering(getVolume3DRendering(binding), data)
-      );
-    }
-
-    return actors;
+    return Array.from(this.bindings.values()).flatMap((binding) =>
+      getActorEntries(binding)
+    );
   }
 
   /**
@@ -1084,17 +1022,7 @@ class VolumeViewport3D extends BaseViewport<
   getDefaultActor(): ActorEntry | undefined {
     const binding = this.getCurrentBinding();
 
-    if (!binding) {
-      return this.getActors()[0];
-    }
-
-    const data = getVolume3DPayload(binding);
-
-    if (!data) {
-      return undefined;
-    }
-
-    return getActorEntriesForRendering(getVolume3DRendering(binding), data)[0];
+    return binding && getActorEntries(binding)[0];
   }
 
   /**
@@ -1185,11 +1113,11 @@ class VolumeViewport3D extends BaseViewport<
     const group = viewRef.dimensionGroupNumber;
     if (
       group !== undefined &&
-      getOwnDimensionGroupNumber(viewRef, this.getMountedDynamicVolume()) &&
+      getOwnDimensionGroupNumber(viewRef, findDynamicVolume(this.bindings)) &&
       (!viewRef.volumeId ||
         getOwnDimensionGroupNumber(
           viewRef,
-          this.getMountedDynamicVolume(viewRef.volumeId)
+          findDynamicVolume(this.bindings, viewRef.volumeId)
         ))
     ) {
       this.setViewState({ ...viewStatePatch, dimensionGroupNumber: group });
@@ -1399,14 +1327,7 @@ class VolumeViewport3D extends BaseViewport<
   protected override firesAppearanceEvents(displaySetId: string): boolean {
     const binding = this.getBinding(displaySetId);
 
-    return (
-      !this.suppressEvents &&
-      !!binding &&
-      !isSegmentationOverlayData(
-        binding.data as { reference?: { kind?: string } },
-        { renderMode: binding.rendering.renderMode, role: binding.role }
-      )
-    );
+    return !this.suppressEvents && !!binding && !isSegmentationBinding(binding);
   }
 
   /**
@@ -1449,18 +1370,9 @@ class VolumeViewport3D extends BaseViewport<
   private getVolumeBinding(
     volumeId?: string
   ): ViewportDataBinding<Volume3DDisplaySetAppearance> | undefined {
-    if (!volumeId) {
-      return this.getCurrentBinding();
-    }
-
-    for (const [displaySetId, binding] of this.bindings.entries()) {
-      if (
-        getVolumeRendering(this.getBinding(displaySetId))?.imageVolume
-          .volumeId === volumeId
-      ) {
-        return binding;
-      }
-    }
+    return volumeId
+      ? findVolumeBinding(this.bindings, volumeId)
+      : this.getCurrentBinding();
   }
 
   /**
@@ -1481,14 +1393,9 @@ class VolumeViewport3D extends BaseViewport<
     const camera = this.getViewState();
 
     for (const [displaySetId, binding] of this.bindings.entries()) {
-      const data = getVolume3DPayload(binding);
-      const volumeId =
-        data?.renderMode === 'vtkVolume3d' ? data.volumeId : undefined;
-
-      const volume =
-        data?.renderMode === 'vtkVolume3d'
-          ? (data.imageVolume as IDynamicImageVolume)
-          : undefined;
+      const data = getVolumePayload(binding);
+      const volumeId = data?.volumeId;
+      const volume = data?.imageVolume as IDynamicImageVolume | undefined;
       const shown = volume && getShownVolume(volume, camera);
       contexts.push({
         getDimensionGroupImageIds:
@@ -1502,9 +1409,7 @@ class VolumeViewport3D extends BaseViewport<
         volumeIds: volumeId ? [volumeId] : undefined,
         cameraFocalPoint: camera.focalPoint as Point3 | undefined,
         viewPlaneNormal: camera.viewPlaneNormal as Point3 | undefined,
-        ...(data?.renderMode === 'vtkVolume3d'
-          ? getDimensionGroupReferenceContext(shown)
-          : {}),
+        ...(volume && getDimensionGroupReferenceContext(shown)),
       });
     }
 
@@ -1516,29 +1421,6 @@ class VolumeViewport3D extends BaseViewport<
 
     if (renderingEngine) {
       renderingEngine.renderViewport(this.id);
-    }
-  }
-
-  private resolveFrameOfReferenceUID(): string | undefined {
-    const binding = this.getCurrentBinding();
-
-    if (!binding) {
-      return;
-    }
-
-    const data = getVolume3DPayload(binding);
-    const rendering = getVolume3DRendering(binding);
-
-    if (!data) {
-      return;
-    }
-
-    if (data.renderMode === 'vtkVolume3d') {
-      return data.imageVolume.metadata?.FrameOfReferenceUID;
-    }
-
-    if (rendering.renderMode === 'vtkGeometry3d') {
-      return rendering.frameOfReferenceUID;
     }
   }
 

@@ -1,12 +1,15 @@
-import type { ActorEntry } from '../../../types';
+import type { ActorEntry, IDynamicImageVolume } from '../../../types';
+import { isSegmentationOverlayData } from '../renderingFidelity';
 import type {
   LoadedData,
   ViewportDataBinding,
 } from '../ViewportArchitectureTypes';
 import type {
   Volume3DDisplaySetAppearance,
+  Volume3DMountOptions,
   Volume3DPayload,
   Volume3DRendering,
+  Volume3DVolumePayload,
   Volume3DVolumeRendering,
 } from './VolumeViewport3DTypes';
 
@@ -50,55 +53,149 @@ export function getVolumeRendering(
   return rendering?.renderMode === 'vtkVolume3d' ? rendering : undefined;
 }
 
-export function getVolume3DPayload(
-  binding: Volume3DBinding
-): LoadedData<Volume3DPayload> | undefined {
-  if (!isVolume3DData(binding.data)) {
-    return;
-  }
+/** The volume that was loaded for a binding, undefined when it shows none. */
+export function getVolumePayload(
+  binding: Volume3DBinding | undefined
+): LoadedData<Volume3DVolumePayload> | undefined {
+  const data = binding?.data;
 
-  return binding.data;
+  return data && isVolume3DData(data) && data.renderMode === 'vtkVolume3d'
+    ? data
+    : undefined;
 }
 
-export function getVolume3DRendering(
+/**
+ * The binding that shows the volume of this id, the first in mount order when
+ * there are more.
+ */
+export function findVolumeBinding(
+  bindings: Volume3DBindings,
+  volumeId: string
+): Volume3DBinding | undefined {
+  return Array.from(bindings.values()).find(
+    (binding) => getVolumeRendering(binding)?.imageVolume.volumeId === volumeId
+  );
+}
+
+/**
+ * Whether a binding shows a segmentation over the source, whose look and
+ * whose place in the lists the segmentation owns.
+ */
+export function isSegmentationBinding(binding: Volume3DBinding): boolean {
+  return isSegmentationOverlayData(binding.data, {
+    renderMode: binding.rendering.renderMode,
+    role: binding.role,
+  });
+}
+
+/**
+ * The ids of the volumes on display, each once, the source first. The
+ * labelmap of a segmentation is left out unless `includeSegmentations` is
+ * true.
+ */
+export function getShownVolumeIds(
+  bindings: Volume3DBindings,
+  includeSegmentations?: boolean
+): string[] {
+  const volumeIds = getVolumeBindingsSourceFirst(bindings)
+    .filter(
+      ({ binding }) => includeSegmentations || !isSegmentationBinding(binding)
+    )
+    .map(({ volumeId }) => volumeId);
+
+  return Array.from(new Set(volumeIds));
+}
+
+/**
+ * The dynamic volume on display, of this id when one is given: the source
+ * when it is dynamic, else the first overlay that is, as in a planar fusion.
+ * The labelmap of a segmentation does not count.
+ */
+export function findDynamicVolume(
+  bindings: Volume3DBindings,
+  id?: string
+): IDynamicImageVolume | undefined {
+  return getVolumeBindingsSourceFirst(bindings)
+    .filter(
+      ({ binding, volumeId }) =>
+        (!id || id === volumeId) && !isSegmentationBinding(binding)
+    )
+    .map(({ binding }) => getVolumeRendering(binding).imageVolume)
+    .find((volume) => volume.isDynamicVolume?.()) as
+    | IDynamicImageVolume
+    | undefined;
+}
+
+/**
+ * The options that mount again what a binding shows: its role now, its
+ * volume, and the segmentation that it shows over the source.
+ */
+export function getMountOptions(
   binding: Volume3DBinding
-): Volume3DRendering {
-  if (!isVolume3DRendering(binding.rendering)) {
+): Volume3DMountOptions {
+  const { reference } = binding.data;
+  const volumeId = getVolumeRendering(binding)?.imageVolume.volumeId;
+
+  return {
+    role: binding.role,
+    ...(volumeId && { volumeId }),
+    ...(binding.role === 'overlay' &&
+      reference?.kind === 'segmentation' && {
+        segmentationOverlay: { ...reference },
+      }),
+  };
+}
+
+/**
+ * The actor entries of a binding: one for a volume, with its volume id as the
+ * `referencedId`, and those of the actors of a geometry.
+ */
+export function getActorEntries(binding: Volume3DBinding): ActorEntry[] {
+  const { data, rendering } = binding;
+
+  if (!isVolume3DData(data)) {
+    return [];
+  }
+
+  if (!isVolume3DRendering(rendering)) {
     throw new Error(
       '[VolumeViewport3D] Binding render mode is not a supported 3D rendering'
     );
-  }
-
-  return binding.rendering;
-}
-
-export function getActorEntriesForRendering(
-  rendering: Volume3DRendering,
-  data: LoadedData<Volume3DPayload>
-): ActorEntry[] {
-  if (
-    rendering.renderMode === 'vtkVolume3d' &&
-    data.renderMode === 'vtkVolume3d'
-  ) {
-    const { reference } = data;
-
-    return [
-      {
-        actor: rendering.actor,
-        referencedId: data.volumeId,
-        uid: rendering.actorEntryUID,
-        ...(reference?.kind === 'segmentation' && reference.representationUID
-          ? { representationUID: reference.representationUID }
-          : {}),
-      },
-    ];
   }
 
   if (rendering.renderMode === 'vtkGeometry3d') {
     return rendering.actors;
   }
 
-  return [];
+  if (data.renderMode !== 'vtkVolume3d') {
+    return [];
+  }
+
+  const { reference, volumeId } = data;
+
+  return [
+    {
+      actor: rendering.actor,
+      referencedId: volumeId,
+      uid: rendering.actorEntryUID,
+      ...(reference?.kind === 'segmentation' &&
+        reference.representationUID && {
+          representationUID: reference.representationUID,
+        }),
+    },
+  ];
+}
+
+/**
+ * The frame of reference of what a binding shows. Undefined for data that is
+ * neither a volume nor a geometry, which counts in the frame of the viewport.
+ */
+export function getBindingFrameOfReferenceUID(
+  binding: Volume3DBinding | undefined
+): string | undefined {
+  return binding && isVolume3DData(binding.data)
+    ? binding.getFrameOfReferenceUID()
+    : undefined;
 }
 
 function isVolume3DData(data: LoadedData): data is LoadedData<Volume3DPayload> {
