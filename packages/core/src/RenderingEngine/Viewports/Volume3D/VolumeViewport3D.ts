@@ -28,7 +28,6 @@ import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
 import renderingEngineCache from '../../renderingEngineCache';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses';
 import type {
-  DataAddOptions,
   LoadedData,
   ViewportDataBinding,
 } from '../ViewportArchitectureTypes';
@@ -47,12 +46,13 @@ import {
   getDimensionGroupReferenceContext,
   type ViewReferenceContext,
 } from '../viewReferenceCompatibility';
-import {
-  getVolumeOrImageDisplaySet,
-  isImageDisplaySet,
-} from '../displaySetAccess';
 import { DefaultVolume3DDataProvider } from './DefaultVolume3DDataProvider';
-import { overlayDescriptor } from './volume3DDisplaySet';
+import {
+  isRemovedVolume,
+  getVolume3DLoadOptions,
+  overlayDescriptor,
+  type Volume3DLoad,
+} from './volume3DDisplaySet';
 import { createVolume3DRenderPathResolver } from './Volume3DRenderPathResolver';
 import Volume3DResolvedView from './Volume3DResolvedView';
 import applyVolume3DCamera from './applyVolume3DCamera';
@@ -84,37 +84,12 @@ import type {
   Volume3DRendering,
   Volume3DMountOptions,
   Volume3DViewportRenderContext,
-  Volume3DVolumePayload,
   Volume3DVolumeRendering,
   ViewportWidget,
   VolumeViewport3DInput,
 } from './VolumeViewport3DTypes';
 
 const log = coreLog.getLogger('RenderingEngine', 'VolumeViewport3D');
-
-/**
- * What `setDisplaySets` loaded for one display set before it removed the
- * shown scene: the data and the render mode it was loaded for. The mount
- * takes it, so the data loads once.
- */
-interface Volume3DStagedLoad {
-  data: LoadedData;
-  renderMode: 'vtkVolume3d' | 'vtkGeometry3d';
-}
-
-/**
- * Whether a staged load is a volume that the cache removed after the load.
- * The cache deletes the image data of a volume that it removes, so nothing
- * can draw that volume any more.
- */
-function isRemovedVolume({ data }: Volume3DStagedLoad): boolean {
-  const { imageVolume } = data as unknown as Partial<Volume3DVolumePayload>;
-
-  return (
-    Boolean(imageVolume) &&
-    (!imageVolume.imageData || imageVolume.imageData.isDeleted())
-  );
-}
 
 /**
  * Whether two cameras of a 3D viewport show one view: the same projection,
@@ -309,17 +284,15 @@ class VolumeViewport3D extends BaseViewport<
     }>
   ): Promise<void> {
     const isStale = this.startSetDisplaySets();
-    const staged: Volume3DStagedLoad[] = [];
+    const loads: Volume3DLoad[] = [];
 
     for (const { displaySetId, options = {} } of entries) {
-      const descriptor = overlayDescriptor(displaySetId, options);
-      const renderMode = this.resolveRenderMode(displaySetId, descriptor);
+      const loadOptions = getVolume3DLoadOptions(displaySetId, {
+        descriptor: overlayDescriptor(displaySetId, options),
+        volumeId: options.volumeId,
+      });
       const data = await this.dataProvider
-        .load(displaySetId, {
-          ...(descriptor && { descriptor }),
-          renderMode,
-          volumeId: options.volumeId,
-        })
+        .load(displaySetId, loadOptions)
         .catch((error) => {
           // Nobody waits for the data of a call that a newer one or a destroy
           // stopped, as when the study left the cache with its viewport.
@@ -332,8 +305,10 @@ class VolumeViewport3D extends BaseViewport<
         return;
       }
 
+      const { renderMode } = loadOptions;
+
       this.renderPathResolver.resolve(this.type, data, { renderMode });
-      staged.push({ data, renderMode });
+      loads.push({ data, renderMode });
     }
 
     if (this.mountCommit) {
@@ -344,7 +319,7 @@ class VolumeViewport3D extends BaseViewport<
       }
     }
 
-    const removedIndex = staged.findIndex(isRemovedVolume);
+    const removedIndex = loads.findIndex(isRemovedVolume);
 
     if (removedIndex !== -1) {
       throw new Error(
@@ -353,7 +328,7 @@ class VolumeViewport3D extends BaseViewport<
     }
 
     const shownCamera = this.getShownCamera();
-    const commit = this.commitDisplaySets(entries, staged);
+    const commit = this.commitDisplaySets(entries, loads);
 
     this.mountCommit = commit;
 
@@ -381,7 +356,7 @@ class VolumeViewport3D extends BaseViewport<
       displaySetId: string;
       options?: Volume3DMountOptions;
     }>,
-    staged: Volume3DStagedLoad[]
+    loads: Volume3DLoad[]
   ): Promise<void> {
     this.removeAllData();
 
@@ -392,7 +367,7 @@ class VolumeViewport3D extends BaseViewport<
           ...options,
           role: options.role ?? (index === 0 ? 'source' : 'overlay'),
         },
-        staged[index]
+        { load: loads[index] }
       );
     }
   }
@@ -433,9 +408,7 @@ class VolumeViewport3D extends BaseViewport<
           ...options,
           role: this.resolveAddRole(displaySetId, options.role),
         },
-        undefined,
-        isSuperseded,
-        descriptor
+        { descriptor, isSuperseded }
       );
 
       if (mounted) {
@@ -518,23 +491,25 @@ class VolumeViewport3D extends BaseViewport<
 
   /**
    * Mounts one 3D display set, as `addDisplaySet` describes, without an
-   * event. It takes the data and the render mode that `setDisplaySets`
-   * loaded (`staged`), and loads them without it. Gives whether the display
-   * set was bound.
+   * event. It takes the data that `setDisplaySets` loaded (`load`), and loads
+   * it without one. Gives whether the display set was bound.
    */
   private async mountDisplaySet(
     displaySetId: string,
     volumeOptions: Volume3DMountOptions,
-    staged?: Volume3DStagedLoad,
-    isSuperseded?: () => boolean,
-    descriptor?: Volume3DDisplaySetDescriptor
+    {
+      descriptor,
+      isSuperseded,
+      load,
+    }: {
+      descriptor?: Volume3DDisplaySetDescriptor;
+      isSuperseded?: () => boolean;
+      load?: Volume3DLoad;
+    }
   ): Promise<boolean> {
     if (this.isDestroyed) {
       throw new Error('Viewport has been destroyed');
     }
-
-    const renderMode =
-      staged?.renderMode ?? this.resolveRenderMode(displaySetId, descriptor);
 
     const showedNothing = !this.bindings.size;
 
@@ -546,17 +521,14 @@ class VolumeViewport3D extends BaseViewport<
       } as Volume3DCamera;
     }
 
-    const dataOptions: DataAddOptions = {
-      renderMode,
-      role: volumeOptions.role,
-    };
-    const data = staged?.data
-      ? staged.data
-      : await this.dataProvider.load(displaySetId, {
-          ...dataOptions,
-          volumeId: volumeOptions.volumeId,
-          ...(descriptor ? { descriptor } : {}),
-        });
+    const { role, volumeId } = volumeOptions;
+    const loadOptions =
+      load ??
+      getVolume3DLoadOptions(displaySetId, { descriptor, role, volumeId });
+    const { renderMode } = loadOptions;
+    const data =
+      load?.data ?? (await this.dataProvider.load(displaySetId, loadOptions));
+
     if (isSuperseded?.() || this.isDestroyed) return false;
     const restoreAppearance = this.stageMountedAppearance(
       displaySetId,
@@ -569,7 +541,7 @@ class VolumeViewport3D extends BaseViewport<
       added = await this.addLoadedData(
         displaySetId,
         data,
-        dataOptions,
+        { renderMode, role },
         isSuperseded
       );
     } finally {
@@ -1583,31 +1555,6 @@ class VolumeViewport3D extends BaseViewport<
     }
   }
 
-  private resolveRenderMode(
-    displaySetId: string,
-    dataSet: Volume3DDisplaySetDescriptor | undefined = this.getDataSet(
-      displaySetId
-    )
-  ): 'vtkVolume3d' | 'vtkGeometry3d' {
-    if (dataSet?.imageIds?.length) {
-      return 'vtkVolume3d';
-    }
-
-    return 'vtkGeometry3d';
-  }
-
-  private getDataSet(
-    displaySetId: string
-  ): Volume3DDisplaySetDescriptor | undefined {
-    const dataSet = getVolumeOrImageDisplaySet(displaySetId);
-
-    if (!isVolume3DDisplaySetDescriptor(dataSet)) {
-      return;
-    }
-
-    return dataSet;
-  }
-
   private getVolume3DPayload(
     binding: ViewportDataBinding<Volume3DDisplaySetAppearance>
   ): LoadedData<Volume3DPayload> | undefined {
@@ -1836,21 +1783,5 @@ function isVolume3DRendering(rendering: {
   return (
     rendering.renderMode === 'vtkVolume3d' ||
     rendering.renderMode === 'vtkGeometry3d'
-  );
-}
-
-function isVolume3DDisplaySetDescriptor(
-  value: unknown
-): value is Volume3DDisplaySetDescriptor {
-  if (!isImageDisplaySet(value)) {
-    return false;
-  }
-
-  return (
-    (value.geometryId === undefined || typeof value.geometryId === 'string') &&
-    (value.volumeId === undefined || typeof value.volumeId === 'string') &&
-    (value.geometryLoadOptions === undefined ||
-      (typeof value.geometryLoadOptions === 'object' &&
-        !Array.isArray(value.geometryLoadOptions)))
   );
 }

@@ -317,7 +317,6 @@ describeCallOrder('3D', {
       },
     });
 
-    viewport.resolveRenderMode = () => 'vtkGeometry3d';
     viewports3D.push({ viewport, renderingEngineId });
 
     return { viewport, ids: ['surface', 'marker', 'outline'] };
