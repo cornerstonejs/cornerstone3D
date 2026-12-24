@@ -515,8 +515,10 @@ class VolumeViewport3D extends BaseViewport<
       load ??
       getVolume3DLoadOptions(displaySetId, { descriptor, role, volumeId });
     const { renderMode } = loadOptions;
-    const data =
-      load?.data ?? (await this.dataProvider.load(displaySetId, loadOptions));
+    // A conditional and not `??`, see noAwaitInNullishCoalescing.jest.js.
+    const data = load?.data
+      ? load.data
+      : await this.dataProvider.load(displaySetId, loadOptions);
 
     if (isSuperseded?.() || this.isDestroyed) return false;
     const restoreAppearance = this.stageMountedAppearance(
