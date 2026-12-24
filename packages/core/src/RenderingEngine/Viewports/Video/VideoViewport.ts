@@ -441,8 +441,8 @@ class VideoViewport extends BaseViewport<
 
   /**
    * Removes a video dataset and rebinds tracking when the current video, the
-   * source, goes. An id of an image drawn over the video (`addImages`)
-   * removes that image.
+   * source, goes, with the images drawn over it. An id of an image drawn over
+   * the video (`addImages`) removes that image.
    *
    * @param displaySetId - Logical dataset id to remove.
    */
@@ -458,6 +458,10 @@ class VideoViewport extends BaseViewport<
     this.mountFrameNumbers.delete(displaySetId);
 
     if (currentDisplaySetId === displaySetId) {
+      // The images belong to the frames of this video, and a viewport without
+      // a video draws nothing that would clear them.
+      this.overlayImages.clear();
+      this.overlayLayer.clear();
       this.frames.startView();
       this.frames.untrack();
       this.frames.track();
@@ -630,8 +634,9 @@ class VideoViewport extends BaseViewport<
    * planar viewport draws a labelmap on the CPU. The id of an image is its
    * `displaySetId`, else its `representationUID`, else its image id, as on the
    * planar viewport. An input with the id of an image that is drawn already
-   * replaces it, and `removeDisplaySet` with that id takes it away. The labelmap
-   * display of the tools adds the labelmap image of the frame on display.
+   * replaces it, and `removeDisplaySet` with that id takes it away. The images
+   * go with the source video. The labelmap display of the tools adds the
+   * labelmap image of the frame on display.
    *
    * @param stackInputs - The images, by the image id of an image in the
    * cache. `representationUID`, `reference` and `excludeFromFidelity` go on

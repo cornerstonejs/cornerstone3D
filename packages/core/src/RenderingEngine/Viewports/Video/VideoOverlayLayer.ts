@@ -57,9 +57,7 @@ export default class VideoOverlayLayer {
       layer.height = height;
     }
 
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, width, height);
-    resetCanvasLabelmapComposition(layer);
+    this.clear();
 
     const resolvedView = getResolvedView();
 
@@ -88,6 +86,20 @@ export default class VideoOverlayLayer {
     }
 
     context.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /** Takes the images off the screen, at once. */
+  clear(): void {
+    if (!this.canvas) {
+      return;
+    }
+
+    const { width, height } = this.canvas;
+    const context = this.canvas.getContext('2d', { willReadFrequently: true });
+
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, width, height);
+    resetCanvasLabelmapComposition(this.canvas);
   }
 
   /** Takes the canvas out of the viewport. */

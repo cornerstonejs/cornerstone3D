@@ -197,6 +197,56 @@ describe('a mask over a video', () => {
       expect(Math.abs(green - red)).toBeLessThanOrEqual(3)
     );
   });
+
+  test('leaves the screen with the video: removed, while another one loads, and when that one fails', async () => {
+    const viewport = await openVideo();
+    const other = ID.replace('instances/3', 'instances/4');
+    let url: string;
+    const provider = (type: string, imageId: string) =>
+      imageId !== other
+        ? undefined
+        : type === 'imageUrlModule'
+          ? { rendered: url }
+          : metaData.get(type, ID);
+    const points = INSIDE.map(([x, y]) => viewport.worldToCanvas([x, y, 0]));
+    const expectEmptyScreen = async () => {
+      await wait(80);
+
+      const at = await readScreen(viewport.element);
+
+      expect(points.map((point) => at(...point))).toEqual(
+        points.map(() => [0, 0, 0])
+      );
+    };
+
+    metaData.addProvider(provider, 30000);
+
+    try {
+      addMask(viewport, 'mask', [0, 1, 0]);
+      await expectMask(viewport, [0, 255, 0]);
+      viewport.removeDisplaySet(ID);
+      await expectEmptyScreen();
+
+      await viewport.setDisplaySets({ displaySetId: ID });
+      addMask(viewport, 'mask', [0, 1, 0]);
+      await expectMask(viewport, [0, 255, 0]);
+      // A source without data: the browser waits for the metadata.
+      url = URL.createObjectURL(new MediaSource());
+      void viewport.setDisplaySets({ displaySetId: other });
+      await expectEmptyScreen();
+
+      await viewport.setDisplaySets({ displaySetId: ID });
+      addMask(viewport, 'mask', [0, 1, 0]);
+      await expectMask(viewport, [0, 255, 0]);
+      url = 'data:video/webm;base64,AAAA';
+      await expect(
+        viewport.setDisplaySets({ displaySetId: other })
+      ).rejects.toThrow(other);
+      await expectEmptyScreen();
+    } finally {
+      metaData.removeProvider(provider);
+    }
+  });
 });
 
 test('a length on a video stays on its place in the picture', async () => {

@@ -268,6 +268,41 @@ describe('Images drawn over a video', () => {
     expect(cleared).toHaveBeenCalledWith(0, 0, PANE.width, PANE.height);
   });
 
+  it.each([
+    ['is removed', () => viewport.removeDisplaySet(FIRST)],
+    [
+      'makes way for another one, before that one has loaded',
+      () => viewport.setDisplaySets({ displaySetId: SECOND }),
+    ],
+  ])('leave the screen at once when the video %s', async (_name, change) => {
+    viewport.addImages([{ imageId: 'mask:1' }]);
+    await draw();
+
+    const cleared = jest.spyOn(layerOf().getContext('2d'), 'clearRect');
+
+    draws.length = 0;
+    cleared.mockClear();
+    void change();
+
+    expect(cleared).toHaveBeenCalledWith(0, 0, PANE.width, PANE.height);
+    expect(viewport.getActors()).toEqual([]);
+    await animationFrames();
+    expect(draws).toEqual([]);
+  });
+
+  it('stay when a second video over theirs is removed, and go when theirs is', async () => {
+    await pane.addDisplaySet(SECOND);
+    viewport.addImages([{ imageId: 'mask:1' }]);
+    viewport.removeDisplaySet(SECOND);
+    expect(await draw()).toHaveLength(1);
+
+    await pane.addDisplaySet(SECOND);
+    viewport.removeDisplaySet(FIRST);
+    expect(viewport.getSourceDisplaySetId()).toBe(SECOND);
+    expect(viewport.getActors()).toEqual([]);
+    expect(await draw()).toEqual([]);
+  });
+
   it('are up to date when the application hears that the frame is drawn', async () => {
     const seen = [];
 

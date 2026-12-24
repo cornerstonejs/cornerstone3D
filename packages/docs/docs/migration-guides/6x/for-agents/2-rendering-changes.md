@@ -4710,7 +4710,8 @@ angle.
   the legacy one. `getActors()` lists the images drawn over the video (the
   labelmap image of the frame on display), and
   `addImages([{ imageId, displaySetId }])` draws an image of the cache over the
-  video as a labelmap; `removeDisplaySet(displaySetId)` takes it away. The labelmap
+  video as a labelmap; `removeDisplaySet(displaySetId)` takes it away, and the
+  images go with the source video. The labelmap
   display of the tools calls them. The id of an image is its `displaySetId`, else
   its `representationUID`, else its image id, as on a planar viewport; an
   `actorUID` is not read.
