@@ -114,6 +114,19 @@ class VolumeViewport3D extends BaseViewport<
   protected renderContext: Volume3DViewportRenderContext;
 
   /**
+   * The id of the volume that a mount of this class made the source. A volume
+   * that a class of the application binds itself (`bindDisplaySet`) does not
+   * become the display set that the viewport is about.
+   */
+  private primaryDisplaySetId?: string;
+  /**
+   * The number of the newest `setDisplaySets` call. An older call that is
+   * still loading stops after its load and leaves the viewport to the newer
+   * one, also where a class of the application overrides
+   * `startSetDisplaySets`.
+   */
+  private setDataRequestId = 0;
+  /**
    * The commit of a `setDisplaySets` call while it runs: the removal of the
    * shown display sets and the mount of the new ones. A newer call does not
    * stop it; it waits for its end before it removes anything.
@@ -267,7 +280,9 @@ class VolumeViewport3D extends BaseViewport<
       options?: Volume3DMountOptions;
     }>
   ): Promise<void> {
-    const isStale = this.startSetDisplaySets();
+    const requestId = ++this.setDataRequestId;
+    const isSuperseded = this.startSetDisplaySets();
+    const isStale = () => requestId !== this.setDataRequestId || isSuperseded();
     const loads: Volume3DLoad[] = [];
 
     for (const { displaySetId, options = {} } of entries) {
@@ -526,6 +541,10 @@ class VolumeViewport3D extends BaseViewport<
 
     if (!added) {
       return false;
+    }
+
+    if (renderMode === 'vtkVolume3d' && role === 'source') {
+      this.primaryDisplaySetId = displaySetId;
     }
 
     this.viewState = this.getViewState();
@@ -1151,6 +1170,7 @@ class VolumeViewport3D extends BaseViewport<
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
     );
+    this.primaryDisplaySetId = undefined;
   }
 
   /**
@@ -1240,16 +1260,16 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   /**
-   * The source when it is a volume, else the first display set. A surface
-   * that was mounted as the source over a volume therefore leaves the volume
-   * the display set that the viewport is about.
+   * The volume that was mounted as the source while it is still the source,
+   * else the first display set: after a removal of the source, the display
+   * set that became the source.
    */
   protected override getCurrentBinding() {
-    const source = this.getSourceBinding();
+    const primary = this.primaryDisplaySetId
+      ? this.getBinding(this.primaryDisplaySetId)
+      : undefined;
 
-    return source?.rendering.renderMode === 'vtkVolume3d'
-      ? source
-      : this.getFirstBinding();
+    return primary?.role === 'source' ? primary : this.getFirstBinding();
   }
 
   protected getReferenceViewContexts(): ViewReferenceContext[] {

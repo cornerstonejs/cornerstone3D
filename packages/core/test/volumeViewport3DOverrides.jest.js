@@ -209,6 +209,21 @@ describe('An answer that a class of an application gives in a 3D viewport', () =
     expect(viewport.getZoom()).toBeCloseTo(2);
   });
 
+  it('getSourceBinding: is not what a call without an id means, and gives the range', async () => {
+    class Mine extends VolumeViewport3D {
+      getSourceBinding() {
+        return this.bindings.get('pt') ?? super.getSourceBinding();
+      }
+    }
+    const viewport = await mount(Mine, ['ct', 'pt']);
+
+    cache.getVolume('pt').voxelManager.setAtIJK(1, 1, 1, 7);
+    expect(viewport.getVolumeId()).toBe('ct');
+    expect(viewport.getScalarRange()).toEqual(
+      cache.getVolume('pt').voxelManager.getRange()
+    );
+  });
+
   it('getRuntimeCamera, getViewState and getFrameOfReferenceUID: show in the view, its reference and its events', async () => {
     class Mine extends VolumeViewport3D {
       getRuntimeCamera() {
@@ -239,6 +254,52 @@ describe('An answer that a class of an application gives in a 3D viewport', () =
       FrameOfReferenceUID: 'own frame',
       cameraFocalPoint: [1, 2, 3],
     });
+  });
+
+  it('startSetDisplaySets: does not let an older call replace the scene of a newer one', async () => {
+    class Mine extends VolumeViewport3D {
+      startSetDisplaySets() {
+        super.startSetDisplaySets();
+
+        return () => false;
+      }
+    }
+    const viewport = await mount(Mine, []);
+    const { load } = viewport.dataProvider;
+    let open;
+    const gate = new Promise((resolve) => {
+      open = resolve;
+    });
+
+    viewport.dataProvider.load = async (displaySetId, options) => {
+      const data = await load.call(
+        viewport.dataProvider,
+        displaySetId,
+        options
+      );
+
+      await (displaySetId === 'ct' && gate);
+
+      return data;
+    };
+
+    const older = viewport.setDisplaySets({ displaySetId: 'ct' });
+
+    await viewport.setDisplaySets({ displaySetId: 'pt' });
+    open();
+    await older;
+    expect(viewport.getVolumeIds()).toEqual(['pt']);
+  });
+
+  it('bindDisplaySet: a volume that the class binds itself does not become the one that a call without an id means', async () => {
+    const viewport = await mount(class extends VolumeViewport3D {}, ['ct']);
+
+    await viewport.bindDisplaySet('pt', {
+      renderMode: 'vtkVolume3d',
+      role: 'source',
+    });
+    expect(viewport.getVolumeId()).toBe('ct');
+    expect(viewport.getVolumeIds()).toEqual(['pt', 'ct']);
   });
 });
 
