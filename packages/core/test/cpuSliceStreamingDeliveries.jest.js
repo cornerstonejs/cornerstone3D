@@ -44,13 +44,9 @@ const flush = async () => {
   }
 };
 
+/** Lets the time of an update pass, and that of the frame which draws it. */
 const waitForUpdate = () =>
-  new Promise((resolve) =>
-    setTimeout(
-      () => requestAnimationFrame(() => resolve()),
-      PLANAR_LOADING_UPDATE_MS + 20
-    )
-  );
+  jest.advanceTimersByTimeAsync(PLANAR_LOADING_UPDATE_MS + 40);
 
 /**
  * A volume that loads, whose record of deliveries gives, for a region of one
@@ -133,6 +129,7 @@ describe.each(backends)(
     let quality;
 
     beforeEach(() => {
+      jest.useFakeTimers();
       const actors = [];
       const camera = vtkCamera.newInstance();
       const renderer = {
@@ -219,6 +216,7 @@ describe.each(backends)(
       metaData.removeProvider(provider);
       displaySetRegistry.clear();
       jest.restoreAllMocks();
+      jest.useRealTimers();
     });
 
     async function deliver(frame, status) {
@@ -296,7 +294,7 @@ describe.each(backends)(
       for (const status of [3, 4, 5, 6, 7, 6, 7]) {
         quality[frame] = status;
         triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, { volumeId });
-        await new Promise((resolve) => setTimeout(resolve, 45));
+        await jest.advanceTimersByTimeAsync(45);
         updates += sampleSpy.mock.calls.some(isOnScreenGrid) ? 0 : 1;
       }
 

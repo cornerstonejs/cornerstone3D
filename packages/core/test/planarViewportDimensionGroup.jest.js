@@ -56,13 +56,9 @@ const flush = async () => {
   }
 };
 
+/** Lets the time of an update pass, and that of the frame which draws it. */
 const waitForUpdate = () =>
-  new Promise((resolve) =>
-    setTimeout(
-      () => requestAnimationFrame(() => resolve()),
-      PLANAR_LOADING_UPDATE_MS + 20
-    )
-  );
+  jest.advanceTimersByTimeAsync(PLANAR_LOADING_UPDATE_MS + 40);
 
 function imagePlaneProvider(type, imageId) {
   const [scheme, , z] = String(imageId).split(':');
@@ -266,6 +262,7 @@ describe.each(backends)(
     }
 
     beforeEach(() => {
+      jest.useFakeTimers();
       viewports = [];
       renderers = new Map();
       samples = [];
@@ -305,6 +302,7 @@ describe.each(backends)(
       displaySetRegistry.clear();
       cache.purgeCache();
       jest.restoreAllMocks();
+      jest.useRealTimers();
     });
 
     it('computes the slab of the dimension group that each viewport shows, on the CPU', async () => {

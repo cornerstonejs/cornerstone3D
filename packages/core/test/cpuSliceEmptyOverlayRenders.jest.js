@@ -49,13 +49,9 @@ const flush = async () => {
   }
 };
 
+/** Lets the time of two updates pass, and that of the frame after them. */
 const waitForUpdate = () =>
-  new Promise((resolve) =>
-    setTimeout(
-      () => requestAnimationFrame(() => resolve()),
-      2 * PLANAR_LOADING_UPDATE_MS + 20
-    )
-  );
+  jest.advanceTimersByTimeAsync(2 * PLANAR_LOADING_UPDATE_MS + 40);
 
 function createVolume(name, quality) {
   const spacing = [1, 1, 2];
@@ -125,6 +121,7 @@ describe.each(backends)(
     let quality;
 
     beforeEach(() => {
+      jest.useFakeTimers();
       const actors = [];
       const camera = vtkCamera.newInstance();
       const renderer = {
@@ -225,6 +222,7 @@ describe.each(backends)(
       metaData.removeProvider(provider);
       displaySetRegistry.clear();
       jest.restoreAllMocks();
+      jest.useRealTimers();
     });
 
     it('draws no frame for a delivery that leaves the overlay empty, and draws when it has its own data', async () => {
