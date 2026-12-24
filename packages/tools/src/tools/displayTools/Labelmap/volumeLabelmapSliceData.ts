@@ -272,6 +272,25 @@ function copySlice(
   return pixelData;
 }
 
+/**
+ * The direction of a row or a column of voxels, turned into the view plane. A
+ * labelmap that is tilted against the plane by the rounding of its file would
+ * otherwise lie partly behind the image.
+ */
+function layIntoPlane(
+  direction: Types.Point3,
+  planeNormal: Types.Point3
+): Types.Point3 {
+  const laid = vec3.scaleAndAdd(
+    vec3.create(),
+    direction,
+    planeNormal,
+    -vec3.dot(direction, planeNormal)
+  );
+
+  return vec3.normalize(laid, laid) as Types.Point3;
+}
+
 function createSliceImageData(
   volume: Types.IImageVolume,
   viewport: SliceRenderingViewport,
@@ -295,12 +314,12 @@ function createSliceImageData(
   const originIndex: Types.Point3 = [0, 0, 0];
   originIndex[state.sliceAxis] = state.sliceIndex;
 
-  const xDirection = axisVectors[state.xAxis];
-  const yDirection = axisVectors[state.yAxis];
   const zDirection = vec3.normalize(
     vec3.create(),
     camera.viewPlaneNormal as unknown as vec3
   ) as Types.Point3;
+  const xDirection = layIntoPlane(axisVectors[state.xAxis], zDirection);
+  const yDirection = layIntoPlane(axisVectors[state.yAxis], zDirection);
 
   const dataType = vtkDataArray.getDataType(pixelData as never);
   const scalarArray = vtkDataArray.newInstance({

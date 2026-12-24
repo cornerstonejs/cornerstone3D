@@ -165,9 +165,9 @@ export async function syncStackLabelmapActors(
     ({
       imageId: currentImageId,
     } as Types.IImage);
-  const currentOrigin = drawsOnCanvas
+  const currentGeometry = drawsOnCanvas
     ? undefined
-    : viewport.getImageDataMetadata(currentImage).origin;
+    : viewport.getImageDataMetadata(currentImage);
   const representation = getSegmentationRepresentations(viewport, {
     segmentationId,
     type: SegmentationRepresentations.Labelmap,
@@ -233,7 +233,7 @@ export async function syncStackLabelmapActors(
           ])
         );
       } else {
-        const { dimensions, spacing, direction } =
+        const { dimensions, spacing } =
           viewport.getImageDataMetadata(derivedImage);
         const constructor = derivedImage.voxelManager.getConstructor();
         const newPixelData = derivedImage.voxelManager.getScalarData();
@@ -249,8 +249,11 @@ export async function syncStackLabelmapActors(
 
         imageData.setDimensions(dimensions[0], dimensions[1], 1);
         imageData.setSpacing(spacing);
-        imageData.setDirection(direction);
-        imageData.setOrigin(currentOrigin);
+        // The labelmap image lies in the plane of the image on display. Its own
+        // direction can differ by the rounding of its file, and that tilt puts
+        // a part of it behind the image.
+        imageData.setDirection(currentGeometry.direction);
+        imageData.setOrigin(currentGeometry.origin);
         imageData.getPointData().setScalars(scalarArray);
         imageData.modified();
 
