@@ -1,6 +1,7 @@
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
 import type { WebWorkerDecodeConfig } from '../../types';
+import view8BitSamples from './view8BitSamples';
 
 const local = {
   DecoderClass: undefined,
@@ -57,6 +58,15 @@ async function decodeJPEGLossless(
     }
     // untested!
     imageFrame.pixelData = new Uint8Array(decompressedData.buffer);
+
+    return imageFrame;
+  }
+  if (imageFrame.bitsAllocated <= 8) {
+    // The decoder wrote one byte per sample.
+    imageFrame.pixelData = view8BitSamples(
+      imageFrame,
+      new Uint8Array(decompressedData.buffer)
+    );
 
     return imageFrame;
   }
