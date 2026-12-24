@@ -31,7 +31,10 @@ function open(segmentIndices) {
     geometryIds.set(segmentIndex, id);
   }
   segmentation.addSegmentations([
-    { segmentationId, representation: { type: 'Surface', data: { geometryIds } } },
+    {
+      segmentationId,
+      representation: { type: 'Surface', data: { geometryIds } },
+    },
   ]);
 }
 
@@ -54,7 +57,9 @@ it('converts every surface of a segmentation whose id was used before', async ()
 
   for (const segmentIndices of [[1], [1, 2], [2]]) {
     open(segmentIndices);
-    await computeLabelmapData(segmentationId, { reference: { volumeId: 'ct' } });
+    await computeLabelmapData(segmentationId, {
+      reference: { volumeId: 'ct' },
+    });
     segmentation.removeSegmentation(segmentationId);
   }
 

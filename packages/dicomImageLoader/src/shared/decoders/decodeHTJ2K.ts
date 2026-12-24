@@ -139,11 +139,7 @@ async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
       componentsPerPixel: frameInfo.componentCount,
     };
     // The codec returns its own buffer, which stays valid after delete().
-    const pixelData = getPixelData(
-      frameInfo,
-      decodedBuffer,
-      imageInfo.signed
-    );
+    const pixelData = getPixelData(frameInfo, decodedBuffer, imageInfo.signed);
 
     const encodeOptions = {
       imageOffset,

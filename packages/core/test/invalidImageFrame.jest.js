@@ -108,9 +108,7 @@ describe('an image whose directions or position are not valid', () => {
       // The centre of a pixel is half a pixel past its corner.
       const world = imageToWorldCoords(image.imageId, [46.5, 22.5]);
 
-      world.forEach((value, axis) =>
-        expect(value).toBeCloseTo(drawn[axis], 4)
-      );
+      world.forEach((value, axis) => expect(value).toBeCloseTo(drawn[axis], 4));
       worldToImageCoords(image.imageId, drawn).forEach((value, axis) =>
         expect(value).toBeCloseTo([46.5, 22.5][axis], 4)
       );

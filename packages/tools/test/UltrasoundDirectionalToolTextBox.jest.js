@@ -34,7 +34,9 @@ it('moves the text of UltrasoundDirectionalTool and not its line', async () => {
 
   const deltaPoints = { world: [2, -4, 0] };
   const event = { detail: { element, deltaPoints }, preventDefault() {} };
-  group.getToolInstance(toolName).handleSelectedCallback(event, record, textBox);
+  group
+    .getToolInstance(toolName)
+    .handleSelectedCallback(event, record, textBox);
   element.dispatchEvent(new CustomEvent(MOUSE_DRAG, event));
   element.dispatchEvent(new CustomEvent(MOUSE_UP, event));
 

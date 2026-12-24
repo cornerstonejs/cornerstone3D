@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
 import { metaData } from '@cornerstonejs/core';
 import '../src/adapters/Cornerstone3D';
-import { annotationOf, provider, roundTrip, world } from './helpers/srRoundTrip';
+import {
+  annotationOf,
+  provider,
+  roundTrip,
+  world,
+} from './helpers/srRoundTrip';
 
 /**
  * https://github.com/cornerstonejs/cornerstone3D/issues/3270: the minimum of an

@@ -39,7 +39,9 @@ export function getOpacityRampPoints(
   const mapping = ramp.opacityMapping?.length
     ? [...ramp.opacityMapping]
         .sort((a, b) => a.value - b.value)
-        .filter(({ value }, index, sorted) => sorted[index + 1]?.value !== value)
+        .filter(
+          ({ value }, index, sorted) => sorted[index + 1]?.value !== value
+        )
     : undefined;
   const lower = mapping ? mapping[0].value : (range?.[0] ?? 0);
   const upper = mapping

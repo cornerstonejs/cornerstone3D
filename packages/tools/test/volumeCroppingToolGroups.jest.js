@@ -4,11 +4,7 @@ jest.mock('@cornerstonejs/core', () => {
   return { ...actual, getEnabledElement: jest.fn() };
 });
 
-import {
-  eventTarget,
-  getEnabledElement,
-  utilities,
-} from '@cornerstonejs/core';
+import { eventTarget, getEnabledElement, utilities } from '@cornerstonejs/core';
 import { Events, ToolModes } from '../src/enums';
 import { addTool, removeTool } from '../src/store/addTool';
 import * as ToolGroupManager from '../src/store/ToolGroupManager';

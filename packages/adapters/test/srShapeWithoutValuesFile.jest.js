@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
 import { metaData } from '@cornerstonejs/core';
 import '../src/adapters/Cornerstone3D';
-import { annotationOf, provider, roundTrip, world } from './helpers/srRoundTrip';
+import {
+  annotationOf,
+  provider,
+  roundTrip,
+  world,
+} from './helpers/srRoundTrip';
 
 /**
  * https://github.com/cornerstonejs/cornerstone3D/issues/3255, through a whole
@@ -23,17 +28,42 @@ const SHAPES = [
   [
     'a rectangle',
     'RectangleROI',
-    { handles: { points: [[10, 10], [20, 10], [10, 25], [20, 25]].map(at) } },
+    {
+      handles: {
+        points: [
+          [10, 10],
+          [20, 10],
+          [10, 25],
+          [20, 25],
+        ].map(at),
+      },
+    },
   ],
   [
     'an ellipse',
     'EllipticalROI',
-    { handles: { points: [[15, 10], [15, 30], [10, 20], [20, 20]].map(at) } },
+    {
+      handles: {
+        points: [
+          [15, 10],
+          [15, 30],
+          [10, 20],
+          [20, 20],
+        ].map(at),
+      },
+    },
   ],
   [
     'a circle',
     'CircleROI',
-    { handles: { points: [[15, 15], [22, 15]].map(at) } },
+    {
+      handles: {
+        points: [
+          [15, 15],
+          [22, 15],
+        ].map(at),
+      },
+    },
   ],
   [
     'a closed contour',

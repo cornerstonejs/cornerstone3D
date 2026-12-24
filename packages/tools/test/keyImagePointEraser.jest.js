@@ -126,7 +126,9 @@ describe('point key images on one slice', () => {
     const { viewport } = scene;
     viewport.setZoom(viewport.getZoom() * 2);
     const after = canvasOf(right);
-    expect(Math.hypot(after[0] - before[0], after[1] - before[1])).toBeGreaterThan(10);
+    expect(
+      Math.hypot(after[0] - before[0], after[1] - before[1])
+    ).toBeGreaterThan(10);
 
     activate(EraserTool);
     drag(before);

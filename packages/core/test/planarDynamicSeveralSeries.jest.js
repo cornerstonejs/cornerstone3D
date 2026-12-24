@@ -74,9 +74,9 @@ describe('a 4D display set with a series for each phase', () => {
       }
     }
 
-    expect(() =>
-      viewport.setViewState({ dimensionGroupNumber: 99 })
-    ).toThrow(RangeError);
+    expect(() => viewport.setViewState({ dimensionGroupNumber: 99 })).toThrow(
+      RangeError
+    );
     expect(viewport.getViewState().dimensionGroupNumber).toBe(2);
   });
 

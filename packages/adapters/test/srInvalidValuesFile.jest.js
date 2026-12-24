@@ -201,7 +201,10 @@ describe.each([
         for (const key of keys) {
           expect(stats?.[key]).toBeUndefined();
         }
-        expectSamePoints(annotations[0].data.handles.points, data.handles.points);
+        expectSamePoints(
+          annotations[0].data.handles.points,
+          data.handles.points
+        );
       }
     );
 

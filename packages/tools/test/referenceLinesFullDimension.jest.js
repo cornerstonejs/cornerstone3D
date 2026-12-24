@@ -137,7 +137,11 @@ describe('ReferenceLinesTool with showFullDimension', () => {
       ['the top right and bottom left corners', [RIGHT, 0], [0, BOTTOM]],
       ['the top left and bottom right corners', [0, 0], [RIGHT, BOTTOM]],
       ['a point next to the top right corner', [RIGHT - 0.3, 0], [0, 40]],
-      ['a point next to the bottom right corner', [RIGHT, BOTTOM - 0.2], [0, 9]],
+      [
+        'a point next to the bottom right corner',
+        [RIGHT, BOTTOM - 0.2],
+        [0, 9],
+      ],
     ])('draws a line through %s from edge to edge', (_, start, end) => {
       const drawn = drawReferenceLine(start, end, spacing);
       const [first, last] =

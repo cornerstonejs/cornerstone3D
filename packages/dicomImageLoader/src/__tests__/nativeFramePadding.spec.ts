@@ -195,8 +195,6 @@ describe('a local file whose only frame has an odd length', () => {
       raw
     );
 
-    expect(Array.from(decoded.pixelData)).toEqual(
-      Array.from(bytes(27, false))
-    );
+    expect(Array.from(decoded.pixelData)).toEqual(Array.from(bytes(27, false)));
   });
 });

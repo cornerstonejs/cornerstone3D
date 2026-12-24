@@ -83,11 +83,7 @@ export default function calculateSpacingBetweenImageIds(
     imageOrientationPatient
   );
   const scanAxisNormal = vec3.create();
-  vec3.cross(
-    scanAxisNormal,
-    vec3.clone(rowCosines),
-    vec3.clone(columnCosines)
-  );
+  vec3.cross(scanAxisNormal, vec3.clone(rowCosines), vec3.clone(columnCosines));
 
   // Convert referenceImagePositionPatient to vec3
   const refIppVec = vec3.fromValues(

@@ -90,7 +90,9 @@ describe.each(['wadouri', 'wadors'])('A series of %s images', (scheme) => {
     }
 
     it('names the image on display for each index of the images', async () => {
-      const viewport = await mountSeries([...order], { orientation: ACQUISITION });
+      const viewport = await mountSeries([...order], {
+        orientation: ACQUISITION,
+      });
 
       await expectEveryIndexNamesTheImageOnDisplay(viewport);
     });
@@ -117,7 +119,9 @@ describe.each(['wadouri', 'wadors'])('A series of %s images', (scheme) => {
     });
 
     it('names the image on display for each index after a turn and back', async () => {
-      const viewport = await mountSeries([...order], { orientation: ACQUISITION });
+      const viewport = await mountSeries([...order], {
+        orientation: ACQUISITION,
+      });
 
       viewport.setOrientation(SAGITTAL);
       await viewport.ensureVolume();
@@ -159,9 +163,9 @@ describe.each(['wadouri', 'wadors'])('A series of %s images', (scheme) => {
     });
 
     it('rejects a mount in another plane, which would mix the scans', async () => {
-      await expect(mountSeries(imageIds, { orientation: SAGITTAL })).rejects.toThrow(
-        'its 12 images lie at 4 positions'
-      );
+      await expect(
+        mountSeries(imageIds, { orientation: SAGITTAL })
+      ).rejects.toThrow('its 12 images lie at 4 positions');
     });
 
     it('warns about a volume that the application makes of all of them', async () => {
