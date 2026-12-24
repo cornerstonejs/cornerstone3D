@@ -51,18 +51,23 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The compiled sources. Jest keys them by content, so an old cache is
-      # never wrong, only smaller.
+      # The compiled sources, which take Jest half of its time. Jest keys them by
+      # content, so an old cache is never wrong, only smaller. It is saved once a
+      # week for each part (130 MB), because the repository has 10 GB for all.
+      - name: Name the week
+        id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+
       - name: Restore the Jest cache
         uses: actions/cache@v6.1.0
         with:
           path: .jest-cache
-          key: jest-${{ runner.os }}-${{ matrix.part }}-${{ github.sha }}
+          key: jest-${{ runner.os }}-${{ matrix.part }}-${{ steps.week.outputs.week }}
           restore-keys: |
             jest-${{ runner.os }}-${{ matrix.part }}-
 
-      # The coverage is not measured here: nothing read it, and it makes the
-      # suite slower. `pnpm run test:unit` measures it.
+      # The coverage is not measured here, because nothing read it.
+      # `pnpm run test:unit` measures it.
       - name: Run Jest
         run: pnpm exec jest --ci --shard=${{ matrix.part }}/3 --cacheDirectory=.jest-cache
 
