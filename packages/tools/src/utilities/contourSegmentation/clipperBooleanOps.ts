@@ -40,13 +40,46 @@ const opToClipType: Record<BooleanOp, ClipType> = {
   [BooleanOp.Xor]: ClipType.Xor,
 };
 
-function point2ToPathD(polyline: Types.Point2[]): PathD {
+function point2ToPathD(polyline: Types.Point2[], precision: number): PathD {
   const len = polyline.length;
   const out: PathD = new Array(len);
   for (let i = 0; i < len; i++) {
     out[i] = { x: polyline[i][0], y: polyline[i][1] };
   }
-  return out;
+  return withoutSpikes(out, precision);
+}
+
+/**
+ * Take out every point where the path turns back on the line it came along.
+ * Clipper can loop without end on such a path. The spike has no area, so the
+ * region stays the same. Clipper works on a grid of `precision` decimals, and
+ * so does this check.
+ */
+function withoutSpikes(path: PathD, precision: number): PathD {
+  const scale = 10 ** precision;
+  const grid = (value: number) => Math.round(value * scale);
+  const turnsBack = (a: PathD[number], b: PathD[number], c: PathD[number]) => {
+    const x = grid(b.x) - grid(a.x);
+    const y = grid(b.y) - grid(a.y);
+    const u = grid(c.x) - grid(b.x);
+    const v = grid(c.y) - grid(b.y);
+    return x * v === y * u && x * u + y * v <= 0;
+  };
+  const kept: PathD = [];
+  for (const point of path) {
+    while (kept.length > 1 && turnsBack(kept.at(-2), kept.at(-1), point))
+      kept.pop();
+    kept.push(point);
+  }
+  // The path is closed, so a spike can also lie across its first point.
+  let start = 0;
+  let end = kept.length;
+  while (end - start > 2) {
+    if (turnsBack(kept[end - 2], kept[end - 1], kept[start])) end--;
+    else if (turnsBack(kept[end - 1], kept[start], kept[start + 1])) start++;
+    else break;
+  }
+  return end - start > 2 ? kept.slice(start, end) : [];
 }
 
 function pathDToPoint2(path: PathD): Types.Point2[] {
@@ -58,21 +91,14 @@ function pathDToPoint2(path: PathD): Types.Point2[] {
   return out;
 }
 
-function polygonsToPathsD(polygons: PolygonWithHoles[]): PathsD {
-  const paths: PathsD = [];
-  for (const p of polygons) {
-    if (p.outer.length >= 3) {
-      paths.push(point2ToPathD(p.outer));
-    }
-    if (p.holes) {
-      for (const hole of p.holes) {
-        if (hole.length >= 3) {
-          paths.push(point2ToPathD(hole));
-        }
-      }
-    }
-  }
-  return paths;
+function polygonsToPathsD(
+  polygons: PolygonWithHoles[],
+  precision: number
+): PathsD {
+  return polygons
+    .flatMap(({ outer, holes = [] }) => [outer, ...holes])
+    .map((ring) => point2ToPathD(ring, precision))
+    .filter((path) => path.length >= 3);
 }
 
 /**
@@ -155,8 +181,8 @@ export function applyBoolean(
     return clonePolygons(subjects);
   }
 
-  const subjectPaths = polygonsToPathsD(subjects);
-  const clipPaths = polygonsToPathsD(clips);
+  const subjectPaths = polygonsToPathsD(subjects, precision);
+  const clipPaths = polygonsToPathsD(clips, precision);
 
   if (subjectPaths.length === 0) {
     if (op === BooleanOp.Union || op === BooleanOp.Xor) {
@@ -206,10 +232,15 @@ export function splitSelfIntersections(
     return [];
   }
 
+  const path = point2ToPathD(polyline, PRECISION);
+  if (path.length < 3) {
+    return [];
+  }
+
   const tree = new PolyTreeD();
   Clipper.booleanOpDWithPolyTree(
     ClipType.Union,
-    [point2ToPathD(polyline)],
+    [path],
     null,
     tree,
     FillRule.EvenOdd,
