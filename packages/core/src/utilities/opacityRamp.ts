@@ -20,10 +20,12 @@ export interface OpacityRamp {
  * piecewise function and its texture.
  *
  * The points of a mapping keep their values, so a window level change keeps
- * them. Without a mapping the function is flat over `range`, the range of the
- * data (0 to 1 when not given). A threshold steps from 0 to
- * `opacity * ramp(threshold)` over a thousandth of the span of the function,
- * so that a texture of the function keeps the step.
+ * them. Of points with the same value the last one counts, as in a vtk.js
+ * piecewise function, which holds one point per value. Without a mapping the
+ * function is flat over `range`, the range of the data (0 to 1 when not
+ * given). A threshold steps from 0 to `opacity * ramp(threshold)` over a
+ * thousandth of the span of the function, so that a texture of the function
+ * keeps the step.
  *
  * @param ramp - The opacity, the mapping and the threshold.
  * @param range - The range of the data, the domain of a function without a mapping.
@@ -35,7 +37,9 @@ export function getOpacityRampPoints(
 ): Array<[number, number]> {
   const opacity = clampToUnit(ramp.opacity ?? 1);
   const mapping = ramp.opacityMapping?.length
-    ? [...ramp.opacityMapping].sort((a, b) => a.value - b.value)
+    ? [...ramp.opacityMapping]
+        .sort((a, b) => a.value - b.value)
+        .filter(({ value }, index, sorted) => sorted[index + 1]?.value !== value)
     : undefined;
   const lower = mapping ? mapping[0].value : (range?.[0] ?? 0);
   const upper = mapping
