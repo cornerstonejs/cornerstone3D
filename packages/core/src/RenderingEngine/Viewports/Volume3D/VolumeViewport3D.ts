@@ -173,7 +173,6 @@ class VolumeViewport3D extends BaseViewport<
 
   protected renderContext: Volume3DViewportRenderContext;
 
-  private primaryDisplaySetId?: string;
   /**
    * The commit of a `setDisplaySets` call while it runs: the removal of the
    * shown display sets and the mount of the new ones. A newer call does not
@@ -600,10 +599,6 @@ class VolumeViewport3D extends BaseViewport<
 
     if (!added) {
       return false;
-    }
-
-    if (renderMode === 'vtkVolume3d' && volumeOptions.role === 'source') {
-      this.primaryDisplaySetId = displaySetId;
     }
 
     this.viewState = this.getViewState();
@@ -1421,7 +1416,6 @@ class VolumeViewport3D extends BaseViewport<
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
     );
-    this.primaryDisplaySetId = undefined;
   }
 
   /**
@@ -1553,16 +1547,16 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   /**
-   * The volume that was mounted as the source while it is still the source,
-   * else the first display set: after a removal of the source, the display
-   * set that became the source.
+   * The source when it is a volume, else the first display set. A surface
+   * that was mounted as the source over a volume therefore leaves the volume
+   * the display set that the viewport is about.
    */
-  protected getCurrentBinding() {
-    const primary = this.primaryDisplaySetId
-      ? this.getBinding(this.primaryDisplaySetId)
-      : undefined;
+  protected override getCurrentBinding() {
+    const source = this.getSourceBinding();
 
-    return primary?.role === 'source' ? primary : this.getFirstBinding();
+    return source?.rendering.renderMode === 'vtkVolume3d'
+      ? source
+      : this.getFirstBinding();
   }
 
   protected getReferenceViewContexts(): ViewReferenceContext[] {
