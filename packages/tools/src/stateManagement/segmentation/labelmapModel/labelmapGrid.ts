@@ -11,6 +11,7 @@ import { mat4, vec3 } from 'gl-matrix';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { drawsFromVolume } from '../../../internal/viewportDrawing';
+import { cutsLabelmapOfOtherImages } from '../helpers/labelmapImageMapperSupport';
 import { getCurrentLabelmapImageIdsForViewport } from '../getCurrentLabelmapImageIdForViewport';
 import {
   getOrCreateDynamicLabelmapVolume,
@@ -219,7 +220,10 @@ export function resolveLabelmapGrid(
         )?.filter((id) => layer.imageIds.includes(id)) ?? [])
       : getLabelmapImageIdsForReferencedImageId(layer, imageId);
     if (matches.length === 1) return alignedFrameGrid(matches[0], viewport);
-    if (!video && !matches.length) return shownFrameGrid(layer, viewport);
+    // On the images that a mask is made on, an image without one has nothing to
+    // edit: the pane pairs them, and shows no other mask image there.
+    if (!matches.length && cutsLabelmapOfOtherImages(viewport, segmentation))
+      return shownFrameGrid(layer, viewport);
   }
 }
 

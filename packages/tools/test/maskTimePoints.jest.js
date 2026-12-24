@@ -9,6 +9,7 @@ import {
 } from '../../core/test/utils/heldSeries';
 import { segmentation } from '../src';
 import { scopeContext } from '../src/display/scope';
+import { resolveLabelmapGrid } from '../src/stateManagement/segmentation/labelmapModel/labelmapGrid';
 import { getLabelmaps } from '../src/stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { StackLabelmapImageReferences } from '../src/stateManagement/segmentation/labelmapModel/stackLabelmapImageReferences';
 import { getUnevenFramesForViewport } from '../src/stateManagement/segmentation/labelmapModel/unevenLabelmapFrames';
@@ -231,6 +232,96 @@ describe('A series whose time points are not told apart, as one has fewer slices
       ).toEqual(time === 1 ? [] : [imageIds[index]]);
     }
   });
+});
+
+describe('What a tool reads and writes', () => {
+  /** The image whose mask a brush changes on the pane, or undefined. */
+  function edited() {
+    const { imageId, volume } =
+      resolveLabelmapGrid(
+        segmentation.state.getSegmentation('mask'),
+        layerOf(),
+        viewport
+      ) ?? {};
+
+    expect(volume).toBeUndefined();
+
+    return imageId && cache.getImage(imageId).referencedImageId;
+  }
+
+  const GAP = PLACES['a missing slice'];
+
+  it('is no mask of another time point on an image without one', async () => {
+    const { imageIds, images } = await open([GAP, GAP, GAP], {
+      asList: true,
+      covered: [1, 3],
+    });
+
+    for (const [index, { time }] of images.entries()) {
+      await viewport.setImageIdIndex(index);
+      await settle(2);
+      expect(edited()).toBe(time === 2 ? undefined : imageIds[index]);
+    }
+  });
+
+  it('is no mask of another slice on an image without one', async () => {
+    const { imageIds } = createHeldSeries('long', { slices: 9 });
+
+    await viewport.setDisplaySets({ displaySetId: 'long' });
+    await Promise.all(imageIds.map((id) => imageLoader.loadAndCacheImage(id)));
+
+    // The usual step of the mask is two slices, so each image reaches the next.
+    const sources = [0, 2, 4, 6, 8]
+      .filter((k) => k !== 4)
+      .map((k) => imageIds[k]);
+
+    segmentation.addSegmentations([
+      {
+        segmentationId: 'mask',
+        representation: {
+          type: 'Labelmap',
+          data: {
+            imageIds: imageLoader
+              .createAndCacheDerivedLabelmapImages(sources)
+              .map(({ imageId }) => imageId),
+            referencedImageIds: sources,
+          },
+        },
+      },
+    ]);
+
+    for (const [index, imageId] of imageIds.entries()) {
+      await viewport.setImageIdIndex(index);
+      await settle(2);
+      expect(edited()).toBe(sources.includes(imageId) ? imageId : undefined);
+    }
+  });
+
+  it.each([
+    ['acquired images', ACQUISITION],
+    ['a reconstruction', AXIAL],
+  ])(
+    'over %s is the mask that shows, and none in the gap',
+    async (_name, orientation) => {
+      const { imageIds, images } = await open([GAP, GAP, GAP], {
+        over: true,
+        orientation,
+        covered: [1, 3],
+      });
+
+      for (const time of PHASES) {
+        for (const place of [3, 6, 9]) {
+          await goTo(time, place);
+
+          const shown = images.findIndex(
+            (image) => image.time === time && image.place === place
+          );
+
+          expect(edited()).toBe(time === 2 ? undefined : imageIds[shown]);
+        }
+      }
+    }
+  );
 });
 
 describe('The mask of a series with missing slices in a pane of its reconstruction', () => {
