@@ -222,6 +222,8 @@ function createImage(
 
   const { minPixelValue, maxPixelValue } = getPixelRange(pixelData);
   const dataType = niftiScalarData.constructor.name as ScaledArrayType;
+  // A NIfTI file states no window. An application can, from the source series.
+  const voiLutModule = metaData.get(Enums.MetadataModules.VOI_LUT, imageId);
 
   // The header alone could only tell a type that is wide enough. Describe the
   // voxels as they are, for a volume that is made from now on.
@@ -247,6 +249,11 @@ function createImage(
     voxelManager,
     minPixelValue,
     maxPixelValue,
+    windowCenter: utilities.asArrayFirst(voiLutModule?.windowCenter),
+    windowWidth: utilities.asArrayFirst(voiLutModule?.windowWidth),
+    voiLUTFunction: utilities.normalizeVOILUTFunction(
+      voiLutModule?.voiLUTFunction
+    ),
   };
 }
 

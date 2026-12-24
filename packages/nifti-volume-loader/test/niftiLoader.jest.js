@@ -230,6 +230,33 @@ describe('the voxels of a NIfTI volume', () => {
     }
   );
 
+  it.each([
+    ['numbers', 150, 100],
+    ['lists', [150, 40], [100, 400]],
+  ])(
+    'gives an image the window that an application states in %s',
+    async (_name, windowCenter, windowWidth) => {
+      const [stated, other] = await imageIdsOf(
+        niftiFile({ type: 'INT16', raw: (i) => i })
+      );
+
+      utilities.genericMetadataProvider.add(stated, {
+        type: 'voiLutModule',
+        metadata: { windowCenter, windowWidth, voiLUTFunction: 'SIGMOID' },
+      });
+      const images = await loadImages([stated, other]);
+
+      expect(images[0]).toMatchObject({
+        windowCenter: 150,
+        windowWidth: 100,
+        voiLUTFunction: 'SIGMOID',
+      });
+      // Without a window, a viewport takes the range of the values.
+      expect(images[1].windowCenter).toBeUndefined();
+      expect(images[1].windowWidth).toBeUndefined();
+    }
+  );
+
   it('leaves NaN and infinity out of the range of an image', async () => {
     const values = [NaN, -Infinity, Infinity, 3, -1, 5];
     const imageIds = await imageIdsOf(
