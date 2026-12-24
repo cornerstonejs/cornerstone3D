@@ -1115,6 +1115,68 @@ describe('a 4D series', () => {
     }
   );
 
+  test.each(['gpu', 'cpu'])(
+    'shows a phase of the mask over another series, in each plane, on the %s',
+    async (renderBackend) => {
+      const imageIds = addSeries();
+      const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+      images.forEach((image, index) =>
+        fill(image, index < SLICES ? [8, 16] : [40, 48], index < SLICES ? 1 : 2)
+      );
+      const ct = registerHeldImageStack({
+        name: 'ct',
+        sliceCount: SLICES,
+        size: SIZE,
+        value: () => GREY,
+      });
+      cleanups.push(() => ct.unregister());
+      displaySetRegistry.add('ct', { imageIds: ct.imageIds });
+      segmentation.addSegmentations([
+        {
+          segmentationId: 'mask',
+          segments,
+          representation: {
+            type: Labelmap,
+            data: {
+              imageIds: images.map(({ imageId }) => imageId),
+              referencedImageIds: imageIds,
+            },
+          },
+        },
+      ] as never);
+      const panes: PlanarViewport[] = [];
+      for (const orientation of [
+        OrientationAxis.AXIAL,
+        OrientationAxis.CORONAL,
+      ]) {
+        const pane = await openPane(orientation, 'ct', {
+          renderBackend,
+          orientation,
+        });
+        pane.setViewReference({
+          ...pane.getViewReference(),
+          cameraFocalPoint: [SIZE / 2, Y, 4],
+        } as never);
+        segmentation.get('mask').display.forViewport(pane).setVisible(true);
+        panes.push(pane);
+      }
+      const shows = (expected: string[]) =>
+        expect
+          .poll(
+            () =>
+              panes.map((pane) => [12, 44].map((x) => look(pane, [x, Y, 4]))),
+            { interval: 20, timeout: 4000 }
+          )
+          .toEqual([expected, expected]);
+      await shows(['red', 'picture']);
+      panes.forEach((pane) => {
+        pane.setViewState({ dimensionGroupNumber: 2 });
+        pane.render();
+      });
+      await shows(['picture', 'blue']);
+    }
+  );
+
   test('shows the copy of one phase of a drawn segment on that phase only', async () => {
     // Each pane shows the images one by one, as a stack.
     displaySetRegistry.add('cine', { imageIds: addSeries() });
