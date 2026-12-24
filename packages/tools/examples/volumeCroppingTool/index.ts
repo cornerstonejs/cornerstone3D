@@ -448,6 +448,8 @@ async function run(numViewports = getNumViewportsFromUrl()) {
   toolGroup.addTool(VolumeCroppingControlTool.toolName, {
     getReferenceLineColor,
     viewportIndicators: true,
+    // The crop box is a tool of the 3D viewport, in another tool group.
+    sourceToolGroupId: toolGroupIdVRT,
   });
   toolGroup.setToolActive(VolumeCroppingControlTool.toolName, {
     bindings: [

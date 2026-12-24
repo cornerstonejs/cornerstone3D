@@ -183,8 +183,9 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * @events
  * @event VOLUMECROPPING_TOOL_CHANGED - Fired when sphere positions change or clipping planes are updated.
  *   Event detail includes:
+ *   - toolGroupId: string - The tool group of this tool, which tells its reference lines from those of another box
  *   - originalClippingPlanes: ClippingPlane[] - Array of 6 clipping planes [XMIN, XMAX, YMIN, YMAX, ZMIN, ZMAX]
- *   - seriesInstanceUID: string - Series instance UID for event filtering
+ *   - seriesInstanceUID: string - Series instance UID of the volume, 'unknown' when the volume does not state it
  *   - viewportId?: string - Optional viewport ID
  *   - renderingEngineId?: string - Optional rendering engine ID
  *   - disjointSegmentation: whether to show segmentation outside the crop box
@@ -1070,7 +1071,14 @@ class VolumeCroppingTool extends BaseTool {
   _onControlToolChange = (evt) => {
     const viewport = this._getViewport();
 
-    if (evt.detail.seriesInstanceUID !== this.seriesInstanceUID) {
+    const { toolGroupId, seriesInstanceUID } = evt.detail;
+
+    // An event of an application may not name a tool group.
+    if (
+      toolGroupId === undefined
+        ? seriesInstanceUID !== this.seriesInstanceUID
+        : toolGroupId !== this.toolGroupId
+    ) {
       return;
     }
 
@@ -1550,14 +1558,13 @@ class VolumeCroppingTool extends BaseTool {
         (tool): tool is VolumeCroppingControlTool =>
           tool instanceof VolumeCroppingControlTool &&
           tool.movedAlone &&
-          tool.seriesInstanceUID === this.seriesInstanceUID
+          tool._getSourceToolGroupId() === this.toolGroupId
       );
 
     if (lines && this._getViewport()) {
-      const { seriesInstanceUID, clippingPlanes } = lines;
-      this._onControlToolChange({
-        detail: { seriesInstanceUID, clippingPlanes },
-      });
+      const { toolGroupId } = this;
+      const { clippingPlanes } = lines;
+      this._onControlToolChange({ detail: { toolGroupId, clippingPlanes } });
     }
   }
 
@@ -2312,12 +2319,14 @@ class VolumeCroppingTool extends BaseTool {
 
   _notifyClippingPlanesChanged(viewport?): void {
     const eventData: {
+      toolGroupId: string;
       originalClippingPlanes: ClippingPlane[];
       seriesInstanceUID?: string;
       viewportId?: string;
       renderingEngineId?: string;
       disjointSegmentation: boolean;
     } = {
+      toolGroupId: this.toolGroupId,
       originalClippingPlanes: this.originalClippingPlanes,
       seriesInstanceUID: this.seriesInstanceUID,
       disjointSegmentation: this._isDisjointSegmentationActive(),

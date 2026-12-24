@@ -5227,6 +5227,12 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   legacy volume viewport did not keep an orientation on that reset anyway.
   `resetCroppingSpheres(element)` takes the element of a viewport that it
   leaves; without one it resets every view, as before.
+- **Crop lines belong to one crop box.** `VolumeCroppingControlTool` works with
+  the `VolumeCroppingTool` of its own tool group, or with the only other tool
+  group that has one. Two boxes in one display used to move each other's lines.
+  With several boxes and the lines in tool groups of their own, name the box:
+  `toolGroup.addTool(VolumeCroppingControlTool.toolName, { sourceToolGroupId })`.
+  The detail of both cropping events has the `toolGroupId` of the box.
 - **A brush edits a segmentation in world coordinates.** A pane initially
   selects its only eligible segmentation. If two arrive together, choose the
   target with
