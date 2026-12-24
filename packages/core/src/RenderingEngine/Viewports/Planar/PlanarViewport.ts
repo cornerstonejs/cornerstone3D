@@ -230,6 +230,8 @@ class PlanarViewport extends BaseViewport<
   private readonly beforeDrawTasks = new Set<() => void>();
   /** Set when a render path draws in `render()` instead of the engine. */
   private drewOutsideEngine = false;
+  /** See `setDisjointCrop`. */
+  private disjointCrop?: readonly CropPlane[];
   /** The widgets that tools keep on the viewport, by id. */
   protected readonly widgets = new Map<string, ViewportWidget>();
   protected renderContext: PlanarViewportRenderContext;
@@ -3117,8 +3119,6 @@ class PlanarViewport extends BaseViewport<
       );
     }
   }
-
-  private disjointCrop?: readonly CropPlane[];
 
   /** @internal Show the source inside a world box and labelmaps outside it. */
   setDisjointCrop(planes?: readonly CropPlane[]): void {
