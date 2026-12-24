@@ -80,6 +80,9 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
  * - `noWebGL`: the device has no WebGL2, so a canvas draws.
  * - `contextLost`: the WebGL context was lost and did not come back, so a
  *   canvas draws.
+ *
+ * The names and their meaning are stable. A 6.x release can add new values, so
+ * keep a default case.
  */
 export type RenderPlanReason =
   | 'slab'
@@ -110,10 +113,18 @@ export type RenderPlanReason =
  *   plane), with or without a slab.
  * - `texture3d`: cut by the GPU out of a 3D texture of the volume. Only this
  *   value holds a 3D texture.
+ *
+ * The names and their meaning are stable. A 6.x release can add new values, so
+ * keep a default case.
  */
 export type RenderPlanReslice = 'none' | 'gather' | 'resample' | 'texture3d';
 
-/** What draws a layer: WebGL, or a 2D canvas on the CPU. */
+/**
+ * What draws a layer: WebGL, or a 2D canvas on the CPU.
+ *
+ * The names and their meaning are stable. A 6.x release can add new values, so
+ * keep a default case.
+ */
 export type RenderPlanDraw = 'webgl' | 'canvas';
 
 /**

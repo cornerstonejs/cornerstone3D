@@ -3387,16 +3387,35 @@ CPU and drawn by WebGL, has no `reason`.
 
 `getRenderPlan()`, `Events.RENDER_PLAN_CHANGED` and their types
 (`RenderPlanLayer`, `RenderPlanReslice`, `RenderPlanDraw`, `RenderPlanReason`,
-`RenderPlanChangedEventDetail`) are stable API. `Events.RENDER_PLAN_CHANGED`
-fires on the element and on the `eventTarget` when an entry changes, whatever
-field changes: a turn to a plane that is read another way (an axial pane
-turned to sagittal goes from `'none'` to `'gather'`), a new slab thickness, a
-new render backend, a new reason. A turn from one oblique plane to another, a
-scroll, a zoom and a pan fire nothing. A pane that moves from its images to
-their volume in the plane of the images reads `'none'` before and after, so
-it fires nothing either: the picture is the same. Cornerstone changes the path of a layer by itself only when the new
-path draws the same pixels. `retryGpu()` lets the layers that left the GPU
-try it again.
+`RenderPlanChangedEventDetail`) are stable API. The names and their meaning are
+stable. A 6.x release can add new values to `reslice`, `draw` and `reason`, so
+keep a default case:
+
+```ts
+const [plan] = viewport.getRenderPlan();
+
+switch (plan.reslice) {
+  case 'none':
+    showLabel('Acquired images');
+    break;
+  case 'texture3d':
+    showLabel('3D texture');
+    break;
+  default:
+    showLabel(`Drawn as ${plan.reslice}`);
+}
+```
+
+`Events.RENDER_PLAN_CHANGED` fires on the element and on the `eventTarget`
+when an entry changes, whatever field changes: a turn to a plane that is read
+another way (an axial pane turned to sagittal goes from `'none'` to
+`'gather'`), a new slab thickness, a new render backend, a new reason. A turn
+from one oblique plane to another, a scroll, a zoom and a pan fire nothing. A
+pane that moves from its images to their volume in the plane of the images
+reads `'none'` before and after, so it fires nothing either: the picture is
+the same. Cornerstone changes the path of a layer by itself only when the new
+path draws the same pixels. `retryGpu()` lets the layers that left the GPU try
+it again.
 
 Inspect a layer to find the texture and drawing path.
 

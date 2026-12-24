@@ -251,3 +251,6 @@ submission ID to name in the issue.
 // Inspect how each layer is sampled and drawn here
 viewport.getRenderPlan();
 ```
+
+The names in the plan and their meaning are stable. A 6.x release can add new
+values, so keep a default case in code that reads them.
