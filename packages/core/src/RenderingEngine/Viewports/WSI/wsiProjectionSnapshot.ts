@@ -33,10 +33,7 @@ function normalizeWSIProjectionViewState(
         ? Math.max(viewState.resolution, 0.000001)
         : undefined,
     rotation: viewState.rotation ?? 0,
-    zoom:
-      typeof viewState.zoom === 'number'
-        ? Math.max(viewState.zoom, 0.001)
-        : undefined,
+    zoom: typeof viewState.zoom === 'number' ? viewState.zoom : undefined,
   };
 }
 

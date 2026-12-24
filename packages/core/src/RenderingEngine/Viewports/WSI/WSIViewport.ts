@@ -95,17 +95,15 @@ export default class WSIViewport extends BaseViewport<
   }
 
   /**
-   * Clamps the zoom and the resolution. A view state without a zoom keeps
-   * none, so that a mount keeps the view that the microscopy viewer fits to
-   * the canvas, as the legacy viewport does.
+   * Clamps the resolution. The zoom is a level of the map, which can be 0 and
+   * below, so it stays as it is, as on the legacy viewport. A view state
+   * without a zoom keeps none, so that a mount keeps the view that the
+   * microscopy viewer fits to the canvas.
    */
   protected override normalizeViewState(camera: WSIViewState): WSIViewState {
     return {
       ...camera,
-      zoom:
-        typeof camera.zoom === 'number'
-          ? Math.max(camera.zoom, 0.001)
-          : undefined,
+      zoom: typeof camera.zoom === 'number' ? camera.zoom : undefined,
       centerIndex: camera.centerIndex
         ? [camera.centerIndex[0], camera.centerIndex[1]]
         : camera.centerIndex,
@@ -285,7 +283,10 @@ export default class WSIViewport extends BaseViewport<
   /**
    * Writes a patch of the view state to the map view. A patch with a
    * resolution and no zoom drops the zoom, so that the map does not set the
-   * old zoom again over the new resolution.
+   * old zoom again over the new resolution. In a patch with both the
+   * resolution is the scale, unless the zoom is another level than the one of
+   * that resolution: a stored view state comes back as it was, and one that
+   * was read and given another zoom takes the zoom.
    */
   setViewState(cameraPatch: Partial<WSIViewState>): void {
     this.syncCameraFromView();
@@ -299,7 +300,7 @@ export default class WSIViewport extends BaseViewport<
     const nextPatch: Partial<WSIViewState> = {};
 
     if (typeof cameraPatch.zoom === 'number') {
-      nextPatch.zoom = Math.max(cameraPatch.zoom, 0.001);
+      nextPatch.zoom = cameraPatch.zoom;
     }
 
     if (cameraPatch.centerIndex) {
@@ -338,7 +339,7 @@ export default class WSIViewport extends BaseViewport<
   /**
    * The view of the map now. Its view state has the resolution of the map and
    * no zoom level, so a view made from it with another pan or rotation keeps
-   * the resolution as it is: `normalizeViewState` clamps a level.
+   * the resolution as it is.
    */
   getResolvedView(): WSIResolvedView | undefined {
     const view = this.getView();
@@ -566,16 +567,14 @@ export default class WSIViewport extends BaseViewport<
 
   /**
    * The zoom level of the map of the microscopy viewer, as `zoom` of the view
-   * state: one level more shows the slide twice as large. It is not a factor
+   * state: one level more shows the slide twice as large, and 0 is the
+   * coarsest level of the slide. It is not a factor
    * against the fit, as `getZoom()` of the other viewport types is. The factor
    * is `getViewFraming().zoom`: copy a zoom to a viewport of another type
    * through the framing.
    */
   getZoom(): number {
-    return Math.max(
-      this.getView()?.getZoom?.() ?? this.viewState.zoom ?? 1,
-      0.001
-    );
+    return this.getView()?.getZoom?.() ?? this.viewState.zoom ?? 1;
   }
 
   /**
@@ -593,9 +592,7 @@ export default class WSIViewport extends BaseViewport<
       return;
     }
 
-    this.setViewState({
-      zoom: Math.max(zoom, 0.001),
-    });
+    this.setViewState({ zoom });
   }
 
   /**

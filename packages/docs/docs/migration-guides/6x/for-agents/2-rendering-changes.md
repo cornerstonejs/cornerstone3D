@@ -4141,6 +4141,12 @@ angle.
   in the overview. `getViewState()`, `getViewFraming()` and
   `getResolvedView()` read the map, so a pan, a rotation or a zoom set after
   that keeps the rest of the view. Before, it brought the older view back.
+- **A stored view state comes back as it was,** also through JSON and at the
+  coarsest zoom level. `getViewState()` gives the `resolution` of the map and
+  its `zoom` level. `setViewState()` takes the resolution, unless the zoom is
+  another level than the one of that resolution: so
+  `setViewState({ ...viewport.getViewState(), zoom })` sets the zoom. Levels of
+  0 and below are given and taken as they are, as in 5.x.
 - **Zoom.** In `viewportProjection` the zoom of a whole slide viewport is a
   factor against the fit, as on every family: 1 is the view at which the
   microscopy viewer fits the slide to the canvas at mount, and 2 shows the

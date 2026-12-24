@@ -178,11 +178,9 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
    * given: the slide point under it stays there.
    */
   withZoom(zoom: number, canvasPoint?: Point2): WSIResolvedView {
-    const nextZoom = Math.max(zoom, 0.001);
-
     return this.withMapResolution(
-      this.getResolutionForZoom(nextZoom),
-      nextZoom,
+      this.getResolutionForZoom(zoom),
+      zoom,
       canvasPoint
     );
   }
@@ -300,9 +298,18 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
     );
   }
 
+  /**
+   * The resolution of a zoom level. The level of the map now has the
+   * resolution of the map now, also when it is one that `getResolutionForZoom`
+   * of the map gives no resolution for, as a level below 0.
+   */
   private getResolutionForZoom(zoom: number): number {
     const viewZoom =
-      this.state.view.getZoom?.() || this.state.viewState.zoom || 1;
+      this.state.view.getZoom?.() ?? this.state.viewState.zoom ?? 1;
+
+    if (zoom === viewZoom) {
+      return this.getResolution();
+    }
 
     return (
       this.state.view.getResolutionForZoom?.(zoom) ??

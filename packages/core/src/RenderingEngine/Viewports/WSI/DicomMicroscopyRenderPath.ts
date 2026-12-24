@@ -162,6 +162,11 @@ export class DicomMicroscopyRenderPath
    * Writes the view state to the map view. The rotation of the view state,
    * in degrees, is on top of the rotation in radians that the microscopy
    * viewer gave the slide.
+   *
+   * The zoom level is written only when it is not the level of the resolution
+   * that the map has then: a view state that was read from the map has both,
+   * and the map can give a level that stands for another resolution when it is
+   * written, as a level below 0.
    */
   private applyViewState(rendering: WSIRendering, camera: unknown): void {
     const wsiCamera = camera as WSIViewState;
@@ -175,7 +180,10 @@ export class DicomMicroscopyRenderPath
     if (typeof wsiCamera.resolution === 'number') {
       view.setResolution?.(wsiCamera.resolution);
     }
-    if (typeof wsiCamera.zoom === 'number') {
+    if (
+      typeof wsiCamera.zoom === 'number' &&
+      wsiCamera.zoom !== view.getZoom()
+    ) {
       view.setZoom(wsiCamera.zoom);
     }
     if (wsiCamera.centerIndex) {

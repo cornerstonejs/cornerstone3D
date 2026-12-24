@@ -84,8 +84,8 @@ export function withWSIProjectionFraming(
   const rotation = framing.rotation ?? 0;
   let nextViewState: WSIViewState = {
     ...snapshot.viewState,
-    // The resolution is the scale of the map. A zoom level beside it would be
-    // written after it, clamped by the viewport.
+    // The resolution is the scale of the map, for every slide on display. A
+    // zoom level stands for another resolution on a slide with other levels.
     zoom:
       snapshot.viewState.resolution === undefined
         ? snapshot.viewState.zoom
