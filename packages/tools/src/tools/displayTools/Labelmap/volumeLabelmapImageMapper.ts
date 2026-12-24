@@ -17,11 +17,11 @@ import {
 } from '../../../utilities/viewport/getRenderPlanLayer';
 import {
   getLabelmap,
-  getOrCreateLabelmapVolume,
   getLabelmaps,
   getLabelmapForImageId,
   getLabelmapForVolumeId,
 } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { getLabelmapToCut, type LabelmapToCut } from './labelmapFrameAtPlane';
 import {
   createLabelmapRepresentationUID,
   isLabelmapRepresentationUID,
@@ -111,14 +111,16 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
     return [];
   }
 
-  if (!getSliceRenderingCamera(viewport)) {
+  const camera = getSliceRenderingCamera(viewport);
+
+  if (!camera) {
     return [];
   }
 
   // A plane beside the volume gets an empty cut and keeps the layer: a layer
   // that comes and goes with the slice is mounted a frame after the picture.
   return getLabelmaps(segmentation)
-    .filter((layer) => getOrCreateLabelmapVolume(layer, viewport))
+    .filter((layer) => getLabelmapToCut(layer, viewport, camera))
     .map((layer) =>
       createLabelmapRepresentationUID({
         segmentationId,
@@ -131,11 +133,11 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
 function getCutKey(
   viewport: Types.IViewport,
   segmentation: Segmentation,
-  volume: Types.IImageVolume
+  { volume, isBeside }: LabelmapToCut
 ): string {
   return [
     getLabelmapCutRevision(viewport),
-    volume.volumeId,
+    isBeside ? 'beside' : volume.volumeId,
     utilities.getViewportDimensionGroup(viewport, volume) ?? '',
     getVolumeViewportLabelmapImageMapperState(viewport, segmentation).key,
   ].join('|');
@@ -143,12 +145,12 @@ function getCutKey(
 
 /** The cut of a labelmap volume at the plane of the view, empty beside it. */
 function cutLabelmap(
-  volume: Types.IImageVolume,
+  { volume, isBeside }: LabelmapToCut,
   viewport: PlanarSliceRenderingViewport,
   camera: SliceRenderingCamera
 ): PlanarSliceImageData {
   return (
-    createPlanarSliceImageData(volume, viewport, camera) ??
+    (!isBeside && createPlanarSliceImageData(volume, viewport, camera)) ||
     createEmptySliceImageData(volume, camera)
   );
 }
@@ -219,18 +221,18 @@ export function updateVolumeLabelmapImageMapperActors(args: {
     const layer = getLabelmaps(segmentation).find(
       ({ labelmapId }) => labelmapId === actorEntry.referencedId
     );
-    const volume = layer && getOrCreateLabelmapVolume(layer, viewport);
+    const labelmap = layer && getLabelmapToCut(layer, viewport, camera);
 
-    if (!volume) {
+    if (!labelmap) {
       return;
     }
 
     const actor = actorEntry.actor as vtkImageSlice;
     const mapper = actor.getMapper() as vtkImageMapper;
-    const cutKey = getCutKey(viewport, segmentation, volume);
+    const cutKey = getCutKey(viewport, segmentation, labelmap);
 
     if (cutKeys.get(actor) !== cutKey) {
-      mapper.setInputData(cutLabelmap(volume, viewport, camera).imageData);
+      mapper.setInputData(cutLabelmap(labelmap, viewport, camera).imageData);
       mapper.modified();
       setLabelOutlineAtImageEdges(mapper, !!outlineAtImageEdges);
       actor.modified();
@@ -276,14 +278,16 @@ async function addPlanarLabelmapImageMapperActors(args: {
   }
 
   for (const layer of getLabelmaps(segmentation)) {
-    const volume = getOrCreateLabelmapVolume(layer, viewport);
+    const labelmap = getLabelmapToCut(layer, viewport, camera);
 
-    if (!volume) {
+    if (!labelmap) {
       continue;
     }
 
-    const cutKey = getCutKey(viewport, segmentation, volume);
-    const sliceData = cutLabelmap(volume, viewport, camera);
+    const { volume } = labelmap;
+
+    const cutKey = getCutKey(viewport, segmentation, labelmap);
+    const sliceData = cutLabelmap(labelmap, viewport, camera);
 
     const currentImageId =
       viewport.getCurrentImageId() ??

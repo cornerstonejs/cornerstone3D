@@ -4,7 +4,7 @@ import { OrientationAxis } from '../../../enums';
 import type { IImageVolume, Point3 } from '../../../types';
 import { acquisitionNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { transformWorldToIndexContinuous } from '../../../utilities/transformWorldToIndex';
-import type { PlanarLayerImages } from './planarLayerImages';
+import type { ImagesByPlace } from '../../../utilities/imagesByPlace';
 import type {
   PlanarResolvedICamera,
   PlanarViewState,
@@ -65,7 +65,7 @@ export function getLayerView(
   rendering: {
     currentImageIdIndex: number;
     imageVolume?: IImageVolume;
-    layerImages?: PlanarLayerImages;
+    layerImages?: ImagesByPlace;
   },
   viewState: PlanarViewState,
   camera: PlanarResolvedICamera | undefined

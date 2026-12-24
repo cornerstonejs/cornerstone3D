@@ -3811,7 +3811,7 @@ class PlanarViewport extends BaseViewport<
    * source, after the source drawn from its images placed a new image: such an
    * overlay is cut out of its volume at the plane of the camera of the source
    * (`drawsFromOwnVolume`), or shows its image that lies there
-   * (`PlanarLayerImages`). The camera reaches that image when the image is
+   * (`ImagesByPlace`). The camera reaches that image when the image is
    * shown, after `updateBindingsCameraState` asked for it.
    */
   private applyViewStateToPlacedOverlays(): void {

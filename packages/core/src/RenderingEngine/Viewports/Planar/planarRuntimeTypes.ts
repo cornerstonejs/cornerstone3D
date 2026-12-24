@@ -1,4 +1,4 @@
-import type { PlanarLayerImages } from './planarLayerImages';
+import type { ImagesByPlace } from '../../../utilities/imagesByPlace';
 import type { CPUFallbackLUT } from '../../../types';
 /**
  * planarRuntimeTypes -- Internal rendering state types for each planar
@@ -89,7 +89,7 @@ export type PlanarVtkFrameRendering = MountedRendering<{
   /** The index of the last request when its image failed to load. */
   failedImageIdIndex?: number;
   /** The images by their place, for a layer that shows them by it. */
-  layerImages?: PlanarLayerImages;
+  layerImages?: ImagesByPlace;
 }>;
 
 /**
@@ -125,7 +125,7 @@ export type PlanarCanvasFrameRendering = MountedRendering<{
   /** The index of the last request when its image failed to load. */
   failedImageIdIndex?: number;
   /** The images by their place, for a layer that shows them by it. */
-  layerImages?: PlanarLayerImages;
+  layerImages?: ImagesByPlace;
 }>;
 
 /**
