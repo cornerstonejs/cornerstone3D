@@ -15,7 +15,6 @@ import type {
   ViewReference,
   ViewReferenceSpecifier,
 } from '../../../types';
-import isEqual from '../../../utilities/isEqual';
 import { coreLog } from '../../../utilities/logger';
 import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
 import renderingEngineCache from '../../renderingEngineCache';
@@ -53,12 +52,15 @@ import {
 } from './volume3DDisplaySet';
 import { createVolume3DRenderPathResolver } from './Volume3DRenderPathResolver';
 import Volume3DResolvedView from './Volume3DResolvedView';
-import applyVolume3DCamera from './applyVolume3DCamera';
+import applyVolume3DCamera, { readVolume3DCamera } from './applyVolume3DCamera';
 import {
   VOLUME3D_PROJECTION_ID,
   type Volume3DProjectionFraming,
 } from './Volume3DProjectionTypes';
-import { withPositionOfDirection } from './volume3DProjectionCamera';
+import {
+  isSameVolume3DView,
+  withPositionOfDirection,
+} from './volume3DProjectionCamera';
 import {
   getVolume3DProjectionFit,
   setVolume3DZeroRotationViewUp,
@@ -86,24 +88,6 @@ import type {
 } from './VolumeViewport3DTypes';
 
 const log = coreLog.getLogger('RenderingEngine', 'VolumeViewport3D');
-
-/**
- * Whether two cameras of a 3D viewport show one view: the same projection,
- * direction, view up, focal point, position, scale and view angle. The
- * clipping range, which each write of the camera fits again, is not part of
- * the view.
- */
-function isSameCamera(camera: ICamera, other: ICamera): boolean {
-  return (
-    camera.parallelProjection === other.parallelProjection &&
-    isEqual(camera.viewPlaneNormal, other.viewPlaneNormal) &&
-    isEqual(camera.viewUp, other.viewUp) &&
-    isEqual(camera.focalPoint, other.focalPoint) &&
-    isEqual(camera.position, other.position) &&
-    isEqual(camera.parallelScale, other.parallelScale) &&
-    isEqual(camera.viewAngle, other.viewAngle)
-  );
-}
 
 class VolumeViewport3D extends BaseViewport<
   Volume3DCamera,
@@ -444,7 +428,7 @@ class VolumeViewport3D extends BaseViewport<
 
     const camera = this.getCameraForEvent();
 
-    if (shownCamera && isSameCamera(shownCamera, camera)) {
+    if (shownCamera && isSameVolume3DView(shownCamera, camera)) {
       return;
     }
 
@@ -809,23 +793,12 @@ class VolumeViewport3D extends BaseViewport<
     }
   }
 
+  /** The camera as vtk.js has it, with the phase selected by this pane. */
   protected getRuntimeCamera(): Volume3DCamera & ICamera {
-    const camera = this.getRenderer().getActiveCamera();
-
-    return {
-      ...(this.viewState?.dimensionGroupNumber !== undefined && {
-        dimensionGroupNumber: this.viewState.dimensionGroupNumber,
-      }),
-      clippingRange: camera.getClippingRange(),
-      focalPoint: camera.getFocalPoint(),
-      parallelProjection: camera.getParallelProjection(),
-      parallelScale: camera.getParallelScale(),
-      position: camera.getPosition(),
-      rotation: 0,
-      viewAngle: camera.getViewAngle(),
-      viewPlaneNormal: camera.getViewPlaneNormal(),
-      viewUp: camera.getViewUp(),
-    } as Volume3DCamera & ICamera;
+    return readVolume3DCamera(
+      this.renderContext,
+      this.viewState?.dimensionGroupNumber
+    );
   }
 
   getResolvedView(): Volume3DResolvedView {

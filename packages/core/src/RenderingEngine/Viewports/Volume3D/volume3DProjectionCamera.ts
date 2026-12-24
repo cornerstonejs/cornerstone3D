@@ -29,6 +29,24 @@ export function cloneVolume3DCamera(camera: Volume3DCamera & ICamera) {
 }
 
 /**
+ * Whether two cameras of a 3D viewport show one view: the same projection,
+ * direction, view up, focal point, position, scale and view angle. The
+ * clipping range, which each write of the camera fits again, is not part of
+ * the view.
+ */
+export function isSameVolume3DView(camera: ICamera, other: ICamera): boolean {
+  return (
+    camera.parallelProjection === other.parallelProjection &&
+    isEqual(camera.viewPlaneNormal, other.viewPlaneNormal) &&
+    isEqual(camera.viewUp, other.viewUp) &&
+    isEqual(camera.focalPoint, other.focalPoint) &&
+    isEqual(camera.position, other.position) &&
+    isEqual(camera.parallelScale, other.parallelScale) &&
+    isEqual(camera.viewAngle, other.viewAngle)
+  );
+}
+
+/**
  * The length of the reference view up taken into the view plane below which
  * the camera looks along that view up (within about 0.06 degrees), so the
  * view up gives no direction in the view plane.

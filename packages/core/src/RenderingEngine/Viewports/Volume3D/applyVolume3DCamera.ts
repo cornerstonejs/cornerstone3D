@@ -1,3 +1,4 @@
+import type { ICamera } from '../../../types';
 import type {
   Volume3DCamera,
   Volume3DViewportRenderContext,
@@ -53,6 +54,30 @@ export default function applyVolume3DCamera(
   }
 
   fitVolume3DClippingRange(ctx);
+}
+
+/**
+ * The camera of a 3D viewport as vtk.js has it now. The time point is no part
+ * of that camera: the viewport gives the one of its own, if it has one.
+ */
+export function readVolume3DCamera(
+  ctx: Pick<Volume3DViewportRenderContext, 'vtk'>,
+  dimensionGroupNumber?: number
+): Volume3DCamera & ICamera {
+  const camera = ctx.vtk.renderer.getActiveCamera();
+
+  return {
+    ...(dimensionGroupNumber !== undefined && { dimensionGroupNumber }),
+    clippingRange: camera.getClippingRange(),
+    focalPoint: camera.getFocalPoint(),
+    parallelProjection: camera.getParallelProjection(),
+    parallelScale: camera.getParallelScale(),
+    position: camera.getPosition(),
+    rotation: 0,
+    viewAngle: camera.getViewAngle(),
+    viewPlaneNormal: camera.getViewPlaneNormal(),
+    viewUp: camera.getViewUp(),
+  } as Volume3DCamera & ICamera;
 }
 
 /**

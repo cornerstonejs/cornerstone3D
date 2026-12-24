@@ -5,6 +5,10 @@ import vtkCubeSource from '@kitware/vtk.js/Filters/Sources/CubeSource';
 import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import * as cornerstone3D from '../src/index';
+import applyVolume3DCamera, {
+  readVolume3DCamera,
+} from '../src/RenderingEngine/Viewports/Volume3D/applyVolume3DCamera';
+import { isSameVolume3DView } from '../src/RenderingEngine/Viewports/Volume3D/volume3DProjectionCamera';
 import {
   fitVolume3DCameraToProps,
   getVolume3DFitContent,
@@ -160,6 +164,56 @@ describe('The camera of a 3D viewport', () => {
       parallelScale: 20,
     });
     expect(resetWith({ resetToCenter: false }).focalPoint).toEqual([10, 20, 3]);
+  });
+});
+
+describe('The camera that a 3D viewport reads', () => {
+  it('is the one that it wrote, with the time point only when there is one', () => {
+    const written = {
+      focalPoint: [1, 2, 3],
+      position: [1, 2, 53],
+      viewUp: [0, 1, 0],
+      parallelScale: 12,
+      viewAngle: 40,
+      parallelProjection: false,
+    };
+
+    applyVolume3DCamera(contextOf(), written);
+
+    expect(readVolume3DCamera(contextOf())).toMatchObject(written);
+    expect('dimensionGroupNumber' in readVolume3DCamera(contextOf())).toBe(
+      false
+    );
+    expect(readVolume3DCamera(contextOf(), 3).dimensionGroupNumber).toBe(3);
+  });
+
+  it('shows the same view after another fit of the clipping range or another time point, and not after a move', () => {
+    const camera = readVolume3DCamera(contextOf());
+
+    expect(
+      isSameVolume3DView(camera, {
+        ...camera,
+        clippingRange: [1, 2],
+        dimensionGroupNumber: 2,
+      })
+    ).toBe(true);
+
+    for (const change of [
+      { parallelProjection: false },
+      { viewPlaneNormal: [1, 0, 0] },
+      { viewUp: [1, 0, 0] },
+      { focalPoint: [9, 9, 9] },
+      { position: [9, 9, 9] },
+      { parallelScale: 9 },
+      { viewAngle: 9 },
+    ]) {
+      expect(
+        isSameVolume3DView(
+          { ...camera, parallelProjection: true },
+          { ...camera, parallelProjection: true, ...change }
+        )
+      ).toBe(false);
+    }
   });
 });
 
