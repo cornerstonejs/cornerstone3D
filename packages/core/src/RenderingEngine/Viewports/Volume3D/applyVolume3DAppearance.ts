@@ -114,7 +114,7 @@ export function readVolume3DVOILUTState(
 /**
  * The preset of a name or of a preset object; undefined for an unknown name.
  */
-export function resolveVolume3DPreset(
+function resolveVolume3DPreset(
   preset: string | ViewportPreset | undefined
 ): ViewportPreset | undefined {
   if (typeof preset !== 'string') {
