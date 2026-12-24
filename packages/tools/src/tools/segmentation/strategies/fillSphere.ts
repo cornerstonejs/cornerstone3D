@@ -18,8 +18,14 @@ import type { CanvasCoordinates } from '../../../types';
 
 const sphereComposition = {
   [StrategyCallbacks.Initialize]: (operationData: InitializedOperationData) => {
-    const { points, viewport, segmentationImageData, viewUp, viewPlaneNormal } =
-      operationData;
+    const {
+      points,
+      viewport,
+      segmentationImageData,
+      viewUp,
+      viewPlaneNormal,
+      toShownSlice = (point) => point,
+    } = operationData;
 
     // Happens on a preview setup
     if (!points) {
@@ -37,9 +43,10 @@ const sphereComposition = {
     }
 
     operationData.centerWorld = center as Types.Point3;
+    // The voxel under the pointer. The sphere itself lies around the point.
     operationData.centerIJK = transformWorldToIndex(
       segmentationImageData,
-      center as Types.Point3
+      toShownSlice(center as Types.Point3)
     );
 
     const canvasCoordinates = points.map((p) =>
@@ -95,7 +102,10 @@ const sphereComposition = {
     // by the delta in IJK space rather than recomputing the expensive sphere
     // bounds per sample - which adds up quickly during a fast brush.
     const baseBounds = baseExtent.boundsIJK;
-    const baseCenterIJK = operationData.centerIJK;
+    const baseCenterIJK = transformWorldToIndex(
+      segmentationImageData,
+      center as Types.Point3
+    );
     const boundsForStroke = strokeCenters.reduce<Types.BoundsIJK | null>(
       (accumulated, centerPoint) => {
         if (!centerPoint) {

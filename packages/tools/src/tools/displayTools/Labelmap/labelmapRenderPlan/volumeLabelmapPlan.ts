@@ -19,10 +19,8 @@ import type {
   Segmentation,
 } from '../../../../types/SegmentationStateTypes';
 import { triggerSegmentationModified } from '../../../../stateManagement/segmentation/triggerSegmentationEvents';
-import {
-  getLabelmaps,
-  getOrCreateLabelmapVolume,
-} from '../../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { getLabelmaps } from '../../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { getLabelmapVolumeOfPane } from '../../../../stateManagement/segmentation/labelmapModel/shownLabelmap';
 import { getLabelmapActorEntries } from '../../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { tagLabelmapVolume } from '../../../../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
@@ -75,7 +73,12 @@ function createVolumeLabelmapPlan({
     segmentationId,
     viewport,
     getExpectedRepresentationUIDs: () =>
-      getExpectedVolumeLabelmapRepresentationUIDs(segmentation, segmentationId),
+      getVolumeBackedLabelmapLayers(segmentation, viewport).map((layer) =>
+        createLabelmapRepresentationUID({
+          segmentationId,
+          referencedId: layer.labelmapId,
+        })
+      ),
     // An actor surviving from a per-slice image-mapper mount (e.g. after a
     // live render-backend switch remounted it in place) shares this plan's
     // representation UID but not its shape; force a remount through the
@@ -178,22 +181,10 @@ function showsLayerVolume(
       })
   );
   if (!mounted?.volumeId || !layer) return true;
-  const volume = getOrCreateLabelmapVolume(layer, viewport);
-  return !volume || volume.volumeId === mounted.volumeId;
-}
-
-function getExpectedVolumeLabelmapRepresentationUIDs(
-  segmentation: Segmentation,
-  segmentationId: string
-): string[] {
-  return getLabelmaps(segmentation)
-    .filter(canResolveLayerAsVolume)
-    .map((layer) =>
-      createLabelmapRepresentationUID({
-        segmentationId,
-        referencedId: layer.labelmapId,
-      })
-    );
+  return (
+    getLabelmapVolumeOfPane(segmentation, layer, viewport)?.volumeId ===
+    mounted.volumeId
+  );
 }
 
 async function mountVolumeLabelmap({
@@ -320,12 +311,8 @@ function combinedTextureFitsGpuSettings(baseVolume: Types.IImageVolume) {
   );
 }
 
-function canResolveLayerAsVolume(layer: LabelmapLayer): boolean {
-  return Boolean(
-    layer.volumeId || layer.geometryVolumeId || layer.imageIds?.length
-  );
-}
-
+/** The layers that the pane can draw from a volume. A mask that leaves out slices
+ * has none: its images are placed one by one. */
 function getVolumeBackedLabelmapLayers(
   segmentation: Segmentation,
   viewport: Types.IViewport
@@ -336,11 +323,7 @@ function getVolumeBackedLabelmapLayers(
 > {
   return getLabelmaps(segmentation)
     .map((layer) => {
-      if (layer.volumeId) {
-        return layer as LabelmapLayer & { volumeId: string };
-      }
-
-      const volume = getOrCreateLabelmapVolume(layer, viewport);
+      const volume = getLabelmapVolumeOfPane(segmentation, layer, viewport);
 
       if (!volume?.volumeId) {
         return;

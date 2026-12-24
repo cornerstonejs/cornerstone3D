@@ -165,7 +165,7 @@ function createPlanarSliceImageData(
  */
 function setSliceSourceGrid(
   imageData: vtkImageData | undefined,
-  { direction, spacing }: Types.IImageVolume
+  { direction, spacing }: Pick<Types.IImageVolume, 'direction' | 'spacing'>
 ): void {
   imageData?.set({ sliceSourceGrid: { direction, spacing } }, true);
 }
@@ -175,8 +175,13 @@ function setSliceSourceGrid(
  * pixel without a label, on that plane. The layer of the labelmap stays
  * mounted and shows nothing.
  */
+type EmptySlice = Pick<
+  Types.IImageVolume,
+  'direction' | 'spacing' | 'voxelManager'
+>;
+
 function createEmptySliceImageData(
-  volume: Types.IImageVolume,
+  volume: EmptySlice,
   { focalPoint, viewPlaneNormal, viewUp }: SliceRenderingCamera
 ): PlanarSliceImageData {
   const xDirection = vec3.cross(vec3.create(), viewUp, viewPlaneNormal);

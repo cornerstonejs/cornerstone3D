@@ -653,7 +653,7 @@ test('a sphere preview on uneven frames stays on its dimension group', async () 
   );
 });
 
-test('a partial match cannot paint through a reconstruction using the nearest frame', async () => {
+test('a partial match paints only the frame of the image that the reconstruction draws', async () => {
   await irregularSeries(true, async (imageIds) => {
     const { viewport: v, element } = ctx;
     await Promise.all(imageIds.map((id) => imageLoader.loadAndCacheImage(id)));
@@ -666,39 +666,50 @@ test('a partial match cannot paint through a reconstruction using the nearest fr
       displaySetId: 'ct',
       options: { orientation: Core.OrientationAxis.AXIAL },
     });
-    const k = source.imageIds.indexOf(imageIds[2]);
-    const point = source.imageData.indexToWorld([32, 32, k]) as Types.Point3;
-    await center(point);
-    // The current frame matches. One of the other references does not.
     const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+    // The layer names an image that is not there. The mask image itself still
+    // knows the image that it is made on.
     const referencedImageIds = [...imageIds];
     referencedImageIds[0] = 'missing:0';
-    frames[2].voxelManager.setAtIJK(32, 32, 0, 1);
-    segmentation.addSegmentations([
-      {
-        segmentationId: 'mask',
-        segments: { 1: {} },
-        representation: {
-          type: Enums.SegmentationRepresentations.Labelmap,
-          data: { imageIds: frames.map((f) => f.imageId), referencedImageIds },
-        },
-      },
-    ]);
-    segmentation.segmentIndex.setActiveSegmentIndex('mask', 1);
-    setBrush();
-    await renderAndWait(element, v);
-    expect(v.getRenderPlan()).toHaveLength(1);
-    expect(
+    for (const { voxelManager } of frames) voxelManager.setAtIJK(32, 32, 0, 1);
+    const at = (column: number, image: number) =>
+      source.imageData.indexToWorld([
+        column,
+        32,
+        source.imageIds.indexOf(imageIds[image]),
+      ]) as Types.Point3;
+    const pick = (point: Types.Point3) =>
       toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', point, {
         viewport: v,
-      })
-    ).toBeUndefined();
-    mouseClick(element, [128, 128], { button: Enums.MouseBindings.Secondary });
-    await renderAndWait(element, v);
-    expect(
-      frames.map((f) => Array.from(f.getPixelData()).filter(Boolean).length)
-    ).toEqual([0, 0, 1, 0, 0]);
-    expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(false);
+      });
+    const counts = () =>
+      frames.map((f) => Array.from(f.getPixelData()).filter(Boolean).length);
+    await center(at(32, 2));
+    await showMask({
+      imageIds: frames.map((f) => f.imageId),
+      referencedImageIds,
+    });
+    setBrush();
+    // Image 2 lies 1 mm beside the others. Its mask shows where the volume draws
+    // that image.
+    for (const image of [2, 0]) {
+      await center(at(32, image));
+      await expect.poll(() => color(at(32, image))[1]).toBeGreaterThan(200);
+      expect(pick(at(32, image))).toBe(1);
+      await center(at(24, image));
+      mouseClick(element, [128, 128], {
+        button: Enums.MouseBindings.Secondary,
+      });
+      await expect
+        .poll(() => frames[image].voxelManager.getAtIJK(24, 32, 0))
+        .toBe(1);
+      expect(counts().flatMap((count, i) => (count > 1 ? [i] : []))).toEqual([
+        image,
+      ]);
+      await expect.poll(() => color(at(24, image))[1]).toBeGreaterThan(200);
+      expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+      expect(counts()).toEqual([1, 1, 1, 1, 1]);
+    }
   });
 });
 

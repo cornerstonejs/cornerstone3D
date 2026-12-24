@@ -1,21 +1,13 @@
-import { segmentationPlace } from './segmentationPlace';
-import {
-  cache,
-  displaySetRegistry,
-  Enums,
-  type Types,
-  utilities,
-} from '@cornerstonejs/core';
+import { cache, Enums, type Types, utilities } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { getLabelmaps } from '../labelmapModel/labelmapLayerStore';
-import { getUnevenFramesForViewport } from '../labelmapModel/unevenLabelmapFrames';
-import { StackLabelmapImageReferences } from '../labelmapModel/stackLabelmapImageReferences';
+import { getLabelmapVolumeOfPane } from '../labelmapModel/shownLabelmap';
+import { cutsLabelmapOfOtherImages } from '../labelmapModel/stackLabelmapImageReferences';
+import { sourceSlabThickness } from './sourceSlabThickness';
 import {
   getSourceRenderPlanLayer,
-  getRenderPlanLayer,
   isGpuDrawnVolumeSlice,
-  isImageLayer,
   isVolumeLayer,
 } from '../../../utilities/viewport/getRenderPlanLayer';
 
@@ -35,74 +27,6 @@ type SliceViewport = Types.IViewport & {
   getResolvedView?: () => { toICamera?: () => SliceCamera } | undefined;
 };
 
-/**
- * The labelmap images of the images of the stack of a viewport, by
- * segmentation, made again when the image ids of the stack or of the layers
- * change (`StackLabelmapImageReferences.isFor`).
- */
-const stackReferencesByViewport = new WeakMap<
-  object,
-  Map<string, StackLabelmapImageReferences>
->();
-
-/**
- * Whether the source follows the geometry of the frame on display.
- */
-function isPlanarImagesViewport(viewport: Types.IViewport): boolean {
-  if ((viewport as SliceViewport).type !== Enums.ViewportType.PLANAR) {
-    return false;
-  }
-
-  const layer = getSourceRenderPlanLayer(viewport);
-
-  return !!layer && isImageLayer(viewport, layer);
-}
-
-/**
- * Whether a planar viewport that draws its source from its images draws the
- * labelmap of a segmentation cut out of the labelmap volume at the plane of
- * the image on display, as a viewport that draws its source from a volume
- * does (`createPlanarSliceImageData`: a copy of a slice of voxels, else the
- * nearest voxel). A labelmap referencing another series takes this path
- * even if both reconstructions have identical planes. Only a labelmap made
- * on these images keeps its frame pairing (see `isMadeOnStack`).
- */
-export function cutsLabelmapOfOtherImages(
-  viewport: Types.IViewport,
-  segmentation: Segmentation | undefined
-): boolean {
-  if (
-    !segmentation?.representationData?.Labelmap ||
-    !isPlanarImagesViewport(viewport)
-  ) {
-    return false;
-  }
-
-  const stackImageIds =
-    (viewport as { getImageIds?: () => string[] }).getImageIds?.() ?? [];
-  const layers = getLabelmaps(segmentation);
-
-  if (!stackImageIds.length || !layers.length) {
-    return false;
-  }
-
-  let bySegmentation = stackReferencesByViewport.get(viewport);
-
-  if (!bySegmentation) {
-    bySegmentation = new Map();
-    stackReferencesByViewport.set(viewport, bySegmentation);
-  }
-
-  let references = bySegmentation.get(segmentation.segmentationId);
-
-  if (!references?.isFor(stackImageIds, layers)) {
-    references = new StackLabelmapImageReferences(stackImageIds, layers);
-    bySegmentation.set(segmentation.segmentationId, references);
-  }
-
-  return !references.isMadeOnStack();
-}
-
 function isPlanarVolumeSliceViewport(
   viewport: Types.IViewport
 ): viewport is SliceViewport {
@@ -115,7 +39,8 @@ function isPlanarVolumeSliceViewport(
 /**
  * Whether a planar viewport cuts its source from a volume, and can lay slices
  * of a labelmap over it: with WebGL each labelmap. The canvas draws a labelmap
- * from its volume, so there it is only one whose frames make no volume.
+ * from its volume, so there it is only one whose images make none for the pane
+ * (`getLabelmapVolumeOfPane`).
  */
 function laysLabelmapOverVolumeSlice(
   viewport: Types.IViewport,
@@ -129,8 +54,8 @@ function laysLabelmapOverVolumeSlice(
     !!segmentation?.representationData?.Labelmap &&
     viewport.type === Enums.ViewportType.PLANAR &&
     isVolumeLayer(viewport, getSourceRenderPlanLayer(viewport)) &&
-    getLabelmaps(segmentation).some((layer) =>
-      getUnevenFramesForViewport(layer, viewport)
+    getLabelmaps(segmentation).some(
+      (layer) => !getLabelmapVolumeOfPane(segmentation, layer, viewport)
     )
   );
 }
@@ -170,43 +95,6 @@ function isPoint3Like(value: unknown): value is Types.Point3 {
       Number.isFinite(Number(candidate[0])) &&
       Number.isFinite(Number(candidate[1])) &&
       Number.isFinite(Number(candidate[2]))
-  );
-}
-
-/** A mask follows its own reference series in a fusion. A mask without
- * a mounted reference follows the source, as it does with one series. */
-export function sourceSlabThickness(
-  viewport: Types.IViewport,
-  segmentation?: Segmentation
-): number {
-  const source = getSourceRenderPlanLayer(viewport);
-  if (!source) return 0;
-  const shown =
-    segmentation && viewport.getDisplaySets?.({ includeSegmentations: false });
-  if (!shown || shown.length < 2) return source.slab ?? 0;
-
-  const place = segmentationPlace(segmentation);
-  let reference = shown.find(
-    ({ displaySetId }) => displaySetId === place.displaySetId
-  );
-  if (!reference && place.volumeId) {
-    reference = shown.find(
-      ({ options }) =>
-        (options as { volumeId?: string })?.volumeId === place.volumeId
-    );
-  }
-  if (!reference) {
-    for (const id of [place.referencedImageId, place.volumeId]) {
-      if (!id) continue;
-      const ids = new Set(displaySetRegistry.findIds(id));
-      reference = shown.find(({ displaySetId }) => ids.has(displaySetId));
-      if (reference) break;
-    }
-  }
-  return (
-    getRenderPlanLayer(viewport, reference?.displaySetId)?.slab ??
-    source.slab ??
-    0
   );
 }
 
@@ -352,4 +240,8 @@ function planeKey(camera: SliceCamera, sliceIndex: number) {
   return `${orientation}:${depth}`;
 }
 
-export { DIRECTION_ALIGNMENT_TOLERANCE };
+export {
+  cutsLabelmapOfOtherImages,
+  DIRECTION_ALIGNMENT_TOLERANCE,
+  sourceSlabThickness,
+};

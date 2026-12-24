@@ -79,6 +79,24 @@ jest.mock(
   })
 );
 
+// The volume of a layer for a pane: its own, or one over its images.
+jest.mock(
+  '../../../stateManagement/segmentation/labelmapModel/shownLabelmap',
+  () => ({
+    getLabelmapVolumeOfPane: jest.fn((_segmentation, layer, viewport) =>
+      layer.volumeId
+        ? jest
+            .requireMock('@cornerstonejs/core')
+            .cache.getVolume(layer.volumeId)
+        : jest
+            .requireMock(
+              '../../../stateManagement/segmentation/helpers/labelmapSegmentationState'
+            )
+            .getOrCreateLabelmapVolume(layer, viewport)
+    ),
+  })
+);
+
 jest.mock(
   '../../../stateManagement/segmentation/triggerSegmentationEvents',
   () => ({

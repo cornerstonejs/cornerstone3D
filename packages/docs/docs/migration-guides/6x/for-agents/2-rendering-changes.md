@@ -3348,6 +3348,39 @@ and on the CPU. Of a 4D labelmap it is the labelmap image of the dimension group
 on display. A click picks and a brush paints the labelmap image that shows, so in
 a gap they do nothing.
 
+#### Which labelmap image a viewport shows
+
+One rule answers this for the picture, for a click, for the tools and for
+`segmentation.state.getCurrentLabelmapImageIdsForViewport`. The viewport finds
+the image of the series that lies on its plane, at the time point on display, and
+shows the labelmap image that is made on that image, or none.
+
+- **A labelmap of some slices shows on those slices only.** It does not reach
+  into a slice that has no labelmap image, also when the slices with one are
+  evenly spaced, such as every second one. In the 6.0 betas up to beta.33 each
+  labelmap image reached half the way to the next one over another series and in
+  a reconstruction, and on a stack a brush changed the nearest labelmap image,
+  which did not show.
+- **It shows across the images and in a slab** when its slices follow one another,
+  as slices 20 to 40 of a series. With other slices in between it shows in the
+  plane of its images only, as the labelmap of a series with a missing slice does.
+- **A plane along the slices shows one labelmap image on the whole viewport**, also
+  halfway between two of them. A brush, scissors or a fill changes that image. On
+  a plane that crosses the slices, each voxel on the plane shows and is changed.
+- **A labelmap with one image for each place belongs to every time point.** One
+  with images on several time points shows each on its own.
+- **Where no labelmap image shows, an edit is refused** with `CHANGE_REFUSED` and
+  the reason `representation`. No labelmap image is made for it: to make the slice
+  editable, add one. On a stack, 5.29.8 did nothing there and did not tell, or it
+  showed and changed the labelmap image at the index of the image in the stack,
+  which is of another slice ([below](#a-labelmap-image-is-matched-by-reference-then-by-plane)).
+  On a time point without any labelmap image the segmentation is out of scope, so
+  the reason is `noTarget`.
+- **Register the display set of the series**, or load its volume. A viewport of
+  another series learns from it which slices exist. When nothing names the series,
+  and there is room for slices between the labelmap images, each shows within its
+  slice thickness only.
+
 ```ts
 segmentation.addSegmentations([
   {

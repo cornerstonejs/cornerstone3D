@@ -1,7 +1,7 @@
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
-import { Enums, utilities, type Types } from '@cornerstonejs/core';
+import { Enums, type Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import {
   canRenderVolumeViewportLabelmapAsImage,
@@ -21,7 +21,8 @@ import {
   getLabelmapForImageId,
   getLabelmapForVolumeId,
 } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
-import { getLabelmapToCut, type LabelmapToCut } from './labelmapFrameAtPlane';
+import { getLabelmapFrames } from '../../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import { getLabelmapToCut, type LabelmapToCut } from './labelmapToCut';
 import {
   createLabelmapRepresentationUID,
   isLabelmapRepresentationUID,
@@ -120,7 +121,7 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
   // A plane beside the volume gets an empty cut and keeps the layer: a layer
   // that comes and goes with the slice is mounted a frame after the picture.
   return getLabelmaps(segmentation)
-    .filter((layer) => getLabelmapToCut(layer, viewport, camera))
+    .filter((layer) => getLabelmapToCut(segmentation, layer, viewport, camera))
     .map((layer) =>
       createLabelmapRepresentationUID({
         segmentationId,
@@ -133,25 +134,25 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
 function getCutKey(
   viewport: Types.IViewport,
   segmentation: Segmentation,
-  { volume, isBeside }: LabelmapToCut
+  { volume, dimensionGroupNumber }: LabelmapToCut
 ): string {
   return [
     getLabelmapCutRevision(viewport),
-    isBeside ? 'beside' : volume.volumeId,
-    utilities.getViewportDimensionGroup(viewport, volume) ?? '',
+    volume?.volumeId ?? 'empty',
+    dimensionGroupNumber ?? '',
     getVolumeViewportLabelmapImageMapperState(viewport, segmentation).key,
   ].join('|');
 }
 
-/** The cut of a labelmap volume at the plane of the view, empty beside it. */
+/** The cut of a layer at the plane of the view. */
 function cutLabelmap(
-  { volume, isBeside }: LabelmapToCut,
+  { volume, empty }: LabelmapToCut,
   viewport: PlanarSliceRenderingViewport,
   camera: SliceRenderingCamera
 ): PlanarSliceImageData {
   return (
-    (!isBeside && createPlanarSliceImageData(volume, viewport, camera)) ||
-    createEmptySliceImageData(volume, camera)
+    (volume && createPlanarSliceImageData(volume, viewport, camera)) ??
+    createEmptySliceImageData(volume ?? empty, camera)
   );
 }
 
@@ -221,7 +222,8 @@ export function updateVolumeLabelmapImageMapperActors(args: {
     const layer = getLabelmaps(segmentation).find(
       ({ labelmapId }) => labelmapId === actorEntry.referencedId
     );
-    const labelmap = layer && getLabelmapToCut(layer, viewport, camera);
+    const labelmap =
+      layer && getLabelmapToCut(segmentation, layer, viewport, camera);
 
     if (!labelmap) {
       return;
@@ -278,23 +280,26 @@ async function addPlanarLabelmapImageMapperActors(args: {
   }
 
   for (const layer of getLabelmaps(segmentation)) {
-    const labelmap = getLabelmapToCut(layer, viewport, camera);
+    const labelmap = getLabelmapToCut(segmentation, layer, viewport, camera);
 
     if (!labelmap) {
       continue;
     }
 
-    const { volume } = labelmap;
-
     const cutKey = getCutKey(viewport, segmentation, labelmap);
     const sliceData = cutLabelmap(labelmap, viewport, camera);
 
+    // A pane that is turned against its images has no current one, and an empty
+    // cut has no volume. The layer is mounted all the same: the next plane can
+    // show the labelmap, and then only the cut changes.
+    const imageIds =
+      labelmap.volume?.imageIds ?? getLabelmapFrames(layer).imageIds ?? [];
     const currentImageId =
       viewport.getCurrentImageId() ??
-      volume.imageIds[
+      imageIds[
         Math.min(
           Math.max(sliceData.sliceIndex, 0),
-          Math.max(volume.imageIds.length - 1, 0)
+          Math.max(imageIds.length - 1, 0)
         )
       ];
 

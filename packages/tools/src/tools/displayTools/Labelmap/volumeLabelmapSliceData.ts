@@ -4,6 +4,7 @@ import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import { type Types, utilities } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import { DIRECTION_ALIGNMENT_TOLERANCE } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import { getSliceAlongPlane } from '../../../stateManagement/segmentation/labelmapModel/seriesGrid';
 
 const PLANAR_OVERLAY_DEPTH_EPSILON = 1e-4;
 
@@ -166,7 +167,7 @@ function getSliceState(
     return;
   }
 
-  const { viewPlaneNormal, viewUp, focalPoint } = camera;
+  const { viewPlaneNormal, viewUp } = camera;
   const xDirection = vec3.normalize(
     vec3.create(),
     vec3.cross(
@@ -194,14 +195,15 @@ function getSliceState(
     return;
   }
 
-  const continuousIndex = utilities.transformWorldToIndexContinuous(
-    volume.imageData,
-    focalPoint
-  );
-  // Match label picking and the thin brush in mask index space.
-  const sliceIndex = Math.round(continuousIndex[sliceAxis]);
+  // The pointer and the tools take the same slice.
+  const shown = getSliceAlongPlane(volume, camera);
+  const sliceIndex = shown?.slice;
 
-  if (sliceIndex < 0 || sliceIndex >= volume.dimensions[sliceAxis]) {
+  if (
+    shown?.axis !== sliceAxis ||
+    sliceIndex < 0 ||
+    sliceIndex >= volume.dimensions[sliceAxis]
+  ) {
     return;
   }
 

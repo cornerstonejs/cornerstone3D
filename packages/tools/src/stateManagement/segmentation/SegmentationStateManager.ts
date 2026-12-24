@@ -89,7 +89,6 @@ export default class SegmentationStateManager {
     if (this === defaultSegmentationStateManager) {
       for (const record of segmentationEntries()) detach(record);
     }
-    this.labelmapImageReferenceResolver.reset();
     clearAllCachedSegmentIndices();
     this.state = Object.freeze(
       csUtils.deepClone(initialDefaultState) as SegmentationState
@@ -191,8 +190,6 @@ export default class SegmentationStateManager {
         entry.revision++;
         if (replaced.has(id)) releaseReplacedLabelmap(prior);
       }
-      if (replaced.has(id))
-        this.labelmapImageReferenceResolver.removeSegmentation(id);
     }
     if (!suppressEvents)
       for (const id of planned.keys()) triggerSegmentationModified(id);
@@ -246,9 +243,6 @@ export default class SegmentationStateManager {
       this === defaultSegmentationStateManager &&
       segmentationEntry(segmentationId);
     if (entry && !guard(entry, true)) return;
-    // Purge cached image-id reference entries so stale labelmaps don't
-    // accumulate across reloads.
-    this.labelmapImageReferenceResolver.removeSegmentation(segmentationId);
     clearCachedSegmentIndices(segmentationId);
 
     if (entry) detach(entry);
@@ -260,13 +254,6 @@ export default class SegmentationStateManager {
       });
     }
     triggerSegmentationRemoved(segmentationId);
-  }
-
-  updateLabelmapSegmentationImageReferences(viewportId, segmentationId) {
-    return this.labelmapImageReferenceResolver.updateLabelmapSegmentationImageReferences(
-      viewportId,
-      segmentationId
-    );
   }
 
   /**

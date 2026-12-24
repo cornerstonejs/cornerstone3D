@@ -21,6 +21,14 @@ jest.mock('../labelmapModel/labelmapLayerStore', () => ({
   getLabelmaps: jest.fn(),
 }));
 
+jest.mock('../labelmapModel/shownLabelmap', () => ({
+  getLabelmapVolumeOfPane: jest.fn(),
+}));
+
+jest.mock('../labelmapModel/stackLabelmapImageReferences', () => ({
+  cutsLabelmapOfOtherImages: jest.fn(() => false),
+}));
+
 import {
   canRenderVolumeViewportLabelmapAsImage,
   getVolumeViewportLabelmapImageMapperState,

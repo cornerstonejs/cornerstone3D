@@ -84,6 +84,7 @@ const initializeRectangle = {
       points, // bottom, top, left, right
       segmentationImageData,
       viewPlaneNormal,
+      toShownSlice = (point) => point,
     } = operationData;
 
     // Happens on a preview setup
@@ -97,13 +98,13 @@ const initializeRectangle = {
     });
     vec3.scale(center, center, 1 / points.length);
 
-    operationData.centerWorld = center as Types.Point3;
+    operationData.centerWorld = toShownSlice(center as Types.Point3);
     operationData.centerIJK = transformWorldToIndex(
       segmentationImageData,
-      center as Types.Point3
+      operationData.centerWorld
     );
 
-    const orderedPoints = orderRectangleCorners(points);
+    const orderedPoints = orderRectangleCorners(points.map(toShownSlice));
 
     // Find the extent of the rectangle in IJK index space of the image.
     const { boundsIJK, pointInShapeFn } = createPointInRectangle(

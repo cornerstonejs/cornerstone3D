@@ -1,5 +1,10 @@
 import { cache, Enums, metaData, type Types } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
+import type { Segmentation } from '../../../types/SegmentationStateTypes';
+import {
+  getSourceRenderPlanLayer,
+  isImageLayer,
+} from '../../../utilities/viewport/getRenderPlanLayer';
 import {
   forEachLabelmapImageReference,
   getIrregularLabelmapFrames,
@@ -7,6 +12,7 @@ import {
   sameList,
 } from './labelmapImageIdMapping';
 import { positionOf } from './labelmapFrames';
+import { getLabelmaps } from './labelmapLayerStore';
 import OverlayImageCandidates from './overlayImageCandidates';
 
 type ImageIdSource = {
@@ -34,7 +40,7 @@ export function noteReplacedImages(layer: ImageIdSource): void {
 
 /**
  * The facts that the labelmap images of the images of a stack are made of:
- * the image ids of the stack (when they count), and the image ids and
+ * the image ids of the stack, and the image ids and
  * referenced image ids of each labelmap layer, and the image ids of its
  * volume, each array by its identity and its length. A change of
  * the state of a segmentation copies its arrays, and a labelmap image that is
@@ -43,7 +49,7 @@ export function noteReplacedImages(layer: ImageIdSource): void {
  * one for each image.
  */
 function getSignature(
-  stackImageIds: string[] | undefined,
+  stackImageIds: string[],
   sources: ReadonlyArray<ImageIdSource & { referencedImageIds?: string[] }>
 ): unknown[] {
   const signature: unknown[] = [stackImageIds, stackImageIds?.length];
@@ -69,24 +75,6 @@ function getSignature(
 
 function isSameSignature(a: unknown[], b: unknown[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
-}
-
-/**
- * The image ids of a labelmap layer or of the legacy labelmap data: its own
- * image ids, else those of its volume.
- */
-function getSourceImageIds(source: ImageIdSource): string[] {
-  if (source.imageIds?.length) {
-    return source.imageIds;
-  }
-
-  if (source.volumeId) {
-    return (
-      (cache.getVolume(source.volumeId) as Types.IImageVolume)?.imageIds ?? []
-    );
-  }
-
-  return [];
 }
 
 type ViewableCheck = (
@@ -164,15 +152,20 @@ function hasPlane(imageId: string): boolean {
 export class StackLabelmapImageReferences {
   readonly signature: unknown[];
   private readonly stackImageIds: string[];
+  /** The layers of the segmentation, and as frames where they need it. */
+  private readonly ownLayers: LabelmapLayer[];
   private readonly layers: LabelmapLayer[];
   private imageIndexByImageId?: Map<string, number>;
   private readonly referencesByLayer: Array<Map<string, string[]>> = [];
   private readonly candidatesByLayer: OverlayImageCandidates[] = [];
   private readonly severalScansByLayer: boolean[] = [];
+  /** The labelmap image that lies on an image, once found. */
+  private readonly onImagesByLayer: Map<string, string>[] = [];
   private madeOnStack?: boolean;
 
   constructor(stackImageIds: string[], layers: LabelmapLayer[]) {
     this.stackImageIds = stackImageIds ?? [];
+    this.ownLayers = layers;
     // The grid of a volume over images that are not one regular grid puts
     // its frames off their images. Pair each frame with its own image.
     this.layers = layers.map(
@@ -201,20 +194,50 @@ export class StackLabelmapImageReferences {
 
   /** The labelmap images of an image of the stack, each once. */
   getLabelmapImageIds(imageId: string, viewport: Types.IViewport): string[] {
-    const currentIndex = this.getImageIndex(imageId);
     const getCheck = createViewableCheck(viewport);
-    const labelmapImageIds: string[] = [];
 
-    this.layers.forEach((layer, layerIndex) => {
-      const referencedLabelmapImageIds =
-        this.getReferences(layerIndex).get(imageId) ?? [];
+    return Array.from(
+      new Set(
+        this.layers.flatMap((_, layerIndex) =>
+          this.findImages(layerIndex, imageId, getCheck)
+        )
+      )
+    );
+  }
 
-      if (referencedLabelmapImageIds.length) {
-        labelmapImageIds.push(...referencedLabelmapImageIds);
-        return;
-      }
+  /** The labelmap images of one layer for an image of the stack. */
+  getImagesOfLayer(
+    layer: LabelmapLayer,
+    imageId: string,
+    viewport: Types.IViewport
+  ): string[] {
+    const layerIndex = this.ownLayers.indexOf(layer);
 
-      const viewableImageId = this.getCandidates(layerIndex)
+    return imageId && layerIndex !== -1
+      ? Array.from(
+          new Set(
+            this.findImages(layerIndex, imageId, createViewableCheck(viewport))
+          )
+        )
+      : [];
+  }
+
+  private findImages(
+    layerIndex: number,
+    imageId: string,
+    getCheck: () => ViewableCheck
+  ): string[] {
+    const layer = this.layers[layerIndex];
+    const referenced = this.getReferences(layerIndex).get(imageId) ?? [];
+
+    if (referenced.length) {
+      return referenced;
+    }
+
+    const onImages = (this.onImagesByLayer[layerIndex] ??= new Map());
+    const viewableImageId =
+      onImages.get(imageId) ??
+      this.getCandidates(layerIndex)
         .getCandidatePositions(imageId)
         .map((position) => layer.imageIds[position])
         .find(
@@ -226,25 +249,19 @@ export class StackLabelmapImageReferences {
             )
         );
 
-      if (viewableImageId) {
-        if (!this.isOfSeveralScans(layerIndex)) {
-          labelmapImageIds.push(viewableImageId);
-        }
-        return;
-      }
+    if (viewableImageId) {
+      onImages.set(imageId, viewableImageId);
+      return this.isOfSeveralScans(layerIndex) ? [] : [viewableImageId];
+    }
 
-      const indexImageId = layer.imageIds?.[currentIndex];
+    const currentIndex = this.getImageIndex(imageId);
+    const indexImageId = layer.imageIds?.[currentIndex];
 
-      if (
-        indexImageId &&
-        !getLabelmapImageReference(layer, currentIndex) &&
-        !hasPlane(indexImageId)
-      ) {
-        labelmapImageIds.push(indexImageId);
-      }
-    });
-
-    return Array.from(new Set(labelmapImageIds));
+    return indexImageId &&
+      !getLabelmapImageReference(layer, currentIndex) &&
+      !hasPlane(indexImageId)
+      ? [indexImageId]
+      : [];
   }
 
   /**
@@ -374,84 +391,65 @@ export class StackLabelmapImageReferences {
   }
 }
 
+/** The pairs of each viewport, by segmentation. */
+const pairsByViewport = new WeakMap<
+  Types.IViewport,
+  WeakMap<Segmentation, StackLabelmapImageReferences>
+>();
+
 /**
- * The labelmap images of a segmentation, all its layers together and each
- * image once, that a viewport takes as an overlay of an image, as
- * `updateLabelmapSegmentationImageReferences` gives them for the image on
- * display. Made for the image ids of the layers, it keeps the answer for each
- * image, and finds the images to check by their URI and plane
- * (`OverlayImageCandidates`), not by a check of every labelmap image.
+ * The labelmap images of the images of a viewport for a segmentation, made
+ * again when the image ids of the viewport or of the layers change.
  */
-export class ViewableLabelmapImages {
-  readonly signature: unknown[];
-  private readonly sources: ImageIdSource[];
-  private labelmapImageIds?: string[];
-  private candidates?: OverlayImageCandidates;
-  private readonly viewableByImageId = new Map<string, string[]>();
+export function getLabelmapPairs(
+  viewport: Types.IViewport,
+  segmentation: Segmentation
+): StackLabelmapImageReferences {
+  const imageIds =
+    (viewport as { getImageIds?: () => string[] }).getImageIds?.() ?? [];
+  const layers = getLabelmaps(segmentation);
+  let bySegmentation = pairsByViewport.get(viewport);
 
-  constructor(sources: ImageIdSource[]) {
-    this.sources = sources;
-    this.signature = getSignature(undefined, sources);
+  if (!bySegmentation) {
+    bySegmentation = new WeakMap();
+    pairsByViewport.set(viewport, bySegmentation);
   }
 
-  isFor(sources: ImageIdSource[]): boolean {
-    return isSameSignature(this.signature, getSignature(undefined, sources));
+  let pairs = bySegmentation.get(segmentation);
+
+  if (!pairs?.isFor(imageIds, layers)) {
+    pairs = new StackLabelmapImageReferences(imageIds, layers);
+    bySegmentation.set(segmentation, pairs);
   }
 
-  /** The labelmap images of all layers, each once, in the order of the layers. */
-  getLabelmapImageIds(): string[] {
-    this.labelmapImageIds ??= Array.from(
-      new Set(
-        this.sources
-          .flatMap((source) => getSourceImageIds(source))
-          .filter(Boolean)
-      )
-    );
-
-    return this.labelmapImageIds;
-  }
-
-  /**
-   * The labelmap images that the viewport takes as an overlay of an image of
-   * its stack, in the order of `getLabelmapImageIds`.
-   */
-  getViewableImageIds(imageId: string, viewport: Types.IViewport): string[] {
-    let viewableImageIds = this.viewableByImageId.get(imageId);
-
-    if (!viewableImageIds) {
-      const labelmapImageIds = this.getLabelmapImageIds();
-      const getCheck = createViewableCheck(viewport);
-
-      this.candidates ??= new OverlayImageCandidates(labelmapImageIds);
-      viewableImageIds = this.candidates
-        .getCandidatePositions(imageId)
-        .map((position) => labelmapImageIds[position])
-        .filter((labelmapImageId) =>
-          getCheck()(
-            { referencedImageId: labelmapImageId },
-            { asOverlay: true }
-          )
-        );
-      this.viewableByImageId.set(imageId, viewableImageIds);
-    }
-
-    return viewableImageIds;
-  }
+  return pairs;
 }
 
 /**
- * The sources of the labelmap images of the labelmap data of a segmentation,
- * as `getLabelmapImageIds` of the resolver reads them: its layers, else the
- * image ids or the volume of the legacy data.
+ * Whether a planar viewport draws its source from its images, and a labelmap is
+ * made on other ones. The labelmap is then cut at the plane of the image on
+ * display. One that is made on the images of the viewport is paired with them. A
+ * labelmap that references another series is cut also when both series have the
+ * same planes (`isMadeOnStack`).
  */
-export function getLabelmapImageIdSources(
-  labelmapData: ImageIdSource & {
-    labelmaps?: Record<string, ImageIdSource>;
-  }
-): ImageIdSource[] {
-  if (labelmapData.labelmaps) {
-    return Object.values(labelmapData.labelmaps);
+export function cutsLabelmapOfOtherImages(
+  viewport: Types.IViewport,
+  segmentation: Segmentation | undefined
+): boolean {
+  if (
+    !segmentation?.representationData?.Labelmap ||
+    viewport.type !== Enums.ViewportType.PLANAR ||
+    !isImageLayer(viewport, getSourceRenderPlanLayer(viewport))
+  ) {
+    return false;
   }
 
-  return [labelmapData];
+  const imageIds =
+    (viewport as { getImageIds?: () => string[] }).getImageIds?.() ?? [];
+
+  return (
+    imageIds.length > 0 &&
+    getLabelmaps(segmentation).length > 0 &&
+    !getLabelmapPairs(viewport, segmentation).isMadeOnStack()
+  );
 }

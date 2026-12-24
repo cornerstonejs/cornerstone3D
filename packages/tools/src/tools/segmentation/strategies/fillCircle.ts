@@ -174,6 +174,7 @@ const initializeCircle = {
       segmentationImageData,
       viewUp,
       viewPlaneNormal,
+      toShownSlice = (point) => point,
     } = operationData;
 
     // Happens on a preview setup
@@ -192,10 +193,10 @@ const initializeCircle = {
       vec3.copy(center, points[0]);
     }
 
-    operationData.centerWorld = center as Types.Point3;
+    operationData.centerWorld = toShownSlice(center as Types.Point3);
     operationData.centerIJK = transformWorldToIndex(
       segmentationImageData,
-      center as Types.Point3
+      operationData.centerWorld
     );
 
     // Get your aspect ratio values
@@ -245,7 +246,7 @@ const initializeCircle = {
         : [operationData.centerWorld];
 
     const strokeCenters = strokeCentersSource.map(
-      (point) => vec3.clone(point) as Types.Point3
+      (point) => vec3.clone(toShownSlice(point)) as Types.Point3
     );
 
     const strokeCornersWorld = strokeCenters.flatMap((centerPoint) =>

@@ -55,6 +55,9 @@ export type InitializedOperationData = LabelmapToolOperationDataAny & {
   enabledElement: Types.IEnabledElement;
   centerIJK?: Types.Point3;
   centerWorld: Types.Point3;
+  /** Moves a point of the pane onto the slice of voxels that the pane shows. A
+   * flat shape changes that slice, also when the plane lies between two. */
+  toShownSlice?: (point: Types.Point3) => Types.Point3;
   isInObject: (point: Types.Point3) => boolean;
   isInObjectBoundsIJK: Types.BoundsIJK;
   /**
@@ -414,6 +417,7 @@ export default class BrushStrategy {
       labelValue: binding?.labelValue ?? operationData.labelValue,
       labelmapId: binding?.labelmapId ?? operationData.labelmapId,
       segmentationImageData,
+      toShownSlice: data.toShownSlice,
       viewport,
       centerWorld: null,
       isInObject: null,

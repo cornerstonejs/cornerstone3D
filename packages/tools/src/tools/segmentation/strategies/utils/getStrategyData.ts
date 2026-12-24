@@ -54,6 +54,8 @@ export type StrategyData = {
   imageData: vtkImageData | null | undefined;
   /** The volume of `imageVoxelManager`, at the phase on display. */
   imageVolume?: Types.IImageVolume;
+  /** See `LabelmapGrid.toShownSlice`. */
+  toShownSlice?: (point: Types.Point3) => Types.Point3;
 };
 
 type Input = LabelmapToolOperationDataAny & {
@@ -215,6 +217,7 @@ export function getStrategyData({
     imageVoxelManager,
     imageData,
     imageVolume: source,
+    toShownSlice: mask.toShownSlice,
     imageId: mask.imageId,
     volumeId: mask.volume?.volumeId,
   };

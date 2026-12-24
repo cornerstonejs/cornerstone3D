@@ -32,8 +32,8 @@ import {
   removeAllSegmentations,
 } from '../src/stateManagement/segmentation/removeSegmentation';
 import { getSegmentation } from '../src/stateManagement/segmentation/getSegmentation';
+import { updateSegmentations } from '../src/stateManagement/segmentation/updateSegmentations';
 import { getCurrentLabelmapImageIdsForViewport } from '../src/stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
-import { updateLabelmapSegmentationImageReferences } from '../src/stateManagement/segmentation/updateLabelmapSegmentationImageReferences';
 import { getCurrentStackLabelmapImages } from '../src/tools/displayTools/Labelmap/syncStackLabelmapActors';
 import { getLabelmaps } from '../src/stateManagement/segmentation/labelmapModel';
 import { StackLabelmapImageReferences } from '../src/stateManagement/segmentation/labelmapModel/stackLabelmapImageReferences';
@@ -183,7 +183,7 @@ function referenceOf(layer, index) {
  * Scan each layer independently to check the indexed lookup. Prefer
  * explicit image matches, then the first matching plane. Fall back to
  * the stack index only if the candidate has neither a reference nor a
- * plane. The reference image is the last viewable overlay across layers.
+ * plane.
  */
 function scanLabelmapImages(viewport) {
   const imageId = viewport.getCurrentImageId();
@@ -226,14 +226,7 @@ function scanLabelmapImages(viewport) {
     }
   });
 
-  const all = Array.from(
-    new Set(layers.flatMap((layer) => layer.imageIds ?? []).filter(Boolean))
-  );
-
-  return {
-    current: Array.from(new Set(current)),
-    reference: all.filter(isOverlay).pop(),
-  };
+  return Array.from(new Set(current));
 }
 
 /**
@@ -257,15 +250,8 @@ async function createPlanelessLabelmapImageIds(name, count) {
   return imageIds;
 }
 
-function resolveLabelmapImages(viewport) {
-  return {
-    current: getCurrentLabelmapImageIdsForViewport(viewport, SEGMENTATION_ID),
-    reference: updateLabelmapSegmentationImageReferences(
-      viewport,
-      SEGMENTATION_ID
-    ),
-  };
-}
+const resolveLabelmapImages = (viewport) =>
+  getCurrentLabelmapImageIdsForViewport(viewport, SEGMENTATION_ID);
 
 describe('The labelmap images of the images of a stack', () => {
   let renderingEngine;
@@ -360,7 +346,6 @@ describe('The labelmap images of the images of a stack', () => {
     };
 
     getCurrentStackLabelmapImages(viewport.id, SEGMENTATION_ID);
-    updateLabelmapSegmentationImageReferences(viewport, SEGMENTATION_ID);
 
     const shown = [];
     const costs = [];
@@ -374,7 +359,6 @@ describe('The labelmap images of the images of a stack', () => {
           ({ imageId }) => imageId
         )
       );
-      updateLabelmapSegmentationImageReferences(viewport, SEGMENTATION_ID);
       costs.push({ metadataReads: counter.calls, checks });
     }
 
@@ -442,17 +426,6 @@ describe('The labelmap images of the images of a stack', () => {
       ],
     ],
     [
-      'a labelmap of another slice spacing',
-      async () => [
-        {
-          imageIds: await createOwnLabelmapImageIds(
-            'every-other',
-            range(0, 60, 2)
-          ),
-        },
-      ],
-    ],
-    [
       'overlapping labelmaps, one with its referenced images and one found by its planes',
       async (stackImageIds) => [
         {
@@ -492,13 +465,32 @@ describe('The labelmap images of the images of a stack', () => {
           differences.push({ sliceIndex, resolved, scanned });
         }
 
-        found += resolved.current.length;
+        found += resolved.length;
       }
 
       expect(differences).toEqual([]);
       expect(found).toBeGreaterThan(0);
     }
   );
+
+  // Not all of its images lie on images of the stack, so the pane cuts it at the
+  // plane of the image on display, and the answer is the slice of that cut.
+  it('is the slice that the pane draws, for a labelmap of another slice spacing', async () => {
+    const viewport = await mount(createImageIds('stack', range(0, 50)));
+    const labelmapImageIds = await createOwnLabelmapImageIds(
+      'every-other',
+      range(0, 60, 2)
+    );
+
+    addLabelmapSegmentation([{ imageIds: labelmapImageIds }]);
+
+    for (const sliceIndex of range(0, 50)) {
+      await viewport.setImageIdIndex(sliceIndex);
+      expect(resolveLabelmapImages(viewport)).toEqual([
+        labelmapImageIds[Math.round(sliceIndex / 2)],
+      ]);
+    }
+  });
 
   it('follows a change of the images of the stack', async () => {
     const stackImageIds = createImageIds('stack', range(0, 30));
@@ -509,18 +501,12 @@ describe('The labelmap images of the images of a stack', () => {
     );
 
     addLabelmapSegmentation([{ imageIds: labelmapImageIds }]);
-    expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [labelmapImageIds[5]],
-      reference: labelmapImageIds[5],
-    });
+    expect(resolveLabelmapImages(viewport)).toEqual([labelmapImageIds[5]]);
 
     await showStack(viewport, stackImageIds.slice(10).reverse(), 0);
 
     expect(viewport.getCurrentImageId()).toBe(stackImageIds[29]);
-    expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [labelmapImageIds[29]],
-      reference: labelmapImageIds[29],
-    });
+    expect(resolveLabelmapImages(viewport)).toEqual([labelmapImageIds[29]]);
     expect(resolveLabelmapImages(viewport)).toEqual(
       scanLabelmapImages(viewport)
     );
@@ -537,27 +523,37 @@ describe('The labelmap images of the images of a stack', () => {
         referencedImageIds: stackImageIds.slice(0, 5),
       },
     ]);
-    expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [],
-      reference: undefined,
-    });
+    expect(resolveLabelmapImages(viewport)).toEqual([]);
 
     const [layer] = getLabelmaps(getSegmentation(SEGMENTATION_ID));
     const [newImageId] = deriveLabelmapImageIds([stackImageIds[20]]);
 
     layer.imageIds.push(newImageId);
     layer.referencedImageIds.push(stackImageIds[20]);
-    expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [newImageId],
-      reference: newImageId,
-    });
+    expect(resolveLabelmapImages(viewport)).toEqual([newImageId]);
 
     layer.imageIds.pop();
     layer.referencedImageIds.pop();
-    expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [],
-      reference: undefined,
-    });
+    expect(resolveLabelmapImages(viewport)).toEqual([]);
+  });
+
+  it('follows a labelmap that an update puts in the place of another', async () => {
+    const stackImageIds = createImageIds('stack', range(0, 30));
+    const viewport = await mount(stackImageIds, 3);
+    const [first, second] = [1, 2].map(() =>
+      deriveLabelmapImageIds(stackImageIds)
+    );
+
+    addLabelmapSegmentation([{ imageIds: first }]);
+    expect(resolveLabelmapImages(viewport)).toEqual([first[3]]);
+
+    updateSegmentations([
+      {
+        segmentationId: SEGMENTATION_ID,
+        payload: { representationData: { Labelmap: { imageIds: second } } },
+      },
+    ]);
+    expect(resolveLabelmapImages(viewport)).toEqual([second[3]]);
   });
 
   it('forgets the labelmap images of a segmentation that is removed', async () => {
@@ -566,20 +562,14 @@ describe('The labelmap images of the images of a stack', () => {
     const first = deriveLabelmapImageIds(stackImageIds);
 
     addLabelmapSegmentation([{ imageIds: first }]);
-    expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [first[3]],
-      reference: first[3],
-    });
+    expect(resolveLabelmapImages(viewport)).toEqual([first[3]]);
 
     removeSegmentation(SEGMENTATION_ID);
 
     const second = deriveLabelmapImageIds(stackImageIds);
 
     addLabelmapSegmentation([{ imageIds: second }]);
-    expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [second[3]],
-      reference: second[3],
-    });
+    expect(resolveLabelmapImages(viewport)).toEqual([second[3]]);
   });
   /**
    * Check every displayed image. Matching by index before checking the

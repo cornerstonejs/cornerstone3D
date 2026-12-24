@@ -244,6 +244,8 @@ let serial = 0;
  * @param storage - 'images', or 'volume' for a labelmap volume that is derived
  * from a volume of the PET, with a slice for each image
  * @param isListed - whether the PET is a registered display set
+ * @param isFirstLost - whether the layer names an image that is not there for
+ * its first mask image
  */
 export async function openShownMaskScene({
   kind = 'even',
@@ -256,6 +258,7 @@ export async function openShownMaskScene({
   shift = 0,
   storage = 'images',
   isListed = true,
+  isFirstLost = false,
 }) {
   start();
   metaData.addProvider(provider, 30000);
@@ -349,7 +352,9 @@ export async function openShownMaskScene({
           ? { volumeId: derived.volumeId }
           : {
               imageIds: masks.map(({ imageId }) => imageId),
-              referencedImageIds: covered.map((k) => imageIds[k]),
+              referencedImageIds: covered.map((k, m) =>
+                isFirstLost && m === 0 ? `${SCHEME}:lost:0` : imageIds[k]
+              ),
             },
       },
     },

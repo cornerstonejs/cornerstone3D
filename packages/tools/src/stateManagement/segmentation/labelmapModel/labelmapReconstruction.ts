@@ -16,7 +16,6 @@ const projections = new WeakMap<
   Types.IImageVolume,
   WeakSet<Types.IImageVolume>
 >();
-const warned = new WeakMap<Types.IViewport, WeakSet<LabelmapLayer>>();
 
 export function isReconstruction(volume: Types.IImageVolume) {
   return projections.has(volume);
@@ -51,45 +50,6 @@ export function samePlane(maskId: string, sourceId: string) {
     ) &&
     sameNumbers(mask.pixelSpacing, source.pixelSpacing, 2)
   );
-}
-
-const sameGrids = new WeakMap<
-  Types.IImageVolume,
-  WeakSet<Types.IImageVolume>
->();
-
-/** Whether a pane draws a volume of `sources`, in order, on the grid of
- * `volume`. Its slice k then shows the image of frame k of `volume`. A pane
- * that draws the images as they are does not, though it has their volume. */
-export function drawsSameGrid(
-  volume: Types.IImageVolume,
-  sources: string[],
-  viewport?: Types.IViewport
-): boolean {
-  const ids = getDrawnVolumeIds(viewport);
-  if (!ids?.length) return false;
-  let matches = sameGrids.get(volume);
-  for (const id of ids) {
-    const source = cache.getVolume(id);
-    if (!source || source.isDynamicVolume?.()) continue;
-    if (matches?.has(source)) return true;
-    if (
-      source.imageIds?.length === sources.length &&
-      source.imageIds.every((imageId, k) => imageId === sources[k]) &&
-      sameNumbers(source.origin, volume.origin, 3) &&
-      sameNumbers(source.direction, volume.direction, 9) &&
-      sameNumbers(source.spacing, volume.spacing, 3) &&
-      sameNumbers(source.dimensions, volume.dimensions, 3)
-    ) {
-      if (!matches) {
-        matches = new WeakSet();
-        sameGrids.set(volume, matches);
-      }
-      matches.add(source);
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Only a complete, one-to-one match can share a source's reconstruction.
@@ -159,19 +119,5 @@ export function reconstructionForViewport(
     projections.set(volume, new WeakSet([source]));
     cache.putVolumeSync(volumeId, volume);
     return volume;
-  }
-  // Rendering and hit testing may both ask on every pointer move.
-  let skipped = warned.get(viewport);
-  if (!skipped) {
-    skipped = new WeakSet();
-    warned.set(viewport, skipped);
-  }
-  if (!skipped.has(layer)) {
-    skipped.add(layer);
-    utilities.logger.toolsLog
-      .getLogger('labelmapReconstruction')
-      .warn(
-        'Cannot match every mask frame to the mounted reconstruction. Use the acquired images to view or edit this mask.'
-      );
   }
 }

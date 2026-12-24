@@ -59,14 +59,17 @@ into `addSegmentations` or `updateSegmentations`.
 ### Masks on images that are no regular volume
 
 A series with a missing slice, for example, keeps one mask image for each
-source image. Missing slices are never filled.
+source image. Missing slices are never filled. The same holds for a mask of some
+slices with others in between.
 
 - A stroke on an acquired image changes the mask image of that image.
 - In a pane that shows the reconstruction of the same series, a stroke
   changes the mask image drawn at that slice.
-- In any other reformatted pane the slice cannot be told, so the stroke is
-  refused before it writes anything. `CHANGE_REFUSED` gives the reason
-  `representation`. Edit the mask on its acquired images there.
+- In a pane of another series, it changes the mask image of the slice that lies
+  there.
+- Where the pane shows no mask image, as in a gap, on a slice without one or in a
+  plane across the images, the stroke is refused before it writes anything.
+  `CHANGE_REFUSED` gives the reason `representation`.
 - From your code, name the images: `grid: { imageIds }`. See
   [Edit voxels from your application](#edit-voxels-from-your-application).
 

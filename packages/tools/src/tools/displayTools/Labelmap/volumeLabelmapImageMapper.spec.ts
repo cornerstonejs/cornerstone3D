@@ -7,8 +7,9 @@ jest.mock('@cornerstonejs/core', () => ({
       PLANAR: 'planar',
     },
   },
-  utilities: { getViewportDimensionGroup: jest.fn() },
 }));
+
+jest.mock('./labelmapToCut', () => ({ getLabelmapToCut: jest.fn() }));
 
 jest.mock(
   '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport',
@@ -31,7 +32,6 @@ jest.mock(
   '../../../stateManagement/segmentation/helpers/labelmapSegmentationState',
   () => ({
     getLabelmap: jest.fn(),
-    getOrCreateLabelmapVolume: jest.fn(),
     getLabelmaps: jest.fn(),
     getLabelmapForImageId: jest.fn(),
     getLabelmapForVolumeId: jest.fn(),
@@ -63,9 +63,7 @@ const {
 } = jest.requireMock(
   '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport'
 );
-const { getViewportDimensionGroup } = jest.requireMock(
-  '@cornerstonejs/core'
-).utilities;
+const { getLabelmapToCut } = jest.requireMock('./labelmapToCut');
 const { getSegmentation } = jest.requireMock(
   '../../../stateManagement/segmentation/getSegmentation'
 );
@@ -77,7 +75,6 @@ const {
   getLabelmapForImageId,
   getLabelmapForVolumeId,
   getLabelmaps,
-  getOrCreateLabelmapVolume,
 } = jest.requireMock(
   '../../../stateManagement/segmentation/helpers/labelmapSegmentationState'
 );
@@ -213,11 +210,9 @@ describe('getVolumeLabelmapImageMapperRepresentationUIDs', () => {
   it('skips layers whose volume cannot be created', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
     getLabelmaps.mockReturnValue([{ labelmapId: 'a' }, { labelmapId: 'b' }]);
-    getOrCreateLabelmapVolume
+    getLabelmapToCut
       .mockReturnValueOnce(undefined)
-      .mockReturnValueOnce({
-        imageIds: ['v-0'],
-      });
+      .mockReturnValueOnce({ volume: { imageIds: ['v-0'] } });
 
     const uids = getVolumeLabelmapImageMapperRepresentationUIDs(
       makePlanarViewport() as never,
@@ -232,7 +227,7 @@ describe('getVolumeLabelmapImageMapperRepresentationUIDs', () => {
   it('names the layers of the labelmap, also for a plane beside its volume', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
     createPlanarSliceImageData.mockReturnValue(undefined);
 
     expect(
@@ -247,7 +242,7 @@ describe('getVolumeLabelmapImageMapperRepresentationUIDs', () => {
   it('names no layer before the viewport has a camera', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
     getSliceRenderingCamera.mockReturnValue(undefined);
 
     expect(
@@ -288,10 +283,10 @@ describe('addVolumeLabelmapImageMapperActors', () => {
       { labelmapId: 'b' },
       { labelmapId: 'c' },
     ]);
-    getOrCreateLabelmapVolume
+    getLabelmapToCut
       .mockReturnValueOnce(undefined)
-      .mockReturnValueOnce({ imageIds: ['v-0'] })
-      .mockReturnValueOnce({ imageIds: ['v-0'] });
+      .mockReturnValueOnce({ volume: { imageIds: ['v-0'] } })
+      .mockReturnValueOnce({ volume: { imageIds: ['v-0'] } });
     const [empty, cut] = [{}, {}];
     createPlanarSliceImageData
       .mockReturnValueOnce(undefined)
@@ -319,8 +314,10 @@ describe('addVolumeLabelmapImageMapperActors', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
     const viewport = makePlanarViewport();
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({
-      imageIds: ['v-0', 'v-1'],
+    getLabelmapToCut.mockReturnValue({
+      volume: {
+        imageIds: ['v-0', 'v-1'],
+      },
     });
     createPlanarSliceImageData.mockReturnValue({
       imageData: {},
@@ -354,7 +351,7 @@ describe('addVolumeLabelmapImageMapperActors', () => {
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
     const viewport = makePlanarViewport();
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
     createPlanarSliceImageData.mockReturnValue({
       imageData: {},
       sliceIndex: 0,
@@ -393,7 +390,7 @@ describe('addVolumeLabelmapImageMapperActors', () => {
       makeImageSliceEntry('pt'),
     ]) as never;
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
     createPlanarSliceImageData.mockReturnValue({
       imageData: sliceImageData,
       sliceIndex: 0,
@@ -428,8 +425,10 @@ describe('addVolumeLabelmapImageMapperActors', () => {
     const resampledImageData = {};
 
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({
-      imageIds: ['v-0', 'v-1'],
+    getLabelmapToCut.mockReturnValue({
+      volume: {
+        imageIds: ['v-0', 'v-1'],
+      },
     });
     createPlanarSliceImageData.mockReturnValue({
       imageData: resampledImageData,
@@ -455,8 +454,10 @@ describe('addVolumeLabelmapImageMapperActors', () => {
 
     viewport.getCurrentImageId = jest.fn(() => undefined);
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({
-      imageIds: ['v-0', 'v-1'],
+    getLabelmapToCut.mockReturnValue({
+      volume: {
+        imageIds: ['v-0', 'v-1'],
+      },
     });
     createPlanarSliceImageData.mockReturnValue({
       imageData: {},
@@ -479,7 +480,7 @@ describe('addVolumeLabelmapImageMapperActors', () => {
     const viewport = makePlanarViewport();
 
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
     getSliceRenderingCamera.mockReturnValue(undefined);
 
     await addVolumeLabelmapImageMapperActors({
@@ -502,7 +503,7 @@ describe('addVolumeLabelmapImageMapperActors', () => {
 
     viewport.getActors = jest.fn(() => [entry]) as never;
     getLabelmaps.mockReturnValue([{ labelmapId: 'layer-1' }]);
-    getOrCreateLabelmapVolume.mockReturnValue({ imageIds: ['v-0'] });
+    getLabelmapToCut.mockReturnValue({ volume: { imageIds: ['v-0'] } });
     createPlanarSliceImageData.mockReturnValue({
       imageData: {},
       sliceIndex: 0,
@@ -563,7 +564,7 @@ describe('updateVolumeLabelmapImageMapperActors', () => {
       { labelmapId: 'layer-a' },
       { labelmapId: 'without-actor' },
     ]);
-    getOrCreateLabelmapVolume.mockReturnValue(volume);
+    getLabelmapToCut.mockReturnValue({ volume });
     createPlanarSliceImageData.mockImplementation(() => ({
       imageData: {},
       sliceIndex: 0,
@@ -612,12 +613,14 @@ describe('updateVolumeLabelmapImageMapperActors', () => {
     update();
     expect(cuts()).toBe(2);
 
-    getViewportDimensionGroup.mockReturnValue(2);
+    getLabelmapToCut.mockReturnValue({ volume, dimensionGroupNumber: 2 });
     update();
     update();
     expect(cuts()).toBe(3);
 
-    getOrCreateLabelmapVolume.mockReturnValue({ ...volume, volumeId: 'next' });
+    getLabelmapToCut.mockReturnValue({
+      volume: { ...volume, volumeId: 'next' },
+    });
     update();
     update();
     expect(cuts()).toBe(4);
@@ -626,7 +629,6 @@ describe('updateVolumeLabelmapImageMapperActors', () => {
     update();
     update();
     expect(cuts()).toBe(5);
-    getViewportDimensionGroup.mockReset();
   });
 
   it('shows an empty cut beside the volume and stays mounted', () => {

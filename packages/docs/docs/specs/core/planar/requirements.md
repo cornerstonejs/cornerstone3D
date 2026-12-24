@@ -142,9 +142,10 @@ change a requirement.
 - **PLANAR-U-26** The mask of a segmentation shows over all images of the
   viewport, whichever came first. Each picture shows the mask of its own slice
   and time point, never of another one, also while the clinician scrolls. This
-  holds for a mask of some of the time points and for a series with missing
-  slices too. What is picked or painted is the mask that shows. In a slab, the
-  mask shows over the thickness of the slab.
+  holds for a mask of some of the slices or of the time points, and for a series
+  with missing slices too. What is picked or painted is the mask that shows, and
+  where none shows, nothing is changed. In a slab, the mask shows over the
+  thickness of the slab.
 - **PLANAR-U-27** A measurement stays on its place in the patient when the
   clinician zooms, pans, rotates or flips. It shows on the slices where it lies,
   the same for acquired images and for a reconstruction.

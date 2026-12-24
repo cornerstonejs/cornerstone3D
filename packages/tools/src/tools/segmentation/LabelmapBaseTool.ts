@@ -29,7 +29,10 @@ import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import {
+  indexInGrid,
+  resolveLabelmapGrid,
+} from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
 import { getIrregularLabelmapFrames } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { StrategyCallbacks } from '../../enums';
@@ -515,7 +518,11 @@ export default class LabelmapBaseTool extends BaseTool {
     const resolved = resolveLabelmapGrid(mask, layer, viewport);
     // As the brush does: this pane cannot establish the destination frame.
     if (!resolved) return rejectChange('representation', target, viewport);
-    const { imageData, voxelManager: pixels } = resolved;
+    const {
+      imageData,
+      voxelManager: pixels,
+      toShownSlice = (point: Types.Point3) => point,
+    } = resolved;
     const volume = {
       dimensions: imageData.getDimensions(),
       direction: imageData.getDirection(),
@@ -533,17 +540,13 @@ export default class LabelmapBaseTool extends BaseTool {
     const edits: EditMarks[] = [];
     const camera = getViewportICamera(viewport);
     for (const annotation of viewAnnotations) {
-      const { polyline } = annotation.data.contour;
+      const { polyline, holes } = annotation.data.contour;
       const viewPlaneNormal = asUnitNormal(
         annotation.metadata?.viewPlaneNormal ?? camera.viewPlaneNormal
       );
       const valueAt = (point: Types.Point3) => {
-        const ijk = imageData
-          .worldToIndex(point)
-          .map(Math.round) as Types.Point3;
-        if (ijk.some((v, axis) => v < 0 || v >= pixels.dimensions[axis]))
-          return 0;
-        return pixels.getAtIJKPoint(ijk) ?? 0;
+        const ijk = indexInGrid(resolved, point);
+        return (ijk && pixels.getAtIJKPoint(ijk)) ?? 0;
       };
       const start = valueAt(options?.strokeStartPoint ?? polyline[0]);
       const crosses = polyline.some((point) => valueAt(point) !== start);
@@ -558,8 +561,8 @@ export default class LabelmapBaseTool extends BaseTool {
       const marks = sparseMarks(size, (visit) => {
         for (const ijk of iterateContourFillVoxels({
           volume,
-          holes: annotation.data.contour.holes?.map((h) => h.polyline),
-          polyline,
+          holes: holes?.map((h) => h.polyline.map(toShownSlice)),
+          polyline: polyline.map(toShownSlice),
           viewPlaneNormal,
           imageData,
         }))

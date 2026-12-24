@@ -8,7 +8,10 @@ import { check } from '../../display/evaluation';
 import { rejectChange } from '../../stateManagement/records';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
-import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import {
+  indexInGrid,
+  resolveLabelmapGrid,
+} from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
 import {
   getLabelValueForSegment,
   resolveLabelmapForSegment,
@@ -54,16 +57,12 @@ class PaintFillTool extends BaseTool {
     const layer = resolveLabelmapForSegment(mask, segmentIndex);
     if (!layer) return rejectChange('noTarget', target, viewport);
     const grid = resolveLabelmapGrid(mask, layer, viewport);
-    if (!grid) return rejectChange('noTarget', target, viewport);
+    if (!grid) return rejectChange('representation', target, viewport);
     const { imageData, voxelManager: pixels, imageId, volume } = grid;
-    const seed = utilities.transformWorldToIndex(
-      imageData,
-      currentPoints.world
-    );
+    const seed = indexInGrid(grid, currentPoints.world);
+    if (!seed) return false;
     const [width, height, depth = 1] = pixels.dimensions;
     const size = [width, height, depth];
-    if (seed.some((value, axis) => value < 0 || value >= size[axis]))
-      return false;
 
     const { viewPlaneNormal } = getViewportICamera(viewport);
     const direction = imageData.getDirection();

@@ -28,8 +28,11 @@ import {
 
 import { getSVGStyleForSegment } from '../../utilities/segmentation/getSVGStyleForSegment';
 import IslandRemoval from '../../utilities/segmentation/islandRemoval';
-import { getOrCreateSegmentationVolume } from '../../utilities/segmentation';
 import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
+import { drawsFromVolume } from '../../internal/viewportDrawing';
+import { resolveLabelmapForSegment } from '../../stateManagement/segmentation/labelmapModel';
+import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { getShownLabelmap } from '../../stateManagement/segmentation/labelmapModel/shownLabelmap';
 import type { GrowCutOneClickOptions } from '../../utilities/segmentation/growCut/runOneClickGrowCut';
 import {
   holdSliceVolumes,
@@ -352,8 +355,11 @@ class GrowCutBaseTool extends BaseTool {
     const segmentIndex =
       segmentIndexController.getActiveSegmentIndex(segmentationId);
     if (!segmentIndex) return;
-    const volume = getOrCreateSegmentationVolume(segmentationId, segmentIndex);
-    if (volume) {
+    const layer = resolveLabelmapForSegment(active, segmentIndex);
+    const grid = resolveLabelmapGrid(active, layer, viewport);
+    // The pane shows no mask image here, so there is none to change.
+    if (!grid) return;
+    if (grid.volume) {
       const reference = getReferenceVolumeForSegmentation(segmentationId, {
         viewport,
         segmentIndex,
@@ -362,22 +368,20 @@ class GrowCutBaseTool extends BaseTool {
       return {
         segmentationId,
         segmentIndex,
-        labelmapVolumeId: volume.volumeId,
+        labelmapVolumeId: grid.volume.volumeId,
         referencedVolumeId: reference.volumeId,
       };
     }
 
-    // Keep the single-image path for stacks without reconstructable geometry.
+    // One image, for a mask without a volume. The seeds lie on the image on
+    // display, so the mask has to be the one of that image.
+    const { imageId } = grid;
     const referencedImageId = (
       viewport as PlanarViewport
     ).getCurrentImageId?.();
-    const imageId = getCurrentLabelmapImageIdForViewport(
-      viewport,
-      segmentationId
-    );
     if (
-      !referencedImageId ||
-      !imageId ||
+      drawsFromVolume(viewport) ||
+      getShownLabelmap(active, layer, viewport)?.source !== referencedImageId ||
       !cache.getImage(referencedImageId) ||
       !cache.getImage(imageId)
     )

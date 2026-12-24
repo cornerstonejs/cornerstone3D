@@ -40,9 +40,9 @@ test('state and rendering internals are private for require and dynamic import',
     '@cornerstonejs/core/internal/gridTransform',
     '@cornerstonejs/core/internal/sliceGrid',
     '@cornerstonejs/core/internal/volumeLoaderRegistry',
-    // The place of a pixel in the world, and the mask frame at a plane.
+    // The place of a pixel in the world, and the mask image at a plane.
     '@cornerstonejs/tools/utilities/getWorldGrid',
-    '@cornerstonejs/tools/tools/displayTools/Labelmap/labelmapFrameAtPlane',
+    '@cornerstonejs/tools/tools/displayTools/Labelmap/labelmapToCut',
     // Steps of loading and drawing an image, and of writing a report.
     '@cornerstonejs/core/utilities/applyModalityLUT',
     '@cornerstonejs/core/utilities/normalizeRGBAImageToRGB',

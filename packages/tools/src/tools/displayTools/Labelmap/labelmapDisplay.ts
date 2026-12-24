@@ -14,7 +14,6 @@ import { triggerSegmentationRender } from '../../../stateManagement/segmentation
 import { removeRetiredMaskVolumes } from '../../../stateManagement/segmentation/labelmapModel/maskImageLifetime';
 import onLabelmapSegmentationDataModified from '../../../eventListeners/segmentation/labelmap/onLabelmapSegmentationDataModified';
 import type { SegmentationDataModifiedEventType } from '../../../types/EventTypes';
-import { defaultSegmentationStateManager } from '../../../stateManagement/segmentation/SegmentationStateManager';
 import {
   removeLabelmapRepresentationFromViewport,
   resolveLabelmapRenderPlan,
@@ -143,11 +142,6 @@ function onLabelmapGenerated(
   viewports: Types.IViewport[],
   replaced: boolean
 ): void {
-  for (const viewport of viewports)
-    defaultSegmentationStateManager.updateLabelmapSegmentationImageReferences(
-      viewport,
-      segmentationId
-    );
   if (replaced) {
     // The actors are there already. Refresh them as after a brush stroke, but
     // tell no application of an edit.

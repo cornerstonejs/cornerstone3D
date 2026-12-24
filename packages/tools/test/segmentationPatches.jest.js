@@ -88,29 +88,6 @@ it('generates stable identities on insert, publishes once per mask and exposes n
   ]);
   expect(get('a').segments[3].segmentUID).toBe(segmentUID);
 });
-it('keeps the frame lookup on metadata changes and drops it on replacement', () => {
-  const invalidate = jest.spyOn(
-    masks.labelmapImageReferenceResolver,
-    'removeSegmentation'
-  );
-  try {
-    segmentation.updateSegmentations([change('a', { label: 'Kidney' })]);
-    segmentation.updateSegmentations([
-      change('a', { segments: { 1: { label: 'Cortex' } } }),
-    ]);
-    expect(invalidate).not.toHaveBeenCalled();
-    segmentation.updateSegmentations([
-      change('a', {
-        representationData: { Labelmap: { imageIds: ['replacement'] } },
-      }),
-    ]);
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(invalidate).toHaveBeenCalledWith('a');
-  } finally {
-    invalidate.mockRestore();
-  }
-});
-
 it('fills gaps around imported label bindings when adding rows in a batch', () => {
   const layer = get('a').representationData.Labelmap;
   const labelmapId = layer.primaryLabelmapId;

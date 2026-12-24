@@ -12,8 +12,8 @@ import { scopeContext } from '../src/display/scope';
 import { resolveLabelmapGrid } from '../src/stateManagement/segmentation/labelmapModel/labelmapGrid';
 import { getLabelmaps } from '../src/stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { StackLabelmapImageReferences } from '../src/stateManagement/segmentation/labelmapModel/stackLabelmapImageReferences';
-import { getUnevenFramesForViewport } from '../src/stateManagement/segmentation/labelmapModel/unevenLabelmapFrames';
-import { getLabelmapToCut } from '../src/tools/displayTools/Labelmap/labelmapFrameAtPlane';
+import { getShownLabelmap } from '../src/stateManagement/segmentation/labelmapModel/shownLabelmap';
+import { getLabelmapToCut } from '../src/tools/displayTools/Labelmap/labelmapToCut';
 import { createPlanarSliceImageData } from '../src/tools/displayTools/Labelmap/volumeLabelmapResampledSliceData';
 import { getSliceRenderingCamera } from '../src/tools/displayTools/Labelmap/volumeLabelmapSliceData';
 
@@ -117,11 +117,14 @@ async function goTo(time, place) {
 /** The label that the pane cuts of the mask at the middle of its picture. */
 function label() {
   const camera = getSliceRenderingCamera(viewport);
-  const cut = getLabelmapToCut(layerOf(), viewport, camera);
-  const slice =
-    cut &&
-    !cut.isBeside &&
-    createPlanarSliceImageData(cut.volume, viewport, camera);
+  const { volume } =
+    getLabelmapToCut(
+      segmentation.state.getSegmentation('mask'),
+      layerOf(),
+      viewport,
+      camera
+    ) ?? {};
+  const slice = volume && createPlanarSliceImageData(volume, viewport, camera);
 
   return slice
     ? slice.imageData.getPointData().getScalars().getData()[
@@ -362,11 +365,16 @@ describe('The mask of a series with missing slices in a pane of its reconstructi
         },
       }),
     });
-    expect(getUnevenFramesForViewport(layerOf(), viewport)).toBeUndefined();
-    // It reads each image once, and not the whole list for each image.
-    expect(reads).toBeLessThan(3 * slices);
+    const mask = segmentation.state.getSegmentation('mask');
+    const shown = getShownLabelmap(mask, layerOf(), viewport);
+
+    expect(shown.volume.imageIds).toHaveLength(slices);
+    // It reads the list a few times, and not once for each image.
+    expect(reads).toBeLessThan(10 * slices);
     reads = 0;
-    expect(getUnevenFramesForViewport(layerOf(), viewport)).toBeUndefined();
+    expect(getShownLabelmap(mask, layerOf(), viewport).volume).toBe(
+      shown.volume
+    );
     expect(reads).toBeLessThan(10);
   });
 });

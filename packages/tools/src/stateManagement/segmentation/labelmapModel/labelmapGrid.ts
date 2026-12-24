@@ -6,32 +6,29 @@ import {
   type PlanarViewport,
   type Types,
 } from '@cornerstonejs/core';
+import type { ViewedPlane } from '@cornerstonejs/core/utilities/imagesByPlace';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { mat4, vec3 } from 'gl-matrix';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { drawsFromVolume } from '../../../internal/viewportDrawing';
-import { cutsLabelmapOfOtherImages } from '../helpers/labelmapImageMapperSupport';
-import { getCurrentLabelmapImageIdsForViewport } from '../getCurrentLabelmapImageIdForViewport';
-import {
-  getOrCreateDynamicLabelmapVolume,
-  getOrCreateLabelmapVolume,
-} from './labelmapLayerStore';
 import {
   forEachLabelmapImageReference,
   getIrregularLabelmapFrames,
   getReferencedImageIdForImageIndex,
-  getLabelmapImageIdsForReferencedImageId,
   hasMultipleLabelmapImagesPerReferencedImageId,
 } from './labelmapImageIdMapping';
 import { labelmapFrameGroup } from './labelmapFrames';
 import { getLabelmapPixels } from './dynamicLabelmapVolume';
-import { drawsSameGrid, samePlane } from './labelmapReconstruction';
+import { layFrame } from './laidFrame';
+import { sourceSlabThickness } from '../helpers/sourceSlabThickness';
+import { getSliceAlongPlane } from './seriesGrid';
+import { drawsItsImages } from './mergedLabelmap';
 import {
-  getFrameIndexAtPlane,
-  getUnevenFramesForViewport,
-  layFrameOnPlane,
-} from './unevenLabelmapFrames';
+  getPlaneOfPane,
+  getShownLabelmap,
+  type ShownLabelmap,
+} from './shownLabelmap';
 
 /** A grid owns its geometry and its pixels. No actor is needed to read or edit it. */
 export type LabelmapGrid = {
@@ -39,11 +36,13 @@ export type LabelmapGrid = {
   voxelManager: Types.IVoxelManager<number>;
   volume?: Types.IImageVolume;
   imageId?: string;
+  /** Moves a point of the pane onto the slice of voxels that the pane shows
+   * (`getSliceAlongPlane`). Leaves a point off the plane where it is. */
+  toShownSlice?: (point: Types.Point3) => Types.Point3;
 };
 
 const frames = new WeakMap<Types.IImage, vtkImageData>();
 const videoFrames = new WeakMap<Types.IImage, vtkImageData>();
-const spatialLayers = new WeakMap<LabelmapLayer, string[]>();
 
 /** Build just the coordinate transform. Never decode RLE or copy the pixels.
  * The world is that of the viewport: a world point of a video is its pixel,
@@ -152,125 +151,125 @@ export function intersectedFrames(
 }
 
 /**
- * Use the mask's whole grid whenever it has one. Resolving a single referenced
- * frame first would discard the slice spacing and the adjacent voxels, even
- * when the cursor is between slice centers. Video and independent 2D images
- * can still be edited one frame at a time on the referenced plane. The grid
- * of a volume over images that are not one regular grid is a reconstruction,
- * so it stands for the frames only in a pane of that reconstruction.
+ * The voxels that a pane shows of a layer of a mask (`getShownLabelmap`), to read
+ * them. It is the whole grid of the mask when it has one, because resolving a
+ * single frame would discard the slices beside it, also when the cursor is
+ * between slice centers. Else it is the mask image on the plane, where the pane
+ * draws it. Undefined where the pane shows none.
  */
-export function resolveLabelmapGrid(
+export function shownLabelmapGrid(
   segmentation: Segmentation,
-  layer: LabelmapLayer,
-  viewport?: Types.IViewport,
-  needsVolume = false
+  layer: LabelmapLayer | undefined,
+  viewport?: Types.IViewport
 ): LabelmapGrid | undefined {
-  if (!layer) return;
-  const frame = viewport?.getFrameOfReferenceUID?.();
-  const source = segmentation.source?.FrameOfReferenceUID;
-  if (frame && source && source !== frame) return;
+  const plane = viewport && getPlaneOfPane(viewport);
+  const shown = getShownLabelmap(segmentation, layer, viewport, plane);
 
-  const volume = layer.volumeId
-    ? getOrCreateLabelmapVolume(layer)
-    : getOrCreateDynamicLabelmapVolume(segmentation, layer);
-  if (volume) {
-    const uid = volume.metadata?.FrameOfReferenceUID;
-    if (frame && uid && frame !== uid) return;
-    const frames = layer.volumeId && getIrregularLabelmapFrames(layer);
-    // Slice k of a pane on the same reconstruction draws the image of frame k.
-    if (!frames || drawsSameGrid(volume, frames.referencedImageIds, viewport))
-      return volumeGrid(volume, viewport);
-    // Elsewhere the grid puts a frame off the plane of its image. Only the
-    // frame of the image on display has a known place, and a current image
-    // of another volume is only a nearest reference. Ask how the pane draws:
-    // `getVolumeId()` also names the volume of images drawn as they are.
-    if (needsVolume || drawsFromVolume(viewport)) return;
-    const imageId = (viewport as PlanarViewport)?.getCurrentImageId?.();
-    const matches = imageId
-      ? getLabelmapImageIdsForReferencedImageId(frames, imageId)
-      : [];
-    if (matches.length === 1 && samePlane(matches[0], imageId))
-      return alignedFrameGrid(matches[0], viewport);
-    return;
-  }
-  if (!layer.imageIds?.length) return;
-  const imageId = (viewport as PlanarViewport)?.getCurrentImageId?.();
-  const video = viewport?.type === Enums.ViewportType.VIDEO;
-  if (
-    !video &&
-    layer.imageIds.length > 1 &&
-    (spatialLayers.get(layer) === layer.imageIds ||
-      !hasMultipleLabelmapImagesPerReferencedImageId(layer))
-  ) {
-    const spatial = getOrCreateLabelmapVolume(layer, viewport);
-    if (spatial) {
-      spatialLayers.set(layer, layer.imageIds);
-      return volumeGrid(spatial, viewport);
-    }
-    // A current image ID on a reconstruction is only a nearest reference.
-    // Without a matching grid a frame edit could be written invisibly.
-    if (drawsFromVolume(viewport))
-      return needsVolume ? undefined : shownFrameGrid(layer, viewport);
-  }
-  if (!needsVolume && (imageId || video)) {
-    const matches = video
-      ? (getCurrentLabelmapImageIdsForViewport(
-          viewport,
-          segmentation.segmentationId
-        )?.filter((id) => layer.imageIds.includes(id)) ?? [])
-      : getLabelmapImageIdsForReferencedImageId(layer, imageId);
-    if (matches.length === 1) return alignedFrameGrid(matches[0], viewport);
-    // On the images that a mask is made on, an image without one has nothing to
-    // edit: the pane pairs them, and shows no other mask image there.
-    if (!matches.length && cutsLabelmapOfOtherImages(viewport, segmentation))
-      return shownFrameGrid(layer, viewport);
-  }
+  return shown && gridOf(segmentation, shown, viewport, plane);
 }
 
 /**
- * The frame of a mask of a series with missing or uneven slices that a pane of
- * another series draws, on the plane where it draws it.
+ * The same voxels, for an edit. Several mask images of one source image cannot
+ * say which of them an edit is about (`prepareTarget`).
  */
-function shownFrameGrid(
-  layer: LabelmapLayer,
-  viewport: Types.IViewport
+export function resolveLabelmapGrid(
+  segmentation: Segmentation,
+  layer: LabelmapLayer | undefined,
+  viewport?: Types.IViewport
 ): LabelmapGrid | undefined {
-  const camera = (viewport as Partial<PlanarViewport> | undefined)
-    ?.getResolvedView?.()
-    ?.toICamera?.();
-  const shown =
-    camera?.focalPoint &&
-    camera.viewPlaneNormal &&
-    getUnevenFramesForViewport(layer, viewport);
-  const index = shown && getFrameIndexAtPlane(layer, shown, viewport, camera);
-  const imageId = shown?.imageIds[index];
-  const image = imageId && cache.getImage(imageId);
-  // A merged image shows several mask images, and cannot say which one to edit.
-  if (!image?.voxelManager || !layer.imageIds.includes(imageId)) return;
-  const { origin, direction, spacing } = layFrameOnPlane(
-    shown.sources[index],
-    camera
-  );
-  const imageData = vtkImageData.newInstance();
-  imageData.setDimensions([image.columns, image.rows, 1]);
-  imageData.setOrigin(origin);
-  imageData.setDirection(direction);
-  imageData.setSpacing([spacing[0], spacing[1], 1]);
-  return {
-    imageId,
-    imageData,
-    voxelManager: image.voxelManager as Types.IVoxelManager<number>,
+  const plane = viewport && getPlaneOfPane(viewport);
+  const shown = getShownLabelmap(segmentation, layer, viewport, plane);
+  const { volume, imageIds } = shown ?? {};
+
+  if (!volume || !drawsItsImages(volume)) {
+    return imageIds?.length > 1 && !volume
+      ? undefined
+      : shown && gridOf(segmentation, shown, viewport, plane);
+  }
+
+  return imageIds?.length === 1
+    ? gridOf(segmentation, { ...shown, volume: undefined }, viewport, plane)
+    : undefined;
+}
+
+function gridOf(
+  segmentation: Segmentation,
+  shown: ShownLabelmap,
+  viewport: Types.IViewport | undefined,
+  plane: ViewedPlane | undefined
+): LabelmapGrid | undefined {
+  const { volume, drawnImageId, source } = shown;
+  if (volume) {
+    const grid = volumeGrid(volume, viewport);
+    return (
+      grid && {
+        ...grid,
+        toShownSlice: moverToShownSlice(segmentation, volume, viewport, plane),
+      }
+    );
+  }
+  // On the image itself, the mask image lies where it is.
+  if (
+    !drawsFromVolume(viewport) &&
+    (viewport as PlanarViewport).getCurrentImageId?.() === source
+  )
+    return alignedFrameGrid(drawnImageId, viewport);
+
+  const laid = plane && layFrame(shown, plane);
+  const voxelManager = cache.getImage(drawnImageId)
+    ?.voxelManager as Types.IVoxelManager<number>;
+
+  return laid && voxelManager
+    ? { imageId: drawnImageId, imageData: laid.imageData, voxelManager }
+    : undefined;
+}
+
+/** How far a point may lie off the plane of a pane to be a point of it, as a part
+ * of the distance between two slices. */
+const ON_PLANE = 0.01;
+
+function moverToShownSlice(
+  segmentation: Segmentation,
+  volume: Types.IImageVolume,
+  viewport: Types.IViewport | undefined,
+  plane: ViewedPlane | undefined
+): LabelmapGrid['toShownSlice'] {
+  const shown = plane && getSliceAlongPlane(volume, plane);
+
+  // A slab shows many slices.
+  if (!shown || sourceSlabThickness(viewport, segmentation) > 0) return;
+
+  const { axis, slice } = shown;
+  const { focalPoint, viewPlaneNormal } = plane;
+
+  return (point) => {
+    const offset = vec3.sub([0, 0, 0], point, focalPoint);
+
+    if (
+      Math.abs(vec3.dot(offset, viewPlaneNormal)) >
+      ON_PLANE * volume.spacing[axis]
+    )
+      return point;
+
+    const index = utilities.transformWorldToIndexContinuous(
+      volume.imageData,
+      point
+    ) as Types.Point3;
+
+    index[axis] = slice;
+
+    return utilities.transformIndexToWorld(volume.imageData, index);
   };
 }
 
 /** A frame grid, when the pane looks at that frame along its normal. */
 function alignedFrameGrid(
   imageId: string,
-  viewport?: Types.IViewport
+  viewport: Types.IViewport
 ): LabelmapGrid | undefined {
   const grid = frameGrid(imageId, viewport);
   if (!grid) return;
-  const normal = viewport?.getViewReference?.()?.viewPlaneNormal;
+  const normal = viewport.getViewReference?.()?.viewPlaneNormal;
   const direction = grid.imageData.getDirection();
   if (
     !normal ||
@@ -293,9 +292,13 @@ export function indexInGrid(
   grid: LabelmapGrid,
   world: Types.Point3
 ): Types.Point3 | undefined {
-  // At an exact midpoint, pick the higher mask index regardless of view direction.
-  // 3D Slicer's picker does the same on zero-based grids (k = 0.5 picks slice 1).
-  const index = utilities.transformWorldToIndex(grid.imageData, world);
+  // At an exact midpoint, pick the higher mask index regardless of view direction,
+  // as the drawing does. 3D Slicer's picker does the same on zero-based grids
+  // (k = 0.5 picks slice 1).
+  const index = utilities.transformWorldToIndex(
+    grid.imageData,
+    grid.toShownSlice?.(world) ?? world
+  );
   const size = grid.imageData.getDimensions();
   if (index.every((v, i) => v >= 0 && v < size[i])) return index;
 }

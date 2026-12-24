@@ -73,7 +73,7 @@
       "import": "./dist/esm/tools/*.js",
       "default": "./dist/esm/tools/*.js"
     },
-    "./tools/displayTools/Labelmap/labelmapFrameAtPlane": null,
+    "./tools/displayTools/Labelmap/labelmapToCut": null,
     "./segmentation": {
       "types": "./dist/esm/stateManagement/segmentation/index.d.ts",
       "import": "./dist/esm/stateManagement/segmentation/index.js",

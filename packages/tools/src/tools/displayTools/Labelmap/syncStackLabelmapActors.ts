@@ -74,9 +74,8 @@ export function getCurrentStackLabelmapImages(
  * replaces the image and fires no `DISPLAY_SETS_CHANGED`.
  * The labelmap images of the image come from the map of the images of the
  * stack to their labelmap images, which is made once for the image ids of the
- * stack and of the labelmap, so a scroll looks its image up; it runs no scan
- * of the labelmap images (`updateLabelmapSegmentationImageReferences`), whose
- * answer nothing here reads. A labelmap of other images on a viewport that
+ * stack and of the labelmap, so a scroll looks its image up and scans no
+ * labelmap images. A labelmap of other images on a viewport that
  * draws its source from its images is cut at the plane of the image on
  * display (`cutsLabelmapOfOtherImages`), not paired, so it has nothing here.
  */

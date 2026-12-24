@@ -8,7 +8,7 @@ import {
 } from '../../stateManagement/segmentation/labelmapModel';
 import {
   labelAt,
-  resolveLabelmapGrid,
+  shownLabelmapGrid,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
 import type { Segmentation } from '../../types';
 
@@ -21,7 +21,7 @@ export function* labelmapHits(
 ) {
   let context: ReturnType<typeof scopeContext>;
   for (const layer of getLabelmaps(mask)) {
-    const grid = resolveLabelmapGrid(mask, layer, viewport);
+    const grid = shownLabelmapGrid(mask, layer, viewport);
     const value = grid && labelAt(grid, point);
     if (!value) continue;
     const segmentIndex = getSegmentIndexForLabelValue(
