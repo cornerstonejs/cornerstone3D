@@ -15,13 +15,14 @@ import {
   createVolumeViewport3D,
 } from './utils/volumeViewport3DOnStandInEngine';
 
-const { cache, displaySetRegistry, Enums } = cornerstone3D;
+const { cache, displaySetRegistry, Enums, eventTarget, triggerEvent } =
+  cornerstone3D;
 const { Events } = Enums;
 
 /**
  * What a 3D viewport shows after its display sets are mounted, replaced and
  * removed, also when two calls race, and the events of it, with the real render
- * paths, volumes and surfaces. The requirements are VOL3D-U-1, 4, 14, 17 and 18
+ * paths, volumes and surfaces. The requirements are VOL3D-U-1, 3, 4, 14, 17 and 18
  * of the 3D viewport requirements.
  */
 
@@ -234,6 +235,21 @@ describe('The mount of a 3D viewport', () => {
     expect(copy.viewport.getDisplaySets()).toEqual(displaySets);
     expect(copy.viewport.getVolumeIds()).toEqual(['ct', 'mr']);
     copy.destroy();
+  });
+
+  it('draws again when images of its volume arrive, and not for another volume or once the volume is gone', async () => {
+    const arrive = (volumeId) => {
+      made.renderingEngine.renders = 0;
+      triggerEvent(eventTarget, Events.IMAGE_VOLUME_MODIFIED, { volumeId });
+
+      return made.renderingEngine.renders;
+    };
+
+    await viewport.setDisplaySets({ displaySetId: 'ct' });
+    expect(arrive('ct')).toBeGreaterThan(0);
+    expect(arrive('mr')).toBe(0);
+    viewport.removeDisplaySet('ct');
+    expect(arrive('ct')).toBe(0);
   });
 
   it('refuses a segmentation in place of the source, and keeps the source', async () => {
