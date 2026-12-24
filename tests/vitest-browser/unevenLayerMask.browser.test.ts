@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
   Enums as Core,
   imageLoader,
@@ -205,3 +205,165 @@ for (const renderBackend of ['cpu', 'gpu'] as const) {
     });
   }
 }
+
+/**
+ * A PET with three time points. An image and its mask have as many bars as their
+ * time point and slice say, the image in the upper half of the pane and the mask
+ * in the lower half, so the two halves of a pane have to say the same.
+ */
+const TIME_POINTS = [1, 2, 3];
+const PER_TIME_POINT = 5;
+const barsOf = (time: number, slice: number) =>
+  (time - 1) * PER_TIME_POINT + slice + 1;
+
+async function openTimePoints(
+  slices: readonly number[],
+  masked: readonly number[],
+  {
+    over,
+    ...options
+  }: {
+    over: boolean;
+    renderBackend: 'cpu' | 'gpu';
+    orientation: Core.OrientationAxis;
+  }
+) {
+  const opened = await setupTools({
+    viewport: {
+      skipDisplaySets: true,
+      width: PANE,
+      height: PANE,
+      orientation: options.orientation,
+    },
+  });
+  const { viewport, element } = opened;
+  const images = TIME_POINTS.flatMap((time) =>
+    slices.map((slice) => ({ time, slice, bars: barsOf(time, slice) }))
+  );
+
+  registerPlacedSeries('ct', {
+    ...FIELD,
+    places: Array.from({ length: PER_TIME_POINT }, (_, slice) => slice * SLICE),
+    value: () => 0,
+  });
+
+  const { imageIds } = registerPlacedSeries('pt', {
+    ...FIELD,
+    places: images.map(({ slice }) => slice * SLICE),
+    phases: images.map(({ time }) => time),
+    volumeId: 'cornerstoneStreamingDynamicImageVolume:pt',
+    modality: 'PT',
+    value: (index, column, row) =>
+      row < FIELD.size / 2 && column < 2 * images[index].bars ? 255 : 0,
+  });
+
+  await viewport.setDisplaySets(
+    ...[...(over ? ['ct'] : []), 'pt'].map((displaySetId) => ({
+      displaySetId,
+      options,
+    }))
+  );
+  await Promise.all(imageIds.map((id) => imageLoader.loadAndCacheImage(id)));
+
+  const sources = imageIds.filter((_, k) => masked.includes(images[k].time));
+  const frames = imageLoader.createAndCacheDerivedLabelmapImages(sources);
+
+  frames.forEach((frame, k) => {
+    const { bars } = images[imageIds.indexOf(sources[k])];
+
+    for (let y = FIELD.size / 2; y < FIELD.size; y++) {
+      for (let x = 0; x < 2 * bars; x++) {
+        frame.voxelManager.setAtIJK(x, y, 0, 1);
+      }
+    }
+  });
+  context.forViewport(viewport).setDefaultStyle('Labelmap', {
+    renderOutline: false,
+    renderFill: true,
+    fillAlpha: 1,
+    renderOutlineInactive: false,
+    renderFillInactive: true,
+    fillAlphaInactive: 1,
+  });
+  segmentation.addSegmentations([
+    {
+      segmentationId: 'mask',
+      segments: { 1: { color: [0, 255, 0] as Types.RGB } },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: frames.map((frame) => frame.imageId),
+          referencedImageIds: sources,
+        },
+      },
+    },
+  ]);
+  segmentation
+    .get('mask')
+    ?.display.forViewport(viewport)
+    .setRepresentation('Labelmap');
+
+  return {
+    async show(time: number, slice: number) {
+      viewport.setViewState({ dimensionGroupNumber: time });
+      await goTo(viewport, slice);
+    },
+    /** The bars of the image and of its mask. */
+    async bars() {
+      await renderAndWait(element, viewport);
+
+      const pixel = await readScreen(element);
+      const count = (y: number, channel: number) =>
+        Array.from({ length: PANE / 16 }, (_, bar) =>
+          pixel(8 + 16 * bar, y)[channel] > 120 ? 1 : 0
+        ).reduce((sum: number, bar) => sum + bar, 0);
+
+      return [count(PANE / 4, 0), count((3 * PANE) / 4, 1)];
+    },
+    close() {
+      opened.cleanup();
+      removePlacedSeries();
+    },
+  };
+}
+
+describe.each([
+  ['alone', false, ACQUISITION],
+  ['alone, as a reconstruction', false, AXIAL],
+  ['over acquired images', true, ACQUISITION],
+  ['over a reconstruction', true, AXIAL],
+] as const)('A 4D PET %s', (_pane, over, orientation) => {
+  describe.each([
+    ['each slice', [0, 1, 2, 3, 4]],
+    ['a gap', [0, 1, 3, 4]],
+  ])('with %s', (_name, slices) => {
+    test.each([
+      ['cpu', 'all time points', TIME_POINTS],
+      ['gpu', 'all time points', TIME_POINTS],
+      ['cpu', 'time points 2 and 3', [2, 3]],
+      ['gpu', 'time points 2 and 3', [2, 3]],
+    ] as const)(
+      'shows on the %s, of a mask of %s, the one of the image on display',
+      async (renderBackend, _masked, masked) => {
+        const { show, bars, close } = await openTimePoints(slices, masked, {
+          renderBackend,
+          orientation,
+          over,
+        });
+
+        try {
+          for (const time of [2, 3, 1]) {
+            const image = barsOf(time, 3);
+
+            await show(time, 3);
+            await expect
+              .poll(bars)
+              .toEqual([image, masked.includes(time) ? image : 0]);
+          }
+        } finally {
+          close();
+        }
+      }
+    );
+  });
+});

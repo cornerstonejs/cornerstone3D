@@ -24,11 +24,15 @@ export type PlacedSeriesOptions = {
   spacing?: number;
   thickness?: number;
   modality?: string;
+  /** The time point of each image of a 4D series, from 1. */
+  phases?: readonly number[];
+  /** The volume that the display set names. */
+  volumeId?: string;
   /** The value of a pixel of an image, by the index of the image. */
   value: (index: number, column: number, row: number) => number;
 };
 
-type PlacedSeries = Required<PlacedSeriesOptions> & {
+type PlacedSeries = Required<Omit<PlacedSeriesOptions, 'volumeId'>> & {
   name: string;
   imageIds: string[];
   positions: Types.Point3[];
@@ -120,6 +124,7 @@ function provider(type: string, imageId: unknown) {
       modality: series.modality,
       seriesInstanceUID: series.name,
     },
+    TemporalPositionIdentifier: series.phases[index],
   }[type];
 }
 
@@ -149,6 +154,8 @@ export function registerPlacedSeries(
     spacing = 8,
     thickness = 1,
     modality = 'CT',
+    phases = [],
+    volumeId,
     value,
   }: PlacedSeriesOptions
 ): PlacedSeries {
@@ -164,6 +171,7 @@ export function registerPlacedSeries(
     spacing,
     thickness,
     modality,
+    phases,
     value,
     imageIds: places.map((_, index) => `${SCHEME}:${name}:${index}`),
     positions: places.map(
@@ -179,7 +187,10 @@ export function registerPlacedSeries(
   imageLoader.registerImageLoader(SCHEME, loadImage as never);
   metaData.removeProvider(provider);
   metaData.addProvider(provider, 20000);
-  displaySetRegistry.add(name, { imageIds: series.imageIds });
+  displaySetRegistry.add(name, {
+    imageIds: series.imageIds,
+    ...(volumeId && { volumeId }),
+  });
 
   return series;
 }

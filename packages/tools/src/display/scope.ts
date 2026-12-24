@@ -82,6 +82,24 @@ function sourceIds(place: ScopePlace) {
   return ids;
 }
 
+/**
+ * The phase of a 4D layer that is drawn from its images: the one that the view
+ * state names, else the first one, as core draws it.
+ */
+function phaseOfImageLayer(
+  viewport: Viewport,
+  imageIds: string[] | undefined
+): number | undefined {
+  const phaseOf = (id: string) =>
+    utilities.getImageDimensionGroup(imageIds, id);
+  const named = (
+    viewport.getViewState?.() as { dimensionGroupNumber?: number } | undefined
+  )?.dimensionGroupNumber;
+
+  if (!phaseOf(imageIds?.[0])) return;
+  return named && imageIds.some((id) => phaseOf(id) === named) ? named : 1;
+}
+
 /** Compute pane facts once per list or render pass, never once per contour. */
 export function scopeContext(viewport: Viewport): ScopeContext {
   const reference =
@@ -118,8 +136,13 @@ export function scopeContext(viewport: Viewport): ScopeContext {
         : ((volume?.isDynamicVolume?.()
             ? utilities.getViewportDimensionGroup(viewport, volume)
             : undefined) ??
-          (primary ? reference.dimensionGroupNumber : undefined) ??
-          utilities.getImageDimensionGroup(set?.imageIds, referencedImageId));
+          (primary
+            ? (reference.dimensionGroupNumber ??
+              utilities.getImageDimensionGroup(
+                set?.imageIds,
+                referencedImageId
+              ))
+            : phaseOfImageLayer(viewport, set?.imageIds)));
     sources.push({
       displaySetId,
       descriptor: set,

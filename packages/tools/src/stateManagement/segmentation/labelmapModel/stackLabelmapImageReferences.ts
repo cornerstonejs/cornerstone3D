@@ -6,6 +6,7 @@ import {
   getReferencedImageIdForImageIndex,
   sameList,
 } from './labelmapImageIdMapping';
+import { positionOf } from './labelmapFrames';
 import OverlayImageCandidates from './overlayImageCandidates';
 
 type ImageIdSource = {
@@ -148,7 +149,9 @@ function hasPlane(imageId: string): boolean {
  * image on display. For each layer:
  * - the images that reference the image (`getLabelmapImageReference`);
  * - else the first image of the layer with a plane that the viewport takes as
- *   an overlay of it: the labelmap image that lies on the image on display;
+ *   an overlay of it: the labelmap image that lies on the image on display. A
+ *   layer that is made on several images of one place, as of the time points of
+ *   a 4D series, has none there: they are of other time points;
  * - else the image at the index of the image in the stack, only when that
  *   labelmap image has neither a reference nor a plane.
  * So a labelmap of part of the stack shows nothing on the other images, and
@@ -165,6 +168,7 @@ export class StackLabelmapImageReferences {
   private imageIndexByImageId?: Map<string, number>;
   private readonly referencesByLayer: Array<Map<string, string[]>> = [];
   private readonly candidatesByLayer: OverlayImageCandidates[] = [];
+  private readonly severalScansByLayer: boolean[] = [];
   private madeOnStack?: boolean;
 
   constructor(stackImageIds: string[], layers: LabelmapLayer[]) {
@@ -223,7 +227,9 @@ export class StackLabelmapImageReferences {
         );
 
       if (viewableImageId) {
-        labelmapImageIds.push(viewableImageId);
+        if (!this.isOfSeveralScans(layerIndex)) {
+          labelmapImageIds.push(viewableImageId);
+        }
         return;
       }
 
@@ -338,6 +344,25 @@ export class StackLabelmapImageReferences {
     }
 
     return references;
+  }
+
+  /** Whether a layer is made on several images of one place, as those of the time
+   * points of a 4D series or of repeated scans. */
+  private isOfSeveralScans(layerIndex: number): boolean {
+    let answer = this.severalScansByLayer[layerIndex];
+
+    if (answer === undefined) {
+      const positions = [...this.getReferences(layerIndex).keys()]
+        .filter((id) => this.getImageIndex(id) !== -1)
+        .map(positionOf)
+        .filter(Boolean)
+        .map(String);
+
+      answer = new Set(positions).size < positions.length;
+      this.severalScansByLayer[layerIndex] = answer;
+    }
+
+    return answer;
   }
 
   private getCandidates(layerIndex: number): OverlayImageCandidates {

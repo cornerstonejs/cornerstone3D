@@ -1,13 +1,9 @@
-import {
-  ImageVolume,
-  metaData,
-  utilities,
-  type Types,
-} from '@cornerstonejs/core';
-import { layIntoPlane } from '@cornerstonejs/core/utilities/layIntoPlane';
+import { ImageVolume, utilities, type Types } from '@cornerstonejs/core';
 import { getOrCreateLabelmapVolume } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import {
+  getFrameIndexAtPlane,
   getUnevenFramesForViewport,
+  layFrameOnPlane,
   type UnevenLabelmapFrames,
 } from '../../../stateManagement/segmentation/labelmapModel/unevenLabelmapFrames';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
@@ -31,9 +27,8 @@ const lastFrameVolumes = new WeakMap<
  *
  * The frames of a series with missing or uneven slices make no evenly spaced
  * volume (`getUnevenFramesForViewport`). The labelmap then gives the frame of
- * the image that lies on the plane as a volume of one slice, by the rule by
- * which core draws such a series as a layer (`ImagesByPlace`), so the mask
- * shows on the images that it was made on.
+ * the image that lies on the plane as a volume of one slice
+ * (`getFrameIndexAtPlane`), so the mask shows on the images that it was made on.
  */
 export function getLabelmapToCut(
   layer: LabelmapLayer,
@@ -41,7 +36,7 @@ export function getLabelmapToCut(
   camera: SliceRenderingCamera
 ): LabelmapToCut | undefined {
   const frames = getUnevenFramesForViewport(layer, viewport);
-  const index = frames?.places.getImageIdIndex(camera, undefined, -1);
+  const index = frames && getFrameIndexAtPlane(layer, frames, viewport, camera);
 
   if (!frames || index === -1) {
     const volume = getOrCreateLabelmapVolume(layer, viewport);
@@ -55,35 +50,21 @@ export function getLabelmapToCut(
     : { volume: getFrameVolume(frames, index, camera) };
 }
 
-/**
- * One frame as a volume of one slice on the plane of the view. The frame may
- * be turned a little against it, and lies up to half a slice beside it.
- */
+/** One frame as a volume of one slice on the plane of the view. */
 function getFrameVolume(
   frames: UnevenLabelmapFrames,
   index: number,
-  { focalPoint, viewPlaneNormal }: SliceRenderingCamera
+  camera: SliceRenderingCamera
 ): Types.IImageVolume {
   const imageId = frames.imageIds[index];
   const source = frames.sources[index];
   const volumeId = `labelmapFrame:${imageId}`;
-  const position: Types.Point3 = metaData.get(
-    'imagePlaneModule',
-    source
-  ).imagePositionPatient;
-  const depth = [0, 1, 2].reduce(
-    (sum, axis) =>
-      sum + (focalPoint[axis] - position[axis]) * viewPlaneNormal[axis],
-    0
-  );
-  const onPlane = position.map(
-    (value, axis) => value + depth * viewPlaneNormal[axis]
-  ) as Types.Point3;
+  const { origin, direction, spacing } = layFrameOnPlane(source, camera);
   // A pan moves the focal point in the plane, which rounds the depth.
   const key = [
     volumeId,
-    ...viewPlaneNormal,
-    ...onPlane.map((v) => v.toFixed(6)),
+    ...camera.viewPlaneNormal,
+    ...origin.map((v) => v.toFixed(6)),
   ].join('|');
   const last = lastFrameVolumes.get(frames);
 
@@ -91,15 +72,9 @@ function getFrameVolume(
     return last.volume;
   }
 
-  const { dimensions, direction, metadata, spacing } =
-    utilities.generateVolumePropsFromImageIds([source], volumeId);
-  const laid = layIntoPlane(
-    {
-      xDirection: [direction[0], direction[1], direction[2]],
-      yDirection: [direction[3], direction[4], direction[5]],
-      spacing: [spacing[0], spacing[1]],
-    },
-    viewPlaneNormal
+  const { dimensions, metadata } = utilities.generateVolumePropsFromImageIds(
+    [source],
+    volumeId
   );
   const { dataType } = utilities.generateVolumePropsFromImageIds(
     [imageId],
@@ -110,13 +85,9 @@ function getFrameVolume(
     dataType,
     metadata,
     dimensions,
-    direction: [
-      ...laid.xDirection,
-      ...laid.yDirection,
-      ...laid.zDirection,
-    ] as unknown as Types.Mat3,
-    spacing: [laid.spacing[0], laid.spacing[1], spacing[2]],
-    origin: onPlane,
+    direction,
+    spacing,
+    origin,
     imageIds: [imageId],
     referencedImageIds: [source],
   });
