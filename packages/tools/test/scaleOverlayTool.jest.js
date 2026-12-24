@@ -9,7 +9,9 @@ import { state } from '../src/store/state';
 import { getToolGroup } from '../src/store/ToolGroupManager';
 import { getToolCandidates } from '../src/stateManagement/annotation/toolAnnotations';
 import { removeAnnotation } from '../src/stateManagement/annotation/annotationState';
+import LengthTool from '../src/tools/annotation/LengthTool';
 import ScaleOverlayTool from '../src/tools/ScaleOverlayTool';
+import { getCalibratedLengthUnitsAndScale } from '../src/utilities/getCalibratedUnits';
 
 jest.mock('@cornerstonejs/core', () => ({
   ...jest.requireActual('@cornerstonejs/core'),
@@ -101,7 +103,20 @@ function draw(tool, viewport) {
   return {
     label: drawTextBox.mock.calls[0][3][0],
     length: Math.hypot(end[0] - start[0], end[1] - start[1]),
+    ends: [start, end],
   };
+}
+
+/** What LengthTool measures over the same stretch of the screen. */
+function measure(viewport, ends) {
+  const image = viewport.getImageData();
+  const points = ends.map((end) =>
+    image.imageData.worldToIndex(viewport.canvasToWorld(end))
+  );
+  return LengthTool.calculateLengthInIndex(
+    getCalibratedLengthUnitsAndScale(image, points),
+    points
+  );
 }
 
 const zoom = (tool, viewport, width) => {
@@ -153,13 +168,13 @@ describe('ScaleOverlayTool', () => {
       const first = createPane('first');
       group.push(first);
 
-      expect(draw(tool, first)).toEqual({ label: '5 cm', length: 300 });
+      expect(draw(tool, first)).toMatchObject({ label: '5 cm', length: 300 });
 
       const second = createPane('second');
       group.push(second);
 
-      expect(draw(tool, second)).toEqual({ label: '5 cm', length: 300 });
-      expect(draw(tool, first)).toEqual({ label: '5 cm', length: 300 });
+      expect(draw(tool, second)).toMatchObject({ label: '5 cm', length: 300 });
+      expect(draw(tool, first)).toMatchObject({ label: '5 cm', length: 300 });
     });
 
     it('waits for its image', () => {
@@ -172,7 +187,7 @@ describe('ScaleOverlayTool', () => {
 
       pane.image = {};
 
-      expect(draw(tool, pane)).toEqual({ label: '5 cm', length: 300 });
+      expect(draw(tool, pane)).toMatchObject({ label: '5 cm', length: 300 });
     });
 
     it('gets no second one from more draws', () => {
@@ -210,7 +225,7 @@ describe('ScaleOverlayTool', () => {
       expect(draw(tool, pane)).toBeNull();
 
       zoom(tool, pane, 100);
-      expect(draw(tool, pane)).toEqual({ label: '5 cm', length: 300 });
+      expect(draw(tool, pane)).toMatchObject({ label: '5 cm', length: 300 });
     });
 
     it('shows no scale after a calibration that makes the view small', () => {
@@ -233,7 +248,10 @@ describe('ScaleOverlayTool', () => {
       group.push(pane);
       tool.onSetToolEnabled();
 
-      expect(draw(tool, pane)).toEqual({ label: '250 px', length: 250 });
+      expect(draw(tool, pane)).toMatchObject({
+        label: '250 px',
+        length: 250,
+      });
     });
 
     it('follows a calibration by one scale', () => {
@@ -250,4 +268,35 @@ describe('ScaleOverlayTool', () => {
       expect(length).toBeCloseTo(200);
     });
   });
+
+  describe.each(['bottom', 'top', 'left', 'right'])(
+    'with rows of 0.4 mm and columns of 0.2 mm, at the %s',
+    (scaleLocation) => {
+      it.each([0, 30, 45, 90, 180, 270])(
+        'covers the length of its label on a view turned by %d degrees',
+        (rotation) => {
+          const pane = createPane('unequal', {
+            rotation,
+            image: {
+              calibration: {
+                type: 'User',
+                rowPixelSpacing: 0.4,
+                columnPixelSpacing: 0.2,
+              },
+            },
+          });
+          group.push(pane);
+          tool.configuration.scaleLocation = scaleLocation;
+          tool.onSetToolEnabled();
+
+          const { label, ends } = draw(tool, pane);
+          const [size, unit] = label.split(' ');
+
+          expect(measure(pane, ends)).toBeCloseTo(
+            unit === 'cm' ? size * 10 : Number(size)
+          );
+        }
+      );
+    }
+  );
 });

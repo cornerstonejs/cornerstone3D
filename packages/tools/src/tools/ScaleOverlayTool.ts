@@ -138,23 +138,39 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
   }
 
   /**
-   * How many millimetres one unit of the world is, or undefined when the image
-   * has no pixel spacing: a unit of the world is then one pixel. The world has
-   * the spacing of the file, and a calibration by the user counts on top.
+   * How many millimetres one unit of the world is along the line between two
+   * points, or undefined when the image has no pixel spacing: a unit of the
+   * world is then one pixel. The world has the spacing of the file, and a
+   * calibration by the user counts on top. It can have another spacing for the
+   * rows than for the columns, so the direction of the line matters.
    */
-  private getMillimetresPerUnit(viewport: PlanarViewport): number | undefined {
-    const { hasPixelSpacing, calibration, spacing } =
-      (viewport.getImageData() as Types.CPUIImageData) ?? {};
+  private getMillimetresPerUnit(
+    viewport: PlanarViewport,
+    [start, end]: [Types.Point3, Types.Point3]
+  ): number | undefined {
+    const image = viewport.getImageData() as Types.CPUIImageData;
+
+    if (!image) {
+      return 1;
+    }
+
+    const { hasPixelSpacing, calibration, spacing, imageData } = image;
 
     if (hasPixelSpacing === false) {
       return;
     }
 
-    return (
-      (calibration?.columnPixelSpacing || spacing?.[0] || 1) /
-      (calibration?.scale || 1) /
-      (spacing?.[0] || 1)
+    const scale = calibration?.scale || 1;
+    const millimetres = ScaleOverlayTool.calculateLengthInIndex(
+      {
+        scale: scale / (calibration?.columnPixelSpacing || spacing[0]),
+        scaleY: scale / (calibration?.rowPixelSpacing || spacing[1]),
+        scaleZ: scale / spacing[2],
+      },
+      [imageData.worldToIndex(start), imageData.worldToIndex(end)]
     );
+
+    return millimetres / vec3.distance(start, end);
   }
 
   onSetToolEnabled = (): void => {
@@ -247,8 +263,10 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
       location
     );
 
+    const isHorizontal = location === 'top' || location === 'bottom';
     const millimetresPerUnit = this.getMillimetresPerUnit(
-      viewport as PlanarViewport
+      viewport as PlanarViewport,
+      [topLeft, isHorizontal ? topRight : bottomLeft]
     );
     const lengthPerUnit = millimetresPerUnit ?? 1;
 
