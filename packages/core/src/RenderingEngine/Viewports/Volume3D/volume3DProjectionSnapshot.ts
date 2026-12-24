@@ -22,11 +22,21 @@ import {
   type Volume3DProjectionFit,
   type Volume3DProjectionRequest,
   type Volume3DProjectionSnapshot,
+  type Volume3DProjectionViewport,
 } from './Volume3DProjectionTypes';
-import type { Volume3DCamera } from './VolumeViewport3DTypes';
+import type {
+  Volume3DCamera,
+  Volume3DViewportRenderContext,
+} from './VolumeViewport3DTypes';
 
 /** The view up and the view plane normal of the view of rotation 0. */
 type ZeroRotationView = Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'>;
+
+/**
+ * What the view of rotation 0 needs of a viewport: the orientation of its
+ * options. Without one the view is kept by the viewport itself, weakly.
+ */
+type ZeroRotationViewport = Pick<Volume3DProjectionViewport, 'defaultOptions'>;
 
 /**
  * The view of rotation 0 of each 3D viewport whose options name no
@@ -60,7 +70,7 @@ export function setVolume3DZeroRotationViewUp(
  * at every later read and write.
  */
 function getZeroRotationView(
-  viewport: Volume3DProjectionRequest['viewport'],
+  viewport: ZeroRotationViewport,
   camera: ZeroRotationView
 ): ZeroRotationView | undefined {
   const orientation = viewport.defaultOptions?.orientation;
@@ -92,7 +102,7 @@ function getZeroRotationView(
  * rotation 0 gives no direction.
  */
 function getVolume3DZeroRotationViewUp(
-  viewport: Volume3DProjectionRequest['viewport'],
+  viewport: ZeroRotationViewport,
   camera: ZeroRotationView
 ): Point3 | undefined {
   const zeroRotationView = getZeroRotationView(viewport, camera);
@@ -121,8 +131,8 @@ function getVolume3DZeroRotationViewUp(
  *   from.
  */
 export function getVolume3DProjectionFit(
-  viewport: Volume3DProjectionRequest['viewport'],
-  ctx: Parameters<typeof getVolume3DFitCamera>[0],
+  viewport: ZeroRotationViewport,
+  ctx: Pick<Volume3DViewportRenderContext, 'viewport' | 'vtk'>,
   content: Volume3DFitContent,
   direction: ZeroRotationView
 ): Volume3DProjectionFit | undefined {
