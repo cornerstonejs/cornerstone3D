@@ -175,6 +175,58 @@ describe.each([
   });
 });
 
+describe('The slice index of a layer', () => {
+  const SLICES = 8;
+  const places = Array.from({ length: SLICES }, (_, slice) => 3 * slice);
+  /** An axial view looks against the order of the images. */
+  const alongTheView = (image) => SLICES - 1 - image;
+  const indexOf = (name) => {
+    const { volumeId } = layers.get(name);
+    const { sliceIndex, referencedImageId } = viewport.getViewReference({
+      volumeId,
+    });
+
+    return { sliceIndex, place: placeOf(name, referencedImageId) };
+  };
+
+  it.each([
+    ['acquired images', undefined],
+    ['a reconstruction', AXIAL],
+  ])(
+    'counts along the view over %s, also when the view is flipped',
+    async (_name, orientation) => {
+      createHeldSeries('ct', { slices: SLICES });
+      createLayer('pt', places);
+      await viewport.setDisplaySets(
+        { displaySetId: 'ct', options: { orientation } },
+        { displaySetId: 'pt', options: { orientation } }
+      );
+      await goTo(9);
+
+      const expected = { sliceIndex: alongTheView(3), place: 9 };
+
+      expect(indexOf('pt')).toEqual(expected);
+      viewport.setViewState({ flipHorizontal: true, rotation: 90 });
+      expect(indexOf('pt')).toEqual(expected);
+    }
+  );
+
+  it('is of the image that the source shows, not of a point that a stack does not go to', async () => {
+    createLayer('pt', places);
+    await viewport.setDisplaySets(
+      { displaySetId: 'ct' },
+      { displaySetId: 'pt' }
+    );
+    await goTo(6);
+    viewport.setViewState({
+      slice: { kind: 'volumePoint', sliceWorldPoint: [16, 16, 15] },
+    });
+    await settle();
+    expect(viewport.getCurrentImageId()).toBe('heldSeries:ct:2');
+    expect(indexOf('pt')).toEqual({ sliceIndex: alongTheView(2), place: 6 });
+  });
+});
+
 describe('Over acquired images, the reference of a layer that was acquired in another plane', () => {
   it('names the plane that shows, and no image', async () => {
     createLayer('mr', [0, 3, 6, 9, 12], {
