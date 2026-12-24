@@ -32,11 +32,11 @@ export default function getCornerstoneViewportType(
   }
 
   if (lowerViewportType === STACK) {
-    return Enums.ViewportType.PLANAR;
+    return Enums.ViewportType.STACK;
   }
 
   if (lowerViewportType === VOLUME) {
-    return Enums.ViewportType.PLANAR;
+    return Enums.ViewportType.ORTHOGRAPHIC;
   }
 
   if (lowerViewportType === VOLUME_3D) {
@@ -49,17 +49,17 @@ export default function getCornerstoneViewportType(
 export function bySwitch(kind: string) {
   switch (kind) {
     case 'stack':
-      return ViewportType.PLANAR;
+      return ViewportType.STACK;
     case 'volume':
-      return ViewportType.PLANAR;
+      return ViewportType.ORTHOGRAPHIC;
     default:
       return ViewportType.VOLUME_3D;
   }
 }
 
 export function byConstants(kind: string) {
-  const stackType = ViewportType.PLANAR;
-  const volumeType = ViewportType.PLANAR;
+  const stackType = ViewportType.STACK;
+  const volumeType = ViewportType.ORTHOGRAPHIC;
 
   if (kind === 'stack') {
     return stackType;
@@ -68,15 +68,15 @@ export function byConstants(kind: string) {
   return volumeType;
 }
 
-const STACK_TYPE = ViewportType.PLANAR;
-const VOLUME_TYPE = ViewportType.PLANAR;
+const STACK_TYPE = ViewportType.STACK;
+const VOLUME_TYPE = ViewportType.ORTHOGRAPHIC;
 
 export const byModuleConstants = (isStack: boolean) =>
   isStack ? STACK_TYPE : VOLUME_TYPE;
 
 export function byVariablesWithOneValue(isStack: boolean) {
-  let stackType = ViewportType.PLANAR;
-  let volumeType = ViewportType.PLANAR;
+  let stackType = ViewportType.STACK;
+  let volumeType = ViewportType.ORTHOGRAPHIC;
 
   return isStack ? stackType : (volumeType as Enums.ViewportType);
 }
@@ -84,10 +84,10 @@ export function byVariablesWithOneValue(isStack: boolean) {
 export class Shapes {
   shapeOf(isStack: boolean) {
     if (isStack) {
-      return ViewportType.PLANAR;
+      return ViewportType.STACK;
     }
 
-    return ViewportType.PLANAR;
+    return ViewportType.ORTHOGRAPHIC;
   }
 }
 
@@ -104,7 +104,7 @@ export function assignedOnly(kind: string) {
 }
 
 export function assignedAfterTheDeclaration(kind: string) {
-  let type = ViewportType.PLANAR;
+  let type = ViewportType.STACK;
 
   if (kind === 'volume') {
     type = ViewportType.ORTHOGRAPHIC;
@@ -114,8 +114,8 @@ export function assignedAfterTheDeclaration(kind: string) {
 }
 
 export function writtenInAnotherWay(kinds: string[]) {
-  let type = ViewportType.PLANAR;
-  const volumeType = ViewportType.PLANAR;
+  let type = ViewportType.STACK;
+  const volumeType = ViewportType.ORTHOGRAPHIC;
 
   [type] = kinds as Enums.ViewportType[];
 
@@ -141,27 +141,27 @@ export function legacyAndNextInAConditional(useNext: boolean) {
 }
 
 export function stackOnly() {
-  return ViewportType.PLANAR;
+  return ViewportType.STACK;
 }
 
 export function volumeOnly() {
-  return ViewportType.PLANAR;
+  return ViewportType.ORTHOGRAPHIC;
 }
 
 export function sameTypeTwice(early: boolean) {
   if (early) {
-    return ViewportType.PLANAR;
+    return ViewportType.STACK;
   }
 
-  return ViewportType.PLANAR;
+  return ViewportType.STACK;
 }
 
 export function innerFunctionReturnsTheOther(kinds: string[]) {
   kinds.map(() => {
-    return ViewportType.PLANAR;
+    return ViewportType.ORTHOGRAPHIC;
   });
 
-  return ViewportType.PLANAR;
+  return ViewportType.STACK;
 }
 
 export function alreadyOnSix(is3D: boolean) {

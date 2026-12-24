@@ -57,10 +57,10 @@ export function Viewer({ engine }) {
 
 export function getType(kind) {
   if (kind === 'stack') {
-    return ViewportType.PLANAR;
+    return ViewportType.STACK;
   }
 
-  return ViewportType.PLANAR;
+  return ViewportType.ORTHOGRAPHIC;
 }
 
 export function is3D(type) {

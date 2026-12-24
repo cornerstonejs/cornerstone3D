@@ -47,22 +47,12 @@
         "rule": "'planarNext'"
       },
       "count": 1
-    }
-  ],
-  "cornerstone3d-6-review": [
-    {
-      "cardinality": {
-        "file": "input.js",
-        "line": "26",
-        "rule": "ViewportType.ORTHOGRAPHIC: orientation"
-      },
-      "count": 1
     },
     {
       "cardinality": {
         "file": "input.js",
-        "line": "58",
-        "rule": "ViewportType.PLANAR: one function returned STACK and ORTHOGRAPHIC, read what its callers do with the answer"
+        "line": "60",
+        "rule": "ViewportType.STACK: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
       },
       "count": 1
     },
@@ -70,6 +60,16 @@
       "cardinality": {
         "file": "input.js",
         "line": "63",
+        "rule": "ViewportType.ORTHOGRAPHIC: not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "26",
         "rule": "ViewportType.ORTHOGRAPHIC: orientation"
       },
       "count": 1

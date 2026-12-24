@@ -172,20 +172,18 @@ Check both manual and review items even when TypeScript passes. The
 runner cannot infer behavior from computed property names or follow all
 values through an application's wrappers.
 
-Two review entries are about a rewrite that is right name by name and still
-changes what the code says:
+Two kinds of entries are about the old types and need a decision:
 
-- A rule that starts with
-  `ViewportType.PLANAR: one function returned STACK and ORTHOGRAPHIC`. A
-  function returned `STACK` on one path and `ORTHOGRAPHIC` on another, and
-  returns `PLANAR` on both now. The entry names the line of the function.
-  Read its callers. Where the answer is the `type` of a viewport input,
-  there is nothing to do. Where the application stores it or compares it to
-  tell a stack from a volume, the answer is lost: give the application its
-  own values for the shape of its data. A 6.0 planar viewport decides by
+- A manual rule that starts with
+  `ViewportType.STACK: not in a viewport input here, so it stays`, also for
+  `ORTHOGRAPHIC`. The application returns or stores the type. Where the value
+  only becomes the `type` of a viewport input, write `PLANAR`. Where the
+  application reads it to tell a stack from a volume, give the application its
+  own values for the shape of its data: both members are `undefined` in 6.0,
+  so a comparison of the two is always true. A 6.0 planar viewport decides by
   itself whether it draws the images or their volume, and has no public mode
   ([step 1](#step-1-the-viewport-types)).
-- A rule such as
+- A review rule such as
   `ViewportType.VOLUME_3D: two operands of one || are the same now`, also
   for `&&`, for two `case` labels of one `switch`, for two entries of a list
   used with `includes`, and for a renamed class such as `VolumeViewport3D`.
@@ -217,6 +215,10 @@ status of either application.
 | --------------------------------------------------------- | ------------- | --------------------- | ------------------------ | -------------------------- | -------------------------------- | ------------------------------------------- |
 | 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217           | 742 / 218             | 0                        | 1,381 → 692                | 219                              | 0                                           |
 | OHIF on 5.x (`18b95bc298`)                                | 35            | 576 / 66              | 0                        | 9,704 → 9,558              | 29                               | 0                                           |
+
+The steps that ran for this table still rewrote a `STACK` or an
+`ORTHOGRAPHIC` that an application returns or stores. They report it now,
+which gives 745 manual sites for the examples and more for OHIF.
 
 In the examples, 897 of 1,363 matches for six families of removed
 names disappeared (65.8%). This count tracks source patterns. Test migrated
@@ -297,10 +299,10 @@ and the 5.x name is gone: the codemod renames it, see
   steps 2 to 8 are done for it.
 - An application can use `ViewportType.STACK` and `ORTHOGRAPHIC` as its own
   marker of the data: it stores the value in its state and compares it later
-  to tell a stack from a volume. Both are `PLANAR` now, so the marker says
-  nothing, and the codemod also rewrites the function that makes it (a
-  function that returned `STACK` or `ORTHOGRAPHIC` returns `PLANAR` on both
-  paths). Give the application its own values for the shape of its data; a
+  to tell a stack from a volume. Both are `undefined` in 6.0, so a comparison
+  of the two is always true. The codemod leaves a type that the application
+  returns or stores and reports it: `PLANAR` in both places would lose the
+  answer. Give the application its own values for the shape of its data; a
   6.0 viewport has no public stack or volume mode.
 - The codemod reports a comparison of `viewport.type` with `STACK` or
   `ORTHOGRAPHIC`, and does not change it: a planar viewport draws the images

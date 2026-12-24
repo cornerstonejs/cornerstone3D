@@ -8,11 +8,9 @@ import {
   analysed,
   bracketKey,
   declarationNodeOf,
-  enclosingFunction,
   indentOf,
   isCoreEnum,
   isRenderingEngine,
-  isStableBinding,
   legacyReset,
   mergedOperands,
   methodCall,
@@ -21,10 +19,8 @@ import {
   referencesOf,
   site,
   staticKeyName,
-  textAfterEdits,
   unwrap,
   viewportEvidence,
-  writtenValues,
 } from './lib.ts';
 import type { Node, ViewportEvidence } from './lib.ts';
 
@@ -64,6 +60,21 @@ const NEXT_STRINGS: Record<string, string> = {
   ecgNext: 'ecg',
 };
 
+/** The 6.0 string of each `*Next` string, by its lower case. */
+const NEXT_STRINGS_LOWER = new Map(
+  Object.entries(NEXT_STRINGS).map(([before, after]) => [
+    before.toLowerCase(),
+    after,
+  ])
+);
+
+/**
+ * The text of a removed type outside a viewport input, word for word in the
+ * guide.
+ */
+const NOT_AN_INPUT =
+  'not in a viewport input here, so it stays; where it only becomes the type of a viewport input write PLANAR, and where the application reads it to tell a stack from a volume give the application a value of its own';
+
 /** The removed strings of a viewport input. */
 const LEGACY_STRINGS = new Set(['stack', 'orthographic', 'perspective']);
 
@@ -75,9 +86,6 @@ const INPUT_KEYS = ['viewportId', 'element'];
 
 /** The methods of a rendering engine that take viewport inputs. */
 const INPUT_METHODS = new Set(['enableElement', 'setViewports']);
-
-/** The longest chain of names that a returned value is followed through. */
-const MAX_NAME_DEPTH = 4;
 
 /** The parents through which a viewport input keeps flowing to a call. */
 const FLOW_KINDS = new Set([
@@ -261,9 +269,9 @@ function reportModeTest(run: Run, rule: string, node: Node): void {
 }
 
 /**
- * Tells whether a node is a value that names a viewport type to make: the
- * value of a variable, a return value, the body of an arrow function or the
- * right side of an assignment to `.type`.
+ * Tells whether the application keeps or gives a type here: the value of a
+ * variable or of a key, a return value, a branch of a conditional, the body
+ * of an arrow function or the right side of an assignment.
  */
 function isTypeValuePosition(node: Node): boolean {
   const parent = node.parent();
@@ -280,18 +288,25 @@ function isTypeValuePosition(node: Node): boolean {
     return true;
   }
 
-  if (kind === 'arrow_function' && parent.field('body')?.id() === node.id()) {
+  if (kind === 'pair' && parent.field('value')?.id() === node.id()) {
     return true;
   }
 
   if (
-    kind === 'assignment_expression' &&
-    parent.field('right')?.id() === node.id()
+    kind === 'ternary_expression' &&
+    parent.field('condition')?.id() !== node.id()
   ) {
-    return parent.field('left')?.text().endsWith('.type') ?? false;
+    return true;
   }
 
-  return false;
+  if (kind === 'arrow_function' && parent.field('body')?.id() === node.id()) {
+    return true;
+  }
+
+  return (
+    kind === 'assignment_expression' &&
+    parent.field('right')?.id() === node.id()
+  );
 }
 
 /**
@@ -477,15 +492,17 @@ function rewriteMember(run: Run, node: Node, member: string): void {
   }
 
   const typePair = typePairOf(node);
+  const objectNode = typePair?.pair.parent();
 
-  if (typePair || isTypeValuePosition(node)) {
+  // Only a viewport input takes one type for both. A value that the
+  // application returns or stores can be how it tells a stack from a volume.
+  if (
+    objectNode &&
+    (isViewportInput(objectNode) || reachesViewportCall(objectNode))
+  ) {
     run.edits.add(property.replace('PLANAR'));
 
-    if (
-      member === 'STACK' &&
-      typePair?.direct &&
-      isViewportInput(typePair.pair.parent())
-    ) {
+    if (member === 'STACK' && typePair.direct) {
       dropStackOrientation(run, typePair.pair, rule);
     }
 
@@ -493,7 +510,7 @@ function rewriteMember(run: Run, node: Node, member: string): void {
       return;
     }
 
-    if (typePair?.direct && isViewportInput(typePair.pair.parent())) {
+    if (typePair.direct) {
       addDefaultOrientation(run, typePair.pair, rule);
     } else {
       review.increment(site(run.root, `${rule}: orientation`, node));
@@ -502,7 +519,13 @@ function rewriteMember(run: Run, node: Node, member: string): void {
     return;
   }
 
-  manual.increment(site(run.root, rule, node));
+  manual.increment(
+    site(
+      run.root,
+      isTypeValuePosition(node) ? `${rule}: ${NOT_AN_INPUT}` : rule,
+      node
+    )
+  );
 }
 
 /**
@@ -690,144 +713,6 @@ function reportBracketMembers(run: Run): void {
 }
 
 /**
- * Returns the values that a name holds: the value of a `const`, or every
- * value of a `let` or a `var` that the file writes only as `name = value`.
- * A parameter, a destructured name and a name written in another way give
- * nothing.
- */
-function valuesOfName(identifier: Node): Node[] {
-  const declaration = declarationNodeOf(identifier);
-  const holder = declaration?.parent();
-
-  if (
-    !declaration ||
-    holder?.kind() !== 'variable_declarator' ||
-    holder.field('name')?.id() !== declaration.id()
-  ) {
-    return [];
-  }
-
-  if (!isStableBinding(declaration)) {
-    return writtenValues(declaration) ?? [];
-  }
-
-  const value = holder.field('value');
-
-  return value ? [value] : [];
-}
-
-/**
- * Returns the members of the core `ViewportType` that an expression can
- * give: the member itself, each branch of a conditional, and each value of
- * a name. Any other expression gives nothing.
- */
-function typeMembersOf(expression: Node, depth = 0): Node[] {
-  const value = unwrap(expression);
-  const kind = value.kind();
-
-  if (kind === 'member_expression') {
-    return isCoreEnum(value.field('object'), 'ViewportType') ? [value] : [];
-  }
-
-  if (kind === 'ternary_expression') {
-    return ['consequence', 'alternative'].flatMap((branch) => {
-      const node = value.field(branch);
-
-      return node ? typeMembersOf(node, depth) : [];
-    });
-  }
-
-  if (kind !== 'identifier' || depth >= MAX_NAME_DEPTH) {
-    return [];
-  }
-
-  return valuesOfName(value).flatMap((node) => typeMembersOf(node, depth + 1));
-}
-
-/**
- * Reports a function in which the rewrites turn the returns of two removed
- * types into one 6.0 type: it returned `STACK` on one path and
- * `ORTHOGRAPHIC` on another, and now returns `PLANAR` on both. That is right
- * for a viewport type, and an application that read the answer as "a stack
- * or a volume" has lost it. A return counts directly, in a branch of a
- * conditional, and through a name whose values the file shows.
- */
-function reportMergedReturns(run: Run): void {
-  const edits = run.edits.all();
-
-  if (!edits.length) {
-    return;
-  }
-
-  const order = [...LEGACY_PLANAR];
-  const returned = new Map<number, { fn: Node; members: Node[] }>();
-  const values = [
-    ...run.rootNode
-      .findAll({ rule: { kind: 'return_statement' } })
-      .map((statement) =>
-        statement
-          .children()
-          .find((child) => child.isNamed() && child.kind() !== 'comment')
-      ),
-    ...run.rootNode
-      .findAll({ rule: { kind: 'arrow_function' } })
-      .map((arrow) => arrow.field('body'))
-      .filter((body) => body?.kind() !== 'statement_block'),
-  ];
-
-  for (const value of values) {
-    const fn = value ? enclosingFunction(value) : undefined;
-
-    if (!fn) {
-      continue;
-    }
-
-    const entry = returned.get(fn.id()) ?? { fn, members: [] };
-
-    entry.members.push(...typeMembersOf(value));
-    returned.set(fn.id(), entry);
-  }
-
-  for (const { fn, members } of returned.values()) {
-    const removed = new Map<string, string[]>();
-
-    for (const member of members) {
-      const property = member.field('property');
-      const before = property?.text() ?? '';
-      const after = property ? textAfterEdits(property, edits) : undefined;
-
-      if (!after || after === before || NEXT_MEMBERS[before]) {
-        continue;
-      }
-
-      const names = removed.get(after) ?? [];
-
-      if (!names.includes(before)) {
-        names.push(before);
-      }
-
-      removed.set(after, names);
-    }
-
-    for (const [after, names] of removed) {
-      if (names.length > 1) {
-        const list = names
-          .sort((a, b) => order.indexOf(a) - order.indexOf(b))
-          .join(' and ');
-
-        review.increment(
-          site(
-            run.root,
-            `ViewportType.${after}: one function returned ${list}, read what its callers do with the answer`,
-            fn
-          )
-        );
-      }
-    }
-  }
-}
-
-/**
  * Returns the name of a rule for two operands that became the same: the
  * member or the string that the rewrite wrote. Undefined for another
  * rewrite, such as two tests of the content mode: a member and its string
@@ -901,9 +786,9 @@ function renameKeptResets(run: Run): void {
  * `STACK` and `ORTHOGRAPHIC` in a viewport input become `PLANAR`, a comparison
  * with `viewport.type` asks for the content mode, the `_NEXT` members and
  * the `*Next` strings get their plain names. `PERSPECTIVE` and every other
- * site are reported. A function that now returns one type where it returned
- * two, and two operands that are now the same, are reported for review. The
- * reset of a stack gets its 6.0 name while its type still shows the stack.
+ * site are reported, such as a type that the application returns or stores.
+ * Two operands that are now the same are reported for review. The reset of a
+ * stack gets its 6.0 name while its type still shows the stack.
  */
 const codemod: Codemod<TSX> = (root) => {
   const rootNode = root.root();
@@ -935,12 +820,27 @@ const codemod: Codemod<TSX> = (root) => {
   const strings = rootNode.findAll({
     rule: {
       kind: 'string',
-      regex: `^['"](${[...LEGACY_STRINGS, ...Object.keys(NEXT_STRINGS)].join('|')})['"]$`,
+      regex: `^['"](${[...LEGACY_STRINGS].join('|')}|(?i:${[...NEXT_STRINGS_LOWER.keys()].join('|')}))['"]$`,
     },
   });
 
   for (const node of strings) {
-    rewriteString(run, node, node.text().slice(1, -1));
+    const value = node.text().slice(1, -1);
+
+    if (LEGACY_STRINGS.has(value) || NEXT_STRINGS[value]) {
+      rewriteString(run, node, value);
+    } else {
+      // Compared with a type that the application puts in another case.
+      const plain = NEXT_STRINGS_LOWER.get(value.toLowerCase());
+
+      manual.increment(
+        site(
+          run.root,
+          `'${value}': a removed type in another case, 6.0 has '${plain}'`,
+          node
+        )
+      );
+    }
   }
 
   const typePairs = rootNode.findAll({
@@ -953,7 +853,6 @@ const codemod: Codemod<TSX> = (root) => {
 
   rewriteDestructured(run);
   reportBracketMembers(run);
-  reportMergedReturns(run);
   reportMergedOperands(run);
   renameKeptResets(run);
 

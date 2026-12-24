@@ -86,18 +86,17 @@ that go to the middle slice as before.
 A few review entries are at code that the codemod left as it is: the name
 stays and does something else now, for example `loadStatus.loaded`.
 
-Two review rules are about a rewrite that is right name by name and still
+A manual rule that says `not in a viewport input here, so it stays` is at a
+`STACK` or an `ORTHOGRAPHIC` that the application returns or stores. Where
+the value only becomes the `type` of a viewport input, write `PLANAR`. Where
+the application reads it to tell a stack from a volume, give the application
+its own values for the shape of its data: both members are `undefined` in
+6.0. A 6.0 planar viewport decides by itself whether it draws the images or
+their volume, and has no public stack or volume mode.
+
+One review rule is about a rewrite that is right name by name and still
 changes what the code says:
 
-- A rule that starts with
-  `ViewportType.PLANAR: one function returned STACK and ORTHOGRAPHIC`, at
-  the line of the function. It returned `STACK` on one path and
-  `ORTHOGRAPHIC` on another, and returns `PLANAR` on both now. Read its
-  callers. Where a caller passes the answer to a viewport input, there is
-  nothing to do. Where the application stores or compares it to tell a stack
-  from a volume, the answer is lost: give the application its own values for
-  the shape of its data. A 6.0 planar viewport decides by itself whether it
-  draws the images or their volume, and has no public stack or volume mode.
 - A rule such as
   `ViewportType.VOLUME_3D: two operands of one || are the same now`, at the
   line of the second operand; also for `&&`, for two `case` labels of one

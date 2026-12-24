@@ -18,8 +18,10 @@ repeat without `--dry-run` to write the changes.
 A `ViewportType` is found through the core `Enums`: `Enums.ViewportType.X`,
 an alias of `Enums`, the namespace import, or `const { ViewportType } = Enums`.
 
-- `ViewportType.STACK` and `ORTHOGRAPHIC` in the `type` of a viewport input,
-  in a variable, a return value or an assignment to `.type` become `PLANAR`.
+- `ViewportType.STACK` and `ORTHOGRAPHIC` in the `type` of a viewport input
+  become `PLANAR`. A viewport input is an object with a `viewportId` or an
+  `element`, or one that the file passes to `enableElement` or
+  `setViewports`.
 - An `ORTHOGRAPHIC` viewport input without an orientation gets the 5.x
   default written out: `defaultOptions: { orientation: Enums.OrientationAxis.AXIAL }`,
   or `orientation` added first to its `defaultOptions`.
@@ -61,27 +63,18 @@ an alias of `Enums`, the namespace import, or `const { ViewportType } = Enums`.
   `viewport.getRenderPlan()` where the application shows how the viewport
   draws.
 
+- Manual: `STACK` or `ORTHOGRAPHIC` that the application returns or stores (a
+  return value, a variable, a key of another object, an assignment)
+  (`ViewportType.STACK: not in a viewport input here, so it stays; ...`). An
+  application can use the two to tell the shape of its data, and one value
+  for both would lose the answer. Where the value only becomes the `type` of
+  a viewport input, write `PLANAR`. Where the application reads it to tell a
+  stack from a volume, give it values of its own: both members are
+  `undefined` in 6.0, so a comparison of the two is always true.
 - Review: each `AXIAL` written for an `ORTHOGRAPHIC` viewport, and an
   `ORTHOGRAPHIC` whose orientation the codemod cannot see (a conditional
-  type, a variable).
+  type).
 - Review: each `orientation` deleted from the options of a `STACK` viewport.
-- Review: a function (a declaration, an arrow, a method) in which the
-  rewrite turns a return of `STACK` and a return of `ORTHOGRAPHIC` into
-  `PLANAR`
-  (`ViewportType.PLANAR: one function returned STACK and ORTHOGRAPHIC, read what its callers do with the answer`,
-  at the line of the function). The rewrite is right for a viewport type.
-  An application that stored or compared the answer to tell a stack from a
-  volume has lost it: give it its own values for the shape of its data; a
-  6.0 viewport has no public stack or volume mode. A return counts directly
-  (also in each `case` of a `switch`), in a branch of a conditional, and
-  through a name: a `const` with its value, a `let` or a `var` with every
-  value when the file writes it only as `name = value`. A name written in
-  another way, a parameter and a call show nothing, so there is no entry. A
-  `STACK` that the codemod does not rewrite (in `type = ViewportType.STACK`,
-  or in a conditional) is in the manual report, and the function has no
-  entry. A function that returned a plain and a `_NEXT` name of one type
-  (`VOLUME_3D` and `VOLUME_3D_NEXT`) has no entry: 6.0 has one viewport of
-  that type.
 - Review: two operands that the rewrite makes the same expression
   (`ViewportType.VOLUME_3D: two operands of one || are the same now, read what each tested in 5.x`,
   at the line of the second one): in a chain of `||` or of `&&`, as `case`
@@ -106,7 +99,8 @@ an alias of `Enums`, the namespace import, or `const { ViewportType } = Enums`.
   member in brackets (`Enums.ViewportType['STACK']`); an object with the keys of a
   viewport input that the file does not pass to the engine
   (`not shown to be a viewport input`); a stored
-  `'*Next'` string; `defaultOptions.aspectRatio` of a viewport input, which
+  `'*Next'` string, also in another case such as `'planarnext'`, which an
+  application compares with a type in lower case; `defaultOptions.aspectRatio` of a viewport input, which
   a planar viewport does not apply by itself (a `defaultOptions.displayArea`
   is applied: it is the first display area of the view state).
 - Manual, at line 1: `the file was not analysed:` with the reason, for a
