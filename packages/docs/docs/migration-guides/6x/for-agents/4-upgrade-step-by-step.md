@@ -1315,6 +1315,10 @@ Most tool group setup can stay as it is. Review
   display set of each target.
 - **The fill of a labelmap** is drawn with the configured alpha, so it looks
   stronger than on a legacy volume viewport.
+- **The ETDRS grid** draws rings of 1, 3 and 6 mm by default. In 5.x they
+  were 10, 30 and 60 mm. A saved grid stores no size, so it changes too. For
+  other rings pass `diameters` in mm:
+  `toolGroup.addTool(ETDRSGridTool.toolName, { diameters: [10, 30, 60] })`.
 - **The stack scroll tool** does nothing on a whole slide viewport, where
   the legacy `scroll()` zoomed. Put the zoom tool on the wheel there. With
   `loop: true` in its configuration the tool wraps a volume too.
