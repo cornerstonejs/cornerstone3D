@@ -4,7 +4,6 @@ import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import getOrCreateSegmentationVolume from '../../../../utilities/segmentation/getOrCreateSegmentationVolume';
 import {
   getDynamicLabelmapDimensionGroup,
-  isDynamicLabelmapImageCovered,
   isDynamicLabelmapVolume,
 } from '../../../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 
@@ -21,15 +20,8 @@ export default {
     );
 
     if (isDynamicLabelmapVolume(segVolume)) {
-      // A 4D labelmap: edit the dimension group of the image on display.
-      if (viewport) {
-        const imageId = viewport.getCurrentImageId();
-        if (!isDynamicLabelmapImageCovered(segVolume, imageId)) {
-          // No labelmap dimension group for this image: getStrategyData stops the edit.
-          operationData.segmentationVoxelManager = undefined;
-          return;
-        }
-      }
+      // A 4D labelmap: edit the dimension group on display. Undefined when the
+      // labelmap has none for it, and getStrategyData stops the edit.
       operationData.segmentationVoxelManager = getDynamicLabelmapDimensionGroup(
         segVolume,
         viewport

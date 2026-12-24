@@ -24,10 +24,11 @@ import { getCurrentLabelmapImageIdsForViewport } from '../../stateManagement/seg
 import { getStrategyData } from '../../tools/segmentation/strategies/utils/getStrategyData';
 import type { StrategyData } from '../../tools/segmentation/strategies/utils/getStrategyData';
 import { getIrregularLabelmapFrames } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import { labelmapReferenceGroups } from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
 import {
-  labelmapFrameGroup,
-  labelmapReferenceGroups,
-} from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+  getShownGroup,
+  getShownTimePoint,
+} from '../../stateManagement/segmentation/labelmapModel/shownTimePoint';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 import { workerLabelmaps, isSameImagePlane } from './workerLabelmaps';
 import { measureInSeries, type MeasuredSlices } from './sourceSlices';
@@ -95,13 +96,7 @@ export const getSegmentationDataForWorker = (
       );
       const stack = segVolumeId
         ? undefined
-        : selection.stack(
-            referencesOnDisplay(
-              source,
-              viewport,
-              reference as Types.IDynamicImageVolume
-            )
-          );
+        : selection.stack(referencesOnDisplay(source, viewport));
       if (stack && !stack.imageIds.length) return [];
       let segImageIds = stack?.imageIds ?? source.imageIds;
       let referencedImageIds =
@@ -307,28 +302,21 @@ export function getSourceSlices(
  */
 function referencesOnDisplay(
   layer: LabelmapLayer,
-  viewport?: Types.IViewport,
-  reference?: Types.IDynamicImageVolume
+  viewport?: Types.IViewport
 ): Set<string> | undefined {
   const groups = labelmapReferenceGroups(layer);
-  if (!groups) return;
-  const groupOf = (imageId: string) => labelmapFrameGroup(layer, imageId);
-  const current = (
-    viewport as Types.IViewport & { getCurrentImageId?(): string }
-  )?.getCurrentImageId?.();
-  const group =
-    groupOf(current) ??
-    (reference?.isDynamicVolume?.()
-      ? reference
-          .getDimensionGroupImageIds(
-            utilities.getViewportDimensionGroup(viewport, reference)
-          )
-          .map(groupOf)
-          .find(Boolean)
-      : (utilities.getViewportDimensionGroup(viewport) ??
-        groups.findIndex(Boolean) + 1));
-  return new Set(groups[group - 1]);
+  return groups && new Set(groups[getShownGroup(layer, viewport) - 1]);
 }
+
+/** The time point of a 4D volume that belongs to what a pane shows. The pane can
+ * draw the series of the volume from its images. */
+const shownGroupOf = (
+  viewport: Types.IViewport | undefined,
+  source: Types.IDynamicImageVolume,
+  imageIds: string[]
+) =>
+  getShownTimePoint(viewport, imageIds)?.number ??
+  utilities.getViewportDimensionGroup(viewport, source);
 
 /** The image of each slice in a phase of a 4D volume, and the place of each
  * image. A phase that misses a slice has a hole for it. */
@@ -351,7 +339,7 @@ export function displayedFrames(
   refs: string[]
 ) {
   const { slicesOf, places } = placesOf(source);
-  const shown = slicesOf(utilities.getViewportDimensionGroup(viewport, source));
+  const shown = slicesOf(shownGroupOf(viewport, source, refs));
   return refs.map((id) => {
     const imageId = shown[places.get(id)?.z];
     if (!imageId)
@@ -372,7 +360,7 @@ function pairOnDisplay(
   refs: string[]
 ) {
   const { slicesOf, places } = placesOf(source);
-  const group = utilities.getViewportDimensionGroup(viewport, source);
+  const group = shownGroupOf(viewport, source, refs);
   const shown = slicesOf(group);
   const own = refs.map((id) => places.get(id));
   if (!own.every(Boolean))

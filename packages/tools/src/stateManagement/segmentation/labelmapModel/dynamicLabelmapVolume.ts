@@ -13,6 +13,12 @@ import {
   sortedGroups,
   type Groups,
 } from './labelmapPhaseGrid';
+import {
+  findNumber,
+  getShownImageOf,
+  getShownTimePoint,
+  oneOfEach,
+} from './shownTimePoint';
 
 const { VoxelManager, deepClone, generateVolumePropsFromImageIds } = utilities;
 
@@ -302,51 +308,27 @@ function isDynamicLabelmapImageCovered(
   );
 }
 
-/** The 4D image volume that a labelmap belongs to. Of several volumes over the
- * same images, the one that the pane shows. */
-function sourceVolumeOf(volume: DynamicLabelmap, pane?: Types.IViewport) {
-  const [reference] = volume.groups.groupIndexByReferencedImageId.keys();
-  const uri = utilities.imageIdToURI(reference);
-  const shown = (
-    pane as Types.IViewport & { getVolumeIds?(): string[] }
-  )?.getVolumeIds?.();
-  const sources = cache
-    .getVolumes()
-    .filter(
-      (source) =>
-        source !== volume &&
-        source?.isDynamicVolume?.() &&
-        source.getImageURIIndex?.(uri) != null
-    ) as Types.IDynamicImageVolume[];
-  return (
-    sources.find(({ volumeId }) => shown?.includes(volumeId)) ?? sources[0]
-  );
-}
-
 /**
- * The dimension group of the labelmap that belongs to what a pane shows, or to
- * the shared playback cursor without a pane. Undefined when the labelmap has no
- * images there. Its own cursor stays on the last group that it covers, so it
- * says nothing about the images on display.
+ * The dimension group of the labelmap that belongs to what a pane shows
+ * (`getShownTimePoint`), or to the shared playback cursor without a pane.
+ * Undefined when the labelmap has no images there. Its own cursor stays on the
+ * last group that it covers, so it says nothing about the images on display.
  */
 function shownDimensionGroup(volume: DynamicLabelmap, pane?: Types.IViewport) {
-  const groups = volume.groups.groupIndexByReferencedImageId;
-  const numberOf = (imageId: string) =>
-    groups.has(imageId) ? groups.get(imageId) + 1 : undefined;
-  const shown = numberOf(
-    (
-      pane as Types.IViewport & { getCurrentImageId?(): string }
-    )?.getCurrentImageId?.()
+  const { groupIndexByReferencedImageId, referencedImageIdGroups } =
+    volume.groups;
+  const images = oneOfEach(referencedImageIdGroups);
+  const current = getShownImageOf(pane, images);
+  const shown = current ? undefined : getShownTimePoint(pane, images);
+  if (!current && !shown?.imageIds)
+    return shown?.number ?? volume.dimensionGroupNumber;
+  // The images say it best: a mask of phases 10 and 20 counts them as 1 and 2
+  // until its series is known.
+  const index = findNumber(
+    current ? [current] : shown.imageIds,
+    groupIndexByReferencedImageId
   );
-  if (shown) return shown;
-  const source = sourceVolumeOf(volume, pane);
-  if (!source) return utilities.getViewportDimensionGroup(pane, volume);
-  return source
-    .getDimensionGroupImageIds(
-      utilities.getViewportDimensionGroup(pane, source)
-    )
-    ?.map(numberOf)
-    .find(Boolean);
+  return index === undefined ? undefined : index + 1;
 }
 
 /**

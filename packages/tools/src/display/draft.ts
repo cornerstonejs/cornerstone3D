@@ -36,6 +36,7 @@ import {
   type OverwritePolicy,
 } from '../utilities/segmentation/overwritePolicy';
 import { labelmapFrameGroup } from '../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import { getShownGroup } from '../stateManagement/segmentation/labelmapModel/shownTimePoint';
 import { onVolumeMade } from '../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { getReferencedImageIdForImageIndex } from '../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import {
@@ -658,11 +659,9 @@ export class LabelmapDraft {
       group === undefined ||
       getDynamicLabelmapDimensionGroup(volume, viewport)
         ?.dimensionGroupNumber === group ||
-      (home.imageId &&
-        labelmapFrameGroup(
-          home.layer,
-          viewport.getViewReference?.()?.referencedImageId
-        ) === group)
+      (!!home.imageId &&
+        !!home.layer &&
+        getShownGroup(home.layer, viewport) === group)
     );
   }
   /** A prediction that can be stored as it is, without its voxel list. */

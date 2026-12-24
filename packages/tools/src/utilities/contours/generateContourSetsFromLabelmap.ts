@@ -16,10 +16,8 @@ import {
   getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
-import {
-  labelmapFrameGroup,
-  labelmapReferenceGroups,
-} from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import { labelmapReferenceGroups } from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import { getShownGroup } from '../../stateManagement/segmentation/labelmapModel/shownTimePoint';
 import {
   forEachLabelmapImageReference,
   getReferencedImageIdForImageIndex,
@@ -126,13 +124,7 @@ function planeSource(
   const groups = labelmapReferenceGroups(source);
   let selected: Set<string> | undefined;
   if (groups) {
-    const current = (
-      viewport as Types.IViewport & { getCurrentImageId?(): string }
-    )?.getCurrentImageId?.();
-    const group =
-      labelmapFrameGroup(source, current) ??
-      utilities.getViewportDimensionGroup(viewport) ??
-      groups.findIndex(Boolean) + 1;
+    const group = getShownGroup(source, viewport);
     if (!groups[group - 1]) return;
     selected = new Set(groups[group - 1]);
   }

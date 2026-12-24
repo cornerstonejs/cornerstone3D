@@ -12,6 +12,10 @@ import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types/AnnotationTypes';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import { labelmapReferenceGroups } from '../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import {
+  getShownGroup,
+  getShownTimePoint,
+} from '../stateManagement/segmentation/labelmapModel/shownTimePoint';
 import { scopeFor, whereFor } from './settings';
 import { hasNoDisplaySet } from '../internal/viewportDrawing';
 import { reportScopeError, scopeResolver } from './scopeRules';
@@ -82,24 +86,6 @@ function sourceIds(place: ScopePlace) {
   return ids;
 }
 
-/**
- * The phase of a 4D layer that is drawn from its images: the one that the view
- * state names, else the first one, as core draws it.
- */
-function phaseOfImageLayer(
-  viewport: Viewport,
-  imageIds: string[] | undefined
-): number | undefined {
-  const phaseOf = (id: string) =>
-    utilities.getImageDimensionGroup(imageIds, id);
-  const named = (
-    viewport.getViewState?.() as { dimensionGroupNumber?: number } | undefined
-  )?.dimensionGroupNumber;
-
-  if (!phaseOf(imageIds?.[0])) return;
-  return named && imageIds.some((id) => phaseOf(id) === named) ? named : 1;
-}
-
 /** Compute pane facts once per list or render pass, never once per contour. */
 export function scopeContext(viewport: Viewport): ScopeContext {
   const reference =
@@ -142,7 +128,8 @@ export function scopeContext(viewport: Viewport): ScopeContext {
                 set?.imageIds,
                 referencedImageId
               ))
-            : phaseOfImageLayer(viewport, set?.imageIds)));
+            : getShownTimePoint(viewport, set?.imageIds ?? [], set?.imageIds)
+                ?.number));
     sources.push({
       displaySetId,
       descriptor: set,
@@ -337,11 +324,14 @@ function matchPlace(
     collectionId,
     rules = scopeFor(context.viewport, kind),
     maskGroups,
+    maskGroup,
     sharedMask = false,
   }: {
     collectionId?: string;
     rules?: SourceRules;
     maskGroups?: string[][];
+    /** The time point of the mask that the viewport shows. */
+    maskGroup?: number;
     sharedMask?: boolean;
   }
 ): DisplayDecision {
@@ -392,6 +382,7 @@ function matchPlace(
       : sources.find((source) => sameSource(item, source));
     // The ungrouped CT in a fusion cannot make every PET group match.
     const group =
+      maskGroup ??
       own?.dimensionGroupNumber ??
       (volume?.isDynamicVolume?.()
         ? utilities.getViewportDimensionGroup(viewport, volume)
@@ -399,9 +390,8 @@ function matchPlace(
     // A shared mask remains ungrouped even if it was created from a cine.
     // A per-phase mask exposes only the frame group this viewport would draw.
     if (maskGroups && item.dimensionGroupNumber == null) {
-      const phase = group ?? maskGroups.findIndex(Boolean) + 1;
-      item.dimensionGroupNumber = phase;
-      item.referencedImageId = maskGroups[phase - 1]?.[0];
+      item.dimensionGroupNumber = group;
+      item.referencedImageId = maskGroups[group - 1]?.[0];
     }
     for (const source of sources) {
       const same = single && !maskGroups ? direct : sameSource(item, source);
@@ -533,12 +523,12 @@ export function matchSegmentation(
   const mask = segmentation.sourceRepresentation
     ? segmentation.sourceRepresentation === 'Labelmap'
     : !!map;
-  const groups = mask
-    ? labelmapReferenceGroups(map?.labelmaps?.[map.primaryLabelmapId])
-    : undefined;
+  const layer = map?.labelmaps?.[map.primaryLabelmapId];
+  const groups = mask ? labelmapReferenceGroups(layer) : undefined;
   return matchPlace(context, 'segmentation', place, {
     collectionId: segmentation.collectionId,
     maskGroups: groups,
+    maskGroup: groups && getShownGroup(layer, context.viewport),
     sharedMask: mask,
   });
 }

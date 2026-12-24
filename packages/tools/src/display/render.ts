@@ -1,5 +1,10 @@
 import { refreshOnce } from '../stateManagement/batch';
-import { Enums, eventTarget, getEnabledElement } from '@cornerstonejs/core';
+import {
+  Enums,
+  eventTarget,
+  getEnabledElement,
+  type Types,
+} from '@cornerstonejs/core';
 import {
   Events,
   SegmentationRepresentations as Representation,
@@ -9,7 +14,6 @@ import type {
   Segmentation,
 } from '../types/SegmentationStateTypes';
 import { annotationRenderingEngine } from '../stateManagement/annotation/AnnotationRenderingEngine';
-import { defaultSegmentationStateManager } from '../stateManagement/segmentation/SegmentationStateManager';
 import { getSegmentationRepresentationDisplay } from '../stateManagement/segmentation/SegmentationRepresentationDisplayRegistry';
 import { triggerSegmentationRender } from '../stateManagement/segmentation/SegmentationRenderingEngine';
 import { isSegmentationOverlayCompatible } from '../stateManagement/segmentation/helpers/isSegmentationOverlayCompatible';
@@ -26,7 +30,7 @@ import {
 import { observe, notifySurfaceRemoved } from './mounted';
 import { removeRetiredMaskVolumes } from '../stateManagement/segmentation/labelmapModel/maskImageLifetime';
 import { scopeContext } from './scope';
-import { getViewportDrawing } from '../internal/viewportDrawing';
+import { drawsVolume, getViewportDrawing } from '../internal/viewportDrawing';
 import {
   eyesOpen,
   initializePane,
@@ -142,18 +146,8 @@ export function bindDisplay(element: HTMLDivElement) {
               blendMode: style.blendMode,
             },
           };
-          if (prior?.type !== type) {
+          if (prior?.type !== type)
             addDefaultSegmentationListener(viewport, segmentationId, type);
-            if (
-              type === Representation.Labelmap &&
-              mask.representationData.Labelmap
-            ) {
-              defaultSegmentationStateManager.updateLabelmapSegmentationImageReferences(
-                viewport,
-                segmentationId
-              );
-            }
-          }
           next.set(entry, representation);
         }
       }
@@ -188,28 +182,52 @@ export function bindDisplay(element: HTMLDivElement) {
   };
   initializePane(viewport);
   observe(viewport, mount);
-  if (viewport.type === Enums.ViewportType.VOLUME_3D) {
-    // Geometry-only 3D views have no dynamic image volume to emit
-    // VIEWPORT_DIMENSION_GROUP_CHANGED. A view-state change can still select
-    // a different phase of the mask. Ignore ordinary camera movement.
-    const group = () =>
-      (viewport.getViewState() as { dimensionGroupNumber?: number })
-        .dimensionGroupNumber;
-    let previousGroup = group();
-    const onCamera = () => {
-      const next = group();
-      if (previousGroup === next) return;
-      previousGroup = next;
-      refreshSource();
-    };
-    element.addEventListener(Enums.Events.CAMERA_MODIFIED, onCamera);
-    mount.cleanup.add(() =>
-      element.removeEventListener(Enums.Events.CAMERA_MODIFIED, onCamera)
-    );
-  }
+  followTimePoint(viewport, refreshSource, mount.cleanup);
   for (const event of viewEvents)
     element.addEventListener(event, refreshSource);
   for (const event of globalEvents)
     eventTarget.addEventListener(event, refresh);
   refreshSource();
+}
+
+/**
+ * Tells when a pane goes to another time point without a new image and without
+ * VIEWPORT_DIMENSION_GROUP_CHANGED, which only a pane with a 4D image volume
+ * fires. A pane of the CT alone, a layer that is drawn from its images and a 3D
+ * pane of surfaces still show the masks of that time point: the one that their
+ * view state names, or else that of the volume that the playback moves.
+ */
+function followTimePoint(
+  viewport: Types.IViewport,
+  refresh: () => void,
+  cleanup: Set<() => void>
+) {
+  const { element } = viewport;
+  const named = () =>
+    (viewport.getViewState?.() as { dimensionGroupNumber?: number } | undefined)
+      ?.dimensionGroupNumber;
+  let previous = named();
+  const onCamera = () => {
+    const next = named();
+    if (previous === next) return;
+    previous = next;
+    refresh();
+  };
+  const onPlayback = (event: Event) => {
+    const { volumeId } = (event as CustomEvent).detail ?? {};
+    if (named() === undefined && !drawsVolume(viewport, volumeId)) refresh();
+  };
+
+  element.addEventListener(Enums.Events.CAMERA_MODIFIED, onCamera);
+  eventTarget.addEventListener(
+    Enums.Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+    onPlayback
+  );
+  cleanup.add(() => {
+    element.removeEventListener(Enums.Events.CAMERA_MODIFIED, onCamera);
+    eventTarget.removeEventListener(
+      Enums.Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+      onPlayback
+    );
+  });
 }

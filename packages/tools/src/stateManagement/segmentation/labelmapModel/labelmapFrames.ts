@@ -62,10 +62,8 @@ function seriesGroups(layer: LabelmapLayer, groups: string[][]) {
 
 const groupsByFrame = new WeakMap<string[][], Map<string, number>>();
 
-export function labelmapFrameGroup(layer: LabelmapLayer, reference: string) {
-  if (!reference) return;
-  const groups = labelmapReferenceGroups(layer);
-  if (!groups) return;
+/** The number of the group of each image, from 1. */
+export function numbersOf(groups: string[][]): ReadonlyMap<string, number> {
   let index = groupsByFrame.get(groups);
   if (!index) {
     index = new Map();
@@ -74,7 +72,12 @@ export function labelmapFrameGroup(layer: LabelmapLayer, reference: string) {
     });
     groupsByFrame.set(groups, index);
   }
-  return index.get(reference);
+  return index;
+}
+
+export function labelmapFrameGroup(layer: LabelmapLayer, reference: string) {
+  const groups = reference && labelmapReferenceGroups(layer);
+  return groups ? numbersOf(groups).get(reference) : undefined;
 }
 
 export type LabelmapSplit = {

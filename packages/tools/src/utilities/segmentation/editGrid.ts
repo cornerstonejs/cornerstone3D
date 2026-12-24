@@ -8,6 +8,7 @@ import {
   awaitsPhases,
   labelmapFrameGroup,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import { getShownGroup } from '../../stateManagement/segmentation/labelmapModel/shownTimePoint';
 import { forEachLabelmapImageReference } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { sliceOfImage } from '../../stateManagement/segmentation/labelmapModel/mergedLabelmap';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
@@ -139,16 +140,7 @@ export class EditGrids {
     const { viewport, dimensionGroupNumber } = this.options;
     if (dimensionGroupNumber !== undefined || !viewport)
       return dimensionGroupNumber;
-    const { getCurrentImageId } = viewport as Types.IViewport & {
-      getCurrentImageId?(): string;
-    };
-    return (
-      labelmapFrameGroup(layer, getCurrentImageId?.call(viewport)) ??
-      getDynamicLabelmapDimensionGroup(
-        volumeOfLayer(this.mask, layer),
-        viewport
-      )?.dimensionGroupNumber
-    );
+    return getShownGroup(layer, viewport);
   }
 
   private region(

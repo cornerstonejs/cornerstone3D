@@ -11,6 +11,9 @@ import {
   getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import { labelmapReferenceGroups } from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import { forEachLabelmapImageReference } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import { getShownGroup } from '../../stateManagement/segmentation/labelmapModel/shownTimePoint';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 
@@ -98,7 +101,8 @@ function handleLabelmapSegmentation(
     if (dynamic && !group) return;
     const readers = group
       ? getImageVoxelManagers(group.imageIds)
-      : getLayerVoxelManagers(layer);
+      : (getShownVoxelManagers(layer, viewport) ??
+        getLayerVoxelManagers(layer));
     readers.forEach((voxelManager) =>
       addLabelValues(voxelManager, labelValues)
     );
@@ -108,6 +112,24 @@ function handleLabelmapSegmentation(
   });
 
   return Array.from(segmentIndices).sort((a, b) => a - b);
+}
+
+/**
+ * The voxel managers of the time point on display, for a 4D labelmap of a series
+ * with missing or uneven slices. It has no volume that could tell the time point.
+ */
+function getShownVoxelManagers(
+  layer: LabelmapLayer,
+  viewport?: Types.IViewport
+): Types.IVoxelManager<number>[] | undefined {
+  const groups = viewport && labelmapReferenceGroups(layer);
+  if (!groups) return;
+  const shown = new Set(groups[getShownGroup(layer, viewport) - 1]);
+  const imageIds: string[] = [];
+  forEachLabelmapImageReference(layer, (reference, imageId) => {
+    if (shown.has(reference)) imageIds.push(imageId);
+  });
+  return getImageVoxelManagers(imageIds);
 }
 
 /**

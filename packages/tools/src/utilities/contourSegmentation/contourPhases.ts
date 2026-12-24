@@ -4,6 +4,7 @@ import {
   utilities,
   type Types,
 } from '@cornerstonejs/core';
+import { getShownTimePoint } from '../../stateManagement/segmentation/labelmapModel/shownTimePoint';
 
 /** Where a contour was drawn: the metadata of its annotation. */
 export type ContourPlace = Pick<
@@ -64,26 +65,23 @@ export function contourPhaseReader() {
 
 /**
  * The phase that a viewport shows of the 4D series that a contour was drawn on.
- * The series can be any layer of a fusion. A viewport that shows only other
- * series has the phase of the shared playback, as for a 4D labelmap.
+ * The series can be any layer of a fusion. It is the rule of a 4D labelmap
+ * (`getShownTimePoint`), also in a viewport that shows only other series.
  */
 export function shownPhase(
   viewport: Types.IViewport,
   place: ContourPlace
 ): number | undefined {
-  const ids = new Set(seriesOf(place));
-  const mounted = viewport
-    .getDisplaySets?.({ includeSegmentations: false })
-    ?.find(({ displaySetId }) => ids.has(displaySetId));
-  const volumeIds = [
-    (mounted?.options as { volumeId?: string })?.volumeId,
-    place.volumeId,
-    ...[...ids].map((id) => displaySetRegistry.get(id)?.volumeId),
-  ];
-  for (const volumeId of volumeIds) {
-    const volume = volumeId && cache.getVolume(volumeId);
-    if (volume?.isDynamicVolume?.())
-      return utilities.getViewportDimensionGroup(viewport, volume);
-  }
-  return utilities.getViewportDimensionGroup(viewport);
+  const lists = seriesOf(place).map(
+    (id) => displaySetRegistry.get(id)?.imageIds ?? []
+  );
+  const series = lists.sort((a, b) => b.length - a.length)[0];
+  const imageId =
+    place.referencedImageId ??
+    series?.[0] ??
+    (place.volumeId && cache.getVolume(place.volumeId)?.imageIds?.[0]);
+
+  return imageId
+    ? getShownTimePoint(viewport, [imageId], series)?.number
+    : utilities.getViewportDimensionGroup(viewport);
 }
