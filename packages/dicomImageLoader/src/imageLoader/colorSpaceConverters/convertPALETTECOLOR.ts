@@ -64,17 +64,20 @@ export default function convertPaletteColor(
   const gDataCleaned = convertLUTto8Bit(gData, shift);
   const bDataCleaned = convertLUTto8Bit(bData, shift);
 
+  // A sample is an index into the tables. Some files mark their samples as
+  // signed, and the decoders then give the upper half as negative numbers. Only
+  // a table that starts at a negative value maps those.
+  const indexMask =
+    start >= 0 && imageFrame.bitsStored ? 2 ** imageFrame.bitsStored - 1 : 0;
+  const toEntry = (sample: number) => {
+    const index = sample < 0 && indexMask ? sample & indexMask : sample;
+
+    return Math.min(Math.max(index - start, 0), len - 1);
+  };
+
   if (useRGBA) {
     for (let i = 0; i < numPixels; ++i) {
-      let value = pixelData[palIndex++];
-
-      if (value < start) {
-        value = 0;
-      } else if (value > start + len - 1) {
-        value = len - 1;
-      } else {
-        value -= start;
-      }
+      const value = toEntry(pixelData[palIndex++]);
 
       colorBuffer[bufferIndex++] = rDataCleaned[value];
       colorBuffer[bufferIndex++] = gDataCleaned[value];
@@ -86,15 +89,7 @@ export default function convertPaletteColor(
   }
 
   for (let i = 0; i < numPixels; ++i) {
-    let value = pixelData[palIndex++];
-
-    if (value < start) {
-      value = 0;
-    } else if (value > start + len - 1) {
-      value = len - 1;
-    } else {
-      value -= start;
-    }
+    const value = toEntry(pixelData[palIndex++]);
 
     colorBuffer[bufferIndex++] = rDataCleaned[value];
     colorBuffer[bufferIndex++] = gDataCleaned[value];
