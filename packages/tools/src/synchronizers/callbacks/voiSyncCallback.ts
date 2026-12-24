@@ -64,26 +64,29 @@ function getDisplaySetIdOfVolume(
 /**
  * The display set of the target that takes the change: the same display
  * set when the target shows it; else the display set that shows the same
- * volume; else, for a change of the source of a stack, the source of the
- * target, as two stacks of two series are synchronised. Undefined when the
- * change names a volume that the target does not show, as a fusion overlay
- * that is not mounted there yet: its own mount gives it its appearance.
+ * volume; else, for a change of the source, the source of the target, as two
+ * panes of two series are synchronised. Undefined when the change names a
+ * volume that is missing from a fusion, which cannot tell which of its series
+ * is meant, and for an overlay that the target does not show, as one that is
+ * not mounted there yet: its own mount gives it its appearance.
  */
 function getTargetDisplaySetId(
   viewport: AppearanceViewport,
   detail: Types.EventTypes.DisplaySetAppearanceChangedEventDetail
 ): string | undefined {
   const { displaySetId, volumeId, role } = detail;
-  const mounted = viewport
-    .getDisplaySets({ includeSegmentations: false })
-    .some((entry) => entry.displaySetId === displaySetId);
+  const shown = viewport.getDisplaySets({ includeSegmentations: false });
 
-  if (mounted) {
+  if (shown.some((entry) => entry.displaySetId === displaySetId)) {
     return displaySetId;
   }
 
   if (volumeId) {
-    return getDisplaySetIdOfVolume(viewport, volumeId);
+    const sameVolume = getDisplaySetIdOfVolume(viewport, volumeId);
+
+    if (sameVolume || shown.length !== 1) {
+      return sameVolume;
+    }
   }
 
   if (role === 'source') {

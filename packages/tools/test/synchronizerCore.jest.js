@@ -1493,6 +1493,91 @@ describe('voiSyncCallback', () => {
     );
   });
 
+  describe('between a view of one volume and a view of another', () => {
+    const CHANGE = { volumeId: 'vCT', overrides: { voiRange: RANGE } };
+
+    /** A target that shows these volumes, by display set; the first is its source. */
+    function makeVolumeTarget(volumeIds, segmentations = []) {
+      const shown = Object.keys(volumeIds);
+
+      return makeTarget(shown, {
+        getDisplaySets: jest.fn(({ includeSegmentations = true } = {}) =>
+          [...shown, ...(includeSegmentations ? segmentations : [])].map(
+            (displaySetId) => ({ displaySetId })
+          )
+        ),
+        getDisplaySetIdForVolumeId: jest.fn((volumeId) =>
+          shown.find((displaySetId) => volumeIds[displaySetId] === volumeId)
+        ),
+      });
+    }
+
+    it('gives the window to the only series of the target', () => {
+      const tViewport = makeVolumeTarget({ mr: 'vMR' });
+
+      sync(tViewport, CHANGE);
+
+      expect(tViewport.setDisplaySetAppearance.mock.calls).toEqual([
+        ['mr', { voiRange: RANGE }],
+      ]);
+      expect(tViewport.render).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets the window of that series on a reset', () => {
+      const tViewport = makeVolumeTarget({ mr: 'vMR' });
+
+      sync(tViewport, { ...CHANGE, cause: 'reset', overrides: {} });
+
+      expect(tViewport.resetDisplaySetAppearance.mock.calls).toEqual([
+        ['mr', ['voiRange']],
+      ]);
+      expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+    });
+
+    it('does not count a segmentation of the target as a series', () => {
+      const tViewport = makeVolumeTarget({ mr: 'vMR' }, ['seg']);
+
+      sync(tViewport, CHANGE);
+
+      expect(tViewport.setDisplaySetAppearance.mock.calls).toEqual([
+        ['mr', { voiRange: RANGE }],
+      ]);
+    });
+
+    it('leaves a fusion that does not show the volume alone', () => {
+      const tViewport = makeVolumeTarget({ mr: 'vMR', pt: 'vPT' });
+
+      sync(tViewport, CHANGE);
+
+      expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+      expect(tViewport.render).not.toHaveBeenCalled();
+    });
+
+    it('leaves a view of one series alone when an overlay that it does not show changes', () => {
+      const tViewport = makeVolumeTarget({ mr: 'vMR' });
+
+      sync(tViewport, {
+        ...CHANGE,
+        displaySetId: 'pt',
+        volumeId: 'vPT',
+        role: 'overlay',
+      });
+
+      expect(tViewport.setDisplaySetAppearance).not.toHaveBeenCalled();
+      expect(tViewport.render).not.toHaveBeenCalled();
+    });
+
+    it('prefers the display set that shows the same volume', () => {
+      const tViewport = makeVolumeTarget({ mr: 'vMR', 'other-ct': 'vCT' });
+
+      sync(tViewport, CHANGE);
+
+      expect(tViewport.setDisplaySetAppearance.mock.calls).toEqual([
+        ['other-ct', { voiRange: RANGE }],
+      ]);
+    });
+  });
+
   it('skips an overlay that the target does not show, and does not render', () => {
     const tViewport = makeTarget(['ct'], {
       getDisplaySetIdForVolumeId: jest.fn(() => undefined),
