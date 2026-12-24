@@ -6,7 +6,7 @@ import { ensureNonZeroVOIRange } from '../../../utilities/voiRangeGuards';
 import type { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import { VIEWPORT_PRESETS } from '../../../constants';
 import { BlendModes, VOILUTFunctionType } from '../../../enums';
-import type { VOIRange, ViewportPreset, VolumeActor } from '../../../types';
+import type { ViewportPreset, VolumeActor } from '../../../types';
 import applyPreset from '../../../utilities/applyPreset';
 import {
   updateOpacity,

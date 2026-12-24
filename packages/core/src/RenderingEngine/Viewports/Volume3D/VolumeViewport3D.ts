@@ -197,10 +197,6 @@ class VolumeViewport3D extends BaseViewport<
     return false;
   }
 
-  setRendered(): void {
-    super.setRendered();
-  }
-
   constructor(args: VolumeViewport3DInput) {
     super(args);
     this.renderingEngineId = args.renderingEngineId;
@@ -631,15 +627,6 @@ class VolumeViewport3D extends BaseViewport<
     this.applyMountedAppearance(displaySetId);
 
     return true;
-  }
-
-  /**
-   * Returns the rendering engine that owns this viewport.
-   *
-   * @returns The parent rendering engine, if it is still registered.
-   */
-  getRenderingEngine() {
-    return renderingEngineCache.get(this.renderingEngineId);
   }
 
   /**

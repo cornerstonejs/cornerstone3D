@@ -11,13 +11,8 @@ import type {
   IGeometry,
   IMesh,
   ISurface,
-  Point2,
   Point3,
 } from '../../../types';
-import {
-  canvasToWorldContextPool,
-  worldToCanvasContextPool,
-} from '../../helpers/vtkCanvasCoordinateTransforms';
 import type {
   DataAddOptions,
   LoadedData,
@@ -46,8 +41,7 @@ export class VtkGeometry3DRenderPath
 {
   async addData(
     ctx: Volume3DVtkGeometryAdapterContext,
-    data: LoadedData,
-    options: DataAddOptions
+    data: LoadedData
   ): Promise<RenderPathAttachment<Volume3DDisplaySetAppearance>> {
     const payload: Volume3DGeometryPayload =
       data as unknown as LoadedData<Volume3DGeometryPayload>;
@@ -110,28 +104,6 @@ export class VtkGeometry3DRenderPath
     camera: unknown
   ): void {
     applyVolume3DCamera(ctx, camera as Partial<Volume3DCamera> | undefined);
-  }
-
-  private canvasToWorld(
-    ctx: Volume3DVtkGeometryAdapterContext,
-    canvasPos: Point2
-  ): Point3 {
-    return canvasToWorldContextPool({
-      canvas: ctx.vtk.canvas,
-      renderer: ctx.vtk.renderer,
-      canvasPos,
-    });
-  }
-
-  private worldToCanvas(
-    ctx: Volume3DVtkGeometryAdapterContext,
-    worldPos: Point3
-  ): Point2 {
-    return worldToCanvasContextPool({
-      canvas: ctx.vtk.canvas,
-      renderer: ctx.vtk.renderer,
-      worldPos,
-    });
   }
 
   private getFrameOfReferenceUID(
@@ -309,7 +281,7 @@ function createActorEntries(payload: Volume3DGeometryPayload): ActorEntry[] {
   if (geometry.type === GeometryType.MESH) {
     const mesh = geometry.data as IMesh;
 
-    return mesh.actors.map((sourceActor, index) => {
+    return mesh.actors.map((sourceActor) => {
       return {
         actor: sourceActor,
         referencedId: geometry.id,

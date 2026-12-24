@@ -5,7 +5,7 @@ import {
 import '@kitware/vtk.js/Rendering/Profiles/Volume';
 import type vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
 import { ViewportType } from '../../../enums';
-import type { IImageData, IImageVolume, Point2, Point3 } from '../../../types';
+import type { IImageData, IImageVolume } from '../../../types';
 import uuidv4 from '../../../utilities/uuidv4';
 import { createVolumeActorOfVolume } from '../../helpers/createVolumeActor';
 import {
@@ -25,10 +25,6 @@ import type {
 import { getShownVolume } from '../volumeDimensionGroup';
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import type { VolumeStrategyHooks } from '../../helpers/volumeStrategyLifecycle';
-import {
-  canvasToWorldContextPool,
-  worldToCanvasContextPool,
-} from '../../helpers/vtkCanvasCoordinateTransforms';
 import type {
   DataAddOptions,
   LoadedData,
@@ -190,28 +186,6 @@ export class VtkVolume3DRenderPath
     camera: unknown
   ): void {
     applyVolume3DCamera(ctx, camera as Partial<Volume3DCamera> | undefined);
-  }
-
-  private canvasToWorld(
-    ctx: Volume3DVtkVolumeAdapterContext,
-    canvasPos: Point2
-  ): Point3 {
-    return canvasToWorldContextPool({
-      canvas: ctx.vtk.canvas,
-      renderer: ctx.vtk.renderer,
-      canvasPos,
-    });
-  }
-
-  private worldToCanvas(
-    ctx: Volume3DVtkVolumeAdapterContext,
-    worldPos: Point3
-  ): Point2 {
-    return worldToCanvasContextPool({
-      canvas: ctx.vtk.canvas,
-      renderer: ctx.vtk.renderer,
-      worldPos,
-    });
   }
 
   private getFrameOfReferenceUID(
