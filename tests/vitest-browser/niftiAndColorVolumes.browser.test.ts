@@ -30,6 +30,7 @@ import {
   type ToolsContext,
 } from './harness';
 import { addPart10File, initPart10, PART10_SIZE } from './harness/part10Series';
+import { wait } from './harness/wait';
 
 // Real files, panes and mouse events on volumes whose voxels are fractions or
 // colours.
@@ -617,7 +618,7 @@ test.each(PLANES)(
       mouseMove(ctx.element, canvasAt(u, v));
       mouseClick(ctx.element, canvasAt(u, v));
       // The next click must not make a double click.
-      await new Promise((resolve) => setTimeout(resolve, 450));
+      await wait(450);
     }
 
     const [contour] = annotation.state.getAnnotations({

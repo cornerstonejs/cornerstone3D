@@ -58,6 +58,7 @@ import {
   round6,
   type PlanarViewportContext,
 } from './harness';
+import { wait } from './harness/wait';
 
 const { Events, OrientationAxis, RenderBackends, ViewportType } = Enums;
 const { SynchronizerManager, synchronizers } = cornerstoneTools;
@@ -245,10 +246,6 @@ function waitForEventOn(
 
     target.addEventListener(type, onEvent, { once: true });
   });
-}
-
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function doubleRAF(): Promise<void> {
