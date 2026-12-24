@@ -86,6 +86,11 @@ To use a model of your own without this package, pass it to
 `segmentation.modifySegment` of `@cornerstonejs/tools`. See
 [Edit segments from your application](https://www.cornerstonejs.org/docs/migration-guides/6x/for-humans/edit-segments).
 
+### When the model does not load
+
+`initModel()` gives `false` and the event `Enums.Events.MODEL_LOADING_ERROR` of
+`eventTarget` has the `error`. Call `initModel()` again to try once more.
+
 ### Model Files
 
 The package does not include model binaries due to their size and to give users the flexibility to use their own models. You can download pre-trained model binaries from the following links:

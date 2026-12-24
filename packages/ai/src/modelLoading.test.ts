@@ -1,8 +1,9 @@
 import ort from 'onnxruntime-web/webgpu';
-import { utilities } from '@cornerstonejs/core';
+import { eventTarget, utilities } from '@cornerstonejs/core';
 import { getEnabledElementByViewportId } from '../../core/src/getEnabledElement';
 import ONNXSegmentationController from './ONNXSegmentationController';
 import MarkerLabelmapTool from './MarkerLabelmapTool';
+import { Events } from './enums';
 
 jest.mock('../../core/src/utilities/loadImageToCanvas', () => ({
   __esModule: true,
@@ -156,6 +157,72 @@ describe('a model that does not load', () => {
       ).toHaveLength(2);
     }
   );
+});
+
+describe('the event of a model that does not load', () => {
+  const failed = jest.fn();
+  const create = () =>
+    new ONNXSegmentationController({
+      listeners: [],
+      models,
+      modelName: 'sam_test',
+    });
+  beforeEach(() =>
+    eventTarget.addEventListener(Events.MODEL_LOADING_ERROR, failed)
+  );
+  afterEach(() => {
+    eventTarget.removeEventListener(Events.MODEL_LOADING_ERROR, failed);
+    failed.mockReset();
+  });
+
+  it('is sent once for each failed attempt, with the error', async () => {
+    files.decoder = offline;
+    await create().initModel();
+
+    expect(failed.mock.calls.map(([{ detail }]) => detail)).toEqual([
+      { modelConfig: 'sam_test', error: new Error('offline') },
+    ]);
+  });
+
+  it('is not sent for a model that loads', async () => {
+    await create().initModel();
+
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('can start the next attempt', async () => {
+    const controller = create();
+    let next: Promise<unknown>;
+    failed.mockImplementationOnce(() => {
+      files = {};
+      next = controller.initModel();
+    });
+    files.encoder = offline;
+
+    expect(await controller.initModel()).toBe(false);
+    expect(await next).toBe(true);
+    expect(downloads).toEqual(['encoder', 'encoder', 'decoder']);
+  });
+
+  it('names the status of a file that the server does not have', async () => {
+    jest
+      .mocked(ONNXSegmentationController.prototype.fetchAndCacheModel)
+      .mockRestore();
+    const cached = { match: async () => undefined, add: offline };
+    Object.assign(globalThis, {
+      caches: { open: async () => cached },
+      fetch: async () => ({
+        ok: false,
+        status: 404,
+        arrayBuffer: async () => new ArrayBuffer(9),
+      }),
+    });
+    await create().initModel();
+    delete (globalThis as { fetch?: unknown }).fetch;
+
+    const [[{ detail }]] = failed.mock.calls;
+    expect(detail.error.message).toBe('/encoder.onnx: HTTP status 404');
+  });
 });
 
 describe('the marker tool', () => {

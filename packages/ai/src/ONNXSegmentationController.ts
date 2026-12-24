@@ -895,6 +895,10 @@ export default class ONNXSegmentationController {
           this.loadingAI = undefined;
           // An encoder is of no use without its decoder.
           sessions[0].encoder = null;
+          triggerEvent(eventTarget, aiEvents.MODEL_LOADING_ERROR, {
+            modelConfig: this.config.model,
+            error: e,
+          });
         });
         // An image that is asked for meanwhile waits for the model.
         sessions[i].loader = loader;
@@ -1612,7 +1616,12 @@ export default class ONNXSegmentationController {
         error,
       });
 
-      return await fetch(url).then((response) => response.arrayBuffer());
+      const response = await fetch(url);
+      // The page of a missing file is no model.
+      if (!response.ok) {
+        throw new Error(`${url}: HTTP status ${response.status}`);
+      }
+      return await response.arrayBuffer();
     }
   }
 
