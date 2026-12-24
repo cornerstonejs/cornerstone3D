@@ -5,16 +5,19 @@ import { labelmapHits } from './labelmapHits';
 
 type Options = { viewport?: Types.IViewport; searchRadius?: number };
 
-/** Read committed mask pixels in the displayed plane, within a radius in canvas pixels. */
+/**
+ * Read committed mask pixels in the displayed plane, within a radius in canvas
+ * pixels. A radius below 1 still tests the pixels next to the point.
+ */
 export function getSegmentIndexAtLabelmapBorder(
   segmentationId: string,
   worldPoint: Types.Point3,
   { viewport, searchRadius = 1 }: Options
 ): number | undefined {
   const mask = getSegmentation(segmentationId);
-  if (!mask || !viewport || !Number.isFinite(searchRadius) || searchRadius < 1)
+  if (!mask || !viewport || !Number.isFinite(searchRadius) || searchRadius <= 0)
     return;
-  const radius = Math.floor(searchRadius);
+  const radius = Math.max(1, Math.floor(searchRadius));
   const [x, y] = viewport.worldToCanvas(worldPoint);
   for (const { grid, value, segmentIndex } of labelmapHits(
     mask,

@@ -118,6 +118,15 @@ describe.each(Object.keys(kinds))('the border of a mask on a %s', (kind) => {
     expect(at(10, 8, 3)).toBe(1);
   });
 
+  it('is searched in whole pixels, and at least in the pixels next to the point', () => {
+    open(kind, (i, j) => i >= 5 && i <= 14 && j >= 5 && j <= 14);
+
+    expect(at(13, 10, 2.5)).toBe(1);
+    expect(at(12, 10, 2.5)).toBeUndefined();
+    expect(at(14, 10, 0.5)).toBe(1);
+    expect(at(13, 10, 0.5)).toBeUndefined();
+  });
+
   it('is not found from a point outside the image', () => {
     open(kind, (i) => i >= 15);
 
