@@ -508,6 +508,12 @@ group says which part of a viewport owns each piece of the fidelity.
   the public API, the view state, and the order in which the parts and the
   events follow each other.
 
+  An application can extend the class of a family. What a public or a protected
+  member of the class answers, a part therefore gets from that member, through an
+  argument or its host, and does not work it out again.
+  `planarViewportOverrides.jest.js`, `volumeViewport3DOverrides.jest.js` and
+  `videoViewportOverrides.jest.js` override these members.
+
 - **GENVIEW-FILE-4** Code that two or more families share lives in
   `Viewports/`, and not in `packages/core/src/utilities/`. Today
   `viewportProjection.ts`, `viewReferenceCompatibility.ts` and

@@ -112,8 +112,13 @@ function standInForVideo(video) {
  * Makes a video viewport in the document as the rendering engine does: a layer
  * with the canvas and the SVG layer of the tools. Its videos are `FIRST` and
  * `SECOND`. `metadata` replaces parts of the metadata of both, as the spacing.
+ * `ViewportClass` is the class of an application that extends the viewport.
  */
-export function createVideoPane({ defaultOptions, metadata } = {}) {
+export function createVideoPane({
+  defaultOptions,
+  metadata,
+  ViewportClass = VideoViewport,
+} = {}) {
   const element = document.createElement('div');
   const layer = document.createElement('div');
   const canvas = document.createElement('canvas');
@@ -133,7 +138,7 @@ export function createVideoPane({ defaultOptions, metadata } = {}) {
   element.append(layer);
   document.body.append(element);
 
-  const viewport = new VideoViewport({
+  const viewport = new ViewportClass({
     id: 'video',
     element,
     canvas,

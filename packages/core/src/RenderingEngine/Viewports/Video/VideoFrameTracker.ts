@@ -2,7 +2,8 @@ import type VideoPicture from './VideoPicture';
 
 /** A video whose frames are tracked. */
 export interface TrackedVideo {
-  element: HTMLVideoElement;
+  /** What `getVideoElement` of the viewport gives. */
+  element?: HTMLVideoElement;
   picture: VideoPicture;
   /** The first and the last frame number of the video. */
   frameRange: readonly [number, number];
@@ -12,10 +13,16 @@ export interface TrackedVideo {
 export interface VideoFrameTrackerHost {
   /**
    * The video whose frames the viewport shows now, which can be one that is not
-   * tracked yet. None once the viewport is destroyed: what a video does after
-   * that reaches nobody.
+   * tracked yet.
    */
   getVideo(): TrackedVideo | undefined;
+  /**
+   * The current frame number: `frameNumber` of the tracker, unless a class of
+   * the application overrides `getFrameNumber` of the viewport.
+   */
+  getFrameNumber(): number;
+  /** Once the viewport is destroyed, what a video does reaches nobody. */
+  isDestroyed(): boolean;
   /** The clock of the video can have moved. */
   onTimeChanged(): void;
   /** The browser can have started or ended a seek. */
@@ -54,7 +61,7 @@ export default class VideoFrameTracker {
   get frameNumber(): number {
     const video = this.host.getVideo();
 
-    return video ? clampFrameNumber(video, video.picture.frameNumber) : 1;
+    return video ? this.clampFrameNumber(video.picture.frameNumber) : 1;
   }
 
   /**
@@ -62,7 +69,7 @@ export default class VideoFrameTracker {
    * browser seeks one the frame that the host was told of last.
    */
   get displayedFrameNumber(): number {
-    const { frameNumber } = this;
+    const frameNumber = this.host.getFrameNumber();
 
     return this.host.getVideo()?.picture.isSeeking
       ? (this.lastFrameNumber ?? frameNumber)
@@ -73,7 +80,7 @@ export default class VideoFrameTracker {
   get isAwaitingFrame(): boolean {
     return (
       this.lastFrameNumber !== undefined &&
-      this.displayedFrameNumber !== this.frameNumber
+      this.displayedFrameNumber !== this.host.getFrameNumber()
     );
   }
 
@@ -84,16 +91,19 @@ export default class VideoFrameTracker {
 
   /** Tracks the video that the viewport shows now, in place of the last one. */
   track(): void {
-    const video = this.host.getVideo();
+    const { element, picture } = this.host.getVideo() ?? {};
 
-    if (!video || this.trackedElement === video.element) {
+    if (
+      !element ||
+      this.trackedElement === element ||
+      this.host.isDestroyed()
+    ) {
       return;
     }
 
     this.untrack();
 
     const { host } = this;
-    const { element, picture } = video;
     const onTimeChanged = () => host.onTimeChanged();
     const onPause = () => this.tellPausedFrame();
     const onSeeking = () => host.onSeekChanged();
@@ -102,7 +112,7 @@ export default class VideoFrameTracker {
     picture.dropPixels();
     picture.onFrame = (frameNumber) => {
       if (element.paused) {
-        this.showFrame(clampFrameNumber(video, frameNumber));
+        this.showFrame(this.clampFrameNumber(frameNumber));
       } else {
         host.onPlaybackFrame();
       }
@@ -111,7 +121,7 @@ export default class VideoFrameTracker {
       onTimeChanged();
 
       // The pixels can be read now, also of a frame that shows already.
-      if (!this.showFrame(clampFrameNumber(video, frameNumber))) {
+      if (!this.showFrame(this.clampFrameNumber(frameNumber))) {
         host.onSameFrame();
       }
     };
@@ -151,7 +161,7 @@ export default class VideoFrameTracker {
       this.lastFrameNumber === undefined &&
       !this.host.getVideo()?.picture.isSeeking
     ) {
-      this.tell(this.frameNumber);
+      this.tell(this.host.getFrameNumber());
     }
   }
 
@@ -159,14 +169,14 @@ export default class VideoFrameTracker {
   tellPausedFrame(): void {
     const video = this.host.getVideo();
 
-    if (!video?.element.paused) {
+    if (!video?.element?.paused || this.host.isDestroyed()) {
       return;
     }
 
     this.host.onTimeChanged();
 
     if (!video.picture.isSeeking) {
-      this.showFrame(this.frameNumber);
+      this.showFrame(this.host.getFrameNumber());
     }
   }
 
@@ -180,7 +190,7 @@ export default class VideoFrameTracker {
       return false;
     }
 
-    if (this.host.getVideo()) {
+    if (this.host.getVideo()?.element && !this.host.isDestroyed()) {
       const cause = this.lastFrameNumber === undefined ? 'mount' : 'navigation';
 
       this.lastFrameNumber = frameNumber;
@@ -196,11 +206,11 @@ export default class VideoFrameTracker {
 
     return this.tell(frameNumber);
   }
-}
 
-function clampFrameNumber(
-  { frameRange: [first, last] }: TrackedVideo,
-  frameNumber: number
-): number {
-  return Math.max(first, Math.min(frameNumber, last));
+  /** The frame number within the frames of the video on display. */
+  private clampFrameNumber(frameNumber: number): number {
+    const [first, last] = this.host.getVideo().frameRange;
+
+    return Math.max(first, Math.min(frameNumber, last));
+  }
 }

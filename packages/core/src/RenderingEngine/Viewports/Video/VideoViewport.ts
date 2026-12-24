@@ -88,6 +88,8 @@ class VideoViewport extends BaseViewport<
   /** The frame on display, and the events of the source video. */
   private readonly frames = new VideoFrameTracker({
     getVideo: () => this.getSourceVideo(),
+    getFrameNumber: () => this.getFrameNumber(),
+    isDestroyed: () => this.isDestroyed,
     onTimeChanged: () => this.syncCameraCurrentTimeFromElement(),
     onSeekChanged: () => this.updateSeekStatus(),
     onSeekFailed: (error) => {
@@ -496,7 +498,7 @@ class VideoViewport extends BaseViewport<
     const { frameNumber, sliceIndex, rangeEndSliceIndex } = getReferencedFrames(
       viewRefSpecifier,
       {
-        isPlaying: this.isPlaying(),
+        isPlaying: this.getVideoElement()?.paused === false,
         playbackRange: this.getPlaybackFrameRange(),
         displayedFrameNumber: this.frames.displayedFrameNumber,
       }
@@ -815,7 +817,7 @@ class VideoViewport extends BaseViewport<
    * frame number, the picture and the pixels are those of one frame.
    */
   pause(): void {
-    this.getVideoPicture()?.pause();
+    this.getVideoElement()?.pause();
     this.frames.tellPausedFrame();
   }
 
@@ -1321,7 +1323,7 @@ class VideoViewport extends BaseViewport<
       cause,
       viewportId: this.id,
       renderingEngineId: this.renderingEngineId,
-      displaySetId: this.getSourceDisplaySetId(),
+      displaySetId: this.getCurrentBinding()?.data.id,
       sliceIndex,
       numberOfSlices: this.getNumberOfFrames(),
       imageId: this.getCurrentImageId(sliceIndex),
@@ -1405,18 +1407,14 @@ class VideoViewport extends BaseViewport<
 
   /** The source video, for the tracker of its frames (`getVideo`). */
   private getSourceVideo(): TrackedVideo | undefined {
-    const rendering = this.getVideoRendering();
+    const picture = this.getVideoPicture();
     const frameRange = this.getVideoData()?.frameRange;
 
-    if (this.isDestroyed || !rendering || !frameRange) {
+    if (!picture || !frameRange) {
       return;
     }
 
-    return {
-      element: rendering.element,
-      picture: rendering.picture,
-      frameRange,
-    };
+    return { element: this.getVideoElement(), picture, frameRange };
   }
 
   private syncCameraCurrentTimeFromElement(): void {
