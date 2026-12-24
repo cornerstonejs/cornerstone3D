@@ -122,7 +122,11 @@ async function decodeAsync(
     bytesPerPixel: imageInfo.bytesPerPixel,
     componentsPerPixel: frameInfo.componentCount,
   };
-  const pixelData = getPixelData(frameInfo, decodedBufferInWASM);
+  const pixelData = getPixelData(
+    frameInfo,
+    decodedBufferInWASM,
+    imageInfo.signed
+  );
 
   const encodeOptions = {
     imageOffset,
