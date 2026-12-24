@@ -82,6 +82,11 @@ export const getImagePlaneCalibrated = (
         ? PixelSpacing.map((value) => Number(value)).filter(Number.isFinite)
         : [];
 
+  const spacingBetweenSlices = getNaturalizedNumber(
+    instance,
+    'SpacingBetweenSlices'
+  );
+
   const result = {
     frameOfReferenceUID: instance.FrameOfReferenceUID,
     rows: getNaturalizedNumber(instance, 'Rows', 0),
@@ -94,10 +99,9 @@ export const getImagePlaneCalibrated = (
     pixelSpacing,
     rowPixelSpacing: rowPixelSpacingNumber,
     sliceThickness: getNaturalizedNumber(instance, 'SliceThickness'),
-    spacingBetweenSlices: getNaturalizedNumber(
-      instance,
-      'SpacingBetweenSlices'
-    ),
+    // A negative value states the slice order, not a distance.
+    spacingBetweenSlices:
+      spacingBetweenSlices > 0 ? spacingBetweenSlices : undefined,
     columnPixelSpacing: columnPixelSpacingNumber,
     hasPixelSpacing,
   };

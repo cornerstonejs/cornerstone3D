@@ -65,3 +65,18 @@ describe('the pixel spacing of the image plane module', () => {
     });
   });
 });
+
+it.each([
+  [4.5, 4.5],
+  [-3.3, undefined],
+  [0, undefined],
+  [null, undefined],
+])(
+  'gives a Spacing Between Slices of %s mm as a distance of %s',
+  (SpacingBetweenSlices, expected) => {
+    const plane = planeOf({ SpacingBetweenSlices, SliceThickness: 3 });
+
+    expect(plane.spacingBetweenSlices).toBe(expected);
+    expect(plane.sliceThickness).toBe(3);
+  }
+);
