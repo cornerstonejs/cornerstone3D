@@ -35,18 +35,30 @@ export function sliceCoordinate(value: Boundary, normal: Types.Point3): number {
   return typeof value === 'number' ? value : value?.[sliceAxis(normal)];
 }
 
+/** Move the handles along the normal to their slice: the corners of a rectangle
+ * to the start, the centre of a circle to the middle. Each keeps its place in
+ * the slice, also on a tilted series. */
 export function placeRangeHandles(
   record: Annotation,
   start: number,
   end: number
 ) {
-  const axis = sliceAxis(record.metadata.viewPlaneNormal);
+  const { viewPlaneNormal, toolName } = record.metadata;
   const { points } = record.data.handles;
-  if (record.metadata.toolName === 'CircleROIStartEndThreshold') {
-    points[0][axis] = utilities.roundToPrecision((start + end) / 2);
-  } else {
-    for (const point of points) point[axis] = start;
-  }
+  const circle = toolName === 'CircleROIStartEndThreshold';
+  const moving = circle ? [points[0]] : points;
+  const coordinate = circle
+    ? utilities.roundToPrecision((start + end) / 2)
+    : start;
+  const [placed] = getStartEndProjectionPoints(
+    moving,
+    sliceAxis(viewPlaneNormal),
+    coordinate,
+    coordinate,
+    1,
+    viewPlaneNormal
+  );
+  moving.forEach((point, i) => Object.assign(point, placed[i]));
 }
 
 type ThresholdROI =
@@ -83,7 +95,8 @@ export function updateThresholdProjections(
     axis,
     sliceCoordinate(data.startCoordinate, viewPlaneNormal),
     sliceCoordinate(data.endCoordinate, viewPlaneNormal),
-    spacingInNormal
+    spacingInNormal,
+    viewPlaneNormal
   );
 
   // History has no initiating viewport. A different pane may show another phase.

@@ -2,6 +2,7 @@ import { metaData } from '@cornerstonejs/core';
 import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
 import CircleROIStartEndThresholdTool from '../src/tools/segmentation/CircleROIStartEndThresholdTool';
 import RectangleROIStartEndThreshold from '../src/utilities/contours/RectangleROIStartEndThreshold';
+import getStartEndProjectionPoints from '../src/utilities/planar/getStartEndProjectionPoints';
 import getBoundsIJKFromRectangleAnnotations from '../src/utilities/rectangleROITool/getBoundsIJKFromRectangleAnnotations';
 
 describe('RectangleROIStartEndThresholdTool projection points', () => {
@@ -271,5 +272,274 @@ describe('CircleROIStartEndThresholdTool projection points', () => {
     expect(projectionPoints).toHaveLength(11);
     expect(projectionPoints[0][1][2]).toBeCloseTo(-812.4 - 5 * 2.027, 9);
     expect(projectionPoints[10][0][2]).toBeCloseTo(-812.4 + 5 * 2.027, 9);
+  });
+});
+
+describe('start/end threshold ROI projection points on a tilted acquisition', () => {
+  // A gantry tilt of 15 degrees around the x axis: the slices are 2 mm apart
+  // along the normal, which is closest to the z axis.
+  const tilt = (15 * Math.PI) / 180;
+  const viewPlaneNormal = [0, Math.sin(tilt), Math.cos(tilt)];
+  // A unit vector in the slice plane, perpendicular to x
+  const inPlane = [0, Math.cos(tilt), -Math.sin(tilt)];
+  const spacingInNormal = 2;
+  const click = [10, 10, 100];
+
+  const add = (point, vector, scale) =>
+    point.map((value, axis) => value + vector[axis] * scale);
+
+  // The corners of a rectangle drawn on the start slice
+  const corners = [
+    click,
+    add(click, [1, 0, 0], 10),
+    add(click, inPlane, 10),
+    add(add(click, [1, 0, 0], 10), inPlane, 10),
+  ];
+
+  function expectProjections(projectionPoints, numberOfSlices, direction) {
+    expect(projectionPoints).toHaveLength(numberOfSlices);
+    projectionPoints.forEach((projection, slice) => {
+      projection.forEach((point, index) => {
+        const expected = add(
+          corners[index],
+          viewPlaneNormal,
+          direction * slice * spacingInNormal
+        );
+        point.forEach((value, axis) => {
+          expect(value).toBeCloseTo(expected[axis], 9);
+        });
+      });
+    });
+  }
+
+  function createAnnotation(startCoordinate, endCoordinate, points = corners) {
+    return {
+      metadata: { viewPlaneNormal, spacingInNormal },
+      data: {
+        startCoordinate,
+        endCoordinate,
+        cachedStats: {},
+        handles: { points: points.map((point) => [...point]) },
+      },
+    };
+  }
+
+  it('keeps the end slice and the drawn position of each corner', () => {
+    const tool = new RectangleROIStartEndThresholdTool({
+      configuration: { numSlicesToPropagate: 10 },
+    });
+    const startCoordinate = tool._getStartCoordinate(click, viewPlaneNormal);
+    const endCoordinate = tool._getEndCoordinate(
+      click,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    // 10 slices of 2 mm along the normal change z by 19.32 mm
+    expect(endCoordinate - startCoordinate).toBeCloseTo(20 * Math.cos(tilt), 9);
+
+    const annotation = createAnnotation(startCoordinate, endCoordinate);
+    tool._computeProjectionPoints(annotation, {
+      imageIds: [],
+      imageData: { worldToIndex: (point) => point },
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    });
+
+    expectProjections(annotation.data.cachedStats.projectionPoints, 11, 1);
+  });
+
+  it('steps against the normal when the end is before the start', () => {
+    const endCoordinate = click[2] - 20 * Math.cos(tilt);
+    const annotation = createAnnotation(click[2], endCoordinate);
+    annotation.data.cachedStats.projectionPoints = getStartEndProjectionPoints(
+      annotation.data.handles.points,
+      2,
+      click[2],
+      endCoordinate,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+
+    expectProjections(annotation.data.cachedStats.projectionPoints, 11, -1);
+  });
+
+  it('starts every projection on the start slice after a corner drag on another slice', () => {
+    // The dragged corner and its two neighbours are on the fourth slice.
+    const points = corners.map((corner, index) =>
+      index === 0 ? corner : add(corner, viewPlaneNormal, 3 * spacingInNormal)
+    );
+    const projectionPoints = getStartEndProjectionPoints(
+      points,
+      2,
+      click[2],
+      click[2] + 4 * Math.cos(tilt),
+      spacingInNormal,
+      viewPlaneNormal
+    );
+
+    expectProjections(projectionPoints, 3, 1);
+  });
+
+  it('keeps the end slice of a CircleROIStartEndThreshold annotation', () => {
+    const tool = new CircleROIStartEndThresholdTool({
+      configuration: { numSlicesToPropagate: 10 },
+    });
+    // The circle range is centred on the slice that the user drew on.
+    const centre = add(click, viewPlaneNormal, 5 * spacingInNormal);
+    const startCoordinate = tool._getStartCoordinate(
+      centre,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    const endCoordinate = tool._getEndCoordinate(
+      centre,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    const annotation = createAnnotation(startCoordinate, endCoordinate, [
+      corners[0],
+      corners[1],
+    ]);
+    tool._computeProjectionPoints(annotation);
+
+    const { projectionPoints } = annotation.data.cachedStats;
+    expect(projectionPoints).toHaveLength(11);
+    const last = add(click, viewPlaneNormal, 10 * spacingInNormal);
+    projectionPoints[10][0].forEach((value, axis) => {
+      expect(value).toBeCloseTo(last[axis], 9);
+    });
+  });
+});
+
+describe('start/end threshold ROI statistics on a view tilted against the volume', () => {
+  // An axis-aligned volume with 2 mm voxels, viewed with a normal 40 degrees
+  // from the z axis. One slice along the normal moves z by 1.53 mm, less
+  // than one voxel, so two projections can round to the same voxel slice.
+  const tilt = (40 * Math.PI) / 180;
+  const viewPlaneNormal = [0, Math.sin(tilt), Math.cos(tilt)];
+  const spacingInNormal = 2;
+  const imageData = {
+    worldToIndex: (point) => point.map((value) => value / 2),
+    indexToWorld: (index) => index.map((value) => value * 2),
+  };
+
+  function measure(tool, points) {
+    const sliceIndexes = [];
+    const measuredVoxels = [];
+    tool.getTargetImageData = () => ({ imageData, metadata: {} });
+    tool.isSuvScaled = () => false;
+    tool.configuration.statsCalculator = {
+      statsCallback: () => {},
+      getStatistics: () => ({}),
+    };
+    const imageVolume = {
+      dimensions: [100, 100, 100],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      imageData,
+      metadata: { Modality: 'CT' },
+      voxelManager: {
+        // Visits the voxels in the bounds, as the real voxel manager does
+        forEach: (callback, { boundsIJK, isInObject = () => true }) => {
+          sliceIndexes.push(boundsIJK[2][0]);
+          const [[iMin, iMax], [jMin, jMax], [kMin, kMax]] = boundsIJK;
+          for (let k = kMin; k <= kMax; k++) {
+            for (let j = jMin; j <= jMax; j++) {
+              for (let i = iMin; i <= iMax; i++) {
+                if (isInObject([2 * i, 2 * j, 2 * k], [i, j, k])) {
+                  measuredVoxels.push(`${i},${j},${k}`);
+                  callback({ pointIJK: [i, j, k] });
+                }
+              }
+            }
+          }
+          return [];
+        },
+      },
+    };
+    const viewport = {
+      getProperties: () => ({}),
+      getActors: () => [],
+      worldToCanvas: (point) => [point[0], point[1]],
+      canvasToWorld: (canvas) => [canvas[0], canvas[1], 0],
+    };
+    // From z = 100 (voxel slice 50), 10 slices along the normal
+    const projectionPoints = getStartEndProjectionPoints(
+      points,
+      2,
+      100,
+      100 + 20 * Math.cos(tilt),
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    const roundedSliceIndexes = projectionPoints.map((projection) =>
+      Math.round(projection[0][2] / 2)
+    );
+    const annotation = {
+      metadata: {
+        viewPlaneNormal,
+        viewUp: [0, Math.cos(tilt), -Math.sin(tilt)],
+        referencedImageId: 'image',
+      },
+      data: { handles: { points }, cachedStats: { projectionPoints } },
+    };
+    // The circle tool takes the volume before the target id.
+    const args =
+      tool instanceof CircleROIStartEndThresholdTool
+        ? [annotation, imageVolume, 'volumeId:volume', { viewport }]
+        : [annotation, 'volumeId:volume', imageVolume, { viewport }];
+    tool._computePointsInsideVolume(...args);
+    return {
+      sliceIndexes,
+      roundedSliceIndexes,
+      measuredVoxels,
+      projectionPoints,
+    };
+  }
+
+  it('measures each voxel slice of a RectangleROIStartEndThreshold annotation once', () => {
+    const { sliceIndexes, roundedSliceIndexes } = measure(
+      new RectangleROIStartEndThresholdTool(),
+      [
+        [10, 10, 100],
+        [20, 10, 100],
+        [10, 20, 100],
+        [20, 20, 100],
+      ]
+    );
+
+    // Two of the 11 projections share a voxel slice with the one before.
+    expect(roundedSliceIndexes).toHaveLength(11);
+    expect(new Set(roundedSliceIndexes).size).toBeLessThan(11);
+    expect(sliceIndexes).toEqual([...new Set(roundedSliceIndexes)]);
+  });
+
+  it('measures each voxel of a CircleROIStartEndThreshold annotation once', () => {
+    // A 5 mm circle. Its centre moves in y from one projection to the next,
+    // so two projections on the same voxel slice take in different voxels.
+    const radius = 5;
+    const { roundedSliceIndexes, measuredVoxels, projectionPoints } = measure(
+      new CircleROIStartEndThresholdTool(),
+      [
+        [20, 20, 100],
+        [20 + radius, 20, 100],
+      ]
+    );
+    expect(new Set(roundedSliceIndexes).size).toBeLessThan(11);
+
+    // Each voxel in the circle of any projection on its slice, as the circle
+    // tool tests it (the circle has no extent along z)
+    const expected = new Set();
+    projectionPoints.forEach(([[x, y]], projection) => {
+      const k = roundedSliceIndexes[projection];
+      for (let j = 0; j < 100; j++) {
+        for (let i = 0; i < 100; i++) {
+          if ((2 * i - x) ** 2 + (2 * j - y) ** 2 <= radius ** 2) {
+            expected.add(`${i},${j},${k}`);
+          }
+        }
+      }
+    });
+
+    expect(measuredVoxels).toHaveLength(new Set(measuredVoxels).size);
+    expect(new Set(measuredVoxels)).toEqual(expected);
   });
 });

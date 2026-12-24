@@ -1,0 +1,238 @@
+import { cache, utilities, volumeLoader } from '@cornerstonejs/core';
+import * as annotation from '../src/stateManagement/annotation';
+import CircleROIStartEndThresholdTool from '../src/tools/segmentation/CircleROIStartEndThresholdTool';
+import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
+
+const history = utilities.HistoryMemo.DefaultHistoryMemo;
+const SPACING = 2;
+const DRAWN = 8;
+const PROPAGATE = 4;
+
+const cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const minus = (a, b) => a.map((value, axis) => value - b[axis]);
+
+/**
+ * A series of 40 x 40 pixels of 1 mm and slices 2 mm apart, acquired with a
+ * gantry tilt around the patient x axis, and a pane that looks along its
+ * normal or against it.
+ */
+function createSeries(degrees, reversed) {
+  const tilt = (degrees * Math.PI) / 180;
+  const row = [1, 0, 0];
+  const column = [0, Math.cos(tilt), Math.sin(tilt)];
+  const normal = cross(row, column);
+  const origin = [-20, 30, -100];
+  const volume = volumeLoader.createLocalVolume('tilted', {
+    dimensions: [40, 40, 17],
+    spacing: [1, 1, SPACING],
+    origin,
+    direction: [...row, ...column, ...normal],
+    scalarData: new Int16Array(40 * 40 * 17).fill(100),
+    metadata: { Modality: 'CT', FrameOfReferenceUID: 'frame' },
+  });
+  const at = (i, j, k) =>
+    origin.map(
+      (value, axis) =>
+        value + row[axis] * i + column[axis] * j + normal[axis] * k * SPACING
+    );
+  const viewPlaneNormal = reversed ? normal.map((value) => -value) : normal;
+  const viewUp = column.map((value) => -value);
+  const focalPoint = at(20, 20, DRAWN);
+  const viewport = {
+    id: 'pane',
+    getVolumeId: () => volume.volumeId,
+    getViewReference: () => ({}),
+    getResolvedView: () => ({
+      toICamera: () => ({ viewPlaneNormal, viewUp, focalPoint }),
+    }),
+    worldToCanvas: (point) => {
+      const offset = minus(point, focalPoint);
+      return [dot(offset, row), dot(offset, column)];
+    },
+    canvasToWorld: ([x, y]) =>
+      focalPoint.map((value, axis) => value + row[axis] * x + column[axis] * y),
+  };
+  return {
+    volume,
+    viewport,
+    viewPlaneNormal,
+    viewUp,
+    at,
+    /** Pixel and slice of a world point. */
+    indexOf: (point) => {
+      const offset = minus(point, origin);
+      return [
+        dot(offset, row),
+        dot(offset, column),
+        dot(offset, normal) / SPACING,
+      ].map((value) => +value.toFixed(6) + 0);
+    },
+    /** The step from one slice to the next in the direction of the view. */
+    onward: reversed ? -1 : 1,
+  };
+}
+
+/** Draws an ROI on the slice `DRAWN` and releases the mouse. */
+function draw(Tool, series, corners) {
+  const { volume, viewport, viewPlaneNormal, viewUp, at } = series;
+  const tool = new Tool({
+    configuration: { numSlicesToPropagate: PROPAGATE, storePointData: true },
+  });
+  tool.getTargetImageData = () => ({
+    imageData: volume.imageData,
+    dimensions: volume.dimensions,
+    spacing: volume.spacing,
+    hasPixelSpacing: true,
+  });
+  tool.isSuvScaled = () => false;
+  tool.getTargetVolume = () => ({
+    targetId: `volumeId:${volume.volumeId}`,
+    imageVolume: volume,
+  });
+  // Jest has no rendering engine that could give the pane of the element.
+  const measure = tool._computePointsInsideVolume;
+  tool._computePointsInsideVolume = (...args) =>
+    measure.call(tool, ...args.slice(0, 3), { viewport });
+
+  const points = corners.map(([i, j]) => at(i, j, DRAWN));
+  const circle = Tool === CircleROIStartEndThresholdTool;
+  const record = {
+    annotationUID: 'roi',
+    invalidated: true,
+    metadata: {
+      toolName: Tool.toolName,
+      FrameOfReferenceUID: 'frame',
+      viewPlaneNormal,
+      viewUp,
+      spacingInNormal: SPACING,
+      volumeId: volume.volumeId,
+    },
+    data: {
+      startCoordinate: circle
+        ? tool._getStartCoordinate(points[0], SPACING, viewPlaneNormal)
+        : tool._getStartCoordinate(points[0], viewPlaneNormal),
+      endCoordinate: tool._getEndCoordinate(
+        points[0],
+        SPACING,
+        viewPlaneNormal
+      ),
+      handles: { points, textBox: {} },
+      cachedStats: { projectionPoints: [], statistics: [] },
+    },
+  };
+  annotation.state.addAnnotation(record);
+
+  const release = () => {
+    tool.editData = {
+      annotation: record,
+      viewportsToRender: [],
+      newAnnotation: true,
+      hasMoved: true,
+    };
+    tool._endCallback({ detail: { element: document.createElement('div') } });
+  };
+  release();
+
+  return {
+    tool,
+    record,
+    release,
+    handles: () => record.data.handles.points.map(series.indexOf),
+    projections: () =>
+      record.data.cachedStats.projectionPoints.map((plane) =>
+        plane.map(series.indexOf)
+      ),
+    voxels: () =>
+      record.data.cachedStats.pointsInVolume.map((plane) => plane.length),
+    area: () => record.data.cachedStats.statistics.area,
+  };
+}
+
+const RECTANGLE = [
+  [10.5, 10.5],
+  [19.5, 10.5],
+  [10.5, 19.5],
+  [19.5, 19.5],
+];
+const CIRCLE = [
+  [20, 20],
+  [28, 20],
+];
+const SERIES = [0, 15, 30].flatMap((degrees) => [
+  [degrees, 'along', false],
+  [degrees, 'against', true],
+]);
+/** The corners of an ROI on a slice, as `indexOf` gives them. */
+const on = (corners, slice) => corners.map(([i, j]) => [i, j, slice]);
+
+beforeEach(() => history.clear());
+afterEach(() => {
+  annotation.state.removeAllAnnotations();
+  cache.purgeCache();
+});
+
+describe.each(SERIES)(
+  'start/end threshold ROIs on a series tilted by %s degrees, seen %s its normal',
+  (degrees, _direction, reversed) => {
+    it('keeps the rectangle and all its slices when the mouse is released', () => {
+      const series = createSeries(degrees, reversed);
+      const roi = draw(RectangleROIStartEndThresholdTool, series, RECTANGLE);
+
+      expect(roi.handles()).toEqual(on(RECTANGLE, DRAWN));
+      expect(roi.projections()).toEqual(
+        [0, 1, 2, 3, 4].map((slice) =>
+          on(RECTANGLE, DRAWN + slice * series.onward)
+        )
+      );
+      expect(roi.area()).toBeCloseTo(81, 3);
+      expect(roi.voxels()).toEqual([100, 100, 100, 100, 100]);
+    });
+
+    it('keeps the circle and all its slices when the mouse is released', () => {
+      const series = createSeries(degrees, reversed);
+      const roi = draw(CircleROIStartEndThresholdTool, series, CIRCLE);
+
+      // The tool rounds the middle of the range to a thousandth of a mm.
+      const [i, j, slice] = roi.handles()[0];
+      expect([i, j]).toEqual([20, 20]);
+      expect(slice).toBeCloseTo(DRAWN, 3);
+      expect(roi.projections()).toEqual(
+        [-2, -1, 0, 1, 2].map((slice) =>
+          on(CIRCLE, DRAWN + slice * series.onward)
+        )
+      );
+      expect(roi.area()).toBeCloseTo(Math.PI * 64, 3);
+      expect(roi.voxels()).toHaveLength(5);
+    });
+
+    it('moves the rectangle along the normal to a new range, and back on undo', () => {
+      const series = createSeries(degrees, reversed);
+      const roi = draw(RectangleROIStartEndThresholdTool, series, RECTANGLE);
+      const { data, metadata } = roi.record;
+      const before = utilities.deepClone(data.handles.points);
+      const planes = roi.projections();
+      const slice = SPACING * metadata.viewPlaneNormal[2];
+
+      expect(
+        annotation.state.setSliceRange('roi', {
+          start: data.startCoordinate + slice,
+          end: data.endCoordinate - slice,
+        })
+      ).toBe(true);
+      const moved = [1, 2, 3].map((step) =>
+        on(RECTANGLE, DRAWN + step * series.onward)
+      );
+      expect(roi.handles()).toEqual(moved[0]);
+      expect(roi.projections()).toEqual(moved);
+
+      expect(history.undo()).toBe(true);
+      expect(data.handles.points).toEqual(before);
+      expect(roi.projections()).toEqual(planes);
+    });
+  }
+);
