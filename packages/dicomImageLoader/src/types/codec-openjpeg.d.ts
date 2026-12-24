@@ -15,6 +15,7 @@ declare module '@cornerstonejs/codec-openjpeg/dist/openjpegwasm_decode' {
     getProgressionOrder: () => number;
     getTileOffset: () => any;
     getTileSize: () => any;
+    delete(): void;
   }
   export interface OpenJpegModule extends EmscriptenModule {
     J2KDecoder: typeof J2KDecoder;

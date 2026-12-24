@@ -25,11 +25,9 @@ import { resolveWasmUrl, setWasmBasePathFromConfig } from '../wasmBasePath';
 
 const local: {
   codec: OpenJpegModule;
-  decoder: J2KDecoder;
   decodeConfig: WebWorkerDecodeConfig;
 } = {
   codec: undefined,
-  decoder: undefined,
   decodeConfig: {} as WebWorkerDecodeConfig,
 };
 
@@ -56,20 +54,33 @@ export function initialize(
   return new Promise((resolve, reject) => {
     openJpegModule.then((instance) => {
       local.codec = instance;
-      local.decoder = new instance.J2KDecoder();
       resolve();
     }, reject);
   });
 }
 
-// https://github.com/chafey/openjpegjs/blob/master/test/browser/index.html
 async function decodeAsync(
   compressedImageFrame,
   imageInfo
 ): Promise<Types.IImageFrame> {
   await initialize();
-  const decoder = local.decoder;
+  // A new decoder per frame: decode() does not throw when it fails, and a
+  // reused decoder then still holds the pixels and the size of the frame before.
+  const decoder = new local.codec.J2KDecoder();
+  // The decoder owns its buffers in the WASM heap, so it must be deleted.
+  try {
+    return decodeFrame(decoder, compressedImageFrame, imageInfo);
+  } finally {
+    decoder.delete();
+  }
+}
 
+// https://github.com/chafey/openjpegjs/blob/master/test/browser/index.html
+function decodeFrame(
+  decoder: J2KDecoder,
+  compressedImageFrame,
+  imageInfo
+): Types.IImageFrame {
   // get pointer to the source/encoded bit stream buffer in WASM memory
   // that can hold the encoded bitstream
   const encodedBufferInWASM = decoder.getEncodedBuffer(
@@ -86,8 +97,12 @@ async function decodeAsync(
 
   // get information about the decoded image
   const frameInfo = decoder.getFrameInfo();
-  // get the decoded pixels
+  // get the decoded pixels, which stay valid after delete()
   const decodedBufferInWASM = decoder.getDecodedBuffer();
+
+  if (!decodedBufferInWASM.length) {
+    throw new Error('The JPEG 2000 frame could not be decoded');
+  }
 
   const imageOffset = `x: ${decoder.getImageOffset().x}, y: ${
     decoder.getImageOffset().y
