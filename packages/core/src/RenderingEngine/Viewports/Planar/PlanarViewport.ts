@@ -6,8 +6,7 @@ import {
 } from '../../../internal/viewportContentMode';
 import { type CropPlane, updatePlanarCrop } from './planarCrop';
 import { noteImageTextureSize } from './planarImageTextureLimit';
-import { drawCpuPropLines, isCpuDrawnProp } from './planarCpuPropLines';
-import { canvasFrameReady, watchCanvas } from '../../helpers/canvasRecovery';
+import { canvasFrameReady } from '../../helpers/canvasRecovery';
 import type { VOILUTState } from '../../../types';
 import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
 import {
@@ -74,7 +73,6 @@ import triggerEvent from '../../../utilities/triggerEvent';
 import eventTarget from '../../../eventTarget';
 import renderingEngineCache from '../../renderingEngineCache';
 import getDevicePixelSize from '../../helpers/getDevicePixelSize';
-import { keepInlineStyles } from '../../helpers/keepInlineStyles';
 import * as metaData from '../../../metaData';
 import type {
   LoadedData,
@@ -142,7 +140,6 @@ import {
   normalizePlanarScaleMode,
   type PlanarScaleInput,
 } from './planarCameraScale';
-import { fitPlanarCameraClippingRange } from './planarRenderCamera';
 import {
   getPlanarProjectionPan,
   getPlanarProjectionScale,
@@ -159,6 +156,12 @@ import { getPlanarViewStateCanvasDimensions } from './PlanarResolvedView';
 import PlanarViewResolver from './PlanarViewResolver';
 import PlanarDimensionGroup from './PlanarDimensionGroup';
 import PlanarToolImages from './PlanarToolImages';
+import PlanarCanvasLayers from './PlanarCanvasLayers';
+import PlanarRendererContent from './PlanarRendererContent';
+import {
+  drawWithoutShowing,
+  scheduleBeforeEngineFrame,
+} from './planarEngineFrames';
 import {
   createPlanarCpuVolumeSliceBasis,
   createPlanarVolumeSliceBasis,
@@ -190,7 +193,6 @@ import {
   hasNonFiniteViewReferenceGeometry,
   locatesOnlyByPoint,
 } from './planarViewReference';
-import { applyCanvasSharpeningSmoothing } from './planarCanvasSharpeningSmoothing';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses/createSharpeningSmoothingRenderPasses';
 import {
   drawsFromOwnVolume,
@@ -258,24 +260,6 @@ export type PlanarResetViewStateOptions = {
 const log = coreLog.getLogger('RenderingEngine', 'PlanarViewport');
 
 /**
- * The class of the canvas that shows the picture of a viewport. The rendering
- * engine gives it to the canvas it makes (`getOrCreateCanvas`); a planar
- * viewport moves it to its CPU canvas while it draws there, as the legacy CPU
- * stack viewport drew into the canvas of that class.
- */
-const CANVAS_CSS_CLASS = 'cornerstone-canvas';
-
-/**
- * Blending translucent slices, compositing labelmaps and applying image
- * filters all read pixels back from this canvas. Request a context optimized
- * for frequent reads before the first draw so the browser can avoid repeated
- * GPU readbacks.
- */
-const CPU_CANVAS_CONTEXT_ATTRIBUTES: CanvasRenderingContext2DSettings = {
-  willReadFrequently: true,
-};
-
-/**
  * How long the slab of a display set that draws a slab from the 3D texture
  * must rest before a slab that the CPU computes
  * (`rendering.planar.cpuSlab`) takes it back from the 3D texture: 1000 ms.
@@ -337,9 +321,6 @@ class PlanarViewport extends BaseViewport<
    * patch.
    */
   private initialDisplayArea?: PlanarDisplayArea;
-  private readonly stopWatchingCanvases: () => void;
-  /** Whether a canvas shows a draw of display sets, see `clearLastPicture`. */
-  private showsPicture = false;
   /** A `setDisplaySets` removes the shown display sets and mounts new ones. */
   private replacesDisplaySets = false;
   /** See `registerBeforeDrawTask`. */
@@ -358,14 +339,6 @@ class PlanarViewport extends BaseViewport<
   private heldImageLoad?: Promise<void>;
   /** The renderings of a source that a drawn frame showed. */
   private readonly drawnRenderings = new WeakSet<PlanarRendering>();
-  /** Gives the element and its canvas back the layers they had before. */
-  private readonly restoreLayerStyles: () => void;
-  /**
-   * Set once the viewport warned that the CPU path does not draw the props
-   * that the application added to its vtk.js renderer. A draw on the GPU
-   * clears it.
-   */
-  private warnedOfHiddenRendererContent = false;
   /** The widgets that tools keep on the viewport, by id. */
   protected readonly widgets = new Map<string, ViewportWidget>();
   protected renderContext: PlanarViewportRenderContext;
@@ -376,6 +349,8 @@ class PlanarViewport extends BaseViewport<
   private readonly renderPlan: PlanarRenderPlanTracker;
   private readonly dimensionGroup: PlanarDimensionGroup;
   private readonly toolImages: PlanarToolImages;
+  private readonly canvasLayers: PlanarCanvasLayers;
+  private readonly rendererContent: PlanarRendererContent;
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
     displaySetId: string;
@@ -383,7 +358,6 @@ class PlanarViewport extends BaseViewport<
   };
   /** True while `applyInitialViewReference` runs. */
   private stagesInitialViewReference = false;
-  private cpuCanvas?: HTMLCanvasElement;
   private temporaryImage?: ReturnType<typeof registerTemporaryDisplaySet>;
   private setDataRequestId = 0;
   /**
@@ -523,54 +497,19 @@ class PlanarViewport extends BaseViewport<
       );
     }
 
-    this.element.style.position = this.element.style.position || 'relative';
-    this.element.style.overflow = 'hidden';
-    this.element.style.background = this.element.style.background || '#000';
     const vtkCanvas = args.canvas;
-    const viewportElement = this.element.querySelector(
-      '.viewport-element'
-    ) as HTMLDivElement | null;
 
-    this.restoreLayerStyles = keepInlineStyles([
-      [this.element, ['isolation']],
-      [vtkCanvas, ['display']],
-      [viewportElement, ['position', 'z-index', 'pointer-events']],
-    ]);
-    // Establish a stacking context on the viewport element so the cpuCanvas /
-    // viewport-element z-index layering applied below stays contained. Because
-    // this element is position:relative with z-index:auto it is not a stacking
-    // context on its own, so the viewport-element's z-index:1 would otherwise
-    // leak into the host's stacking context and paint the rendered canvas above
-    // any overlays the host renders as siblings of this element (e.g. OHIF's
-    // corner overlays / orientation markers). isolation keeps the element at the
-    // same stack level relative to its siblings while containing its children.
-    this.element.style.isolation = 'isolate';
-
-    const cpuCanvas = document.createElement('canvas');
-    cpuCanvas.style.display = 'none';
-    cpuCanvas.style.height = '100%';
-    cpuCanvas.style.inset = '0';
-    cpuCanvas.style.pointerEvents = 'none';
-    cpuCanvas.style.position = 'absolute';
-    cpuCanvas.style.width = '100%';
-    cpuCanvas.style.zIndex = '0';
-    this.element.appendChild(cpuCanvas);
-    this.cpuCanvas = cpuCanvas;
-
-    if (viewportElement) {
-      viewportElement.style.position =
-        viewportElement.style.position || 'relative';
-      viewportElement.style.zIndex = '1';
-    }
-
-    const cpuCanvasContext = cpuCanvas.getContext(
-      '2d',
-      CPU_CANVAS_CONTEXT_ATTRIBUTES
+    this.canvasLayers = new PlanarCanvasLayers(
+      this.element,
+      vtkCanvas,
+      (canvas) => {
+        if (this.getCanvas() === canvas) {
+          this.render();
+        }
+      }
     );
 
-    if (!cpuCanvasContext) {
-      throw new Error('[PlanarViewport] Failed to initialize CPU canvas');
-    }
+    const { cpuCanvas, cpuContext } = this.canvasLayers;
 
     renderer.getActiveCamera().setParallelProjection(true);
 
@@ -616,8 +555,10 @@ class PlanarViewport extends BaseViewport<
         requestRender: () => {
           this.requestRenderingEngineRender();
         },
-        scheduleBeforeRender: (task) => this.scheduleBeforeRender(task),
-        drawWithoutShowing: () => this.drawWithoutShowing(),
+        scheduleBeforeRender: (task) =>
+          scheduleBeforeEngineFrame(this.renderingEngineId, task),
+        drawWithoutShowing: () =>
+          drawWithoutShowing(this.renderingEngineId, this.id),
         renderNow: () => {
           this.render();
         },
@@ -633,9 +574,18 @@ class PlanarViewport extends BaseViewport<
             return;
           }
 
-          this.carryPictureOver(renderMode);
-          this.renderContext.renderPath.renderMode = renderMode;
-          this.setRenderModeVisibility(renderMode, cpuCanvas, vtkCanvas);
+          const { renderPath } = this.renderContext;
+          const surface = getRenderSurfaceForRenderMode(renderMode);
+
+          if (
+            surface !== getRenderSurfaceForRenderMode(renderPath.renderMode) &&
+            (!this.bindings.size || this.remountRenderHolds)
+          ) {
+            this.canvasLayers.carryPictureTo(surface);
+          }
+
+          renderPath.renderMode = renderMode;
+          this.canvasLayers.show(surface);
         },
       },
       cpu: {
@@ -646,7 +596,7 @@ class PlanarViewport extends BaseViewport<
           renderPassId: 0,
         },
         getBackground: () => this.defaultOptions?.background,
-        context: cpuCanvasContext,
+        context: cpuContext,
       },
       vtk: {
         renderer,
@@ -716,20 +666,13 @@ class PlanarViewport extends BaseViewport<
       holdDraws: () => this.holdDraws(),
       render: () => this.render(),
     });
-    const stopCpu = watchCanvas(cpuCanvas, () => {
-      if (this.getCanvas() === cpuCanvas) {
-        this.render();
-      }
+    this.rendererContent = new PlanarRendererContent({
+      renderContext: this.renderContext,
+      getActors: () => this.getActors(),
+      getWidgets: () => this.getWidgets(),
+      getCanvasSize: () => this.viewResolver.getCanvasSize(),
+      worldToCanvas: (point) => this.worldToCanvas(point),
     });
-    const stopVtk = watchCanvas(vtkCanvas, () => {
-      if (this.getCanvas() === vtkCanvas) {
-        this.render();
-      }
-    });
-    this.stopWatchingCanvases = () => {
-      stopCpu();
-      stopVtk();
-    };
     const { displayArea } = this.defaultOptions;
 
     this.initialDisplayArea = displayArea?.storeAsInitialCamera
@@ -740,11 +683,7 @@ class PlanarViewport extends BaseViewport<
       ...withDisplayAreaFraming({ displayArea: cloneDisplayArea(displayArea) }),
       orientation: this.resolveRequestedOrientation(),
     });
-    this.setRenderModeVisibility(
-      PlanarRenderModeId.VTK_FRAME,
-      cpuCanvas,
-      vtkCanvas
-    );
+    this.canvasLayers.show('vtk');
 
     this.element.setAttribute('data-viewport-uid', this.id);
     this.element.setAttribute(
@@ -3621,7 +3560,7 @@ class PlanarViewport extends BaseViewport<
       this.drawnRenderings.add(rendering);
     }
 
-    this.showsPicture = this.bindings.size > 0;
+    this.canvasLayers.notePicture(this.bindings.size > 0);
     super.setRendered();
   }
 
@@ -3703,20 +3642,16 @@ class PlanarViewport extends BaseViewport<
 
     this.viewResolver.clear();
     this.viewResolver.clearCanvasSize();
-    const { canvas } = this.renderContext.cpu;
     const { width: targetWidth, height: targetHeight } = getDevicePixelSize(
       this.renderContext.vtk.canvas?.parentElement ?? this.element
     );
 
-    const cpuCanvasCleared =
-      canvas.width !== targetWidth || canvas.height !== targetHeight;
     const { composition } = this.renderContext.cpu;
     const renderPassOfClear = composition.renderPassId;
-
-    if (cpuCanvasCleared) {
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
-    }
+    const cpuCanvasCleared = this.canvasLayers.sizeCpuCanvas(
+      targetWidth,
+      targetHeight
+    );
 
     const previousCamera = this.keepCameraThroughResize(previousView);
 
@@ -3885,7 +3820,7 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    this.answerForRendererContent();
+    this.rendererContent.prepareDraw();
 
     if (!drawnByBindings) {
       this.requestRenderingEngineRender();
@@ -3898,8 +3833,8 @@ class PlanarViewport extends BaseViewport<
       canvasFrameReady(this.renderContext.cpu.context)
     ) {
       this.drewOutsideEngine = false;
-      this.drawRendererLinesOnCpuCanvas();
-      this.applyCpuSharpeningSmoothing();
+      this.rendererContent.drawLinesOnCpuCanvas();
+      this.sharpenAndSmoothCpuCanvas();
       this.setRendered();
       triggerEvent(this.element, Events.IMAGE_RENDERED, {
         element: this.element,
@@ -3979,6 +3914,17 @@ class PlanarViewport extends BaseViewport<
   // Protected & private
   // ====================================================================
 
+  /** The sharpening and the smoothing of the source, on the CPU canvas. */
+  private sharpenAndSmoothCpuCanvas(): void {
+    const binding = this.getCurrentBinding();
+
+    if (binding) {
+      this.canvasLayers.sharpenAndSmooth(
+        this.getDisplaySetAppearance(binding.data.id)
+      );
+    }
+  }
+
   /**
    * Takes the last picture off the screen once no display set is left. The
    * canvases keep their pixels until the next draw, and nothing asks for one.
@@ -3988,124 +3934,13 @@ class PlanarViewport extends BaseViewport<
    * display sets, the picture stays until the first draw of the new ones.
    */
   private clearLastPicture(): void {
-    if (
-      !this.showsPicture ||
-      this.bindings.size ||
-      this.replacesDisplaySets ||
-      this.isDestroyed
-    ) {
+    if (this.bindings.size || this.replacesDisplaySets || this.isDestroyed) {
       return;
     }
 
-    const { canvas, context } = this.renderContext.cpu;
-
-    this.showsPicture = false;
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, canvas.width, canvas.height);
-
-    if (!this.drawsOnOwnCanvas()) {
+    if (this.canvasLayers.clearPicture() && !this.drawsOnOwnCanvas()) {
       this.requestRenderingEngineRender();
     }
-  }
-
-  /**
-   * Applies the sharpening or the smoothing of the source display set to the
-   * CPU canvas after the CPU draw step drew the frame with every layer, so
-   * the canvas shows what the render passes show on the GPU.
-   */
-  private applyCpuSharpeningSmoothing(): void {
-    const binding = this.getCurrentBinding();
-    const { canvas, context } = this.renderContext.cpu;
-
-    if (binding) {
-      applyCanvasSharpeningSmoothing(
-        canvas,
-        context,
-        this.getDisplaySetAppearance(binding.data.id)
-      );
-    }
-  }
-
-  /**
-   * Draws on the CPU canvas, over the layers of the frame, the props of the
-   * vtk.js renderer that the CPU path draws: the props made of lines, such as
-   * the cut of a surface (`drawCpuPropLines`), at the camera that the slice
-   * was drawn with.
-   */
-  private drawRendererLinesOnCpuCanvas(): void {
-    const camera = this.renderContext.view.activeSourceICamera;
-    const viewProps = this.renderContext.vtk.renderer.getViewProps();
-
-    if (!viewProps.length || !camera?.focalPoint || !camera.viewPlaneNormal) {
-      return;
-    }
-
-    const ownActors = new Set<unknown>(
-      this.getActors().map(({ actor }) => actor)
-    );
-    const props = viewProps.filter((prop) => !ownActors.has(prop));
-
-    if (!props.length) {
-      return;
-    }
-
-    const { canvas, context } = this.renderContext.cpu;
-    const { width, height } = this.viewResolver.getCanvasSize();
-    const scaleX = width ? canvas.width / width : 1;
-    const scaleY = height ? canvas.height / height : 1;
-
-    drawCpuPropLines(
-      context,
-      props,
-      (point) => {
-        const [x, y] = this.worldToCanvas(point);
-
-        return [x * scaleX, y * scaleY];
-      },
-      { point: camera.focalPoint, normal: camera.viewPlaneNormal }
-    );
-  }
-
-  /**
-   * Answers for the props that the application added to the vtk.js renderer
-   * of the viewport, and for its widgets. On the GPU the clipping range of
-   * the camera holds every visible prop, so a prop is not cut by the depth
-   * of the slice. The CPU path draws the props made of lines
-   * (`drawRendererLinesOnCpuCanvas`), and not the other props nor the
-   * widgets: the viewport warns once that those do not show, and draws on.
-   */
-  private answerForRendererContent(): void {
-    const { renderer } = this.renderContext.vtk;
-    const { renderMode } = this.renderContext.renderPath;
-
-    if (getRenderSurfaceForRenderMode(renderMode) !== 'cpu') {
-      this.warnedOfHiddenRendererContent = false;
-      fitPlanarCameraClippingRange(renderer);
-      return;
-    }
-
-    if (this.warnedOfHiddenRendererContent) {
-      return;
-    }
-
-    const ownActors = new Set<unknown>(
-      this.getActors().map(({ actor }) => actor)
-    );
-    const props = renderer
-      .getViewProps()
-      .filter((prop) => !ownActors.has(prop) && !isCpuDrawnProp(prop)).length;
-    const widgets = this.getWidgets().filter((widget) =>
-      widget.getEnabled?.()
-    ).length;
-
-    if (!props && !widgets) {
-      return;
-    }
-
-    this.warnedOfHiddenRendererContent = true;
-    log.warn(
-      `[PlanarViewport] Viewport ${this.id} draws its slice on the CPU, and the CPU path draws of the vtk.js renderer only the props made of lines: ${props} other prop(s) added with getRenderer() and ${widgets} widget(s) added with addWidget() do not show. Draw the slice on the GPU to show them.`
-    );
   }
 
   /**
@@ -4155,7 +3990,6 @@ class PlanarViewport extends BaseViewport<
   }
 
   protected override onDestroy(): void {
-    this.stopWatchingCanvases();
     eventTarget.removeEventListener(
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
@@ -4176,12 +4010,7 @@ class PlanarViewport extends BaseViewport<
     this.beforeDrawTasks.clear();
     this.temporaryImage?.release();
     this.temporaryImage = undefined;
-    this.cpuCanvas?.remove();
-    this.cpuCanvas = undefined;
-    // The next viewport of the element draws on the same canvas and lays its
-    // own layers around it.
-    this.restoreLayerStyles();
-    this.renderContext.vtk.canvas.classList.add(CANVAS_CSS_CLASS);
+    this.canvasLayers.destroy();
     this.mountedData.clearSourceDisplaySetId();
     this.renderContext.view.activeSourceICamera = undefined;
   }
@@ -5001,40 +4830,6 @@ class PlanarViewport extends BaseViewport<
     });
   }
 
-  /**
-   * Runs a task at the start of the next frame of the rendering engine of
-   * this viewport (`runBeforeNextRender`), or at the next animation frame
-   * when the engine has no such frame.
-   */
-  private scheduleBeforeRender(task: () => void): () => void {
-    const renderingEngine = renderingEngineCache.get(this.renderingEngineId) as
-      | { runBeforeNextRender?: (task: () => void) => () => void }
-      | undefined;
-
-    if (renderingEngine?.runBeforeNextRender) {
-      return renderingEngine.runBeforeNextRender(task);
-    }
-
-    const frameId = requestAnimationFrame(() => task());
-
-    return () => cancelAnimationFrame(frameId);
-  }
-
-  /**
-   * Draws this viewport into its WebGL context without showing it and
-   * without an event (`prepareViewport` of the rendering engine), so that
-   * vtk.js builds the GL resources of what it shows.
-   *
-   * @returns false when the engine drew nothing
-   */
-  private drawWithoutShowing(): boolean {
-    const renderingEngine = renderingEngineCache.get(this.renderingEngineId) as
-      | { prepareViewport?: (viewportId: string) => boolean }
-      | undefined;
-
-    return renderingEngine?.prepareViewport?.(this.id) ?? false;
-  }
-
   private requestRenderingEngineRender(): void {
     if (this.holdsRenderForRemount()) {
       return;
@@ -5044,59 +4839,6 @@ class PlanarViewport extends BaseViewport<
 
     if (renderingEngine) {
       renderingEngine.renderViewport(this.id);
-    }
-  }
-
-  /**
-   * A mount that moves the pane from the CPU to the GPU, or back, shows its
-   * other canvas at once, and the first draw comes later. That canvas still has
-   * the last frame that was drawn on it, which can be of another display set.
-   * It takes the picture that the pane shows, so a change of the backend looks
-   * like any other mount.
-   */
-  private carryPictureOver(renderMode: PlanarEffectiveRenderMode): void {
-    const surface = getRenderSurfaceForRenderMode(renderMode);
-    const { cpu, renderPath, vtk } = this.renderContext;
-
-    if (
-      surface === getRenderSurfaceForRenderMode(renderPath.renderMode) ||
-      (this.bindings.size && !this.remountRenderHolds)
-    ) {
-      return;
-    }
-
-    const [shown, next] =
-      surface === 'cpu' ? [vtk.canvas, cpu.canvas] : [cpu.canvas, vtk.canvas];
-    const context = next.getContext('2d');
-
-    context.save();
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, next.width, next.height);
-    if (this.showsPicture && shown.width && shown.height) {
-      context.globalAlpha = 1;
-      context.drawImage(shown, 0, 0, next.width, next.height);
-    }
-    context.restore();
-  }
-
-  private setRenderModeVisibility(
-    renderMode: PlanarEffectiveRenderMode,
-    cpuCanvas: HTMLCanvasElement,
-    vtkCanvas: HTMLCanvasElement
-  ): void {
-    const useCPUCanvas = getRenderSurfaceForRenderMode(renderMode) === 'cpu';
-    const viewportElement = this.element.querySelector(
-      '.viewport-element'
-    ) as HTMLDivElement | null;
-
-    cpuCanvas.style.display = useCPUCanvas ? '' : 'none';
-    cpuCanvas.style.pointerEvents = useCPUCanvas ? 'auto' : 'none';
-    vtkCanvas.style.display = useCPUCanvas ? 'none' : '';
-    cpuCanvas.classList.toggle(CANVAS_CSS_CLASS, useCPUCanvas);
-    vtkCanvas.classList.toggle(CANVAS_CSS_CLASS, !useCPUCanvas);
-
-    if (viewportElement) {
-      viewportElement.style.pointerEvents = useCPUCanvas ? 'none' : '';
     }
   }
 
