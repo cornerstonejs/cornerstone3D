@@ -257,7 +257,8 @@ For example `Planar/PlanarViewport.ts`.
   `getViewState()` and `resetViewState()`. The family class does not expose
   `getCamera()` or `setCamera()`. See GENVIEW-LEGACY.
 - **GENVIEW-FAMILY-7** The family class creates the canvas or the DOM element of
-  the family in the constructor, and it puts the element on the render context.
+  the family in the constructor, itself or with a part such as
+  `Planar/PlanarCanvasLayers.ts`, and it puts the element on the render context.
   A render path receives the element, and it does not create one.
 
 ### The view state, and the appearance (GENVIEW-STATE)
@@ -304,8 +305,8 @@ For example `Planar/PlanarResolvedView.ts`. Each one extends `ResolvedViewportVi
 
 ### The render path (GENVIEW-PATH)
 
-For example `Planar/VtkImageMapperRenderPath.ts`,
-`Planar/CpuImageSliceRenderPath.ts`.
+For example `Planar/VtkFrameRenderPath.ts`,
+`Planar/CanvasFrameRenderPath.ts`.
 
 - **GENVIEW-PATH-1** A render path owns the drawing and the runtime resources of
   one data shape in one render mode. It owns the mount, the draw, the resize and
@@ -473,6 +474,40 @@ group says which part of a viewport owns each piece of the fidelity.
   `applyVolume3DCamera.ts` (the camera of vtk.js), `volume3DViewReference.ts`
   (the view references) and `applyVolume3DAppearance.ts` (the look of a
   volume). Each takes what it needs as arguments, and not the viewport.
+  In the `Planar` family a job that keeps state, or that asks the viewport while
+  it works, is a class. It owns its state, nothing else writes it, and it gets
+  what it asks for as a small typed host, and not the viewport.
+  `PlanarViewport.ts` makes these parts and connects them:
+
+  | Part                               | Job                                                            |
+  | ---------------------------------- | -------------------------------------------------------------- |
+  | `PlanarMountedData.ts`             | Which display set is the source, and what the bindings answer  |
+  | `PlanarMountRecords.ts`            | What each mount read and chose                                 |
+  | `PlanarDataLoader.ts`              | The inputs of the render path decision, and the load           |
+  | `PlanarSceneMounts.ts`             | What `setDisplaySets` does in order                            |
+  | `PlanarToolImages.ts`              | The images that tools lay over the picture                     |
+  | `PlanarLayerRouting.ts`            | Which layers a change moves to another render mode             |
+  | `PlanarRemounts.ts`                | The mounts in place that such a move makes                     |
+  | `PlanarVolumeMoves.ts`             | The requests to move from the images to their volume           |
+  | `PlanarGpuSlabHolds.ts`            | The 3D textures that stay while a slab changes                 |
+  | `PlanarWithheldSlabs.ts`           | The slab that a binding keeps until its remount                |
+  | `PlanarRenderPlanTracker.ts`       | How each layer is drawn and why, and the event of a change     |
+  | `PlanarViewResolver.ts`            | The resolved view and the size of the canvas, and their caches |
+  | `PlanarViewReferenceController.ts` | The view references, given and taken                           |
+  | `PlanarOrientations.ts`            | The orientation of the view, asked for, reset or possible      |
+  | `PlanarDimensionGroup.ts`          | The time point of a dynamic volume, and its event              |
+  | `PlanarRequestedImage.ts`          | Whether the image that was asked for last shows                |
+  | `PlanarCanvasLayers.ts`            | The two canvases, and the finished picture on them             |
+  | `PlanarRendererContent.ts`         | What an application put into the vtk.js renderer               |
+  | `PlanarDrawHolds.ts`               | The draws that wait for the end of a change                    |
+  | `PlanarRenderPathErrors.ts`        | The render paths that threw                                    |
+
+  Any other job is a file of functions, as `planarSliceState.ts` (the
+  slice that a view opens on, and after a turn), `planarSliceBand.ts`,
+  `planarReferenceViewableCheck.ts` and `planarMountOptions.ts`. The class keeps
+  the public API, the view state, and the order in which the parts and the
+  events follow each other.
+
 - **GENVIEW-FILE-4** Code that two or more families share lives in
   `Viewports/`, and not in `packages/core/src/utilities/`. Today
   `viewportProjection.ts`, `viewReferenceCompatibility.ts` and
@@ -566,3 +601,4 @@ The § Known deviations section holds what is open.
 | `utilities/ECGUtilities.ts` held the ECG layout, metric and drawing code, outside the family directory, and served the ECG family and the deprecated class. The code is now in `Viewports/ECG/`, and 6.0 removed `utilities.ECGUtilities`.                                 | [#2899](https://github.com/cornerstonejs/cornerstone3D/pull/2899) | GENVIEW-FILE-1, GENVIEW-FILE-5                                |
 | The ECG layout had two attributes: `layoutType`, a closed list of names, and `traceRegions`, which no code read. `traceLayout` now takes a registered name or a full definition.                                                                                           | [#2899](https://github.com/cornerstonejs/cornerstone3D/pull/2899) | GENVIEW-ECG-1, GENVIEW-ECG-2                                  |
 | The video viewport class made the canvas of the masks over a video, drew on it, read the pixels of a frame through a canvas and listened to the video element. `VideoOverlayLayer`, `VideoPicture` and `VideoFrameTracker` do it now.                                      | the 6.0 branch                                                    | GENVIEW-FAMILY-1, GENVIEW-FAMILY-4                            |
+| The planar viewport class cleared, filtered and copied the pictures of its two canvases, and drew the lines of an application on one of them. `PlanarCanvasLayers` and `PlanarRendererContent` do it now.                                                                  | the 6.0 branch                                                    | GENVIEW-FAMILY-1, GENVIEW-FAMILY-4                            |
