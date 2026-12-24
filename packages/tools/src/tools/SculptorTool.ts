@@ -21,6 +21,12 @@ import {
   ChangeTypes,
 } from '../enums';
 import { triggerAnnotationRender } from '../utilities/triggerAnnotationRender';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
+import {
+  beginSculpting,
+  endSculpting,
+  isBeingSculpted,
+} from '../stateManagement/annotation/sculptedAnnotation';
 import {
   hideElementCursor,
   resetElementCursor,
@@ -710,10 +716,25 @@ class SculptorTool extends BaseTool {
       return;
     }
 
+    if (!isBeingSculpted(activeAnnotation)) {
+      beginSculpting(activeAnnotation, getEnabledElement(element).viewport);
+      this.renderTextBoxes(element);
+    }
+
     const points = activeAnnotation.data.contour.polyline;
 
     this.sculpt(eventData, points);
   };
+
+  /** Every pane shows the text box of the contour, or hides it. */
+  private renderTextBoxes(element: HTMLDivElement): void {
+    triggerAnnotationRender(
+      getViewportsWithToolToRender(
+        element,
+        this.configuration.referencedToolName
+      )
+    );
+  }
 
   /**
    * Attaches event listeners to the element such that is is visible, modifiable, and new data can be created.
@@ -760,6 +781,8 @@ class SculptorTool extends BaseTool {
    * @param element - The viewport element to remove event listeners from.
    */
   protected deactivateModify(element: HTMLDivElement): void {
+    endSculpting();
+    this.renderTextBoxes(element);
     element.removeEventListener(
       Events.MOUSE_UP,
       this.endCallback as EventListener

@@ -1,3 +1,4 @@
+import { isBeingSculpted } from '../../stateManagement/annotation/sculptedAnnotation';
 import {
   cache,
   displaySetRegistry,
@@ -206,9 +207,11 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
       !(
         // A click opens no edit. The flag follows the annotation that was
         // measured last, so it says nothing about the one under the pointer.
-        (creating || this.memo) &&
-        this.isHandleOutsideImage &&
-        this.configuration.preventHandleOutsideImage
+        (
+          (creating || this.memo) &&
+          this.isHandleOutsideImage &&
+          this.configuration.preventHandleOutsideImage
+        )
       )
     )
       return true;
@@ -546,7 +549,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
    * @param options.canvasCoordinates - Canvas anchor points for the link line (and for placement when placementPoints omitted)
    * @param options.textBoxUID - Optional UID for the text box SVG group (default '1')
    * @param options.placementPoints - Optional; when provided, used for getTextBoxCoordsCanvas only (e.g. circle ROI uses corners for placement, center for link)
-   * @returns true if the text box was drawn, false if visibility was off or there is no text
+   * @returns true if the text box was drawn, false if visibility was off, there is no text or the annotation is being sculpted
    */
   protected renderLinkedTextBoxAnnotation(options: {
     enabledElement: Types.IEnabledElement;
@@ -573,7 +576,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     const { annotationUID, data } = annotation;
 
     const styleOptions = this.getLinkedTextBoxStyle(styleSpecifier, annotation);
-    if (!styleOptions.visibility) return false;
+    if (!styleOptions.visibility || isBeingSculpted(annotation)) return false;
 
     if (!textLines?.some((line) => line != null && line !== '')) {
       // Keep the position for a later text, but not the bounds of the last one

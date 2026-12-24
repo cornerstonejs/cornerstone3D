@@ -4,48 +4,12 @@ import {
   area,
   Freehand,
   openContourScene,
+  openSecondPane,
   settled,
   Spline,
 } from './contourScene';
 
 const { Events } = Enums;
-
-/** Show the images of a scene in a second pane of the same tool group. */
-async function openSecondPane({ viewport, group, maskKey }, size, options) {
-  const element = document.createElement('div');
-  for (const side of [
-    'offsetWidth',
-    'offsetHeight',
-    'clientWidth',
-    'clientHeight',
-  ])
-    Object.defineProperty(element, side, { value: size });
-  element.getBoundingClientRect = () => ({
-    left: 0,
-    top: 0,
-    x: 0,
-    y: 0,
-    width: size,
-    height: size,
-    right: size,
-    bottom: size,
-  });
-  document.body.appendChild(element);
-  const engine = viewport.getRenderingEngine();
-  const viewportId = maskKey + '-second';
-  engine.enableElement({
-    viewportId,
-    type: CoreEnums.ViewportType.PLANAR,
-    element,
-  });
-  const second = engine.getViewport(viewportId);
-  await second.setDisplaySets({
-    displaySetId: maskKey,
-    options: { initialImageIdIndex: 0, ...options },
-  });
-  group.addViewport(viewportId, engine.id);
-  return second;
-}
 
 const frames = async (count) => {
   for (let i = 0; i < count; i++) {
