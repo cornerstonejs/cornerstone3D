@@ -48,6 +48,26 @@ function holdVolume(displaySetId) {
   );
 }
 
+/**
+ * Opens the gate of `holdVolume` and lets everything that follows run, in
+ * virtual time. A volume that loads updates its picture at each tick of a clock
+ * of 100 ms (`PLANAR_LOADING_UPDATE_MS`), so in real time a slow machine adds
+ * draws that do not belong to the move.
+ */
+async function openInVirtualTime() {
+  jest.useFakeTimers();
+
+  try {
+    gates.open();
+
+    for (let turn = 0; turn < 6; turn++) {
+      await jest.advanceTimersByTimeAsync(1);
+    }
+  } finally {
+    jest.useRealTimers();
+  }
+}
+
 beforeEach(async () => {
   setUpHeldSeries();
   ct = createHeldSeries('ct', {
@@ -103,8 +123,7 @@ describe('A turn of acquired images to another plane', () => {
 
     eventTarget.addEventListener(Events.RENDERING_PIPELINE_CHANGED, onPipeline);
     events.clear();
-    gates.open();
-    await settle();
+    await openInVirtualTime();
     eventTarget.removeEventListener(
       Events.RENDERING_PIPELINE_CHANGED,
       onPipeline
@@ -140,8 +159,7 @@ describe('A turn of acquired images to another plane', () => {
 
     const events = recordEvents(viewport, ['drawn']);
 
-    gates.open();
-    await settle();
+    await openInVirtualTime();
 
     expect(viewport.getViewState().orientation).toBe(CORONAL);
     expect(
