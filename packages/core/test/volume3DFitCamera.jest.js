@@ -136,6 +136,20 @@ describe('The camera of a 3D viewport', () => {
     expect(cameraNow().parallelScale).toBeCloseTo(5);
   });
 
+  it('fits a flat surface that is seen from its edge by its width, and a line that is seen from its end', () => {
+    // One contour, as a surface: 30 by 20 mm and no height, seen from the front.
+    renderer.addActor(boxOf(30, 20, 0));
+    turnToOrientationOption(contextOf({ orientation: 'coronal' }));
+    expect(cameraNow().focalPoint).toEqual([15, 10, 0]);
+    // 30 mm on 100 pixels are 15 mm on the 50 pixels of the height.
+    expect(cameraNow().parallelScale).toBeCloseTo(7.5);
+
+    renderer.removeAllViewProps();
+    renderer.addActor(boxOf(0, 40, 0));
+    turnToOrientationOption(contextOf({ orientation: 'coronal' }));
+    expect(cameraNow().parallelScale).toBeCloseTo(20);
+  });
+
   it('keeps at a reset the zoom, the pan or the side of the plane that it is told to keep', () => {
     const content = { bounds: [0, 20, 0, 40, 0, 60] };
     const camera = {

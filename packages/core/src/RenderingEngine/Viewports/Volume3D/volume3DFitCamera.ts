@@ -169,7 +169,8 @@ function fitVolume3DCamera(
  * viewport at (`renderedSize`), and the camera stands ten bounding radii away along
  * the view plane normal. With image data the extent is that of the image cube
  * and the focal point is its centre voxel. Without image data the extent and
- * the centre are those of the bounds.
+ * the centre are those of the bounds. Content without an extent in the view, a
+ * line that is seen from its end, is fitted by its radius.
  *
  * @internal
  */
@@ -223,8 +224,13 @@ export function getVolume3DFitCamera(
   const insetImageMultiplier = getConfiguration().rendering?.useLegacyCameraFOV
     ? 1.1
     : 1;
-  const parallelScale =
-    scaleFactor < 1
+  // A flat surface that is seen from its edge has a width and no height, and
+  // so no aspect ratio. A line that is seen from its end has neither.
+  const heightWithoutRatio =
+    widthWorld / canvasAspectRatio || 2 * getBoundsRadius(bounds);
+  const parallelScale = !heightWorld
+    ? (insetImageMultiplier * heightWithoutRatio) / 2
+    : scaleFactor < 1
       ? (insetImageMultiplier * heightWorld) / 2
       : (insetImageMultiplier * heightWorld * scaleFactor) / 2;
   const radius = getBoundsRadius(bounds) * VOLUME_3D_RADIUS_MULTIPLIER;
