@@ -13,7 +13,6 @@ import type {
   ActorEntry,
   VOILUTState,
   ICamera,
-  IDynamicImageVolume,
   IImageData,
   Point2,
   Point3,
@@ -38,10 +37,7 @@ import {
 import { getVolumeScalarRange } from '../scalarRange';
 import { viewportProjection } from '../viewportProjection';
 import { disableViewportWidgets } from '../viewportWidgets';
-import {
-  getDimensionGroupReferenceContext,
-  type ViewReferenceContext,
-} from '../viewReferenceCompatibility';
+import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import { DefaultVolume3DDataProvider } from './DefaultVolume3DDataProvider';
 import {
   findDynamicVolume,
@@ -69,14 +65,17 @@ import {
   type Volume3DProjectionFit,
   type Volume3DProjectionFraming,
 } from './Volume3DProjectionTypes';
-import {
-  getVolume3DViewUpInPlane,
-  withPositionOfDirection,
-} from './volume3DProjectionCamera';
+import { withPositionOfDirection } from './volume3DProjectionCamera';
 import {
   getVolume3DZeroRotationViewUp,
   setVolume3DZeroRotationViewUp,
 } from './volume3DProjectionSnapshot';
+import {
+  getReferencedDimensionGroup,
+  getViewReferenceCamera,
+  getVolume3DReferenceContexts,
+  getVolume3DViewReference,
+} from './volume3DViewReference';
 import {
   VOLUME_3D_FIT_VIEW_ANGLE,
   getOrientationVectors,
@@ -855,45 +854,11 @@ class VolumeViewport3D extends BaseViewport<
   getViewReference(
     viewRefSpecifier: ViewReferenceSpecifier = {}
   ): ViewReference {
-    const binding = this.getVolumeBinding(viewRefSpecifier.volumeId);
-    const data = getVolumePayload(binding);
-    const camera = this.getViewState();
-    const FrameOfReferenceUID = this.getFrameOfReferenceUID();
-    const cameraFocalPoint = camera.focalPoint as Point3 | undefined;
-    const viewPlaneNormal = camera.viewPlaneNormal as Point3 | undefined;
-    const viewUp = camera.viewUp as Point3 | undefined;
-    const viewReference: ViewReference = {
-      FrameOfReferenceUID,
-      displaySetId: binding?.data.id,
-      cameraFocalPoint,
-      viewPlaneNormal,
-      viewUp,
-    };
-
-    if (data) {
-      viewReference.volumeId = data.volumeId;
-      Object.assign(
-        viewReference,
-        getDimensionGroupReferenceContext(
-          getShownVolume(data.imageVolume, camera)
-        )
-      );
-    }
-
-    if (cameraFocalPoint && viewPlaneNormal && viewUp) {
-      viewReference.planeRestriction = {
-        FrameOfReferenceUID,
-        point: cameraFocalPoint,
-        inPlaneVector1: viewUp,
-        inPlaneVector2: vec3.cross(
-          vec3.create(),
-          viewUp as unknown as vec3,
-          viewPlaneNormal as unknown as vec3
-        ) as Point3,
-      };
-    }
-
-    return viewReference;
+    return getVolume3DViewReference(
+      this.getVolumeBinding(viewRefSpecifier.volumeId),
+      this.getViewState(),
+      this.getFrameOfReferenceUID()
+    );
   }
 
   /**
@@ -1108,19 +1073,13 @@ class VolumeViewport3D extends BaseViewport<
 
     const viewStatePatch = getViewReferenceCamera(this.getViewState(), viewRef);
 
-    // A reference may come from a different pane. Ignore an unavailable
-    // phase here, even if a second volume in the fusion has that phase.
-    const group = viewRef.dimensionGroupNumber;
-    if (
-      group !== undefined &&
-      getOwnDimensionGroupNumber(viewRef, findDynamicVolume(this.bindings)) &&
-      (!viewRef.volumeId ||
-        getOwnDimensionGroupNumber(
-          viewRef,
-          findDynamicVolume(this.bindings, viewRef.volumeId)
-        ))
-    ) {
-      this.setViewState({ ...viewStatePatch, dimensionGroupNumber: group });
+    const dimensionGroupNumber = getReferencedDimensionGroup(
+      this.bindings,
+      viewRef
+    );
+
+    if (dimensionGroupNumber) {
+      this.setViewState({ ...viewStatePatch, dimensionGroupNumber });
     } else if (viewStatePatch) {
       this.setViewState(viewStatePatch);
     }
@@ -1389,31 +1348,11 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   protected getReferenceViewContexts(): ViewReferenceContext[] {
-    const contexts: ViewReferenceContext[] = [];
-    const camera = this.getViewState();
-
-    for (const [displaySetId, binding] of this.bindings.entries()) {
-      const data = getVolumePayload(binding);
-      const volumeId = data?.volumeId;
-      const volume = data?.imageVolume as IDynamicImageVolume | undefined;
-      const shown = volume && getShownVolume(volume, camera);
-      contexts.push({
-        getDimensionGroupImageIds:
-          volume?.getDimensionGroupImageIds?.bind(volume),
-        displaySetId,
-        displaySetIds: [binding.data.id],
-        frameOfReferenceUID:
-          binding.getFrameOfReferenceUID() ?? this.getFrameOfReferenceUID(),
-        imageIds: shown?.imageIds,
-        volumeId,
-        volumeIds: volumeId ? [volumeId] : undefined,
-        cameraFocalPoint: camera.focalPoint as Point3 | undefined,
-        viewPlaneNormal: camera.viewPlaneNormal as Point3 | undefined,
-        ...(volume && getDimensionGroupReferenceContext(shown)),
-      });
-    }
-
-    return contexts.length ? contexts : super.getReferenceViewContexts();
+    return this.bindings.size
+      ? getVolume3DReferenceContexts(this.bindings, this.getViewState(), () =>
+          this.getFrameOfReferenceUID()
+        )
+      : super.getReferenceViewContexts();
   }
 
   private requestRenderingEngineRender(): void {
@@ -1497,64 +1436,3 @@ class VolumeViewport3D extends BaseViewport<
 }
 
 export default VolumeViewport3D;
-
-/**
- * The camera of a view reference on a 3D viewport, from its camera now: the
- * view plane normal of the reference, or the normal of the in-plane vectors
- * of its plane restriction, with the view up of the reference made normal to
- * it, and the focal point and the position moved along that normal onto the
- * plane of the point of the reference. The distance of the camera stays.
- * Undefined when the reference names neither a normal nor a point.
- */
-function getViewReferenceCamera(
-  camera: ICamera,
-  viewRef: ViewReference
-): Partial<Volume3DCamera> | undefined {
-  const { planeRestriction } = viewRef;
-  const planeNormal =
-    planeRestriction?.inPlaneVector1 && planeRestriction.inPlaneVector2
-      ? vec3.cross(
-          vec3.create(),
-          planeRestriction.inPlaneVector2,
-          planeRestriction.inPlaneVector1
-        )
-      : undefined;
-  const referenceNormal =
-    viewRef.viewPlaneNormal ??
-    (planeNormal && vec3.length(planeNormal) > 0 ? planeNormal : undefined);
-  const point = viewRef.cameraFocalPoint ?? planeRestriction?.point;
-
-  if (!referenceNormal && !point) {
-    return;
-  }
-
-  const viewPlaneNormal = vec3.normalize(
-    vec3.create(),
-    referenceNormal ?? camera.viewPlaneNormal
-  );
-  const viewUp = getVolume3DViewUpInPlane(viewPlaneNormal, [
-    viewRef.viewUp ?? planeRestriction?.inPlaneVector1,
-    camera.viewUp,
-  ]);
-  const distance = vec3.distance(camera.position, camera.focalPoint);
-  const alongNormal = point
-    ? vec3.dot(
-        vec3.subtract(vec3.create(), point, camera.focalPoint),
-        viewPlaneNormal
-      )
-    : 0;
-  const focalPoint = vec3.scaleAndAdd(
-    vec3.create(),
-    camera.focalPoint,
-    viewPlaneNormal,
-    alongNormal
-  );
-
-  return {
-    focalPoint: [...focalPoint] as Point3,
-    position: [
-      ...vec3.scaleAndAdd(vec3.create(), focalPoint, viewPlaneNormal, distance),
-    ] as Point3,
-    viewUp,
-  };
-}
