@@ -59,7 +59,6 @@ import type {
 } from '../../../types';
 import { isImageActor } from '../../../utilities/actorCheck';
 import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
-import cache from '../../../cache/cache';
 import type { PlaneRestriction } from '../../../types/IViewport';
 import { deepClone } from '../../../utilities/deepClone';
 import { deepEqual } from '../../../utilities/deepEqual';
@@ -97,9 +96,7 @@ import {
   isPointInSliceBand,
   type SliceBand,
 } from '../../../utilities/sliceBand';
-import toCacheVolumeId from '../../helpers/toCacheVolumeId';
 import {
-  displaySetShapeError,
   registerTemporaryDisplaySet,
   getVolumeOrImageDisplaySet,
 } from '../displaySetAccess';
@@ -188,6 +185,9 @@ import {
   reductionFactorsOf,
 } from '../../helpers/fidelityIndicator/fidelityIndicatorState';
 import PlanarMountedData from './PlanarMountedData';
+import PlanarMountRecords, {
+  readRegisteredDescriptor,
+} from './PlanarMountRecords';
 import PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
 import PlanarViewReferenceController from './PlanarViewReferenceController';
 import { getOrientationOfReference } from './planarReferenceOrientation';
@@ -203,7 +203,6 @@ import {
   getImageIdIndexOfInitialViewReference,
   getMountedOptions,
   getSourceFirstOrder,
-  isPlanarDisplaySetDescriptor,
   localImage,
   type OverlayOptions,
   overlayDescriptor,
@@ -232,7 +231,6 @@ import type {
   PlanarOrientation,
   PlanarPayload,
   PlanarDisplaySetDescriptor,
-  PlanarMountedDisplaySet,
   PlanarMountOptions,
   PlanarViewFraming,
   PlanarViewFramingSelector,
@@ -354,6 +352,7 @@ class PlanarViewport extends BaseViewport<
     render: () => this.render(),
   });
   private readonly renderPathErrors: PlanarRenderPathErrors;
+  private readonly mountRecords = new PlanarMountRecords(this.bindings);
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
     displaySetId: string;
@@ -374,16 +373,6 @@ class PlanarViewport extends BaseViewport<
     update: Promise<void>;
     modes: Map<string, PlanarEffectiveRenderMode>;
   };
-  /**
-   * What the viewport keeps of each mounted display set: the descriptor that
-   * the mount read, the mode that it chose and its options. Every read after
-   * the mount (a live render backend switch, a slab, an orientation check,
-   * the replacement of the source) reads this, not the registry.
-   */
-  private readonly mountedDisplaySets = new Map<
-    string,
-    PlanarMountedDisplaySet
-  >();
   /**
    * The slab that a mounted binding draws while its display set waits for a
    * remount to the render mode of a new slab (`setAppearanceState`).
@@ -446,7 +435,7 @@ class PlanarViewport extends BaseViewport<
       getFirstBinding: () => this.getFirstBinding(),
       getBindings: () => this.bindings.entries(),
       getMountedVolumeId: (displaySetId) =>
-        this.getMountedVolumeId(displaySetId),
+        this.mountRecords.getVolumeId(displaySetId),
       removeDisplaySet: (displaySetId) =>
         this.removeDisplaySetBinding(displaySetId),
       promoteFirstDisplaySetToSource: () =>
@@ -462,7 +451,7 @@ class PlanarViewport extends BaseViewport<
       getDisplaySetAppearance: (displaySetId) =>
         this.getDisplaySetAppearance(displaySetId),
       getMountedVolumeId: (displaySetId) =>
-        this.getMountedVolumeId(displaySetId),
+        this.mountRecords.getVolumeId(displaySetId),
       getRenderContext: () => this.renderContext,
       getResolvedView: (viewArgs) => this.getResolvedView(viewArgs),
       getViewState: () => this.viewState,
@@ -966,7 +955,6 @@ class PlanarViewport extends BaseViewport<
         getVolumeOrImageDisplaySet(displaySetId)?.imageIds
       );
     }
-    const previousMount = this.mountedDisplaySets.get(displaySetId);
     const restoreAppearance = this.stageMountedAppearance(
       displaySetId,
       { visible: true },
@@ -974,13 +962,12 @@ class PlanarViewport extends BaseViewport<
     );
     let added = false;
 
-    const candidate = {
+    const restoreRecord = this.mountRecords.stage(displaySetId, {
       descriptor: dataSet,
       onVolumePath,
       requestedVolumeId: resolvedOptions.volumeId,
       options: getMountedOptions(resolvedOptions, onVolumePath, data.volumeId),
-    };
-    this.mountedDisplaySets.set(displaySetId, candidate);
+    });
     this.volumeMoves.delete(displaySetId);
     this.warnedOfNoVolume.delete(displaySetId);
     this.pendingInitialViewReference =
@@ -1002,13 +989,8 @@ class PlanarViewport extends BaseViewport<
     } finally {
       this.pendingInitialViewReference = undefined;
 
-      if (
-        !added &&
-        this.mountedDisplaySets.get(displaySetId) === candidate &&
-        !this.isDestroyed
-      ) {
+      if (!added && !this.isDestroyed && restoreRecord()) {
         restoreAppearance();
-        this.restoreMountedDisplaySet(displaySetId, previousMount);
       }
     }
 
@@ -1048,10 +1030,10 @@ class PlanarViewport extends BaseViewport<
     // the depth of existing masks before drawing the new combination.
     if (
       this.getDisplaySetRole(displaySetId) === 'overlay' &&
-      !this.isSegmentationOverlayBinding(displaySetId)
+      !this.mountRecords.isSegmentationOverlay(displaySetId)
     ) {
       for (const [id, binding] of this.bindings) {
-        if (this.isSegmentationOverlayBinding(id)) {
+        if (this.mountRecords.isSegmentationOverlay(id)) {
           binding.applyViewState(this.viewState);
         }
       }
@@ -1121,7 +1103,7 @@ class PlanarViewport extends BaseViewport<
     options: PlanarMountOptions;
   }> {
     return this.displaySetBindings(options).map(([displaySetId, binding]) => {
-      const mounted = this.mountedDisplaySets.get(displaySetId);
+      const mounted = this.mountRecords.get(displaySetId);
       const snapshot: OverlayOptions = {
         ...mounted?.options,
         role: binding.role,
@@ -1168,7 +1150,7 @@ class PlanarViewport extends BaseViewport<
    */
   protected override removeDisplaySetBinding(displaySetId: string): void {
     this.viewResolver.clear();
-    this.mountedDisplaySets.delete(displaySetId);
+    this.mountRecords.delete(displaySetId);
     this.volumeMoves.delete(displaySetId);
     this.warnedOfNoVolume.delete(displaySetId);
     this.renderPathErrors.clear(displaySetId);
@@ -2153,7 +2135,7 @@ class PlanarViewport extends BaseViewport<
     props: PlanarDisplaySetAppearance | undefined
   ): PlanarRenderModeDecision | undefined {
     const binding = this.bindings.get(displaySetId);
-    const mounted = this.mountedDisplaySets.get(displaySetId);
+    const mounted = this.mountRecords.get(displaySetId);
 
     if (this.isDestroyed || !binding || !mounted) {
       return;
@@ -2250,7 +2232,7 @@ class PlanarViewport extends BaseViewport<
       }
     }
     for (const [id, binding] of this.bindings) {
-      if (!this.mountedDisplaySets.get(id)?.onVolumePath) continue;
+      if (!this.mountRecords.get(id)?.onVolumePath) continue;
       const props = this.getAppearanceState(id);
       if (completedVolumeId) {
         const reason = this.renderPlan.getReason(id);
@@ -2681,7 +2663,7 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * Returns whether a mounted display set, the source or an overlay, is the
-   * volume of this id (`getMountedVolumeId`), whether the viewport draws its
+   * volume of this id (`PlanarMountRecords.getVolumeId`), whether the viewport draws its
    * images as they are or cuts its slices from the volume. A volume that the
    * cache does not hold, which the images would only get, does not count,
    * and neither does a volume of the same images under another id or of the
@@ -2691,18 +2673,14 @@ class PlanarViewport extends BaseViewport<
    * @returns `true` when a mounted display set is that volume.
    */
   hasVolumeId(volumeId: string): boolean {
-    for (const displaySetId of this.bindings.keys()) {
-      if (this.getMountedVolumeId(displaySetId) === volumeId) {
-        return true;
-      }
-    }
-
-    return false;
+    return this.mountRecords.hasVolume(
+      (mountedVolumeId) => mountedVolumeId === volumeId
+    );
   }
 
   /**
    * Returns whether the volume of a mounted display set
-   * (`getMountedVolumeId`) has an id that contains the given URI fragment:
+   * (`PlanarMountRecords.getVolumeId`) has an id that contains the given URI fragment:
    * the volume of the source or of any overlay, as the legacy volume viewport
    * looked through all its volumes, however the viewport draws it. A viewport
    * with no data has none.
@@ -2711,47 +2689,9 @@ class PlanarViewport extends BaseViewport<
    * @returns `true` when the volume of a mounted display set has the URI.
    */
   hasVolumeURI(volumeURI: string): boolean {
-    for (const displaySetId of this.bindings.keys()) {
-      if (this.getMountedVolumeId(displaySetId)?.includes(volumeURI)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  /**
-   * The volume of a mounted display set, however the viewport draws it: the
-   * volume that its slices are cut from, or, while its images are drawn as
-   * they are, the volume of those images that the cache holds under the id
-   * that the display set has as a volume (the `volumeId` of its mount, else
-   * of its registration, else the id of its images). A volume that the cache
-   * does not hold is one that the images would only get, and does not
-   * count: nothing is made or loaded to answer. Undefined for a display set
-   * that is not mounted.
-   */
-  private getMountedVolumeId(displaySetId: string): string | undefined {
-    const binding = this.getBinding(displaySetId);
-
-    if (!binding) {
-      return;
-    }
-
-    const { volumeId } = binding.data as LoadedData<PlanarPayload>;
-
-    if (isVolumeRenderMode(binding.rendering.renderMode)) {
-      return volumeId;
-    }
-
-    const requestedVolumeId =
-      this.mountedDisplaySets.get(displaySetId)?.requestedVolumeId;
-    const ownVolumeId = requestedVolumeId
-      ? toCacheVolumeId(requestedVolumeId)
-      : volumeId;
-
-    return ownVolumeId && cache.getVolume(ownVolumeId)
-      ? ownVolumeId
-      : undefined;
+    return this.mountRecords.hasVolume((volumeId) =>
+      Boolean(volumeId?.includes(volumeURI))
+    );
   }
 
   /**
@@ -3187,9 +3127,7 @@ class PlanarViewport extends BaseViewport<
       await this.pendingRenderPipelineUpdate.update.catch(() => undefined);
     }
 
-    return (
-      this.mountedDisplaySets.get(targetDisplaySetId)?.onVolumePath === true
-    );
+    return this.mountRecords.get(targetDisplaySetId)?.onVolumePath === true;
   }
 
   /**
@@ -3204,7 +3142,7 @@ class PlanarViewport extends BaseViewport<
     displaySetId: string,
     move: PlanarVolumeMove = {}
   ): boolean {
-    const mounted = this.mountedDisplaySets.get(displaySetId);
+    const mounted = this.mountRecords.get(displaySetId);
 
     if (this.isDestroyed || !mounted || !this.bindings.has(displaySetId)) {
       return false;
@@ -3251,7 +3189,7 @@ class PlanarViewport extends BaseViewport<
   private canSourceMoveToVolume(): boolean {
     const displaySetId = this.getSourceDisplaySetId();
     const mounted = displaySetId
-      ? this.mountedDisplaySets.get(displaySetId)
+      ? this.mountRecords.get(displaySetId)
       : undefined;
 
     if (!mounted || !this.bindings.has(displaySetId)) {
@@ -3333,7 +3271,7 @@ class PlanarViewport extends BaseViewport<
       return false;
     }
 
-    const dataSet = this.getDescriptor(targetDisplaySetId);
+    const dataSet = this.mountRecords.getDescriptor(targetDisplaySetId);
 
     if (!dataSet) {
       return false;
@@ -3437,7 +3375,7 @@ class PlanarViewport extends BaseViewport<
     );
     const sourceDisplaySetId = this.getSourceDisplaySetId();
     const mounted = sourceDisplaySetId
-      ? this.mountedDisplaySets.get(sourceDisplaySetId)
+      ? this.mountRecords.get(sourceDisplaySetId)
       : undefined;
 
     return mounted &&
@@ -4005,7 +3943,7 @@ class PlanarViewport extends BaseViewport<
       for (const [displaySetId, binding] of this.bindings) {
         if (
           binding !== sourceBinding &&
-          this.isSegmentationOverlayBinding(displaySetId) === masks
+          this.mountRecords.isSegmentationOverlay(displaySetId) === masks
         ) {
           renderBinding(binding, displaySetId);
         }
@@ -4186,7 +4124,7 @@ class PlanarViewport extends BaseViewport<
         continue;
       }
 
-      const mounted = this.mountedDisplaySets.get(displaySetId);
+      const mounted = this.mountRecords.get(displaySetId);
 
       if (!mounted) {
         continue;
@@ -4334,12 +4272,12 @@ class PlanarViewport extends BaseViewport<
     appearanceBefore: ReturnType<PlanarViewport['getAppearanceSnapshot']>;
     undo: () => void;
   } {
-    const mounted = this.mountedDisplaySets.get(displaySetId);
+    const mounted = this.mountRecords.get(displaySetId);
     const appearanceBefore = this.getAppearanceSnapshot(displaySetId);
     const viewStateBefore = this.viewState;
 
     if (mounted) {
-      this.mountedDisplaySets.set(displaySetId, {
+      this.mountRecords.set(displaySetId, {
         ...mounted,
         onVolumePath: true,
         options: getMountedOptions(
@@ -4359,8 +4297,8 @@ class PlanarViewport extends BaseViewport<
     return {
       appearanceBefore,
       undo: () => {
-        if (mounted && this.mountedDisplaySets.has(displaySetId)) {
-          this.mountedDisplaySets.set(displaySetId, mounted);
+        if (mounted && this.mountRecords.get(displaySetId)) {
+          this.mountRecords.set(displaySetId, mounted);
         }
 
         if (this.bindings.get(displaySetId) === binding) {
@@ -4562,7 +4500,7 @@ class PlanarViewport extends BaseViewport<
    */
   private canDrawAcquiredFrames(displaySetId: string): boolean {
     const binding = this.bindings.get(displaySetId);
-    const mounted = this.mountedDisplaySets.get(displaySetId);
+    const mounted = this.mountRecords.get(displaySetId);
 
     if (!binding || !mounted) {
       return false;
@@ -4799,13 +4737,13 @@ class PlanarViewport extends BaseViewport<
       nextSourceId === sourceDisplaySetId &&
       nextSourceRenderMode !== undefined &&
       isVolumeRenderMode(nextSourceRenderMode) ===
-        this.mountedDisplaySets.get(sourceDisplaySetId)?.onVolumePath;
+        this.mountRecords.get(sourceDisplaySetId)?.onVolumePath;
 
     const displaySetIds = Array.from(this.bindings.keys());
     const kept = new Set(
       preserveSegmentationOverlays
         ? displaySetIds.filter((displaySetId) =>
-            this.isSegmentationOverlayBinding(displaySetId)
+            this.mountRecords.isSegmentationOverlay(displaySetId)
           )
         : []
     );
@@ -4814,85 +4752,6 @@ class PlanarViewport extends BaseViewport<
       if (!kept.has(displaySetId)) {
         this.removeDisplaySetBinding(displaySetId);
       }
-    }
-  }
-
-  /**
-   * Returns whether a mounted binding is an externally-managed segmentation
-   * overlay: an overlay-role binding whose descriptor, as its mount read it,
-   * references a segmentation.
-   */
-  private isSegmentationOverlayBinding(displaySetId: string): boolean {
-    if (this.getDisplaySetRole(displaySetId) !== 'overlay') {
-      return false;
-    }
-
-    return (
-      this.mountedDisplaySets.get(displaySetId)?.descriptor.reference?.kind ===
-      'segmentation'
-    );
-  }
-
-  /**
-   * The descriptor of a display set: as its mount read it when it is
-   * mounted, else as it is registered now (for a question about a mount
-   * that has not happened).
-   */
-  private getDescriptor(
-    displaySetId: string
-  ): PlanarDisplaySetDescriptor | undefined {
-    const mounted = this.mountedDisplaySets.get(displaySetId);
-
-    if (mounted) {
-      return mounted.descriptor;
-    }
-
-    const dataSet = getVolumeOrImageDisplaySet(displaySetId);
-
-    return isPlanarDisplaySetDescriptor(dataSet) ? dataSet : undefined;
-  }
-
-  /**
-   * Reads the registration of a display set for a mount, once, and gives a
-   * copy that the mount keeps. A display set that is not registered, or
-   * whose descriptor a planar viewport cannot show, fails the mount with the
-   * message of `displaySetShapeError`. A descriptor that still carries
-   * `initialImageIdIndex` fails it too: that index is a mount option.
-   */
-  private readRegisteredDescriptor(
-    displaySetId: string
-  ): PlanarDisplaySetDescriptor {
-    const dataSet = getVolumeOrImageDisplaySet(displaySetId);
-
-    if (!isPlanarDisplaySetDescriptor(dataSet)) {
-      throw displaySetShapeError(
-        'PlanarViewport',
-        displaySetId,
-        'imageIds or volumeId of a cached volume'
-      );
-    }
-
-    if (dataSet.initialImageIdIndex !== undefined) {
-      throw new Error(
-        `[PlanarViewport] The display set "${displaySetId}" is registered with ` +
-          `initialImageIdIndex, which is a mount option: remove it from the ` +
-          `descriptor and pass it on the mount, ` +
-          `setDisplaySets({ displaySetId, options: { initialImageIdIndex } })`
-      );
-    }
-
-    return { ...dataSet, imageIds: [...dataSet.imageIds] };
-  }
-
-  /** Puts back the mount record that a mount which did not bind replaced. */
-  private restoreMountedDisplaySet(
-    displaySetId: string,
-    mounted: PlanarMountedDisplaySet | undefined
-  ): void {
-    if (mounted) {
-      this.mountedDisplaySets.set(displaySetId, mounted);
-    } else {
-      this.mountedDisplaySets.delete(displaySetId);
     }
   }
 
@@ -4933,7 +4792,7 @@ class PlanarViewport extends BaseViewport<
     const dataSet =
       loaded?.dataSet ??
       context.descriptor ??
-      this.readRegisteredDescriptor(displaySetId);
+      readRegisteredDescriptor(displaySetId);
     const resolvedOrientation = this.resolveRequestedOrientation(
       options.orientation,
       dataSet.imageIds
@@ -5235,7 +5094,7 @@ class PlanarViewport extends BaseViewport<
       this.getResolvedCameraForEvent()?.viewPlaneNormal
     );
     const mounted = sourceDisplaySetId
-      ? this.mountedDisplaySets.get(sourceDisplaySetId)
+      ? this.mountRecords.get(sourceDisplaySetId)
       : undefined;
 
     if (
@@ -5269,8 +5128,8 @@ class PlanarViewport extends BaseViewport<
     displaySetId: string,
     orientation: PlanarViewState['orientation']
   ): boolean {
-    const dataSet = this.getDescriptor(displaySetId);
-    const mounted = this.mountedDisplaySets.get(displaySetId);
+    const dataSet = this.mountRecords.getDescriptor(displaySetId);
+    const mounted = this.mountRecords.get(displaySetId);
 
     if (!dataSet) {
       return false;
