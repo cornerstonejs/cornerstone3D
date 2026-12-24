@@ -21,8 +21,7 @@ import {
   getExactSliceAxis,
   isRayAlongAxis,
 } from '../../utilities/volumeSliceGeometry';
-import { getConvexPolygon } from '../../internal/slabFootprint';
-import { getSlabPoints } from './vtkSharedImageResliceMapper';
+import { getSlabPolygonOf } from './vtkSharedImageResliceMapper';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import { Representation } from '@kitware/vtk.js/Rendering/Core/Property/Constants';
 import InterpolationType from '../../enums/InterpolationType';
@@ -214,14 +213,12 @@ function findLabelOutlineProperties(actor, currentValidInputs) {
  * helpers of vtk.js: around everything that the slab shows, not only the cut of
  * the plane. A slab beside the volume has none.
  *
- * @param points - The corners of what the slab shows (`getSlabPoints`)
+ * @param polygon - The corners of what the slab shows (`getSlabPolygonOf`)
  */
-function computeSlabGeometryData(points, slicePlane) {
+function computeSlabGeometryData(polygon, slicePlane) {
   const normal = [...slicePlane.getNormal()];
 
   vtkMath.normalize(normal);
-
-  const polygon = getConvexPolygon(points, normal);
 
   return {
     points: Float32Array.from(polygon.flat()),
@@ -286,18 +283,18 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
     const normal = slicePlane.getNormal();
     const axis = getExactSliceAxis(grid, normal);
     // The rays of any other slab reach the volume beside the cut of the plane.
-    const slabPoints = isRayAlongAxis(grid, normal, axis)
+    const slabPolygon = isRayAlongAxis(grid, normal, axis)
       ? undefined
-      : getSlabPoints(model.renderable, image);
-    if (!slabPoints && axis === undefined && !orthoSlicing) {
+      : getSlabPolygonOf(model.renderable, image);
+    if (!slabPolygon && axis === undefined && !orthoSlicing) {
       updateGeometry();
       model.resliceGeomUpdateString = geometryString;
       return;
     }
 
     let data;
-    if (slabPoints) {
-      data = computeSlabGeometryData(slabPoints, slicePlane);
+    if (slabPolygon) {
+      data = computeSlabGeometryData(slabPolygon, slicePlane);
     } else if (axis === undefined) {
       data = computeObliqueSliceGeometryData(
         image,

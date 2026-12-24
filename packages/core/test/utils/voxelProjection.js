@@ -3,14 +3,13 @@
 // view plane reads the voxels at the plane and at even steps on both sides, up
 // to the two faces of the slab, and leaves out what lies outside the volume.
 
+import { cross, dot, unit } from './randomSlabs';
+
 const SAMPLES_PER_VOXEL = 8;
 
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const unit = (v) => v.map((x) => x / Math.hypot(...v));
-
 /**
- * @param grid - `dimensions`, `spacing`, `origin`, `direction` (orthogonal
- *   unit axes, one after the other) and `scalarData` of a volume
+ * @param grid - `dimensions`, `spacing`, `origin`, `direction` (unit axes, one
+ *   after the other, that can stand askew) and `scalarData` of a volume
  * @param tolerance - How far beyond a face of the volume, in voxels, a point
  *   still counts as on it
  */
@@ -20,7 +19,13 @@ export function createVoxelProjection(grid, tolerance = 0) {
     Array.from(direction.slice(3 * a, 3 * a + 3))
   );
   const [columns, rows] = dimensions;
-  const rateOf = (v) => axes.map((axis, a) => dot(v, axis) / spacing[a]);
+  const volume = dot(axes[0], cross(axes[1], axes[2]));
+  const rates = axes.map((_, a) =>
+    cross(axes[(a + 1) % 3], axes[(a + 2) % 3]).map(
+      (x) => x / volume / spacing[a]
+    )
+  );
+  const rateOf = (v) => rates.map((rate) => dot(v, rate));
   const indexOf = (p) => rateOf(p.map((x, a) => x - origin[a]));
   const isInside = (index) =>
     index.every(
@@ -94,7 +99,8 @@ export function createVoxelProjection(grid, tolerance = 0) {
     const rate = rateOf(unit(normal));
     const at = (t) => index.map((x, a) => x + t * rate[a]);
     const fastest = Math.max(...rate.map(Math.abs));
-    const oblique = rate.filter((x) => Math.abs(x) > 1e-5 * fastest).length > 1;
+    const total = rate.reduce((sum, x) => sum + Math.abs(x), 0);
+    const oblique = total - fastest > 1e-5 * fastest;
     const step = 1 / (fastest * (oblique ? SAMPLES_PER_VOXEL : 1));
     const half = thickness / 2;
     const distances = [0];

@@ -2,7 +2,7 @@ import { vec3 } from 'gl-matrix';
 import VoxelStatistics from '../enums/VoxelStatistics';
 import type { ICamera, IImageVolume, Point2, Point3 } from '../types';
 import getEffectiveSpacingAlongDirection from './getEffectiveSpacingAlongDirection';
-import { getSlabFootprintPoints } from '../internal/slabFootprint';
+import { getSlabPolygon } from '../internal/slabFootprint';
 import transformIndexToWorld from './transformIndexToWorld';
 import { transformWorldToIndexContinuous } from './transformWorldToIndex';
 
@@ -625,7 +625,7 @@ function getVolumeSlabGeometry(
     createVector(),
     camera.viewPlaneNormal as unknown as vec3
   ) as Point3;
-  const points = getSlabFootprintPoints(
+  const points = getSlabPolygon(
     getVolumeBoxCorners(volume),
     focalPoint,
     viewPlaneNormal,

@@ -16,6 +16,16 @@ import {
   segmentation,
 } from '@cornerstonejs/tools';
 import {
+  boxCorners,
+  createRandom,
+  cross,
+  dot,
+  randomDirection,
+  randomNormal,
+  randomSlab,
+  unit as unitOf,
+} from '../../packages/core/test/utils/randomSlabs';
+import {
   ballsPhantom,
   createVoxelProjection,
   reduceSamples,
@@ -55,6 +65,8 @@ type View = {
   up?: Types.Point3;
   /** The distance of the plane from the centre of the world, in mm. */
   offset?: number;
+  /** The middle of the pane, a point of the plane, in place of an offset. */
+  middle?: Types.Point3;
   thickness: number;
   /** The height of the pane in mm, so that all of the projection fits. */
   shows?: number;
@@ -75,8 +87,7 @@ afterEach(() => {
   ctx = undefined;
 });
 
-const unit = (v: number[]) =>
-  v.map((x) => x / Math.hypot(...v)) as Types.Point3;
+const unit = (v: number[]) => unitOf(v) as Types.Point3;
 /** The normal of a coronal view turned around the z axis. */
 const turned = (degrees: number): Types.Point3 => {
   const radians = (degrees * Math.PI) / 180;
@@ -133,13 +144,15 @@ function addVolume(
   });
   displaySetRegistry.add(name, { volumeId });
 
-  return createVoxelProjection({
-    dimensions,
-    spacing,
-    origin,
-    direction,
-    scalarData,
-  });
+  const volume = { dimensions, spacing, origin, direction, scalarData };
+
+  return {
+    ...createVoxelProjection(volume),
+    /** With and without the samples on a face, which rounding can take. */
+    readings: [1e-4, -1e-4].map((tolerance) =>
+      createVoxelProjection(volume, tolerance)
+    ),
+  };
 }
 
 // The background is red, so that a pixel without a picture is red.
@@ -156,16 +169,15 @@ async function openPane() {
 }
 
 function place(view: View) {
-  const { normal, up = [0, 0, 1], offset = 0, shows = 210 } = view;
+  const { normal, up = [0, 0, 1], offset = 0, middle, shows = 210 } = view;
   const viewPlaneNormal = unit(normal);
+  const sliceWorldPoint =
+    middle ?? (viewPlaneNormal.map((x) => x * offset) as Types.Point3);
 
   ctx.viewport.setViewState({
     orientation: { viewPlaneNormal, viewUp: up },
-    slice: {
-      kind: 'volumePoint',
-      sliceWorldPoint: viewPlaneNormal.map((x) => x * offset) as Types.Point3,
-    },
-    anchorWorld: [0, 0, 0],
+    slice: { kind: 'volumePoint', sliceWorldPoint },
+    anchorWorld: middle ?? [0, 0, 0],
     anchorCanvas: [0.5, 0.5],
   });
 
@@ -247,18 +259,26 @@ function compare(
         continue;
       }
 
-      const value = reduceSamples[blend](
-        projection.samplesOf(
-          toWorld(x + 0.5, y + 0.5),
-          normal,
-          view.thickness,
-          nearest
-        )
-      );
-      const grey = Math.min(255, (255 * value) / upper);
+      const greys = projection.readings.map((reading) => {
+        const value = reduceSamples[blend](
+          reading.samplesOf(
+            toWorld(x + 0.5, y + 0.5),
+            normal,
+            view.thickness,
+            nearest
+          )
+        );
 
-      result.worst = Math.max(result.worst, Math.abs(green - grey));
-      result.mean += Math.abs(green - grey);
+        return Math.min(255, (255 * value) / upper);
+      });
+      const difference = Math.max(
+        0,
+        green - Math.max(...greys),
+        Math.min(...greys) - green
+      );
+
+      result.worst = Math.max(result.worst, difference);
+      result.mean += difference;
     }
   }
 
@@ -544,5 +564,118 @@ test.each([45, 135, -45])(
       place(view);
       await expectProjection(projection, view, { every: 5 });
     }
+  }
+);
+
+// Grey levels at the edge of a ball. A GPU mixes voxels with weights of 8 bits,
+// and a ray that loses its samples is 30 levels off or more.
+const STEEP = 6;
+
+// Views that nobody picked: any normal, gantry tilt, one slice, a turned
+// volume, from a tenth of a millimetre to metres, far from the centre of the
+// world. VITE_SLAB_VIEWS=600 runs more of them.
+describe.each(['the 3D texture', 'a 2D texture'] as const)(
+  'random slabs on %s',
+  (path) => {
+    const count = Number(import.meta.env.VITE_SLAB_VIEWS ?? 36);
+    const viewsOfVolume = 6;
+
+    test(
+      `show every ray that crosses the volume, in ${count} views`,
+      async () => {
+        // Few views have a side of the picture along an axis of the plane. Of
+        // the first 36 of this seed, three do.
+        const random = createRandom(779);
+        const totals = { views: 0, pixels: 0, missing: 0, extra: 0, wrong: 0 };
+        const failures: unknown[] = [];
+
+        while (totals.views < count) {
+          const scale = 10 ** (random() * 3 - 1);
+          const direction = randomDirection(random) as Types.Mat3;
+          const counts = [0, 1, 2].map(() => 4 + Math.floor(random() * 22));
+
+          if (random() < 0.25) {
+            counts[Math.floor(random() * 3)] = 1;
+          }
+
+          const spacing = counts.map(
+            () => scale * (0.3 + random())
+          ) as Types.Point3;
+          const size = counts.map((n, a) => n * spacing[a]) as Types.Point3;
+          const centre = [0, 1, 2].map(
+            () => 1500 * (random() - 0.5)
+          ) as Types.Point3;
+          const corners = boxCorners(size, direction, centre);
+
+          await openPane();
+
+          const projection = addVolume('random', {
+            size,
+            spacing,
+            centre,
+            direction,
+          });
+
+          for (let each = 0; each < viewsOfVolume; each++) {
+            const normal = randomNormal(random, direction) as Types.Point3;
+            const { point, half } = randomSlab(random, corners, normal);
+            const distance = dot(
+              centre.map((x, a) => x - point[a]),
+              normal
+            );
+            const view: View = {
+              normal,
+              up: unit(
+                cross(normal, Math.abs(normal[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0])
+              ),
+              middle: centre.map(
+                (x, a) => x - distance * normal[a]
+              ) as Types.Point3,
+              thickness: Math.max(2 * half, 1.05 * Math.min(...spacing)),
+              shows:
+                1.2 *
+                Math.hypot(...corners[7].map((x, a) => x - corners[0][a])),
+            };
+
+            await mount('random', path, view);
+            place(view);
+            ctx.viewport.render();
+
+            let result: Comparison;
+
+            await expect
+              .poll(
+                () => {
+                  result = compare(projection, view, { every: 5 });
+
+                  return (
+                    !result.missing && !result.extra && result.worst <= STEEP
+                  );
+                },
+                { timeout: 2500, interval: 60 }
+              )
+              .toBe(true)
+              .catch(() => failures.push({ counts, spacing, ...view, result }));
+
+            totals.views++;
+            totals.pixels += result.expected;
+            totals.missing += result.missing;
+            totals.extra += result.extra;
+            totals.wrong += result.worst > STEEP ? 1 : 0;
+          }
+
+          ctx.cleanup();
+          ctx = undefined;
+        }
+
+        if (import.meta.env.VITE_SLAB_VIEWS) {
+          console.log(path, JSON.stringify({ ...totals, failures }));
+        }
+
+        expect(failures).toEqual([]);
+        expect(totals.pixels).toBeGreaterThan(40 * count);
+      },
+      30000 + 1500 * count
+    );
   }
 );

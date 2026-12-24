@@ -1,16 +1,16 @@
 import macro from '@kitware/vtk.js/macros';
 import vtkBoundingBox from '@kitware/vtk.js/Common/DataModel/BoundingBox';
 import vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
-import { getSlabFootprintPoints } from '../../internal/slabFootprint';
+import { getSlabPolygon } from '../../internal/slabFootprint';
 
 /**
- * The corners of what a slab shows on its plane (`getSlabFootprintPoints`),
- * or undefined for a mapper that shows one slice: a thickness up to the
+ * The polygon that a slab shows on its plane (`getSlabPolygon`), none for a
+ * slab beside the volume, or undefined for a mapper that shows one slice: a thickness up to the
  * smallest spacing of the volume has no depth, as in the shader.
  *
  * @param image - The vtkImageData of the mapper
  */
-export function getSlabPoints(mapper, image) {
+export function getSlabPolygonOf(mapper, image) {
   const thickness = mapper.getSlabThickness();
   const slicePlane = mapper.getSlicePlane();
 
@@ -32,7 +32,7 @@ export function getSlabPoints(mapper, image) {
   const normal = slicePlane.getNormal();
   const length = Math.hypot(...normal);
 
-  return getSlabFootprintPoints(
+  return getSlabPolygon(
     corners,
     slicePlane.getOrigin(),
     normal.map((value) => value / length),
@@ -50,7 +50,7 @@ function vtkSharedImageResliceMapper(publicAPI, model) {
    * for a slab whose plane lies beside it, away from the picture.
    */
   publicAPI.computeBounds = () => {
-    const points = getSlabPoints(publicAPI, publicAPI.getInputData());
+    const points = getSlabPolygonOf(publicAPI, publicAPI.getInputData());
 
     if (!points?.length) {
       computeBounds();
