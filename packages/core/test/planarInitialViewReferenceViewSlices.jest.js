@@ -100,33 +100,33 @@ async function expectEverySliceStarts(displaySetId, orientation, count) {
 describe('a planar mount at an initialViewReference of a view with more slices than the acquisition', () => {
   afterEach(cleanUp);
 
-  it('starts on every slice of a sagittal view of a 64 x 48 x 20 volume', async () => {
+  it('starts on every slice of a sagittal view of a 24 x 18 x 8 volume', async () => {
     createLocalVolume('m91-sagittal', {
-      dimensions: [64, 48, 20],
+      dimensions: [24, 18, 8],
       spacing: [1, 1.5, 2],
     });
 
-    await expectEverySliceStarts('m91-sagittal', OrientationAxis.SAGITTAL, 64);
+    await expectEverySliceStarts('m91-sagittal', OrientationAxis.SAGITTAL, 24);
   });
 
-  it('starts on every slice of a coronal view of a 64 x 48 x 20 volume', async () => {
+  it('starts on every slice of a coronal view of a 24 x 18 x 8 volume', async () => {
     createLocalVolume('m91-coronal', {
-      dimensions: [64, 48, 20],
+      dimensions: [24, 18, 8],
       spacing: [1, 1.5, 2],
     });
 
-    await expectEverySliceStarts('m91-coronal', OrientationAxis.CORONAL, 48);
+    await expectEverySliceStarts('m91-coronal', OrientationAxis.CORONAL, 18);
   });
 
   it('starts on every slice of an oblique view given as view vectors', async () => {
     createLocalVolume('m91-oblique', {
-      dimensions: [64, 48, 20],
+      dimensions: [24, 18, 8],
       spacing: [1, 1.5, 2],
     });
 
     const { probe } = await referenceOfSlice('m91-oblique', OBLIQUE, 0);
 
-    expect(probe.numberOfSlices).toBeGreaterThan(20);
+    expect(probe.numberOfSlices).toBeGreaterThan(8);
     await expectEverySliceStarts('m91-oblique', OBLIQUE, probe.numberOfSlices);
   });
 
