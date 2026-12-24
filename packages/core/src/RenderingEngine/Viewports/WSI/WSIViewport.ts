@@ -323,6 +323,22 @@ export default class WSIViewport extends BaseViewport<
     super.setViewState(nextPatch);
   }
 
+  /**
+   * The view state, read from the map while a slide is mounted: the map
+   * changes its view by itself when the microscopy viewer fits the slide to
+   * its new size, and by a drag in the overview.
+   */
+  override getViewState(): WSIViewState {
+    const view = this.getView();
+
+    return view ? this.readViewState(view) : this.viewState;
+  }
+
+  /**
+   * The view of the map now. Its view state has the resolution of the map and
+   * no zoom level, so a view made from it with another pan or rotation keeps
+   * the resolution as it is: `normalizeViewState` clamps a level.
+   */
   getResolvedView(): WSIResolvedView | undefined {
     const view = this.getView();
     const data = this.getWSIData();
@@ -334,7 +350,7 @@ export default class WSIViewport extends BaseViewport<
     const { width, height } = this.getFramingCanvasSize();
 
     return new WSIResolvedView({
-      viewState: this.viewState,
+      viewState: { ...this.readViewState(view), zoom: undefined },
       canvasHeight: height,
       canvasWidth: width,
       frameOfReferenceUID: data.frameOfReferenceUID,
@@ -668,20 +684,19 @@ export default class WSIViewport extends BaseViewport<
     ];
   }
 
-  /**
-   * Reads the view state back from the map view. The rotation is the one of
-   * the map less the rotation of the slide, in degrees.
-   */
+  /** Keeps the view state of the map as the one of the viewport. */
   private syncCameraFromView(): void {
-    const view = this.getView();
+    this.viewState = this.getViewState();
+  }
 
-    if (!view) {
-      return;
-    }
-
+  /**
+   * The view state that the map shows. The rotation is the one of the map less
+   * the rotation of the slide, in degrees.
+   */
+  private readViewState(view: WSIMapViewLike): WSIViewState {
     const centerIndex = view.getCenter();
 
-    this.viewState = this.normalizeViewState({
+    return this.normalizeViewState({
       ...this.viewState,
       zoom: view.getZoom(),
       rotation:

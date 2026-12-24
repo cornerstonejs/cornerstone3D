@@ -4039,6 +4039,11 @@ angle.
   pan is measured from the centre of the slide: it is `[0, 0]` when the
   centre of the slide is at the centre of the canvas. The legacy viewport
   measured it from the view at mount.
+- **The view state is the view of the map.** The microscopy viewer changes the
+  view by itself, when it fits the slide to its new size or when a user drags
+  in the overview. `getViewState()`, `getViewFraming()` and
+  `getResolvedView()` read the map, so a pan, a rotation or a zoom set after
+  that keeps the rest of the view. Before, it brought the older view back.
 - **Zoom.** In `viewportProjection` the zoom of a whole slide viewport is a
   factor against the fit, as on every family: 1 is the view at which the
   microscopy viewer fits the slide to the canvas at mount, and 2 shows the

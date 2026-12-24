@@ -67,7 +67,8 @@ export function getWSIProjectionFraming(
  * rotation and zoom, on the screen, as on a video viewport. A zoom is a
  * factor against the fit: the map gets the resolution of the fit divided by
  * the zoom, about `options.anchorCanvas` when given. A zoom does nothing
- * when the viewport shows nothing to fit. A `worldPan` is taken in place of
+ * when the viewport shows nothing to fit, and a patch without a zoom keeps
+ * the resolution of the map. A `worldPan` is taken in place of
  * `pan`: a canvas pixel of the map, measured in the world, grows as the zoom
  * shrinks.
  */
@@ -83,6 +84,12 @@ export function withWSIProjectionFraming(
   const rotation = framing.rotation ?? 0;
   let nextViewState: WSIViewState = {
     ...snapshot.viewState,
+    // The resolution is the scale of the map. A zoom level beside it would be
+    // written after it, clamped by the viewport.
+    zoom:
+      snapshot.viewState.resolution === undefined
+        ? snapshot.viewState.zoom
+        : undefined,
     centerIndex: snapshot.viewState.centerIndex
       ? [snapshot.viewState.centerIndex[0], snapshot.viewState.centerIndex[1]]
       : undefined,
