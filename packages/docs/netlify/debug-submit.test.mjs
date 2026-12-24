@@ -48,11 +48,10 @@ import {
   writeZip,
 } from '../../core/examples/renderingCheck/zip.ts';
 import {
-  BUDGET_MS,
   CheckError,
   EARLIER_PAGE,
   FRESH_RUN,
-  HEAVY_BUDGET_MS,
+  PAST_TIME_LIMIT,
   PICTURE_SETS,
   PROBE_PAIRS,
   REFRESH_MESSAGE,
@@ -382,17 +381,29 @@ const FILLER = {
   'cs.scenario.thinCtMpr': { ...RENDERED, ms: 60_000 },
 };
 
+/** The time limit a page up to 6.0.0-beta.31 gave a run, in ms. */
+const pastLimitOf = (options) =>
+  (options.budgetSeconds
+    ? options.budgetSeconds * 1000
+    : PAST_TIME_LIMIT.runMs) + (options.heavy ? PAST_TIME_LIMIT.heavyMs : 0);
+
+/** The words with which such a page skipped a check, with this time left. */
+const timeSkip = (id, left) =>
+  `out of time (needs ~${duration(PAST_TIME_LIMIT.estimatesMs[id])}, ${duration(Math.max(0, left))} left)`;
+
 /**
  * The results of every check of a run, as the runner gives them: a heavy
- * test the options leave out is skipped; a check whose estimate is more
- * than the time left of the run's budget is skipped for time, in the
- * runner's words; any other runs, and says what `detailed` or `FILLER`
- * gives it.
+ * test the options leave out is skipped; any other runs, whatever the time
+ * spent, and says what `detailed` or `FILLER` gives it. In a `past` run, of a
+ * page up to 6.0.0-beta.31 that had a time limit, a check whose estimate is
+ * more than the time left is skipped for time, in the words of that page.
  */
-function runResults(options = OPTIONS, detailed = DETAILED) {
-  const budget =
-    (options.budgetSeconds ? options.budgetSeconds * 1000 : BUDGET_MS) +
-    (options.heavy ? HEAVY_BUDGET_MS : 0);
+function runResults(
+  options = OPTIONS,
+  detailed = DETAILED,
+  past = options.budgetSeconds !== undefined
+) {
+  const limit = past ? pastLimitOf(options) : Infinity;
   let spent = 0;
 
   return Object.fromEntries(
@@ -400,11 +411,11 @@ function runResults(options = OPTIONS, detailed = DETAILED) {
       const result =
         entry.heavy && !options.heavy
           ? { status: 'skipped', ms: 0, summary: 'heavy test unchecked' }
-          : !entry.always && entry.estimateMs > budget - spent
+          : PAST_TIME_LIMIT.estimatesMs[entry.id] > limit - spent
             ? {
                 status: 'skipped',
                 ms: 0,
-                summary: `out of time (needs ~${duration(entry.estimateMs)}, ${duration(Math.max(0, budget - spent))} left)`,
+                summary: timeSkip(entry.id, limit - spent),
               }
             : (detailed[entry.id] ?? FILLER[entry.id]);
 
@@ -414,6 +425,9 @@ function runResults(options = OPTIONS, detailed = DETAILED) {
     })
   );
 }
+
+/** A value as JSON keeps it. */
+const plainOf = (value) => JSON.parse(JSON.stringify(value));
 
 /** The time of a run: the time of its checks. */
 const durationOf = (results) =>
@@ -694,7 +708,7 @@ const REPORT_INJECTIONS = [
     }),
   ],
   [
-    'a check that always runs out of time',
+    'the memory check, which always ran, skipped for time',
     editResult('memory', (x) => {
       x.status = 'skipped';
       x.summary = 'out of time (needs ~2.0 s, 1.2 s left)';
@@ -2690,8 +2704,8 @@ describe('a report of version 3', () => {
   });
 
   test('takes skips, stops, reloads and limits only in their own shapes', () => {
-    // A run of one second: the checks that fit ran, every other was skipped
-    // for time with the time left when it came, as the runner gives it.
+    // A past run of one second: the checks that fit ran, every other was
+    // skipped for time with the time left when it came, as its page gave it.
     const SHORT_OPTIONS = { ...OPTIONS, heavy: false, budgetSeconds: 1 };
     const shortResults = runResults(SHORT_OPTIONS, {
       ...DETAILED,
@@ -2787,7 +2801,7 @@ describe('a report of version 3', () => {
         ),
       ],
       [
-        'a check that ran with no time left for it',
+        'a check of a past run that ran with no time left for it',
         onShort('cs.init', (x) => Object.assign(x, FILLER['cs.init'])),
       ],
       [
@@ -3418,8 +3432,8 @@ describe('one rule for every form of a result', () => {
     );
   });
 
-  test('takes a check that started only when the runner let it start (seeded)', () => {
-    // Runs of every budget and first check, as the runner gives them, and
+  test('takes a check of a past run that started only when its limit let it start (seeded)', () => {
+    // Runs of every budget and first check, as their pages gave them, and
     // each changed to start a check without the time for it, or to skip one
     // that had the time.
     let state = 1299709;
@@ -3464,14 +3478,15 @@ describe('one rule for every form of a result', () => {
       const skipped = Object.keys(results).filter((id) =>
         results[id].summary.startsWith('out of time')
       );
-      const budget =
-        options.budgetSeconds * 1000 + (options.heavy ? HEAVY_BUDGET_MS : 0);
       const order = catalogOf(options).map((x) => x.id);
       /** The time the run had left when this check was due. */
       const leftAt = (id) =>
         order
           .slice(0, order.indexOf(id))
-          .reduce((left, other) => left - results[other].ms, budget);
+          .reduce(
+            (left, other) => left - results[other].ms,
+            pastLimitOf(options)
+          );
       // Checks that started with time to spare: a skip for time of one, in
       // the words of the time really left, says only what was not so.
       const started = Object.keys(results).filter(
@@ -3480,8 +3495,7 @@ describe('one rule for every form of a result', () => {
           results[id].status !== 'skipped' &&
           id !== 'memory' &&
           id !== 'device.browser' &&
-          catalogOf(options).find((x) => x.id === id).estimateMs <
-            leftAt(id) - 100
+          PAST_TIME_LIMIT.estimatesMs[id] < leftAt(id) - 100
       );
 
       if (skipped.length) {
@@ -3498,7 +3512,6 @@ describe('one rule for every form of a result', () => {
 
       if (started.length) {
         const id = started[Math.floor(random() * started.length)];
-        const entry = catalogOf(options).find((x) => x.id === id);
 
         refused(
           changed(
@@ -3506,7 +3519,7 @@ describe('one rule for every form of a result', () => {
               (x[id] = {
                 status: 'skipped',
                 ms: 0,
-                summary: `out of time (needs ~${duration(entry.estimateMs)}, ${duration(leftAt(id))} left)`,
+                summary: timeSkip(id, leftAt(id)),
               }),
             report
           ),
@@ -3518,6 +3531,91 @@ describe('one rule for every form of a result', () => {
 
     assert.equal(runs, 300);
     assert.ok(timeLeft > 100, `${timeLeft} skips for time with time left`);
+  });
+
+  test('takes a run of any length, and a skip for time only of a past run', () => {
+    const THIN_CT = 'cs.scenario.thinCtMpr';
+    /** A run whose checks before thin CT took this long, on a computer. */
+    const runOf = (heavy, before, past = false) => {
+      const options = { ...OPTIONS, phone: false, heavy };
+      const detailed = { ...DETAILED, [THIN_CT]: undefined };
+      const others = durationOf(
+        runResults({ ...options, heavy: false }, detailed)
+      );
+      const results = runResults(
+        options,
+        {
+          ...detailed,
+          'cs.surface': {
+            ...FILLER['cs.surface'],
+            ms:
+              before -
+              others +
+              FILLER['cs.surface'].ms +
+              (detailed.memory ?? FILLER.memory).ms,
+          },
+        },
+        past
+      );
+
+      return {
+        ...REPORT,
+        options,
+        results,
+        durationMs: durationOf(results),
+        reloads: 0,
+        interrupted: [],
+        wakeLock: ['yes'],
+        errors: [],
+      };
+    };
+    const taken = (report) =>
+      cleanReport(structuredClone(report), 'strict', SCENES);
+
+    // 131.38 s before thin CT: a page with the limit skipped it, as the
+    // submission of 6.0.0-beta.30 says, and its report is still taken.
+    const skipped = runOf(true, 131_380, true);
+
+    assert.deepEqual(skipped.results[THIN_CT], {
+      status: 'skipped',
+      ms: 0,
+      summary: 'out of time (needs ~2 min 0 s, 1 min 49 s left)',
+    });
+    assert.deepEqual(plainOf(taken(skipped)), skipped);
+    assert.match(reportMarkdown(taken(skipped)), /1 min 49 s left/);
+
+    // The same run now goes on with it, as does one of any length.
+    for (const before of [131_380, 239_999, 3_600_000]) {
+      const ran = runOf(true, before);
+
+      assert.equal(ran.results[THIN_CT].status, 'passed');
+      assert.deepEqual(plainOf(taken(ran)), ran, `${before} ms before it`);
+    }
+
+    // Without the heavy test the runner leaves out only that one.
+    const light = runOf(false, 600_000);
+
+    assert.deepEqual(
+      Object.keys(light.results).filter((id) =>
+        /unchecked|out of time/.test(light.results[id].summary)
+      ),
+      [THIN_CT]
+    );
+    assert.deepEqual(plainOf(taken(light)), light);
+
+    // A run that says it had the limit is held to it: another time left, or
+    // a check that started without the time for it.
+    refused(
+      changed(
+        (r, x) => (x[THIN_CT].summary = timeSkip(THIN_CT, 90_000)),
+        skipped
+      ),
+      'a skip with another time left'
+    );
+    refused(
+      changed((r) => (r.options.budgetSeconds = 60), runOf(true, 131_380)),
+      'a budget that its checks did not keep to'
+    );
   });
 
   test('takes errors only of a check that ran, of a kind and code it records', () => {
@@ -3585,7 +3683,7 @@ describe('one rule for every form of a result', () => {
 });
 
 describe('what the page checks of a run it keeps', () => {
-  test('takes a run that has not finished only with the results of its first checks, in order', () => {
+  test('takes a run that has not finished with the results of the checks that ran', () => {
     const results = runResults();
     const ids = catalogOf(OPTIONS).map((entry) => entry.id);
     const firstChecks = (count) =>
@@ -3609,13 +3707,36 @@ describe('what the page checks of a run it keeps', () => {
       );
     }
 
-    // A result after a check of none, or the report of a finished run.
+    // A run goes on with a check it left out, which a past run skipped for
+    // time; the report of a finished run holds every check.
     const gap = firstChecks(5);
 
     delete gap[ids[2]];
 
+    // It may have seen errors of that check, its next, but of no later one.
+    const goingOn = (check) => ({
+      ...unfinished(gap),
+      errors: [{ check, kind: 'uncaught', code: 'TypeError', count: 1 }],
+    });
+
+    assert.deepEqual(
+      plainOf(
+        cleanReport(goingOn(ids[2]), 'strict', SCENES, { unfinished: true })
+      ),
+      plainOf(goingOn(ids[2]))
+    );
+    assert.throws(
+      () =>
+        cleanReport(goingOn(ids[5]), 'strict', SCENES, { unfinished: true }),
+      ReportRefused
+    );
+
     for (const [what, report, options] of [
-      ['a result after a check of none', unfinished(gap), { unfinished: true }],
+      [
+        'a finished run without one',
+        { ...unfinished(gap), finished: true },
+        {},
+      ],
       ['a finished run as one that has not', REPORT, { unfinished: true }],
       [
         'a run that has not finished as a finished one',

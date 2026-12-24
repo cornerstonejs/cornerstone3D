@@ -17,9 +17,7 @@ import { version } from '@cornerstonejs/core';
 import { CHECK_VERSION } from '../renderingCheck/scenarios';
 import { SCENES, reportInputOf } from './report';
 import {
-  BUDGET_MS,
   FRAME_BANDS,
-  HEAVY_BUDGET_MS,
   PICTURE_SETS,
   catalogOf,
   checkResultOf,
@@ -27,6 +25,7 @@ import {
   isErrorOf,
   isPictureSetOf,
   isStepOf,
+  isTimeSkip,
   isVersionWords,
   isWakeLockAnswer,
   probeVerdictsOf,
@@ -166,11 +165,13 @@ const canonical = (value: unknown): string =>
  *   runner keeps it with;
  * - a run that finished runs no check, and a submission it has is of a set
  *   of pictures its report allows;
- * - a run that has not finished was made by this version, has results of
- *   its first checks in order, no submission, and runs next the check after
- *   them, only where the runner starts that check; the step of that check
- *   that ran, when the run kept one, is one of the check's own steps, and a
- *   run that kept none, as of a check that saves no steps, is taken without.
+ * - a run that has not finished was made by this version, has no
+ *   submission, and runs next its first check without a result, only where
+ *   the runner starts that check; the step of that check that ran, when the
+ *   run kept one, is one of the check's own steps, and a run that kept none,
+ *   as of a check that saves no steps, is taken without.
+ *   One that a page with a time limit began goes on without it
+ *   (`withoutTimeLimit`).
  *
  * Undefined for any other, which the page lets go, keeping its submission
  * ID apart. It never throws.
@@ -181,6 +182,24 @@ export function restoredRecord(value: unknown): RunRecord | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A run that has not finished, without the time limit that a page up to
+ * 6.0.0-beta.31 gave it: its budget goes, and so do its skips for time, so
+ * those checks run. Every check that ran keeps its result, its errors and
+ * its pictures, and one that the page went in is still named, not run again.
+ */
+function withoutTimeLimit(record: RunRecord): RunRecord {
+  const { budgetSeconds: _budget, ...options } = record.options;
+
+  return {
+    ...record,
+    options,
+    results: Object.fromEntries(
+      Object.entries(record.results).filter(([, result]) => !isTimeSkip(result))
+    ),
+  };
 }
 
 function restored(value: unknown): RunRecord | undefined {
@@ -317,7 +336,7 @@ function restored(value: unknown): RunRecord | undefined {
   // checks that ran, each within half a ms of the whole ms its result keeps,
   // and the sum rounded at each save, and at each reload.
   const ran = Object.values(results).filter(
-    (result) => !/^heavy test unchecked$|^out of time /.test(result.summary)
+    (result) => result.summary !== 'heavy test unchecked' && !isTimeSkip(result)
   ).length;
   const sum = Object.values(results).reduce(
     (total, result) => total + result.ms,
@@ -332,26 +351,14 @@ function restored(value: unknown): RunRecord | undefined {
   }
 
   // The check that runs now is one the runner starts: not a heavy test the
-  // options leave out, and one whose estimate the time left allows, unless
-  // it always runs.
-  if (current !== undefined) {
-    const entry = catalogOf({ phone: options.phone as boolean }).find(
-      ({ id }) => id === next
-    );
-    const budget =
-      (options.budgetSeconds
-        ? (options.budgetSeconds as number) * 1000
-        : BUDGET_MS) + (options.heavy ? HEAVY_BUDGET_MS : 0);
-
-    if (
-      !entry ||
-      (entry.heavy && !options.heavy) ||
-      (!entry.always &&
-        entry.estimateMs >
-          budget - sum + 0.5 * (ran + (reloads as number)) + 1e-6)
-    ) {
-      return undefined;
-    }
+  // options leave out. Any time may have been spent before it.
+  if (
+    current !== undefined &&
+    !options.heavy &&
+    catalogOf({ phone: options.phone as boolean }).find(({ id }) => id === next)
+      ?.heavy
+  ) {
+    return undefined;
   }
 
   // The page's verdicts of the formats init compares, until init has run.
@@ -444,7 +451,7 @@ function restored(value: unknown): RunRecord | undefined {
 
   // What the run holds makes a report the strict check takes unchanged: of
   // every check when it finished, else of the checks that ran, each in the
-  // shape and order of a run. The page shows and goes on with these values
+  // shape of a run. The page shows and goes on with these values
   // alone: a record whose report the page would repair is not restored.
   const input = reportInputOf(record);
   const report = cleanReport(input, 'strict', SCENES, {
@@ -458,5 +465,5 @@ function restored(value: unknown): RunRecord | undefined {
     return undefined;
   }
 
-  return record;
+  return record.finishedAt ? record : withoutTimeLimit(record);
 }

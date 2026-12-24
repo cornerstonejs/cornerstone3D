@@ -28,9 +28,12 @@ result:
   table once; a value a check shows again of its facts or its rows (the
   device, its GPU and limits, the heap, a count of rows) is that value, and
   a device limit names the device as the facts do;
-- each check started only when the runner's budget let it, at its start,
-  with the runner's rounding, and a skip for time names the check's
-  estimate and the time left then;
+- a run has no time limit, so a check may start whatever the time spent
+  before it. Pages up to 6.0.0-beta.31 had one: a run with a budget or a skip
+  for time is one of theirs, and is still taken when each of its checks
+  started only as that limit let it, with the runner's rounding, and each
+  skip for time names the check's estimate and the time left then
+  (`PAST_TIME_LIMIT`);
 - an error is of a check that ran (or of the page around the checks), of a
   kind and code the page records during it;
 - the version is the one Cornerstone's init found.

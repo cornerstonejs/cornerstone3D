@@ -104,7 +104,10 @@ export type RunOptions = {
   phone: boolean;
   /** Cornerstone draws with the CPU (`?cpu=1`). */
   cpu?: boolean;
-  /** The run was shortened with `?budget=<seconds>`. */
+  /**
+   * Only of a finished run kept by a page up to 6.0.0-beta.31, which could
+   * shorten it with `?budget=<seconds>`: no run has a time limit any more.
+   */
   budgetSeconds?: number;
 };
 
@@ -130,7 +133,7 @@ export type RunRecord = {
    * that runs, written before the step starts (`CheckContext.step`).
    */
   current?: { id: string; startedAt: string; step?: string };
-  /** The time spent in checks, for the time budget. */
+  /** The time spent in checks, which the page and the report show. */
   spentMs: number;
   /** Reloads of the page during the run. */
   reloads: number;

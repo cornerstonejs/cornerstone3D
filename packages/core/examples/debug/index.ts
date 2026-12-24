@@ -1,14 +1,12 @@
 /**
- * The device check of cornerstonejs.org/debug: about four minutes of checks
- * that ask the user nothing, ending in a Markdown report. The docs site
+ * The device check of cornerstonejs.org/debug: a few minutes of checks that
+ * ask the user nothing, ending in a Markdown report. The docs site
  * serves this example at `/debug` (a rewrite, so the address stays).
  *
  * - `debug.html`: the page with its start button.
  * - `?auto=1`: starts at once (for CI). The heavy test is in by default;
  *   `&heavy=0` leaves it out, here and before a Start by hand.
  * - `?cpu=1`: Cornerstone draws with the CPU, as in the other examples.
- * - `?budget=20&heavy=0`: a run of 20 seconds instead of 120, to see the
- *   skips (the heavy test adds 120 seconds of its own).
  * - `?scenario=ctMpr&run=...`: one scenario of the rendering check, which
  *   the page opens in a frame of its own.
  */

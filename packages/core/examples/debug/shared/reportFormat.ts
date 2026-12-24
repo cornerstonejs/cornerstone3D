@@ -55,22 +55,7 @@ export type CatalogEntry = {
    * of the device, not as a failure.
    */
   deviceLimitOnStop?: boolean;
-  /** Runs even when the time is up, as the last word of the report. */
-  always?: boolean;
-  /**
-   * About how long the check takes on a mid-range phone, in ms: a check
-   * that needs more than the time left of the run is skipped.
-   */
-  estimateMs: number;
 };
-
-/** The time of a run without the heavy test, in ms: about two minutes. */
-export const BUDGET_MS = 120000;
-/**
- * The time the heavy test adds when it is ticked: its estimate, so that it
- * runs whenever the checks before it kept to their time.
- */
-export const HEAVY_BUDGET_MS = 120000;
 
 const [DEVICE, JS, WEBGL, TEXTURES, QUIRKS, WEBGPU] = GROUPS;
 const [, , , , , , CORNERSTONE, DECODING, BENCHMARKS, MEMORY] = GROUPS;
@@ -81,230 +66,194 @@ export const CATALOG: CatalogEntry[] = [
     id: 'device.browser',
     group: DEVICE,
     title: 'Browser and OS',
-    estimateMs: 500,
   },
-  { id: 'device.screen', group: DEVICE, title: 'Screen', estimateMs: 100 },
+  { id: 'device.screen', group: DEVICE, title: 'Screen' },
   {
     id: 'device.isolation',
     group: DEVICE,
     title: 'Isolation, shared memory, page state',
-    estimateMs: 50,
   },
-  { id: 'js.wasm', group: JS, title: 'WebAssembly features', estimateMs: 100 },
+  { id: 'js.wasm', group: JS, title: 'WebAssembly features' },
   {
     id: 'js.workers',
     group: JS,
     title: 'Workers and OffscreenCanvas',
-    estimateMs: 1500,
   },
-  { id: 'js.apis', group: JS, title: 'Browser APIs', estimateMs: 1000 },
+  { id: 'js.apis', group: JS, title: 'Browser APIs' },
   {
     id: 'webgl.contexts',
     group: WEBGL,
     title: 'WebGL and GPU',
-    estimateMs: 400,
   },
-  { id: 'webgl.limits', group: WEBGL, title: 'WebGL2 limits', estimateMs: 150 },
+  { id: 'webgl.limits', group: WEBGL, title: 'WebGL2 limits' },
   {
     id: 'webgl.precision',
     group: WEBGL,
     title: 'Shader precision',
-    estimateMs: 100,
   },
   {
     id: 'webgl.extensions',
     group: WEBGL,
     title: 'WebGL extensions',
-    estimateMs: 300,
   },
   {
     id: 'textures.2d',
     group: TEXTURES,
     title: '2D texture formats',
-    estimateMs: 1500,
   },
   {
     id: 'textures.3d',
     group: TEXTURES,
     title: '3D texture formats',
-    estimateMs: 1000,
   },
   {
     id: 'textures.targets',
     group: TEXTURES,
     title: 'Render targets',
-    estimateMs: 800,
   },
   {
     id: 'quirks.lastVertex',
     group: QUIRKS,
     title: 'Last vertex fetch (Galaxy S24 bug)',
-    estimateMs: 300,
   },
   {
     id: 'quirks.shaderMath',
     group: QUIRKS,
     title: 'Shader float precision',
-    estimateMs: 200,
   },
   {
     id: 'quirks.nanInf',
     group: QUIRKS,
     title: 'NaN, infinity, tiny floats',
-    estimateMs: 300,
   },
   {
     id: 'quirks.fragCoord',
     group: QUIRKS,
     title: 'gl_FragCoord precision',
-    estimateMs: 300,
   },
   {
     id: 'quirks.discard',
     group: QUIRKS,
     title: 'Derivatives after discard',
-    estimateMs: 200,
   },
   {
     id: 'quirks.unpack',
     group: QUIRKS,
     title: 'Odd-width row uploads',
-    estimateMs: 300,
   },
   {
     id: 'quirks.floatTextures',
     group: QUIRKS,
     title: 'Float range and linear filtering',
-    estimateMs: 300,
   },
-  { id: 'webgpu', group: WEBGPU, title: 'WebGPU', estimateMs: 1500 },
+  { id: 'webgpu', group: WEBGPU, title: 'WebGPU' },
   {
     id: 'cs.init',
     group: CORNERSTONE,
     title: 'Cornerstone init',
-    estimateMs: 2500,
   },
   {
     id: 'cs.selfTest',
     group: CORNERSTONE,
     title: 'Draw self-test',
-    estimateMs: 2500,
   },
   {
     id: 'cs.planar',
     group: CORNERSTONE,
     title: 'Planar viewport',
-    estimateMs: 4000,
   },
   {
     id: 'cs.reformat',
     group: CORNERSTONE,
     title: 'Oblique reformat',
-    estimateMs: 2500,
   },
-  { id: 'cs.mip', group: CORNERSTONE, title: 'Slab and MIP', estimateMs: 3000 },
+  { id: 'cs.mip', group: CORNERSTONE, title: 'Slab and MIP' },
   {
     id: 'cs.labelmap',
     group: CORNERSTONE,
     title: 'Labelmap',
-    estimateMs: 4000,
   },
-  { id: 'cs.fusion', group: CORNERSTONE, title: 'Fusion', estimateMs: 2500 },
+  { id: 'cs.fusion', group: CORNERSTONE, title: 'Fusion' },
   {
     id: 'cs.volume3d',
     group: CORNERSTONE,
     title: '3D viewport',
-    estimateMs: 3000,
   },
   {
     id: 'bench.draw',
     group: BENCHMARKS,
     title: 'Scroll and MIP speed',
-    estimateMs: 5000,
   },
   {
     id: 'bench.reslice',
     group: BENCHMARKS,
     title: 'Volume reslicer speed',
-    estimateMs: 1500,
   },
   {
     id: 'bench.upload',
     group: BENCHMARKS,
     title: 'Texture upload speed',
-    estimateMs: 1500,
   },
   {
     id: 'decode.reference',
     group: DECODING,
     title: 'Uncompressed reference',
-    estimateMs: 2000,
   },
   {
     id: 'decode.jpeg',
     group: DECODING,
     title: 'JPEG: baseline, extended, lossless',
-    estimateMs: 3000,
   },
-  { id: 'decode.jpegls', group: DECODING, title: 'JPEG-LS', estimateMs: 2000 },
-  { id: 'decode.j2k', group: DECODING, title: 'JPEG 2000', estimateMs: 2500 },
-  { id: 'decode.htj2k', group: DECODING, title: 'HTJ2K', estimateMs: 1500 },
-  { id: 'decode.rle', group: DECODING, title: 'RLE', estimateMs: 1000 },
-  { id: 'decode.deflate', group: DECODING, title: 'Deflate', estimateMs: 1500 },
-  { id: 'decode.jpegxl', group: DECODING, title: 'JPEG XL', estimateMs: 1500 },
+  { id: 'decode.jpegls', group: DECODING, title: 'JPEG-LS' },
+  { id: 'decode.j2k', group: DECODING, title: 'JPEG 2000' },
+  { id: 'decode.htj2k', group: DECODING, title: 'HTJ2K' },
+  { id: 'decode.rle', group: DECODING, title: 'RLE' },
+  { id: 'decode.deflate', group: DECODING, title: 'Deflate' },
+  { id: 'decode.jpegxl', group: DECODING, title: 'JPEG XL' },
   {
     id: 'bench.decode',
     group: BENCHMARKS,
     title: 'Decode speed',
-    estimateMs: 4000,
   },
   {
     id: 'decode.others',
     group: DECODING,
     title: 'Uncompressed variants and retired JPEG',
-    estimateMs: 3000,
   },
   {
     id: 'textures.size3d',
     group: TEXTURES,
     title: '3D texture size limit',
-    estimateMs: 5000,
   },
   {
     id: 'quirks.contextLoss',
     group: QUIRKS,
     title: 'WebGL context loss',
-    estimateMs: 1500,
   },
   {
     id: 'cs.contextLoss',
     group: CORNERSTONE,
     title: 'Cornerstone context loss',
-    estimateMs: 4000,
   },
   {
     id: 'cs.scenario.wholeBodyCtMpr',
     group: CORNERSTONE,
     title: 'Whole-body CT MPR (49 MB)',
-    estimateMs: 30000,
   },
   {
     id: 'cs.scenario.wholeBodyPetMpr',
     group: CORNERSTONE,
     title: 'Whole-body PET MPR (3.6 MB)',
-    estimateMs: 10000,
   },
   {
     id: 'cs.scenario.wholeBodyPetMip',
     group: CORNERSTONE,
     title: 'Whole-body PET MPR + MIP (3.6 MB)',
-    estimateMs: 10000,
   },
   {
     id: 'cs.scenario.wholeBodyFusionMpr',
     group: CORNERSTONE,
     title: 'Whole-body PET/CT fusion (53 MB)',
-    estimateMs: 30000,
   },
   {
     id: 'cs.scenario.tmtv',
@@ -312,13 +261,11 @@ export const CATALOG: CatalogEntry[] = [
     title: 'Whole-body TMTV, 10 panes (53 MB)',
     notOnPhones: true,
     deviceLimitOnStop: true,
-    estimateMs: 45000,
   },
   {
     id: 'cs.surface',
     group: CORNERSTONE,
     title: 'PolySeg 3D surface',
-    estimateMs: 15000,
   },
   {
     id: 'cs.scenario.thinCtMpr',
@@ -326,16 +273,86 @@ export const CATALOG: CatalogEntry[] = [
     title: 'Full-body CT MPR, 1,232 slices (~650 MB, heavy)',
     heavy: true,
     deviceLimitOnStop: true,
-    estimateMs: 120000,
   },
   {
     id: 'memory',
     group: MEMORY,
     title: 'Memory and GPU ledger',
-    always: true,
-    estimateMs: 2000,
   },
 ];
+
+/**
+ * The time limit of a run in pages up to 6.0.0-beta.31, which skipped a check
+ * whose estimate was more than the time left. A run has no limit any more:
+ * no page skips a check by these values. They stay as those pages had them,
+ * only to check the skips for time of a run saved or sent by one of them.
+ * They can go with the next `REPORT_VERSION` or change of the checks in
+ * `CATALOG`, from which on the reports of those pages are refused.
+ */
+export const PAST_TIME_LIMIT: {
+  runMs: number;
+  /** What the heavy test added when it was ticked. */
+  heavyMs: number;
+  /** The estimate of each check in ms; the memory check always ran. */
+  estimatesMs: Record<string, number>;
+} = {
+  runMs: 120000,
+  heavyMs: 120000,
+  estimatesMs: {
+    'device.browser': 500,
+    'device.screen': 100,
+    'device.isolation': 50,
+    'js.wasm': 100,
+    'js.workers': 1500,
+    'js.apis': 1000,
+    'webgl.contexts': 400,
+    'webgl.limits': 150,
+    'webgl.precision': 100,
+    'webgl.extensions': 300,
+    'textures.2d': 1500,
+    'textures.3d': 1000,
+    'textures.targets': 800,
+    'quirks.lastVertex': 300,
+    'quirks.shaderMath': 200,
+    'quirks.nanInf': 300,
+    'quirks.fragCoord': 300,
+    'quirks.discard': 200,
+    'quirks.unpack': 300,
+    'quirks.floatTextures': 300,
+    webgpu: 1500,
+    'cs.init': 2500,
+    'cs.selfTest': 2500,
+    'cs.planar': 4000,
+    'cs.reformat': 2500,
+    'cs.mip': 3000,
+    'cs.labelmap': 4000,
+    'cs.fusion': 2500,
+    'cs.volume3d': 3000,
+    'bench.draw': 5000,
+    'bench.reslice': 1500,
+    'bench.upload': 1500,
+    'decode.reference': 2000,
+    'decode.jpeg': 3000,
+    'decode.jpegls': 2000,
+    'decode.j2k': 2500,
+    'decode.htj2k': 1500,
+    'decode.rle': 1000,
+    'decode.deflate': 1500,
+    'decode.jpegxl': 1500,
+    'bench.decode': 4000,
+    'decode.others': 3000,
+    'textures.size3d': 5000,
+    'quirks.contextLoss': 1500,
+    'cs.contextLoss': 4000,
+    'cs.scenario.wholeBodyCtMpr': 30000,
+    'cs.scenario.wholeBodyPetMpr': 10000,
+    'cs.scenario.wholeBodyPetMip': 10000,
+    'cs.scenario.wholeBodyFusionMpr': 30000,
+    'cs.scenario.tmtv': 45000,
+    'cs.surface': 15000,
+    'cs.scenario.thinCtMpr': 120000,
+  },
+};
 
 /** The prefix of the checks that run a scene of the rendering check. */
 export const SCENE_PREFIX = 'cs.scenario.';
@@ -493,7 +510,10 @@ export type ReportOptions = {
   phone: boolean;
   /** Cornerstone was asked to draw with the CPU (`?cpu=1`). */
   cpu: boolean;
-  /** A run shortened with `?budget=<seconds>`. */
+  /**
+   * Only of a past run: one that a page up to 6.0.0-beta.31 shortened with
+   * `?budget=<seconds>`.
+   */
   budgetSeconds?: number;
 };
 
@@ -3572,7 +3592,7 @@ function limitWords(
   };
 }
 
-/** The runner's skips: the heavy test left out, a check out of time. */
+/** The runner's skips: the heavy test left out, or, in a past run, for time. */
 const RUNNER_SKIPS = [
   'heavy test unchecked',
   'out of time (needs ~{DURATION}, {DURATION} left)',
@@ -4764,10 +4784,15 @@ export const isWakeLockAnswer = (value: unknown, later = false) =>
   value.length <= LIMITS.wakeLockAnswer &&
   (later ? LATER_WAKE_LOCK : FIRST_WAKE_LOCK).test(value);
 
-/** The runner's skip for time, with its two times. */
+/** The skip for time of a past run, with its two times. */
 const OUT_OF_TIME = new RegExp(
   `^out of time \\(needs ~(${RULES.DURATION}), (${RULES.DURATION}) left\\)$`
 );
+
+/** Whether a past run skipped this check for time (`PAST_TIME_LIMIT`). */
+export const isTimeSkip = (result: { summary: string } | undefined) =>
+  !!result && OUT_OF_TIME.test(result.summary);
+
 const STOPPED = new RegExp(`^stopped: (?:${RULES.ERR})$`);
 
 /**
@@ -4801,26 +4826,26 @@ function durationRange(text: string): [number, number] | undefined {
 }
 
 /**
- * Whether a skip for time says what the runner said at the check's start:
- * its estimate, and a time left it had then (`left`, within `slack`), less
- * than the estimate.
+ * Whether a skip for time says what the runner of a past run said at the
+ * check's start: its estimate, and a time left it had then (`left`, within
+ * `slack`), less than the estimate.
  */
 function saysTimeLeft(
   summary: string,
-  entry: CatalogEntry,
+  estimateMs: number,
   left: number,
   slack: number
 ): boolean {
   const [, needs, said] = OUT_OF_TIME.exec(summary) ?? [];
   const range = said === undefined ? undefined : durationRange(said);
 
-  if (needs !== duration(entry.estimateMs) || !range) {
+  if (needs !== duration(estimateMs) || !range) {
     return false;
   }
 
   // The time left the runner may have had, as it words it: never below 0.
   const from = Math.max(range[0], Math.max(0, left - slack));
-  const to = Math.min(range[1], entry.estimateMs);
+  const to = Math.min(range[1], estimateMs);
 
   return from <= Math.max(0, left + slack) && from < to;
 }
@@ -4952,7 +4977,7 @@ function outcomeKind(
   const runner =
     summary === 'heavy test unchecked'
       ? 'heavy'
-      : OUT_OF_TIME.test(summary)
+      : isTimeSkip(result)
         ? 'time'
         : undefined;
   const skip = matchers.skips.find((set) => set.summary.test(summary));
@@ -4971,9 +4996,9 @@ function outcomeKind(
     'a heavy test is not as the options say'
   );
   insist(
-    !(entry.always && runner === 'time'),
+    runner !== 'time' || Object.hasOwn(PAST_TIME_LIMIT.estimatesMs, entry.id),
     mode,
-    'a check that always runs was skipped'
+    'a check that always ran was skipped for time'
   );
   insist(
     (status === 'limit') === (stopped && !!entry.deviceLimitOnStop),
@@ -5807,7 +5832,8 @@ const REPORT_KEYS = [
  * is refused in both. `scenes` names the scenes of the rendering check
  * (`sceneCatalogOf`). `unfinished` checks the report of a run that has not
  * finished, as a page reloaded in the middle of it holds: the results of
- * its first checks, in order, each as a finished run would hold it.
+ * the checks that ran, each as a finished run would hold it. A check may be
+ * left out before one that ran: one that a past run skipped for time.
  */
 export function cleanReport(
   value: unknown,
@@ -5887,7 +5913,7 @@ export function cleanReport(
   }
 
   // Every check of the run has a result, and no other check has one; a run
-  // that has not finished has results of its first checks, in order.
+  // that has not finished has results of the checks that ran.
   const catalog = catalogOf(report.options);
   const listed = new Set(catalog.map((entry) => entry.id));
   const results = isObject(value.results) ? value.results : undefined;
@@ -5900,18 +5926,9 @@ export function cleanReport(
     }
   }
 
-  const first = catalog.findIndex(
-    (entry) => !Object.hasOwn(results as object, entry.id)
-  );
-  const checks = unfinished && first >= 0 ? catalog.slice(0, first) : catalog;
-
-  insist(
-    catalog
-      .slice(checks.length)
-      .every((entry) => !Object.hasOwn(results as object, entry.id)),
-    mode,
-    'a result comes after a check of the run with none'
-  );
+  const checks = unfinished
+    ? catalog.filter((entry) => Object.hasOwn(results as object, entry.id))
+    : catalog;
 
   const matchers = matchersOf(scenes);
 
@@ -5958,16 +5975,22 @@ export function cleanReport(
   // Each result in the shape of its kind (`outcomeKind`): a skip, a stop, a
   // reload or a limit as the runner gives it, a scene's status as its own
   // Status row says, and the values a check shows again of its facts, as it
-  // writes them from them. Each start as the runner's budget allows it: a
-  // check runs when its estimate fits the time left, the budget less the
-  // time of the checks before it, which the runner sums of their times
-  // within half a ms of each one's whole ms, and rounds once more at each
-  // reload; a check that started may run past it. All before a count or a
-  // set of pictures is read of the report.
-  const budget =
+  // writes them from them. A run has no time limit, so a check may start
+  // whatever the time spent. Only a run that says it had one, by its budget
+  // or a skip for time, is a past run (`PAST_TIME_LIMIT`), whose starts and
+  // skips are as that limit allowed them: a check ran when its estimate fit
+  // the time left, the limit less the time of the checks before it, which
+  // the runner summed of their times within half a ms of each one's whole
+  // ms, and rounded once more at each reload; a check that started could run
+  // past it. All before a count or a set of pictures is read of the report.
+  const limited =
+    report.options.budgetSeconds !== undefined ||
+    Object.values(report.results).some(isTimeSkip);
+  const limit =
     (report.options.budgetSeconds
       ? report.options.budgetSeconds * 1000
-      : BUDGET_MS) + (report.options.heavy ? HEAVY_BUDGET_MS : 0);
+      : PAST_TIME_LIMIT.runMs) +
+    (report.options.heavy ? PAST_TIME_LIMIT.heavyMs : 0);
   let spentBefore = 0;
   let ranBefore = 0;
   /** The checks that ran: only they, and the page around them, see errors. */
@@ -5983,19 +6006,20 @@ export function cleanReport(
       scenes,
       mode
     );
-    const left = budget - spentBefore;
+    const estimate = PAST_TIME_LIMIT.estimatesMs[entry.id];
+    const left = limit - spentBefore;
     const slack = 0.5 * (ranBefore + reloads) + 1e-6;
 
     if (kind === 'time') {
       insist(
-        entry.estimateMs > left - slack &&
-          saysTimeLeft(result.summary, entry, left, slack),
+        estimate > left - slack &&
+          saysTimeLeft(result.summary, estimate, left, slack),
         mode,
         'a check was skipped for time with time left'
       );
-    } else if (kind !== 'heavy' && !entry.always) {
+    } else if (limited && kind !== 'heavy' && estimate !== undefined) {
       insist(
-        entry.estimateMs <= left + slack,
+        estimate <= left + slack,
         mode,
         'a check started without the time for it'
       );
@@ -6009,9 +6033,9 @@ export function cleanReport(
     spentBefore += result.ms;
   }
 
-  // A run that has not finished runs its next check now: it may have seen
-  // errors already.
-  const next = unfinished ? catalog[checks.length]?.id : undefined;
+  // A run that has not finished runs its first check without a result now:
+  // it may have seen errors already.
+  const next = catalog.find(({ id }) => !report.results[id])?.id;
 
   // The version that ran the checks is the one Cornerstone's init found.
   const init = report.results['cs.init'];

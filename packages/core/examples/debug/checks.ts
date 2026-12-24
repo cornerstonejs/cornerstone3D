@@ -4,9 +4,9 @@
  * context, downloads of real series). PolySeg comes late: its first use
  * loads and compiles a large module, which takes long on a phone. The
  * full-body CT comes after it, so that a tab the browser stops there leaves
- * every other result in. A check whose estimate no longer fits in the time
- * left is skipped and says so; the memory check always runs, last. The
- * estimates, in the report's catalog, are for a mid-range phone.
+ * every other result in; the memory check runs last. A run has no time limit:
+ * every check of it starts, whatever the time spent, and each has a limit of
+ * its own (`timeoutMs`), so one that hangs does not hold the run.
  */
 import {
   checkCornerstoneContextLoss,
@@ -55,12 +55,7 @@ import {
   checkUploadSpeed,
   checkVolumeTextureSizes,
 } from './textureChecks';
-import {
-  BUDGET_MS,
-  CATALOG,
-  GROUPS,
-  HEAVY_BUDGET_MS,
-} from './shared/reportFormat';
+import { CATALOG, GROUPS } from './shared/reportFormat';
 import type { Check, RunOptions } from './types';
 import {
   checkExtensions,
@@ -69,9 +64,7 @@ import {
   checkWebGlLimits,
 } from './webglChecks';
 
-// The time of a run, and each check's estimate, are of the report's
-// catalog: the docs site's function checks a skip for time against them.
-export { BUDGET_MS, GROUPS, HEAVY_BUDGET_MS };
+export { GROUPS };
 
 /** How long each check of the report's list may take, and how it runs. */
 const RUNS: Record<string, Pick<Check, 'timeoutMs' | 'run'>> = {

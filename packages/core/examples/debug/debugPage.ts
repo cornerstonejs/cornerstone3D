@@ -1,24 +1,18 @@
 /**
- * The debug page: one button starts about four minutes of checks that ask
- * nothing; a live list shows each check; the end says whether every check
- * passed, with a Markdown report to copy. Every result is stored as it
- * comes, so a reload of the tab (a phone out of memory) names the check that
- * was running, and in a low-level GPU probe the step of it, or a limit of the
- * device during a test of a large series (the heavy test, TMTV), and after a
- * tap goes on with the next one.
+ * The debug page: one button starts a few minutes of checks that ask nothing
+ * and run until every one is done, however long they take together; a live
+ * list shows each check; the end says whether every check passed, with a
+ * Markdown report to copy. Every result is stored as it comes, so a reload of
+ * the tab (a phone out of memory) names the check that was running, and in a
+ * low-level GPU probe the step of it, or a limit of the device during a test
+ * of a large series (the heavy test, TMTV), and after a tap goes on with the
+ * next one.
  */
 import { setTitleAndDescription } from '../../../../utils/demo/helpers';
 import { isPhone } from '../renderingCheck/deviceInfo';
 import { newRunId } from '../renderingCheck/protocol';
 import { saveFile } from '../renderingCheck/report';
-import {
-  BUDGET_MS,
-  CHECKS,
-  GROUPS,
-  HEAVY_BUDGET_MS,
-  checkById,
-  checksOf,
-} from './checks';
+import { CHECKS, GROUPS, checkById, checksOf } from './checks';
 import { setCpuAsked, setScenarioRunId } from './cornerstoneChecks';
 import { deviceLimitOutcome } from './deviceLimits';
 import { sampleFrameBand } from './frameRate';
@@ -594,36 +588,20 @@ async function runOne(
   }
 }
 
-/** `?budget=<seconds>` shortens a run, to try the skips. */
-function budgetAsked(): number | undefined {
-  const asked = Math.round(
-    Number(new URLSearchParams(location.search).get('budget'))
-  );
-
-  return asked > 0 && asked <= 3600 ? asked : undefined;
-}
-
-/** The time of a run in ms, with the heavy test's when it is ticked. */
-function budgetOf(record: RunRecord): number {
-  const asked = record.options.budgetSeconds;
-
-  return (
-    (asked ? asked * 1000 : BUDGET_MS) +
-    (record.options.heavy ? HEAVY_BUDGET_MS : 0)
-  );
-}
-
-/** Runs every check that has no result yet, in order, within the budget. */
+/**
+ * Runs every check that has no result yet, in order, until all are done: a
+ * run has no time limit, only each check has one of its own (`timeoutMs`).
+ */
 async function runChecks(
   record: RunRecord,
   view: View,
   keeper: ScreenKeeper
 ): Promise<void> {
-  const budget = budgetOf(record);
+  const checks = checksOf(record.options);
   const showBanner = (current?: Check) => {
     view.now.textContent = [
       current ? `Now: ${current.title}.` : '',
-      `${duration(record.spentMs)} / ~${duration(budget)}.`,
+      `${checks.filter(({ id }) => record.results[id]).length} of ${checks.length} checks done in ${duration(record.spentMs)}. Runs until all are done.`,
       `Screen kept on: ${keeper.status}.`,
       SAVE_NOTES[saveState()],
     ]
@@ -637,12 +615,12 @@ async function runChecks(
   };
   document.body.dataset.debugCheck = 'running';
 
-  for (const check of checksOf(record.options)) {
+  for (const check of checks) {
     if (record.results[check.id]) {
       continue;
     }
 
-    let result: CheckResult | undefined;
+    let result: CheckResult;
 
     if (check.heavy && !record.options.heavy) {
       result = {
@@ -653,20 +631,6 @@ async function runChecks(
       };
     } else {
       await waitUntilVisible(view);
-
-      const left = budget - record.spentMs;
-
-      if (!check.always && check.estimateMs > left) {
-        result = {
-          id: check.id,
-          status: 'skipped',
-          summary: `out of time (needs ~${duration(check.estimateMs)}, ${duration(Math.max(0, left))} left)`,
-          ms: 0,
-        };
-      }
-    }
-
-    if (!result) {
       record.current = { id: check.id, startedAt: new Date().toISOString() };
       record.errors = pageErrors();
       saveRun(record);
@@ -792,7 +756,8 @@ export async function runDebugPage(): Promise<void> {
   const start = element('button', {
     id: 'dbg-start',
     className: 'dbg-start',
-    textContent: 'Start check (~4 min). Keep page open and screen unlocked.',
+    textContent:
+      'Start check (a few minutes, longer on slow devices). Keep page open and screen unlocked.',
     // Until the page knows which run it holds.
     disabled: true,
   });
@@ -1183,7 +1148,6 @@ export async function runDebugPage(): Promise<void> {
         heavy: heavy.checked,
         phone,
         cpu,
-        budgetSeconds: budgetAsked(),
       });
       // What the page saw before the start stays: it may explain a failure.
       record.errors = pageErrors();

@@ -234,8 +234,9 @@ To check your own device, open the
 few rendering tests on the device, checks each picture by itself, and gives you
 one zip file to attach to a GitHub issue.
 
-For a fuller look at a device, open [/debug](pathname:///debug) and leave it
-open for about four minutes: without asking anything, it checks WebGL, texture
+For a fuller look at a device, open [/debug](pathname:///debug), start the
+check and leave the page open until it is done. That takes a few minutes, or
+longer on a slow device. Without asking anything, it checks WebGL, texture
 formats, decoding and speed, and ends with a Markdown report to paste into an
 issue. **Submit results** sends the run to the Cornerstone team and shows a
 submission ID to name in the issue.

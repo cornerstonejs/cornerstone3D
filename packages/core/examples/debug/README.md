@@ -3,9 +3,10 @@
 Two pages of the docs site check how a device draws with Cornerstone3D:
 
 - **`/debug`, the device check** (this folder; `index.ts` starts it). One
-  button runs about four minutes of checks in the tab, shows a report, and
-  lets the person submit it. Submissions go to the function in
-  `packages/docs/netlify/functions` (see its README).
+  button runs a few minutes of checks in the tab, shows a report, and lets
+  the person submit it. A run has no time limit: it goes on until every check
+  is done, and only each check has a limit of its own. Submissions go to the
+  function in `packages/docs/netlify/functions` (see its README).
 - **`/check`, the rendering check** (`../renderingCheck`). A list of tests,
   each run in a second tab that asks what the person saw, and a report to
   download. The device check runs the same scenes in frames of its own page.
@@ -48,7 +49,7 @@ Each row gives the situation, what the person sees, and what to do.
 | A run is not kept, as the storage is full or blocked, or the browser has no Web Locks.           | Nothing on the page, but the results and pictures of its scenes can stay in this browser's storage.                                                                                                                                                             | Clearing this site's data removes them.                                           |
 | A tab names no run of its own: it is new, or its session storage is full.                        | "Latest report saved in this browser, from" and a date, above the report. Another tab may have run it.                                                                                                                                                          | Check the date and the results before sharing it.                                 |
 | An earlier submission ID is dismissed.                                                           | The ID is hidden. This browser keeps a small marker with the full ID, so that it stays hidden. With full storage the page says the dismissal could not be kept, and the ID may show again. A tab of an earlier version shows its own copy until it is reloaded. | Clearing this site's data removes the markers.                                    |
-| Someone edits a stored run: its verdicts, hardware or time budget.                               | The report says what the edit says.                                                                                                                                                                                                                             | Treat a report as written by the browser that sent it.                            |
+| Someone edits a stored run: its verdicts, hardware or options.                                   | The report says what the edit says.                                                                                                                                                                                                                             | Treat a report as written by the browser that sent it.                            |
 | The saved run was altered, for example its month, a time in the future, or its count of reloads. | The page restores it, then cannot go on with it.                                                                                                                                                                                                                | Run the check again.                                                              |
 | Stored pictures were edited or damaged.                                                          | The zip can give a wrong label to an empty selection, or cannot be made.                                                                                                                                                                                        | Run the check again to make the pictures again.                                   |
 | The browser stops the tab before the last save of the page reaches its storage.                  | A texture or quirk check that the reload stopped names the step before the one that ran, or no step.                                                                                                                                                            | Read the named step as the last one saved: the tab stopped in it or soon after.   |
