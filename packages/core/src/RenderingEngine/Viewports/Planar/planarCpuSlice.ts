@@ -2205,14 +2205,35 @@ function coarsenGeometry(
 /**
  * Whether two geometries lie in the same plane, whatever their rows and
  * columns: the same normal and no distance between the planes.
+ *
+ * A slice along an axis of the volume keeps the rows and the columns of the
+ * voxels, and the view may be turned against them by as little as rounding
+ * turns an axis (`getExactSliceAxis`). Its first pixel then lies off the view
+ * plane, the more so the farther it is from the point where the two meet.
  */
 function isSameCutPlane(
   previous: VolumeSliceGeometry,
   next: VolumeSliceGeometry
 ): boolean {
+  const reach = Math.hypot(
+    ...next.origin.map((value, axis) => value - previous.origin[axis])
+  );
+  const turn = Math.max(getTurnOfGrid(previous), getTurnOfGrid(next));
+
   return (
     isSamePoint(previous.zDirection, next.zDirection, DIRECTION_TOLERANCE) &&
-    Math.abs(getPlaneDistance(previous, next)) <= POSITION_TOLERANCE
+    Math.abs(getPlaneDistance(previous, next)) <=
+      POSITION_TOLERANCE + turn * reach
+  );
+}
+
+/** The part of a step along a row or a column that leaves the view plane. */
+function getTurnOfGrid(geometry: VolumeSliceGeometry): number {
+  const { xDirection, yDirection, zDirection } = geometry;
+
+  return Math.hypot(
+    vec3.dot(xDirection as unknown as vec3, zDirection as unknown as vec3),
+    vec3.dot(yDirection as unknown as vec3, zDirection as unknown as vec3)
   );
 }
 

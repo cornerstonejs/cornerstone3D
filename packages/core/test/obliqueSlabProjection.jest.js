@@ -7,11 +7,15 @@ import {
   getVolumeSliceGeometry,
 } from '../src/utilities/volumeSliceGeometry';
 import { getFootprintRun } from '../src/internal/slabFootprint';
-import { PlanarSliceSampler } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
+import {
+  getScreenSliceGeometry,
+  PlanarSliceSampler,
+} from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import { getCpuSlabWork } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
 import {
   boxCorners,
   createRandom,
+  cross,
   randomDirection,
   randomNormal,
   randomSlab,
@@ -338,6 +342,47 @@ describe('a tilted slab on the CPU', () => {
         )
       ).toBeUndefined();
     }
+  });
+
+  it('is sampled on the screen grid at rest, also for a volume turned against the world', () => {
+    const [first, second] = [
+      unit([0.31, 0.85, -0.42]),
+      unit([0.2, -0.6, 0.77]),
+    ];
+    const across = unit(cross(first, second));
+    const { volume } = createVolume({
+      ...CUBE,
+      direction: [...first, ...across, ...cross(first, across)],
+      centre: [420, -310, 1180],
+    });
+    // The normal of the view is the axis of the volume in single precision.
+    const viewPlaneNormal = first.map(Math.fround);
+    const camera = {
+      focalPoint: [420, -310, 1180],
+      viewPlaneNormal,
+      viewUp: across,
+      position: [420, -310, 1180].map((x, a) => x + viewPlaneNormal[a]),
+      parallelScale: 60,
+      parallelProjection: true,
+    };
+    const inputs = {
+      interpolationType: InterpolationType.LINEAR,
+      slab: { thickness: 40, blendMode: BLENDS.max },
+    };
+    const sampler = new PlanarSliceSampler();
+
+    sampler.sample(volume, camera, inputs);
+
+    const screen = getScreenSliceGeometry({
+      camera,
+      canvasWidth: 90,
+      canvasHeight: 90,
+    });
+
+    expect(sampler.sampleFiner(volume, camera, inputs, screen)).toMatchObject({
+      width: 90,
+      height: 90,
+    });
   });
 
   it('covers the frames of a series with gantry tilt, which its rays cross at an angle', () => {
