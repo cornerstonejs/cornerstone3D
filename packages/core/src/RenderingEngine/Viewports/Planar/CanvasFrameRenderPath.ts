@@ -73,6 +73,7 @@ import {
   resolvePlanarRenderPathProjection,
   worldToCanvasPlanarRenderPathProjection,
 } from './planarRenderPathProjection';
+import { worldToCanvasPlanarViewState } from './planarAdapterCoordinateTransforms';
 import type { PlanarRenderPathProjectionCamera } from './planarRenderPathProjection';
 import { PlanarSliceSampler } from './planarCpuSlice';
 import type { PlanarCpuSlice, PlanarCpuSliceInputs } from './planarCpuSlice';
@@ -520,7 +521,8 @@ export class CanvasFrameRenderPath
   /**
    * Draws the labels of a mask over the image, in the colours of its
    * segmentation. The appearance of its display set hides and dims it, as on
-   * the GPU.
+   * the GPU. The labels are placed on the image of the source. A source that
+   * is cut from a volume has none, and the canvas stands for it.
    */
   private drawLabelmap(
     ctx: PlanarCpuImageAdapterContext,
@@ -531,11 +533,21 @@ export class CanvasFrameRenderPath
     }
 
     const { context, getSourceFrameData } = ctx.cpu;
+    const drawsOverImage = !!getSourceFrameData?.();
 
     context.save();
     context.globalAlpha = Math.min(Math.max(appearance?.opacity ?? 1, 0), 1);
+
+    if (!drawsOverImage) {
+      context.setTransform(1, 0, 0, 1, 0, 0);
+    }
+
     drawWithPlanarCrop(context, true, () =>
-      compatibilityActor.render(undefined as never, context, getSourceFrameData)
+      compatibilityActor.render(
+        undefined as never,
+        context,
+        drawsOverImage ? getSourceFrameData : () => getCanvasAsImage(ctx)
+      )
     );
     context.restore();
   }
@@ -1008,6 +1020,32 @@ function getGeometryInPlane(
     ] as unknown as Mat3,
     spacing: [laid.spacing[0], laid.spacing[1], spacing[2]],
   };
+}
+
+/** The canvas as an image whose pixels lie where the camera shows them. */
+function getCanvasAsImage(
+  ctx: PlanarCpuImageAdapterContext
+): CPUIImageData | undefined {
+  const camera = getPlanarRenderPathActiveSourceICamera(ctx);
+  const { width, height } = ctx.cpu.canvas;
+
+  return (
+    camera &&
+    ({
+      imageData: {
+        worldToIndex: (worldPos: Point3) => {
+          const [x, y] = worldToCanvasPlanarViewState({
+            camera,
+            canvasWidth: width,
+            canvasHeight: height,
+            worldPos,
+          });
+
+          return [x - 0.5, y - 0.5, 0];
+        },
+      },
+    } as unknown as CPUIImageData)
+  );
 }
 
 const keepValue = (value: number) => value;

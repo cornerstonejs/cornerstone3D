@@ -68,12 +68,16 @@ class PlanarToolImages {
       this.host.mountedData.getCurrentBinding()?.rendering.renderMode;
 
     // Overlay images mount on any registered image mode, and on volume modes
-    // whose surface composites actors (the CPU volume path draws its slice
-    // pixels directly and cannot host overlay actors).
+    // whose surface composites actors. On the canvas a slice of a volume is no
+    // image that another one could be paired with, so only a slice that says
+    // where it lies in the patient shows over it.
     const supportsImageOverlays =
       isImageRenderMode(renderMode) ||
       (isVolumeRenderMode(renderMode) &&
-        getRenderSurfaceForRenderMode(renderMode) !== 'cpu');
+        (getRenderSurfaceForRenderMode(renderMode) !== 'cpu' ||
+          stackInputs.every(
+            ({ useWorldCoordinateImageData }) => useWorldCoordinateImageData
+          )));
 
     if (!supportsImageOverlays) {
       return;

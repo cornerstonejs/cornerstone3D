@@ -661,7 +661,10 @@ class PlanarViewport extends BaseViewport<
       },
       cpu: {
         canvas: cpuCanvas,
-        getSourceFrameData: () => this.getImageData() as CPUIImageData,
+        getSourceFrameData: () =>
+          isImageRenderMode(this.getCurrentPlanarRendering()?.renderMode)
+            ? (this.getImageData() as CPUIImageData)
+            : undefined,
         composition: {
           clearedRenderPassId: -1,
           renderPassId: 0,

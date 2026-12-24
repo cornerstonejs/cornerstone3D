@@ -9,12 +9,14 @@ import {
 import { vec3 } from 'gl-matrix';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { getLabelmaps } from '../labelmapModel/labelmapLayerStore';
+import { getUnevenFramesForViewport } from '../labelmapModel/unevenLabelmapFrames';
 import { StackLabelmapImageReferences } from '../labelmapModel/stackLabelmapImageReferences';
 import {
   getSourceRenderPlanLayer,
   getRenderPlanLayer,
   isGpuDrawnVolumeSlice,
   isImageLayer,
+  isVolumeLayer,
 } from '../../../utilities/viewport/getRenderPlanLayer';
 
 const DIRECTION_ALIGNMENT_TOLERANCE = 0.999;
@@ -110,6 +112,29 @@ function isPlanarVolumeSliceViewport(
   );
 }
 
+/**
+ * Whether a planar viewport cuts its source from a volume, and can lay slices
+ * of a labelmap over it: with WebGL each labelmap. The canvas draws a labelmap
+ * from its volume, so there it is only one whose frames make no volume.
+ */
+function laysLabelmapOverVolumeSlice(
+  viewport: Types.IViewport,
+  segmentation: Segmentation | undefined
+): viewport is SliceViewport {
+  if (isPlanarVolumeSliceViewport(viewport)) {
+    return true;
+  }
+
+  return (
+    !!segmentation?.representationData?.Labelmap &&
+    viewport.type === Enums.ViewportType.PLANAR &&
+    isVolumeLayer(viewport, getSourceRenderPlanLayer(viewport)) &&
+    getLabelmaps(segmentation).some((layer) =>
+      getUnevenFramesForViewport(layer, viewport)
+    )
+  );
+}
+
 function getLabelmapImageMapperCamera(
   viewport: Types.IViewport
 ): SliceCamera | undefined {
@@ -190,13 +215,14 @@ export function sourceSlabThickness(
  * plane: a viewport that draws its source as a slice of a volume while it
  * shows no slab, and, for the labelmap of `segmentation`, a viewport that
  * draws its source from its images when that labelmap is of other images
- * (`cutsLabelmapOfOtherImages`).
+ * (`cutsLabelmapOfOtherImages`), or one that draws a slice of a volume on the
+ * canvas when the labelmap makes no volume (`laysLabelmapOverVolumeSlice`).
  */
 export function canRenderVolumeViewportLabelmapAsImage(
   viewport: Types.IViewport,
   segmentation?: Segmentation
 ): viewport is SliceViewport {
-  if (!isPlanarVolumeSliceViewport(viewport)) {
+  if (!laysLabelmapOverVolumeSlice(viewport, segmentation)) {
     return cutsLabelmapOfOtherImages(viewport, segmentation);
   }
 
@@ -244,7 +270,7 @@ export function getVolumeViewportLabelmapImageMapperState(
   segmentation?: Segmentation
 ): VolumeViewportLabelmapImageMapperState {
   const compatibilityViewport = viewport as SliceViewport;
-  if (!isPlanarVolumeSliceViewport(viewport)) {
+  if (!laysLabelmapOverVolumeSlice(viewport, segmentation)) {
     return cutsLabelmapOfOtherImages(viewport, segmentation)
       ? getImagesViewportLabelmapImageMapperState(
           compatibilityViewport,
