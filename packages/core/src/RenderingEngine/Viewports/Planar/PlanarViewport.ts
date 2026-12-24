@@ -167,10 +167,8 @@ import {
   getPlanarProjectionFallbackViewStateWithPan,
   getPlanarProjectionFallbackWorldToCanvas,
 } from './planarProjectionFallback';
-import {
-  getPlanarViewStateCanvasDimensions,
-  resolvePlanarViewportView,
-} from './PlanarResolvedView';
+import { getPlanarViewStateCanvasDimensions } from './PlanarResolvedView';
+import PlanarViewResolver from './PlanarViewResolver';
 import {
   createPlanarCpuVolumeSliceBasis,
   createPlanarVolumeSliceBasis,
@@ -252,21 +250,6 @@ import type {
   RenderPlanLayer,
   RenderPlanReason,
 } from './PlanarViewportTypes';
-
-type ResolvedPlanarViewportView = NonNullable<
-  ReturnType<typeof resolvePlanarViewportView>
->;
-
-type ResolvedViewCache = {
-  sourceDisplaySetId?: string;
-  canvasHeight: number;
-  canvasWidth: number;
-  data?: LoadedData<PlanarPayload>;
-  rendering?: PlanarRendering;
-  resolvedView: ResolvedPlanarViewportView;
-  revision: number;
-  viewState: PlanarViewState;
-};
 
 export type PlanarResetViewStateOptions = {
   resetPan?: boolean;
@@ -405,6 +388,7 @@ class PlanarViewport extends BaseViewport<
 
   private readonly mountedData: PlanarMountedData;
   private readonly viewReferences: PlanarViewReferenceController;
+  private readonly viewResolver: PlanarViewResolver;
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
     displaySetId: string;
@@ -414,19 +398,6 @@ class PlanarViewport extends BaseViewport<
   private stagesInitialViewReference = false;
   private cpuCanvas?: HTMLCanvasElement;
   private temporaryImage?: ReturnType<typeof registerTemporaryDisplaySet>;
-  private resolvedViewCache?: ResolvedViewCache;
-  private resolvedViewCacheRevision = 0;
-  // Canvas CSS dimensions, cached to avoid a forced layout reflow on every
-  // resolveCachedViewState()/coordinate-transform call. Reading clientWidth/
-  // clientHeight synchronously flushes layout; during annotation rendering (e.g.
-  // many DICOM RT contours) the SVG annotation layer is written between those
-  // reads, so each read becomes a reflow (layout thrash). The canvas CSS size
-  // only changes on resize(), which clears this cache, so the hot resolve and
-  // transform paths can safely reuse the cached value within a frame.
-  private cachedCanvasDimensions?: {
-    canvasHeight: number;
-    canvasWidth: number;
-  };
   private setDataRequestId = 0;
   /**
    * The commit of a `mountDisplaySets` call while it runs: the removal of
@@ -643,7 +614,7 @@ class PlanarViewport extends BaseViewport<
       viewport: {
         element: this.element,
         getSourceDisplaySetId: () => this.mountedData.getSourceDisplaySetId(),
-        invalidateResolvedView: () => this.clearResolvedViewCache(),
+        invalidateResolvedView: () => this.viewResolver.clear(),
         notifyDefaultAppearanceOfNewImage: (displaySetId, previousDefaults) =>
           this.notifyDefaultAppearanceOfNewImage(
             displaySetId,
@@ -718,6 +689,13 @@ class PlanarViewport extends BaseViewport<
         },
       },
     };
+    this.viewResolver = new PlanarViewResolver({
+      renderContext: this.renderContext,
+      mountedData: this.mountedData,
+      getFrameOfReferenceUID: () => this.resolveFrameOfReferenceUID(),
+      keepCanvasSize: () => this.keepCanvasSize(),
+      getFramingCanvasSize: () => this.getFramingCanvasSize(),
+    });
     const stopCpu = watchCanvas(cpuCanvas, () => {
       if (this.getCanvas() === cpuCanvas) {
         this.render();
@@ -921,7 +899,7 @@ class PlanarViewport extends BaseViewport<
     mounts: Array<{ displaySetId: string; options: PlanarMountOptions }>,
     loaded: PlanarDataLoad[]
   ): Promise<void> {
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.replacesDisplaySets = true;
 
     try {
@@ -972,7 +950,7 @@ class PlanarViewport extends BaseViewport<
         descriptor
       );
 
-      this.clearResolvedViewCache();
+      this.viewResolver.clear();
 
       if (added) {
         this.triggerDisplaySetsChanged([displaySetId]);
@@ -1085,7 +1063,7 @@ class PlanarViewport extends BaseViewport<
       return false;
     }
 
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.updateRenderPlan(displaySetId, selectedPath);
     this.moveUnavailableLayers();
 
@@ -1160,7 +1138,7 @@ class PlanarViewport extends BaseViewport<
 
   /** Writes a view state patch with no draw and no event. */
   private stageViewState(viewStatePatch: Partial<PlanarViewState>): void {
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.viewState = this.normalizeViewState({
       ...this.viewState,
       ...viewStatePatch,
@@ -1336,7 +1314,7 @@ class PlanarViewport extends BaseViewport<
    * removed dataset was active.
    */
   protected override removeDisplaySetBinding(displaySetId: string): void {
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.mountedDisplaySets.delete(displaySetId);
     this.volumeMoves.delete(displaySetId);
     this.warnedOfNoVolume.delete(displaySetId);
@@ -2211,7 +2189,7 @@ class PlanarViewport extends BaseViewport<
       (key) => !deepEqual(this.viewState[key], normalized[key])
     );
     const changed = startsVolumeMove || changedKeys.length > 0;
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.viewState = normalized;
     this.modified(
       changed ? previousCamera : undefined,
@@ -2368,7 +2346,7 @@ class PlanarViewport extends BaseViewport<
         : displaySetIdOrProps
       )?.slabThickness
     );
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
 
     if (typeof displaySetIdOrProps === 'string') {
       super.setDisplaySetAppearance(displaySetIdOrProps, maybeProps ?? {});
@@ -2423,7 +2401,7 @@ class PlanarViewport extends BaseViewport<
       (renderMode !== binding?.rendering.renderMode ||
         !!this.pendingRenderPipelineUpdate);
 
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
 
     if (remounts) {
       this.remountRenderHolds += 1;
@@ -2806,7 +2784,7 @@ class PlanarViewport extends BaseViewport<
         return resolvedView.withPan(nextPan).state.viewState;
       }
 
-      const { width, height } = this.getCurrentCanvasDimensions();
+      const { width, height } = this.viewResolver.getCanvasSize();
 
       return getPlanarProjectionFallbackViewStateWithPan(
         this.viewState,
@@ -2833,7 +2811,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     const { height: canvasHeight, width: canvasWidth } =
-      this.getCurrentCanvasDimensions();
+      this.viewResolver.getCanvasSize();
     const worldPoint = getPlanarProjectionFallbackCanvasToWorld(
       this.viewState,
       canvasPoint,
@@ -2870,7 +2848,7 @@ class PlanarViewport extends BaseViewport<
       sliceIndex?: number;
     } = {}
   ) {
-    return this.resolveCachedViewState(this.viewState, args);
+    return this.viewResolver.resolve(this.viewState, args);
   }
 
   // ====================================================================
@@ -2942,7 +2920,7 @@ class PlanarViewport extends BaseViewport<
     const resolvedView = this.getResolvedView();
 
     if (!resolvedView) {
-      const { width, height } = this.getCurrentCanvasDimensions();
+      const { width, height } = this.viewResolver.getCanvasSize();
 
       return getPlanarProjectionFallbackCanvasToWorld(
         this.viewState,
@@ -2962,7 +2940,7 @@ class PlanarViewport extends BaseViewport<
     const resolvedView = this.getResolvedView();
 
     if (!resolvedView) {
-      const { width, height } = this.getCurrentCanvasDimensions();
+      const { width, height } = this.viewResolver.getCanvasSize();
 
       return getPlanarProjectionFallbackWorldToCanvas(
         this.viewState,
@@ -3959,10 +3937,8 @@ class PlanarViewport extends BaseViewport<
     const pending = this.takePendingViewFraming();
     const previousView = this.getResolvedView();
 
-    this.clearResolvedViewCache();
-    // The canvas CSS size may have changed; drop the cached dimensions so the
-    // next resolve/transform re-reads clientWidth/clientHeight exactly once.
-    this.cachedCanvasDimensions = undefined;
+    this.viewResolver.clear();
+    this.viewResolver.clearCanvasSize();
     const { canvas } = this.renderContext.cpu;
     const { width: targetWidth, height: targetHeight } = getDevicePixelSize(
       this.renderContext.vtk.canvas?.parentElement ?? this.element
@@ -4086,7 +4062,7 @@ class PlanarViewport extends BaseViewport<
       .withPan([panX * panRatio, panY * panRatio]);
 
     this.viewState = this.normalizeViewState(keptView.state.viewState);
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
 
     return previousView.toICamera() as unknown as ICamera;
   }
@@ -4310,7 +4286,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     const { canvas, context } = this.renderContext.cpu;
-    const { width, height } = this.getCurrentCanvasDimensions();
+    const { width, height } = this.viewResolver.getCanvasSize();
     const scaleX = width ? canvas.width / width : 1;
     const scaleY = height ? canvas.height / height : 1;
 
@@ -4431,7 +4407,7 @@ class PlanarViewport extends BaseViewport<
     [...this.gpuSlabHolds.keys()].forEach((displaySetId) =>
       this.endGpuSlabHold(displaySetId)
     );
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.overlayImageRequests.clear();
     this.beforeDrawTasks.clear();
     this.temporaryImage?.release();
@@ -4492,7 +4468,7 @@ class PlanarViewport extends BaseViewport<
       updatePlanarCrop(
         this,
         this.renderContext.cpu.canvas,
-        this.getCurrentCanvasDimensions()
+        this.viewResolver.getCanvasSize()
       );
     this.render();
   }
@@ -4506,7 +4482,7 @@ class PlanarViewport extends BaseViewport<
       updatePlanarCrop(
         this,
         this.renderContext.cpu.canvas,
-        this.getCurrentCanvasDimensions(),
+        this.viewResolver.getCanvasSize(),
         this.disjointCrop
       );
     }
@@ -4899,7 +4875,7 @@ class PlanarViewport extends BaseViewport<
         }
 
         if (this.bindings.get(displaySetId) === binding) {
-          this.clearResolvedViewCache();
+          this.viewResolver.clear();
           this.viewState = {
             ...this.viewState,
             slice: viewStateBefore.slice,
@@ -5004,7 +4980,7 @@ class PlanarViewport extends BaseViewport<
       this.renderContext.display.activateRenderMode(sourceRenderMode);
     }
 
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.updateBindingsCameraState();
     this.render();
   }
@@ -5480,7 +5456,9 @@ class PlanarViewport extends BaseViewport<
   }
 
   private getPlanarData(): LoadedData<PlanarPayload> | undefined {
-    return this.getCurrentPlanarData();
+    return this.getCurrentBinding()?.data as
+      | LoadedData<PlanarPayload>
+      | undefined;
   }
 
   protected getCurrentBinding() {
@@ -5824,7 +5802,7 @@ class PlanarViewport extends BaseViewport<
           imageIdIndex: planarData.initialImageIdIndex ?? 0,
         };
 
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.viewState = this.normalizeViewState({
       ...this.viewState,
       slice,
@@ -5841,7 +5819,7 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    const { height, width } = this.getCurrentCanvasDimensions();
+    const { height, width } = this.viewResolver.getCanvasSize();
     const createSliceBasis =
       getRenderSurfaceForRenderMode(renderMode) === 'cpu'
         ? createPlanarCpuVolumeSliceBasis
@@ -6110,43 +6088,21 @@ class PlanarViewport extends BaseViewport<
     return this.getCurrentBinding()?.rendering as PlanarRendering | undefined;
   }
 
-  private resolveViewState(
-    viewState: PlanarViewState,
-    args: {
-      frameOfReferenceUID?: string;
-      sliceIndex?: number;
-    } = {}
-  ) {
-    const data = this.getPlanarData();
-    const rendering = this.getCurrentPlanarRendering();
-    return resolvePlanarViewportView({
-      viewState,
-      data,
-      frameOfReferenceUID:
-        args.frameOfReferenceUID ?? this.resolveFrameOfReferenceUID(),
-      renderContext: this.renderContext,
-      rendering,
-      canvasDimensions: rendering
-        ? this.getCachedPlanarCanvasDimensions()
-        : undefined,
-      sliceIndex: args.sliceIndex,
-    });
-  }
-
   /**
    * Resolves the current viewport state through the Planar projection adapter
    * without exposing projection construction as part of the viewport API.
    */
   private getProjectionSnapshot(): PlanarProjectionSnapshot {
     const { height: canvasHeight, width: canvasWidth } =
-      this.getCurrentCanvasDimensions();
+      this.viewResolver.getCanvasSize();
     const snapshot = getPlanarProjectionSnapshot({
       viewport: this,
       canvasHeight,
       canvasWidth,
       frameOfReferenceUID: this.resolveFrameOfReferenceUID(),
       resolvedView: this.getResolvedView(),
-      resolveViewState: (viewState) => this.resolveViewState(viewState),
+      resolveViewState: (viewState) =>
+        this.viewResolver.resolveUncached(viewState),
       viewState: this.viewState,
     });
 
@@ -6155,38 +6111,6 @@ class PlanarViewport extends BaseViewport<
     }
 
     return snapshot;
-  }
-
-  /**
-   * Returns the canvas CSS dimensions, reading clientWidth/clientHeight at most
-   * once per resize() rather than on every call. clientWidth/clientHeight force
-   * a synchronous layout reflow when layout is dirty; the annotation rendering
-   * loop (worldToCanvas per contour point, interleaved with SVG writes) would
-   * otherwise thrash layout. Canvas CSS size only changes on resize(), which
-   * invalidates this cache. While the element has no size they are the last
-   * size that the canvas had (`getFramingCanvasSize`), which is not cached,
-   * so the size of the element is read again once it has one.
-   */
-  private getCachedPlanarCanvasDimensions(): {
-    canvasHeight: number;
-    canvasWidth: number;
-  } {
-    const cached = this.cachedCanvasDimensions;
-    if (cached) {
-      return cached;
-    }
-
-    const measured = this.keepCanvasSize();
-    const { width, height } = measured ?? this.getFramingCanvasSize();
-    const dimensions = { canvasHeight: height, canvasWidth: width };
-
-    // Don't cache a transient 0x0 read (canvas not laid out yet); recompute
-    // until the element has real dimensions so a stale zero never sticks.
-    if (measured) {
-      this.cachedCanvasDimensions = dimensions;
-    }
-
-    return dimensions;
   }
 
   /**
@@ -6210,84 +6134,6 @@ class PlanarViewport extends BaseViewport<
     return { width: canvasWidth, height: canvasHeight };
   }
 
-  /**
-   * The resolved view of the view state, kept until the view state, the
-   * source, its data or rendering, the canvas size or the revision changes.
-   * A render path bumps the revision (`invalidateResolvedView`) when it draws
-   * another image or slice, so the frame of reference of the drawn image,
-   * which comes from its metadata, is read when the view is resolved and not
-   * on each lookup: a coordinate transform, which a tool makes for each point
-   * that it draws, reads no metadata.
-   */
-  private resolveCachedViewState(
-    viewState: PlanarViewState,
-    args: {
-      frameOfReferenceUID?: string;
-      sliceIndex?: number;
-    } = {}
-  ) {
-    if (args.frameOfReferenceUID || typeof args.sliceIndex === 'number') {
-      return this.resolveViewState(viewState, args);
-    }
-
-    const data = this.getPlanarData();
-    const rendering = this.getCurrentPlanarRendering();
-    const sourceDisplaySetId = this.mountedData.getSourceDisplaySetId();
-    const cache = this.resolvedViewCache;
-
-    if (!rendering) {
-      return this.resolveViewState(viewState, args);
-    }
-
-    const { canvasHeight, canvasWidth } =
-      this.getCachedPlanarCanvasDimensions();
-
-    if (
-      cache &&
-      cache.sourceDisplaySetId === sourceDisplaySetId &&
-      cache.viewState === viewState &&
-      cache.data === data &&
-      cache.rendering === rendering &&
-      cache.canvasHeight === canvasHeight &&
-      cache.canvasWidth === canvasWidth &&
-      cache.revision === this.resolvedViewCacheRevision
-    ) {
-      return cache.resolvedView;
-    }
-
-    const resolvedView = resolvePlanarViewportView({
-      viewState,
-      data,
-      frameOfReferenceUID: this.resolveFrameOfReferenceUID(),
-      renderContext: this.renderContext,
-      rendering,
-      canvasDimensions: {
-        canvasHeight,
-        canvasWidth,
-      },
-    });
-
-    if (resolvedView) {
-      this.resolvedViewCache = {
-        sourceDisplaySetId,
-        canvasHeight,
-        canvasWidth,
-        data,
-        rendering,
-        resolvedView,
-        revision: this.resolvedViewCacheRevision,
-        viewState,
-      };
-    }
-
-    return resolvedView;
-  }
-
-  private clearResolvedViewCache(): void {
-    this.resolvedViewCache = undefined;
-    this.resolvedViewCacheRevision += 1;
-  }
-
   private resolveFrameOfReferenceUID(): string {
     return this.viewReferences.resolveFrameOfReferenceUID();
   }
@@ -6304,7 +6150,7 @@ class PlanarViewport extends BaseViewport<
     const previousCamera = this.getResolvedCameraForEvent();
     const previousOrientation = this.viewState.orientation;
 
-    this.clearResolvedViewCache();
+    this.viewResolver.clear();
     this.viewState = this.normalizeViewState(nextCamera);
     this.modified(previousCamera);
     if (!deepEqual(previousOrientation, this.viewState.orientation)) {
@@ -6315,31 +6161,6 @@ class PlanarViewport extends BaseViewport<
   private getResolvedCameraForEvent(): ICamera | undefined {
     return this.getResolvedView()?.toICamera() as unknown as
       | ICamera
-      | undefined;
-  }
-
-  private getCurrentCanvasDimensions(): { width: number; height: number } {
-    const rendering = this.getCurrentPlanarRendering();
-
-    if (rendering) {
-      const { canvasHeight, canvasWidth } =
-        this.getCachedPlanarCanvasDimensions();
-
-      return {
-        width: canvasWidth || this.element.clientWidth,
-        height: canvasHeight || this.element.clientHeight,
-      };
-    }
-
-    return {
-      width: this.element.clientWidth,
-      height: this.element.clientHeight,
-    };
-  }
-
-  private getCurrentPlanarData(): LoadedData<PlanarPayload> | undefined {
-    return this.getCurrentBinding()?.data as
-      | LoadedData<PlanarPayload>
       | undefined;
   }
 
