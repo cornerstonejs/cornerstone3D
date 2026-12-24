@@ -13,7 +13,14 @@ import {
   displaySetRegistry,
   utilities,
 } from '@cornerstonejs/core';
-import { describe, it, expect, afterEach, beforeAll } from '@jest/globals';
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  afterEach,
+  beforeAll,
+} from '@jest/globals';
 import { createPlanarViewportOnStandInEngine } from '../../core/test/utils/planarViewportOnStandInEngine';
 import {
   fakeImageLoader,
@@ -29,6 +36,7 @@ import { getCurrentLabelmapImageIdsForViewport } from '../src/stateManagement/se
 import { updateLabelmapSegmentationImageReferences } from '../src/stateManagement/segmentation/updateLabelmapSegmentationImageReferences';
 import { getCurrentStackLabelmapImages } from '../src/tools/displayTools/Labelmap/syncStackLabelmapActors';
 import { getLabelmaps } from '../src/stateManagement/segmentation/labelmapModel';
+import { StackLabelmapImageReferences } from '../src/stateManagement/segmentation/labelmapModel/stackLabelmapImageReferences';
 import { SegmentationRepresentations } from '../src/enums';
 
 const FRAME_OF_REFERENCE_UID = 'labelmapReferences-frame';
@@ -672,5 +680,33 @@ describe('The labelmap images of the images of a stack', () => {
     expect(await shownOnEachImage(viewport, 10)).toEqual(
       range(0, 10).map((index) => [planeless[index]])
     );
+  });
+});
+
+describe('A labelmap that names no source images', () => {
+  const stack = createImageIds('unnamed-stack', range(0, 10));
+
+  beforeAll(() => metaData.addProvider(framedPlaneProvider, 20000));
+  afterAll(() => metaData.removeProvider(framedPlaneProvider));
+
+  it.each([
+    ['on every image', range(0, 10), true],
+    ['on some of the images', [2, 3, 7], true],
+    ['on every image and on more', [-4, ...range(-1, 14)], true],
+    ['between the images', range(0.5, 9), false],
+    ['0.00005 mm beside the images', range(0.00005, 9), false],
+    ['0.00005 mm beside one image', [0, 1, 2.00005, 3], false],
+    ['0.00005 mm beside one image, and longer', [-1, 0, 1.00005, 2, 11], false],
+  ])('is made on the images when it lies %s: %#', (_name, positions, made) => {
+    const layer = {
+      labelmapId: 'layer',
+      storageKind: 'stack',
+      imageIds: createImageIds('unnamed-label', positions),
+      labelToSegmentIndex: { 1: 1 },
+    };
+
+    expect(
+      new StackLabelmapImageReferences(stack, [layer]).isMadeOnStack()
+    ).toBe(made);
   });
 });

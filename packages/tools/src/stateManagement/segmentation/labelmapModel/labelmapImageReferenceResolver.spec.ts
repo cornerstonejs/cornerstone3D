@@ -11,6 +11,7 @@ jest.mock('@cornerstonejs/core', () => ({
   },
   utilities: {
     imageIdToURI: (imageId) => imageId,
+    isEqual: jest.requireActual('@cornerstonejs/utils').isEqual,
   },
   Enums: {
     MetadataModules: { IMAGE_PLANE: 'imagePlaneModule' },

@@ -245,6 +245,11 @@ export class StackLabelmapImageReferences {
    * Two reconstructions can have identical planes but distinct source images.
    * Match known sources by image ID, just as the overlay compatibility check
    * does. Only infer the source by plane or index if no references are known.
+   *
+   * By plane, every labelmap image has to lie on an image of the stack, or
+   * every image of the stack has to have one. The rounding of two files can put
+   * some of the slices on the images and others a little beside them, and those
+   * would then show nowhere. Such a labelmap is cut from its volume instead.
    */
   isMadeOnStack(): boolean {
     this.madeOnStack ??= this.matchesStack();
@@ -268,16 +273,18 @@ export class StackLabelmapImageReferences {
       return false;
     }
 
+    const stack = new OverlayImageCandidates(this.stackImageIds);
+
     return this.layers.some((layer, layerIndex) => {
-      const labelmapImageIds = layer.imageIds ?? [];
+      const labelmapImageIds = (layer.imageIds ?? []).filter(Boolean);
 
       return (
-        labelmapImageIds.some((id) => id && !hasPlane(id)) ||
-        this.stackImageIds.some((imageId) =>
-          this.getCandidates(layerIndex)
-            .getCandidatePositions(imageId)
-            .some((position) => hasPlane(labelmapImageIds[position]))
-        )
+        labelmapImageIds.some((id) => !hasPlane(id)) ||
+        (labelmapImageIds.length > 0 &&
+          (labelmapImageIds.every((id) => stack.hasImageOn(id)) ||
+            this.stackImageIds.every((id) =>
+              this.getCandidates(layerIndex).hasImageOn(id)
+            )))
       );
     });
   }

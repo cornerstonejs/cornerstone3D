@@ -60,6 +60,28 @@ function firstIndexAtLeast(entries: PlanarEntry[], value: number): number {
 }
 
 /**
+ * Whether an image of a list that is a candidate for another image lies on it,
+ * by the rule of `isImageOnOverlayGeometry` of core for its orientation and its
+ * position. The candidates already have the same rows and columns.
+ */
+function isOnPlane(image: ImagePlane, candidate: ImagePlane): boolean {
+  if (!image?.imageOrientationPatient || !candidate?.imageOrientationPatient) {
+    return true;
+  }
+
+  return (
+    utilities.isEqual(
+      image.imageOrientationPatient,
+      candidate.imageOrientationPatient
+    ) &&
+    utilities.isEqual(
+      image.imagePositionPatient,
+      candidate.imagePositionPatient
+    )
+  );
+}
+
+/**
  * The images of a list, as the labelmap images of a segmentation, that can
  * lie on an image of a stack. A planar viewport takes an overlay image as
  * viewable on its image (`isReferenceViewable` with `asOverlay`) when it is
@@ -75,7 +97,7 @@ export default class OverlayImageCandidates {
   private readonly positionsByURI = new Map<string, number[]>();
   private readonly groupsBySize = new Map<string, SizeGroup>();
 
-  constructor(imageIds: ReadonlyArray<string | undefined>) {
+  constructor(private readonly imageIds: ReadonlyArray<string | undefined>) {
     imageIds.forEach((imageId, position) => {
       if (!imageId) {
         return;
@@ -160,5 +182,18 @@ export default class OverlayImageCandidates {
     }
 
     return Array.from(positions).sort((a, b) => a - b);
+  }
+
+  /** Whether an image is one of the list or lies on one of them. */
+  hasImageOn(imageId: string): boolean {
+    if (getImageURIs(imageId).some((uri) => this.positionsByURI.has(uri))) {
+      return true;
+    }
+
+    const plane = getImagePlane(imageId);
+
+    return this.getCandidatePositions(imageId).some((position) =>
+      isOnPlane(plane, getImagePlane(this.imageIds[position]))
+    );
   }
 }
