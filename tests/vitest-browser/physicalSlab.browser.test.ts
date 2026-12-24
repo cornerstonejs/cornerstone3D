@@ -732,3 +732,52 @@ test.each([
     }
   }
 );
+
+// A phantom with one mark on each 1 mm slice, each at a place of its own, as in
+// issue 1968: a value of 3 used to reach 3 mm on each side and to show seven.
+test.each(['auto', '2d', '3d'] as const)(
+  'a maximum slab shows the marks of the slices inside its faces (texture mode %s)',
+  async (textureMode) => {
+    const v = await prepare();
+    const middle = 20;
+    const columnOf = (k: number) => 16 + 3 * (k - middle);
+    register('marks', [33, 33, 41], [1, 1, 1], (i, j, k) =>
+      Math.abs(i - columnOf(k)) <= 1 && Math.abs(j - 16) <= 1 ? 1000 : 0
+    );
+    await v.setDisplaySets({
+      displaySetId: 'marks',
+      options: { textureMode, initialImageIdIndex: middle },
+    });
+
+    const { LINEAR, NEAREST } = InterpolationType;
+    for (const [slabThickness, interpolationType, expected] of [
+      // The faces of 3 mm lie halfway to the next slices, which count half.
+      [3, LINEAR, [0, 0, 0.5, 1, 1, 1, 0.5, 0, 0]],
+      [2, LINEAR, [0, 0, 0, 1, 1, 1, 0, 0, 0]],
+      [2.9, NEAREST, [0, 0, 0, 1, 1, 1, 0, 0, 0]],
+      [5, LINEAR, [0, 0.5, 1, 1, 1, 1, 1, 0.5, 0]],
+    ] as const) {
+      v.setDisplaySetAppearance('marks', {
+        slabThickness,
+        interpolationType,
+        blendMode: max,
+        voiRange: { lower: 0, upper: 1000 },
+      });
+      await center();
+      const canvas = v.getCanvas();
+      const context = canvas.getContext('2d');
+      const marks = expected.map((_, index) => {
+        const x = columnOf(middle - 4 + index) - 16;
+        const [cx, cy] = v.worldToCanvas([x, 0, 0]);
+        return context.getImageData(Math.floor(cx), Math.floor(cy), 1, 1)
+          .data[0];
+      });
+      marks.forEach((grey, index) =>
+        expect(
+          Math.abs(grey - expected[index] * 255),
+          `${slabThickness} mm: ${marks}`
+        ).toBeLessThanOrEqual(3)
+      );
+    }
+  }
+);
