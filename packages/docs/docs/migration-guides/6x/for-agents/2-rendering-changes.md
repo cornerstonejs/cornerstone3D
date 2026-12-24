@@ -3254,7 +3254,7 @@ A volume has one step between its slices. A layer whose images do not form a
 regular grid (`utilities.isRegularVolumeGrid(imageIds)` is false, for a 4D
 series in one of its dimension groups) is therefore drawn from its images. So
 is a layer whose gaps are each almost the same but add up, when an image would
-lie more than half a slice from its place in the volume. On
+lie more than half a slice, and more than 1 mm, from its place in the volume. On
 each plane of the source the viewport shows the image that was acquired there.
 6.0 betas up to beta.33 made an evenly spaced volume of such a series, and
 showed slices at the wrong place: with 10 of 30 slices of 3 mm missing, up to
@@ -3264,8 +3264,10 @@ at the index of the source image.
 
 - **An image shows within half a slice of its place.** Half a slice is half the
   distance to its nearer neighbour, and never more than half the usual distance
-  of the series, or half the slice thickness where that is larger. In a gap the
-  layer shows nothing, and the source shows.
+  of the series, or half the slice thickness where that is larger. Two images
+  meet halfway when their distance is within 20% of the usual one, so only a
+  missing slice leaves a gap. In a gap the layer shows nothing, and the source
+  shows.
 - **It loads each image when it comes on display**, as a stack does. Until then
   the layer shows nothing. To avoid that, load the images before:
   `imageLoader.loadAndCacheImage(imageId)`.
@@ -3334,13 +3336,17 @@ it, any other plane takes the nearest voxel for each pixel. It is drawn as a
 images. A labelmap made on the images of the pane keeps the pairing of its
 images with them (no resample): a labelmap image that references an image
 of the pane (`referencedImageIds`, or the `referencedImageId` of a derived
-labelmap image), lies on one, or has neither a reference nor a plane.
+labelmap image), lies on one, or has neither a reference nor a plane. A labelmap
+made on several images of one place, as on the dimension groups of a 4D series,
+shows on those images only.
 
 The labelmap of a series with missing or uneven slices shows the labelmap image
 that lies on the plane, as the
 [layer of that series](#a-layer-with-missing-or-uneven-slices) does, and nothing
 in a gap. It does so over acquired images and over a reconstruction, with WebGL
-and on the CPU.
+and on the CPU. Of a 4D labelmap it is the labelmap image of the dimension group
+on display. A click picks and a brush paints the labelmap image that shows, so in
+a gap they do nothing.
 
 ```ts
 segmentation.addSegmentations([

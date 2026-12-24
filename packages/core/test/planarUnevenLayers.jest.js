@@ -367,7 +367,7 @@ describe('A layer whose gaps are all almost the same', () => {
     return imageId && Number(imageId.split('pt:')[1]);
   };
 
-  it('is drawn from its images when the differences add up, and stays within half a slice of its place', async () => {
+  it('is drawn from its images when the differences add up, and shows the nearest one on each plane', async () => {
     // 16 slices each 2.5 mm, then 14 each 3.4 mm: no gap differs by 20% from the
     // mean, and the even volume had the slice of 38 mm at 45 mm.
     const places = [
@@ -389,21 +389,84 @@ describe('A layer whose gaps are all almost the same', () => {
       const nearest = Math.min(...distances);
       const shown = drawnLayerPlace();
 
-      if (shown === undefined) {
-        // The usual step is 2.5 mm, so some planes lie between two images.
-        expect(nearest).toBeGreaterThan(1.25);
+      if (place > places.at(-1) + 1.7) {
+        expect(shown).toBeUndefined();
       } else {
+        // No plane between two images is without one.
         expect(distances[shown]).toBe(nearest);
-        expect(nearest).toBeLessThanOrEqual(1.75);
+        expect(nearest).toBeCloseTo(Math.min(nearest, 1.7), 6);
       }
       expect(referencedIndex()).toBe(shown);
     }
+
+    // It has no other plane, and says so before the source turns.
+    expect(viewport.canRenderOrientation(SAGITTAL, 'pt')).toBe(false);
+    expect(viewport.canRenderOrientation(AXIAL, 'pt')).toBe(true);
+    viewport.setOrientation(SAGITTAL);
+    await settle(12);
+    expect(drawnLayerPlace()).toBeUndefined();
+    expect(viewport.getFidelityState().issues.map(({ code }) => code)).toEqual([
+      'planeNotInLayer',
+    ]);
 
     // Which series may turn alone is another question, and stays as it was.
     const alone = createPlanarViewport('alone');
 
     await alone.setDisplaySets({ displaySetId: 'pt' });
     expect(alone.canRenderOrientation(SAGITTAL)).toBe(true);
+  });
+
+  it.each([
+    [0.5, 0.4, 'volume'],
+    [0.5, 0.95, 'volume'],
+    [0.5, 1.05, 'stack'],
+    [1, 0.95, 'volume'],
+    [1, 1.05, 'stack'],
+    [3, 1.45, 'volume'],
+    [3, 1.55, 'stack'],
+  ])(
+    'with slices of %d mm that are up to %d mm off their even places it is drawn from a %s',
+    async (step, off, mode) => {
+      const count = 60 / step;
+
+      // It leaves the even places slowly, and is back at the last slice.
+      createIndexed(
+        Array.from(
+          { length: count + 1 },
+          (_, k) => step * k + off * Math.sin((Math.PI * k) / count)
+        )
+      );
+      await mount('ct', 'pt');
+      await settle();
+      expect(viewport.getCurrentMode('pt')).toBe(mode);
+      expect(viewport.canRenderOrientation(SAGITTAL, 'pt')).toBe(
+        mode === 'volume'
+      );
+      viewport.setOrientation(SAGITTAL);
+      await settle(12);
+      expect(viewport.getFidelityState()?.issues ?? []).toHaveLength(
+        mode === 'volume' ? 0 : 1
+      );
+    }
+  );
+
+  it('shows nothing where a slice is missing, however little the others differ', async () => {
+    const places = [0, 3, 6.4, 9.4, 12.8, 18.8, 21.8];
+
+    createIndexed(places);
+    await mount('ct', 'pt');
+    await settle();
+    expect(viewport.getCurrentMode('pt')).toBe('stack');
+
+    const shown = [];
+
+    for (const index of [0, 1, 2, 3, 4, 5, 6, 7]) {
+      await viewport.setImageIdIndex(index);
+      await settle(3);
+      shown.push(drawnLayerPlace());
+    }
+    // 15 mm is 2.2 mm from one image and 3.8 mm from the other.
+    expect(shown).toEqual([0, 1, 2, 3, 4, undefined, 5, 6]);
   });
 
   it('stays a volume when they do not, and its references name the image that shows', async () => {

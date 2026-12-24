@@ -12,11 +12,14 @@ import type { IImageVolume, Point3 } from '../types';
  * `isReconstructableInstances` of `@cornerstonejs/metadata` and OHIF take a
  * series as reconstructable.
  */
-const SLICE_SPACING_TOLERANCE = 0.2;
+export const SLICE_SPACING_TOLERANCE = 0.2;
 
-/** How far an image may lie from its place on the even grid of a volume, in
- * slices, for a layer to be drawn from that volume. */
-const MAX_LAYER_DRIFT = 0.5;
+/** How far an image may lie from its place on the even grid of a volume, in mm,
+ * for a layer to be drawn from that volume: half a slice, or 1 mm where that is
+ * more. A layer of thin slices would otherwise lose its other planes for an
+ * error that nobody can see. */
+const getMaxLayerDrift = (sliceSpacing: number) =>
+  Math.max(sliceSpacing / 2, 1);
 
 /** @internal Allow position rounding in the image plane. Bound the error
  * in both millimetres and pixels, independently of the number of slices. */
@@ -139,8 +142,10 @@ export function haveSameSliceRange(imageIdGroups: string[][]): boolean {
 
 type SliceGrid = {
   status: 'regular' | 'uneven' | 'displaced' | 'unknown';
-  /** How far an image lies from its place on the even grid, in slices. */
+  /** How far an image lies from its place on the even grid, in mm. */
   drift: number;
+  /** The distance between two slices of the even grid, in mm. */
+  spacing: number;
 };
 
 /** @internal Explicit planar mounts have historically allowed uneven
@@ -152,10 +157,10 @@ export function sliceGridStatus(imageIds: string[]): SliceGrid['status'] {
 /** @internal Compares the positions of images with the even grid that the
  * volume loader makes of them. */
 export function measureSliceGrid(imageIds: string[]): SliceGrid {
-  if (imageIds.length === 1) return { status: 'regular', drift: 0 };
+  if (imageIds.length === 1) return { status: 'regular', drift: 0, spacing: 0 };
   const positions = readSlicePositions(imageIds);
 
-  if (!positions) return { status: 'unknown', drift: 0 };
+  if (!positions) return { status: 'unknown', drift: 0, spacing: 0 };
 
   const { pixelSpacing } = metaData.get(
     MetadataModules.IMAGE_PLANE,
@@ -166,7 +171,7 @@ export function measureSliceGrid(imageIds: string[]): SliceGrid {
   const last = positions[steps];
   const spacing = (last.depth - first.depth) / steps;
 
-  if (!(spacing > 0)) return { status: 'uneven', drift: Infinity };
+  if (!(spacing > 0)) return { status: 'uneven', drift: Infinity, spacing };
 
   // Test each origin against the same affine the loader builds from the
   // endpoints. A sideways jump and return is invisible to a gap check.
@@ -201,23 +206,23 @@ export function measureSliceGrid(imageIds: string[]): SliceGrid {
       if (
         Math.hypot(x - first.x - step * dx, y - first.y - step * dy) > tolerance
       ) {
-        return { status: 'displaced', drift: furthest / spacing };
+        return { status: 'displaced', drift: furthest, spacing };
       }
       even = false;
     }
   }
 
-  return { status: even ? 'regular' : 'uneven', drift: furthest / spacing };
+  return { status: even ? 'regular' : 'uneven', drift: furthest, spacing };
 }
 
-/** @internal Whether the even volume of some images shows each of them within
- * half a slice of the place where it was acquired, as a layer has to. The images
+/** @internal Whether the even volume of some images shows each of them near the
+ * place where it was acquired (`getMaxLayerDrift`), as a layer has to. The images
  * form a regular grid, whose gaps are each almost the same, and the differences
  * of the gaps do not add up. */
 export function holdsImagesNearTheirPlace(imageIds: string[]): boolean {
-  const { status, drift } = measureSliceGrid(imageIds);
+  const { status, drift, spacing } = measureSliceGrid(imageIds);
 
-  return status === 'regular' && drift <= MAX_LAYER_DRIFT;
+  return status === 'regular' && drift <= getMaxLayerDrift(spacing);
 }
 
 /** @internal Whether images lie where the grid of a volume puts them, with the
@@ -252,7 +257,7 @@ export function areSlicesOnGrid(
       !(
         Math.abs(depth - last.depth - gap) <=
           separation * SLICE_SPACING_TOLERANCE &&
-        Math.abs(depth - slice * separation) <= separation * MAX_LAYER_DRIFT
+        Math.abs(depth - slice * separation) <= getMaxLayerDrift(separation)
       )
     ) {
       return false;

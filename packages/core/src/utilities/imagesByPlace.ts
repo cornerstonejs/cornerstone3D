@@ -3,6 +3,7 @@ import { MetadataModules } from '../enums';
 import {
   holdsImagesNearTheirPlace,
   inPlaneTolerance,
+  SLICE_SPACING_TOLERANCE,
 } from '../internal/sliceGrid';
 import * as metaData from '../metaData';
 import type { Point3 } from '../types';
@@ -60,7 +61,8 @@ const NEARLY_PARALLEL = 0.5;
  * nothing. It is for layers whose images form no regular volume, so no step
  * between slices is assumed: half a slice is half the distance to the nearer
  * neighbour of the image, and never more than half the usual distance of the
- * series, or half the slice thickness where that is larger.
+ * series, or half the slice thickness where that is larger. Between two images
+ * whose distance is almost the usual one there is no gap: they meet halfway.
  *
  * Images whose metadata does not say where they lie yet, as of files that are
  * not loaded, are taken by their index in the source, as a stack. Once such an
@@ -328,6 +330,15 @@ function setReach(images: PlacedImage[]): boolean {
     }
 
     const usual = steps[Math.floor((steps.length - 1) / 2)];
+    // The steps of a regular grid are each almost the mean step. Of any other
+    // series, a step that is almost the usual one is no gap either.
+    const mean = steps.reduce((sum, step) => sum + step, 0) / steps.length;
+    const isRegular = steps.every(
+      (step) => Math.abs(step - mean) <= SLICE_SPACING_TOLERANCE * mean
+    );
+    const widest = isRegular
+      ? steps[steps.length - 1]
+      : (1 + SLICE_SPACING_TOLERANCE) * usual;
 
     // The images at one position have the same neighbours.
     for (let start = 0; start < slices.length; ) {
@@ -337,15 +348,18 @@ function setReach(images: PlacedImage[]): boolean {
         end++;
       }
 
-      const nearer = Math.min(
-        gaps[start - 1] ?? Infinity,
-        gaps[end] ?? Infinity
+      const around = [gaps[start - 1], gaps[end]].filter(
+        (gap) => gap !== undefined
       );
+      const nearer = Math.min(...around);
+      const joined = Math.max(0, ...around.filter((gap) => gap <= widest));
 
       for (; start <= end; start++) {
         const { image } = slices[start];
 
-        image.reach = Math.min(nearer, Math.max(usual, image.thickness)) / 2;
+        image.reach =
+          Math.max(joined, Math.min(nearer, Math.max(usual, image.thickness))) /
+          2;
       }
     }
   }

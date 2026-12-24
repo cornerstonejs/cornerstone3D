@@ -610,8 +610,11 @@ export class PlanarRenderPathDecisionService {
    * nothing more than the images (`holdsImagesInPlace`), so the answer does
    * not depend on what another viewport mounted. A series with uneven slice
    * spacing or with two images at one position would give a wrong reformat,
-   * so it stays on its images. A display set that is registered with its
-   * image (an overlay of `addImages`) is that image and never moves.
+   * so it stays on its images. A layer of images of its own, by the role of the
+   * options, is drawn from its volume from its mount on when that shows each
+   * image where it was acquired (`layerFormsVolume`), and else never. A display
+   * set that is registered with its image (an overlay of `addImages`) is that
+   * image and never moves.
    */
   canMoveToVolumePath(
     dataSet: PlanarDisplaySetDescriptor,
@@ -623,6 +626,10 @@ export class PlanarRenderPathDecisionService {
       dataSet.image
     ) {
       return false;
+    }
+
+    if (isImageLayer(dataSet, options)) {
+      return layerFormsVolume(dataSet, options);
     }
 
     const volume = getNamedVolume(dataSet, options);

@@ -82,7 +82,10 @@ class PlanarVolumeMoves {
       (mounted.onVolumePath ||
         defaultPlanarRenderPathDecisionService.canMoveToVolumePath(
           mounted.descriptor,
-          { volumeId: mounted.requestedVolumeId }
+          {
+            volumeId: mounted.requestedVolumeId,
+            role: this.host.getBindings().get(displaySetId).role,
+          }
         ))
     );
   }

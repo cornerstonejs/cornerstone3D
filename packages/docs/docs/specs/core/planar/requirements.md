@@ -108,7 +108,8 @@ change a requirement.
 - **PLANAR-U-20** A layer of another series, for example a PET over a CT, shows
   at its place in the patient, whatever the number and the spacing of its
   images. When slices are missing or uneven, each image shows within half a slice
-  of the place where it was acquired. Where a layer has no data, as in a gap of
+  of the place where it was acquired, or within 1 mm where the slices are thinner
+  than 2 mm. Where a layer has no data, as in a gap of
   its slices, the layer below shows. While the layer loads, it shows nothing
   rather than data of another slice. A layer that is turned a little against the
   base shows whole. A layer that cannot show a plane or a slab without made-up
@@ -140,8 +141,10 @@ change a requirement.
 
 - **PLANAR-U-26** The mask of a segmentation shows over all images of the
   viewport, whichever came first. Each picture shows the mask of its own slice
-  and time point, never of another one, also while the clinician scrolls. In a
-  slab, the mask shows over the thickness of the slab.
+  and time point, never of another one, also while the clinician scrolls. This
+  holds for a mask of some of the time points and for a series with missing
+  slices too. What is picked or painted is the mask that shows. In a slab, the
+  mask shows over the thickness of the slab.
 - **PLANAR-U-27** A measurement stays on its place in the patient when the
   clinician zooms, pans, rotates or flips. It shows on the slices where it lies,
   the same for acquired images and for a reconstruction.
