@@ -233,10 +233,13 @@ function _getDimensionGroupDataMask(
       count++;
     };
 
-    dynamicVolume.voxelManager.forEach(averageCallback, {
-      imageData: dynamicVolume.imageData,
-      boundsIJK: overlapIJKMinMax,
-    });
+    // forEach takes the two limits of an axis in any order
+    if (overlapIJKMinMax.every(([first, last]) => first <= last)) {
+      dynamicVolume.voxelManager.forEach(averageCallback, {
+        imageData: dynamicVolume.imageData,
+        boundsIJK: overlapIJKMinMax,
+      });
+    }
 
     // average the values
     const averageValues = [];

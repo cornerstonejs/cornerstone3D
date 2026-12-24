@@ -269,3 +269,25 @@ describe.each([
     ).toEqual([[10, 20]]);
   });
 });
+
+// Every voxel of a phase has the same value, so a value where the volume has no
+// voxel comes from a voxel elsewhere.
+it.each([
+  ['before', [-5, 1, 1]],
+  ['after', [7, 1, 1]],
+  ['above', [1, -5, 1]],
+  ['below', [1, 7, 1]],
+])('has no value under a mask voxel %s the volume', (_place, origin) => {
+  const mask = volumeLoader.createLocalVolume('mask', {
+    metadata: { FrameOfReferenceUID: 'frame' },
+    dimensions: [1, 1, 1],
+    spacing: [2, 2, 2],
+    origin,
+    direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    scalarData: new Float32Array([1]),
+  });
+
+  expect(
+    getDataInTime(createVolume(), { maskVolumeId: mask.volumeId })
+  ).toEqual([[[NaN, NaN, NaN]], [[0, 0, 0]]]);
+});

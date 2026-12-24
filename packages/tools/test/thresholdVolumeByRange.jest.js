@@ -282,3 +282,63 @@ test.each([0, 1])(
     expect(run(300, 301)).toBe(overlapType === 0 ? 1 : 0);
   }
 );
+
+describe('a source on another grid that covers a part of the mask', () => {
+  /** Thresholds a mask of 12 voxels of 1 mm along one axis. */
+  function thresholdAlong(axis, { start, overlapType }) {
+    const along = (value, other) =>
+      [0, 1, 2].map((each) => (each === axis ? value : other));
+    const values = new Uint8Array(12);
+    const mask = setup(values, along(12, 1));
+    // Three voxels of 2 mm, all in range. The first one starts at `start`.
+    const scan = volume(
+      'scan',
+      new Float32Array([2, 2, 2]),
+      along(3, 1),
+      along(2, 1),
+      along(start + 1, 0)
+    );
+    const result = thresholdVolumeByRange(mask, ranges(scan), {
+      ...options,
+      overlapType,
+    });
+    return { changed: result !== false, marks: values.join('') };
+  }
+
+  describe.each([
+    ['x', 0],
+    ['y', 1],
+    ['z', 2],
+  ])('along %s', (_name, axis) => {
+    it.each([
+      ['any', 0],
+      ['all', 1],
+    ])('marks no voxel before or after it (%s)', (_rule, overlapType) => {
+      // The source spans 5.75 to 11.75 mm, and voxel i spans i ± 0.5 mm
+      expect(thresholdAlong(axis, { start: 5.75, overlapType }).marks).toBe(
+        '000000111111'
+      );
+    });
+
+    it('marks no voxel after a source that ends inside of the mask', () => {
+      expect(thresholdAlong(axis, { start: -0.75, overlapType: 0 }).marks).toBe(
+        '111111000000'
+      );
+    });
+
+    it.each([
+      ['after', 'any', 100, 0],
+      ['after', 'all', 100, 1],
+      ['before', 'any', -100, 0],
+      ['before', 'all', -100, 1],
+    ])(
+      'marks nothing when it lies %s the mask (%s)',
+      (_place, _rule, start, overlapType) => {
+        expect(thresholdAlong(axis, { start, overlapType })).toEqual({
+          changed: false,
+          marks: '000000000000',
+        });
+      }
+    );
+  });
+});

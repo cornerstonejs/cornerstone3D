@@ -1,6 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils } from '@cornerstonejs/core';
-import { getBoundingBoxAroundShapeIJK } from '../boundingBox/getBoundingBoxAroundShape';
 
 export type ThresholdInformation = {
   volume: Types.IImageVolume;
@@ -11,13 +10,16 @@ export type ThresholdInformation = {
 /**
  * Given the center of a voxel in world coordinates, calculate the voxel
  * corners in world coords to calculate the voxel overlap in another volume
+ *
+ * @returns the first and the last voxel of the other volume along each axis.
+ * The last one comes before the first one along an axis without an overlap.
  */
 export function getVoxelOverlap(
   imageData,
   dimensions,
   voxelSpacing,
   voxelCenter
-) {
+): Types.BoundsIJK {
   // Pre-calculate half spacings
   const halfSpacingX = voxelSpacing[0] / 2;
   const halfSpacingY = voxelSpacing[1] / 2;
@@ -54,7 +56,17 @@ export function getVoxelOverlap(
     ]) as Types.Point3;
   }
 
-  return getBoundingBoxAroundShapeIJK(voxelCornersIJK, dimensions);
+  const overlapAlong = (axis: number): Types.Point2 => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const corner of voxelCornersIJK) {
+      min = Math.min(min, corner[axis]);
+      max = Math.max(max, corner[axis]);
+    }
+    return [Math.max(0, min), Math.min(dimensions[axis] - 1, max)];
+  };
+
+  return [overlapAlong(0), overlapAlong(1), overlapAlong(2)];
 }
 
 const segmentIndicesCache = new Map<
