@@ -61,6 +61,7 @@ import getDevicePixelSize from '../../helpers/getDevicePixelSize';
 import * as metaData from '../../../metaData';
 import type {
   LoadedData,
+  MountedRendering,
   ViewportDataBinding,
 } from '../ViewportArchitectureTypes';
 import BaseViewport from '../BaseViewport';
@@ -94,7 +95,6 @@ import {
 } from './planarViewState';
 import {
   normalizePlanarScale,
-  normalizePlanarScaleMode,
   type PlanarScaleInput,
 } from './planarCameraScale';
 import {
@@ -123,6 +123,9 @@ import PlanarWithheldSlabs from './PlanarWithheldSlabs';
 import PlanarRemounts from './PlanarRemounts';
 import PlanarDataLoader from './PlanarDataLoader';
 import PlanarOrientations from './PlanarOrientations';
+import { getPlanarViewStateKeptThroughResize } from './planarResizeCamera';
+import { getReducedLabelmapLines } from './planarLabelmapFidelity';
+import { getChangedDefaultAppearanceKeys } from './planarVolumeDefaultAppearance';
 import { createPlanarReferenceViewableCheck } from './planarReferenceViewableCheck';
 import { createPlanarSliceBand } from './planarSliceBand';
 import {
@@ -140,15 +143,9 @@ import {
 import type {
   PlanarRendering,
   PlanarVtkFrameRendering,
-  PlanarVtkGpuVolumeSliceRendering,
 } from './planarRuntimeTypes';
 import type { FidelityDisplay } from '../../helpers/fidelityIndicator/displaySpacingOfViewport';
-import { fidelityLinesFromBindings } from '../../helpers/fidelityIndicator/collectFidelityLines';
-import {
-  type FidelityLine,
-  isReduced,
-  reductionFactorsOf,
-} from '../../helpers/fidelityIndicator/fidelityIndicatorState';
+import { type FidelityLine } from '../../helpers/fidelityIndicator/fidelityIndicatorState';
 import PlanarMountedData from './PlanarMountedData';
 import PlanarMountRecords from './PlanarMountRecords';
 import PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
@@ -1596,25 +1593,14 @@ class PlanarViewport extends BaseViewport<
       'voiRange' | 'invert' | 'voiLUTFunction'
     >
   ): void {
-    const defaults = this.getDefaultDisplaySetAppearance(displaySetId);
-    const overrides = this.getAppearanceState(displaySetId) ?? {};
-    const previous = {
-      ...previousDefaults,
-      invert: previousDefaults.invert ?? false,
-    };
-    const range = defaults.voiRange;
-    const changedKeys = (['voiRange', 'invert', 'voiLUTFunction'] as const)
-      .filter(
-        (key) =>
-          overrides[key] === undefined &&
-          !deepEqual(defaults[key], previous[key])
-      )
-      .filter(
-        (key) => key !== 'voiRange' || (range && range.upper >= range.lower)
-      );
+    const changedKeys = getChangedDefaultAppearanceKeys(
+      previousDefaults,
+      this.getDefaultDisplaySetAppearance(displaySetId),
+      this.getAppearanceState(displaySetId) ?? {}
+    );
 
     if (changedKeys.length) {
-      this.notifyAppearanceChanged(displaySetId, 'default', [...changedKeys]);
+      this.notifyAppearanceChanged(displaySetId, 'default', changedKeys);
     }
   }
 
@@ -2915,7 +2901,7 @@ class PlanarViewport extends BaseViewport<
    * The display sets drawn on the CPU are drawn again at once on the
    * resized canvas (`drawClearedCpuCanvas`). The view keeps its camera
    * through the new size, as the legacy viewports did
-   * (`keepCameraThroughResize`). A resize while the element has no size
+   * (`getPlanarViewStateKeptThroughResize`). A resize while the element has no size
    * keeps the size that the view is framed at, so the view stays. A framing
    * written while the element had no size is set again at the new size, see
    * `setViewFraming`.
@@ -2941,7 +2927,20 @@ class PlanarViewport extends BaseViewport<
       targetHeight
     );
 
-    const previousCamera = this.keepCameraThroughResize(previousView);
+    const keptViewState = getPlanarViewStateKeptThroughResize(
+      this.viewState,
+      previousView,
+      () => this.getResolvedView()
+    );
+
+    // The camera before the resize when the view state changed, as the legacy
+    // `setCamera` fired the event too.
+    const previousCamera = keptViewState && previousView.toICamera();
+
+    if (keptViewState) {
+      this.viewState = this.normalizeViewState(keptViewState);
+      this.viewResolver.clear();
+    }
 
     this.resizeBindingsWithActiveFirst();
 
@@ -2950,7 +2949,10 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (previousCamera) {
-      this.triggerCameraModifiedEvent(previousCamera, 'resize');
+      this.triggerCameraModifiedEvent(
+        previousCamera as unknown as ICamera,
+        'resize'
+      );
     }
 
     this.applyPendingViewFraming(pending);
@@ -2983,75 +2985,6 @@ class PlanarViewport extends BaseViewport<
     }
 
     this.render();
-  }
-
-  /**
-   * Keeps the camera of the view through a change of the size of the canvas,
-   * as the legacy stack and volume viewports kept theirs: the parallel scale
-   * and the focal point stay. Across a change of the width the image keeps
-   * its size in pixels and its distance from the centre; across a change of
-   * the height it scales with the canvas. The zoom and the pan read after it
-   * are against the fit of the new size, as on 5.x. A view with a display
-   * area, or with a scale mode other than `fit`, fits the new size as before,
-   * as the legacy viewports applied the display area again.
-   *
-   * @param previousView - The view resolved at the size before the resize.
-   * @returns The camera before the resize when the view state changed, so
-   *   that the caller fires `CAMERA_MODIFIED` as the legacy `setCamera` did.
-   */
-  private keepCameraThroughResize(
-    previousView: ReturnType<PlanarViewport['getResolvedView']>
-  ): ICamera | undefined {
-    const { viewState } = this;
-
-    if (
-      !previousView ||
-      viewState.displayArea ||
-      normalizePlanarScaleMode(viewState.scaleMode) !== 'fit'
-    ) {
-      return;
-    }
-
-    const nextView = this.getResolvedView();
-
-    if (!nextView) {
-      return;
-    }
-
-    const previousHeight = previousView.state.canvasHeight;
-    const nextHeight = nextView.state.canvasHeight;
-
-    if (
-      previousView.state.canvasWidth === nextView.state.canvasWidth &&
-      previousHeight === nextHeight
-    ) {
-      return;
-    }
-
-    const previousParallelScale = previousView.toICamera().parallelScale;
-    const nextParallelScale = nextView.toICamera().parallelScale;
-
-    if (
-      !(previousParallelScale > 0) ||
-      !(nextParallelScale > 0) ||
-      !(previousHeight > 0) ||
-      !(nextHeight > 0)
-    ) {
-      return;
-    }
-
-    const scaleRatio = nextParallelScale / previousParallelScale;
-    const panRatio = nextHeight / previousHeight;
-    const [scaleX, scaleY] = nextView.scale;
-    const [panX, panY] = previousView.pan;
-    const keptView = nextView
-      .withScale([scaleX * scaleRatio, scaleY * scaleRatio])
-      .withPan([panX * panRatio, panY * panRatio]);
-
-    this.viewState = this.normalizeViewState(keptView.state.viewState);
-    this.viewResolver.clear();
-
-    return previousView.toICamera() as unknown as ICamera;
   }
 
   /**
@@ -3224,48 +3157,19 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * Adds a line for each reduced labelmap while the acquired frame shows
-   * (FIDELITY-STATE-9). The frame draws the source at full resolution, and a
-   * labelmap with a reduced texture can then draw a contour of a nearby slice
-   * on it. Over the reduced volume slice, the source line already reports the
-   * reduction, so a labelmap adds no line there.
+   * (FIDELITY-STATE-9), see `getReducedLabelmapLines`.
    */
   protected override collectFidelityLines(
     display?: FidelityDisplay
   ): FidelityLine[] {
     const lines = super.collectFidelityLines(display);
-    const renderings: Partial<PlanarVtkGpuVolumeSliceRendering>[] = [];
+    const renderings: MountedRendering[] = [];
 
     this.forEachBinding((binding) => {
-      renderings.push(
-        ...((binding.getRenderings?.() ?? [
-          binding.rendering,
-        ]) as Partial<PlanarVtkGpuVolumeSliceRendering>[])
-      );
+      renderings.push(...(binding.getRenderings?.() ?? [binding.rendering]));
     });
 
-    if (!renderings.some((rendering) => rendering.showsAcquiredFrame)) {
-      return lines;
-    }
-
-    const labelmaps = renderings.filter(
-      ({ isSegmentationOverlay, voxelQuality, fullGrid }) =>
-        isSegmentationOverlay &&
-        voxelQuality &&
-        fullGrid &&
-        isReduced(reductionFactorsOf(voxelQuality.grid, fullGrid))
-    );
-
-    return lines.concat(
-      fidelityLinesFromBindings(
-        display,
-        labelmaps.map((rendering) => ({
-          record: rendering.voxelQuality,
-          fullGrid: rendering.fullGrid,
-          reductionCause: rendering.reductionCause,
-          label: 'Labelmap',
-        }))
-      )
-    );
+    return lines.concat(getReducedLabelmapLines(display, renderings));
   }
 
   protected override onDestroy(): void {

@@ -4,6 +4,7 @@ import { Events, ImageQualityStatus, MetadataModules } from '../../../enums';
 import type { VOILUTFunctionType } from '../../../enums';
 import * as metaData from '../../../metaData';
 import type { CPUFallbackLUT, IImageVolume, VOIRange } from '../../../types';
+import { deepEqual } from '../../../utilities/deepEqual';
 import { coreLog } from '../../../utilities/logger';
 import sortImageIdsAndGetSpacing from '../../../utilities/sortImageIdsAndGetSpacing';
 import {
@@ -399,4 +400,36 @@ function getUsableRange(range: VOIRange | undefined): VOIRange | undefined {
   }
 
   return range;
+}
+
+const DEFAULT_KEYS = ['voiRange', 'invert', 'voiLUTFunction'] as const;
+
+type DefaultAppearance = Pick<
+  PlanarDisplaySetAppearance,
+  (typeof DEFAULT_KEYS)[number]
+>;
+
+/**
+ * The keys whose value on display changed with the defaults of the data, as a
+ * new image of a stack brings them: the key is not set for the display set, and
+ * its default now is another than before. The window of an image without one (no
+ * range, or a range whose upper end is below its lower end) does not count.
+ */
+export function getChangedDefaultAppearanceKeys(
+  previousDefaults: DefaultAppearance,
+  defaults: DefaultAppearance,
+  overrides: DefaultAppearance
+): Array<keyof DefaultAppearance> {
+  const previous = {
+    ...previousDefaults,
+    invert: previousDefaults.invert ?? false,
+  };
+  const range = defaults.voiRange;
+
+  return DEFAULT_KEYS.filter(
+    (key) =>
+      overrides[key] === undefined && !deepEqual(defaults[key], previous[key])
+  ).filter(
+    (key) => key !== 'voiRange' || (range && range.upper >= range.lower)
+  );
 }

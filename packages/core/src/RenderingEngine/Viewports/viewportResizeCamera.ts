@@ -15,7 +15,7 @@ export type ResizeAnchoredViewState = {
  * The view state that keeps the camera of a 2D view that draws itself (the
  * video and the ECG viewport) through a change of the size of its canvas, as
  * the planar viewport keeps its parallel scale and its focal point
- * (`PlanarViewport.keepCameraThroughResize`): the point of the picture at the
+ * (`getPlanarViewStateKeptThroughResize`): the point of the picture at the
  * centre of the canvas stays at the centre, and the height of the canvas in
  * units of the picture stays. Across a change of the width the picture keeps
  * its size in pixels and its distance from the centre; across a change of
