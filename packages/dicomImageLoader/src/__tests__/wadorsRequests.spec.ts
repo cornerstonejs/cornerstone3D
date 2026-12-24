@@ -1,4 +1,9 @@
-import { Enums } from '@cornerstonejs/core';
+import {
+  cache,
+  Enums,
+  imageLoader,
+  ProgressiveRetrieveImages,
+} from '@cornerstonejs/core';
 import createImage from '../imageLoader/createImage';
 import { getOptions, setOptions } from '../imageLoader/internal/options';
 import loadImage from '../imageLoader/wadors/loadImage';
@@ -31,6 +36,8 @@ const server = {
   exposesRange: true,
   /** The status of each answer, when it is an error. */
   errors: [] as number[],
+  /** Breaks the connection after this piece. */
+  breaksAfter: Infinity,
 };
 
 /** A server that gives the frame, whole or by byte range. */
@@ -92,6 +99,9 @@ async function serveFrame(url: string, { headers }) {
           if (!chunks.length && ++readsAfterEnd > 10) {
             throw new Error('read on after the end');
           }
+          if (server.pieces - chunks.length >= server.breaksAfter) {
+            throw new Error('connection lost');
+          }
           return { done: !chunks.length, value: chunks.shift() };
         },
       }),
@@ -127,6 +137,7 @@ beforeEach(() => {
     content: frame,
     exposesRange: true,
     errors: [],
+    breaksAfter: Infinity,
   });
   globalThis.fetch = serveFrame as unknown as typeof fetch;
   (createImage as jest.Mock).mockImplementation(async (id, pixelData) => ({
@@ -225,6 +236,105 @@ describe('a stream that fails', () => {
       ]);
     }
   );
+});
+
+describe('a stream that breaks', () => {
+  const streaming = { streaming: true, initialChunkSize: 100, decodeLevel: 0 };
+  const listener = {
+    successCallback: jest.fn(),
+    errorCallback: jest.fn(),
+    getLoaderImageOptions: () => ({}),
+  };
+
+  /** Decodes for a while, so that the connection breaks meanwhile. */
+  function decodeFor(ms: number) {
+    (createImage as jest.Mock).mockImplementation(async (id, pixelData) => {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return { imageId: id, pixelData, sizeInBytes: pixelData.length };
+    });
+  }
+
+  beforeEach(() => {
+    server.contentType = `application/octet-stream; transfer-syntax=${HTJ2K}`;
+    server.pieces = 2;
+    server.breaksAfter = 1;
+    imageLoader.registerImageLoader('wadors', loadImage as never);
+  });
+
+  afterEach(() => cache.purgeCache());
+
+  // The load ended with the partial image as if it were the whole one.
+  it.each([
+    ['a part is decoded', 20],
+    ['nothing is decoded', 0],
+  ])('fails the load while %s', async (_, ms) => {
+    decodeFor(ms);
+
+    await expect(load(streaming)).rejects.toThrow('connection lost');
+    expect(decoded().map(({ length }) => length)).toEqual([500]);
+  });
+
+  it('leaves no image in the cache, so the next load asks again', async () => {
+    decodeFor(20);
+    const loadAndCache = () =>
+      imageLoader.loadAndCacheImage(imageId, {
+        retrieveOptions: streaming,
+      } as never);
+
+    await expect(loadAndCache()).rejects.toThrow('connection lost');
+    expect(cache.getImage(imageId)).toBeUndefined();
+
+    server.breaksAfter = Infinity;
+    expect(await loadAndCache()).toMatchObject({
+      imageQualityStatus: ImageQualityStatus.FULL_RESOLUTION,
+    });
+    expect(requests).toHaveLength(2);
+  });
+
+  it('is a failure to a viewport, which has shown the part', async () => {
+    decodeFor(20);
+
+    await ProgressiveRetrieveImages.createProgressive({
+      stages: [{ id: 'only', retrieveType: 'only' }],
+      retrieveOptions: { only: streaming },
+    }).loadImages([imageId], listener);
+
+    expect(
+      listener.successCallback.mock.calls.map(([, image]) => image)
+    ).toEqual([
+      expect.objectContaining({
+        imageQualityStatus: ImageQualityStatus.LOSSY,
+        imageQualityPending: true,
+      }),
+    ]);
+    expect(listener.errorCallback.mock.calls).toEqual([
+      [imageId, true, expect.objectContaining({ message: 'connection lost' })],
+    ]);
+  });
+
+  it('goes on with the next stage of a staged load', async () => {
+    decodeFor(20);
+
+    await ProgressiveRetrieveImages.createProgressive({
+      stages: [
+        { id: 'lossy', retrieveType: 'lossy' },
+        { id: 'full', retrieveType: 'full' },
+      ],
+      retrieveOptions: { lossy: streaming, full: { rangeIndex: -1 } },
+    }).loadImages([imageId], listener);
+
+    expect(
+      listener.successCallback.mock.calls.map(
+        ([, image]) => image.imageQualityStatus
+      )
+    ).toEqual([ImageQualityStatus.LOSSY, ImageQualityStatus.FULL_RESOLUTION]);
+    expect(listener.errorCallback.mock.calls).toEqual([
+      [imageId, false, expect.objectContaining({ message: 'connection lost' })],
+    ]);
+    expect(cache.getImageQuality(imageId)).toBe(
+      ImageQualityStatus.FULL_RESOLUTION
+    );
+  });
 });
 
 describe('a stream without a frame', () => {
