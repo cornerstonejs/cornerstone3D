@@ -11,8 +11,8 @@ import type { PlanarVtkGpuVolumeSliceRendering } from './planarRuntimeTypes';
 /**
  * A line for each reduced labelmap while the acquired frame shows
  * (FIDELITY-STATE-9). The frame draws the source at full resolution, and a
- * labelmap with a reduced texture can then draw a contour of a nearby slice
- * on it. Over the reduced volume slice, the source line already reports the
+ * labelmap with a reduced texture can then draw a contour of a nearby slice on
+ * it. Over the reduced volume slice, the source line already reports the
  * reduction, so a labelmap adds no line there.
  *
  * @param mounted - Every rendering that the display sets keep mounted.

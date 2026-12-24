@@ -25,9 +25,9 @@ export function scheduleBeforeEngineFrame(
 }
 
 /**
- * Draws a viewport into its WebGL context without showing it and
- * without an event (`prepareViewport` of the rendering engine), so that
- * vtk.js builds the GL resources of what it shows.
+ * Draws a viewport into its WebGL context without showing it and without an
+ * event (`prepareViewport` of the rendering engine), so that vtk.js builds the
+ * GL resources of what it shows.
  *
  * @returns false when the engine drew nothing
  */

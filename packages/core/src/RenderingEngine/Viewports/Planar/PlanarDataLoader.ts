@@ -66,32 +66,32 @@ class PlanarDataLoader {
   constructor(private readonly host: PlanarDataLoaderHost) {}
 
   /**
-   * Choose a render path and load the data. A provider can create the
-   * cached volume during loading. Check its pixel type and dimensions
-   * again before selecting the texture. Both renderers use the same data.
+   * Choose a render path and load the data. A provider can create the cached
+   * volume during loading. Check its pixel type and dimensions again before
+   * selecting the texture. Both renderers use the same data.
    *
    * With `context.loaded`, what this gave for the display set before
-   * `setDisplaySets` removed the shown display sets, it gives that again
-   * when the inputs from the mounted display sets are the same
+   * `setDisplaySets` removed the shown display sets, it gives that again when
+   * the inputs from the mounted display sets are the same
    * (`hasSameMountInputs`) and the configuration gives the same backend as at
-   * that decision (a `setRenderBackend` meanwhile changes it), so the
-   * decision runs once. Else it decides again, and data that was loaded for
-   * the volume path keeps that path. It takes the loaded data with the
-   * render mode of the new decision in place of a load; only when the new
-   * decision moves a display set that was loaded as images to the volume
-   * path (a slab that came meanwhile) it loads again. With `loaded` it reads
-   * the registration that the load had, so a registration that goes or
-   * changes after the load does not count.
+   * that decision (a `setRenderBackend` meanwhile changes it), so the decision
+   * runs once. Else it decides again, and data that was loaded for the volume
+   * path keeps that path. It takes the loaded data with the render mode of the
+   * new decision in place of a load; only when the new decision moves a display
+   * set that was loaded as images to the volume path (a slab that came
+   * meanwhile) it loads again. With `loaded` it reads the registration that the
+   * load had, so a registration that goes or changes after the load does not
+   * count.
    *
    * Without `loaded` it reads the registration once (`context.descriptor`,
-   * which a remount of a mounted display set gives in its place) and gives
-   * it to the data provider with the `initialImageIdIndex` of the options.
-   * The decision takes the mount option `appearance` over the stored
-   * appearance, so a slab that the mount asks for chooses the path. The
-   * context says what the viewport knows beside the options: whether the
-   * display set keeps or takes the volume path, or keeps the frame path
-   * (`PlanarDataLoadContext`). An overlay of other images prefers the volume
-   * path whatever the path of the source (`drawsFromOwnVolume`).
+   * which a remount of a mounted display set gives in its place) and gives it
+   * to the data provider with the `initialImageIdIndex` of the options. The
+   * decision takes the mount option `appearance` over the stored appearance, so
+   * a slab that the mount asks for chooses the path. The context says what the
+   * viewport knows beside the options: whether the display set keeps or takes
+   * the volume path, or keeps the frame path (`PlanarDataLoadContext`). An
+   * overlay of other images prefers the volume path whatever the path of the
+   * source (`drawsFromOwnVolume`).
    */
   async load(
     displaySetId: string,
@@ -225,10 +225,10 @@ class PlanarDataLoader {
   }
 
   /**
-   * The inputs of the render-path decision for one display set, with the
-   * stored appearance of the display set, or the given one. A mount gives
-   * the stored appearance with its option `appearance` over it, so a slab
-   * that the mount asks for chooses the path of the first draw.
+   * The inputs of the render-path decision for one display set, with the stored
+   * appearance of the display set, or the given one. A mount gives the stored
+   * appearance with its option `appearance` over it, so a slab that the mount
+   * asks for chooses the path of the first draw.
    *
    * Only the source may draw the acquired frames of a reduced volume.
    */
@@ -265,9 +265,9 @@ class PlanarDataLoader {
   }
 
   /**
-   * Whether the volume slice path of `displaySetId` may draw the acquired frames
-   * (`PlanarRenderPathDecisionService.canDrawAcquiredFrames`). The render path
-   * reads this at each change of the view or the appearance.
+   * Whether the volume slice path of `displaySetId` may draw the acquired
+   * frames (`PlanarRenderPathDecisionService.canDrawAcquiredFrames`). The
+   * render path reads this at each change of the view or the appearance.
    */
   canDrawAcquiredFrames(displaySetId: string): boolean {
     const binding = this.host.bindings.get(displaySetId);
@@ -295,9 +295,9 @@ class PlanarDataLoader {
    * renderBackend: the source binding's mounted backend. Source and overlays
    * must render through the same backend -- each backend draws to its own
    * canvas and skips the other's actors -- and the source may be pinned
-   * per-mount to a backend that differs from the global configuration.
-   * Returns undefined for source mounts (they resolve on their own) and when
-   * no source is mounted yet, leaving the global configuration to decide.
+   * per-mount to a backend that differs from the global configuration. Returns
+   * undefined for source mounts (they resolve on their own) and when no source
+   * is mounted yet, leaving the global configuration to decide.
    */
   private getInheritedOverlayRenderBackend(
     role: PlanarMountOptions['role']

@@ -28,17 +28,16 @@ export type PlanarOrientationsHost = {
 
 /**
  * Answers which orientation the view state of a planar viewport gets, at a
- * mount, for a request and at a reset, and which orientations a display set
- * can show. It keeps nothing. An orientation that only the volume of the
- * images shows asks for the move of the source to that volume.
+ * mount, for a request and at a reset, and which orientations a display set can
+ * show. It keeps nothing. An orientation that only the volume of the images
+ * shows asks for the move of the source to that volume.
  */
 class PlanarOrientations {
   constructor(private readonly host: PlanarOrientationsHost) {}
 
   /**
-   * The orientation that the data set options or the viewport options ask
-   * for, or the acquisition plane, by the one rule of
-   * `resolvePlanarOrientation`.
+   * The orientation that the data set options or the viewport options ask for,
+   * or the acquisition plane, by the one rule of `resolvePlanarOrientation`.
    * With the images of the data, a reformat name becomes their view vectors.
    */
   resolveRequested(
@@ -53,13 +52,13 @@ class PlanarOrientations {
   }
 
   /**
-   * The orientation of the view state after `setViewState` or
-   * `setOrientation` gave one: the orientation by the rule of
-   * `resolvePlanarOrientation`, with the view on display for REFORMAT. For a
-   * source that is drawn from its images, an orientation that is not the plane
-   * of those images (`showsPlaneOfImages`) asks for the move of the source to
-   * the volume (`PlanarVolumeMoves.request`), which the caller starts; when the
-   * images cannot move, the state keeps the orientation that it has.
+   * The orientation of the view state after `setViewState` or `setOrientation`
+   * gave one: the orientation by the rule of `resolvePlanarOrientation`, with
+   * the view on display for REFORMAT. For a source that is drawn from its
+   * images, an orientation that is not the plane of those images
+   * (`showsPlaneOfImages`) asks for the move of the source to the volume
+   * (`PlanarVolumeMoves.request`), which the caller starts; when the images
+   * cannot move, the state keeps the orientation that it has.
    */
   resolveNext(
     orientation: PlanarOrientation | undefined
@@ -94,11 +93,11 @@ class PlanarOrientations {
   }
 
   /**
-   * The orientation that `resetViewState` goes back to: the orientation of
-   * the viewport options, by the rule of `resolveRequested`. For a
-   * source that draws its images and whose viewport options name another
-   * plane than that of the images, it is ACQUISITION: a reset shows the
-   * images as their mount showed them and asks for no volume.
+   * The orientation that `resetViewState` goes back to: the orientation of the
+   * viewport options, by the rule of `resolveRequested`. For a source that
+   * draws its images and whose viewport options name another plane than that of
+   * the images, it is ACQUISITION: a reset shows the images as their mount
+   * showed them and asks for no volume.
    */
   getReset(): PlanarViewState['orientation'] {
     const orientation = this.resolveRequested(
@@ -145,10 +144,10 @@ class PlanarOrientations {
   }
 
   /**
-   * Whether a display set can show an orientation. A display set on the
-   * volume path shows every orientation that its data can render. A display
-   * set that is drawn from its images shows the plane of its images, and any
-   * other orientation when its images can move to the volume
+   * Whether a display set can show an orientation. A display set on the volume
+   * path shows every orientation that its data can render. A display set that
+   * is drawn from its images shows the plane of its images, and any other
+   * orientation when its images can move to the volume
    * (`PlanarVolumeMoves.canMove`). A display set that is not mounted answers
    * for a mount with that orientation.
    */

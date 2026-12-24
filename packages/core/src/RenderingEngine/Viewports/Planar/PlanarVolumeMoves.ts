@@ -8,13 +8,13 @@ import type { PlanarViewState } from './PlanarViewportTypes';
 const log = coreLog.getLogger('RenderingEngine', 'PlanarViewport');
 
 /**
- * What a display set that moves from the frame path to the volume path
- * keeps of the request that moves it.
+ * What a display set that moves from the frame path to the volume path keeps of
+ * the request that moves it.
  */
 export type PlanarVolumeMove = {
   /**
-   * The orientation of the view state before the request gave it another
-   * one, which a move that fails puts back.
+   * The orientation of the view state before the request gave it another one,
+   * which a move that fails puts back.
    */
   orientationBefore?: PlanarViewState['orientation'];
   /** The view reference of another plane that the view goes to once moved. */

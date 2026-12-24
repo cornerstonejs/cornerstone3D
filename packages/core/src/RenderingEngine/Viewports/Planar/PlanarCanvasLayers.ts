@@ -13,22 +13,22 @@ import type { PlanarDisplaySetAppearance } from './PlanarViewportTypes';
 const CANVAS_CSS_CLASS = 'cornerstone-canvas';
 
 /**
- * Blending translucent slices, compositing labelmaps and applying image
- * filters all read pixels back from this canvas. Request a context optimized
- * for frequent reads before the first draw so the browser can avoid repeated
- * GPU readbacks.
+ * Blending translucent slices, compositing labelmaps and applying image filters
+ * all read pixels back from this canvas. Request a context optimized for
+ * frequent reads before the first draw so the browser can avoid repeated GPU
+ * readbacks.
  */
 const CPU_CANVAS_CONTEXT_ATTRIBUTES: CanvasRenderingContext2DSettings = {
   willReadFrequently: true,
 };
 
 /**
- * The two canvases of a planar viewport, one over the other in its element:
- * the canvas of vtk.js that the rendering engine made, and a CPU canvas that
- * this class makes. One of them shows at a time. The class knows whether they
- * hold a picture of display sets, and does what is done to a finished
- * picture: it clears it, carries it from one canvas to the other, and
- * sharpens or smooths it.
+ * The two canvases of a planar viewport, one over the other in its element: the
+ * canvas of vtk.js that the rendering engine made, and a CPU canvas that this
+ * class makes. One of them shows at a time. The class knows whether they hold a
+ * picture of display sets, and does what is done to a finished picture: it
+ * clears it, carries it from one canvas to the other, and sharpens or smooths
+ * it.
  */
 class PlanarCanvasLayers {
   readonly cpuCanvas: HTMLCanvasElement;
@@ -123,8 +123,8 @@ class PlanarCanvasLayers {
   }
 
   /**
-   * Gives the CPU canvas a size in device pixels. A new size of a canvas
-   * clears it.
+   * Gives the CPU canvas a size in device pixels. A new size of a canvas clears
+   * it.
    *
    * @returns Whether the canvas was cleared.
    */
@@ -191,8 +191,8 @@ class PlanarCanvasLayers {
 
   /**
    * Applies the sharpening or the smoothing of the source display set to the
-   * CPU canvas after the CPU draw step drew the frame with every layer, so
-   * the canvas shows what the render passes show on the GPU.
+   * CPU canvas after the CPU draw step drew the frame with every layer, so the
+   * canvas shows what the render passes show on the GPU.
    */
   sharpenAndSmooth(appearance: PlanarDisplaySetAppearance): void {
     applyCanvasSharpeningSmoothing(this.cpuCanvas, this.cpuContext, appearance);

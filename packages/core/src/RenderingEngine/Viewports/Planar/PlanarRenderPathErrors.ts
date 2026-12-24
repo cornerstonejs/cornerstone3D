@@ -18,12 +18,12 @@ class PlanarRenderPathErrors {
   ) {}
 
   /**
-   * Emits the RENDER_PATH_ERROR degradation signal (and logs) for a render
-   * path that threw while mounting or rendering. Repeated identical failures
-   * for a display set are reported once so a per-frame render error does not
-   * flood the event bus; a successful render of that display set clears the
-   * record, so a genuine failure after a recovery is reported again.
-   * Applications listen for this to offer a backend switch.
+   * Emits the RENDER_PATH_ERROR degradation signal (and logs) for a render path
+   * that threw while mounting or rendering. Repeated identical failures for a
+   * display set are reported once so a per-frame render error does not flood
+   * the event bus; a successful render of that display set clears the record,
+   * so a genuine failure after a recovery is reported again. Applications
+   * listen for this to offer a backend switch.
    */
   report(error: unknown, displaySetId: string): void {
     const message = error instanceof Error ? error.message : String(error);

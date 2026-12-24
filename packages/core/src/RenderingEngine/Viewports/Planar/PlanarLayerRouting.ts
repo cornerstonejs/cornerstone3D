@@ -46,26 +46,24 @@ export type PlanarLayerRoutingHost = {
 
 /**
  * Finds out whether a mounted layer needs another render mode after a change:
- * of its slab, of the plane, of the size of the canvas, of its volume or of
- * the room for textures. It runs the decision of
- * `PlanarRenderPathDecisionService` for the layers that the change can touch,
- * and starts a remount when one of them has to move.
+ * of its slab, of the plane, of the size of the canvas, of its volume or of the
+ * room for textures. It runs the decision of `PlanarRenderPathDecisionService`
+ * for the layers that the change can touch, and starts a remount when one of
+ * them has to move.
  */
 class PlanarLayerRouting {
   constructor(private readonly host: PlanarLayerRoutingHost) {}
 
   /**
    * The render mode, and its reason, that a mounted display set needs for an
-   * appearance: a slab moves a sampled slice to the
-   * GPU volume path, and back, and a slab moves a display set that is drawn
-   * from its images to the volume path (`PlanarVolumeMoves.request`). Returns
-   * undefined for a display set that is not mounted
-   * and for images that form no regular grid, which keep the frame
-   * path. The caller starts the remount when
-   * the mode differs from the mounted one, and also while a pass is pending,
-   * because the pending pass may mount the mode that an older appearance
-   * chose. Otherwise it stores the reason in the render plan, whose entry
-   * reads the new slab.
+   * appearance: a slab moves a sampled slice to the GPU volume path, and back,
+   * and a slab moves a display set that is drawn from its images to the volume
+   * path (`PlanarVolumeMoves.request`). Returns undefined for a display set
+   * that is not mounted and for images that form no regular grid, which keep
+   * the frame path. The caller starts the remount when the mode differs from
+   * the mounted one, and also while a pass is pending, because the pending pass
+   * may mount the mode that an older appearance chose. Otherwise it stores the
+   * reason in the render plan, whose entry reads the new slab.
    */
   decide(
     displaySetId: string,
@@ -114,14 +112,14 @@ class PlanarLayerRouting {
   /**
    * Keeps the 3D texture of a display set while its slab changes: when the
    * plane, slab thickness or blend mode of a display set that draws a slab from
-   * the 3D texture (render plan reason `slab` or `slabWork`) changes to
-   * another slab, the render path decision holds the 3D texture
-   * (`PlanarRenderPathDecisionOptions.holdsGpuSlab`), also for a slab that
-   * the CPU would compute, until the slab has not changed for
-   * CPU_SLAB_RETURN_DELAY_MS (`slabRested`). So a slab handle dragged
-   * over `rendering.planar.cpuSlab.maxThicknessMm` and back mounts the 3D
-   * texture once, and its 3D texture is freed only when the drag rests on a
-   * slab that the CPU computes. A change to no slab ends the hold at once.
+   * the 3D texture (render plan reason `slab` or `slabWork`) changes to another
+   * slab, the render path decision holds the 3D texture
+   * (`PlanarRenderPathDecisionOptions.holdsGpuSlab`), also for a slab that the
+   * CPU would compute, until the slab has not changed for
+   * CPU_SLAB_RETURN_DELAY_MS (`slabRested`). So a slab handle dragged over
+   * `rendering.planar.cpuSlab.maxThicknessMm` and back mounts the 3D texture
+   * once, and its 3D texture is freed only when the drag rests on a slab that
+   * the CPU computes. A change to no slab ends the hold at once.
    */
   holdGpuSlab(
     displaySetId: string,
@@ -147,9 +145,9 @@ class PlanarLayerRouting {
 
   /**
    * The hold of the 3D texture of a display set ended because its slab has
-   * rested (`holdGpuSlab`): when the decision without the hold gives
-   * another render mode, the display set is mounted again, and a slab that the
-   * CPU computes frees the 3D texture.
+   * rested (`holdGpuSlab`): when the decision without the hold gives another
+   * render mode, the display set is mounted again, and a slab that the CPU
+   * computes frees the 3D texture.
    */
   slabRested(displaySetId: string): void {
     const binding = this.host.bindings.get(displaySetId);
@@ -205,11 +203,11 @@ class PlanarLayerRouting {
   }
 
   /**
-   * Moves each layer that the texture budget has no room for off its 3D texture,
-   * and back when there is room: after a change of the dimension group, whose
-   * texture the pane alone needs, and when the limits change or another pane
-   * gives a texture back. The pane draws nothing until the layer has moved, so
-   * no frame shows another dimension group.
+   * Moves each layer that the texture budget has no room for off its 3D
+   * texture, and back when there is room: after a change of the dimension
+   * group, whose texture the pane alone needs, and when the limits change or
+   * another pane gives a texture back. The pane draws nothing until the layer
+   * has moved, so no frame shows another dimension group.
    */
   textureRoomChanged(): void {
     if (this.host.isDestroyed()) {

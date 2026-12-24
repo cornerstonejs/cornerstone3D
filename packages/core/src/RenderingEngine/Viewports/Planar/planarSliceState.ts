@@ -17,9 +17,8 @@ import {
 import type { PlanarPayload, PlanarViewState } from './PlanarViewportTypes';
 
 /**
- * The slice that a source opens on: the first image of a stack, or the one
- * that the mount named, and the slice of a volume by
- * `getOpeningVolumeSlice`.
+ * The slice that a source opens on: the first image of a stack, or the one that
+ * the mount named, and the slice of a volume by `getOpeningVolumeSlice`.
  *
  * @param args.getCanvasSize - The size of the canvas, read for a volume only.
  */
@@ -116,10 +115,10 @@ function getOpeningVolumeSlice(
 }
 
 /**
- * The slice of a view state whose orientation changed: its point, moved
- * onto a slice of the new plane (`getPointOfTurnedView`), as the 5.x volume
- * viewport placed the view after a turn. A source drawn from its images is
- * placed when it moves to its volume (`getPlanarViewStateOnVolumePath`).
+ * The slice of a view state whose orientation changed: its point, moved onto a
+ * slice of the new plane (`getPointOfTurnedView`), as the 5.x volume viewport
+ * placed the view after a turn. A source drawn from its images is placed when
+ * it moves to its volume (`getPlanarViewStateOnVolumePath`).
  *
  * @param imageVolume - The volume that the source is cut from, if any.
  */
@@ -147,13 +146,13 @@ export function getPlanarSliceOfTurnedView(
 }
 
 /**
- * The slice and the orientation of the view state of a source that moves
- * from the frame path to the volume path. The slice becomes the world point of
- * the image on display, by its place in the volume: the volume sorts its
- * images by position, so the index of the image can be another. A slice
- * that a caller gave as a world point meanwhile stays. An orientation
- * name that the frame path drew as the plane of the images becomes
- * ACQUISITION, so the volume shows the images as they were shown.
+ * The slice and the orientation of the view state of a source that moves from
+ * the frame path to the volume path. The slice becomes the world point of the
+ * image on display, by its place in the volume: the volume sorts its images by
+ * position, so the index of the image can be another. A slice that a caller
+ * gave as a world point meanwhile stays. An orientation name that the frame
+ * path drew as the plane of the images becomes ACQUISITION, so the volume shows
+ * the images as they were shown.
  *
  * @param args.showsPlaneOfImages - Whether an orientation name is the plane of
  * the images.

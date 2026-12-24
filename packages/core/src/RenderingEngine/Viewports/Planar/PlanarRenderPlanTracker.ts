@@ -23,8 +23,8 @@ export type PlanarRenderPlanHost = {
   bindings: ReadonlyMap<string, PlanarDataBinding>;
   mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
   /**
-   * The appearance that a binding draws: the slab that it keeps while a
-   * remount for a new slab is pending, else its stored appearance.
+   * The appearance that a binding draws: the slab that it keeps while a remount
+   * for a new slab is pending, else its stored appearance.
    */
   getDrawnAppearance(
     displaySetId: string,
@@ -85,8 +85,8 @@ class PlanarRenderPlanTracker {
   /**
    * Stores the reason of the decision behind the mounted render mode of a
    * display set, when a decision is given, and fires `RENDER_PLAN_CHANGED` on
-   * the element and on the event target when its entry differs from the
-   * entry of the last event.
+   * the element and on the event target when its entry differs from the entry
+   * of the last event.
    */
   update(displaySetId: string, decision?: { reason?: RenderPlanReason }): void {
     if (decision) {
@@ -123,8 +123,8 @@ class PlanarRenderPlanTracker {
 
   /**
    * The render plan entry of one mounted display set. A layer drawn from a
-   * volume is read with its volume, the slab that it draws and the plane of
-   * the view that the source draws.
+   * volume is read with its volume, the slab that it draws and the plane of the
+   * view that the source draws.
    */
   private getLayer(displaySetId: string): RenderPlanLayer | undefined {
     const binding = this.host.bindings.get(displaySetId);

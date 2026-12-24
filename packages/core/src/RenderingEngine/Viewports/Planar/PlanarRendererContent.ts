@@ -20,26 +20,25 @@ export type PlanarRendererContentHost = {
 /**
  * What an application put into the vtk.js renderer of a planar viewport, and
  * the widgets of its tools. The GPU draws them with the slice. The CPU path
- * draws of them only the props made of lines, and this class warns once of
- * the rest.
+ * draws of them only the props made of lines, and this class warns once of the
+ * rest.
  */
 class PlanarRendererContent {
   /**
-   * Set once the viewport warned that the CPU path does not draw the props
-   * that the application added to its vtk.js renderer. A draw on the GPU
-   * clears it.
+   * Set once the viewport warned that the CPU path does not draw the props that
+   * the application added to its vtk.js renderer. A draw on the GPU clears it.
    */
   private warnedOfHiddenContent = false;
 
   constructor(private readonly host: PlanarRendererContentHost) {}
 
   /**
-   * Answers for the props that the application added to the vtk.js renderer
-   * of the viewport, and for its widgets. On the GPU the clipping range of
-   * the camera holds every visible prop, so a prop is not cut by the depth
-   * of the slice. The CPU path draws the props made of lines
-   * (`drawLinesOnCpuCanvas`), and not the other props nor the
-   * widgets: the viewport warns once that those do not show, and draws on.
+   * Answers for the props that the application added to the vtk.js renderer of
+   * the viewport, and for its widgets. On the GPU the clipping range of the
+   * camera holds every visible prop, so a prop is not cut by the depth of the
+   * slice. The CPU path draws the props made of lines (`drawLinesOnCpuCanvas`),
+   * and not the other props nor the widgets: the viewport warns once that those
+   * do not show, and draws on.
    */
   prepareDraw(): void {
     const { renderPath, viewportId, vtk } = this.host.renderContext;
@@ -75,8 +74,8 @@ class PlanarRendererContent {
   /**
    * Draws on the CPU canvas, over the layers of the frame, the props of the
    * vtk.js renderer that the CPU path draws: the props made of lines, such as
-   * the cut of a surface (`drawCpuPropLines`), at the camera that the slice
-   * was drawn with.
+   * the cut of a surface (`drawCpuPropLines`), at the camera that the slice was
+   * drawn with.
    */
   drawLinesOnCpuCanvas(): void {
     const { cpu, view, vtk } = this.host.renderContext;

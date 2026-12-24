@@ -17,11 +17,11 @@ export type PlanarRequestedImageHost = {
 };
 
 /**
- * The image that was asked for last of a source that is drawn from its
- * images, as a scroll asks for it: whether the source shows it, still loads it
- * or failed to load it. The render path of the source does the loads and
- * keeps their state in its rendering; this class answers what follows from
- * that for the status and the draws of the viewport.
+ * The image that was asked for last of a source that is drawn from its images,
+ * as a scroll asks for it: whether the source shows it, still loads it or
+ * failed to load it. The render path of the source does the loads and keeps
+ * their state in its rendering; this class answers what follows from that for
+ * the status and the draws of the viewport.
  */
 class PlanarRequestedImage {
   /** Only the most recent request can release a pending frame. */
@@ -85,10 +85,10 @@ class PlanarRequestedImage {
 
   /**
    * For the image of a layer that is drawn from its images over the source:
-   * resolves once the source shows the image that was asked for last (true)
-   * or its load ended without it (false). A pan draws the pane while the
-   * source still loads, and must not show the layer of the next slice over
-   * the picture of this one.
+   * resolves once the source shows the image that was asked for last (true) or
+   * its load ended without it (false). A pan draws the pane while the source
+   * still loads, and must not show the layer of the next slice over the picture
+   * of this one.
    */
   whenShown(displaySetId: string): Promise<boolean> | undefined {
     const source = this.getSourceBehindItsRequest();
@@ -117,10 +117,10 @@ class PlanarRequestedImage {
   }
 
   /**
-   * Whether a frame showed the source since its mount. A stack that opens on
-   * an `initialViewReference` loads an image before it has drawn anything:
-   * there is no picture to keep on display then, and the image that the mount
-   * started with is not the one of the view.
+   * Whether a frame showed the source since its mount. A stack that opens on an
+   * `initialViewReference` loads an image before it has drawn anything: there
+   * is no picture to keep on display then, and the image that the mount started
+   * with is not the one of the view.
    */
   hasDrawnSource(): boolean {
     return this.drawnRenderings.has(this.getCurrentRendering());

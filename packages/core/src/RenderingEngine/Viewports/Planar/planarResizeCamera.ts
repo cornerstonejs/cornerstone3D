@@ -4,14 +4,13 @@ import type { PlanarViewState } from './PlanarViewportTypes';
 
 /**
  * The view state that keeps the camera of a view through a change of the size
- * of the canvas,
- * as the legacy stack and volume viewports kept theirs: the parallel scale
- * and the focal point stay. Across a change of the width the image keeps
- * its size in pixels and its distance from the centre; across a change of
- * the height it scales with the canvas. The zoom and the pan read after it
- * are against the fit of the new size, as on 5.x. A view with a display
- * area, or with a scale mode other than `fit`, fits the new size as before,
- * as the legacy viewports applied the display area again.
+ * of the canvas, as the legacy stack and volume viewports kept theirs: the
+ * parallel scale and the focal point stay. Across a change of the width the
+ * image keeps its size in pixels and its distance from the centre; across a
+ * change of the height it scales with the canvas. The zoom and the pan read
+ * after it are against the fit of the new size, as on 5.x. A view with a
+ * display area, or with a scale mode other than `fit`, fits the new size as
+ * before, as the legacy viewports applied the display area again.
  *
  * @param viewState - The view state before the resize.
  * @param previousView - The view resolved at the size before the resize.

@@ -37,11 +37,11 @@ class PlanarDimensionGroup {
 
   /**
    * The dynamic volume whose dimension group the viewport shows, and that
-   * dimension group (`getShownDimensionGroupNumber`): the volume of the
-   * source when it is dynamic, else the first dynamic volume of an overlay,
-   * as the PET of a fusion. Undefined when the viewport shows no dynamic
-   * volume; a display set drawn as images shows every image of every
-   * dimension group, and no volume.
+   * dimension group (`getShownDimensionGroupNumber`): the volume of the source
+   * when it is dynamic, else the first dynamic volume of an overlay, as the PET
+   * of a fusion. Undefined when the viewport shows no dynamic volume; a display
+   * set drawn as images shows every image of every dimension group, and no
+   * volume.
    */
   getShown(): ShownDimensionGroup | undefined {
     const bindings = [
@@ -70,8 +70,7 @@ class PlanarDimensionGroup {
   }
 
   /**
-   * Remembers the dimension group on display before a change of the view
-   * state.
+   * Remembers the dimension group on display before a change of the view state.
    *
    * @returns A function that fires the event when the viewport shows another
    * group since, or began or ceased to have a group of its own.
@@ -94,9 +93,9 @@ class PlanarDimensionGroup {
   }
 
   /**
-   * A change of the dimension group of a dynamic volume moves a viewport
-   * that shows the volume and has no dimension group of its own: the
-   * viewport tells it with its own event.
+   * A change of the dimension group of a dynamic volume moves a viewport that
+   * shows the volume and has no dimension group of its own: the viewport tells
+   * it with its own event.
    */
   followVolume(volumeId: string | undefined): void {
     const shown = this.getShown();
@@ -112,10 +111,9 @@ class PlanarDimensionGroup {
   }
 
   /**
-   * Fires {@link Events.VIEWPORT_DIMENSION_GROUP_CHANGED} on the element of
-   * the viewport and on the event target with the dimension group that the
-   * viewport shows now, unless the viewport was made with the
-   * `suppressEvents` option.
+   * Fires {@link Events.VIEWPORT_DIMENSION_GROUP_CHANGED} on the element of the
+   * viewport and on the event target with the dimension group that the viewport
+   * shows now, unless the viewport was made with the `suppressEvents` option.
    */
   private announce(): void {
     const shown = this.getShown();

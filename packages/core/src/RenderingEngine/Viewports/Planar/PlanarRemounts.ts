@@ -95,9 +95,8 @@ class PlanarRemounts {
   }
 
   /**
-   * Starts a pass and keeps it as the
-   * pending pass (the pass that has not settled
-   * yet) until it settles. A pass decides the render mode of a display
+   * Starts a pass and keeps it as the pending pass (the pass that has not
+   * settled yet) until it settles. A pass decides the render mode of a display
    * set before it awaits the data and mounts after, so an appearance change
    * while a pass is pending starts a new pass, which makes the pending one
    * stale and decides again for the final appearance.
@@ -124,22 +123,21 @@ class PlanarRemounts {
    * and loads the data of every binding, then mounts the bindings whose render
    * mode changes, one after the other. A binding whose decision, load or mount
    * throws keeps its render path and gets the stored appearance
-   * (`releaseWithheldSlabAfterError`). An overlay that
-   * has no backend of its own follows the backend of the render mode that the
-   * pass chose for the source, as it follows the mounted source otherwise.
-   * Each remounted binding keeps the place of the one it replaces in the draw
-   * order (`keepViewPropPlace`). A binding whose render mode stays gets the
-   * stored appearance when it drew a withheld slab.
+   * (`releaseWithheldSlabAfterError`). An overlay that has no backend of its
+   * own follows the backend of the render mode that the pass chose for the
+   * source, as it follows the mounted source otherwise. Each remounted binding
+   * keeps the place of the one it replaces in the draw order
+   * (`keepViewPropPlace`). A binding whose render mode stays gets the stored
+   * appearance when it drew a withheld slab.
    *
-   * A display set keeps the path that it is mounted on: one on the volume
-   * path stays there, and one on the frame path stays on its images
-   * whatever its slab and the cache say now, unless its move was asked for
-   * (`PlanarVolumeMoves.request`). An overlay of other images is on its own volume
-   * from its mount on when its images form one (`drawsFromOwnVolume`), so a
-   * move of the source moves no overlay. A display set that moves is
-   * mounted on the volume in place (`stageMove`). A move that
-   * fails keeps the frame path and puts back the orientation that the
-   * request replaced.
+   * A display set keeps the path that it is mounted on: one on the volume path
+   * stays there, and one on the frame path stays on its images whatever its
+   * slab and the cache say now, unless its move was asked for
+   * (`PlanarVolumeMoves.request`). An overlay of other images is on its own
+   * volume from its mount on when its images form one (`drawsFromOwnVolume`),
+   * so a move of the source moves no overlay. A display set that moves is
+   * mounted on the volume in place (`stageMove`). A move that fails keeps the
+   * frame path and puts back the orientation that the request replaced.
    *
    * @param pendingModes - Takes the render mode of each display set as soon as
    * the pass has decided it.
@@ -299,21 +297,20 @@ class PlanarRemounts {
   }
 
   /**
-   * Prepares the mount of a display set that moves from the frame path to
-   * the volume path, before its new binding takes the view state and the
+   * Prepares the mount of a display set that moves from the frame path to the
+   * volume path, before its new binding takes the view state and the
    * appearance, so its first draw shows the image on display in its place:
-   * - the mount record says that it is on the volume path, with the id of
-   *   the volume that it shows;
-   * - the overrides of its appearance stay as they are: a window, an invert
-   *   or a VOI LUT function that the user or the application set stays on
-   *   display, and a key without one takes the default of the volume, the
-   *   one of its canonical middle image, in place of the default of the
-   *   image on display;
+   * - the mount record says that it is on the volume path, with the id of the
+   *   volume that it shows;
+   * - the overrides of its appearance stay as they are: a window, an invert or
+   *   a VOI LUT function that the user or the application set stays on display,
+   *   and a key without one takes the default of the volume, the one of its
+   *   canonical middle image, in place of the default of the image on display;
    * - for the source, the view state gets the slice and the orientation of
    *   `getPlanarViewStateOnVolumePath`.
    *
-   * @returns A function that puts the
-   * mount record and the view state back for a mount that did not bind.
+   * @returns A function that puts the mount record and the view state back for
+   * a mount that did not bind.
    */
   private stageMove(
     displaySetId: string,
@@ -366,9 +363,9 @@ class PlanarRemounts {
   }
 
   /**
-   * Gives a binding the stored appearance when it drew a withheld slab
-   * and keeps its render mode after all. Its entry of
-   * the render plan then reads the stored slab.
+   * Gives a binding the stored appearance when it drew a withheld slab and
+   * keeps its render mode after all. Its entry of the render plan then reads
+   * the stored slab.
    */
   private releaseWithheldSlab(
     displaySetId: string,
@@ -389,9 +386,9 @@ class PlanarRemounts {
   }
 
   /**
-   * Gives the mounted binding of a display set the stored appearance after
-   * its remount failed, so the render path that works draws the new slab and
-   * no binding keeps a withheld slab.
+   * Gives the mounted binding of a display set the stored appearance after its
+   * remount failed, so the render path that works draws the new slab and no
+   * binding keeps a withheld slab.
    */
   private releaseWithheldSlabAfterError(
     displaySetId: string,

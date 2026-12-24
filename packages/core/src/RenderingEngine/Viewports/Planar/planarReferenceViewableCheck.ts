@@ -133,9 +133,9 @@ function once<T>(ask: () => T): () => T {
 }
 
 /**
- * A reference that names an image and no plane, with the plane of that
- * image, for a view across the images: an image lies in its own plane, so
- * such a view shows it only after a turn.
+ * A reference that names an image and no plane, with the plane of that image,
+ * for a view across the images: an image lies in its own plane, so such a view
+ * shows it only after a turn.
  */
 function withPlaneOfImage(
   viewRef: ViewReference,

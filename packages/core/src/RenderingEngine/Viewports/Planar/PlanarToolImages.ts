@@ -29,8 +29,8 @@ export type PlanarToolImagesHost = {
     mount: (isSuperseded: () => boolean) => Promise<void>
   ): Promise<void>;
   /**
-   * Mounts an image as an overlay display set, unless `isStale` tells that
-   * the mount is out of date once it is loaded. Gives whether it was bound.
+   * Mounts an image as an overlay display set, unless `isStale` tells that the
+   * mount is out of date once it is loaded. Gives whether it was bound.
    */
   mountImage(
     displaySetId: string,
@@ -46,16 +46,15 @@ export type PlanarToolImagesHost = {
 
 /**
  * The images that tools lay over the picture of a planar viewport
- * (`PlanarViewport.addImages`), each as an overlay display set, as the
- * labelmap image of the slice of a stack. It knows which image was asked for
- * last under each id, and holds the draws while an image takes the place of
- * another.
+ * (`PlanarViewport.addImages`), each as an overlay display set, as the labelmap
+ * image of the slice of a stack. It knows which image was asked for last under
+ * each id, and holds the draws while an image takes the place of another.
  */
 class PlanarToolImages {
   /**
-   * The newest replacement of the image of each image overlay that
-   * `add` mounted, so an older replacement that loads after a newer
-   * one binds nothing.
+   * The newest replacement of the image of each image overlay that `add`
+   * mounted, so an older replacement that loads after a newer one binds
+   * nothing.
    */
   private readonly requests = new Map<string, symbol>();
   /** The images that hold the draws until they are mounted. */

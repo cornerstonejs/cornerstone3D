@@ -23,22 +23,21 @@ import {
 type ImagePlane = Pick<CPUIImageData, 'direction' | 'origin' | 'spacing'>;
 
 /**
- * The slice band of the slice on display. In the plane of the images it
- * lies on the image on display and reaches half the distance to the
- * neighbouring image on each side (`getStackImageHalfSlices`), by the
- * image planes of the images, so the images drawn as they are and their
- * volume give the same band. In a plane across the images it lies on the
- * slice of the volume that the view is on (`getSliceIndex`), which the
- * contour cuts of a segmentation are drawn for, and reaches half the scroll
- * step each way. The focal point can lie anywhere in it, as after a jump to
- * a point.
+ * The slice band of the slice on display. In the plane of the images it lies on
+ * the image on display and reaches half the distance to the neighbouring image
+ * on each side (`getStackImageHalfSlices`), by the image planes of the images,
+ * so the images drawn as they are and their volume give the same band. In a
+ * plane across the images it lies on the slice of the volume that the view is
+ * on (`getSliceIndex`), which the contour cuts of a segmentation are drawn for,
+ * and reaches half the scroll step each way. The focal point can lie anywhere
+ * in it, as after a jump to a point.
  *
  * @param args.view - The camera of the view on display.
  * @param args.currentImageId - The image on display, if the view shows one.
  * @param args.drawsImages - Whether the source is drawn from its images.
  * @param args.getImageIds - The image of each slice of the source.
- * @param args.getImageData - The image data of the image on display of a
- * source that is drawn from its images.
+ * @param args.getImageData - The image data of the image on display of a source
+ * that is drawn from its images.
  * @param args.getImageVolume - The volume that the source is cut from.
  * @returns The band, or undefined while the viewport shows nothing.
  */
@@ -123,10 +122,10 @@ export function createPlanarSliceBand(args: {
 }
 
 /**
- * The plane of an image by its image plane metadata, as the image data of
- * that image gives it: its position, its row, column and normal directions
- * and its spacing, the slice thickness across. Undefined without a position
- * or the directions.
+ * The plane of an image by its image plane metadata, as the image data of that
+ * image gives it: its position, its row, column and normal directions and its
+ * spacing, the slice thickness across. Undefined without a position or the
+ * directions.
  */
 function getImagePlaneData(imageId: string): ImagePlane | undefined {
   const plane = metaData.get(MetadataModules.IMAGE_PLANE, imageId);

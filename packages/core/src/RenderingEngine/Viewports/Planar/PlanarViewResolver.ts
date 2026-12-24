@@ -49,9 +49,9 @@ export type PlanarViewResolverHost = {
 
 /**
  * Resolves the view state of a planar viewport against the source and the
- * canvas, and keeps the answer and the size of the canvas between two
- * changes. It is the one owner of both: whoever changes what a view is
- * resolved from calls `clear`, and nothing else keeps a resolved view.
+ * canvas, and keeps the answer and the size of the canvas between two changes.
+ * It is the one owner of both: whoever changes what a view is resolved from
+ * calls `clear`, and nothing else keeps a resolved view.
  */
 class PlanarViewResolver {
   private resolvedViewCache?: ResolvedViewCache;
@@ -68,13 +68,13 @@ class PlanarViewResolver {
   constructor(private readonly host: PlanarViewResolverHost) {}
 
   /**
-   * The resolved view of the view state, kept until the view state, the
-   * source, its data or rendering, the canvas size or the revision changes.
-   * A render path bumps the revision (`invalidateResolvedView`) when it draws
-   * another image or slice, so the frame of reference of the drawn image,
-   * which comes from its metadata, is read when the view is resolved and not
-   * on each lookup: a coordinate transform, which a tool makes for each point
-   * that it draws, reads no metadata.
+   * The resolved view of the view state, kept until the view state, the source,
+   * its data or rendering, the canvas size or the revision changes. A render
+   * path bumps the revision (`invalidateResolvedView`) when it draws another
+   * image or slice, so the frame of reference of the drawn image, which comes
+   * from its metadata, is read when the view is resolved and not on each
+   * lookup: a coordinate transform, which a tool makes for each point that it
+   * draws, reads no metadata.
    */
   resolve(
     viewState: PlanarViewState,
@@ -197,8 +197,8 @@ class PlanarViewResolver {
    * loop (worldToCanvas per contour point, interleaved with SVG writes) would
    * otherwise thrash layout. Canvas CSS size only changes on resize(), which
    * invalidates this cache. While the element has no size they are the last
-   * size that the canvas had (`getFramingCanvasSize`), which is not cached,
-   * so the size of the element is read again once it has one.
+   * size that the canvas had (`getFramingCanvasSize`), which is not cached, so
+   * the size of the element is read again once it has one.
    */
   private getCanvasDimensions(): CanvasDimensions {
     const cached = this.cachedCanvasDimensions;

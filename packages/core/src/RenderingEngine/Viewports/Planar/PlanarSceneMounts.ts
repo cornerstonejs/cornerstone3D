@@ -40,9 +40,9 @@ export type PlanarSceneMountsHost = {
  */
 class PlanarSceneMounts {
   /**
-   * The commit of a `mount` call while it runs: the removal of
-   * the shown display sets and the mount of the new ones. A newer call does
-   * not stop it; it waits for its end before it removes anything.
+   * The commit of a `mount` call while it runs: the removal of the shown
+   * display sets and the mount of the new ones. A newer call does not stop it;
+   * it waits for its end before it removes anything.
    */
   private commit?: Promise<void>;
   /** A commit removes the shown display sets and mounts new ones. */
@@ -62,30 +62,29 @@ class PlanarSceneMounts {
 
   /**
    * Mounts display sets as `setDisplaySets` does, then fires
-   * DISPLAY_SETS_CHANGED. A call that a newer one stops, or that rejects,
-   * fires nothing.
+   * DISPLAY_SETS_CHANGED. A call that a newer one stops, or that rejects, fires
+   * nothing.
    *
    * The data of every entry is loaded before the shown display sets go, the
-   * source first. An overlay of other images takes its own volume whatever
-   * the path of the source (`drawsFromOwnVolume`). So an
-   * entry without data rejects and leaves the shown scene as it was, as the
-   * legacy `setVolumes` did for a volume that was not in the cache. A loaded
-   * volume that leaves the cache before the shown display sets go rejects the
-   * call there too, as the cache deletes its image data. The mount then takes
-   * that data, and that render path decision when its inputs are the same,
-   * so a stack loads its first image once. The newest call holds
-   * the draws of a CPU path from its start to its end, also while the shown
-   * scene waits for the loads, and a commit holds them while it runs. When
-   * both have ended, also when a call rejects, the viewport draws once when
-   * a draw was asked for meanwhile.
+   * source first. An overlay of other images takes its own volume whatever the
+   * path of the source (`drawsFromOwnVolume`). So an entry without data rejects
+   * and leaves the shown scene as it was, as the legacy `setVolumes` did for a
+   * volume that was not in the cache. A loaded volume that leaves the cache
+   * before the shown display sets go rejects the call there too, as the cache
+   * deletes its image data. The mount then takes that data, and that render
+   * path decision when its inputs are the same, so a stack loads its first
+   * image once. The newest call holds the draws of a CPU path from its start to
+   * its end, also while the shown scene waits for the loads, and a commit holds
+   * them while it runs. When both have ended, also when a call rejects, the
+   * viewport draws once when a draw was asked for meanwhile.
    *
-   * A newer call, or a `destroy`, stops an older one while the older one
-   * loads; a pending `addDisplaySet` ends at its start. Once a call
-   * has loaded, its commit (the removal of the shown display sets and the
-   * mounts) runs to its end, and a newer call waits for it before it removes
-   * anything. So a listener of an event of the commit, as NEW_IMAGE, that
-   * starts a call that rejects leaves the complete new scene, and the commit
-   * fires DISPLAY_SETS_CHANGED.
+   * A newer call, or a `destroy`, stops an older one while the older one loads;
+   * a pending `addDisplaySet` ends at its start. Once a call has loaded, its
+   * commit (the removal of the shown display sets and the mounts) runs to its
+   * end, and a newer call waits for it before it removes anything. So a
+   * listener of an event of the commit, as NEW_IMAGE, that starts a call that
+   * rejects leaves the complete new scene, and the commit fires
+   * DISPLAY_SETS_CHANGED.
    *
    * @param signal - Aborts when a newer call starts or the viewport is
    * destroyed (`BaseViewport.getSetDisplaySetsSignal`).
@@ -178,10 +177,10 @@ class PlanarSceneMounts {
   }
 
   /**
-   * The commit of `mount`: removes the shown display sets and
-   * mounts the new ones with the data that the call loaded, a stack with the
-   * best stage of its image that came meanwhile (`mountDisplaySet`).
-   * A newer call does not stop it.
+   * The commit of `mount`: removes the shown display sets and mounts the new
+   * ones with the data that the call loaded, a stack with the best stage of its
+   * image that came meanwhile (`mountDisplaySet`). A newer call does not stop
+   * it.
    */
   private async replaceDisplaySets(
     mounts: SceneMount[],
@@ -207,17 +206,17 @@ class PlanarSceneMounts {
    * re-set to the same display set on the same path.
    *
    * The segmentation display tool mounts labelmap overlays out-of-band (via
-   * `addDisplaySet`), so a full teardown on every `setDisplaySets` would blank a
-   * hydrated segmentation whenever the source is re-applied (e.g. when an
+   * `addDisplaySet`), so a full teardown on every `setDisplaySets` would blank
+   * a hydrated segmentation whenever the source is re-applied (e.g. when an
    * application re-runs its viewport-data sync). When the source changes (or no
    * source is being set), everything is removed so a stale segmentation cannot
    * leak across datasets. The path counts too: one display set is drawn from
-   * its images or from its volume under the same id, and the labelmap of
-   * images is drawn as images, that of a volume as a volume, so a source
-   * that `setDisplaySets` mounts on the other path drops them as well (a
-   * move in place, `ensureVolume`, keeps them). The overlays to keep are found before any
-   * binding goes: the removal of the source makes the first binding left the
-   * source, which would then no longer count as an overlay.
+   * its images or from its volume under the same id, and the labelmap of images
+   * is drawn as images, that of a volume as a volume, so a source that
+   * `setDisplaySets` mounts on the other path drops them as well (a move in
+   * place, `ensureVolume`, keeps them). The overlays to keep are found before
+   * any binding goes: the removal of the source makes the first binding left
+   * the source, which would then no longer count as an overlay.
    */
   private removeReplaceableData(
     mounts: SceneMount[],

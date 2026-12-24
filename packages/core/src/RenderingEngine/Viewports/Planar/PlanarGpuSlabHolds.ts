@@ -1,16 +1,16 @@
 /**
- * How long the slab of a display set that draws a slab from the 3D texture
- * must rest before a slab that the CPU computes
- * (`rendering.planar.cpuSlab`) takes it back from the 3D texture: 1000 ms.
- * A slab handle moves the slab many times a second, so while it is dragged
- * over the threshold and back the 3D texture stays, and is mounted once.
+ * How long the slab of a display set that draws a slab from the 3D texture must
+ * rest before a slab that the CPU computes (`rendering.planar.cpuSlab`) takes
+ * it back from the 3D texture: 1000 ms. A slab handle moves the slab many times
+ * a second, so while it is dragged over the threshold and back the 3D texture
+ * stays, and is mounted once.
  */
 export const CPU_SLAB_RETURN_DELAY_MS = 1000;
 
 /**
- * The display sets that keep the 3D texture of a slab while their slab
- * changes, each with the timer that lets the slab go back to the CPU once it
- * has not changed for CPU_SLAB_RETURN_DELAY_MS.
+ * The display sets that keep the 3D texture of a slab while their slab changes,
+ * each with the timer that lets the slab go back to the CPU once it has not
+ * changed for CPU_SLAB_RETURN_DELAY_MS.
  */
 class PlanarGpuSlabHolds {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();

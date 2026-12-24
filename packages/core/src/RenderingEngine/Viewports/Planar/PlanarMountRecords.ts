@@ -16,9 +16,9 @@ import type {
 
 /**
  * What a planar viewport keeps of each mounted display set: the descriptor that
- * the mount read, the path that it is on and its options. Every read after
- * the mount (a live render backend switch, a slab, an orientation check,
- * the replacement of the source) reads this, not the registry.
+ * the mount read, the path that it is on and its options. Every read after the
+ * mount (a live render backend switch, a slab, an orientation check, the
+ * replacement of the source) reads this, not the registry.
  */
 class PlanarMountRecords {
   private readonly records = new Map<string, PlanarMountedDisplaySet>();
@@ -76,9 +76,9 @@ class PlanarMountRecords {
   }
 
   /**
-   * The descriptor of a display set: as its mount read it when it is
-   * mounted, else as it is registered now (for a question about a mount
-   * that has not happened).
+   * The descriptor of a display set: as its mount read it when it is mounted,
+   * else as it is registered now (for a question about a mount that has not
+   * happened).
    */
   getDescriptor(displaySetId: string): PlanarDisplaySetDescriptor | undefined {
     const mounted = this.records.get(displaySetId);
@@ -94,13 +94,12 @@ class PlanarMountRecords {
 
   /**
    * The volume of a mounted display set, however the viewport draws it: the
-   * volume that its slices are cut from, or, while its images are drawn as
-   * they are, the volume of those images that the cache holds under the id
-   * that the display set has as a volume (the `volumeId` of its mount, else
-   * of its registration, else the id of its images). A volume that the cache
-   * does not hold is one that the images would only get, and does not
-   * count: nothing is made or loaded to answer. Undefined for a display set
-   * that is not mounted.
+   * volume that its slices are cut from, or, while its images are drawn as they
+   * are, the volume of those images that the cache holds under the id that the
+   * display set has as a volume (the `volumeId` of its mount, else of its
+   * registration, else the id of its images). A volume that the cache does not
+   * hold is one that the images would only get, and does not count: nothing is
+   * made or loaded to answer. Undefined for a display set that is not mounted.
    */
   getVolumeId(displaySetId: string): string | undefined {
     const binding = this.bindings.get(displaySetId);
@@ -141,11 +140,11 @@ class PlanarMountRecords {
 }
 
 /**
- * Reads the registration of a display set for a mount, once, and gives a
- * copy that the mount keeps. A display set that is not registered, or
- * whose descriptor a planar viewport cannot show, fails the mount with the
- * message of `displaySetShapeError`. A descriptor that still carries
- * `initialImageIdIndex` fails it too: that index is a mount option.
+ * Reads the registration of a display set for a mount, once, and gives a copy
+ * that the mount keeps. A display set that is not registered, or whose
+ * descriptor a planar viewport cannot show, fails the mount with the message of
+ * `displaySetShapeError`. A descriptor that still carries `initialImageIdIndex`
+ * fails it too: that index is a mount option.
  */
 export function readRegisteredDescriptor(
   displaySetId: string

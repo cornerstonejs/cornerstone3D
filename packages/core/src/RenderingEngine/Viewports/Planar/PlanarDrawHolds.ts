@@ -9,8 +9,8 @@ export type PlanarDrawHoldsHost = {
 
 /**
  * Holds the draws of a planar viewport while its display sets change, so that
- * no frame shows half of a change, and draws once when the hold ends and a
- * draw was asked for meanwhile. There are two kinds:
+ * no frame shows half of a change, and draws once when the hold ends and a draw
+ * was asked for meanwhile. There are two kinds:
  * - `hold`, for a remount or the mount of a layer, stops every draw;
  * - `startMount`, for a `setDisplaySets`, stops the draws of a CPU path only,
  *   which draws at once. A GPU path draws in the next frame of the engine.
@@ -104,11 +104,11 @@ class PlanarDrawHolds {
   }
 
   /**
-   * Ends the CPU draw hold of a mount, when that mount still
-   * holds it, and draws once when a draw was asked for meanwhile and neither
-   * a newer mount nor a commit holds the draw. A mount that a newer one
-   * replaced ends without a change. The mount of a commit calls this after
-   * its commit, so the draw comes when the last hold ends.
+   * Ends the CPU draw hold of a mount, when that mount still holds it, and
+   * draws once when a draw was asked for meanwhile and neither a newer mount
+   * nor a commit holds the draw. A mount that a newer one replaced ends without
+   * a change. The mount of a commit calls this after its commit, so the draw
+   * comes when the last hold ends.
    */
   endMount(mount: object): void {
     if (this.newestMount === mount) {
