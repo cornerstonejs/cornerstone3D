@@ -31,7 +31,6 @@ export type PlanarMountedDataHost = {
    * (`PlanarViewport.hasVolumeId`), or undefined.
    */
   getMountedVolumeId(displaySetId: string): string | undefined;
-  removeDisplaySet(displaySetId: string): void;
   promoteFirstDisplaySetToSource(): string | undefined;
 };
 
@@ -52,6 +51,11 @@ class PlanarMountedData {
     this.sourceDisplaySetId = undefined;
   }
 
+  /**
+   * The rule behind `PlanarViewport.getCurrentBinding`: the binding of the
+   * source, else the first one. A part asks that member (`PlanarScene`), which
+   * a subclass can override, and not this one.
+   */
   getCurrentBinding(): PlanarDataBinding | undefined {
     if (this.sourceDisplaySetId) {
       return (
@@ -61,10 +65,6 @@ class PlanarMountedData {
     }
 
     return this.host.getFirstBinding();
-  }
-
-  hasBinding(displaySetId: string): boolean {
-    return Boolean(this.host.getBinding(displaySetId));
   }
 
   promoteSourceDisplaySetId(displaySetId: string): void {
@@ -89,31 +89,10 @@ class PlanarMountedData {
     this.sourceDisplaySetId = this.host.promoteFirstDisplaySetToSource();
   }
 
-  removeBindingsExcept(keepDisplaySetIds: Set<string>): void {
-    const displaySetIds = Array.from(
-      this.host.getBindings(),
-      ([displaySetId]) => displaySetId
-    );
-
-    for (const displaySetId of displaySetIds) {
-      if (!keepDisplaySetIds.has(displaySetId)) {
-        this.host.removeDisplaySet(displaySetId);
-      }
-    }
-  }
-
   getActorForDisplaySetId(displaySetId: string): ActorEntry | undefined {
     const binding = this.host.getBinding(displaySetId);
 
     return binding?.getActorEntry?.(binding.data);
-  }
-
-  getBindingActor(displaySetId: string): unknown {
-    const rendering = this.host.getBinding(displaySetId)?.rendering as
-      | { actor?: unknown; compatibilityActor?: unknown }
-      | undefined;
-
-    return rendering?.actor ?? rendering?.compatibilityActor;
   }
 
   getActors(): ActorEntry[] {

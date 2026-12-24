@@ -61,7 +61,6 @@ function createMountedData(entries, cachedVolumeIds = []) {
 
       return !drawnAsImages || cached.has(volumeId) ? volumeId : undefined;
     },
-    removeDisplaySet: (displaySetId) => bindings.delete(displaySetId),
   });
 }
 

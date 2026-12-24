@@ -476,7 +476,11 @@ group says which part of a viewport owns each piece of the fidelity.
   volume). Each takes what it needs as arguments, and not the viewport.
   In the `Planar` family a job that keeps state, or that asks the viewport while
   it works, is a class. It owns its state, nothing else writes it, and it gets
-  what it asks for as a small typed host, and not the viewport.
+  what it asks for as a small typed host, and not the viewport. What several
+  parts ask alike, as the mounted bindings or the current one, stands in
+  `planarScene.ts`. The viewport answers each of these questions with its
+  published member, so what a class of an application overrides reaches every
+  part. No part asks before the constructor of the viewport has ended.
   `PlanarViewport.ts` makes these parts and connects them:
 
   | Part                               | Job                                                            |

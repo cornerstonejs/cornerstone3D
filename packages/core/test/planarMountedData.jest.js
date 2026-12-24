@@ -42,7 +42,6 @@ function createMountedData(bindings) {
     getBinding: (displaySetId) => bindings.get(displaySetId),
     getFirstBinding: () => bindings.values().next().value,
     getBindings: () => bindings.entries(),
-    removeDisplaySet: (displaySetId) => bindings.delete(displaySetId),
     promoteFirstDisplaySetToSource: () =>
       BaseViewport.prototype.promoteFirstDisplaySetToSource.call({ bindings }),
   });

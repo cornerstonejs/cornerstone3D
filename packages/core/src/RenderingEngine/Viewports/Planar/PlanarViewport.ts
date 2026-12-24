@@ -262,8 +262,6 @@ class PlanarViewport extends BaseViewport<
     getFirstBinding: () => this.getFirstBinding(),
     getMountedVolumeId: (displaySetId) =>
       this.mountRecords.getVolumeId(displaySetId),
-    removeDisplaySet: (displaySetId) =>
-      this.removeDisplaySetBinding(displaySetId),
     promoteFirstDisplaySetToSource: () => this.promoteFirstDisplaySetToSource(),
   });
   /** What each mount read and chose. */
