@@ -79,7 +79,6 @@ import * as metaData from '../../../metaData';
 import type {
   LoadedData,
   ViewportDataBinding,
-  ViewportDataReference,
 } from '../ViewportArchitectureTypes';
 import BaseViewport from '../BaseViewport';
 import { disableViewportWidgets } from '../viewportWidgets';
@@ -108,11 +107,7 @@ import {
 } from '../displaySetAccess';
 import scrollViewport from '../viewportScroll';
 import { DefaultPlanarDataProvider } from './DefaultPlanarDataProvider';
-import {
-  createPlanarImageFromVTKImageData,
-  getPlanarWorldToIndexMatrix,
-  type PlanarStackInputImageData,
-} from './planarImageData';
+import { getPlanarWorldToIndexMatrix } from './planarImageData';
 import {
   getBaseReformatOrientation,
   getReformatVectorsOfImages,
@@ -163,6 +158,7 @@ import {
 import { getPlanarViewStateCanvasDimensions } from './PlanarResolvedView';
 import PlanarViewResolver from './PlanarViewResolver';
 import PlanarDimensionGroup from './PlanarDimensionGroup';
+import PlanarToolImages from './PlanarToolImages';
 import {
   createPlanarCpuVolumeSliceBasis,
   createPlanarVolumeSliceBasis,
@@ -360,8 +356,6 @@ class PlanarViewport extends BaseViewport<
   private cpuDrawHeldByMount = false;
   /** Only the most recent request can release a pending frame. */
   private heldImageLoad?: Promise<void>;
-  /** The images of `addImages` that hold the draws until they are mounted. */
-  private heldLayerImages = 0;
   /** The renderings of a source that a drawn frame showed. */
   private readonly drawnRenderings = new WeakSet<PlanarRendering>();
   /** Gives the element and its canvas back the layers they had before. */
@@ -381,6 +375,7 @@ class PlanarViewport extends BaseViewport<
   private readonly viewResolver: PlanarViewResolver;
   private readonly renderPlan: PlanarRenderPlanTracker;
   private readonly dimensionGroup: PlanarDimensionGroup;
+  private readonly toolImages: PlanarToolImages;
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
     displaySetId: string;
@@ -419,12 +414,6 @@ class PlanarViewport extends BaseViewport<
     string,
     PlanarMountedDisplaySet
   >();
-  /**
-   * The newest replacement of the image of each image overlay that
-   * `addImages` mounted, so an older replacement that loads after a newer
-   * one binds nothing.
-   */
-  private readonly overlayImageRequests = new Map<string, symbol>();
   /**
    * The slab that a mounted binding draws while its display set waits for a
    * remount to the render mode of a new slab (`setAppearanceState`).
@@ -703,6 +692,29 @@ class PlanarViewport extends BaseViewport<
       getCurrentBinding: () => this.getCurrentBinding(),
       getViewState: () => this.viewState,
       suppressesEvents: () => Boolean(this.defaultOptions.suppressEvents),
+    });
+    this.toolImages = new PlanarToolImages({
+      bindings: this.bindings,
+      getCurrentBinding: () => this.getCurrentBinding(),
+      getCurrentImageId: () => this.getCurrentImageId(),
+      getActorForDisplaySetId: (displaySetId) =>
+        this.mountedData.getActorForDisplaySetId(displaySetId),
+      getQueuedMountCount: () => this.getQueuedMountCount(),
+      queueMount: (displaySetId, mount) =>
+        this.queueAddDisplaySet(displaySetId, mount),
+      mountImage: (displaySetId, descriptor, isStale, deferRender) =>
+        this.addDisplaySetInternal(
+          displaySetId,
+          { role: 'overlay' },
+          undefined,
+          isStale,
+          deferRender,
+          descriptor
+        ),
+      announceDisplaySet: (displaySetId) =>
+        this.triggerDisplaySetsChanged([displaySetId]),
+      holdDraws: () => this.holdDraws(),
+      render: () => this.render(),
     });
     const stopCpu = watchCanvas(cpuCanvas, () => {
       if (this.getCanvas() === cpuCanvas) {
@@ -1472,105 +1484,8 @@ class PlanarViewport extends BaseViewport<
    * at the NEW_IMAGE of the source so never shows the layer of the slice
    * before over the new image.
    */
-  async addImages(stackInputs: IStackInput[]): Promise<void> {
-    const rendering = this.getCurrentPlanarRendering();
-    const renderMode = rendering?.renderMode;
-
-    // Overlay images mount on any registered image mode, and on volume modes
-    // whose surface composites actors (the CPU volume path draws its slice
-    // pixels directly and cannot host overlay actors).
-    const supportsImageOverlays =
-      isImageRenderMode(renderMode) ||
-      (isVolumeRenderMode(renderMode) &&
-        getRenderSurfaceForRenderMode(renderMode) !== 'cpu');
-
-    if (!supportsImageOverlays) {
-      return;
-    }
-
-    const holdsDraws =
-      stackInputs.some(({ displaySetId }) => this.bindings.has(displaySetId)) &&
-      this.getQueuedMountCount() === this.heldLayerImages;
-
-    if (holdsDraws) {
-      this.remountRenderHolds += 1;
-      this.heldLayerImages += stackInputs.length;
-    }
-
-    try {
-      await this.queueOverlayImages(stackInputs);
-      if (!this.isDestroyed) this.render();
-    } finally {
-      if (holdsDraws) {
-        this.heldLayerImages -= stackInputs.length;
-        this.releaseRemountRenderHold();
-      }
-    }
-  }
-
-  /** Mounts the images of `addImages`, each after the mounts before it. */
-  private async queueOverlayImages(stackInputs: IStackInput[]): Promise<void> {
-    // Capture the descriptors before queueing. A representation UID can
-    // legitimately refer to different slices in two viewports.
-    await Promise.all(
-      stackInputs.map((stackInput) => {
-        const image = this.resolveStackInputImage(stackInput);
-        if (!image) return;
-        const reference = {
-          ...this.resolveOverlayReference(stackInput, image),
-        };
-        const displaySetId = this.resolveOverlayDisplaySetId(
-          stackInput,
-          image,
-          reference
-        );
-        const { imageId, callback } = stackInput;
-        const descriptor: PlanarDisplaySetDescriptor = {
-          image,
-          imageData:
-            stackInput.imageData as PlanarDisplaySetDescriptor['imageData'],
-          imageIds: [imageId],
-          reference,
-          useWorldCoordinateImageData:
-            stackInput.useWorldCoordinateImageData === true,
-        };
-        const request = Symbol();
-        this.overlayImageRequests.set(displaySetId, request);
-        return this.queueAddDisplaySet(displaySetId, async (superseded) => {
-          // The mount of another source, or a scroll, can come first.
-          const stale = () =>
-            superseded() ||
-            this.overlayImageRequests.get(displaySetId) !== request ||
-            (stackInput.sourceImageId !== undefined &&
-              stackInput.sourceImageId !== this.getCurrentImageId());
-          if (stale()) return;
-          const existing = this.bindings.get(displaySetId);
-          if (existing?.role === 'source')
-            throw new Error(
-              'An image overlay cannot replace the source display set'
-            );
-          const added = await this.addDisplaySetInternal(
-            displaySetId,
-            { role: 'overlay' },
-            undefined,
-            stale,
-            // The callback styles a replacement before its first draw.
-            !!existing && reference.kind === 'segmentation',
-            descriptor
-          );
-          if (!added || stale()) return;
-          const actorEntry =
-            this.mountedData.getActorForDisplaySetId(displaySetId);
-          if (callback && actorEntry)
-            callback({ imageActor: actorEntry.actor as never, imageId });
-          if (!existing && !stale())
-            this.triggerDisplaySetsChanged([displaySetId]);
-        }).finally(() => {
-          if (this.overlayImageRequests.get(displaySetId) === request)
-            this.overlayImageRequests.delete(displaySetId);
-        });
-      })
-    );
+  addImages(stackInputs: IStackInput[]): Promise<void> {
+    return this.toolImages.add(stackInputs);
   }
 
   /**
@@ -4257,7 +4172,7 @@ class PlanarViewport extends BaseViewport<
       this.endGpuSlabHold(displaySetId)
     );
     this.viewResolver.clear();
-    this.overlayImageRequests.clear();
+    this.toolImages.clear();
     this.beforeDrawTasks.clear();
     this.temporaryImage?.release();
     this.temporaryImage = undefined;
@@ -5845,66 +5760,6 @@ class PlanarViewport extends BaseViewport<
         volumeId: mounted.requestedVolumeId,
       })
     );
-  }
-
-  private resolveStackInputImage(stackInput: IStackInput): IImage | undefined {
-    const cachedImage = cache.getImage(stackInput.imageId);
-
-    if (cachedImage) {
-      return cachedImage;
-    }
-
-    if (!stackInput.imageData) {
-      return;
-    }
-
-    return createPlanarImageFromVTKImageData(
-      stackInput.imageId,
-      stackInput.imageData as PlanarStackInputImageData
-    );
-  }
-
-  private resolveOverlayReference(
-    stackInput: IStackInput,
-    image: IImage
-  ): ViewportDataReference {
-    const reference = stackInput.reference;
-
-    if (reference && typeof reference.kind === 'string') {
-      return reference;
-    }
-
-    return {
-      kind: 'image',
-      imageId: image.imageId,
-    };
-  }
-
-  private resolveOverlayDisplaySetId(
-    stackInput: IStackInput,
-    image: IImage,
-    reference: ViewportDataReference
-  ): string {
-    const explicitDisplaySetId = stackInput.displaySetId;
-
-    if (typeof explicitDisplaySetId === 'string') {
-      return explicitDisplaySetId;
-    }
-
-    if (
-      reference.kind === 'segmentation' &&
-      typeof reference.representationUID === 'string'
-    ) {
-      return reference.representationUID;
-    }
-
-    const baseDisplaySetId = image.imageId;
-
-    if (!this.mountedData.hasBinding(baseDisplaySetId)) {
-      return baseDisplaySetId;
-    }
-
-    return `overlay:${baseDisplaySetId}`;
   }
 
   protected findBindingDisplaySetIdByActorEntryUID(
