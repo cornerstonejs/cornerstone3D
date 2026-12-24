@@ -175,7 +175,7 @@ describe('frames without stray bits', () => {
     }
   );
 
-  it('keep color samples and packed bits', async () => {
+  it('keep color samples and unpacked bits', async () => {
     const color = await decode(new Uint8Array([255, 128, 64]), {
       columns: 1,
       samplesPerPixel: 3,
@@ -184,7 +184,7 @@ describe('frames without stray bits', () => {
       highBit: 6,
       photometricInterpretation: 'RGB',
     });
-    const packed = await decode(new Uint8Array([0xff, 0x01]), {
+    const oneBit = await decode(new Uint8Array([0x05, 0x01]), {
       columns: 9,
       bitsAllocated: 1,
       bitsStored: 1,
@@ -192,7 +192,7 @@ describe('frames without stray bits', () => {
     });
 
     expect(Array.from(color.pixelData)).toEqual([255, 128, 64]);
-    expect(Array.from(packed.pixelData)).toEqual([0xff, 0x01]);
+    expect(Array.from(oneBit.pixelData)).toEqual([1, 0, 1, 0, 0, 0, 0, 0, 1]);
   });
 
   // The value 4096 overshoots a 12 bit field. A mask would make it 0.
