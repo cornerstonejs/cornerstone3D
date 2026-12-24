@@ -382,7 +382,7 @@ export interface PlanarDataLoadOptions {
 export interface PlanarPayload {
   imageIds: string[];
   // Undefined means "no initial slice was requested" - the volume acquisition
-  // view centers in that case (see createInitialVolumeSliceState). A concrete
+  // view centers in that case (see getPlanarOpeningSlice). A concrete
   // number (including an explicit 0) is honored. Consumers that need a scalar
   // placeholder index default it locally with `?? 0`.
   initialImageIdIndex?: number;

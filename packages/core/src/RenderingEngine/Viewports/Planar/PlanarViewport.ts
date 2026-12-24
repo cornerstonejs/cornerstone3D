@@ -23,7 +23,6 @@ import {
 import {
   Events,
   MetadataModules,
-  OrientationAxis,
   ViewportStatus,
   ViewportType,
 } from '../../../enums';
@@ -98,16 +97,7 @@ import {
 import scrollViewport from '../viewportScroll';
 import { DefaultPlanarDataProvider } from './DefaultPlanarDataProvider';
 import { getPlanarWorldToIndexMatrix } from './planarImageData';
-import {
-  getBaseReformatOrientation,
-  getReformatVectorsOfImages,
-  isReformatOrientation,
-} from './planarOrientationVectors';
 import { createPlanarRenderPathResolver } from './PlanarRenderPathResolver';
-import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
-import { normalizePlanarOrientation } from './planarRenderPathSelector';
-import type { SelectedPlanarRenderPath } from './planarRenderPathSelector';
-import { clonePlanarOrientation } from './planarOrientationAndScaling';
 import { getShownSliceImageIds, getShownVolume } from '../volumeDimensionGroup';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import {
@@ -150,6 +140,11 @@ import PlanarLayerRouting from './PlanarLayerRouting';
 import PlanarWithheldSlabs from './PlanarWithheldSlabs';
 import PlanarRemounts from './PlanarRemounts';
 import PlanarDataLoader from './PlanarDataLoader';
+import PlanarOrientations from './PlanarOrientations';
+import {
+  getPlanarOpeningSlice,
+  getPlanarSliceOfTurnedView,
+} from './planarSliceState';
 import PlanarRequestedImage, {
   getRequestedImageLoad,
 } from './PlanarRequestedImage';
@@ -159,11 +154,7 @@ import {
   scheduleBeforeEngineFrame,
 } from './planarEngineFrames';
 import {
-  createPlanarCpuVolumeSliceBasis,
-  createPlanarVolumeSliceBasis,
   getPlanarVolumeSliceGrid,
-  getPointOfTurnedView,
-  getVolumeImageIdIndexWorldPoint,
   placePointOnGridSlice,
 } from './planarSliceBasis';
 import type {
@@ -310,6 +301,17 @@ class PlanarViewport extends BaseViewport<
     bindings: this.bindings,
     records: this.mountRecords,
     isDestroyed: () => this.isDestroyed,
+  });
+  private readonly orientations = new PlanarOrientations({
+    bindings: this.bindings,
+    records: this.mountRecords,
+    volumeMoves: this.volumeMoves,
+    getDefaultOrientation: () =>
+      this.defaultOptions.orientation as PlanarOrientation,
+    getSourceDisplaySetId: () => this.getSourceDisplaySetId(),
+    getImageIds: () => this.getImageIds(),
+    getOrientation: () => this.viewState.orientation,
+    getViewPlaneNormal: () => this.getResolvedCameraForEvent()?.viewPlaneNormal,
   });
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
@@ -551,7 +553,7 @@ class PlanarViewport extends BaseViewport<
       getSourceRenderMode: () => this.getCurrentPlanarRendering()?.renderMode,
       hasFailedDraw: () => hasFailedDraw(this),
       resolveRequestedOrientation: (orientation, imageIds) =>
-        this.resolveRequestedOrientation(orientation, imageIds),
+        this.orientations.resolveRequested(orientation, imageIds),
     });
     this.remounts = new PlanarRemounts({
       bindings: this.bindings,
@@ -653,7 +655,7 @@ class PlanarViewport extends BaseViewport<
     this.viewState = normalizePlanarViewState({
       ...createDefaultPlanarViewState(),
       ...withDisplayAreaFraming({ displayArea: cloneDisplayArea(displayArea) }),
-      orientation: this.resolveRequestedOrientation(),
+      orientation: this.orientations.resolveRequested(),
     });
     this.canvasLayers.show('vtk');
 
@@ -935,7 +937,15 @@ class PlanarViewport extends BaseViewport<
 
     if (role === 'source') {
       this.mountedData.promoteSourceDisplaySetId(displaySetId);
-      this.applyLoadedPlanarViewState(resolvedOrientation, data, selectedPath);
+      this.stageViewState({
+        slice: getPlanarOpeningSlice({
+          orientation: resolvedOrientation,
+          data,
+          selectedPath,
+          getCanvasSize: () => this.viewResolver.getCanvasSize(),
+        }),
+        orientation: resolvedOrientation,
+      });
     }
 
     const onVolumePath = isVolumeRenderMode(selectedPath.renderMode);
@@ -1273,7 +1283,7 @@ class PlanarViewport extends BaseViewport<
     this.temporaryImage = registration;
     return this.setDisplaySets({
       displaySetId: registration.id,
-      options: { orientation: this.resolveRequestedOrientation() },
+      options: { orientation: this.orientations.resolveRequested() },
     }).catch((error) => {
       registration.release();
       if (this.temporaryImage === registration) this.temporaryImage = undefined;
@@ -1899,7 +1909,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (Object.prototype.hasOwnProperty.call(viewStatePatch, 'orientation')) {
-      next.orientation = this.resolveNextOrientation(
+      next.orientation = this.orientations.resolveNext(
         viewStatePatch.orientation
       );
     }
@@ -1918,7 +1928,10 @@ class PlanarViewport extends BaseViewport<
       planeChanged &&
       !Object.prototype.hasOwnProperty.call(viewStatePatch, 'slice')
     ) {
-      normalized.slice = this.getSliceOfTurnedView(normalized);
+      normalized.slice = getPlanarSliceOfTurnedView(
+        normalized,
+        this.mountedData.getImageVolume()
+      );
     }
 
     // A restore may reapply identical coordinates. Still update the bindings
@@ -1946,40 +1959,6 @@ class PlanarViewport extends BaseViewport<
     }
 
     announceDimensionGroup();
-  }
-
-  /**
-   * The slice of a view state whose orientation changed: its point, moved
-   * onto a slice of the new plane (`getPointOfTurnedView`), as the 5.x volume
-   * viewport placed the view after a turn. A source drawn from its images is
-   * placed when it moves to its volume (`getViewStateOnVolumePath`).
-   */
-  private getSliceOfTurnedView({
-    slice,
-    orientation,
-  }: PlanarViewState): PlanarViewState['slice'] {
-    const rendering = this.getCurrentPlanarRendering();
-    const imageVolume = isVolumeRenderMode(rendering?.renderMode)
-      ? (rendering as PlanarVtkGpuVolumeSliceRendering).imageVolume
-      : undefined;
-
-    // The cache deletes the image data of a volume that it removes.
-    if (
-      slice?.kind !== 'volumePoint' ||
-      !imageVolume?.imageData ||
-      imageVolume.imageData.isDeleted?.()
-    ) {
-      return slice;
-    }
-
-    return {
-      kind: 'volumePoint',
-      sliceWorldPoint: getPointOfTurnedView(
-        imageVolume,
-        orientation,
-        slice.sliceWorldPoint
-      ),
-    };
   }
 
   setDisplaySetAppearance(props: Partial<PlanarDisplaySetAppearance>): void;
@@ -2952,30 +2931,10 @@ class PlanarViewport extends BaseViewport<
     orientation: PlanarOrientation,
     displaySetId?: string
   ): boolean {
-    const targetDisplaySetId = displaySetId ?? this.getSourceDisplaySetId();
-
-    if (!targetDisplaySetId) {
-      return false;
-    }
-
-    const dataSet = this.mountRecords.getDescriptor(targetDisplaySetId);
-
-    if (!dataSet) {
-      return false;
-    }
-
-    try {
-      return this.canShowOrientation(
-        targetDisplaySetId,
-        this.resolveOrientation(
-          orientation,
-          dataSet.imageIds,
-          this.getResolvedCameraForEvent()?.viewPlaneNormal
-        )
-      );
-    } catch {
-      return false;
-    }
+    return this.orientations.canRender(
+      displaySetId ?? this.getSourceDisplaySetId(),
+      orientation
+    );
   }
 
   /**
@@ -2990,7 +2949,7 @@ class PlanarViewport extends BaseViewport<
    * A reset of the orientation goes back to the orientation of the viewport
    * options. It never moves a source that draws its images to the volume:
    * such a source goes back to the plane of its images
-   * (`getResetOrientation`).
+   * (`PlanarOrientations.getReset`).
    *
    * With `resetRotation: false` the rotation stays. A reset of the pan and the
    * zoom then shows the display area `{ imageArea: [1, 1] }` when none was
@@ -3024,7 +2983,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (resetOrientation) {
-      nextCamera.orientation = this.getResetOrientation();
+      nextCamera.orientation = this.orientations.getReset();
     }
 
     if (resetFlip) {
@@ -3046,33 +3005,6 @@ class PlanarViewport extends BaseViewport<
     this.triggerCameraResetEvent();
 
     return true;
-  }
-
-  /**
-   * The orientation that `resetViewState` goes back to: the orientation of
-   * the viewport options, by the rule of `resolveRequestedOrientation`. For a
-   * source that draws its images and whose viewport options name another
-   * plane than that of the images, it is ACQUISITION: a reset shows the
-   * images as their mount showed them and asks for no volume.
-   */
-  private getResetOrientation(): PlanarViewState['orientation'] {
-    const orientation = this.resolveRequestedOrientation(
-      undefined,
-      this.getImageIds()
-    );
-    const sourceDisplaySetId = this.getSourceDisplaySetId();
-    const mounted = sourceDisplaySetId
-      ? this.mountRecords.get(sourceDisplaySetId)
-      : undefined;
-
-    return mounted &&
-      !mounted.onVolumePath &&
-      !defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
-        mounted.descriptor,
-        orientation
-      )
-      ? OrientationAxis.ACQUISITION
-      : orientation;
   }
 
   /**
@@ -3964,225 +3896,6 @@ class PlanarViewport extends BaseViewport<
         this.removeDisplaySetBinding(displaySetId);
       }
     }
-  }
-
-  private applyLoadedPlanarViewState(
-    resolvedOrientation: PlanarViewState['orientation'],
-    planarData: PlanarPayload,
-    selectedPath: SelectedPlanarRenderPath
-  ): void {
-    const isVolumePath = isVolumeRenderMode(selectedPath.renderMode);
-    // Matching the acquisition affects the opening slice, but must never
-    // erase the requested patient axis in a saved or reused view state.
-    const openingOrientation = normalizePlanarOrientation(
-      resolvedOrientation,
-      selectedPath.acquisitionOrientation,
-      isVolumePath ? planarData.imageVolume : undefined
-    );
-    const slice = isVolumePath
-      ? this.createInitialVolumeSliceState(
-          planarData,
-          selectedPath.renderMode,
-          openingOrientation
-        )
-      : {
-          kind: 'stackIndex' as const,
-          // A stack opens at slice 0 when no initial index was requested.
-          imageIdIndex: planarData.initialImageIdIndex ?? 0,
-        };
-
-    this.viewResolver.clear();
-    this.viewState = this.normalizeViewState({
-      ...this.viewState,
-      slice,
-      orientation: resolvedOrientation,
-    });
-  }
-
-  private createInitialVolumeSliceState(
-    planarData: PlanarPayload,
-    renderMode: PlanarEffectiveRenderMode,
-    orientation: PlanarViewState['orientation']
-  ): PlanarViewState['slice'] {
-    if (!planarData.imageVolume) {
-      return;
-    }
-
-    const { height, width } = this.viewResolver.getCanvasSize();
-    const createSliceBasis =
-      getRenderSurfaceForRenderMode(renderMode) === 'cpu'
-        ? createPlanarCpuVolumeSliceBasis
-        : createPlanarVolumeSliceBasis;
-    // The acquisition orientation honors an explicitly carried initial slice but
-    // otherwise opens on the legacy middle slice, like the reformatted
-    // (sagittal/coronal) orientations. "No slice requested" now propagates as
-    // undefined all the way from the data provider (it no longer defaults to 0),
-    // so we can pass the index through directly: undefined -> middle, while a
-    // real carried slice - including an explicit 0 - is honored instead of being
-    // collapsed to center.
-    const initialImageIdIndex =
-      orientation === OrientationAxis.ACQUISITION
-        ? planarData.initialImageIdIndex
-        : undefined;
-
-    // An explicit initial slice indexes payload.imageIds (= the volume's
-    // imageId list), so anchor it at that slice's exact IJK center. Feeding the
-    // index into the slice basis instead would count it in camera order — the
-    // acquisition normal is the negated scan axis — and open on the mirrored
-    // slice.
-    if (typeof initialImageIdIndex === 'number') {
-      const sliceWorldPoint = getVolumeImageIdIndexWorldPoint(
-        planarData.imageVolume,
-        initialImageIdIndex
-      );
-
-      if (sliceWorldPoint) {
-        return {
-          kind: 'volumePoint',
-          sliceWorldPoint,
-        };
-      }
-    }
-
-    const { sliceBasis } = createSliceBasis({
-      canvasHeight: height,
-      canvasWidth: width,
-      imageIdIndex: initialImageIdIndex,
-      imageVolume: planarData.imageVolume,
-      orientation,
-    });
-
-    return {
-      kind: 'volumePoint',
-      sliceWorldPoint: [...sliceBasis.sliceCenterWorld] as Point3,
-    };
-  }
-
-  /**
-   * The orientation that the data set options or the viewport options ask
-   * for, or the acquisition plane, by the one rule of `resolveOrientation`.
-   * With the images of the data, a reformat name becomes their view vectors.
-   */
-  private resolveRequestedOrientation(
-    orientation?: PlanarMountOptions['orientation'],
-    imageIds?: string[]
-  ): PlanarViewState['orientation'] {
-    return this.resolveOrientation(
-      (orientation ?? (this.defaultOptions.orientation as PlanarOrientation)) ||
-        OrientationAxis.ACQUISITION,
-      imageIds
-    );
-  }
-
-  /**
-   * The orientation that the view state keeps for an orientation that a
-   * caller asks for. It is the one rule for the orientation option of a
-   * display set and of the viewport, for `setOrientation` and for
-   * `setViewState({ orientation })`.
-   *
-   * ACQUISITION, AXIAL, CORONAL, SAGITTAL and view vectors stay as given. A
-   * reformat name becomes the view vectors of the images: their axes matched
-   * to the patient axis of the name. REFORMAT takes the patient axis closest
-   * to `viewPlaneNormal`, the view on display, and without one the axis
-   * closest to the acquisition. For images without an image orientation a
-   * name becomes its patient axis, and REFORMAT the acquisition plane.
-   */
-  private resolveOrientation(
-    orientation: PlanarOrientation | undefined,
-    imageIds?: string[],
-    viewPlaneNormal?: Point3
-  ): PlanarViewState['orientation'] {
-    if (
-      typeof orientation !== 'string' ||
-      !isReformatOrientation(orientation)
-    ) {
-      return clonePlanarOrientation(orientation) || OrientationAxis.ACQUISITION;
-    }
-
-    return (
-      getReformatVectorsOfImages(orientation, imageIds, viewPlaneNormal) ??
-      getBaseReformatOrientation(orientation) ??
-      OrientationAxis.ACQUISITION
-    );
-  }
-
-  /**
-   * The orientation of the view state after `setViewState` or
-   * `setOrientation` gave one: the orientation by the rule of
-   * `resolveOrientation`, with the view on display for REFORMAT. For a source
-   * that is drawn from its images, an orientation that is not the plane of
-   * those images (`showsPlaneOfImages`) asks for the move of the source to
-   * the volume (`PlanarVolumeMoves.request`), which the caller starts; when the
-   * images cannot move, the state keeps the orientation that it has.
-   */
-  private resolveNextOrientation(
-    orientation: PlanarOrientation | undefined
-  ): PlanarViewState['orientation'] {
-    const sourceDisplaySetId = this.getSourceDisplaySetId();
-    const resolved = this.resolveOrientation(
-      orientation,
-      this.getImageIds(),
-      this.getResolvedCameraForEvent()?.viewPlaneNormal
-    );
-    const mounted = sourceDisplaySetId
-      ? this.mountRecords.get(sourceDisplaySetId)
-      : undefined;
-
-    if (
-      !mounted ||
-      mounted.onVolumePath ||
-      !this.bindings.has(sourceDisplaySetId) ||
-      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
-        mounted.descriptor,
-        resolved
-      )
-    ) {
-      return resolved;
-    }
-
-    return this.volumeMoves.request(sourceDisplaySetId, {
-      orientationBefore: this.viewState.orientation,
-    })
-      ? resolved
-      : this.viewState.orientation;
-  }
-
-  /**
-   * Whether a display set can show an orientation. A display set on the
-   * volume path shows every orientation that its data can render. A display
-   * set that is drawn from its images shows the plane of its images, and any
-   * other orientation when its images can move to the volume
-   * (`canMoveToVolumePath`). A display set that is not mounted answers for a
-   * mount with that orientation.
-   */
-  private canShowOrientation(
-    displaySetId: string,
-    orientation: PlanarViewState['orientation']
-  ): boolean {
-    const dataSet = this.mountRecords.getDescriptor(displaySetId);
-    const mounted = this.mountRecords.get(displaySetId);
-
-    if (!dataSet) {
-      return false;
-    }
-
-    if (!mounted || !this.getBinding(displaySetId) || mounted.onVolumePath) {
-      return defaultPlanarRenderPathDecisionService.canRender(dataSet, {
-        orientation,
-        volumeId: mounted?.options.volumeId,
-        preferVolumePath: mounted?.onVolumePath,
-      });
-    }
-
-    return (
-      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
-        dataSet,
-        orientation
-      ) ||
-      defaultPlanarRenderPathDecisionService.canMoveToVolumePath(dataSet, {
-        volumeId: mounted.requestedVolumeId,
-      })
-    );
   }
 
   protected findBindingDisplaySetIdByActorEntryUID(
