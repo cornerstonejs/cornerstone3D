@@ -25,6 +25,7 @@ import {
 import { Events } from '../../enums';
 import type { EventTypes } from '../../types';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { finalRetrieveOptions } from '@cornerstonejs/core/loaders/retrieveQuality';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'utilities.stackPrefetch.stackContextPrefetch'
@@ -254,7 +255,8 @@ function prefetch(element, priority = 0) {
       ) || {};
     options.retrieveOptions = {
       ...options.retrieveOptions,
-      ...(retrieveOptions.default || Object.values(retrieveOptions)?.[0] || {}),
+      // No later stage follows a prefetch, so it asks for the whole image.
+      ...finalRetrieveOptions(retrieveOptions),
     };
     return imageLoader
       .loadAndCacheImage(imageId, options)

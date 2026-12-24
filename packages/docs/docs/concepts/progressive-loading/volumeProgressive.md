@@ -204,9 +204,9 @@ not tell that a load has ended, because it is also true before the first load.
 
 ### Loads without stages
 
-The images of a 4D volume, and the requests that you take with
-`getImageLoadRequests()`, are retrieved once and not in stages. They use the
-`default` entry of `retrieveOptions`. Without one they use the first entry that
+The images of a 4D volume, the images of a stack prefetch, and the requests that
+you take with `getImageLoadRequests()`, are retrieved once and not in stages.
+They use the `default` entry of `retrieveOptions`. Without one they use the first entry that
 gives the full image, and never a lossy one.
 
 ### A loader of your own
