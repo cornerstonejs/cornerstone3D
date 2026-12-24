@@ -54,7 +54,7 @@ import {
   mergeIntervals,
   subtractIntervals,
   type FanPair,
-  type FanPairs,
+  type Interval,
 } from '../../../utilities/math/fan/fanUtils';
 import { calculateFanGeometry } from './utils/fanExtraction';
 import type { FanGeometry } from './utils/types';
@@ -1052,9 +1052,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       return;
     }
     const { element } = viewport;
-    const fanCenter = viewport.worldToCanvas(
-      imageData.indexToWorld(this.configuration.center)
-    );
+    const { center } = this.configuration;
 
     const currentImageId = viewport.getCurrentImageId();
 
@@ -1069,13 +1067,9 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
             UltrasoundPleuraBLineTool.USPleuraBLineAnnotationType.PLEURA &&
           annotation.metadata.referencedImageId === currentImageId
       )
-      .map((annotation) => {
-        const canvasCoordinates = annotation.data.handles.points.map((p) =>
-          viewport.worldToCanvas(p)
-        );
-
-        return canvasCoordinates;
-      });
+      .map((annotation) =>
+        getImagePoints(imageData, annotation.data.handles.points)
+      );
 
     // Filter and map bLine annotations
     const bLineIntervals = annotations
@@ -1085,17 +1079,13 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
             UltrasoundPleuraBLineTool.USPleuraBLineAnnotationType.BLINE &&
           annotation.metadata.referencedImageId === currentImageId
       )
-      .map((annotation) => {
-        const canvasCoordinates = annotation.data.handles.points.map((p) =>
-          viewport.worldToCanvas(p)
-        );
-
-        return canvasCoordinates;
-      });
+      .map((annotation) =>
+        getImagePoints(imageData, annotation.data.handles.points)
+      );
     return calculateInnerFanPercentage(
-      fanCenter,
-      pleuraIntervals as FanPairs,
-      bLineIntervals as FanPairs
+      [center[0], center[1]],
+      pleuraIntervals,
+      bLineIntervals
     );
   }
   /**
@@ -1265,9 +1255,38 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       viewportId: enabledElement.viewport.id,
     };
 
+    const { center, outerRadius: indexRadius } = this.configuration;
     const fanCenter = viewport.worldToCanvas(
-      transformIndexToWorld(imageData, this.configuration.center)
+      transformIndexToWorld(imageData, center)
     );
+    // The angles that a line covers in the image. On the canvas they change
+    // with rotation, flips and pixels that are not square.
+    const getInterval = (points: Types.Point3[]) =>
+      intervalFromPoints(
+        [center[0], center[1]],
+        getImagePoints(imageData, points)
+      );
+    const getCanvasAngle = (angle: number) => {
+      const radians = (angle * Math.PI) / 180;
+      const point = transformIndexToWorld(imageData, [
+        center[0] + indexRadius * Math.cos(radians),
+        center[1] + indexRadius * Math.sin(radians),
+        center[2],
+      ]);
+      return angleFromCenter(fanCenter, viewport.worldToCanvas(point));
+    };
+    // The start and end on the canvas of a sector of the image. The end is
+    // past 360 degrees when the sector crosses them, and a flip swaps the two.
+    const getCanvasInterval = ([start, end]: Interval): Interval => {
+      const canvasStart = getCanvasAngle(start);
+      const turnTo = (angle: number) =>
+        (getCanvasAngle(angle) - canvasStart + 360) % 360;
+      const span = turnTo(end);
+
+      return turnTo((start + end) / 2) <= span
+        ? [canvasStart, canvasStart + span]
+        : [canvasStart + span, canvasStart + 360];
+    };
 
     const indexToCanvasRatio = this.getIndexToCanvasRatio(viewport);
     const innerRadius = this.configuration.innerRadius * indexToCanvasRatio;
@@ -1282,17 +1301,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
             UltrasoundPleuraBLineTool.USPleuraBLineAnnotationType.PLEURA &&
           annotation.metadata.referencedImageId === currentImageId
       )
-      .map((annotation) => {
-        const canvasCoordinates = annotation.data.handles.points.map((p) =>
-          viewport.worldToCanvas(p)
-        );
-
-        const interval = intervalFromPoints(
-          fanCenter,
-          canvasCoordinates as FanPair
-        );
-        return interval;
-      });
+      .map((annotation) => getInterval(annotation.data.handles.points));
     const mergedPleuraIntervals = mergeIntervals(unMergedPleuraIntervals);
 
     const pleuraIntervalsDisplayed = [];
@@ -1364,10 +1373,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
       if (this.configuration.showFanAnnotations) {
         // drawFan
-        const lineInterval = intervalFromPoints(
-          fanCenter,
-          canvasCoordinates as FanPair
-        );
+        const lineInterval = getInterval(points);
 
         let fanNumber = 0;
         if (
@@ -1395,8 +1401,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
                 fanCenter,
                 innerRadius,
                 outerRadius,
-                clippedInterval[0],
-                clippedInterval[1],
+                ...getCanvasInterval(clippedInterval),
                 {
                   color: 'transparent',
                   fill: this.getColorForLineType(annotation),
@@ -1431,8 +1436,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
               fanCenter,
               innerRadius,
               outerRadius,
-              interval[0],
-              interval[1],
+              ...getCanvasInterval(interval),
               {
                 color: 'transparent',
                 fill: this.getColorForLineType(annotation),
@@ -1504,6 +1508,13 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       utilities.indexWithinDimensions(index2, dimensions)
     );
   }
+}
+
+/** The two ends of a line as column and row of the image. */
+function getImagePoints(imageData, points: Types.Point3[]): FanPair {
+  return points.map((point) =>
+    imageData.worldToIndex(point).slice(0, 2)
+  ) as FanPair;
 }
 
 function defaultGetTextLines(data, targetId): string[] {
