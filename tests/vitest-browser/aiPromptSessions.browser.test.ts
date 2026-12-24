@@ -38,6 +38,7 @@ import {
   mouseMove,
 } from './harness/tools';
 import { SquareModel } from './harness/squareModel';
+import { wait } from './harness/wait';
 
 type Point = [number, number];
 const { MouseBindings, SegmentationRepresentations } = ToolEnums;
@@ -81,8 +82,6 @@ afterEach(() => {
   elements = [];
   destroy();
 });
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function open(
   displaySetId: string,
@@ -168,6 +167,8 @@ async function open(
     const count = ai.requests.length + 1;
     mouseMove(element, point);
     mouseClick(element, point);
+    // It counts once it can no longer become a double click.
+    await wait(450);
     await expect.poll(() => ai.requests.length).toBe(count);
     await wait(50);
   }
