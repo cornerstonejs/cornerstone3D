@@ -141,15 +141,11 @@ const doubleClickState: IDoubleClickState = {
  * @private
  */
 function mouseDownListener(evt: MouseEvent) {
-  if (
-    doubleClickState.mouseUpEvent &&
-    (evt.detail === 1 || evt.currentTarget !== state.element)
-  ) {
-    flushMouseClick();
-  }
+  const separate = _finishSeparatePress(evt);
   if (doubleClickState.doubleClickTimeout) {
     // A second identical click will be a double click event, so ignore it
     if (evt.buttons === doubleClickState.mouseDownEvent.buttons) {
+      doubleClickState.ignoreDoubleClick = false;
       return;
     }
 
@@ -177,8 +173,10 @@ function mouseDownListener(evt: MouseEvent) {
   // a timeout to determine a double click.
   doubleClickState.mouseDownEvent = evt;
   // A wheel turn or shortcut may already have delivered the first click.
-  // Keep that decision through the second press and its native dblclick.
-  if (evt.detail !== 2) doubleClickState.ignoreDoubleClick = false;
+  // Keep that decision through the second press and its native dblclick. A press
+  // without a click count can be the second one for the browser too.
+  if (evt.detail !== 2 && !(separate && !evt.detail))
+    doubleClickState.ignoreDoubleClick = false;
 
   state.element = <HTMLDivElement>evt.currentTarget;
 
@@ -219,6 +217,53 @@ function mouseDownListener(evt: MouseEvent) {
   document.addEventListener('mouseup', _onMouseUp);
   document.addEventListener('mousemove', _onMouseDrag);
   setPointerHeld('mouse', true);
+}
+
+/** Tells whether a press can be the second one of a double click. The browser
+ * counts the clicks. The events of scripts and of some pen and remote desktop
+ * drivers have no count, so those have to go down at the same place. */
+function _isSecondPress(evt: MouseEvent): boolean {
+  const first = doubleClickState.mouseDownEvent;
+  if (!first || evt.currentTarget !== state.element) return false;
+  if (evt.detail) return evt.detail !== 1;
+  return (
+    evt.buttons === first.buttons &&
+    !_isDragPastDoubleClickTolerance([
+      evt.clientX - first.clientX,
+      evt.clientY - first.clientY,
+    ])
+  );
+}
+
+/** Finishes the press before this one, unless the two belong together.
+ * @returns true if there was such a press. */
+function _finishSeparatePress(evt: MouseEvent): boolean {
+  if (!state.element || _isSecondPress(evt)) return false;
+  if (doubleClickState.mouseUpEvent) {
+    flushMouseClick();
+    return true;
+  }
+  // Another button joins the one that is down.
+  if (evt.buttons !== state.mouseButton) return false;
+
+  // A button that is down cannot go down again, so its mouseup never came.
+  const first = doubleClickState.mouseDownEvent;
+  if (first) {
+    const { clientX, clientY, shiftKey, ctrlKey, altKey, metaKey } = first;
+    doubleClickState.mouseUpEvent = new MouseEvent('mouseup', {
+      clientX,
+      clientY,
+      shiftKey,
+      ctrlKey,
+      altKey,
+      metaKey,
+    });
+    doubleClickState.mouseUpPoints = _copyPoints(state.startPoints);
+    flushMouseClick();
+  } else {
+    finishMouseInput();
+  }
+  return true;
 }
 
 /**
