@@ -44,6 +44,8 @@ Values of a report that you load stay as they were written.
 - Code that hides the brush for overlapping segments, stops at 255 segments, or
   adds a labelmap layer for the next one. The library handles all three.
 - Code that converts a labelmap when a viewport changes its plane.
+- Code that reverses `labelmaps2D` from `generateLabelMaps2DFrom3D` before a SEG
+  export. Entry `i` is now slice `i`, as `generateSegmentation` reads it.
 
 ## Code to add
 
