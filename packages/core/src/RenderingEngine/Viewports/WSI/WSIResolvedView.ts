@@ -1,4 +1,5 @@
 import type { ICamera, Point2, Point3 } from '../../../types';
+import { clamp } from '../../../utilities/clamp';
 import ResolvedViewportView from '../ResolvedViewportView';
 import type {
   WSIImageDataMetadata,
@@ -126,10 +127,11 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
           this.state.canvasHeight / 2 + pan[1],
         ],
         indexPoint: centre,
-        resolution:
+        resolution: this.limitResolution(
           typeof zoom === 'number'
             ? this.getResolutionForZoom(zoom)
-            : (resolution ?? this.getResolution()),
+            : (resolution ?? this.getResolution())
+        ),
       }),
     });
   }
@@ -181,7 +183,7 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
     const nextZoom = Math.max(zoom, 0.001);
 
     return this.withMapResolution(
-      this.getResolutionForZoom(nextZoom),
+      this.limitResolution(this.getResolutionForZoom(nextZoom)),
       nextZoom,
       canvasPoint
     );
@@ -191,10 +193,11 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
    * The view at a resolution of the map, about a canvas point when one is
    * given: the slide point under it stays there. The view state has the
    * resolution and no zoom level, so the map takes the resolution as it is.
+   * It stays between the finest and the coarsest resolution of the map.
    */
   withResolution(resolution: number, canvasPoint?: Point2): WSIResolvedView {
     return this.withMapResolution(
-      Math.max(resolution, 0.000001),
+      this.limitResolution(Math.max(resolution, 0.000001)),
       undefined,
       canvasPoint
     );
@@ -307,6 +310,24 @@ class WSIResolvedView extends ResolvedViewportView<WSIResolvedViewState> {
     return (
       this.state.view.getResolutionForZoom?.(zoom) ??
       this.getResolution() / Math.pow(2, zoom - viewZoom)
+    );
+  }
+
+  /**
+   * A resolution kept between the finest and the coarsest one of the map view.
+   * The map stops there but does not correct the centre, so a centre for the
+   * resolution asked for would move the slide. Where the extent of the slide
+   * stops the map sooner, the map centres the slide itself.
+   * `getConstrainedResolution` would stop at the extent for the rotation that
+   * the map has now, not for the one that is being set.
+   */
+  private limitResolution(resolution: number): number {
+    const { view } = this.state;
+
+    return clamp(
+      resolution,
+      view.getMinResolution?.() ?? 0,
+      view.getMaxResolution?.() ?? Infinity
     );
   }
 
