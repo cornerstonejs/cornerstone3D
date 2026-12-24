@@ -27,7 +27,6 @@ const fanGeometry = {
 };
 
 const toRadians = (degrees) => (degrees * Math.PI) / 180;
-const normalize = (degrees) => ((degrees % 360) + 360) % 360;
 
 function indexPointAt(angle, radius) {
   return [
@@ -96,6 +95,47 @@ function makeTool() {
   return tool;
 }
 
+/** Places along the arcs of a sector, from its start to its end. */
+const STEPS = [0, 0.25, 0.5, 0.75, 1];
+
+/** Points of the two arcs, on the canvas, for the arguments of `drawFan`. */
+function outlineOf([
+  ,
+  ,
+  ,
+  center,
+  innerRadius,
+  outerRadius,
+  from,
+  to,
+  options,
+]) {
+  const matrix = /^matrix\((.*)\)$/.exec(options.transform ?? '');
+  const [a, b, c, d, e, f] = matrix
+    ? matrix[1].split(' ').map(Number)
+    : [1, 0, 0, 1, 0, 0];
+
+  return [innerRadius, outerRadius].flatMap((radius) =>
+    STEPS.map((step) => {
+      const angle = toRadians(from + step * (to - from));
+      const x = center[0] + radius * Math.cos(angle);
+      const y = center[1] + radius * Math.sin(angle);
+      return [a * x + c * y + e, b * x + d * y + f];
+    })
+  );
+}
+
+/** The same points, to a tenth of a pixel. A flip can turn their order. */
+function expectSamePoints(points, expected) {
+  const key = ([x, y]) => Math.round(x) * 1e4 + Math.round(y);
+  const sorted = (list) => [...list].sort((p, q) => key(p) - key(q));
+  sorted(points).forEach(([x, y], i) => {
+    const [expectedX, expectedY] = sorted(expected)[i];
+    expect(Math.abs(x - expectedX)).toBeLessThan(0.1);
+    expect(Math.abs(y - expectedY)).toBeLessThan(0.1);
+  });
+}
+
 const views = [0, 90, 180, 270].flatMap((rotation) =>
   [false, true].flatMap((flip) =>
     [
@@ -143,34 +183,42 @@ describe('UltrasoundPleuraBLineTool on a turned or flipped viewport', () => {
 
       const toCanvas = (index) =>
         viewport.worldToCanvas(imageData.indexToWorld(index));
-      const apex = toCanvas(fanGeometry.center);
 
       [
         [60, 120],
         [80, 100],
       ].forEach(([start, end], call) => {
-        const [, , , center, , , canvasStart, canvasEnd] =
-          drawFan.mock.calls[call];
-        expect(center[0]).toBeCloseTo(apex[0]);
-        expect(center[1]).toBeCloseTo(apex[1]);
-
-        // Every direction from the apex is shaded exactly when its angle in
-        // the image is between the two ends of the line.
-        const shaded = [];
-        const expected = [];
-        for (let angle = 1; angle < 360; angle += 2) {
-          const [x, y] = toCanvas(indexPointAt(angle, 200));
-          const canvasAngle =
-            (Math.atan2(y - apex[1], x - apex[0]) * 180) / Math.PI;
-          if (normalize(canvasAngle - canvasStart) <= canvasEnd - canvasStart) {
-            shaded.push(angle);
-          }
-          if (angle > start && angle < end) {
-            expected.push(angle);
-          }
-        }
-        expect(shaded).toEqual(expected);
+        const drawn = outlineOf(drawFan.mock.calls[call]);
+        const expected = [
+          fanGeometry.innerRadius,
+          fanGeometry.outerRadius,
+        ].flatMap((radius) =>
+          STEPS.map((step) =>
+            toCanvas(indexPointAt(start + step * (end - start), radius))
+          )
+        );
+        expectSamePoints(drawn, expected);
       });
     });
   });
+});
+
+it('drawFan draws in the space of its transform', () => {
+  const nodes = [];
+  const helper = {
+    getSvgNode: () => undefined,
+    appendNode: (node) => nodes.push(node),
+  };
+  const draw = (options) =>
+    jest
+      .requireActual('../src/drawingSvg')
+      .drawFan(helper, 'uid', 'fan', [0, 0], 1, 2, 0, 90, options);
+
+  draw({ transform: 'matrix(1 0 0 2 5 6)' });
+  draw({});
+
+  expect(nodes.map((node) => node.getAttribute('transform'))).toEqual([
+    'matrix(1 0 0 2 5 6)',
+    null,
+  ]);
 });

@@ -54,7 +54,6 @@ import {
   mergeIntervals,
   subtractIntervals,
   type FanPair,
-  type Interval,
 } from '../../../utilities/math/fan/fanUtils';
 import { calculateFanGeometry } from './utils/fanExtraction';
 import type { FanGeometry } from './utils/types';
@@ -1255,10 +1254,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       viewportId: enabledElement.viewport.id,
     };
 
-    const { center, outerRadius: indexRadius } = this.configuration;
-    const fanCenter = viewport.worldToCanvas(
-      transformIndexToWorld(imageData, center)
-    );
+    const { center, innerRadius, outerRadius } = this.configuration;
     // The angles that a line covers in the image. On the canvas they change
     // with rotation, flips and pixels that are not square.
     const getInterval = (points: Types.Point3[]) =>
@@ -1266,31 +1262,27 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
         [center[0], center[1]],
         getImagePoints(imageData, points)
       );
-    const getCanvasAngle = (angle: number) => {
-      const radians = (angle * Math.PI) / 180;
-      const point = transformIndexToWorld(imageData, [
-        center[0] + indexRadius * Math.cos(radians),
-        center[1] + indexRadius * Math.sin(radians),
-        center[2],
-      ]);
-      return angleFromCenter(fanCenter, viewport.worldToCanvas(point));
-    };
-    // The start and end on the canvas of a sector of the image. The end is
-    // past 360 degrees when the sector crosses them, and a flip swaps the two.
-    const getCanvasInterval = ([start, end]: Interval): Interval => {
-      const canvasStart = getCanvasAngle(start);
-      const turnTo = (angle: number) =>
-        (getCanvasAngle(angle) - canvasStart + 360) % 360;
-      const span = turnTo(end);
+    // The fan is round in the pixels of the image. Its sectors are drawn there,
+    // around its center, and this places them on the canvas, where pixels that
+    // are not square make them oval and a flip turns them around.
+    const toCanvas = (x: number, y: number) =>
+      viewport.worldToCanvas(
+        transformIndexToWorld(imageData, [
+          center[0] + x,
+          center[1] + y,
+          center[2],
+        ])
+      );
+    const fanCenter = toCanvas(0, 0);
+    const fanAxes = [
+      toCanvas(outerRadius, 0),
+      toCanvas(0, outerRadius),
+    ].flatMap(([x, y]) => [
+      (x - fanCenter[0]) / outerRadius,
+      (y - fanCenter[1]) / outerRadius,
+    ]);
+    const fanTransform = `matrix(${[...fanAxes, ...fanCenter].join(' ')})`;
 
-      return turnTo((start + end) / 2) <= span
-        ? [canvasStart, canvasStart + span]
-        : [canvasStart + span, canvasStart + 360];
-    };
-
-    const indexToCanvasRatio = this.getIndexToCanvasRatio(viewport);
-    const innerRadius = this.configuration.innerRadius * indexToCanvasRatio;
-    const outerRadius = this.configuration.outerRadius * indexToCanvasRatio;
     const currentImageId = viewport.getCurrentImageId();
 
     // Get all pleura intervals from current imageId and merge them
@@ -1398,10 +1390,10 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
                 svgDrawingHelper,
                 annotationUID,
                 fanUID,
-                fanCenter,
+                [0, 0],
                 innerRadius,
                 outerRadius,
-                ...getCanvasInterval(clippedInterval),
+                ...clippedInterval,
                 {
                   color: 'transparent',
                   fill: this.getColorForLineType(annotation),
@@ -1409,6 +1401,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
                   width: lineWidth,
                   lineDash,
                   shadow,
+                  transform: fanTransform,
                 },
                 fanDataId,
                 10 // Higher z-index for bline annotations to appear on top
@@ -1433,10 +1426,10 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
               svgDrawingHelper,
               annotationUID,
               fanUID,
-              fanCenter,
+              [0, 0],
               innerRadius,
               outerRadius,
-              ...getCanvasInterval(interval),
+              ...interval,
               {
                 color: 'transparent',
                 fill: this.getColorForLineType(annotation),
@@ -1444,6 +1437,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
                 width: lineWidth,
                 lineDash,
                 shadow,
+                transform: fanTransform,
               },
               fanDataId,
               5 // Lower z-index for pleura annotations to appear below bline annotations

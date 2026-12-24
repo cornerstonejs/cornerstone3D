@@ -17,7 +17,9 @@ import setNewAttributesIfValid from './setNewAttributesIfValid';
  * @param outerRadius - The outer radius of the fan
  * @param startAngle - The start angle of the fan in degrees
  * @param endAngle - The end angle of the fan in degrees
- * @param options - Drawing options (color, fill, etc.)
+ * @param options - Drawing options (color, fill, etc.). With `transform`, an SVG
+ * transform to the canvas, the fan is given in another space, such as the pixels
+ * of the image.
  * @param dataId - Optional data ID attribute
  * @param zIndex - Optional z-index for controlling the stacking order
  */
@@ -42,6 +44,7 @@ function drawFan(
     lineDash,
     fillOpacity,
     strokeOpacity,
+    transform,
   } = Object.assign(
     {
       color: 'rgb(0, 255, 0)',
@@ -51,6 +54,7 @@ function drawFan(
       lineWidth: undefined,
       strokeOpacity: 1,
       fillOpacity: 1,
+      transform: undefined,
     },
     options
   );
@@ -95,6 +99,7 @@ function drawFan(
 
   const attributes = {
     d: pathData,
+    transform,
     stroke: color,
     fill,
     'stroke-width': strokeWidth,
