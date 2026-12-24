@@ -358,6 +358,12 @@ class HeightTool extends AnnotationTool {
     triggerAnnotationRender(viewportsToRender);
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
+    } else if (movingTextBox && hasMoved) {
+      triggerAnnotationModified(
+        annotation,
+        element,
+        ChangeTypes.HandlesUpdated
+      );
     }
 
     this.editData = null;

@@ -511,6 +511,12 @@ class EllipticalROITool extends AnnotationTool {
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
+    } else if (movingTextBox && hasMoved) {
+      triggerAnnotationModified(
+        annotation,
+        element,
+        ChangeTypes.HandlesUpdated
+      );
     }
     this.doneEditMemo();
   };
@@ -584,6 +590,7 @@ class EllipticalROITool extends AnnotationTool {
       worldPosition[2] += worldPosDelta[2];
 
       textBox.hasMoved = true;
+      this.editData.hasMoved = true;
     } else if (handleIndex === undefined) {
       // Moving tool
       const { deltaPoints } = eventDetail;

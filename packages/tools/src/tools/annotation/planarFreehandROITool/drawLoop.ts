@@ -155,6 +155,7 @@ function mouseDragDrawCallback(evt: EventTypes.InteractionEventType): void {
     worldPosition[2] += worldPosDelta[2];
 
     textBox.hasMoved = true;
+    this.commonData.textBoxMoved = true;
   } else {
     const crossingIndex = this.findCrossingIndexDuringCreate(evt);
 
@@ -200,6 +201,11 @@ function mouseDragDrawCallback(evt: EventTypes.InteractionEventType): void {
  * closed contour.
  */
 function mouseUpDrawCallback(evt: EventTypes.InteractionEventType): void {
+  if (this.commonData.movingTextBox) {
+    completeTextBoxMove.call(this, evt.detail.element);
+    return;
+  }
+
   const { allowOpenContours } = this.configuration;
   const { canvasPoints, contourHoleProcessingEnabled } = this.drawData;
   const firstPoint = canvasPoints[0];
@@ -219,6 +225,25 @@ function mouseUpDrawCallback(evt: EventTypes.InteractionEventType): void {
   } else {
     this.completeDrawClosedContour(element, { contourHoleProcessingEnabled });
   }
+}
+
+/** Ends a drag of the text box, which leaves the contour as it is. */
+function completeTextBoxMove(element: HTMLDivElement): void {
+  const { annotation, viewportsToRender, textBoxMoved } = this.commonData;
+
+  endDrawing(annotation);
+  if (textBoxMoved) {
+    triggerAnnotationModified(annotation, element, ChangeTypes.HandlesUpdated);
+  }
+
+  this.doneEditMemo();
+  this.isDrawing = false;
+  this.drawData = undefined;
+  this.commonData = undefined;
+
+  triggerAnnotationRender(viewportsToRender);
+
+  this.deactivateDraw(element);
 }
 
 /**

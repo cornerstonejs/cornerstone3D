@@ -317,7 +317,8 @@ class ArrowAnnotateTool extends AnnotationTool {
       this.isDrawing = false;
       promptForLabel(this, evt, annotation);
       return;
-    } else if (!movingTextBox) {
+    } else if (!movingTextBox || (hasMoved && !annotation.invalidated)) {
+      // An invalidated arrow has sent an event for each step of the drag
       triggerAnnotationModified(
         annotation,
         element,

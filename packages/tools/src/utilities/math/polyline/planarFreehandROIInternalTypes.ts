@@ -30,6 +30,8 @@ type PlanarFreehandROICommonData = {
   xDir: Types.Point3;
   yDir: Types.Point3;
   movingTextBox?: boolean;
+  /** The text box went to another place during this drag. */
+  textBoxMoved?: boolean;
 };
 
 export type {
