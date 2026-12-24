@@ -1,6 +1,10 @@
 import type { ByteArray } from 'dicom-parser';
 import getMinMax from '../shared/getMinMax';
-import type { DICOMLoaderImageOptions, DICOMLoaderIImage } from '../types';
+import type {
+  DICOMLoaderImageOptions,
+  DICOMLoaderIImage,
+  LoaderDecodeOptions,
+} from '../types';
 import type { Types } from '@cornerstonejs/core';
 import {
   canRenderFloatTextures,
@@ -28,7 +32,72 @@ import { fetchPaletteData } from './colorSpaceConverters/fetchPaletteData';
 
 const log = logging.loaderLog.getLogger('createImage');
 
-let lastImageIdDrawn = '';
+/**
+ * The canvas that `getCanvas` of an image drew last. The CPU path asks for it
+ * twice for each draw. Only one is kept, so that the cached images hold no
+ * canvases, and `owner` stands for the image without keeping its pixels.
+ */
+let lastDrawn: { owner: symbol; canvas: HTMLCanvasElement };
+
+/** Draws the colors of an image, RGB or RGBA, on a canvas of its size. */
+function drawColorImage(image: DICOMLoaderIImage): HTMLCanvasElement {
+  const { columns: width, rows: height } = image;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+
+  const context = canvas.getContext('2d');
+  const imageData = context.createImageData(width, height);
+  const { data } = imageData;
+  const pixels = image.getPixelData();
+
+  if (pixels.length === data.length) {
+    data.set(pixels);
+  } else if (pixels.length === width * height * 3) {
+    for (let source = 0, target = 0; source < pixels.length; target += 4) {
+      data[target] = pixels[source++];
+      data[target + 1] = pixels[source++];
+      data[target + 2] = pixels[source++];
+      data[target + 3] = 255;
+    }
+  }
+
+  context.putImageData(imageData, 0, 0);
+
+  return canvas;
+}
+
+/**
+ * Decodes a frame. The browser decodes a color JPEG on a canvas and gives RGBA
+ * pixels: the canvas and its copy of the pixels are freed here, because the
+ * image lives as long as it is cached.
+ */
+async function decodeFrame(
+  imageFrame: Types.IImageFrame,
+  transferSyntax: string,
+  pixelData: ByteArray,
+  options: DICOMLoaderImageOptions,
+  decodeConfig: LoaderDecodeOptions
+): Promise<Types.IImageFrame> {
+  const canvas = document.createElement('canvas');
+
+  try {
+    const decoded = await decodeImageFrame(
+      imageFrame,
+      transferSyntax,
+      pixelData,
+      canvas,
+      options,
+      decodeConfig
+    );
+    delete decoded.imageData;
+
+    return decoded;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
 
 async function createImage(
   imageId: string,
@@ -48,7 +117,6 @@ async function createImage(
   }
 
   const { MetadataModules } = Enums;
-  const canvas = document.createElement('canvas');
   const imageFrame = getImageFrame(imageId);
   imageFrame.decodeLevel = imageOptions.decodeLevel;
 
@@ -123,11 +191,10 @@ async function createImage(
     }
   });
 
-  const decodePromise = decodeImageFrame(
+  const decodePromise = decodeFrame(
     imageFrame,
     transferSyntax,
     pixelData,
-    canvas,
     imageOptions,
     taskDecodeConfig
   );
@@ -240,23 +307,11 @@ async function createImage(
 
           if (isColorImage) {
             if (isColorConversionRequired(imageFrame)) {
-              canvas.height = imageFrame.rows;
-              canvas.width = imageFrame.columns;
-              const context = canvas.getContext('2d');
-              let imageData = context.createImageData(
-                imageFrame.columns,
-                imageFrame.rows
+              // Not the samples per pixel of the frame: a palette color image
+              // has one.
+              const colors = new Uint8ClampedArray(
+                (useRGBA ? 4 : 3) * imageFrame.columns * imageFrame.rows
               );
-              if (!useRGBA) {
-                // Use a hard coded 3 samples per pixel for the destination, as the
-                // original samples per pixel may not be 3 for palette color
-                imageData = {
-                  ...imageData,
-                  data: new Uint8ClampedArray(
-                    3 * imageFrame.columns * imageFrame.rows
-                  ),
-                };
-              }
               // Debug PALETTE COLOR: log descriptor, relative lengths, and first LUT entries before conversion
               if (imageFrame.photometricInterpretation === 'PALETTE COLOR') {
                 const pd = imageFrame.pixelData;
@@ -314,10 +369,9 @@ async function createImage(
                   }
                 );
               }
-              convertColorSpace(imageFrame, imageData.data, useRGBA);
-              imageFrame.imageData = imageData;
-              imageFrame.pixelData = imageData.data;
-              imageFrame.pixelDataLength = imageData.data.length;
+              convertColorSpace(imageFrame, colors, useRGBA);
+              imageFrame.pixelData = colors;
+              imageFrame.pixelDataLength = colors.length;
             } else if (
               !useRGBA &&
               imageFrame.pixelDataLength === 4 * rows * columns
@@ -433,53 +487,16 @@ async function createImage(
           };
 
           if (image.color) {
-            image.getCanvas = function () {
-              // the getCanvas function is used in the CPU rendering path
-              // and it is used to use the canvas api to draw the image
-              // instead of looping through the pixel data and drawing each pixel
-              // to use the canvas api, we need to convert the pixel data to a
-              // Uint8ClampedArray (which is what the canvas api expects)
-              // and then we can use the putImageData api to draw the image
-              // However, if the image already was loaded without the alpha channel
-              // we need to add the alpha channel back in
-              if (lastImageIdDrawn === imageId) {
-                return canvas;
+            // The CPU rendering path draws a color image without a window
+            // through the canvas API, which needs RGBA pixels on a canvas.
+            const owner = Symbol(imageId);
+
+            image.getCanvas = () => {
+              if (lastDrawn?.owner !== owner) {
+                lastDrawn = { owner, canvas: drawColorImage(image) };
               }
 
-              const width = image.columns;
-              const height = image.rows;
-
-              canvas.height = height;
-              canvas.width = width;
-              const ctx = canvas.getContext('2d');
-              const imageData = ctx.createImageData(width, height);
-
-              const arr = imageFrame.pixelData;
-
-              if (arr.length === width * height * 4) {
-                for (let i = 0; i < arr.length; i++) {
-                  imageData.data[i] = arr[i];
-                }
-              }
-              // Set pixel data for RGB array
-              else if (arr.length === width * height * 3) {
-                let j = 0;
-                for (let i = 0; i < arr.length; i += 3) {
-                  imageData.data[j++] = arr[i];
-                  imageData.data[j++] = arr[i + 1];
-                  imageData.data[j++] = arr[i + 2];
-                  imageData.data[j++] = 255;
-                }
-              }
-
-              imageFrame.pixelData = imageData.data;
-              imageFrame.pixelDataLength = imageData.data.length;
-
-              imageFrame.imageData = imageData;
-              ctx.putImageData(imageFrame.imageData, 0, 0);
-              lastImageIdDrawn = imageId;
-
-              return canvas;
+              return lastDrawn.canvas;
             };
           }
 
