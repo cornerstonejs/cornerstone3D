@@ -744,9 +744,12 @@ function keepInRange(
   lower: number,
   upper: number
 ) {
+  const { voxelManager } = ct;
+  if (!voxelManager) throw new Error('The volume has no voxels');
+
   return segmentation.modifySegment(segment, 'remove', ({ mask }) =>
     mask.map((inside, index) => {
-      const value = Number(ct.voxelManager.getAtIndex(index));
+      const value = Number(voxelManager.getAtIndex(index));
       return inside && !(value >= lower && value <= upper) ? 1 : 0;
     })
   );
