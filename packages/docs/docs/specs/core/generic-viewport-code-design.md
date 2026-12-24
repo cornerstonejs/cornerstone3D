@@ -399,7 +399,7 @@ group says which part of a viewport owns each piece of the fidelity.
 - **GENVIEW-FIDELITY-1** The render path composes the fidelity of each frame,
   because only the render path knows which texture it bound and at which
   sample distance it drew. The fidelity stays on the mounted rendering:
-  - `VtkVolumeSliceRenderPath` and `VtkVolume3DRenderPath` set `voxelQuality`
+  - `VtkGpuVolumeSliceRenderPath` and `VtkVolume3DRenderPath` set `voxelQuality`
     from the grid that they bound, on each render request. A volume data event
     only marks the record stale. The render path recomputes the record once,
     in `refreshFidelity()`, when the viewport next reads the fidelity. Thus
@@ -409,7 +409,7 @@ group says which part of a viewport owns each piece of the fidelity.
     `voxelQuality` from the full volume. Both use `qualityPending` while
     the CPU sampler refines a slab. They set `standingReduction` if the
     final projection exceeds the sampling limit.
-  - `VtkImageMapperRenderPath` and `CpuImageSliceRenderPath` set
+  - `VtkFrameRenderPath` and `CanvasFrameRenderPath` set
     `imageQualityStatus` from the image that they draw.
   - Each volume path sets `fullGrid` and `sampleDistanceLod` (1 for a slice).
 - **GENVIEW-FIDELITY-2** The binding exposes the fidelity of its rendering
