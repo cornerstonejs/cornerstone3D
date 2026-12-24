@@ -26,8 +26,9 @@ export type {
 /**
  * WSI projection adapter.
  *
- * WSI exposes slide/world coordinates and keeps zoom/rotation framing
- * round trips in the projection service rather than on the viewport instance.
+ * WSI exposes slide/world coordinates and keeps the zoom, pan and rotation
+ * framing round trips in the projection service. The pan members of the
+ * viewport go through it.
  */
 export const wsiProjectionAdapter: ViewportProjectionAdapter<
   WSIViewState,

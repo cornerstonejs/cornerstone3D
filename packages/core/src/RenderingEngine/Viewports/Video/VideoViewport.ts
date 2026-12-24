@@ -788,6 +788,14 @@ class VideoViewport extends BaseViewport<
   }
 
   /**
+   * The rotation of the picture in degrees, the `rotation` that
+   * `getViewFraming()` gives. `setViewState({ rotation })` sets it.
+   */
+  getRotation(): number {
+    return this.getViewFraming({ rotation: true })?.rotation ?? 0;
+  }
+
+  /**
    * Returns the computed camera that resolves layout, zoom, and pan
    * from the raw camera state and the current video element dimensions.
    * While the element has no size, the view is resolved at the last size

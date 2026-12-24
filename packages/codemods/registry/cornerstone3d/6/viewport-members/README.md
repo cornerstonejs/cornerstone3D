@@ -92,7 +92,7 @@ viewport.getCamera()`, `viewport.getCamera().flipVertical`) becomes
 - On a viewport that the file shows to be of one family (a cast, a type, or
   an input of that type in the same function), the members that family lost
   while the other families keep them, with the 6.0 call: on a 3D viewport
-  `setOrientation`, `getImageActor`, `hasImageURI`, `getRotation` and the
+  `setOrientation`, `getImageActor`, `hasImageURI` and the
   slice members (`getCurrentImageIdIndex`, `getSliceIndex`,
   `getCurrentImageId`, `getNumberOfSlices`, `scroll`); on a video viewport
   `end` and `hasImageURI`; on an ECG viewport `getNumberOfSlices`. A

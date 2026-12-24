@@ -750,18 +750,21 @@ the framing gives zoom 1 and pan `[0, 0]`.
   `withFraming` before `setViewState`.
 - Zoom 1 and pan `[0, 0]` are always the fit. There is no stored initial
   camera, so `storeAsInitialCamera` and `resetToCenter` have no twin.
-- A planar, a 3D, a video and an ECG viewport still have `getZoom`,
-  `setZoom`, `getPan` and `setPan` from 5.x. The second argument of `setZoom`
-  is a canvas point there, not `storeAsInitialCamera`. On a legacy video
-  viewport `setZoom` did not zoom and `getZoom` always gave 1; a video
-  viewport now zooms. New code uses `viewportProjection`.
+- Every viewport type has `getZoom`, `setZoom`, `getPan`, `setPan` and
+  `getRotation`. The second argument of `setZoom` is a canvas point, not
+  `storeAsInitialCamera`. On a legacy video viewport `setZoom` did not zoom
+  and `getZoom` always gave 1; a video viewport now zooms. `getRotation` of a
+  video, a 3D and a whole slide viewport always gave 0; it now gives the
+  rotation of the view. To carry a view to another viewport, or to set the zoom
+  and the pan as one change, use the framing.
 - The four members of a 3D viewport call `viewportProjection`, so
   `viewport.setZoom(zoom)` writes the camera that `withFraming` with
   `{ zoom }` gives in the sample above. `getZoom()` of a 3D viewport that
   shows nothing gives 1 and `getPan()` gives `[0, 0]`, where its
   framing has no zoom and no pan.
-- A whole slide viewport has no `getPan` and no `setPan`. Use
-  `viewportProjection` there, as in the sample above.
+- The pan of a whole slide viewport is measured from the centre of the slide,
+  where 5.x measured it from the view at mount. A pan that the application
+  stored in 5.x means another place.
 - The `pan` of a framing is in canvas pixels at zoom 1. The legacy
   `getPan()` gave canvas pixels on the screen, which is `pan * zoom`. So a
   value that went to `setPan` is divided by the zoom.
@@ -1258,10 +1261,10 @@ The slide opens at the view that fits the canvas. The ECG shows its trace.
   where `getFrameRange()` gave `[1, numberOfFrames]`. A change of the range
   fires `CAMERA_MODIFIED`.
 - The rotation of a whole slide viewport is in degrees.
-- A whole slide viewport has no `scroll()`, no `getPan()`, no `setPan()` and
-  no `getCanvas()`. The legacy `scroll()` zoomed: use
-  `viewport.setZoom(zoom)`, and put the zoom tool on the wheel where the
-  stack scroll tool was. For the pan see step 5.
+- A whole slide viewport has no `scroll()` and no `getCanvas()`. The legacy
+  `scroll()` zoomed: use `viewport.setZoom(zoom)`, and put the zoom tool on
+  the wheel where the stack scroll tool was. For what its pan is measured
+  from see step 5.
 - An ECG viewport has no `getNumberOfSlices()`. An ECG is one record.
 - The default trace layout of an ECG differs from the legacy viewport. Set
   `traceLayout` for the layout that you want.

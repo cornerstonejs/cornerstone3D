@@ -2930,7 +2930,11 @@ class PlanarViewport extends BaseViewport<
     });
   }
 
-  /** @deprecated Legacy shim for `getZoom()`. */
+  /**
+   * The zoom of the view against the fit, the `zoom` that `getViewFraming()`
+   * gives: 1 for the fit, 2 when the picture is twice as large. For a
+   * stretched picture `getScale()` gives the scale of each axis.
+   */
   getZoom(): number {
     return getPlanarProjectionZoom(this.getProjectionSnapshot());
   }
@@ -2951,7 +2955,11 @@ class PlanarViewport extends BaseViewport<
     return getNormalizedAspectRatio(this.getScale());
   }
 
-  /** @deprecated Legacy shim for `setZoom(...)`. */
+  /**
+   * Sets the zoom against the fit, the same for both axes, about a canvas
+   * point when one is given: the world point under it stays there. It is
+   * `setScale(zoom, canvasPoint)`.
+   */
   setZoom(zoom: number, canvasPoint?: Point2): void {
     this.setScale(zoom, canvasPoint);
   }
@@ -2984,12 +2992,18 @@ class PlanarViewport extends BaseViewport<
     });
   }
 
-  /** @deprecated Legacy shim for `getPan()`. */
+  /**
+   * The pan of the view in canvas pixels on the screen: `[0, 0]` for the fit,
+   * and the move of the picture on the screen after that, at any zoom.
+   */
   getPan(): Point2 {
     return getPlanarProjectionPan(this.getProjectionSnapshot());
   }
 
-  /** @deprecated Legacy shim for `setPan(...)`. */
+  /**
+   * Moves the picture so that `getPan` gives this pan. A canvas delta added
+   * to `getPan` moves the picture by that delta on the screen.
+   */
   setPan(nextPan: Point2): void {
     this.applyResolvedViewState(
       () =>

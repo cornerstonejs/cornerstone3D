@@ -137,11 +137,11 @@ describe('Pan on the direct next whole slide viewport', () => {
     );
   }
 
-  it('has no getPan and no setPan', async () => {
-    const next = await track(mountNext(WSIViewport, 0.4));
+  it('gives with getPan the pan of the projection service times its zoom', async () => {
+    const { viewport } = await track(mountNext(WSIViewport, 0.4));
+    const { pan, zoom } = zoomPanOf(viewport);
 
-    expect(next.viewport.getPan).toBeUndefined();
-    expect(next.viewport.setPan).toBeUndefined();
+    expectClose(viewport.getPan(), [pan[0] * zoom, pan[1] * zoom]);
   });
 
   it('gives pan [0, 0] in the projection service when the centre of the slide is at the centre of the canvas, with no state of its own', async () => {

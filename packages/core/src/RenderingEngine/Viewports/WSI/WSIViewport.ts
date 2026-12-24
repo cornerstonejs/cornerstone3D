@@ -18,6 +18,7 @@ import type {
 import type { BindingRole, LoadedData } from '../ViewportArchitectureTypes';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import BaseViewport from '../BaseViewport';
+import { viewportProjection } from '../viewportProjection';
 import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import { DefaultWSIDataProvider } from './DefaultWSIDataProvider';
 import { createWSIRenderPathResolver } from './WSIRenderPathResolver';
@@ -563,6 +564,13 @@ export default class WSIViewport extends BaseViewport<
     return view;
   }
 
+  /**
+   * The zoom level of the map of the microscopy viewer, as `zoom` of the view
+   * state: one level more shows the slide twice as large. It is not a factor
+   * against the fit, as `getZoom()` of the other viewport types is. The factor
+   * is `getViewFraming().zoom`: copy a zoom to a viewport of another type
+   * through the framing.
+   */
   getZoom(): number {
     return Math.max(
       this.getView()?.getZoom?.() ?? this.viewState.zoom ?? 1,
@@ -570,6 +578,11 @@ export default class WSIViewport extends BaseViewport<
     );
   }
 
+  /**
+   * Sets the zoom level of the map, the one that `getZoom()` gives, about a
+   * canvas point when one is given, else about the centre of the canvas. For
+   * a factor against the fit use `setViewFraming({ zoom })`.
+   */
   setZoom(zoom: number, canvasPoint?: Point2): void {
     const resolvedView = this.getResolvedView();
 
@@ -583,6 +596,48 @@ export default class WSIViewport extends BaseViewport<
     this.setViewState({
       zoom: Math.max(zoom, 0.001),
     });
+  }
+
+  /**
+   * The pan of the view in canvas pixels on the screen, as on the other
+   * viewport types: where the centre of the slide shows, less the centre of
+   * the canvas, at any zoom and rotation. It is `pan * zoom` of
+   * `getViewFraming()`, whose zoom is the factor against the fit and not the
+   * zoom level of `getZoom()`. `[0, 0]` when the centre of the slide is at the
+   * centre of the canvas, and before a slide is mounted.
+   *
+   * @returns The pan in canvas pixels.
+   */
+  getPan(): Point2 {
+    const { pan, zoom = 1 } =
+      this.getViewFraming({ pan: true, zoom: true }) ?? {};
+
+    return pan ? [pan[0] * zoom, pan[1] * zoom] : [0, 0];
+  }
+
+  /**
+   * Moves the slide so that `getPan` gives this pan, as one write of the view
+   * state of `viewportProjection.withFraming(viewport, { pan })` with the
+   * pan divided by the zoom of the framing: it renders and fires
+   * CAMERA_MODIFIED. A canvas delta added to `getPan` moves the slide by that
+   * delta on the screen, also when it is turned. The zoom and the rotation
+   * stay. It does nothing before a slide is mounted.
+   *
+   * @param pan - The pan in canvas pixels on the screen.
+   */
+  setPan(pan: Point2): void {
+    if (!this.getResolvedView()) {
+      return;
+    }
+
+    const zoom = this.getViewFraming({ zoom: true })?.zoom ?? 1;
+    const viewState = viewportProjection.withFraming<WSIViewState>(this, {
+      pan: [pan[0] / zoom, pan[1] / zoom],
+    });
+
+    if (viewState) {
+      this.setViewState(viewState);
+    }
   }
 
   getImageIds(): string[] {

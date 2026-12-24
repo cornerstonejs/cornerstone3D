@@ -326,8 +326,8 @@ Planar projection uses:
 - `PlanarViewState` as semantic state
 - `PlanarSliceBasis` and resolved view geometry for data/world/canvas mapping
 - `PlanarResolvedICamera` only as renderer output
-- helpers for the `getZoom`, `getPan`, and `getScale` members that a planar
-  viewport keeps from 5.x
+- helpers for the `getZoom`, `getPan`, and `getScale` members of a planar
+  viewport
 
 Volume3D projection uses:
 

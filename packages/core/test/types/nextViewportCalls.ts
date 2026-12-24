@@ -452,6 +452,24 @@ export function guards() {
   return enabledElement.viewport.type === Enums.ViewportType.PLANAR;
 }
 
+/** The zoom, the pan and the rotation, which every family has. */
+export function viewMembersOfEachFamily() {
+  const viewports: Array<{
+    getZoom(): number;
+    setZoom(zoom: number, canvasPoint?: Types.Point2): void;
+    getPan(): Types.Point2;
+    setPan(pan: Types.Point2): void;
+    getRotation(): number;
+  }> = [planar, volume3D, video, wholeSlide, ecg];
+
+  return viewports.map((family) => {
+    family.setZoom(2, [10, 10]);
+    family.setPan(family.getPan());
+
+    return [family.getZoom(), family.getRotation()];
+  });
+}
+
 /** The queries of a planar and a 3D viewport, as the guide gives them. */
 export function queriesOfTheViewports() {
   const volumeIds: string[] = planar.getVolumeIds();

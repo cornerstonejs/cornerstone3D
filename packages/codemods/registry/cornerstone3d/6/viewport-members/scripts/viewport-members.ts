@@ -198,8 +198,6 @@ const FAMILY_REPORTS: Partial<Record<string, Record<string, string>>> = {
     getSliceIndex: 'a 3D viewport has no slices in 6.0',
     getCurrentImageId: 'a 3D viewport has no slices in 6.0',
     getNumberOfSlices: 'a 3D viewport has no slices in 6.0',
-    getRotation:
-      'a 3D viewport has no getRotation in 6.0: read the camera with viewport.getViewState()',
     scroll: 'a 3D viewport has no slices in 6.0',
   },
   video: {

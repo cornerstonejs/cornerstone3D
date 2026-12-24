@@ -872,6 +872,20 @@ class VolumeViewport3D extends BaseViewport<
     });
   }
 
+  /**
+   * The rotation of the view in degrees, from 0 up to 360: the `rotation` that
+   * `getViewFraming()` gives. It is the angle about the view plane normal from
+   * the view up of the orientation of the viewport, or of the first mount when
+   * the options name no orientation. `setViewFraming({ rotation })` sets it.
+   * An orbit to another direction is no rotation: the camera of
+   * `getViewState()` has the direction.
+   *
+   * @returns The rotation in degrees.
+   */
+  getRotation(): number {
+    return this.getProjectionFraming()?.rotation ?? 0;
+  }
+
   /** The framing that the projection service gives for this viewport. */
   private getProjectionFraming(): Volume3DProjectionFraming | undefined {
     return viewportProjection.getFraming(this, {

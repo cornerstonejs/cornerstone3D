@@ -146,7 +146,7 @@ as far as the new direction allows.
 
 Whole-slide image viewports have semantic `WSIViewState`, but they synchronize
 with OpenLayers before reads and after map interactions. Their projection
-adapter exposes slide/world transforms, zoom, rotation, and renderer-camera
+adapter exposes slide/world transforms, zoom, pan, rotation, and renderer-camera
 output through `viewportProjection`.
 
 ## Camera Patch Migration

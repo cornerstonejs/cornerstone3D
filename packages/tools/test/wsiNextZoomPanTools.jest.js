@@ -10,6 +10,8 @@ jest.mock('@cornerstonejs/core', () => {
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import {
   getEnabledElement,
+  viewportHasPan,
+  viewportHasZoom,
   viewportProjection,
   utilities,
 } from '@cornerstonejs/core';
@@ -17,6 +19,7 @@ import WSIViewport from '../../core/src/RenderingEngine/Viewports/WSI/WSIViewpor
 import {
   COLUMNS,
   HEIGHT,
+  IMAGE_ID,
   ROWS,
   WIDTH,
   mountNext,
@@ -81,10 +84,23 @@ describe('Zoom and pan tools on a direct next whole slide viewport', () => {
     });
   }
 
-  it('has no legacy camera and no pan members, so the tools go through the projection service', () => {
+  it('has no legacy camera, and the tools and the undo go through the projection service, not through the pan and zoom members', () => {
+    const members = ['getPan', 'setPan', 'getZoom', 'setZoom'].map((member) =>
+      jest.spyOn(viewport, member)
+    );
+    const memo = BaseTool.createZoomPanMemo(viewport);
+
+    new PanTool().mouseDragCallback({
+      detail: {
+        element,
+        deltaPoints: { world: [1, 1, 0], canvas: [35, -25] },
+      },
+    });
+    memo.restoreMemo();
+    wheel(new ZoomTool(), [310, 80]);
+
+    members.forEach((member) => expect(member).not.toHaveBeenCalled());
     expect(viewport.getCamera).toBeUndefined();
-    expect(viewport.getPan).toBeUndefined();
-    expect(viewport.setPan).toBeUndefined();
     expect(zoomPanOf(viewport).zoom).toBeCloseTo(
       FIT_RESOLUTION / mounted.view.getResolution(),
       6
@@ -254,6 +270,14 @@ describe('Zoom and pan tools on a direct next whole slide viewport', () => {
     } finally {
       history.clear();
     }
+  });
+
+  it('gets no zoom and pan memo while it shows nothing, though it has the pan and zoom members', () => {
+    viewport.removeDisplaySet(IMAGE_ID);
+
+    expect(viewport.getDisplaySets()).toEqual([]);
+    expect(viewportHasPan(viewport) && viewportHasZoom(viewport)).toBe(true);
+    expect(BaseTool.createZoomPanMemo(viewport)).toBeUndefined();
   });
 
   it('restores the zoom and the pan of a zoom and pan memo, and brings the change back on a second restore', () => {

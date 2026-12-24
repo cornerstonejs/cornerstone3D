@@ -4032,13 +4032,17 @@ angle.
   square or on a canvas of another size. `getViewState().zoom` is undefined
   until a slide is mounted. A slide mounted in place of another one starts at
   its own fit and keeps the rotation.
-- **Pan.** A framing carries `pan`:
+- **Pan.** `getPan()` and `setPan(pan)` are in canvas pixels on the screen, as
+  on every viewport type, and a canvas delta added to `getPan()` moves the
+  slide by that delta, also when it is turned. The pan is measured from the
+  centre of the slide: it is `[0, 0]` when the centre of the slide is at the
+  centre of the canvas. The legacy viewport measured it from the view at
+  mount, so a pan that your application stored in 5.x means another place,
+  and `setPan(pan, true)` stored a new origin, which has no twin. A framing
+  carries the same pan divided by its zoom:
   `viewportProjection.withFraming(viewport, { pan })` returns the view
-  state for a new pan, and `setViewState({ centerIndex })` moves the view in
-  pixels of the slide. The viewport has no `getPan()` and no `setPan()`. The
-  pan is measured from the centre of the slide: it is `[0, 0]` when the
-  centre of the slide is at the centre of the canvas. The legacy viewport
-  measured it from the view at mount.
+  state for a new pan. `setViewState({ centerIndex })` moves the view in
+  pixels of the slide.
 - **The view state is the view of the map.** The microscopy viewer changes the
   view by itself, when it fits the slide to its new size or when a user drags
   in the overview. `getViewState()`, `getViewFraming()` and
@@ -4324,8 +4328,8 @@ angle.
   [Choose the representation](./6-display-layer.md#choose-the-representation).
 - **Zoom and pan.** Zoom 1 and pan `[0, 0]` are the fit of a reset. They are
   read and written through `viewportProjection`, as on every next viewport.
-  A 3D viewport also has `getZoom`, `setZoom`, `getPan` and `setPan`, as the
-  legacy 3D viewport had. They call `viewportProjection`: `getZoom()` is the
+  A 3D viewport also has `getZoom`, `setZoom`, `getPan` and `setPan`, as
+  every viewport type has. They call `viewportProjection`: `getZoom()` is the
   zoom of the framing, `getPan()` is its pan in canvas pixels on the
   screen (`pan * zoom`), and `setZoom(zoom, canvasPoint)` and `setPan(pan)`
   are one view state change each. The second argument of `setZoom` is a
@@ -4337,6 +4341,9 @@ angle.
   gives that zoom. The legacy members measured against the camera of the
   last reset.
   `resetViewState()` takes no `storeAsInitialCamera`.
+- **`getRotation()` gives the rotation of the view,** the `rotation` of the
+  framing in degrees. The legacy member always gave 0. The angle is about the
+  view axis, so a camera that orbits to another direction keeps it.
 - **The rotation is absolute also when the camera looks along the view up of
   rotation 0.** There that view up gives no direction, so the rotation of
   `viewportProjection` is measured from the view plane normal of the view of
@@ -4510,7 +4517,8 @@ angle.
 - **An annotation over a range of frames shows on every frame of the range.**
   In 5.x it showed on its first frame only. `getViewReference()` gives a range
   while a video plays inside a frame range.
-- **Rotation.** The video turns about the centre of the canvas, and
+- **Rotation.** `getRotation()` gives the rotation of the view in degrees; the
+  legacy member always gave 0. The video turns about the centre of the canvas, and
   `canvasToWorld` and `worldToCanvas` follow the rotation. In 5.x the video
   turned about its top left corner and the two transforms ignored the
   rotation, so annotations landed beside the picture.
