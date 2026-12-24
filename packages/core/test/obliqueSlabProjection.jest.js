@@ -6,8 +6,17 @@ import {
   getVolumeSlabGeometry,
   getVolumeSliceGeometry,
 } from '../src/utilities/volumeSliceGeometry';
+import { getFootprintRun } from '../src/internal/slabFootprint';
 import { PlanarSliceSampler } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import { getCpuSlabWork } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
+import {
+  boxCorners,
+  createRandom,
+  randomDirection,
+  randomNormal,
+  randomSlab,
+  unit,
+} from './utils/randomSlabs';
 import {
   ballsPhantom,
   createVoxelProjection,
@@ -30,7 +39,6 @@ const WIDE = { size: [160, 60, 100], spacing: [4, 4, 4] };
 const CUBE = { size: [100, 100, 100], spacing: [4, 4, 4] };
 const UNEVEN = { size: [96, 60, 100], spacing: [1.5, 3, 5] };
 
-const unit = (v) => v.map((x) => x / Math.hypot(...v));
 const turned = (degrees) => {
   const radians = (degrees * Math.PI) / 180;
 
@@ -38,13 +46,18 @@ const turned = (degrees) => {
 };
 
 /** A volume of balls around the centre of the world, and its projection. */
-function createVolume({ size, spacing, direction = IDENTITY }) {
+function createVolume({
+  size,
+  spacing,
+  direction = IDENTITY,
+  centre = [0, 0, 0],
+}) {
   const { dimensions, scalarData } = ballsPhantom(size, spacing);
   const origin = [0, 1, 2].map((axis) =>
     dimensions.reduce(
       (sum, count, a) =>
         sum - (direction[a * 3 + axis] * (count - 1) * spacing[a]) / 2,
-      0
+      centre[axis]
     )
   );
   const imageData = vtkImageData.newInstance({ spacing, origin, direction });
@@ -271,6 +284,62 @@ describe('a tilted slab on the CPU', () => {
     ).toBeUndefined();
   });
 
+  it('never paints a volume that it only just reaches in the outside value', () => {
+    const { volume } = createVolume({
+      ...CUBE,
+      spacing: [0.7, 0.7, 0.7],
+      size: [17.5, 17.5, 17.5],
+    });
+
+    for (const beyond of [0, 1e-13, -1e-13, 1e-9, -1e-9, 1e-7, 1e-5, 1e-3]) {
+      for (const normal of [turned(0), turned(1e-6), turned(33)]) {
+        const support = 8.75 * normal.reduce((sum, x) => sum + Math.abs(x), 0);
+        const slice = sample(
+          volume,
+          cameraOf({ normal, offset: support + 5 + beyond }),
+          { thickness: 10, blendMode: BLENDS.max },
+          InterpolationType.LINEAR
+        );
+        const painted = Array.from(slice?.pixelData ?? []).filter(
+          (value, at) => {
+            const [first, last] = slice.footprint
+              ? getFootprintRun(
+                  slice.footprint,
+                  slice.width,
+                  Math.floor(at / slice.width)
+                )
+              : [0, slice.width - 1];
+            const column = at % slice.width;
+
+            return value === OUTSIDE && column >= first && column <= last;
+          }
+        );
+
+        expect({ beyond, painted: painted.length }).toEqual({
+          beyond,
+          painted: 0,
+        });
+      }
+    }
+  });
+
+  it('has no slice for a slab that touches one corner of the volume', () => {
+    const { volume } = createVolume(CUBE);
+    const normal = unit([1, 1, 1]);
+    const support = 50 * Math.sqrt(3);
+
+    for (const beyond of [0, 1e-12, -1e-12, -1e-9]) {
+      expect(
+        sample(
+          volume,
+          cameraOf({ normal, offset: support + 20 + beyond }),
+          { thickness: 40, blendMode: BLENDS.max },
+          InterpolationType.LINEAR
+        )
+      ).toBeUndefined();
+    }
+  });
+
   it('covers the frames of a series with gantry tilt, which its rays cross at an angle', () => {
     const tilt = (15 * Math.PI) / 180;
     const { volume } = createVolume({
@@ -312,5 +381,186 @@ describe('a tilted slab on the CPU', () => {
     expect(getCpuSlabWork(volume, 30, { orientation })).toBeGreaterThan(
       cut.width * cut.height
     );
+  });
+});
+
+describe('random slabs on the CPU', () => {
+  /** A volume of a few thousand voxels with a value of its own in each. */
+  function createRandomVolume(random) {
+    const scale = 10 ** (-1 + random() * 3);
+    const direction = randomDirection(random);
+    const dimensions = [0, 1, 2].map(() => 2 + Math.floor(random() * 14));
+
+    if (random() < 0.3) {
+      dimensions[Math.floor(random() * 3)] = 1;
+    }
+
+    const spacing = dimensions.map(() => scale * (0.2 + random()));
+    const size = dimensions.map((count, a) => count * spacing[a]);
+    const centre = [0, 1, 2].map(() => 1500 * (random() - 0.5));
+    const corners = boxCorners(size, direction, centre);
+    const origin = [0, 1, 2].map((x) =>
+      [0, 1, 2].reduce(
+        (sum, a) => sum + (direction[3 * a + x] * spacing[a]) / 2,
+        corners[0][x]
+      )
+    );
+    const scalarData = Float32Array.from(
+      { length: dimensions[0] * dimensions[1] * dimensions[2] },
+      () => 100 + Math.floor(random() * 900)
+    );
+    const imageData = vtkImageData.newInstance({ spacing, origin, direction });
+
+    imageData.setDimensions(dimensions);
+
+    const grid = { dimensions, spacing, origin, direction, scalarData };
+
+    return {
+      corners,
+      grid,
+      volume: {
+        ...grid,
+        volumeId: 'random',
+        imageData,
+        dataType: 'Float32Array',
+        isDynamicVolume: () => false,
+        voxelManager: VoxelManager.createScalarVolumeVoxelManager({
+          dimensions,
+          scalarData,
+        }),
+      },
+    };
+  }
+
+  /**
+   * The values that a pixel can have. A sample on a face of the volume counts
+   * or not, by rounding: there is one at most on each face that the ray meets.
+   */
+  function possibleValues(withFaces, withoutFaces, reduce) {
+    const onFaces = [...withFaces];
+
+    withoutFaces.forEach((value) => onFaces.splice(onFaces.indexOf(value), 1));
+
+    return onFaces
+      .reduce(
+        (sets, value) => [...sets, ...sets.map((set) => [...set, value])],
+        [withoutFaces]
+      )
+      .map(reduce);
+  }
+
+  // SLAB_CASES=20000 runs more of them.
+  const count = Number(process.env.SLAB_CASES ?? 600);
+
+  it(`draws every ray through the volume, and no other, for ${count} random slabs`, () => {
+    const random = createRandom(31);
+    const totals = {
+      slabs: 0,
+      drawn: 0,
+      missing: 0,
+      extra: 0,
+      empty: 0,
+      wrong: 0,
+    };
+    let first;
+
+    for (let each = 0; each < count; each++) {
+      const { corners, grid, volume } = createRandomVolume(random);
+      const normal = randomNormal(random, grid.direction);
+      const least = Math.min(...grid.spacing);
+      const { point, half } = randomSlab(random, corners, normal);
+      const thickness = 2 * Math.max(half, 0.51 * least);
+      const blend = random() < 0.5 ? 'max' : 'mean';
+      const slice = sample(
+        volume,
+        { focalPoint: point, viewPlaneNormal: normal, viewUp: [0, 0, 1] },
+        { thickness, blendMode: BLENDS[blend] },
+        InterpolationType.LINEAR
+      );
+      // A pixel this close to the edge of the shadow can go either way.
+      const inner = createVoxelProjection(grid, -2e-3);
+      const outer = createVoxelProjection(grid, 2e-3);
+      const withFaces = createVoxelProjection(grid, 1e-4);
+      const withoutFaces = createVoxelProjection(grid, -1e-4);
+
+      if (!slice) {
+        // Nothing of the volume lies in the slab: not its nearest corner.
+        const nearest = Math.min(
+          ...corners.map((corner) =>
+            Math.abs(
+              corner.reduce((sum, x, a) => sum + (x - point[a]) * normal[a], 0)
+            )
+          )
+        );
+
+        if (nearest < thickness / 2 - 2e-3 * least) {
+          totals.missing++;
+          first ??= { each, what: 'no slice', nearest, thickness };
+        }
+        continue;
+      }
+
+      totals.slabs++;
+
+      for (let row = 0; row < slice.height; row++) {
+        const [from, to] = slice.footprint
+          ? getFootprintRun(slice.footprint, slice.width, row)
+          : [0, slice.width - 1];
+
+        for (let column = 0; column < slice.width; column++) {
+          const at = [0, 1, 2].map(
+            (axis) =>
+              slice.origin[axis] +
+              slice.xDirection[axis] * slice.spacing[0] * column +
+              slice.yDirection[axis] * slice.spacing[1] * row
+          );
+          const value = slice.pixelData[row * slice.width + column];
+          const isDrawn = column >= from && column <= to;
+          const crosses = inner.chordOf(at, normal, thickness - 2e-3 * least);
+          const touches = outer.chordOf(at, normal, thickness + 2e-3 * least);
+          let what;
+
+          totals.drawn += isDrawn ? 1 : 0;
+
+          if (isDrawn && value === OUTSIDE) {
+            what = 'empty';
+          } else if (crosses && !isDrawn) {
+            what = 'missing';
+          } else if (!touches && isDrawn) {
+            what = 'extra';
+          } else if (crosses && crosses[1] - crosses[0] > least) {
+            what =
+              !possibleValues(
+                withFaces.samplesOf(at, normal, thickness),
+                withoutFaces.samplesOf(at, normal, thickness),
+                reduceSamples[blend]
+              ).some((expected) => Math.abs(value - expected) < 0.5) && 'wrong';
+          }
+
+          if (what) {
+            totals[what]++;
+            first ??= {
+              each,
+              what,
+              row,
+              column,
+              value,
+              normal,
+              thickness,
+              blend,
+              dimensions: grid.dimensions,
+            };
+          }
+        }
+      }
+    }
+
+    if (process.env.SLAB_CASES) {
+      console.log(JSON.stringify(totals));
+    }
+
+    expect(first).toBeUndefined();
+    expect(totals).toMatchObject({ missing: 0, extra: 0, empty: 0, wrong: 0 });
+    expect(totals.slabs).toBeGreaterThan(0.6 * count);
   });
 });

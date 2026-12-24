@@ -248,6 +248,28 @@ export function getSlabFootprint(
   return edges;
 }
 
+/** Whether a footprint, which is convex, holds every pixel of a grid whole. */
+export function coversGrid(
+  footprint: Float64Array,
+  width: number,
+  height: number
+): boolean {
+  for (const x of [-0.5, width - 0.5]) {
+    for (const y of [-0.5, height - 0.5]) {
+      for (let edge = 0; edge < footprint.length; edge += 3) {
+        if (
+          footprint[edge] * x + footprint[edge + 1] * y + footprint[edge + 2] <
+          0
+        ) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
 /** The columns of a row of a grid that lie in a footprint. */
 export function getFootprintRun(
   footprint: Float64Array,

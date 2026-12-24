@@ -629,7 +629,8 @@ function getVolumeSlabGeometry(
     getVolumeBoxCorners(volume),
     focalPoint,
     viewPlaneNormal,
-    thickness / 2
+    // A slab that ends on a face reaches the volume, whatever rounding says.
+    thickness / 2 + SLICE_INDEX_EPSILON * Math.min(...volume.spacing)
   );
 
   if (
@@ -664,16 +665,31 @@ function getVolumeSlabGeometry(
     ? extendSliceGeometry(slice, points)
     : undefined;
 
-  return extended?.width <= maxSize && extended.height <= maxSize
-    ? extended
-    : getObliqueSliceGeometry(
-        volume,
-        focalPoint,
-        viewPlaneNormal,
-        pixelSpacing > 0 ? pixelSpacing : undefined,
-        maxSize,
-        points
-      );
+  if (extended?.width <= maxSize && extended.height <= maxSize) {
+    return extended;
+  }
+
+  const covering = getObliqueSliceGeometry(
+    volume,
+    focalPoint,
+    viewPlaneNormal,
+    pixelSpacing > 0 ? pixelSpacing : undefined,
+    maxSize,
+    points
+  );
+  // A slab that only touches a corner or an edge of the volume shows nothing.
+  const isTouch =
+    covering &&
+    [covering.xDirection, covering.yDirection].some(
+      (direction, side) =>
+        covering.spacing[side] * [covering.width, covering.height][side] <
+        COVERED_PIXEL_PART *
+          (pixelSpacing > 0
+            ? pixelSpacing
+            : getEffectiveSpacingAlongDirection(volume, direction))
+    );
+
+  return isTouch ? undefined : covering;
 }
 
 export {

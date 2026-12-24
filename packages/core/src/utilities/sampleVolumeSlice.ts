@@ -363,7 +363,12 @@ function getLayerReach(
   return { low, high };
 }
 
-/** Range in mm which has a valid voxel along an axis-aligned ray. */
+/**
+ * Range in mm which has a valid voxel along an axis-aligned ray. With the plane
+ * beside the volume, a slab can end on its face, and that layer is the only one
+ * that shows it: it counts with the tolerance of the sampler, as the edges of
+ * the picture do (`getVolumeSliceFootprint`).
+ */
 function getStraightLayerReach(
   volume: IImageVolume,
   grid: SliceGrid,
@@ -371,10 +376,13 @@ function getStraightLayerReach(
 ): LayerReach {
   const start = grid.startIndex[axis];
   const indexPerMillimetre = grid.normalStep[axis];
-  const lowest = (-0.5 - WHOLE_INDEX_EPSILON - start) / indexPerMillimetre;
-  const highest =
-    (volume.dimensions[axis] - 0.5 + WHOLE_INDEX_EPSILON - start) /
-    indexPerMillimetre;
+  const [near, far] = [-0.5, volume.dimensions[axis] - 0.5];
+  const tolerance =
+    start < near || start > far
+      ? SOURCE_SLICE_INDEX_TOLERANCE
+      : WHOLE_INDEX_EPSILON;
+  const lowest = (near - tolerance - start) / indexPerMillimetre;
+  const highest = (far + tolerance - start) / indexPerMillimetre;
 
   return {
     low: Math.min(lowest, highest),
@@ -513,7 +521,9 @@ function getVolumeSliceSampleCount(options: SampleVolumeSliceOptions): number {
 /**
  * The edges of the part of the grid of a slice that shows the volume
  * (`getSlabFootprint`): the pixels whose ray crosses the volume within the
- * slab, or, without a slab, those whose point lies in the volume.
+ * slab, or, without a slab, those whose point lies in the volume. A pixel on a
+ * face counts as in it with the tolerance of the sampler, which gives it a
+ * value (`isIndexInsideVolume`).
  *
  * @internal
  */
@@ -525,7 +535,8 @@ function getVolumeSliceFootprint(
   return getSlabFootprint(
     getSliceGrid(volume, geometry),
     volume.dimensions,
-    getHalfThickness(volume, slab)
+    getHalfThickness(volume, slab),
+    SOURCE_SLICE_INDEX_TOLERANCE
   );
 }
 
@@ -671,13 +682,13 @@ function createMissedRays(
       startIndex[1] + column * columnStep[1] + row * rowStep[1],
       startIndex[2] + column * columnStep[2] + row * rowStep[2],
     ];
-    const inVolume = getRayInVolume(
-      index,
-      normalStep,
-      dimensions,
-      halfThickness,
-      SOURCE_SLICE_INDEX_TOLERANCE
-    );
+    const inVolumeWith = (tolerance: number) =>
+      getRayInVolume(index, normalStep, dimensions, halfThickness, tolerance);
+    // The draw step clips the slab with the tolerance of the sampler. A ray just
+    // on that limit has a value, so that no pixel shows the outside value.
+    const inVolume =
+      inVolumeWith(SOURCE_SLICE_INDEX_TOLERANCE) ??
+      inVolumeWith(1.1 * SOURCE_SLICE_INDEX_TOLERANCE);
 
     if (!inVolume) {
       return;
@@ -2197,7 +2208,14 @@ function sampleObliqueSlab(
   const { values, missing, samples } = getSlabRows(width);
   const pointValue = new Float64Array(1);
   const missedRays = createMissedRays(volume, plan, ([i, j, k]) => {
-    sampleObliqueRow(slab, i, j, k, 1, pointValue);
+    if (!frames.length) {
+      return NO_VALUE;
+    }
+
+    // The point lies between two layers, whose frames are at hand.
+    const frame = Math.min(Math.max(k, firstFrame), lastFrame);
+
+    sampleObliqueRow(slab, i, j, frame, 1, pointValue);
 
     return pointValue;
   });

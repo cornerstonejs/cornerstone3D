@@ -12,7 +12,6 @@ import type {
 import {
   getExactSliceAxis,
   getVolumeSlabGeometry,
-  isRayAlongAxis,
   screenSliceGeometry,
 } from '../../../utilities/volumeSliceGeometry';
 import type { VolumeSliceGeometry } from '../../../utilities/volumeSliceGeometry';
@@ -30,6 +29,7 @@ import {
   sampleVolumeSlice,
 } from '../../../utilities/sampleVolumeSlice';
 import { getFrameArray } from '../../../utilities/sampleVolumeGrid';
+import { coversGrid } from '../../../internal/slabFootprint';
 import type {
   SampleVolumeSliceOptions,
   SampledVolumeSlice,
@@ -1776,18 +1776,14 @@ export class PlanarSliceSampler {
     max: number,
     insideVolume: boolean
   ): PlanarCpuSlice {
-    // The rays of a slab leave the faces of the plane, unless they follow an
-    // axis of the volume.
-    const isTiltedSlab =
-      hasSlab(volume, inputs.slab?.thickness) &&
-      !(
-        insideVolume &&
-        isRayAlongAxis(
-          volume,
-          geometry.zDirection,
-          getExactSliceAxis(volume, geometry.zDirection)
-        )
-      );
+    const footprint = hasSlab(volume, inputs.slab?.thickness)
+      ? getVolumeSliceFootprint(volume, geometry, inputs.slab)
+      : undefined;
+    // The rays of a slab leave the faces of its plane, unless they follow an
+    // axis of the volume and the plane cuts it.
+    const isInside =
+      insideVolume &&
+      (!footprint || coversGrid(footprint, geometry.width, geometry.height));
 
     return {
       pixelData,
@@ -1801,10 +1797,8 @@ export class PlanarSliceSampler {
       spacing: geometry.spacing,
       min,
       max,
-      insideVolume: insideVolume && !isTiltedSlab,
-      footprint: isTiltedSlab
-        ? getVolumeSliceFootprint(volume, geometry, inputs.slab)
-        : undefined,
+      insideVolume: isInside,
+      footprint: isInside ? undefined : footprint,
       sampledFor: { ...inputs, sliceIndex: geometry.sliceIndex },
     };
   }
