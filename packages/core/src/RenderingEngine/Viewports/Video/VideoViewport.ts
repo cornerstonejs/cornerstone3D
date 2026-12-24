@@ -56,7 +56,11 @@ import { createFramePixels, type VideoFramePixels } from './VideoPicture';
 import { coreLog } from '../../../utilities/logger';
 import { showFirstVideoFrame, untilAborted } from './videoFirstFrame';
 import { createVideoImageData, getVideoImageGeometry } from './videoImageData';
-import { asFrameRangeReference, withoutFrames } from './videoFrameReferences';
+import {
+  asFrameRangeReference,
+  getReferencedFrames,
+  withoutFrames,
+} from './videoFrameReferences';
 import VideoFrameImageIds from './VideoFrameImageIds';
 
 const log = coreLog.getLogger('RenderingEngine', 'VideoViewport');
@@ -482,28 +486,14 @@ class VideoViewport extends BaseViewport<
   getViewReference(
     viewRefSpecifier: ViewReferenceSpecifier = {}
   ): ViewReference {
-    const isPlayingRange =
-      viewRefSpecifier.sliceIndex === undefined &&
-      viewRefSpecifier.frameNumber === undefined &&
-      this.getVideoElement()?.paused === false;
-    const frameRange = this.getPlaybackFrameRange();
-    const frameNumber = isPlayingRange
-      ? frameRange[0]
-      : (viewRefSpecifier.frameNumber ??
-        (typeof viewRefSpecifier.sliceIndex === 'number'
-          ? viewRefSpecifier.sliceIndex + 1
-          : this.getDisplayedFrameNumber()));
-    const sliceIndex =
-      typeof viewRefSpecifier.sliceIndex === 'number'
-        ? viewRefSpecifier.sliceIndex
-        : frameNumber - 1;
-    const rangeEndSliceIndex =
-      viewRefSpecifier.rangeEndSliceIndex ??
-      (isPlayingRange ? frameRange[1] - 1 : undefined);
-    const referencedImageId =
-      typeof sliceIndex === 'number'
-        ? this.getCurrentImageId(sliceIndex)
-        : this.getCurrentImageId();
+    const { frameNumber, sliceIndex, rangeEndSliceIndex } = getReferencedFrames(
+      viewRefSpecifier,
+      {
+        isPlaying: this.isPlaying(),
+        playbackRange: this.getPlaybackFrameRange(),
+        displayedFrameNumber: this.getDisplayedFrameNumber(),
+      }
+    );
     const displaySetId = this.getCurrentBinding()?.data.id;
     const camera = this.getResolvedView()?.toICamera();
 
@@ -511,7 +501,7 @@ class VideoViewport extends BaseViewport<
       FrameOfReferenceUID: this.getFrameOfReferenceUID(),
       displaySetId,
       dimensionGroupNumber: frameNumber,
-      referencedImageId,
+      referencedImageId: this.getCurrentImageId(sliceIndex),
       sliceIndex,
       multiSliceReference:
         rangeEndSliceIndex > sliceIndex

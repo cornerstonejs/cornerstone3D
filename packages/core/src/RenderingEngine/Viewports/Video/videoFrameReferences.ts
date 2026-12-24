@@ -1,5 +1,46 @@
-import type { ViewReference } from '../../../types';
+import type { ViewReference, ViewReferenceSpecifier } from '../../../types';
 import FrameRange from '../../../utilities/FrameRange';
+
+/**
+ * The frames that a view reference of a video is for: those that the specifier
+ * names, else the playback range while the video plays, else the frame on
+ * display.
+ *
+ * @param video.playbackRange - The first and the last frame number that
+ * playback stays in.
+ * @returns The frame by its 1-based number and its 0-based index, and the index
+ * of the last frame of a range.
+ */
+export function getReferencedFrames(
+  specifier: ViewReferenceSpecifier,
+  video: {
+    isPlaying: boolean;
+    playbackRange: [number, number];
+    displayedFrameNumber: number;
+  }
+): { frameNumber: number; sliceIndex: number; rangeEndSliceIndex?: number } {
+  const isPlayingRange =
+    specifier.sliceIndex === undefined &&
+    specifier.frameNumber === undefined &&
+    video.isPlaying;
+  const frameNumber = isPlayingRange
+    ? video.playbackRange[0]
+    : (specifier.frameNumber ??
+      (typeof specifier.sliceIndex === 'number'
+        ? specifier.sliceIndex + 1
+        : video.displayedFrameNumber));
+
+  return {
+    frameNumber,
+    sliceIndex:
+      typeof specifier.sliceIndex === 'number'
+        ? specifier.sliceIndex
+        : frameNumber - 1,
+    rangeEndSliceIndex:
+      specifier.rangeEndSliceIndex ??
+      (isPlayingRange ? video.playbackRange[1] - 1 : undefined),
+  };
+}
 
 /** An image id or an image URI of a video without its frame part. */
 export function withoutFrames(image: string): string {
