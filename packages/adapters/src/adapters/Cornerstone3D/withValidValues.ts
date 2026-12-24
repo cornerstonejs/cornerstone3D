@@ -1,4 +1,5 @@
-import { getValidatedNumericValue, toArray } from '../helpers';
+import { toArray } from '../helpers';
+import { getValidatedNumericValue } from '../helpers/getValidatedNumericValue';
 
 /** The arguments that the dcmjs TID 300 writers write as a NumericValue. */
 const VALUE_KEYS = [

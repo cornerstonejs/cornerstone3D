@@ -1,7 +1,12 @@
 import { describe, it, expect } from '@jest/globals';
-import { getValidatedNumericValue } from '../src/adapters/helpers';
+import * as helpers from '../src/adapters/helpers';
+import { getValidatedNumericValue } from '../src/adapters/helpers/getValidatedNumericValue';
 
 describe('getValidatedNumericValue', () => {
+  it('is internal: `helpers` is a public export of the package', () => {
+    expect(helpers).not.toHaveProperty('getValidatedNumericValue');
+  });
+
   it.each([12.5, 0, -3])('keeps the finite number %s', (value) => {
     expect(getValidatedNumericValue(value)).toBe(value);
   });
