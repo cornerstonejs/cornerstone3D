@@ -26,7 +26,7 @@ import { SegmentationRepresentations, ToolModes } from '../../enums';
  *
  */
 class SegmentSelectTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   private hoverTimer: ReturnType<typeof setTimeout> | null;
   private hoverElement: HTMLDivElement | null = null;
 

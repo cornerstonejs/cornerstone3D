@@ -37,7 +37,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * as RectangleROITool does.
  */
 class RectangleROIThresholdTool extends RectangleROITool {
-  static toolName;
+  static toolName: string;
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;

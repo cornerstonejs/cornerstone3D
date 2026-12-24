@@ -18,7 +18,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * the highest intensity value in the MIP.
  */
 class MIPJumpToClickTool extends BaseTool {
-  static toolName;
+  static toolName: string;
 
   constructor(
     toolProps: PublicToolProps = {},

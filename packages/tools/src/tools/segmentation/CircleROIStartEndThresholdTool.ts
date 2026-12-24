@@ -84,7 +84,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 const { transformWorldToIndex } = csUtils;
 
 class CircleROIStartEndThresholdTool extends CircleROITool {
-  static toolName;
+  static toolName: string;
 
   /** One stored result as values of getMeasurements(). */
   static readMeasurement(stats: CachedStats): MeasurementValues | undefined {

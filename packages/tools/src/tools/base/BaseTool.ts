@@ -51,7 +51,7 @@ type TypedDisplaySet = {
  * application.
  */
 abstract class BaseTool {
-  static toolName;
+  static toolName: string;
   /** Only findings belong to reads, filters, history and export. */
   static annotationKind: 'finding' | 'toolState' = 'finding';
   /** Limit temporary input (such as a model prompt) to its drawing viewport. */

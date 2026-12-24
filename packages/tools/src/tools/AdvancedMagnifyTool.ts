@@ -207,7 +207,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
   /** The user puts a glass on a pane, so the eraser and
    * `removeAllAnnotations` take it away. */
   static erasable = true;
-  static toolName;
+  static toolName: string;
   static Actions = AdvancedMagnifyToolActions;
 
   magnifyViewportManager: MagnifyViewportManager;

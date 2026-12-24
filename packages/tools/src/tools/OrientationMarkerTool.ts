@@ -86,7 +86,7 @@ type OverlayConfiguration = {
  * marker when the viewport draws with WebGL.
  */
 class OrientationMarkerTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   static CUBE = 1;
   static AXIS = 2;
   static VTPFILE = 3;

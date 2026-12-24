@@ -142,7 +142,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     return annotation;
   }
 
-  static toolName;
+  static toolName: string;
   // ===================================================================
   // Abstract Methods - Must be implemented.
   // ===================================================================

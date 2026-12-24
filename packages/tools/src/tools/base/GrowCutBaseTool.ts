@@ -77,7 +77,7 @@ type RemoveIslandData = {
 };
 
 class GrowCutBaseTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   protected growCutData: GrowCutToolData | null;
   private lastGrowCutCommand?: (increment: number) => Promise<boolean>;
   private running?: AbortController;

@@ -53,7 +53,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  */
 class ReferenceCursors extends AnnotationDisplayTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
   isDrawing = false;
   isHandleOutsideImage = false;
   _elementWithCursor: null | HTMLDivElement = null;

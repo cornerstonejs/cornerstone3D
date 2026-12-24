@@ -24,7 +24,7 @@ type Hover = { viewport: PlanarViewport; canvas: Types.Point2 };
  * label follows a scroll and an edit.
  */
 class SegmentLabelTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   private hoverTimer: ReturnType<typeof setTimeout> | null;
   private hover?: Hover;
   /** Whether the last draw of the pane of the pointer had a label. */

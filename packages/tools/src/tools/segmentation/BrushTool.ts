@@ -49,7 +49,7 @@ import LabelmapBaseTool from './LabelmapBaseTool';
 class BrushTool extends LabelmapBaseTool {
   /** Ends the watch on whatever can take the stroke away before release. */
   private endWatch?: () => void;
-  static toolName;
+  static toolName: string;
   // Remember the last drag position in both canvas and world space so we can
   // pass a full stroke segment to the strategies instead of a single point.
   private _lastDragInfo: {

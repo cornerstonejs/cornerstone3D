@@ -22,7 +22,7 @@ const PT = 'PT';
  *
  */
 class WindowLevelTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   constructor(
     toolProps = {},
     defaultToolProps = {

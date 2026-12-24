@@ -53,7 +53,7 @@ function getFarthestPoints(points: Types.Point2[]): Types.Point2[] {
  */
 class ReferenceLines extends AnnotationDisplayTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
 
   _throttledCalculateCachedStats: Function;
   editData: {

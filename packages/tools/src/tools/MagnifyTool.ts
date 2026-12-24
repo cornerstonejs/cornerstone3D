@@ -22,7 +22,7 @@ import {
 const MAGNIFY_VIEWPORT_ID = 'magnify-viewport';
 
 class MagnifyTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   editData: {
     referencedImageId: string;
     viewportsToRender: Types.IViewport[];

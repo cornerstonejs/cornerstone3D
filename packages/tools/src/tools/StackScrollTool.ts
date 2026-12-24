@@ -11,7 +11,7 @@ import type { PublicToolProps, ToolProps, EventTypes } from '../types';
  * stack of images by pressing the mouse click and dragging
  */
 class StackScrollTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   deltaY: number;
   constructor(
     toolProps: PublicToolProps = {},

@@ -85,7 +85,7 @@ const { transformWorldToIndex } = csUtils;
  * // it so that the handles are grabbable on all slices.
  */
 class RectangleROIStartEndThresholdTool extends RectangleROITool {
-  static toolName;
+  static toolName: string;
 
   /** One stored result as values of getMeasurements(). */
   static readMeasurement(stats: CachedStats): MeasurementValues | undefined {

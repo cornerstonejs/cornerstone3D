@@ -29,7 +29,7 @@ type PannedViewport = {
  * Tool that pans the camera in the plane defined by the viewPlaneNormal and the viewUp.
  */
 class PanTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   constructor(
     toolProps: PublicToolProps = {},
     defaultToolProps: ToolProps = {

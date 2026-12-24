@@ -161,7 +161,7 @@ const OPERATION = {
  */
 class CrosshairsTool extends AnnotationTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
   static minimalModeExamples = new Map<
     string,
     {

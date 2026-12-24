@@ -248,7 +248,7 @@ function parseCssColorToRGB(color: string): [number, number, number] {
  */
 class WorldCrosshairTool extends AnnotationTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
   /** User-facing label for this tool. */
   static toolLabel = 'Reference Point';
 

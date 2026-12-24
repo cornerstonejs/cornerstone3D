@@ -30,7 +30,7 @@ import {
 const KEEP_ORIENTATION = { resetOrientation: false };
 
 class TrackballRotateTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   touchDragCallback: (evt: EventTypes.InteractionEventType) => void;
   mouseDragCallback: (evt: EventTypes.InteractionEventType) => void;
   _resizeObservers = new Map();

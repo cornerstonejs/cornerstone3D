@@ -44,7 +44,7 @@ type WholeBodySegmentToolData = GrowCutToolData & {
 };
 
 class WholeBodySegmentTool extends GrowCutBaseTool {
-  static toolName;
+  static toolName: string;
   protected growCutData: WholeBodySegmentToolData | null;
 
   constructor(

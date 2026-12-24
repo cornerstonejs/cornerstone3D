@@ -44,7 +44,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 
 class WindowLevelRegionTool extends AnnotationTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
 
   editData: {
     annotation: Annotation;

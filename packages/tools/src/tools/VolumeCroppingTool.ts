@@ -209,7 +209,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  *
  */
 class VolumeCroppingTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   seriesInstanceUID?: string;
   touchDragCallback: (evt: EventTypes.InteractionEventType) => void;
   mouseDragCallback: (evt: EventTypes.InteractionEventType) => void;

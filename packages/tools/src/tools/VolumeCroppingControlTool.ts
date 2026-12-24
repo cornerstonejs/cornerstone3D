@@ -187,7 +187,7 @@ const CROPPING_TOOL_NAME = 'VolumeCropping';
  */
 class VolumeCroppingControlTool extends AnnotationTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
   seriesInstanceUID?: string;
   clippingPlanes: ClippingPlane[] = [];
   disjointSegmentation = false;

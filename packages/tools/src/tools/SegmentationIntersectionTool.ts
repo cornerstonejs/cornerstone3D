@@ -106,7 +106,7 @@ const cutSurfaceDataByOutlines = new WeakMap<
  */
 class SegmentationIntersectionTool extends AnnotationDisplayTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
 
   constructor(
     toolProps: PublicToolProps = {},

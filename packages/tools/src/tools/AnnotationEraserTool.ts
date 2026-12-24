@@ -10,7 +10,7 @@ import { setAnnotationSelected } from '../stateManagement/annotation/annotationS
 import { getToolGroupForViewport } from '../store/ToolGroupManager';
 
 class AnnotationEraserTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   constructor(
     toolProps: PublicToolProps = {},
     defaultToolProps: ToolProps = {

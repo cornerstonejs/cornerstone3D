@@ -29,7 +29,7 @@ import { getToolGroup } from '../store/ToolGroupManager';
  */
 class ScaleOverlayTool extends AnnotationDisplayTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
 
   _throttledCalculateCachedStats: Function;
   editData: {

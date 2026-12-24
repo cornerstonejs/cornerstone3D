@@ -35,7 +35,7 @@ function span(points: ITouchPoints[]): number {
  *
  */
 class ZoomTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   touchDragCallback: (evt: EventTypes.TouchDragEventType) => void;
   mouseDragCallback: (evt: EventTypes.InteractionEventType) => void;
 

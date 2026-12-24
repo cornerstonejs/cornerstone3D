@@ -15,7 +15,7 @@ import {
  * the image by pressing the mouse click and dragging
  */
 class PlanarRotateTool extends BaseTool {
-  static toolName;
+  static toolName: string;
   touchDragCallback: (evt: EventTypes.MouseDragEventType) => void;
   mouseDragCallback: (evt: EventTypes.MouseDragEventType) => void;
 

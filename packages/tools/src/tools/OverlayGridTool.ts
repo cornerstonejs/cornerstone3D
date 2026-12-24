@@ -44,7 +44,7 @@ export type OverlayGridAnnotation = Annotation & {
  */
 class OverlayGridTool extends AnnotationDisplayTool {
   static annotationKind = 'toolState' as const;
-  static toolName;
+  static toolName: string;
 
   _throttledCalculateCachedStats: Function;
   isDrawing: boolean;

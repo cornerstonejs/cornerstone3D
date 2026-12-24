@@ -28,7 +28,7 @@ import type { StyleSpecifier } from '../../types/AnnotationStyle';
  * abstract methods.
  */
 abstract class AnnotationDisplayTool extends BaseTool {
-  static toolName;
+  static toolName: string;
 
   // ===================================================================
   // Abstract Methods - Must be implemented.
