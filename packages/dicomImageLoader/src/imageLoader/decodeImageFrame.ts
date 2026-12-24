@@ -6,7 +6,29 @@ import decodeJPEGBaseline8BitColor from './decodeJPEGBaseline8BitColor';
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
 import { getWebWorkerManager } from '@cornerstonejs/core';
+import { transfer } from 'comlink';
 import type { LoaderDecodeOptions } from '../types';
+
+/**
+ * The bytes of a frame as they go to the worker, and whether they can be
+ * transferred, which leaves the page without them. That is right for bytes that
+ * only this decode uses: those of a loader that says so, or a copy made here.
+ *
+ * A message copies the whole buffer that a view looks at. A frame that is a
+ * view of its file would send the file, so its own bytes are copied first.
+ */
+function getTaskPixelData(
+  pixelData: ByteArray,
+  isOwned: boolean
+): { bytes: ByteArray; canTransfer: boolean } {
+  if (!(pixelData.buffer instanceof ArrayBuffer)) {
+    return { bytes: pixelData, canTransfer: false };
+  }
+
+  return isOwned || pixelData.byteLength === pixelData.buffer.byteLength
+    ? { bytes: pixelData, canTransfer: isOwned }
+    : { bytes: new Uint8Array(pixelData), canTransfer: true };
+}
 
 function processDecodeTask(
   imageFrame: Types.IImageFrame,
@@ -28,20 +50,22 @@ function processDecodeTask(
 
   const webWorkerManager = getWebWorkerManager();
   const priority = options.priority || undefined;
-  const transferList = options.transferPixelData
-    ? [pixelData.buffer]
-    : undefined;
+  const { bytes, canTransfer } = getTaskPixelData(
+    pixelData,
+    options.transferPixelData === true
+  );
+  const task = {
+    imageFrame,
+    transferSyntax,
+    pixelData: bytes,
+    options,
+    decodeConfig,
+  };
 
   return webWorkerManager.executeTask(
     'dicomImageLoader',
     'decodeTask',
-    {
-      imageFrame,
-      transferSyntax,
-      pixelData,
-      options,
-      decodeConfig,
-    },
+    canTransfer ? transfer(task, [bytes.buffer]) : task,
     {
       priority,
       requestType: options?.requestType,

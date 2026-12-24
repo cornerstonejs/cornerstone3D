@@ -1,7 +1,7 @@
 /* eslint-disable complexity */
 import bilinear from './shared/scaling/bilinear';
 import replicate from './shared/scaling/replicate';
-import { expose } from 'comlink';
+import { expose, transfer } from 'comlink';
 
 import decodeLittleEndian from './shared/decoders/decodeLittleEndian';
 import decodeBigEndian from './shared/decoders/decodeBigEndian';
@@ -421,8 +421,21 @@ export async function decodeImageFrame(
   return postProcessed;
 }
 
+/**
+ * Gives the decoded pixels to the page, which would get a copy of them
+ * otherwise. Nothing here uses them again. Shared memory cannot be
+ * transferred, and the page has it already.
+ */
+function handOverPixels(imageFrame) {
+  const { buffer } = imageFrame.pixelData;
+
+  return buffer instanceof ArrayBuffer
+    ? transfer(imageFrame, [buffer])
+    : imageFrame;
+}
+
 const obj = {
-  decodeTask({
+  async decodeTask({
     imageFrame,
     transferSyntax,
     decodeConfig,
@@ -430,13 +443,15 @@ const obj = {
     pixelData,
     callbackFn,
   }) {
-    return decodeImageFrame(
-      imageFrame,
-      transferSyntax,
-      pixelData,
-      decodeConfig,
-      options,
-      callbackFn
+    return handOverPixels(
+      await decodeImageFrame(
+        imageFrame,
+        transferSyntax,
+        pixelData,
+        decodeConfig,
+        options,
+        callbackFn
+      )
     );
   },
 };

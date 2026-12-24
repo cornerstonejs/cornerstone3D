@@ -231,6 +231,8 @@ function loadImageFromNetwork(
           const useOptions = {
             ...options,
             decodeLevel,
+            // The request gives each decode bytes of its own.
+            transferPixelData: true,
           };
           const image = (await createImage(
             imageId,

@@ -32,6 +32,21 @@ function getDecodeTransferSyntax(dataSet: DataSet): string {
     : transferSyntax;
 }
 
+/**
+ * The options to decode a frame of a file. The file stays for its other frames,
+ * so the bytes of a frame leave the page only when they are a copy.
+ */
+function getDecodeOptions(
+  options: DICOMLoaderImageOptions,
+  dataSet: DataSet,
+  pixelData: ByteArray
+) {
+  return {
+    ...options,
+    transferPixelData: pixelData?.buffer !== dataSet.byteArray.buffer,
+  };
+}
+
 // add a decache callback function to clear out our dataSetCacheManager
 function addDecache(imageLoadObject: Types.IImageLoadObject, imageId: string) {
   imageLoadObject.decache = function () {
@@ -83,7 +98,7 @@ function loadImageFromPromise(
           imageId,
           pixelData,
           transferSyntax,
-          options
+          getDecodeOptions(options, dataSet, pixelData)
         );
 
         addDecache(imageLoadObject, imageId);
@@ -145,7 +160,12 @@ function loadImageFromDataSet(
         const pixelData = getPixelData(dataSet, frame);
         const transferSyntax = getDecodeTransferSyntax(dataSet);
 
-        imagePromise = createImage(imageId, pixelData, transferSyntax, options);
+        imagePromise = createImage(
+          imageId,
+          pixelData,
+          transferSyntax,
+          getDecodeOptions(options, dataSet, pixelData)
+        );
       } catch (error) {
         // Reject the error, and the dataSet
         reject({
@@ -228,7 +248,8 @@ function loadImageFromNaturalizedMetadata(
   options: DICOMLoaderImageOptions = {}
 ): Types.IImageLoadObject {
   const parsedImageId = parseImageId(imageId);
-  options = Object.assign({}, options);
+  // The metadata keep the bytes for the next load of the frame.
+  options = Object.assign({}, options, { transferPixelData: false });
   delete (options as Record<string, unknown>).loader;
 
   const schemeLoader = getLoaderForScheme(parsedImageId.scheme);

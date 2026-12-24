@@ -125,3 +125,15 @@ describe('A streaming volume whose requests an application queued', () => {
     expect(callback).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('The options of the requests of a streaming volume', () => {
+  // A loader can keep the bytes of a frame, as the metadata of a file do. A
+  // transfer to a worker would leave it an empty buffer for the next load.
+  it('leave it to the loader whether the bytes of a frame may be transferred', () => {
+    const { volume } = makeVolume('transfer');
+
+    volume.getImageLoadRequests(0).forEach(({ options }) => {
+      expect(options.transferPixelData).toBe(false);
+    });
+  });
+});

@@ -1075,7 +1075,9 @@ export class BaseStreamingImageVolume
         // and therefore doesn't have the scalingParameters
         scalingParameters,
       },
-      transferPixelData: true,
+      // Only a loader knows whether it keeps the bytes of a frame. The loader
+      // that made them for one decode lets them go to its worker.
+      transferPixelData: false,
       requestType: requestTypeDefault,
       transferSyntaxUID,
       // The loader is used to load the image into the cache

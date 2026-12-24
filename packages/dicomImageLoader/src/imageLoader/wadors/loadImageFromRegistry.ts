@@ -83,7 +83,9 @@ export function loadImageFromCompressedFrameRegistry(
   }
 
   const start = Date.now();
-  return createImage(imageId, concatenated, transferSyntaxUid, options).then(
+  // The registry keeps the bytes for the next load of the frame.
+  const useOptions = { ...options, transferPixelData: false };
+  return createImage(imageId, concatenated, transferSyntaxUid, useOptions).then(
     (image) => {
       const out = image as DICOMLoaderIImage;
       out.imageQualityStatus = ImageQualityStatus.FULL_RESOLUTION;
