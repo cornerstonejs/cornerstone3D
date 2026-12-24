@@ -12,7 +12,6 @@ import {
   readVOILUTState,
   type VOILUTDefaults,
 } from '../../helpers/planarImageRendering';
-import { vec3 } from 'gl-matrix';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import {
   hasFailedDraw,
@@ -20,12 +19,7 @@ import {
   recordFailedDraw,
   validateTextureMode,
 } from '../../../init';
-import {
-  Events,
-  MetadataModules,
-  ViewportStatus,
-  ViewportType,
-} from '../../../enums';
+import { Events, ViewportStatus, ViewportType } from '../../../enums';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import { coreLog } from '../../../utilities/logger';
 import {
@@ -41,7 +35,6 @@ import type {
   IImageData,
   IStackInput,
   ImageActor,
-  Mat3,
   Point2,
   Point3,
   ReferenceCompatibleOptions,
@@ -59,7 +52,6 @@ import { deepEqual } from '../../../utilities/deepEqual';
 import { announceViewChange } from '../../../utilities/viewChangeBridge';
 import imageIdToURI from '../../../utilities/imageIdToURI';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
-import { getImageFrame } from '../../../utilities/imageFrame';
 import { getNormalizedAspectRatio } from '../../../utilities/getNormalizedAspectRatio';
 import { indexStackDimensionGroups } from '../../../utilities/getViewportDimensionGroup';
 import triggerEvent from '../../../utilities/triggerEvent';
@@ -77,17 +69,7 @@ import { isSegmentationOverlayData } from '../renderingFidelity';
 import type { ViewportWidget } from '../Volume3D/VolumeViewport3DTypes';
 import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import {
-  getReferencedImageIdOfContexts,
-  getStackImageHalfSlices,
-  hasImagePosition,
-  hasNeighbourImageAtSamePosition,
-  isOnTurnedSlice,
-  isViewReferenceViewable,
-  isViewReferenceViewableAsVolume,
-} from '../viewReferenceCompatibility';
-import {
   SLICE_BAND_MEMBER,
-  isPointInSliceBand,
   type SliceBand,
 } from '../../../utilities/sliceBand';
 import {
@@ -141,6 +123,8 @@ import PlanarWithheldSlabs from './PlanarWithheldSlabs';
 import PlanarRemounts from './PlanarRemounts';
 import PlanarDataLoader from './PlanarDataLoader';
 import PlanarOrientations from './PlanarOrientations';
+import { createPlanarReferenceViewableCheck } from './planarReferenceViewableCheck';
+import { createPlanarSliceBand } from './planarSliceBand';
 import {
   getPlanarOpeningSlice,
   getPlanarSliceOfTurnedView,
@@ -153,10 +137,6 @@ import {
   drawWithoutShowing,
   scheduleBeforeEngineFrame,
 } from './planarEngineFrames';
-import {
-  getPlanarVolumeSliceGrid,
-  placePointOnGridSlice,
-} from './planarSliceBasis';
 import type {
   PlanarRendering,
   PlanarVtkFrameRendering,
@@ -174,12 +154,6 @@ import PlanarMountRecords from './PlanarMountRecords';
 import PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
 import PlanarViewReferenceController from './PlanarViewReferenceController';
 import { getOrientationOfReference } from './planarReferenceOrientation';
-import {
-  getPlanarImageReferenceForStack,
-  getPlanarReferenceForViewableCheck,
-  hasNonFiniteViewReferenceGeometry,
-  locatesOnlyByPoint,
-} from './planarViewReference';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses/createSharpeningSmoothingRenderPasses';
 import {
   getMountedOptions,
@@ -2520,94 +2494,16 @@ class PlanarViewport extends BaseViewport<
    */
   getReferenceViewableCheck(): ReferenceViewableCheck {
     const currentImageId = this.getCurrentImageId();
-    let sourceCanTurn: boolean | undefined;
-    const canTurn = (): boolean =>
-      (sourceCanTurn ??= this.volumeMoves.canMove(
-        this.getSourceDisplaySetId()
-      ));
-    let band: SliceBand | null | undefined;
-    const isNearSliceOnDisplay = (point: Point3): boolean => {
-      band ??= this.createSliceBand(currentImageId) ?? null;
 
-      return Boolean(band) && isPointInSliceBand(band, point);
-    };
-    let camera: Pick<ICamera, 'focalPoint' | 'viewPlaneNormal'> | null;
-    const getCamera = () =>
-      (camera ??= this.getResolvedView()?.toICamera() ?? null);
-    const contexts = this.getReferenceViewContexts().map((reference) => ({
-      ...reference,
-      isPointOnSlice: isNearSliceOnDisplay,
-    }));
-
-    return (viewRef, options = {}) => {
-      if (!viewRef || hasNonFiniteViewReferenceGeometry(viewRef)) {
-        return false;
-      }
-
-      // The phase of a reference that names one still counts.
-      if (
-        currentImageId &&
-        viewRef.referencedImageId === currentImageId &&
-        viewRef.dimensionGroupNumber === undefined
-      ) {
-        return true;
-      }
-
-      const checkOptions = {
-        ...options,
-        withOrientation: Boolean(
-          options.asVolume || (options.withOrientation && canTurn())
-        ),
-      };
-      const reference = currentImageId
-        ? getPlanarReferenceForViewableCheck(viewRef)
-        : withPlaneOfImage(
-            getPlanarReferenceForViewableCheck(viewRef),
-            contexts
-          );
-
-      if (locatesOnlyByPoint(viewRef)) {
-        if (!isViewReferenceViewable(reference, contexts, checkOptions)) {
-          return (
-            Boolean(options.asVolume) &&
-            isViewReferenceViewableAsVolume(reference, contexts)
-          );
-        }
-
-        const points = viewRef.cameraFocalPoint
-          ? [viewRef.cameraFocalPoint]
-          : (options.points ?? []);
-
-        if (!points.length || options.withNavigation || options.asVolume) {
-          return true;
-        }
-
-        if (checkOptions.withOrientation) {
-          return points.every((point) =>
-            isOnTurnedSlice(point, viewRef.viewPlaneNormal, {
-              cameraFocalPoint: getCamera()?.focalPoint as Point3,
-            })
-          );
-        }
-
-        return points.every(isNearSliceOnDisplay);
-      }
-
-      const imageReference =
-        currentImageId && options.withNavigation
-          ? getPlanarImageReferenceForStack(reference)
-          : undefined;
-
-      return (
-        isViewReferenceViewable(reference, contexts, checkOptions) ||
-        Boolean(
-          imageReference &&
-            isViewReferenceViewable(imageReference, contexts, checkOptions)
-        ) ||
-        (Boolean(options.asVolume) &&
-          isViewReferenceViewableAsVolume(reference, contexts))
-      );
-    };
+    return createPlanarReferenceViewableCheck({
+      currentImageId,
+      viewContexts: this.getReferenceViewContexts(),
+      canSourceTurn: () =>
+        this.volumeMoves.canMove(this.getSourceDisplaySetId()),
+      createSliceBand: () => this.createSliceBand(currentImageId),
+      getFocalPoint: () =>
+        this.getResolvedView()?.toICamera()?.focalPoint as Point3 | undefined,
+    });
   }
 
   /**
@@ -2621,91 +2517,20 @@ class PlanarViewport extends BaseViewport<
     return this.createSliceBand(this.getCurrentImageId());
   }
 
-  /**
-   * The slice band of the slice on display. In the plane of the images it
-   * lies on the image on display and reaches half the distance to the
-   * neighbouring image on each side (`getStackImageHalfSlices`), by the
-   * image planes of the images, so the images drawn as they are and their
-   * volume give the same band. In a plane across the images it lies on the
-   * slice of the volume that the view is on (`getSliceIndex`), which the
-   * contour cuts of a segmentation are drawn for, and reaches half the scroll
-   * step each way. The focal point can lie anywhere in it, as after a jump to
-   * a point.
-   */
   private createSliceBand(
     currentImageId: string | undefined
   ): SliceBand | undefined {
-    const view = this.getResolvedView()?.toICamera();
-    const viewNormal = view?.viewPlaneNormal;
-    const length = viewNormal
-      ? Math.hypot(viewNormal[0], viewNormal[1], viewNormal[2])
-      : 0;
-
-    if (!view?.focalPoint || !(length > 0)) {
-      return;
-    }
-
-    const normal: Point3 = [
-      viewNormal[0] / length,
-      viewNormal[1] / length,
-      viewNormal[2] / length,
-    ];
-    const FrameOfReferenceUID = this.getFrameOfReferenceUID();
-
-    if (currentImageId) {
-      const imageIds = this.getSliceImageIds();
-      const imageIdIndex = Math.max(0, imageIds.indexOf(currentImageId));
-      // The image data of images drawn as they are is that of the image on
-      // display; that of a volume starts at its first slice.
-      const imagePlane = isImageRenderMode(
+    return createPlanarSliceBand({
+      view: this.getResolvedView()?.toICamera(),
+      currentImageId,
+      drawsImages: isImageRenderMode(
         this.getCurrentBinding()?.rendering.renderMode
-      )
-        ? (this.getImageData() as CPUIImageData | undefined)
-        : getImagePlaneData(currentImageId);
-
-      if (!imagePlane) {
-        return;
-      }
-
-      const halfSlices = getStackImageHalfSlices(
-        imageIds,
-        imageIdIndex,
-        imagePlane
-      );
-      const imageNormal = imagePlane.direction.slice(6, 9) as Point3;
-      // The half slices count along the normal of the image, which the view
-      // can look along either way.
-      const reversed =
-        vec3.dot(imageNormal as unknown as vec3, normal as unknown as vec3) < 0;
-
-      return {
-        FrameOfReferenceUID,
-        point: [...imagePlane.origin] as Point3,
-        normal,
-        below: reversed ? halfSlices.above : halfSlices.below,
-        above: reversed ? halfSlices.below : halfSlices.above,
-        byImage:
-          !hasImagePosition(currentImageId) ||
-          hasNeighbourImageAtSamePosition(imageIds, imageIdIndex, imageNormal),
-      };
-    }
-
-    const volume = this.mountedData.getImageVolume();
-
-    if (!volume) {
-      return;
-    }
-
-    const grid = getPlanarVolumeSliceGrid(volume, normal);
-    const { step } = grid;
-
-    return {
-      FrameOfReferenceUID,
-      point: placePointOnGridSlice(grid, normal, view.focalPoint as Point3),
-      normal,
-      below: step / 2,
-      above: step / 2,
-    };
+      ),
+      getFrameOfReferenceUID: () => this.getFrameOfReferenceUID(),
+      getImageIds: () => this.getSliceImageIds(),
+      getImageData: () => this.getImageData() as CPUIImageData | undefined,
+      getImageVolume: () => this.mountedData.getImageVolume(),
+    });
   }
 
   /**
@@ -4017,78 +3842,6 @@ function cloneViewportOptions(
   options: PlanarViewportInputOptions = {}
 ): PlanarViewportInputOptions {
   return deepClone(options);
-}
-
-/**
- * The plane of an image by its image plane metadata, as the image data of
- * that image gives it: its position, its row, column and normal directions
- * and its spacing, the slice thickness across. Undefined without a position
- * or the directions.
- */
-function getImagePlaneData(
-  imageId: string
-): Pick<CPUIImageData, 'direction' | 'origin' | 'spacing'> | undefined {
-  const plane = metaData.get(MetadataModules.IMAGE_PLANE, imageId);
-  const { imagePositionPatient, rowCosines, columnCosines } = plane ?? {};
-
-  if (
-    imagePositionPatient?.length !== 3 ||
-    rowCosines?.length !== 3 ||
-    columnCosines?.length !== 3
-  ) {
-    return;
-  }
-
-  const frame = getImageFrame(plane);
-  const normal = vec3.cross(
-    vec3.create(),
-    frame.rowCosines,
-    frame.columnCosines
-  );
-
-  return {
-    origin: [...frame.origin] as Point3,
-    direction: [...frame.rowCosines, ...frame.columnCosines, ...normal] as Mat3,
-    spacing: [
-      plane.columnPixelSpacing ?? 1,
-      plane.rowPixelSpacing ?? 1,
-      plane.sliceThickness ?? 1,
-    ] as Point3,
-  };
-}
-
-/**
- * A reference that names an image and no plane, with the plane of that
- * image, for a view across the images: an image lies in its own plane, so
- * such a view shows it only after a turn.
- */
-function withPlaneOfImage(
-  viewRef: ViewReference,
-  contexts: ViewReferenceContext[]
-): ViewReference {
-  if (viewRef.viewPlaneNormal || viewRef.planeRestriction) {
-    return viewRef;
-  }
-
-  const imageId =
-    getReferencedImageIdOfContexts(viewRef, contexts) ??
-    viewRef.referencedImageId;
-  const plane = imageId
-    ? metaData.get(MetadataModules.IMAGE_PLANE, imageId)
-    : undefined;
-
-  if (plane?.rowCosines?.length !== 3 || plane.columnCosines?.length !== 3) {
-    return viewRef;
-  }
-
-  const { rowCosines, columnCosines } = getImageFrame(plane);
-
-  return {
-    ...viewRef,
-    viewPlaneNormal: [
-      ...vec3.cross(vec3.create(), rowCosines, columnCosines),
-    ] as Point3,
-  };
 }
 
 export default PlanarViewport;
