@@ -4,6 +4,7 @@ import { PlanarRenderModeId } from './planarRenderModeIds';
 import type {
   ICamera,
   IDynamicImageVolume,
+  IImageVolume,
   Point3,
   ReferenceCompatibleOptions,
   ViewReference,
@@ -35,6 +36,11 @@ import {
 } from '../viewReferenceCompatibility';
 import type { LoadedData } from '../ViewportArchitectureTypes';
 import type { PlanarRendering } from './planarRuntimeTypes';
+import {
+  getLayerView,
+  getLayerViewState,
+  type PlanarLayerView,
+} from './planarLayerView';
 import { getVolumeImageIdIndexWorldPoint } from './planarSliceBasis';
 import {
   getPlanarDimensionGroupReferenceContext,
@@ -177,7 +183,7 @@ class PlanarViewReferenceController {
     const referenceContext = this.getPlanarReferenceContext(viewRefSpecifier);
 
     return getPlanarReferencedImageId({
-      viewState: this.host.getViewState(),
+      ...this.readView(referenceContext),
       data: referenceContext?.data,
       frameOfReferenceUID: referenceContext?.frameOfReferenceUID,
       rendering: referenceContext?.rendering,
@@ -192,7 +198,7 @@ class PlanarViewReferenceController {
     const referenceContext = this.getPlanarReferenceContext(viewRefSpecifier);
 
     return getPlanarViewReference({
-      viewState: this.host.getViewState(),
+      ...this.readView(referenceContext),
       displaySetId: referenceContext?.displaySetId,
       frameOfReferenceUID:
         referenceContext?.frameOfReferenceUID ?? this.getFrameOfReferenceUID(),
@@ -202,6 +208,40 @@ class PlanarViewReferenceController {
       viewRefSpecifier,
       referencePlaneThickness: this.getReferenceSlabDepth(referenceContext),
     });
+  }
+
+  /**
+   * The view as the display set of a reference shows it: the view state of the
+   * viewport for the source, and for a layer the plane of the source in its own
+   * slices (`getLayerViewState`), with what it shows there.
+   */
+  private readView(referenceContext: PlanarReferenceContext | undefined): {
+    viewState: PlanarViewState;
+    layer?: PlanarLayerView;
+  } {
+    const viewState = this.host.getViewState();
+
+    if (
+      !referenceContext?.rendering ||
+      this.host.getBinding(referenceContext.displaySetId) ===
+        this.host.getCurrentBinding()
+    ) {
+      return { viewState };
+    }
+
+    const { rendering } = referenceContext;
+    const camera = this.host.getRenderContext().view?.activeSourceICamera;
+
+    return {
+      viewState: isVolumeRenderMode(rendering.renderMode)
+        ? getLayerViewState(
+            viewState,
+            (rendering as { imageVolume?: IImageVolume }).imageVolume,
+            camera
+          )
+        : viewState,
+      layer: getLayerView(rendering, viewState, camera),
+    };
   }
 
   /**
@@ -230,7 +270,7 @@ class PlanarViewReferenceController {
     const referenceContext = this.getPlanarReferenceContext(viewRefSpecifier);
 
     return getPlanarViewReferenceId({
-      viewState: this.host.getViewState(),
+      ...this.readView(referenceContext),
       frameOfReferenceUID: referenceContext?.frameOfReferenceUID,
       data: referenceContext?.data,
       rendering: referenceContext?.rendering,
@@ -458,7 +498,9 @@ class PlanarViewReferenceController {
     referenceContext: PlanarReferenceContext
   ): ViewReferenceContext {
     const view = this.resolveReferenceView(referenceContext);
-    const resolvedView = view?.toICamera();
+    const { layer } = this.readView(referenceContext);
+    const hidesLayer = layer?.hasSlice === false;
+    const resolvedView = hidesLayer ? layer.camera : view?.toICamera();
     const volumeId = this.host.getMountedVolumeId(
       referenceContext.displaySetId
     );
@@ -475,10 +517,10 @@ class PlanarViewReferenceController {
       displaySetIds: [referenceContext.data.id],
       frameOfReferenceUID: referenceContext.frameOfReferenceUID,
       imageIds: this.getImageIdsBySliceIndex(referenceContext),
-      currentImageIdIndex: this.getReferenceImageIdIndex(
-        referenceContext,
-        view
-      ),
+      // No image of a layer is on display where it has none.
+      currentImageIdIndex: hidesLayer
+        ? undefined
+        : this.getReferenceImageIdIndex(referenceContext, view),
       numberOfSlices:
         typeof maxImageIdIndex === 'number' ? maxImageIdIndex + 1 : undefined,
       planar: true,
@@ -520,7 +562,7 @@ class PlanarViewReferenceController {
 
     const [first, last] = [0, imageIds.length - 1].map((sliceIndex) =>
       resolvePlanarViewportView({
-        viewState: this.host.getViewState(),
+        viewState: this.readView(referenceContext).viewState,
         data,
         rendering,
         renderContext: this.host.getRenderContext(),
@@ -560,7 +602,7 @@ class PlanarViewReferenceController {
    */
   private resolveReferenceView(referenceContext: PlanarReferenceContext) {
     return resolvePlanarViewportView({
-      viewState: this.host.getViewState(),
+      viewState: this.readView(referenceContext).viewState,
       data: referenceContext.data,
       frameOfReferenceUID: referenceContext.frameOfReferenceUID,
       rendering: referenceContext.rendering,

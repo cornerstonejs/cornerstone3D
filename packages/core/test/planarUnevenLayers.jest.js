@@ -171,7 +171,9 @@ describe('Over acquired images, a layer shows at each place the image acquired t
   it('with images that step sideways, which make no volume at all', async () => {
     const places = without();
 
-    createLayer('pt', places, { shift: (slice) => (slice === 4 ? 5 : 0) });
+    createLayer('pt', places, {
+      origin: (slice) => [slice === 4 ? 5 : 0, 0, places[slice]],
+    });
     await mount('ct', 'pt');
     await settle();
     expect(await scrollThrough(ctPlaces)).toEqual(expectedOn(ctPlaces, places));

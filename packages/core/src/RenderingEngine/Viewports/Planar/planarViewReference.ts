@@ -42,6 +42,7 @@ import type {
 } from './PlanarViewportTypes';
 import { resolvePlanarViewportView } from './PlanarResolvedView';
 import type { PlanarRendering } from './planarRuntimeTypes';
+import type { PlanarLayerView } from './planarLayerView';
 import {
   getShownDimensionGroupNumber,
   getDimensionGroupVolume,
@@ -60,7 +61,12 @@ import { getImageDimensionGroup } from '../../../utilities/getViewportDimensionG
  * and viewPlaneNormal are used to find the closest imageId in the volume's
  * imageId list (`getClosestImageIdOfVolume`).
  *
- * @param args.viewState - The current semantic PlanarViewState.
+ * A layer names the image that it shows on the plane of the source, and none
+ * where it has no slice.
+ *
+ * @param args.viewState - The current semantic PlanarViewState, of a layer as
+ * `getLayerViewState` gives it.
+ * @param args.layer - What a layer shows, undefined for the source.
  * @param args.data - The loaded PlanarPayload (provides imageIds and volumeId).
  * @param args.rendering - The active render-path state.
  * @param args.renderContext - The viewport render context (provides canvas refs).
@@ -74,10 +80,11 @@ export function getPlanarReferencedImageId(args: {
   rendering?: PlanarRendering;
   renderContext: PlanarViewportRenderContext;
   viewRefSpecifier?: ViewReferenceSpecifier;
+  layer?: PlanarLayerView;
 }): string | undefined {
   const { rendering, viewRefSpecifier } = args;
 
-  if (!rendering) {
+  if (!rendering || showsNoSlice(args)) {
     return;
   }
 
@@ -224,6 +231,10 @@ export function getPlanarDimensionGroupReferenceContext(
  * point of the view state, which can lie between two slices. A slice that
  * lies on no image, as a slice of an oblique view, names no image.
  *
+ * The reference of a layer is of the plane of the source, moved onto the slice
+ * that the layer shows there. Where the layer has none, it names the plane of
+ * the source with no image and no slice index.
+ *
  * @returns A ViewReference suitable for `isReferenceViewable` comparisons.
  */
 export function getPlanarViewReference(args: {
@@ -235,20 +246,24 @@ export function getPlanarViewReference(args: {
   renderContext: PlanarViewportRenderContext;
   viewRefSpecifier?: ViewReferenceSpecifier;
   referencePlaneThickness?: number;
+  layer?: PlanarLayerView;
 }): ViewReference {
   const { frameOfReferenceUID, rendering, viewRefSpecifier } = args;
   const { dimensionGroupNumber } = getPlanarDimensionGroupReferenceContext(
     args.viewState,
     args.data?.imageVolume
   );
+  const hidesLayer = showsNoSlice(args);
   const sliceIndex =
     viewRefSpecifier?.sliceIndex ??
-    (rendering ? getCurrentSliceIndex(rendering) : undefined);
+    (rendering && !hidesLayer ? getCurrentSliceIndex(rendering) : undefined);
   const rangeEndSliceIndex = viewRefSpecifier?.rangeEndSliceIndex;
-  const targetCamera = getPlanarResolvedViewForReference({
-    ...args,
-    sliceIndex,
-  })?.toICamera();
+  const targetCamera = hidesLayer
+    ? args.layer.camera
+    : onPlaneOfLayer(
+        args.layer,
+        getPlanarResolvedViewForReference({ ...args, sliceIndex })?.toICamera()
+      );
   const viewPlaneNormal = toPoint3(targetCamera?.viewPlaneNormal);
   const referencedImageId = getPlanarReferencedImageId(
     rendering &&
@@ -380,10 +395,11 @@ export function getPlanarViewReferenceId(args: {
   rendering?: PlanarRendering;
   renderContext: PlanarViewportRenderContext;
   viewRefSpecifier?: ViewReferenceSpecifier;
+  layer?: PlanarLayerView;
 }): string | null {
   const { rendering, viewRefSpecifier } = args;
 
-  if (!rendering) {
+  if (!rendering || showsNoSlice(args)) {
     return null;
   }
 
@@ -600,6 +616,53 @@ export function isPlanarPlaneViewable(args: {
   );
 
   return isEqual(0, vec3.dot(pointVector, viewPlaneNormal as unknown as vec3));
+}
+
+/** Whether a reference is of a layer on a place where it has no slice. */
+function showsNoSlice({
+  layer,
+  viewRefSpecifier,
+}: {
+  layer?: PlanarLayerView;
+  viewRefSpecifier?: ViewReferenceSpecifier;
+}): boolean {
+  return (
+    layer?.hasSlice === false && viewRefSpecifier?.sliceIndex === undefined
+  );
+}
+
+/**
+ * The camera of the source, moved along the view onto the slice of a layer. A
+ * layer that was acquired in another place has a centre of its own, but shows
+ * in the view of the source. The camera itself without a layer.
+ */
+function onPlaneOfLayer<
+  TCamera extends { focalPoint?: Point3; viewPlaneNormal?: Point3 },
+>(
+  layer: PlanarLayerView | undefined,
+  camera: TCamera | undefined
+): TCamera | PlanarLayerView['camera'] | undefined {
+  if (!layer || !camera?.focalPoint) {
+    return camera;
+  }
+
+  const { focalPoint, viewPlaneNormal } = layer.camera;
+  const distance = vec3.dot(
+    vec3.sub(vec3.create(), camera.focalPoint, focalPoint),
+    viewPlaneNormal
+  );
+
+  return {
+    ...layer.camera,
+    focalPoint: toPoint3(
+      vec3.scaleAndAdd(
+        vec3.create(),
+        focalPoint,
+        viewPlaneNormal,
+        distance
+      ) as Point3
+    ),
+  };
 }
 
 /** Extracts the current slice index from any PlanarRendering variant. */

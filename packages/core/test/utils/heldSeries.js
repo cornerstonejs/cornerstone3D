@@ -97,14 +97,10 @@ function provider(type, imageId) {
       frameOfReferenceUID: series.frameOfReferenceUID,
       rows: SIZE,
       columns: SIZE,
-      imageOrientationPatient: [1, 0, 0, 0, 1, 0],
-      rowCosines: [1, 0, 0],
-      columnCosines: [0, 1, 0],
-      imagePositionPatient: [
-        series.shift(sliceOf(imageId)),
-        0,
-        series.position(sliceOf(imageId)),
-      ],
+      imageOrientationPatient: series.orientation,
+      rowCosines: series.orientation.slice(0, 3),
+      columnCosines: series.orientation.slice(3),
+      imagePositionPatient: series.origin(sliceOf(imageId)),
       pixelSpacing: [1, 1],
       rowPixelSpacing: 1,
       columnPixelSpacing: 1,
@@ -133,7 +129,8 @@ function provider(type, imageId) {
  * Registers a series, and a display set of its images under the same name.
  *
  * @param options.position - the place of an image along z in mm
- * @param options.shift - the place of the first column of an image in mm
+ * @param options.origin - the whole position of an image, in place of `position`
+ * @param options.orientation - the orientation of the images, axial by default
  * @param options.thickness - the thickness of the slices in mm
  * @param options.value - the value of the pixels of an image, but the first
  * @param options.instance - more tags of an image, as a time point
@@ -144,7 +141,8 @@ export function createHeldSeries(
   {
     slices = 8,
     position = (slice) => SPACING * slice,
-    shift = () => 0,
+    origin = (slice) => [0, 0, position(slice)],
+    orientation = [1, 0, 0, 0, 1, 0],
     thickness = SPACING,
     value = (slice) => 10 * slice,
     instance,
@@ -158,8 +156,8 @@ export function createHeldSeries(
   );
   const series = {
     imageIds,
-    position,
-    shift,
+    origin,
+    orientation,
     thickness,
     value,
     instance,

@@ -1,5 +1,5 @@
 import { PlanarRenderModeId } from './planarRenderModeIds';
-import type { Point2, Point3 } from '../../../types';
+import type { IImageVolume, Point2, Point3 } from '../../../types';
 import {
   canvasToWorldPlanarViewState,
   getCanvasCssDimensions,
@@ -11,6 +11,7 @@ import {
   type PlanarViewResolutionRenderContext,
 } from './PlanarResolvedView';
 import { getPlaneOfImage, type PlanarLayerImages } from './planarLayerImages';
+import { getLayerViewState } from './planarLayerView';
 import type { DerivedPlanarFraming } from './planarRenderCamera';
 import type {
   PlanarActiveViewRuntime,
@@ -211,8 +212,15 @@ export function resolvePlanarRenderPathProjection(args: {
     sliceIndex,
     viewState = {},
   } = args;
+  const isSourceBinding = ctx.viewport.isCurrentDisplaySetId(displaySetId);
   const resolvedView = resolvePlanarViewportView({
-    viewState,
+    viewState: isSourceBinding
+      ? viewState
+      : getLayerViewState(
+          viewState,
+          (rendering as { imageVolume?: IImageVolume }).imageVolume,
+          getPlanarRenderPathActiveSourceICamera(ctx)
+        ),
     data,
     frameOfReferenceUID,
     imageIds,
@@ -226,7 +234,6 @@ export function resolvePlanarRenderPathProjection(args: {
   }
 
   const resolvedICamera = cameraForPlanarRaster(resolvedView, ctx);
-  const isSourceBinding = ctx.viewport.isCurrentDisplaySetId(displaySetId);
 
   if (isSourceBinding) {
     ctx.view.activeSourceICamera = resolvedICamera;
