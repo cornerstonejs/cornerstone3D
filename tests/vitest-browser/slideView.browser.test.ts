@@ -1,0 +1,357 @@
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'vitest';
+import {
+  cache,
+  displaySetRegistry,
+  Enums,
+  init,
+  RenderingEngine,
+  type Types,
+  type WSIViewport,
+} from '@cornerstonejs/core';
+import * as tools from '@cornerstonejs/tools';
+import { mouseDrag, recordEvents } from './harness';
+import { readScreen } from './harness/screenPixels';
+import {
+  importMicroscopyViewer,
+  loadMicroscopyViewer,
+  registerSlide,
+} from './harness/slide';
+
+// How far the view of a slide goes in the real microscopy viewer, and a
+// measurement that stays on its tissue. The slide is 1 by 1 mm.
+
+const { Events, ViewportType } = Enums;
+const {
+  LengthTool,
+  RectangleROITool,
+  ToolGroupManager,
+  Enums: ToolEnums,
+} = tools;
+const GREYS = [25, 90, 160, 230] as [number, number, number, number];
+const WIDTH = 480;
+const HEIGHT = 400;
+
+let engine: RenderingEngine;
+let element: HTMLDivElement;
+
+beforeAll(loadMicroscopyViewer, 60000);
+
+beforeEach(() => {
+  init({ peerImport: importMicroscopyViewer });
+  tools.init();
+  [LengthTool, RectangleROITool].forEach((tool) => tools.addTool(tool));
+  engine = new RenderingEngine('slides');
+  element = document.createElement('div');
+  element.style.width = `${WIDTH}px`;
+  element.style.height = `${HEIGHT}px`;
+  document.body.appendChild(element);
+  registerSlide('slide', GREYS);
+});
+
+afterEach(() => {
+  engine.destroy();
+  tools.destroy();
+  cache.purgeCache();
+  displaySetRegistry.clear();
+  element.remove();
+});
+
+const isRendered = (viewport: WSIViewport) =>
+  expect
+    .poll(() => viewport.viewportStatus, { timeout: 10000 })
+    .toBe('rendered');
+
+async function openSlide(viewportId = 'pane', pane = element) {
+  engine.enableElement({
+    viewportId,
+    type: ViewportType.WHOLE_SLIDE,
+    element: pane,
+  });
+
+  const viewport = engine.getViewport(viewportId) as unknown as WSIViewport;
+
+  await viewport.setDisplaySets({ displaySetId: 'slide' });
+  await isRendered(viewport);
+
+  return viewport;
+}
+
+/** The box of the slide on the canvas: left, top, right and bottom. */
+function slideBox(viewport: WSIViewport) {
+  const [a, b] = [
+    [0, 0, 0],
+    [1, 1, 0],
+  ].map((corner) => viewport.worldToCanvas(corner as Types.Point3));
+
+  return [
+    Math.min(a[0], b[0]),
+    Math.min(a[1], b[1]),
+    Math.max(a[0], b[0]),
+    Math.max(a[1], b[1]),
+  ];
+}
+
+const centreOf = (viewport: WSIViewport) =>
+  viewport.canvasToWorld([element.clientWidth / 2, element.clientHeight / 2]);
+
+/** Each value within `by`, by default one pixel of the screen. */
+function expectClose(actual: ArrayLike<number>, expected: number[], by = 1) {
+  expected.forEach((value, index) =>
+    expect(
+      Math.abs(actual[index] - value),
+      `${Array.from(actual)} against ${expected}`
+    ).toBeLessThanOrEqual(by)
+  );
+}
+
+function resizeTo(width: number, height: number) {
+  element.style.width = `${width}px`;
+  element.style.height = `${height}px`;
+  engine.resize(true, true);
+}
+
+describe('the view of a slide', () => {
+  test('opens on the whole slide in the middle, and gets no smaller', async () => {
+    const viewport = await openSlide();
+
+    expectClose(slideBox(viewport), [40, 0, 440, 400]);
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(1, 6);
+
+    viewport.setViewFraming({ zoom: 0.3 });
+    expectClose(slideBox(viewport), [40, 0, 440, 400]);
+
+    viewport.setViewFraming({ zoom: 50 });
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(50, 6);
+  });
+
+  test('loads more detail for a zoom', async () => {
+    const { webClient } = (
+      displaySetRegistry.get('slide') as unknown as {
+        options: { webClient: { retrieveInstanceFrames: unknown } };
+      }
+    ).options;
+    const retrieve = webClient.retrieveInstanceFrames as (args: {
+      sopInstanceUID: string;
+    }) => Promise<ArrayBuffer[]>;
+    const levels = new Set<string>();
+
+    webClient.retrieveInstanceFrames = (
+      args: Parameters<typeof retrieve>[0]
+    ) => {
+      levels.add(args.sopInstanceUID);
+
+      return retrieve(args);
+    };
+
+    const viewport = await openSlide();
+
+    // The level of 512 pixels a side is enough for the fit.
+    expect([...levels]).toEqual(['1.2.3.3.2']);
+
+    viewport.setViewFraming({ zoom: 4 });
+    await expect.poll(() => [...levels]).toContain('1.2.3.3.1');
+    await isRendered(viewport);
+  });
+
+  test('comes with an overview, a scale and the position of the pointer in millimetres', async () => {
+    await openSlide();
+    expect(
+      element.querySelector('.ol-overviewmap-map').getBoundingClientRect().width
+    ).toBeGreaterThan(0);
+    await expect.poll(() => element.innerText).toMatch(/\d (\u00b5|\u03bc|m)m/);
+
+    // The middle of the slide, which is 1 by 1 mm.
+    const { left, top } = element.getBoundingClientRect();
+
+    element.querySelector('.ol-viewport').dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        clientX: left + WIDTH / 2,
+        clientY: top + HEIGHT / 2,
+      })
+    );
+    await expect
+      .poll(() => element.innerText)
+      .toMatch(/\(0\.(49|50)\d*, 0\.(49|50)\d*\)/);
+  });
+
+  test('stops at the edges of the slide', async () => {
+    const viewport = await openSlide();
+
+    for (const [pan, edge, at] of [
+      [[5000, 0], 0, 0],
+      [[-5000, 0], 2, WIDTH],
+      [[0, 5000], 1, 0],
+      [[0, -5000], 3, HEIGHT],
+    ] as [Types.Point2, number, number][]) {
+      viewport.setViewFraming({ zoom: 4, pan: [0, 0] });
+      viewport.setViewFraming({ pan });
+      expectClose([slideBox(viewport)[edge]], [at]);
+    }
+  });
+
+  test('keeps its magnification and its middle in another size, and fills a larger one', async () => {
+    const viewport = await openSlide();
+
+    viewport.setViewFraming({ zoom: 3, pan: [20, 10] });
+
+    const centre = centreOf(viewport);
+    const widthOnScreen = () => {
+      const [left, , right] = slideBox(viewport);
+
+      return right - left;
+    };
+    const width = widthOnScreen();
+
+    resizeTo(300, 340);
+    expectClose(centreOf(viewport), centre, 0.001);
+    expectClose([widthOnScreen()], [width]);
+
+    viewport.setViewFraming({ zoom: 1 });
+    resizeTo(490, 490);
+    expectClose(slideBox(viewport), [0, 0, 490, 490]);
+  });
+
+  test('turns back to the slide as it is with a reset', async () => {
+    const viewport = await openSlide();
+
+    viewport.setViewFraming({ zoom: 3, rotation: 40 });
+    viewport.resetViewState();
+    expect(viewport.getRotation()).toBeCloseTo(0, 6);
+  });
+});
+
+test('a length on a slide is in millimetres and stays on its tissue', async () => {
+  const viewport = await openSlide();
+  const group = ToolGroupManager.createToolGroup('slides');
+
+  group.addTool(LengthTool.toolName);
+  group.setToolActive(LengthTool.toolName, {
+    bindings: [{ mouseButton: ToolEnums.MouseBindings.Primary }],
+  });
+  group.addViewport(viewport.id, 'slides');
+  // A quarter of the slide, which shows 400 pixels large.
+  mouseDrag(element, [200, 150], [300, 150], { steps: 4 });
+
+  const [annotation] = tools.annotation.state.getAllAnnotations();
+  const measured = () =>
+    Object.values(annotation.data.cachedStats)[0] as {
+      length: number;
+      unit: string;
+    };
+  const expectOnTissue = async () => {
+    await expect
+      .poll(() => {
+        const line = element.querySelector('.svg-layer line');
+        const ends = ['x1', 'y1', 'x2', 'y2'].map((name) =>
+          Number(line?.getAttribute(name))
+        );
+        const expected = annotation.data.handles.points.flatMap((point) =>
+          viewport.worldToCanvas(point)
+        );
+
+        return Math.max(
+          ...ends.map((value, index) => Math.abs(value - expected[index]))
+        );
+      })
+      .toBeLessThan(1);
+    expect(measured().unit).toBe('mm');
+    expect(measured().length).toBeCloseTo(0.25, 2);
+  };
+
+  await expect.poll(() => measured()?.length).toBeGreaterThan(0);
+  await expectOnTissue();
+
+  viewport.setViewFraming({ zoom: 2, pan: [30, 10] });
+  await expectOnTissue();
+
+  viewport.setViewFraming({ rotation: 70 });
+  await expectOnTissue();
+
+  resizeTo(400, 300);
+  await expectOnTissue();
+});
+
+test('an area on a slide is in square millimetres, without pixel values', async () => {
+  const viewport = await openSlide();
+  const group = ToolGroupManager.createToolGroup('slides');
+
+  group.addTool(RectangleROITool.toolName);
+  group.setToolActive(RectangleROITool.toolName, {
+    bindings: [{ mouseButton: ToolEnums.MouseBindings.Primary }],
+  });
+  group.addViewport(viewport.id, 'slides');
+  // A quarter by an eighth of the slide.
+  mouseDrag(element, [200, 150], [300, 200], { steps: 4 });
+
+  const [annotation] = tools.annotation.state.getAllAnnotations();
+  const measured = () =>
+    Object.values(annotation.data.cachedStats)[0] as Record<string, unknown>;
+
+  await expect.poll(() => measured()?.area).toBeCloseTo(0.25 * 0.125, 3);
+  expect(measured().areaUnit).toBe('mm\u00b2');
+  expect(Number.isFinite(measured().mean)).toBe(false);
+  await expect
+    .poll(() => element.querySelector('.svg-layer text')?.textContent)
+    .toMatch(/^Area: 0\.03\d* mm\u00b2$/);
+});
+
+test('a length on a slide also shows in another viewport with that slide', async () => {
+  const viewport = await openSlide();
+  const group = ToolGroupManager.createToolGroup('slides');
+  const other = document.createElement('div');
+
+  other.style.width = '300px';
+  other.style.height = '300px';
+  document.body.appendChild(other);
+
+  try {
+    await openSlide('other', other);
+    group.addTool(LengthTool.toolName);
+    group.setToolActive(LengthTool.toolName, {
+      bindings: [{ mouseButton: ToolEnums.MouseBindings.Primary }],
+    });
+    ['pane', 'other'].forEach((id) => group.addViewport(id, 'slides'));
+    mouseDrag(viewport.element, [200, 150], [300, 150], { steps: 4 });
+    await expect
+      .poll(() => other.querySelectorAll('.svg-layer line').length)
+      .toBeGreaterThan(0);
+  } finally {
+    other.remove();
+  }
+});
+
+test('a slide without a readable description is refused, and the next one opens', async () => {
+  registerSlide('broken', GREYS);
+  (
+    displaySetRegistry.get('broken') as unknown as {
+      options: { webClient: { getDICOMwebMetadata: () => void } };
+    }
+  ).options.webClient.getDICOMwebMetadata = () => {
+    throw new Error('No description');
+  };
+
+  const viewport = await openSlide();
+  const events = recordEvents(element, [Events.DISPLAY_SETS_CHANGED]);
+
+  await expect(
+    viewport.setDisplaySets({ displaySetId: 'broken' })
+  ).rejects.toThrow('No description');
+  expect(events.count(Events.DISPLAY_SETS_CHANGED)).toBe(0);
+  expect(element.querySelector('.DicomMicroscopyViewer')).toBeNull();
+
+  registerSlide('next', [90, 90, 90, 90]);
+  await viewport.setDisplaySets({ displaySetId: 'next' });
+  await expect
+    .poll(async () => (await readScreen(element))(240, 200), {
+      timeout: 10000,
+    })
+    .toEqual([90, 90, 90]);
+});
