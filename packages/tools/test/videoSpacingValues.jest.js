@@ -122,18 +122,19 @@ let viewport;
 /** The colour of a pixel names its column and its row. */
 const colorOf = (column, row) => [column, row, (column * 7 + row * 13) % 256];
 
-function drawFrame() {
-  const pixels = new Uint8ClampedArray(VIDEO.width * VIDEO.height * 4);
+/** The frame that every video shows. No test writes to it. */
+const pixels = new Uint8ClampedArray(VIDEO.width * VIDEO.height * 4);
 
-  for (let row = 0; row < VIDEO.height; row++) {
-    for (let column = 0; column < VIDEO.width; column++) {
-      pixels.set(
-        [...colorOf(column, row), 255],
-        4 * (row * VIDEO.width + column)
-      );
-    }
+for (let row = 0; row < VIDEO.height; row++) {
+  for (let column = 0; column < VIDEO.width; column++) {
+    pixels.set(
+      [...colorOf(column, row), 255],
+      4 * (row * VIDEO.width + column)
+    );
   }
+}
 
+function drawFrame() {
   jest
     .spyOn(HTMLCanvasElement.prototype, 'getContext')
     .mockImplementation(function () {
@@ -153,26 +154,44 @@ async function openVideo([sx, sy], view, place) {
   VIEWS[view](viewport);
 }
 
-afterEach(() => {
+function closeVideo() {
   pane.close();
   jest.restoreAllMocks();
-});
+}
 
-/** The pixels that the viewport draws inside a shape on the screen. */
+/**
+ * The pixels that the viewport draws inside a shape on the screen. Only those
+ * in a box around the shape can be, with a margin of three pixels.
+ */
 function pixelsUnder(contains) {
-  const pixels = [];
+  const corners = [
+    [-RX, -RX],
+    [RX, -RX],
+    [-RX, RX],
+    [RX, RX],
+  ].map(([x, y]) => at(viewport, x, y));
+  const [columns, rows] = [0, 1].map((axis) => {
+    const places = corners.map((corner) => corner[axis]);
 
-  for (let row = 0; row < VIDEO.height; row++) {
-    for (let column = 0; column < VIDEO.width; column++) {
+    return [Math.min(...places) - 3, Math.max(...places) + 3].map(Math.round);
+  });
+  const under = [];
+
+  for (let row = Math.max(0, rows[0]); row <= rows[1]; row++) {
+    for (let column = Math.max(0, columns[0]); column <= columns[1]; column++) {
       const [x, y] = viewport.worldToCanvas([column, row, 0]);
 
-      if (contains(x - CENTRE[0], y - CENTRE[1])) {
-        pixels.push([column, row]);
+      if (
+        row < VIDEO.height &&
+        column < VIDEO.width &&
+        contains(x - CENTRE[0], y - CENTRE[1])
+      ) {
+        under.push([column, row]);
       }
     }
   }
 
-  return pixels;
+  return under;
 }
 
 /** Measures a shape as its tool does when it draws it. */
@@ -234,7 +253,9 @@ function expectPixelsUnder(shape) {
 
 describe.each(Object.keys(VIEWS))('On a video %s', (view) => {
   describe.each(SPACINGS)('with pixels of %d by %d mm', (sx, sy) => {
-    beforeEach(() => openVideo([sx, sy], view));
+    // A measurement reads the video and changes nothing on it.
+    beforeAll(() => openVideo([sx, sy], view));
+    afterAll(closeVideo);
 
     it.each(Object.keys(SHAPES))(
       'the %s measures the pixels under it',
@@ -294,12 +315,13 @@ describe.each(Object.keys(VIEWS))('On a video %s', (view) => {
 });
 
 describe('On a video whose file gives a place and an orientation', () => {
-  beforeEach(() =>
+  beforeAll(() =>
     openVideo([0.5, 1.25], 'turned', {
       origin: [-40, 12.5, 300],
       direction: [0, 1, 0, 0, 0, -1, -1, 0, 0],
     })
   );
+  afterAll(closeVideo);
 
   it.each(Object.keys(SHAPES))('the %s measures the pixels under it', (name) =>
     expectPixelsUnder(SHAPES[name])
