@@ -172,6 +172,8 @@ export default function streamRequest(
             ? 100
             : (extracted.pixelData?.length * 100) / totalBytes,
           imageQualityStatus,
+          // The body can be complete before the stream reports its end.
+          extractDone: readDone || extracted.extractDone,
           done: readDone,
         };
 

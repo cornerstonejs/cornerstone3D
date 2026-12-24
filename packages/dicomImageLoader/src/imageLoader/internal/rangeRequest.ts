@@ -112,16 +112,18 @@ export default function rangeRequest(
       const extract = extractMultipart(contentType, encodedData, {
         isPartial: true,
       });
+      const extractDone = doneAllBytes || extract.extractDone;
 
       // Allow over-writing the done status to indicate complete on partial
       const imageQualityStatus = getImageQualityStatus(
         retrieveOptions,
-        doneAllBytes || extract.extractDone === true
+        extractDone
       );
       resolve({
         ...extract,
+        extractDone,
         imageQualityStatus,
-        percentComplete: extract.extractDone
+        percentComplete: extractDone
           ? 100
           : (encodedData.byteLength * 100) / totalBytes,
       });

@@ -1,3 +1,4 @@
+import { Enums } from '@cornerstonejs/core';
 import createImage from '../imageLoader/createImage';
 import loadImage from '../imageLoader/wadors/loadImage';
 import type { CornerstoneWadoRsLoaderOptions } from '../imageLoader/wadors/loadImage';
@@ -8,31 +9,50 @@ jest.mock('../imageLoader/createImage', () => ({
   default: jest.fn(),
 }));
 
+const { ImageQualityStatus } = Enums;
+const HTJ2K = '1.2.840.10008.1.2.4.202';
 const frame = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
 const imageId = 'wadors:https://server/instances/1/frames/1';
 const requests: { url: string; headers: Record<string, string> }[] = [];
 
-/** A server that gives the frame as one part, whole or by byte range. */
+/** How the server answers. */
+const server = {
+  contentType: 'application/octet-stream',
+  /** Gives the whole length in Content-Length and in Content-Range. */
+  sendsLength: true,
+  /** The number of pieces in which a body arrives. */
+  pieces: 1,
+};
+
+/** A server that gives the frame, whole or by byte range. */
 async function serveFrame(url: string, { headers }) {
   requests.push({ url, headers: { ...headers } });
 
   const [, first, last] = /bytes=(\d+)-(\d*)/.exec(headers.Range ?? '') ?? [];
-  const body = first
-    ? frame.slice(Number(first), last ? Number(last) + 1 : undefined)
+  const content = server.contentType.startsWith('multipart')
+    ? multipart(frame)
     : frame;
-  const responseHeaders = new Map([
-    ['content-type', 'application/octet-stream'],
-    ['content-length', `${body.length}`],
-  ]);
+  const body = first
+    ? content.slice(Number(first), last ? Number(last) + 1 : undefined)
+    : content;
+  const responseHeaders = new Map([['content-type', server.contentType]]);
 
+  if (server.sendsLength) {
+    responseHeaders.set('content-length', `${body.length}`);
+  }
   if (first) {
     responseHeaders.set(
       'content-range',
-      `bytes ${first}-${Number(first) + body.length - 1}/${frame.length}`
+      `bytes ${first}-${Number(first) + body.length - 1}/${
+        server.sendsLength ? content.length : '*'
+      }`
     );
   }
 
-  const chunks = [body];
+  const size = Math.ceil(body.length / server.pieces);
+  const chunks = Array.from({ length: server.pieces }, (_, i) =>
+    body.slice(i * size, (i + 1) * size)
+  );
 
   return {
     status: first ? 206 : 200,
@@ -48,6 +68,16 @@ async function serveFrame(url: string, { headers }) {
   };
 }
 
+function multipart(content: Uint8Array) {
+  const bytes = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
+
+  return Uint8Array.from([
+    ...bytes('--part\r\nContent-Type: application/octet-stream\r\n\r\n'),
+    ...content,
+    ...bytes('\r\n--part--'),
+  ]);
+}
+
 function load(retrieveOptions: Record<string, unknown>) {
   return loadImage(imageId, {
     retrieveOptions,
@@ -58,6 +88,11 @@ const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
   requests.length = 0;
+  Object.assign(server, {
+    contentType: 'application/octet-stream',
+    sendsLength: true,
+    pieces: 1,
+  });
   globalThis.fetch = serveFrame as unknown as typeof fetch;
   (createImage as jest.Mock).mockImplementation(async (id, pixelData) => ({
     imageId: id,
@@ -67,6 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  jest.clearAllMocks();
 });
 
 describe('the Accept header of a wadors request', () => {
@@ -82,5 +118,116 @@ describe('the Accept header of a wadors request', () => {
     expect(requests[0].headers.Accept).toBe(
       'multipart/related; type="application/octet-stream"; transfer-syntax=*'
     );
+  });
+});
+
+/** The bytes that each decode of the frame got. */
+const decoded = () =>
+  (createImage as jest.Mock).mock.calls.map(([, pixelData]) => pixelData);
+
+describe('a frame that arrives in pieces', () => {
+  const streaming = { streaming: true, initialChunkSize: 100, chunkSize: 100 };
+
+  // The first piece of a native frame was drawn as the whole frame, and the
+  // image stayed black, also after the last byte.
+  it.each([
+    ['one part with a length', 'application/octet-stream', true],
+    ['one part without a length', 'application/octet-stream', false],
+    ['multipart with a length', 'multipart/related; boundary=part', true],
+    ['multipart without a length', 'multipart/related; boundary=part', false],
+  ])(
+    'decodes a native frame once, when it is complete: %s',
+    async (_, contentType, sendsLength) => {
+      Object.assign(server, { contentType, sendsLength, pieces: 2 });
+
+      const image = await load(streaming);
+
+      expect(decoded().map((bytes) => Array.from(bytes))).toEqual([
+        Array.from(frame),
+      ]);
+      expect(image).toMatchObject({
+        imageQualityStatus: ImageQualityStatus.FULL_RESOLUTION,
+      });
+    }
+  );
+
+  it('refines an HTJ2K frame that is sent as one part', async () => {
+    server.contentType = `application/octet-stream; transfer-syntax=${HTJ2K}`;
+    server.pieces = 2;
+
+    const image = await load({ ...streaming, decodeLevel: 0 });
+
+    expect(decoded().map(({ length }) => length)).toEqual([500, 1000]);
+    expect(image).toMatchObject({
+      imageQualityStatus: ImageQualityStatus.FULL_RESOLUTION,
+    });
+  });
+});
+
+describe('a frame that is asked for by byte range', () => {
+  /** Runs the stages of a frame. Each one goes on from the bytes before it. */
+  async function loadStages(...stages: Record<string, unknown>[]) {
+    const images = [];
+    let streamingData;
+
+    for (const retrieveOptions of stages) {
+      const options = {
+        retrieveOptions,
+        streamingData,
+      } as CornerstoneWadoRsLoaderOptions;
+
+      images.push(await loadImage(imageId, options).promise);
+      ({ streamingData } = options);
+    }
+
+    return images;
+  }
+
+  const first = { rangeIndex: 0, initialChunkSize: 400, chunkSize: 400 };
+  const last = { rangeIndex: -1 };
+
+  it.each([
+    ['one part with a length', 'application/octet-stream', true],
+    ['multipart with a length', 'multipart/related; boundary=part', true],
+  ])(
+    'decodes a native frame once, after its last range: %s',
+    async (_, contentType, sendsLength) => {
+      Object.assign(server, { contentType, sendsLength });
+
+      const [partial, full] = await loadStages(first, last);
+
+      expect(requests.map(({ headers }) => headers.Range)).toEqual([
+        'bytes=0-399',
+        'bytes=400-',
+      ]);
+      expect(partial).toBeUndefined();
+      expect(decoded().map((bytes) => Array.from(bytes))).toEqual([
+        Array.from(frame),
+      ]);
+      expect(full).toMatchObject({
+        imageQualityStatus: ImageQualityStatus.FULL_RESOLUTION,
+      });
+    }
+  );
+
+  it('decodes a native frame that the first range holds whole', async () => {
+    const [image] = await loadStages({ ...first, initialChunkSize: 4000 });
+
+    expect(decoded().map(({ length }) => length)).toEqual([1000]);
+    expect(image).toMatchObject({
+      imageQualityStatus: ImageQualityStatus.FULL_RESOLUTION,
+    });
+  });
+
+  it('shows a part of an HTJ2K frame, and then the frame', async () => {
+    server.contentType = `application/octet-stream; transfer-syntax=${HTJ2K}`;
+
+    const images = await loadStages(first, last);
+
+    expect(decoded().map(({ length }) => length)).toEqual([400, 1000]);
+    expect(images.map(({ imageQualityStatus }) => imageQualityStatus)).toEqual([
+      ImageQualityStatus.SUBRESOLUTION,
+      ImageQualityStatus.FULL_RESOLUTION,
+    ]);
   });
 });

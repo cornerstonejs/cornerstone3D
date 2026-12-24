@@ -29,6 +29,8 @@ export default function extractMultipart(
       imageQualityStatus: isPartial
         ? ImageQualityStatus.SUBRESOLUTION
         : ImageQualityStatus.FULL_RESOLUTION,
+      // Nothing in a single part marks its end, so the request has to tell.
+      extractDone: !isPartial,
       pixelData: response,
     };
   }
