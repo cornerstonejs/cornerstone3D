@@ -461,7 +461,8 @@ group says which part of a viewport owns each piece of the fidelity.
 - **GENVIEW-FILE-3** The file names follow the pattern of the family:
   `<Family>Viewport.ts`, `<Family>ViewportTypes.ts`, `<Family>ResolvedView.ts`,
   `<Family>RenderPathResolver.ts`, `Default<Family>DataProvider.ts`, and one
-  file for each render path.
+  file for each render path. The `Volume3D` family names the first two after
+  its class: `VolumeViewport3D.ts` and `VolumeViewport3DTypes.ts`.
 - **GENVIEW-FILE-4** Code that two or more families share lives in
   `Viewports/`, and not in `packages/core/src/utilities/`. Today
   `viewportProjection.ts`, `viewReferenceCompatibility.ts` and
@@ -487,6 +488,29 @@ group says which part of a viewport owns each piece of the fidelity.
 | Does the code persist or restore the look of the view?                               | The projection adapter                             |
 | Does the code record or report the fidelity of the frame?                            | See GENVIEW-FIDELITY                               |
 | Do two or more families need the same code?                                          | The base class, or a shared module in `Viewports/` |
+
+## Goal for 6.x
+
+This section states a direction. It is not a requirement: the code of 6.0 does
+not meet it, no release is named for it, and a review does not report a
+deviation from it.
+
+**A new kind of data is a new metadata mapping or view, and a new renderer is a
+render backend. Neither needs a new viewport type or a change of the public
+`PlanarViewport` API.**
+
+What 6.0 has towards it:
+
+- An application registers a render backend with `registerRenderBackend()`, and
+  the planar viewport draws with it. The backend draws to one of the two
+  existing canvases, and it cannot register a surface of its own.
+- The render plan gives the id of the backend that draws a layer. The names and
+  the meaning of its values are stable, and a 6.x release can add values, so the
+  plan can report a new way to draw without a change of the API.
+
+What stays: the video, whole slide, ECG and 3D families keep their viewport
+types. An application can still add a family of its own (GENVIEW-EXT-3 and
+GENVIEW-EXT-4).
 
 ## Known deviations
 
