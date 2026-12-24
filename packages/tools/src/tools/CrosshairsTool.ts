@@ -46,7 +46,6 @@ import {
 } from '../cursors/elementCursor';
 import liangBarksyClip from '../utilities/math/vec2/liangBarksyClip';
 import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
-import { isMobile } from '../utilities/touch';
 import {
   applyViewportFraming,
   getViewportZoomPan,
@@ -110,6 +109,18 @@ export type CrosshairsAnnotationData = AnnotationData & {
 export type CrosshairsAnnotation = Annotation & {
   data: CrosshairsAnnotationData;
 };
+
+/**
+ * Whether the primary pointer of the machine is a finger. A laptop with a touch
+ * screen and a mouse has a coarse pointer too, but not as its primary one.
+ */
+function isPrimaryPointerCoarse(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer:coarse)').matches
+  );
+}
 
 function defaultReferenceLineColor() {
   return 'rgb(0, 200, 0)';
@@ -179,6 +190,11 @@ class CrosshairsTool extends AnnotationTool {
   _toolGroupViewportAddedListener: EventListener | null = null;
   _toolGroupViewportRemovedListener: EventListener | null = null;
   _ignoreFiredEvents = false;
+  /**
+   * Whether the pointer in use is a finger. It changes where an interaction
+   * starts and not during one, so the handles keep their size through a drag.
+   */
+  private _isTouchInUse = isPrimaryPointerCoarse();
   /** Only modes assigned by this tool may be cleared with the slab. */
   private readonly _slabBlendModes = new WeakMap<
     Types.IViewport,
@@ -241,8 +257,11 @@ class CrosshairsTool extends AnnotationTool {
           color: 'rgba(255, 255, 0, 0.5)',
           size: 2,
         },
+        // The look for a finger: large handles that show before the interaction.
         mobile: {
-          enabled: isMobile(),
+          // true or false sets the look for every pointer. Without a value the
+          // pointer in use decides.
+          enabled: undefined,
           opacity: 0.8,
           handleRadius: 9,
           referenceLinesCenterGapRatio: 0.05,
@@ -886,10 +905,38 @@ class CrosshairsTool extends AnnotationTool {
     this._resetViewsAndCrosshairs(evt.detail?.element);
   };
 
+  /** Whether the lines and the handles have the look for a finger. */
+  private _hasTouchLook(): boolean {
+    const { mobile } = this.configuration;
+
+    return mobile ? (mobile.enabled ?? this._isTouchInUse) : false;
+  }
+
+  /** Notes the pointer in use, and draws the panes again when the look changes. */
+  private _setTouchInUse(element: HTMLDivElement, isTouchInUse: boolean): void {
+    const hadTouchLook = this._hasTouchLook();
+
+    this._isTouchInUse = isTouchInUse;
+
+    if (this._hasTouchLook() !== hadTouchLook) {
+      const requireSameOrientation = false;
+
+      triggerAnnotationRender(
+        getViewportsWithToolToRender(
+          element,
+          this.getToolName(),
+          requireSameOrientation
+        )
+      );
+    }
+  }
+
   mouseMoveCallback = (
     evt: EventTypes.MouseMoveEventType,
     filteredToolAnnotations?: Annotations
   ): boolean => {
+    this._setTouchInUse(evt.detail.element, false);
+
     if (!filteredToolAnnotations) {
       return false;
     }
@@ -1128,9 +1175,8 @@ class CrosshairsTool extends AnnotationTool {
       );
       const canvasVectorFromCenterStart = vec2.create();
       // Calculate center gap using ratio if provided, else fallback to pixel value
-      const mobileConfig = this.configuration.mobile;
-      const activeConfiguration = mobileConfig?.enabled
-        ? mobileConfig
+      const activeConfiguration = this._hasTouchLook()
+        ? this.configuration.mobile
         : this.configuration;
       const { referenceLinesCenterGapRatio } = activeConfiguration;
       const minimalCrosshairConfig = getMinimalCrosshairConfig(
@@ -1374,6 +1420,8 @@ class CrosshairsTool extends AnnotationTool {
     const color =
       viewportColor !== undefined ? viewportColor : 'rgb(200, 200, 200)';
 
+    const hasTouchLook = this._hasTouchLook();
+
     referenceLines.forEach((line, lineIndex) => {
       // get color for the reference line
       const otherViewport = line[0];
@@ -1387,11 +1435,11 @@ class CrosshairsTool extends AnnotationTool {
       const viewportDraggableRotatable =
         !minimalCrosshairConfig.enabled &&
         (this._getReferenceLineDraggableRotatable(otherViewport.id) ||
-          this.configuration.mobile?.enabled);
+          hasTouchLook);
       const viewportSlabThicknessControlsOn =
         !minimalCrosshairConfig.enabled &&
         (this._getReferenceLineSlabThicknessControlsOn(otherViewport.id) ||
-          this.configuration.mobile?.enabled);
+          hasTouchLook);
       const selectedViewportId = data.activeViewportIds.find(
         (id) => id === otherViewport.id
       );
@@ -1517,13 +1565,13 @@ class CrosshairsTool extends AnnotationTool {
           this.configuration.handleRadius *
           (this.configuration.enableHDPIHandles ? window.devicePixelRatio : 1);
         let opacity = 1;
-        if (this.configuration.mobile?.enabled) {
+        if (hasTouchLook) {
           handleRadius = this.configuration.mobile.handleRadius;
           opacity = this.configuration.mobile.opacity;
         }
 
         if (
-          (lineActive || this.configuration.mobile?.enabled) &&
+          (lineActive || hasTouchLook) &&
           !rotHandlesActive &&
           !slabThicknessHandlesActive &&
           viewportDraggableRotatable &&
@@ -1598,11 +1646,6 @@ class CrosshairsTool extends AnnotationTool {
           );
         } else if (rotHandlesActive && viewportDraggableRotatable) {
           const handleUID = `${lineIndex}`;
-          const handleRadius =
-            this.configuration.handleRadius *
-            (this.configuration.enableHDPIHandles
-              ? window.devicePixelRatio
-              : 1);
           // draw all rotation handles as active
           drawHandlesSvg(
             svgDrawingHelper,
@@ -1621,11 +1664,6 @@ class CrosshairsTool extends AnnotationTool {
           selectedViewportId &&
           viewportSlabThicknessControlsOn
         ) {
-          const handleRadius =
-            this.configuration.handleRadius *
-            (this.configuration.enableHDPIHandles
-              ? window.devicePixelRatio
-              : 1);
           // draw only the slab thickness handles for the active viewport as active
           drawHandlesSvg(
             svgDrawingHelper,
@@ -2218,13 +2256,15 @@ class CrosshairsTool extends AnnotationTool {
       updateViewportCameras: false,
     });
 
+    this._setTouchInUse(element, this._isTouchInteraction(evt));
+
     // mobile sometimes has lingering interaction even when touchEnd triggers
     // this check allows for multiple handles to be active which doesn't affect
     // tool usage. The lock is skipped per touch gesture, not per device -
     // mouse interactions on touch-capable (hybrid) hardware must keep it,
     // or other active tools would process the same mouse drag.
     state.isInteractingWithTool = !(
-      this._isTouchInteraction(evt) && this.configuration.mobile?.enabled
+      this._isTouchInteraction(evt) && this._hasTouchLook()
     );
 
     element.addEventListener(Events.MOUSE_UP, this._endCallback);

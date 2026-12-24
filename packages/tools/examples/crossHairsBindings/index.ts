@@ -273,18 +273,11 @@ async function run() {
   toolGroup.addViewport(viewportId2, renderingEngineId);
   toolGroup.addViewport(viewportId3, renderingEngineId);
 
-  const isMobile = window.matchMedia('(any-pointer:coarse)').matches;
-
   toolGroup.addTool(CrosshairsTool.toolName, {
     getReferenceLineColor,
     getReferenceLineControllable,
     getReferenceLineDraggableRotatable,
     getReferenceLineSlabThicknessControlsOn,
-    mobile: {
-      enabled: isMobile,
-      opacity: 0.8,
-      handleRadius: 9,
-    },
   });
 
   applyCrosshairsBindings(toolGroup, usePrimaryClickForCrosshairs);
