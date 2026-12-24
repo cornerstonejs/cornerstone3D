@@ -152,8 +152,9 @@ export function getPlanarReferencedImageId(args: {
  * or no image lies within half a slice of the point.
  *
  * @param isLayer - Whether the volume is a layer that shows a slice there. The
- *   slice has its image then, also where the gap to the next image is a little
- *   wider than the slices of the volume.
+ *   image is the one that the volume holds at that slice then, and not the one
+ *   that was acquired nearest to it: the volume of a layer whose slices are
+ *   almost even shows its images up to 1 mm beside their places.
  */
 function getClosestImageIdOfVolume(
   imageVolume: IImageVolume,
@@ -162,7 +163,7 @@ function getClosestImageIdOfVolume(
   viewPlaneNormal: Point3,
   isLayer = false
 ): string | undefined {
-  const { direction, origin, spacing, imageIds } = imageVolume;
+  const { dimensions, direction, origin, spacing, imageIds } = imageVolume;
 
   if (!imageIds?.length || !direction || !origin || !spacing?.[2]) {
     return getClosestImageId(imageVolume, worldPos, viewPlaneNormal);
@@ -176,9 +177,19 @@ function getClosestImageIdOfVolume(
     return;
   }
 
-  const slice = Math.round(
-    vec3.dot(vec3.sub(vec3.create(), worldPos, origin), kVector) / separation
-  );
+  const position =
+    vec3.dot(vec3.sub(vec3.create(), worldPos, origin), kVector) / separation;
+  const slice = Math.round(position);
+  const shownImageId =
+    isLayer && sliceImageIds.length === dimensions?.[2]
+      ? // Halfway between two slices the first one, as `getClosestImageId`.
+        sliceImageIds[Math.ceil(position - 0.5)]
+      : undefined;
+
+  if (shownImageId) {
+    return shownImageId;
+  }
+
   const nearImageIds = [slice - 1, slice, slice + 1]
     .map((index) => sliceImageIds[index])
     .filter(Boolean);

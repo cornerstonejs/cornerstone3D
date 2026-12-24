@@ -439,6 +439,15 @@ describe('A layer whose gaps are all almost the same', () => {
       await mount('ct', 'pt');
       await settle();
       expect(viewport.getCurrentMode('pt')).toBe(mode);
+
+      // Its references name the image that shows, also where a thin slice is
+      // more than one slice off.
+      for (const index of [3, 10, 17]) {
+        await viewport.setImageIdIndex(index);
+        await settle(3);
+        expect(referencedIndex()).toBe(drawnLayerPlace());
+      }
+
       expect(viewport.canRenderOrientation(SAGITTAL, 'pt')).toBe(
         mode === 'volume'
       );
