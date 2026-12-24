@@ -17,7 +17,6 @@ import type {
 import { Events, ViewportStatus, ViewportType } from '../../../enums';
 import triggerEvent from '../../../utilities/triggerEvent';
 import { frameNumberToTimeSeconds } from '../../../utilities/VideoUtilities';
-import FrameRange from '../../../utilities/FrameRange';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import { generateFrameImageId } from '../../../utilities/splitImageIdsBy4DTags';
 import imageIdToURI from '../../../utilities/imageIdToURI';
@@ -57,6 +56,8 @@ import { createFramePixels, type VideoFramePixels } from './VideoPicture';
 import { coreLog } from '../../../utilities/logger';
 import { showFirstVideoFrame, untilAborted } from './videoFirstFrame';
 import { createVideoImageData, getVideoImageGeometry } from './videoImageData';
+import { asFrameRangeReference, withoutFrames } from './videoFrameReferences';
+import VideoFrameImageIds from './VideoFrameImageIds';
 
 const log = coreLog.getLogger('RenderingEngine', 'VideoViewport');
 
@@ -110,12 +111,7 @@ class VideoViewport extends BaseViewport<
    */
   private readonly mountFrameNumbers = new Map<string, number>();
 
-  /** The frame image ids that `getImageIds` gave last, and for which video. */
-  private frameImageIds?: {
-    displaySetId: string;
-    numberOfFrames: number;
-    imageIds: string[];
-  };
+  private readonly frameImageIds = new VideoFrameImageIds();
 
   // ── Static ───────────────────────────────────────────────────────────
 
@@ -1044,33 +1040,7 @@ class VideoViewport extends BaseViewport<
       return [];
     }
 
-    const { numberOfFrames } = videoData;
-
-    if (
-      this.frameImageIds?.displaySetId === displaySetId &&
-      this.frameImageIds.numberOfFrames === numberOfFrames
-    ) {
-      return this.frameImageIds.imageIds;
-    }
-
-    const sourceImageId = getDisplaySetImageId(displaySetId) ?? displaySetId;
-    let imageIds = Array<string>(numberOfFrames);
-
-    for (let frameNumber = 1; frameNumber <= numberOfFrames; frameNumber++) {
-      try {
-        imageIds[frameNumber - 1] = generateFrameImageId(
-          sourceImageId,
-          frameNumber
-        );
-      } catch {
-        imageIds = [sourceImageId];
-        break;
-      }
-    }
-
-    this.frameImageIds = { displaySetId, numberOfFrames, imageIds };
-
-    return imageIds;
+    return this.frameImageIds.get(displaySetId, videoData.numberOfFrames);
   }
 
   // ====================================================================
@@ -1556,50 +1526,6 @@ class VideoViewport extends BaseViewport<
 }
 
 export default VideoViewport;
-
-/** An image id or an image URI of a video without its frame part. */
-function withoutFrames(image: string): string {
-  const framesMatch = image.match(FrameRange.frameRangeExtractor);
-
-  return framesMatch ? image.substring(0, framesMatch.index) : image;
-}
-
-/**
- * Gives a reference whose image names a range of frames (`.../frames/3-9`)
- * as a reference to the first frame with the last frame in
- * `multiSliceReference`, which is how the reference check reads a range.
- * Any other reference comes back as it is.
- */
-function asFrameRangeReference(viewRef: ViewReference): ViewReference {
-  const image = viewRef?.referencedImageURI ?? viewRef?.referencedImageId;
-
-  if (!image || viewRef.multiSliceReference) {
-    return viewRef;
-  }
-
-  const firstFrame = FrameRange.imageIdToFrameStart(image);
-  const lastFrame = FrameRange.imageIdToFrameEnd(image);
-
-  if (!(lastFrame > firstFrame)) {
-    return viewRef;
-  }
-
-  const atFrame = (value: string | undefined, frame: number) =>
-    value?.replace(
-      FrameRange.frameRangeExtractor,
-      (_match, prefix: string) => `${prefix}${frame}`
-    );
-
-  return {
-    ...viewRef,
-    referencedImageId: atFrame(viewRef.referencedImageId, firstFrame),
-    referencedImageURI: atFrame(viewRef.referencedImageURI, firstFrame),
-    multiSliceReference: {
-      referencedImageId: atFrame(viewRef.referencedImageId ?? image, lastFrame),
-      referencedImageURI: atFrame(viewRef.referencedImageURI, lastFrame),
-    },
-  };
-}
 
 function isVideoStreamData(
   data: LoadedData
