@@ -188,7 +188,13 @@ export default function streamRequest(
     }
   });
 
-  return loadIterator.getNextPromise();
+  const firstPart = loadIterator.getNextPromise();
+
+  // The loader reads the iterator of this promise and learns of a failure
+  // there. Nobody waits for the promise itself.
+  firstPart.catch(() => undefined);
+
+  return firstPart;
 }
 
 function appendChunk(existing: Uint8Array, chunk?: Uint8Array) {

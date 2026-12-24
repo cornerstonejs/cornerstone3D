@@ -165,6 +165,16 @@ describe('a frame that arrives in pieces', () => {
   });
 });
 
+describe('a stream that fails', () => {
+  it('fails its load, and leaves no unhandled rejection', async () => {
+    globalThis.fetch = async () => ({ status: 503 }) as Response;
+
+    await expect(load({ streaming: true })).rejects.toThrow('503');
+    // Jest fails a test in which a rejection stays unhandled.
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+});
+
 describe('a frame that is asked for by byte range', () => {
   /** Runs the stages of a frame. Each one goes on from the bytes before it. */
   async function loadStages(...stages: Record<string, unknown>[]) {
