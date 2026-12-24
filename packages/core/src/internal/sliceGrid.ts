@@ -110,6 +110,27 @@ export function countPositionsOfRepeatedScans(
   return count > 1 && repeated > count / 2 ? count : undefined;
 }
 
+/** @internal Whether each group of images has as many slices as the others,
+ * from the same first position to the same last one. */
+export function haveSameSliceRange(imageIdGroups: string[][]): boolean {
+  const { pixelSpacing } =
+    metaData.get(MetadataModules.IMAGE_PLANE, imageIdGroups[0][0]) ?? {};
+  const tolerance = inPlaneTolerance(pixelSpacing);
+  const [first, ...others] = imageIdGroups.map(readSlicePositions);
+  const isSamePlace = (a: SlicePosition, b: SlicePosition) =>
+    Math.hypot(a.depth - b.depth, a.x - b.x, a.y - b.y) <= tolerance;
+
+  return (
+    !!first &&
+    others.every(
+      (positions) =>
+        positions?.length === first.length &&
+        isSamePlace(positions[0], first[0]) &&
+        isSamePlace(positions[positions.length - 1], first[first.length - 1])
+    )
+  );
+}
+
 /** @internal Explicit planar mounts have historically allowed uneven
  * slice gaps. Distinguish those from a displacement within the plane. */
 export function sliceGridStatus(

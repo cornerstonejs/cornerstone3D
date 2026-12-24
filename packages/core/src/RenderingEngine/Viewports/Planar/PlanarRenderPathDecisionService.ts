@@ -48,8 +48,10 @@ import {
 } from '../../../utilities/isValidVolume';
 import {
   countPositionsOfRepeatedScans,
+  haveSameSliceRange,
   sliceGridStatus,
 } from '../../../internal/sliceGrid';
+import isEqual from '../../../utilities/isEqual';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import type { RenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import {
@@ -1087,7 +1089,43 @@ function supportsVolumeRendering(
   return (
     hasExplicitCachedVolume(dataSet, options) ||
     (isValidVolume(dataSet.imageIds) &&
-      countPositionsOfMixedScans(dataSet, options) === undefined)
+      countPositionsOfMixedScans(dataSet, options) === undefined) ||
+    hasSeriesOfOneDynamicVolume(dataSet, options)
+  );
+}
+
+/**
+ * Whether a data set that names the loader of 4D volumes has a series for each
+ * dimension group, as a 4D CT often has for each phase. The images of a volume
+ * are of one series (`isValidVolume`), so each group has to form a volume, and
+ * the groups have to lie on one grid: the same slices, of the same size,
+ * spacing and orientation, in the same frame of reference.
+ */
+function hasSeriesOfOneDynamicVolume(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): boolean {
+  if (!hasDynamicVolume(dataSet, options)) {
+    return false;
+  }
+
+  const { imageIdGroups } = splitImageIdsBy4DTags(dataSet.imageIds);
+  const [first, ...others] = imageIdGroups.map(([imageId]) =>
+    metaData.get('imagePlaneModule', imageId)
+  );
+
+  return (
+    others.length > 0 &&
+    imageIdGroups.every(isValidVolume) &&
+    others.every(
+      (plane) =>
+        plane.rows === first.rows &&
+        plane.columns === first.columns &&
+        plane.frameOfReferenceUID === first.frameOfReferenceUID &&
+        isEqual(plane.pixelSpacing, first.pixelSpacing) &&
+        isEqual(plane.imageOrientationPatient, first.imageOrientationPatient)
+    ) &&
+    haveSameSliceRange(imageIdGroups)
   );
 }
 
