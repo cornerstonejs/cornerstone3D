@@ -588,6 +588,54 @@ describe('VideoPicture', () => {
     });
   });
 
+  describe('the pixels of a frame', () => {
+    const showFrame = (frameNumber) => {
+      picture.seek(middleOf(frameNumber));
+      browser.endSeek();
+      browser.paint(frameNumber);
+    };
+
+    beforeEach(() => {
+      getContext.mockReturnValue({
+        drawImage: jest.fn(),
+        getImageData: () => ({ data: new Uint8ClampedArray(4 * 2 * 4) }),
+      });
+      showFrame(5);
+    });
+
+    it('are read once, and name their frame', () => {
+      const pixels = picture.readPixels(5);
+
+      expect(pixels).toHaveLength(4 * 2 * 4);
+      expect(pixels.frameNumber).toBe(5);
+      expect(pixels.getRange()).toEqual([0, 255]);
+      expect(picture.readPixels(5)).toBe(pixels);
+    });
+
+    it('stay those of the frame before during a seek, which has none of its own', () => {
+      const pixels = picture.readPixels(5);
+
+      picture.seek(middleOf(6));
+      expect(picture.readPixels(5)).toBe(pixels);
+      expect(picture.readPixels(6)).toHaveLength(0);
+      expect(picture.readPixels(6).frameNumber).toBe(-1);
+    });
+
+    it('are read again once the picture stood still again, also on the same frame', () => {
+      const pixels = picture.readPixels(5);
+
+      showFrame(5);
+      expect(picture.readPixels(5)).not.toBe(pixels);
+    });
+
+    it('are not kept by a picture that is disposed', () => {
+      const pixels = picture.readPixels(5);
+
+      picture.dispose();
+      expect(picture.readPixels(5)).not.toBe(pixels);
+    });
+  });
+
   it('leaves no callback and no timer behind', async () => {
     const done = jest.fn();
 

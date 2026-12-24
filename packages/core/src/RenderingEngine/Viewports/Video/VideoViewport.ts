@@ -57,16 +57,11 @@ import {
   type ResizeCanvasSize,
 } from '../viewportResizeCamera';
 import type VideoPicture from './VideoPicture';
+import { createFramePixels, type VideoFramePixels } from './VideoPicture';
 import { coreLog } from '../../../utilities/logger';
 import { videoLoadError } from './videoLoadError';
 
 const log = coreLog.getLogger('RenderingEngine', 'VideoViewport');
-
-/** The RGBA pixels of one video frame, with the frame number they show. */
-type FrameScalarData = Uint8ClampedArray & {
-  frameNumber?: number;
-  getRange?: () => [number, number];
-};
 
 class VideoViewport extends BaseViewport<
   VideoViewState,
@@ -94,9 +89,6 @@ class VideoViewport extends BaseViewport<
 
   /** The animation frame that fires the next IMAGE_RENDERED, while one waits. */
   private imageRenderedFrame?: number;
-
-  /** The pixels of the frame that `getImageData` read last. */
-  private frameScalarData?: FrameScalarData;
 
   /** The images drawn over the video. */
   private readonly overlayImages = new VideoOverlayImages(() =>
@@ -623,7 +615,7 @@ class VideoViewport extends BaseViewport<
     }
 
     const { metadata } = videoData;
-    const scalarData = this.getFrameScalarData();
+    const scalarData = this.getFramePixels();
     const worldToIndex = (point: Point3): Point3 => [point[0], point[1], 0];
 
     return {
@@ -640,7 +632,7 @@ class VideoViewport extends BaseViewport<
         getDirection: () => metadata.direction as CPUIImageData['direction'],
         getDimensions: () => metadata.dimensions,
         getRange: () => [0, 255],
-        getScalarData: () => this.getFrameScalarData(),
+        getScalarData: () => this.getFramePixels(),
         getSpacing: () => metadata.spacing,
         worldToIndex,
         indexToWorld: worldToIndex,
@@ -1512,7 +1504,6 @@ class VideoViewport extends BaseViewport<
     }
 
     this.untrackVideoElement();
-    this.frameScalarData = undefined;
 
     const picture = this.getVideoPicture();
     const syncCurrentTime = () => {
@@ -1521,6 +1512,8 @@ class VideoViewport extends BaseViewport<
     const onPause = () => this.syncPausedFrame();
     const onSeeking = () => this.updateSeekStatus();
 
+    // What was read while the video loaded can be of another picture.
+    picture.dropPixels();
     picture.onFrame = (frameNumber) => {
       if (element.paused) {
         this.showFrame(this.clampFrameNumber(frameNumber));
@@ -1530,7 +1523,6 @@ class VideoViewport extends BaseViewport<
     };
     picture.onStill = (frameNumber) => {
       syncCurrentTime();
-      this.frameScalarData = undefined;
 
       // The pixels can be read now, also of a frame that shows already.
       if (!this.showFrame(this.clampFrameNumber(frameNumber))) {
@@ -1548,6 +1540,7 @@ class VideoViewport extends BaseViewport<
 
     this.trackedVideoElement = element;
     this.cleanupTrackedVideoElement = () => {
+      picture.dropPixels();
       picture.onFrame = undefined;
       picture.onStill = undefined;
       picture.onFailed = undefined;
@@ -1564,39 +1557,14 @@ class VideoViewport extends BaseViewport<
     this.cleanupTrackedVideoElement?.();
     this.cleanupTrackedVideoElement = undefined;
     this.trackedVideoElement = undefined;
-    this.frameScalarData = undefined;
   }
 
-  /**
-   * Reads the pixels of the frame on display through a canvas, once per
-   * frame number. During a seek only the pixels that were read before it are
-   * those of the frame on display.
-   */
-  private getFrameScalarData(): FrameScalarData {
-    const frameNumber = this.getDisplayedFrameNumber();
-
-    if (this.frameScalarData?.frameNumber === frameNumber) {
-      return this.frameScalarData;
-    }
-
-    const canvas = this.getVideoPicture()?.read(frameNumber);
-    const scalarData = (canvas
-      ?.getContext('2d')
-      .getImageData(0, 0, canvas.width, canvas.height).data ??
-      new Uint8ClampedArray()) as FrameScalarData;
-
-    scalarData.getRange = () => [0, 255];
-
-    if (!canvas) {
-      scalarData.frameNumber = -1;
-
-      return scalarData;
-    }
-
-    scalarData.frameNumber = frameNumber;
-    this.frameScalarData = scalarData;
-
-    return scalarData;
+  /** The pixels of the frame on display, none while they are not known. */
+  private getFramePixels(): VideoFramePixels {
+    return (
+      this.getVideoPicture()?.readPixels(this.getDisplayedFrameNumber()) ??
+      createFramePixels()
+    );
   }
 
   /**
@@ -1607,7 +1575,7 @@ class VideoViewport extends BaseViewport<
    * tools report no statistics and never a wrong value.
    */
   private getFrameVoxelManager(
-    scalarData: FrameScalarData
+    scalarData: VideoFramePixels
   ): IVoxelManager<number> | IVoxelManager<RGB> | undefined {
     const element = this.getVideoElement();
     const width = element?.videoWidth;

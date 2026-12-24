@@ -17,6 +17,23 @@ const LATE_PAINT_MS = 100;
  */
 const PAINT_DELAY_SECONDS = 0.1;
 
+/** The RGBA pixels of one video frame, with the frame number they show. */
+export type VideoFramePixels = Uint8ClampedArray & {
+  frameNumber?: number;
+  getRange?: () => [number, number];
+};
+
+/** The pixels of a frame, or none, with the frame number -1. */
+export function createFramePixels(
+  data = new Uint8ClampedArray(),
+  frameNumber = -1
+): VideoFramePixels {
+  return Object.assign(data, {
+    frameNumber,
+    getRange: (): [number, number] => [0, 255],
+  });
+}
+
 /**
  * What the picture does:
  * - `still`: it stands on the frame of the clock.
@@ -74,6 +91,9 @@ export default class VideoPicture {
    */
   private copy?: { canvas: HTMLCanvasElement; frameNumber: number };
 
+  /** The pixels that `readPixels` read last. */
+  private pixels?: VideoFramePixels;
+
   /**
    * Whether a `VideoFrame` of the element has the time stamp of its picture, as
    * in Chrome. Safari and Firefox give 0. Undefined until a frame after the
@@ -128,6 +148,7 @@ export default class VideoPicture {
     this.onStill = undefined;
     this.onFailed = undefined;
     this.copy = undefined;
+    this.dropPixels();
     this.resolveWaiting();
   }
 
@@ -273,6 +294,38 @@ export default class VideoPicture {
     return this.copy?.frameNumber === frameNumber
       ? this.copy.canvas
       : undefined;
+  }
+
+  /**
+   * Reads the pixels of the frame on display through a canvas, once per
+   * frame number. During a seek only the pixels that were read before it are
+   * those of the frame on display.
+   *
+   * @returns No pixels while the picture is not known to be that frame.
+   */
+  readPixels(frameNumber: number): VideoFramePixels {
+    if (this.pixels?.frameNumber === frameNumber) {
+      return this.pixels;
+    }
+
+    const canvas = this.read(frameNumber);
+
+    if (!canvas) {
+      return createFramePixels();
+    }
+
+    this.pixels = createFramePixels(
+      canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+        .data,
+      frameNumber
+    );
+
+    return this.pixels;
+  }
+
+  /** Reads the pixels again at the next call, also those of the same frame. */
+  dropPixels(): void {
+    this.pixels = undefined;
   }
 
   private get reportsPaints(): boolean {
@@ -436,6 +489,7 @@ export default class VideoPicture {
       // A listener can start another seek, whose promise is not for this one.
       const waiting = this.waiting.splice(0);
 
+      this.dropPixels();
       this.onStill?.(frameNumber);
       waiting.forEach(({ resolve }) => resolve());
       return;
