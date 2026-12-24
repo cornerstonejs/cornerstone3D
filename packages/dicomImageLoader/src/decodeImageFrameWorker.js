@@ -30,6 +30,7 @@ import {
   hasNonIntegerScaling,
 } from './shared/scaling/getScalingMode';
 import isColorImage from './shared/isColorImage';
+import normalizeStoredPixelData from './shared/normalizeStoredPixelData';
 
 const imageUtils = {
   bilinear,
@@ -404,6 +405,8 @@ export async function decodeImageFrame(
   }
 
   const decodedFrame = await decodePromise;
+
+  normalizeStoredPixelData(decodedFrame, transferSyntax);
 
   const postProcessed = postProcessDecodedPixels(
     decodedFrame,
