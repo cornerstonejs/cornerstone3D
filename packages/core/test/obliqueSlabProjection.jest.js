@@ -118,11 +118,35 @@ function sample(volume, camera, slab, interpolationType, options) {
   return slice;
 }
 
-/** Compares each pixel of a slice with the projection of the voxels. */
-function compare(slice, projection, thickness, blend, nearest) {
+/**
+ * Compares each pixel of the slices of one plane, by blend mode, with the
+ * projection of the voxels, and gives the result of each.
+ */
+function compare(slices, projection, thickness, nearest) {
+  const blends = Object.keys(slices);
+  const [slice] = Object.values(slices);
   const { width, height, origin, xDirection, yDirection, spacing } = slice;
-  const result = { crossed: 0, missing: 0, extra: 0, worst: 0 };
-  let sides = 0;
+  const results = Object.fromEntries(
+    blends.map((blend) => [
+      blend,
+      { crossed: 0, missing: 0, extra: 0, worst: 0, sides: 0 },
+    ])
+  );
+
+  // The rays are the same ones for every blend mode.
+  for (const other of Object.values(slices)) {
+    expect([other.width, other.height, other.origin, other.spacing]).toEqual([
+      width,
+      height,
+      origin,
+      spacing,
+    ]);
+    expect([other.xDirection, other.yDirection, other.zDirection]).toEqual([
+      xDirection,
+      yDirection,
+      slice.zDirection,
+    ]);
+  }
 
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {
@@ -138,29 +162,35 @@ function compare(slice, projection, thickness, blend, nearest) {
         thickness,
         nearest
       );
-      const value = slice.pixelData[row * width + column];
-      const isEmpty = value === OUTSIDE;
+      const isSide =
+        samples.length > 0 && !projection.chordOf(point, slice.zDirection, 0);
 
-      if (!samples.length) {
-        result.extra += isEmpty ? 0 : 1;
-        continue;
-      }
+      for (const blend of blends) {
+        const result = results[blend];
+        const value = slices[blend].pixelData[row * width + column];
+        const isEmpty = value === OUTSIDE;
 
-      result.crossed++;
-      sides += projection.chordOf(point, slice.zDirection, 0) ? 0 : 1;
+        if (!samples.length) {
+          result.extra += isEmpty ? 0 : 1;
+          continue;
+        }
 
-      if (isEmpty) {
-        result.missing++;
-      } else {
-        result.worst = Math.max(
-          result.worst,
-          Math.abs(value - reduceSamples[blend](samples))
-        );
+        result.crossed++;
+        result.sides += isSide ? 1 : 0;
+
+        if (isEmpty) {
+          result.missing++;
+        } else {
+          result.worst = Math.max(
+            result.worst,
+            Math.abs(value - reduceSamples[blend](samples))
+          );
+        }
       }
     }
   }
 
-  return { ...result, sides };
+  return results;
 }
 
 const views = [
@@ -181,24 +211,32 @@ describe('a tilted slab on the CPU', () => {
     'shows every voxel in its depth: %s',
     (_name, grid, view, thickness) => {
       const { volume, projection } = createVolume(grid);
+      const { LINEAR, NEAREST } = InterpolationType;
 
-      for (const blend of Object.keys(BLENDS)) {
-        const { LINEAR, NEAREST } = InterpolationType;
-
-        for (const type of blend === 'max' ? [LINEAR, NEAREST] : [LINEAR]) {
-          const slice = sample(
-            volume,
-            cameraOf(view),
-            { thickness, blendMode: BLENDS[blend] },
-            type
-          );
-          const { crossed, sides, worst, ...wrong } = compare(
-            slice,
-            projection,
-            thickness,
+      for (const [type, blends] of [
+        [LINEAR, Object.keys(BLENDS)],
+        [NEAREST, ['max']],
+      ]) {
+        const slices = Object.fromEntries(
+          blends.map((blend) => [
             blend,
-            type === InterpolationType.NEAREST
-          );
+            sample(
+              volume,
+              cameraOf(view),
+              { thickness, blendMode: BLENDS[blend] },
+              type
+            ),
+          ])
+        );
+        const results = compare(
+          slices,
+          projection,
+          thickness,
+          type === NEAREST
+        );
+
+        for (const blend of blends) {
+          const { crossed, sides, worst, ...wrong } = results[blend];
 
           expect({ blend, type, ...wrong }).toEqual({
             blend,
@@ -210,7 +248,7 @@ describe('a tilted slab on the CPU', () => {
           expect(sides).toBeGreaterThan(0);
 
           // A nearest sample on the face of a voxel can take either side.
-          if (type === InterpolationType.LINEAR) {
+          if (type === LINEAR) {
             expect(worst).toBeLessThan(blend === 'sum' ? 1 : 0.01);
           }
         }
@@ -273,7 +311,7 @@ describe('a tilted slab on the CPU', () => {
     const slab = { thickness: 40, blendMode: BLENDS.max };
     const slice = sample(volume, beside, slab, InterpolationType.LINEAR);
 
-    expect(compare(slice, projection, 40, 'max')).toMatchObject({
+    expect(compare({ max: slice }, projection, 40).max).toMatchObject({
       crossed: slice.width * slice.height,
       missing: 0,
       sides: slice.width * slice.height,
@@ -494,8 +532,9 @@ describe('random slabs on the CPU', () => {
       .map(reduce);
   }
 
-  // SLAB_CASES=20000 runs more of them.
-  const count = Number(process.env.SLAB_CASES ?? 600);
+  // SLAB_CASES=20000 runs more of them. The first hundred find the slabs that
+  // threw or were painted in the outside value when a volume was only touched.
+  const count = Number(process.env.SLAB_CASES ?? 200);
 
   it(`draws every ray through the volume, and no other, for ${count} random slabs`, () => {
     const random = createRandom(31);
