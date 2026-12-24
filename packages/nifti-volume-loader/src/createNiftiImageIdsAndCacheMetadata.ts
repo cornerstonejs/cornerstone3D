@@ -33,7 +33,6 @@ export async function fetchArrayBuffer({
   url,
   onProgress,
   controller,
-  onLoad,
   onHeader,
   loadFullVolume = false,
 }) {
@@ -120,9 +119,6 @@ export async function fetchArrayBuffer({
       onHeader?.(niftiHeader);
     }
 
-    if (onLoad && typeof onLoad === 'function') {
-      onLoad();
-    }
     return { data: receivedData, headerInfo: niftiHeader, sliceInfo };
   } catch (error) {
     // @ts-ignore
@@ -278,11 +274,6 @@ async function fetchAndAllocateNiftiVolume(url) {
     triggerEvent(eventTarget, Events.NIFTI_VOLUME_PROGRESS, { data });
   };
 
-  const onLoad = () => {
-    const data = { volumeId: url };
-    triggerEvent(eventTarget, Events.NIFTI_VOLUME_LOADED, { data });
-  };
-
   const controller = new AbortController();
 
   urlsMap.set(niftiURL, { controller, loading: true });
@@ -292,7 +283,6 @@ async function fetchAndAllocateNiftiVolume(url) {
       url: niftiURL,
       onProgress,
       controller,
-      onLoad,
       onHeader: resolve, // Pass the resolve function to handle image IDs
     }).catch(reject);
   }).finally(() => urlsMap.delete(niftiURL))) as {

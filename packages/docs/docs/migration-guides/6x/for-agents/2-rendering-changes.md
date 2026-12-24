@@ -1891,6 +1891,14 @@ displaySetRegistry.add('nifti', { imageIds: imageIdGroups[0] });
   intercept is scaled now, big-endian files read right, and large values no
   longer wrap. Remove your own rescaling, and any swap of `pixelSpacing`: it
   is `[row, column]`.
+- **`NIFTI_VOLUME_LOADED` waits for the voxels.** In 5.x it came after the
+  header, with no slice loaded. It now comes once for each download, when the
+  voxels are unpacked and scaled. Code that used it to learn of the header
+  waits for the promise of `createNiftiImageIdsAndCacheMetadata` instead. For
+  "every slice is loaded" use `volume.load(callback)`, which also calls back
+  for a volume that is in the cache.
+- **Compression is read from the file.** A `.nii.gz` file also opens from a
+  blob URL, from a relative URL and from a server that unpacks it on the way.
 
 ## A task after the render of a frame
 

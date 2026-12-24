@@ -182,7 +182,12 @@ async function fetchScalarData(
   const niftiHeader = readNiftiHeader(niftiBuffer);
   const niftiImage = NiftiReader.readImage(niftiHeader, niftiBuffer);
 
-  return modalityScaleNifti(niftiHeader, niftiImage).scalarData;
+  const { scalarData } = modalityScaleNifti(niftiHeader, niftiImage);
+  const data = { volumeId: url };
+
+  triggerEvent(eventTarget, Events.NIFTI_VOLUME_LOADED, { data });
+
+  return scalarData;
 }
 
 function createImage(

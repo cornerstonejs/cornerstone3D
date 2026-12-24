@@ -10,7 +10,11 @@ import {
   utilities,
   volumeLoader,
 } from '@cornerstonejs/core';
-import { createNiftiImageIdsAndCacheMetadata, init } from '../src';
+import {
+  createNiftiImageIdsAndCacheMetadata,
+  Enums as NiftiEnums,
+  init,
+} from '../src';
 import { niftiFile } from './niftiFile';
 import {
   bytesSent,
@@ -664,6 +668,74 @@ describe('a compressed NIfTI file', () => {
     await expect(createNiftiImageIdsAndCacheMetadata({ url })).rejects.toThrow(
       'connection lost'
     );
+  });
+});
+
+describe('the event of a loaded file', () => {
+  const file = niftiFile({ type: 'INT16', raw: (i) => i });
+  const { NIFTI_VOLUME_LOADED, NIFTI_VOLUME_PROGRESS } = NiftiEnums.Events;
+  let events;
+  const onLoaded = ({ detail }) =>
+    events.push(`loaded ${detail.data.volumeId}`);
+  const onProgress = () => events.push('progress');
+
+  beforeEach(() => {
+    events = [];
+    eventTarget.addEventListener(NIFTI_VOLUME_LOADED, onLoaded);
+    eventTarget.addEventListener(NIFTI_VOLUME_PROGRESS, onProgress);
+  });
+
+  afterEach(() => {
+    eventTarget.removeEventListener(NIFTI_VOLUME_LOADED, onLoaded);
+    eventTarget.removeEventListener(NIFTI_VOLUME_PROGRESS, onProgress);
+  });
+
+  it('waits for the voxels, and comes once for all slices', async () => {
+    const url = serve(file);
+    const imageIds = await createNiftiImageIdsAndCacheMetadata({ url });
+
+    expect(events).not.toContain(`loaded ${url}`);
+    await loadImages(imageIds.slice(0, 2));
+    expect(events.filter((event) => event !== 'progress')).toEqual([
+      `loaded ${url}`,
+    ]);
+    expect(events.at(-1)).toBe(`loaded ${url}`);
+
+    // The file is still held, so its last slice needs no download.
+    events = [];
+    await loadImages(imageIds);
+    expect(events).toEqual([]);
+  });
+
+  it('comes for each file, also for a new download of one', async () => {
+    const urls = [serve(file), serve(file)];
+
+    for (const url of urls) {
+      await loadImages(await createNiftiImageIdsAndCacheMetadata({ url }));
+    }
+    cache.purgeCache();
+    await loadImages(
+      await createNiftiImageIdsAndCacheMetadata({ url: urls[0] })
+    );
+
+    expect(events.filter((event) => event !== 'progress')).toEqual(
+      [...urls, urls[0]].map((url) => `loaded ${url}`)
+    );
+  });
+
+  it('does not come for a download that fails, and comes for the next', async () => {
+    const url = serve(file);
+    const [imageId] = await createNiftiImageIdsAndCacheMetadata({ url });
+
+    replaceFile(url, new Error('offline'));
+    await expect(imageLoader.loadImage(imageId)).rejects.toThrow();
+    replaceFile(url, new ArrayBuffer(2000));
+    await expect(imageLoader.loadImage(imageId)).rejects.toThrow();
+    expect(events).not.toContain(`loaded ${url}`);
+
+    replaceFile(url, file);
+    await imageLoader.loadImage(imageId);
+    expect(events).toContain(`loaded ${url}`);
   });
 });
 
