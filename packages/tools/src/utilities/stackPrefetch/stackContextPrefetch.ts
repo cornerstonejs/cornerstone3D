@@ -213,7 +213,11 @@ function prefetch(element, priority = 0) {
     }
 
     if (!stackPrefetch.indicesToRequest.length) {
-      if (image?.sizeInBytes) {
+      // A request that ran at `disable`, which removes the state of the
+      // element, must not start the cache fill. The state is not compared with
+      // `stackPrefetch`: after another `enable` it is a new one, and the fill
+      // goes on.
+      if (getToolState(element) && image?.sizeInBytes) {
         const { sizeInBytes } = image;
         const usage = cache.getMaxCacheSize() / 4 / sizeInBytes;
         if (!stackPrefetch.cacheFill) {
