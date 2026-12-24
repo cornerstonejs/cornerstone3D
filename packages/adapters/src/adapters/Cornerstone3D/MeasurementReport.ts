@@ -236,7 +236,11 @@ export default class MeasurementReport {
     }
 
     const tid300Measurement = new toolClass.TID300Representation(args);
-    const labelMeasurement = new LabelData(tid300Measurement, tool);
+    const labelMeasurement = new LabelData(
+      tid300Measurement,
+      tool,
+      args.use3DSpatialCoordinates
+    );
     return labelMeasurement;
   }
 
@@ -506,17 +510,30 @@ export default class MeasurementReport {
 
     if (commentPositionGroup) {
       state.commentPositionGroup = commentPositionGroup;
-      const textBoxCoords = scoordToWorld(
-        {
-          is3DMeasurement: !referencedImageId,
-          referencedImageId,
-        },
-        commentPositionGroup
-      );
-      state.annotation.data.handles.textBox = {
-        hasMoved: true,
-        worldPosition: textBoxCoords[0],
-      };
+      // A SCOORD position next to a SCOORD3D shape has no image to map it,
+      // and a SCOORD3D one is moved only in the annotation's frame.
+      const { ValueType, GraphicData, ReferencedFrameOfReferenceUID } =
+        commentPositionGroup;
+      const is3DMeasurement = ValueType === 'SCOORD3D';
+      const readable = is3DMeasurement
+        ? !!ReferencedFrameOfReferenceUID &&
+          ReferencedFrameOfReferenceUID ===
+            state.annotation.metadata.FrameOfReferenceUID
+        : ValueType === 'SCOORD' && !!referencedImageId;
+      if (
+        readable &&
+        GraphicData?.length === (is3DMeasurement ? 3 : 2) &&
+        Array.from(GraphicData).every(Number.isFinite)
+      ) {
+        const textBoxCoords = scoordToWorld(
+          { is3DMeasurement, referencedImageId },
+          commentPositionGroup
+        );
+        state.annotation.data.handles.textBox = {
+          hasMoved: true,
+          worldPosition: textBoxCoords[0],
+        };
+      }
     }
 
     if (controlPointsGroup) {
