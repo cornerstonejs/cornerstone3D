@@ -168,11 +168,23 @@ export default class VideoPicture {
   }
 
   /**
+   * Whether the frame of a time shows already, or the browser can seek it.
+   */
+  canShow(timeSeconds: number): boolean {
+    return (
+      timeSeconds === this.timeSeconds ||
+      this.frameNumberAt(timeSeconds) === this.frameNumber ||
+      this.canSeekTo(timeSeconds)
+    );
+  }
+
+  /**
    * Goes to a time, unless the video is there: a small drift of the clock in
    * playback is no seek, and a step into another frame of a paused video is.
+   * A video that the browser cannot seek there stays where it is.
    */
   goTo(timeSeconds: number): void {
-    if (timeSeconds === this.timeSeconds) {
+    if (timeSeconds === this.timeSeconds || !this.canSeekTo(timeSeconds)) {
       return;
     }
 
@@ -273,6 +285,38 @@ export default class VideoPicture {
     );
   }
 
+  private frameNumberAt(timeSeconds: number): number {
+    return Math.min(
+      timeSecondsToFrameNumber(timeSeconds, this.fps),
+      this.numberOfFrames
+    );
+  }
+
+  /**
+   * Whether a seek to a time ends on the frame of that time. A browser goes to
+   * the nearest time that it can seek: with a server that does not support HTTP
+   * Range requests that is 0 for every time in Chromium. A browser that names
+   * no time at all is asked.
+   */
+  private canSeekTo(timeSeconds: number): boolean {
+    const { seekable } = this.element;
+
+    for (let index = 0; index < seekable.length; index++) {
+      const nearestSeconds = Math.max(
+        seekable.start(index),
+        Math.min(timeSeconds, seekable.end(index))
+      );
+
+      if (
+        this.frameNumberAt(nearestSeconds) === this.frameNumberAt(timeSeconds)
+      ) {
+        return true;
+      }
+    }
+
+    return seekable.length === 0;
+  }
+
   private startSeek(timeSeconds: number): void {
     this.nextTimeSeconds = undefined;
     setVideoTime(this.element, timeSeconds, this.fps);
@@ -351,29 +395,42 @@ export default class VideoPicture {
    * It seeks also when both are at one frame: the browser can have taken one
    * more frame without a paint, and the seek brings the right one back. At its
    * end a video shows its last frame, and a seek there would take away that it
-   * has ended.
+   * has ended. A video that the browser cannot seek there keeps its clock, and
+   * the paint goes on to name the frame.
    */
   private settle(): void {
     if (this.nextTimeSeconds !== undefined) {
       this.startSeek(this.nextTimeSeconds);
-    } else if (this.element.ended) {
+      return;
+    }
+
+    if (this.element.ended) {
       this.standStill();
+      return;
+    }
+
+    const { frameNumber } = this;
+    const timeSeconds = frameNumberToTimeSeconds(frameNumber + 0.5, this.fps);
+
+    if (this.canSeekTo(timeSeconds)) {
+      this.startSeek(timeSeconds);
     } else {
-      this.startSeek(
-        frameNumberToTimeSeconds(this.frameNumber + 0.5, this.fps)
-      );
+      this.standStill(frameNumber);
     }
   }
 
-  private standStill(): void {
+  /**
+   * @param paintedFrameNumber - the frame of the picture, when the clock can be
+   * at another one.
+   */
+  private standStill(paintedFrameNumber?: number): void {
     clearTimeout(this.latePaintTimer);
     this.phase = 'still';
-    this.paintedFrameNumber = undefined;
+    this.paintedFrameNumber = paintedFrameNumber;
 
-    const frameNumber = timeSecondsToFrameNumber(
-      this.element.currentTime,
-      this.fps
-    );
+    const frameNumber =
+      paintedFrameNumber ??
+      timeSecondsToFrameNumber(this.element.currentTime, this.fps);
 
     if (this.nextTimeSeconds === undefined) {
       // A listener can start another seek, whose promise is not for this one.

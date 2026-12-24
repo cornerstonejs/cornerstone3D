@@ -1,8 +1,49 @@
 import path from 'node:path';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 
+/**
+ * A server without HTTP Range support, for the tests of a video: a POST to
+ * `/whole-file/<name>` keeps the file, and each GET gets all of it with
+ * status 200, whatever range the browser asks for.
+ */
+function wholeFileServer(): Plugin {
+  const files = new Map<string, { type: string; body: Buffer }>();
+
+  return {
+    name: 'whole-file-server',
+    configureServer(server) {
+      server.middlewares.use('/whole-file', async (request, response) => {
+        if (request.method === 'POST') {
+          const chunks: Buffer[] = [];
+
+          for await (const chunk of request) {
+            chunks.push(chunk as Buffer);
+          }
+          files.set(request.url, {
+            type: request.headers['content-type'],
+            body: Buffer.concat(chunks),
+          });
+          response.end();
+          return;
+        }
+
+        const file = files.get(request.url);
+
+        response.writeHead(file ? 200 : 404, {
+          'Content-Type': file?.type ?? 'text/plain',
+          'Content-Length': file?.body.length ?? 0,
+          'Cache-Control': 'no-store',
+        });
+        response.end(file?.body);
+      });
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [wholeFileServer()],
   // The compute worker of the tools imports this module, which no test file
   // imports: Vite would find it only when the worker loads, optimize it then
   // and reload the page, and the worker of a cold run never answered.

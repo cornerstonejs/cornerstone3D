@@ -922,19 +922,38 @@ class VideoViewport extends BaseViewport<
    * @returns A promise that resolves when the picture of that time shows, or
    * that of a newer seek. It rejects when a media error, as of a frame that the
    * browser cannot decode, leaves the picture out. The frame before stays on
-   * display then, and the video shows others only after a new mount.
+   * display then, and the video shows others only after a new mount. It also
+   * rejects, and changes nothing, when the browser cannot seek the video to
+   * that time: Chromium seeks a video only when its server supports HTTP Range
+   * requests, or when it is loaded from a `blob:` URL.
    */
   seek(timeSeconds: number): Promise<void> {
     const videoData = this.getVideoData();
     const maxTimeSeconds = videoData?.durationSeconds
       ? Math.max(videoData.durationSeconds, 0)
       : Number.POSITIVE_INFINITY;
+    const currentTimeSeconds = Math.max(
+      0,
+      Math.min(timeSeconds, maxTimeSeconds)
+    );
+    const picture = this.getVideoPicture();
 
-    this.setViewState({
-      currentTimeSeconds: Math.max(0, Math.min(timeSeconds, maxTimeSeconds)),
-    });
+    if (picture && !picture.canShow(currentTimeSeconds)) {
+      const refused = Promise.reject<void>(
+        new Error(
+          `[VideoViewport] The browser cannot seek the video of the display set "${videoData.id}" to ${currentTimeSeconds} s. Its server has to support HTTP Range requests.`
+        )
+      );
 
-    return this.getVideoPicture()?.whenShown() ?? Promise.resolve();
+      // A caller that does not wait gets no unhandled rejection.
+      refused.catch(() => undefined);
+
+      return refused;
+    }
+
+    this.setViewState({ currentTimeSeconds });
+
+    return picture?.whenShown() ?? Promise.resolve();
   }
 
   /**

@@ -128,17 +128,43 @@ function clusterOffsets(bytes: Uint8Array): number[] {
   return offsets;
 }
 
+const videoBytes = () =>
+  Uint8Array.from(atob(VIDEO_BASE64), (c) => c.charCodeAt(0));
+
+/**
+ * Puts the video on a server that does not support HTTP Range requests, the
+ * `wholeFileServer` of `vitest.browser.config.ts`.
+ *
+ * @returns the URL of the video.
+ */
+export async function serveGreyStepsWithoutRange(): Promise<string> {
+  const url = new URL('/whole-file/grey-steps.webm', location.href).href;
+
+  await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'video/webm' },
+    body: videoBytes(),
+  });
+
+  return url;
+}
+
 /**
  * Registers the video under `GREY_STEPS.imageId`. A held one has loaded only
  * its first 15 frames, as over a slow network: a seek to a later frame waits
- * until `release`.
+ * until `release`. With `servedUrl` the browser loads it from there.
  */
-export function registerGreyStepsVideo({ held = false } = {}): GreyStepsVideo {
-  const bytes = Uint8Array.from(atob(VIDEO_BASE64), (c) => c.charCodeAt(0));
+export function registerGreyStepsVideo({
+  held = false,
+  servedUrl,
+}: { held?: boolean; servedUrl?: string } = {}): GreyStepsVideo {
+  const bytes = videoBytes();
   const mediaSource = held ? new MediaSource() : undefined;
-  const url = URL.createObjectURL(
-    mediaSource ?? new Blob([bytes], { type: 'video/webm' })
-  );
+  const url =
+    servedUrl ??
+    URL.createObjectURL(
+      mediaSource ?? new Blob([bytes], { type: 'video/webm' })
+    );
   const rest = bytes.slice(clusterOffsets(bytes)[1]);
   let release = () => undefined as void;
 

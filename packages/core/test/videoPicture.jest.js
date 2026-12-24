@@ -20,7 +20,7 @@ const FRAMES = 50;
  * paints happen when the test says so. The real ones are covered in
  * `tests/vitest-browser/videoFrames.browser.test.ts`.
  */
-function createVideo({ reportsPaints = true } = {}) {
+function createVideo({ reportsPaints = true, seekable } = {}) {
   const video = document.createElement('video');
   const paints = new Map();
   const seeks = [];
@@ -32,6 +32,15 @@ function createVideo({ reportsPaints = true } = {}) {
   Object.defineProperty(video, 'videoHeight', { value: 2 });
   Object.defineProperty(video, 'readyState', { value: 4 });
   Object.defineProperty(video, 'duration', { value: FRAMES / FPS });
+  if (seekable) {
+    Object.defineProperty(video, 'seekable', {
+      value: {
+        length: seekable.length,
+        start: (index) => seekable[index][0],
+        end: (index) => seekable[index][1],
+      },
+    });
+  }
   Object.defineProperty(video, 'ended', { value: false, writable: true });
   Object.defineProperty(video, 'seeking', { value: false, writable: true });
   Object.defineProperty(video, 'error', { value: null, writable: true });
@@ -263,6 +272,81 @@ describe('VideoPicture', () => {
       await Promise.resolve();
       expect(done).toHaveBeenCalled();
     });
+  });
+
+  describe('a video that the browser cannot seek', () => {
+    // What Chromium names when the server does not support Range requests.
+    beforeEach(() => {
+      picture.dispose();
+      openPicture({ seekable: [[0, 0]] });
+    });
+
+    async function playTo(paintedFrame, clockFrame) {
+      await picture.play();
+      browser.setClock(middleOf(clockFrame));
+      browser.paint(paintedFrame);
+      browser.video.pause();
+      jest.advanceTimersByTime(100);
+    }
+
+    it.each([
+      ['the frame of the clock', 16],
+      ['one before the clock', 17],
+      ['one after the clock', 15],
+    ])(
+      'stays on the painted frame after a pause, %s',
+      async (_name, clockFrame) => {
+        await playTo(16, clockFrame);
+
+        expect(browser.soughtFrames()).toEqual([]);
+        expect(stills).toEqual([16]);
+        expect(picture.frameNumber).toBe(16);
+        expect(picture.isSeeking).toBe(false);
+        expect(picture.read(16)).toBeInstanceOf(HTMLCanvasElement);
+      }
+    );
+
+    it('can show the frame on display and the first one, and goes to no other', async () => {
+      await playTo(16, 17);
+
+      expect(picture.canShow(middleOf(16))).toBe(true);
+      expect(picture.canShow(picture.timeSeconds)).toBe(true);
+      expect(picture.canShow(middleOf(1))).toBe(true);
+      expect(picture.canShow(middleOf(20))).toBe(false);
+
+      picture.goTo(middleOf(16));
+      picture.goTo(middleOf(20));
+      expect(browser.soughtFrames()).toEqual([]);
+
+      picture.goTo(middleOf(1));
+      expect(browser.soughtFrames()).toEqual([1]);
+    });
+
+    it('plays on from where it stands', async () => {
+      await playTo(16, 17);
+      await picture.play();
+      browser.setClock(middleOf(20));
+      browser.paint(20);
+
+      expect(shown.at(-1)).toBe(20);
+      expect(picture.frameNumber).toBe(20);
+    });
+  });
+
+  it('goes to the times that the browser can seek, and to the end of the video', () => {
+    picture.dispose();
+    // The second range ends a little before the duration of 5 s.
+    openPicture({
+      seekable: [
+        [0, 1],
+        [3, 4.99],
+      ],
+    });
+
+    expect(picture.canShow(middleOf(5))).toBe(true);
+    expect(picture.canShow(middleOf(20))).toBe(false);
+    expect(picture.canShow(middleOf(35))).toBe(true);
+    expect(picture.canShow(5)).toBe(true);
   });
 
   describe('playback', () => {
