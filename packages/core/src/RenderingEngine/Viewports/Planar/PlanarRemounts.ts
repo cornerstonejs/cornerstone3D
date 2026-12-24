@@ -257,15 +257,19 @@ class PlanarRemounts {
         continue;
       }
 
-      const announceAppearance = this.host.watchAppearance(displaySetId);
-      const undoMove =
+      const moves =
         isImageRenderMode(binding.rendering.renderMode) &&
-        isVolumeRenderMode(renderMode)
-          ? this.stageMove(displaySetId, binding, data)
-          : undefined;
+        isVolumeRenderMode(renderMode);
+      let undoMove: (() => void) | undefined;
       let added = false;
 
       try {
+        const announceAppearance = this.host.watchAppearance(displaySetId);
+
+        undoMove = moves
+          ? this.stageMove(displaySetId, binding, data)
+          : undefined;
+
         const { renderer } = this.host.getRenderContext().vtk;
         const propsBefore = getViewProps(renderer);
 
@@ -293,11 +297,11 @@ class PlanarRemounts {
         this.releaseWithheldSlabAfterError(displaySetId, binding);
       }
 
-      if (undoMove && !added) {
-        undoMove();
+      if (!added) {
+        undoMove?.();
       }
 
-      if (undoMove && (added || !isStale())) {
+      if (moves && (added || !isStale())) {
         this.host.endVolumeMove(displaySetId, added);
       }
     }
@@ -330,18 +334,6 @@ class PlanarRemounts {
     const mounted = records.get(displaySetId);
     const { slice, orientation } = this.host.getViewState();
 
-    const restoreRecord =
-      mounted &&
-      records.stage(displaySetId, {
-        ...mounted,
-        onVolumePath: true,
-        options: getMountedOptions(
-          { ...mounted.options, volumeId: mounted.requestedVolumeId },
-          true,
-          data.volumeId
-        ),
-      });
-
     if (binding === this.host.getCurrentBinding()) {
       const { imageIds } = binding.data as LoadedData<PlanarPayload>;
 
@@ -360,6 +352,18 @@ class PlanarRemounts {
         })
       );
     }
+
+    const restoreRecord =
+      mounted &&
+      records.stage(displaySetId, {
+        ...mounted,
+        onVolumePath: true,
+        options: getMountedOptions(
+          { ...mounted.options, volumeId: mounted.requestedVolumeId },
+          true,
+          data.volumeId
+        ),
+      });
 
     return () => {
       // A mount that came meanwhile has a record of its own, which stays.

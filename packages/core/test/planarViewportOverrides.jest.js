@@ -22,7 +22,10 @@ import {
   tearDownHeldSeries,
 } from './utils/heldSeries';
 
-const { displaySetRegistry } = cornerstone3D;
+const { displaySetRegistry, Enums, eventTarget, setRenderBackend } =
+  cornerstone3D;
+const { ACQUISITION, CORONAL, SAGITTAL } = Enums.OrientationAxis;
+const { RENDER_PATH_ERROR } = Enums.Events;
 
 let ct;
 
@@ -190,6 +193,51 @@ describe('A class that extends PlanarViewport', () => {
       expect.stringContaining('1 other prop(s)')
     );
   });
+
+  it.each([
+    ['a change of the render backend', () => setRenderBackend('gpu')],
+    ['a turn to the volume', (viewport) => viewport.setOrientation(SAGITTAL)],
+  ])(
+    'throws while %s mounts the images again: one RENDER_PATH_ERROR, and the pane works on',
+    async (_, change) => {
+      class NoDefaults extends PlanarViewport {
+        getDefaultDisplaySetAppearance(displaySetId) {
+          if (this.breaks) {
+            throw new Error('no defaults');
+          }
+
+          return super.getDefaultDisplaySetAppearance(displaySetId);
+        }
+      }
+      const viewport = await mount(NoDefaults, 'ct');
+      const shown = viewport.getResolvedView().toICamera();
+      const errors = [];
+      const onError = ({ detail }) => errors.push(detail.error.message);
+
+      eventTarget.addEventListener(RENDER_PATH_ERROR, onError);
+
+      try {
+        viewport.breaks = true;
+        change(viewport);
+        await settle();
+        viewport.breaks = false;
+
+        expect(errors).toEqual(['no defaults']);
+        expect(viewport.getViewState().orientation).toBe(ACQUISITION);
+        expect(viewport.getResolvedView().toICamera()).toEqual(shown);
+        expect(viewport.deferRenderWhileHeld()).toBe(false);
+
+        setRenderBackend('cpu');
+        viewport.setOrientation(CORONAL);
+        await settle();
+
+        expect(viewport.getRenderPlan()[0].reslice).toBe('gather');
+        expect(errors).toHaveLength(1);
+      } finally {
+        eventTarget.removeEventListener(RENDER_PATH_ERROR, onError);
+      }
+    }
+  );
 
   it('starts its calls of setDisplaySets itself: the last call still wins', async () => {
     class OwnCalls extends PlanarViewport {
