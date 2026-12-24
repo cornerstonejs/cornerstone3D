@@ -88,7 +88,7 @@ export const segmentationChanges: Record<string, string> = {
   'segmentation.triggerSegmentationEvents.triggerSegmentationRepresentationRemoved':
     'hide with item.display.forViewport(viewport).setVisible(false) or leave it out with context.forViewport(viewport).scope.exclude(target)',
   'utilities.segmentation.thresholdSegmentationByRange':
-    'use utilities.segmentation.thresholdVolumeByRange with explicit bounds and options',
+    "use segmentation.modifySegment(segment, 'remove', calculation) with a calculation that marks the voxels of the segment outside the range. thresholdVolumeByRange is no replacement: it adds every voxel in the range, also those of other segments",
   'utilities.segmentation.segmentContourAction':
     'compute the longest diameter with utilities.segmentation.getSegmentLargestBidirectional and hydrate the result with SegmentBidirectionalTool',
   'segmentation.segmentLocking.setSegmentIndexLocked': lockNote,

@@ -730,6 +730,38 @@ and rectangle thresholds still test any overlapping voxel by default or
 all overlapping voxels with `overlapType: 1`.
 Try [Threshold a mask and update its surface](pathname:///live-examples/thresholdToSurface.html).
 
+### Narrow a segment to a range of values
+
+`thresholdSegmentationByRange` of 5.x was meant to keep the voxels of one
+segment whose value is in a range and to clear the rest of that segment. It
+changed nothing when the volume had the grid of the mask, and threw for another
+grid. In 6.0 remove the voxels outside the range:
+
+```ts
+function keepInRange(
+  segment: LiveSegment,
+  ct: CoreTypes.IImageVolume,
+  lower: number,
+  upper: number
+) {
+  return segmentation.modifySegment(segment, 'remove', ({ mask }) =>
+    mask.map((inside, index) => {
+      const value = Number(ct.voxelManager.getAtIndex(index));
+      return inside && !(value >= lower && value <= upper) ? 1 : 0;
+    })
+  );
+}
+```
+
+Other segments and empty voxels stay as they are in every `overwriteMode`, and
+one Undo brings the segment back. The volume and the mask need the same grid.
+For another grid, look up the value at the world position of each voxel, and
+decide what a position outside the volume means.
+
+Do not use `thresholdVolumeByRange` for this. It adds every voxel in the range
+to the segment, also those of other segments, and leaves the voxels outside the
+range in it. With `overwrite: true` it clears all other segments.
+
 ### Measure and export the selected phase
 
 Pass the viewport through to the operation. A viewport can show group 20
