@@ -24,8 +24,8 @@ export type PlacedSeriesOptions = {
   spacing?: number;
   thickness?: number;
   modality?: string;
-  /** The value of the pixels of an image, by its index. */
-  value: (index: number) => number;
+  /** The value of a pixel of an image, by the index of the image. */
+  value: (index: number, column: number, row: number) => number;
 };
 
 type PlacedSeries = Required<PlacedSeriesOptions> & {
@@ -47,7 +47,9 @@ const find = (imageId: unknown) => {
 function loadImage(imageId: string) {
   const { series, index } = find(imageId);
   const { size, spacing } = series;
-  const scalarData = new Int16Array(size * size).fill(series.value(index));
+  const scalarData = Int16Array.from({ length: size * size }, (_, i) =>
+    series.value(index, i % size, Math.floor(i / size))
+  );
 
   return {
     promise: Promise.resolve({
@@ -60,8 +62,8 @@ function loadImage(imageId: string) {
       intercept: 0,
       windowCenter: 128,
       windowWidth: 256,
-      minPixelValue: scalarData[0],
-      maxPixelValue: scalarData[0],
+      minPixelValue: Math.min(...scalarData),
+      maxPixelValue: Math.max(...scalarData),
       numberOfComponents: 1,
       dataType: 'Int16Array',
       color: false,

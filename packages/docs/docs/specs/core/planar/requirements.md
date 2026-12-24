@@ -110,8 +110,9 @@ change a requirement.
   images. When slices are missing or uneven, each image shows within half a slice
   of the place where it was acquired. Where a layer has no data, as in a gap of
   its slices, the layer below shows. While the layer loads, it shows nothing
-  rather than data of another slice. A layer that cannot show a plane without
-  made-up data does not show there, and the viewport says so.
+  rather than data of another slice. A layer that is turned a little against the
+  base shows whole. A layer that cannot show a plane or a slab without made-up
+  data does not show it, and the viewport says so.
 - **PLANAR-U-21** Each layer has its own window, colours, opacity and slab, and
   can be hidden. A change of one layer does not change another, and does not
   move the view.
