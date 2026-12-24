@@ -89,10 +89,6 @@ describe('stackViewport_node_render', function () {
     cornerstone3D.displaySetRegistry.remove('stack');
   });
 
-  it('Basic Viewport Creation', () => {
-    expect(viewport).not.toBeUndefined();
-  });
-
   it('Should render simple stack', () => {
     let promise = new Promise((resolve) => {
       element.addEventListener(Events.IMAGE_RENDERED, () => {

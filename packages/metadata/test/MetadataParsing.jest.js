@@ -53,10 +53,6 @@ describe('MetaDataIterator - WADO-RS parsing', () => {
       instance = parseWadoRs(ctBigEndianTags);
     });
 
-    it('produces a truthy instance', () => {
-      expect(instance).toBeTruthy();
-    });
-
     it('parses single-valued numeric tags', () => {
       expect(instance.Rows).toBe(512);
       expect(instance.Columns).toBe(512);
@@ -98,10 +94,6 @@ describe('MetaDataIterator - WADO-RS parsing', () => {
       instance = parseWadoRs(noPixelSpacingTags);
     });
 
-    it('produces a truthy instance', () => {
-      expect(instance).toBeTruthy();
-    });
-
     it('parses basic dimensions', () => {
       expect(instance.Rows).toBe(600);
       expect(instance.Columns).toBe(800);
@@ -116,10 +108,6 @@ describe('MetaDataIterator - WADO-RS parsing', () => {
     let instance;
     beforeAll(() => {
       instance = parseWadoRs(usMultiframeTags);
-    });
-
-    it('produces a truthy instance', () => {
-      expect(instance).toBeTruthy();
     });
 
     it('parses NumberOfFrames', () => {
@@ -151,10 +139,6 @@ describe('AsyncDicomReader - Binary DICOM parsing', () => {
     let instance;
     beforeAll(async () => {
       instance = await parseBinaryDicom(ctBigEndianDcm);
-    });
-
-    it('produces a truthy instance', () => {
-      expect(instance).toBeTruthy();
     });
 
     it('parses single-valued numeric tags', () => {

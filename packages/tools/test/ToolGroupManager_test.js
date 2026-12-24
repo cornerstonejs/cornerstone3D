@@ -60,24 +60,6 @@ describe('ToolGroup Manager:', () => {
     });
   });
 
-  it('Should successfully creates tool groups', function () {
-    const [element1, element2] = testUtils.createViewports(renderingEngine, [
-      {
-        viewportType: ViewportType.PLANAR,
-        orientation: Enums.OrientationAxis.AXIAL,
-        viewportId: viewportId1,
-      },
-      {
-        viewportType: ViewportType.PLANAR,
-        orientation: Enums.OrientationAxis.AXIAL,
-        viewportId: viewportId2,
-      },
-    ]);
-
-    const tg = ToolGroupManager.getToolGroup('volume1');
-    expect(tg).toBeDefined();
-  });
-
   it('Should successfully make a tool enabled/disabled/active/passive', function () {
     const [element1, element2] = testUtils.createViewports(renderingEngine, [
       {

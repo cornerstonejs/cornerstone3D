@@ -1,6 +1,5 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
-import { applyCanvasSharpeningSmoothing } from '../src/RenderingEngine/Viewports/Planar/planarCanvasSharpeningSmoothing';
 import * as stackSharpening05 from './groundTruth/planarSharpening_stack_sharpening_0_5.png';
 import * as stackSharpening2 from './groundTruth/planarSharpening_stack_sharpening_2.png';
 import * as stackSmoothing3 from './groundTruth/planarSharpening_stack_smoothing_3.png';
@@ -713,38 +712,5 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
     cpu.setDisplaySetAppearance(cpuId, { sharpening: 0 });
     await renderAndWait(cpu);
     expect(maxDifference(plain, readPixels(cpu))).toBe(0);
-  });
-
-  it('convolves a canvas of 512 and of 1024 pixels on the CPU in a measured time', function () {
-    for (const size of [512, 1024]) {
-      const canvas = document.createElement('canvas');
-
-      canvas.width = size;
-      canvas.height = size;
-
-      const context = canvas.getContext('2d', { willReadFrequently: true });
-      const gradient = context.createLinearGradient(0, 0, size, size);
-
-      gradient.addColorStop(0, '#000');
-      gradient.addColorStop(1, '#fff');
-      context.fillStyle = gradient;
-      context.fillRect(0, 0, size, size);
-
-      for (const [caseName, properties] of [
-        ['sharpening 1', { sharpening: 1 }],
-        ['smoothing 5', { smoothing: 5 }],
-      ]) {
-        const start = performance.now();
-
-        applyCanvasSharpeningSmoothing(canvas, context, properties);
-        console.log(
-          `[SHARPENING TIME] ${size} x ${size} ${caseName}: ${(
-            performance.now() - start
-          ).toFixed(1)} ms`
-        );
-      }
-    }
-
-    expect(true).toBe(true);
   });
 });
