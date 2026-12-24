@@ -155,11 +155,8 @@ async function run() {
   function getValue(volume, worldPos) {
     const { dimensions, imageData } = volume;
 
-    const index = imageData.worldToIndex(worldPos);
-
-    index[0] = Math.floor(index[0]);
-    index[1] = Math.floor(index[1]);
-    index[2] = Math.floor(index[2]);
+    // An integer index is the centre of a voxel, so this rounds
+    const index = csUtils.transformWorldToIndex(imageData, worldPos);
 
     if (!csUtils.indexWithinDimensions(index, dimensions)) {
       return;
