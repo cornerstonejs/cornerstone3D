@@ -316,8 +316,13 @@ class HeightTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
-      this.editData;
+    const {
+      annotation,
+      viewportsToRender,
+      newAnnotation,
+      hasMoved,
+      movingTextBox,
+    } = this.editData;
     const { data } = annotation;
 
     if (newAnnotation && !hasMoved) {
@@ -332,8 +337,20 @@ class HeightTool extends AnnotationTool {
     this._deactivateDraw(element);
     resetElementCursor(element);
 
-    const enabledElement = getEnabledElement(element);
-    const { renderingEngine } = enabledElement;
+    if (this.configuration.preventHandleOutsideImage) {
+      // The flag is shared by all heights and follows the last repaint. Decide
+      // from the final handles of this one. Its text can be anywhere.
+      const { viewport } = getEnabledElement(element);
+      const image = this.getTargetImageData(this.getTargetId(viewport, data));
+      this.isHandleOutsideImage =
+        !movingTextBox &&
+        !!image &&
+        !this._isInsideVolume(
+          transformWorldToIndex(image.imageData, data.handles.points[0]),
+          transformWorldToIndex(image.imageData, data.handles.points[1]),
+          image.dimensions
+        );
+    }
 
     if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
@@ -756,7 +773,7 @@ class HeightTool extends AnnotationTool {
           imageData.worldToIndex(heightEnd),
         ]);
 
-      const outside = this._isInsideVolume(index1, index2, dimensions);
+      const outside = !this._isInsideVolume(index1, index2, dimensions);
       this.isHandleOutsideImage = outside;
 
       // TODO -> Do we instead want to clip to the bounds of the volume and only include that portion?
