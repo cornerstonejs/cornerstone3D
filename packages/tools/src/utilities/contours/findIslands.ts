@@ -6,7 +6,7 @@ import { getSignedArea } from '../math/polyline';
  * Finds closed contours (islands) that are smaller than the specified threshold.
  * This function identifies small closed polylines based on their area.
  *
- * @param polylines - Array of polylines to analyze
+ * @param polylines - Array of polylines to analyze, with coordinates in mm
  * @param threshold - Minimum area threshold for identifying islands in cm2
  * @returns Array of polyline indexes that are islands (closed contours smaller than threshold)
  */
