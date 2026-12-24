@@ -13,6 +13,7 @@ import {
 import { markMeasured } from '../../stateManagement/annotation/resultFreshness';
 import {
   voxelSliceAxis,
+  sliceAxis,
   sliceCoordinate,
   placeRangeHandles,
   rangeCoordinate,
@@ -449,8 +450,15 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       ) {
         continue;
       }
-      const middleCoordinate = coreUtils.roundToPrecision((first + last) / 2);
-      const isMiddleSlice = roundedCameraCoordinate === middleCoordinate;
+      // The middle of an even number of slices lies halfway between two of
+      // them, and both count as the middle. The limit leaves out a third one.
+      const middle = (first + last) / 2;
+      const { spacingInNormal = 0, viewPlaneNormal } = metadata;
+      const sliceStep =
+        spacingInNormal * Math.abs(viewPlaneNormal[sliceAxis(viewPlaneNormal)]);
+      const isMiddleSlice =
+        roundedCameraCoordinate === coreUtils.roundToPrecision(middle) ||
+        Math.abs(cameraCoordinate - middle) < 0.75 * sliceStep;
 
       if (annotation.invalidated) {
         this._throttledCalculateCachedStats(annotation, enabledElement);

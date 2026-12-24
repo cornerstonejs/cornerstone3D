@@ -92,10 +92,10 @@ function createSeries(degrees, reversed) {
 }
 
 /** Draws an ROI on the slice `DRAWN` and releases the mouse. */
-function draw(Tool, series, corners) {
+function draw(Tool, series, corners, propagate = PROPAGATE) {
   const { volume, viewport, viewPlaneNormal, viewUp, at } = series;
   const tool = new Tool({
-    configuration: { numSlicesToPropagate: PROPAGATE, storePointData: true },
+    configuration: { numSlicesToPropagate: propagate, storePointData: true },
   });
   tool.getTargetImageData = () => ({
     imageData: volume.imageData,
@@ -361,5 +361,35 @@ describe.each(SERIES)(
         });
       }
     });
+
+    it.each([
+      ['the middle one of five', 4, [0], [-2, -1, 0, 1, 2]],
+      ['the middle two of six', 5, [-1, 0], [-3, -2, -1, 0, 1, 2]],
+    ])(
+      'shows the handles of the circle on %s slices',
+      (_name, propagate, middle, range) => {
+        const series = createSeries(degrees, reversed);
+        const roi = draw(
+          CircleROIStartEndThresholdTool,
+          series,
+          CIRCLE,
+          propagate
+        );
+        const slices = (steps) =>
+          steps
+            .map((step) => DRAWN + step * series.onward)
+            .sort((a, b) => a - b);
+
+        for (const centre of [
+          [20, 20],
+          [5, 38],
+        ]) {
+          expect(roi.shownOn(centre)).toEqual({
+            outline: slices(range),
+            handles: slices(middle),
+          });
+        }
+      }
+    );
   }
 );
