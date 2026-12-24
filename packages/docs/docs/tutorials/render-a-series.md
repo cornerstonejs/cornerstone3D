@@ -57,7 +57,7 @@ We can then create a `viewport` inside the renderingEngine by using the
 `enableElement` API. A planar viewport (`PLANAR`) shows a series in the plane
 in which its images were acquired, or in any other plane.
 
-```js
+```ts
 const viewportId = 'CT';
 
 renderingEngine.enableElement({
@@ -66,8 +66,13 @@ renderingEngine.enableElement({
   type: Enums.ViewportType.PLANAR,
 });
 
-const viewport = renderingEngine.getViewport(viewportId);
+const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 ```
+
+`getViewport` returns a viewport of any kind. In TypeScript, name the
+`PlanarViewport` class of `@cornerstonejs/core`, as here, to call the methods
+that only a planar viewport has, such as `setOrientation` in step 4. In
+JavaScript, leave out `<PlanarViewport>`.
 
 ### Step 3: Show the series
 
@@ -236,7 +241,7 @@ code reads the whole volume, for example for a histogram:
 ```js
 volume.load(() => {
   // The load has ended. It is complete if every image arrived.
-  if (volume.loadStatus.loaded) computeHistogram(volume);
+  if (volume.loadStatus?.loaded) computeHistogram(volume);
 });
 ```
 
