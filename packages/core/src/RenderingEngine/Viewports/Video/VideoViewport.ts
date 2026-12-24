@@ -22,13 +22,11 @@ import type {
 import { Events, ViewportStatus, ViewportType } from '../../../enums';
 import cache from '../../../cache/cache';
 import CanvasActor from '../../CanvasActor';
-import { resetCanvasLabelmapComposition } from '../../CanvasActor/canvasLabelmapLayer';
 import triggerEvent from '../../../utilities/triggerEvent';
 import { frameNumberToTimeSeconds } from '../../../utilities/VideoUtilities';
 import FrameRange from '../../../utilities/FrameRange';
 import VoxelManager from '../../../utilities/VoxelManager';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
-import getDevicePixelSize from '../../helpers/getDevicePixelSize';
 import { generateFrameImageId } from '../../../utilities/splitImageIdsBy4DTags';
 import imageIdToURI from '../../../utilities/imageIdToURI';
 import { DefaultVideoDataProvider } from './DefaultVideoDataProvider';
@@ -56,6 +54,7 @@ import {
 } from './videoViewportCamera';
 import { createVideoRenderPathResolver } from './VideoRenderPathResolver';
 import VideoResolvedView from './VideoResolvedView';
+import VideoOverlayLayer from './VideoOverlayLayer';
 import {
   getViewStateKeptThroughResize,
   type ResizeCanvasSize,
@@ -109,7 +108,7 @@ class VideoViewport extends BaseViewport<
   private overlayActors: ActorEntry[] = [];
 
   /** The canvas just above the video that the overlay actors draw on. */
-  private overlayLayer?: HTMLCanvasElement;
+  private readonly overlayLayer: VideoOverlayLayer;
 
   /**
    * The size of the canvas, in CSS pixels, that the view was last laid out
@@ -143,6 +142,7 @@ class VideoViewport extends BaseViewport<
     super(args);
     this.renderingEngineId = args.renderingEngineId;
     this.canvas = args.canvas || getOrCreateCanvas(this.element);
+    this.overlayLayer = new VideoOverlayLayer(this.element);
     this.element.style.position = this.element.style.position || 'relative';
     this.element.style.overflow = 'hidden';
     this.element.style.background = this.element.style.background || '#000';
@@ -1379,8 +1379,7 @@ class VideoViewport extends BaseViewport<
 
     this.untrackVideoElement();
     this.overlayActors = [];
-    this.overlayLayer?.remove();
-    this.overlayLayer = undefined;
+    this.overlayLayer.remove();
   }
 
   /**
@@ -1453,7 +1452,9 @@ class VideoViewport extends BaseViewport<
       return;
     }
 
-    this.drawOverlayActors(element);
+    this.overlayLayer.draw(element, this.overlayActors, () =>
+      this.getResolvedView()
+    );
     this.setRendered();
     triggerEvent(this.element, Events.IMAGE_RENDERED, {
       element: this.element,
@@ -1706,99 +1707,6 @@ class VideoViewport extends BaseViewport<
         indexToWorld: worldToIndex,
       },
     };
-  }
-
-  /**
-   * Draws the overlay actors on the overlay layer, which is cleared first:
-   * each visible actor through the transform from the pixels of the video to
-   * the pixels of the layer, which the view gives (`worldToCanvas`), as the
-   * planar viewport draws a labelmap on its CPU canvas. The layer is made on
-   * the first draw with an actor, sized to the element in device pixels by
-   * the rule of every canvas of a pane (`getDevicePixelSize`), and kept just
-   * above the video element. CSS stretches the layer over the box of the
-   * element, so a CSS pixel of the view is `layer.width / box.width` layer
-   * pixels across and `layer.height / box.height` down, the box being the
-   * `getBoundingClientRect()` of the element. Its context is made with
-   * `willReadFrequently`: labelmaps that overlap are composed by reading the
-   * layer back on each draw (`composeCanvasLabelmapLayer`), as on the CPU
-   * canvas of a planar viewport.
-   */
-  private drawOverlayActors(videoElement: HTMLVideoElement): void {
-    if (!this.overlayActors.length && !this.overlayLayer) {
-      return;
-    }
-
-    const layer = this.getOverlayLayer(videoElement);
-    const context = layer.getContext('2d', { willReadFrequently: true });
-    const devicePixelSize = getDevicePixelSize(this.element);
-    const width = Math.max(1, devicePixelSize.width);
-    const height = Math.max(1, devicePixelSize.height);
-
-    if (layer.width !== width || layer.height !== height) {
-      layer.width = width;
-      layer.height = height;
-    }
-
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, width, height);
-    resetCanvasLabelmapComposition(layer);
-
-    const resolvedView = this.getResolvedView();
-
-    if (!resolvedView || !this.overlayActors.length) {
-      return;
-    }
-
-    const box = this.element.getBoundingClientRect();
-    const scaleX = width / Math.max(box.width, 1);
-    const scaleY = height / Math.max(box.height, 1);
-    const origin = resolvedView.worldToCanvas([0, 0, 0]);
-    const column = resolvedView.worldToCanvas([1, 0, 0]);
-    const row = resolvedView.worldToCanvas([0, 1, 0]);
-
-    context.setTransform(
-      (column[0] - origin[0]) * scaleX,
-      (column[1] - origin[1]) * scaleY,
-      (row[0] - origin[0]) * scaleX,
-      (row[1] - origin[1]) * scaleY,
-      origin[0] * scaleX,
-      origin[1] * scaleY
-    );
-
-    for (const { actor } of this.overlayActors) {
-      (actor as CanvasActor).render(this as unknown as IViewport, context);
-    }
-
-    context.setTransform(1, 0, 0, 1, 0, 0);
-  }
-
-  /**
-   * The canvas of the overlay actors, made once, and put just after the video
-   * elements: over the videos and under the SVG layer of the tools.
-   */
-  private getOverlayLayer(videoElement: HTMLVideoElement): HTMLCanvasElement {
-    if (!this.overlayLayer) {
-      const layer = document.createElement('canvas');
-
-      layer.style.position = 'absolute';
-      layer.style.inset = '0';
-      layer.style.width = '100%';
-      layer.style.height = '100%';
-      layer.style.pointerEvents = 'none';
-      this.overlayLayer = layer;
-    }
-
-    let lastVideo: Element = videoElement;
-
-    while (lastVideo.nextElementSibling instanceof HTMLVideoElement) {
-      lastVideo = lastVideo.nextElementSibling;
-    }
-
-    if (lastVideo.nextElementSibling !== this.overlayLayer) {
-      lastVideo.after(this.overlayLayer);
-    }
-
-    return this.overlayLayer;
   }
 
   /**
