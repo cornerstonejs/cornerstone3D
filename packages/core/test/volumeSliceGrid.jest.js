@@ -6,6 +6,9 @@ import { getConfiguration, setConfiguration } from '../src/init';
 import { createPlanarVolumeSliceBasis } from '../src/RenderingEngine/Viewports/Planar/planarSliceBasis';
 import getSpacingInNormalDirection from '../src/utilities/getSpacingInNormalDirection';
 import { getVolumeSlicesClippingPlanes } from '../src/utilities/getVolumeSlicesClippingPlanes';
+import sampleVolumeSlice from '../src/utilities/sampleVolumeSlice';
+import { getVolumeSliceGeometry } from '../src/utilities/volumeSliceGeometry';
+import VoxelManager from '../src/utilities/VoxelManager';
 import getVoxelThicknessAlongNormal from '../src/utilities/voxelSlab/getVoxelThicknessAlongNormal';
 
 /**
@@ -281,6 +284,177 @@ describe('the slice grid of a volume view', () => {
         getVoxelThicknessAlongNormal(imageVolume, orientation.viewPlaneNormal)
       );
       expect(Math.max(...counts)).toBe(2);
+    });
+  });
+
+  describe('at an angle that puts voxel centres on the border of two slices', () => {
+    const rad = (degrees) => (degrees * Math.PI) / 180;
+    const aboutY = (degrees) => [
+      Math.sin(rad(degrees)),
+      0,
+      Math.cos(rad(degrees)),
+    ];
+
+    /**
+     * Draws every slice of a view, 20 pixels to a mm, with a number of its own
+     * in each voxel, and counts the slices that have a pixel of each.
+     */
+    function countSlicesWithPixels(dimensions, spacing, viewPlaneNormal) {
+      const imageVolume = createVolume({ dimensions, spacing });
+      const orientation = orientationFor(viewPlaneNormal);
+      const scalarData = Uint16Array.from(
+        { length: dimensions[0] * dimensions[1] * dimensions[2] },
+        (_, index) => index + 1
+      );
+
+      imageVolume.voxelManager = VoxelManager.createScalarVolumeVoxelManager({
+        dimensions,
+        scalarData,
+      });
+
+      const { maxImageIdIndex } = openSlice(imageVolume, orientation);
+      const counts = new Array(scalarData.length).fill(0);
+
+      for (let index = 0; index <= maxImageIdIndex; index++) {
+        const { sliceBasis } = openSlice(imageVolume, orientation, index);
+        const geometry = getVolumeSliceGeometry(
+          imageVolume,
+          {
+            focalPoint: sliceBasis.sliceCenterWorld,
+            viewPlaneNormal: sliceBasis.viewPlaneNormal,
+            viewUp: sliceBasis.viewUp,
+          },
+          { pixelSpacing: 0.05 }
+        );
+        const { pixelData } = sampleVolumeSlice({
+          volume: imageVolume,
+          geometry,
+        });
+
+        new Set(pixelData).forEach((value) => {
+          if (value) {
+            counts[value - 1]++;
+          }
+        });
+      }
+
+      return {
+        slices: maxImageIdIndex + 1,
+        onNoSlice: counts.filter((count) => count === 0).length,
+        onOneSlice: counts.filter((count) => count === 1).length,
+      };
+    }
+
+    const CUBE = [1, 1, 1];
+
+    it.each([
+      ['along the axis, 9 x 9 x 9', [9, 9, 9], CUBE, [0, 0, 1]],
+      ['30 degrees, 9 x 9 x 9', [9, 9, 9], CUBE, aboutY(30)],
+      ['44.5 degrees, 9 x 9 x 9', [9, 9, 9], CUBE, aboutY(44.5)],
+      ['45 degrees, 9 x 9 x 9', [9, 9, 9], CUBE, aboutY(45)],
+      ['45 degrees, 9 x 9 x 8', [9, 9, 8], CUBE, aboutY(45)],
+      ['45 degrees, 8 x 9 x 8', [8, 9, 8], CUBE, aboutY(45)],
+      ['45 degrees, one slice', [9, 9, 1], CUBE, aboutY(45)],
+      ['the body diagonal, 9 x 9 x 9', [9, 9, 9], CUBE, [1, 1, 1]],
+      ['the body diagonal, 9 x 9 x 8', [9, 9, 8], CUBE, [1, 1, 1]],
+      ['(1, 2, 0), 8 x 9 x 5', [8, 9, 5], CUBE, [1, 2, 0]],
+      ['(1, 3, 0), 9 x 9 x 5', [9, 9, 5], CUBE, [1, 3, 0]],
+      ['45 degrees in the axial plane', [9, 9, 4], [0.7, 0.7, 3], [1, 1, 0]],
+      ['(3, 0, 1) of long voxels', [7, 4, 5], [1, 1, 3], [3, 0, 1]],
+    ])(
+      'draws each voxel on one slice: %s',
+      (_name, dimensions, spacing, normal) => {
+        const { onNoSlice, onOneSlice } = countSlicesWithPixels(
+          dimensions,
+          spacing,
+          normal
+        );
+
+        expect(onNoSlice).toBe(0);
+        expect(onOneSlice).toBe(dimensions[0] * dimensions[1] * dimensions[2]);
+      }
+    );
+
+    /** The least distance of a voxel centre from a border, in steps. */
+    function clearanceOf(imageVolume, orientation) {
+      const normal = orientation.viewPlaneNormal;
+      const step = getVoxelThicknessAlongNormal(imageVolume, normal);
+      const [first] = slicePositions(imageVolume, orientation);
+
+      return Math.min(
+        ...voxelCentres(imageVolume).map((centre) => {
+          const depth = (dot(centre, normal) - first) / step;
+
+          return 0.5 - Math.abs(depth - Math.round(depth));
+        })
+      );
+    }
+
+    it('keeps the borders a quarter of a step from the voxels at 45 degrees', () => {
+      const volume = createVolume({ dimensions: [9, 9, 9], spacing: CUBE });
+
+      expect(clearanceOf(volume, orientationFor(aboutY(45)))).toBeCloseTo(
+        0.25,
+        5
+      );
+    });
+
+    it('looks at every voxel of a long axis', () => {
+      // The depths repeat after 100 voxels, not within the first few.
+      const volume = createVolume({
+        dimensions: [128, 2, 50],
+        spacing: [0.23, 1, 0.77],
+      });
+
+      expect(clearanceOf(volume, orientationFor([1, 0, 1]))).toBeGreaterThan(
+        0.004
+      );
+    });
+
+    it.each([
+      [aboutY(45), [9, 9, 9]],
+      [
+        [1, -1, 0],
+        [8, 8, 3],
+      ],
+      [
+        [1, 3, 0],
+        [9, 9, 5],
+      ],
+      [
+        [1, 1, 1],
+        [9, 9, 8],
+      ],
+    ])(
+      'has the same slices from the other side (normal %p, %p voxels)',
+      (normal, dimensions) => {
+        const volume = createVolume({
+          dimensions,
+          spacing: CUBE,
+          origin: [-3, 4, 11],
+        });
+        const front = slicePositions(volume, orientationFor(normal));
+        const back = slicePositions(
+          volume,
+          orientationFor(normal.map((value) => -value))
+        );
+
+        expect(back).toHaveLength(front.length);
+        back.reverse().forEach((position, index) => {
+          expect(-position).toBeCloseTo(front[index], 5);
+        });
+      }
+    );
+
+    it('leaves the l2 step centred', () => {
+      const volume = createVolume({ dimensions: [9, 9, 9], spacing: CUBE });
+      const orientation = orientationFor(aboutY(45));
+      const positions = withMeasure('l2', () =>
+        slicePositions(volume, orientation)
+      );
+      const { min, max } = centreRange(volume, orientation.viewPlaneNormal);
+
+      expect(positions[0] - min).toBeCloseTo(max - positions.at(-1), 5);
     });
   });
 

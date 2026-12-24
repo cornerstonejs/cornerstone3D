@@ -36,14 +36,33 @@ Every slice position, index and count of the view comes from it.
   (`getSpacingInNormalDirection`), the 5.x step. The
   two are equal for a normal along an axis. For an oblique normal the L2 step
   is shorter than a voxel.
-- **VSN-I-3 The count and the positions.** `M = round(range / s)`, or 0 for a
-  range of 0. The view has `M + 1` slices. Slice `k` (`0 ≤ k ≤ M`) lies at the
-  projection `p_k = start + k * s` with `start = min + (range - M * s) / 2`:
-  the grid is centred on the range, so `p_0 - min = max - p_M`, and
-  `|p_0 - min| ≤ s / 4`, inside the corner voxel. For a view along an axis of
-  `N` voxels, `M = N - 1` and `start = min`: the slices are the voxel centres,
-  `N` of them, as before. Slice 0 is the slice of the smallest projection, so
-  the index counts along the normal.
+- **VSN-I-3 The count and the positions.** The view has `M + 1` slices.
+  Slice `k` (`0 ≤ k ≤ M`) lies at the projection `p_k = start + k * s`. The
+  border between two slices lies half a step from both. A voxel whose centre
+  is on a border is only touched by the two planes, on an edge, and has no
+  pixel on either slice. So `start` and `M` come from the first of these
+  grids whose borders stay `s / 16` or more from every voxel centre
+  (`getVoxelSliceGrid`):
+  1. The centred grid: `M = round(range / s)`, or 0 for a range of 0, and
+     `start = min + (range - M * s) / 2`. So `p_0 - min = max - p_M`, and
+     `|p_0 - min| ≤ s / 4`.
+  2. The centred grid with one slice more or less: every plane moves by
+     `s / 2`, and the two end slices stay the same distance from the ends.
+  3. The grid with its borders in the middle of the widest gap between the
+     voxel centres, their depths taken modulo `s`. The end slices then lie at
+     different distances from the ends, each less than `s / 2` from its own.
+     Of equally wide gaps the first along the first volume axis counts, so a
+     view from the other side has the same slices.
+
+  When no gap is that wide, the voxel centres lie nearly everywhere between
+  the planes, and no grid is much better: the centred grid stays, unless the
+  widest gap leaves more than four times its distance. For a view along an
+  axis of `N` voxels all centres have one depth modulo `s`, so the centred
+  grid stays: `M = N - 1` and `start = min`, the slices are the voxel
+  centres, `N` of them. The L2 step is shorter than an oblique voxel, so no
+  voxel lies between two planes, and its grid stays centred. Slice 0 is the
+  slice of the smallest projection, so the index counts along the normal.
+
 - **VSN-I-4 The index of a point.** The index of a point `x` is
   `round((n · x - start) / s)`, kept between 0 and `M`: the nearest slice of
   the grid.
@@ -54,8 +73,8 @@ Every slice position, index and count of the view comes from it.
   view (normal `[0, 0, -1]`) of 6 slices, slice 3, which is the third voxel
   plane from the bottom (`k = 2`).
 
-The grid lives in `utilities/volumeSliceGrid.ts` (`getSliceGrid`,
-`getGridSliceIndex`, `getGridSliceProjection`, `getDefaultGridSliceIndex`,
+The grid lives in `utilities/volumeSliceGrid.ts` (`getVoxelSliceGrid`,
+`getSliceGrid`, `getGridSliceIndex`, `getGridSliceProjection`, `getDefaultGridSliceIndex`,
 `getSliceStepAlongNormal`) and, for a volume and a normal,
 `getPlanarVolumeSliceGrid` of `planarSliceBasis.ts`. Both are internal; the
 public way to read the grid is `utilities.getVolumeSliceGrid` (VSN-I-9).
@@ -103,8 +122,16 @@ A plane at projection `p` cuts the voxel with centre projection `c` when
 normal (the L1 measure), the half-open rule that the brush uses for the
 voxels of a plane (`isVoxelCenterInSlab`, `'centerInside'`). With `s = t` the
 planes `p_k` cut the voxel for exactly one `k`: `k = floor((c - start) / s +
-1/2)`. That `k` lies in `[0, M]` because every centre lies in `[min, max]`
-and `|start - min| ≤ s / 4`. With the L2 step `s < t` for an oblique normal,
+1/2)`. That `k` lies in `[0, M]` because every centre lies in `[min, max]`,
+and both ends of the range are less than `s / 2` from an end slice. The rule
+is about depth. A picture needs more: a plane at `t / 2` from the centre of a
+voxel only touches it on an edge, and one just inside cuts a part that is
+thinner than a pixel. At 45 degrees the centred grid had half of the voxels
+of a 9 x 9 x 9 volume there. VSN-I-3 keeps the borders away from the voxel
+centres, so each voxel shows with pixels, where the picture has a sample for
+each of its pixels. The CPU draws a labelmap on an oblique slice with about
+one sample for each voxel, and can still miss a voxel that the slice cuts
+near its edge. With the L2 step `s < t` for an oblique normal,
 and some voxels are cut by two planes: the brush fill of one oblique slice
 shows on the next and the previous slice
 (https://github.com/cornerstonejs/cornerstone3D/issues/2912). A labelmap is
@@ -119,7 +146,7 @@ shows on a slice exactly when the slice plane cuts it.
 | `getCurrentImageIdIndex()`, `getSliceIndex()`, `getNumberOfSlices()`                                        | The index of the slice on display and `M + 1`                                                 |
 | `setImageIdIndex(k)`, `viewport.scroll`, `utilities.scroll`, `utilities.jumpToSlice`                        | The position of slice `k`                                                                     |
 | `scrollSlabs` and the scroll by another volume (`countPlanarVolumeScrollSteps`, `snapFocalPointToSlice`)    | The grid of the range with the slab thickness or the step of the other volume as its step     |
-| `utilities.snapFocalPointToSlice`                                                                           | The grid of the range and the step that the caller gives                                      |
+| `utilities.snapFocalPointToSlice`                                                                           | The centred grid of the range and the step that the caller gives, which names no voxels       |
 | `utilities.getSlicesClippingPlanes` (the surface cuts of a contour segmentation)                            | One entry for each slice of the grid, at its position                                         |
 | `utilities.getTargetVolumeAndSpacingInNormalDir` (the annotation filter and the line of sight of the tools) | The step `s` of the measure: an annotation shows on a slice when it lies within `s / 2` of it |
 | The brush of the tools                                                                                      | The voxels of a plane by the L1 thickness: one slice of the grid                              |
@@ -203,8 +230,8 @@ Compared with the legacy 5.x volume viewport, the following rules apply.
   normal is `[0, 0, -1]`, the acquisition view) moves one slice forward in
   view order, to `floor(N / 2)`.
 - An oblique view has fewer slices: `round(range / t) + 1` with the L1 step
-  `t`, where the L2 step gave `round(range / l2) + 1`. Its slices lie on the
-  centred grid. A slice index saved for an oblique view in 5.x can identify
+  `t`, one more or less where the centred grid would lose voxels (VSN-I-3),
+  where the L2 step gave `round(range / l2) + 1`. A slice index saved for an oblique view in 5.x can identify
   a different position. Use the world position to recover the location.
 - `snapFocalPointToSlice` snaps to the centred grid of the range it is given:
   for a range that is not a whole number of steps the first frame is not at

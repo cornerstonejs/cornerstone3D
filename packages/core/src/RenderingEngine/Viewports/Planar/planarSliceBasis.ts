@@ -31,6 +31,7 @@ import {
   getGridSliceIndex,
   getGridSliceProjection,
   getSliceGrid,
+  getVoxelSliceGrid,
   getSliceStepAlongNormal,
 } from '../../../utilities/volumeSliceGrid';
 import type { VolumeSliceGrid } from '../../../utilities/volumeSliceGrid';
@@ -433,7 +434,8 @@ export function getVolumeImageIdIndexWorldPoint(
  * The slice grid of a volume along a view plane normal (see
  * `utilities/volumeSliceGrid`): the range is spanned by the projections of
  * the centres of the corner voxels, the step is the slice step of
- * `rendering.sliceStepMeasure`. Every index and every slice position of a
+ * `rendering.sliceStepMeasure`, and the slices are placed so that every voxel
+ * shows on one of them (`getVoxelSliceGrid`). Every index and every slice position of a
  * planar view of the volume comes from it.
  *
  * @internal
@@ -459,10 +461,21 @@ export function getPlanarVolumeSliceGrid(
       corner[2] * viewPlaneNormal[2]
   );
 
-  return getSliceGrid(
+  const { dimensions, direction, spacing } = imageVolume;
+  const voxelDepths = [0, 1, 2].map(
+    (axis) =>
+      (direction[3 * axis] * viewPlaneNormal[0] +
+        direction[3 * axis + 1] * viewPlaneNormal[1] +
+        direction[3 * axis + 2] * viewPlaneNormal[2]) *
+      spacing[axis]
+  );
+
+  return getVoxelSliceGrid(
     Math.min(...projectedValues),
     Math.max(...projectedValues),
-    step
+    step,
+    voxelDepths,
+    dimensions
   );
 }
 

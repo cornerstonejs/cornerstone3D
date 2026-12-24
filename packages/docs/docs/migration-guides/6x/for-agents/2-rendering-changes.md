@@ -346,6 +346,9 @@ smallest and the largest projection of the centres of the corner voxels:
 - the view has `M + 1` slices, `M = round((max - min) / s)`;
 - slice `k` lies at `start + k * s`, `start = min + (max - min - M * s) / 2`,
   so the grid is centred on the volume;
+- an oblique view whose slices would pass between voxels that way, such as one
+  turned by 45 degrees, has them elsewhere, by at most half a step, and can
+  have one slice more or less;
 - a view that asks for no slice opens on slice `floor((M + 1) / 2)`, the
   middle slice counted along the view.
 
@@ -390,8 +393,8 @@ What changes for an application:
   length of the projected spacing (`'l2'`), which is shorter than one voxel
   for an oblique normal; the step is now the voxel thickness. A view tilted by
   45 degrees between two axes of 1 mm has a step of 1.41 mm where it had 1 mm,
-  so about 30 % fewer slices, and its slices lie on the grid centred on the
-  volume. A slice index of an oblique view that an application stored names
+  so about 30 % fewer slices, and its slices lie where each voxel shows on one
+  of them. A slice index of an oblique view that an application stored names
   another position now. Store a view reference with its point instead
   (`viewport.getViewReference()`, which has `cameraFocalPoint` and
   `viewPlaneNormal`), and give it to `setViewReference` later. To convert a

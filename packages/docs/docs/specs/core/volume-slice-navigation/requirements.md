@@ -35,10 +35,11 @@ reason to change a requirement.
   axial series, has one slice for each plane of voxels, and each slice goes
   through the centres of the voxels of that plane. Its number of slices is
   the number of planes of voxels along that axis.
-- **VSN-U-3** The first and the last slice of a view lie the same distance
-  from the edges of the volume, and each lies inside the voxels of its edge.
-  An oblique view has no slice outside the volume and no slab of the volume
-  that no slice shows.
+- **VSN-U-3** The first and the last slice of a view each lie inside the
+  voxels of their edge of the volume. An oblique view has no slice outside
+  the volume and no slab of the volume that no slice shows. The two slices
+  lie the same distance from the edges, unless VSN-U-1 needs the slices of
+  an oblique view elsewhere.
 
 ## The slice a view opens on
 
