@@ -46,7 +46,6 @@ import type {
   IDynamicImageVolume,
   IImage,
   IImageData,
-  IImageVolume,
   IStackInput,
   ImageActor,
   Mat3,
@@ -191,10 +190,7 @@ import {
   reductionFactorsOf,
 } from '../../helpers/fidelityIndicator/fidelityIndicatorState';
 import PlanarMountedData from './PlanarMountedData';
-import {
-  createRenderPlanLayer,
-  isSameRenderPlanLayer,
-} from './planarRenderPlan';
+import PlanarRenderPlanTracker from './PlanarRenderPlanTracker';
 import PlanarViewReferenceController from './PlanarViewReferenceController';
 import { getOrientationOfReference } from './planarReferenceOrientation';
 import {
@@ -246,7 +242,6 @@ import type {
   PlanarViewportRenderContext,
   PlanarViewportInput,
   PlanarViewportInputOptions,
-  RenderPlanChangedEventDetail,
   RenderPlanLayer,
   RenderPlanReason,
 } from './PlanarViewportTypes';
@@ -389,6 +384,7 @@ class PlanarViewport extends BaseViewport<
   private readonly mountedData: PlanarMountedData;
   private readonly viewReferences: PlanarViewReferenceController;
   private readonly viewResolver: PlanarViewResolver;
+  private readonly renderPlan: PlanarRenderPlanTracker;
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
     displaySetId: string;
@@ -449,20 +445,6 @@ class PlanarViewport extends BaseViewport<
   private readonly gpuSlabHolds = new Map<
     string,
     ReturnType<typeof setTimeout>
-  >();
-  /**
-   * The reason of the decision behind the mounted render mode of each display
-   * set, undefined for a plain path. A display set has an entry once its
-   * decision is stored.
-   */
-  private readonly renderPlanReasonByDisplaySetId = new Map<
-    string,
-    RenderPlanReason | undefined
-  >();
-  /** The render plan entry of each display set that the last event gave. */
-  private readonly renderPlanByDisplaySetId = new Map<
-    string,
-    RenderPlanLayer
   >();
   /**
    * The display sets on the frame path that a pass of
@@ -635,7 +617,7 @@ class PlanarViewport extends BaseViewport<
           this.canDrawAcquiredFrames(displaySetId),
         updateRenderingPipeline: () => this.updateRenderingPipeline(),
         refreshRenderPlan: (displaySetId) =>
-          this.updateRenderPlan(displaySetId),
+          this.renderPlan.update(displaySetId),
       },
       renderPath: {
         renderMode: PlanarRenderModeId.VTK_FRAME,
@@ -695,6 +677,21 @@ class PlanarViewport extends BaseViewport<
       getFrameOfReferenceUID: () => this.resolveFrameOfReferenceUID(),
       keepCanvasSize: () => this.keepCanvasSize(),
       getFramingCanvasSize: () => this.getFramingCanvasSize(),
+    });
+    this.renderPlan = new PlanarRenderPlanTracker({
+      viewportId: this.id,
+      renderingEngineId: this.renderingEngineId,
+      element: this.element,
+      bindings: this.bindings,
+      getCurrentBinding: () => this.getCurrentBinding(),
+      getDrawnAppearance: (displaySetId, binding) =>
+        this.withheldSlabByBinding.get(binding) ??
+        this.getAppliedAppearance(displaySetId),
+      getViewPlaneNormal: () =>
+        (
+          this.renderContext.view.activeSourceICamera ??
+          this.getResolvedView()?.toICamera()
+        )?.viewPlaneNormal,
     });
     const stopCpu = watchCanvas(cpuCanvas, () => {
       if (this.getCanvas() === cpuCanvas) {
@@ -1064,7 +1061,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     this.viewResolver.clear();
-    this.updateRenderPlan(displaySetId, selectedPath);
+    this.renderPlan.update(displaySetId, selectedPath);
     this.moveUnavailableLayers();
 
     if (role === 'source' && this.bindings.size > 1) {
@@ -1206,107 +1203,7 @@ class PlanarViewport extends BaseViewport<
    * thickness).
    */
   getRenderPlan(): RenderPlanLayer[] {
-    const source = this.getCurrentBinding();
-    const plan: RenderPlanLayer[] = [];
-
-    for (const [displaySetId, binding] of this.bindings) {
-      const layer = this.getRenderPlanLayer(displaySetId);
-
-      if (!layer) {
-        continue;
-      }
-
-      if (binding === source) {
-        plan.unshift(layer);
-      } else {
-        plan.push(layer);
-      }
-    }
-
-    return plan;
-  }
-
-  /**
-   * The render plan entry of one mounted display set. A layer drawn from a
-   * volume is read with its volume, the slab that it draws (the slab that it
-   * keeps while a remount for a new slab is pending, else the slab of its
-   * appearance) and the plane of the view that the source draws.
-   */
-  private getRenderPlanLayer(
-    displaySetId: string
-  ): RenderPlanLayer | undefined {
-    const binding = this.bindings.get(displaySetId);
-
-    if (!binding || !this.renderPlanReasonByDisplaySetId.has(displaySetId)) {
-      return;
-    }
-
-    const { rendering } = binding as {
-      rendering: {
-        renderMode: PlanarEffectiveRenderMode;
-        slabTooLarge?: boolean;
-        imageVolume?: IImageVolume;
-        sliceSourceGrid?: Pick<IImageVolume, 'direction' | 'spacing'>;
-      };
-    };
-    const grid = rendering.imageVolume ?? rendering.sliceSourceGrid;
-    const drawnSlab =
-      this.withheldSlabByBinding.get(binding) ??
-      this.getAppliedAppearance(displaySetId);
-
-    return createRenderPlanLayer(
-      displaySetId,
-      binding.role,
-      rendering.renderMode,
-      rendering.slabTooLarge
-        ? 'slabTooLarge'
-        : this.renderPlanReasonByDisplaySetId.get(displaySetId),
-      grid && {
-        volume: grid,
-        preparedFrame: !!rendering.sliceSourceGrid,
-        slabThickness: drawnSlab?.slabThickness,
-        viewPlaneNormal: (
-          this.renderContext.view.activeSourceICamera ??
-          this.getResolvedView()?.toICamera()
-        )?.viewPlaneNormal,
-      }
-    );
-  }
-
-  /**
-   * Stores the reason of the decision behind the mounted render mode of a
-   * display set, when a decision is given, and fires `RENDER_PLAN_CHANGED` on
-   * the element and on the event target when its entry differs from the
-   * entry of the last event.
-   */
-  private updateRenderPlan(
-    displaySetId: string,
-    decision?: { reason?: RenderPlanReason }
-  ): void {
-    if (decision) {
-      this.renderPlanReasonByDisplaySetId.set(displaySetId, decision.reason);
-    }
-
-    const previous = this.renderPlanByDisplaySetId.get(displaySetId);
-    const current = this.getRenderPlanLayer(displaySetId);
-
-    if (!current || isSameRenderPlanLayer(previous, current)) {
-      return;
-    }
-
-    this.renderPlanByDisplaySetId.set(displaySetId, current);
-
-    const detail: RenderPlanChangedEventDetail = {
-      renderingEngineId: this.renderingEngineId,
-      viewportId: this.id,
-      displaySetId,
-      previous,
-      current,
-      reason: current.reason,
-    };
-
-    triggerEvent(this.element, Events.RENDER_PLAN_CHANGED, detail);
-    triggerEvent(eventTarget, Events.RENDER_PLAN_CHANGED, detail);
+    return this.renderPlan.getLayers();
   }
 
   /**
@@ -1319,8 +1216,7 @@ class PlanarViewport extends BaseViewport<
     this.volumeMoves.delete(displaySetId);
     this.warnedOfNoVolume.delete(displaySetId);
     this.lastRenderPathErrorByDisplaySetId.delete(displaySetId);
-    this.renderPlanReasonByDisplaySetId.delete(displaySetId);
-    this.renderPlanByDisplaySetId.delete(displaySetId);
+    this.renderPlan.forget(displaySetId);
     this.endGpuSlabHold(displaySetId);
     super.removeDisplaySetBinding(displaySetId);
     this.mountedData.handleRemovedData(displaySetId);
@@ -2432,7 +2328,7 @@ class PlanarViewport extends BaseViewport<
       this.startRenderingPipelineUpdate();
       this.releaseRemountRenderHold();
     } else if (binding) {
-      this.updateRenderPlan(displaySetId, decision);
+      this.renderPlan.update(displaySetId, decision);
     }
   }
 
@@ -2560,7 +2456,7 @@ class PlanarViewport extends BaseViewport<
       if (!this.mountedDisplaySets.get(id)?.onVolumePath) continue;
       const props = this.getAppearanceState(id);
       if (completedVolumeId) {
-        const reason = this.renderPlanReasonByDisplaySetId.get(id);
+        const reason = this.renderPlan.getReason(id);
         if (
           (reason !== 'floatFilter' && reason !== 'textureReduced') ||
           this.getAppearanceEventVolumeId(id) !== completedVolumeId
@@ -2585,7 +2481,7 @@ class PlanarViewport extends BaseViewport<
         return;
       }
       if (completedVolumeId && !pending && decision)
-        this.updateRenderPlan(id, decision);
+        this.renderPlan.update(id, decision);
     }
   }
 
@@ -2596,7 +2492,7 @@ class PlanarViewport extends BaseViewport<
   ): boolean {
     return (
       !!rendering.unavailable ||
-      this.renderPlanReasonByDisplaySetId.get(displaySetId) === 'textureBudget'
+      this.renderPlan.getReason(displaySetId) === 'textureBudget'
     );
   }
 
@@ -2617,7 +2513,7 @@ class PlanarViewport extends BaseViewport<
     props: PlanarDisplaySetAppearance | undefined
   ): void {
     const binding = this.bindings.get(displaySetId);
-    const reason = this.renderPlanReasonByDisplaySetId.get(displaySetId);
+    const reason = this.renderPlan.getReason(displaySetId);
     const holds =
       !this.isDestroyed &&
       !!binding &&
@@ -4739,7 +4635,7 @@ class PlanarViewport extends BaseViewport<
         }
 
         if (selectedPath.renderMode === binding.rendering.renderMode) {
-          this.updateRenderPlan(displaySetId, selectedPath);
+          this.renderPlan.update(displaySetId, selectedPath);
           this.releaseWithheldSlab(displaySetId, binding);
           this.endVolumeMove(displaySetId, false);
           continue;
@@ -4790,7 +4686,7 @@ class PlanarViewport extends BaseViewport<
 
         if (added) {
           this.keepViewPropPlace(propsBefore, this.bindings.get(displaySetId));
-          this.updateRenderPlan(displaySetId, { reason });
+          this.renderPlan.update(displaySetId, { reason });
           this.notifyAppearanceChangedSince(
             displaySetId,
             'default',
@@ -5007,7 +4903,7 @@ class PlanarViewport extends BaseViewport<
       this.render();
     }
 
-    this.updateRenderPlan(displaySetId);
+    this.renderPlan.update(displaySetId);
   }
 
   /**
@@ -5356,7 +5252,7 @@ class PlanarViewport extends BaseViewport<
     });
 
     for (const displaySetId of this.bindings.keys()) {
-      this.updateRenderPlan(displaySetId);
+      this.renderPlan.update(displaySetId);
     }
   }
 
