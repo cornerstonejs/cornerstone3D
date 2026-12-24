@@ -172,6 +172,10 @@ describe('the marker tool', () => {
       }
     );
 
+  it('takes its hotkey before it was active', () => {
+    expect(open().interpolateScroll()).toBe(false);
+  });
+
   it('loads the model again when it becomes active after a failure', async () => {
     const view = pane();
     (getEnabledElementByViewportId as jest.Mock).mockReturnValue({

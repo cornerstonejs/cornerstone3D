@@ -164,7 +164,8 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
   };
 
   interpolateScroll = (viewport?: Types.IViewport, dir = 1) => {
-    return this.segmentAI.interpolateScroll(viewport, dir);
+    // The hotkey also works before the tool was active for the first time.
+    return this.segmentAI?.interpolateScroll(viewport, dir) ?? false;
   };
 
   onSetToolDisabled = (): void => {
