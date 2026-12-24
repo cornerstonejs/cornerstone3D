@@ -1,6 +1,6 @@
 import BaseRenderingEngine, { VIEWPORT_MIN_SIZE } from './BaseRenderingEngine';
 import WebGLContextPool from './WebGLContextPool';
-import { getConfiguration } from '../init';
+import { clearFailedDraw, getConfiguration } from '../init';
 import Events from '../enums/Events';
 import eventTarget from '../eventTarget';
 import triggerEvent from '../utilities/triggerEvent';
@@ -159,7 +159,10 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
           this.contextPool.getContextIndexForViewport(viewport.id) ===
             contextIndex
       )
-      .map((viewport) => viewport.id);
+      .map((viewport) => {
+        clearFailedDraw(viewport);
+        return viewport.id;
+      });
 
     if (viewportIds.length) {
       this.renderViewports(viewportIds);
@@ -171,7 +174,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
    * engine then leaves the viewport flagged and its canvas as it is, and the
    * restore of the context renders it again.
    */
-  private _isViewportContextLost(viewport: EngineViewport): boolean {
+  protected _isViewportContextLost(viewport: EngineViewport): boolean {
     if (!this.contextPool || viewportUsesCustomRenderingPipeline(viewport)) {
       return false;
     }
@@ -479,21 +482,24 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     this._skippedByLostContext.clear();
     let eventDetails: EventTypes.ImageRenderedEventDetail[];
     try {
-      eventDetails = viewportsToRender.map((viewport) => {
-        const detail = this.renderViewportUsingCustomOrVtkPipeline(viewport);
-        if (!this._skippedByLostContext.has(viewport.id)) {
-          viewport.setRendered();
-        }
-        this._needsRender.delete(viewport.id);
-        return detail;
-      });
+      eventDetails = viewportsToRender.map((viewport) =>
+        this._drawViewportOfFrame(viewport, () => {
+          const detail = this.renderViewportUsingCustomOrVtkPipeline(viewport);
+          if (!this._skippedByLostContext.has(viewport.id)) {
+            viewport.setRendered();
+          }
+          return detail;
+        })
+      );
     } finally {
       this._animationFrameSet = false;
       this._animationFrameHandle = null;
     }
+    this._renderLateRequests();
 
     const waiting = viewportsToRender.map(
       (vp) =>
+        this._failedDraws.has(vp) ||
         this._skippedByLostContext.has(vp.id) ||
         this._waitsForStorage(vp, renderStart)
     );
@@ -839,7 +845,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
    * @param viewportId - The viewport to draw
    * @returns false when nothing was drawn: an unknown viewport, a viewport
    *   of a custom pipeline or of a lost context, a viewport with no size,
-   *   or an engine with no WebGL
+   *   an engine with no WebGL, or a draw that threw
    */
   public prepareViewport(viewportId: string): boolean {
     const viewport = this._viewports.get(viewportId);
@@ -876,11 +882,16 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       return false;
     }
 
-    this._drawViewportWithContext(
-      viewport,
-      contextData.context,
-      contextData.container
-    );
+    try {
+      this._drawViewportWithContext(
+        viewport,
+        contextData.context,
+        contextData.container
+      );
+    } catch (error) {
+      this._handleFailedDraw(viewport, error);
+      return false;
+    }
 
     return true;
   }

@@ -14,6 +14,7 @@ import {
   getConfiguration,
   getEffectiveRenderBackend,
   getLossyDownsampling,
+  getRenderBackend,
   hasLostContext,
   hasVolumeTextureFailed,
 } from '../../../init';
@@ -120,6 +121,11 @@ export interface PlanarRenderPathDecisionOptions {
   textureMode?: import('../../../types').TextureMode;
   /** Only the engine whose context timed out needs a temporary fallback. */
   renderingEngineId?: string;
+  /**
+   * Set by the viewport, never by an application: its WebGL draw threw
+   * (`recordFailedDraw`), so 'auto' resolves to the CPU for it.
+   */
+  drawFailed?: boolean;
   /**
    * The role of the data set; a segmentation overlay samples on the CPU only
    * when the texture budget has no room for it.
@@ -471,11 +477,13 @@ function getVolumeRenderModeOrThrow(
  * the 'gpu' backend, whose decision depends on the view and the layer. A
  * backend that draws on the CPU does so because the device has no WebGL2,
  * because the WebGL context was lost and did not come back, or because the
- * application pinned it. Any other backend is pinned by the application.
+ * application pinned it. Any other backend is pinned by the application. A
+ * failed WebGL draw has no reason of its own: `RENDER_PATH_ERROR` gave its
+ * error.
  */
 function getBackendReason(
   backend: EffectiveRenderBackend,
-  renderingEngineId?: string
+  options: PlanarRenderPathDecisionOptions
 ): RenderPlanReason | undefined {
   if (backend === RenderBackends.GPU) {
     return undefined;
@@ -489,7 +497,22 @@ function getBackendReason(
     return 'noWebGL';
   }
 
-  return hasLostContext(renderingEngineId) ? 'contextLost' : 'pinned';
+  if (hasLostContext(options.renderingEngineId)) {
+    return 'contextLost';
+  }
+
+  return usesCpuAfterFailedDraw(options) ? undefined : 'pinned';
+}
+
+/**
+ * Whether the CPU draws because the WebGL draw of the viewport threw. A
+ * backend that the application chose by name stays.
+ */
+function usesCpuAfterFailedDraw({
+  drawFailed,
+  renderBackend = getRenderBackend(),
+}: PlanarRenderPathDecisionOptions): boolean {
+  return Boolean(drawFailed) && renderBackend === RenderBackends.Auto;
 }
 
 type PlanarPathInputs = {
@@ -742,7 +765,7 @@ export class PlanarRenderPathDecisionService {
 
     return {
       renderMode: getRenderModeForBackend(backend, 'frame'),
-      reason: getBackendReason(backend, options.renderingEngineId),
+      reason: getBackendReason(backend, options),
     };
   }
 
@@ -782,13 +805,15 @@ export class PlanarRenderPathDecisionService {
     const backend = this.resolveBackend(options);
     const cpuRenderMode = getRenderModeForBackend(backend, 'cpu');
     const gpuVolumeRenderMode = getRenderModeForBackend(backend, 'gpuVolume');
-    const backendReason = getBackendReason(backend, options.renderingEngineId);
+    const backendReason = getBackendReason(backend, options);
 
     if (!cpuRenderMode || !gpuVolumeRenderMode) {
       return {
         renderMode:
           cpuRenderMode ?? getVolumeRenderModeOrThrow(backend, 'gpuVolume'),
-        reason: backendReason ?? 'notSampled',
+        reason:
+          backendReason ??
+          (usesCpuAfterFailedDraw(options) ? undefined : 'notSampled'),
       };
     }
 
@@ -877,10 +902,12 @@ export class PlanarRenderPathDecisionService {
   private resolveBackend(
     options: PlanarRenderPathDecisionOptions
   ): EffectiveRenderBackend {
-    return getEffectiveRenderBackend(
-      options.renderBackend,
-      options.renderingEngineId
-    );
+    return usesCpuAfterFailedDraw(options)
+      ? RenderBackends.CPU
+      : getEffectiveRenderBackend(
+          options.renderBackend,
+          options.renderingEngineId
+        );
   }
 }
 

@@ -42,6 +42,11 @@ interface EngineViewport extends IViewport {
    * view. The engine calls it right before it draws the viewport.
    */
   runBeforeDrawTasks?(): void;
+  /**
+   * The engine calls it when the draw of the viewport threw, so that the
+   * viewport can draw in another way.
+   */
+  onDrawFailed?(): void;
   /** The vtk.js renderer of a viewport that draws through vtk.js. */
   getRenderer?(): vtkRenderer;
   /** The actors of a viewport that draws through vtk.js. */

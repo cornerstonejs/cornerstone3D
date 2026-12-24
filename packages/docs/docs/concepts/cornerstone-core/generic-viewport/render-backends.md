@@ -32,10 +32,14 @@ The backend used for a mounted dataset is resolved with this precedence:
 `setRenderBackend(backend, reason?)` live-switches all mounted viewports in
 place — viewport ids, mounted data, cameras, the appearance of each display set, and tool
 annotations are preserved; only the render paths are rebuilt. It emits
-`RENDER_BACKEND_CHANGED` on the eventTarget. Cornerstone never switches
-backends on its own: applications listening to degradation events
-(`WEBGL_CONTEXT_LOST`, `RENDER_PATH_ERROR`) are expected to call it, typically
-after prompting the user.
+`RENDER_BACKEND_CHANGED` on the eventTarget.
+
+Cornerstone never changes this preference on its own. With `'auto'`, a planar
+viewport draws on the CPU while its WebGL context stays lost, and after a
+WebGL draw that failed, for example because a shader does not compile. The
+failed draw triggers `RENDER_PATH_ERROR` once, and the other viewports keep
+drawing with WebGL. `retryGpu()` tries WebGL again. A viewport pinned to
+`'gpu'` stays on WebGL, and a 3D viewport has no other way to draw.
 
 `getRenderBackend()` returns the configured preference;
 `getEffectiveRenderBackend()` returns the resolved concrete backend.

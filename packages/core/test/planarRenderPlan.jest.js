@@ -343,6 +343,23 @@ describe('the reason of each decision', () => {
     ]);
   });
 
+  it('draws on the CPU after a failed WebGL draw, unless the application pinned the GPU', () => {
+    const drawFailed = { textureMode: 'auto', drawFailed: true };
+
+    // The error of the draw came with RENDER_PATH_ERROR.
+    expect(decide(ct, drawFailed)).toEqual([
+      PlanarRenderModeId.CANVAS_CPU_SLICE,
+      undefined,
+    ]);
+    expect(decide(ct, { ...drawFailed, renderBackend: 'gpu' })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
+      undefined,
+    ]);
+    expect(decide(ct, { ...drawFailed, renderBackend: 'cpu' })[0]).toBe(
+      PlanarRenderModeId.CANVAS_CPU_SLICE
+    );
+  });
+
   it('says nothing for the acquired frames of an image stack', () => {
     const { renderMode, reason } = service.select(
       { imageIds: ['stack:0', 'stack:1'] },

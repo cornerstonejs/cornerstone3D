@@ -314,6 +314,37 @@ function hasLostContext(renderingEngineId?: string): boolean {
     : lostContexts.has(renderingEngineId);
 }
 
+type ViewportWithPipeline = { updateRenderingPipeline(): void };
+let viewportsWithFailedDraw = new WeakSet<ViewportWithPipeline>();
+
+/**
+ * Records that the WebGL draw of a planar viewport threw while its context
+ * worked, for example because a shader does not compile, and runs the render
+ * path decision of the viewport again. Its 'auto' render backend is then the
+ * CPU, until {@link retryGpu}, a new choice with {@link setRenderBackend} or a
+ * restore of its context.
+ *
+ * @internal
+ */
+function recordFailedDraw(viewport: ViewportWithPipeline): void {
+  if (!viewportsWithFailedDraw.has(viewport)) {
+    viewportsWithFailedDraw.add(viewport);
+    viewport.updateRenderingPipeline();
+  }
+}
+
+/** @internal Lets a viewport of `recordFailedDraw` draw with WebGL again. */
+function clearFailedDraw(viewport: ViewportWithPipeline): void {
+  if (viewportsWithFailedDraw.delete(viewport)) {
+    viewport.updateRenderingPipeline();
+  }
+}
+
+/** @internal Whether the WebGL draw of a viewport threw (`recordFailedDraw`). */
+function hasFailedDraw(viewport: ViewportWithPipeline): boolean {
+  return viewportsWithFailedDraw.has(viewport);
+}
+
 const warnedUnregisteredBackends = new Set<string>();
 
 /**
@@ -396,6 +427,7 @@ function setRenderBackend(backend: RenderBackendValue, reason?: string): void {
     ...config.rendering.planar,
     renderBackend: backend,
   };
+  viewportsWithFailedDraw = new WeakSet();
   _updateRenderingPipelinesForAllViewports();
 
   triggerEvent(eventTarget, Events.RENDER_BACKEND_CHANGED, {
@@ -474,15 +506,17 @@ function hasVolumeTextureFailed(volumeId: string | undefined): boolean {
 }
 
 /**
- * Retries failed textures and asks each lost context to recover. An engine
- * stays on Canvas while WebGL still reports a context loss. Restoring the
- * last context automatically enables GPU rendering on that engine again.
+ * Retries failed textures and failed draws, and asks each lost context to
+ * recover. An engine stays on Canvas while WebGL still reports a context
+ * loss. Restoring the last context automatically enables GPU rendering on
+ * that engine again.
  *
  * @experimental
  * @category Initialization
  */
 function retryGpu(): void {
   failedVolumeTextureIds.clear();
+  viewportsWithFailedDraw = new WeakSet();
   // Recovery can detach a window and change this map synchronously.
   const retries = Array.from(lostContexts.values()).flatMap((set) => [...set]);
   for (const retry of retries) retry();
@@ -654,6 +688,9 @@ export {
   recordLostContext,
   clearLostContext,
   hasLostContext,
+  recordFailedDraw,
+  clearFailedDraw,
+  hasFailedDraw,
   hasVolumeTextureFailed,
   getEffectiveRenderBackend,
   resolveAutoRenderBackend,

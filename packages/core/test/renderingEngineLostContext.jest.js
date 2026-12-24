@@ -292,8 +292,9 @@ describe('a rendering engine whose render throws', () => {
       const engine = engineThatThrows(EngineClass);
 
       try {
-        expect(() => engine._renderFlaggedViewports()).toThrow('boom');
+        expect(() => engine._renderFlaggedViewports()).not.toThrow();
         expect(engine._animationFrameSet).toBe(false);
+        expect(engine._needsRender.size).toBe(0);
       } finally {
         renderingEngineCache.delete(engine.id);
         jest.restoreAllMocks();

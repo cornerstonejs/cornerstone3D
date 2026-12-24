@@ -16,7 +16,9 @@ import { vec3 } from 'gl-matrix';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import {
   getEffectiveRenderBackend,
+  hasFailedDraw,
   isWebGLUnavailable,
+  recordFailedDraw,
   validateTextureMode,
 } from '../../../init';
 import {
@@ -4368,6 +4370,15 @@ class PlanarViewport extends BaseViewport<
     };
   }
 
+  /**
+   * @internal The rendering engine calls it when the WebGL draw of this
+   * viewport threw. With the 'auto' render backend the viewport then draws on
+   * the CPU (`recordFailedDraw`).
+   */
+  onDrawFailed(): void {
+    recordFailedDraw(this);
+  }
+
   /** @internal Runs the tasks of `registerBeforeDrawTask`. */
   runBeforeDrawTasks(): void {
     this.beforeDrawTasks.forEach((task) => {
@@ -5371,6 +5382,7 @@ class PlanarViewport extends BaseViewport<
       blendMode: appearance?.blendMode,
       textureMode: options.textureMode,
       renderingEngineId: this.renderingEngineId,
+      drawFailed: hasFailedDraw(this),
       viewportId: this.id,
       dimensionGroupNumber: this.viewState.dimensionGroupNumber,
       role: options.role,

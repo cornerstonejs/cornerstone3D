@@ -193,6 +193,9 @@ In 6.0, the viewer recovers without a reload:
 - **A 3D texture fails to allocate,** or the context is lost while it
   allocates (for example for a deep slab): that volume is sampled on the CPU
   instead.
+- **A WebGL draw fails while the context works,** for example because the driver
+  does not compile a shader: `RENDER_PATH_ERROR` gives the error once, and that
+  planar viewport draws on the canvas. The other viewports stay on WebGL.
 
 `viewport.getRenderPlan()` gives the reason for a layer drawn on the canvas
 (`noWebGL` or `contextLost`), and `retryGpu()` (experimental) asks for the GPU

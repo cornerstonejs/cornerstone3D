@@ -45,7 +45,30 @@ function vtkOffscreenMultiRenderWindow(publicAPI, model) {
   model.interactor = vtkRenderWindowInteractor.newInstance({
     enableRender: false,
   });
-  model.interactor.setView(model.openGLRenderWindow);
+  // The interactor marks that it renders before a draw and takes the mark off
+  // after it. An error of the draw would leave the mark on, and every later
+  // render of this window would draw nothing. So the error waits until the
+  // mark is off, and `render` throws it then.
+  let drawError;
+  model.interactor.setView({
+    ...model.openGLRenderWindow,
+    traverseAllPasses: () => {
+      try {
+        model.openGLRenderWindow.traverseAllPasses();
+      } catch (error) {
+        drawError = error;
+      }
+    },
+  });
+  model.interactor.onRenderEvent(() => {
+    const error = drawError;
+
+    drawError = undefined;
+
+    if (error) {
+      throw error;
+    }
+  });
   model.interactor.initialize();
   model.interactor.setEnableRender(true);
 

@@ -4,6 +4,7 @@ import Events from '../enums/Events';
 import eventTarget from '../eventTarget';
 import triggerEvent from '../utilities/triggerEvent';
 import { coreLog } from '../utilities/logger';
+import { clearFailedDraw } from '../init';
 import viewportTypeUsesCustomRenderingPipeline, {
   renderCustomPipelineViewport,
 } from './helpers/viewportTypeUsesCustomRenderingPipeline';
@@ -216,7 +217,10 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       .filter(
         (viewport) => !viewportTypeUsesCustomRenderingPipeline(viewport.type)
       )
-      .map((viewport) => viewport.id);
+      .map((viewport) => {
+        clearFailedDraw(viewport);
+        return viewport.id;
+      });
 
     if (viewportIds.length) {
       this.renderViewports(viewportIds);
@@ -558,29 +562,32 @@ class TiledRenderingEngine extends BaseRenderingEngine {
         }
       });
 
-      if (this.offscreenMultiRenderWindow) {
-        this.performVtkDrawCall();
-      }
+      const drawnTogether = this._drawFlaggedRenderers();
 
       for (const viewport of this._getViewportsAsArray()) {
         if (!this._needsRender.has(viewport.id)) {
           continue;
         }
-        const detail = this.renderViewportUsingCustomOrVtkPipeline(viewport);
-        this._needsRender.delete(viewport.id);
-        if (this._skippedByLostContext.has(viewport.id)) {
-          continue;
-        }
-        if (!this._waitsForStorage(viewport, renderStart)) {
-          eventDetailArray.push(detail);
-          renderedViewports.push(viewport);
-        }
-        viewport.setRendered();
+        this._drawViewportOfFrame(viewport, () => {
+          if (!drawnTogether) {
+            this.performVtkDrawCall(viewport.id);
+          }
+          const detail = this.renderViewportUsingCustomOrVtkPipeline(viewport);
+          if (this._skippedByLostContext.has(viewport.id)) {
+            return;
+          }
+          if (!this._waitsForStorage(viewport, renderStart)) {
+            eventDetailArray.push(detail);
+            renderedViewports.push(viewport);
+          }
+          viewport.setRendered();
+        });
       }
     } finally {
       this._animationFrameSet = false;
       this._animationFrameHandle = null;
     }
+    this._renderLateRequests();
 
     eventDetailArray.forEach((eventDetail) => {
       // Very small viewports won't have an element
@@ -601,11 +608,34 @@ class TiledRenderingEngine extends BaseRenderingEngine {
   };
 
   /**
+   * Draws the renderers of all flagged viewports in one draw call.
+   *
+   * @returns false when that draw threw. One renderer is enough for that, and
+   *   vtk.js does not say which, so the frame then draws each viewport by
+   *   itself.
+   */
+  private _drawFlaggedRenderers(): boolean {
+    try {
+      if (this.offscreenMultiRenderWindow) {
+        this.performVtkDrawCall();
+      }
+
+      return true;
+    } catch (error) {
+      log.debug('The shared draw failed. Each viewport is drawn alone', error);
+
+      return false;
+    }
+  }
+
+  /**
    * Performs the single `vtk.js` draw call which is used to render the offscreen
    * canvas for vtk.js. This is a bulk rendering step for all Volume and Stack
    * viewports when GPU rendering is available.
+   *
+   * @param onlyViewportId - Draws this viewport alone
    */
-  private performVtkDrawCall() {
+  private performVtkDrawCall(onlyViewportId?: string) {
     // Render all viewports under vtk.js' control.
     const { offscreenMultiRenderWindow } = this;
     if (isWebGLContextLost(offscreenMultiRenderWindow)) {
@@ -625,7 +655,11 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       // Requesting viewports that need rendering to be rendered only.
       // Also enable overlay renderers linked to a viewport (id = viewportId::suffix).
       const viewportId = id.split('::')[0];
-      if (this._needsRender.has(viewportId)) {
+      if (
+        onlyViewportId === undefined
+          ? this._needsRender.has(viewportId)
+          : viewportId === onlyViewportId
+      ) {
         renderer.setDraw(true);
       } else {
         renderer.setDraw(false);

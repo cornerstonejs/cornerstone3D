@@ -80,6 +80,11 @@ abstract class BaseRenderingEngine {
   protected _animationFrameSet = false;
   protected _animationFrameHandle: number | null = null;
   /**
+   * The viewports whose last draw threw, with the message of the error that
+   * was reported.
+   */
+  protected _failedDraws = new WeakMap<EngineViewport, string>();
+  /**
    * True when CPU rendering is chosen when the engine is made: init() found
    * no WebGL on the device, or the render backend resolves to the CPU
    * (`rendering.planar.renderBackend` is 'cpu', or 'auto' while the browser
@@ -956,6 +961,80 @@ abstract class BaseRenderingEngine {
     this._needsRender.forEach((viewportId) => {
       this._viewports.get(viewportId)?.runBeforeDrawTasks?.();
     });
+  }
+
+  /**
+   * Draws one viewport of the frame and takes its request off the queue. An
+   * error ends the draw of this viewport only, so the others of the frame
+   * are drawn. A viewport whose draw threw is drawn again when something asks
+   * for it, and not by itself, so a draw that always throws does not loop.
+   *
+   * @param viewport - The viewport to draw
+   * @param draw - Draws it
+   * @returns what `draw` returns, or undefined when it threw
+   */
+  protected _drawViewportOfFrame<T>(
+    viewport: EngineViewport,
+    draw: () => T
+  ): T | undefined {
+    try {
+      const result = draw();
+
+      this._failedDraws.delete(viewport);
+
+      return result;
+    } catch (error) {
+      this._handleFailedDraw(viewport, error);
+    } finally {
+      this._needsRender.delete(viewport.id);
+    }
+  }
+
+  /**
+   * Reports the error of a draw through `RENDER_PATH_ERROR`, once until a draw
+   * of the viewport works or fails in another way, and lets the viewport draw
+   * in another way.
+   */
+  protected _handleFailedDraw(viewport: EngineViewport, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+
+    if (this._failedDraws.get(viewport) !== message) {
+      this._failedDraws.set(viewport, message);
+      log.error(`The draw of viewport ${viewport.id} failed`, error);
+      triggerEvent(eventTarget, Events.RENDER_PATH_ERROR, {
+        renderingEngineId: this.id,
+        viewportId: viewport.id,
+        error,
+      });
+    }
+
+    viewport.onDrawFailed?.();
+  }
+
+  /**
+   * Asks for another frame when a viewport was asked for while this frame was
+   * drawn, after its own draw: `_render` asked for none then, because the
+   * frame was still set. Runs once the frame is not set any more. A viewport
+   * whose WebGL context is lost stays flagged until the restore.
+   */
+  protected _renderLateRequests(): void {
+    const isDrawable = (viewportId: string) => {
+      const viewport = this._viewports.get(viewportId);
+
+      return Boolean(viewport) && !this._isViewportContextLost(viewport);
+    };
+
+    if ([...this._needsRender].some(isDrawable)) {
+      this._render();
+    }
+  }
+
+  /**
+   * Whether the engine leaves the viewport flagged now, because the WebGL
+   * context that it draws through is lost.
+   */
+  protected _isViewportContextLost(_viewport: EngineViewport): boolean {
+    return false;
   }
 
   private _setViewportsToBeRenderedNextFrame(viewportIds: string[]) {

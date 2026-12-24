@@ -386,9 +386,13 @@ enum Events {
 
   /**
    * Triggers on the eventTarget when a BaseViewport render path throws
-   * while mounting or rendering data. Like WEBGL_CONTEXT_LOST this is a
-   * degradation signal for applications; no automatic backend switch happens.
-   * Detail: `{ renderingEngineId, viewportId, displaySetId, error }`.
+   * while mounting or rendering data, and when the draw of a viewport throws,
+   * for example because a shader does not compile. An error that repeats
+   * triggers it once. After a failed WebGL draw, a planar viewport with the
+   * 'auto' render backend draws on the canvas until `retryGpu()`. Another
+   * viewport keeps its last picture.
+   * Detail: `{ renderingEngineId, viewportId, displaySetId, error }`, with no
+   * `displaySetId` for a failed draw.
    */
   RENDER_PATH_ERROR = 'CORNERSTONE_RENDER_PATH_ERROR',
 
