@@ -153,7 +153,8 @@ change a requirement.
 - **PLANAR-U-29** The application can link viewports by slice position, by zoom
   and pan, by window and by slab. Viewports that are linked by their whole view
   show the same place at the same size, also when their series have other
-  extents.
+  extents. When one viewport gets other images, a linked viewport goes straight
+  to their place, and to no other place on the way.
 
 ## Without a graphics processor
 

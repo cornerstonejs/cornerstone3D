@@ -47,6 +47,8 @@ class PlanarSceneMounts {
   private commit?: Promise<void>;
   /** A commit removes the shown display sets and mounts new ones. */
   private replacesDisplaySets = false;
+  /** The shown display sets go now, before the first mount of a commit. */
+  private removesDisplaySets = false;
 
   constructor(private readonly host: PlanarSceneMountsHost) {}
 
@@ -58,6 +60,14 @@ class PlanarSceneMounts {
   /** Whether the old display sets go now and new ones take their place. */
   isReplacing(): boolean {
     return this.replacesDisplaySets;
+  }
+
+  /**
+   * Whether the old display sets go one by one now. One that is left for a
+   * moment, or a mask that is kept for the new source, shows nothing on its own.
+   */
+  isRemoving(): boolean {
+    return this.removesDisplaySets;
   }
 
   /**
@@ -247,10 +257,16 @@ class PlanarSceneMounts {
         : []
     );
 
-    for (const displaySetId of displaySetIds) {
-      if (!kept.has(displaySetId)) {
-        this.host.removeDisplaySet(displaySetId);
+    this.removesDisplaySets = true;
+
+    try {
+      for (const displaySetId of displaySetIds) {
+        if (!kept.has(displaySetId)) {
+          this.host.removeDisplaySet(displaySetId);
+        }
       }
+    } finally {
+      this.removesDisplaySets = false;
     }
   }
 }

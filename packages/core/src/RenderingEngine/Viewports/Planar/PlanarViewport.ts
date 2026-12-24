@@ -1024,20 +1024,27 @@ class PlanarViewport extends BaseViewport<
 
     const nextSource = this.getCurrentBinding();
 
-    if (!this.isDestroyed && nextSource) {
-      // A mount that replaces the display sets brings its own view state.
-      if (wasSource && !this.sceneMounts.isReplacing()) {
-        this.stageViewState(
-          getViewStateOfNextSource(
-            nextSource.rendering as PlanarRendering,
-            isVolumeRenderMode(nextSource.rendering.renderMode),
-            plane,
-            this.viewState
-          )
-        );
-      }
-      this.updateBindingsCameraState();
+    // While `setDisplaySets` removes the old scene, a display set that is left
+    // goes too, or waits for the new source: it is no source to show or to
+    // announce, and the mount of the new source brings the view.
+    if (this.isDestroyed || !nextSource || this.sceneMounts.isRemoving()) {
+      return;
     }
+
+    if (wasSource) {
+      const rendering = nextSource.rendering as PlanarRendering;
+
+      this.stageViewState(
+        getViewStateOfNextSource(
+          rendering,
+          isVolumeRenderMode(rendering.renderMode),
+          plane,
+          this.viewState
+        )
+      );
+    }
+
+    this.updateBindingsCameraState();
   }
 
   // ====================================================================

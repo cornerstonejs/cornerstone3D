@@ -23,6 +23,7 @@ export function createPlanarViewportOnStandInEngine(
     id: uuidv4(),
     getRenderer: () => renderer,
     getViewports: () => (viewport ? [viewport] : []),
+    getViewport: (id) => (viewport?.id === id ? viewport : undefined),
     renderViewport() {},
     destroy() {
       viewport.destroy();
