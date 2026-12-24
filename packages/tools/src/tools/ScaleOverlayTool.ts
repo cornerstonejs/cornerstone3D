@@ -1,4 +1,4 @@
-import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import AnnotationDisplayTool from './base/AnnotationDisplayTool';
 import getViewportICamera from '../utilities/getViewportICamera';
 import showsOtherStackImage from '../utilities/showsOtherStackImage';
@@ -94,12 +94,13 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
   /**
    * The scale of a viewport. It lives as long as the frame of reference that it
    * was made for, so a viewport that shows another series, or that is opened
-   * again under the id of an earlier one, gets a new one.
+   * again under the id of an earlier one, gets a new one. A hidden scale counts,
+   * so that it is not made again.
    */
   private getScale(
     viewport: PlanarViewport
   ): ScaleOverlayAnnotation | undefined {
-    return getToolAnnotations(this.getToolName(), viewport.element).find(
+    return getToolCandidates(this.getToolName(), viewport.element).find(
       ({ data }) => data?.viewportId === viewport.id
     ) as ScaleOverlayAnnotation | undefined;
   }
@@ -188,19 +189,24 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     enabledElement: Types.IEnabledElement,
     svgDrawingHelper: SVGDrawingHelper
   ) {
-    if (!this.editData || !this.editData.viewport) {
-      return;
-    }
-
     const location = this.configuration.scaleLocation;
     const { viewport } = enabledElement;
+
+    // A viewport can join the tool group, or get its image, after the tool was
+    // enabled
+    if (!this.getScale(viewport as PlanarViewport)) {
+      this.addScale(enabledElement);
+    }
 
     const annotation = this.getScale(viewport as PlanarViewport);
     const canvas = (enabledElement.viewport as PlanarViewport).canvas;
 
     const renderStatus = false;
 
-    if (!annotation?.data.handles.points.length) {
+    if (
+      !annotation?.data.handles.points.length ||
+      annotation.isVisible === false
+    ) {
       return renderStatus;
     }
 
