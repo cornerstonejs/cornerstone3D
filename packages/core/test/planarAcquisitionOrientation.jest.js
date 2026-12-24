@@ -1,7 +1,10 @@
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import * as metaData from '../src/metaData';
+import cache from '../src/cache/cache';
 import { OrientationAxis } from '../src/enums';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import {
+  PlanarRenderPathDecisionService,
   getPlanarAcquisitionOrientation,
   normalizePlanarOrientation,
 } from '../src/RenderingEngine/Viewports/Planar/planarRenderPathSelector';
@@ -26,16 +29,30 @@ function tiltedAxial(angle) {
 const IOP = {
   sagittal: [0, 1, 0, 0, 0, -1],
   obliqueSagittal: [Math.sin(tilt), Math.cos(tilt), 0, 0, 0, -1],
+  obliqueSagittalNext: [Math.sin(tilt), Math.cos(tilt), 0, 0, 0, -1],
   justUnderHalfSlice: tiltedSagittal(halfSliceTilt * 0.95),
   justOverHalfSlice: tiltedSagittal(halfSliceTilt * 1.05),
   axialUnderHalfSlice: tiltedAxial(halfSliceTilt * 0.95),
 };
 
+/** The next slice lies 3 mm along the normal of the one before. */
+const IPP = {
+  obliqueSagittalNext: [-3 * Math.cos(tilt), 3 * Math.sin(tilt), 0],
+};
+
 describe('getPlanarAcquisitionOrientation', () => {
-  const provider = (type, imageId) =>
-    type === 'imagePlaneModule'
+  const provider = (type, imageId) => {
+    if (type === 'generalSeriesModule' && IOP[imageId]) {
+      return { modality: 'MR', seriesInstanceUID: '1.2' };
+    }
+
+    return type === 'imagePlaneModule' && IOP[imageId]
       ? {
           imageOrientationPatient: IOP[imageId],
+          rowCosines: IOP[imageId].slice(0, 3),
+          columnCosines: IOP[imageId].slice(3),
+          imagePositionPatient: IPP[imageId] ?? [0, 0, 0],
+          pixelSpacing: [1, 1],
           rows: 256,
           columns: 256,
           rowPixelSpacing: 1,
@@ -43,6 +60,7 @@ describe('getPlanarAcquisitionOrientation', () => {
           sliceThickness: 3,
         }
       : undefined;
+  };
 
   beforeAll(() => metaData.addProvider(provider, 10000));
   afterAll(() => metaData.removeProvider(provider));
@@ -87,6 +105,75 @@ describe('getPlanarAcquisitionOrientation', () => {
     expect(
       normalizePlanarOrientation(OrientationAxis.SAGITTAL, acquisition)
     ).toBe(OrientationAxis.ACQUISITION);
+  });
+
+  describe('of one tilted image', () => {
+    const service = new PlanarRenderPathDecisionService();
+    const image = { imageIds: ['obliqueSagittal'] };
+    const series = { imageIds: ['obliqueSagittal', 'obliqueSagittalNext'] };
+    const sagittal = { orientation: OrientationAxis.SAGITTAL };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('shows the image for the name of the plane nearest to it', () => {
+      const { acquisitionOrientation, renderMode } = service.select(
+        image,
+        sagittal
+      );
+
+      expect(acquisitionOrientation).toBe(OrientationAxis.SAGITTAL);
+      expect([
+        PlanarRenderModeId.VTK_FRAME,
+        PlanarRenderModeId.CANVAS_FRAME,
+      ]).toContain(renderMode);
+      expect(
+        normalizePlanarOrientation(
+          OrientationAxis.SAGITTAL,
+          acquisitionOrientation
+        )
+      ).toBe(OrientationAxis.ACQUISITION);
+      expect(service.canRender(image, sagittal)).toBe(true);
+      expect(service.showsPlaneOfImages(image, OrientationAxis.SAGITTAL)).toBe(
+        true
+      );
+      expect(service.selectFramePath(image).acquisitionOrientation).toBe(
+        OrientationAxis.SAGITTAL
+      );
+    });
+
+    it('does not show it for the name of another plane', () => {
+      expect(service.showsPlaneOfImages(image, OrientationAxis.AXIAL)).toBe(
+        false
+      );
+    });
+
+    it('cuts the true plane from a volume that the application made of it', () => {
+      const volumeId = 'volume-of-one-image';
+
+      jest
+        .spyOn(cache, 'getVolume')
+        .mockImplementation((id) =>
+          id === volumeId
+            ? { volumeId, isDynamicVolume: () => false }
+            : undefined
+        );
+
+      expect(
+        service.showsPlaneOfImages(
+          { ...image, volumeId },
+          OrientationAxis.SAGITTAL
+        )
+      ).toBe(false);
+    });
+
+    it('still cuts the true plane from a series of such images', () => {
+      expect(service.showsPlaneOfImages(series, OrientationAxis.SAGITTAL)).toBe(
+        false
+      );
+      expect(
+        service.select(series, sagittal).acquisitionOrientation
+      ).toBeUndefined();
+    });
   });
 
   describe('on the volume path', () => {

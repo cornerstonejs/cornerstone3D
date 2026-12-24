@@ -609,8 +609,7 @@ export class PlanarRenderPathDecisionService {
       orientation ===
         getPlanarAcquisitionOrientation(
           dataSet.imageIds,
-          !dataSet.useWorldCoordinateImageData &&
-            supportsVolumeRendering(dataSet, options)
+          canReformat(dataSet, options)
         )
     );
   }
@@ -629,8 +628,7 @@ export class PlanarRenderPathDecisionService {
     return {
       acquisitionOrientation: getPlanarAcquisitionOrientation(
         dataSet.imageIds,
-        !dataSet.useWorldCoordinateImageData &&
-          supportsVolumeRendering(dataSet, options)
+        canReformat(dataSet, options)
       ),
       ...this.selectImageRenderMode(options),
       volumeId: getVolumeId(dataSet, false, options),
@@ -647,8 +645,8 @@ export class PlanarRenderPathDecisionService {
    * (`isVolumeBackedDataSet`). Else the frame path, which draws the images in
    * their own plane. A data set that is registered with its image (an
    * overlay of `addImages`, the image of `renderImageObject`) is that one
-   * image: the name of its own plane draws it as an image, as before. A data
-   * set on the volume path keeps it also when its slice path draws the
+   * image: the name of its own plane draws it as an image, as before. So does
+   * a data set of one image (`isOneImage`). A data set on the volume path keeps it also when its slice path draws the
    * acquired frames (see `canDrawAcquiredFrames`).
    */
   private resolvePathInputs(
@@ -661,7 +659,7 @@ export class PlanarRenderPathDecisionService {
       supportsVolumeRendering(dataSet, options);
     const acquisitionOrientation = getPlanarAcquisitionOrientation(
       dataSet.imageIds,
-      canBeVolume
+      canReformat(dataSet, options)
     );
     const isAcquisitionPath =
       orientation === OrientationAxis.ACQUISITION ||
@@ -669,7 +667,7 @@ export class PlanarRenderPathDecisionService {
         orientation === acquisitionOrientation);
     const useVolumePath = isVolumeBackedDataSet(
       dataSet,
-      dataSet.image
+      dataSet.image || isOneImage(dataSet, options)
         ? !isAcquisitionPath
         : orientation !== OrientationAxis.ACQUISITION,
       options,
@@ -932,11 +930,7 @@ export function getPlanarAcquisitionOrientation(
   );
   const scanAxisNormal = vec3.create();
 
-  vec3.cross(
-    scanAxisNormal,
-    vec3.clone(rowCosines),
-    vec3.clone(columnCosines)
-  );
+  vec3.cross(scanAxisNormal, vec3.clone(rowCosines), vec3.clone(columnCosines));
 
   const orientation = getOrientationFromScanAxisNormal([
     scanAxisNormal[0],
@@ -1040,6 +1034,38 @@ function supportsVolumeRendering(
 ): boolean {
   return (
     hasExplicitCachedVolume(dataSet, options) || isValidVolume(dataSet.imageIds)
+  );
+}
+
+/**
+ * Whether a data set is one image, with no volume of its own in the cache.
+ * It has no other slice to cut a plane from: the standard plane nearest to
+ * such an image is the image, also when it is tilted. A cut of it in the true
+ * plane would show a thin strip.
+ */
+function isOneImage(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): boolean {
+  return (
+    dataSet.imageIds.length === 1 &&
+    !dataSet.volumeOnly &&
+    !hasExplicitCachedVolume(dataSet, options)
+  );
+}
+
+/**
+ * Whether the name of a standard plane asks a data set for the true plane, cut
+ * from its volume, in place of the nearest plane, which its images show.
+ */
+function canReformat(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): boolean {
+  return (
+    !dataSet.useWorldCoordinateImageData &&
+    !isOneImage(dataSet, options) &&
+    supportsVolumeRendering(dataSet, options)
   );
 }
 
