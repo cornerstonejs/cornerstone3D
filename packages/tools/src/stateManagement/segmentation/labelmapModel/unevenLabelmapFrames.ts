@@ -1,5 +1,8 @@
 import { cache, metaData, utilities, type Types } from '@cornerstonejs/core';
-import { ImagesByPlace } from '@cornerstonejs/core/utilities/imagesByPlace';
+import {
+  holdsImagesNearTheirPlace,
+  ImagesByPlace,
+} from '@cornerstonejs/core/utilities/imagesByPlace';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import { getDrawnVolumeIds } from '../../../internal/viewportDrawing';
 import { getIrregularLabelmapFrames } from './labelmapImageIdMapping';
@@ -84,7 +87,7 @@ function getUnevenFrames(
         new Set(sources).size !== sources.length ||
         // Images that state no series can still lie on an even grid.
         !utilities.isValidVolume(sources) ||
-        utilities.isRegularVolumeGrid(sources)
+        holdsImagesNearTheirPlace(sources)
           ? null
           : { imageIds, sources, places: new ImagesByPlace(sources) },
     };

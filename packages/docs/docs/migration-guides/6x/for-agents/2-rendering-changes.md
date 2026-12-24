@@ -3247,7 +3247,9 @@ await viewport.setDisplaySets(
 
 A volume has one step between its slices. A layer whose images do not form a
 regular grid (`utilities.isRegularVolumeGrid(imageIds)` is false, for a 4D
-series in one of its dimension groups) is therefore drawn from its images. On
+series in one of its dimension groups) is therefore drawn from its images. So
+is a layer whose gaps are each almost the same but add up, when an image would
+lie more than half a slice from its place in the volume. On
 each plane of the source the viewport shows the image that was acquired there.
 6.0 betas up to beta.33 made an evenly spaced volume of such a series, and
 showed slices at the wrong place: with 10 of 30 slices of 3 mm missing, up to
@@ -3266,14 +3268,21 @@ at the index of the source image.
   images. Set a `voiRange` to keep one window.
 - **It has no other plane and no slab.** When the source shows another plane,
   as a sagittal reconstruction, the layer shows nothing, and
-  `viewport.canRenderOrientation(orientation, 'pt')` is false. The viewport
-  reports it to the user as a display issue:
+  `viewport.canRenderOrientation(orientation, 'pt')` is false. With a
+  `slabThickness` it still shows one image, and its references have no depth.
+  The viewport reports both to the user as a display issue, the second one where
+  the slab holds other images than the one that shows:
 
   ```ts
   const { issues } = viewport.getFidelityState();
 
   // [{ code: 'planeNotInLayer', message: 'A layer is not shown in this plane, ...' }]
+  // [{ code: 'slabNotInLayer', message: 'A layer shows one image and not its slab, ...' }]
   ```
+
+- **A small turn does not matter.** While a turn against the source moves the
+  image by less than half a slice from side to side, the whole image shows. From
+  there on it is another plane.
 
 - **It does not matter who made a volume of these images.** A cached volume of
   them has the same wrong places, so the layer does not use it. To show such a
@@ -3318,7 +3327,8 @@ labelmap image), lies on one, or has neither a reference nor a plane.
 The labelmap of a series with missing or uneven slices shows the labelmap image
 that lies on the plane, as the
 [layer of that series](#a-layer-with-missing-or-uneven-slices) does, and nothing
-in a gap.
+in a gap. It does so over acquired images and over a reconstruction, with WebGL
+and on the CPU.
 
 ```ts
 segmentation.addSegmentations([

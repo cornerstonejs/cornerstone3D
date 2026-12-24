@@ -1,10 +1,16 @@
 import { vec3 } from 'gl-matrix';
 import { MetadataModules } from '../enums';
-import { inPlaneTolerance } from '../internal/sliceGrid';
+import {
+  holdsImagesNearTheirPlace,
+  inPlaneTolerance,
+} from '../internal/sliceGrid';
 import * as metaData from '../metaData';
 import type { Point3 } from '../types';
 import { getImageFrame, hasUnusableFrame } from './imageFrame';
 import splitImageIdsBy4DTags from './splitImageIdsBy4DTags';
+
+/** @internal For the masks of the tools, which are placed as their layer is. */
+export { holdsImagesNearTheirPlace };
 
 type ShownTimePoint = {
   /** The time point of a 4D series, from 1. */
@@ -126,6 +132,31 @@ export class ImagesByPlace {
     return !images || this.groups.length === 1 || images.includes(image)
       ? getPlace(image, plane)
       : { state: 'elsewhere' };
+  }
+
+  /**
+   * Whether a slab around a plane holds an image that is not the one shown, by
+   * the places of the images: a layer that is drawn from its images shows one.
+   *
+   * @param depth - The full thickness of the slab, in mm
+   */
+  hasMoreImagesInDepth(
+    shownImageIdIndex: number | undefined,
+    plane: ViewedPlane | undefined,
+    depth: number,
+    viewState: ShownTimePoint | undefined
+  ): boolean {
+    return (
+      depth > 0 &&
+      !!plane?.focalPoint &&
+      !!plane.viewPlaneNormal &&
+      !!this.getImages(viewState)?.some(
+        (image) =>
+          image.imageIdIndex !== shownImageIdIndex &&
+          isParallel(image, plane) &&
+          Math.abs(getDistance(image, plane)) <= depth / 2 + image.tolerance
+      )
+    );
   }
 
   /**

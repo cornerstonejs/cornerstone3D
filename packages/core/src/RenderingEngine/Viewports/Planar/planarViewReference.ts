@@ -136,7 +136,8 @@ export function getPlanarReferencedImageId(args: {
     imageVolume,
     getShownSliceImageIds(imageVolume, args.viewState),
     resolvedView.focalPoint as Point3,
-    resolvedView.viewPlaneNormal as Point3
+    resolvedView.viewPlaneNormal as Point3,
+    !!args.layer
   );
 }
 
@@ -149,12 +150,17 @@ export function getPlanarReferencedImageId(args: {
  * little off the grid give the same image. The cost does not grow with the
  * number of images. Undefined when the view is not in the plane of the images
  * or no image lies within half a slice of the point.
+ *
+ * @param isLayer - Whether the volume is a layer that shows a slice there. The
+ *   slice has its image then, also where the gap to the next image is a little
+ *   wider than the slices of the volume.
  */
 function getClosestImageIdOfVolume(
   imageVolume: IImageVolume,
   sliceImageIds: (string | undefined)[],
   worldPos: Point3,
-  viewPlaneNormal: Point3
+  viewPlaneNormal: Point3,
+  isLayer = false
 ): string | undefined {
   const { direction, origin, spacing, imageIds } = imageVolume;
 
@@ -180,7 +186,8 @@ function getClosestImageIdOfVolume(
   return getClosestImageId(
     { direction, spacing, imageIds: nearImageIds },
     worldPos,
-    viewPlaneNormal
+    viewPlaneNormal,
+    { ignoreSpacing: isLayer && !!sliceImageIds[slice] }
   );
 }
 

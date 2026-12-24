@@ -352,6 +352,139 @@ describe('A 4D layer', () => {
   });
 });
 
+describe('A layer whose gaps are all almost the same', () => {
+  // The pixels are whole numbers and the places are not, so an image holds its
+  // index here.
+  const createIndexed = (places) =>
+    createLayer('pt', places, { value: (slice) => LAYER_VALUE + slice });
+  const referencedIndex = () => {
+    const imageId = viewport.getCurrentImageId({
+      volumeId: cornerstone3D.utilities.getDefaultVolumeId(
+        displaySetRegistry.get('pt').imageIds
+      ),
+    });
+
+    return imageId && Number(imageId.split('pt:')[1]);
+  };
+
+  it('is drawn from its images when the differences add up, and stays within half a slice of its place', async () => {
+    // 16 slices each 2.5 mm, then 14 each 3.4 mm: no gap differs by 20% from the
+    // mean, and the even volume had the slice of 38 mm at 45 mm.
+    const places = [
+      ...Array.from({ length: 16 }, (_, k) => 2.5 * k),
+      ...Array.from({ length: 14 }, (_, k) => 37.5 + 3.4 * (k + 1)),
+    ];
+    const pt = createIndexed(places);
+
+    expect(cornerstone3D.utilities.isRegularVolumeGrid(pt.imageIds)).toBe(true);
+    await mount('ct', 'pt');
+    await settle();
+    expect(viewport.getCurrentMode('pt')).toBe('stack');
+
+    for (const [index, place] of ctPlaces.entries()) {
+      await viewport.setImageIdIndex(index);
+      await settle(3);
+
+      const distances = places.map((p) => Math.abs(p - place));
+      const nearest = Math.min(...distances);
+      const shown = drawnLayerPlace();
+
+      if (shown === undefined) {
+        // The usual step is 2.5 mm, so some planes lie between two images.
+        expect(nearest).toBeGreaterThan(1.25);
+      } else {
+        expect(distances[shown]).toBe(nearest);
+        expect(nearest).toBeLessThanOrEqual(1.75);
+      }
+      expect(referencedIndex()).toBe(shown);
+    }
+
+    // Which series may turn alone is another question, and stays as it was.
+    const alone = createPlanarViewport('alone');
+
+    await alone.setDisplaySets({ displaySetId: 'pt' });
+    expect(alone.canRenderOrientation(SAGITTAL)).toBe(true);
+  });
+
+  it('stays a volume when they do not, and its references name the image that shows', async () => {
+    const places = ctPlaces.map((place, k) => place + (k % 2 ? 0.25 : -0.25));
+
+    createIndexed(places);
+    await mount('ct', 'pt');
+    await settle();
+    expect(viewport.getCurrentMode('pt')).toBe('volume');
+
+    for (const index of ctPlaces.keys()) {
+      await viewport.setImageIdIndex(index);
+      await settle(3);
+      expect(Math.abs(drawnLayerPlace() - index)).toBeLessThan(0.2);
+      expect(referencedIndex()).toBe(index);
+    }
+  });
+});
+
+describe('A slab over an uneven layer', () => {
+  const issues = () =>
+    viewport.getFidelityState().issues?.map(({ code }) => code) ?? [];
+
+  beforeEach(async () => {
+    createLayer('pt', without(5));
+    await mount('ct', 'pt');
+    await settle();
+  });
+
+  it('is reported where it holds another image than the one that shows', async () => {
+    viewport.setDisplaySetAppearance('pt', { slabThickness: 2 });
+    await viewport.setImageIdIndex(8);
+    await settle();
+    expect(drawnLayerPlace()).toBe(24);
+    expect(issues()).toEqual([]);
+
+    viewport.setDisplaySetAppearance('pt', { slabThickness: 9 });
+    await settle();
+    expect(drawnLayerPlace()).toBe(24);
+    expect(issues()).toEqual(['slabNotInLayer']);
+
+    // In the gap nothing shows, though the slab reaches both neighbours.
+    await viewport.setImageIdIndex(5);
+    await settle();
+    expect(drawnLayerPlace()).toBeUndefined();
+    expect(issues()).toEqual(['slabNotInLayer']);
+
+    viewport.setDisplaySetAppearance('pt', { visible: false });
+    await settle();
+    expect(issues()).toEqual([]);
+    viewport.setDisplaySetAppearance('pt', {
+      visible: true,
+      slabThickness: undefined,
+    });
+    await settle();
+    expect(issues()).toEqual([]);
+  });
+
+  it('gives the references of the layer no depth, also where the source has a slab', async () => {
+    const volumeIdOf = (name) =>
+      cornerstone3D.utilities.getDefaultVolumeId(
+        displaySetRegistry.get(name).imageIds
+      );
+    const depthOf = (name) => {
+      const reference = viewport.getViewReference({
+        volumeId: volumeIdOf(name),
+      });
+
+      expect(reference.displaySetId).toBe(name);
+      return reference.planeRestriction.referencePlaneThickness;
+    };
+
+    await viewport.setImageIdIndex(8);
+    viewport.setDisplaySetAppearance('ct', { slabThickness: 24 });
+    viewport.setDisplaySetAppearance('pt', { slabThickness: 24 });
+    await settle(12);
+    expect(depthOf('ct')).toBe(24);
+    expect(depthOf('pt')).toBeUndefined();
+  });
+});
+
 describe('While the images of an uneven layer load', () => {
   const places = without(5);
 

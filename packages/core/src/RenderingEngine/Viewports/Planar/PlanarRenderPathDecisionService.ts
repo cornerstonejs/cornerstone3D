@@ -51,6 +51,7 @@ import {
   areSlicesOnGrid,
   countPositionsOfRepeatedScans,
   haveSameSliceRange,
+  holdsImagesNearTheirPlace,
   sliceGridStatus,
 } from '../../../internal/sliceGrid';
 import isEqual from '../../../utilities/isEqual';
@@ -627,7 +628,7 @@ export class PlanarRenderPathDecisionService {
     const volume = getNamedVolume(dataSet, options);
 
     return (
-      (!!volume && holdsImagesInPlace(volume)) ||
+      (!!volume && holdsImagesInPlace(volume, isNotUneven)) ||
       isRegularVolumeGrid(dataSet.imageIds)
     );
   }
@@ -1157,7 +1158,7 @@ function layerFormsVolume(
   const volume = getNamedVolume(dataSet, options);
 
   if (volume) {
-    return holdsImagesInPlace(volume);
+    return holdsImagesInPlace(volume, holdsImagesNearTheirPlace);
   }
 
   if (hasDynamicVolume(dataSet, options)) {
@@ -1174,14 +1175,24 @@ function layerFormsVolume(
   }
 
   return (
-    sliceGridStatus(imageIds) === 'regular' ||
+    holdsImagesNearTheirPlace(imageIds) ||
     (countPositionsOfRepeatedScans(imageIds) !== undefined &&
       splitImageIdsBy4DTags(imageIds).imageIdGroups.length > 1)
   );
 }
 
 /** The answers of `holdsImagesInPlace`: the images of a volume do not change. */
-const imagesInPlaceByVolume = new WeakMap<IImageVolume, boolean>();
+const imagesInPlaceByVolume = new WeakMap<
+  IImageVolume,
+  Map<ImagesFit, boolean>
+>();
+
+/** Whether the even volume of some images counts as holding them. */
+type ImagesFit = (imageIds: string[]) => boolean;
+
+/** The test of a source, which may turn: every gap is almost the same. */
+const isNotUneven: ImagesFit = (imageIds) =>
+  !['uneven', 'displaced'].includes(sliceGridStatus(imageIds));
 
 /**
  * Whether a volume shows its images where they were acquired. The loader makes
@@ -1189,19 +1200,28 @@ const imagesInPlaceByVolume = new WeakMap<IImageVolume, boolean>();
  * uneven slices does not. A volume with a grid of its own, as one that the
  * application resampled, has other slices than its images and is what its grid
  * says.
+ *
+ * @param fits - The test of the images: a layer asks more than a source
  */
-function holdsImagesInPlace(volume: IImageVolume): boolean {
-  let inPlace = imagesInPlaceByVolume.get(volume);
+function holdsImagesInPlace(volume: IImageVolume, fits: ImagesFit): boolean {
+  let answers = imagesInPlaceByVolume.get(volume);
+
+  if (!answers) {
+    answers = new Map();
+    imagesInPlaceByVolume.set(volume, answers);
+  }
+
+  let inPlace = answers.get(fits);
 
   if (inPlace === undefined) {
-    inPlace = checkImagesInPlace(volume);
-    imagesInPlaceByVolume.set(volume, inPlace);
+    inPlace = checkImagesInPlace(volume, fits);
+    answers.set(fits, inPlace);
   }
 
   return inPlace;
 }
 
-function checkImagesInPlace(volume: IImageVolume): boolean {
+function checkImagesInPlace(volume: IImageVolume, fits: ImagesFit): boolean {
   const { imageIds, dimensions } = volume;
 
   if (volume.isDynamicVolume?.()) {
@@ -1217,7 +1237,9 @@ function checkImagesInPlace(volume: IImageVolume): boolean {
   return (
     !imageIds?.length ||
     imageIds.length !== dimensions?.[2] ||
-    !['uneven', 'displaced'].includes(sliceGridStatus(imageIds))
+    // Without positions there is nothing to compare the grid with.
+    sliceGridStatus(imageIds) === 'unknown' ||
+    fits(imageIds)
   );
 }
 

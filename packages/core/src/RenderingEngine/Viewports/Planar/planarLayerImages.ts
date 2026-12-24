@@ -5,6 +5,7 @@ import {
   type ImagePlace,
   type ViewedPlane,
 } from '../../../utilities/imagesByPlace';
+import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import type { RenderingFidelity } from '../ViewportArchitectureTypes';
 import type { PlanarPayload, PlanarViewState } from './PlanarViewportTypes';
 
@@ -13,7 +14,7 @@ type PlanarLayerRendering = Pick<
   'excludeFromFidelity' | 'fidelityIssues'
 > & {
   currentImageIdIndex: number;
-  appearance?: { visible?: boolean };
+  appearance?: { visible?: boolean; slabThickness?: number };
 };
 
 /**
@@ -41,8 +42,9 @@ export function createLayerImages({
 
 /**
  * Sets on the rendering of a layer whether it draws its image on the plane of
- * the source. A layer that cannot show the plane at all is a display issue, which
- * the fidelity of the viewport tells (FIDELITY-STATE-13).
+ * the source. A layer that cannot show the plane at all, or that shows one image
+ * where its slab holds more, is a display issue, which the fidelity of the
+ * viewport tells (FIDELITY-STATE-13).
  *
  * @param imageIssues - The fidelity issues of the image itself
  */
@@ -61,12 +63,12 @@ export function placeLayerImage(
 
   clearLayerPlace(rendering, imageIssues);
 
-  if (place.state === 'elsewhere') {
-    rendering.excludeFromFidelity = true;
-  } else if (
-    place.state === 'otherPlane' &&
-    rendering.appearance?.visible !== false
-  ) {
+  const { visible, slabThickness } = rendering.appearance ?? {};
+  const isShown = place.state === 'shown';
+
+  if (visible === false) {
+    rendering.excludeFromFidelity = !isShown;
+  } else if (place.state === 'otherPlane') {
     rendering.fidelityIssues = [
       {
         code: 'planeNotInLayer',
@@ -74,6 +76,24 @@ export function placeLayerImage(
           'A layer is not shown in this plane, because its images do not form a regular volume.',
       },
     ];
+  } else if (
+    layerImages.hasMoreImagesInDepth(
+      isShown ? rendering.currentImageIdIndex : undefined,
+      plane,
+      resolveSlabThickness(slabThickness),
+      viewState
+    )
+  ) {
+    rendering.fidelityIssues = [
+      ...(isShown ? (imageIssues ?? []) : []),
+      {
+        code: 'slabNotInLayer',
+        message:
+          'A layer shows one image and not its slab, because its images do not form a regular volume.',
+      },
+    ];
+  } else {
+    rendering.excludeFromFidelity = !isShown;
   }
 
   return place;

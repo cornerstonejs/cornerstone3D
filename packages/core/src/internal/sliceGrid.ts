@@ -14,6 +14,10 @@ import type { IImageVolume, Point3 } from '../types';
  */
 const SLICE_SPACING_TOLERANCE = 0.2;
 
+/** How far an image may lie from its place on the even grid of a volume, in
+ * slices, for a layer to be drawn from that volume. */
+const MAX_LAYER_DRIFT = 0.5;
+
 /** @internal Allow position rounding in the image plane. Bound the error
  * in both millimetres and pixels, independently of the number of slices. */
 export function inPlaneTolerance(pixelSpacing: ArrayLike<number>): number {
@@ -133,15 +137,25 @@ export function haveSameSliceRange(imageIdGroups: string[][]): boolean {
   );
 }
 
+type SliceGrid = {
+  status: 'regular' | 'uneven' | 'displaced' | 'unknown';
+  /** How far an image lies from its place on the even grid, in slices. */
+  drift: number;
+};
+
 /** @internal Explicit planar mounts have historically allowed uneven
  * slice gaps. Distinguish those from a displacement within the plane. */
-export function sliceGridStatus(
-  imageIds: string[]
-): 'regular' | 'uneven' | 'displaced' | 'unknown' {
-  if (imageIds.length === 1) return 'regular';
+export function sliceGridStatus(imageIds: string[]): SliceGrid['status'] {
+  return measureSliceGrid(imageIds).status;
+}
+
+/** @internal Compares the positions of images with the even grid that the
+ * volume loader makes of them. */
+export function measureSliceGrid(imageIds: string[]): SliceGrid {
+  if (imageIds.length === 1) return { status: 'regular', drift: 0 };
   const positions = readSlicePositions(imageIds);
 
-  if (!positions) return 'unknown';
+  if (!positions) return { status: 'unknown', drift: 0 };
 
   const { pixelSpacing } = metaData.get(
     MetadataModules.IMAGE_PLANE,
@@ -152,7 +166,7 @@ export function sliceGridStatus(
   const last = positions[steps];
   const spacing = (last.depth - first.depth) / steps;
 
-  if (!(spacing > 0)) return 'uneven';
+  if (!(spacing > 0)) return { status: 'uneven', drift: Infinity };
 
   // Test each origin against the same affine the loader builds from the
   // endpoints. A sideways jump and return is invisible to a gap check.
@@ -163,9 +177,13 @@ export function sliceGridStatus(
   const dy = (last.y - first.y) / steps;
   const tolerance = inPlaneTolerance(pixelSpacing);
   let even = true;
+  let drift = 0;
   for (let index = 1; index <= steps; index++) {
     const { depth, x, y } = positions[index];
     const gap = depth - positions[index - 1].depth;
+
+    // Gaps that are each almost right can still add up.
+    drift = Math.max(drift, Math.abs((depth - first.depth) / spacing - index));
 
     if (Math.abs(gap - spacing) > spacing * SLICE_SPACING_TOLERANCE) {
       even = false;
@@ -180,17 +198,27 @@ export function sliceGridStatus(
       if (
         Math.hypot(x - first.x - step * dx, y - first.y - step * dy) > tolerance
       ) {
-        return 'displaced';
+        return { status: 'displaced', drift };
       }
       even = false;
     }
   }
 
-  return even ? 'regular' : 'uneven';
+  return { status: even ? 'regular' : 'uneven', drift };
+}
+
+/** @internal Whether the even volume of some images shows each of them within
+ * half a slice of the place where it was acquired, as a layer has to. The images
+ * form a regular grid, whose gaps are each almost the same, and the differences
+ * of the gaps do not add up. */
+export function holdsImagesNearTheirPlace(imageIds: string[]): boolean {
+  const { status, drift } = measureSliceGrid(imageIds);
+
+  return status === 'regular' && drift <= MAX_LAYER_DRIFT;
 }
 
 /** @internal Whether images lie where the grid of a volume puts them, with the
- * tolerances of `sliceGridStatus`: `slices` has the image of each slice, and
+ * tolerances of `holdsImagesNearTheirPlace`: `slices` has the image of each slice, and
  * nothing for a slice without an image, as in a dimension group with a gap. */
 export function areSlicesOnGrid(
   slices: (string | undefined)[],
@@ -220,7 +248,8 @@ export function areSlicesOnGrid(
     if (
       !(
         Math.abs(depth - last.depth - gap) <=
-        separation * SLICE_SPACING_TOLERANCE
+          separation * SLICE_SPACING_TOLERANCE &&
+        Math.abs(depth - slice * separation) <= separation * MAX_LAYER_DRIFT
       )
     ) {
       return false;
