@@ -1,5 +1,6 @@
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
+import view8BitSamples from './view8BitSamples';
 
 async function decodeLittleEndian(
   imageFrame: Types.IImageFrame,
@@ -23,7 +24,9 @@ async function decodeLittleEndian(
     } else {
       imageFrame.pixelData = new Int16Array(arrayBuffer, offset, length / 2);
     }
-  } else if (imageFrame.bitsAllocated === 8 || imageFrame.bitsAllocated === 1) {
+  } else if (imageFrame.bitsAllocated === 8) {
+    imageFrame.pixelData = view8BitSamples(imageFrame, pixelData);
+  } else if (imageFrame.bitsAllocated === 1) {
     imageFrame.pixelData = pixelData;
   } else if (imageFrame.bitsAllocated === 32) {
     // if pixel data is not aligned on even boundary, shift it
