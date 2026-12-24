@@ -1113,9 +1113,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
       annotationUID: annotation.annotationUID,
     };
     const textLines = this.configuration.getTextLines(data, targetId);
-    if (!textLines || textLines.length === 0) {
-      return;
-    }
     const canvasCoordinates = data.handles.points.map((p) =>
       viewport.worldToCanvas(p)
     );

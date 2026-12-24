@@ -882,25 +882,23 @@ class CobbAngleTool extends AnnotationTool {
       }
 
       const textLines = this.configuration.getTextLines(data, targetId);
-      if (
-        !this.renderLinkedTextBoxAnnotation({
-          enabledElement,
-          svgDrawingHelper,
-          annotation,
-          styleSpecifier,
-          textLines: textLines ?? [],
-          canvasCoordinates,
-          textBoxUID: 'cobbAngleText',
-        })
-      ) {
-        continue;
-      }
+      this.renderLinkedTextBoxAnnotation({
+        enabledElement,
+        svgDrawingHelper,
+        annotation,
+        styleSpecifier,
+        textLines,
+        canvasCoordinates,
+        textBoxUID: 'cobbAngleText',
+      });
 
-      if (this.configuration.showArcLines) {
-        const textBoxStyleOptions = this.getLinkedTextBoxStyle(
-          styleSpecifier,
-          annotation
-        );
+      const textBoxStyleOptions = this.getLinkedTextBoxStyle(
+        styleSpecifier,
+        annotation
+      );
+
+      // The style hides the arc labels too, but they have a text of their own
+      if (this.configuration.showArcLines && textBoxStyleOptions.visibility) {
         const arc1TextBoxUID = 'arcAngle1';
 
         const arc1TextLine = [

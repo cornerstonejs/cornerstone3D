@@ -1009,9 +1009,6 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     };
 
     const textLines = this.configuration.getTextLines(data, targetId);
-    if (!textLines || textLines.length === 0) {
-      return;
-    }
 
     const canvasCoordinates = data.contour.polyline.map((p) =>
       viewport.worldToCanvas(p)

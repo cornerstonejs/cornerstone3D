@@ -479,7 +479,19 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
 
     if (textBox) {
       const { worldBoundingBox } = textBox;
-      if (worldBoundingBox) {
+      // The style can hide the text in one viewport and show it in another
+      const visible = this.getStyle(
+        'textBoxVisibility',
+        {
+          toolGroupId: this.toolGroupId,
+          toolName: this.getToolName(),
+          viewport,
+          viewportId: viewport.id,
+          annotationUID: annotation.annotationUID,
+        },
+        annotation
+      );
+      if (worldBoundingBox && visible) {
         const canvasBoundingBox = {
           topLeft: viewport.worldToCanvas(worldBoundingBox.topLeft),
           topRight: viewport.worldToCanvas(worldBoundingBox.topRight),
@@ -524,24 +536,24 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
    * Renders a linked text box for an annotation using shared visibility, placement,
    * and worldBoundingBox logic. Call from renderAnnotation when the tool uses a
    * linked text box (e.g. Length, RectangleROI). The caller must supply textLines
-   * and canvasCoordinates. Hidden text retains its user-defined position.
+   * and canvasCoordinates. Hidden or empty text retains its user-defined position.
    *
    * @param options.enabledElement - Cornerstone enabled element
    * @param options.svgDrawingHelper - SVG drawing helper
    * @param options.annotation - Annotation whose text box to render
    * @param options.styleSpecifier - Style specifier for getLinkedTextBoxStyle
-   * @param options.textLines - Lines to display (caller responsibility to compute/skip when empty)
+   * @param options.textLines - Lines to display; without text neither the box nor its link line is drawn
    * @param options.canvasCoordinates - Canvas anchor points for the link line (and for placement when placementPoints omitted)
    * @param options.textBoxUID - Optional UID for the text box SVG group (default '1')
    * @param options.placementPoints - Optional; when provided, used for getTextBoxCoordsCanvas only (e.g. circle ROI uses corners for placement, center for link)
-   * @returns true if the text box was drawn, false if visibility was off
+   * @returns true if the text box was drawn, false if visibility was off or there is no text
    */
   protected renderLinkedTextBoxAnnotation(options: {
     enabledElement: Types.IEnabledElement;
     svgDrawingHelper: SVGDrawingHelper;
     annotation: Annotation;
     styleSpecifier: StyleSpecifier;
-    textLines: string[];
+    textLines: string[] | undefined;
     canvasCoordinates: Types.Point2[];
     textBoxUID?: string;
     placementPoints?: Types.Point2[];
@@ -562,6 +574,14 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
 
     const styleOptions = this.getLinkedTextBoxStyle(styleSpecifier, annotation);
     if (!styleOptions.visibility) return false;
+
+    if (!textLines?.some((line) => line != null && line !== '')) {
+      // Keep the position for a later text, but not the bounds of the last one
+      if (data.handles.textBox) {
+        data.handles.textBox.worldBoundingBox = undefined;
+      }
+      return false;
+    }
 
     if (!data.handles.textBox) {
       data.handles.textBox = {

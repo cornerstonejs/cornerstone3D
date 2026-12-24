@@ -660,10 +660,6 @@ class ArrowAnnotateTool extends AnnotationTool {
 
       renderStatus = true;
 
-      if (!label) {
-        continue;
-      }
-
       if (
         !this.renderLinkedTextBoxAnnotation({
           enabledElement,

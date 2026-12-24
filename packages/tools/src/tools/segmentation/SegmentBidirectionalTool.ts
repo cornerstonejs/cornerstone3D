@@ -411,9 +411,6 @@ class SegmentBidirectionalTool extends BidirectionalTool {
       renderStatus = true;
 
       const textLines = this.configuration.getTextLines(data, targetId);
-      if (!textLines || textLines.length === 0) {
-        continue;
-      }
       if (
         !this.renderLinkedTextBoxAnnotation({
           enabledElement,

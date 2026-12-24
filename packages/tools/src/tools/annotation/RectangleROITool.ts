@@ -767,9 +767,6 @@ class RectangleROITool extends AnnotationTool {
       renderStatus = true;
 
       const textLines = this.configuration.getTextLines(data, targetIds);
-      if (!textLines?.length) {
-        continue;
-      }
       if (
         !this.renderLinkedTextBoxAnnotation({
           enabledElement,

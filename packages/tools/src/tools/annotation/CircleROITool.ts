@@ -895,9 +895,6 @@ class CircleROITool extends AnnotationTool {
 
       if (this.configuration.calculateStats) {
         const textLines = this.configuration.getTextLines(data, targetIds);
-        if (!textLines || textLines.length === 0) {
-          continue;
-        }
         const linkAnchorPoints: Types.Point2[] = [center, canvasCoordinates[1]];
         if (
           !this.renderLinkedTextBoxAnnotation({

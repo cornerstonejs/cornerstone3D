@@ -683,9 +683,6 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
       if (this.configuration.showTextBox) {
         const textLines = this.configuration.getTextLines(data, { metadata });
-        if (!textLines || textLines.length === 0) {
-          continue;
-        }
         if (
           !this.renderLinkedTextBoxAnnotation({
             enabledElement,

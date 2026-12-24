@@ -1,42 +1,11 @@
 import { eventTarget } from '@cornerstonejs/core';
-import {
-  addTool,
-  AngleTool,
-  annotation,
-  ArrowAnnotateTool,
-  BidirectionalTool,
-  CircleROITool,
-  CobbAngleTool,
-  EllipticalROITool,
-  Enums,
-  HeightTool,
-  LengthTool,
-  PlanarFreehandROITool,
-  RectangleROITool,
-  ToolGroupManager,
-  UltrasoundDirectionalTool,
-  utilities,
-} from '../src';
-import { history, openBrushScene } from './brushScene';
+import { ArrowAnnotateTool, Enums, LivewireContourTool } from '../src';
+import { history } from './brushScene';
+import { openTextBoxScene, shapes } from './textBoxScene';
 
 const { ANNOTATION_MODIFIED, ANNOTATION_COMPLETED, MOUSE_DRAG, MOUSE_UP } =
   Enums.Events;
 const { HandlesUpdated } = Enums.ChangeTypes;
-
-/** Points on the 16 x 16 image with pixels of 1 mm. */
-const shapes = new Map([
-  [AngleTool, '3,3 6,6 9,3'],
-  [ArrowAnnotateTool, '3,5 9,5'],
-  [BidirectionalTool, '3,6 9,6 6,5 6,7'],
-  [CircleROITool, '6,6 6,3 6,9 3,6 9,6'],
-  [CobbAngleTool, '3,3 9,3 3,7 9,8'],
-  [EllipticalROITool, '6,3 6,9 4,6 8,6'],
-  [HeightTool, '5,3 5,9'],
-  [LengthTool, '3,5 9,5'],
-  [PlanarFreehandROITool, '3,3 9,3 9,9 3,9'],
-  [RectangleROITool, '3,3 9,3 3,9 9,9'],
-  [UltrasoundDirectionalTool, '3,5 9,5'],
-]);
 
 let scene;
 let element;
@@ -48,60 +17,16 @@ const note = ({ type, detail }) =>
 const modified = [ANNOTATION_MODIFIED, HandlesUpdated];
 
 async function open(Tool) {
-  addTool(Tool);
-  scene = await openBrushScene();
-  element = scene.viewport.element;
-  const group = ToolGroupManager.getToolGroup(scene.key);
-  group.addTool(Tool.toolName, {
-    calculateStats: true,
-    getTextCallback: (done) => done('text'),
-  });
-  group.setToolPassive(Tool.toolName);
-  tool = group.getToolInstance(Tool.toolName);
-  const points = shapes
-    .get(Tool)
-    .split(' ')
-    .map((point) => [...point.split(',').map(Number), 0]);
-  const isContour = Tool === PlanarFreehandROITool;
-  record = {
-    annotationUID: `text-of-${Tool.toolName}`,
-    highlighted: false,
-    isVisible: true,
-    invalidated: true,
-    metadata: {
-      toolName: Tool.toolName,
-      ...scene.viewport.getViewReference(),
-    },
-    data: {
-      label: '',
-      text: 'text',
-      cachedStats: {},
-      ...(isContour && { contour: { closed: true, polyline: points } }),
-      handles: {
-        points: isContour ? [] : points,
-        activeHandleIndex: null,
-        textBox: { hasMoved: true, worldPosition: [1, 13, 0] },
-      },
-    },
-  };
-  annotation.state.addAnnotation(record, { viewport: scene.viewport });
-  await render();
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  record.invalidated = false;
+  scene = await openTextBoxScene(Tool);
+  ({ element, tool, record } = scene);
   events = [];
   eventTarget.addEventListener(ANNOTATION_MODIFIED, note);
   eventTarget.addEventListener(ANNOTATION_COMPLETED, note);
 }
 
-async function render() {
-  utilities.triggerAnnotationRender([scene.viewport]);
-  await scene.rendered();
-}
-
 afterEach(() => {
   eventTarget.removeEventListener(ANNOTATION_MODIFIED, note);
   eventTarget.removeEventListener(ANNOTATION_COMPLETED, note);
-  annotation.state.removeAllAnnotations();
   scene.close();
 });
 
@@ -135,10 +60,10 @@ async function dragText(...steps) {
     element.dispatchEvent(
       event(MOUSE_DRAG, at(last.world.map((value, i) => value + step[i])))
     );
-    await render();
+    await scene.render();
   }
   element.dispatchEvent(event(MOUSE_UP));
-  await render();
+  await scene.render();
 }
 
 const position = () => [...record.data.handles.textBox.worldPosition];
@@ -150,7 +75,9 @@ const measured = () => {
 const RIGHT = [3, 0, 0];
 const UP = [0, -4, 0];
 
-describe.each([...shapes.keys()].map((Tool) => [Tool.toolName, Tool]))(
+// A livewire tells of a click too.
+const tools = [...shapes.keys()].filter((Tool) => Tool !== LivewireContourTool);
+describe.each(tools.map((Tool) => [Tool.toolName, Tool]))(
   'the text box of %s',
   (_name, Tool) => {
     beforeEach(() => open(Tool));

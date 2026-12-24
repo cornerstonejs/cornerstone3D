@@ -544,9 +544,6 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
 
       if (this.configuration.showTextBox) {
         const textLines = this.configuration.getTextLines(data, { metadata });
-        if (!textLines || textLines.length === 0) {
-          continue;
-        }
         const linkAnchorPoints: Types.Point2[] = [
           canvasCoordinates[0],
           canvasCoordinates[1],
