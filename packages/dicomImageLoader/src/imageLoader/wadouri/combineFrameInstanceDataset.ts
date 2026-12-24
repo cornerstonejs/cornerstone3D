@@ -35,7 +35,7 @@ function getFrameInformation(
 ) {
   const shared = {};
 
-  (SharedFunctionalGroupsSequence
+  (SharedFunctionalGroupsSequence?.items?.[0]?.dataSet
     ? Object.values(SharedFunctionalGroupsSequence.items[0].dataSet.elements)
     : []
   )
@@ -44,7 +44,7 @@ function getFrameInformation(
 
   const perFrame = {};
 
-  (PerFrameFunctionalGroupsSequence
+  (PerFrameFunctionalGroupsSequence?.items?.length
     ? Object.values(
         PerFrameFunctionalGroupsSequence.items[frameNumber - 1].dataSet.elements
       )
