@@ -6,14 +6,17 @@ on:
     # would have started running on the shared self-hosted box against it with
     # nobody having decided that.
     branches: [main, beta]
-  # publish.yml starts this workflow on the version commit of beta. Only a
-  # user with write access, or a workflow of this repository, can start a
-  # run this way, and the gate lets such a run proceed.
+  # A push to beta is tested here and not as part of its pull request into
+  # main: one run in place of two on the one machine.
+  push:
+    branches: [beta]
+  # Only a user with write access can start a run this way, and the gate lets
+  # such a run proceed.
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -45,6 +48,8 @@ jobs:
   # deliberate attacker, who deletes it. Other layers exist outside this
   # repository; this is not the last line of defence.
   gate:
+    # The pull request from beta: the push has its own run.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -187,7 +192,9 @@ jobs:
       - name: Run Playwright tests
         env:
           CI: true
-          COVERAGE: ${{ matrix.collect_coverage && 'true' || '' }}
+          # The docs take the coverage from the run of a pull request, so a
+          # push to beta does without it and is faster.
+          COVERAGE: ${{ matrix.collect_coverage && github.event_name == 'pull_request' && 'true' || '' }}
           PLAYWRIGHT_HTML_OPEN: never
           # Values reaching the `run:` block below are passed through `env:`
           # rather than interpolated as ${{ }}. GitHub pastes ${{ }} in as
@@ -196,7 +203,7 @@ jobs:
           # it has parsed the command line, so it can only ever be an argument.
           # These two are workflow-file literals today, so this is hygiene
           # rather than a fix — but it keeps one rule for every such value.
-          COLLECT_COVERAGE: ${{ matrix.collect_coverage }}
+          COLLECT_COVERAGE: ${{ matrix.collect_coverage && github.event_name == 'pull_request' }}
           RUN_ARGS: ${{ matrix.run_args }}
         run: |
           export NODE_OPTIONS="--max_old_space_size=10192"
@@ -218,11 +225,11 @@ jobs:
             tests/test-results/
           retention-days: 7
       - name: create the coverage report
-        if: ${{ matrix.collect_coverage }}
+        if: ${{ matrix.collect_coverage && github.event_name == 'pull_request' }}
         run: |
           pnpm exec nyc report --reporter=lcov --reporter=text
       - name: Upload the coverage report to GitHub Actions Artifacts
-        if: ${{ !cancelled() && matrix.collect_coverage }}
+        if: ${{ !cancelled() && matrix.collect_coverage && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-report-pr
@@ -236,26 +243,13 @@ jobs:
           path: reports/*playwright
           retention-days: 7
 
-  # publish.yml starts this workflow on the version commit that it pushes to
-  # beta. GitHub leaves the checks of such a run off the pull request, so this
-  # job reports the result there as a commit status. It runs on a hosted
-  # runner and executes no code of the repository.
   report:
     name: Report the result on the version commit
     needs: [gate, playwright-tests]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/beta' }}
     permissions:
+      contents: read
       statuses: write
-    steps:
-      - name: Set the commit status
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STATE: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'error' || 'success' }}
-        run: |
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
-            -f state="$STATE" \
-            -f context="$GITHUB_WORKFLOW" \
-            -f description='Run on the version commit of the release' \
-            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+    uses: ./.github/workflows/report-on-version-commit.yml
+    with:
+      result: ${{ needs.gate.result == 'success' && needs.playwright-tests.result || needs.gate.result }}

@@ -257,13 +257,16 @@ jobs:
             exit 0
           fi
 
-          # The workflows of a pull request into main, except CodeQL (the pull
-          # request takes its result from code scanning, which a branch run
-          # does not update), OHIF downstream (a dispatched run tests OHIF
-          # master, not the OHIF_REF of the pull request body) and the
-          # dependency audit (it reads the pull request).
-          for WORKFLOW in test.yml validate-packaging.yml format-check.yml \
-            validate-codemod-registry.yml docusaurus-build.yml playwright.yml \
+          # The short workflows of a pull request into main. The long ones,
+          # test.yml and playwright.yml, run on the push to beta and report
+          # that result on the version commit (report-on-version-commit.yml):
+          # the two commits differ in version numbers only. Also not here:
+          # CodeQL (the pull request takes its result from code scanning,
+          # which a branch run does not update), OHIF downstream (a dispatched
+          # run tests OHIF master, not the OHIF_REF of the pull request body)
+          # and the dependency audit (it reads the pull request).
+          for WORKFLOW in validate-packaging.yml format-check.yml \
+            validate-codemod-registry.yml docusaurus-build.yml \
             mobile-smoke.yml; do
             if gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/dispatches" \
               -f ref="${GITHUB_REF_NAME}"; then

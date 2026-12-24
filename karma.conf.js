@@ -3,6 +3,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
+const { readShard, split } = require('./scripts/ci/shards/split.cjs');
 
 /**
  * Downloads the arm64 build of a Chromium revision into a folder. The build is
@@ -157,11 +158,39 @@ const outputPath =
   Math.floor(Math.random() * 1000000);
 const forceCpuRendering = process.env.FORCE_CPU_RENDERING === 'true';
 const grepPattern = process.env.KARMA_GREP;
+/**
+ * Measuring the coverage puts a counter into every statement of the library,
+ * which makes the build and the tests slower. `COVERAGE=1` turns it on.
+ */
+const collectCoverage = process.env.COVERAGE === '1';
+
+/**
+ * The test files of the run. `KARMA_PACKAGE=core` or `tools` takes those of one
+ * package, and `KARMA_SHARD=2/3` one of three parts that take about the same
+ * time.
+ */
+function getTestFiles() {
+  const files = ['tools', 'core']
+    .filter((name) => (process.env.KARMA_PACKAGE ?? name) === name)
+    .flatMap((name) =>
+      fs
+        .globSync(`packages/${name}/test/**/*_test.js`, { cwd: __dirname })
+        .sort()
+    );
+
+  if (!process.env.KARMA_SHARD) {
+    return files;
+  }
+
+  const { index, count } = readShard(process.env.KARMA_SHARD);
+
+  return split('karma', files, count)[index - 1].sort();
+}
 
 /** @param {import('karma').Config} config */
 module.exports = function (config) {
   config.set({
-    reporters: ['junit', 'coverage', 'spec'],
+    reporters: ['junit', ...(collectCoverage ? ['coverage'] : []), 'spec'],
     client: {
       forceCpuRendering,
       createCpuBaselines: process.env.CREATE_CPU_BASELINES === 'true',
@@ -226,12 +255,7 @@ module.exports = function (config) {
             },
           ]
         : []),
-      ...(process.env.KARMA_PACKAGE === 'core'
-        ? []
-        : ['packages/tools/test/**/*_test.js']),
-      ...(process.env.KARMA_PACKAGE === 'tools'
-        ? []
-        : ['packages/core/test/**/*_test.js']),
+      ...getTestFiles(),
       // packages/dicomImageLoader/test/decoders_test.ts has its own karma run,
       // karma.decoders.conf.js, with the long timeouts its wasm codecs need.
       // In this run the browser was sometimes lost in that block.
@@ -308,7 +332,7 @@ module.exports = function (config) {
             use: {
               loader: 'babel-loader',
               options: {
-                plugins: [['babel-plugin-istanbul', {}]],
+                plugins: collectCoverage ? [['babel-plugin-istanbul', {}]] : [],
               },
             },
           },

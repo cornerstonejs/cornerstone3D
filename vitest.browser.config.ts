@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
+import TimedSequencer from './scripts/ci/shards/vitestSequencer';
 
 /**
  * A server without HTTP Range support, for the tests of a video: a POST to
@@ -95,6 +96,8 @@ export default defineConfig({
   test: {
     include: ['tests/vitest-browser/**/*.browser.test.ts'],
     fileParallelism: false,
+    // `--shard=1/5` splits by the time that the files take.
+    sequence: { sequencer: TimedSequencer },
     // A wait ends as soon as it is true. One second, the default, is less than a
     // busy machine takes for a first draw, a worker or a decoder.
     expect: { poll: { timeout: 5000 } },

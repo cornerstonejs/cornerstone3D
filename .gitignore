@@ -88,3 +88,6 @@ auth.json
 /mobile-dist/
 /captures/
 tests/vitest-browser/__screenshots__/
+
+# The compiled sources of Jest in CI
+.jest-cache
