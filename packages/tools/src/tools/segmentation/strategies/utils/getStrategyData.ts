@@ -23,6 +23,7 @@ import {
   resolveLabelmapGrid,
   type LabelmapGrid,
 } from '../../../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { samePlane } from '../../../../stateManagement/segmentation/labelmapModel/labelmapReconstruction';
 import { getReferenceVolumeForSegmentationVolume } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentationVolume';
 import { getReferenceVolumeForSegmentation } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentation';
 
@@ -178,7 +179,11 @@ export function getStrategyData({
       sourceFrame = id && cache.getImage(id);
       if (sourceFrame) {
         imageVoxelManager = sourceFrame.voxelManager;
-        imageData = frameGeometry(sourceFrame, viewport);
+        // The mask image can show on the plane of another series, beside its own
+        // place. Its source goes with it.
+        imageData = samePlane(mask.imageId, sourceFrame.imageId)
+          ? mask.imageData
+          : frameGeometry(sourceFrame, viewport);
       }
     }
   }

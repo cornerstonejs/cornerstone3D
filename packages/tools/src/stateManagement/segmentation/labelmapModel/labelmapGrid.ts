@@ -26,6 +26,11 @@ import {
 import { labelmapFrameGroup } from './labelmapFrames';
 import { getLabelmapPixels } from './dynamicLabelmapVolume';
 import { drawsSameGrid, samePlane } from './labelmapReconstruction';
+import {
+  getFrameIndexAtPlane,
+  getUnevenFramesForViewport,
+  layFrameOnPlane,
+} from './unevenLabelmapFrames';
 
 /** A grid owns its geometry and its pixels. No actor is needed to read or edit it. */
 export type LabelmapGrid = {
@@ -203,7 +208,8 @@ export function resolveLabelmapGrid(
     }
     // A current image ID on a reconstruction is only a nearest reference.
     // Without a matching grid a frame edit could be written invisibly.
-    if (drawsFromVolume(viewport)) return;
+    if (drawsFromVolume(viewport))
+      return needsVolume ? undefined : shownFrameGrid(layer, viewport);
   }
   if (!needsVolume && (imageId || video)) {
     const matches = video
@@ -213,7 +219,44 @@ export function resolveLabelmapGrid(
         )?.filter((id) => layer.imageIds.includes(id)) ?? [])
       : getLabelmapImageIdsForReferencedImageId(layer, imageId);
     if (matches.length === 1) return alignedFrameGrid(matches[0], viewport);
+    if (!video && !matches.length) return shownFrameGrid(layer, viewport);
   }
+}
+
+/**
+ * The frame of a mask of a series with missing or uneven slices that a pane of
+ * another series draws, on the plane where it draws it.
+ */
+function shownFrameGrid(
+  layer: LabelmapLayer,
+  viewport: Types.IViewport
+): LabelmapGrid | undefined {
+  const camera = (viewport as Partial<PlanarViewport> | undefined)
+    ?.getResolvedView?.()
+    ?.toICamera?.();
+  const shown =
+    camera?.focalPoint &&
+    camera.viewPlaneNormal &&
+    getUnevenFramesForViewport(layer, viewport);
+  const index = shown && getFrameIndexAtPlane(layer, shown, viewport, camera);
+  const imageId = shown?.imageIds[index];
+  const image = imageId && cache.getImage(imageId);
+  // A merged image shows several mask images, and cannot say which one to edit.
+  if (!image?.voxelManager || !layer.imageIds.includes(imageId)) return;
+  const { origin, direction, spacing } = layFrameOnPlane(
+    shown.sources[index],
+    camera
+  );
+  const imageData = vtkImageData.newInstance();
+  imageData.setDimensions([image.columns, image.rows, 1]);
+  imageData.setOrigin(origin);
+  imageData.setDirection(direction);
+  imageData.setSpacing([spacing[0], spacing[1], 1]);
+  return {
+    imageId,
+    imageData,
+    voxelManager: image.voxelManager as Types.IVoxelManager<number>,
+  };
 }
 
 /** A frame grid, when the pane looks at that frame along its normal. */
