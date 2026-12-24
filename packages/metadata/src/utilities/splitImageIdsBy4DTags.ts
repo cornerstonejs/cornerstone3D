@@ -12,9 +12,9 @@ const cs3dLogger = cornerstoneLogging.metadataLog.getLogger(
 
 // TODO: Test remaining implemented tags
 // Supported 4D Tags
-//   (0018,1060) Trigger Time                   [Implemented, not tested]
-//   (0018,0081) Echo Time                      [Implemented, not tested]
-//   (0018,0086) Echo Number                    [Implemented, not tested]
+//   (0018,1060) Trigger Time                   [OK]
+//   (0018,0081) Echo Time                      [OK]
+//   (0018,0086) Echo Number                    [OK]
 //   (0020,0100) Temporal Position Identifier   [OK]
 //   (0054,1300) FrameReferenceTime             [OK]
 //   (0018,9087) Diffusion B Value              [OK]
@@ -238,7 +238,7 @@ function handleCardiac4D(imageIds: string[]): MultiframeSplitResult | null {
   > = new Map();
 
   for (const imageId of imageIds) {
-    const stackId = metaData.get('StackID', imageId);
+    const stackId = getRawTagValue(imageId, 'StackID');
     const inStackPositionNumber = getFiniteValue(
       imageId,
       'InStackPositionNumber'
@@ -291,6 +291,12 @@ function handleCardiac4D(imageIds: string[]): MultiframeSplitResult | null {
     for (const position of sortedPositions) {
       const frames = positions.get(position);
       frames.sort((a, b) => a.triggerTime - b.triggerTime);
+
+      // Scanners write the cardiac attributes on ordinary series too. One
+      // trigger time for all images of a slice tells no phases apart.
+      if (frames[0].triggerTime === frames[frames.length - 1].triggerTime) {
+        return null;
+      }
 
       if (timeCount === undefined) {
         timeCount = frames.length;
@@ -397,20 +403,32 @@ function test4DTag(
   return frame_groups;
 }
 
-function getTagValue(imageId: string, tag: string): number | undefined {
-  // DICOMweb and Part 10 providers expose the temporal identifier on
-  // the instance. Keep an application's explicit tag provider first.
-  const value =
+/**
+ * The value of the attribute `tag` (a keyword, for example `'TriggerTime'`) of
+ * `imageId`: from a provider that answers the keyword, else from the instance
+ * metadata, since the default providers do not answer a keyword.
+ */
+function getRawTagValue(imageId: string, tag: string) {
+  return (
     metaData.get(tag, imageId) ??
-    (tag === 'TemporalPositionIdentifier'
-      ? metaData.get(MetadataModules.INSTANCE, imageId)
-          ?.TemporalPositionIdentifier
-      : undefined);
+    metaData.get(MetadataModules.INSTANCE, imageId)?.[tag]
+  );
+}
+
+function getTagValue(imageId: string, tag: string): number | undefined {
+  const value = getRawTagValue(imageId, tag);
   try {
     return parseFloat(value);
   } catch {
     return undefined;
   }
+}
+
+/** (0018,0086) has the keyword EchoNumbers; a provider can answer EchoNumber. */
+function getEchoNumber(imageId: string): number | undefined {
+  const value = getTagValue(imageId, 'EchoNumber');
+
+  return Number.isNaN(value) ? getTagValue(imageId, 'EchoNumbers') : value;
 }
 
 function getFiniteValue(imageId: string, tag: string): number | undefined {
@@ -580,7 +598,7 @@ function splitImageIdsBy4DTags(imageIds: string[]): {
     (imageId) => getTagValue(imageId, tags[1]),
     (imageId) => getTagValue(imageId, tags[2]),
     (imageId) => getTagValue(imageId, tags[3]),
-    (imageId) => getTagValue(imageId, tags[4]),
+    getEchoNumber,
     getPhilipsPrivateBValue,
     getSiemensPrivateBValue,
     getGEPrivateBValue,

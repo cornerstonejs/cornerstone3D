@@ -1682,9 +1682,10 @@ To open a 4D series directly, give the display set a volume ID with the
 list. The built-in loader groups the frames on the first mount, including
 an acquisition view. You can still register your own loader for the same
 scheme. A plain list of images carries no request to group the frames.
-The built-in DICOM providers now supply `TemporalPositionIdentifier`
-from the instance metadata when a provider does not supply the tag
-directly. A series that previously opened as one group may now split
+The split now reads its attributes from the instance metadata when no
+provider supplies the tag directly: `TemporalPositionIdentifier`, the b-value,
+the trigger time, the echo time, the echo number and the attributes of a
+cardiac series. A series that previously opened as one group may now split
 into phases. Check the group count and the selected time point when
 restoring a saved view. A custom provider for the tag still takes
 precedence.
