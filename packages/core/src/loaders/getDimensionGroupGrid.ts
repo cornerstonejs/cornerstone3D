@@ -34,7 +34,6 @@ export function getDimensionGroupGrid(
     (longest, group) => (group.length > longest.length ? group : longest),
     groups[Math.floor(groups.length / 2)]
   );
-  // Sorting can reverse a group in place, so note the numbers first.
   const sliceOf = new Map(
     sliceNumbers?.flatMap((numbers, g) =>
       numbers.map((number, i): [string, number] => [groups[g][i], number])
