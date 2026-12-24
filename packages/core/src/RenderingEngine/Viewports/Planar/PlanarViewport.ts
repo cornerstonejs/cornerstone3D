@@ -43,7 +43,6 @@ import type {
   ActorEntry,
   CPUIImageData,
   ICamera,
-  IDynamicImageVolume,
   IImage,
   IImageData,
   IStackInput,
@@ -130,13 +129,7 @@ import {
 } from './planarRenderPathSelector';
 import type { SelectedPlanarRenderPath } from './planarRenderPathSelector';
 import { clonePlanarOrientation } from './planarOrientationAndScaling';
-import {
-  getShownSliceImageIds,
-  getShownVolume,
-  notifyDimensionGroup,
-  getOwnDimensionGroupNumber,
-  getShownDimensionGroupNumber,
-} from '../volumeDimensionGroup';
+import { getShownSliceImageIds, getShownVolume } from '../volumeDimensionGroup';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import {
   getPlanarRotationAfterFlips,
@@ -168,6 +161,7 @@ import {
 } from './planarProjectionFallback';
 import { getPlanarViewStateCanvasDimensions } from './PlanarResolvedView';
 import PlanarViewResolver from './PlanarViewResolver';
+import PlanarDimensionGroup from './PlanarDimensionGroup';
 import {
   createPlanarCpuVolumeSliceBasis,
   createPlanarVolumeSliceBasis,
@@ -385,6 +379,7 @@ class PlanarViewport extends BaseViewport<
   private readonly viewReferences: PlanarViewReferenceController;
   private readonly viewResolver: PlanarViewResolver;
   private readonly renderPlan: PlanarRenderPlanTracker;
+  private readonly dimensionGroup: PlanarDimensionGroup;
   /** The `initialViewReference` of the source that mounts now. */
   private pendingInitialViewReference?: {
     displaySetId: string;
@@ -692,6 +687,17 @@ class PlanarViewport extends BaseViewport<
           this.renderContext.view.activeSourceICamera ??
           this.getResolvedView()?.toICamera()
         )?.viewPlaneNormal,
+    });
+    this.dimensionGroup = new PlanarDimensionGroup({
+      viewport: {
+        element: this.element,
+        id: this.id,
+        renderingEngineId: this.renderingEngineId,
+      },
+      bindings: this.bindings,
+      getCurrentBinding: () => this.getCurrentBinding(),
+      getViewState: () => this.viewState,
+      suppressesEvents: () => Boolean(this.defaultOptions.suppressEvents),
     });
     const stopCpu = watchCanvas(cpuCanvas, () => {
       if (this.getCanvas() === cpuCanvas) {
@@ -2025,14 +2031,15 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    const previousDimensionGroup = this.getShownDimensionGroup();
-    if (
-      previousDimensionGroup &&
+    const announceDimensionGroup = this.dimensionGroup.watchChange();
+    const shownDimensionGroup =
       viewStatePatch.dimensionGroupNumber !== undefined
-    ) {
+        ? this.dimensionGroup.getShown()
+        : undefined;
+    if (shownDimensionGroup) {
       validateDimensionGroup(
         viewStatePatch.dimensionGroupNumber,
-        previousDimensionGroup.volume.numDimensionGroups
+        shownDimensionGroup.volume.numDimensionGroups
       );
     }
     const previousCamera = this.getResolvedCameraForEvent();
@@ -2057,10 +2064,6 @@ class PlanarViewport extends BaseViewport<
     }
 
     const startsVolumeMove = this.volumeMovePassNeeded;
-    const wasPinned = !!getOwnDimensionGroupNumber(
-      this.viewState,
-      previousDimensionGroup?.volume
-    );
 
     if (startsVolumeMove) {
       this.remountRenderHolds += 1;
@@ -2103,17 +2106,7 @@ class PlanarViewport extends BaseViewport<
       this.refreshVolumeRouting({ planeChanged: true });
     }
 
-    if (
-      this.getShownDimensionGroup()?.dimensionGroupNumber !==
-        previousDimensionGroup?.dimensionGroupNumber ||
-      wasPinned !==
-        !!getOwnDimensionGroupNumber(
-          this.viewState,
-          previousDimensionGroup?.volume
-        )
-    ) {
-      this.triggerDimensionGroupChangedEvent();
-    }
+    announceDimensionGroup();
   }
 
   /**
@@ -2149,83 +2142,6 @@ class PlanarViewport extends BaseViewport<
       ),
     };
   }
-
-  /**
-   * The dynamic volume whose dimension group the viewport shows, and that
-   * dimension group (`getShownDimensionGroupNumber`): the volume of the
-   * source when it is dynamic, else the first dynamic volume of an overlay,
-   * as the PET of a fusion. Undefined when the viewport shows no dynamic
-   * volume; a display set drawn as images shows every image of every
-   * dimension group, and no volume.
-   */
-  private getShownDimensionGroup():
-    | { volume: IDynamicImageVolume; dimensionGroupNumber: number }
-    | undefined {
-    const bindings = [this.getCurrentBinding(), ...this.bindings.values()];
-
-    for (const binding of bindings) {
-      if (!binding || isImageRenderMode(binding.rendering?.renderMode)) {
-        continue;
-      }
-
-      const volume = (binding.data as LoadedData<PlanarPayload>).imageVolume;
-      const dimensionGroupNumber = getShownDimensionGroupNumber(
-        this.viewState,
-        volume
-      );
-
-      if (dimensionGroupNumber) {
-        return {
-          volume: volume as IDynamicImageVolume,
-          dimensionGroupNumber,
-        };
-      }
-    }
-  }
-
-  /**
-   * Fires {@link Events.VIEWPORT_DIMENSION_GROUP_CHANGED} on the element of
-   * the viewport and on the event target with the dimension group that the
-   * viewport shows now, unless the viewport was made with the
-   * `suppressEvents` option.
-   */
-  private triggerDimensionGroupChangedEvent(): void {
-    const shown = this.getShownDimensionGroup();
-
-    if (!shown || this.defaultOptions.suppressEvents) {
-      return;
-    }
-
-    notifyDimensionGroup(this, shown.volume, this.viewState);
-  }
-
-  /**
-   * A change of the dimension group of a dynamic volume moves a viewport
-   * that shows the volume and has no dimension group of its own: the
-   * viewport tells it with its own event.
-   */
-  private readonly onVolumeDimensionGroupChanged = (evt: Event): void => {
-    const { volumeId } =
-      (evt as CustomEvent<{ volumeId?: string }>).detail ?? {};
-    const shown = this.getShownDimensionGroup();
-
-    if (this.viewState.dimensionGroupNumber !== undefined) {
-      // A layer can draw the texture of the volume while both show the same
-      // group. The render paths hear of the change after this.
-      queueMicrotask(this.checkTextureRoom);
-    }
-
-    if (
-      this.isDestroyed ||
-      !shown ||
-      shown.volume.volumeId !== volumeId ||
-      getOwnDimensionGroupNumber(this.viewState, shown.volume) !== undefined
-    ) {
-      return;
-    }
-
-    this.triggerDimensionGroupChangedEvent();
-  };
 
   setDisplaySetAppearance(props: Partial<PlanarDisplaySetAppearance>): void;
   setDisplaySetAppearance(
@@ -2411,6 +2327,21 @@ class PlanarViewport extends BaseViewport<
       return;
     }
   }
+
+  private readonly onVolumeDimensionGroupChanged = (evt: Event): void => {
+    const { volumeId } =
+      (evt as CustomEvent<{ volumeId?: string }>).detail ?? {};
+
+    if (this.viewState.dimensionGroupNumber !== undefined) {
+      // A layer can draw the texture of the volume while both show the same
+      // group. The render paths hear of the change after this.
+      queueMicrotask(this.checkTextureRoom);
+    }
+
+    if (!this.isDestroyed) {
+      this.dimensionGroup.followVolume(volumeId);
+    }
+  };
 
   private readonly onVolumeLoaded = (event: Event): void => {
     const volumeId = (event as CustomEvent<{ volumeId?: string }>).detail
