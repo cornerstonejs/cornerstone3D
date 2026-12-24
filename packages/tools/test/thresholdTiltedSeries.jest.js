@@ -1,7 +1,21 @@
 import { cache, utilities, volumeLoader } from '@cornerstonejs/core';
+import { drawCircle, drawHandles, drawRect } from '../src/drawingSvg';
 import * as annotation from '../src/stateManagement/annotation';
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import CircleROIStartEndThresholdTool from '../src/tools/segmentation/CircleROIStartEndThresholdTool';
 import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
+
+// Lets renderAnnotation run without a rendering engine and an SVG layer.
+jest.mock('../src/stateManagement/annotation/toolAnnotations', () => ({
+  ...jest.requireActual('../src/stateManagement/annotation/toolAnnotations'),
+  getToolAnnotations: jest.fn(),
+}));
+jest.mock('../src/drawingSvg', () => ({
+  ...jest.requireActual('../src/drawingSvg'),
+  drawCircle: jest.fn(),
+  drawHandles: jest.fn(),
+  drawRect: jest.fn(),
+}));
 
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const SPACING = 2;
@@ -127,21 +141,54 @@ function draw(Tool, series, corners) {
   };
   annotation.state.addAnnotation(record);
 
-  const release = () => {
+  const release = (newAnnotation = false) => {
     tool.editData = {
       annotation: record,
       viewportsToRender: [],
-      newAnnotation: true,
+      newAnnotation,
       hasMoved: true,
     };
     tool._endCallback({ detail: { element: document.createElement('div') } });
   };
-  release();
+  release(true);
+
+  /** Where a pane shows the ROI: slices with an outline and with a handle. */
+  const shownOn = ([i, j] = [20, 20]) => {
+    record.invalidated = false;
+    record.data.handles.activeHandleIndex = 1;
+    getToolAnnotations.mockReturnValue([record]);
+    const slices = Array.from({ length: 17 }, (_, slice) => slice);
+    const drawnOn = (drawing) =>
+      slices.filter((slice) => {
+        drawing.forEach((draw) => draw.mockClear());
+        const camera = {
+          viewPlaneNormal,
+          viewUp,
+          focalPoint: at(i, j, slice),
+        };
+        tool.renderAnnotation(
+          {
+            viewport: {
+              ...viewport,
+              getResolvedView: () => ({ toICamera: () => camera }),
+              getRenderingEngine: () => ({}),
+            },
+          },
+          {}
+        );
+        return drawing.some((draw) => draw.mock.calls.length);
+      });
+    return {
+      outline: drawnOn([drawRect, drawCircle]),
+      handles: drawnOn([drawHandles]),
+    };
+  };
 
   return {
     tool,
     record,
     release,
+    shownOn,
     handles: () => record.data.handles.points.map(series.indexOf),
     projections: () =>
       record.data.cachedStats.projectionPoints.map((plane) =>
@@ -233,6 +280,86 @@ describe.each(SERIES)(
       expect(history.undo()).toBe(true);
       expect(data.handles.points).toEqual(before);
       expect(roi.projections()).toEqual(planes);
+    });
+
+    it.each([
+      ['rectangle', RectangleROIStartEndThresholdTool, RECTANGLE],
+      ['circle', CircleROIStartEndThresholdTool, CIRCLE],
+    ])(
+      'keeps the %s on its slices when it is dragged',
+      (_name, Tool, corners) => {
+        const series = createSeries(degrees, reversed);
+        const roi = draw(Tool, series, corners);
+        const before = roi.projections().map(([[, , slice]]) => slice);
+        const { points } = roi.record.data.handles;
+        const drag = minus(series.at(4, 12, 0), series.at(0, 0, 0));
+
+        // Results are measured during the drag too.
+        for (let step = 0; step < 4; step++) {
+          points.forEach((point) =>
+            point.forEach((value, axis) => {
+              point[axis] = value + drag[axis] / 4;
+            })
+          );
+          if (step === 1) roi.tool._computeProjectionPoints(roi.record);
+        }
+        roi.release();
+
+        const moved = corners.map(([i, j]) => [i + 4, j + 12]);
+        expect(roi.projections()).toEqual(
+          before.map((slice) => on(moved, slice))
+        );
+        expect(roi.handles()[0][2]).toBeCloseTo(DRAWN, 3);
+        expect(roi.voxels()).toHaveLength(5);
+      }
+    );
+
+    it('takes any point of a slice as a boundary', () => {
+      const series = createSeries(degrees, reversed);
+      const roi = draw(RectangleROIStartEndThresholdTool, series, RECTANGLE);
+
+      expect(
+        annotation.state.setSliceRange('roi', {
+          start: series.at(35, 2, 5),
+          end: series.at(3, 38, 7),
+        })
+      ).toBe(true);
+      expect(roi.projections()).toEqual([5, 6, 7].map((k) => on(RECTANGLE, k)));
+    });
+
+    it('leaves a range that an update gives with the handles as it is', () => {
+      const series = createSeries(degrees, reversed);
+      const roi = draw(RectangleROIStartEndThresholdTool, series, RECTANGLE);
+      const { data } = roi.record;
+      const moved = RECTANGLE.map(([i, j]) => [i + 4, j + 12]);
+      const points = moved.map(([i, j]) => series.at(i, j, 4));
+
+      annotation.state.updateAnnotationData('roi', {
+        handles: { ...data.handles, points },
+        startCoordinate: points[0][2],
+        endCoordinate: series.at(...moved[0], 6)[2],
+      });
+      roi.tool._computeProjectionPoints(roi.record);
+      expect(roi.projections()).toEqual([4, 5, 6].map((k) => on(moved, k)));
+    });
+
+    it('shows the rectangle on its slices, wherever the pane is centred', () => {
+      const series = createSeries(degrees, reversed);
+      const roi = draw(RectangleROIStartEndThresholdTool, series, RECTANGLE);
+      const slices = [0, 1, 2, 3, 4]
+        .map((slice) => DRAWN + slice * series.onward)
+        .sort((a, b) => a - b);
+
+      for (const centre of [
+        [20, 20],
+        [20, 2],
+        [5, 38],
+      ]) {
+        expect(roi.shownOn(centre)).toEqual({
+          outline: slices,
+          handles: [slices[0], slices[4]],
+        });
+      }
     });
   }
 );

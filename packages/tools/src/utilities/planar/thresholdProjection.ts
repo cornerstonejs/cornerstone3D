@@ -35,6 +35,33 @@ export function sliceCoordinate(value: Boundary, normal: Types.Point3): number {
   return typeof value === 'number' ? value : value?.[sliceAxis(normal)];
 }
 
+/** How much a move changes the coordinate on the slice axis without leaving the
+ * slice. It is 0 unless the slice is tilted against the patient axes. */
+function driftInSlice(from: Boundary, to: Boundary, normal: Types.Point3) {
+  const axis = sliceAxis(normal);
+  const depth = [0, 1, 2].reduce(
+    (d, i) => d + (to[i] - from[i]) * normal[i],
+    0
+  );
+  return to[axis] - from[axis] - depth * normal[axis];
+}
+
+/** The range of an ROI is measured on the line through its first handle, along
+ * the normal. Each projection has a point of that line, also in a drag. */
+const rangeAnchor = ({ data }: Annotation): Types.Point3 =>
+  (data.cachedStats?.projectionPoints as Types.Point3[][])?.[0]?.[0] ??
+  data.handles.points[0];
+
+/** The coordinate in the range of an ROI of the slice through a world point.
+ * On a tilted series the points of one slice differ on the slice axis. */
+export function rangeCoordinate(record: Annotation, value: Boundary): number {
+  const normal = record.metadata.viewPlaneNormal;
+  const coordinate = sliceCoordinate(value, normal);
+  return typeof value === 'number' || !value
+    ? coordinate
+    : coordinate - driftInSlice(rangeAnchor(record), value, normal);
+}
+
 /** Move the handles along the normal to their slice: the corners of a rectangle
  * to the start, the centre of a circle to the middle. Each keeps its place in
  * the slice, also on a tilted series. */
@@ -129,4 +156,30 @@ export function updateThresholdProjections(
     );
   }
   stats.projectionPoints = projections;
+}
+
+/** A drag moves the handles within their slice, and the range has to stay on
+ * the same slices. On a tilted series that takes other coordinates. */
+export function followThresholdHandles(
+  record: ThresholdROI,
+  volume?: Types.IImageVolume
+) {
+  const { data, metadata } = record;
+  const [first] = data.handles?.points ?? [];
+  if (first && metadata.viewPlaneNormal) {
+    const drift = driftInSlice(
+      rangeAnchor(record),
+      first,
+      metadata.viewPlaneNormal
+    );
+    // A stored normal of single precision gives a drift of this size at rest.
+    if (Math.abs(drift) > 1e-4) {
+      const [start, end] = [data.startCoordinate, data.endCoordinate].map(
+        (value) => rangeCoordinate(record, value) + drift
+      );
+      data.startCoordinate = start;
+      data.endCoordinate = end;
+    }
+  }
+  updateThresholdProjections(record, volume);
 }

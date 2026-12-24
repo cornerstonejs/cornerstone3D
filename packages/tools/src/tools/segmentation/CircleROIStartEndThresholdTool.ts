@@ -15,7 +15,8 @@ import {
   voxelSliceAxis,
   sliceCoordinate,
   placeRangeHandles,
-  updateThresholdProjections,
+  rangeCoordinate,
+  followThresholdHandles,
 } from '../../utilities/planar/thresholdProjection';
 import type { Types } from '@cornerstonejs/core';
 import {
@@ -332,6 +333,12 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
 
     if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
+    const target = this.getTargetVolume(enabledElement?.viewport, annotation);
+    // The range follows the drag before the handles go to their slice.
+    this._computeProjectionPoints(
+      annotation as CircleROIStartEndThresholdAnnotation,
+      target?.imageVolume
+    );
     const rangeNormal = annotation.metadata.viewPlaneNormal;
     placeRangeHandles(
       annotation,
@@ -341,13 +348,8 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       ),
       sliceCoordinate(data.endCoordinate as number | Types.Point3, rangeNormal)
     );
-    const target = this.getTargetVolume(enabledElement?.viewport, annotation);
 
     if (target) {
-      this._computeProjectionPoints(
-        annotation as CircleROIStartEndThresholdAnnotation,
-        target.imageVolume
-      );
       this._computePointsInsideVolume(
         annotation,
         target.imageVolume,
@@ -428,14 +430,13 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       // np.arange
 
       const focalPoint = camera.focalPoint;
-      const viewplaneNormal = camera.viewPlaneNormal;
 
       const first = sliceCoordinate(startCoordinate, metadata.viewPlaneNormal);
       const last = sliceCoordinate(endCoordinate, metadata.viewPlaneNormal);
       const roundedStartCoordinate = coreUtils.roundToPrecision(first);
       const roundedEndCoordinate = coreUtils.roundToPrecision(last);
 
-      const cameraCoordinate = sliceCoordinate(focalPoint, viewplaneNormal);
+      const cameraCoordinate = rangeCoordinate(annotation, focalPoint);
       const roundedCameraCoordinate =
         coreUtils.roundToPrecision(cameraCoordinate);
 
@@ -568,7 +569,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     annotation: CircleROIStartEndThresholdAnnotation,
     imageVolume?: Types.IImageVolume
   ): void {
-    updateThresholdProjections(annotation, imageVolume);
+    followThresholdHandles(annotation, imageVolume);
   }
 
   _computePointsInsideVolume(

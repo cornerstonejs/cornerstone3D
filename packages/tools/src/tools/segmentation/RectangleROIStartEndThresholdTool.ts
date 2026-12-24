@@ -15,7 +15,8 @@ import {
   voxelSliceAxis,
   sliceCoordinate,
   placeRangeHandles,
-  updateThresholdProjections,
+  rangeCoordinate,
+  followThresholdHandles,
 } from '../../utilities/planar/thresholdProjection';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -312,6 +313,12 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
     if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
+    const target = this.getTargetVolume(enabledElement?.viewport, annotation);
+    // The range follows the drag before the handles go to their slice.
+    this._computeProjectionPoints(
+      annotation as RectangleROIStartEndThresholdAnnotation,
+      target?.imageVolume
+    );
     const rangeNormal = annotation.metadata.viewPlaneNormal;
     placeRangeHandles(
       annotation,
@@ -321,13 +328,8 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       ),
       sliceCoordinate(data.endCoordinate as number | Types.Point3, rangeNormal)
     );
-    const target = this.getTargetVolume(enabledElement?.viewport, annotation);
 
     if (target) {
-      this._computeProjectionPoints(
-        annotation as RectangleROIStartEndThresholdAnnotation,
-        target.imageVolume
-      );
       this._computePointsInsideVolume(
         annotation,
         target.targetId,
@@ -352,9 +354,9 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
    */
   _computeProjectionPoints(
     annotation: RectangleROIStartEndThresholdAnnotation,
-    imageVolume: Types.IImageVolume
+    imageVolume?: Types.IImageVolume
   ): void {
-    updateThresholdProjections(annotation, imageVolume);
+    followThresholdHandles(annotation, imageVolume);
   }
 
   //This function return all the points inside the ROI and calculate statistics for every slices between startCoordinate and endCoordinate
@@ -588,7 +590,6 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       const lineDash = this.getStyle('lineDash', styleSpecifier, annotation);
       const color = this.getStyle('color', styleSpecifier, annotation);
       const focalPoint = camera.focalPoint;
-      const viewplaneNormal = camera.viewPlaneNormal;
 
       const startCoord = sliceCoordinate(
         startCoordinate as number | Types.Point3,
@@ -602,7 +603,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       const roundedStartCoord = csUtils.roundToPrecision(startCoord);
       const roundedEndCoord = csUtils.roundToPrecision(endCoord);
 
-      const coord = sliceCoordinate(focalPoint, viewplaneNormal);
+      const coord = rangeCoordinate(annotation, focalPoint);
       const roundedCoord = csUtils.roundToPrecision(coord);
       // if the focalpoint is outside the start/end coordinates, we don't render
       if (

@@ -7,7 +7,7 @@ import { editAnnotation } from './annotationEdit';
 import {
   isThresholdRange,
   placeRangeHandles,
-  sliceCoordinate,
+  rangeCoordinate,
   updateThresholdProjections,
   type Boundary,
 } from '../../utilities/planar/thresholdProjection';
@@ -37,11 +37,11 @@ export function setSliceRange(
     !data.handles?.points?.length
   )
     return false;
-  const first = sliceCoordinate(
-    start ?? (data.startCoordinate as Boundary),
-    normal
+  const first = rangeCoordinate(
+    record,
+    start ?? (data.startCoordinate as Boundary)
   );
-  const last = sliceCoordinate(end ?? (data.endCoordinate as Boundary), normal);
+  const last = rangeCoordinate(record, end ?? (data.endCoordinate as Boundary));
   if (
     !Number.isFinite(first) ||
     !Number.isFinite(last) ||
