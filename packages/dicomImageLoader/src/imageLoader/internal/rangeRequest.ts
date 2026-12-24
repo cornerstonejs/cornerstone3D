@@ -46,6 +46,7 @@ export default function rangeRequest(
   pixelData: Uint8Array;
   imageQualityStatus: Enums.ImageQualityStatus;
   percentComplete: number;
+  extractDone: boolean;
 }> {
   const globalOptions = getOptions();
   const { retrieveOptions = {} as RangeRetrieveOptions, streamingData } =
@@ -74,6 +75,7 @@ export default function rangeRequest(
     pixelData: Uint8Array;
     percentComplete: number;
     imageQualityStatus: Enums.ImageQualityStatus;
+    extractDone: boolean;
     // eslint-disable-next-line no-async-promise-executor
   }>(async (resolve, reject) => {
     try {
