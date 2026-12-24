@@ -27,6 +27,10 @@ const server = {
   startsEmpty: false,
   /** The bytes of the frame. */
   content: frame,
+  /** Lets a page of another origin read Content-Range. */
+  exposesRange: true,
+  /** The status of each answer, when it is an error. */
+  errors: [] as number[],
 };
 
 /** A server that gives the frame, whole or by byte range. */
@@ -40,12 +44,23 @@ async function serveFrame(url: string, { headers }) {
   const body = first
     ? content.slice(Number(first), last ? Number(last) + 1 : undefined)
     : content;
+  const error =
+    server.errors.shift() || (Number(first) >= content.length && 416);
+
+  if (error) {
+    return {
+      status: error,
+      headers: new Map([['content-type', 'text/html']]),
+      arrayBuffer: async () => new TextEncoder().encode('<html>').buffer,
+    };
+  }
+
   const responseHeaders = new Map([['content-type', server.contentType]]);
 
   if (server.sendsLength) {
     responseHeaders.set('content-length', `${body.length}`);
   }
-  if (first) {
+  if (first && server.exposesRange) {
     responseHeaders.set(
       'content-range',
       `bytes ${first}-${Number(first) + body.length - 1}/${
@@ -110,6 +125,8 @@ beforeEach(() => {
     pieces: 1,
     startsEmpty: false,
     content: frame,
+    exposesRange: true,
+    errors: [],
   });
   globalThis.fetch = serveFrame as unknown as typeof fetch;
   (createImage as jest.Mock).mockImplementation(async (id, pixelData) => ({
@@ -275,6 +292,71 @@ describe('a frame that is asked for by byte range', () => {
     const [image] = await loadStages({ ...first, initialChunkSize: 4000 });
 
     expect(decoded().map(({ length }) => length)).toEqual([1000]);
+    expect(image).toMatchObject({
+      imageQualityStatus: ImageQualityStatus.FULL_RESOLUTION,
+    });
+  });
+
+  // The page of an error was decoded as pixels.
+  it.each([[401], [404], [500]])(
+    'fails the load with status %d and decodes nothing',
+    async (status) => {
+      const { errorInterceptor } = getOptions();
+      const intercepted = jest.fn();
+      setOptions({ errorInterceptor: intercepted });
+      server.errors = [status];
+
+      await expect(loadStages(last)).rejects.toMatchObject({
+        status,
+        message: expect.stringContaining(`${status}`),
+      });
+      setOptions({ errorInterceptor });
+
+      expect(decoded()).toEqual([]);
+      expect(intercepted).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'request failed', status })
+      );
+    }
+  );
+
+  it('goes on from the bytes received after a range that failed', async () => {
+    server.errors = [0, 503];
+    const options = { retrieveOptions: first, streamingData: undefined };
+    const loadRange = (retrieveOptions) =>
+      loadImage(imageId, Object.assign(options, { retrieveOptions }) as never)
+        .promise;
+
+    await loadRange(first);
+    await expect(loadRange(last)).rejects.toMatchObject({ status: 503 });
+    await loadRange(last);
+
+    expect(requests.map(({ headers }) => headers.Range)).toEqual([
+      'bytes=0-399',
+      'bytes=400-',
+      'bytes=400-',
+    ]);
+    expect(decoded().map((bytes) => Array.from(bytes))).toEqual([
+      Array.from(frame),
+    ]);
+  });
+
+  // Without the length, only the 416 of the next range tells that the frame
+  // was complete.
+  it('is complete when no byte follows the range before', async () => {
+    server.exposesRange = false;
+
+    const [, image] = await loadStages(
+      { ...first, initialChunkSize: 1000 },
+      last
+    );
+
+    expect(requests.map(({ headers }) => headers.Range)).toEqual([
+      'bytes=0-999',
+      'bytes=1000-',
+    ]);
+    expect(decoded().map((bytes) => Array.from(bytes))).toEqual([
+      Array.from(frame),
+    ]);
     expect(image).toMatchObject({
       imageQualityStatus: ImageQualityStatus.FULL_RESOLUTION,
     });

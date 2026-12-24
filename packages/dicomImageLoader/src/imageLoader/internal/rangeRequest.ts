@@ -63,6 +63,7 @@ export default function rangeRequest(
   const errorInterceptor = (err) => {
     if (typeof globalOptions.errorInterceptor === 'function') {
       const error = new Error('request failed') as LoaderXhrRequestError;
+      error.status = err?.status;
       globalOptions.errorInterceptor(error);
     } else {
       log.warn('rangeRequest:Caught', err);
@@ -161,9 +162,22 @@ async function fetchRangeAndAppend(
     signal: undefined,
   });
 
+  const { status } = response;
+
+  if (status === 416 && encodedData) {
+    // No byte follows the ones received before, so they are the whole frame.
+    streamingData.totalBytes = encodedData.byteLength;
+    return streamingData;
+  }
+  if (status !== 200 && status !== 206) {
+    throw Object.assign(
+      new Error(`Couldn't retrieve ${url} got status ${status}`),
+      { status }
+    );
+  }
+
   const responseArrayBuffer = await response.arrayBuffer();
   const responseTypedArray = new Uint8Array(responseArrayBuffer);
-  const { status } = response;
 
   // Append new data
   let newByteArray: Uint8Array;
