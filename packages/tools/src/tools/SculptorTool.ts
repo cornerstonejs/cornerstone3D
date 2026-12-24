@@ -813,8 +813,9 @@ class SculptorTool extends BaseTool {
    * Sets the tool shape to the specified tool
    */
   public setToolShape(toolShape: string): void {
-    this.selectedShape =
-      this.registeredShapes.get(toolShape) ?? CircleSculptCursor.shapeName;
+    this.selectedShape = this.registeredShapes.has(toolShape)
+      ? toolShape
+      : CircleSculptCursor.shapeName;
   }
 
   /**
