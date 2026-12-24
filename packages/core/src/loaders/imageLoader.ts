@@ -825,40 +825,48 @@ export function cancelLoadImages(imageIds: string[]): void {
 }
 
 /**
- * Removes all the ongoing image loads by calling the `cancel` method on each
- * imageLoadObject. If no `cancel` method is available, it will be ignored.
- *
+ * Removes every request that waits in the image load pool, and cancels the
+ * images and the volumes that the requests are for: the `cancelFn` of the load
+ * object of an image, when its loader gives one, and `cancelLoading` of a
+ * volume. A volume that still waits for the headers of its images is not made,
+ * and its promise rejects. Requests that already run go on.
  */
 export function cancelLoadAll(): void {
   const requestPool = imageLoadPoolManager.getRequestPool();
+  const imageIds = new Set<string>();
+  const volumeIds = new Set<string>();
 
-  Object.keys(requestPool).forEach((type: string) => {
-    const requests = requestPool[type];
+  // Read the whole pool first: a volume removes its requests when it cancels.
+  Object.values(requestPool).forEach((requestsByPriority) => {
+    Object.values(requestsByPriority)
+      .flat()
+      .forEach(({ additionalDetails: { imageId, volumeId } }) => {
+        if (imageId) {
+          imageIds.add(imageId as string);
+        }
+        if (volumeId) {
+          volumeIds.add(volumeId as string);
+        }
+      });
+  });
 
-    Object.keys(requests).forEach((priority) => {
-      const requestDetails = requests[priority].pop();
-      if (!requestDetails) {
-        return;
-      }
+  imageIds.forEach((imageId) => {
+    cache.getImageLoadObject(imageId)?.cancelFn?.();
+  });
 
-      const additionalDetails = requestDetails.additionalDetails;
-      const { imageId, volumeId } = additionalDetails;
+  volumeIds.forEach((volumeId) => {
+    const volume = cache.getVolume(volumeId);
 
-      let loadObject;
+    if (volume) {
+      volume.cancelLoading?.();
+    } else {
+      cache.getVolumeLoadObject(volumeId)?.cancelFn?.();
+    }
+  });
 
-      if (imageId) {
-        loadObject = cache.getImageLoadObject(imageId);
-      } else if (volumeId) {
-        loadObject = cache.getVolumeLoadObject(volumeId);
-      }
-      if (loadObject) {
-        loadObject.cancel();
-      }
-    });
-    // resetting the pool types to be empty
+  // TODO: Clear retrieval and decoding queues as well
+  Object.keys(requestPool).forEach((type) => {
     imageLoadPoolManager.clearRequestStack(type);
-
-    // TODO: Clear retrieval and decoding queues as well
   });
 }
 
