@@ -219,10 +219,11 @@ async function importSeg(
       .flat()
       .map((image) => [image.referencedImageId, image])
   );
-  return (sliceIndex) =>
+  const pixelsForSlice = (sliceIndex) =>
     Array.from(
       labelmapImagesBySourceId.get(stack.imageIds[sliceIndex]).getPixelData()
     );
+  return Object.assign(pixelsForSlice, { centroids: result.centroids });
 }
 
 it('reports the final progress of both concurrent reads with the right SOP', async () => {
@@ -265,6 +266,20 @@ describe.each([
 
         expect(pixelsForSlice(TARGET_SLICE)).toEqual(EXPECTED_LABELS);
         expect(pixelsForSlice(0)).toEqual(new Array(ROWS * COLUMNS).fill(0));
+        // Each segment is one voxel, so its centre is that voxel.
+        for (const segment of [1, 2, 3]) {
+          const index = EXPECTED_LABELS.indexOf(segment);
+          const voxel = {
+            x: index % COLUMNS,
+            y: Math.floor(index / COLUMNS),
+            z: TARGET_SLICE,
+          };
+          expect(pixelsForSlice.centroids.get(segment)).toEqual({
+            image: voxel,
+            world: voxel,
+            count: 1,
+          });
+        }
       }
     );
   }
