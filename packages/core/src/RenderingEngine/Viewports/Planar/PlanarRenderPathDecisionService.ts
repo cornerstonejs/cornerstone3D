@@ -151,7 +151,7 @@ export interface PlanarRenderPathDecisionOptions {
   /**
    * Set by the viewport, never by an application: the display set draws a
    * slab from the 3D texture and its slab changed a moment ago
-   * (`PlanarViewport`, `CPU_SLAB_RETURN_DELAY_MS`). A slab that the CPU would
+   * (`PlanarGpuSlabHolds`). A slab that the CPU would
    * compute then stays on the 3D texture, so a slab handle dragged back and
    * forth over `rendering.planar.cpuSlab.maxThicknessMm` mounts the 3D
    * texture once and does not free it at every step.

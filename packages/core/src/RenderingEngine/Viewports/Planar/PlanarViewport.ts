@@ -33,7 +33,6 @@ import { PlanarRenderModeId } from './planarRenderModeIds';
 import { coreLog } from '../../../utilities/logger';
 import {
   getRenderBackendForRenderMode,
-  getRenderBackendSlotForRenderMode,
   getRenderSurfaceForRenderMode,
   isImageRenderMode,
   isVolumeRenderMode,
@@ -110,10 +109,7 @@ import {
 } from './planarOrientationVectors';
 import { createPlanarRenderPathResolver } from './PlanarRenderPathResolver';
 import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
-import type {
-  PlanarRenderModeDecision,
-  PlanarRenderPathDecisionOptions,
-} from './PlanarRenderPathDecisionService';
+import type { PlanarRenderPathDecisionOptions } from './PlanarRenderPathDecisionService';
 import {
   normalizePlanarOrientation,
   selectPlanarRenderPath,
@@ -157,6 +153,9 @@ import PlanarCanvasLayers from './PlanarCanvasLayers';
 import PlanarRendererContent from './PlanarRendererContent';
 import PlanarDrawHolds from './PlanarDrawHolds';
 import PlanarVolumeMoves from './PlanarVolumeMoves';
+import PlanarGpuSlabHolds from './PlanarGpuSlabHolds';
+import PlanarLayerRouting from './PlanarLayerRouting';
+import PlanarWithheldSlabs from './PlanarWithheldSlabs';
 import PlanarRequestedImage, {
   getRequestedImageLoad,
 } from './PlanarRequestedImage';
@@ -223,6 +222,7 @@ import {
 } from './planarViewPropOrder';
 export type { PlanarReferenceContext } from './PlanarViewReferenceController';
 export { getRemountedViewPropOrder } from './planarViewPropOrder';
+export { CPU_SLAB_RETURN_DELAY_MS } from './PlanarGpuSlabHolds';
 import type {
   PlanarViewState,
   PlanarDisplaySetAppearance,
@@ -261,30 +261,6 @@ export type PlanarResetViewStateOptions = {
 };
 
 const log = coreLog.getLogger('RenderingEngine', 'PlanarViewport');
-
-/**
- * How long the slab of a display set that draws a slab from the 3D texture
- * must rest before a slab that the CPU computes
- * (`rendering.planar.cpuSlab`) takes it back from the 3D texture: 1000 ms.
- * A slab handle moves the slab many times a second, so while it is dragged
- * over the threshold and back the 3D texture stays, and is mounted once.
- */
-export const CPU_SLAB_RETURN_DELAY_MS = 1000;
-
-type PlanarSlabAppearance = Pick<
-  PlanarDisplaySetAppearance,
-  'slabThickness' | 'blendMode'
->;
-
-/** The slab thickness and the blend mode of an appearance. */
-function getSlabAppearance(
-  props: PlanarDisplaySetAppearance | undefined
-): PlanarSlabAppearance {
-  return {
-    slabThickness: props?.slabThickness,
-    blendMode: props?.blendMode,
-  };
-}
 
 class PlanarViewport extends BaseViewport<
   PlanarViewState,
@@ -340,6 +316,11 @@ class PlanarViewport extends BaseViewport<
   });
   private readonly renderPathErrors: PlanarRenderPathErrors;
   private readonly mountRecords = new PlanarMountRecords(this.bindings);
+  private readonly withheldSlabByBinding = new PlanarWithheldSlabs();
+  private readonly gpuSlabHolds = new PlanarGpuSlabHolds((displaySetId) =>
+    this.layerRouting.slabRested(displaySetId)
+  );
+  private readonly layerRouting: PlanarLayerRouting;
   private readonly volumeMoves = new PlanarVolumeMoves({
     viewportId: this.id,
     bindings: this.bindings,
@@ -366,23 +347,6 @@ class PlanarViewport extends BaseViewport<
     update: Promise<void>;
     modes: Map<string, PlanarEffectiveRenderMode>;
   };
-  /**
-   * The slab that a mounted binding draws while its display set waits for a
-   * remount to the render mode of a new slab (`setAppearanceState`).
-   */
-  private readonly withheldSlabByBinding = new WeakMap<
-    object,
-    PlanarSlabAppearance
-  >();
-  /**
-   * The display sets that keep the 3D texture of a slab while their slab
-   * changes (`updateGpuSlabHold`), each with the timer that lets the slab go
-   * back to the CPU once it has not changed for CPU_SLAB_RETURN_DELAY_MS.
-   */
-  private readonly gpuSlabHolds = new Map<
-    string,
-    ReturnType<typeof setTimeout>
-  >();
 
   // ── Static ───────────────────────────────────────────────────────────
 
@@ -591,6 +555,25 @@ class PlanarViewport extends BaseViewport<
           this.getResolvedView()?.toICamera()
         )?.viewPlaneNormal,
     });
+    this.layerRouting = new PlanarLayerRouting({
+      bindings: this.bindings,
+      records: this.mountRecords,
+      renderPlan: this.renderPlan,
+      volumeMoves: this.volumeMoves,
+      gpuSlabHolds: this.gpuSlabHolds,
+      isDestroyed: () => this.isDestroyed,
+      getAppearance: (displaySetId) => this.getAppearanceState(displaySetId),
+      getDecisionOptions: (displaySetId, options, appearance) =>
+        this.getRenderPathDecisionOptions(
+          displaySetId,
+          options,
+          this.viewState.orientation,
+          appearance
+        ),
+      dropVolumeMove: (displaySetId) => this.endVolumeMove(displaySetId, false),
+      getPendingModes: () => this.pendingRenderPipelineUpdate?.modes,
+      startRemount: () => this.startRenderingPipelineUpdate(),
+    });
     this.renderPathErrors = new PlanarRenderPathErrors(
       this.id,
       this.renderingEngineId
@@ -663,7 +646,7 @@ class PlanarViewport extends BaseViewport<
     );
     eventTarget.addEventListener(
       Events.VOLUME_TEXTURE_LIMITS_CHANGED,
-      this.checkTextureRoom
+      this.onTextureLimitsChanged
     );
     this.resize();
   }
@@ -979,7 +962,7 @@ class PlanarViewport extends BaseViewport<
 
     this.viewResolver.clear();
     this.renderPlan.update(displaySetId, selectedPath);
-    this.moveUnavailableLayers();
+    this.layerRouting.moveUnavailableLayers();
 
     if (role === 'source' && this.bindings.size > 1) {
       this.updateBindingsCameraState();
@@ -1133,7 +1116,7 @@ class PlanarViewport extends BaseViewport<
     this.volumeMoves.forget(displaySetId);
     this.renderPathErrors.clear(displaySetId);
     this.renderPlan.forget(displaySetId);
-    this.endGpuSlabHold(displaySetId);
+    this.gpuSlabHolds.end(displaySetId);
 
     const wasSource = this.getSourceDisplaySetId() === displaySetId;
     const plane = this.renderContext.view.activeSourceICamera;
@@ -1924,14 +1907,14 @@ class PlanarViewport extends BaseViewport<
     );
 
     if (changedKeys.includes('dimensionGroupNumber')) {
-      this.checkTextureRoom();
+      this.layerRouting.textureRoomChanged();
     }
 
     if (startsVolumeMove) {
       this.startRequestedVolumeMoves();
       releaseDraws();
     } else if (planeChanged) {
-      this.refreshVolumeRouting({ planeChanged: true });
+      this.layerRouting.planeChanged();
     }
 
     announceDimensionGroup();
@@ -1999,7 +1982,7 @@ class PlanarViewport extends BaseViewport<
   /**
    * Stores the appearance of a display set and gives it to the mounted
    * binding. When the new slab needs another render mode than the mounted one
-   * (`getRenderModeForAppearance`), the mounted binding keeps the slab
+   * (`PlanarLayerRouting.decide`), the mounted binding keeps the slab
    * thickness and the blend mode that it draws, so it does no work for a slab
    * that is about to move, and gets every other field at once. The stored
    * appearance is the new one, and the remounted binding gets it. When the
@@ -2018,18 +2001,19 @@ class PlanarViewport extends BaseViewport<
     const previousProps = this.getAppearanceState(displaySetId);
     const binding = this.bindings.get(displaySetId);
 
-    if (
+    const slabChanged =
       previousProps?.slabThickness !== props?.slabThickness ||
-      previousProps?.blendMode !== props?.blendMode
-    ) {
-      this.updateGpuSlabHold(displaySetId, props);
+      previousProps?.blendMode !== props?.blendMode;
+
+    if (slabChanged) {
+      this.layerRouting.holdGpuSlab(displaySetId, props);
     }
 
-    const decision = this.getRenderModeForAppearance(
-      displaySetId,
-      previousProps,
-      props
-    );
+    // Only a new slab can need another render mode, so a change of the window
+    // level costs no decision.
+    const decision = slabChanged
+      ? this.layerRouting.decide(displaySetId, props)
+      : undefined;
     const renderMode = decision?.renderMode;
     const movesAway =
       !!binding &&
@@ -2047,16 +2031,16 @@ class PlanarViewport extends BaseViewport<
 
     if (!movesAway || this.isDestroyed) {
       if (binding) {
-        this.withheldSlabByBinding.delete(binding);
+        this.withheldSlabByBinding.release(binding);
       }
 
       super.setAppearanceState(displaySetId, props);
     } else {
-      const mountedSlab =
-        this.withheldSlabByBinding.get(binding) ??
-        getSlabAppearance(previousProps);
+      const mountedSlab = this.withheldSlabByBinding.withhold(
+        binding,
+        previousProps
+      );
 
-      this.withheldSlabByBinding.set(binding, mountedSlab);
       this.displaySetAppearances.set(displaySetId, props);
       binding.updateAppearance({
         ...this.getAppliedAppearance(displaySetId),
@@ -2074,86 +2058,6 @@ class PlanarViewport extends BaseViewport<
     }
   }
 
-  /**
-   * The render mode, and its reason, that a mounted display set needs for a
-   * new appearance, when it may change: a slab moves a sampled slice to the
-   * GPU volume path, and back, and a slab moves a display set that is drawn
-   * from its images to the volume path (`PlanarVolumeMoves.request`). Only a change
-   * of the slab thickness or the blend mode runs the decision, so a window
-   * level change costs nothing. Returns undefined when the decision does not
-   * run, and for images that form no regular grid, which keep the frame
-   * path. The caller starts the remount (`applyRenderingPipelineUpdate`) when
-   * the mode differs from the mounted one, and also while a pass is pending,
-   * because the pending pass may mount the mode that an older appearance
-   * chose. Otherwise it stores the reason in the render plan, whose entry
-   * reads the new slab.
-   */
-  private getRenderModeForAppearance(
-    displaySetId: string,
-    previousProps: PlanarDisplaySetAppearance | undefined,
-    props: PlanarDisplaySetAppearance | undefined
-  ): PlanarRenderModeDecision | undefined {
-    if (
-      previousProps?.slabThickness === props?.slabThickness &&
-      previousProps?.blendMode === props?.blendMode
-    ) {
-      return;
-    }
-
-    return this.selectRenderModeForAppearance(displaySetId, props);
-  }
-
-  /**
-   * The render mode, and its reason, that a mounted display set needs for an
-   * appearance, by the decision of `getRenderModeForAppearance` without its
-   * test of a change.
-   */
-  private selectRenderModeForAppearance(
-    displaySetId: string,
-    props: PlanarDisplaySetAppearance | undefined
-  ): PlanarRenderModeDecision | undefined {
-    const binding = this.bindings.get(displaySetId);
-    const mounted = this.mountRecords.get(displaySetId);
-
-    if (this.isDestroyed || !binding || !mounted) {
-      return;
-    }
-
-    if (
-      !mounted.onVolumePath &&
-      (resolveSlabThickness(props?.slabThickness) === 0 ||
-        !this.volumeMoves.request(displaySetId))
-    ) {
-      return;
-    }
-
-    const dataSet = mounted.descriptor;
-    const options = {
-      ...mounted.options,
-      volumeId: mounted.options.volumeId ?? mounted.requestedVolumeId,
-      role: binding.role,
-    };
-
-    try {
-      const { renderMode, reason } = selectPlanarRenderPath(dataSet, {
-        ...this.getRenderPathDecisionOptions(
-          displaySetId,
-          options,
-          this.viewState.orientation,
-          props
-        ),
-        preferVolumePath: true,
-      });
-
-      return { renderMode, reason };
-    } catch {
-      this.endVolumeMove(displaySetId, false);
-      this.volumeMoves.clearDuePass();
-
-      return;
-    }
-  }
-
   private readonly onVolumeDimensionGroupChanged = (evt: Event): void => {
     const { volumeId } =
       (evt as CustomEvent<{ volumeId?: string }>).detail ?? {};
@@ -2161,7 +2065,7 @@ class PlanarViewport extends BaseViewport<
     if (this.viewState.dimensionGroupNumber !== undefined) {
       // A layer can draw the texture of the volume while both show the same
       // group. The render paths hear of the change after this.
-      queueMicrotask(this.checkTextureRoom);
+      queueMicrotask(this.onTextureLimitsChanged);
     }
 
     if (!this.isDestroyed) {
@@ -2172,160 +2076,12 @@ class PlanarViewport extends BaseViewport<
   private readonly onVolumeLoaded = (event: Event): void => {
     const volumeId = (event as CustomEvent<{ volumeId?: string }>).detail
       ?.volumeId;
-    if (volumeId && !this.isDestroyed)
-      this.refreshVolumeRouting({ completedVolumeId: volumeId });
+    if (volumeId && !this.isDestroyed) this.layerRouting.volumeLoaded(volumeId);
   };
 
-  /**
-   * Moves each layer that the texture budget has no room for off its 3D texture,
-   * and back when there is room: after a change of the dimension group, whose
-   * texture the pane alone needs, and when the limits change or another pane
-   * gives a texture back. The pane draws nothing until the layer has moved, so
-   * no frame shows another dimension group.
-   */
-  private readonly checkTextureRoom = (): void => {
-    if (!this.isDestroyed) {
-      this.refreshVolumeRouting({ checksTextures: true });
-    }
+  private readonly onTextureLimitsChanged = (): void => {
+    this.layerRouting.textureRoomChanged();
   };
-
-  /** A tilt or resize can change the cost of a slab. A completed CT can
-   * also lift the original filtering or texture memory constraint. */
-  private refreshVolumeRouting({
-    completedVolumeId,
-    planeChanged,
-    checksTextures,
-  }: {
-    completedVolumeId?: string;
-    planeChanged?: boolean;
-    checksTextures?: boolean;
-  } = {}): void {
-    if (planeChanged) {
-      // A cardinal axis briefly costs less than either neighbouring oblique
-      // plane. Keep the active GPU path through that crossing. Arm all
-      // layers before a remount of the first one can return from this pass.
-      for (const id of this.bindings.keys()) {
-        const props = this.getAppearanceState(id);
-        if (props?.slabThickness) this.updateGpuSlabHold(id, props);
-      }
-    }
-    for (const [id, binding] of this.bindings) {
-      if (!this.mountRecords.get(id)?.onVolumePath) continue;
-      const props = this.getAppearanceState(id);
-      if (completedVolumeId) {
-        const reason = this.renderPlan.getReason(id);
-        if (
-          (reason !== 'floatFilter' && reason !== 'textureReduced') ||
-          this.getAppearanceEventVolumeId(id) !== completedVolumeId
-        )
-          continue;
-      } else if (checksTextures) {
-        if (!this.waitsForTexture(id, binding)) continue;
-      } else if (!props?.slabThickness) {
-        continue;
-      }
-      // A pass decides each layer just before loading it. A layer not yet
-      // reached will read the latest view. For one already loading, restart
-      // only if the new view actually changes its destination.
-      const pending = this.pendingRenderPipelineUpdate;
-      const mode = pending
-        ? pending.modes.get(id)
-        : binding.rendering.renderMode;
-      if (mode === undefined) continue;
-      const decision = this.selectRenderModeForAppearance(id, props);
-      if (decision && decision.renderMode !== mode) {
-        this.startRenderingPipelineUpdate();
-        return;
-      }
-      if (completedVolumeId && !pending && decision)
-        this.renderPlan.update(id, decision);
-    }
-  }
-
-  /** Whether the texture budget has no room for the 3D texture of a layer. */
-  private waitsForTexture(
-    displaySetId: string,
-    { rendering }: ViewportDataBinding<PlanarDisplaySetAppearance>
-  ): boolean {
-    return (
-      !!rendering.unavailable ||
-      this.renderPlan.getReason(displaySetId) === 'textureBudget'
-    );
-  }
-
-  /**
-   * Keeps the 3D texture of a display set while its slab changes: when the
-   * plane, slab thickness or blend mode of a display set that draws a slab from
-   * the 3D texture (render plan reason `slab` or `slabWork`) changes to
-   * another slab, the render path decision holds the 3D texture
-   * (`PlanarRenderPathDecisionOptions.holdsGpuSlab`), also for a slab that
-   * the CPU would compute, until the slab has not changed for
-   * CPU_SLAB_RETURN_DELAY_MS (`releaseGpuSlabHold`). So a slab handle dragged
-   * over `rendering.planar.cpuSlab.maxThicknessMm` and back mounts the 3D
-   * texture once, and its 3D texture is freed only when the drag rests on a
-   * slab that the CPU computes. A change to no slab ends the hold at once.
-   */
-  private updateGpuSlabHold(
-    displaySetId: string,
-    props: PlanarDisplaySetAppearance | undefined
-  ): void {
-    const binding = this.bindings.get(displaySetId);
-    const reason = this.renderPlan.getReason(displaySetId);
-    const holds =
-      !this.isDestroyed &&
-      !!binding &&
-      resolveSlabThickness(props?.slabThickness) > 0 &&
-      getRenderBackendSlotForRenderMode(binding.rendering.renderMode) ===
-        'gpuVolume' &&
-      (reason === 'slab' || reason === 'slabWork');
-
-    this.endGpuSlabHold(displaySetId);
-
-    if (holds) {
-      this.gpuSlabHolds.set(
-        displaySetId,
-        setTimeout(
-          () => this.releaseGpuSlabHold(displaySetId),
-          CPU_SLAB_RETURN_DELAY_MS
-        )
-      );
-    }
-  }
-
-  /**
-   * Ends the hold of the 3D texture of a display set once its slab has
-   * rested (`updateGpuSlabHold`): when the decision without the hold gives
-   * another render mode, the display set is mounted again
-   * (`applyRenderingPipelineUpdate`), and a slab that the CPU computes frees
-   * the 3D texture.
-   */
-  private releaseGpuSlabHold(displaySetId: string): void {
-    this.gpuSlabHolds.delete(displaySetId);
-
-    const binding = this.bindings.get(displaySetId);
-    const decision = this.selectRenderModeForAppearance(
-      displaySetId,
-      this.getAppearanceState(displaySetId)
-    );
-
-    if (
-      binding &&
-      decision &&
-      decision.renderMode !== binding.rendering.renderMode
-    ) {
-      this.startRenderingPipelineUpdate();
-    }
-  }
-
-  /** Stops the hold of the 3D texture of a display set, if any. */
-  private endGpuSlabHold(displaySetId: string): void {
-    const timer = this.gpuSlabHolds.get(displaySetId);
-
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.gpuSlabHolds.delete(displaySetId);
-    }
-  }
 
   /**
    * Returns the current rotation angle in degrees.
@@ -3407,7 +3163,7 @@ class PlanarViewport extends BaseViewport<
     this.resizeBindingsWithActiveFirst();
 
     if (cpuCanvasCleared && targetWidth > 0 && targetHeight > 0) {
-      this.refreshVolumeRouting();
+      this.layerRouting.canvasResized();
     }
 
     if (previousCamera) {
@@ -3740,11 +3496,9 @@ class PlanarViewport extends BaseViewport<
     );
     eventTarget.removeEventListener(
       Events.VOLUME_TEXTURE_LIMITS_CHANGED,
-      this.checkTextureRoom
+      this.onTextureLimitsChanged
     );
-    [...this.gpuSlabHolds.keys()].forEach((displaySetId) =>
-      this.endGpuSlabHold(displaySetId)
-    );
+    this.gpuSlabHolds.endAll();
     this.viewResolver.clear();
     this.toolImages.clear();
     this.beforeDrawTasks.clear();
@@ -3934,7 +3688,7 @@ class PlanarViewport extends BaseViewport<
 
       if (changed) {
         this.finishRemount();
-        this.moveUnavailableLayers();
+        this.layerRouting.moveUnavailableLayers();
       }
     } finally {
       releaseDraws();
@@ -3960,19 +3714,6 @@ class PlanarViewport extends BaseViewport<
       renderingEngineId: this.renderingEngineId,
       viewportId: this.id,
     });
-  }
-
-  /**
-   * Another pane can take the last room for a texture between the decision and
-   * the mount of a layer. The layer then takes the path without one.
-   */
-  private moveUnavailableLayers(): void {
-    for (const { rendering } of this.bindings.values()) {
-      if (rendering.unavailable) {
-        this.checkTextureRoom();
-        return;
-      }
-    }
   }
 
   /**
@@ -4320,11 +4061,9 @@ class PlanarViewport extends BaseViewport<
     displaySetId: string,
     binding: ViewportDataBinding<PlanarDisplaySetAppearance>
   ): void {
-    if (!this.withheldSlabByBinding.has(binding)) {
+    if (!this.withheldSlabByBinding.release(binding)) {
       return;
     }
-
-    this.withheldSlabByBinding.delete(binding);
 
     const props = this.getAppliedAppearance(displaySetId);
 
@@ -5151,7 +4890,7 @@ class PlanarViewport extends BaseViewport<
     this.viewState = this.normalizeViewState(nextCamera);
     this.modified(previousCamera);
     if (!deepEqual(previousOrientation, this.viewState.orientation)) {
-      this.refreshVolumeRouting({ planeChanged: true });
+      this.layerRouting.planeChanged();
     }
   }
 
