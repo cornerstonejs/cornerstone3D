@@ -22,6 +22,9 @@ function processDecodeTask(
   // Similarly, the streamData may contain larger data information and
   // although it can be passed to the decoder, it isn't needed and is slow
   delete options.streamingData;
+  // The worker decodes the bytes it gets and reads no retrieve option. Some of
+  // them, such as chunkSize, can be a function, which cannot be cloned.
+  delete options.retrieveOptions;
 
   const webWorkerManager = getWebWorkerManager();
   const priority = options.priority || undefined;
