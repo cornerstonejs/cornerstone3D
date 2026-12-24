@@ -55,6 +55,54 @@ different response.
   for the former and [viewport rows](./6-display-layer.md#build-a-panel-from-the-same-decisions-as-the-renderer)
   for the latter.
 
+### Optional calls on renamed members
+
+**Warning.** An application often has a viewport type of its own that copies a
+Cornerstone member as optional. After the rename an optional call of the old
+name does nothing: there is no error at run time, and the type checker passes,
+because the type of the application still declares the member.
+
+```ts
+type AppViewport = Types.IViewport & {
+  setDisplaySetPresentation?(displaySetId: string, props: object): void;
+};
+
+function invert(viewport: AppViewport, displaySetId: string) {
+  // 6.0 has no member of this name: nothing happens, and nothing fails.
+  viewport.setDisplaySetPresentation?.(displaySetId, { invert: true });
+  // The member of 6.0: the display set is inverted.
+  viewport.setDisplaySetAppearance(displaySetId, { invert: true });
+}
+```
+
+These members of a viewport do the same work under a new name:
+
+| 5.x                             | 6.0                            |
+| ------------------------------- | ------------------------------ |
+| `setDisplaySetPresentation()`   | `setDisplaySetAppearance()`    |
+| `getDisplaySetPresentation()`   | `getDisplaySetAppearance()`    |
+| `resetDisplaySetPresentation()` | `resetDisplaySetAppearance()`  |
+| `getSourceDataId()`             | `getSourceDisplaySetId()`      |
+| `removeData()`                  | `removeDisplaySet()`           |
+| `findDataIdByVolumeId()`        | `getDisplaySetIdForVolumeId()` |
+| `getViewPresentation()`         | `getViewFraming()`             |
+| `setViewPresentation()`         | `setViewFraming()`             |
+| `getTargetImageIdIndex()`       | `getCurrentImageIdIndex()`     |
+
+The codemod renames the call where the viewport has a Cornerstone type. On a
+type of the application it reports the declaration and the call as manual, and
+does not rename them. Change both, or drop the copied member and use the class
+of the viewport. Search for what is left, also in files that the codemod did
+not read:
+
+```sh
+rg -n "(DisplaySetPresentation|ViewPresentation|getSourceDataId|removeData|findDataIdByVolumeId|getTargetImageIdIndex)(\?\.?)?\(" src
+```
+
+An optional call of a member that 6.0 replaced or removed, such as
+`viewport.setProperties?.(props)`, fails in the same silent way. The tables
+below have a row for each.
+
 The [report guide](./index.md#read-the-report) explains line numbers and
 metrics. A clean report cannot check saved configuration, server data or
 runtime behavior. Check the viewer against the [5.x baseline](./index.md#verify-the-viewer).

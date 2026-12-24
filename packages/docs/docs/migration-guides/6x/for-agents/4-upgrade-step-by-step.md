@@ -423,6 +423,11 @@ are the work list of steps 3 to 8.
   viewport without a type, so the code behind it never runs. The codemod
   reports each removed name: read every reported optional call, and do not
   take a screen that still opens as proof that it still does its work.
+- A viewport type of the application that copies a member as optional hides a
+  renamed member from the type checker too:
+  `viewport.setDisplaySetPresentation?.(id, props)` does nothing in 6.0. See
+  [Optional calls on renamed members](./3-api-map.md#optional-calls-on-renamed-members)
+  for the list of names and a search.
 - A guard that ran before `setStack` and asked whether the viewport can take
   a stack has no twin: drop it. A planar viewport takes both.
 - The guards `utilities.viewportSupportsImageSlices`,
