@@ -154,6 +154,11 @@ type RunGpuMemoryCalibrationOptions = {
   startBytes?: number;
   /** The growth of each step, in bytes. */
   stepBytes?: number;
+  /**
+   * Cancels the run. A step that is under way finishes first. The run then
+   * records nothing and rejects with the reason of the signal.
+   */
+  signal?: AbortSignal;
 };
 
 /**

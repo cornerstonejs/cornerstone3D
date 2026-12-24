@@ -326,8 +326,11 @@ approach appears, as long as the user requirements stay satisfied.
   `runGpuMemoryCalibration()` allocates R8 3D textures of at most 256 MB in a
   context of its own, on a canvas outside the page, from 90 % of the failed
   size of the last failure, adding 10 % of the first step each step, up to
-  32 GB. Each step samples every texture in one frame and waits for the GPU;
-  a lost context or `OUT_OF_MEMORY` ends the run. Before each step, the run
+  twice the failed size and never above 32 GB. Each step samples every texture
+  in one frame and waits for the GPU; a lost context or `OUT_OF_MEMORY` ends
+  the run. A GPU that shares system memory can page instead of failing, so a
+  run with no failure ends at its largest step. An abort of `signal` ends the
+  run after its current step, with no result. Before each step, the run
   stores `cornerstone3D.gpuMemoryCalibration` (the tab, the page load, the
   step, the target and the last size that worked) and starts a `calibration`
   wait. The result goes in the history, and `GPU_MEMORY_CALIBRATED` fires. A

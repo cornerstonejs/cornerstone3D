@@ -40,8 +40,16 @@ const log = coreLog.getLogger('utilities', 'gpuMemoryCalibration');
  */
 export const CALIBRATION_PENDING_KEY = 'cornerstone3D.gpuMemoryCalibration';
 
-/** A run stops here when nothing failed. */
+/** No run allocates more than this. */
 const CALIBRATION_MAX_BYTES = 32 * 1024 ** 3;
+
+/**
+ * A run with no failure stops at this multiple of the failed size. A GPU that
+ * shares system memory pages instead of failing, so a run up to 32 GB climbs
+ * for hundreds of steps on it. A success above the failed size gives no
+ * larger suggestion either (`suggestGpuMemoryLimit`).
+ */
+const CALIBRATION_MAX_SHARE = 2;
 
 /** The first step is this share of the failed size. */
 const START_SHARE = 0.9;
@@ -137,7 +145,8 @@ function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
  * the viewports, so the result is the texture memory with the viewer open.
  *
  * - The first step is 90 % of the failed size of the last failure, and each
- *   step adds 10 % of the first step, up to 32 GB.
+ *   step adds 10 % of the first step, up to twice the failed size and never
+ *   above 32 GB. A run that gets there with no failure ends.
  * - Before each step, a record of the step is stored, so a run that stops the
  *   tab is recorded by the next page of the tab, and a wait for WebGL starts
  *   in every tab, so the other tabs upload no large texture meanwhile.
@@ -150,12 +159,14 @@ function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
  * - A page that the user closes or leaves during the run removes the record
  *   of its step (`pagehide`), so the run records nothing. A tab that the
  *   system stops gets no `pagehide`, and its record stays.
+ * - An abort of `options.signal` ends the run after the step that is under
+ *   way: the run records nothing and rejects with the reason of the signal.
  *
  * It runs only when the application calls it, never at the start of a page.
  * It rejects when `canRunGpuMemoryCalibration()` is false.
  *
- * @param options - Set `startBytes` for the first allocation and `stepBytes`
- * for the increase at each step.
+ * @param options - Set `startBytes` for the first allocation, `stepBytes`
+ * for the increase at each step, and `signal` to cancel the run.
  * @returns the result, when the page survives the run
  *
  * @experimental It may change in a future release.
@@ -178,6 +189,15 @@ async function runGpuMemoryCalibration(
     options.stepBytes > 0
       ? options.stepBytes
       : Math.max(1024 * 1024, Math.round(startBytes * STEP_SHARE));
+  /** The first step runs, also one that the application sets above this. */
+  const maxBytes = Math.min(
+    CALIBRATION_MAX_BYTES,
+    Math.max(startBytes, failedBytes * CALIBRATION_MAX_SHARE)
+  );
+  const { signal } = options;
+
+  signal?.throwIfAborted();
+
   const stress = createGpuMemoryStress();
 
   if (!stress) {
@@ -195,7 +215,7 @@ async function runGpuMemoryCalibration(
   try {
     for (
       let step = 0, targetBytes = startBytes;
-      targetBytes <= CALIBRATION_MAX_BYTES;
+      targetBytes <= maxBytes;
       step++, targetBytes += stepBytes
     ) {
       writePending({
@@ -215,6 +235,10 @@ async function runGpuMemoryCalibration(
       }
 
       lastOkBytes = targetBytes;
+
+      if (signal?.aborted) {
+        break;
+      }
     }
   } finally {
     window.removeEventListener('pagehide', removePending);
@@ -228,6 +252,8 @@ async function runGpuMemoryCalibration(
   if (failedAt === undefined) {
     endWebGLBlock('calibration');
   }
+
+  signal?.throwIfAborted();
 
   return finish({
     largestSuccessBytes: lastOkBytes,
