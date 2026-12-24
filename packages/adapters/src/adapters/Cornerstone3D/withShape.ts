@@ -3,21 +3,6 @@ import { toArray } from '../helpers';
 
 const { Polyline, Circle, Ellipse } = utilities.TID300;
 
-/**
- * The measurement values the dcmjs Polyline, Circle and Ellipse writers
- * write. Each one leaves out a value that is `undefined`, and places the shape
- * inside the first value it writes.
- */
-const MEASUREMENT_KEYS = [
-  'perimeter',
-  'area',
-  'radius',
-  'max',
-  'min',
-  'mean',
-  'stdDev',
-];
-
 /** TID 1410: the region of a planar ROI measurement group. */
 const IMAGE_REGION = {
   CodeValue: '111030',
@@ -40,30 +25,18 @@ const findShape = (items) =>
     .find(isShape);
 
 /**
- * A value that a NUM item can hold: a DS cannot hold `NaN`, an infinity or an
- * empty value. A per-channel array is left as it is.
- */
-const isWritable = (value) =>
-  value === undefined ||
-  Array.isArray(value) ||
-  (typeof value === 'number' && Number.isFinite(value)) ||
-  (typeof value === 'string' && value.trim() !== '' && isFinite(+value));
-
-/**
  * Wraps the dcmjs Polyline, Circle and Ellipse writers so that the SR always
  * holds the shape, https://github.com/cornerstonejs/cornerstone3D/issues/3255
  *
  * dcmjs places the shape inside the first measurement value it writes. An
  * annotation without values, such as a rectangle drawn with
  * `calculateStats: false`, therefore lost its shape and could not be
- * restored, and an annotation kept its shape only through a value such as a
- * `NaN` perimeter or a `null` area, which the SR then held as an invalid
- * NumericValue.
+ * restored. `withValidValues` leaves out the values a NUM item cannot hold, so
+ * an annotation with only such values has none here either.
  *
- * The wrapper leaves out the values a NUM item cannot hold. When no value is
- * left, it writes the shape directly in the measurement group, as the
- * Image Region of TID 1410, where the SR loader reads it when the group has no
- * NUM item. Other writers are returned unchanged.
+ * Without a value, the wrapper writes the shape directly in the measurement
+ * group, as the Image Region of TID 1410, where the SR loader reads it when
+ * the group has no NUM item. Other writers are returned unchanged.
  */
 export function withShape(Representation) {
   const isAffected = [Polyline, Circle, Ellipse].some(
@@ -75,16 +48,6 @@ export function withShape(Representation) {
   }
   return class extends Representation {
     static withShape = true;
-
-    constructor(args) {
-      const writableArgs = { ...args };
-      for (const key of MEASUREMENT_KEYS) {
-        if (!isWritable(writableArgs[key])) {
-          writableArgs[key] = undefined;
-        }
-      }
-      super(writableArgs);
-    }
 
     contentItem(...rest) {
       const items = super.contentItem(...rest);

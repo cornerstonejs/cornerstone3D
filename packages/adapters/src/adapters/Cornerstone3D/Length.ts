@@ -34,7 +34,7 @@ export default class Length extends BaseAdapter3D {
         this.toolType
       );
 
-    const { length = 0, unit } = restoreAdditionalMetrics(
+    const { length, unit } = restoreAdditionalMetrics(
       extractAllNUMGroups(MeasurementGroup, statsTargetId)[statsTargetId] || {}
     );
     const cachedStats = statsTargetId

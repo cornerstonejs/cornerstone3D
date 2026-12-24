@@ -7,6 +7,7 @@ import MeasurementReport, {
 import { toArray, toScoords } from '../helpers';
 import { withCalibrationType } from './calibrationType';
 import { withShape } from './withShape';
+import { withValidValues } from './withValidValues';
 
 export type Point = {
   x: number;
@@ -107,7 +108,9 @@ export default class BaseAdapter3D {
     this.parentType = options?.parentType;
     this.trackingIdentifiers = new Set<string>();
 
-    this.TID300Representation = withCalibrationType(withShape(representation));
+    this.TID300Representation = withCalibrationType(
+      withValidValues(withShape(representation))
+    );
     if (this.parentType) {
       this.trackingIdentifierTextValue = `${CORNERSTONE_3D_TAG}:${this.parentType}:${this.toolType}`;
       const alternateTrackingIdentifier = `${CORNERSTONE_3D_TAG}:${this.toolType}`;
