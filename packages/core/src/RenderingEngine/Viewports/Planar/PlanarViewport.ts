@@ -2563,7 +2563,10 @@ class PlanarViewport extends BaseViewport<
 
     this.startRequestedVolumeMoves();
 
-    await this.remounts.whenSettled();
+    // A pass that ends can leave a newer one behind.
+    while (this.remounts.getPendingModes()) {
+      await this.remounts.getPendingPass();
+    }
 
     return this.mountRecords.get(targetDisplaySetId)?.onVolumePath === true;
   }

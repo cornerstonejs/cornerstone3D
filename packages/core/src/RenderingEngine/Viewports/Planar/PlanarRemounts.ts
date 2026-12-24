@@ -114,11 +114,9 @@ class PlanarRemounts {
     });
   }
 
-  /** Waits until no pass is pending. */
-  async whenSettled(): Promise<void> {
-    while (this.pending) {
-      await this.pending.update.catch(() => undefined);
-    }
+  /** The end of the pending pass, also of one that failed, if one runs. */
+  getPendingPass(): Promise<void> | undefined {
+    return this.pending?.update.catch(() => undefined);
   }
 
   /**

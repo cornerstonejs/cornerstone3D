@@ -250,6 +250,14 @@ describe('The removal from a planar viewport', () => {
     expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
   });
 
+  it('of every display set, by a mount of none, empties the viewport in the same call', async () => {
+    const mount = viewport.setDisplaySets();
+
+    expect(viewport.getDisplaySets()).toEqual([]);
+    expect(viewport.viewportStatus).toBe(ViewportStatus.NO_DATA);
+    await mount;
+  });
+
   it('of a display set that does not show does nothing', () => {
     const events = recordEvents(viewport);
     const scene = sceneNow();

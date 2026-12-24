@@ -102,10 +102,36 @@ class PlanarSceneMounts {
     this.host.drawHolds.startMount(signal);
 
     try {
-      const loaded = await this.loadAll(entries, mounts, signal);
+      // In this method and not in one of its own: a call without entries empties
+      // the pane at once, and an await would let other work come between.
+      const loaded: PlanarDataLoad[] = [];
+      const sourceIndex = mounts.findIndex(
+        ({ options }) => options.role === 'source'
+      );
 
-      if (!loaded) {
-        return;
+      for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
+        const { displaySetId, options } = mounts[index];
+        const load = await this.host.loader
+          .load(displaySetId, options, {
+            descriptor: overlayDescriptor(
+              displaySetId,
+              entries[index].options ?? options,
+              options.role
+            ),
+          })
+          .catch((error) => {
+            // Nobody waits for the data of a call that a newer one or a destroy
+            // stopped, as when the study left the cache with its viewport.
+            if (!signal.aborted) {
+              throw error;
+            }
+          });
+
+        if (!load || signal.aborted) {
+          return;
+        }
+
+        loaded[index] = load;
       }
 
       if (this.commit) {
@@ -149,50 +175,6 @@ class PlanarSceneMounts {
     this.host.announceDisplaySets(
       entries.map(({ displaySetId }) => displaySetId)
     );
-  }
-
-  /**
-   * Loads the data of every entry, the source first.
-   *
-   * @returns What was loaded, in the order of the entries, or undefined for a
-   * call that is stopped.
-   */
-  private async loadAll(
-    entries: SceneEntry[],
-    mounts: SceneMount[],
-    signal: AbortSignal
-  ): Promise<PlanarDataLoad[] | undefined> {
-    const loaded: PlanarDataLoad[] = [];
-    const sourceIndex = mounts.findIndex(
-      ({ options }) => options.role === 'source'
-    );
-
-    for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
-      const { displaySetId, options } = mounts[index];
-      const load = await this.host.loader
-        .load(displaySetId, options, {
-          descriptor: overlayDescriptor(
-            displaySetId,
-            entries[index].options ?? options,
-            options.role
-          ),
-        })
-        .catch((error) => {
-          // Nobody waits for the data of a call that a newer one or a destroy
-          // stopped, as when the study left the cache with its viewport.
-          if (!signal.aborted) {
-            throw error;
-          }
-        });
-
-      if (!load || signal.aborted) {
-        return;
-      }
-
-      loaded[index] = load;
-    }
-
-    return loaded;
   }
 
   /**
