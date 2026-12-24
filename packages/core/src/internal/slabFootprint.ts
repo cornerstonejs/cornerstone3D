@@ -10,6 +10,16 @@ import type { Point2, Point3 } from '../types';
 /** The coefficients of the edges of a footprint (`getSlabFootprint`). */
 export const FOOTPRINT_EDGES = 12;
 
+/**
+ * How far beyond a face of the volume, in voxels, the shader still takes a ray
+ * along that face for one on it, and a slab for one that reaches it. A pixel
+ * can lie on a face exactly, and single precision then puts its ray a little to
+ * either side: about 1e-4 of a voxel for a volume a metre from the origin of
+ * the world. The CPU, in double precision, has a tolerance of its own
+ * (`SOURCE_SLICE_INDEX_TOLERANCE`).
+ */
+export const SHADER_FACE_TOLERANCE = 1e-3;
+
 /** A slice in the voxel index space of its volume. */
 type IndexGrid = {
   startIndex: Point3;

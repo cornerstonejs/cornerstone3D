@@ -376,8 +376,10 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       ).replace(
         'vec4 tvalue = rawSampleTexture(fragWorldPos);',
         // A slab samples along a ray of its own and has this rule there. Its
-        // outline starts from the texture coordinate.
+        // outline starts from the texture coordinate. A ray on the last face
+        // of the volume stays on it.
         `fragTexCoord += labelOffset;
+        ${thickness ? 'if (startsInside) fragTexCoord = min(fragTexCoord, vec3(1.0));' : ''}
         vec4 tvalue = ${
           thickness
             ? 'rawSampleTexture(fragWorldPos)'

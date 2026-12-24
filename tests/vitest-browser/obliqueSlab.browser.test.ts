@@ -679,3 +679,75 @@ describe.each(['the 3D texture', 'a 2D texture'] as const)(
     );
   }
 );
+
+// Rows of pixels exactly on two faces of a turned volume: single precision puts
+// their rays a little to either side of the face.
+test.each(paths)(
+  'a tilted slab keeps its rows on a face of the volume on %s',
+  async (path) => {
+    const random = createRandom(12);
+
+    for (let volume = 0; volume < 3; volume++) {
+      const spacing = 0.3 + 2 * random();
+      const half = 12.5 * spacing;
+      const [first, second] = [0, 1].map(() =>
+        unit([0, 1, 2].map(() => random() - 0.5))
+      );
+      const across = unit(cross(first, second));
+      const up = unit(cross(first, across));
+      const centre = [0, 1, 2].map(
+        () => 1500 * (random() - 0.5)
+      ) as Types.Point3;
+
+      await openPane();
+      addVolume('turned', {
+        size: [25 * spacing, 25 * spacing, 25 * spacing],
+        spacing: [spacing, spacing, spacing],
+        centre,
+        direction: [...first, ...across, ...up] as unknown as Types.Mat3,
+      });
+
+      for (const turn of [0.4, 1.9, 5.1]) {
+        const normal = first.map(
+          (x, a) => x * Math.sin(turn) - across[a] * Math.cos(turn)
+        ) as Types.Point3;
+        // The rows 20 and 100 of the pane lie on the faces.
+        const view: View = {
+          normal,
+          up,
+          middle: centre,
+          thickness: 100 * spacing,
+          shows: (SIZE * half) / 40,
+        };
+
+        await mount('turned', path, view);
+        place(view);
+        ctx.viewport.render();
+
+        const pixelsOf = (y: number) => {
+          const canvas = ctx.viewport.getCanvas();
+          const { data } = canvas
+            .getContext('2d')
+            .getImageData(0, y, canvas.width, 1);
+
+          return Array.from({ length: canvas.width }, (_, x) =>
+            data[4 * x] > 200 && data[4 * x + 1] === 0 ? 0 : 1
+          ).reduce((sum: number, drawn) => sum + drawn, 0);
+        };
+
+        // The rows are as long as one in the middle, up to a pixel in part.
+        await expect
+          .poll(() => [20, 60, 100].map(pixelsOf), { timeout: 3000 })
+          .toSatisfy(
+            ([one, middle, other]: number[]) =>
+              middle > 60 &&
+              [one, other].every((row) => Math.abs(row - middle) <= 1),
+            'expected whole rows on the faces'
+          );
+      }
+
+      ctx.cleanup();
+      ctx = undefined;
+    }
+  }
+);

@@ -1,7 +1,10 @@
 import macro from '@kitware/vtk.js/macros';
 import vtkBoundingBox from '@kitware/vtk.js/Common/DataModel/BoundingBox';
 import vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
-import { getSlabPolygon } from '../../internal/slabFootprint';
+import {
+  getSlabPolygon,
+  SHADER_FACE_TOLERANCE,
+} from '../../internal/slabFootprint';
 
 /**
  * The polygon that a slab shows on its plane (`getSlabPolygon`), none for a
@@ -36,7 +39,8 @@ export function getSlabPolygonOf(mapper, image) {
     corners,
     slicePlane.getOrigin(),
     normal.map((value) => value / length),
-    thickness / 2
+    // The shader decides on a slab that ends on a face of the volume.
+    thickness / 2 + SHADER_FACE_TOLERANCE * Math.min(...image.getSpacing())
   );
 }
 

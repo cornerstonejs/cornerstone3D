@@ -5,6 +5,7 @@ import {
   RAY_AXIS_TOLERANCE,
   SLAB_ENDPOINT_TOLERANCE,
 } from '../../utilities/slabSampling';
+import { SHADER_FACE_TOLERANCE } from '../../internal/slabFootprint';
 import { NEAREST_VOXEL_TIE_EPSILON } from '../Viewports/Planar/planarCPUVolumeSamplingUtils';
 
 export function resliceShader(
@@ -134,15 +135,29 @@ function physicalSlabShader(fragment: string): string {
     float halfDepth = slabThickness * 0.5;
     // A thickness up to the smallest spacing is one slice.
     bool hasDepth = slabThickness > min(spacing.x,min(spacing.y,spacing.z));
+    vec3 stepIJK = abs(deltaTC * dims);
+    float fastest = max(stepIJK.x, max(stepIJK.y, stepIJK.z));
+    // A ray along a face of the volume stays on it. Rounding would put some of
+    // its samples beside the volume, and the pixel would show only the others.
+    vec3 tolerance = vec3(${SHADER_FACE_TOLERANCE.toFixed(4)}) / dims;
+    vec3 nearestInVolume = clamp(fragTexCoord, vec3(0.0), vec3(1.0));
+    vec3 alongFace = hasDepth
+      ? step(abs(deltaTC) * halfDepth, tolerance) *
+        step(abs(fragTexCoord - nearestInVolume), tolerance)
+      : vec3(0.0);
+    fragTexCoord = mix(fragTexCoord, nearestInVolume, alongFace);
+    deltaTC *= 1.0 - alongFace;
     bool startsInside = cs3dIsInVolume(fragTexCoord);
     vec2 inVolume = startsInside || !hasDepth
       ? vec2(0.0)
-      : cs3dRayInVolume(fragTexCoord, deltaTC, halfDepth);
+      : cs3dRayInVolume(
+          fragTexCoord,
+          deltaTC,
+          halfDepth + ${SHADER_FACE_TOLERANCE.toFixed(4)} / fastest
+        );
     if (!startsInside && (!hasDepth || inVolume.x > inVolume.y))`
     ) +
     `
-    vec3 stepIJK = abs(deltaTC * dims);
-    float fastest = max(stepIJK.x, max(stepIJK.y, stepIJK.z));
     float other = stepIJK.x + stepIJK.y + stepIJK.z - fastest;
     float obliqueSamples = interactiveMIP
       ? ${INTERACTIVE_MIP_SAMPLES_PER_VOXEL.toFixed(1)}

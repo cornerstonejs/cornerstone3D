@@ -60,6 +60,7 @@ int cs3dSlabLabel(vec3 center, vec3 towardCameraTC, float halfSlab, float stepLe
 `;
 
 const labelsAboveTracked = `
+outlineStepTC *= 1.0 - alongFace;
 int frontLabel = 0;
 if (slabType != 1 || tvalue.r * labelScale0 + labelOffset0 > ${MAX_TRACKED_LABEL}.5) {
   vec3 frontTC = (MCVCMatrix * vec4(slabNormal, 0.0)).z > 0.0 ? outlineStepTC : -outlineStepTC;
