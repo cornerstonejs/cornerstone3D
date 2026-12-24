@@ -182,9 +182,11 @@ describe('A turn of a video', () => {
   it.each([
     ['its view state', (rotation) => viewport.setViewState({ rotation })],
     [
-      'its view state, read, changed and written back',
+      'its view state, turned from the rotation that it has',
       (rotation) =>
-        viewport.setViewState({ ...viewport.getViewState(), rotation }),
+        viewport.updateViewState((viewState) => ({
+          rotation: viewState.rotation + (rotation - viewport.getRotation()),
+        })),
     ],
     ['its framing', (rotation) => viewport.setViewFraming({ rotation })],
   ])(
@@ -216,6 +218,54 @@ describe('A turn of a video', () => {
 
     viewport.setViewState({ rotation: 180, scale: 1.5 });
     expectSame(viewport.canvasToWorld(centre), next);
+  });
+
+  it.each([
+    ['as it is', (viewState) => viewState],
+    ['through JSON', (viewState) => JSON.parse(JSON.stringify(viewState))],
+  ])(
+    'is no part of a view state that names its anchor, which is set %s',
+    (_name, copy) => {
+      const zoomed = viewport.getViewState();
+
+      // About another point than the centre, which the state names itself.
+      viewport.setViewState(copy({ ...zoomed, rotation: 45 }));
+
+      const stored = viewport.getViewState();
+      const place = corners();
+
+      expect(stored).toEqual({ ...zoomed, rotation: 45 });
+
+      // The view on display has the same anchor, and then another one.
+      viewport.setViewState(copy(zoomed));
+      expect(viewport.getViewState()).toEqual(zoomed);
+      viewport.setViewState(copy(stored));
+      expectSame(corners(), place);
+      viewport.setViewState({ rotation: 200 });
+      viewport.setViewState(copy(stored));
+      expect(viewport.getViewState()).toEqual(stored);
+      expectSame(corners(), place);
+    }
+  );
+
+  it.each([
+    ['as it is', (viewState) => viewState],
+    ['through JSON', (viewState) => JSON.parse(JSON.stringify(viewState))],
+  ])('leaves a stored fit, which comes back %s after a pan', (_name, copy) => {
+    viewport.resetViewState();
+
+    const stored = viewport.getViewState();
+    const place = corners();
+
+    viewport.setPan([50, 30]);
+    viewport.setViewState(copy(stored));
+    expectSame(corners(), place);
+    expect(viewport.getPan()).toEqual([0, 0]);
+
+    viewport.setZoom(3, [70, 40]);
+    viewport.setViewState({ rotation: 60 });
+    viewport.setViewState(copy(stored));
+    expectSame(corners(), place);
   });
 
   it('changes nothing of a stored view, which comes back as it was', () => {

@@ -16,7 +16,6 @@ import type {
 } from '../../../types';
 import { Events, ViewportStatus, ViewportType } from '../../../enums';
 import triggerEvent from '../../../utilities/triggerEvent';
-import { deepEqual } from '../../../utilities/deepEqual';
 import { frameNumberToTimeSeconds } from '../../../utilities/VideoUtilities';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import { generateFrameImageId } from '../../../utilities/splitImageIdsBy4DTags';
@@ -1090,10 +1089,13 @@ class VideoViewport extends BaseViewport<
   /**
    * Writes a patch of the view state. The time of the media is read first, so
    * a patch without `currentTimeSeconds` keeps the time that the video shows
-   * now, also while it plays, as the legacy video viewport kept it. A patch
-   * with another rotation turns the video about the centre of the canvas,
-   * unless it moves the anchor too, as a stored view state does: that one says
-   * itself where the video goes.
+   * now, also while it plays, as the legacy video viewport kept it.
+   *
+   * A patch that names an anchor (`anchorCanvas` or `anchorWorld`), as a
+   * stored view state does, says itself where the video goes and is set as it
+   * is; with an `anchorCanvas` and no `anchorWorld` the centre of the video
+   * is at that point. A patch with another rotation and no anchor turns the
+   * video about the centre of the canvas.
    *
    * @param viewStatePatch - The view state keys to change.
    */
@@ -1101,21 +1103,25 @@ class VideoViewport extends BaseViewport<
     this.syncCameraCurrentTimeFromElement();
     super.setViewState({
       ...viewStatePatch,
-      ...this.getAnchorOfTurn(viewStatePatch),
+      ...this.getAnchorOfPatch(viewStatePatch),
     });
   }
 
-  /** The anchor of a patch that turns the video, see `setViewState`. */
-  private getAnchorOfTurn(
+  /** The anchor that a patch gives the view, see `setViewState`. */
+  private getAnchorOfPatch(
     patch: Partial<VideoViewState>
   ): Pick<VideoViewState, 'anchorCanvas' | 'anchorWorld'> | undefined {
+    if (patch.anchorCanvas) {
+      const { anchorCanvas, anchorWorld } = patch;
+
+      return { anchorCanvas, anchorWorld };
+    }
+
     const turns =
+      !('anchorWorld' in patch) &&
       patch.rotation !== undefined &&
       patch.rotation !== (this.viewState.rotation ?? 0);
-    const movesAnchor = (['anchorCanvas', 'anchorWorld'] as const).some(
-      (key) => key in patch && !deepEqual(patch[key], this.viewState[key])
-    );
-    const view = turns && !movesAnchor ? this.getResolvedView() : undefined;
+    const view = turns ? this.getResolvedView() : undefined;
 
     if (!view) {
       return;

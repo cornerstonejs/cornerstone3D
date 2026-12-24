@@ -4626,6 +4626,21 @@ angle.
   `canvasToWorld` and `worldToCanvas` follow the rotation. In 5.x the video
   turned about its top left corner and the two transforms ignored the
   rotation, so annotations landed beside the picture.
+- **A turn and a stored view of a video are two writes.** Name only the rotation
+  to turn the video about the centre of the canvas. A view state with an anchor
+  is set as it is, because the anchor says where the video goes: after a zoom
+  at a point, the anchor is that point, and another rotation written into the
+  whole view state turns the video about it.
+
+  ```ts
+  // A turn by 90 degrees about the centre
+  viewport.updateViewState(({ rotation = 0 }) => ({ rotation: rotation + 90 }));
+
+  // A view stored before comes back as it was
+  const stored = viewport.getViewState();
+  viewport.setViewState(stored);
+  ```
+
 - **`invert`** of the appearance is applied.
 - **`canvas`** is a canvas of the size of the viewport. It is a plain field
   that holds no pixels of the frame, and there is no `getCanvas()`. The
