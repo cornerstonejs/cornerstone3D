@@ -4,6 +4,7 @@ import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import type { EventTypes, PublicToolProps, ToolProps } from '../types';
+import getWorldGrid from '../utilities/getWorldGrid';
 import {
   getViewportZoomPan,
   panViewportByCanvasDelta,
@@ -19,10 +20,8 @@ type PannedViewport = {
   worldToCanvas(worldPos: Types.Point3): Types.Point2;
   getImageData?(): Pick<
     Types.CPUIImageData,
-    'dimensions' | 'spacing' | 'origin' | 'direction'
-  > & {
-    imageData?: { getBounds?: () => number[] };
-  };
+    'dimensions' | 'spacing' | 'origin' | 'direction' | 'imageData'
+  >;
 };
 
 /**
@@ -214,7 +213,11 @@ function getPictureCornersInWorld(
     return corners;
   }
 
-  const { dimensions, spacing, origin, direction } = imageData || {};
+  if (!imageData) {
+    return;
+  }
+
+  const { dimensions, spacing, origin, direction } = getWorldGrid(imageData);
 
   if (!dimensions || !spacing || !origin || !direction) {
     return;

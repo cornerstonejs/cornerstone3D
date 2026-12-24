@@ -2,6 +2,7 @@ import { utilities as csUtils } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import getViewportICamera from '../../getViewportICamera';
+import getWorldGrid from '../../getWorldGrid';
 import { getViewportDrawing } from '../../../internal/viewportDrawing';
 
 const { getEffectiveSpacingAlongDirection } = csUtils;
@@ -48,8 +49,8 @@ const getSubPixelSpacingAndXYDirections = (
     spacing = imageData.spacing;
   } else {
     // Check volume directions
-    const imageData = viewport.getImageData();
-    const { direction, spacing: volumeSpacing } = imageData;
+    const grid = getWorldGrid(viewport.getImageData());
+    const { direction, spacing: volumeSpacing } = grid;
     const { viewPlaneNormal, viewUp } = getViewportICamera(
       viewport
     ) as Types.ICamera;
@@ -86,7 +87,7 @@ const getSubPixelSpacingAndXYDirections = (
       // Compute effective spacing by projecting the view direction onto
       // the volume's voxel grid.
       xSpacing = getEffectiveSpacingAlongDirection(
-        imageData,
+        grid,
         viewRight as unknown as Types.Point3
       );
       xDir = Array.from(viewRight) as Types.Point3;
@@ -110,7 +111,7 @@ const getSubPixelSpacingAndXYDirections = (
     } else {
       // Oblique plane: compute effective spacing along viewUp
       ySpacing = getEffectiveSpacingAlongDirection(
-        imageData,
+        grid,
         normalizedViewUp as unknown as Types.Point3
       );
       yDir = Array.from(normalizedViewUp) as Types.Point3;
