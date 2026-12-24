@@ -686,9 +686,11 @@ export class PlanarRenderPathDecisionService {
     const canBeVolume =
       !dataSet.useWorldCoordinateImageData &&
       supportsVolumeRendering(dataSet, options);
+    const oneImage = isOneImage(dataSet, options);
     const acquisitionOrientation = getPlanarAcquisitionOrientation(
       dataSet.imageIds,
-      canReformat(dataSet, options)
+      // `canReformat`, without a second pass over the images.
+      canBeVolume && !oneImage
     );
     const isAcquisitionPath =
       orientation === OrientationAxis.ACQUISITION ||
@@ -696,7 +698,7 @@ export class PlanarRenderPathDecisionService {
         orientation === acquisitionOrientation);
     const useVolumePath = isVolumeBackedDataSet(
       dataSet,
-      dataSet.image || isOneImage(dataSet, options)
+      dataSet.image || oneImage
         ? !isAcquisitionPath
         : orientation !== OrientationAxis.ACQUISITION,
       options,
