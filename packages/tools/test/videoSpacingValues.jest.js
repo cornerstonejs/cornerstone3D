@@ -5,13 +5,15 @@ import {
 } from '../../core/test/utils/videoStandIn';
 import CircleROITool from '../src/tools/annotation/CircleROITool';
 import EllipticalROITool from '../src/tools/annotation/EllipticalROITool';
+import LivewireContourTool from '../src/tools/annotation/LivewireContourTool';
 import PlanarFreehandROITool from '../src/tools/annotation/PlanarFreehandROITool';
 import ProbeTool from '../src/tools/annotation/ProbeTool';
 import RectangleROITool from '../src/tools/annotation/RectangleROITool';
+import SplineROITool from '../src/tools/annotation/SplineROITool';
 
 /**
  * The values of a region on a video are those of the pixels under the shape,
- * whatever size the file gives a pixel.
+ * whatever size the file gives a pixel, and its size is in millimetres.
  *
  * A world point of a video is a pixel, and not a point in millimetres. Each
  * shape is drawn on the screen, as a hand does it. The pixels that it has to
@@ -65,6 +67,15 @@ const insideOutline = (x, y) =>
     return crosses ? !inside : inside;
   }, false);
 
+const outlineArea =
+  Math.abs(
+    OUTLINE.reduce((sum, [x1, y1], index) => {
+      const [x2, y2] = OUTLINE[(index + 1) % OUTLINE.length];
+
+      return sum + x1 * y2 - x2 * y1;
+    }, 0)
+  ) / 2;
+
 const SHAPES = {
   ellipse: {
     Tool: EllipticalROITool,
@@ -75,11 +86,16 @@ const SHAPES = {
       at(viewport, RX, 0),
     ],
     contains: (x, y) => (x / RX) ** 2 + (y / RY) ** 2 <= 1,
+    area: Math.PI * RX * RY,
   },
   circle: {
     Tool: CircleROITool,
     handles: (viewport) => [at(viewport, 0, 0), at(viewport, 0, -RY)],
     contains: (x, y) => x ** 2 + y ** 2 <= RY ** 2,
+    // The radius is a length up the screen, so an area is right only for
+    // square pixels.
+    area: Math.PI * RY * RY,
+    squareOnly: true,
   },
   rectangle: {
     Tool: RectangleROITool,
@@ -90,11 +106,13 @@ const SHAPES = {
       at(viewport, RX, RY),
     ],
     contains: (x, y) => Math.abs(x) <= RX && Math.abs(y) <= RY,
+    area: 4 * RX * RY,
   },
   freehand: {
     Tool: PlanarFreehandROITool,
     polyline: (viewport) => OUTLINE.map(([x, y]) => at(viewport, x, y)),
     contains: insideOutline,
+    area: outlineArea,
   },
 };
 
@@ -185,6 +203,14 @@ function measure({ Tool, handles, polyline }) {
 const key = ([column, row]) => row * VIDEO.width + column;
 const sorted = (pixels) => pixels.map(key).sort((a, b) => a - b);
 
+/** The width of a pixel of the video on the screen, at any rotation. */
+const screenPixelsPerPixel = () => {
+  const [x0, y0] = viewport.worldToCanvas([0, 0, 0]);
+  const [x1, y1] = viewport.worldToCanvas([1, 0, 0]);
+
+  return Math.hypot(x1 - x0, y1 - y0);
+};
+
 /** Expects the values of the pixels under a shape, and of no other pixel. */
 function expectPixelsUnder(shape) {
   const under = pixelsUnder(shape.contains);
@@ -214,6 +240,39 @@ describe.each(Object.keys(VIEWS))('On a video %s', (view) => {
       'the %s measures the pixels under it',
       (name) => expectPixelsUnder(SHAPES[name])
     );
+
+    it.each(Object.keys(SHAPES))('the %s has its area in mm²', (name) => {
+      const shape = SHAPES[name];
+
+      if (shape.squareOnly && sx !== sy) {
+        return;
+      }
+
+      const { area, areaUnit } = measure(shape);
+
+      expect(areaUnit).toBe('mm²');
+      expect(area).toBeCloseTo(
+        (shape.area * sx * sy) / screenPixelsPerPixel() ** 2,
+        3
+      );
+    });
+
+    it.each([
+      ['spline', SplineROITool],
+      ['livewire region', LivewireContourTool],
+    ])('the %s has its area in mm²', (_name, Tool) => {
+      const { area, calibrate } = new Tool().getCalibratedContourArea(
+        viewport,
+        viewport.getImageData(),
+        SHAPES.freehand.polyline(viewport)
+      );
+
+      expect(calibrate.areaUnit).toBe('mm²');
+      expect(area).toBeCloseTo(
+        (outlineArea * sx * sy) / screenPixelsPerPixel() ** 2,
+        3
+      );
+    });
 
     it('the probe reads the pixel at its point', () => {
       const tool = new ProbeTool();
