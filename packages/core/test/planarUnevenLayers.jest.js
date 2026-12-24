@@ -467,3 +467,45 @@ describe('The same series alone in another viewport', () => {
     expect(alone.getCurrentMode()).toBe('stack');
   });
 });
+
+describe('When the source goes', () => {
+  it.each([
+    ['uneven', without(5)],
+    ['even', without()],
+  ])(
+    'an %s layer becomes the source on the place that showed',
+    async (_name, places) => {
+      createLayer('pt', places);
+      await mount('ct', 'pt');
+      await settle();
+      await viewport.setImageIdIndex(8);
+      await settle();
+      expect(drawnLayerPlace()).toBe(24);
+      viewport.removeDisplaySet('ct');
+      await settle();
+      expect(drawnLayerPlace()).toBe(24);
+      expect(viewport.getCurrentImageId()).toBe(
+        `heldSeries:pt:${places.indexOf(24)}`
+      );
+    }
+  );
+
+  it('an uneven layer that the plane does not show becomes the source in its own plane', async () => {
+    createLayer('pt', without(5));
+    await mount('ct', 'pt');
+    await settle();
+    await viewport.setImageIdIndex(8);
+    await settle();
+    viewport.setOrientation(SAGITTAL);
+    await settle(12);
+    expect(drawnLayerPlace()).toBeUndefined();
+    viewport.removeDisplaySet('ct');
+    await settle();
+    expect(viewport.getViewState().orientation).toBe('acquisition');
+    expect(drawnLayerPlace()).toBe(24);
+    expect(viewport.getFidelityState().issues).toBeUndefined();
+    await viewport.setImageIdIndex(9);
+    await settle();
+    expect(drawnLayerPlace()).toBe(30);
+  });
+});

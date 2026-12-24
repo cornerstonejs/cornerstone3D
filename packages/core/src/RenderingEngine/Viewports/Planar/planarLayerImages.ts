@@ -1,5 +1,5 @@
 import { vec3 } from 'gl-matrix';
-import { MetadataModules } from '../../../enums';
+import { MetadataModules, OrientationAxis } from '../../../enums';
 import { inPlaneTolerance } from '../../../internal/sliceGrid';
 import * as metaData from '../../../metaData';
 import type { FidelityIssue, Point3 } from '../../../types';
@@ -87,16 +87,23 @@ export class PlanarLayerImages {
     return getNearestImage(images, plane, true)?.imageIdIndex;
   }
 
-  /** The index of the image nearest to a plane, however far it is. */
+  /**
+   * The index of the image nearest to a plane, however far it is. Undefined for
+   * a plane that lies across the images.
+   */
   getNearestImageIdIndex(
     plane: PlanarSourcePlane | undefined,
     viewState: PlanarViewState | undefined
   ): number | undefined {
-    const images = this.getImages(viewState);
+    if (!plane?.focalPoint || !plane.viewPlaneNormal) {
+      return;
+    }
 
-    return images && plane?.focalPoint && plane.viewPlaneNormal
-      ? getNearestImage(images, plane)?.imageIdIndex
-      : undefined;
+    const images = this.getImages(viewState)?.filter((image) =>
+      isParallel(image, plane)
+    );
+
+    return images && getNearestImage(images, plane)?.imageIdIndex;
   }
 
   /** What the layer shows on a plane while it holds an image. */
@@ -214,6 +221,50 @@ export function placeLayerImage(
   }
 
   return place;
+}
+
+/**
+ * The view state of a layer that becomes the source, so that the viewport stays
+ * on its place. The slice of the source before is an index of the images of
+ * that source, and says nothing of the slices of another series. A layer that
+ * is drawn from its images goes to the image nearest to that place, and to the
+ * plane of its images when the source showed another one.
+ *
+ * @param plane - The plane that the source before showed
+ */
+export function getViewStateOfNextSource(
+  rendering: { layerImages?: PlanarLayerImages; currentImageIdIndex: number },
+  isVolume: boolean,
+  plane: PlanarSourcePlane | undefined,
+  viewState: PlanarViewState
+): Partial<PlanarViewState> {
+  if (isVolume) {
+    return plane?.focalPoint && viewState.slice?.kind === 'stackIndex'
+      ? {
+          slice: {
+            kind: 'volumePoint',
+            sliceWorldPoint: [...plane.focalPoint] as Point3,
+          },
+        }
+      : {};
+  }
+
+  if (!rendering.layerImages) {
+    return {};
+  }
+
+  const nearest = rendering.layerImages.getNearestImageIdIndex(
+    plane,
+    viewState
+  );
+
+  return {
+    slice: {
+      kind: 'stackIndex',
+      imageIdIndex: nearest ?? rendering.currentImageIdIndex,
+    },
+    ...(nearest === undefined && { orientation: OrientationAxis.ACQUISITION }),
+  };
 }
 
 /** Undoes `placeLayerImage`, as for a layer that becomes the source. */

@@ -1,3 +1,4 @@
+import { getViewStateOfNextSource } from './planarLayerImages';
 import {
   CONTENT_MODE_MEMBER,
   readContentMode,
@@ -1228,10 +1229,27 @@ class PlanarViewport extends BaseViewport<
     this.lastRenderPathErrorByDisplaySetId.delete(displaySetId);
     this.renderPlan.forget(displaySetId);
     this.endGpuSlabHold(displaySetId);
+
+    const wasSource = this.getSourceDisplaySetId() === displaySetId;
+    const plane = this.renderContext.view.activeSourceICamera;
+
     super.removeDisplaySetBinding(displaySetId);
     this.mountedData.handleRemovedData(displaySetId);
 
-    if (!this.isDestroyed && this.getCurrentBinding()) {
+    const nextSource = this.getCurrentBinding();
+
+    if (!this.isDestroyed && nextSource) {
+      // A mount that replaces the display sets brings its own view state.
+      if (wasSource && !this.replacesDisplaySets) {
+        this.stageViewState(
+          getViewStateOfNextSource(
+            nextSource.rendering as PlanarRendering,
+            isVolumeRenderMode(nextSource.rendering.renderMode),
+            plane,
+            this.viewState
+          )
+        );
+      }
       this.updateBindingsCameraState();
     }
   }
