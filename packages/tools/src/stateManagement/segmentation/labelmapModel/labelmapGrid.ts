@@ -36,22 +36,32 @@ export type LabelmapGrid = {
 };
 
 const frames = new WeakMap<Types.IImage, vtkImageData>();
+const videoFrames = new WeakMap<Types.IImage, vtkImageData>();
 const spatialLayers = new WeakMap<LabelmapLayer, string[]>();
 
-/** Build just the coordinate transform. Never decode RLE or copy the pixels. */
-export function frameGeometry(image: Types.IImage): vtkImageData {
-  let geometry = frames.get(image);
+/** Build just the coordinate transform. Never decode RLE or copy the pixels.
+ * The world is that of the viewport: a world point of a video is its pixel,
+ * whatever size, place and orientation the file gives the frame. */
+export function frameGeometry(
+  image: Types.IImage,
+  viewport?: Types.IViewport
+): vtkImageData {
+  const isVideo = viewport?.type === Enums.ViewportType.VIDEO;
+  const known = isVideo ? videoFrames : frames;
+  let geometry = known.get(image);
   if (!geometry) {
     const { dimensions, origin, direction, spacing } =
       utilities.getImageDataMetadata(image);
     geometry = vtkImageData.newInstance();
-    geometry.setOrigin(origin);
     geometry.setDimensions(dimensions);
-    geometry.setDirection(direction);
-    // A single frame uses a unit normal. Rendering epsilon is unsuitable
-    // for rounding physical coordinates to a voxel index.
-    geometry.setSpacing([spacing[0], spacing[1], 1]);
-    frames.set(image, geometry);
+    if (!isVideo) {
+      geometry.setOrigin(origin);
+      geometry.setDirection(direction);
+      // A single frame uses a unit normal. Rendering epsilon is unsuitable
+      // for rounding physical coordinates to a voxel index.
+      geometry.setSpacing([spacing[0], spacing[1], 1]);
+    }
+    known.set(image, geometry);
   }
   return geometry;
 }
@@ -74,10 +84,13 @@ export function volumeGrid(
     return { imageData: volume.imageData, voxelManager, volume };
 }
 
-export function frameGrid(imageId: string): LabelmapGrid | undefined {
+export function frameGrid(
+  imageId: string,
+  viewport?: Types.IViewport
+): LabelmapGrid | undefined {
   const image = cache.getImage(imageId);
   if (!image?.voxelManager) return;
-  const imageData = frameGeometry(image);
+  const imageData = frameGeometry(image, viewport);
   if (hasUsableTransform(imageData)) {
     return {
       imageId,
@@ -208,7 +221,7 @@ function alignedFrameGrid(
   imageId: string,
   viewport?: Types.IViewport
 ): LabelmapGrid | undefined {
-  const grid = frameGrid(imageId);
+  const grid = frameGrid(imageId, viewport);
   if (!grid) return;
   const normal = viewport?.getViewReference?.()?.viewPlaneNormal;
   const direction = grid.imageData.getDirection();

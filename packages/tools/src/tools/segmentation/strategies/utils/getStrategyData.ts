@@ -86,7 +86,7 @@ function editGrid(
   if (frameReference) {
     const imageId =
       layer && getLabelmapLayerImageId(layer, { imageId: frameReference });
-    return imageId && frameGrid(imageId);
+    return imageId && frameGrid(imageId, viewport);
   }
   if (layer) {
     const grid = resolveLabelmapGrid(mask, layer, viewport);
@@ -108,7 +108,7 @@ function editGrid(
   if (frame?.voxelManager)
     return {
       imageId: data.imageId,
-      imageData: frameGeometry(frame),
+      imageData: frameGeometry(frame, viewport),
       voxelManager: frame.voxelManager as Types.IVoxelManager<number>,
     };
 }
@@ -178,7 +178,7 @@ export function getStrategyData({
       sourceFrame = id && cache.getImage(id);
       if (sourceFrame) {
         imageVoxelManager = sourceFrame.voxelManager;
-        imageData = frameGeometry(sourceFrame);
+        imageData = frameGeometry(sourceFrame, viewport);
       }
     }
   }
