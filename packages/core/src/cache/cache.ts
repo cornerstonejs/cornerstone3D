@@ -1012,8 +1012,10 @@ class Cache {
 
     this._volumeCache.set(volumeId, cachedVolume);
 
-    return volumeLoadObject.promise
-      .then((volume: IImageVolume) => {
+    // As in putImageLoadObject, a load that starts after the failure must not
+    // join the failed request.
+    return volumeLoadObject.promise.then(
+      (volume: IImageVolume) => {
         try {
           this._putVolumeCommon(volumeId, volume, cachedVolume);
         } catch (error) {
@@ -1022,13 +1024,14 @@ class Cache {
             this._volumeCache.delete(volumeId);
           }
         }
-      })
-      .catch(() => {
+      },
+      () => {
         // Callers already get load errors from volumeLoadObject.promise.
         if (this._volumeCache.get(volumeId) === cachedVolume) {
           this._volumeCache.delete(volumeId);
         }
-      });
+      }
+    );
   }
 
   /**

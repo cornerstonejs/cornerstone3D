@@ -124,7 +124,11 @@ function loadVolumeFromVolumeLoader(
         error,
       };
 
-      triggerEvent(eventTarget, Events.VOLUME_LOADED_FAILED, errorObject);
+      // The cache lets go of the failed request in its own handler, which runs
+      // after this one. A listener can then load the volume again.
+      queueMicrotask(() =>
+        triggerEvent(eventTarget, Events.VOLUME_LOADED_FAILED, errorObject)
+      );
     }
   );
 
