@@ -124,6 +124,10 @@ type DisplayArea = {
 };
 ```
 
+The image is meant as the viewport shows it. After
+`viewport.setViewState({ rotation: 90 })` a tall image lies on its side, and
+`imageArea: [1, 1]` fits it by its turned width and height.
+
 Zoom and pan are all relative to the initial "fit to screen" view.
 
 In order to zoom into the image 200%, we would set the `imageArea` to [0.5, 0.5].

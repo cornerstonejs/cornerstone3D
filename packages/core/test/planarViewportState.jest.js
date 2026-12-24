@@ -1031,6 +1031,96 @@ describe('PlanarViewport view state', () => {
     expect(state.rotation).toBe(0);
   });
 
+  describe('fits a slice that is turned', () => {
+    /** A viewport of 200 x 100 with an image of 10 columns and 30 rows. */
+    function createTallImageViewport() {
+      const { element, viewport } = track(createViewport());
+      const image = createPlanarImage(`tall-image-${viewportCounter}`, 30, 10);
+
+      addPlanarImageMetadata([image.imageId]);
+      mountStackBinding(viewport, [image]);
+      setPaneSize({ element, viewport }, 200, 100);
+
+      return { element, viewport };
+    }
+
+    function setPaneSize({ element, viewport }, width, height) {
+      const { canvas } = viewport.renderContext.vtk;
+
+      canvas.width = width;
+      canvas.height = height;
+      Object.defineProperty(element, 'clientWidth', {
+        configurable: true,
+        value: width,
+      });
+      Object.defineProperty(element, 'clientHeight', {
+        configurable: true,
+        value: height,
+      });
+    }
+
+    /** The width and the height of the picture on the canvas. */
+    function getPictureSize(viewport) {
+      const corners = [
+        [-0.5, -0.5, 0],
+        [9.5, -0.5, 0],
+        [-0.5, 29.5, 0],
+        [9.5, 29.5, 0],
+      ].map((corner) => viewport.worldToCanvas(corner));
+
+      return [0, 1].map((axis) => {
+        const values = corners.map((corner) => corner[axis]);
+
+        return Math.max(...values) - Math.min(...values);
+      });
+    }
+
+    function expectSize(viewport, [width, height]) {
+      const size = getPictureSize(viewport);
+
+      expect(size[0]).toBeCloseTo(width, 3);
+      expect(size[1]).toBeCloseTo(height, 3);
+    }
+
+    const FIT = { displayArea: { imageArea: [1, 1] } };
+
+    it('for a display area that is set before or after the turn', () => {
+      const first = createTallImageViewport().viewport;
+      const second = createTallImageViewport().viewport;
+
+      first.setViewState({ rotation: 90 });
+      first.setViewState(FIT);
+      second.setViewState(FIT);
+      second.setViewState({ rotation: 90 });
+
+      // 30 x 10 mm in 200 x 100 pixels: the width decides.
+      expectSize(first, [200, 200 / 3]);
+      expectSize(second, [200, 200 / 3]);
+    });
+
+    it('and keeps the size of the picture while a tool turns it', () => {
+      const { viewport } = createTallImageViewport();
+      const millimetre = () => {
+        const [x0, y0] = viewport.worldToCanvas([0, 0, 0]);
+        const [x1, y1] = viewport.worldToCanvas([1, 0, 0]);
+
+        return Math.hypot(x1 - x0, y1 - y0);
+      };
+
+      viewport.setViewState(FIT);
+      const size = millimetre();
+
+      for (const rotation of [10, 45, 90, 200]) {
+        viewport.setViewFraming({ rotation });
+
+        expect(viewport.getViewState().rotation).toBeCloseTo(rotation, 5);
+        expect(millimetre()).toBeCloseTo(size, 5);
+      }
+
+      expect(viewport.getViewState().displayArea).toEqual(FIT.displayArea);
+    });
+  });
+
   it('rejects invalid custom orientation vectors', () => {
     const { viewport } = track(createViewport());
 

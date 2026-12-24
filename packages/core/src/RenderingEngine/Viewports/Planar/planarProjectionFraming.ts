@@ -377,7 +377,8 @@ function withZoomChangedInCopy(
  * the scale that the display area resolved to, and a zoom or a scale grows it
  * from that scale, about the anchor or, with no anchor, about the centre of
  * the canvas. The display area is cleared as an own undefined property,
- * because `setViewState` merges patches.
+ * because `setViewState` merges patches. A patch that only turns the view
+ * leaves the display area and the size of the picture as they are.
  */
 export function withPlanarProjectionFraming(
   snapshot: PlanarProjectionSnapshot,
@@ -491,8 +492,21 @@ export function withPlanarProjectionFraming(
   if (setsScale) {
     nextCamera.scale = nextScale;
     nextCamera.scaleMode = 'fit';
-  } else if (scaleMode) {
-    nextCamera.scaleMode = scaleMode;
+  } else {
+    if (scaleMode) {
+      nextCamera.scaleMode = scaleMode;
+    }
+
+    // The display area fits the turned slice. A turn of the view, as with the
+    // rotate tool, keeps the size of the picture all the same.
+    if (rotation !== snapshot.metrics.rotation) {
+      nextCamera.scale = getScaleNextToDisplayArea(
+        snapshot,
+        { ...viewState, ...nextCamera },
+        currentScale,
+        true
+      );
+    }
   }
 
   if (dropsDisplayArea) {

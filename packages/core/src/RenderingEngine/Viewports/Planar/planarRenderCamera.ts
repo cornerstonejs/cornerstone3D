@@ -94,10 +94,36 @@ function getSliceCanvasDimensionsAtFit(args: {
 }
 
 /**
+ * The width and the height of the box around a rectangle that is turned about
+ * its centre by `rotation` degrees. A flip does not change it. A quarter turn
+ * swaps the two sides exactly.
+ */
+function getTurnedBoxSize([width, height]: Point2, rotation = 0): Point2 {
+  const radians = (normalizePlanarRotation(rotation) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+
+  if (sin < MIN_SCALE_RATIO) {
+    return [width, height];
+  }
+
+  if (cos < MIN_SCALE_RATIO) {
+    return [height, width];
+  }
+
+  return [width * cos + height * sin, width * sin + height * cos];
+}
+
+/**
  * The pan, zoom and scale that a display area gives on the slice. The scale
  * of the view state multiplies the scale that the display area resolves to,
  * for an area of type SCALE as for an image area, so a zoom next to a
  * display area is against the fit.
+ *
+ * The image of a display area is the picture as the pane shows it: the box
+ * around the slice at the rotation of the view. So a slice on its side fits
+ * by its turned width and height, and the area and the image point are
+ * fractions of that box.
  */
 function deriveDisplayAreaFraming(args: {
   sliceBasis: PlanarSliceBasis;
@@ -115,11 +141,14 @@ function deriveDisplayAreaFraming(args: {
 
   const safeCanvasWidth = getSafeCanvasDimension(canvasWidth);
   const safeCanvasHeight = getSafeCanvasDimension(canvasHeight);
-  const [imageWidthAtFit, imageHeightAtFit] = getSliceCanvasDimensionsAtFit({
-    canvasHeight,
-    canvasWidth,
-    sliceBasis,
-  });
+  const [imageWidthAtFit, imageHeightAtFit] = getTurnedBoxSize(
+    getSliceCanvasDimensionsAtFit({
+      canvasHeight,
+      canvasWidth,
+      sliceBasis,
+    }),
+    camera.rotation
+  );
   let resolvedScale = [...scale] as Point2;
 
   if (displayArea.type === 'SCALE' && displayArea.scale !== undefined) {

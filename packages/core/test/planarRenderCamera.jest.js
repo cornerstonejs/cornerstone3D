@@ -16,6 +16,7 @@ import {
   setPlanarVolumeCameraClippingRange,
   updatePlanarVolumeClippingPlanes,
 } from '../src/RenderingEngine/Viewports/Planar/planarRenderCamera';
+import { getFitParallelScaleFromWorldSize } from '../src/RenderingEngine/Viewports/Planar/planarSliceBasis';
 import setVtkCameraClippingRange from '../src/RenderingEngine/Viewports/setVtkCameraClippingRange';
 
 function expectPoint2Close(actual, expected, precision = 5) {
@@ -311,6 +312,148 @@ describe('derivePlanarFraming', () => {
         expectPoint2Close(presentation.scale, expectedScale);
       }
     );
+
+    describe('of a turned slice', () => {
+      // A slice of 100 x 300 mm, as 100 columns of 1 mm and 150 rows of 2 mm.
+      // The plain fit is that of the slice at rotation 0: its height fills a
+      // canvas that is wider than it, so a canvas pixel is 300 / height mm.
+      const WIDTH = 100;
+      const HEIGHT = 300;
+      const PANES = [
+        ['wide', 600, 200],
+        ['tall', 200, 600],
+        ['square', 400, 400],
+      ];
+
+      function createTallSliceBasis([canvasWidth, canvasHeight]) {
+        return {
+          ...createSliceBasisA(),
+          fitParallelScale: getFitParallelScaleFromWorldSize({
+            canvasWidth,
+            canvasHeight,
+            widthWorld: WIDTH,
+            heightWorld: HEIGHT,
+          }),
+          sliceWidthWorld: WIDTH,
+          sliceHeightWorld: HEIGHT,
+        };
+      }
+
+      /** The box of the corners of the slice on the canvas, by the camera. */
+      function getDrawnBox(pane, camera) {
+        const [canvasWidth, canvasHeight] = pane;
+        const sliceBasis = createTallSliceBasis(pane);
+        const { focalPoint, parallelScale, viewPlaneNormal, viewUp } =
+          resolvePlanarICamera({
+            sliceBasis,
+            camera,
+            canvasWidth,
+            canvasHeight,
+          });
+        const right = [
+          viewUp[1] * viewPlaneNormal[2] - viewUp[2] * viewPlaneNormal[1],
+          viewUp[2] * viewPlaneNormal[0] - viewUp[0] * viewPlaneNormal[2],
+          viewUp[0] * viewPlaneNormal[1] - viewUp[1] * viewPlaneNormal[0],
+        ];
+        const pixelsPerUnit = canvasHeight / (2 * parallelScale);
+        const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        const corners = [-1, 1].flatMap((x) =>
+          [-1, 1].map((y) => {
+            const offset = [
+              10 + (x * WIDTH) / 2 - focalPoint[0],
+              20 + (y * HEIGHT) / 2 - focalPoint[1],
+              30 - focalPoint[2],
+            ];
+
+            return [
+              canvasWidth / 2 + dot(offset, right) * pixelsPerUnit,
+              canvasHeight / 2 - dot(offset, viewUp) * pixelsPerUnit,
+            ];
+          })
+        );
+        const xs = corners.map(([x]) => x);
+        const ys = corners.map(([, y]) => y);
+
+        return {
+          left: Math.min(...xs),
+          top: Math.min(...ys),
+          width: Math.max(...xs) - Math.min(...xs),
+          height: Math.max(...ys) - Math.min(...ys),
+        };
+      }
+
+      const cases = PANES.flatMap(([name, ...pane]) =>
+        [0, 30, 45, 90, 135, 180, 270].flatMap((rotation) =>
+          [
+            {},
+            { flipHorizontal: true },
+            { flipHorizontal: true, flipVertical: true },
+          ].map((flips) => [
+            `${rotation} degrees, ${Object.keys(flips).join(' ') || 'no flip'}, a ${name} pane`,
+            pane,
+            { rotation, ...flips },
+          ])
+        )
+      );
+
+      it.each(cases)('fits the whole slice: %s', (_name, pane, view) => {
+        const box = getDrawnBox(pane, {
+          ...view,
+          displayArea: { imageArea: [1, 1] },
+        });
+
+        expect(Math.max(box.width / pane[0], box.height / pane[1])).toBeCloseTo(
+          1,
+          5
+        );
+        expect(box.left + box.width / 2).toBeCloseTo(pane[0] / 2, 3);
+        expect(box.top + box.height / 2).toBeCloseTo(pane[1] / 2, 3);
+      });
+
+      it('fills a pane of 600 x 200 with the slice on its side', () => {
+        const box = getDrawnBox([600, 200], {
+          rotation: 90,
+          displayArea: { imageArea: [1, 1] },
+        });
+
+        expect(box.width).toBeCloseTo(600, 3);
+        expect(box.height).toBeCloseTo(200, 3);
+      });
+
+      it.each([
+        ['fitWidth', 'width', 200],
+        ['fitHeight', 'height', 600],
+      ])('fits the turned slice by its side of %s', (scaleMode, side, size) => {
+        const box = getDrawnBox([200, 600], {
+          rotation: 90,
+          displayArea: { imageArea: [1, 1], scaleMode },
+        });
+
+        expect(box[side]).toBeCloseTo(size, 3);
+      });
+
+      it('puts the edge of the turned slice on the edge of the pane', () => {
+        const box = getDrawnBox([600, 200], {
+          rotation: 90,
+          displayArea: {
+            imageArea: [2, 2],
+            imageCanvasPoint: { imagePoint: [0, 0.5], canvasPoint: [0, 0.5] },
+          },
+        });
+
+        expect(box.left).toBeCloseTo(0, 3);
+        expect(box.width).toBeCloseTo(300, 3);
+      });
+
+      it('keeps the plain fit of a view without a display area while it turns', () => {
+        const pane = [600, 200];
+        const upright = getDrawnBox(pane, {});
+        const turned = getDrawnBox(pane, { rotation: 90 });
+
+        expect(turned.width).toBeCloseTo(upright.height, 3);
+        expect(turned.height).toBeCloseTo(upright.width, 3);
+      });
+    });
   });
 });
 
