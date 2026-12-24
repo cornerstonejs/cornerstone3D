@@ -9,9 +9,7 @@ import type {
   EventTypes,
   ICamera,
   IStackInput,
-  IViewport,
   IVoxelManager,
-  ImageActor,
   Point2,
   Point3,
   ReferenceViewableCheck,
@@ -20,8 +18,6 @@ import type {
   ViewReferenceSpecifier,
 } from '../../../types';
 import { Events, ViewportStatus, ViewportType } from '../../../enums';
-import cache from '../../../cache/cache';
-import CanvasActor from '../../CanvasActor';
 import triggerEvent from '../../../utilities/triggerEvent';
 import { frameNumberToTimeSeconds } from '../../../utilities/VideoUtilities';
 import FrameRange from '../../../utilities/FrameRange';
@@ -54,6 +50,7 @@ import {
 } from './videoViewportCamera';
 import { createVideoRenderPathResolver } from './VideoRenderPathResolver';
 import VideoResolvedView from './VideoResolvedView';
+import VideoOverlayImages from './VideoOverlayImages';
 import VideoOverlayLayer from './VideoOverlayLayer';
 import {
   getViewStateKeptThroughResize,
@@ -101,14 +98,13 @@ class VideoViewport extends BaseViewport<
   /** The pixels of the frame that `getImageData` read last. */
   private frameScalarData?: FrameScalarData;
 
-  /**
-   * The images drawn over the video, one canvas actor each, in the order
-   * they were added: the labelmap image of the frame on display.
-   */
-  private overlayActors: ActorEntry[] = [];
+  /** The images drawn over the video. */
+  private readonly overlayImages = new VideoOverlayImages(() =>
+    this.getOverlayGeometry()
+  );
 
-  /** The canvas just above the video that the overlay actors draw on. */
-  private readonly overlayLayer: VideoOverlayLayer;
+  /** The canvas just above the video that the overlay images draw on. */
+  private readonly overlayLayer = new VideoOverlayLayer(this.element);
 
   /**
    * The size of the canvas, in CSS pixels, that the view was last laid out
@@ -142,7 +138,6 @@ class VideoViewport extends BaseViewport<
     super(args);
     this.renderingEngineId = args.renderingEngineId;
     this.canvas = args.canvas || getOrCreateCanvas(this.element);
-    this.overlayLayer = new VideoOverlayLayer(this.element);
     this.element.style.position = this.element.style.position || 'relative';
     this.element.style.overflow = 'hidden';
     this.element.style.background = this.element.style.background || '#000';
@@ -215,7 +210,7 @@ class VideoViewport extends BaseViewport<
     const signal = this.getSetDisplaySetsSignal();
 
     this.removeAllData();
-    this.overlayActors = [];
+    this.overlayImages.clear();
 
     for (const [index, { displaySetId, options }] of entries.entries()) {
       const mounted = await this.mountVideo(
@@ -458,12 +453,7 @@ class VideoViewport extends BaseViewport<
    * @param displaySetId - Logical dataset id to remove.
    */
   protected override removeDisplaySetBinding(displaySetId: string): void {
-    const overlayActors = this.overlayActors.filter(
-      (actorEntry) => actorEntry.uid !== displaySetId
-    );
-
-    if (overlayActors.length !== this.overlayActors.length) {
-      this.overlayActors = overlayActors;
+    if (this.overlayImages.remove(displaySetId)) {
       this.render();
       return;
     }
@@ -669,7 +659,7 @@ class VideoViewport extends BaseViewport<
    * image of the frame on display. The video itself has no actor.
    */
   getActors(): ActorEntry[] {
-    return [...this.overlayActors];
+    return [...this.overlayImages.actors];
   }
 
   /**
@@ -687,45 +677,7 @@ class VideoViewport extends BaseViewport<
    * the actor entry, and `callback` is called with the actor.
    */
   addImages(stackInputs: IStackInput[]): void {
-    for (const stackInput of stackInputs) {
-      const image = cache.getImage(stackInput.imageId);
-
-      if (!image) {
-        continue;
-      }
-
-      const actor = new CanvasActor(
-        {
-          getImageData: () => this.getOverlayGeometry(),
-        } as unknown as IViewport,
-        image
-      );
-      const uid =
-        stackInput.displaySetId ??
-        stackInput.representationUID ??
-        stackInput.imageId;
-
-      actor.setVisibility(stackInput.visibility !== false);
-      this.overlayActors = [
-        ...this.overlayActors.filter((actorEntry) => actorEntry.uid !== uid),
-        {
-          uid,
-          actor,
-          ...(stackInput.displaySetId
-            ? { displaySetId: stackInput.displaySetId }
-            : {}),
-          referencedId: stackInput.imageId,
-          representationUID: stackInput.representationUID,
-          reference: stackInput.reference,
-          excludeFromFidelity: stackInput.excludeFromFidelity === true,
-        },
-      ];
-      stackInput.callback?.({
-        imageActor: actor as unknown as ImageActor,
-        imageId: stackInput.imageId,
-      });
-    }
-
+    this.overlayImages.add(stackInputs);
     this.render();
   }
 
@@ -1378,7 +1330,7 @@ class VideoViewport extends BaseViewport<
     }
 
     this.untrackVideoElement();
-    this.overlayActors = [];
+    this.overlayImages.clear();
     this.overlayLayer.remove();
   }
 
@@ -1452,7 +1404,7 @@ class VideoViewport extends BaseViewport<
       return;
     }
 
-    this.overlayLayer.draw(element, this.overlayActors, () =>
+    this.overlayLayer.draw(element, this.overlayImages.actors, () =>
       this.getResolvedView()
     );
     this.setRendered();
