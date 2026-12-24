@@ -130,6 +130,49 @@ describe('containsPoint', () => {
     expect(containsPoint(square, [5, 5], { holes: [hole] })).toBe(false);
     expect(containsPoint(square, [1, 1], { holes: [hole] })).toBe(true);
   });
+
+  it('includes the closing edge when closed is true', () => {
+    // Closing [last, first] edge on the right (x = 10)
+    const rightClosing = [
+      [10, 0],
+      [0, 0],
+      [0, 10],
+      [10, 10],
+    ];
+    expect(containsPoint(rightClosing, [5, 5], { closed: true })).toBe(true);
+    expect(containsPoint(square, [-1, 5], { closed: true })).toBe(false);
+  });
+
+  it.each([0, 1, 2, 3])(
+    'gives the same answer for a closed square that starts at corner %i',
+    (start) => {
+      const turned = [...square.slice(start), ...square.slice(0, start)];
+      const repeated = [...turned, turned[0]];
+      for (let x = -2.5; x < 13; x++) {
+        for (let y = -2.5; y < 13; y++) {
+          const inside = x > 0 && x < 10 && y > 0 && y < 10;
+          for (const outline of [turned, repeated]) {
+            expect([x, y, containsPoint(outline, [x, y])]).toEqual([
+              x,
+              y,
+              inside,
+            ]);
+            expect([
+              x,
+              y,
+              containsPoint(outline, [x, y], { closed: true }),
+            ]).toEqual([x, y, inside]);
+          }
+        }
+      }
+    }
+  );
+
+  it('leaves the closing edge out when closed is false', () => {
+    // The closing edge of the square is the left one, at x = 0
+    expect(containsPoint(square, [-1, 5], { closed: false })).toBe(true);
+    expect(containsPoint(square, [5, 5], { closed: false })).toBe(true);
+  });
 });
 
 describe('containsPoints', () => {

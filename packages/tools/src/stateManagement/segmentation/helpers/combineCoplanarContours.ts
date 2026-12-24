@@ -63,7 +63,7 @@ function separateContacts({
     const [a, b] = hole;
     const point: Types.Point2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const owner = regions.find((r) =>
-      containsPoint(r.outer, point, { closed: false })
+      containsPoint(r.outer, point, { closed: true })
     );
     if (!owner) throw new Error('A contour hole has no enclosing boundary');
     (owner.holes ??= []).push(hole);

@@ -145,6 +145,23 @@ it('imports an outer loop and a tangent void without rounding or dropping the vo
   expect(region.data.contour.holes).toHaveLength(2);
 });
 
+it.each([0, 1, 2, 3])(
+  'keeps two holes in an outline that starts at corner %i',
+  (start) => {
+    const turn = (points) => [
+      ...points.slice(start),
+      ...points.slice(0, start),
+    ];
+    const owner = record('outer', turn(ring()));
+    state.addAnnotation(owner);
+    const { contour } = annotation.get('outer');
+    expect(contour.addHole(turn(ring(1, 4, 2)))).toBeTruthy();
+    expect(contour.addHole(turn(ring(6, 4, 2)))).toBeTruthy();
+    expect(contour.addHole(turn(ring(12, 4, 2)))).toBe(false);
+    expect(owner.data.contour.holes).toHaveLength(2);
+  }
+);
+
 it('still rejects a direct hole touching the edge of a sibling', () => {
   const { live } = region();
   expect(live.addHole(ring(1, 1, 2))).toBeTruthy();

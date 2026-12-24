@@ -94,13 +94,13 @@ export function validRegion(
     }
     if (
       rings.length &&
-      !containsPoint(rings[0], midpoint(ring), { closed: false })
+      !containsPoint(rings[0], midpoint(ring), { closed: true })
     )
       return false;
     for (let i = 1; i < rings.length; i++)
       if (
-        containsPoint(rings[i], midpoint(ring), { closed: false }) ||
-        containsPoint(ring, midpoint(rings[i]), { closed: false })
+        containsPoint(rings[i], midpoint(ring), { closed: true }) ||
+        containsPoint(ring, midpoint(rings[i]), { closed: true })
       )
         return false;
     rings.push(ring);
