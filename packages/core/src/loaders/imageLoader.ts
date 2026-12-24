@@ -801,7 +801,9 @@ export function cancelLoadImage(imageId: string): void {
   // cancel image loading if in progress
   const imageLoadObject = cache.getImageLoadObject(imageId);
 
-  if (imageLoadObject) {
+  // `cancelFn` is optional: the wadouri and wadors loaders and putImageSync
+  // leave it undefined.
+  if (imageLoadObject?.cancelFn) {
     imageLoadObject.cancelFn();
   }
 }
