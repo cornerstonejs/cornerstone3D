@@ -62,7 +62,7 @@ export function getRemountedViewPropOrder<T>(
  * props, in the order of the props. A volume texture lives outside the node
  * and is not uploaded again.
  */
-export function applyViewPropOrder(
+function applyViewPropOrder(
   renderer: PlanarViewportRenderContext['vtk']['renderer'],
   order: unknown[]
 ): void {
@@ -92,7 +92,7 @@ export function applyViewPropOrder(
 }
 
 /** The vtk actors of the actor entries of a binding. */
-export function getBindingActors(
+function getBindingActors(
   binding: ViewportDataBinding<PlanarDisplaySetAppearance> | undefined
 ): unknown[] {
   if (!binding) {
@@ -104,4 +104,35 @@ export function getBindingActors(
     [binding.getActorEntry?.(binding.data)].filter(Boolean);
 
   return entries.map((entry) => entry.actor);
+}
+
+/** The view props of the vtk renderer of a planar viewport, as a copy. */
+export function getViewProps(
+  renderer: PlanarViewportRenderContext['vtk']['renderer']
+): unknown[] {
+  return typeof renderer?.getViewProps === 'function'
+    ? [...renderer.getViewProps()]
+    : [];
+}
+
+/**
+ * Puts the vtk actors of a remounted binding in the place that the actors
+ * of the binding it replaced had in the renderer (`getRemountedViewPropOrder`).
+ * Without this the new actors are drawn last, and an overlay drawn before
+ * them hides them where it writes depth.
+ */
+export function keepViewPropPlace(
+  renderer: PlanarViewportRenderContext['vtk']['renderer'],
+  propsBefore: unknown[],
+  binding: ViewportDataBinding<PlanarDisplaySetAppearance> | undefined
+): void {
+  const order = getRemountedViewPropOrder(
+    propsBefore,
+    getViewProps(renderer),
+    getBindingActors(binding)
+  );
+
+  if (order) {
+    applyViewPropOrder(renderer, order);
+  }
 }

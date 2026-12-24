@@ -156,6 +156,7 @@ import PlanarVolumeMoves from './PlanarVolumeMoves';
 import PlanarGpuSlabHolds from './PlanarGpuSlabHolds';
 import PlanarLayerRouting from './PlanarLayerRouting';
 import PlanarWithheldSlabs from './PlanarWithheldSlabs';
+import PlanarRemounts from './PlanarRemounts';
 import PlanarRequestedImage, {
   getRequestedImageLoad,
 } from './PlanarRequestedImage';
@@ -215,11 +216,6 @@ import {
   type PlanarDataLoadContext,
   withBestCachedImage,
 } from './planarDataLoad';
-import {
-  applyViewPropOrder,
-  getBindingActors,
-  getRemountedViewPropOrder,
-} from './planarViewPropOrder';
 export type { PlanarReferenceContext } from './PlanarViewReferenceController';
 export { getRemountedViewPropOrder } from './planarViewPropOrder';
 export { CPU_SLAB_RETURN_DELAY_MS } from './PlanarGpuSlabHolds';
@@ -239,7 +235,6 @@ import type {
   PlanarViewportInput,
   PlanarViewportInputOptions,
   RenderPlanLayer,
-  RenderPlanReason,
 } from './PlanarViewportTypes';
 
 export type PlanarResetViewStateOptions = {
@@ -321,6 +316,7 @@ class PlanarViewport extends BaseViewport<
     this.layerRouting.slabRested(displaySetId)
   );
   private readonly layerRouting: PlanarLayerRouting;
+  private readonly remounts: PlanarRemounts;
   private readonly volumeMoves = new PlanarVolumeMoves({
     viewportId: this.id,
     bindings: this.bindings,
@@ -342,11 +338,6 @@ class PlanarViewport extends BaseViewport<
    * not stop it; it waits for its end before it removes anything.
    */
   private mountCommit?: Promise<void>;
-  private renderPipelineSwapId = 0;
-  private pendingRenderPipelineUpdate?: {
-    update: Promise<void>;
-    modes: Map<string, PlanarEffectiveRenderMode>;
-  };
 
   // ── Static ───────────────────────────────────────────────────────────
 
@@ -555,6 +546,42 @@ class PlanarViewport extends BaseViewport<
           this.getResolvedView()?.toICamera()
         )?.viewPlaneNormal,
     });
+    this.renderPathErrors = new PlanarRenderPathErrors(
+      this.id,
+      this.renderingEngineId
+    );
+    this.remounts = new PlanarRemounts({
+      bindings: this.bindings,
+      records: this.mountRecords,
+      renderPlan: this.renderPlan,
+      volumeMoves: this.volumeMoves,
+      withheldSlabs: this.withheldSlabByBinding,
+      errors: this.renderPathErrors,
+      renderer,
+      isDestroyed: () => this.isDestroyed,
+      getCurrentBinding: () => this.getCurrentBinding(),
+      getViewState: () => this.viewState,
+      stageViewState: (patch) => this.stageViewState(patch),
+      getCurrentImageIdIndex: () => this.getCurrentImageIdIndex(),
+      getFocalPoint: () =>
+        this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined,
+      runPass: (modes) => this.applyRenderingPipelineUpdate(modes),
+      load: (displaySetId, options, context) =>
+        this.loadPlanarData(displaySetId, options, context),
+      bind: (displaySetId, data, options, isStale) =>
+        this.addLoadedData(displaySetId, data, options, isStale),
+      watchAppearance: (displaySetId) => {
+        const before = this.getAppearanceSnapshot(displaySetId);
+
+        return () =>
+          this.notifyAppearanceChangedSince(displaySetId, 'default', before);
+      },
+      getAppliedAppearance: (displaySetId) =>
+        this.getAppliedAppearance(displaySetId),
+      endVolumeMove: (displaySetId, moved) =>
+        this.endVolumeMove(displaySetId, moved),
+      render: () => this.render(),
+    });
     this.layerRouting = new PlanarLayerRouting({
       bindings: this.bindings,
       records: this.mountRecords,
@@ -571,13 +598,9 @@ class PlanarViewport extends BaseViewport<
           appearance
         ),
       dropVolumeMove: (displaySetId) => this.endVolumeMove(displaySetId, false),
-      getPendingModes: () => this.pendingRenderPipelineUpdate?.modes,
-      startRemount: () => this.startRenderingPipelineUpdate(),
+      getPendingModes: () => this.remounts.getPendingModes(),
+      startRemount: () => this.remounts.start(),
     });
-    this.renderPathErrors = new PlanarRenderPathErrors(
-      this.id,
-      this.renderingEngineId
-    );
     this.dimensionGroup = new PlanarDimensionGroup({
       viewport: {
         element: this.element,
@@ -2023,7 +2046,7 @@ class PlanarViewport extends BaseViewport<
     const remounts =
       renderMode !== undefined &&
       (renderMode !== binding?.rendering.renderMode ||
-        !!this.pendingRenderPipelineUpdate);
+        !!this.remounts.getPendingModes());
 
     this.viewResolver.clear();
 
@@ -2051,7 +2074,7 @@ class PlanarViewport extends BaseViewport<
 
     if (remounts) {
       this.volumeMoves.clearDuePass();
-      this.startRenderingPipelineUpdate();
+      this.remounts.start();
       releaseDraws();
     } else if (binding) {
       this.renderPlan.update(displaySetId, decision);
@@ -2859,9 +2882,7 @@ class PlanarViewport extends BaseViewport<
 
     this.startRequestedVolumeMoves();
 
-    while (this.pendingRenderPipelineUpdate) {
-      await this.pendingRenderPipelineUpdate.update.catch(() => undefined);
-    }
+    await this.remounts.whenSettled();
 
     return this.mountRecords.get(targetDisplaySetId)?.onVolumePath === true;
   }
@@ -2873,7 +2894,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     this.volumeMoves.clearDuePass();
-    this.startRenderingPipelineUpdate();
+    this.remounts.start();
   }
 
   /**
@@ -3625,47 +3646,17 @@ class PlanarViewport extends BaseViewport<
    * rebuild is async but the hook itself is fire-and-forget by contract.
    */
   override updateRenderingPipeline(): void {
-    this.startRenderingPipelineUpdate();
+    this.remounts.start();
   }
 
   /**
-   * Starts a pass of `applyRenderingPipelineUpdate` and keeps it as the
-   * pending pass (`pendingRenderPipelineUpdate`, the pass that has not settled
-   * yet) until it settles. A pass decides the render mode of a display
-   * set before it awaits the data and mounts after, so an appearance change
-   * while a pass is pending starts a new pass, which makes the pending one
-   * stale and decides again for the final appearance.
-   */
-  private startRenderingPipelineUpdate(): void {
-    const modes = new Map<string, PlanarEffectiveRenderMode>();
-    const update = this.applyRenderingPipelineUpdate(modes);
-
-    this.pendingRenderPipelineUpdate = { update, modes };
-    void update.finally(() => {
-      if (this.pendingRenderPipelineUpdate?.update === update) {
-        this.pendingRenderPipelineUpdate = undefined;
-      }
-    });
-  }
-
-  /**
-   * One pass of the live remount. The pass first decides and loads the data
-   * of every binding, then mounts the bindings whose render mode changes,
-   * one after the other. A binding whose decision, load or mount throws
-   * keeps its render path and gets the stored appearance
-   * (`releaseWithheldSlabAfterError`). From its start to its end it holds the renders of
-   * this viewport (`PlanarDrawHolds`), so no frame shows the new source
-   * with the old overlays while a mount waits for its data. An overlay that
-   * has no backend of its own follows the backend of the render mode that the
-   * pass chose for the source, as it follows the mounted source otherwise.
-   * Each remounted binding keeps the place of the one it replaces in the draw
-   * order (`keepViewPropPlace`). A binding whose render mode stays gets the
-   * stored appearance when it drew a withheld slab.
-   *
-   * The pass also makes the moves from the frame path to the volume path
-   * that were asked for (`PlanarVolumeMoves.request`): see `remountBindings`. A pass
-   * that started with such a request and mounted the source again fires
-   * `CAMERA_MODIFIED` once when the view changed, after its one render.
+   * One pass of the live remount (`PlanarRemounts.remountBindings`), with what
+   * the viewport does around it. From its start to its end it holds the renders
+   * of this viewport (`PlanarDrawHolds`), so no frame shows the new source
+   * with the old overlays while a mount waits for its data. A pass
+   * that started with a requested move to the volume and mounted the source
+   * again fires `CAMERA_MODIFIED` once when the view changed, after its one
+   * render.
    */
   private async applyRenderingPipelineUpdate(
     pendingModes: Map<string, PlanarEffectiveRenderMode>
@@ -3674,7 +3665,6 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    const swapId = ++this.renderPipelineSwapId;
     const sourceBinding = this.getCurrentBinding();
     const previousCamera = this.volumeMoves.isEmpty()
       ? undefined
@@ -3684,7 +3674,7 @@ class PlanarViewport extends BaseViewport<
     const releaseDraws = this.drawHolds.hold();
 
     try {
-      changed = await this.remountBindings(swapId, pendingModes);
+      changed = await this.remounts.remountBindings(pendingModes);
 
       if (changed) {
         this.finishRemount();
@@ -3714,295 +3704,6 @@ class PlanarViewport extends BaseViewport<
       renderingEngineId: this.renderingEngineId,
       viewportId: this.id,
     });
-  }
-
-  /**
-   * Decides, loads and mounts the bindings of one pass of
-   * `applyRenderingPipelineUpdate`. Returns whether the pass is still the
-   * current one and changed a binding.
-   *
-   * A display set keeps the path that it is mounted on: one on the volume
-   * path stays there, and one on the frame path stays on its images
-   * whatever its slab and the cache say now, unless its move was asked for
-   * (`PlanarVolumeMoves.request`). An overlay of other images is on its own volume
-   * from its mount on when its images form one (`drawsFromOwnVolume`), so a
-   * move of the source moves no overlay. A display set that moves is
-   * mounted on the volume in place (`moveBindingToVolumePath`). A move that
-   * fails keeps the frame path and puts back the orientation that the
-   * request replaced.
-   */
-  private async remountBindings(
-    swapId: number,
-    pendingModes: Map<string, PlanarEffectiveRenderMode>
-  ): Promise<boolean> {
-    const isStale = () =>
-      swapId !== this.renderPipelineSwapId || this.isDestroyed;
-    let changed = false;
-
-    // Remount the source binding first: overlays without an explicit
-    // renderBackend inherit the source's mounted backend, so the source must
-    // resolve to the new backend before the overlays re-run their decisions
-    // (the source is not guaranteed to be first in insertion order after a
-    // promoteSourceDisplaySetId).
-    const sourceBinding = this.getCurrentBinding();
-    const bindingEntries = Array.from(this.bindings.entries());
-    const orderedEntries = [
-      ...bindingEntries.filter(([, binding]) => binding === sourceBinding),
-      ...bindingEntries.filter(([, binding]) => binding !== sourceBinding),
-    ];
-    const mounts: Array<{
-      displaySetId: string;
-      binding: ViewportDataBinding<PlanarDisplaySetAppearance>;
-      data: LoadedData<PlanarPayload>;
-      renderMode: PlanarEffectiveRenderMode;
-      reason?: RenderPlanReason;
-    }> = [];
-    let sourceRenderBackend: EffectiveRenderBackend | undefined;
-
-    for (const [displaySetId, binding] of orderedEntries) {
-      if (isStale()) {
-        return false;
-      }
-
-      // Skip bindings that were removed or replaced (e.g. by a concurrent
-      // setDisplaySets) since this pass started.
-      if (this.bindings.get(displaySetId) !== binding) {
-        continue;
-      }
-
-      const mounted = this.mountRecords.get(displaySetId);
-
-      if (!mounted) {
-        continue;
-      }
-
-      const { options } = mounted;
-      const movesToVolumePath =
-        !mounted.onVolumePath && this.volumeMoves.has(displaySetId);
-
-      try {
-        const { data, selectedPath } = await this.loadPlanarData(
-          displaySetId,
-          {
-            ...options,
-            volumeId: options.volumeId ?? mounted.requestedVolumeId,
-            orientation: this.viewState.orientation,
-            role: binding.role,
-            renderBackend:
-              binding === sourceBinding
-                ? options.renderBackend
-                : (options.renderBackend ?? sourceRenderBackend),
-          },
-          {
-            pendingModes,
-            descriptor: mounted.descriptor,
-            preferVolumePath: mounted.onVolumePath || movesToVolumePath,
-            keepsFramePath: !mounted.onVolumePath && !movesToVolumePath,
-          }
-        );
-
-        if (binding === sourceBinding) {
-          sourceRenderBackend = getRenderBackendForRenderMode(
-            selectedPath.renderMode
-          );
-        }
-
-        if (isStale() || this.bindings.get(displaySetId) !== binding) {
-          continue;
-        }
-
-        if (selectedPath.renderMode === binding.rendering.renderMode) {
-          this.renderPlan.update(displaySetId, selectedPath);
-          this.releaseWithheldSlab(displaySetId, binding);
-          this.endVolumeMove(displaySetId, false);
-          continue;
-        }
-
-        mounts.push({
-          displaySetId,
-          binding,
-          data,
-          renderMode: selectedPath.renderMode,
-          reason: selectedPath.reason,
-        });
-      } catch (error) {
-        this.renderPathErrors.report(error, displaySetId);
-        this.releaseWithheldSlabAfterError(displaySetId, binding);
-        this.endVolumeMove(displaySetId, false);
-      }
-    }
-
-    for (const { displaySetId, binding, data, renderMode, reason } of mounts) {
-      if (isStale()) {
-        return false;
-      }
-
-      if (this.bindings.get(displaySetId) !== binding) {
-        continue;
-      }
-
-      const undoMove =
-        isImageRenderMode(binding.rendering.renderMode) &&
-        isVolumeRenderMode(renderMode)
-          ? this.moveBindingToVolumePath(displaySetId, binding, data)
-          : undefined;
-      let added = false;
-
-      try {
-        const propsBefore = this.getViewProps();
-        const appearanceBefore =
-          undoMove?.appearanceBefore ??
-          this.getAppearanceSnapshot(displaySetId);
-
-        added = await this.addLoadedData(
-          displaySetId,
-          data,
-          { renderMode, role: binding.role },
-          () => isStale() || this.bindings.get(displaySetId) !== binding
-        );
-
-        if (added) {
-          this.keepViewPropPlace(propsBefore, this.bindings.get(displaySetId));
-          this.renderPlan.update(displaySetId, { reason });
-          this.notifyAppearanceChangedSince(
-            displaySetId,
-            'default',
-            appearanceBefore
-          );
-        }
-
-        changed = changed || added;
-      } catch (error) {
-        this.renderPathErrors.report(error, displaySetId);
-        this.releaseWithheldSlabAfterError(displaySetId, binding);
-      }
-
-      if (undoMove && !added) {
-        undoMove.undo();
-      }
-
-      if (undoMove && (added || !isStale())) {
-        this.endVolumeMove(displaySetId, added);
-      }
-    }
-
-    return changed && !isStale();
-  }
-
-  /**
-   * Prepares the mount of a display set that moves from the frame path to
-   * the volume path, before its new binding takes the view state and the
-   * appearance, so its first draw shows the image on display in its place:
-   * - the mount record says that it is on the volume path, with the id of
-   *   the volume that it shows;
-   * - the overrides of its appearance stay as they are: a window, an invert
-   *   or a VOI LUT function that the user or the application set stays on
-   *   display, and a key without one takes the default of the volume, the
-   *   one of its canonical middle image, in place of the default of the
-   *   image on display;
-   * - for the source, the slice of the view state becomes the world point of
-   *   the image on display, by its place in the volume: the volume sorts its
-   *   images by position, so the index of the image can be another. A slice
-   *   that a caller gave as a world point meanwhile stays. An orientation
-   *   name that the frame path drew as the plane of the images becomes
-   *   ACQUISITION, so the volume shows the images as they were shown.
-   *
-   * @returns The appearance before the move, and a function that puts the
-   * mount record and the view state back for a mount that did not bind.
-   */
-  private moveBindingToVolumePath(
-    displaySetId: string,
-    binding: ViewportDataBinding<PlanarDisplaySetAppearance>,
-    data: LoadedData<PlanarPayload>
-  ): {
-    appearanceBefore: ReturnType<PlanarViewport['getAppearanceSnapshot']>;
-    undo: () => void;
-  } {
-    const mounted = this.mountRecords.get(displaySetId);
-    const appearanceBefore = this.getAppearanceSnapshot(displaySetId);
-    const viewStateBefore = this.viewState;
-
-    if (mounted) {
-      this.mountRecords.set(displaySetId, {
-        ...mounted,
-        onVolumePath: true,
-        options: getMountedOptions(
-          { ...mounted.options, volumeId: mounted.requestedVolumeId },
-          true,
-          data.volumeId
-        ),
-      });
-    }
-
-    if (binding === this.getCurrentBinding()) {
-      this.stageViewState(
-        this.getViewStateOnVolumePath(mounted?.descriptor, binding, data)
-      );
-    }
-
-    return {
-      appearanceBefore,
-      undo: () => {
-        if (mounted && this.mountRecords.get(displaySetId)) {
-          this.mountRecords.set(displaySetId, mounted);
-        }
-
-        if (this.bindings.get(displaySetId) === binding) {
-          this.viewResolver.clear();
-          this.viewState = {
-            ...this.viewState,
-            slice: viewStateBefore.slice,
-            orientation: viewStateBefore.orientation,
-          };
-        }
-      },
-    };
-  }
-
-  /**
-   * The slice and the orientation of the view state of a source that moves
-   * from the frame path to the volume path (`moveBindingToVolumePath`).
-   */
-  private getViewStateOnVolumePath(
-    dataSet: PlanarDisplaySetDescriptor | undefined,
-    binding: ViewportDataBinding<PlanarDisplaySetAppearance>,
-    data: LoadedData<PlanarPayload>
-  ): Partial<PlanarViewState> {
-    const { slice, orientation } = this.viewState;
-    const patch: Partial<PlanarViewState> = {};
-    const frameData = binding.data as LoadedData<PlanarPayload>;
-    const imageId = frameData.imageIds[this.getCurrentImageIdIndex()];
-    const volumeImageIdIndex = data.imageVolume?.imageIds?.indexOf(imageId);
-    const sliceWorldPoint =
-      data.imageVolume && volumeImageIdIndex >= 0
-        ? getVolumeImageIdIndexWorldPoint(data.imageVolume, volumeImageIdIndex)
-        : (this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined);
-
-    if (
-      dataSet &&
-      typeof orientation === 'string' &&
-      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
-        dataSet,
-        orientation
-      )
-    ) {
-      patch.orientation = OrientationAxis.ACQUISITION;
-    }
-
-    if (slice?.kind !== 'volumePoint' && sliceWorldPoint) {
-      patch.slice = {
-        kind: 'volumePoint',
-        sliceWorldPoint: data.imageVolume
-          ? getPointOfTurnedView(
-              data.imageVolume,
-              patch.orientation ?? orientation,
-              sliceWorldPoint
-            )
-          : ([...sliceWorldPoint] as Point3),
-      };
-    }
-
-    return patch;
   }
 
   /**
@@ -4050,73 +3751,6 @@ class PlanarViewport extends BaseViewport<
     this.viewResolver.clear();
     this.updateBindingsCameraState();
     this.render();
-  }
-
-  /**
-   * Gives a binding the stored appearance when it drew a withheld slab
-   * (`setAppearanceState`) and keeps its render mode after all. Its entry of
-   * the render plan then reads the stored slab.
-   */
-  private releaseWithheldSlab(
-    displaySetId: string,
-    binding: ViewportDataBinding<PlanarDisplaySetAppearance>
-  ): void {
-    if (!this.withheldSlabByBinding.release(binding)) {
-      return;
-    }
-
-    const props = this.getAppliedAppearance(displaySetId);
-
-    if (props !== undefined) {
-      binding.updateAppearance(props);
-      this.render();
-    }
-
-    this.renderPlan.update(displaySetId);
-  }
-
-  /**
-   * Gives the mounted binding of a display set the stored appearance after
-   * its remount failed, so the render path that works draws the new slab and
-   * no binding keeps a withheld slab.
-   */
-  private releaseWithheldSlabAfterError(
-    displaySetId: string,
-    binding: ViewportDataBinding<PlanarDisplaySetAppearance>
-  ): void {
-    if (!this.isDestroyed && this.bindings.get(displaySetId) === binding) {
-      this.releaseWithheldSlab(displaySetId, binding);
-    }
-  }
-
-  /** The view props of the vtk renderer of this viewport, as a copy. */
-  private getViewProps(): unknown[] {
-    const renderer = this.renderContext.vtk.renderer;
-
-    return typeof renderer?.getViewProps === 'function'
-      ? [...renderer.getViewProps()]
-      : [];
-  }
-
-  /**
-   * Puts the vtk actors of a remounted binding in the place that the actors
-   * of the binding it replaced had in the renderer (`getRemountedViewPropOrder`).
-   * Without this the new actors are drawn last, and an overlay drawn before
-   * them hides them where it writes depth.
-   */
-  private keepViewPropPlace(
-    propsBefore: unknown[],
-    binding: ViewportDataBinding<PlanarDisplaySetAppearance> | undefined
-  ): void {
-    const order = getRemountedViewPropOrder(
-      propsBefore,
-      this.getViewProps(),
-      getBindingActors(binding)
-    );
-
-    if (order) {
-      applyViewPropOrder(this.renderContext.vtk.renderer, order);
-    }
   }
 
   /**
