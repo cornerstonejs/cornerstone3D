@@ -1,6 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { labelAt } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { indexInGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
 import { labelmapHits } from './labelmapHits';
 
 type Options = { viewport?: Types.IViewport; searchRadius?: number };
@@ -24,8 +24,14 @@ export function getSegmentIndexAtLabelmapBorder(
     for (let i = -radius; i <= radius; i++) {
       for (let j = -radius; j <= radius; j++) {
         if (!i && !j) continue;
-        const neighbor = viewport.canvasToWorld([x + i, y + j]);
-        if (labelAt(grid, neighbor) !== value) return segmentIndex;
+        const neighbor = indexInGrid(
+          grid,
+          viewport.canvasToWorld([x + i, y + j])
+        );
+        // The edge of the mask is no border. Test the position and not the
+        // value: an unpainted voxel of a run-length mask reads undefined too.
+        if (neighbor && grid.voxelManager.getAtIJK(...neighbor) !== value)
+          return segmentIndex;
       }
     }
   }

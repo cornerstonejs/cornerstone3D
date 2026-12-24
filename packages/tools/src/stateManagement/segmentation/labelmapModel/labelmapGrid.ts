@@ -225,15 +225,26 @@ function alignedFrameGrid(
   }
 }
 
-/** Test all axes. An x index past the edge must not wrap into the next row. */
-export function labelAt(
+/**
+ * The index of a point in the grid, undefined outside it. Test all axes: an x
+ * index past the edge must not wrap into the next row.
+ */
+export function indexInGrid(
   grid: LabelmapGrid,
   world: Types.Point3
-): number | undefined {
+): Types.Point3 | undefined {
   // At an exact midpoint, pick the higher mask index regardless of view direction.
   // 3D Slicer's picker does the same on zero-based grids (k = 0.5 picks slice 1).
   const index = utilities.transformWorldToIndex(grid.imageData, world);
   const size = grid.imageData.getDimensions();
-  if (index.every((v, i) => v >= 0 && v < size[i]))
-    return grid.voxelManager.getAtIJK(index[0], index[1], index[2]);
+  if (index.every((v, i) => v >= 0 && v < size[i])) return index;
+}
+
+/** The label at a point. An unpainted voxel can read undefined, as outside. */
+export function labelAt(
+  grid: LabelmapGrid,
+  world: Types.Point3
+): number | undefined {
+  const index = indexInGrid(grid, world);
+  if (index) return grid.voxelManager.getAtIJK(index[0], index[1], index[2]);
 }
