@@ -60,6 +60,9 @@ export function getTransferSyntaxForContentType(contentType: string): string {
   // http://dicom.nema.org/medical/dicom/current/output/chtml/part18/chapter_6.html#table_6.1.1.8-3b
   const defaultTransferSyntaxByType = {
     'image/jpeg': '1.2.840.10008.1.2.4.50',
+    // image/dicom-rle is the PS3.18 Table 8.7.3-5 name; image/x-dicom-rle is
+    // the experimental name it replaced, kept for servers that still send it.
+    'image/dicom-rle': '1.2.840.10008.1.2.5',
     'image/x-dicom-rle': '1.2.840.10008.1.2.5',
     'image/x-jls': '1.2.840.10008.1.2.4.80',
     'image/jls': '1.2.840.10008.1.2.4.80',
