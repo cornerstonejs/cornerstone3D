@@ -72,7 +72,8 @@ change a requirement.
 - **VIDEO-U-14** The clinician can zoom and pan. A zoom at a point keeps that
   point in its place on the screen. A pan moves the picture with the pointer, at
   each magnification and rotation.
-- **VIDEO-U-15** The clinician can rotate the picture clockwise by any angle.
+- **VIDEO-U-15** The clinician can rotate the picture clockwise by any angle,
+  about the centre of the viewport.
 - **VIDEO-U-16** The zoom, the pan and the rotation stay from frame to frame. A
   change of them, of the window or of the size of the viewport does not
   interrupt a video that plays.
