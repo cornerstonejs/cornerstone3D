@@ -177,7 +177,8 @@ export function metadataForDataset(
       // NumberOfFrames is IS (a decimal string), not a binary integer
       numberOfFrames: dataSet.intString('x00280008'),
       isNMReconstructable:
-        isNMReconstructable(imageSubType) && modality.includes('NM'),
+        isNMReconstructable(imageSubType) &&
+        (modality?.includes('NM') ?? false),
     };
   }
 
