@@ -76,6 +76,16 @@ export const setSegmentationClean = (segmentationId: string) => {
   }
 };
 
+/** Forgets the indices of a removed segmentation. Its id can be used again. */
+export const clearCachedSegmentIndices = (segmentationId: string) => {
+  segmentIndicesCache.delete(segmentationId);
+};
+
+/** Forgets the indices of every segmentation, for a reset of the state. */
+export const clearAllCachedSegmentIndices = () => {
+  segmentIndicesCache.clear();
+};
+
 export const getCachedSegmentIndices = (segmentationId: string) => {
   const cached = segmentIndicesCache.get(segmentationId);
   if (cached && !cached.isDirty) {

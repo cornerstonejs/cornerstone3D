@@ -40,6 +40,10 @@ import {
 import { awaitsPhases } from './labelmapModel/labelmapFrames';
 import { volumeOverImages } from './labelmapModel/labelmapLayerStore';
 import { releaseReplacedLabelmap } from './labelmapModel/maskImageLifetime';
+import {
+  clearAllCachedSegmentIndices,
+  clearCachedSegmentIndices,
+} from '../../utilities/segmentation/utilities';
 const initialDefaultState: SegmentationState = {
   segmentations: [],
 };
@@ -86,6 +90,7 @@ export default class SegmentationStateManager {
       for (const record of segmentationEntries()) detach(record);
     }
     this.labelmapImageReferenceResolver.reset();
+    clearAllCachedSegmentIndices();
     this.state = Object.freeze(
       csUtils.deepClone(initialDefaultState) as SegmentationState
     );
@@ -244,6 +249,7 @@ export default class SegmentationStateManager {
     // Purge cached image-id reference entries so stale labelmaps don't
     // accumulate across reloads.
     this.labelmapImageReferenceResolver.removeSegmentation(segmentationId);
+    clearCachedSegmentIndices(segmentationId);
 
     if (entry) detach(entry);
     else if (this !== defaultSegmentationStateManager) {

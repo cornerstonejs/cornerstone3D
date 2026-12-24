@@ -9,7 +9,12 @@ import type { Types } from '@cornerstonejs/core';
 import { getUniqueSegmentIndices } from './getUniqueSegmentIndices';
 import addSegmentations from '../../stateManagement/segmentation/addSegmentations';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { removeAllSegmentations } from '../../stateManagement/segmentation/removeSegmentation';
+import {
+  removeAllSegmentations,
+  removeSegmentation,
+} from '../../stateManagement/segmentation/removeSegmentation';
+import { defaultSegmentationStateManager } from '../../stateManagement/segmentation/SegmentationStateManager';
+import { getEntry } from '../../stateManagement/records';
 import { addSegment } from '../../stateManagement/segmentation/addSegment';
 import { removeSegment } from '../../stateManagement/segmentation/removeSegment';
 import { setActiveSegmentIndex } from '../../stateManagement/segmentation/segmentIndex';
@@ -374,5 +379,56 @@ describe('getUniqueSegmentIndices', () => {
 
     expect(getUniqueSegmentIndices('seg-4d')).toEqual([2]);
     jest.restoreAllMocks();
+  });
+
+  describe('of surfaces, when the id of a segmentation is used again', () => {
+    const segmentationId = 'seg-again';
+    const read = () => getUniqueSegmentIndices(segmentationId);
+    const add = (segmentIndices: number[]) =>
+      addSegmentations([
+        {
+          segmentationId,
+          representation: {
+            type: 'Surface' as never,
+            data: {
+              geometryIds: new Map(
+                segmentIndices.map((index) => [index, `mesh-${index}`])
+              ),
+            },
+          },
+        },
+      ]);
+
+    it.each([
+      ['removeSegmentation', () => removeSegmentation(segmentationId)],
+      ['removeAllSegmentations', removeAllSegmentations],
+      ['a reset', () => defaultSegmentationStateManager.resetState()],
+    ])('gives the new segments after %s', (_name, remove) => {
+      for (const segmentIndices of [[1], [1, 2], [2]]) {
+        add(segmentIndices);
+        expect(read()).toEqual(segmentIndices);
+        remove();
+      }
+    });
+
+    it('knows nothing of a removed segmentation', () => {
+      add([1]);
+      expect(read()).toEqual([1]);
+      removeSegmentation(segmentationId);
+
+      expect(read).toThrow('No segmentation found for segmentationId');
+    });
+
+    it('still knows a segmentation that it could not remove', () => {
+      add([1, 2]);
+      const known = read();
+      const entry = getEntry({ segmentationId });
+      entry.locked = true;
+
+      expect(removeSegmentation(segmentationId)).toBe(false);
+      expect(read()).toBe(known);
+
+      entry.locked = false;
+    });
   });
 });
