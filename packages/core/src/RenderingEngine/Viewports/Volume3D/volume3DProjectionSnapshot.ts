@@ -1,3 +1,4 @@
+import { vec3 } from 'gl-matrix';
 import { OrientationAxis } from '../../../enums';
 import type { ICamera, Point3 } from '../../../types';
 import {
@@ -10,9 +11,15 @@ import {
   getVolume3DProjectionZoom,
   getVolume3DRotationReference,
 } from './volume3DProjectionCamera';
-import { getOrientationVectors } from './volume3DFitCamera';
+import {
+  VOLUME_3D_FIT_VIEW_ANGLE,
+  getOrientationVectors,
+  getVolume3DFitCamera,
+  type Volume3DFitContent,
+} from './volume3DFitCamera';
 import {
   VOLUME3D_PROJECTION_ID,
+  type Volume3DProjectionFit,
   type Volume3DProjectionRequest,
   type Volume3DProjectionSnapshot,
 } from './Volume3DProjectionTypes';
@@ -83,10 +90,8 @@ function getZeroRotationView(
  * there. The fit of a camera is the fit for this view up, so a turn about
  * the view axis keeps the zoom of the framing. Undefined where the view of
  * rotation 0 gives no direction.
- *
- * @internal
  */
-export function getVolume3DZeroRotationViewUp(
+function getVolume3DZeroRotationViewUp(
   viewport: Volume3DProjectionRequest['viewport'],
   camera: ZeroRotationView
 ): Point3 | undefined {
@@ -97,6 +102,49 @@ export function getVolume3DZeroRotationViewUp(
     zeroRotationView?.viewUp,
     zeroRotationView?.viewPlaneNormal
   );
+}
+
+/**
+ * The fit of the zoom and the pan of the projection service: the fit that
+ * `resetViewState` gives for the view plane normal of the direction at
+ * rotation 0, with its focal point, its parallel scale, and the distance
+ * and the view angle of its camera. A turn about the view axis does not
+ * change it, so a rotation keeps the zoom, as on the planar viewport and
+ * on the legacy 3D viewport. Undefined when the viewport shows nothing to
+ * fit.
+ *
+ * @param viewport - The viewport, by which its view of rotation 0 is kept.
+ * @param ctx - The render context of the viewport.
+ * @param content - What the viewport shows, `getVolume3DFitContent`.
+ * @param direction - The view plane normal of the fit, and the view up of
+ *   rotation 0 where the viewport has no view of rotation 0 to take it
+ *   from.
+ */
+export function getVolume3DProjectionFit(
+  viewport: Volume3DProjectionRequest['viewport'],
+  ctx: Parameters<typeof getVolume3DFitCamera>[0],
+  content: Volume3DFitContent,
+  direction: ZeroRotationView
+): Volume3DProjectionFit | undefined {
+  const { bounds } = content;
+
+  if (bounds[0] > bounds[1] || bounds[2] > bounds[3] || bounds[4] > bounds[5]) {
+    return;
+  }
+
+  const fit = getVolume3DFitCamera(
+    ctx,
+    content,
+    direction.viewPlaneNormal,
+    getVolume3DZeroRotationViewUp(viewport, direction) ?? direction.viewUp
+  );
+
+  return {
+    focalPoint: fit.focalPoint,
+    parallelScale: fit.parallelScale,
+    distance: vec3.distance(fit.position, fit.focalPoint),
+    viewAngle: VOLUME_3D_FIT_VIEW_ANGLE,
+  };
 }
 
 /**

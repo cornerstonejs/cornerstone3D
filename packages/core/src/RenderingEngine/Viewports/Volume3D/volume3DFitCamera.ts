@@ -1,20 +1,46 @@
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
+import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
+import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import { vec3 } from 'gl-matrix';
 import { MPR_CAMERA_VALUES } from '../../../constants';
 import { OrientationAxis } from '../../../enums';
 import { getConfiguration } from '../../../init';
-import type { ICamera, IImageVolume, Point3 } from '../../../types';
+import type {
+  ICamera,
+  IImageVolume,
+  Point3,
+  ResetCameraOptions,
+} from '../../../types';
+import { isImageActor } from '../../../utilities/actorCheck';
 import getAcquisitionPlaneOrientation from '../../../utilities/getAcquisitionPlaneOrientation';
 import { getCubeSizeInView } from '../../../utilities/getPlaneCubeIntersectionDimensions';
 import hasNaNValues from '../../../utilities/hasNaNValues';
+import isEqual from '../../../utilities/isEqual';
 import { getVolumeCenterIJK } from '../../helpers/getVolumeCenterIJK';
+import applyVolume3DCamera from './applyVolume3DCamera';
+import {
+  getActorEntries,
+  type Volume3DBinding,
+  type Volume3DBindings,
+} from './volume3DBindings';
 import type {
   Volume3DCamera,
+  Volume3DRendering,
+  Volume3DVolumeRendering,
   Volume3DVtkVolumeAdapterContext,
 } from './VolumeViewport3DTypes';
 
 const VOLUME_3D_RADIUS_MULTIPLIER = 10;
+
+/**
+ * What a fit holds: the bounds, and the image data when these are the bounds
+ * of an image cube, which the fit then measures along its own axes.
+ *
+ * @internal
+ */
+export type Volume3DFitContent = { imageData?: vtkImageData; bounds: number[] };
 
 /**
  * The view angle in degrees of the fit of a 3D viewport, at a mount and at a
@@ -76,7 +102,7 @@ export function getInitialVolume3DCamera(
  */
 export function getVolume3DFitCamera(
   ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>,
-  content: { imageData?: vtkImageData; bounds: number[] },
+  content: Volume3DFitContent,
   viewPlaneNormal: Point3,
   viewUp: Point3
 ): {
@@ -311,6 +337,168 @@ function getBoundsSizeInView(
     widthWorld: Math.max(...along.right) - Math.min(...along.right),
     heightWorld: Math.max(...along.up) - Math.min(...along.up),
   };
+}
+
+/**
+ * Fits the camera to content from the direction that it has now, as the
+ * legacy viewports reset it: with `resetZoom: false` the parallel scale
+ * stays, and with `resetPan: false` or `resetToCenter: false` the focal point
+ * is the one of `getResetFocalPoint`.
+ *
+ * @internal
+ */
+export function resetVolume3DCamera(
+  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>,
+  content: Volume3DFitContent,
+  camera: Volume3DCamera & ICamera,
+  {
+    resetPan = true,
+    resetZoom = true,
+    resetToCenter = true,
+  }: ResetCameraOptions
+): void {
+  const fit = getVolume3DFitCamera(
+    ctx,
+    content,
+    camera.viewPlaneNormal,
+    camera.viewUp
+  );
+  const focalPoint = getResetFocalPoint(fit.focalPoint, camera, {
+    resetPan,
+    resetToCenter,
+  });
+  const position = vec3.add(
+    vec3.create(),
+    focalPoint,
+    vec3.subtract(vec3.create(), fit.position, fit.focalPoint)
+  ) as Point3;
+
+  applyVolume3DCamera(ctx, {
+    parallelScale: resetZoom ? fit.parallelScale : camera.parallelScale,
+    focalPoint,
+    position,
+    viewAngle: VOLUME_3D_FIT_VIEW_ANGLE,
+    viewUp: fit.viewUpToUse,
+  });
+  setVolume3DPhysicalCamera(ctx, fit.radius, focalPoint);
+}
+
+/**
+ * Turns the camera to the orientation of the options and fits what the
+ * renderer shows, as the legacy 3D viewport did when it was made. A
+ * viewport that shows a surface or a prop of a tool before any volume then
+ * looks from that side. With nothing visible the fit is the one of an
+ * empty scene: ten bounding radii of the box from -1 to 1 away. No
+ * orientation, or the acquisition plane, which needs a volume, keeps the
+ * camera of vtk.js, as on the legacy viewport.
+ */
+export function turnToOrientationOption(
+  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>
+): void {
+  const { orientation } = ctx.viewport.options;
+
+  if (!orientation || orientation === OrientationAxis.ACQUISITION) {
+    return;
+  }
+
+  const vtkCamera = ctx.vtk.renderer.getActiveCamera();
+  const { viewPlaneNormal, viewUp } = getOrientationVectors({
+    fallbackViewPlaneNormal: vtkCamera.getViewPlaneNormal() as Point3,
+    fallbackViewUp: vtkCamera.getViewUp() as Point3,
+    orientation,
+  });
+  const fit = getVolume3DFitCamera(
+    ctx,
+    { bounds: ctx.vtk.renderer.computeVisiblePropBounds() },
+    viewPlaneNormal,
+    viewUp
+  );
+
+  applyVolume3DCamera(ctx, {
+    viewPlaneNormal,
+    viewUp: fit.viewUpToUse,
+    focalPoint: fit.focalPoint,
+    position: fit.position,
+    parallelScale: fit.parallelScale,
+    viewAngle: VOLUME_3D_FIT_VIEW_ANGLE,
+  });
+  setVolume3DPhysicalCamera(ctx, fit.radius, fit.focalPoint);
+}
+
+/**
+ * What a reset fits: the image cube of the volume of the default actor
+ * when that actor is a volume, else the bounds of every visible prop. A
+ * visible geometry display set that reaches outside the image cube is
+ * content too: the fit is then the bounds of the cube and of the geometry.
+ */
+export function getVolume3DFitContent(
+  renderer: vtkRenderer,
+  bindings: Volume3DBindings,
+  currentBinding: Volume3DBinding | undefined
+): Volume3DFitContent {
+  const actorEntry = currentBinding && getActorEntries(currentBinding)[0];
+
+  if (actorEntry && isImageActor(actorEntry)) {
+    const rendering = Array.from(bindings.values())
+      .map((binding) => binding.rendering as Volume3DVolumeRendering)
+      .find(
+        (volumeRendering) =>
+          volumeRendering?.renderMode === 'vtkVolume3d' &&
+          volumeRendering.actor === actorEntry.actor
+      );
+    const imageData =
+      rendering?.imageVolume?.imageData ??
+      (actorEntry.actor as vtkVolume).getMapper()?.getInputData();
+
+    if (imageData) {
+      const imageBounds = imageData.getBounds();
+      const bounds = getBoundsWithGeometry(bindings, imageBounds);
+
+      return isEqual(bounds, imageBounds) ? { imageData, bounds } : { bounds };
+    }
+  }
+
+  return { bounds: renderer.computeVisiblePropBounds() };
+}
+
+/**
+ * The bounds grown to hold every visible actor of the geometry display
+ * sets. A prop that a tool gave to the renderer is not counted.
+ */
+function getBoundsWithGeometry(
+  bindings: Volume3DBindings,
+  bounds: number[]
+): number[] {
+  const grown = [...bounds];
+
+  for (const binding of bindings.values()) {
+    const rendering = binding.rendering as Volume3DRendering;
+
+    if (rendering.renderMode !== 'vtkGeometry3d') {
+      continue;
+    }
+
+    for (const { actor } of rendering.actors) {
+      const actorBounds = (actor as vtkActor).getBounds();
+
+      if (
+        !(actor as vtkActor).getVisibility() ||
+        actorBounds[0] > actorBounds[1]
+      ) {
+        continue;
+      }
+
+      for (let axis = 0; axis < 3; axis++) {
+        grown[2 * axis] = Math.min(grown[2 * axis], actorBounds[2 * axis]);
+        grown[2 * axis + 1] = Math.max(
+          grown[2 * axis + 1],
+          actorBounds[2 * axis + 1]
+        );
+      }
+    }
+  }
+
+  return grown;
 }
 
 function getBoundsRadius(bounds: number[]): number {
