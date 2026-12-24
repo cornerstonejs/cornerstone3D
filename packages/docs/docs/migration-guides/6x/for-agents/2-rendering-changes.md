@@ -5718,6 +5718,15 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   `utilities.clearTypedCacheData(Enums.MetadataModules.NATURALIZED, imageId)` of
   `@cornerstonejs/metadata` for each image that it closes, or
   `utilities.clearCacheData()` when it closes everything.
+- **The `NATURALIZED` metadata of a Part 10 file use the names of DICOMweb.** Five
+  attributes had another name when they came from a file, so the modules did not
+  find them: a PET that was opened as a file got no SUV factor and kept its stored
+  values. Code that reads them from the metadata of a file has to use the new
+  name, which DICOMweb instances always had:
+  `RadiopharmaceuticalInformationSequence` is `RadiopharmaceuticalInfo`,
+  `SmallestImagePixelValue` and `LargestImagePixelValue` are `SmallestPixelValue`
+  and `LargestPixelValue`, and `ReferencePixelPhysicalValueX` and `Y` of an
+  ultrasound region are `ReferencePhysicalPixelValueX` and `Y`.
 - **Clearing `NATURALIZED` for an image ID clears the whole file.** The ID can be
   that of the file or of any frame, and what was derived for each frame goes too.
   Before, the metadata of the frames stayed, with the pixels, and the ID of a

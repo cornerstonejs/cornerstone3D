@@ -87,9 +87,9 @@ describe('getCalibratedProbeUnitsAndValue', () => {
       expect(bottom).toBeCloseTo(-69.5, 10);
     });
 
-    it('reads the dcmjs keyword (Part 10) name of the attribute', () => {
-      // A Part 10 instance naturalized by @cornerstonejs/metadata gives the
-      // dcmjs keyword, ReferencePixelPhysicalValueX/Y.
+    it('reads the DICOM keyword of the attribute', () => {
+      // An application's own metadata can have the DICOM keyword,
+      // ReferencePixelPhysicalValueX/Y.
       const region = mModeRegion({
         referencePixelPhysicalValueX: 0.5,
         referencePixelPhysicalValueY: 2,

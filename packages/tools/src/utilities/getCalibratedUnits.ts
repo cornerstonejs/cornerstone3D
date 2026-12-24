@@ -219,8 +219,8 @@ const getCalibratedProbeUnitsAndValue = (image, handles: IndexHandles) => {
     const { referencePixelX0 = 0, referencePixelY0 = 0 } = region;
     const { physicalDeltaX, physicalDeltaY } = region;
     // Reference Pixel Physical Value X/Y (0018,6028)/(0018,602A): the physical
-    // value at the reference pixel. Part 10 instances give the dcmjs keyword,
-    // the other metadata paths give the Tags name.
+    // value at the reference pixel. The metadata providers give the Tags name;
+    // an application's own metadata can have the DICOM keyword.
     const referenceValueX =
       region.referencePhysicalPixelValueX ??
       region.referencePixelPhysicalValueX ??
