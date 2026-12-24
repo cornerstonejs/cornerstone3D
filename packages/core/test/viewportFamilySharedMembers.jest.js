@@ -385,6 +385,30 @@ describe.each(FAMILIES)(
       expect(viewport.getRotation()).toBeCloseTo(turns ? 40 : 0, 4);
     });
 
+    it.each([
+      ['as it is', (viewState) => ({ ...viewState })],
+      ['through JSON', (viewState) => JSON.parse(JSON.stringify(viewState))],
+    ])(
+      'take a stored view state back %s, of the mount and of another view',
+      async (_copy, copy) => {
+        await made.mount();
+
+        const expectBack = (move) => {
+          const stored = copy(viewport.getViewState());
+          const { zoom, pan } = viewport.getViewFraming();
+
+          move();
+          viewport.setViewState(stored);
+          expect(viewport.getViewFraming().zoom).toBeCloseTo(zoom, 6);
+          expectClose(viewport.getViewFraming().pan, pan);
+        };
+
+        expectBack(() => viewport.setPan([30, 20]));
+        viewport.setViewFraming({ zoom: 3 }, { anchorCanvas: [20, 30] });
+        expectBack(() => viewport.setViewFraming({ zoom: 1.2, pan: [5, 5] }));
+      }
+    );
+
     it('render and fire one CAMERA_MODIFIED of cause view for a pan', async () => {
       await made.mount();
 

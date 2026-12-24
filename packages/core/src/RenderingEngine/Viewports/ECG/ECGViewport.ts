@@ -525,6 +525,21 @@ class ECGViewport extends BaseViewport<
     return normalizeECGViewState(viewState);
   }
 
+  /**
+   * Writes a patch of the view state. A patch with an `anchorCanvas` and no
+   * `anchorWorld`, as a view state that was stored before the traces were
+   * moved, has the centre of the traces at that point.
+   *
+   * @param viewStatePatch - The view state keys to change.
+   */
+  override setViewState(viewStatePatch: Partial<ECGViewState>): void {
+    super.setViewState(
+      viewStatePatch.anchorCanvas
+        ? { ...viewStatePatch, anchorWorld: viewStatePatch.anchorWorld }
+        : viewStatePatch
+    );
+  }
+
   protected getReferenceViewContexts(): ViewReferenceContext[] {
     const binding = this.getFirstBinding();
 
