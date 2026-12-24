@@ -25,6 +25,8 @@
       "import": "./dist/esm/utilities/*.js",
       "default": "./dist/esm/utilities/*.js"
     },
+    "./utilities/applyModalityLUT": null,
+    "./utilities/normalizeRGBAImageToRGB": null,
     "./constants": {
       "types": "./dist/esm/constants/index.d.ts",
       "import": "./dist/esm/constants/index.js",

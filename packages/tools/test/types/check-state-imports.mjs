@@ -40,6 +40,9 @@ test('state and rendering internals are private for require and dynamic import',
     '@cornerstonejs/core/internal/gridTransform',
     '@cornerstonejs/core/internal/sliceGrid',
     '@cornerstonejs/core/internal/volumeLoaderRegistry',
+    // Steps of loading and drawing an image, and of writing a report.
+    '@cornerstonejs/core/utilities/applyModalityLUT',
+    '@cornerstonejs/core/utilities/normalizeRGBAImageToRGB',
   ]) {
     assert.throws(() => require(id), notExported);
     await assert.rejects(import(id), notExported);
