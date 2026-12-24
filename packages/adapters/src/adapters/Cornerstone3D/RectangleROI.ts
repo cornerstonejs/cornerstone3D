@@ -75,8 +75,17 @@ export class RectangleROI extends BaseAdapter3D {
 
     const corners = toScoords(scoordProps, data.handles.points);
 
-    const { area, perimeter, unit, max, mean, stdDev, areaUnit, modalityUnit } =
-      super.getCachedStats(data.cachedStats, metadata);
+    const {
+      area,
+      perimeter,
+      unit,
+      max,
+      min,
+      mean,
+      stdDev,
+      areaUnit,
+      modalityUnit,
+    } = super.getCachedStats(data.cachedStats, metadata);
 
     return {
       points: [corners[0], corners[1], corners[3], corners[2], corners[0]],
@@ -85,6 +94,7 @@ export class RectangleROI extends BaseAdapter3D {
       // without it, dcmjs labels the perimeter mm
       unit,
       max,
+      min,
       mean,
       stdDev,
       areaUnit,
