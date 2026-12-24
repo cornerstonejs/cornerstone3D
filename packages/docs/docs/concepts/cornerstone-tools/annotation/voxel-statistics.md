@@ -131,6 +131,25 @@ two layers is not the same number as a mean over one, and MPR at a half-slice
 position is the ordinary way to reach this state.
 :::
 
+### An annotation on an acquired image
+
+The layers of a volume are evenly spaced. The positions of the images in the
+files are rounded, or uneven by a little, so an image can lie a few micrometres
+next to its own layer. A slab of one voxel around the plane of the image then
+reaches into the next layer too, and the same outline would measure one slice on
+the image and two in the volume.
+
+So an annotation on an image measures the layer that is that image. The sampler
+takes the layer from `metadata.referencedImageId` when all of these hold:
+
+- the annotation records no thickness, and its shape has no depth of its own;
+- the image is one of the images of the measured volume;
+- the plane of the annotation is parallel to the image and lies on it, within a
+  hundredth of the slice spacing.
+
+Every other plane follows the two conditions above: a plane between two images
+selects both layers, and a recorded thickness selects each layer it reaches.
+
 ## Rule F: brush fill
 
 Rule M answers a measurement question. A brush fill asks a different question,
@@ -367,7 +386,9 @@ Two arguments carry the whole of what a tool must get right:
   no radius, and the sampler then measures no voxel. The shape factories throw on
   one, and an exception inside the render loop stops the whole viewport.
 
-The plane comes from `annotation.metadata`, and never from a viewport. Every tool
+The plane comes from `annotation.metadata`, and never from a viewport. An
+annotation on an image of the volume measures
+[the layer of that image](#an-annotation-on-an-acquired-image). Every tool
 records `viewPlaneNormal` when the user draws the annotation. An annotation that
 arrives from a DICOM SR records no normal, because an SR stores no camera, and
 `updatePlaneRestriction` records two in-plane vectors instead; the sampler then
