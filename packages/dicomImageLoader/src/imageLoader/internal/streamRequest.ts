@@ -85,6 +85,7 @@ export default function streamRequest(
   const errorInterceptor = (err) => {
     if (typeof globalOptions.errorInterceptor === 'function') {
       const error = new Error('request failed') as LoaderXhrRequestError;
+      error.status = err?.status;
       globalOptions.errorInterceptor(error);
     }
   };
@@ -117,8 +118,10 @@ export default function streamRequest(
 
       // Response is expected to be a 200 status response
       if (response.status !== 200) {
-        throw new Error(
-          `Couldn't retrieve ${url} got status ${response.status}`
+        const { status } = response;
+        throw Object.assign(
+          new Error(`Couldn't retrieve ${url} got status ${status}`),
+          { status }
         );
       }
       const responseReader = response.body.getReader();

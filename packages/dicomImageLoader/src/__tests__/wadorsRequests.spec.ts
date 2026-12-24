@@ -200,13 +200,31 @@ describe('a frame that arrives in pieces', () => {
 });
 
 describe('a stream that fails', () => {
+  const { errorInterceptor } = getOptions();
+
+  afterEach(() => setOptions({ errorInterceptor }));
+
   it('fails its load, and leaves no unhandled rejection', async () => {
-    globalThis.fetch = async () => ({ status: 503 }) as Response;
+    server.errors = [503];
 
     await expect(load({ streaming: true })).rejects.toThrow('503');
     // Jest fails a test in which a rejection stays unhandled.
     await new Promise((resolve) => setTimeout(resolve));
   });
+
+  it.each([[401], [404], [500]])(
+    'gives status %d to the load and to errorInterceptor',
+    async (status) => {
+      const intercepted = jest.fn();
+      setOptions({ errorInterceptor: intercepted });
+      server.errors = [status];
+
+      await expect(load({ streaming: true })).rejects.toMatchObject({ status });
+      expect(intercepted.mock.calls).toEqual([
+        [expect.objectContaining({ message: 'request failed', status })],
+      ]);
+    }
+  );
 });
 
 describe('a stream without a frame', () => {
