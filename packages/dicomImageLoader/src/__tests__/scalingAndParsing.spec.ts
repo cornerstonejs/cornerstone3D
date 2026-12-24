@@ -304,6 +304,39 @@ describe('getTransferSyntaxForContentType', () => {
     );
     expect(getTransferSyntaxForContentType('foo/bar')).toBe(DEFAULT_TS);
   });
+
+  // Media type parameter names are case-insensitive (RFC 9110 section 8.3.1).
+  it('reads the transfer-syntax parameter whatever its name case', () => {
+    expect(
+      getTransferSyntaxForContentType(
+        'application/octet-stream; Transfer-Syntax=1.2.840.10008.1.2.4.80'
+      )
+    ).toBe('1.2.840.10008.1.2.4.80');
+    expect(
+      getTransferSyntaxForContentType(
+        'multipart/related; type="application/octet-stream"; TRANSFER-SYNTAX="1.2.840.10008.1.2.4.90"'
+      )
+    ).toBe('1.2.840.10008.1.2.4.90');
+  });
+
+  it('reads the type parameter whatever its name case', () => {
+    expect(
+      getTransferSyntaxForContentType('multipart/related; Type="image/jls"')
+    ).toBe('1.2.840.10008.1.2.4.80');
+  });
+
+  it('trims the transfer-syntax value and ignores an empty one', () => {
+    expect(
+      getTransferSyntaxForContentType(
+        'application/octet-stream; transfer-syntax = 1.2.840.10008.1.2.1 '
+      )
+    ).toBe('1.2.840.10008.1.2.1');
+    expect(
+      getTransferSyntaxForContentType(
+        'application/octet-stream; Transfer-Syntax='
+      )
+    ).toBe(DEFAULT_TS);
+  });
 });
 
 // ---------------------------------------------------------------------------
