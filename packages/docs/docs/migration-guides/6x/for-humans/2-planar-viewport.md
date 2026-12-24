@@ -196,9 +196,12 @@ In 6.0, the viewer recovers without a reload:
 - **A WebGL draw fails while the context works,** for example because the driver
   does not compile a shader: `RENDER_PATH_ERROR` gives the error once, and that
   planar viewport draws on the canvas. The other viewports stay on WebGL.
+- **An image is larger than the largest texture of the device,** for example
+  4,280 pixels wide on a phone that allows 4,096: the canvas draws that stack at
+  full resolution. In 5.x the viewport stayed empty.
 
 `viewport.getRenderPlan()` gives the reason for a layer drawn on the canvas
-(`noWebGL` or `contextLost`), and `retryGpu()` (experimental) asks for the GPU
+(`noWebGL`, `contextLost` or `textureSize`), and `retryGpu()` (experimental) asks for the GPU
 again, for example after other tabs freed GPU memory.
 
 ## Solved for phones and tablets

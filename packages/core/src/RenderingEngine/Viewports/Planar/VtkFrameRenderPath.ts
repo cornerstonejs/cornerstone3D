@@ -70,6 +70,7 @@ import { fidelityIssuesOfImage } from '../../helpers/fidelityIndicator/fidelityI
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { loadPlanarStackImage } from './planarStackImageLoad';
+import { noteImageTextureSize } from './planarImageTextureLimit';
 
 /** @internal */
 export class VtkFrameRenderPath
@@ -601,6 +602,12 @@ async function updateRenderedImage(args: {
     displaySetId,
     previousDefaults
   );
+
+  // The source moves to the canvas, which shows this image, before a draw
+  // uploads the texture that WebGL refuses.
+  if (projection?.isSourceBinding && noteImageTextureSize(image)) {
+    ctx.viewport.updateRenderingPipeline();
+  }
 
   // Only the source binding's slice change should drive the slice scrollbar; an
   // overlay (segmentation) slice update must not emit NEW_IMAGE.

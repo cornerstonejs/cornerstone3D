@@ -41,6 +41,11 @@ failed draw triggers `RENDER_PATH_ERROR` once, and the other viewports keep
 drawing with WebGL. `retryGpu()` tries WebGL again. A viewport pinned to
 `'gpu'` stays on WebGL, and a 3D viewport has no other way to draw.
 
+An image that is larger than the largest 2D texture of the device is drawn on
+the canvas, also when its display set is pinned to `'gpu'`, because WebGL
+shows nothing of it. The whole stack then stays on the canvas, and its entry in
+`viewport.getRenderPlan()` has the reason `textureSize`.
+
 `getRenderBackend()` returns the configured preference;
 `getEffectiveRenderBackend()` returns the resolved concrete backend.
 

@@ -8,6 +8,7 @@ import {
 } from '../../../loaders/cornerstoneStreamingDynamicImageVolumeLoader';
 import { getVolumeTextureDataType } from '../../../cache/volumeDataType';
 import { BlendModes, OrientationAxis, RenderBackends } from '../../../enums';
+import { hasImageOverTextureSize } from './planarImageTextureLimit';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type { RenderBackendValue } from '../../../enums';
 import {
@@ -556,7 +557,7 @@ export class PlanarRenderPathDecisionService {
       acquisitionOrientation,
       ...(useVolumePath
         ? this.selectVolumeRenderModeForDataSet(dataSet, options)
-        : this.selectImageRenderMode(options)),
+        : this.selectImageRenderMode(dataSet, options)),
       volumeId,
     };
   }
@@ -653,7 +654,7 @@ export class PlanarRenderPathDecisionService {
         dataSet.imageIds,
         canReformat(dataSet, options)
       ),
-      ...this.selectImageRenderMode(options),
+      ...this.selectImageRenderMode(dataSet, options),
       volumeId: getVolumeId(dataSet, false, options),
     };
   }
@@ -758,10 +759,31 @@ export class PlanarRenderPathDecisionService {
     );
   }
 
-  private selectImageRenderMode(
+  /**
+   * The render mode of a data set that is drawn from its images: the `frame`
+   * mode of the resolved backend. A source with an image that is larger than
+   * the largest 2D texture of the device is drawn on the canvas, also with
+   * the 'gpu' backend, since WebGL shows nothing of that image. The whole
+   * stack stays there, so a scroll does not change the backend back and
+   * forth. The size is known once the image is loaded, so the viewport calls
+   * this again then. An overlay follows the backend of its source.
+   */
+  selectImageRenderMode(
+    dataSet: PlanarDisplaySetDescriptor,
     options: PlanarRenderPathDecisionOptions
   ): PlanarRenderModeDecision {
     const backend = this.resolveBackend(options);
+
+    if (
+      backend === RenderBackends.GPU &&
+      options.role !== 'overlay' &&
+      hasImageOverTextureSize(dataSet.imageIds)
+    ) {
+      return {
+        renderMode: getRenderModeForBackend(RenderBackends.CPU, 'frame'),
+        reason: 'textureSize',
+      };
+    }
 
     return {
       renderMode: getRenderModeForBackend(backend, 'frame'),

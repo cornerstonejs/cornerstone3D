@@ -64,7 +64,9 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
  * - `notSampled`: the CPU sampler does not take this
  *   layer (a segmentation overlay, colour data, or a volume not loaded yet).
  * - `floatFilter`: the device cannot filter the 3D texture of this layer.
- * - `textureSize`: the 3D texture is larger than the device allows.
+ * - `textureSize`: the 3D texture is larger than the device allows, or an
+ *   image of the stack is larger than its largest 2D texture, so a canvas
+ *   draws.
  * - `textureReduced`: the 3D texture would be reduced (GPU settings), and the
  *   application did not ask for reduced textures.
  * - `textureFailed`: the 3D texture of this layer failed on this page.
@@ -554,6 +556,11 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
      * acquisition plane.
      */
     canDrawAcquiredFrames?(displaySetId: string): boolean;
+    /**
+     * Decides the render path of each layer again, and holds the draws until
+     * that is done.
+     */
+    updateRenderingPipeline(): void;
     /**
      * Reads the render plan entry of `displaySetId` again after its render path
      * changed what the entry reads (`slabTooLarge`), and fires

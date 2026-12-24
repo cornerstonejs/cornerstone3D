@@ -4,6 +4,7 @@ import {
   type ViewportContentMode,
 } from '../../../internal/viewportContentMode';
 import { type CropPlane, updatePlanarCrop } from './planarCrop';
+import { noteImageTextureSize } from './planarImageTextureLimit';
 import { drawCpuPropLines, isCpuDrawnProp } from './planarCpuPropLines';
 import { canvasFrameReady, watchCanvas } from '../../helpers/canvasRecovery';
 import type { VOILUTState } from '../../../types';
@@ -867,6 +868,7 @@ class PlanarViewport extends BaseViewport<
           this.mountedData.getProjectedActorEntries('overlay'),
         canDrawAcquiredFrames: (displaySetId) =>
           this.canDrawAcquiredFrames(displaySetId),
+        updateRenderingPipeline: () => this.updateRenderingPipeline(),
         refreshRenderPlan: (displaySetId) =>
           this.updateRenderPlan(displaySetId),
       },
@@ -5888,7 +5890,7 @@ class PlanarViewport extends BaseViewport<
               : decisionOptions
           );
     context.pendingModes?.set(displaySetId, selectedPath.renderMode);
-    const data =
+    const data: LoadedData<PlanarPayload> =
       loaded &&
       isVolumeRenderMode(selectedPath.renderMode) === loadedOnVolumePath
         ? { ...loaded.data, renderMode: selectedPath.renderMode }
@@ -5902,12 +5904,19 @@ class PlanarViewport extends BaseViewport<
               getImageIdIndexOfInitialViewReference(dataSet.imageIds, options),
             descriptor: dataSet,
           });
+    if (data.image) {
+      noteImageTextureSize(data.image);
+    }
+
     const { renderMode, reason } = isVolumeRenderMode(selectedPath.renderMode)
       ? defaultPlanarRenderPathDecisionService.selectVolumeRenderModeForDataSet(
           dataSet,
           decisionOptions
         )
-      : selectedPath;
+      : defaultPlanarRenderPathDecisionService.selectImageRenderMode(
+          dataSet,
+          decisionOptions
+        );
 
     context.pendingModes?.set(displaySetId, renderMode);
     if (renderMode === selectedPath.renderMode) {
