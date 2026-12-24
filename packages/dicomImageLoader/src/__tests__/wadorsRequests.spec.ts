@@ -1,5 +1,6 @@
 import { Enums } from '@cornerstonejs/core';
 import createImage from '../imageLoader/createImage';
+import { getOptions, setOptions } from '../imageLoader/internal/options';
 import loadImage from '../imageLoader/wadors/loadImage';
 import type { CornerstoneWadoRsLoaderOptions } from '../imageLoader/wadors/loadImage';
 
@@ -231,5 +232,50 @@ describe('a frame that is asked for by byte range', () => {
       ImageQualityStatus.SUBRESOLUTION,
       ImageQualityStatus.FULL_RESOLUTION,
     ]);
+  });
+});
+
+describe('the headers of beforeSend', () => {
+  const { beforeSend, errorInterceptor } = getOptions();
+  const token = { Authorization: 'Bearer token' };
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  afterEach(() => setOptions({ beforeSend, errorInterceptor }));
+
+  it.each([
+    ['at once', () => token],
+    ['later', () => wait().then(() => token)],
+  ])('go with a byte range request, given %s', async (_, answer) => {
+    const askForHeaders = jest.fn(answer);
+    setOptions({ beforeSend: askForHeaders });
+
+    await load({ rangeIndex: 0, initialChunkSize: 400 });
+
+    expect(requests.map(({ headers }) => headers)).toEqual([
+      expect.objectContaining({ ...token, Range: 'bytes=0-399' }),
+    ]);
+    expect(askForHeaders).toHaveBeenCalledWith(
+      null,
+      imageId,
+      expect.objectContaining({ Accept: expect.any(String) }),
+      {}
+    );
+  });
+
+  it.each([
+    [
+      'throws',
+      () => {
+        throw new Error('no session');
+      },
+    ],
+    ['rejects', () => Promise.reject(new Error('no session'))],
+  ])('fail the byte range request when beforeSend %s', async (_, answer) => {
+    const intercepted = jest.fn();
+    setOptions({ beforeSend: answer, errorInterceptor: intercepted });
+
+    await expect(load({ rangeIndex: 0 })).rejects.toThrow('no session');
+    expect(requests).toEqual([]);
+    expect(intercepted).toHaveBeenCalledTimes(1);
   });
 });
