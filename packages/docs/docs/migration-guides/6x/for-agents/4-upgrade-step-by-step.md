@@ -47,6 +47,11 @@ multi-frame image and round-trip a SEG with a source frame number.
 During SEG export the adapter removes private elements from copied shared
 functional groups. This is only one part of handling private data.
 
+`d3-array` and `d3-interpolate` are ordinary dependencies of
+`@cornerstonejs/tools` now. Remove them from the application if it lists them
+only for tools. `@cornerstonejs/metadata` stays a peer dependency. Yarn does
+not install peers: see [Installation](../../../getting-started/installation.md#yarn).
+
 ### What to read
 
 1. [Migrating viewports](./1-next-viewports-only.md) explains registration,

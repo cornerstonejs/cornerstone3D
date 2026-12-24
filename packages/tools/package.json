@@ -136,7 +136,9 @@
     "@types/offscreencanvas": "2019.7.3",
     "clipper2-ts": "2.0.1",
     "comlink": "4.4.2",
+    "d3-array": "3.2.4",
     "d3-color": "3.1.0",
+    "d3-interpolate": "3.0.1",
     "lodash.get": "4.4.2"
   },
   "devDependencies": {
@@ -149,8 +151,6 @@
     "@kitware/vtk.js": "38.2.20",
     "@types/d3-array": "3.2.1",
     "@types/d3-interpolate": "3.0.4",
-    "d3-array": "3.2.4",
-    "d3-interpolate": "3.0.1",
     "gl-matrix": "3.4.3"
   },
   "contributors": [
