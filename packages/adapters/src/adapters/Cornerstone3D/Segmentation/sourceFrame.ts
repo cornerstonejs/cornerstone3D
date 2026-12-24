@@ -1,6 +1,7 @@
 import { Enums } from '@cornerstonejs/core';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import { vec3 } from 'gl-matrix';
+import { toArray } from '../../helpers/toArray';
 
 const { isEqual, toFiniteVector } = metadataUtilities;
 const { MetadataModules } = Enums;
@@ -11,6 +12,10 @@ const GEOMETRY_TOLERANCE = 1e-3;
 const DEFAULT_POSITION = [0, 0, 0];
 const DEFAULT_ORIENTATION = [1, 0, 0, 0, 1, 0];
 const DEFAULT_PIXEL_SPACING = [1, 1];
+
+// Plane providers give a cosine as an array or as an {x, y, z} object.
+const toVector = (value): number[] =>
+  Array.isArray(value) ? value : [value?.x, value?.y, value?.z];
 
 interface SourceFrame {
   position?: number[];
@@ -55,7 +60,7 @@ function getSourceFrame(
   const planeOrientation =
     toOrientation(plane.imageOrientationPatient) ??
     (rowCosines && columnCosines
-      ? toOrientation([...rowCosines, ...columnCosines])
+      ? toOrientation([...toVector(rowCosines), ...toVector(columnCosines)])
       : undefined);
   let position = notDefault(
     toFiniteVector(plane.imagePositionPatient, 3),
@@ -89,6 +94,16 @@ function getSourceFrame(
   };
 }
 
+/** The Image Position (Patient) of a frame, from its own or the shared group. */
+function getFramePosition(multiframe, PerFrameFunctionalGroups) {
+  const planePosition =
+    toArray(PerFrameFunctionalGroups?.PlanePositionSequence)[0] ||
+    toArray(
+      multiframe.SharedFunctionalGroupsSequence?.PlanePositionSequence
+    )[0];
+  return toFiniteVector(planePosition?.ImagePositionPatient, 3);
+}
+
 /** The unit normal of the plane with the given ImageOrientationPatient. */
 const sliceNormal = (orientation: number[]) => {
   const normal = vec3.cross(
@@ -111,5 +126,11 @@ function toOrientation(values): number[] | undefined {
     : undefined;
 }
 
-export { GEOMETRY_TOLERANCE, getSourceFrame, sliceNormal, toFiniteVector };
+export {
+  GEOMETRY_TOLERANCE,
+  getFramePosition,
+  getSourceFrame,
+  sliceNormal,
+  toFiniteVector,
+};
 export type { SourceFrame };

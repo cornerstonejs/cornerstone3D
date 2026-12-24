@@ -135,6 +135,11 @@ const tilt = (frame) => (group, i) => {
     group.PlaneOrientationSequence.ImageOrientationPatient = OUT_OF_PLANE;
 };
 
+const resample = (frame) => (group, i) => {
+  if (i === frame)
+    group.PixelMeasuresSequence = { PixelSpacing: [1, 2], SliceThickness: 1 };
+};
+
 const added = [];
 const onAdded = ({ detail }) => added.push(detail.image.imageId);
 const cached = () => added.filter((id) => cache.getImage(id));
@@ -193,6 +198,15 @@ describe.each(Object.keys(importers))('a SEG read from its %s', (source) => {
       }
     );
 
+    it('is refused when a later frame has another Pixel Spacing, and leaves no image', async () => {
+      await expect(
+        load(makeSeg(kind, { change: resample(7) }))
+      ).rejects.toThrow('Pixel Spacing');
+      expect(added).toHaveLength(FRAMES);
+      expect(cached()).toEqual([]);
+      expect(uncaught).not.toHaveBeenCalled();
+    });
+
     it('keeps the images of a good import', async () => {
       const { labelMapImages } = await load(makeSeg(kind, {}));
       const images = labelMapImages.flat();
@@ -219,6 +233,14 @@ describe.each(Object.keys(importers))('a SEG read from its %s', (source) => {
     ).rejects.toThrow('out of plane');
     expect(cached()).toEqual([]);
   });
+
+  it('is refused when an overlapping segment has another Pixel Spacing', async () => {
+    await expect(
+      load(makeSeg('BINARY', { ...overlap, change: resample(8) }))
+    ).rejects.toThrow('Pixel Spacing');
+    expect(cached()).toEqual([]);
+  });
+
   it('keeps only the images that it returns for overlapping segments', async () => {
     const result = await load(makeSeg('BINARY', overlap));
     expect(result.overlappingSegments).toBe(true);
