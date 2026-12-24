@@ -262,6 +262,10 @@ export default class VideoPicture {
     return this.element.play().then(() => this.startPlayback());
   }
 
+  pause(): void {
+    this.element.pause();
+  }
+
   /**
    * The picture of a frame on a canvas, which the next read can overwrite. In
    * playback it is a copy made at the paint of the frame, as long as each frame
