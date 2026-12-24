@@ -175,12 +175,6 @@ class VolumeViewport3D extends BaseViewport<
 
   private primaryDisplaySetId?: string;
   /**
-   * The number of the newest `setDisplaySets` call. An older call that is
-   * still loading stops after its load and leaves the viewport to the newer
-   * one.
-   */
-  private setDataRequestId = 0;
-  /**
    * The commit of a `setDisplaySets` call while it runs: the removal of the
    * shown display sets and the mount of the new ones. A newer call does not
    * stop it; it waits for its end before it removes anything.
@@ -334,9 +328,7 @@ class VolumeViewport3D extends BaseViewport<
       options?: Volume3DMountOptions;
     }>
   ): Promise<void> {
-    const requestId = ++this.setDataRequestId;
-    const isSuperseded = this.startSetDisplaySets();
-    const isStale = () => requestId !== this.setDataRequestId || isSuperseded();
+    const isStale = this.startSetDisplaySets();
     const staged: Volume3DStagedLoad[] = [];
 
     for (const { displaySetId, options = {} } of entries) {
