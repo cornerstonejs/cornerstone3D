@@ -87,17 +87,10 @@ import { getVolumeId } from './getVolumeId';
 import { hasFloatScalingParameters } from './hasFloatScalingParameters';
 import { getScalingMode } from './getScalingMode';
 import { pointInShapeCallback } from './pointInShapeCallback';
-import * as ECGUtilitiesModule from './ECGUtilities';
 import * as VideoUtilities from './VideoUtilities';
 import * as WSIUtilities from './WSIUtilities';
 import * as voxelGrid from './voxelGrid';
 
-/**
- * @deprecated Kept for 5.x compatibility. Use the ECG functions of
- * `Viewports/ECG`, for example `getECGTraceLayout`. 6.x still
- * exports it.
- */
-const ECGUtilities = ECGUtilitiesModule;
 // name spaces
 export * as planar from './planar';
 import * as windowLevel from './windowLevel';
@@ -338,7 +331,6 @@ export {
   handleMultiframe4D,
   generateFrameImageId,
   pointInShapeCallback,
-  ECGUtilities,
   VideoUtilities,
   WSIUtilities,
   voxelGrid,
