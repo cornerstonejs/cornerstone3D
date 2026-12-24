@@ -1,23 +1,20 @@
 import { describe, expect, it } from '@jest/globals';
 import {
-  findDynamicVolume,
-  findVolumeBinding,
   getActorEntries,
   getBindingFrameOfReferenceUID,
   getMountOptions,
   getShownVolumeIds,
   getVolumePayload,
+  readShownVolumes,
+  sourceFirst,
 } from '../src/RenderingEngine/Viewports/Volume3D/volume3DBindings';
 
 /** What a 3D viewport answers about its display sets, from the bindings alone. */
 
 const segmentation = { kind: 'segmentation', representationUID: 'seg' };
 
-function volumeBinding(
-  volumeId,
-  { role = 'overlay', dynamic = false, reference } = {}
-) {
-  const imageVolume = { volumeId, isDynamicVolume: () => dynamic };
+function volumeBinding(volumeId, { role = 'overlay', reference } = {}) {
+  const imageVolume = { volumeId };
 
   return {
     role,
@@ -53,62 +50,49 @@ function surfaceBinding({ role = 'overlay', reference } = {}) {
 
 describe('The volumes of a 3D viewport', () => {
   const bindings = new Map([
-    ['pt', volumeBinding('pt', { dynamic: true })],
+    ['pt', volumeBinding('pt')],
     ['mask', volumeBinding('labelmap', { reference: segmentation })],
     ['liver', surfaceBinding()],
     ['ct', volumeBinding('ct', { role: 'source' })],
-    ['pt again', volumeBinding('pt', { dynamic: true })],
-    ['perfusion', volumeBinding('perfusion', { dynamic: true })],
+    ['pt again', volumeBinding('pt')],
   ]);
+  const volumes = readShownVolumes(bindings, (id) => bindings.get(id));
 
-  it('are named once each, the source first, and a labelmap only when it is asked for', () => {
-    expect(getShownVolumeIds(bindings)).toEqual(['ct', 'pt', 'perfusion']);
-    expect(getShownVolumeIds(bindings, true)).toEqual([
+  it('are those of the bindings in mount order, or with the source first', () => {
+    const idsOf = (list) => list.map(({ displaySetId }) => displaySetId);
+
+    expect(idsOf(volumes)).toEqual(['pt', 'mask', 'ct', 'pt again']);
+    expect(idsOf(sourceFirst(volumes))).toEqual([
       'ct',
       'pt',
-      'labelmap',
-      'perfusion',
+      'mask',
+      'pt again',
     ]);
-    expect(getShownVolumeIds(new Map())).toEqual([]);
+    expect(volumes[0].binding).toBe(bindings.get('pt'));
   });
 
-  it('are found by their id, the first in mount order', () => {
-    expect(findVolumeBinding(bindings, 'pt')).toBe(bindings.get('pt'));
-    expect(findVolumeBinding(bindings, 'labelmap')).toBe(bindings.get('mask'));
-    expect(findVolumeBinding(bindings, 'liver')).toBeUndefined();
+  it('are those that the viewport answers with, when a class of the application overrides getBinding', () => {
+    const swapped = readShownVolumes(bindings, (id) =>
+      id === 'liver' ? bindings.get('ct') : undefined
+    );
+
+    expect(swapped).toEqual([
+      { displaySetId: 'liver', binding: bindings.get('liver'), volumeId: 'ct' },
+    ]);
   });
 
-  it('give the time points from the source, else from the first overlay that has them', () => {
-    expect(findDynamicVolume(bindings).volumeId).toBe('pt');
-    expect(findDynamicVolume(bindings, 'perfusion').volumeId).toBe('perfusion');
-    expect(findDynamicVolume(bindings, 'ct')).toBeUndefined();
-    expect(
-      findDynamicVolume(
-        new Map([
-          ...bindings,
-          ['4d', volumeBinding('4d', { role: 'source', dynamic: true })],
-        ])
-      ).volumeId
-    ).toBe('4d');
-    expect(
-      findDynamicVolume(
-        new Map([
-          [
-            'mask',
-            volumeBinding('labelmap', {
-              dynamic: true,
-              reference: segmentation,
-            }),
-          ],
-        ])
-      )
-    ).toBeUndefined();
+  it('are named once each, the source first, and a labelmap only when it is asked for', () => {
+    expect(getShownVolumeIds(volumes)).toEqual(['ct', 'pt']);
+    expect(getShownVolumeIds(volumes, true)).toEqual(['ct', 'pt', 'labelmap']);
+    expect(getShownVolumeIds([])).toEqual([]);
   });
 });
 
 describe('One display set of a 3D viewport', () => {
   it('is mounted again with its role, its volume and its segmentation', () => {
-    expect(getMountOptions(volumeBinding('ct', { role: 'source' }))).toEqual({
+    expect(
+      getMountOptions(volumeBinding('ct', { role: 'source' }), 'ct')
+    ).toEqual({
       role: 'source',
       volumeId: 'ct',
     });

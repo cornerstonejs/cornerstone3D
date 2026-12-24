@@ -1,4 +1,4 @@
-import type { ActorEntry, IDynamicImageVolume } from '../../../types';
+import type { ActorEntry } from '../../../types';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import type {
   LoadedData,
@@ -19,28 +19,37 @@ export type Volume3DBinding = ViewportDataBinding<Volume3DDisplaySetAppearance>;
 /** The display sets that a 3D viewport shows, by their ids, in mount order. */
 export type Volume3DBindings = ReadonlyMap<string, Volume3DBinding>;
 
-/**
- * The display sets that show a volume, with their volume ids: the source
- * first, then the others in mount order.
- */
-export function getVolumeBindingsSourceFirst(
-  bindings: Volume3DBindings
-): Array<{
+/** A display set that shows a volume: its mounted binding, and the volume. */
+export interface ShownVolume {
   displaySetId: string;
   binding: Volume3DBinding;
   volumeId: string;
-}> {
-  const entries = Array.from(bindings.entries()).flatMap(
-    ([displaySetId, binding]) => {
-      const volumeId = getVolumeRendering(binding)?.imageVolume.volumeId;
+}
 
-      return volumeId ? [{ displaySetId, binding, volumeId }] : [];
-    }
-  );
+/**
+ * The display sets that show a volume, in mount order.
+ *
+ * @param bindings - The display sets that the viewport shows.
+ * @param getBinding - The `getBinding` of the viewport, which a class of the
+ *   application can override: its answer says which volume shows.
+ */
+export function readShownVolumes(
+  bindings: Volume3DBindings,
+  getBinding: (displaySetId: string) => Volume3DBinding | undefined
+): ShownVolume[] {
+  return Array.from(bindings.entries()).flatMap(([displaySetId, binding]) => {
+    const volumeId = getVolumeRendering(getBinding(displaySetId))?.imageVolume
+      .volumeId;
 
+    return volumeId ? [{ displaySetId, binding, volumeId }] : [];
+  });
+}
+
+/** The volumes with the source first, then the others in mount order. */
+export function sourceFirst(volumes: ShownVolume[]): ShownVolume[] {
   return [
-    ...entries.filter(({ binding }) => binding.role === 'source'),
-    ...entries.filter(({ binding }) => binding.role !== 'source'),
+    ...volumes.filter(({ binding }) => binding.role === 'source'),
+    ...volumes.filter(({ binding }) => binding.role !== 'source'),
   ];
 }
 
@@ -65,19 +74,6 @@ export function getVolumePayload(
 }
 
 /**
- * The binding that shows the volume of this id, the first in mount order when
- * there are more.
- */
-export function findVolumeBinding(
-  bindings: Volume3DBindings,
-  volumeId: string
-): Volume3DBinding | undefined {
-  return Array.from(bindings.values()).find(
-    (binding) => getVolumeRendering(binding)?.imageVolume.volumeId === volumeId
-  );
-}
-
-/**
  * Whether a binding shows a segmentation over the source, whose look and
  * whose place in the lists the segmentation owns.
  */
@@ -94,10 +90,10 @@ export function isSegmentationBinding(binding: Volume3DBinding): boolean {
  * true.
  */
 export function getShownVolumeIds(
-  bindings: Volume3DBindings,
+  volumes: ShownVolume[],
   includeSegmentations?: boolean
 ): string[] {
-  const volumeIds = getVolumeBindingsSourceFirst(bindings)
+  const volumeIds = sourceFirst(volumes)
     .filter(
       ({ binding }) => includeSegmentations || !isSegmentationBinding(binding)
     )
@@ -107,34 +103,15 @@ export function getShownVolumeIds(
 }
 
 /**
- * The dynamic volume on display, of this id when one is given: the source
- * when it is dynamic, else the first overlay that is, as in a planar fusion.
- * The labelmap of a segmentation does not count.
- */
-export function findDynamicVolume(
-  bindings: Volume3DBindings,
-  id?: string
-): IDynamicImageVolume | undefined {
-  return getVolumeBindingsSourceFirst(bindings)
-    .filter(
-      ({ binding, volumeId }) =>
-        (!id || id === volumeId) && !isSegmentationBinding(binding)
-    )
-    .map(({ binding }) => getVolumeRendering(binding).imageVolume)
-    .find((volume) => volume.isDynamicVolume?.()) as
-    | IDynamicImageVolume
-    | undefined;
-}
-
-/**
  * The options that mount again what a binding shows: its role now, its
- * volume, and the segmentation that it shows over the source.
+ * volume, when it shows one, and the segmentation that it shows over the
+ * source.
  */
 export function getMountOptions(
-  binding: Volume3DBinding
+  binding: Volume3DBinding,
+  volumeId?: string
 ): Volume3DMountOptions {
   const { reference } = binding.data;
-  const volumeId = getVolumeRendering(binding)?.imageVolume.volumeId;
 
   return {
     role: binding.role,

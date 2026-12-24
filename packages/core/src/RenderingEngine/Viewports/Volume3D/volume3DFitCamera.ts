@@ -1,28 +1,28 @@
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
+import type vtkCamera from '@kitware/vtk.js/Rendering/Core/Camera';
 import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
+import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import { vec3 } from 'gl-matrix';
 import { MPR_CAMERA_VALUES } from '../../../constants';
 import { OrientationAxis } from '../../../enums';
 import { getConfiguration } from '../../../init';
 import type {
+  ActorEntry,
   ICamera,
   IImageVolume,
   Point3,
   ResetCameraOptions,
 } from '../../../types';
+import { isImageActor } from '../../../utilities/actorCheck';
 import getAcquisitionPlaneOrientation from '../../../utilities/getAcquisitionPlaneOrientation';
 import { getCubeSizeInView } from '../../../utilities/getPlaneCubeIntersectionDimensions';
 import hasNaNValues from '../../../utilities/hasNaNValues';
 import isEqual from '../../../utilities/isEqual';
 import { getVolumeCenterIJK } from '../../helpers/getVolumeCenterIJK';
 import applyVolume3DCamera from './applyVolume3DCamera';
-import {
-  getVolumeRendering,
-  type Volume3DBinding,
-  type Volume3DBindings,
-} from './volume3DBindings';
+import { getVolumeRendering, type Volume3DBindings } from './volume3DBindings';
 import type {
   Volume3DCamera,
   Volume3DRendering,
@@ -73,7 +73,11 @@ export function openVolume3DCamera(
     ctx,
     { imageData, bounds: imageData.getBounds() },
     {
-      ...getOrientationOfCamera(ctx, orientation, imageVolume),
+      ...getOrientationOfCamera(
+        ctx.vtk.renderer.getActiveCamera(),
+        orientation,
+        imageVolume
+      ),
       parallelProjection: parallelProjection ?? true,
     }
   );
@@ -88,33 +92,45 @@ export function openVolume3DCamera(
  * orientation, or the acquisition plane, which needs a volume, keeps the
  * camera of vtk.js, as on the legacy viewport.
  *
+ * @param ctx - The render context, whose camera turns.
+ * @param viewport - What gives the content and the direction of now: members
+ *   that a class of the application can override.
+ *
  * @internal
  */
 export function turnToOrientationOption(
-  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>
+  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>,
+  viewport: { getRenderer(): vtkRenderer; getVtkActiveCamera(): vtkCamera }
 ): void {
   const { orientation } = ctx.viewport.options;
 
-  if (orientation && orientation !== OrientationAxis.ACQUISITION) {
-    fitVolume3DCameraToProps(ctx, orientation);
+  if (!orientation || orientation === OrientationAxis.ACQUISITION) {
+    return;
   }
+
+  fitVolume3DCamera(
+    ctx,
+    { bounds: viewport.getRenderer().computeVisiblePropBounds() },
+    getOrientationOfCamera(viewport.getVtkActiveCamera(), orientation)
+  );
 }
 
 /**
- * Fits the camera to every visible prop of the renderer, as the legacy 3D
- * viewport fitted an actor in `setActors` and `resetCamera`, seen from an
- * orientation, or from the direction of now without one.
+ * Fits the camera to every visible prop of the renderer from the direction of
+ * now, as the legacy 3D viewport fitted an actor in `setActors` and
+ * `resetCamera`.
  *
  * @internal
  */
 export function fitVolume3DCameraToProps(
-  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>,
-  orientation?: Volume3DOrientation
+  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'viewport' | 'vtk'>
 ): void {
+  const { renderer } = ctx.vtk;
+
   fitVolume3DCamera(
     ctx,
-    { bounds: ctx.vtk.renderer.computeVisiblePropBounds() },
-    getOrientationOfCamera(ctx, orientation)
+    { bounds: renderer.computeVisiblePropBounds() },
+    getOrientationOfCamera(renderer.getActiveCamera())
   );
 }
 
@@ -163,20 +179,22 @@ export function resetVolume3DCamera(
 }
 
 /**
- * What a reset fits: the image cube of the volume of the current display set
- * when that is a volume, else the bounds of every visible prop. A
+ * What a reset fits: the image cube of the volume of the default actor
+ * when that actor is a volume, else the bounds of every visible prop. A
  * visible geometry display set that reaches outside the image cube is
  * content too: the fit is then the bounds of the cube and of the geometry.
+ *
+ * @param renderer - The renderer of the viewport.
+ * @param bindings - The display sets that the viewport shows.
+ * @param defaultActor - What `getDefaultActor` of the viewport gives. A class
+ *   of the application can give an actor that no display set has.
  */
 export function getVolume3DFitContent(
   renderer: vtkRenderer,
   bindings: Volume3DBindings,
-  currentBinding: Volume3DBinding | undefined
+  defaultActor: ActorEntry | undefined
 ): Volume3DFitContent {
-  const rendering = getVolumeRendering(currentBinding);
-  const imageData =
-    rendering?.imageVolume.imageData ??
-    rendering?.actor.getMapper()?.getInputData();
+  const imageData = getImageDataOfActor(bindings, defaultActor);
 
   if (!imageData) {
     return { bounds: renderer.computeVisiblePropBounds() };
@@ -346,15 +364,13 @@ export function getOrientationVectors(args: {
 
 /** The direction of an orientation, else the one of the camera now. */
 function getOrientationOfCamera(
-  ctx: Pick<Volume3DVtkVolumeAdapterContext, 'vtk'>,
-  orientation: Volume3DOrientation,
+  camera: vtkCamera,
+  orientation?: Volume3DOrientation,
   imageVolume?: IImageVolume
 ): Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'> {
-  const vtkCamera = ctx.vtk.renderer.getActiveCamera();
-
   return getOrientationVectors({
-    fallbackViewPlaneNormal: vtkCamera.getViewPlaneNormal() as Point3,
-    fallbackViewUp: vtkCamera.getViewUp() as Point3,
+    fallbackViewPlaneNormal: camera.getViewPlaneNormal() as Point3,
+    fallbackViewUp: camera.getViewUp() as Point3,
     imageVolume,
     orientation,
   });
@@ -447,6 +463,25 @@ function getResetFocalPoint(
       -distanceAlongNormal
     ),
   ] as Point3;
+}
+
+/** The image data that an actor entry shows, when it is of a volume. */
+function getImageDataOfActor(
+  bindings: Volume3DBindings,
+  actorEntry: ActorEntry | undefined
+): vtkImageData | undefined {
+  if (!actorEntry || !isImageActor(actorEntry)) {
+    return;
+  }
+
+  const rendering = Array.from(bindings.values(), getVolumeRendering).find(
+    (volumeRendering) => volumeRendering?.actor === actorEntry.actor
+  );
+
+  return (
+    rendering?.imageVolume?.imageData ??
+    (actorEntry.actor as vtkVolume).getMapper()?.getInputData()
+  );
 }
 
 /**

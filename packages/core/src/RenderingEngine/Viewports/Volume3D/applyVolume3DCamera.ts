@@ -1,3 +1,4 @@
+import type vtkCamera from '@kitware/vtk.js/Rendering/Core/Camera';
 import type { ICamera } from '../../../types';
 import type {
   Volume3DCamera,
@@ -61,11 +62,9 @@ export default function applyVolume3DCamera(
  * of that camera: the viewport gives the one of its own, if it has one.
  */
 export function readVolume3DCamera(
-  ctx: Pick<Volume3DViewportRenderContext, 'vtk'>,
+  camera: vtkCamera,
   dimensionGroupNumber?: number
 ): Volume3DCamera & ICamera {
-  const camera = ctx.vtk.renderer.getActiveCamera();
-
   return {
     ...(dimensionGroupNumber !== undefined && { dimensionGroupNumber }),
     clippingRange: camera.getClippingRange(),

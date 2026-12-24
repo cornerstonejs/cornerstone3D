@@ -32,14 +32,21 @@ export function setSize(node, width, height) {
 }
 
 /**
- * Makes a 3D viewport of `width` by `height` pixels.
+ * Makes a 3D viewport of `width` by `height` pixels, of the class
+ * `ViewportClass` when an application extends it.
  *
  * @returns the viewport, its stand-in engine with the count of the renders
  *   that it was asked for, and `destroy`, which removes both
  */
 export function createVolumeViewport3D(
   viewportId,
-  { width = 100, height = 100, defaultOptions = {}, dataProvider } = {}
+  {
+    width = 100,
+    height = 100,
+    defaultOptions = {},
+    dataProvider,
+    ViewportClass = VolumeViewport3D,
+  } = {}
 ) {
   window.devicePixelRatio = 1;
   init({});
@@ -68,7 +75,7 @@ export function createVolumeViewport3D(
   };
 
   renderingEngineCache.set(renderingEngine);
-  viewport = new VolumeViewport3D({
+  viewport = new ViewportClass({
     id: viewportId,
     element,
     renderingEngineId: renderingEngine.id,

@@ -8,6 +8,7 @@ import type {
   ActorEntry,
   VOILUTState,
   ICamera,
+  IDynamicImageVolume,
   IImageData,
   Point2,
   ResetCameraOptions,
@@ -32,16 +33,16 @@ import { disableViewportWidgets } from '../viewportWidgets';
 import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import { DefaultVolume3DDataProvider } from './DefaultVolume3DDataProvider';
 import {
-  findDynamicVolume,
-  findVolumeBinding,
   getActorEntries,
   getBindingFrameOfReferenceUID,
   getMountOptions,
   getShownVolumeIds,
-  getVolumeBindingsSourceFirst,
   getVolumePayload,
   getVolumeRendering,
   isSegmentationBinding,
+  readShownVolumes,
+  sourceFirst,
+  type ShownVolume,
 } from './volume3DBindings';
 import {
   isRemovedVolume,
@@ -192,7 +193,7 @@ class VolumeViewport3D extends BaseViewport<
     this.viewState = {
       parallelProjection: this.defaultOptions.parallelProjection ?? true,
     } as Volume3DCamera;
-    turnToOrientationOption(this.renderContext);
+    turnToOrientationOption(this.renderContext, this);
     eventTarget.addEventListener(
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
@@ -455,7 +456,10 @@ class VolumeViewport3D extends BaseViewport<
   }> {
     return this.displaySetBindings(options).map(([displaySetId, binding]) => ({
       displaySetId,
-      options: getMountOptions(binding),
+      options: getMountOptions(
+        binding,
+        getVolumeRendering(this.getBinding(displaySetId))?.imageVolume.volumeId
+      ),
     }));
   }
 
@@ -640,7 +644,7 @@ class VolumeViewport3D extends BaseViewport<
     // Check the phase before applying any camera fields. A geometry-only
     // pane can still pin a phase for its surfaces without an image volume.
     if (viewStatePatch.dimensionGroupNumber !== undefined) {
-      const volume = findDynamicVolume(this.bindings);
+      const volume = this.getMountedDynamicVolume();
       if (volume) {
         validateDimensionGroup(
           viewStatePatch.dimensionGroupNumber,
@@ -670,9 +674,22 @@ class VolumeViewport3D extends BaseViewport<
     if (id) this.notifyGroup(id);
   };
 
+  /** Prefer the source, then the first dynamic overlay, as in a planar fusion. */
+  private getMountedDynamicVolume(
+    id?: string
+  ): IDynamicImageVolume | undefined {
+    for (const volumeId of this.getVolumeIds()) {
+      if (id && id !== volumeId) continue;
+      const volume = getVolumeRendering(
+        this.getBinding(this.getDisplaySetIdForVolumeId(volumeId))
+      )?.imageVolume;
+      if (volume?.isDynamicVolume?.()) return volume as IDynamicImageVolume;
+    }
+  }
+
   private notifyGroup(changedVolumeId?: string) {
     if (this.isDestroyed || this.suppressEvents) return;
-    const volume = findDynamicVolume(this.bindings, changedVolumeId);
+    const volume = this.getMountedDynamicVolume(changedVolumeId);
     if (
       !volume ||
       (changedVolumeId && getOwnDimensionGroupNumber(this.viewState, volume))
@@ -799,7 +816,7 @@ class VolumeViewport3D extends BaseViewport<
   /** The camera as vtk.js has it, with the phase selected by this pane. */
   protected getRuntimeCamera(): Volume3DCamera & ICamera {
     return readVolume3DCamera(
-      this.renderContext,
+      this.getRenderer().getActiveCamera(),
       this.viewState?.dimensionGroupNumber
     );
   }
@@ -869,7 +886,10 @@ class VolumeViewport3D extends BaseViewport<
    * @returns The volume ids, the source first.
    */
   getVolumeIds(options: { includeSegmentations?: boolean } = {}): string[] {
-    return getShownVolumeIds(this.bindings, options.includeSegmentations);
+    return getShownVolumeIds(
+      this.getShownVolumes(),
+      options.includeSegmentations
+    );
   }
 
   /**
@@ -882,7 +902,7 @@ class VolumeViewport3D extends BaseViewport<
    * @returns The display set id, or undefined.
    */
   getDisplaySetIdForVolumeId(volumeId: string): string | undefined {
-    return getVolumeBindingsSourceFirst(this.bindings).find(
+    return sourceFirst(this.getShownVolumes()).find(
       (entry) => entry.volumeId === volumeId
     )?.displaySetId;
   }
@@ -959,7 +979,7 @@ class VolumeViewport3D extends BaseViewport<
   getDefaultActor(): ActorEntry | undefined {
     const binding = this.getCurrentBinding();
 
-    return binding && getActorEntries(binding)[0];
+    return (binding ? getActorEntries(binding) : this.getActors())[0];
   }
 
   /**
@@ -1026,8 +1046,8 @@ class VolumeViewport3D extends BaseViewport<
     const viewStatePatch = getViewReferenceCamera(this.getViewState(), viewRef);
 
     const dimensionGroupNumber = getReferencedDimensionGroup(
-      this.bindings,
-      viewRef
+      viewRef,
+      (volumeId) => this.getMountedDynamicVolume(volumeId)
     );
 
     if (dimensionGroupNumber) {
@@ -1042,7 +1062,7 @@ class VolumeViewport3D extends BaseViewport<
     return getVolume3DFitContent(
       this.getRenderer(),
       this.bindings,
-      this.getCurrentBinding()
+      this.getDefaultActor()
     );
   }
 
@@ -1207,8 +1227,16 @@ class VolumeViewport3D extends BaseViewport<
     volumeId?: string
   ): ViewportDataBinding<Volume3DDisplaySetAppearance> | undefined {
     return volumeId
-      ? findVolumeBinding(this.bindings, volumeId)
+      ? this.getShownVolumes().find((entry) => entry.volumeId === volumeId)
+          ?.binding
       : this.getCurrentBinding();
+  }
+
+  /** The volumes on display in mount order, as `getBinding` answers for them. */
+  private getShownVolumes(): ShownVolume[] {
+    return readShownVolumes(this.bindings, (displaySetId) =>
+      this.getBinding(displaySetId)
+    );
   }
 
   /**

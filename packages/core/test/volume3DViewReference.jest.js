@@ -97,12 +97,16 @@ describe('The camera that a view reference asks for', () => {
 });
 
 describe('The time point of a view reference', () => {
-  const bindings = new Map([
-    ['ct', dynamicBinding('ct', 1, 'source')],
-    ['pt', dynamicBinding('pt', 3)],
-    ['perfusion', dynamicBinding('perfusion', 9)],
-  ]);
-  const groupOf = (viewRef) => getReferencedDimensionGroup(bindings, viewRef);
+  // Over a CT without time points: a PET with three, and a perfusion with nine.
+  const volumes = {
+    pt: dynamicBinding('pt', 3).data.imageVolume,
+    perfusion: dynamicBinding('perfusion', 9).data.imageVolume,
+  };
+  const groupOf = (viewRef) =>
+    getReferencedDimensionGroup(
+      viewRef,
+      (volumeId = 'pt') => volumes[volumeId]
+    );
 
   it('is one that the volume with the time points has, and the volume that is named', () => {
     expect(groupOf({ dimensionGroupNumber: 3 })).toBe(3);
@@ -120,7 +124,7 @@ describe('The time point of a view reference', () => {
     ).toBeUndefined();
     expect(groupOf({})).toBeUndefined();
     expect(
-      getReferencedDimensionGroup(new Map(), { dimensionGroupNumber: 1 })
+      getReferencedDimensionGroup({ dimensionGroupNumber: 1 }, () => undefined)
     ).toBeUndefined();
   });
 });

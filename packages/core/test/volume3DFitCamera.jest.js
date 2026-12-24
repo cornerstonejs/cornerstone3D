@@ -4,6 +4,8 @@ import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import vtkCubeSource from '@kitware/vtk.js/Filters/Sources/CubeSource';
 import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
+import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
+import vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
 import * as cornerstone3D from '../src/index';
 import applyVolume3DCamera, {
   readVolume3DCamera,
@@ -37,6 +39,14 @@ function contextOf(options = {}) {
     vtk: { canvas: document.createElement('canvas'), renderer },
   };
 }
+
+/** Turns the camera to the orientation of options, as a viewport does. */
+const turnTo = (options, viewport = {}) =>
+  turnToOrientationOption(contextOf(options), {
+    getRenderer: () => renderer,
+    getVtkActiveCamera: () => renderer.getActiveCamera(),
+    ...viewport,
+  });
 
 /** A box actor from the origin to these lengths, in mm. */
 function boxOf(xLength, yLength, zLength) {
@@ -115,10 +125,8 @@ describe('The camera of a 3D viewport', () => {
     const untouched = cameraNow();
 
     renderer.addActor(boxOf(300, 20, 10));
-    turnToOrientationOption(contextOf());
-    turnToOrientationOption(
-      contextOf({ orientation: Enums.OrientationAxis.ACQUISITION })
-    );
+    turnTo();
+    turnTo({ orientation: Enums.OrientationAxis.ACQUISITION });
     expect(cameraNow()).toEqual(untouched);
 
     fitVolume3DCameraToProps(contextOf());
@@ -130,7 +138,7 @@ describe('The camera of a 3D viewport', () => {
     });
     expect(cameraNow().parallelScale).toBeCloseTo(75);
 
-    turnToOrientationOption(contextOf({ orientation: 'sagittal' }));
+    turnTo({ orientation: 'sagittal' });
     expect(Math.abs(cameraNow().viewPlaneNormal[0])).toBe(1);
     expect(cameraNow().focalPoint).toEqual([150, 10, 5]);
     expect(cameraNow().parallelScale).toBeCloseTo(5);
@@ -139,14 +147,14 @@ describe('The camera of a 3D viewport', () => {
   it('fits a flat surface that is seen from its edge by its width, and a line that is seen from its end', () => {
     // One contour, as a surface: 30 by 20 mm and no height, seen from the front.
     renderer.addActor(boxOf(30, 20, 0));
-    turnToOrientationOption(contextOf({ orientation: 'coronal' }));
+    turnTo({ orientation: 'coronal' });
     expect(cameraNow().focalPoint).toEqual([15, 10, 0]);
     // 30 mm on 100 pixels are 15 mm on the 50 pixels of the height.
     expect(cameraNow().parallelScale).toBeCloseTo(7.5);
 
     renderer.removeAllViewProps();
     renderer.addActor(boxOf(0, 40, 0));
-    turnToOrientationOption(contextOf({ orientation: 'coronal' }));
+    turnTo({ orientation: 'coronal' });
     expect(cameraNow().parallelScale).toBeCloseTo(20);
   });
 
@@ -194,15 +202,19 @@ describe('The camera that a 3D viewport reads', () => {
 
     applyVolume3DCamera(contextOf(), written);
 
-    expect(readVolume3DCamera(contextOf())).toMatchObject(written);
-    expect('dimensionGroupNumber' in readVolume3DCamera(contextOf())).toBe(
-      false
+    expect(readVolume3DCamera(renderer.getActiveCamera())).toMatchObject(
+      written
     );
-    expect(readVolume3DCamera(contextOf(), 3).dimensionGroupNumber).toBe(3);
+    expect(
+      'dimensionGroupNumber' in readVolume3DCamera(renderer.getActiveCamera())
+    ).toBe(false);
+    expect(
+      readVolume3DCamera(renderer.getActiveCamera(), 3).dimensionGroupNumber
+    ).toBe(3);
   });
 
   it('shows the same view after another fit of the clipping range or another time point, and not after a move', () => {
-    const camera = readVolume3DCamera(contextOf());
+    const camera = readVolume3DCamera(renderer.getActiveCamera());
 
     expect(
       isSameVolume3DView(camera, {
@@ -234,7 +246,11 @@ describe('The camera that a 3D viewport reads', () => {
 describe('What the fit of a 3D viewport holds', () => {
   const imageData = imageDataOf();
   const volume = {
-    rendering: { renderMode: 'vtkVolume3d', imageVolume: { imageData } },
+    rendering: {
+      renderMode: 'vtkVolume3d',
+      actor: vtkVolume.newInstance(),
+      imageVolume: { imageData },
+    },
   };
   const surface = (...actors) => ({
     rendering: {
@@ -246,7 +262,7 @@ describe('What the fit of a 3D viewport holds', () => {
     getVolume3DFitContent(
       renderer,
       new Map([current, ...others].entries()),
-      current
+      current.rendering.actors?.[0] ?? { actor: current.rendering.actor }
     );
 
   it('is the image cube of the volume, also with a surface inside or a hidden one', () => {
@@ -268,6 +284,18 @@ describe('What the fit of a 3D viewport holds', () => {
     expect(cube).toBeUndefined();
     expect(bounds[1]).toBe(500);
     expect(bounds.slice(2)).toEqual(imageData.getBounds().slice(2));
+  });
+
+  it('is the image of a volume that no display set has, when a class of the application gives its actor', () => {
+    const actor = vtkVolume.newInstance();
+    const mapper = vtkVolumeMapper.newInstance();
+
+    mapper.setInputData(imageData);
+    actor.setMapper(mapper);
+    expect(getVolume3DFitContent(renderer, new Map(), { actor })).toEqual({
+      imageData,
+      bounds: imageData.getBounds(),
+    });
   });
 
   it('is all visible props when a surface is the current display set', () => {

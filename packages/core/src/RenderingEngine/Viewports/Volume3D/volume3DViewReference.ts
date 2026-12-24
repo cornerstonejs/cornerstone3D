@@ -14,7 +14,6 @@ import {
   type ViewReferenceContext,
 } from '../viewReferenceCompatibility';
 import {
-  findDynamicVolume,
   getVolumePayload,
   type Volume3DBinding,
   type Volume3DBindings,
@@ -140,16 +139,22 @@ export function getViewReferenceCamera(
  * it, and the volume that the reference names too. A reference may come from
  * a different pane, so a time point that is not there is ignored, even if a
  * second volume in the fusion has it.
+ *
+ * @param viewRef - The view reference.
+ * @param getDynamicVolume - Gives the volume that shows the time points, or
+ *   the one of an id when it is dynamic and on display.
  */
 export function getReferencedDimensionGroup(
-  bindings: Volume3DBindings,
-  viewRef: ViewReference
+  viewRef: ViewReference,
+  getDynamicVolume: (volumeId?: string) => IDynamicImageVolume | undefined
 ): number | undefined {
+  if (viewRef.dimensionGroupNumber === undefined) {
+    return;
+  }
+
   const isOf = (volumeId?: string) =>
-    getOwnDimensionGroupNumber(
-      viewRef,
-      findDynamicVolume(bindings, volumeId)
-    ) !== undefined;
+    getOwnDimensionGroupNumber(viewRef, getDynamicVolume(volumeId)) !==
+    undefined;
 
   return isOf() && (!viewRef.volumeId || isOf(viewRef.volumeId))
     ? viewRef.dimensionGroupNumber
