@@ -104,8 +104,8 @@ change a requirement.
 
 ## Layers
 
-- **PLANAR-U-20** A layer of another series whose images form a volume, for
-  example a PET over a CT, shows at its place in the patient, whatever the
+- **PLANAR-U-20** A layer of another series whose images form a regular volume,
+  for example a PET over a CT, shows at its place in the patient, whatever the
   number and the spacing of its images. Where a layer has no data, the layer
   below shows. While the layer loads, it shows nothing rather than data of
   another slice.
