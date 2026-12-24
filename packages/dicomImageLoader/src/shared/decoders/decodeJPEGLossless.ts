@@ -1,6 +1,7 @@
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
 import type { WebWorkerDecodeConfig } from '../../types';
+import prepareJPEGLosslessScan from './prepareJPEGLosslessScan';
 import view8BitSamples from './view8BitSamples';
 
 const local = {
@@ -40,13 +41,19 @@ async function decodeJPEGLossless(
   const decoder = new local.DecoderClass();
 
   const byteOutput = imageFrame.bitsAllocated <= 8 ? 1 : 2;
-  const buffer = pixelData.buffer;
+  const { codestream, pointTransform } = prepareJPEGLosslessScan(pixelData);
   const decompressedData = decoder.decode(
-    buffer,
-    pixelData.byteOffset,
-    pixelData.length,
+    codestream.buffer,
+    codestream.byteOffset,
+    codestream.length,
     byteOutput
   );
+
+  if (pointTransform) {
+    for (let i = 0; i < decompressedData.length; i++) {
+      decompressedData[i] <<= pointTransform;
+    }
+  }
 
   imageFrame.planarConfiguration = 0;
 
