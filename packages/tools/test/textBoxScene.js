@@ -12,6 +12,7 @@ import {
   LivewireContourTool,
   PlanarFreehandROITool,
   RectangleROITool,
+  SplineROITool,
   ToolGroupManager,
   UltrasoundDirectionalTool,
   utilities,
@@ -31,9 +32,9 @@ export const shapes = new Map([
   [LivewireContourTool, '3,3 9,3 9,9 3,9'],
   [PlanarFreehandROITool, '3,3 9,3 9,9 3,9'],
   [RectangleROITool, '3,3 9,3 3,9 9,9'],
+  [SplineROITool, '3,3 9,3 9,9 3,9'],
   [UltrasoundDirectionalTool, '3,5 9,5'],
 ]);
-
 
 /** One measurement with its text at [1, 13], drawn and with its statistics. */
 export async function openTextBoxScene(Tool, configuration = {}) {
@@ -54,7 +55,12 @@ export async function openTextBoxScene(Tool, configuration = {}) {
     .get(Tool)
     .split(' ')
     .map((point) => [...point.split(',').map(Number), 0]);
-  const isContour = [LivewireContourTool, PlanarFreehandROITool].includes(Tool);
+  const isContour = [
+    LivewireContourTool,
+    PlanarFreehandROITool,
+    SplineROITool,
+  ].includes(Tool);
+  const isSpline = Tool === SplineROITool;
   const record = {
     annotationUID: `text-of-${toolName}`,
     highlighted: false,
@@ -65,8 +71,9 @@ export async function openTextBoxScene(Tool, configuration = {}) {
       label: 'the text',
       cachedStats: {},
       ...(isContour && { contour: { closed: true, polyline: points } }),
+      ...(isSpline && { spline: { type: 'LINEAR' } }),
       handles: {
-        points: isContour ? [] : points,
+        points: isContour && !isSpline ? [] : points,
         activeHandleIndex: null,
         textBox: { hasMoved: true, worldPosition: [1, 13, 0] },
       },

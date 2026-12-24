@@ -48,6 +48,7 @@ import type { AnnotationModifiedEventDetail } from '../../types/EventTypes';
 import { throttle } from '../../utilities';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { getViewportDrawing } from '../../internal/viewportDrawing';
+import { reportCanceledTextBox } from '../../internal/reportCanceledTextBox';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.annotation.LivewireContourTool'
@@ -959,6 +960,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     } else {
       // The edit stays, so its handle and its path have to agree.
       this.updateAnnotation(this.editData.currentPath);
+      reportCanceledTextBox(element, this.editData);
       this.doneEditMemo();
     }
     triggerAnnotationRender(viewportsToRender);

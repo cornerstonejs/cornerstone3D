@@ -463,7 +463,8 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     const isEditingOpen = this.isEditingOpen;
     const isEditingClosed = this.isEditingClosed;
 
-    if (isDrawing) {
+    // The first move of the text box ends the drawing state
+    if (isDrawing || this.commonData?.movingTextBox) {
       this.cancelDrawing(element);
     } else if (isEditingOpen) {
       this.cancelOpenContourEdit(element);

@@ -28,6 +28,7 @@ import { pendingAnnotationEdit } from '../../stateManagement/annotation/annotati
 
 import AnnotationDisplayTool from './AnnotationDisplayTool';
 import { getImageIdAtPoint } from '../../internal/imageAtPoint';
+import { reportCanceledTextBox } from '../../internal/reportCanceledTextBox';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import { editableFinding } from '../../display/gesture';
 import type {
@@ -233,7 +234,8 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     { keepAnnotation = false } = {}
   ): string | void {
     if (!this.editData) return;
-    const { annotation, viewportsToRender, newAnnotation } = this.editData;
+    const { editData } = this;
+    const { annotation, viewportsToRender, newAnnotation } = editData;
     this.isDrawing = false;
     this._deactivateDraw?.(element);
     this._deactivateModify(element);
@@ -252,6 +254,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     } else if (newAnnotation) {
       this.discardAnnotation(annotation);
     } else {
+      reportCanceledTextBox(element, editData);
       this.doneEditMemo();
     }
     if (viewportsToRender) triggerAnnotationRender(viewportsToRender);

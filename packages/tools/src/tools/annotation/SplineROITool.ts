@@ -60,6 +60,7 @@ import { CatmullRomSpline } from './splines/CatmullRomSpline';
 import { BSpline } from './splines/BSpline';
 import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
 import { triggerAnnotationRender } from '../../utilities';
+import { reportCanceledTextBox } from '../../internal/reportCanceledTextBox';
 import { convertContourSegmentationAnnotation } from '../../utilities/contourSegmentation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -729,6 +730,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     if (newAnnotation) {
       this.discardAnnotation(annotation);
     } else {
+      reportCanceledTextBox(element, this.editData);
       this.doneEditMemo();
     }
     super.cancelAnnotation(annotation);

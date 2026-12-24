@@ -553,6 +553,10 @@ function applyCreateOnCross(
  * Discard an unfinished drawing. Keep the edit of an existing open end.
  */
 function cancelDrawing(element: HTMLDivElement) {
+  if (this.commonData.movingTextBox) {
+    completeTextBoxMove.call(this, element);
+    return;
+  }
   if (this.drawData.newAnnotation) {
     releaseUnfinishedDraw.call(this, element);
     return;

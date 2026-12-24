@@ -48,6 +48,7 @@ import type {
 import type { AngleAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
+import { reportCanceledTextBox } from '../../internal/reportCanceledTextBox';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -463,7 +464,8 @@ class AngleTool extends AnnotationTool {
     this._deactivateDraw(element);
     this._deactivateModify(element);
     resetElementCursor(element);
-    const { annotation, newAnnotation, viewportsToRender } = this.editData;
+    const { editData } = this;
+    const { annotation, newAnnotation, viewportsToRender } = editData;
     this.editData = null;
     this.isDrawing = false;
     this.angleStartedNotYetCompleted = false;
@@ -473,6 +475,7 @@ class AngleTool extends AnnotationTool {
     if (newAnnotation) {
       this.discardAnnotation(annotation);
     } else {
+      reportCanceledTextBox(element, editData);
       this.doneEditMemo();
     }
     triggerAnnotationRender(viewportsToRender);
