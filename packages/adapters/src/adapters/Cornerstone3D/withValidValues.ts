@@ -15,6 +15,8 @@ const VALUE_KEYS = [
   'longAxisLength',
   'shortAxisLength',
   'rAngle',
+  // Probe
+  'value',
 ];
 
 /**
