@@ -1320,6 +1320,12 @@ Most tool group setup can stay as it is. Review
   were 10, 30 and 60 mm. A saved grid stores no size, so it changes too. For
   other rings pass `diameters` in mm:
   `toolGroup.addTool(ETDRSGridTool.toolName, { diameters: [10, 30, 60] })`.
+- **An array in a tool configuration** replaces the default array. In 5.x the
+  two were merged by position, so a shorter list kept the end of the default
+  list, `[]` changed nothing, and a value that the default already had was
+  dropped. Pass the whole list, for example
+  `{ magnifyingGlass: { zoomFactorList: [2, 4] } }`. The same rule holds for
+  your own calls of `utilities.deepMerge`.
 - **The stack scroll tool** does nothing on a whole slide viewport, where
   the legacy `scroll()` zoomed. Put the zoom tool on the wheel there. With
   `loop: true` in its configuration the tool wraps a volume too.

@@ -64,6 +64,8 @@ Values of a report that you load stay as they were written.
   them.
 - **Choose the target of a drawing** when several segmentations fit a viewport:
   `view.configure({ activeSegmentationId })`.
+- **Whole lists in a tool configuration.** Your array replaces the default array.
+  5.x kept the default entries that yours left out.
 
 ## Events that fire at another moment
 
