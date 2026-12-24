@@ -828,7 +828,11 @@ describe('a Length on a target that cannot be measured again', () => {
         Array.from({ length: count }, (_, i) => [i * 3, (i % 2) * 4, 0]);
       const record = {
         annotationUID: 'outdated-' + field + count,
-        metadata: { toolName: ToolClass.toolName, FrameOfReferenceUID: 'f' },
+        metadata: {
+          toolName: ToolClass.toolName,
+          FrameOfReferenceUID: 'f',
+          viewPlaneNormal: [0, 0, 1],
+        },
         data: {
           handles: { points: points() },
           cachedStats: { 'imageId:a': {}, 'imageId:b': {} },
