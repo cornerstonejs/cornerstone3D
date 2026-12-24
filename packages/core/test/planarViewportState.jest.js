@@ -1098,6 +1098,57 @@ describe('PlanarViewport view state', () => {
       expectSize(second, [200, 200 / 3]);
     });
 
+    it('when resetViewState keeps the rotation, and again after a resize', () => {
+      const { element, viewport } = createTallImageViewport();
+
+      viewport.setViewState({
+        rotation: 90,
+        flipHorizontal: true,
+        flipVertical: false,
+      });
+      viewport.setViewFraming({ zoom: 4, pan: [20, 5] });
+      viewport.resetViewState({ resetRotation: false, resetFlip: false });
+
+      const { rotation, flipHorizontal } = viewport.getViewState();
+
+      expect(rotation).toBe(90);
+      expect(flipHorizontal).toBe(true);
+      expectSize(viewport, [200, 200 / 3]);
+
+      setPaneSize({ element, viewport }, 90, 90);
+      viewport.resize();
+
+      expect(viewport.getViewState().rotation).toBe(90);
+      expectSize(viewport, [90, 30]);
+    });
+
+    it('and shows the stored display area when the rotation is kept', () => {
+      const { viewport } = createTallImageViewport();
+      const stored = { imageArea: [2, 2], storeAsInitialCamera: true };
+
+      viewport.setViewState({ displayArea: stored });
+      viewport.setViewState({ rotation: 270 });
+      viewport.setViewFraming({ zoom: 7 });
+      viewport.resetViewState({ resetRotation: false });
+
+      expect(viewport.getViewState().displayArea).toEqual(stored);
+      expectSize(viewport, [100, 100 / 3]);
+    });
+
+    it('but not in a reset that turns it back, which stays the plain fit', () => {
+      const { viewport } = createTallImageViewport();
+
+      viewport.setViewState({ rotation: 90 });
+      viewport.resetViewState();
+
+      expect(viewport.getViewState().rotation).toBe(0);
+      expect(viewport.getViewState().displayArea).toBeUndefined();
+      expectSize(viewport, [100 / 3, 100]);
+
+      viewport.resetViewState({ resetRotation: false });
+      expect(viewport.getViewState().displayArea).toBeUndefined();
+    });
+
     it('and keeps the size of the picture while a tool turns it', () => {
       const { viewport } = createTallImageViewport();
       const millimetre = () => {

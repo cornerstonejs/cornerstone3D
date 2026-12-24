@@ -47,6 +47,14 @@ viewport.resetViewState();
 await viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2));
 ```
 
+**A reset can keep the rotation.** To fit a turned image to the pane, as after
+a turn by 90 degrees, reset everything but the rotation and the flips. The image
+fits as it is turned, also after a resize:
+
+```ts
+viewport.resetViewState({ resetRotation: false, resetFlip: false });
+```
+
 Use `getViewState()` to save and restore the exact state of a viewport. Code
 that still needs raw vectors can read `viewport.getResolvedView()?.toICamera()`,
 and jumping to a 3D world point still uses `setViewReference`.

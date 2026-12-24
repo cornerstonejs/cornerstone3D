@@ -251,6 +251,11 @@ export type PlanarResetViewStateOptions = {
   resetOrientation?: boolean;
   resetFlip?: boolean;
   /**
+   * Turns the view back to rotation 0. True by default. With `false` the
+   * rotation stays, and a reset of the pan and the zoom fits the turned slice.
+   */
+  resetRotation?: boolean;
+  /**
    * Puts the viewport back on the dimension group of its dynamic volume
    * (`PlanarViewState.dimensionGroupNumber` undefined). True by default; a
    * reset for a resize keeps the dimension group.
@@ -3856,6 +3861,11 @@ class PlanarViewport extends BaseViewport<
    * such a source goes back to the plane of its images
    * (`getResetOrientation`).
    *
+   * With `resetRotation: false` the rotation stays. A reset of the pan and the
+   * zoom then shows the display area `{ imageArea: [1, 1] }` when none was
+   * stored: it fits the slice as it is turned, also after a resize, where the
+   * plain fit is always that of the slice at rotation 0.
+   *
    * @param options - Flags controlling which view-state fields are reset.
    * @returns Always `true` for compatibility with legacy viewport contracts.
    */
@@ -3865,10 +3875,11 @@ class PlanarViewport extends BaseViewport<
       resetZoom = true,
       resetOrientation = true,
       resetFlip = true,
+      resetRotation = true,
       resetDimensionGroup = true,
     } = options || {};
     const nextCamera: Partial<PlanarViewState> = {
-      rotation: 0,
+      rotation: resetRotation ? 0 : (this.viewState.rotation ?? 0),
     };
 
     if (resetPan) {
@@ -3891,7 +3902,9 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (resetPan && resetZoom) {
-      nextCamera.displayArea = cloneDisplayArea(this.initialDisplayArea);
+      nextCamera.displayArea =
+        cloneDisplayArea(this.initialDisplayArea) ??
+        (nextCamera.rotation ? { imageArea: [1, 1] } : undefined);
     }
 
     if (resetDimensionGroup) {
@@ -6828,11 +6841,7 @@ function getImagePlaneData(
 
   return {
     origin: [...frame.origin] as Point3,
-    direction: [
-      ...frame.rowCosines,
-      ...frame.columnCosines,
-      ...normal,
-    ] as Mat3,
+    direction: [...frame.rowCosines, ...frame.columnCosines, ...normal] as Mat3,
     spacing: [
       plane.columnPixelSpacing ?? 1,
       plane.rowPixelSpacing ?? 1,

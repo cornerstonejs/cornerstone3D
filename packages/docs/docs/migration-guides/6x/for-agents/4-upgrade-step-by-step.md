@@ -767,8 +767,9 @@ the framing gives zoom 1 and pan `[0, 0]`.
   volume viewport went back to the middle slice. If the Reset button should
   do that, add
   `viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2))`.
-  The call takes `{ resetPan, resetZoom, resetOrientation, resetFlip }`, and
-  each defaults to true.
+  The call takes `{ resetPan, resetZoom, resetOrientation, resetFlip }` and
+  `resetRotation`, and each defaults to true. With `resetRotation: false` the
+  view keeps its rotation and the image fits as it is turned.
 - A camera that was set to move through slices is step 6.
 - The display area is a key of the view state:
   `viewport.setViewState({ displayArea })` in place of `setDisplayArea`, and
