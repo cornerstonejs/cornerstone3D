@@ -663,8 +663,11 @@ class Cache {
     // For some reason we need to put it here after the rework of volumes
     this._imageCache.set(imageId, cachedImage);
 
-    return imageLoadObject.promise
-      .then((image: IImage) => {
+    // The failure has its own handler and not a `catch` after this one, which
+    // runs later than the handlers of the callers and than IMAGE_LOAD_FAILED. A
+    // load that one of them starts must not join the failed request.
+    return imageLoadObject.promise.then(
+      (image: IImage) => {
         try {
           this._putImageCommon(imageId, image, cachedImage);
         } catch (error) {
@@ -672,12 +675,13 @@ class Cache {
           log.warn(`Error in _putImageCommon for image ${imageId}:`, error);
           this._dropFailedRequest(imageId, cachedImage);
         }
-      })
-      .catch((error) => {
+      },
+      (error) => {
         // Callers already get load errors from imageLoadObject.promise.
         log.debug(`Error caching image ${imageId}:`, error);
         this._dropFailedRequest(imageId, cachedImage);
-      });
+      }
+    );
   }
 
   /**
