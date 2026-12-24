@@ -341,6 +341,75 @@ describe('A move to the volume that fails', () => {
   });
 });
 
+describe('A mount that comes while images move to their volume', () => {
+  /** Holds each mount on the volume path; a call of the gate lets it bind. */
+  function holdVolumeMounts() {
+    const resolver = viewport.renderPathResolver;
+    const waiting = [];
+
+    viewport.renderPathResolver = {
+      resolve: (...args) => {
+        const path = resolver.resolve(...args);
+
+        return {
+          selectContext: (context) => path.selectContext?.(context) ?? context,
+          createRenderPath: () => {
+            const renderPath = path.createRenderPath();
+
+            return {
+              addData: async (...data) => {
+                const attachment = await renderPath.addData(...data);
+
+                if (args[1].renderMode === 'canvasCpuSlice') {
+                  await new Promise((resolve) => waiting.push(resolve));
+                }
+
+                return attachment;
+              },
+            };
+          },
+        };
+      },
+    };
+
+    return async (count) => {
+      for (let turn = 0; turn < 50 && waiting.length < count; turn++) {
+        await settle(1);
+      }
+
+      expect(waiting).toHaveLength(count);
+
+      return waiting[count - 1];
+    };
+  }
+
+  it('keeps its own options and path when the move ends after it began', async () => {
+    const getMount = holdVolumeMounts();
+
+    viewport.setOrientation(SAGITTAL);
+
+    const endMove = await getMount(1);
+    const mount = viewport.setDisplaySets({
+      displaySetId: 'ct',
+      options: { orientation: CORONAL, initialImageIdIndex: 5 },
+    });
+    const endMount = await getMount(2);
+
+    endMove();
+    await settle();
+    endMount();
+    await mount;
+
+    expect(drawsVolume()).toBe(true);
+    expect(viewport.getDisplaySets()[0].options).toMatchObject({
+      orientation: CORONAL,
+      initialImageIdIndex: 5,
+      // Only a display set on the volume path names its volume.
+      volumeId: expect.any(String),
+    });
+  });
+});
+
 describe('Images that form no regular volume', () => {
   it('stay on display as acquired for each plane and slab, which the viewport can say before, with one warning', async () => {
     const warn = jest

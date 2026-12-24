@@ -330,8 +330,9 @@ class PlanarRemounts {
     const mounted = records.get(displaySetId);
     const { slice, orientation } = this.host.getViewState();
 
-    if (mounted) {
-      records.set(displaySetId, {
+    const restoreRecord =
+      mounted &&
+      records.stage(displaySetId, {
         ...mounted,
         onVolumePath: true,
         options: getMountedOptions(
@@ -340,7 +341,6 @@ class PlanarRemounts {
           data.volumeId
         ),
       });
-    }
 
     if (binding === this.host.getCurrentBinding()) {
       const { imageIds } = binding.data as LoadedData<PlanarPayload>;
@@ -362,9 +362,8 @@ class PlanarRemounts {
     }
 
     return () => {
-      if (mounted && records.get(displaySetId)) {
-        records.set(displaySetId, mounted);
-      }
+      // A mount that came meanwhile has a record of its own, which stays.
+      restoreRecord?.();
 
       if (bindings.get(displaySetId) === binding) {
         this.host.stageViewState({ slice, orientation });

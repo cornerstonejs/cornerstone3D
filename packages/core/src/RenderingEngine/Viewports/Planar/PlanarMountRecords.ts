@@ -31,10 +31,6 @@ class PlanarMountRecords {
     return this.records.get(displaySetId);
   }
 
-  set(displaySetId: string, record: PlanarMountedDisplaySet): void {
-    this.records.set(displaySetId, record);
-  }
-
   delete(displaySetId: string): void {
     this.records.delete(displaySetId);
   }
