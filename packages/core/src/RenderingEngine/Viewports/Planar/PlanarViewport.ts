@@ -123,6 +123,7 @@ import PlanarWithheldSlabs from './PlanarWithheldSlabs';
 import PlanarRemounts from './PlanarRemounts';
 import PlanarDataLoader from './PlanarDataLoader';
 import PlanarOrientations from './PlanarOrientations';
+import PlanarSceneMounts from './PlanarSceneMounts';
 import { getPlanarViewStateKeptThroughResize } from './planarResizeCamera';
 import { getReducedLabelmapLines } from './planarLabelmapFidelity';
 import { getChangedDefaultAppearanceKeys } from './planarVolumeDefaultAppearance';
@@ -154,17 +155,12 @@ import { getOrientationOfReference } from './planarReferenceOrientation';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses/createSharpeningSmoothingRenderPasses';
 import {
   getMountedOptions,
-  getSourceFirstOrder,
   localImage,
   type OverlayOptions,
   overlayDescriptor,
   warnOfMountMode,
 } from './planarMountOptions';
-import {
-  isRemovedVolume,
-  type PlanarDataLoad,
-  withBestCachedImage,
-} from './planarDataLoad';
+import { type PlanarDataLoad, withBestCachedImage } from './planarDataLoad';
 export type { PlanarReferenceContext } from './PlanarViewReferenceController';
 export { getRemountedViewPropOrder } from './planarViewPropOrder';
 export { CPU_SLAB_RETURN_DELAY_MS } from './PlanarGpuSlabHolds';
@@ -230,8 +226,6 @@ class PlanarViewport extends BaseViewport<
    * patch.
    */
   private initialDisplayArea?: PlanarDisplayArea;
-  /** A `setDisplaySets` removes the shown display sets and mounts new ones. */
-  private replacesDisplaySets = false;
   /** See `registerBeforeDrawTask`. */
   private readonly beforeDrawTasks = new Set<() => void>();
   /** Set when a render path draws in `render()` instead of the engine. */
@@ -250,7 +244,7 @@ class PlanarViewport extends BaseViewport<
   private readonly rendererContent: PlanarRendererContent;
   private readonly drawHolds = new PlanarDrawHolds({
     drawsOnOwnCanvas: () => this.drawsOnOwnCanvas(),
-    isCommittingMounts: () => Boolean(this.mountCommit),
+    isCommittingMounts: () => this.sceneMounts.isCommitting(),
     setNeedsRender: () => this.setNeedsRender(),
     render: () => this.render(),
   });
@@ -273,6 +267,7 @@ class PlanarViewport extends BaseViewport<
     records: this.mountRecords,
     isDestroyed: () => this.isDestroyed,
   });
+  private readonly sceneMounts: PlanarSceneMounts;
   private readonly orientations = new PlanarOrientations({
     bindings: this.bindings,
     records: this.mountRecords,
@@ -292,13 +287,6 @@ class PlanarViewport extends BaseViewport<
   /** True while `applyInitialViewReference` runs. */
   private stagesInitialViewReference = false;
   private temporaryImage?: ReturnType<typeof registerTemporaryDisplaySet>;
-  private setDataRequestId = 0;
-  /**
-   * The commit of a `mountDisplaySets` call while it runs: the removal of
-   * the shown display sets and the mount of the new ones. A newer call does
-   * not stop it; it waits for its end before it removes anything.
-   */
-  private mountCommit?: Promise<void>;
 
   // ── Static ───────────────────────────────────────────────────────────
 
@@ -526,6 +514,22 @@ class PlanarViewport extends BaseViewport<
       resolveRequestedOrientation: (orientation, imageIds) =>
         this.orientations.resolveRequested(orientation, imageIds),
     });
+    this.sceneMounts = new PlanarSceneMounts({
+      bindings: this.bindings,
+      records: this.mountRecords,
+      drawHolds: this.drawHolds,
+      getSourceDisplaySetId: () => this.getSourceDisplaySetId(),
+      load: (displaySetId, options, context) =>
+        this.dataLoader.load(displaySetId, options, context),
+      announceChange: () => announceViewChange(this),
+      removeDisplaySet: (displaySetId) =>
+        this.removeDisplaySetBinding(displaySetId),
+      mountDisplaySet: (displaySetId, options, loaded) =>
+        this.addDisplaySetInternal(displaySetId, options, loaded),
+      onCommitEnd: () => this.clearLastPicture(),
+      announceDisplaySets: (displaySetIds) =>
+        this.triggerDisplaySetsChanged(displaySetIds),
+    });
     this.remounts = new PlanarRemounts({
       bindings: this.bindings,
       records: this.mountRecords,
@@ -669,155 +673,8 @@ class PlanarViewport extends BaseViewport<
       validateTextureMode(options?.textureMode);
       resolveSlabThickness(options?.appearance?.slabThickness);
     }
-    await this.mountDisplaySets(entries);
-  }
-
-  /**
-   * Mounts display sets as `setDisplaySets` does, then fires
-   * DISPLAY_SETS_CHANGED. A call that a newer one stops, or that rejects,
-   * fires nothing.
-   *
-   * The data of every entry is loaded before the shown display sets go, the
-   * source first. An overlay of other images takes its own volume whatever
-   * the path of the source (`drawsFromOwnVolume`). So an
-   * entry without data rejects and leaves the shown scene as it was, as the
-   * legacy `setVolumes` did for a volume that was not in the cache. A loaded
-   * volume that leaves the cache before the shown display sets go rejects the
-   * call there too, as the cache deletes its image data. The mount then takes
-   * that data, and that render path decision when its inputs are the same,
-   * so a stack loads its first image once. The newest call holds
-   * the draws of a CPU path from its start to its end, also while the shown
-   * scene waits for the loads, and a commit holds them while it runs. When
-   * both have ended, also when a call rejects, the viewport draws once when
-   * a draw was asked for meanwhile.
-   *
-   * A newer call, or a `destroy`, stops an older one while the older one
-   * loads; a pending `addDisplaySet` ends at its start. Once a call
-   * has loaded, its commit (the removal of the shown display sets and the
-   * mounts) runs to its end, and a newer call waits for it before it removes
-   * anything. So a listener of an event of the commit, as NEW_IMAGE, that
-   * starts a call that rejects leaves the complete new scene, and the commit
-   * fires DISPLAY_SETS_CHANGED.
-   */
-  private async mountDisplaySets(
-    entries: Array<{ displaySetId: string; options?: PlanarMountOptions }>
-  ): Promise<void> {
-    const requestId = ++this.setDataRequestId;
-
     this.startSetDisplaySets();
-
-    const signal = this.getSetDisplaySetsSignal();
-    const isStale = () => requestId !== this.setDataRequestId || signal.aborted;
-    const mounts: Array<{
-      displaySetId: string;
-      options: PlanarMountOptions;
-    }> = entries.map(({ displaySetId, options = {} }, index) => ({
-      displaySetId,
-      options: {
-        ...options,
-        role: options.role ?? (index === 0 ? 'source' : 'overlay'),
-      },
-    }));
-
-    this.drawHolds.startMount(signal);
-
-    try {
-      const loaded: PlanarDataLoad[] = [];
-      const sourceIndex = mounts.findIndex(
-        ({ options }) => options.role === 'source'
-      );
-
-      for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
-        const { displaySetId, options } = mounts[index];
-        const load = await this.dataLoader
-          .load(displaySetId, options, {
-            descriptor: overlayDescriptor(
-              displaySetId,
-              entries[index].options ?? options,
-              options.role
-            ),
-          })
-          .catch((error) => {
-            // Nobody waits for the data of a call that a newer one or a destroy
-            // stopped, as when the study left the cache with its viewport.
-            if (!isStale()) {
-              throw error;
-            }
-          });
-
-        if (!load || isStale()) {
-          return;
-        }
-
-        loaded[index] = load;
-      }
-
-      if (this.mountCommit) {
-        await this.mountCommit.catch(() => undefined);
-
-        if (isStale()) {
-          return;
-        }
-      }
-
-      // The scene before stays until here.
-      announceViewChange(this);
-
-      if (isStale()) {
-        return;
-      }
-
-      const removedIndex = loaded.findIndex(isRemovedVolume);
-
-      if (removedIndex !== -1) {
-        throw new Error(
-          `[PlanarViewport] The volume of ${mounts[removedIndex].displaySetId} left the cache while setDisplaySets loaded`
-        );
-      }
-
-      const commit = this.commitDisplaySets(mounts, loaded);
-
-      this.mountCommit = commit;
-
-      try {
-        await commit;
-      } finally {
-        if (this.mountCommit === commit) {
-          this.mountCommit = undefined;
-        }
-      }
-    } finally {
-      this.drawHolds.endMount(signal);
-    }
-
-    this.triggerDisplaySetsChanged(
-      entries.map(({ displaySetId }) => displaySetId)
-    );
-  }
-
-  /**
-   * The commit of `mountDisplaySets`: removes the shown display sets and
-   * mounts the new ones with the data that the call loaded, a stack with the
-   * best stage of its image that came meanwhile (`addDisplaySetInternal`).
-   * A newer call does not stop it.
-   */
-  private async commitDisplaySets(
-    mounts: Array<{ displaySetId: string; options: PlanarMountOptions }>,
-    loaded: PlanarDataLoad[]
-  ): Promise<void> {
-    this.viewResolver.clear();
-    this.replacesDisplaySets = true;
-
-    try {
-      this.removeReplaceableData(mounts, loaded);
-
-      for (const [index, { displaySetId, options }] of mounts.entries()) {
-        await this.addDisplaySetInternal(displaySetId, options, loaded[index]);
-      }
-    } finally {
-      this.replacesDisplaySets = false;
-      this.clearLastPicture();
-    }
+    await this.sceneMounts.mount(entries, this.getSetDisplaySetsSignal());
   }
 
   /**
@@ -1137,7 +994,7 @@ class PlanarViewport extends BaseViewport<
 
     if (!this.isDestroyed && nextSource) {
       // A mount that replaces the display sets brings its own view state.
-      if (wasSource && !this.replacesDisplaySets) {
+      if (wasSource && !this.sceneMounts.isReplacing()) {
         this.stageViewState(
           getViewStateOfNextSource(
             nextSource.rendering as PlanarRendering,
@@ -3146,7 +3003,11 @@ class PlanarViewport extends BaseViewport<
    * display sets, the picture stays until the first draw of the new ones.
    */
   private clearLastPicture(): void {
-    if (this.bindings.size || this.replacesDisplaySets || this.isDestroyed) {
+    if (
+      this.bindings.size ||
+      this.sceneMounts.isReplacing() ||
+      this.isDestroyed
+    ) {
       return;
     }
 
@@ -3572,59 +3433,6 @@ class PlanarViewport extends BaseViewport<
 
   protected getCurrentBinding() {
     return this.mountedData.getCurrentBinding();
-  }
-
-  /**
-   * Tears down currently-mounted data ahead of a `setDisplaySets` replace, but
-   * preserves externally-managed segmentation overlays when the source is being
-   * re-set to the same display set on the same path.
-   *
-   * The segmentation display tool mounts labelmap overlays out-of-band (via
-   * `addDisplaySet`), so a full teardown on every `setDisplaySets` would blank a
-   * hydrated segmentation whenever the source is re-applied (e.g. when an
-   * application re-runs its viewport-data sync). When the source changes (or no
-   * source is being set), everything is removed so a stale segmentation cannot
-   * leak across datasets. The path counts too: one display set is drawn from
-   * its images or from its volume under the same id, and the labelmap of
-   * images is drawn as images, that of a volume as a volume, so a source
-   * that `setDisplaySets` mounts on the other path drops them as well (a
-   * move in place, `ensureVolume`, keeps them). The overlays to keep are found before any
-   * binding goes: the removal of the source makes the first binding left the
-   * source, which would then no longer count as an overlay.
-   */
-  private removeReplaceableData(
-    mounts: Array<{ displaySetId: string; options: PlanarMountOptions }>,
-    loaded: PlanarDataLoad[]
-  ): void {
-    const nextSourceIndex = Math.max(
-      0,
-      mounts.findIndex(({ options }) => options.role === 'source')
-    );
-    const nextSourceId = mounts[nextSourceIndex]?.displaySetId;
-    const nextSourceRenderMode =
-      loaded[nextSourceIndex]?.selectedPath.renderMode;
-    const sourceDisplaySetId = this.getSourceDisplaySetId();
-    const preserveSegmentationOverlays =
-      nextSourceId !== undefined &&
-      nextSourceId === sourceDisplaySetId &&
-      nextSourceRenderMode !== undefined &&
-      isVolumeRenderMode(nextSourceRenderMode) ===
-        this.mountRecords.get(sourceDisplaySetId)?.onVolumePath;
-
-    const displaySetIds = Array.from(this.bindings.keys());
-    const kept = new Set(
-      preserveSegmentationOverlays
-        ? displaySetIds.filter((displaySetId) =>
-            this.mountRecords.isSegmentationOverlay(displaySetId)
-          )
-        : []
-    );
-
-    for (const displaySetId of displaySetIds) {
-      if (!kept.has(displaySetId)) {
-        this.removeDisplaySetBinding(displaySetId);
-      }
-    }
   }
 
   protected findBindingDisplaySetIdByActorEntryUID(
