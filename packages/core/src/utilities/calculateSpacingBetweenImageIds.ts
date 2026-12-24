@@ -62,7 +62,8 @@ export default function calculateSpacingBetweenImageIds(
     } = metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]);
 
     if (sliceThickness) return sliceThickness;
-    if (spacingBetweenSlices) return spacingBetweenSlices;
+    // A negative value states the slice order, not a distance.
+    if (spacingBetweenSlices > 0) return spacingBetweenSlices;
 
     const pixelSpacingValue = getPixelSpacingForCubicVoxel({
       columnPixelSpacing,
@@ -194,7 +195,7 @@ export default function calculateSpacingBetweenImageIds(
   // weirdness. If sliceThickness is not available, we use pixel spacing for
   // cubic voxel creation
   if ((spacing === 0 || isNaN(spacing)) && !strictSliceSpacing) {
-    if (spacingBetweenSlices) {
+    if (spacingBetweenSlices > 0) {
       log.debug('Could not calculate spacing. Using spacingBetweenSlices');
       spacing = spacingBetweenSlices;
     } else if (sliceThickness) {

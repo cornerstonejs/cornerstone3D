@@ -218,3 +218,52 @@ describe('rendering.strictSliceSpacing and its 5.x name', () => {
     }
   });
 });
+
+/**
+ * NM can state a negative Spacing Between Slices (0018,0088) for slices in
+ * reverse order, and older files of other modalities do too. It is no distance.
+ */
+describe('a negative Spacing Between Slices', () => {
+  const original = getConfiguration();
+  let imagePlane;
+
+  function negativeSpacingProvider(type, imageId) {
+    if (type === 'imagePlaneModule' && IMAGE_IDS.includes(imageId)) {
+      return {
+        imagePositionPatient: [0, 0, 0],
+        imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+        columnPixelSpacing: 0.6,
+        ...imagePlane,
+      };
+    }
+  }
+
+  beforeAll(() => addProvider(negativeSpacingProvider, 10000));
+  afterAll(() => removeProvider(negativeSpacingProvider));
+
+  afterEach(() => {
+    resetInitialization();
+    setConfiguration(original);
+  });
+
+  it('is not the depth of a single image: the pixel spacing is', () => {
+    imagePlane = { spacingBetweenSlices: -3.3 };
+
+    expect(calculateSpacingBetweenImageIds([IMAGE_IDS[0]])).toBe(0.6);
+  });
+
+  it('is not the depth of frames at one position: the thickness is', () => {
+    initWith({ rendering: { strictSliceSpacing: false } });
+    imagePlane = { spacingBetweenSlices: -3.3, sliceThickness: 5 };
+
+    expect(spacing()).toBe(5);
+  });
+
+  it('leaves a positive value as the depth in both cases', () => {
+    initWith({ rendering: { strictSliceSpacing: false } });
+    imagePlane = { spacingBetweenSlices: 3.3 };
+
+    expect(calculateSpacingBetweenImageIds([IMAGE_IDS[0]])).toBe(3.3);
+    expect(spacing()).toBe(3.3);
+  });
+});
