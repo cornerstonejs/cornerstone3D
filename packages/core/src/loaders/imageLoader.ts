@@ -27,6 +27,7 @@ import type {
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 import { expectedImageQuality } from './retrieveQuality';
 import * as metaData from '../metaData';
+import { applyModalityLUT } from '../utilities/applyModalityLUT';
 import VoxelManagerEnum from '../enums/VoxelManagerEnum';
 import { getConfiguration } from '../init';
 
@@ -255,6 +256,7 @@ function handleImageLoadPromise(
 ): void {
   Promise.resolve(imagePromise)
     .then((image: IImage) => {
+      applyModalityLUT(image);
       ensureVoxelManager(image);
       triggerEvent(eventTarget, Events.IMAGE_LOADED, { image });
     })

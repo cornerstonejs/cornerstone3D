@@ -135,6 +135,7 @@ describe('createImage - windowing/VOI on color images (PS3.3 C.11.2.1.2.2)', () 
       pixelData: Int16Array.of(-10, 1, 2, 5),
       smallestPixelValue: -10,
       largestPixelValue: 5,
+      preScale: { enabled: true, scaled: true },
     }));
     const image = await load(GRAYSCALE_IMAGE_ID, {
       targetBuffer: {
@@ -169,9 +170,12 @@ describe('createImage - windowing/VOI on color images (PS3.3 C.11.2.1.2.2)', () 
     const image = await load(GRAYSCALE_IMAGE_ID);
 
     expect(image.color).toBe(false);
-    expect(image.intercept).toBe(-1024);
-    expect(image.slope).toBe(2);
-    expect(image.modalityLUT).toEqual(MODALITY_LUT_SEQUENCE[0]);
+    // The table takes the place of the rescale, and is in the pixels: 120 is
+    // past its last entry.
+    expect(image.intercept).toBe(0);
+    expect(image.slope).toBe(1);
+    expect(image.modalityLUT).toBeUndefined();
+    expect(Array.from(image.getPixelData())).toEqual([1024, 1024, 1024, 1024]);
     expect(image.voiLUT).toEqual(VOI_LUT_SEQUENCE[0]);
     expect(image.voiLUTFunction).toBe('SIGMOID');
     expect(image.windowWidth).toBe(400);

@@ -22,6 +22,7 @@ import { getOptions } from './internal/options';
 import isColorImageFn from '../shared/isColorImage';
 import removeAFromRGBA from './removeAFromRGBA';
 import isModalityLUTForDisplay from './isModalityLutForDisplay';
+import applyModalityLUTSequence from './applyModalityLUTSequence';
 import normalizeVOILUTSequence from './normalizeVOILUTSequence';
 import setPixelDataType from './setPixelDataType';
 import {
@@ -206,6 +207,26 @@ async function createImage(
         .then(function (imageFrame: Types.IImageFrame) {
           const target = imageOptions.targetBuffer;
           const requested = pixelArrayTypes[target?.type];
+          const modalityLutModule =
+            metaData.get(MetadataModules.MODALITY_LUT, imageId) || {};
+          const sopCommonModule: Types.SopCommonModuleMetadata =
+            metaData.get(MetadataModules.SOP_COMMON, imageId) || {};
+          // Modality LUT, skipped for non-monochrome images for the same
+          // reason as the rescale slope and intercept below.
+          const modalityLUT =
+            !isColorImage &&
+            isModalityLUTForDisplay(sopCommonModule.sopClassUID)
+              ? modalityLutModule.modalityLUTSequence?.[0]
+              : undefined;
+          const appliesModalityLUT =
+            preScaleRequested &&
+            modalityLUT?.lut?.length > 0 &&
+            !imageFrame.preScale?.scaled;
+
+          if (appliesModalityLUT) {
+            applyModalityLUTSequence(imageFrame, modalityLUT, target?.type);
+          }
+
           // The worker can reject a requested buffer if it cannot hold the
           // transformed pixels. Never narrow its result again on the main thread.
           if (
@@ -220,8 +241,12 @@ async function createImage(
                 imageFrame.pixelData.length
               );
               // ArrayBuffer is copied across a worker boundary. Copy the result
-              // back into the caller's view. SharedArrayBuffer already has it.
-              if (target.arrayBuffer instanceof ArrayBuffer)
+              // back into the caller's view. SharedArrayBuffer already has it,
+              // but not the values of a modality LUT.
+              if (
+                target.arrayBuffer instanceof ArrayBuffer ||
+                appliesModalityLUT
+              )
                 out.set(imageFrame.pixelData);
               imageFrame.pixelData = out;
             }
@@ -236,10 +261,6 @@ async function createImage(
             metaData.get(MetadataModules.IMAGE_PLANE, imageId) || {};
           const voiLutModule =
             metaData.get(MetadataModules.VOI_LUT, imageId) || {};
-          const modalityLutModule =
-            metaData.get(MetadataModules.MODALITY_LUT, imageId) || {};
-          const sopCommonModule: Types.SopCommonModuleMetadata =
-            metaData.get(MetadataModules.SOP_COMMON, imageId) || {};
           const calibrationModule =
             metaData.get(MetadataModules.CALIBRATION, imageId) || {};
           const { rows, columns } = imageFrame;
@@ -434,8 +455,10 @@ async function createImage(
           let voiLUTFunction;
 
           if (!isColorImage) {
-            intercept = modalityLutModule.rescaleIntercept || 0;
-            slope = modalityLutModule.rescaleSlope || 1;
+            if (!appliesModalityLUT) {
+              intercept = modalityLutModule.rescaleIntercept || 0;
+              slope = modalityLutModule.rescaleSlope || 1;
+            }
             windowCenter = utilities.asArrayFirst(voiLutModule.windowCenter);
             windowWidth = utilities.asArrayFirst(voiLutModule.windowWidth);
             // VOI LUT Function (0028,1056) reaches us as a string from
@@ -500,15 +523,11 @@ async function createImage(
             };
           }
 
-          // Modality LUT, skipped for non-monochrome images for the same reason
-          // the rescale slope/intercept is skipped above.
-          if (
-            !isColorImage &&
-            modalityLutModule.modalityLUTSequence &&
-            modalityLutModule.modalityLUTSequence.length > 0 &&
-            isModalityLUTForDisplay(sopCommonModule.sopClassUID)
-          ) {
-            image.modalityLUT = modalityLutModule.modalityLUTSequence[0];
+          // Only a table that is not in the pixels yet.
+          if (modalityLUT && !appliesModalityLUT) {
+            image.modalityLUT = modalityLUT;
+            // Tells the cache that the caller asked for the stored values.
+            image.preScale ??= { enabled: false };
           }
 
           // VOI LUT Sequence (0028,3010), also skipped for non-monochrome images.
