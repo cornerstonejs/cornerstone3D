@@ -28,6 +28,7 @@
       "import": "./dist/esm/utilities/*.js",
       "default": "./dist/esm/utilities/*.js"
     },
+    "./utilities/math/polyline/booleanRings": null,
     "./utilities/segmentation/copyVoxels": null,
     "./utilities/segmentation/editRules": null,
     "./utilities/segmentation/floodMask": null,
