@@ -183,10 +183,12 @@ async function createImage(
   // Remove any property of the `imageFrame` that cannot be transferred to the worker,
   // such as promises and functions.
   // This is necessary because the `imageFrame` object is passed to the worker.
+  // A promise is known by its `then`: zone.js, which Angular uses, replaces the
+  // global Promise, and a native promise is no instance of that one.
   Object.keys(imageFrame).forEach((key) => {
     if (
       typeof imageFrame[key] === 'function' ||
-      imageFrame[key] instanceof Promise
+      typeof imageFrame[key]?.then === 'function'
     ) {
       delete imageFrame[key];
     }
