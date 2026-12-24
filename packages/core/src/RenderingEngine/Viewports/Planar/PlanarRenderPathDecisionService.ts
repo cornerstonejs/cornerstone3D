@@ -55,6 +55,7 @@ import {
 import { getPlanarViewStateVectors } from './planarOrientationVectors';
 import { getVolumeSliceGeometry } from '../../../utilities/volumeSliceGeometry';
 import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
+import { getOrientationAxes } from '../../../utilities/imageFrame';
 import { getOrientationFromScanAxisNormal } from '../../helpers/getCameraVectors';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { isSegmentationOverlayData } from '../renderingFidelity';
@@ -926,19 +927,16 @@ export function getPlanarAcquisitionOrientation(
     return;
   }
 
-  const rowVec = vec3.fromValues(
-    imageOrientationPatient[0],
-    imageOrientationPatient[1],
-    imageOrientationPatient[2]
-  );
-  const colVec = vec3.fromValues(
-    imageOrientationPatient[3],
-    imageOrientationPatient[4],
-    imageOrientationPatient[5]
+  const { rowCosines, columnCosines } = getOrientationAxes(
+    imageOrientationPatient
   );
   const scanAxisNormal = vec3.create();
 
-  vec3.cross(scanAxisNormal, rowVec, colVec);
+  vec3.cross(
+    scanAxisNormal,
+    vec3.clone(rowCosines),
+    vec3.clone(columnCosines)
+  );
 
   const orientation = getOrientationFromScanAxisNormal([
     scanAxisNormal[0],
@@ -969,7 +967,10 @@ export function getPlanarAcquisitionOrientation(
     imagePlaneModule.sliceThickness ||
     1;
   const frameGeometry = {
-    direction: getImageDirection(imageOrientationPatient) as unknown as Mat3,
+    direction: getImageDirection([
+      ...rowCosines,
+      ...columnCosines,
+    ]) as unknown as Mat3,
     dimensions: [columns, rows, 1] as Point3,
     spacing: [columnPixelSpacing, rowPixelSpacing, sliceSpacing] as Point3,
   };

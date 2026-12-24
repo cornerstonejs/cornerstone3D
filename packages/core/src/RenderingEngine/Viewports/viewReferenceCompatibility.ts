@@ -13,6 +13,7 @@ import * as metaData from '../../metaData';
 import getSpacingInNormalDirection from '../../utilities/getSpacingInNormalDirection';
 import { isEarlierImagesFrameOfReferenceUID } from '../../utilities/getImagesFrameOfReferenceUID';
 import imageIdToURI from '../../utilities/imageIdToURI';
+import { getImageFrame, hasUnusableFrame } from '../../utilities/imageFrame';
 import isEqual from '../../utilities/isEqual';
 
 export type ViewReferenceContext = {
@@ -1257,10 +1258,11 @@ function getImagePositionAlongNormal(
     return;
   }
 
+  const frame = getImageFrame(plane);
   const imageNormal = vec3.cross(
     vec3.create(),
-    rowCosines as vec3,
-    columnCosines as vec3
+    frame.rowCosines,
+    frame.columnCosines
   );
 
   if (
@@ -1270,10 +1272,7 @@ function getImagePositionAlongNormal(
     return;
   }
 
-  return vec3.dot(
-    imagePositionPatient as unknown as vec3,
-    normal as unknown as vec3
-  );
+  return vec3.dot(frame.origin, normal as unknown as vec3);
 }
 
 /**
@@ -1293,7 +1292,7 @@ function getImageSliceSpacingFromMetadata(imageId: string | undefined): number {
  * Whether an image has a place of its own in the world: its image plane
  * metadata gives a position and an orientation, and not the default values
  * that a loader fills in for an image without them (`usingDefaultValues`),
- * as for an ultrasound or a photograph.
+ * as for an ultrasound or a photograph, nor values that cannot be used.
  */
 export function hasImagePosition(imageId: string | undefined): boolean {
   const plane = imageId
@@ -1303,6 +1302,7 @@ export function hasImagePosition(imageId: string | undefined): boolean {
   return Boolean(
     plane &&
       !plane.usingDefaultValues &&
+      !hasUnusableFrame(plane) &&
       plane.imagePositionPatient?.length === 3 &&
       ((plane.rowCosines?.length === 3 && plane.columnCosines?.length === 3) ||
         plane.imageOrientationPatient?.length === 6)

@@ -1,6 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import { get } from '../metaData';
 import type { Point2, Point3 } from '../types';
+import { getImageFrame } from './imageFrame';
 
 /**
  * Given the imageId, and 3d coordinates on the world space, it returns the continuous
@@ -22,14 +23,10 @@ function worldToImageCoords(
     throw new Error(`No imagePlaneModule found for imageId: ${imageId}`);
   }
 
-  const {
-    columnCosines,
-    rowCosines,
-    imagePositionPatient: origin,
-    pixelSpacing,
-    rowPixelSpacing,
-    columnPixelSpacing,
-  } = imagePlaneModule;
+  const { pixelSpacing, rowPixelSpacing, columnPixelSpacing } =
+    imagePlaneModule;
+  // The plane that the image is drawn in, also when its metadata is not valid.
+  const { columnCosines, rowCosines, origin } = getImageFrame(imagePlaneModule);
   const offset = vec3.sub([0, 0, 0], worldCoords, origin);
   // SCOORD x advances along a row, by one column at a time. The origin
   // is the centre of the first pixel, half a pixel from the top left.

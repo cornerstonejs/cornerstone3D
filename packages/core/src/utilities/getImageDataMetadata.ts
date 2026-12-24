@@ -10,6 +10,7 @@ import { EPSILON } from '../constants';
 import type IImage from '../types/IImage';
 import { buildMetadata } from './buildMetadata';
 import type { VOILUTFunctionType } from '../enums';
+import { getImageAxes, getImageFrame, warnOfInvalidFrame } from './imageFrame';
 
 /** @internal A referenced frame may have no usable orientation. Never
  * manufacture an axial plane for a measurement with incomplete metadata. */
@@ -24,13 +25,11 @@ export function imagePlaneNormal(plane?: ImagePlaneModule): Point3 | undefined {
     plane.columnCosines ??
     (orientation &&
       ([orientation[3], orientation[4], orientation[5]] as Point3));
-  if (!row || !column) return;
-  const normal: Point3 = [0, 0, 0];
-  vec3.cross(normal, row, column);
-  const length = vec3.length(normal);
-  if (!Number.isFinite(length) || length < EPSILON) return;
-  vec3.scale(normal, normal, 1 / length);
-  return normal;
+  const axes = getImageAxes(row, column);
+  if (axes.directionState === 'missing' || axes.directionState === 'unusable')
+    return;
+  const normal = vec3.cross([0, 0, 0], axes.rowCosines, axes.columnCosines);
+  return vec3.normalize(normal, normal) as Point3;
 }
 
 type ReturnImageDataMetadata = {
@@ -70,13 +69,10 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
     calibration,
   } = buildMetadata(image);
 
-  let { rowCosines, columnCosines } = imagePlaneModule;
+  const frame = getImageFrame(imagePlaneModule);
+  const { rowCosines, columnCosines, origin } = frame;
 
-  // if null or undefined
-  if (rowCosines == null || columnCosines == null) {
-    rowCosines = [1, 0, 0] as Point3;
-    columnCosines = [0, 1, 0] as Point3;
-  }
+  warnOfInvalidFrame(image.imageId, imagePlaneModule, frame);
 
   const rowCosineVec = vec3.fromValues(
     rowCosines[0],
@@ -90,12 +86,6 @@ export function getImageDataMetadata(image: IImage): ReturnImageDataMetadata {
   );
   const scanAxisNormal = vec3.create();
   vec3.cross(scanAxisNormal, rowCosineVec, colCosineVec);
-
-  let origin = imagePlaneModule.imagePositionPatient;
-  // if null or undefined
-  if (origin == null) {
-    origin = [0, 0, 0];
-  }
 
   const xSpacing =
     imagePlaneModule.columnPixelSpacing || image.columnPixelSpacing;

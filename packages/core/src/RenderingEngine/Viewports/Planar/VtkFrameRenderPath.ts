@@ -6,6 +6,7 @@ import {
 } from './planarSliceDepth';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
+import { hasUnusableFrame } from '../../../utilities/imageFrame';
 import {
   InterpolationType,
   MetadataModules,
@@ -15,7 +16,12 @@ import { updateVTKImageDataWithCornerstoneImage } from '../../../utilities/updat
 import cache from '../../../cache/cache';
 import * as metaData from '../../../metaData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
-import type { CPUIImageData, IImage, Point3 } from '../../../types';
+import type {
+  CPUIImageData,
+  IImage,
+  ImagePlaneModule,
+  Point3,
+} from '../../../types';
 import type { Point2 } from '../../../types';
 import {
   applyPlanarImageAppearance,
@@ -359,11 +365,15 @@ export class VtkFrameRenderPath
     const imageId = rendering.currentImage.imageId;
     const imagePlaneModule = imageId
       ? (metaData.get(MetadataModules.IMAGE_PLANE, imageId) as
-          | { frameOfReferenceUID?: string }
+          | Partial<ImagePlaneModule>
           | undefined)
       : undefined;
 
-    return imagePlaneModule?.frameOfReferenceUID;
+    // An image whose place is not known is in no frame of reference, so no
+    // reference line or synchronizer links it to another series.
+    return hasUnusableFrame(imagePlaneModule)
+      ? undefined
+      : imagePlaneModule?.frameOfReferenceUID;
   }
 
   private getImageData(

@@ -2,6 +2,7 @@ import { sliceGridStatus } from '../internal/sliceGrid';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 import isEqual from './isEqual';
+import { hasUnusableFrame } from './imageFrame';
 
 /**
  * Checks if the given imageIds form a valid volume. A volume is considered valid if all imageIds
@@ -37,7 +38,7 @@ function isValidVolume(imageIds: string[]): boolean {
     usingDefaultValues,
   } = imagePlane;
 
-  if (usingDefaultValues) {
+  if (usingDefaultValues || hasUnusableFrame(imagePlane)) {
     return false;
   }
 

@@ -2,6 +2,7 @@ import { vec3 } from 'gl-matrix';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 import calculateSpacingBetweenImageIds from './calculateSpacingBetweenImageIds';
+import { getOrientationAxes } from './imageFrame';
 import type { Point3 } from '../types';
 
 interface SortedImageIdsItem {
@@ -28,19 +29,16 @@ export default function sortImageIdsAndGetSpacing(
   } = metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]);
 
   if (!scanAxisNormal) {
-    const rowCosineVec = vec3.fromValues(
-      imageOrientationPatient[0],
-      imageOrientationPatient[1],
-      imageOrientationPatient[2]
-    );
-    const colCosineVec = vec3.fromValues(
-      imageOrientationPatient[3],
-      imageOrientationPatient[4],
-      imageOrientationPatient[5]
+    const { rowCosines, columnCosines } = getOrientationAxes(
+      imageOrientationPatient
     );
 
     scanAxisNormal = vec3.create();
-    vec3.cross(scanAxisNormal, rowCosineVec, colCosineVec);
+    vec3.cross(
+      scanAxisNormal,
+      vec3.clone(rowCosines),
+      vec3.clone(columnCosines)
+    );
   }
 
   // Check if we are using wadouri scheme

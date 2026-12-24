@@ -3,6 +3,7 @@ import makeVolumeMetadata from './makeVolumeMetadata';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
 import splitImageIdsBy4DTags from './splitImageIdsBy4DTags';
 import { inPlaneTolerance } from '../internal/sliceGrid';
+import { getOrientationAxes } from './imageFrame';
 import type { ImageVolumeProps, Mat3, Metadata, Point3 } from '../types';
 import cache from '../cache/cache';
 import { getVolumeDataType } from '../cache/volumeDataType';
@@ -33,16 +34,9 @@ function getVolumeGeometryFromImageIds(imageIds: string[]): {
     imageIds[0]
   );
 
-  const rowCosineVec = vec3.fromValues(
-    imageOrientationPatient[0],
-    imageOrientationPatient[1],
-    imageOrientationPatient[2]
-  );
-  const colCosineVec = vec3.fromValues(
-    imageOrientationPatient[3],
-    imageOrientationPatient[4],
-    imageOrientationPatient[5]
-  );
+  const axes = getOrientationAxes(imageOrientationPatient);
+  const rowCosineVec = vec3.clone(axes.rowCosines);
+  const colCosineVec = vec3.clone(axes.columnCosines);
 
   const scanAxisNormal = vec3.create();
   vec3.cross(scanAxisNormal, rowCosineVec, colCosineVec);

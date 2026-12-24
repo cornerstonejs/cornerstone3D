@@ -23,6 +23,7 @@ import cache from '../../../cache/cache';
 import * as metaData from '../../../metaData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
+import { hasUnusableFrame } from '../../../utilities/imageFrame';
 import uuidv4 from '../../../utilities/uuidv4';
 import { toWindowLevel } from '../../../utilities/windowLevel';
 import type {
@@ -30,6 +31,7 @@ import type {
   CPUFallbackEnabledElement,
   CPUFallbackLUT,
   IImage,
+  ImagePlaneModule,
   IImageVolume,
   Point2,
   Point3,
@@ -423,11 +425,15 @@ export class CanvasFrameRenderPath
     const imageId = rendering.enabledElement.image?.imageId;
     const imagePlaneModule = imageId
       ? (metaData.get(MetadataModules.IMAGE_PLANE, imageId) as
-          | { frameOfReferenceUID?: string }
+          | Partial<ImagePlaneModule>
           | undefined)
       : undefined;
 
-    return imagePlaneModule?.frameOfReferenceUID;
+    // An image whose place is not known is in no frame of reference, so no
+    // reference line or synchronizer links it to another series.
+    return hasUnusableFrame(imagePlaneModule)
+      ? undefined
+      : imagePlaneModule?.frameOfReferenceUID;
   }
 
   private getImageData(

@@ -12,6 +12,7 @@ import type {
 import type { PlaneRestriction } from '../../../types/IViewport';
 import cache from '../../../cache/cache';
 import getClosestImageId from '../../../utilities/getClosestImageId';
+import { getImageFrame } from '../../../utilities/imageFrame';
 import { acquisitionNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { calculateMinimalDistanceForStackViewport } from '../../../utilities/getClosestStackImageIndexForPoint';
 import calculateSpacingBetweenImageIds from '../../../utilities/calculateSpacingBetweenImageIds';
@@ -925,11 +926,8 @@ class PlanarViewReferenceController {
       return false;
     }
 
-    const normal = vec3.cross(
-      vec3.create(),
-      imagePlane.rowCosines,
-      imagePlane.columnCosines
-    );
+    const { rowCosines, columnCosines } = getImageFrame(imagePlane);
+    const normal = vec3.cross(vec3.create(), rowCosines, columnCosines);
 
     return (
       Math.abs(vec3.dot(normal, viewRef.viewPlaneNormal as vec3)) <
@@ -977,9 +975,8 @@ class PlanarViewReferenceController {
     }
 
     if (viewRef.viewPlaneNormal) {
-      const { rowCosines, columnCosines } = metaData.get(
-        MetadataModules.IMAGE_PLANE,
-        imageIds[index]
+      const { rowCosines, columnCosines } = getImageFrame(
+        metaData.get(MetadataModules.IMAGE_PLANE, imageIds[index])
       );
       const normal = vec3.cross(vec3.create(), rowCosines, columnCosines);
 

@@ -1,6 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import { get } from '../metaData';
 import type { Point2, Point3 } from '../types';
+import { getImageFrame } from './imageFrame';
 
 /**
  * Given the imageId and a 2d coordinates on the image space with [0,0] being the top left corner
@@ -21,14 +22,10 @@ export default function imageToWorldCoords(
     throw new Error(`No imagePlaneModule found for imageId: ${imageId}`);
   }
 
-  const {
-    columnCosines,
-    rowCosines,
-    imagePositionPatient: origin,
-    pixelSpacing,
-    rowPixelSpacing,
-    columnPixelSpacing,
-  } = imagePlaneModule;
+  const { pixelSpacing, rowPixelSpacing, columnPixelSpacing } =
+    imagePlaneModule;
+  // The plane that the image is drawn in, also when its metadata is not valid.
+  const { columnCosines, rowCosines, origin } = getImageFrame(imagePlaneModule);
   const world: Point3 = [0, 0, 0];
   // The horizontal coordinate counts columns and the vertical counts rows.
   // SCOORD (0.5, 0.5) is the centre of the first pixel.

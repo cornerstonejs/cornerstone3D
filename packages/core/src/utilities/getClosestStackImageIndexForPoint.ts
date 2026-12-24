@@ -2,6 +2,7 @@ import { vec3 } from 'gl-matrix';
 import * as planar from './planar';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
+import { getImageFrame } from './imageFrame';
 import type { Point3 } from '../types';
 import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
 
@@ -115,12 +116,8 @@ function getPlaneMetadata(imageId: string): null | {
   const {
     rowCosines,
     columnCosines,
-    imagePositionPatient,
-  }: {
-    rowCosines: Point3;
-    columnCosines: Point3;
-    imagePositionPatient: Point3;
-  } = targetImagePlane;
+    origin: imagePositionPatient,
+  } = getImageFrame(targetImagePlane);
 
   const rowVec = vec3.set(vec3.create(), ...rowCosines);
   const colVec = vec3.set(vec3.create(), ...columnCosines);

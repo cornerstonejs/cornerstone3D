@@ -1,6 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
+import { getOrientationAxes } from '../utilities/imageFrame';
 
 /**
  * How far the gap between two neighbouring slices may be from the slice
@@ -35,8 +36,9 @@ export function sliceGridStatus(
     return 'unknown';
   }
 
-  const row = imageOrientationPatient.slice(0, 3);
-  const column = imageOrientationPatient.slice(3, 6);
+  const { rowCosines: row, columnCosines: column } = getOrientationAxes(
+    imageOrientationPatient
+  );
   const scanAxis = vec3.cross(vec3.create(), row, column);
   const positions: { depth: number; x: number; y: number }[] = [];
 

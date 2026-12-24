@@ -9,6 +9,7 @@ import {
   type SliceClippingPlanes,
 } from './getVolumeSlicesClippingPlanes';
 import { readContentMode } from '../internal/viewportContentMode';
+import { getImageFrame } from './imageFrame';
 
 /** The members that give the slices of a viewport, where it has them. */
 type SliceViewport = {
@@ -29,23 +30,18 @@ function getStackSlicesClippingPlanes(
   imageIds: string[]
 ): SliceClippingPlanes[] {
   return imageIds.map((imageId, sliceIndex) => {
-    const {
-      imagePositionPatient = [0, 0, 0],
-      rowCosines = [1, 0, 0],
-      columnCosines = [0, 1, 0],
-    } = metaData.get(MetadataModules.IMAGE_PLANE, imageId) ?? {};
+    const { origin, rowCosines, columnCosines } = getImageFrame(
+      metaData.get(MetadataModules.IMAGE_PLANE, imageId)
+    );
     const viewPlaneNormal = vec3.cross(
       vec3.create(),
-      columnCosines as Point3,
-      rowCosines as Point3
+      columnCosines,
+      rowCosines
     ) as Point3;
 
     return {
       sliceIndex,
-      planes: getSliceClippingPlanePair(
-        imagePositionPatient as Point3,
-        viewPlaneNormal
-      ),
+      planes: getSliceClippingPlanePair(origin, viewPlaneNormal),
     };
   });
 }

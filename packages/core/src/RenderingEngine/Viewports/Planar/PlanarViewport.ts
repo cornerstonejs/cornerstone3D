@@ -67,6 +67,10 @@ import { deepEqual } from '../../../utilities/deepEqual';
 import { announceViewChange } from '../../../utilities/viewChangeBridge';
 import imageIdToURI from '../../../utilities/imageIdToURI';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
+import {
+  getImageFrame,
+  getOrientationAxes,
+} from '../../../utilities/imageFrame';
 import { getNormalizedAspectRatio } from '../../../utilities/getNormalizedAspectRatio';
 import { indexStackDimensionGroups } from '../../../utilities/getViewportDimensionGroup';
 import triggerEvent from '../../../utilities/triggerEvent';
@@ -6601,16 +6605,9 @@ function getReformatVectorsOfImages(
     return;
   }
 
-  const rowCosine = vec3.fromValues(
-    imageOrientationPatient[0],
-    imageOrientationPatient[1],
-    imageOrientationPatient[2]
-  );
-  const columnCosine = vec3.fromValues(
-    imageOrientationPatient[3],
-    imageOrientationPatient[4],
-    imageOrientationPatient[5]
-  );
+  const axes = getOrientationAxes(imageOrientationPatient);
+  const rowCosine = vec3.clone(axes.rowCosines);
+  const columnCosine = vec3.clone(axes.columnCosines);
   const scanAxis = vec3.cross(vec3.create(), rowCosine, columnCosine);
   const cameraVectors = calculateCameraPosition(
     rowCosine,
@@ -6822,11 +6819,20 @@ function getImagePlaneData(
     return;
   }
 
-  const normal = vec3.cross(vec3.create(), rowCosines, columnCosines);
+  const frame = getImageFrame(plane);
+  const normal = vec3.cross(
+    vec3.create(),
+    frame.rowCosines,
+    frame.columnCosines
+  );
 
   return {
-    origin: [...imagePositionPatient] as Point3,
-    direction: [...rowCosines, ...columnCosines, ...normal] as Mat3,
+    origin: [...frame.origin] as Point3,
+    direction: [
+      ...frame.rowCosines,
+      ...frame.columnCosines,
+      ...normal,
+    ] as Mat3,
     spacing: [
       plane.columnPixelSpacing ?? 1,
       plane.rowPixelSpacing ?? 1,
@@ -6859,10 +6865,12 @@ function withPlaneOfImage(
     return viewRef;
   }
 
+  const { rowCosines, columnCosines } = getImageFrame(plane);
+
   return {
     ...viewRef,
     viewPlaneNormal: [
-      ...vec3.cross(vec3.create(), plane.rowCosines, plane.columnCosines),
+      ...vec3.cross(vec3.create(), rowCosines, columnCosines),
     ] as Point3,
   };
 }

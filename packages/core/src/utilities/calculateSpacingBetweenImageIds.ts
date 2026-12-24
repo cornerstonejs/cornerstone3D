@@ -2,6 +2,7 @@ import { vec3 } from 'gl-matrix';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 import { getConfiguration } from '../init';
+import { getOrientationAxes } from './imageFrame';
 import { coreLog } from './logger';
 
 const log = coreLog.getLogger('utilities', 'calculateSpacingBetweenImageIds');
@@ -78,19 +79,15 @@ export default function calculateSpacingBetweenImageIds(
   }
 
   // Calculate scan axis normal from image orientation
-  const rowCosineVec = vec3.fromValues(
-    imageOrientationPatient[0],
-    imageOrientationPatient[1],
-    imageOrientationPatient[2]
+  const { rowCosines, columnCosines } = getOrientationAxes(
+    imageOrientationPatient
   );
-  const colCosineVec = vec3.fromValues(
-    imageOrientationPatient[3],
-    imageOrientationPatient[4],
-    imageOrientationPatient[5]
-  );
-
   const scanAxisNormal = vec3.create();
-  vec3.cross(scanAxisNormal, rowCosineVec, colCosineVec);
+  vec3.cross(
+    scanAxisNormal,
+    vec3.clone(rowCosines),
+    vec3.clone(columnCosines)
+  );
 
   // Convert referenceImagePositionPatient to vec3
   const refIppVec = vec3.fromValues(
