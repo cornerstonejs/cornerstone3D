@@ -1,7 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as dicomParser from 'dicom-parser';
 
-import { metadataForDataset } from '../imageLoader/wadouri/metaData/metaDataProvider';
+import metaDataProvider, {
+  metadataForDataset,
+} from '../imageLoader/wadouri/metaData/metaDataProvider';
+import { loadedDataSets } from '../imageLoader/wadouri/loadedDataSets';
 import {
   extractOrientationFromDataset,
   extractPositionFromDataset,
@@ -211,3 +214,59 @@ describe.each<SequenceLength>(['defined', 'undefined'])(
     });
   }
 );
+
+/** A sequence with items, whose elements are given as for `parseDataSet`. */
+function sequenceElement(tag: string, items: number[][][]): number[] {
+  const content = items.flatMap((elements) => {
+    const bytes = elements.flat();
+    return [...tagBytes('xfffee000'), ...uint32Bytes(bytes.length), ...bytes];
+  });
+
+  return [
+    ...tagBytes(tag),
+    ...[0x53, 0x51, 0, 0], // 'SQ' + reserved
+    ...uint32Bytes(content.length),
+    ...content,
+  ];
+}
+
+describe('an image ID with a frame that the file does not have', () => {
+  const url = 'https://server/two-frames.dcm';
+  const frameAt = (position: string) => [
+    sequenceElement('x00209113', [
+      [stringElement('x00200032', 'DS', position)],
+    ]),
+  ];
+  const planeOf = (frame: number) =>
+    metaDataProvider('imagePlaneModule', `wadouri:${url}?frame=${frame}`);
+
+  beforeEach(() => {
+    loadedDataSets[url] = {
+      dataSet: parseDataSet([
+        stringElement('x00080060', 'CS', 'MR'),
+        stringElement('x00280008', 'IS', '2'),
+        sequenceElement('x52009230', [frameAt('1\\2\\3'), frameAt('1\\2\\8')]),
+      ]),
+    } as any;
+  });
+
+  afterEach(() => {
+    delete loadedDataSets[url];
+  });
+
+  it('has the values of the file and none of a frame', () => {
+    expect(planeOf(1).imagePositionPatient).toEqual([1, 2, 3]);
+    expect(planeOf(2).imagePositionPatient).toEqual([1, 2, 8]);
+    expect(planeOf(3).imagePositionPatient).toBeUndefined();
+
+    const imageId = `wadouri:${url}?frame=3`;
+    expect(metaDataProvider('generalSeriesModule', imageId).modality).toBe(
+      'MR'
+    );
+    expect(getDirectFrameInformation(loadedDataSets[url].dataSet, 3)).toEqual({
+      NumberOfFrames: 2,
+      PerFrameFunctionalInformation: {},
+      SharedFunctionalInformation: {},
+    });
+  });
+});
