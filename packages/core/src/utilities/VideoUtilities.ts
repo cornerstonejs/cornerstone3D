@@ -98,9 +98,10 @@ export function loadVideoStreamMetadata(
     renderedUrl,
     modality: generalSeries?.Modality ?? generalSeries?.modality,
     metadata: getVideoImageDataMetadata(imageId),
+    // A rate of 0 is no rate, and the next attribute can still tell it.
     cineRate:
-      cine.cineRate ??
-      cine.recommendedDisplayFrameRate ??
+      cine.cineRate ||
+      cine.recommendedDisplayFrameRate ||
       (frameTime ? 1000 / Number(frameTime) : undefined),
     numberOfFrames: cine.numberOfFrames ?? instance?.NumberOfFrames,
   };
