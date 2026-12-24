@@ -23,6 +23,7 @@ import {
   annotationEntry,
   getEntry,
   guard,
+  rejectChange,
   type Entry,
 } from '../../stateManagement/records';
 import { contourDestination } from '../../stateManagement/segmentation/utilities/contourDestination';
@@ -95,13 +96,16 @@ export function replaceContours(
   if (
     !inputs.every(
       (item, i) => entries[i]?.data() === item && guard(entries[i], true)
-    ) ||
+    )
+  )
+    return false;
+  if (
     !updated.every(({ annotation, contour }) =>
       validRegion(annotation, contour)
     ) ||
     !added.every((item) => validRegion(item))
   )
-    return false;
+    return rejectChange('representation', target, options.viewport);
   const redrawn = new Set(updated.filter(losesControls));
   if (redrawn.size && !hasToolByName(FREEHAND)) {
     log.warn(`${FREEHAND} is not registered. Cannot store the outline.`);

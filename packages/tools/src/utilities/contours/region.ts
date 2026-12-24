@@ -11,6 +11,8 @@ import distanceToPointSquared from '../math/line/distanceToPointSquared';
 
 type Edge = {
   ring: number;
+  /** The place of `a` in its ring. */
+  index: number;
   a: Types.Point2;
   b: Types.Point2;
   left: number;
@@ -47,6 +49,40 @@ function sharedVertex(one: Edge, two: Edge) {
       if (a[0] === b[0] && a[1] === b[1]) return a;
 }
 
+const isSamePoint = (a: Types.Point2, b: Types.Point2) =>
+  a[0] === b[0] && a[1] === b[1];
+
+/** Two lobes of one outline can meet at a vertex, as in a figure eight that is
+ * stored as one ring. There the ring passes the vertex twice. The passes only
+ * touch when both sides of one lie on the same side of the other. */
+function onlyTouches(ring: Types.Point2[], one: Edge, two: Edge) {
+  const vertex = sharedVertex(one, two);
+  if (!vertex) return false;
+  const angles = [one, two]
+    .flatMap((edge) => {
+      const at = edge.index + (isSamePoint(edge.a, vertex) ? 0 : 1);
+      return [
+        ring[(at + ring.length - 1) % ring.length],
+        ring[(at + 1) % ring.length],
+      ];
+    })
+    .map(([x, y]) => Math.atan2(y - vertex[1], x - vertex[0]));
+  const [out, ...others] = angles
+    .slice(1)
+    .map((angle) => (angle - angles[0] + 4 * Math.PI) % (2 * Math.PI));
+  // An edge that runs back over another one is no contact at a point.
+  const isApart = (angle: number, from: number) =>
+    Math.abs(angle - from) > 1e-10;
+  return (
+    [out, ...others].every(
+      (angle) => isApart(angle, 0) && isApart(angle, 2 * Math.PI)
+    ) &&
+    others.every((angle) => isApart(angle, out)) &&
+    isApart(others[0], others[1]) &&
+    others[0] < out === others[1] < out
+  );
+}
+
 /** Test the full boundary (including concavities), in the owner's plane.
  * Do not round to image pixels. Narrow channels can be intentional. */
 export function validRegion(
@@ -74,7 +110,10 @@ export function validRegion(
       )
     )
       return false;
-    const ring = points.map(plane.project);
+    let ring = points.map(plane.project);
+    // Joined lobes and livewire outlines repeat a point in place.
+    if (!rings.length)
+      ring = ring.filter((p, i) => !i || !isSamePoint(p, ring[i - 1]));
     const first = ring[0],
       last = ring.at(-1);
     if (first[0] === last[0] && first[1] === last[1]) ring.pop();
@@ -86,6 +125,7 @@ export function validRegion(
       if (a[0] === b[0] && a[1] === b[1]) return false;
       edges.push({
         ring: rings.length,
+        index: i,
         a,
         b,
         left: Math.min(a[0], b[0]),
@@ -113,7 +153,10 @@ export function validRegion(
     for (let j = i + 1; j < edges.length && edges[j].left <= one.right; j++) {
       const two = edges[j];
       if (!crosses(one, two)) continue;
-      if (one.ring === two.ring) return false;
+      if (one.ring === two.ring) {
+        if (one.ring === 0 && onlyTouches(rings[0], one, two)) continue;
+        return false;
+      }
       // Direct hole insertion requires a gap on every side. Preserve an
       // existing tangency between other rings when editing this region.
       if (

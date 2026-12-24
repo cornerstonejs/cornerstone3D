@@ -2,6 +2,7 @@ import { utilities } from '@cornerstonejs/core';
 import { matchHoles } from '../contours/interpolation/matchHoles';
 import { sameSliceAs } from './contourPlanes';
 import { replaceContours } from './replaceContours';
+import { validRegion } from '../contours/region';
 import { FREEHAND } from './freehandContour';
 import {
   finishInterpolation,
@@ -265,7 +266,11 @@ function editingResult(
     !applyBoolean([project(a)], [project(b)], BooleanOp.Xor).length;
   // Clipper can rotate or reverse a loop or discard a collinear vertex.
   // Keep original world coordinates and controls for unchanged boundaries.
-  if (same(before.polyline, after.polyline)) {
+  // The original can run back over itself. The result of the cut does not.
+  if (
+    same(before.polyline, after.polyline) &&
+    validRegion(owner, { ...after, polyline: before.polyline })
+  ) {
     after.polyline = before.polyline;
     after.windingDirection = before.windingDirection;
   }

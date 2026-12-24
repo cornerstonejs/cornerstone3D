@@ -16,7 +16,7 @@ import {
 // A planar mesh cut can produce a figure-eight void. Clipper may emit
 // both lobes as one path with the crossing vertex twice. Split exactly
 // there so each boundary has its own hit identity and neither loses area.
-function simpleLoops(points: Types.Point2[]): Types.Point2[][] {
+export function simpleLoops(points: Types.Point2[]): Types.Point2[][] {
   const paths = [points];
   const loops: Types.Point2[][] = [];
   while (paths.length) {

@@ -10,6 +10,7 @@ import { replaceContours } from './replaceContours';
 import triggerAnnotationRender from '../triggerAnnotationRender';
 import { getViewportsWithToolToRender } from '../viewportFilters';
 import { hasToolByName } from '../../store/addTool';
+import { simpleLoops } from '../../stateManagement/segmentation/helpers/combineCoplanarContours';
 import {
   applyBoolean,
   BooleanOp,
@@ -171,7 +172,8 @@ export function annotationsFromPolygons(
       template,
       polygon.outer
     );
-    const holes = polygon.holes?.filter((h) => h.length >= 3);
+    // A cut in the shape of a figure eight is one hole for each of its lobes.
+    const holes = polygon.holes?.flatMap((hole) => simpleLoops(hole));
     if (holes?.length)
       parent.data.contour.holes = holes.map((points) => ({
         polyline: convertContourPolylineToWorld(points, viewport),
