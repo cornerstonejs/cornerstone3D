@@ -45,7 +45,7 @@ const OLD_NAME = 'genericViewportDisplaySetMetadataProvider';
 
 /** The text of a descriptor that the step cannot see, word for word in the guide. */
 const DESCRIPTOR_NOT_A_LITERAL =
-  'the descriptor is not a literal here: delete its kind, and give a video or an ECG descriptor its image id as imageId (was sourceDataId)';
+  'the descriptor is not a literal here: delete its kind, move its initialImageIdIndex to the options of each planar mount, and give a video or an ECG descriptor its image id as imageId (was sourceDataId)';
 
 /** The text of a `dataId` that the file does not show to be Cornerstone's. */
 const DATA_ID_UNPROVEN =
@@ -282,7 +282,7 @@ export function reportMembersOfTypes(run: Run, table: TypeMembers): void {
       report(
         run,
         'manual',
-        `${name}: a member of a type of the application on a Cornerstone type, ${entry.text}`,
+        `${name}: a member of a type of the application on a Cornerstone type, which the codemod does not rename, ${entry.text}`,
         member
       );
     }

@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "18",
-        "rule": "genericViewportDisplaySetMetadataProvider.add: the descriptor is not a literal here: delete its kind, and give a video or an ECG descriptor its image id as imageId (was sourceDataId)"
+        "rule": "genericViewportDisplaySetMetadataProvider.add: the descriptor is not a literal here: delete its kind, move its initialImageIdIndex to the options of each planar mount, and give a video or an ECG descriptor its image id as imageId (was sourceDataId)"
       },
       "count": 1
     },
@@ -60,7 +60,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "9",
-        "rule": "genericViewportDisplaySetMetadataProvider.add: the registry is in a name that the file writes, the descriptor is not a literal here: delete its kind, and give a video or an ECG descriptor its image id as imageId (was sourceDataId)"
+        "rule": "genericViewportDisplaySetMetadataProvider.add: the registry is in a name that the file writes, the descriptor is not a literal here: delete its kind, move its initialImageIdIndex to the options of each planar mount, and give a video or an ECG descriptor its image id as imageId (was sourceDataId)"
       },
       "count": 1
     }

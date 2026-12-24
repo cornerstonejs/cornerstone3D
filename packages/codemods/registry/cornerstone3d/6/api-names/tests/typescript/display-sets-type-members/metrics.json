@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "14",
-        "rule": "dataId: a member of a type of the application on a Cornerstone type, its name in 6.0 is displaySetId"
+        "rule": "dataId: a member of a type of the application on a Cornerstone type, which the codemod does not rename, its name in 6.0 is displaySetId"
       },
       "count": 1
     },
@@ -20,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "25",
-        "rule": "getSourceDataId: the object has a type of the application, which declares the member: change it there and here, its name in 6.0 is getSourceDisplaySetId"
+        "rule": "getSourceDataId: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here, its name in 6.0 is getSourceDisplaySetId"
       },
       "count": 1
     },
@@ -28,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "getSourceDataId: a member of a type of the application on a Cornerstone type, its name in 6.0 is getSourceDisplaySetId"
+        "rule": "getSourceDataId: a member of a type of the application on a Cornerstone type, which the codemod does not rename, its name in 6.0 is getSourceDisplaySetId"
       },
       "count": 1
     },
@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "removeData: a member of a type of the application on a Cornerstone type, its name in 6.0 is removeDisplaySet"
+        "rule": "removeData: a member of a type of the application on a Cornerstone type, which the codemod does not rename, its name in 6.0 is removeDisplaySet"
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "getActiveDataId: a member of a type of the application on a Cornerstone type, never public: on a planar or an ECG viewport getSourceDisplaySetId() gives the same id, and the slide that a whole slide viewport shows has no public getter"
+        "rule": "getActiveDataId: a member of a type of the application on a Cornerstone type, which the codemod does not rename, never public: on a planar or an ECG viewport getSourceDisplaySetId() gives the same id, and the slide that a whole slide viewport shows has no public getter"
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "9",
-        "rule": "setDisplaySetPresentation: a member of a type of the application on a Cornerstone type, its name in 6.0 is setDisplaySetAppearance"
+        "rule": "setDisplaySetPresentation: a member of a type of the application on a Cornerstone type, which the codemod does not rename, its name in 6.0 is setDisplaySetAppearance"
       },
       "count": 1
     }

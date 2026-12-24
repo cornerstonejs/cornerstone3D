@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "21",
-        "rule": "resetCameraForResize: the object has a type of the application, which declares the member: change it there and here. In 6.0 it is resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+        "rule": "resetCameraForResize: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here. In 6.0 it is resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
       },
       "count": 1
     },
@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "22",
-        "rule": "getTargetImageIdIndex: the object has a type of the application, which declares the member: change it there and here"
+        "rule": "getTargetImageIdIndex: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here"
       },
       "count": 1
     },
@@ -20,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "23",
-        "rule": "resetCameraForResize: the object has a type of the application, which declares the member: change it there and here. In 6.0 it is resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+        "rule": "resetCameraForResize: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here. In 6.0 it is resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
       },
       "count": 1
     },
@@ -28,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "24",
-        "rule": "resetCameraForResize: the object has a type of the application, which declares the member: change it there and here. In 6.0 it is resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
+        "rule": "resetCameraForResize: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here. In 6.0 it is resetViewStateForResize: it keeps the slice, where the reset of a 5.x volume viewport went to the middle slice (that of a stack kept its image). To go to the middle slice too, call viewport.setImageIdIndex(Math.floor(viewport.getNumberOfSlices() / 2)) after it"
       },
       "count": 1
     },
@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "25",
-        "rule": "getTargetImageIdIndex: the object has a type of the application, which declares the member: change it there and here"
+        "rule": "getTargetImageIdIndex: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here"
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "26",
-        "rule": "getTargetImageIdIndex: the object has a type of the application, which declares the member: change it there and here"
+        "rule": "getTargetImageIdIndex: the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here"
       },
       "count": 1
     }

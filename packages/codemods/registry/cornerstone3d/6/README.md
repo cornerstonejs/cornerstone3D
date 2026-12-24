@@ -21,7 +21,7 @@ fully understand, and report it otherwise:
 NativeViewport` where `NativeViewport = Types.IViewport & { ... }`) is
   known by its name only, because that type declares the members; such a
   site is reported with the rule
-  `the object has a type of the application, which declares the member: change it there and here`.
+  `the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here`.
 - The family of a viewport comes from its type, from the type argument of
   `getViewport<T>`, or from the input that creates it in the same function
   (an object with the same `viewportId` and a `type` or `viewportType` of

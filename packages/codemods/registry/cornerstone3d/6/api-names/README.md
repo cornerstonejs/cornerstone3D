@@ -149,8 +149,8 @@ mode in 6.0: delete it; ...`).
   application or of several families), or the value cannot be read at every
   mount. The text is that of the guide row: `initialImageIdIndex is a mount
 option in 6.0, and a planar viewport refuses a descriptor that has it: ...`.
-- Reported, manual: a descriptor of `add` that is not a literal (`kind` and
-  `sourceDataId` may be in it), a registry in a name that the file writes,
+- Reported, manual: a descriptor of `add` that is not a literal (`kind`,
+  `sourceDataId` and `initialImageIdIndex` may be in it), a registry in a name that the file writes,
   a `get` with other arguments or handed on as a metadata provider,
   `VIEWPORT_V2_DISPLAY_SET` and the string `'genericViewportDisplaySet'`
   (as in `metaData.get('genericViewportDisplaySet', id)`), an import of
@@ -765,7 +765,7 @@ lists removed names, including the old deep imports.
   a `getViewport<NativeViewport>(...)`, a name declared with such a type),
   also when the type is an intersection with a Cornerstone type: that type
   declares the member, so the rule says
-  `the object has a type of the application, which declares the member: change it there and here`
+  `the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here`
   with the 6.0 name.
 - Manual, `annotation.config.style.getDefaultToolStyles` and a
   `setDefaultToolStyles` whose argument holds a name or a call, when the file

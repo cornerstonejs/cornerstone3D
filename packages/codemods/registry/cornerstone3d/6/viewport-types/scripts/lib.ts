@@ -142,7 +142,7 @@ const OPAQUE_TYPES = new Set(['unknown', 'any', 'object']);
  * of the application (`hasApplicationType`).
  */
 export const APPLICATION_TYPE_NOTE =
-  'the object has a type of the application, which declares the member: change it there and here';
+  'the object has a type of the application, which declares the member, so the codemod does not rename it: change it there and here';
 
 /**
  * Returns the rule of a report at a member of a receiver: the member, with
