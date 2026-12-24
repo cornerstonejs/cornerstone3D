@@ -6,16 +6,15 @@ import {
   getShownDimensionGroupNumber,
   notifyDimensionGroup,
 } from '../volumeDimensionGroup';
-import type PlanarMountedData from './PlanarMountedData';
-import type { PlanarDataBinding } from './PlanarMountedData';
-import type { PlanarPayload, PlanarViewState } from './PlanarViewportTypes';
+import type { PlanarScene } from './planarScene';
+import type { PlanarPayload } from './PlanarViewportTypes';
 
-export type PlanarDimensionGroupHost = {
+export type PlanarDimensionGroupHost = Pick<
+  PlanarScene,
+  'getBindings' | 'getCurrentBinding' | 'getViewState'
+> & {
   /** What an event of the viewport names. */
   viewport: { element: HTMLDivElement; id: string; renderingEngineId: string };
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
-  mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
-  getViewState(): PlanarViewState;
   /** Whether the viewport was made with the `suppressEvents` option. */
   suppressesEvents(): boolean;
 };
@@ -45,8 +44,8 @@ class PlanarDimensionGroup {
    */
   getShown(): ShownDimensionGroup | undefined {
     const bindings = [
-      this.host.mountedData.getCurrentBinding(),
-      ...this.host.bindings.values(),
+      this.host.getCurrentBinding(),
+      ...this.host.getBindings().values(),
     ];
 
     for (const binding of bindings) {

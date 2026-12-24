@@ -6,12 +6,16 @@ import uuidv4 from '../../src/utilities/uuidv4';
  * Makes a direct planar viewport on a stand-in rendering engine. A real
  * rendering engine needs WebGL for a planar viewport, which jsdom lacks; the
  * CPU render paths draw without it. `destroy` of the stand-in engine destroys
- * the viewport.
+ * the viewport. `ViewportClass` is a class that extends the planar viewport.
  */
 export function createPlanarViewportOnStandInEngine(
   element,
   viewportId,
-  { canvas = document.createElement('canvas'), defaultOptions = {} } = {}
+  {
+    canvas = document.createElement('canvas'),
+    defaultOptions = {},
+    ViewportClass = PlanarViewport,
+  } = {}
 ) {
   const renderer = {
     getActiveCamera: () => ({ setParallelProjection() {} }),
@@ -32,7 +36,7 @@ export function createPlanarViewportOnStandInEngine(
   };
 
   renderingEngineCache.set(renderingEngine);
-  viewport = new PlanarViewport({
+  viewport = new ViewportClass({
     id: viewportId,
     element,
     renderingEngineId: renderingEngine.id,

@@ -1,6 +1,5 @@
 import { OrientationAxis } from '../../../enums';
 import type { Point3 } from '../../../types';
-import type { PlanarDataBinding } from './PlanarMountedData';
 import type PlanarMountRecords from './PlanarMountRecords';
 import { resolvePlanarOrientation } from './planarOrientationVectors';
 import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
@@ -9,10 +8,13 @@ import type {
   PlanarOrientation,
   PlanarViewState,
 } from './PlanarViewportTypes';
+import type { PlanarScene } from './planarScene';
 import type PlanarVolumeMoves from './PlanarVolumeMoves';
 
-export type PlanarOrientationsHost = {
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
+export type PlanarOrientationsHost = Pick<
+  PlanarScene,
+  'getBindings' | 'getBinding' | 'getViewState'
+> & {
   records: PlanarMountRecords;
   volumeMoves: PlanarVolumeMoves;
   /** The orientation of the viewport options. */
@@ -20,8 +22,6 @@ export type PlanarOrientationsHost = {
   getSourceDisplaySetId(): string | undefined;
   /** The images of the source, in the dimension group on display. */
   getImageIds(): string[];
-  /** The orientation of the view state. */
-  getOrientation(): PlanarViewState['orientation'];
   /** The normal of the view on display. */
   getViewPlaneNormal(): Point3 | undefined;
 };
@@ -74,7 +74,7 @@ class PlanarOrientations {
     if (
       !mounted ||
       mounted.onVolumePath ||
-      !this.host.bindings.has(sourceDisplaySetId) ||
+      !this.host.getBindings().has(sourceDisplaySetId) ||
       defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
         mounted.descriptor,
         resolved
@@ -83,7 +83,7 @@ class PlanarOrientations {
       return resolved;
     }
 
-    const orientationBefore = this.host.getOrientation();
+    const orientationBefore = this.host.getViewState().orientation;
 
     return this.host.volumeMoves.request(sourceDisplaySetId, {
       orientationBefore,
@@ -160,7 +160,7 @@ class PlanarOrientations {
 
     if (
       !mounted ||
-      !this.host.bindings.get(displaySetId) ||
+      !this.host.getBinding(displaySetId) ||
       mounted.onVolumePath
     ) {
       return defaultPlanarRenderPathDecisionService.canRender(dataSet, {

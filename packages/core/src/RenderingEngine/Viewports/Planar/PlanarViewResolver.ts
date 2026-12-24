@@ -1,11 +1,7 @@
-import type PlanarMountedData from './PlanarMountedData';
 import { resolvePlanarViewportView } from './PlanarResolvedView';
 import type { PlanarRendering } from './planarRuntimeTypes';
-import type {
-  PlanarPayload,
-  PlanarViewportRenderContext,
-  PlanarViewState,
-} from './PlanarViewportTypes';
+import type { PlanarScene } from './planarScene';
+import type { PlanarPayload, PlanarViewState } from './PlanarViewportTypes';
 import type { LoadedData } from '../ViewportArchitectureTypes';
 
 export type ResolvedPlanarViewportView = NonNullable<
@@ -33,12 +29,11 @@ type ResolvedViewCache = {
   viewState: PlanarViewState;
 };
 
-export type PlanarViewResolverHost = {
-  renderContext: PlanarViewportRenderContext;
-  mountedData: Pick<
-    PlanarMountedData,
-    'getCurrentBinding' | 'getSourceDisplaySetId'
-  >;
+export type PlanarViewResolverHost = Pick<
+  PlanarScene,
+  'getCurrentBinding' | 'getCurrentRendering' | 'getRenderContext'
+> & {
+  getSourceDisplaySetId(): string | undefined;
   /** The frame of reference of the source, or the one made for its images. */
   getFrameOfReferenceUID(): string;
   /** The size of the canvas now, undefined while the element has no size. */
@@ -84,10 +79,9 @@ class PlanarViewResolver {
       return this.resolveUncached(viewState, args);
     }
 
-    const binding = this.host.mountedData.getCurrentBinding();
-    const data = binding?.data as LoadedData<PlanarPayload> | undefined;
-    const rendering = binding?.rendering as PlanarRendering | undefined;
-    const sourceDisplaySetId = this.host.mountedData.getSourceDisplaySetId();
+    const data = this.getData();
+    const rendering = this.host.getCurrentRendering();
+    const sourceDisplaySetId = this.host.getSourceDisplaySetId();
     const cache = this.resolvedViewCache;
 
     if (!rendering) {
@@ -113,7 +107,7 @@ class PlanarViewResolver {
       viewState,
       data,
       frameOfReferenceUID: this.host.getFrameOfReferenceUID(),
-      renderContext: this.host.renderContext,
+      renderContext: this.host.getRenderContext(),
       rendering,
       canvasDimensions: {
         canvasHeight,
@@ -142,19 +136,24 @@ class PlanarViewResolver {
     viewState: PlanarViewState,
     args: PlanarViewResolutionArgs = {}
   ): ResolvedPlanarViewportView | undefined {
-    const binding = this.host.mountedData.getCurrentBinding();
-    const rendering = binding?.rendering as PlanarRendering | undefined;
+    const rendering = this.host.getCurrentRendering();
 
     return resolvePlanarViewportView({
       viewState,
-      data: binding?.data as LoadedData<PlanarPayload> | undefined,
+      data: this.getData(),
       frameOfReferenceUID:
         args.frameOfReferenceUID ?? this.host.getFrameOfReferenceUID(),
-      renderContext: this.host.renderContext,
+      renderContext: this.host.getRenderContext(),
       rendering,
       canvasDimensions: rendering ? this.getCanvasDimensions() : undefined,
       sliceIndex: args.sliceIndex,
     });
+  }
+
+  private getData(): LoadedData<PlanarPayload> | undefined {
+    return this.host.getCurrentBinding()?.data as
+      | LoadedData<PlanarPayload>
+      | undefined;
   }
 
   /** Forgets the resolved view: something that it was resolved from changed. */
@@ -173,9 +172,9 @@ class PlanarViewResolver {
 
   /** The CSS size of the canvas that shows the view, or of an empty pane. */
   getCanvasSize(): CanvasSize {
-    const { element } = this.host.renderContext.viewport;
+    const { element } = this.host.getRenderContext().viewport;
 
-    if (this.host.mountedData.getCurrentBinding()?.rendering) {
+    if (this.host.getCurrentRendering()) {
       const { canvasHeight, canvasWidth } = this.getCanvasDimensions();
 
       return {

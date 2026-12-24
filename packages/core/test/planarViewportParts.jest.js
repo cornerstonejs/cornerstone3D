@@ -173,9 +173,8 @@ describe('The image that was asked for last', () => {
   function createRequest(rendering) {
     const render = jest.fn();
     const requested = new PlanarRequestedImage({
-      mountedData: {
-        getCurrentBinding: () => ({ data: { id: 'ct' }, rendering }),
-      },
+      getCurrentBinding: () => ({ data: { id: 'ct' }, rendering }),
+      getCurrentRendering: () => rendering,
       render,
     });
 

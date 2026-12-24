@@ -1,5 +1,5 @@
 import cache from '../../../cache/cache';
-import type { IImage, IStackInput } from '../../../types';
+import type { ActorEntry, IImage, IStackInput } from '../../../types';
 import {
   getRenderSurfaceForRenderMode,
   isImageRenderMode,
@@ -10,16 +10,16 @@ import {
   createPlanarImageFromVTKImageData,
   type PlanarStackInputImageData,
 } from './planarImageData';
-import type PlanarMountedData from './PlanarMountedData';
-import type { PlanarDataBinding } from './PlanarMountedData';
+import type PlanarDrawHolds from './PlanarDrawHolds';
+import type { PlanarScene } from './planarScene';
 import type { PlanarDisplaySetDescriptor } from './PlanarViewportTypes';
 
-export type PlanarToolImagesHost = {
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
-  mountedData: Pick<
-    PlanarMountedData,
-    'getCurrentBinding' | 'getActorForDisplaySetId'
-  >;
+export type PlanarToolImagesHost = Pick<
+  PlanarScene,
+  'getBindings' | 'getCurrentRendering'
+> & {
+  drawHolds: PlanarDrawHolds;
+  getActorForDisplaySetId(displaySetId: string): ActorEntry | undefined;
   getCurrentImageId(): string | undefined;
   /** How many mounts wait or run (`BaseViewport.getQueuedMountCount`). */
   getQueuedMountCount(): number;
@@ -39,8 +39,6 @@ export type PlanarToolImagesHost = {
     deferRender: boolean
   ): Promise<boolean>;
   announceDisplaySet(displaySetId: string): void;
-  /** Holds every draw until the function that it gives is called. */
-  holdDraws(): () => void;
   render(): void;
 };
 
@@ -64,8 +62,7 @@ class PlanarToolImages {
 
   /** See `PlanarViewport.addImages`. */
   async add(stackInputs: IStackInput[]): Promise<void> {
-    const renderMode =
-      this.host.mountedData.getCurrentBinding()?.rendering.renderMode;
+    const renderMode = this.host.getCurrentRendering()?.renderMode;
 
     // Overlay images mount on any registered image mode, and on volume modes
     // whose surface composites actors. On the canvas a slice of a volume is no
@@ -85,9 +82,9 @@ class PlanarToolImages {
 
     const holdsDraws =
       stackInputs.some(({ displaySetId }) =>
-        this.host.bindings.has(displaySetId)
+        this.host.getBindings().has(displaySetId)
       ) && this.host.getQueuedMountCount() === this.heldImages;
-    const releaseDraws = holdsDraws ? this.host.holdDraws() : undefined;
+    const releaseDraws = holdsDraws ? this.host.drawHolds.hold() : undefined;
 
     if (holdsDraws) {
       this.heldImages += stackInputs.length;
@@ -146,7 +143,7 @@ class PlanarToolImages {
               (stackInput.sourceImageId !== undefined &&
                 stackInput.sourceImageId !== this.host.getCurrentImageId());
             if (stale()) return;
-            const existing = this.host.bindings.get(displaySetId);
+            const existing = this.host.getBindings().get(displaySetId);
             if (existing?.role === 'source')
               throw new Error(
                 'An image overlay cannot replace the source display set'
@@ -159,8 +156,7 @@ class PlanarToolImages {
               !!existing && reference.kind === 'segmentation'
             );
             if (!added || stale()) return;
-            const actorEntry =
-              this.host.mountedData.getActorForDisplaySetId(displaySetId);
+            const actorEntry = this.host.getActorForDisplaySetId(displaySetId);
             if (callback && actorEntry)
               callback({ imageActor: actorEntry.actor as never, imageId });
             if (!existing && !stale())
@@ -194,7 +190,7 @@ class PlanarToolImages {
 
     const baseDisplaySetId = image.imageId;
 
-    if (!this.host.bindings.has(baseDisplaySetId)) {
+    if (!this.host.getBindings().has(baseDisplaySetId)) {
       return baseDisplaySetId;
     }
 

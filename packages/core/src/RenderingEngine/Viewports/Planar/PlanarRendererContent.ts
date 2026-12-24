@@ -4,12 +4,14 @@ import { getRenderSurfaceForRenderMode } from '../../helpers/renderBackendRegist
 import type { ViewportWidget } from '../Volume3D/VolumeViewport3DTypes';
 import { drawCpuPropLines, isCpuDrawnProp } from './planarCpuPropLines';
 import { fitPlanarCameraClippingRange } from './planarRenderCamera';
-import type { PlanarViewportRenderContext } from './PlanarViewportTypes';
+import type { PlanarScene } from './planarScene';
 
 const log = coreLog.getLogger('RenderingEngine', 'PlanarViewport');
 
-export type PlanarRendererContentHost = {
-  renderContext: PlanarViewportRenderContext;
+export type PlanarRendererContentHost = Pick<
+  PlanarScene,
+  'getRenderContext'
+> & {
   /** The actors of the display sets, which are not content of others. */
   getActors(): ActorEntry[];
   getWidgets(): ViewportWidget[];
@@ -41,7 +43,7 @@ class PlanarRendererContent {
    * do not show, and draws on.
    */
   prepareDraw(): void {
-    const { renderPath, viewportId, vtk } = this.host.renderContext;
+    const { renderPath, viewportId, vtk } = this.host.getRenderContext();
     const { renderer } = vtk;
 
     if (getRenderSurfaceForRenderMode(renderPath.renderMode) !== 'cpu') {
@@ -78,7 +80,7 @@ class PlanarRendererContent {
    * drawn with.
    */
   drawLinesOnCpuCanvas(): void {
-    const { cpu, view, vtk } = this.host.renderContext;
+    const { cpu, view, vtk } = this.host.getRenderContext();
     const camera = view.activeSourceICamera;
 
     if (
@@ -118,8 +120,9 @@ class PlanarRendererContent {
       this.host.getActors().map(({ actor }) => actor)
     );
 
-    return this.host.renderContext.vtk.renderer
-      .getViewProps()
+    return this.host
+      .getRenderContext()
+      .vtk.renderer.getViewProps()
       .filter((prop) => !ownActors.has(prop));
   }
 }

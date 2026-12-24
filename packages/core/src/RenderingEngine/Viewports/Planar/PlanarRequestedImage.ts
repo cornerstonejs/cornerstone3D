@@ -1,18 +1,20 @@
 import { ViewportStatus } from '../../../enums';
-import type PlanarMountedData from './PlanarMountedData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type {
   PlanarCanvasFrameRendering,
   PlanarRendering,
   PlanarVtkFrameRendering,
 } from './planarRuntimeTypes';
+import type { PlanarScene } from './planarScene';
 
 type PlanarFrameRendering =
   | PlanarVtkFrameRendering
   | PlanarCanvasFrameRendering;
 
-export type PlanarRequestedImageHost = {
-  mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
+export type PlanarRequestedImageHost = Pick<
+  PlanarScene,
+  'getCurrentBinding' | 'getCurrentRendering'
+> & {
   render(): void;
 };
 
@@ -93,10 +95,7 @@ class PlanarRequestedImage {
   whenShown(displaySetId: string): Promise<boolean> | undefined {
     const source = this.getSourceBehindItsRequest();
 
-    if (
-      !source ||
-      this.host.mountedData.getCurrentBinding()?.data.id === displaySetId
-    ) {
+    if (!source || this.host.getCurrentBinding()?.data.id === displaySetId) {
       return;
     }
 
@@ -109,7 +108,7 @@ class PlanarRequestedImage {
 
   /** Remembers that a frame showed the source, see `hasDrawnSource`. */
   noteDrawn(): void {
-    const rendering = this.getCurrentRendering();
+    const rendering = this.host.getCurrentRendering();
 
     if (rendering) {
       this.drawnRenderings.add(rendering);
@@ -123,7 +122,7 @@ class PlanarRequestedImage {
    * with is not the one of the view.
    */
   hasDrawnSource(): boolean {
-    return this.drawnRenderings.has(this.getCurrentRendering());
+    return this.drawnRenderings.has(this.host.getCurrentRendering());
   }
 
   /** Lets an image that failed to load be loaded by the next request. */
@@ -152,13 +151,7 @@ class PlanarRequestedImage {
 
   /** The rendering of a source that is drawn from its images. */
   private getFrameRendering(): PlanarFrameRendering | undefined {
-    return asFrameRendering(this.getCurrentRendering());
-  }
-
-  private getCurrentRendering(): PlanarRendering | undefined {
-    return this.host.mountedData.getCurrentBinding()?.rendering as
-      | PlanarRendering
-      | undefined;
+    return asFrameRendering(this.host.getCurrentRendering());
   }
 }
 

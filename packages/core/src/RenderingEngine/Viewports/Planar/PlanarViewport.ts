@@ -125,6 +125,7 @@ import PlanarRemounts from './PlanarRemounts';
 import PlanarDataLoader from './PlanarDataLoader';
 import PlanarOrientations from './PlanarOrientations';
 import PlanarSceneMounts from './PlanarSceneMounts';
+import type { PlanarScene } from './planarScene';
 import { getPlanarViewStateKeptThroughResize } from './planarResizeCamera';
 import { getReducedLabelmapLines } from './planarLabelmapFidelity';
 import { getChangedDefaultAppearanceKeys } from './planarVolumeDefaultAppearance';
@@ -145,6 +146,7 @@ import {
 import type {
   PlanarRendering,
   PlanarVtkFrameRendering,
+  PlanarVtkGpuVolumeSliceRendering,
 } from './planarRuntimeTypes';
 import type { FidelityDisplay } from '../../helpers/fidelityIndicator/displaySpacingOfViewport';
 import { type FidelityLine } from '../../helpers/fidelityIndicator/fidelityIndicatorState';
@@ -237,13 +239,24 @@ class PlanarViewport extends BaseViewport<
   protected readonly widgets = new Map<string, ViewportWidget>();
   protected renderContext: PlanarViewportRenderContext;
 
-  // The parts. Each one owns its state; the viewport connects them.
+  // The parts. Each one owns its state; the viewport connects them. None asks
+  // the viewport before this constructor has ended, see `PlanarScene`.
 
+  /** What the parts ask alike, answered by the members that a subclass has. */
+  private readonly scene: PlanarScene = {
+    getBindings: () => this.bindings,
+    getBinding: (displaySetId) => this.getBinding(displaySetId),
+    getRole: (displaySetId) => this.getDisplaySetRole(displaySetId),
+    getCurrentBinding: () => this.getCurrentBinding(),
+    getCurrentRendering: () => this.getCurrentPlanarRendering(),
+    getViewState: () => this.viewState,
+    getRenderContext: () => this.renderContext,
+    isDestroyed: () => this.isDestroyed,
+  };
   /** Which display set is the source, and what the bindings answer. */
   private readonly mountedData = new PlanarMountedData({
-    getBinding: (displaySetId) => this.getBinding(displaySetId),
+    ...this.scene,
     getFirstBinding: () => this.getFirstBinding(),
-    getBindings: () => this.bindings.entries(),
     getMountedVolumeId: (displaySetId) =>
       this.mountRecords.getVolumeId(displaySetId),
     removeDisplaySet: (displaySetId) =>
@@ -251,7 +264,7 @@ class PlanarViewport extends BaseViewport<
     promoteFirstDisplaySetToSource: () => this.promoteFirstDisplaySetToSource(),
   });
   /** What each mount read and chose. */
-  private readonly mountRecords = new PlanarMountRecords(this.bindings);
+  private readonly mountRecords = new PlanarMountRecords(this.scene);
   /** The render path and the data of a mount. */
   private readonly dataLoader: PlanarDataLoader;
   /** What `setDisplaySets` does in order. */
@@ -265,10 +278,9 @@ class PlanarViewport extends BaseViewport<
   private readonly remounts: PlanarRemounts;
   /** The requests to move from the images to their volume. */
   private readonly volumeMoves = new PlanarVolumeMoves({
+    ...this.scene,
     viewportId: this.id,
-    bindings: this.bindings,
     records: this.mountRecords,
-    isDestroyed: () => this.isDestroyed,
   });
   /** The slab that a binding keeps until its remount. */
   private readonly withheldSlabByBinding = new PlanarWithheldSlabs();
@@ -283,19 +295,15 @@ class PlanarViewport extends BaseViewport<
   private readonly viewResolver: PlanarViewResolver;
   /** The view references, given and taken. */
   private readonly viewReferences = new PlanarViewReferenceController({
+    ...this.scene,
     viewportId: this.id,
     viewportType: this.type,
     getSourceDisplaySetId: () => this.mountedData.getSourceDisplaySetId(),
-    getBinding: (displaySetId) => this.getBinding(displaySetId),
-    getBindings: () => this.bindings.entries(),
-    getCurrentBinding: () => this.getCurrentBinding(),
     getDisplaySetAppearance: (displaySetId) =>
       this.getDisplaySetAppearance(displaySetId),
     getMountedVolumeId: (displaySetId) =>
       this.mountRecords.getVolumeId(displaySetId),
-    getRenderContext: () => this.renderContext,
     getResolvedView: (viewArgs) => this.getResolvedView(viewArgs),
-    getViewState: () => this.viewState,
     getVolumeSliceWorldPointForImageIdIndex: (imageIdIndex) =>
       this.getVolumeSliceWorldPointForImageIdIndex(imageIdIndex),
     setImageIdIndex: (imageIdIndex) =>
@@ -311,21 +319,20 @@ class PlanarViewport extends BaseViewport<
   });
   /** The orientation of the view, asked for, reset or possible. */
   private readonly orientations = new PlanarOrientations({
-    bindings: this.bindings,
+    ...this.scene,
     records: this.mountRecords,
     volumeMoves: this.volumeMoves,
     getDefaultOrientation: () =>
       this.defaultOptions.orientation as PlanarOrientation,
     getSourceDisplaySetId: () => this.getSourceDisplaySetId(),
     getImageIds: () => this.getImageIds(),
-    getOrientation: () => this.viewState.orientation,
     getViewPlaneNormal: () => this.getResolvedCameraForEvent()?.viewPlaneNormal,
   });
   /** The time point of a dynamic volume. */
   private readonly dimensionGroup: PlanarDimensionGroup;
   /** Whether the image that was asked for last shows. */
   private readonly requestedImage = new PlanarRequestedImage({
-    mountedData: this.mountedData,
+    ...this.scene,
     render: () => this.render(),
   });
 
@@ -401,18 +408,17 @@ class PlanarViewport extends BaseViewport<
 
     this.renderContext = this.createRenderContext(renderer);
     this.viewResolver = new PlanarViewResolver({
-      renderContext: this.renderContext,
-      mountedData: this.mountedData,
+      ...this.scene,
+      getSourceDisplaySetId: () => this.mountedData.getSourceDisplaySetId(),
       getFrameOfReferenceUID: () => this.resolveFrameOfReferenceUID(),
       keepCanvasSize: () => this.keepCanvasSize(),
       getFramingCanvasSize: () => this.getFramingCanvasSize(),
     });
     this.renderPlan = new PlanarRenderPlanTracker({
+      ...this.scene,
       viewportId: this.id,
       renderingEngineId: this.renderingEngineId,
       element: this.element,
-      bindings: this.bindings,
-      mountedData: this.mountedData,
       getDrawnAppearance: (displaySetId, binding) =>
         this.withheldSlabByBinding.get(binding) ??
         this.getAppliedAppearance(displaySetId),
@@ -427,22 +433,19 @@ class PlanarViewport extends BaseViewport<
       this.renderingEngineId
     );
     this.dataLoader = new PlanarDataLoader({
+      ...this.scene,
       viewportId: this.id,
       renderingEngineId: this.renderingEngineId,
-      renderContext: this.renderContext,
-      bindings: this.bindings,
       records: this.mountRecords,
       gpuSlabHolds: this.gpuSlabHolds,
       getDataProvider: () => this.dataProvider as PlanarDataProvider,
       getAppearance: (displaySetId) => this.getAppearanceState(displaySetId),
-      getViewState: () => this.viewState,
-      getSourceRenderMode: () => this.getCurrentPlanarRendering()?.renderMode,
       hasFailedDraw: () => hasFailedDraw(this),
       resolveRequestedOrientation: (orientation, imageIds) =>
         this.orientations.resolveRequested(orientation, imageIds),
     });
     this.sceneMounts = new PlanarSceneMounts({
-      bindings: this.bindings,
+      ...this.scene,
       records: this.mountRecords,
       drawHolds: this.drawHolds,
       getSourceDisplaySetId: () => this.getSourceDisplaySetId(),
@@ -457,16 +460,12 @@ class PlanarViewport extends BaseViewport<
         this.triggerDisplaySetsChanged(displaySetIds),
     });
     this.remounts = new PlanarRemounts({
-      bindings: this.bindings,
+      ...this.scene,
       records: this.mountRecords,
       renderPlan: this.renderPlan,
       volumeMoves: this.volumeMoves,
       withheldSlabs: this.withheldSlabByBinding,
       errors: this.renderPathErrors,
-      renderer,
-      isDestroyed: () => this.isDestroyed,
-      mountedData: this.mountedData,
-      getViewState: () => this.viewState,
       stageViewState: (patch) => this.stageViewState(patch),
       getCurrentImageIdIndex: () => this.getCurrentImageIdIndex(),
       getFocalPoint: () =>
@@ -488,12 +487,13 @@ class PlanarViewport extends BaseViewport<
       render: () => this.render(),
     });
     this.layerRouting = new PlanarLayerRouting({
-      bindings: this.bindings,
+      ...this.scene,
       records: this.mountRecords,
       renderPlan: this.renderPlan,
       volumeMoves: this.volumeMoves,
       gpuSlabHolds: this.gpuSlabHolds,
-      isDestroyed: () => this.isDestroyed,
+      getDrawnVolumeId: (displaySetId) =>
+        this.getAppearanceEventVolumeId(displaySetId),
       getAppearance: (displaySetId) => this.getAppearanceState(displaySetId),
       getDecisionOptions: (displaySetId, options, appearance) =>
         this.dataLoader.getDecisionOptions(
@@ -507,19 +507,19 @@ class PlanarViewport extends BaseViewport<
       startRemount: () => this.remounts.start(),
     });
     this.dimensionGroup = new PlanarDimensionGroup({
+      ...this.scene,
       viewport: {
         element: this.element,
         id: this.id,
         renderingEngineId: this.renderingEngineId,
       },
-      bindings: this.bindings,
-      mountedData: this.mountedData,
-      getViewState: () => this.viewState,
       suppressesEvents: () => Boolean(this.defaultOptions.suppressEvents),
     });
     this.toolImages = new PlanarToolImages({
-      bindings: this.bindings,
-      mountedData: this.mountedData,
+      ...this.scene,
+      drawHolds: this.drawHolds,
+      getActorForDisplaySetId: (displaySetId) =>
+        this.mountedData.getActorForDisplaySetId(displaySetId),
       getCurrentImageId: () => this.getCurrentImageId(),
       getQueuedMountCount: () => this.getQueuedMountCount(),
       queueMount: (displaySetId, mount) =>
@@ -535,11 +535,10 @@ class PlanarViewport extends BaseViewport<
         ),
       announceDisplaySet: (displaySetId) =>
         this.triggerDisplaySetsChanged([displaySetId]),
-      holdDraws: () => this.holdDraws(),
       render: () => this.render(),
     });
     this.rendererContent = new PlanarRendererContent({
-      renderContext: this.renderContext,
+      ...this.scene,
       getActors: () => this.getActors(),
       getWidgets: () => this.getWidgets(),
       getCanvasSize: () => this.viewResolver.getCanvasSize(),
@@ -1790,9 +1789,13 @@ class PlanarViewport extends BaseViewport<
       planeChanged &&
       !Object.prototype.hasOwnProperty.call(viewStatePatch, 'slice')
     ) {
+      const rendering = this.getCurrentPlanarRendering();
+
       normalized.slice = getPlanarSliceOfTurnedView(
         normalized,
-        this.mountedData.getImageVolume()
+        isVolumeRenderMode(rendering?.renderMode)
+          ? (rendering as PlanarVtkGpuVolumeSliceRendering).imageVolume
+          : undefined
       );
     }
 
@@ -2064,11 +2067,13 @@ class PlanarViewport extends BaseViewport<
 
       const { width, height } = this.viewResolver.getCanvasSize();
 
-      return getPlanarProjectionFallbackViewStateWithPan(
-        this.viewState,
-        nextPan,
-        width,
-        height
+      return this.normalizeViewState(
+        getPlanarProjectionFallbackViewStateWithPan(
+          this.viewState,
+          nextPan,
+          width,
+          height
+        )
       );
     });
   }

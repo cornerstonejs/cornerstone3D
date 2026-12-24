@@ -7,7 +7,6 @@ import {
 } from '../../helpers/renderBackendRegistry';
 import type { LoadedData } from '../ViewportArchitectureTypes';
 import type PlanarDataLoader from './PlanarDataLoader';
-import type PlanarMountedData from './PlanarMountedData';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import { getMountedOptions } from './planarMountOptions';
 import type PlanarMountRecords from './PlanarMountRecords';
@@ -20,26 +19,28 @@ import type {
   PlanarEffectiveRenderMode,
   PlanarMountOptions,
   PlanarPayload,
-  PlanarViewportRenderContext,
   PlanarViewState,
   RenderPlanReason,
 } from './PlanarViewportTypes';
+import type { PlanarScene } from './planarScene';
 import type PlanarVolumeMoves from './PlanarVolumeMoves';
 import { getViewProps, keepViewPropPlace } from './planarViewPropOrder';
 import type PlanarWithheldSlabs from './PlanarWithheldSlabs';
 
-export type PlanarRemountsHost = {
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
+export type PlanarRemountsHost = Pick<
+  PlanarScene,
+  | 'getBindings'
+  | 'getCurrentBinding'
+  | 'getRenderContext'
+  | 'getViewState'
+  | 'isDestroyed'
+> & {
   records: PlanarMountRecords;
   renderPlan: PlanarRenderPlanTracker;
   volumeMoves: PlanarVolumeMoves;
   withheldSlabs: PlanarWithheldSlabs;
   loader: Pick<PlanarDataLoader, 'load'>;
   errors: PlanarRenderPathErrors;
-  renderer: PlanarViewportRenderContext['vtk']['renderer'];
-  isDestroyed(): boolean;
-  mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
-  getViewState(): PlanarViewState;
   /** Writes a view state patch with no draw and no event. */
   stageViewState(patch: Partial<PlanarViewState>): void;
   getCurrentImageIdIndex(): number;
@@ -148,8 +149,7 @@ class PlanarRemounts {
   ): Promise<boolean> {
     const passId = ++this.passId;
     const isStale = () => passId !== this.passId || this.host.isDestroyed();
-    const { bindings, records, renderPlan, volumeMoves, errors, renderer } =
-      this.host;
+    const { records, renderPlan, volumeMoves, errors } = this.host;
     let changed = false;
 
     // Remount the source binding first: overlays without an explicit
@@ -157,8 +157,8 @@ class PlanarRemounts {
     // resolve to the new backend before the overlays re-run their decisions
     // (the source is not guaranteed to be first in insertion order after a
     // promoteSourceDisplaySetId).
-    const sourceBinding = this.host.mountedData.getCurrentBinding();
-    const bindingEntries = Array.from(bindings.entries());
+    const sourceBinding = this.host.getCurrentBinding();
+    const bindingEntries = Array.from(this.host.getBindings().entries());
     const orderedEntries = [
       ...bindingEntries.filter(([, binding]) => binding === sourceBinding),
       ...bindingEntries.filter(([, binding]) => binding !== sourceBinding),
@@ -179,7 +179,7 @@ class PlanarRemounts {
 
       // Skip bindings that were removed or replaced (e.g. by a concurrent
       // setDisplaySets) since this pass started.
-      if (bindings.get(displaySetId) !== binding) {
+      if (this.host.getBindings().get(displaySetId) !== binding) {
         continue;
       }
 
@@ -220,7 +220,10 @@ class PlanarRemounts {
           );
         }
 
-        if (isStale() || bindings.get(displaySetId) !== binding) {
+        if (
+          isStale() ||
+          this.host.getBindings().get(displaySetId) !== binding
+        ) {
           continue;
         }
 
@@ -250,7 +253,7 @@ class PlanarRemounts {
         return false;
       }
 
-      if (bindings.get(displaySetId) !== binding) {
+      if (this.host.getBindings().get(displaySetId) !== binding) {
         continue;
       }
 
@@ -263,17 +266,23 @@ class PlanarRemounts {
       let added = false;
 
       try {
+        const { renderer } = this.host.getRenderContext().vtk;
         const propsBefore = getViewProps(renderer);
 
         added = await this.host.bind(
           displaySetId,
           data,
           { renderMode, role: binding.role },
-          () => isStale() || bindings.get(displaySetId) !== binding
+          () =>
+            isStale() || this.host.getBindings().get(displaySetId) !== binding
         );
 
         if (added) {
-          keepViewPropPlace(renderer, propsBefore, bindings.get(displaySetId));
+          keepViewPropPlace(
+            renderer,
+            propsBefore,
+            this.host.getBindings().get(displaySetId)
+          );
           renderPlan.update(displaySetId, { reason });
           announceAppearance();
         }
@@ -317,7 +326,7 @@ class PlanarRemounts {
     binding: PlanarDataBinding,
     data: LoadedData<PlanarPayload>
   ): () => void {
-    const { bindings, records } = this.host;
+    const { records } = this.host;
     const mounted = records.get(displaySetId);
     const { slice, orientation } = this.host.getViewState();
 
@@ -333,7 +342,7 @@ class PlanarRemounts {
         ),
       });
 
-    if (binding === this.host.mountedData.getCurrentBinding()) {
+    if (binding === this.host.getCurrentBinding()) {
       const { imageIds } = binding.data as LoadedData<PlanarPayload>;
 
       this.host.stageViewState(
@@ -356,7 +365,7 @@ class PlanarRemounts {
       // A mount that came meanwhile has a record of its own, which stays.
       restoreRecord?.();
 
-      if (bindings.get(displaySetId) === binding) {
+      if (this.host.getBindings().get(displaySetId) === binding) {
         this.host.stageViewState({ slice, orientation });
       }
     };
@@ -396,7 +405,7 @@ class PlanarRemounts {
   ): void {
     if (
       !this.host.isDestroyed() &&
-      this.host.bindings.get(displaySetId) === binding
+      this.host.getBindings().get(displaySetId) === binding
     ) {
       this.releaseWithheldSlab(displaySetId, binding);
     }

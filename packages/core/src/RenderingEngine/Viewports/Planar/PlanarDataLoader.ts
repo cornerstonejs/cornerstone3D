@@ -12,7 +12,6 @@ import {
 } from './planarDataLoad';
 import type PlanarGpuSlabHolds from './PlanarGpuSlabHolds';
 import { noteImageTextureSize } from './planarImageTextureLimit';
-import type { PlanarDataBinding } from './PlanarMountedData';
 import {
   drawsFromOwnVolume,
   getImageIdIndexOfInitialViewReference,
@@ -24,29 +23,26 @@ import {
   type PlanarRenderPathDecisionOptions,
 } from './PlanarRenderPathDecisionService';
 import { selectPlanarRenderPath } from './planarRenderPathSelector';
+import type { PlanarScene } from './planarScene';
 import type {
   PlanarDataProvider,
   PlanarDisplaySetAppearance,
-  PlanarEffectiveRenderMode,
   PlanarMountOptions,
   PlanarPayload,
-  PlanarViewportRenderContext,
   PlanarViewState,
 } from './PlanarViewportTypes';
 
-export type PlanarDataLoaderHost = {
+export type PlanarDataLoaderHost = Pick<
+  PlanarScene,
+  'getBindings' | 'getCurrentRendering' | 'getRenderContext' | 'getViewState'
+> & {
   viewportId: string;
   renderingEngineId: string;
-  renderContext: Pick<PlanarViewportRenderContext, 'cpu'>;
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
   records: PlanarMountRecords;
   gpuSlabHolds: PlanarGpuSlabHolds;
   getDataProvider(): PlanarDataProvider;
   /** The stored appearance of a display set, also before it is mounted. */
   getAppearance(displaySetId: string): PlanarDisplaySetAppearance | undefined;
-  getViewState(): PlanarViewState;
-  /** The render mode of the source, if one is mounted. */
-  getSourceRenderMode(): PlanarEffectiveRenderMode | undefined;
   /** Whether a WebGL draw of the viewport threw (`recordFailedDraw`). */
   hasFailedDraw(): boolean;
   /** The orientation that the options of a mount or of the viewport ask for. */
@@ -240,7 +236,7 @@ class PlanarDataLoader {
   ): PlanarRenderPathDecisionOptions {
     // resize() sizes the CPU canvas in device pixels for both backends.
     // The context pool sizes the VTK canvas only when it copies a frame.
-    const { canvas } = this.host.renderContext.cpu;
+    const { canvas } = this.host.getRenderContext().cpu;
     return {
       orientation,
       screenPixels: canvas ? canvas.width * canvas.height : undefined,
@@ -270,7 +266,7 @@ class PlanarDataLoader {
    * render path reads this at each change of the view or the appearance.
    */
   canDrawAcquiredFrames(displaySetId: string): boolean {
-    const binding = this.host.bindings.get(displaySetId);
+    const binding = this.host.getBindings().get(displaySetId);
     const mounted = this.host.records.get(displaySetId);
 
     if (!binding || !mounted) {
@@ -306,7 +302,9 @@ class PlanarDataLoader {
       return undefined;
     }
 
-    return getRenderBackendForRenderMode(this.host.getSourceRenderMode());
+    return getRenderBackendForRenderMode(
+      this.host.getCurrentRendering()?.renderMode
+    );
   }
 }
 

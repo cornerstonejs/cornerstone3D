@@ -2,9 +2,9 @@ import { isVolumeRenderMode } from '../../helpers/renderBackendRegistry';
 import { isRemovedVolume, type PlanarDataLoad } from './planarDataLoad';
 import type PlanarDataLoader from './PlanarDataLoader';
 import type PlanarDrawHolds from './PlanarDrawHolds';
-import type { PlanarDataBinding } from './PlanarMountedData';
 import { getSourceFirstOrder, overlayDescriptor } from './planarMountOptions';
 import type PlanarMountRecords from './PlanarMountRecords';
+import type { PlanarScene } from './planarScene';
 import type { PlanarMountOptions } from './PlanarViewportTypes';
 
 /** An entry of `setDisplaySets`. */
@@ -12,8 +12,7 @@ type SceneEntry = { displaySetId: string; options?: PlanarMountOptions };
 
 type SceneMount = Required<SceneEntry>;
 
-export type PlanarSceneMountsHost = {
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
+export type PlanarSceneMountsHost = Pick<PlanarScene, 'getBindings'> & {
   records: PlanarMountRecords;
   drawHolds: PlanarDrawHolds;
   loader: Pick<PlanarDataLoader, 'load'>;
@@ -45,6 +44,8 @@ class PlanarSceneMounts {
    * it waits for its end before it removes anything.
    */
   private commit?: Promise<void>;
+  /** The newest `mount` call, also when a subclass starts its calls itself. */
+  private newestCall?: object;
   /** A commit removes the shown display sets and mounts new ones. */
   private replacesDisplaySets = false;
   /** The shown display sets go now, before the first mount of a commit. */
@@ -108,7 +109,10 @@ class PlanarSceneMounts {
       },
     })) as SceneMount[];
 
-    this.host.drawHolds.startMount(signal);
+    const call = (this.newestCall = {});
+    const isStale = () => this.newestCall !== call || signal.aborted;
+
+    this.host.drawHolds.startMount(call);
 
     try {
       // In this method and not in one of its own: a call without entries empties
@@ -131,12 +135,12 @@ class PlanarSceneMounts {
           .catch((error) => {
             // Nobody waits for the data of a call that a newer one or a destroy
             // stopped, as when the study left the cache with its viewport.
-            if (!signal.aborted) {
+            if (!isStale()) {
               throw error;
             }
           });
 
-        if (!load || signal.aborted) {
+        if (!load || isStale()) {
           return;
         }
 
@@ -146,7 +150,7 @@ class PlanarSceneMounts {
       if (this.commit) {
         await this.commit.catch(() => undefined);
 
-        if (signal.aborted) {
+        if (isStale()) {
           return;
         }
       }
@@ -154,7 +158,7 @@ class PlanarSceneMounts {
       // The scene before stays until here.
       this.host.announceChange();
 
-      if (signal.aborted) {
+      if (isStale()) {
         return;
       }
 
@@ -178,7 +182,7 @@ class PlanarSceneMounts {
         }
       }
     } finally {
-      this.host.drawHolds.endMount(signal);
+      this.host.drawHolds.endMount(call);
     }
 
     this.host.announceDisplaySets(
@@ -232,7 +236,7 @@ class PlanarSceneMounts {
     mounts: SceneMount[],
     loaded: PlanarDataLoad[]
   ): void {
-    const { bindings, records } = this.host;
+    const { records } = this.host;
     const nextSourceIndex = Math.max(
       0,
       mounts.findIndex(({ options }) => options.role === 'source')
@@ -248,7 +252,7 @@ class PlanarSceneMounts {
       isVolumeRenderMode(nextSourceRenderMode) ===
         records.get(sourceDisplaySetId)?.onVolumePath;
 
-    const displaySetIds = Array.from(bindings.keys());
+    const displaySetIds = Array.from(this.host.getBindings().keys());
     const kept = new Set(
       preserveSegmentationOverlays
         ? displaySetIds.filter((displaySetId) =>

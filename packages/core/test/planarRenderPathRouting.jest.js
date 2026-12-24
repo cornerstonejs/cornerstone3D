@@ -593,6 +593,33 @@ describe('PlanarViewport remount after presentation changes', () => {
     );
   });
 
+  it('asks the viewport for the volume that a layer draws when a volume completes', async () => {
+    jest.spyOn(capabilities, 'getRenderingCapabilities').mockReturnValue({
+      ...capabilities.getRenderingCapabilities(),
+      webgl: true,
+      floatLinear: false,
+      norm16: true,
+      norm16Linear: true,
+    });
+    volume.dataType = 'Float32Array';
+    volume.voxelManager.getConstructor = () => Float32Array;
+    volume.imageData.set({ dataType: 'Float32Array' }, true);
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { orientation: OrientationAxis.CORONAL, textureMode: '3d' },
+    });
+    // As a class that extends the viewport overrides it.
+    viewport.getAppearanceEventVolumeId = () => 'another-volume';
+    volume.imageData.set({ dataType: 'Int16Array' }, true);
+    triggerEvent(eventTarget, Events.IMAGE_VOLUME_LOADING_COMPLETED, {
+      volumeId: 'another-volume',
+    });
+    await flush();
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    );
+  });
+
   it('re-evaluates the cost of the screen refinement after a resize', async () => {
     volume = createVolume({
       dimensions: [512, 512, 200],

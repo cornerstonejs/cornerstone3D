@@ -6,7 +6,7 @@ import {
   getVolumeOrImageDisplaySet,
 } from '../displaySetAccess';
 import type { LoadedData } from '../ViewportArchitectureTypes';
-import type { PlanarDataBinding } from './PlanarMountedData';
+import type { PlanarScene } from './planarScene';
 import { isPlanarDisplaySetDescriptor } from './planarMountOptions';
 import type {
   PlanarDisplaySetDescriptor,
@@ -24,7 +24,10 @@ class PlanarMountRecords {
   private readonly records = new Map<string, PlanarMountedDisplaySet>();
 
   constructor(
-    private readonly bindings: ReadonlyMap<string, PlanarDataBinding>
+    private readonly scene: Pick<
+      PlanarScene,
+      'getBindings' | 'getBinding' | 'getRole'
+    >
   ) {}
 
   get(displaySetId: string): PlanarMountedDisplaySet | undefined {
@@ -69,7 +72,7 @@ class PlanarMountRecords {
    */
   isSegmentationOverlay(displaySetId: string): boolean {
     return (
-      this.bindings.get(displaySetId)?.role === 'overlay' &&
+      this.scene.getRole(displaySetId) === 'overlay' &&
       this.isSegmentation(displaySetId)
     );
   }
@@ -109,7 +112,7 @@ class PlanarMountRecords {
    * made or loaded to answer. Undefined for a display set that is not mounted.
    */
   getVolumeId(displaySetId: string): string | undefined {
-    const binding = this.bindings.get(displaySetId);
+    const binding = this.scene.getBinding(displaySetId);
 
     if (!binding) {
       return;
@@ -136,7 +139,7 @@ class PlanarMountRecords {
    * one without a volume) is the wanted one.
    */
   hasVolume(isWanted: (volumeId: string | undefined) => boolean): boolean {
-    for (const displaySetId of this.bindings.keys()) {
+    for (const displaySetId of this.scene.getBindings().keys()) {
       if (isWanted(this.getVolumeId(displaySetId))) {
         return true;
       }

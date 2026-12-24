@@ -2,12 +2,12 @@ import { Events } from '../../../enums';
 import eventTarget from '../../../eventTarget';
 import type { IImageVolume, Point3 } from '../../../types';
 import triggerEvent from '../../../utilities/triggerEvent';
-import type PlanarMountedData from './PlanarMountedData';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import {
   createRenderPlanLayer,
   isSameRenderPlanLayer,
 } from './planarRenderPlan';
+import type { PlanarScene } from './planarScene';
 import type {
   PlanarDisplaySetAppearance,
   PlanarEffectiveRenderMode,
@@ -16,12 +16,13 @@ import type {
   RenderPlanReason,
 } from './PlanarViewportTypes';
 
-export type PlanarRenderPlanHost = {
+export type PlanarRenderPlanHost = Pick<
+  PlanarScene,
+  'getBindings' | 'getCurrentBinding'
+> & {
   viewportId: string;
   renderingEngineId: string;
   element: HTMLDivElement;
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
-  mountedData: Pick<PlanarMountedData, 'getCurrentBinding'>;
   /**
    * The appearance that a binding draws: the slab that it keeps while a remount
    * for a new slab is pending, else its stored appearance.
@@ -57,10 +58,10 @@ class PlanarRenderPlanTracker {
 
   /** The entry of each mounted layer, the source first. */
   getLayers(): RenderPlanLayer[] {
-    const source = this.host.mountedData.getCurrentBinding();
+    const source = this.host.getCurrentBinding();
     const plan: RenderPlanLayer[] = [];
 
-    for (const [displaySetId, binding] of this.host.bindings) {
+    for (const [displaySetId, binding] of this.host.getBindings()) {
       const layer = this.getLayer(displaySetId);
 
       if (!layer) {
@@ -127,7 +128,7 @@ class PlanarRenderPlanTracker {
    * view that the source draws.
    */
   private getLayer(displaySetId: string): RenderPlanLayer | undefined {
-    const binding = this.host.bindings.get(displaySetId);
+    const binding = this.host.getBindings().get(displaySetId);
 
     if (!binding || !this.reasonByDisplaySetId.has(displaySetId)) {
       return;

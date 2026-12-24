@@ -1,8 +1,8 @@
 import type { ViewReference } from '../../../types';
 import { coreLog } from '../../../utilities/logger';
-import type { PlanarDataBinding } from './PlanarMountedData';
 import type PlanarMountRecords from './PlanarMountRecords';
 import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
+import type { PlanarScene } from './planarScene';
 import type { PlanarViewState } from './PlanarViewportTypes';
 
 const log = coreLog.getLogger('RenderingEngine', 'PlanarViewport');
@@ -21,11 +21,12 @@ export type PlanarVolumeMove = {
   viewReference?: ViewReference;
 };
 
-export type PlanarVolumeMovesHost = {
+export type PlanarVolumeMovesHost = Pick<
+  PlanarScene,
+  'getBindings' | 'isDestroyed'
+> & {
   viewportId: string;
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
   records: PlanarMountRecords;
-  isDestroyed(): boolean;
 };
 
 /**
@@ -77,7 +78,7 @@ class PlanarVolumeMoves {
 
     return (
       !!mounted &&
-      this.host.bindings.has(displaySetId) &&
+      this.host.getBindings().has(displaySetId) &&
       (mounted.onVolumePath ||
         defaultPlanarRenderPathDecisionService.canMoveToVolumePath(
           mounted.descriptor,
@@ -99,7 +100,7 @@ class PlanarVolumeMoves {
     if (
       this.host.isDestroyed() ||
       !mounted ||
-      !this.host.bindings.has(displaySetId)
+      !this.host.getBindings().has(displaySetId)
     ) {
       return false;
     }

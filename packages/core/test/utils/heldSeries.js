@@ -231,7 +231,7 @@ export function tearDownHeldSeries() {
  */
 export function createPlanarViewport(
   viewportId = 'planar',
-  { width = 64, height = 64, defaultOptions = {} } = {}
+  { width = 64, height = 64, defaultOptions = {}, ViewportClass } = {}
 ) {
   const element = document.createElement('div');
 
@@ -241,7 +241,7 @@ export function createPlanarViewport(
   const { renderingEngine, viewport } = createPlanarViewportOnStandInEngine(
     element,
     viewportId,
-    { defaultOptions }
+    { defaultOptions, ViewportClass }
   );
 
   engines.push(renderingEngine);

@@ -1,8 +1,4 @@
-import {
-  getRenderBackendSlotForRenderMode,
-  isImageRenderMode,
-} from '../../helpers/renderBackendRegistry';
-import type { LoadedData } from '../ViewportArchitectureTypes';
+import { getRenderBackendSlotForRenderMode } from '../../helpers/renderBackendRegistry';
 import type PlanarGpuSlabHolds from './PlanarGpuSlabHolds';
 import type { PlanarDataBinding } from './PlanarMountedData';
 import type PlanarMountRecords from './PlanarMountRecords';
@@ -16,18 +12,21 @@ import type {
   PlanarDisplaySetAppearance,
   PlanarEffectiveRenderMode,
   PlanarMountOptions,
-  PlanarPayload,
 } from './PlanarViewportTypes';
+import type { PlanarScene } from './planarScene';
 import type PlanarVolumeMoves from './PlanarVolumeMoves';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 
-export type PlanarLayerRoutingHost = {
-  bindings: ReadonlyMap<string, PlanarDataBinding>;
+export type PlanarLayerRoutingHost = Pick<
+  PlanarScene,
+  'getBindings' | 'isDestroyed'
+> & {
   records: PlanarMountRecords;
   renderPlan: PlanarRenderPlanTracker;
   volumeMoves: PlanarVolumeMoves;
   gpuSlabHolds: PlanarGpuSlabHolds;
-  isDestroyed(): boolean;
+  /** The volume that a display set draws, undefined for images. */
+  getDrawnVolumeId(displaySetId: string): string | undefined;
   /** The stored appearance of a display set. */
   getAppearance(displaySetId: string): PlanarDisplaySetAppearance | undefined;
   /** The inputs of the decision for the plane on display. */
@@ -69,8 +68,8 @@ class PlanarLayerRouting {
     displaySetId: string,
     props: PlanarDisplaySetAppearance | undefined
   ): PlanarRenderModeDecision | undefined {
-    const { bindings, records, volumeMoves } = this.host;
-    const binding = bindings.get(displaySetId);
+    const { records, volumeMoves } = this.host;
+    const binding = this.host.getBindings().get(displaySetId);
     const mounted = records.get(displaySetId);
 
     if (this.host.isDestroyed() || !binding || !mounted) {
@@ -125,8 +124,8 @@ class PlanarLayerRouting {
     displaySetId: string,
     props: PlanarDisplaySetAppearance | undefined
   ): void {
-    const { bindings, gpuSlabHolds, renderPlan } = this.host;
-    const binding = bindings.get(displaySetId);
+    const { gpuSlabHolds, renderPlan } = this.host;
+    const binding = this.host.getBindings().get(displaySetId);
     const reason = renderPlan.getReason(displaySetId);
     const holds =
       !this.host.isDestroyed() &&
@@ -150,7 +149,7 @@ class PlanarLayerRouting {
    * computes frees the 3D texture.
    */
   slabRested(displaySetId: string): void {
-    const binding = this.host.bindings.get(displaySetId);
+    const binding = this.host.getBindings().get(displaySetId);
     const decision = this.decide(
       displaySetId,
       this.host.getAppearance(displaySetId)
@@ -170,7 +169,7 @@ class PlanarLayerRouting {
     // A cardinal axis briefly costs less than either neighbouring oblique
     // plane. Keep the active GPU path through that crossing. Arm all
     // layers before a remount of the first one can return from this pass.
-    for (const displaySetId of this.host.bindings.keys()) {
+    for (const displaySetId of this.host.getBindings().keys()) {
       const props = this.host.getAppearance(displaySetId);
 
       if (props?.slabThickness) {
@@ -191,13 +190,12 @@ class PlanarLayerRouting {
    * constraint.
    */
   volumeLoaded(volumeId: string): void {
-    this.reroute((displaySetId, binding) => {
+    this.reroute((displaySetId) => {
       const reason = this.host.renderPlan.getReason(displaySetId);
 
       return (
         (reason === 'floatFilter' || reason === 'textureReduced') &&
-        !isImageRenderMode(binding.rendering.renderMode) &&
-        (binding.data as LoadedData<PlanarPayload>).volumeId === volumeId
+        this.host.getDrawnVolumeId(displaySetId) === volumeId
       );
     }, true);
   }
@@ -226,7 +224,7 @@ class PlanarLayerRouting {
    * the mount of a layer. The layer then takes the path without one.
    */
   moveUnavailableLayers(): void {
-    for (const { rendering } of this.host.bindings.values()) {
+    for (const { rendering } of this.host.getBindings().values()) {
       if (rendering.unavailable) {
         this.textureRoomChanged();
         return;
@@ -252,7 +250,7 @@ class PlanarLayerRouting {
     isTouched: (displaySetId: string, binding: PlanarDataBinding) => boolean,
     updatesPlan = false
   ): void {
-    for (const [displaySetId, binding] of this.host.bindings) {
+    for (const [displaySetId, binding] of this.host.getBindings()) {
       if (
         !this.host.records.get(displaySetId)?.onVolumePath ||
         !isTouched(displaySetId, binding)
