@@ -162,6 +162,76 @@ describe('The view of a video', () => {
   });
 });
 
+describe('A turn of a video', () => {
+  const centre = [PANE.width / 2, PANE.height / 2];
+  const corners = () =>
+    [
+      [0, 0, 0],
+      [VIDEO.width, VIDEO.height, 0],
+    ].flatMap((corner) => viewport.worldToCanvas(corner));
+  const expectSame = (values, expected) =>
+    values.forEach((value, index) =>
+      expect(value).toBeCloseTo(expected[index], 6)
+    );
+
+  beforeEach(async () => {
+    await pane.setDisplaySets({ displaySetId: FIRST });
+    viewport.setZoom(3, [70, 40]);
+  });
+
+  it.each([
+    ['its view state', (rotation) => viewport.setViewState({ rotation })],
+    [
+      'its view state, read, changed and written back',
+      (rotation) =>
+        viewport.setViewState({ ...viewport.getViewState(), rotation }),
+    ],
+    ['its framing', (rotation) => viewport.setViewFraming({ rotation })],
+  ])(
+    'is about the centre of the viewport, also after a zoom at a point, by %s',
+    (_name, turn) => {
+      const point = viewport.canvasToWorld(centre);
+      const upright = corners();
+
+      for (const rotation of [90, 30]) {
+        turn(rotation);
+        expect(viewport.getRotation()).toBe(rotation);
+        expectSame(viewport.canvasToWorld(centre), point);
+      }
+
+      turn(0);
+      expectSame(corners(), upright);
+      expect(viewport.getZoom()).toBe(3);
+    }
+  );
+
+  it('is about the centre together with a zoom', () => {
+    const point = viewport.canvasToWorld(centre);
+
+    viewport.setViewFraming({ rotation: 90, zoom: 2 });
+    expectSame(viewport.canvasToWorld(centre), point);
+    viewport.setZoom(3, [70, 40]);
+
+    const next = viewport.canvasToWorld(centre);
+
+    viewport.setViewState({ rotation: 180, scale: 1.5 });
+    expectSame(viewport.canvasToWorld(centre), next);
+  });
+
+  it('changes nothing of a stored view, which comes back as it was', () => {
+    viewport.setViewState({ rotation: 30 });
+    viewport.setZoom(4, [310, 220]);
+
+    const stored = viewport.getViewState();
+    const place = corners();
+
+    viewport.setViewState({ rotation: 200 });
+    viewport.setZoom(1);
+    viewport.setViewState(stored);
+    expectSame(corners(), place);
+  });
+});
+
 describe('A reset of the view of a video', () => {
   it('shows the whole video again, on the same frame and with the same look', async () => {
     const resets = pane.recordEvents(Events.CAMERA_RESET);

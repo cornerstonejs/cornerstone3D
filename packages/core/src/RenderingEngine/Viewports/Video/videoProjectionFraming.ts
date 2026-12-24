@@ -11,7 +11,7 @@ import type {
   VideoProjectionSnapshot,
   VideoResolvedViewLike,
 } from './VideoProjectionTypes';
-import VideoResolvedView from './VideoResolvedView';
+import VideoResolvedView, { anchorAtCentre } from './VideoResolvedView';
 import type { VideoViewState } from './VideoViewportTypes';
 
 const DEFAULT_SELECTOR: Required<
@@ -72,9 +72,9 @@ export function getVideoProjectionFraming(
 }
 
 /**
- * The resolved view turned to a rotation, so that the zoom and the pan of the
- * same patch are measured on the turned view. A resolved view that is not a
- * `VideoResolvedView` stays as it is.
+ * The resolved view turned to a rotation about the centre of the canvas, so that
+ * the zoom and the pan of the same patch are measured on the turned view. A
+ * resolved view that is not a `VideoResolvedView` stays as it is.
  */
 function withRotation(
   resolvedView: VideoResolvedViewLike,
@@ -87,10 +87,17 @@ function withRotation(
   return new VideoResolvedView({
     ...resolvedView.state,
     viewState: normalizeVideoViewState({
-      ...resolvedView.state.viewState,
+      ...anchorAtCentre(resolvedView),
       rotation,
     }),
   });
+}
+
+function getAnchor({
+  anchorCanvas,
+  anchorWorld,
+}: VideoViewState): Pick<VideoViewState, 'anchorCanvas' | 'anchorWorld'> {
+  return { anchorCanvas, anchorWorld };
 }
 
 /**
@@ -117,6 +124,9 @@ export function withVideoProjectionFraming(
       : snapshot.resolvedView;
   let nextViewState: VideoViewState = normalizeVideoViewState({
     ...viewState,
+    ...(hasRotation && resolvedView instanceof VideoResolvedView
+      ? getAnchor(resolvedView.state.viewState)
+      : {}),
     ...(hasRotation ? { rotation: framing.rotation ?? 0 } : {}),
   });
 

@@ -214,5 +214,23 @@ class VideoResolvedView extends ResolvedViewportView<VideoResolvedViewState> {
   }
 }
 
+/**
+ * The view state of the same picture with its anchor at the centre of the
+ * canvas. A view turns about its anchor, which a zoom at a point moves to that
+ * point.
+ */
+export function anchorAtCentre(view: VideoResolvedView): VideoViewState {
+  const { viewState, containerWidth, containerHeight } = view.state;
+  const [anchorX, anchorY] = viewState.anchorCanvas ?? [0.5, 0.5];
+
+  if (anchorX === 0.5 && anchorY === 0.5) {
+    return viewState;
+  }
+
+  const [x, y] = view.canvasToWorld([containerWidth / 2, containerHeight / 2]);
+
+  return { ...viewState, anchorCanvas: [0.5, 0.5], anchorWorld: [x, y] };
+}
+
 export type { VideoResolvedViewState };
 export default VideoResolvedView;

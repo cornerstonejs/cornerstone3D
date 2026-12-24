@@ -16,6 +16,7 @@ import type {
 } from '../../../types';
 import { Events, ViewportStatus, ViewportType } from '../../../enums';
 import triggerEvent from '../../../utilities/triggerEvent';
+import { deepEqual } from '../../../utilities/deepEqual';
 import { frameNumberToTimeSeconds } from '../../../utilities/VideoUtilities';
 import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import { generateFrameImageId } from '../../../utilities/splitImageIdsBy4DTags';
@@ -44,7 +45,7 @@ import {
   normalizeVideoViewState,
 } from './videoViewportCamera';
 import { createVideoRenderPathResolver } from './VideoRenderPathResolver';
-import VideoResolvedView from './VideoResolvedView';
+import VideoResolvedView, { anchorAtCentre } from './VideoResolvedView';
 import VideoOverlayImages from './VideoOverlayImages';
 import VideoOverlayLayer from './VideoOverlayLayer';
 import {
@@ -1089,13 +1090,40 @@ class VideoViewport extends BaseViewport<
   /**
    * Writes a patch of the view state. The time of the media is read first, so
    * a patch without `currentTimeSeconds` keeps the time that the video shows
-   * now, also while it plays, as the legacy video viewport kept it.
+   * now, also while it plays, as the legacy video viewport kept it. A patch
+   * with another rotation turns the video about the centre of the canvas,
+   * unless it moves the anchor too, as a stored view state does: that one says
+   * itself where the video goes.
    *
    * @param viewStatePatch - The view state keys to change.
    */
   override setViewState(viewStatePatch: Partial<VideoViewState>): void {
     this.syncCameraCurrentTimeFromElement();
-    super.setViewState(viewStatePatch);
+    super.setViewState({
+      ...viewStatePatch,
+      ...this.getAnchorOfTurn(viewStatePatch),
+    });
+  }
+
+  /** The anchor of a patch that turns the video, see `setViewState`. */
+  private getAnchorOfTurn(
+    patch: Partial<VideoViewState>
+  ): Pick<VideoViewState, 'anchorCanvas' | 'anchorWorld'> | undefined {
+    const turns =
+      patch.rotation !== undefined &&
+      patch.rotation !== (this.viewState.rotation ?? 0);
+    const movesAnchor = (['anchorCanvas', 'anchorWorld'] as const).some(
+      (key) => key in patch && !deepEqual(patch[key], this.viewState[key])
+    );
+    const view = turns && !movesAnchor ? this.getResolvedView() : undefined;
+
+    if (!view) {
+      return;
+    }
+
+    const { anchorCanvas, anchorWorld } = anchorAtCentre(view);
+
+    return { anchorCanvas, anchorWorld };
   }
 
   /**
