@@ -1,5 +1,10 @@
 import { BaseTool } from './base';
-import { getEnabledElement, cache, utilities } from '@cornerstonejs/core';
+import {
+  getEnabledElement,
+  cache,
+  metaData,
+  utilities,
+} from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { EventTypes } from '../types';
 import { getViewportDrawing } from '../internal/viewportDrawing';
@@ -183,22 +188,30 @@ class WindowLevelTool extends BaseTool {
         maximum = Math.max(maximum, value);
       }
 
-      const BitsStored = imageVolume?.metadata?.BitsStored;
-      const metadataDynamicRange = BitsStored ? 2 ** BitsStored : Infinity;
+      const imageIds = imageVolume?.imageIds ?? [];
+      const storedRange = getStoredRange(
+        imageIds[Math.floor(imageIds.length / 2)],
+        imageVolume?.metadata?.BitsStored,
+        imageVolume?.metadata?.Modality,
+        imageVolume?.isPreScaled
+      );
       const calculatedRange = maximum - minimum;
-      // Burned in Pixels often use pixel values above the BitsStored.
-      // This results in a multiplier which is way higher than what you would
-      // want in practice. Thus we take the min between the metadata dynamic
-      // range upper value and actual middle slice dynamic range.
-      imageDynamicRange = !Number.isFinite(calculatedRange)
-        ? metadataDynamicRange
-        : imageVolume?.metadata?.Modality === PT
-          ? // PET counts after rescale can be orders of magnitude larger
-            // than the stored integer range. SUV uses its own drag scale.
-            calculatedRange
-          : Math.min(calculatedRange, metadataDynamicRange);
+      imageDynamicRange = Number.isFinite(calculatedRange)
+        ? Math.min(calculatedRange, storedRange)
+        : storedRange;
     } else {
-      imageDynamicRange = this._getImageDynamicRangeFromViewport(viewport);
+      const { metadata, preScale } = viewport.getImageData();
+      const imageId = viewport.getCurrentImageId?.();
+      const calculatedRange = this._getImageDynamicRangeFromViewport(viewport);
+      imageDynamicRange = Math.min(
+        calculatedRange,
+        getStoredRange(
+          imageId,
+          imageId && metaData.get('imagePixelModule', imageId)?.bitsStored,
+          metadata?.Modality,
+          preScale?.scaled
+        )
+      );
     }
 
     const ratio = imageDynamicRange / DEFAULT_IMAGE_DYNAMIC_RANGE;
@@ -300,6 +313,36 @@ class WindowLevelTool extends BaseTool {
 
 WindowLevelTool.toolName = 'WindowLevel';
 export default WindowLevelTool;
+
+/**
+ * The number of values that the stored bits of an image can tell apart, in the
+ * units of its pixels.
+ *
+ * Burned in pixels often lie above the stored bits. They would give a multiplier
+ * that is way higher than what you would want in practice, so the drag takes the
+ * smaller of this range and the range of the pixels. PET counts after rescale
+ * can be orders of magnitude larger than the stored integer range, and a
+ * Modality LUT gives a range of its own, so those have no limit.
+ *
+ * @param isRescaled - whether the loader applied the rescale slope to the pixels
+ */
+function getStoredRange(
+  imageId: string | undefined,
+  bitsStored: number | undefined,
+  modality: string | undefined,
+  isRescaled: boolean | undefined
+): number {
+  const { modalityLUTSequence, rescaleSlope } =
+    (imageId && metaData.get('modalityLutModule', imageId)) || {};
+
+  if (!bitsStored || modality === PT || modalityLUTSequence?.length) {
+    return Infinity;
+  }
+
+  const slope = isRescaled ? Math.abs(rescaleSlope) || 1 : 1;
+
+  return 2 ** bitsStored * slope;
+}
 
 /**
  * The volume on display of a planar viewport in volume mode, which the drag
