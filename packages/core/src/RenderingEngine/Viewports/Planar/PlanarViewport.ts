@@ -28,7 +28,6 @@ import {
   OrientationAxis,
   ViewportStatus,
   ViewportType,
-  VOILUTFunctionType,
 } from '../../../enums';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import { coreLog } from '../../../utilities/logger';
@@ -51,7 +50,6 @@ import type {
   IStackInput,
   ImageActor,
   Mat3,
-  OrientationVectors,
   Point2,
   Point3,
   ReferenceCompatibleOptions,
@@ -70,20 +68,12 @@ import { deepEqual } from '../../../utilities/deepEqual';
 import { announceViewChange } from '../../../utilities/viewChangeBridge';
 import imageIdToURI from '../../../utilities/imageIdToURI';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
-import {
-  getImageFrame,
-  getOrientationAxes,
-} from '../../../utilities/imageFrame';
+import { getImageFrame } from '../../../utilities/imageFrame';
 import { getNormalizedAspectRatio } from '../../../utilities/getNormalizedAspectRatio';
 import { indexStackDimensionGroups } from '../../../utilities/getViewportDimensionGroup';
 import triggerEvent from '../../../utilities/triggerEvent';
 import eventTarget from '../../../eventTarget';
-import getMinMax from '../../../utilities/getMinMax';
 import renderingEngineCache from '../../renderingEngineCache';
-import {
-  calculateCameraPosition,
-  getOrientationFromScanAxisNormal,
-} from '../../helpers/getCameraVectors';
 import getDevicePixelSize from '../../helpers/getDevicePixelSize';
 import { keepInlineStyles } from '../../helpers/keepInlineStyles';
 import * as metaData from '../../../metaData';
@@ -114,14 +104,21 @@ import {
 import toCacheVolumeId from '../../helpers/toCacheVolumeId';
 import {
   displaySetShapeError,
-  labelmapDescriptor,
   registerTemporaryDisplaySet,
   getVolumeOrImageDisplaySet,
-  isImageDisplaySet,
 } from '../displaySetAccess';
 import scrollViewport from '../viewportScroll';
 import { DefaultPlanarDataProvider } from './DefaultPlanarDataProvider';
-import { getPlanarWorldToIndexMatrix } from './planarImageData';
+import {
+  createPlanarImageFromVTKImageData,
+  getPlanarWorldToIndexMatrix,
+  type PlanarStackInputImageData,
+} from './planarImageData';
+import {
+  getBaseReformatOrientation,
+  getReformatVectorsOfImages,
+  isReformatOrientation,
+} from './planarOrientationVectors';
 import { createPlanarRenderPathResolver } from './PlanarRenderPathResolver';
 import { defaultPlanarRenderPathDecisionService } from './PlanarRenderPathDecisionService';
 import type {
@@ -187,10 +184,7 @@ import type {
   PlanarVtkGpuVolumeSliceRendering,
 } from './planarRuntimeTypes';
 import type { FidelityDisplay } from '../../helpers/fidelityIndicator/displaySpacingOfViewport';
-import {
-  fidelityLinesFromBindings,
-  imageQualityStatusOf,
-} from '../../helpers/fidelityIndicator/collectFidelityLines';
+import { fidelityLinesFromBindings } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import {
   type FidelityLine,
   isReduced,
@@ -211,7 +205,31 @@ import {
 } from './planarViewReference';
 import { applyCanvasSharpeningSmoothing } from './planarCanvasSharpeningSmoothing';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses/createSharpeningSmoothingRenderPasses';
+import {
+  drawsFromOwnVolume,
+  getImageIdIndexOfInitialViewReference,
+  getMountedOptions,
+  getSourceFirstOrder,
+  isPlanarDisplaySetDescriptor,
+  localImage,
+  type OverlayOptions,
+  overlayDescriptor,
+  warnOfMountMode,
+} from './planarMountOptions';
+import {
+  hasSameMountInputs,
+  isRemovedVolume,
+  type PlanarDataLoad,
+  type PlanarDataLoadContext,
+  withBestCachedImage,
+} from './planarDataLoad';
+import {
+  applyViewPropOrder,
+  getBindingActors,
+  getRemountedViewPropOrder,
+} from './planarViewPropOrder';
 export type { PlanarReferenceContext } from './PlanarViewReferenceController';
+export { getRemountedViewPropOrder } from './planarViewPropOrder';
 import type {
   PlanarViewState,
   PlanarDisplaySetAppearance,
@@ -300,108 +318,6 @@ type PlanarSlabAppearance = Pick<
   'slabThickness' | 'blendMode'
 >;
 
-/**
- * @internal The order of the view props of a renderer after a remount, in
- * which the props that the new attachment added (`mountedProps` that are in
- * `propsAfter` but not in `propsBefore`) take the place of the first prop that
- * the remount removed (in `propsBefore`, not in `propsAfter`). Every other
- * prop keeps its order, and a prop that something else added during the
- * remount stays at the end. Returns undefined when the order does not change:
- * nothing was removed (the old attachment drew no vtk actor, or the remount
- * failed or went stale), or nothing was added.
- */
-export function getRemountedViewPropOrder<T>(
-  propsBefore: readonly T[],
-  propsAfter: readonly T[],
-  mountedProps: readonly T[]
-): T[] | undefined {
-  const before = new Set(propsBefore);
-  const after = new Set(propsAfter);
-  const added = mountedProps.filter(
-    (prop) => after.has(prop) && !before.has(prop)
-  );
-  const addedSet = new Set(added);
-
-  if (!added.length || propsBefore.every((prop) => after.has(prop))) {
-    return;
-  }
-
-  const order: T[] = [];
-  let placed = false;
-
-  for (const prop of propsBefore) {
-    if (after.has(prop)) {
-      order.push(prop);
-    } else if (!placed) {
-      order.push(...added);
-      placed = true;
-    }
-  }
-
-  order.push(
-    ...propsAfter.filter((prop) => !before.has(prop) && !addedSet.has(prop))
-  );
-
-  return order.every((prop, index) => prop === propsAfter[index])
-    ? undefined
-    : order;
-}
-
-/**
- * Puts the view props of a renderer in the given order. The props from the
- * first one out of place on are removed and added again, which keeps their
- * scene graph nodes. vtk.js 36.4.1 does not move an existing scene graph node
- * when the props change order (the `enforceOrder` move of
- * `vtkViewNode.addMissingNodes` passes the wrong arguments), and draws in the
- * order of the nodes. So the nodes of the props that were added again are
- * removed as well, and the next build pass makes them again, after the new
- * props, in the order of the props. A volume texture lives outside the node
- * and is not uploaded again.
- */
-function applyViewPropOrder(
-  renderer: PlanarViewportRenderContext['vtk']['renderer'],
-  order: unknown[]
-): void {
-  const props = renderer.getViewProps() as unknown[];
-  const first = order.findIndex((prop, index) => props[index] !== prop);
-
-  if (first < 0) {
-    return;
-  }
-
-  const moved = order.slice(first) as ReturnType<typeof renderer.getViewProps>;
-  const rendererNode = renderer
-    .getVTKWindow?.()
-    ?.getViews?.()?.[0]
-    ?.getViewNodeFor?.(renderer);
-
-  moved.forEach((prop) => renderer.removeViewProp(prop));
-  moved.forEach((prop) => {
-    renderer.addViewProp(prop);
-
-    const node = rendererNode?.getViewNodeFor(prop);
-
-    if (node) {
-      rendererNode.removeNode(node);
-    }
-  });
-}
-
-/** The vtk actors of the actor entries of a binding. */
-function getBindingActors(
-  binding: ViewportDataBinding<PlanarDisplaySetAppearance> | undefined
-): unknown[] {
-  if (!binding) {
-    return [];
-  }
-
-  const entries =
-    binding.getActorEntries?.(binding.data) ??
-    [binding.getActorEntry?.(binding.data)].filter(Boolean);
-
-  return entries.map((entry) => entry.actor);
-}
-
 /** The slab thickness and the blend mode of an appearance. */
 function getSlabAppearance(
   props: PlanarDisplaySetAppearance | undefined
@@ -411,130 +327,6 @@ function getSlabAppearance(
     blendMode: props?.blendMode,
   };
 }
-
-/**
- * What `loadPlanarData` gives for a display set: its registration and its
- * loaded data, the render path decision, the inputs of that decision and the
- * backend that the configuration gave for it, and the orientation that the
- * options ask for.
- */
-type PlanarDataLoad = {
-  dataSet: PlanarDisplaySetDescriptor;
-  data: LoadedData<PlanarPayload>;
-  selectedPath: SelectedPlanarRenderPath;
-  resolvedOrientation: PlanarViewState['orientation'];
-  decisionOptions: PlanarRenderPathDecisionOptions;
-  renderBackend: EffectiveRenderBackend;
-};
-
-/**
- * What `setDisplaySets` loaded for a display set, with the best image of the
- * stack that the cache has now. A progressive load can bring a better stage
- * of the first image after the load and before the mount, and the render
- * paths only take the stages that come after their mount.
- */
-function withBestCachedImage(loaded: PlanarDataLoad): PlanarDataLoad {
-  const { image } = loaded.data;
-  const cachedImage = image ? cache.getImage(image.imageId) : undefined;
-
-  if (
-    !cachedImage ||
-    imageQualityStatusOf(cachedImage) <= imageQualityStatusOf(image)
-  ) {
-    return loaded;
-  }
-
-  return { ...loaded, data: { ...loaded.data, image: cachedImage } };
-}
-
-/**
- * Whether the volume that `setDisplaySets` loaded for a display set left the
- * cache since: the cache deletes the image data of a volume that it removes,
- * so that volume can no longer be drawn.
- */
-function isRemovedVolume({ data }: PlanarDataLoad): boolean {
-  const { imageVolume } = data;
-
-  return (
-    Boolean(imageVolume) &&
-    (!imageVolume.imageData || imageVolume.imageData.isDeleted())
-  );
-}
-
-/**
- * Whether two render path decisions of one display set have the same inputs
- * from the display sets that are mounted: the backend that an overlay takes
- * from the source, the slab of the stored appearance, and the volume path
- * that an overlay takes from the source. The other inputs come from the
- * options and the orientation of the display set.
- */
-function hasSameMountInputs(
-  a: PlanarRenderPathDecisionOptions,
-  b: PlanarRenderPathDecisionOptions
-): boolean {
-  return (
-    a.renderBackend === b.renderBackend &&
-    a.slabThickness === b.slabThickness &&
-    (!a.slabThickness ||
-      (a.screenPixels === b.screenPixels &&
-        deepEqual(a.orientation, b.orientation))) &&
-    a.blendMode === b.blendMode &&
-    a.dimensionGroupNumber === b.dimensionGroupNumber &&
-    Boolean(a.preferVolumePath) === Boolean(b.preferVolumePath)
-  );
-}
-
-// A derived slice may have no registry entry or cached image. Carry its
-// mount through getDisplaySets without serializing pixels or vtk objects.
-const localImage = Symbol('localImage');
-type OverlayOptions = PlanarMountOptions & {
-  [localImage]?: { id: string; descriptor: PlanarDisplaySetDescriptor };
-};
-
-function overlayDescriptor(
-  displaySetId: string,
-  options: OverlayOptions,
-  role = options.role
-) {
-  const image = options[localImage];
-  if (!image && !options.segmentationOverlay) return;
-  if (role !== 'overlay') {
-    throw new Error(
-      'A segmentation overlay cannot replace the source display set'
-    );
-  }
-  if (image) {
-    if (image.id !== displaySetId)
-      throw new Error('A derived image belongs to a different display set');
-    return image.descriptor;
-  }
-  return labelmapDescriptor(options.volumeId, options.segmentationOverlay);
-}
-
-/**
- * What `loadPlanarData` takes beside the options of the mount.
- */
-type PlanarDataLoadContext = {
-  /** Decisions already made by this remount, including loads still in flight. */
-  pendingModes?: Map<string, PlanarEffectiveRenderMode>;
-  /**
-   * What this gave for the display set before `setDisplaySets` removed the
-   * shown display sets.
-   */
-  loaded?: PlanarDataLoad;
-  /** The descriptor of a mounted display set, in place of the registration. */
-  descriptor?: PlanarDisplaySetDescriptor;
-  /**
-   * The display set is on the volume path, or moves to it: the decision
-   * takes the volume path whatever the orientation.
-   */
-  preferVolumePath?: boolean;
-  /**
-   * The display set is mounted on its images and stays there: no decision
-   * runs (`PlanarRenderPathDecisionService.selectFramePath`).
-   */
-  keepsFramePath?: boolean;
-};
 
 /**
  * What a display set that moves from the frame path to the volume path
@@ -6601,255 +6393,10 @@ class PlanarViewport extends BaseViewport<
   }
 }
 
-type PlanarStackInputImageData = {
-  getDimensions: () => ArrayLike<number>;
-  getSpacing: () => ArrayLike<number>;
-  getPointData: () => {
-    getScalars: () => {
-      getData: () => ArrayLike<number>;
-      getNumberOfComponents?: () => number;
-    };
-  };
-};
-
 function cloneViewportOptions(
   options: PlanarViewportInputOptions = {}
 ): PlanarViewportInputOptions {
   return deepClone(options);
-}
-
-function getBaseReformatOrientation(
-  orientation: PlanarOrientation
-):
-  | OrientationAxis.AXIAL
-  | OrientationAxis.CORONAL
-  | OrientationAxis.SAGITTAL
-  | undefined {
-  switch (orientation) {
-    case OrientationAxis.AXIAL_REFORMAT:
-      return OrientationAxis.AXIAL;
-    case OrientationAxis.CORONAL_REFORMAT:
-      return OrientationAxis.CORONAL;
-    case OrientationAxis.SAGITTAL_REFORMAT:
-      return OrientationAxis.SAGITTAL;
-    default:
-      return;
-  }
-}
-
-/**
- * The view vectors of a reformat name for a series of images, as the legacy
- * volume viewport gives them: the axes of the acquisition matched to the base
- * axis of the name. REFORMAT takes the axis closest to `viewPlaneNormal`, or
- * to the acquisition without one. Undefined when the first image has no image
- * orientation.
- */
-function getReformatVectorsOfImages(
-  orientation: PlanarOrientation,
-  imageIds: string[] | undefined,
-  viewPlaneNormal?: Point3
-): OrientationVectors | undefined {
-  const imageOrientationPatient = imageIds?.[0]
-    ? metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0])
-        ?.imageOrientationPatient
-    : undefined;
-
-  if (!imageOrientationPatient || imageOrientationPatient.length !== 6) {
-    return;
-  }
-
-  const axes = getOrientationAxes(imageOrientationPatient);
-  const rowCosine = vec3.clone(axes.rowCosines);
-  const columnCosine = vec3.clone(axes.columnCosines);
-  const scanAxis = vec3.cross(vec3.create(), rowCosine, columnCosine);
-  const cameraVectors = calculateCameraPosition(
-    rowCosine,
-    columnCosine,
-    scanAxis,
-    getBaseReformatOrientation(orientation) ??
-      getOrientationFromScanAxisNormal(
-        viewPlaneNormal ? vec3.clone(viewPlaneNormal as vec3) : scanAxis
-      )
-  );
-
-  return {
-    viewPlaneNormal: cameraVectors.viewPlaneNormal,
-    viewUp: cameraVectors.viewUp,
-  };
-}
-
-function isReformatOrientation(orientation: PlanarOrientation): boolean {
-  return (
-    orientation === OrientationAxis.REFORMAT ||
-    orientation === OrientationAxis.AXIAL_REFORMAT ||
-    orientation === OrientationAxis.CORONAL_REFORMAT ||
-    orientation === OrientationAxis.SAGITTAL_REFORMAT
-  );
-}
-
-function createPlanarImageFromVTKImageData(
-  imageId: string,
-  imageData: PlanarStackInputImageData
-): IImage {
-  const dimensions = imageData.getDimensions();
-  const spacing = imageData.getSpacing();
-  const columns = dimensions[0] ?? 1;
-  const rows = dimensions[1] ?? 1;
-  const columnPixelSpacing = spacing[0] ?? 1;
-  const rowPixelSpacing = spacing[1] ?? 1;
-  const scalars = imageData.getPointData().getScalars();
-  const scalarData = scalars.getData() as ReturnType<IImage['getPixelData']>;
-  const scalarRange = scalarData.length
-    ? getMinMax(scalarData)
-    : { min: 0, max: 1 };
-  const { min, max } =
-    Number.isFinite(scalarRange.min) && Number.isFinite(scalarRange.max)
-      ? scalarRange
-      : { min: 0, max: 1 };
-  const windowWidth = Math.max(max - min, 1);
-  const dataType = scalarData.constructor?.name || 'Uint8Array';
-
-  return {
-    imageId,
-    minPixelValue: min,
-    maxPixelValue: max,
-    slope: 1,
-    intercept: 0,
-    windowCenter: min + windowWidth / 2,
-    windowWidth,
-    voiLUTFunction: VOILUTFunctionType.LINEAR,
-    getPixelData: () => scalarData,
-    getCanvas: () => {
-      const canvas = document.createElement('canvas');
-
-      canvas.width = columns;
-      canvas.height = rows;
-
-      return canvas;
-    },
-    rows,
-    columns,
-    height: rows,
-    width: columns,
-    color: false,
-    rgba: false,
-    numberOfComponents: scalars.getNumberOfComponents?.() ?? 1,
-    columnPixelSpacing,
-    rowPixelSpacing,
-    invert: false,
-    photometricInterpretation: 'MONOCHROME2',
-    sizeInBytes:
-      (scalarData as { byteLength?: number }).byteLength ??
-      scalarData.length * 4,
-    dataType: dataType as IImage['dataType'],
-  };
-}
-
-function isPlanarDisplaySetDescriptor(
-  value: unknown
-): value is PlanarDisplaySetDescriptor {
-  if (!isImageDisplaySet(value) || value.imageIds.length === 0) {
-    return false;
-  }
-
-  return value.volumeId === undefined || typeof value.volumeId === 'string';
-}
-
-/**
- * The index of the image that the `initialViewReference` of a source names,
- * when it is one of the images of the display set, so the first image that a
- * stack loads is that image, as `setViewReference` shows it.
- */
-function getImageIdIndexOfInitialViewReference(
-  imageIds: string[],
-  options: PlanarMountOptions
-): number | undefined {
-  const referencedImageId = options.initialViewReference?.referencedImageId;
-
-  if (options.role !== 'source' || !referencedImageId) {
-    return;
-  }
-
-  const index = imageIds.indexOf(referencedImageId);
-
-  return index >= 0 ? index : undefined;
-}
-
-let warnedOfMountMode = false;
-
-/**
- * Warns once on the page when a mount passes `mode`, an option of the 6.0
- * betas that 6.0 ignores: the application says what a pane shows and where,
- * and the library decides whether it draws the images or their volume.
- */
-function warnOfMountMode(options: PlanarMountOptions): void {
-  if (warnedOfMountMode || !options || !('mode' in options)) {
-    return;
-  }
-
-  warnedOfMountMode = true;
-  log.warn(
-    '[PlanarViewport] A mount passes "mode", which 6.0 ignores: a planar viewport decides by itself whether it draws the images of a display set or their volume. Delete the option; to show another plane, name its orientation in the mount options or in the viewport options'
-  );
-}
-
-/**
- * The options that a mount keeps: the options that it was given, without
- * the appearance (applied once, at the mount) and, on the volume path, with
- * the id of the volume that it shows in place of the `volumeId` that it was
- * given. A display set that is drawn from its images shows no volume, so
- * its options name none.
- */
-function getMountedOptions(
-  options: PlanarMountOptions,
-  onVolumePath: boolean,
-  volumeId: string | undefined
-): PlanarMountedDisplaySet['options'] {
-  const mounted: PlanarMountOptions = { ...options };
-
-  delete mounted.appearance;
-  delete mounted.segmentationOverlay;
-  delete mounted.volumeId;
-
-  if (onVolumePath && volumeId) {
-    mounted.volumeId = volumeId;
-  }
-
-  return mounted;
-}
-
-/**
- * Whether a display set that is no source is drawn from its own volume, when
- * its images form one, whatever the path of the source: a display set
- * registered with its image ids, as the PT of a fusion. Its slice is cut on
- * its own voxel grid at the plane of the source image on display, so it is
- * placed by its position and not by its index in a list; a source drawn from
- * its images keeps that path. An overlay registered with its image
- * (`addImages`, as the labelmap image of a slice) is drawn as that image on
- * either path, and an image overlay in world coordinates too.
- */
-function drawsFromOwnVolume(
-  dataSet: PlanarDisplaySetDescriptor,
-  role: PlanarMountOptions['role']
-): boolean {
-  return (
-    role !== 'source' &&
-    !dataSet.image &&
-    !dataSet.imageData &&
-    !dataSet.useWorldCoordinateImageData
-  );
-}
-
-/**
- * The order in which `setDisplaySets` loads its entries: the source first,
- * then the others in their order.
- */
-function getSourceFirstOrder(count: number, sourceIndex: number): number[] {
-  const order = Array.from({ length: count }, (_, index) => index);
-
-  return sourceIndex > 0
-    ? [sourceIndex, ...order.filter((index) => index !== sourceIndex)]
-    : order;
 }
 
 /**

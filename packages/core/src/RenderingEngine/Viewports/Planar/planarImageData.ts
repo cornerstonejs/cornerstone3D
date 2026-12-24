@@ -1,9 +1,11 @@
 import vtkBoundingBox from '@kitware/vtk.js/Common/DataModel/BoundingBox';
 import type { Bounds } from '@kitware/vtk.js/types';
 import { mat4, vec3 } from 'gl-matrix';
+import { VOILUTFunctionType } from '../../../enums';
 import * as metaData from '../../../metaData';
 import type { CPUIImageData, IImage, Point3 } from '../../../types';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
+import getMinMax from '../../../utilities/getMinMax';
 import getCalibratedPixelSize from '../../../utilities/pixelSize';
 import { getPlanarImageScaling } from './planarOrientationAndScaling';
 
@@ -161,4 +163,73 @@ function getPlanarImageBounds(
     getPlanarIndexToWorldMatrix(imageData),
     [...vtkBoundingBox.INIT_BOUNDS]
   );
+}
+
+export type PlanarStackInputImageData = {
+  getDimensions: () => ArrayLike<number>;
+  getSpacing: () => ArrayLike<number>;
+  getPointData: () => {
+    getScalars: () => {
+      getData: () => ArrayLike<number>;
+      getNumberOfComponents?: () => number;
+    };
+  };
+};
+
+export function createPlanarImageFromVTKImageData(
+  imageId: string,
+  imageData: PlanarStackInputImageData
+): IImage {
+  const dimensions = imageData.getDimensions();
+  const spacing = imageData.getSpacing();
+  const columns = dimensions[0] ?? 1;
+  const rows = dimensions[1] ?? 1;
+  const columnPixelSpacing = spacing[0] ?? 1;
+  const rowPixelSpacing = spacing[1] ?? 1;
+  const scalars = imageData.getPointData().getScalars();
+  const scalarData = scalars.getData() as ReturnType<IImage['getPixelData']>;
+  const scalarRange = scalarData.length
+    ? getMinMax(scalarData)
+    : { min: 0, max: 1 };
+  const { min, max } =
+    Number.isFinite(scalarRange.min) && Number.isFinite(scalarRange.max)
+      ? scalarRange
+      : { min: 0, max: 1 };
+  const windowWidth = Math.max(max - min, 1);
+  const dataType = scalarData.constructor?.name || 'Uint8Array';
+
+  return {
+    imageId,
+    minPixelValue: min,
+    maxPixelValue: max,
+    slope: 1,
+    intercept: 0,
+    windowCenter: min + windowWidth / 2,
+    windowWidth,
+    voiLUTFunction: VOILUTFunctionType.LINEAR,
+    getPixelData: () => scalarData,
+    getCanvas: () => {
+      const canvas = document.createElement('canvas');
+
+      canvas.width = columns;
+      canvas.height = rows;
+
+      return canvas;
+    },
+    rows,
+    columns,
+    height: rows,
+    width: columns,
+    color: false,
+    rgba: false,
+    numberOfComponents: scalars.getNumberOfComponents?.() ?? 1,
+    columnPixelSpacing,
+    rowPixelSpacing,
+    invert: false,
+    photometricInterpretation: 'MONOCHROME2',
+    sizeInBytes:
+      (scalarData as { byteLength?: number }).byteLength ??
+      scalarData.length * 4,
+    dataType: dataType as IImage['dataType'],
+  };
 }
