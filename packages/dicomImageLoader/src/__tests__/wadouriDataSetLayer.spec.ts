@@ -1024,6 +1024,31 @@ describe('wadouri dataSet-layer', () => {
         expect(result[0].physicalDeltaX).toBeCloseTo(0.1);
       });
 
+      it('reads the reference pixel physical values as the doubles they are', () => {
+        // FD elements of a region: 0.5 seconds and -69.5 cm/sec
+        const byteArray = new Uint8Array(16);
+        const view = new DataView(byteArray.buffer);
+        view.setFloat64(0, 0.5, true);
+        view.setFloat64(8, -69.5, true);
+        const region = new (dicomParser as any).DataSet(
+          (dicomParser as any).littleEndianByteArrayParser,
+          byteArray,
+          {
+            x00186028: { tag: 'x00186028', dataOffset: 0, length: 8 },
+            x0018602a: { tag: 'x0018602a', dataOffset: 8, length: 8 },
+          }
+        );
+        const dataSet = fakeDataSet(
+          {},
+          { x00186011: { items: [{ dataSet: region }] } }
+        );
+
+        expect(getUSEnhancedRegions(dataSet as any)[0]).toMatchObject({
+          referencePhysicalPixelValueX: 0.5,
+          referencePhysicalPixelValueY: -69.5,
+        });
+      });
+
       it('CALIBRATION returns sequenceOfUltrasoundRegions only for US modality', () => {
         const regionItemDataSet = fakeDataSet({
           x0018602c: 0.5,

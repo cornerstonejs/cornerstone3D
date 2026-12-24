@@ -65,6 +65,74 @@ describe('Ultrasound Directional measurements', () => {
   });
 });
 
+describe('Ultrasound Directional measurements between two regions', () => {
+  it('compares the physical values, each from the reference of its region', () => {
+    // Two parts of one trace, 0.1 seconds per column: the left one starts at
+    // 0 seconds and the right one at 25 seconds.
+    const region = {
+      regionDataType: 3,
+      regionLocationMinY0: 0,
+      regionLocationMaxY1: 99,
+      physicalUnitsXDirection: 4,
+      physicalUnitsYDirection: 7,
+      physicalDeltaX: 0.1,
+      physicalDeltaY: -1,
+      referencePixelX0: 0,
+      referencePixelY0: 50,
+    };
+    const image = {
+      calibration: {
+        sequenceOfUltrasoundRegions: [
+          { ...region, regionLocationMinX0: 0, regionLocationMaxX1: 99 },
+          {
+            ...region,
+            regionLocationMinX0: 200,
+            regionLocationMaxX1: 299,
+            referencePhysicalPixelValueX: 25,
+          },
+        ],
+      },
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      imageData: { worldToIndex: ([x, y, z]) => [x, y, z] },
+    };
+    const targetId = 'imageId:test';
+    const annotation = {
+      data: {
+        cachedStats: { [targetId]: {} },
+        handles: {
+          points: [
+            [10, 50, 0],
+            [220, 50, 0],
+          ],
+        },
+      },
+      invalidated: false,
+    };
+    const tool = new UltrasoundDirectionalTool();
+    tool.getTargetImageData = () => image;
+
+    tool._calculateCachedStats(
+      annotation,
+      {},
+      {
+        viewport: {
+          element: document.createElement('div'),
+          worldToCanvas: ([x, y]) => [x, y],
+        },
+      }
+    );
+
+    // From 1 second in the left region to 27 seconds in the right one
+    expect(
+      tool.configuration.getTextLines(
+        annotation.data,
+        targetId,
+        tool.configuration
+      )
+    ).toEqual(['26.0 seconds']);
+  });
+});
+
 describe('Ultrasound Directional measurements on a rotated or flipped viewport', () => {
   const targetId = 'imageId:test';
 
