@@ -75,6 +75,8 @@ export type PlanarVtkFrameRendering = MountedRendering<{
   appearance?: PlanarDisplaySetAppearance;
   /** Whether it is a mask, whose colours the style of its segmentation sets. */
   isSegmentationOverlay?: boolean;
+  /** Whether `imageData` is laid into the plane of the source, as of a layer. */
+  isLaidIntoPlane?: boolean;
   loadRequestId: number;
   // Target index of the most recent applyViewState request. Used by the
   // dedup check to avoid re-loading on no-op camera changes while still

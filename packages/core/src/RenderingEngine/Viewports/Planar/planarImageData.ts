@@ -15,12 +15,16 @@ import { getPlanarImageScaling } from './planarOrientationAndScaling';
  *
  * `scaling` is the scaling of the image, or for a PT image without one the
  * ratios of its factors to SUV. `preScale` says what the loader did.
+ *
+ * @param geometry - The directions and the spacing to draw the image with, in
+ *   place of its own, as of a layer that is laid into the plane of the view
  */
 export function buildPlanarImageData(
   image: IImage,
-  frameOfReferenceUID?: string
+  frameOfReferenceUID?: string,
+  geometry?: Pick<CPUIImageData, 'direction' | 'spacing'>
 ): CPUIImageData {
-  const metadata = getImageDataMetadata(image);
+  const metadata = { ...getImageDataMetadata(image), ...geometry };
   const { dimensions, direction, modality, origin, spacing } = metadata;
   // getImageDataMetadata().calibration is the DICOM calibration module; the USER
   // calibration (CalibrationLine -> calibratedPixelSpacing provider) is stored

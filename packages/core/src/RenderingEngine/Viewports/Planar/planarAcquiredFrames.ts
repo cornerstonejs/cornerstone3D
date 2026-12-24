@@ -18,6 +18,7 @@ import type {
 } from './planarRuntimeTypes';
 import { applyPlanarICameraToActor } from './planarRenderCamera';
 import { getPlanarRenderPathActiveSourceICamera } from './planarRenderPathProjection';
+import { layFrameIntoPlane } from './planarFrameInPlane';
 import { acquiredFrameActors } from './planarSliceDepth';
 import { VtkFrameRenderPath } from './VtkFrameRenderPath';
 import {
@@ -37,33 +38,6 @@ function nearestSliceIndex(
   index[2] = Math.round(index[2]);
 
   return index;
-}
-
-/**
- * The translation that moves the frame of the nearest voxel slice onto the
- * plane of the focal point, so that an overlay at that plane stays in front.
- * Only the actor moves: the frame index, the events and the references keep
- * the nearest frame.
- */
-function framePlaneOffset(
-  imageVolume: IImageVolume,
-  focalPoint: Point3,
-  viewPlaneNormal: Point3
-): Point3 {
-  const { imageData } = imageVolume;
-  const framePoint = imageData.indexToWorld(
-    nearestSliceIndex(imageData, focalPoint)
-  );
-  const distance =
-    (focalPoint[0] - framePoint[0]) * viewPlaneNormal[0] +
-    (focalPoint[1] - framePoint[1]) * viewPlaneNormal[1] +
-    (focalPoint[2] - framePoint[2]) * viewPlaneNormal[2];
-
-  return [
-    distance * viewPlaneNormal[0],
-    distance * viewPlaneNormal[1],
-    distance * viewPlaneNormal[2],
-  ];
 }
 
 /**
@@ -197,12 +171,15 @@ export function withAcquiredFrames(
     });
 
     if (showsFrame && camera) {
+      // Only the actor moves onto the plane, so that an overlay there stays in
+      // front: the frame index, the events and the references keep the frame.
+      const planeOffset = layFrameIntoPlane(rendering, camera);
+      const [x, y, z] = camera.viewPlaneNormal;
+
       rendering.actor.setPosition(
-        ...framePlaneOffset(
-          imageVolume,
-          camera.focalPoint,
-          camera.viewPlaneNormal
-        )
+        planeOffset * x,
+        planeOffset * y,
+        planeOffset * z
       );
     }
   }

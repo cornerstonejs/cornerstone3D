@@ -232,6 +232,35 @@ function computeSlabGeometryData(points, slicePlane) {
   };
 }
 
+/** Points closer to the plane than this stay: layers lie 0.0001 mm apart. */
+const PLANE_TOLERANCE = 1e-5;
+
+/**
+ * Lays the corners of a slice of the grid into the plane of the view, along its
+ * normal. The slice is turned against the plane when an orientation is rounded,
+ * and would lie partly behind the layer below (see `layIntoPlane` of the
+ * utilities, for the slices that have a 2D texture).
+ */
+function layPointsIntoPlane(points, slicePlane) {
+  const origin = slicePlane.getOrigin();
+  const normal = [...slicePlane.getNormal()];
+
+  vtkMath.normalize(normal);
+
+  for (let i = 0; i < points.length; i += 3) {
+    const depth = [0, 1, 2].reduce(
+      (sum, axis) => sum + (points[i + axis] - origin[axis]) * normal[axis],
+      0
+    );
+
+    if (Math.abs(depth) > PLANE_TOLERANCE) {
+      normal.forEach((value, axis) => {
+        points[i + axis] -= depth * value;
+      });
+    }
+  }
+}
+
 function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLImageResliceMapper');
 
@@ -240,7 +269,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   const updateGeometry = publicAPI.updateResliceGeometry;
   publicAPI.updateResliceGeometry = () => {
     const image = model.currentValidInputs[0].imageData;
-    const { resGeomString, slicePD, slicePlane, orthoSlicing, orthoAxis } =
+    const { resGeomString, slicePD, slicePlane, orthoSlicing } =
       computeResliceGeometryState(model.renderable, image);
     const thickness = model.renderable.getSlabThickness();
     const geometryString = thickness
@@ -260,7 +289,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
     const slabPoints = isRayAlongAxis(grid, normal, axis)
       ? undefined
       : getSlabPoints(model.renderable, image);
-    if (!slabPoints && axis === (orthoSlicing ? orthoAxis : undefined)) {
+    if (!slabPoints && axis === undefined && !orthoSlicing) {
       updateGeometry();
       model.resliceGeomUpdateString = geometryString;
       return;
@@ -284,6 +313,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         axis,
         model.transform
       );
+      layPointsIntoPlane(data.points, slicePlane);
     }
     const { points, polys, normalsData } = data;
     const geometry = (model.resliceGeom ??= vtkPolyData.newInstance());

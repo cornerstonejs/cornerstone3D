@@ -43,6 +43,9 @@ export type ImagePlace =
 
 const PARALLEL_EPSILON = 1e-3;
 
+/** The cosine of a turn that still means the plane of an image, not a cut across. */
+const NEARLY_PARALLEL = 0.5;
+
 /**
  * @internal The images of a layer that is drawn from its images over the source,
  * or the images of a mask over another series, by the place where they were
@@ -115,7 +118,7 @@ export class ImagesByPlace {
       return { state: 'shown', planeOffset: 0 };
     }
 
-    if (images?.every((candidate) => !isParallel(candidate, plane))) {
+    if (images && !this.showsPlane(images, plane)) {
       return { state: 'otherPlane' };
     }
 
@@ -123,6 +126,23 @@ export class ImagesByPlace {
     return !images || this.groups.length === 1 || images.includes(image)
       ? getPlace(image, plane)
       : { state: 'elsewhere' };
+  }
+
+  /**
+   * Whether the images can show a plane: not when all of them lie across it, and
+   * not when one that lies there is turned too far to show whole. Images with
+   * other neighbours can show at another turn.
+   */
+  private showsPlane(images: PlacedImage[], plane: ViewedPlane): boolean {
+    return (
+      images.some((image) => isParallel(image, plane)) &&
+      (!!getNearestImage(images, plane, true) ||
+        !images.some(
+          (image) =>
+            isInReach(image, getDistance(image, plane)) &&
+            getCosine(image, plane) > NEARLY_PARALLEL
+        ))
+    );
   }
 
   /**
@@ -189,12 +209,14 @@ function readImage(
   const { rows = 1, columns = 1, pixelSpacing } = plane;
   const width = (columns - 1) * (pixelSpacing?.[1] || 1);
   const height = (rows - 1) * (pixelSpacing?.[0] || 1);
-  const center = vec3.clone(plane.imagePositionPatient);
+  const center = [...plane.imagePositionPatient] as unknown as vec3;
 
   vec3.scaleAndAdd(center, center, rowCosines, width / 2);
   vec3.scaleAndAdd(center, center, columnCosines, height / 2);
 
-  const normal = vec3.cross(vec3.create(), rowCosines, columnCosines);
+  const normal = [0, 0, 0] as unknown as vec3;
+
+  vec3.cross(normal, rowCosines, columnCosines);
   const thickness = plane.sliceThickness > 0 ? plane.sliceThickness : 0;
 
   return {
@@ -314,16 +336,17 @@ function getDistance(
  * a volume.
  */
 function isParallel(image: PlacedImage, plane: ViewedPlane): boolean {
-  const cosine = Math.min(
-    1,
-    Math.abs(vec3.dot(image.normal, plane.viewPlaneNormal))
-  );
+  const cosine = getCosine(image, plane);
 
   return (
-    cosine > 0.5 &&
+    cosine > NEARLY_PARALLEL &&
     Math.sqrt(1 - cosine * cosine) * image.halfDiagonal <
       Math.max(image.reach, image.tolerance)
   );
+}
+
+function getCosine(image: PlacedImage, plane: ViewedPlane): number {
+  return Math.min(1, Math.abs(vec3.dot(image.normal, plane.viewPlaneNormal)));
 }
 
 function isInReach(image: PlacedImage, distance: number): boolean {

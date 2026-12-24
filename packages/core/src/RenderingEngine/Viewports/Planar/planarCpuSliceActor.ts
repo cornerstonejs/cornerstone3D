@@ -15,6 +15,7 @@ import { applyPlanarICameraToActor } from './planarRenderCamera';
 import { applyPlanarVolumeAppearance } from './planarVolumeAppearance';
 import { ensureFullOpacityFunction } from '../../helpers/planarImageRendering';
 import { updateSliceActorDepthOffset } from './planarSliceDepth';
+import { layIntoPlane } from '../../../utilities/layIntoPlane';
 import { requestImageTextureRows } from '../../vtkClasses/vtkStreamingOpenGLImageMapper';
 
 /** Returns an empty vector that holds double precision numbers. */
@@ -291,14 +292,16 @@ export class PlanarCpuSliceActor {
   }
 
   /**
-   * Places the actor for the camera of the source: the framing scale,
-   * then a move along the view normal that puts the slice on the view plane
-   * and in front of the slice actors drawn before it (`overlayOrder`).
+   * Places the actor for the camera of the source: the framing scale, the
+   * slice laid into the plane of the view (`layIntoPlane`), then a move along
+   * the view normal that puts it on that plane and in front of the slice actors
+   * drawn before it (`overlayOrder`).
    */
   followCamera(
     camera: PlanarResolvedICamera | undefined,
     overlayOrder: number
   ): void {
+    this.layIntoView(camera);
     applyPlanarICameraToActor({
       actor: this.actor,
       activeSourceICamera: camera,
@@ -358,9 +361,28 @@ export class PlanarCpuSliceActor {
   }
 
   /**
+   * A slice that is copied from the grid of its volume can be turned against
+   * the view by the rounding of an orientation.
+   */
+  private layIntoView(camera: PlanarResolvedICamera | undefined): void {
+    if (!this.slice || !camera?.viewPlaneNormal) {
+      return;
+    }
+
+    const { spacing, xDirection, yDirection, zDirection } = layIntoPlane(
+      this.slice,
+      camera.viewPlaneNormal
+    );
+
+    this.imageData.setSpacing([spacing[0], spacing[1], 1]);
+    this.imageData.setDirection([...xDirection, ...yDirection, ...zDirection]);
+  }
+
+  /**
    * The move along the view normal that brings the slice onto the view plane.
    * A nearest slice lies on the centre of its slice of voxels, which can be
-   * half a voxel off the plane of the focal point.
+   * half a voxel off the plane of the focal point. Every point of the slice has
+   * the depth of its first pixel, as it is laid into the plane.
    */
   private getDistanceToViewPlane(
     camera: PlanarResolvedICamera | undefined

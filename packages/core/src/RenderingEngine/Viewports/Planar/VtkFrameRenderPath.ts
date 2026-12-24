@@ -70,6 +70,7 @@ import { fidelityIssuesOfImage } from '../../helpers/fidelityIndicator/fidelityI
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { loadPlanarStackImage } from './planarStackImageLoad';
+import { layFrameIntoPlane } from './planarFrameInPlane';
 import {
   clearLayerPlace,
   createLayerImages,
@@ -731,7 +732,8 @@ function applyPlanarImageActorTransforms(
 }
 
 /**
- * Shows a layer only while its image lies on the plane of the source.
+ * Shows a layer only while its image lies on the plane of the source, and lays
+ * the image into that plane.
  *
  * @returns How far the image has to move along the view to lie exactly on that
  * plane, where its depth in front of the source counts.
@@ -753,6 +755,15 @@ function placeFrameActor(
   if (ctx.viewport.isCurrentDisplaySetId(displaySetId)) {
     clearLayerPlace(rendering, issues);
     actor.setVisibility(isVisible);
+
+    if (rendering.isLaidIntoPlane) {
+      rendering.isLaidIntoPlane = false;
+      updateVTKImageDataGeometryFromImage(
+        rendering.imageData,
+        rendering.currentImage
+      );
+    }
+
     return 0;
   }
 
@@ -766,5 +777,13 @@ function placeFrameActor(
 
   actor.setVisibility(isVisible && place.state === 'shown');
 
-  return place.state === 'shown' ? place.planeOffset : 0;
+  const camera = getPlanarRenderPathActiveSourceICamera(ctx);
+
+  if (place.state !== 'shown' || !camera) {
+    return 0;
+  }
+
+  rendering.isLaidIntoPlane = true;
+
+  return layFrameIntoPlane(rendering, camera);
 }

@@ -23,6 +23,7 @@ import cache from '../../../cache/cache';
 import * as metaData from '../../../metaData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
+import { layIntoPlane } from '../../../utilities/layIntoPlane';
 import { hasUnusableFrame } from '../../../utilities/imageFrame';
 import uuidv4 from '../../../utilities/uuidv4';
 import { toWindowLevel } from '../../../utilities/windowLevel';
@@ -33,6 +34,7 @@ import type {
   IImage,
   ImagePlaneModule,
   IImageVolume,
+  Mat3,
   Point2,
   Point3,
 } from '../../../types';
@@ -108,6 +110,8 @@ type CpuImageSliceMount = {
   /** The image drawn last and that image as a volume of one slice. */
   image?: IImage;
   volume?: IImageVolume;
+  /** The normal of the view that `volume` is laid into, of a layer. */
+  laidAlong?: Point3;
   /** Cancels the pending work at rest. */
   cancelRestWork?: () => void;
   /** The slice drawn last and the screen grid it was drawn for. */
@@ -565,9 +569,18 @@ export class CanvasFrameRenderPath
       mount.volume,
       'image'
     ));
-    if (image !== mount.image) {
+    // A layer may be turned a little against the plane that it shows on.
+    const laidAlong = isSource
+      ? undefined
+      : rendering.layerImages && ctx.view.activeSourceICamera?.viewPlaneNormal;
+
+    if (
+      image !== mount.image ||
+      String(laidAlong) !== String(mount.laidAlong)
+    ) {
       mount.image = image;
-      mount.volume = createImageSliceVolume(image);
+      mount.laidAlong = laidAlong && [...laidAlong];
+      mount.volume = createImageSliceVolume(image, laidAlong);
       mount.sampledFor = undefined;
       sampler.invalidate();
       draw.setVolume(mount.volume);
@@ -940,11 +953,19 @@ function getCPUFallbackViewportModality(image: IImage): string | undefined {
  * and spacing. The volume is one unit thick, and its image data maps any
  * point onto the plane of the image.
  *
+ * @param viewPlaneNormal - The normal of the view that a layer is laid into
+ *   (`layIntoPlane`): the sampler copies an image only along its own normal
  * @internal
  */
-export function createImageSliceVolume(image: IImage): IImageVolume {
-  const { dimensions, direction, origin, spacing, modality } =
-    getImageDataMetadata(image);
+export function createImageSliceVolume(
+  image: IImage,
+  viewPlaneNormal?: Point3
+): IImageVolume {
+  const metadata = getImageDataMetadata(image);
+  const { dimensions, origin, modality } = metadata;
+  const { direction, spacing } = viewPlaneNormal
+    ? getGeometryInPlane(metadata, viewPlaneNormal)
+    : metadata;
 
   return {
     volumeId: image.imageId,
@@ -953,12 +974,40 @@ export function createImageSliceVolume(image: IImage): IImageVolume {
     direction,
     origin,
     spacing: [spacing[0], spacing[1], 1],
-    imageData: buildPlanarImageData(image).imageData,
+    imageData: buildPlanarImageData(
+      image,
+      undefined,
+      viewPlaneNormal && { direction, spacing }
+    ).imageData,
     voxelManager: image.voxelManager,
     metadata: { Modality: modality },
     isPreScaled: image.isPreScaled,
     scaling: image.scaling,
   } as unknown as IImageVolume;
+}
+
+/** The directions and the spacing of an image, laid into the plane of a view. */
+function getGeometryInPlane(
+  { direction, spacing }: Pick<IImageVolume, 'direction' | 'spacing'>,
+  viewPlaneNormal: Point3
+): Pick<IImageVolume, 'direction' | 'spacing'> {
+  const laid = layIntoPlane(
+    {
+      xDirection: [direction[0], direction[1], direction[2]],
+      yDirection: [direction[3], direction[4], direction[5]],
+      spacing: [spacing[0], spacing[1]],
+    },
+    viewPlaneNormal
+  );
+
+  return {
+    direction: [
+      ...laid.xDirection,
+      ...laid.yDirection,
+      ...laid.zDirection,
+    ] as unknown as Mat3,
+    spacing: [laid.spacing[0], laid.spacing[1], spacing[2]],
+  };
 }
 
 const keepValue = (value: number) => value;
