@@ -2,6 +2,8 @@ import { vec3 } from 'gl-matrix';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 import { getOrientationAxes } from '../utilities/imageFrame';
+import { acquisitionNormal } from '../utilities/isAcquisitionPlaneNormal';
+import type { IImageVolume, Point3 } from '../types';
 
 /**
  * How far the gap between two neighbouring slices may be from the slice
@@ -185,4 +187,49 @@ export function sliceGridStatus(
   }
 
   return even ? 'regular' : 'uneven';
+}
+
+/** @internal Whether images lie where the grid of a volume puts them, with the
+ * tolerances of `sliceGridStatus`: `slices` has the image of each slice, and
+ * nothing for a slice without an image, as in a dimension group with a gap. */
+export function areSlicesOnGrid(
+  slices: (string | undefined)[],
+  {
+    origin,
+    spacing,
+    direction,
+  }: Pick<IImageVolume, 'origin' | 'spacing' | 'direction'>
+): boolean {
+  const step = [6, 7, 8].map((i) => direction[i] * spacing[2]) as Point3;
+  const normal = acquisitionNormal(direction);
+  const separation = vec3.dot(normal, step);
+  // Before the first image, the grid itself is the neighbour.
+  let last = { slice: 0, depth: 0 };
+
+  for (const [slice, imageId] of slices.entries()) {
+    if (!imageId) continue;
+    const { imagePositionPatient, pixelSpacing } =
+      metaData.get(MetadataModules.IMAGE_PLANE, imageId) ?? {};
+
+    if (imagePositionPatient?.length !== 3) return false;
+
+    const place = vec3.sub(vec3.create(), imagePositionPatient, origin);
+    const depth = vec3.dot(place, normal);
+    const gap = (slice - last.slice) * separation;
+
+    if (
+      !(
+        Math.abs(depth - last.depth - gap) <=
+        separation * SLICE_SPACING_TOLERANCE
+      )
+    ) {
+      return false;
+    }
+
+    vec3.scaleAndAdd(place, place, step, -depth / separation);
+    if (vec3.length(place) > inPlaneTolerance(pixelSpacing)) return false;
+    last = { slice, depth };
+  }
+
+  return true;
 }

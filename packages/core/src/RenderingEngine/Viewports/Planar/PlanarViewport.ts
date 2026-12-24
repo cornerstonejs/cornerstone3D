@@ -599,8 +599,12 @@ class PlanarViewport extends BaseViewport<
           ),
         notifySourceImagePlaced: () => {
           this.setNeedsRender();
-          this.applyViewStateToVolumeOverlays();
+          this.applyViewStateToPlacedOverlays();
         },
+        getAwaitedSourceImageId: () =>
+          this.getImageIds()[
+            this.getSourceBehindItsRequest()?.lastRequestedImageIdIndex
+          ],
         whenSourceImageShown: (displaySetId) =>
           this.whenSourceImageShown(displaySetId),
         getViewState: () => this.getViewState(),
@@ -5188,19 +5192,21 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Gives the view state again to the overlays drawn from their volume,
-   * after the source drawn from its images placed a new image: such an
-   * overlay is cut at the plane of the camera of the source
-   * (`drawsFromOwnVolume`), which reaches that image when the image is shown,
-   * after `updateBindingsCameraState` asked for it.
+   * Gives the view state again to the overlays that follow the place of the
+   * source, after the source drawn from its images placed a new image: such an
+   * overlay is cut out of its volume at the plane of the camera of the source
+   * (`drawsFromOwnVolume`), or shows its image that lies there
+   * (`PlanarLayerImages`). The camera reaches that image when the image is
+   * shown, after `updateBindingsCameraState` asked for it.
    */
-  private applyViewStateToVolumeOverlays(): void {
+  private applyViewStateToPlacedOverlays(): void {
     const currentBinding = this.getCurrentBinding();
 
     this.forEachBinding((binding) => {
       if (
         binding !== currentBinding &&
-        isVolumeRenderMode(binding.rendering.renderMode)
+        (isVolumeRenderMode(binding.rendering.renderMode) ||
+          (binding.rendering as PlanarVtkFrameRendering).layerImages)
       ) {
         binding.applyViewState(this.viewState);
       }

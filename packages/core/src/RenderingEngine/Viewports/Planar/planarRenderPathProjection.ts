@@ -10,6 +10,7 @@ import {
   resolvePlanarViewportView,
   type PlanarViewResolutionRenderContext,
 } from './PlanarResolvedView';
+import { getPlaneOfImage, type PlanarLayerImages } from './planarLayerImages';
 import type { DerivedPlanarFraming } from './planarRenderCamera';
 import type {
   PlanarActiveViewRuntime,
@@ -49,6 +50,41 @@ export interface PlanarRenderPathProjection {
 }
 
 export { resolvePlanarStackImageIdIndex };
+
+/**
+ * The index of the image that a rendering drawn from its images shows for a
+ * view state: the index of the view state for the source, and for a layer with
+ * images of its own the one that lies on the plane of the source
+ * (`PlanarLayerImages`), undefined when none does.
+ */
+export function resolvePlanarFrameImageIdIndex(args: {
+  ctx: PlanarRenderPathProjectionContext & {
+    viewport: { getAwaitedSourceImageId?(): string | undefined };
+  };
+  displaySetId: string;
+  projection?: PlanarRenderPathProjection;
+  rendering: Pick<PlanarRendering, 'currentImageIdIndex' | 'renderMode'> & {
+    layerImages?: PlanarLayerImages;
+  };
+  viewState?: PlanarViewState;
+}): number | undefined {
+  const { ctx, displaySetId, rendering, viewState } = args;
+  const imageIdIndex = resolvePlanarRenderPathCurrentImageIdIndex(args);
+
+  if (
+    !rendering.layerImages ||
+    ctx.viewport.isCurrentDisplaySetId(displaySetId)
+  ) {
+    return imageIdIndex;
+  }
+
+  return rendering.layerImages.getImageIdIndex(
+    getPlaneOfImage(ctx.viewport.getAwaitedSourceImageId?.()) ??
+      ctx.view.activeSourceICamera,
+    viewState,
+    imageIdIndex
+  );
+}
 
 export function resolvePlanarRenderPathCurrentImageIdIndex(args: {
   projection?: PlanarRenderPathProjection;

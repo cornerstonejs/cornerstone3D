@@ -2,6 +2,7 @@ import { vec3 } from 'gl-matrix';
 import cache from '../../../cache/cache';
 import { resolveVolumeLoader } from '../../../internal/volumeLoaderRegistry';
 import splitImageIdsBy4DTags from '../../../utilities/splitImageIdsBy4DTags';
+import { getDimensionGroupGrid } from '../../../loaders/getDimensionGroupGrid';
 import {
   DYNAMIC_VOLUME_LOADER_SCHEME,
   cornerstoneStreamingDynamicImageVolumeLoader,
@@ -47,6 +48,7 @@ import {
   isValidVolume,
 } from '../../../utilities/isValidVolume';
 import {
+  areSlicesOnGrid,
   countPositionsOfRepeatedScans,
   haveSameSliceRange,
   sliceGridStatus,
@@ -67,7 +69,12 @@ import { getOrientationFromScanAxisNormal } from '../../helpers/getCameraVectors
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import type { BindingRole } from '../ViewportArchitectureTypes';
-import type { IImageVolume, Mat3, Point3 } from '../../../types';
+import type {
+  IDynamicImageVolume,
+  IImageVolume,
+  Mat3,
+  Point3,
+} from '../../../types';
 import type {
   PlanarViewState,
   PlanarEffectiveRenderMode,
@@ -589,15 +596,15 @@ export class PlanarRenderPathDecisionService {
    * Whether the images of a data set can move from the frame path to the
    * volume path while it is mounted (`PlanarViewport.ensureVolume`, a turn to
    * another plane, a slab). The move is not asked for by name as a mount is,
-   * so it is stricter than the mount: the volume that the data set would
-   * show (`getVolumeId`: of the mount, of the registration, else the default
-   * id of its image ids) is in the cache already, as another pane or the
-   * application made it, or its images are the slices of one regular grid
-   * (`isRegularVolumeGrid`). A series with uneven slice spacing or with two
-   * images at one position would give a wrong reformat, so it stays on its
-   * images until something makes its volume on purpose. A display set that
-   * is registered with its image (an overlay of `addImages`) is that image
-   * and never moves.
+   * so it is stricter than the mount: the images are the slices of one regular
+   * grid (`isRegularVolumeGrid`), or the volume that the mount or the
+   * registration names is in the cache with a grid of its own, as one that
+   * the application resampled. A volume that was only made of the images says
+   * nothing more than the images (`holdsImagesInPlace`), so the answer does
+   * not depend on what another viewport mounted. A series with uneven slice
+   * spacing or with two images at one position would give a wrong reformat,
+   * so it stays on its images. A display set that is registered with its
+   * image (an overlay of `addImages`) is that image and never moves.
    */
   canMoveToVolumePath(
     dataSet: PlanarDisplaySetDescriptor,
@@ -611,9 +618,10 @@ export class PlanarRenderPathDecisionService {
       return false;
     }
 
+    const volume = getNamedVolume(dataSet, options);
+
     return (
-      Boolean(dataSet.volumeOnly) ||
-      Boolean(cache.getVolume(getVolumeId(dataSet, true, options))) ||
+      (!!volume && holdsImagesInPlace(volume)) ||
       isRegularVolumeGrid(dataSet.imageIds)
     );
   }
@@ -683,9 +691,11 @@ export class PlanarRenderPathDecisionService {
     options: PlanarRenderPathDecisionOptions
   ): PlanarPathInputs {
     const orientation = options.orientation || OrientationAxis.ACQUISITION;
+    const isLayer = isImageLayer(dataSet, options);
     const canBeVolume =
       !dataSet.useWorldCoordinateImageData &&
-      supportsVolumeRendering(dataSet, options);
+      supportsVolumeRendering(dataSet, options) &&
+      (!isLayer || layerFormsVolume(dataSet, options));
     const oneImage = isOneImage(dataSet, options);
     const acquisitionOrientation = getPlanarAcquisitionOrientation(
       dataSet.imageIds,
@@ -696,20 +706,26 @@ export class PlanarRenderPathDecisionService {
       orientation === OrientationAxis.ACQUISITION ||
       (acquisitionOrientation !== undefined &&
         orientation === acquisitionOrientation);
-    const useVolumePath = isVolumeBackedDataSet(
-      dataSet,
-      dataSet.image || oneImage
-        ? !isAcquisitionPath
-        : orientation !== OrientationAxis.ACQUISITION,
-      options,
-      canBeVolume
-    );
+    const staysOnImages = isLayer && !canBeVolume;
+    const useVolumePath =
+      !staysOnImages &&
+      isVolumeBackedDataSet(
+        dataSet,
+        dataSet.image || oneImage
+          ? !isAcquisitionPath
+          : orientation !== OrientationAxis.ACQUISITION,
+        options,
+        canBeVolume
+      );
 
     return {
       acquisitionOrientation,
       renderable: useVolumePath
-        ? canBeVolume && hasConsistentSliceOrigins(dataSet, options)
-        : isAcquisitionPath || !!dataSet.useWorldCoordinateImageData,
+        ? canBeVolume &&
+          (isLayer || hasConsistentSliceOrigins(dataSet, options))
+        : staysOnImages ||
+          isAcquisitionPath ||
+          !!dataSet.useWorldCoordinateImageData,
       useVolumePath,
     };
   }
@@ -1074,14 +1090,22 @@ function getVolumeId(
   );
 }
 
+/** The cached volume that the mount options or the data set name by its id. */
+function getNamedVolume(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): IImageVolume | undefined {
+  const volumeId = options.volumeId || dataSet.volumeId;
+
+  return volumeId ? cache.getVolume(toCacheVolumeId(volumeId)) : undefined;
+}
+
 /** Whether the volume id of the mount options or of the data set names a cached volume. */
 function hasExplicitCachedVolume(
   dataSet: PlanarDisplaySetDescriptor,
   options: PlanarRenderPathDecisionOptions
 ): boolean {
-  const volumeId = options.volumeId || dataSet.volumeId;
-
-  return !!(volumeId && cache.getVolume(toCacheVolumeId(volumeId)));
+  return !!getNamedVolume(dataSet, options);
 }
 
 function supportsVolumeRendering(
@@ -1093,6 +1117,101 @@ function supportsVolumeRendering(
     (isValidVolume(dataSet.imageIds) &&
       countPositionsOfMixedScans(dataSet, options) === undefined) ||
     hasSeriesOfOneDynamicVolume(dataSet, options)
+  );
+}
+
+/** Whether a data set is a layer of images of its own over the source: no mask,
+ * and no image that a tool made for the slice on display. */
+function isImageLayer(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): boolean {
+  return (
+    options.role === 'overlay' &&
+    !dataSet.image &&
+    !dataSet.imageData &&
+    !dataSet.useWorldCoordinateImageData &&
+    dataSet.reference?.kind !== 'segmentation'
+  );
+}
+
+/**
+ * Whether the volume of a layer, the one in the cache that it names or the one
+ * that its loader makes, shows each image of the layer where it was acquired. The
+ * test and its tolerances are those of a source (`isRegularVolumeGrid`), for a
+ * 4D series in each dimension group. A list with the time points of a 4D series
+ * that names no 4D volume goes to the loader, which refuses it and says how to
+ * open it.
+ */
+function layerFormsVolume(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): boolean {
+  const { imageIds } = dataSet;
+  const volume = getNamedVolume(dataSet, options);
+
+  if (volume) {
+    return holdsImagesInPlace(volume);
+  }
+
+  if (hasDynamicVolume(dataSet, options)) {
+    const { imageIdGroups, sliceNumbers } = splitImageIdsBy4DTags(imageIds);
+    const grid = getDimensionGroupGrid(
+      getVolumeId(dataSet, true, options),
+      imageIdGroups,
+      sliceNumbers
+    );
+
+    return grid.imageIdGroups.every((slices) =>
+      areSlicesOnGrid(slices, grid.volumeProps)
+    );
+  }
+
+  return (
+    sliceGridStatus(imageIds) === 'regular' ||
+    (countPositionsOfRepeatedScans(imageIds) !== undefined &&
+      splitImageIdsBy4DTags(imageIds).imageIdGroups.length > 1)
+  );
+}
+
+/** The answers of `holdsImagesInPlace`: the images of a volume do not change. */
+const imagesInPlaceByVolume = new WeakMap<IImageVolume, boolean>();
+
+/**
+ * Whether a volume shows its images where they were acquired. The loader makes
+ * evenly spaced slices of any images, so a volume of a series with missing or
+ * uneven slices does not. A volume with a grid of its own, as one that the
+ * application resampled, has other slices than its images and is what its grid
+ * says.
+ */
+function holdsImagesInPlace(volume: IImageVolume): boolean {
+  let inPlace = imagesInPlaceByVolume.get(volume);
+
+  if (inPlace === undefined) {
+    inPlace = checkImagesInPlace(volume);
+    imagesInPlaceByVolume.set(volume, inPlace);
+  }
+
+  return inPlace;
+}
+
+function checkImagesInPlace(volume: IImageVolume): boolean {
+  const { imageIds, dimensions } = volume;
+
+  if (volume.isDynamicVolume?.()) {
+    const dynamicVolume = volume as IDynamicImageVolume;
+
+    return Array.from(
+      { length: dynamicVolume.numDimensionGroups ?? 0 },
+      (_, group) =>
+        dynamicVolume.getDimensionGroupSliceImageIds?.(group + 1) ?? []
+    ).every((slices) => areSlicesOnGrid(slices, volume));
+  }
+
+  return (
+    !imageIds?.length ||
+    imageIds.length !== dimensions?.[2] ||
+    !['uneven', 'displaced'].includes(sliceGridStatus(imageIds))
   );
 }
 

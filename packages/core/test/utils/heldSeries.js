@@ -34,10 +34,11 @@ const nameOf = (imageId) => imageId.split(':')[1];
 const sliceOf = (imageId) => Number(imageId.split(':')[2]);
 
 function createImage(imageId) {
-  const { windowCenter, windowWidth } = seriesByName
-    .get(nameOf(imageId))
-    .window(sliceOf(imageId));
-  const pixels = new Int16Array(SIZE * SIZE).fill(10 * sliceOf(imageId));
+  const series = seriesByName.get(nameOf(imageId));
+  const { windowCenter, windowWidth } = series.window(sliceOf(imageId));
+  const pixels = new Int16Array(SIZE * SIZE).fill(
+    series.value(sliceOf(imageId))
+  );
 
   pixels[0] = 500 + sliceOf(imageId);
 
@@ -99,11 +100,15 @@ function provider(type, imageId) {
       imageOrientationPatient: [1, 0, 0, 0, 1, 0],
       rowCosines: [1, 0, 0],
       columnCosines: [0, 1, 0],
-      imagePositionPatient: [0, 0, series.position(sliceOf(imageId))],
+      imagePositionPatient: [
+        series.shift(sliceOf(imageId)),
+        0,
+        series.position(sliceOf(imageId)),
+      ],
       pixelSpacing: [1, 1],
       rowPixelSpacing: 1,
       columnPixelSpacing: 1,
-      sliceThickness: SPACING,
+      sliceThickness: series.thickness,
     },
     imagePixelModule: {
       photometricInterpretation: 'MONOCHROME2',
@@ -120,6 +125,7 @@ function provider(type, imageId) {
       modality: 'CT',
       seriesInstanceUID: nameOf(imageId),
     },
+    instance: series.instance?.(sliceOf(imageId)),
   }[type];
 }
 
@@ -127,6 +133,10 @@ function provider(type, imageId) {
  * Registers a series, and a display set of its images under the same name.
  *
  * @param options.position - the place of an image along z in mm
+ * @param options.shift - the place of the first column of an image in mm
+ * @param options.thickness - the thickness of the slices in mm
+ * @param options.value - the value of the pixels of an image, but the first
+ * @param options.instance - more tags of an image, as a time point
  * @param options.window - the window of an image, as its file gives it
  */
 export function createHeldSeries(
@@ -134,6 +144,10 @@ export function createHeldSeries(
   {
     slices = 8,
     position = (slice) => SPACING * slice,
+    shift = () => 0,
+    thickness = SPACING,
+    value = (slice) => 10 * slice,
+    instance,
     window: windowOf = () => ({ windowCenter: [500], windowWidth: [1000] }),
     frameOfReferenceUID = 'held-series-frame',
   } = {}
@@ -145,6 +159,10 @@ export function createHeldSeries(
   const series = {
     imageIds,
     position,
+    shift,
+    thickness,
+    value,
+    instance,
     window: windowOf,
     frameOfReferenceUID,
     /** The slices that were asked of the image loader, in that order. */

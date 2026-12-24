@@ -161,18 +161,18 @@ describe.each(['gpu', 'cpu'])(
       jest.restoreAllMocks();
     });
 
-    async function mountFusion() {
+    async function mountFusion(bPositions = B_POSITIONS) {
       imageLoader.registerImageLoader('fakeImageLoader', fakeImageLoader);
       metaData.addProvider(fakeMetaDataProvider, 10000);
       metaData.addProvider(frameProvider, 20000);
       viewport = createViewport(renderBackend);
 
       const aIds = createImageIds('seriesA', A_POSITIONS);
-      const bIds = createImageIds('seriesB', B_POSITIONS);
+      const bIds = createImageIds('seriesB', bPositions);
       const lastSample = recordSamples(bIds);
 
       await loadSeries(aIds, A_POSITIONS);
-      await loadSeries(bIds, B_POSITIONS);
+      await loadSeries(bIds, bPositions);
       displaySetRegistry.add('seriesA', { imageIds: aIds });
       displaySetRegistry.add('seriesB', { imageIds: bIds });
       await viewport.setDisplaySets(
@@ -199,6 +199,43 @@ describe.each(['gpu', 'cpu'])(
           z: expect.closeTo(z, 6),
           value: 100 + z,
         });
+      }
+    });
+
+    it('shows of an overlay with missing slices the image on the plane of the source, and nothing where it has none', async () => {
+      // 1 mm from the images of the source, with nothing near z = 6 and 9.
+      const bPositions = [16, 13, 4, 1, -2];
+
+      await mountFusion(bPositions);
+      expect(viewport.getCurrentMode('seriesB')).toBe('stack');
+
+      for (const [index, z] of A_POSITIONS.entries()) {
+        await viewport.setImageIdIndex(index);
+        await flush();
+        viewport.render();
+
+        const { rendering } = viewport.bindings.get('seriesB');
+        const image = rendering.currentImage ?? rendering.enabledElement.image;
+        const expected = bPositions.find((b) => Math.abs(b - z) <= 1.5);
+
+        expect(rendering.excludeFromFidelity).toBe(expected === undefined);
+
+        if (expected !== undefined) {
+          expect(image.voxelManager.getScalarData()[0]).toBe(100 + expected);
+        }
+
+        if (renderBackend === 'gpu') {
+          const { actor, imageData } = rendering;
+
+          expect(actor.getVisibility()).toBe(expected !== undefined);
+
+          if (expected !== undefined) {
+            // On the plane of the source, and a hair in front of it.
+            const depth = imageData.getOrigin()[2] + actor.getPosition()[2] - z;
+
+            expect(Math.abs(depth)).toBeCloseTo(1e-4, 5);
+          }
+        }
       }
     });
 

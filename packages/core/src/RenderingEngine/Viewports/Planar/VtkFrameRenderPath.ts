@@ -63,13 +63,18 @@ import {
 } from './planarRenderCamera';
 import {
   getPlanarRenderPathActiveSourceICamera,
-  resolvePlanarRenderPathCurrentImageIdIndex,
+  resolvePlanarFrameImageIdIndex,
   resolvePlanarRenderPathProjection,
 } from './planarRenderPathProjection';
 import { fidelityIssuesOfImage } from '../../helpers/fidelityIndicator/fidelityIssues';
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { loadPlanarStackImage } from './planarStackImageLoad';
+import {
+  clearLayerPlace,
+  createLayerImages,
+  placeLayerImage,
+} from './planarLayerImages';
 import { noteImageTextureSize } from './planarImageTextureLimit';
 
 /** @internal */
@@ -124,6 +129,9 @@ export class VtkFrameRenderPath
       fidelityIssues: fidelityIssuesOfImage(payload.image),
       excludeFromFidelity: isSegmentationOverlay,
       isSegmentationOverlay,
+      layerImages: isSegmentationOverlay
+        ? undefined
+        : createLayerImages(payload),
       mapper,
       imageData,
       sliceSourceGrid: payload.useWorldCoordinateImageData
@@ -183,6 +191,7 @@ export class VtkFrameRenderPath
       rendering,
       updateAppearance: (props) => {
         this.updateAppearance(rendering, props);
+        placeFrameActor(ctx, data.id, rendering);
       },
       applyViewState: (camera) => {
         this.applyViewState(
@@ -257,7 +266,9 @@ export class VtkFrameRenderPath
       rendering,
       viewState: planarCamera,
     });
-    const nextImageIdIndex = resolvePlanarRenderPathCurrentImageIdIndex({
+    const nextImageIdIndex = resolvePlanarFrameImageIdIndex({
+      ctx,
+      displaySetId,
       projection,
       rendering,
       viewState: planarCamera,
@@ -268,7 +279,7 @@ export class VtkFrameRenderPath
         ctx,
         displaySetId,
         rendering,
-        projection.resolvedICamera
+        projection.activeSourceICamera
       );
 
       if (projection.isSourceBinding) {
@@ -290,6 +301,14 @@ export class VtkFrameRenderPath
       rendering.lastRequestedImageIdIndex ?? rendering.currentImageIdIndex;
 
     if (nextImageIdIndex === dedupTarget) {
+      return;
+    }
+
+    // No image of the layer was acquired there. One on its way is of a slice
+    // that the source has left.
+    if (nextImageIdIndex === undefined) {
+      rendering.loadRequestId++;
+      rendering.lastRequestedImageIdIndex = undefined;
       return;
     }
 
@@ -420,7 +439,7 @@ export class VtkFrameRenderPath
         ctx,
         displaySetId,
         rendering,
-        projection.resolvedICamera
+        projection.activeSourceICamera
       );
 
       if (projection.isSourceBinding) {
@@ -587,7 +606,7 @@ async function updateRenderedImage(args: {
       ctx,
       displaySetId,
       rendering,
-      projection.resolvedICamera
+      projection.activeSourceICamera
     );
 
     if (projection.isSourceBinding) {
@@ -697,11 +716,55 @@ function applyPlanarImageActorTransforms(
   });
   // A mask drawn from an acquired image needs the same depth ordering as
   // a resliced mask. Otherwise a PET layer in front of the CT hides it.
+  const planeOffset = placeFrameActor(ctx, displaySetId, rendering);
+
   if (!ctx.viewport.isCurrentDisplaySetId(displaySetId)) {
     updateSliceActorDepthOffset(
       rendering.actor,
       activeSourceICamera,
-      getSliceActorDepthOrder(ctx, displaySetId, rendering.actor)
+      getSliceActorDepthOrder(ctx, displaySetId, rendering.actor),
+      planeOffset
     );
+  } else if (rendering.layerImages) {
+    updateSliceActorDepthOffset(rendering.actor);
   }
+}
+
+/**
+ * Shows a layer only while its image lies on the plane of the source.
+ *
+ * @returns How far the image has to move along the view to lie exactly on that
+ * plane, where its depth in front of the source counts.
+ */
+function placeFrameActor(
+  ctx: PlanarVtkImageAdapterContext,
+  displaySetId: string,
+  rendering: PlanarVtkFrameRendering
+): number {
+  const { actor, appearance, layerImages } = rendering;
+
+  if (!layerImages) {
+    return 0;
+  }
+
+  const isVisible = appearance?.visible !== false;
+  const issues = fidelityIssuesOfImage(rendering.currentImage);
+
+  if (ctx.viewport.isCurrentDisplaySetId(displaySetId)) {
+    clearLayerPlace(rendering, issues);
+    actor.setVisibility(isVisible);
+    return 0;
+  }
+
+  const place = placeLayerImage(
+    layerImages,
+    rendering,
+    ctx.view.activeSourceICamera,
+    ctx.viewport.getViewState(),
+    issues
+  );
+
+  actor.setVisibility(isVisible && place.state === 'shown');
+
+  return place.state === 'shown' ? place.planeOffset : 0;
 }

@@ -558,6 +558,12 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
      * source that shows what was asked for.
      */
     whenSourceImageShown?(displaySetId: string): Promise<boolean> | undefined;
+    /**
+     * The image that the source, drawn from its images, was asked for last and
+     * does not show yet, so that a layer loads its image of that place at the
+     * same time. Undefined for a source that shows what was asked for.
+     */
+    getAwaitedSourceImageId?(): string | undefined;
     getViewState(): PlanarViewState;
     isCurrentDisplaySetId(displaySetId: string): boolean;
     getOverlayActors(): ActorEntry[];

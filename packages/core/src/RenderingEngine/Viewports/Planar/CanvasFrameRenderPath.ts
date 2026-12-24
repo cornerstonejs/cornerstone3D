@@ -67,7 +67,7 @@ import {
 import {
   canvasToWorldPlanarRenderPathProjection,
   getPlanarRenderPathActiveSourceICamera,
-  resolvePlanarRenderPathCurrentImageIdIndex,
+  resolvePlanarFrameImageIdIndex,
   resolvePlanarRenderPathProjection,
   worldToCanvasPlanarRenderPathProjection,
 } from './planarRenderPathProjection';
@@ -93,6 +93,11 @@ import { drawWithPlanarCrop } from './planarCrop';
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { loadPlanarStackImage } from './planarStackImageLoad';
+import {
+  clearLayerPlace,
+  createLayerImages,
+  placeLayerImage,
+} from './planarLayerImages';
 
 /** The parts of one mounted CPU image. */
 type CpuImageSliceMount = {
@@ -186,6 +191,7 @@ export class CanvasFrameRenderPath
       renderMode: PlanarRenderModeId.CANVAS_FRAME,
       actorEntryUID: uuidv4(),
       excludeFromFidelity: isLabelmap,
+      layerImages: isLabelmap ? undefined : createLayerImages(payload),
       imageQualityStatus: imageQualityStatusOf(payload.image),
       fidelityIssues: fidelityIssuesOfImage(payload.image),
       enabledElement,
@@ -326,7 +332,9 @@ export class CanvasFrameRenderPath
           viewState: planarCamera,
         })
       : undefined;
-    const nextImageIdIndex = resolvePlanarRenderPathCurrentImageIdIndex({
+    const nextImageIdIndex = resolvePlanarFrameImageIdIndex({
+      ctx,
+      displaySetId,
       projection,
       rendering,
       viewState: planarCamera,
@@ -346,6 +354,14 @@ export class CanvasFrameRenderPath
       rendering.lastRequestedImageIdIndex ?? rendering.currentImageIdIndex;
 
     if (nextImageIdIndex === dedupTarget) {
+      return;
+    }
+
+    // No image of the layer was acquired there. One on its way is of a slice
+    // that the source has left.
+    if (nextImageIdIndex === undefined) {
+      rendering.loadRequestId++;
+      rendering.lastRequestedImageIdIndex = undefined;
       return;
     }
 
@@ -449,10 +465,10 @@ export class CanvasFrameRenderPath
   }
 
   private render(mount: CpuImageSliceMount, displaySetId: string): void {
-    const { ctx } = mount;
+    const { ctx, rendering } = mount;
 
     const isSource = ctx.viewport.isCurrentDisplaySetId(displaySetId);
-    this.drawImage(mount, isSource);
+    this.drawImage(mount, isSource, isShownInPlace(ctx, rendering, isSource));
     if (isSource) {
       ctx.display.markRendered();
     }
@@ -527,7 +543,11 @@ export class CanvasFrameRenderPath
    * kept for the same view. Only the source sets the transform for labelmaps.
    * An image overlay can have a different grid, spacing or origin.
    */
-  private drawImage(mount: CpuImageSliceMount, isSource: boolean): void {
+  private drawImage(
+    mount: CpuImageSliceMount,
+    isSource: boolean,
+    isInPlace: boolean
+  ): void {
     const { ctx, rendering, sampler } = mount;
     const { enabledElement } = rendering;
     const { image } = enabledElement;
@@ -560,7 +580,7 @@ export class CanvasFrameRenderPath
       return;
     }
 
-    if (rendering.appearance?.visible !== false) {
+    if (rendering.appearance?.visible !== false && isInPlace) {
       const screen = getCanvasScreenSliceGeometry(
         ctx.cpu.canvas,
         camera,
@@ -942,6 +962,36 @@ export function createImageSliceVolume(image: IImage): IImageVolume {
 }
 
 const keepValue = (value: number) => value;
+
+/** Whether the image is drawn: a layer shows an image only where it lies. */
+function isShownInPlace(
+  ctx: PlanarCpuImageAdapterContext,
+  rendering: PlanarCanvasFrameRendering,
+  isSource: boolean
+): boolean {
+  const { layerImages } = rendering;
+
+  if (!layerImages) {
+    return true;
+  }
+
+  const issues = fidelityIssuesOfImage(rendering.enabledElement.image);
+
+  if (isSource) {
+    clearLayerPlace(rendering, issues);
+    return true;
+  }
+
+  return (
+    placeLayerImage(
+      layerImages,
+      rendering,
+      ctx.view.activeSourceICamera,
+      ctx.viewport.getViewState(),
+      issues
+    ).state === 'shown'
+  );
+}
 
 /** The geometry of the pixels of an image that `createImageSliceVolume` made. */
 function getImageSliceGeometry(
