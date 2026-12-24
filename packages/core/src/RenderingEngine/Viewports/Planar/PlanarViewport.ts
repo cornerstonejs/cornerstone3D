@@ -154,10 +154,7 @@ import {
   normalizePlanarScaleMode,
   type PlanarScaleInput,
 } from './planarCameraScale';
-import {
-  fitPlanarCameraClippingRange,
-  type DerivedPlanarFraming,
-} from './planarRenderCamera';
+import { fitPlanarCameraClippingRange } from './planarRenderCamera';
 import {
   getPlanarProjectionPan,
   getPlanarProjectionScale,
@@ -165,6 +162,11 @@ import {
   getPlanarProjectionZoom,
   type PlanarProjectionSnapshot,
 } from './planarProjectionAdapter';
+import {
+  getPlanarProjectionFallbackCanvasToWorld,
+  getPlanarProjectionFallbackViewStateWithPan,
+  getPlanarProjectionFallbackWorldToCanvas,
+} from './planarProjectionFallback';
 import {
   getPlanarViewStateCanvasDimensions,
   resolvePlanarViewportView,
@@ -2797,11 +2799,22 @@ class PlanarViewport extends BaseViewport<
    * to `getPan` moves the picture by that delta on the screen.
    */
   setPan(nextPan: Point2): void {
-    this.applyResolvedViewState(
-      () =>
-        this.getResolvedView()?.withPan(nextPan).state.viewState ??
-        this.getFallbackViewStateWithPan(this.viewState, nextPan)
-    );
+    this.applyResolvedViewState(() => {
+      const resolvedView = this.getResolvedView();
+
+      if (resolvedView) {
+        return resolvedView.withPan(nextPan).state.viewState;
+      }
+
+      const { width, height } = this.getCurrentCanvasDimensions();
+
+      return getPlanarProjectionFallbackViewStateWithPan(
+        this.viewState,
+        nextPan,
+        width,
+        height
+      );
+    });
   }
 
   /**
@@ -2819,9 +2832,14 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    const worldPoint = this.buildFallbackCanvasToWorld(canvasPoint);
     const { height: canvasHeight, width: canvasWidth } =
       this.getCurrentCanvasDimensions();
+    const worldPoint = getPlanarProjectionFallbackCanvasToWorld(
+      this.viewState,
+      canvasPoint,
+      canvasWidth,
+      canvasHeight
+    );
 
     this.setViewState({
       anchorWorld: worldPoint,
@@ -2924,7 +2942,14 @@ class PlanarViewport extends BaseViewport<
     const resolvedView = this.getResolvedView();
 
     if (!resolvedView) {
-      return this.buildFallbackCanvasToWorld(canvasPos);
+      const { width, height } = this.getCurrentCanvasDimensions();
+
+      return getPlanarProjectionFallbackCanvasToWorld(
+        this.viewState,
+        canvasPos,
+        width,
+        height
+      );
     }
 
     return resolvedView.canvasToWorld(canvasPos);
@@ -2937,7 +2962,14 @@ class PlanarViewport extends BaseViewport<
     const resolvedView = this.getResolvedView();
 
     if (!resolvedView) {
-      return this.buildFallbackWorldToCanvas(worldPos);
+      const { width, height } = this.getCurrentCanvasDimensions();
+
+      return getPlanarProjectionFallbackWorldToCanvas(
+        this.viewState,
+        worldPos,
+        width,
+        height
+      );
     }
 
     return resolvedView.worldToCanvas(worldPos);
@@ -6260,64 +6292,6 @@ class PlanarViewport extends BaseViewport<
     return this.viewReferences.resolveFrameOfReferenceUID();
   }
 
-  private getFallbackPan(viewState = this.viewState): Point2 {
-    const anchorCanvas = viewState.anchorCanvas ?? [0.5, 0.5];
-    const anchorWorld = viewState.anchorWorld ?? [0, 0, 0];
-    const { height, width } = this.getCurrentCanvasDimensions();
-    const [scaleX, scaleY] = normalizePlanarScale(viewState.scale);
-
-    return [
-      (0 - anchorWorld[0]) * scaleX + (anchorCanvas[0] - 0.5) * width,
-      (0 - anchorWorld[1]) * scaleY + (anchorCanvas[1] - 0.5) * height,
-    ];
-  }
-
-  private getFallbackViewStateWithPan(
-    viewState: PlanarViewState,
-    nextPan: Point2
-  ): PlanarViewState {
-    const currentPan = this.getFallbackPan(viewState);
-    const [ax, ay] = viewState.anchorCanvas ?? [0.5, 0.5];
-    const { height: canvasHeight, width: canvasWidth } =
-      this.getCurrentCanvasDimensions();
-    const deltaX = nextPan[0] - currentPan[0];
-    const deltaY = nextPan[1] - currentPan[1];
-
-    return this.normalizeViewState({
-      ...viewState,
-      anchorCanvas: [
-        ax + deltaX / Math.max(canvasWidth, 1),
-        ay + deltaY / Math.max(canvasHeight, 1),
-      ],
-      displayArea: undefined,
-    });
-  }
-
-  private buildFallbackCanvasToWorld(canvasPos: Point2): Point3 {
-    const anchorCanvas = this.viewState.anchorCanvas ?? [0.5, 0.5];
-    const anchorWorld = this.viewState.anchorWorld ?? [0, 0, 0];
-    const { height, width } = this.getCurrentCanvasDimensions();
-    const [scaleX, scaleY] = normalizePlanarScale(this.viewState.scale);
-
-    return [
-      anchorWorld[0] + (canvasPos[0] - anchorCanvas[0] * width) / scaleX,
-      anchorWorld[1] + (canvasPos[1] - anchorCanvas[1] * height) / scaleY,
-      anchorWorld[2],
-    ];
-  }
-
-  private buildFallbackWorldToCanvas(worldPos: Point3): Point2 {
-    const anchorCanvas = this.viewState.anchorCanvas ?? [0.5, 0.5];
-    const anchorWorld = this.viewState.anchorWorld ?? [0, 0, 0];
-    const { height, width } = this.getCurrentCanvasDimensions();
-    const [scaleX, scaleY] = normalizePlanarScale(this.viewState.scale);
-
-    return [
-      (worldPos[0] - anchorWorld[0]) * scaleX + anchorCanvas[0] * width,
-      (worldPos[1] - anchorWorld[1]) * scaleY + anchorCanvas[1] * height,
-    ];
-  }
-
   /** @param resolve - gives the next view state, from the one of now. */
   private applyResolvedViewState(resolve: () => PlanarViewState): void {
     this.announceViewState(resolve);
@@ -6342,23 +6316,6 @@ class PlanarViewport extends BaseViewport<
     return this.getResolvedView()?.toICamera() as unknown as
       | ICamera
       | undefined;
-  }
-
-  private getCurrentFraming(): DerivedPlanarFraming | undefined {
-    const resolvedView = this.getResolvedView();
-
-    if (!resolvedView) {
-      return;
-    }
-
-    return {
-      flipHorizontal: resolvedView.state.viewState.flipHorizontal === true,
-      flipVertical: resolvedView.state.viewState.flipVertical === true,
-      pan: resolvedView.pan,
-      rotation: resolvedView.rotation,
-      scale: resolvedView.scale,
-      zoom: resolvedView.zoom,
-    };
   }
 
   private getCurrentCanvasDimensions(): { width: number; height: number } {

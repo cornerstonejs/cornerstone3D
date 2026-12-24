@@ -1,4 +1,4 @@
-import type { Point2 } from '../../../types';
+import type { Point2, Point3 } from '../../../types';
 import { normalizePlanarScale } from './planarCameraScale';
 import { normalizePlanarViewState } from './planarViewState';
 import type { PlanarViewState } from './PlanarViewportTypes';
@@ -48,4 +48,42 @@ export function getPlanarProjectionFallbackViewStateWithPan(
     ],
     displayArea: undefined,
   });
+}
+
+/**
+ * The world point under a canvas point, for semantic planar state before data
+ * geometry is available: one unit of the world is one canvas pixel at scale 1.
+ */
+export function getPlanarProjectionFallbackCanvasToWorld(
+  viewState: PlanarViewState,
+  canvasPos: Point2,
+  canvasWidth: number,
+  canvasHeight: number
+): Point3 {
+  const anchorCanvas = viewState.anchorCanvas ?? [0.5, 0.5];
+  const anchorWorld = viewState.anchorWorld ?? [0, 0, 0];
+  const [scaleX, scaleY] = normalizePlanarScale(viewState.scale);
+
+  return [
+    anchorWorld[0] + (canvasPos[0] - anchorCanvas[0] * canvasWidth) / scaleX,
+    anchorWorld[1] + (canvasPos[1] - anchorCanvas[1] * canvasHeight) / scaleY,
+    anchorWorld[2],
+  ];
+}
+
+/** The canvas point of a world point, the inverse of the function above. */
+export function getPlanarProjectionFallbackWorldToCanvas(
+  viewState: PlanarViewState,
+  worldPos: Point3,
+  canvasWidth: number,
+  canvasHeight: number
+): Point2 {
+  const anchorCanvas = viewState.anchorCanvas ?? [0.5, 0.5];
+  const anchorWorld = viewState.anchorWorld ?? [0, 0, 0];
+  const [scaleX, scaleY] = normalizePlanarScale(viewState.scale);
+
+  return [
+    (worldPos[0] - anchorWorld[0]) * scaleX + anchorCanvas[0] * canvasWidth,
+    (worldPos[1] - anchorWorld[1]) * scaleY + anchorCanvas[1] * canvasHeight,
+  ];
 }
