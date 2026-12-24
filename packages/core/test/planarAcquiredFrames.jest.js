@@ -16,7 +16,7 @@ import * as metaData from '../src/metaData';
 import cache from '../src/cache/cache';
 import * as utilities from '../src/utilities';
 import { getVolumeGeometryFromImageIds } from '../src/utilities/generateVolumePropsFromImageIds';
-import { getOrientationVectors } from '../src/RenderingEngine/Viewports/Volume3D/vtkVolume3DInitialCamera';
+import { getOrientationVectors } from '../src/RenderingEngine/Viewports/Volume3D/volume3DFitCamera';
 import * as imageLoader from '../src/loaders/imageLoader';
 import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';

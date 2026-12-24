@@ -33,7 +33,7 @@ import {
   VOLUME_3D_FIT_VIEW_ANGLE,
   getVolume3DFitCamera,
   setVolume3DPhysicalCamera,
-} from './vtkVolume3DInitialCamera';
+} from './volume3DFitCamera';
 
 /** @internal */
 export class VtkGeometry3DRenderPath

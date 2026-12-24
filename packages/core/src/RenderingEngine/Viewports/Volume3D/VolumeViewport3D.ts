@@ -82,7 +82,7 @@ import {
   getResetFocalPoint,
   getVolume3DFitCamera,
   setVolume3DPhysicalCamera,
-} from './vtkVolume3DInitialCamera';
+} from './volume3DFitCamera';
 import type {
   Volume3DCamera,
   Volume3DDisplaySetAppearance,

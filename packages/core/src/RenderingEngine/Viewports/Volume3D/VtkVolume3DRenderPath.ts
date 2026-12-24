@@ -44,7 +44,7 @@ import applyVolume3DCamera, {
   fitVolume3DClippingRange,
 } from './applyVolume3DCamera';
 import { applyVolume3DAppearance } from './applyVolume3DAppearance';
-import { getInitialVolume3DCamera } from './vtkVolume3DInitialCamera';
+import { getInitialVolume3DCamera } from './volume3DFitCamera';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 
 /** @internal */

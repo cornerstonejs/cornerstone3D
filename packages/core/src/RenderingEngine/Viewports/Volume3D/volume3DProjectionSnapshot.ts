@@ -10,7 +10,7 @@ import {
   getVolume3DProjectionZoom,
   getVolume3DRotationReference,
 } from './volume3DProjectionCamera';
-import { getOrientationVectors } from './vtkVolume3DInitialCamera';
+import { getOrientationVectors } from './volume3DFitCamera';
 import {
   VOLUME3D_PROJECTION_ID,
   type Volume3DProjectionRequest,
