@@ -137,6 +137,31 @@ it('uses coincident planes only when the labelmap has no known sources', () => {
   expect(onStack(['other-0', undefined])).toBe(false);
 });
 
+it('pairs no layer with the images when another layer has only a volume', () => {
+  const images = {
+    labelmapId: 'private',
+    storageKind: 'stack' as const,
+    imageIds: ['lm-a-0', 'lm-a-1'],
+    referencedImageIds: ['ref-0', 'ref-1'],
+  };
+  const volume = {
+    labelmapId: 'shared',
+    storageKind: 'volume' as const,
+    volumeId: 'mask',
+  };
+  const onStack = (...layers) =>
+    new StackLabelmapImageReferences(
+      ['ref-0', 'ref-1'],
+      layers
+    ).isMadeOnStack();
+
+  expect(onStack(images)).toBe(true);
+  expect(onStack(volume)).toBe(false);
+  expect(onStack(volume, images)).toBe(false);
+  expect(onStack(images, volume)).toBe(false);
+  expect(onStack({ ...volume, imageIds: ['lm-b-0'] }, images)).toBe(true);
+});
+
 describe('LabelmapImageReferenceResolver', () => {
   let getSegmentation: jest.Mock;
   let resolver: LabelmapImageReferenceResolver;

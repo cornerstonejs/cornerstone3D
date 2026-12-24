@@ -257,6 +257,13 @@ export class StackLabelmapImageReferences {
   }
 
   private matchesStack(): boolean {
+    // A layer that has only a volume has no images to pair, and it would show
+    // nowhere beside a layer that has some. Cut every layer from its volume, as
+    // for a mask that has just the one.
+    if (this.layers.some((l) => l.volumeId && !l.imageIds?.length)) {
+      return false;
+    }
+
     let hasSource = false;
     for (const [layerIndex, layer] of this.layers.entries()) {
       const references = this.getReferences(layerIndex);
