@@ -60,12 +60,11 @@ class WindowLevelTool extends BaseTool {
     // dynamic-range multiplier. It knows the scaling of a volume, and an image
     // says itself whether it is in SUV.
     const volumeId = getVolumeIdOnDisplay(viewport);
-    // The browser has already decoded a video to eight-bit color. Dragging
-    // should not read a whole frame back through a canvas on every move.
-    const descriptor =
-      getViewportDrawing(viewport) === 'video'
-        ? undefined
-        : utilities.getScalingDescriptor(viewport, volumeId);
+    // Dragging should not read a whole frame of a video back through a canvas
+    // on every move.
+    const descriptor = showsDecodedColor(viewport)
+      ? undefined
+      : utilities.getScalingDescriptor(viewport, volumeId);
     modality = descriptor?.modality;
     isPreScaled =
       !!descriptor && (descriptor.isPreScaled || showsSuvImage(viewport));
@@ -173,7 +172,7 @@ class WindowLevelTool extends BaseTool {
   _getMultiplierFromDynamicRange(viewport, volumeId) {
     let imageDynamicRange;
 
-    if (getViewportDrawing(viewport) === 'video') {
+    if (showsDecodedColor(viewport)) {
       imageDynamicRange = 256;
     } else if (volumeId) {
       const imageVolume = cache.getVolume(volumeId);
@@ -362,6 +361,17 @@ function getVolumeIdOnDisplay(viewport: Types.IViewport): string | undefined {
   return (viewport as PlanarViewport).getVolumeId();
 }
 
+/**
+ * Whether the browser or the microscopy viewer has decoded the picture to
+ * eight-bit color, as a video and a slide. It has no window until one is set,
+ * and shows its values as they are, from 0 to 255.
+ */
+function showsDecodedColor(viewport: Types.IViewport): boolean {
+  const drawing = getViewportDrawing(viewport);
+
+  return drawing === 'video' || drawing === 'wholeSlide';
+}
+
 type ViewportVOIProperties = {
   voiRange?: Types.VOIRange;
   voiLUTFunction?: unknown;
@@ -390,7 +400,7 @@ function getViewportVOIProperties(viewport): ViewportVOIProperties | undefined {
   }
 
   return {
-    ...(getViewportDrawing(viewport) === 'video' && {
+    ...(showsDecodedColor(viewport) && {
       voiRange: { lower: 0, upper: 255 },
     }),
     ...(target.viewport.getEffectiveDisplaySetAppearance?.(
@@ -419,7 +429,13 @@ function getAppearanceTarget(viewport):
     }
   | undefined {
   const appearanceViewport = viewport as ViewportWithAppearance;
-  const displaySetId = appearanceViewport.getSourceDisplaySetId?.();
+  // A slide does not name its source: it is the display set with that role.
+  const displaySetId =
+    getViewportDrawing(viewport) === 'wholeSlide'
+      ? viewport
+          .getDisplaySets()
+          .find(({ options }) => options?.role === 'source')?.displaySetId
+      : appearanceViewport.getSourceDisplaySetId?.();
 
   if (
     !displaySetId ||

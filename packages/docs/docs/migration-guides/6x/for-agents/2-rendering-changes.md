@@ -4234,6 +4234,8 @@ angle.
   `upper` is white, and `averageWhite` becomes neutral. 5.x had this
   the wrong way round, on slides and on videos. Drop windows that your
   application stored to suit the old look. It works in Safari too.
+  `WindowLevelTool` windows a slide, as on the legacy viewport, from the full
+  range of 0 to 255 on; in the 6.0 betas it threw at each move of the mouse.
 - **Annotations draw over the slide.** The slide sits inside
   `.viewport-element`, under the SVG layer. CSS that looks for
   `.DicomMicroscopyViewer` as a child of your element has to look deeper.
