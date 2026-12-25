@@ -82,3 +82,5 @@ change a requirement.
 - **WSI-U-13** A length is in millimetres and an area in square millimetres, from
   the size of the slide in its file. A measurement gives sizes and no pixel
   values.
+- **WSI-U-17** The application can bring a measurement of the slide to the middle
+  of the viewport, at the magnification that the clinician has.

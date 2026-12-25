@@ -22,6 +22,7 @@ import getOrCreateCanvas from '../../helpers/getOrCreateCanvas';
 import BaseViewport from '../BaseViewport';
 import { viewportProjection } from '../viewportProjection';
 import type { ViewReferenceContext } from '../viewReferenceCompatibility';
+import { updatePlaneRestriction } from '../../../utilities/updatePlaneRestriction';
 import { DefaultWSIDataProvider } from './DefaultWSIDataProvider';
 import { createWSIRenderPathResolver } from './WSIRenderPathResolver';
 import type {
@@ -456,19 +457,48 @@ export default class WSIViewport extends BaseViewport<
     return this.getSourceBinding() ? 'wholeSlide' : 'empty';
   }
 
-  getViewReference(_specifier: ViewReferenceSpecifier = {}): ViewReference {
-    const displaySetId = this.getCurrentBinding()?.data.id;
-
-    return {
+  /**
+   * A reference to the slide and to a place on it: the point at the centre of
+   * the canvas, and with `points`, as those of an annotation, their plane
+   * restriction, whose point is the first of them. `setViewReference` goes to
+   * that place.
+   */
+  getViewReference(specifier: ViewReferenceSpecifier = {}): ViewReference {
+    const reference: ViewReference = {
       FrameOfReferenceUID: this.getFrameOfReferenceUID(),
-      displaySetId,
+      displaySetId: this.getCurrentBinding()?.data.id,
       referencedImageId: this.getCurrentImageId(),
       sliceIndex: 0,
+      cameraFocalPoint: this.getResolvedView()?.toICamera().focalPoint,
     };
+
+    updatePlaneRestriction(specifier.points, reference, specifier);
+
+    return reference;
   }
 
-  setViewReference(_viewRef: ViewReference): void {
-    // No-op for current single-image whole-slide workflows.
+  /**
+   * Brings the place of a reference to the centre of the canvas, as far as the
+   * edges of the slide allow, at the same zoom and rotation: the point of its
+   * plane restriction, which an annotation has, else its focal point. A
+   * reference to another slide, or one without a place, moves nothing.
+   */
+  setViewReference(viewRef: ViewReference): void {
+    const point = viewRef?.planeRestriction?.point ?? viewRef?.cameraFocalPoint;
+    const metadata = this.getWSIData()?.metadata;
+
+    if (
+      !metadata ||
+      !point?.every(Number.isFinite) ||
+      !this.isReferenceViewable(viewRef, { withNavigation: true })
+    ) {
+      return;
+    }
+
+    const [column, row] = worldToIndexWSIMetadata(metadata, point);
+
+    // The map has the pixel of column x and row y at the point [x, -y].
+    this.setViewState({ centerIndex: [column, -row] });
   }
 
   getFrameNumber(): number {

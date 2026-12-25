@@ -391,6 +391,18 @@ test('a length on a slide is in millimetres and stays on its tissue', async () =
 
   resizeTo(400, 300);
   await expectOnTissue();
+
+  // A click on it in a list, while the view is at another place of the slide.
+  viewport.setViewFraming({ zoom: 12, rotation: 0, pan: [-150, -100] });
+
+  const [start] = annotation.data.handles.points;
+  const place = () => viewport.worldToCanvas(start);
+
+  expect(place()[0]).toBeLessThan(0);
+  viewport.setViewReference(JSON.parse(JSON.stringify(annotation.metadata)));
+  expectClose(place(), [200, 150]);
+  expect(viewport.getViewFraming().zoom).toBeCloseTo(12, 6);
+  await expectOnTissue();
 });
 
 test('an area on a slide is in square millimetres, without pixel values', async () => {

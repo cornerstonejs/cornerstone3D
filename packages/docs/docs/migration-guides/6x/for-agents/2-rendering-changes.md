@@ -4242,6 +4242,23 @@ angle.
 - **Annotations saved on a legacy whole slide viewport show.** Their
   references carry a view plane normal and a plane restriction, which the next
   viewport of 5.x rejected.
+- **`setViewReference` goes to the place of a reference.** It did nothing on a
+  slide, also in 5.x. The point of the plane restriction, which a measurement
+  has, else the focal point, comes to the centre of the canvas, as far as the
+  edges of the slide allow. The zoom and the rotation stay. A reference to
+  another slide moves nothing. `getViewReference()` has the point at the centre
+  as its `cameraFocalPoint` again. So a click on a measurement in a list shows
+  it:
+
+  ```ts
+  viewport.setViewReference(annotation.metadata);
+
+  // The metadata keep the place where it was drawn. After it was moved:
+  viewport.setViewReference(
+    viewport.getViewReference({ points: annotation.data.handles.points })
+  );
+  ```
+
 - **`canvas`** is on the viewport, for code that reads the size. The
   microscopy viewer draws the slide, so the canvas holds no pixels of it.
   There is no `getCanvas()`.
