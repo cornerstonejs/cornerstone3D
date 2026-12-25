@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import * as cornerstone3D from '../src/index';
 import {
+  atRest,
   createHeldSeries,
   createPlanarViewport,
   recordEvents,
@@ -275,6 +276,7 @@ describe('Two calls of a planar viewport that race', () => {
     const older = viewport.setDisplaySets({ displaySetId: 'ct' });
 
     await viewport.setDisplaySets({ displaySetId: 'mr' });
+    await atRest();
 
     const events = recordEvents(viewport);
 

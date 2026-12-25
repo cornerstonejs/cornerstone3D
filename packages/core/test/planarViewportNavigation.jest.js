@@ -8,6 +8,7 @@ import {
 } from '@jest/globals';
 import * as cornerstone3D from '../src/index';
 import {
+  atRest,
   createHeldSeries,
   createPlanarViewport,
   recordEvents,
@@ -420,16 +421,18 @@ describe('The images of a planar viewport while they load', () => {
     ]);
     expect(viewport.viewportStatus).toBe(ViewportStatus.LOADING);
 
+    await atRest();
     events.clear();
     ct.release(1);
     expect(await scrolled).toBe(ct.imageIds[1]);
+    // The view that shows the new image draws once more when it is at rest.
+    expect(events.order.filter((name) => name === 'drawn')).toHaveLength(1);
     await settle();
     expect(viewport.getCurrentImageId()).toBe(ct.imageIds[1]);
     expect(viewport.viewportStatus).toBe(ViewportStatus.RENDERED);
     expect(
       events.order.filter((name) => name === 'image navigation')
     ).toHaveLength(1);
-    expect(events.order.filter((name) => name === 'drawn')).toHaveLength(1);
     expect(rounded(viewport.getPan())).toEqual([5, 5]);
   });
 

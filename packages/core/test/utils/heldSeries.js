@@ -4,6 +4,7 @@
  * image, a display set or a volume is on its way.
  */
 import * as cornerstone3D from '../../src/index';
+import { CPU_SLICE_REST_DELAY_MS } from '../../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 import { createPlanarViewportOnStandInEngine } from './planarViewportOnStandInEngine';
 import { setSize } from './volumeViewport3DOnStandInEngine';
 
@@ -310,6 +311,17 @@ export async function settle(turns = 6) {
   for (let turn = 0; turn < turns; turn++) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
+}
+
+/**
+ * Waits until the views that show now are at rest. A view draws once more, on
+ * the pixels of the screen, when it has not changed for
+ * CPU_SLICE_REST_DELAY_MS. On a machine that stands still for a moment that
+ * draw comes during `settle`, so a test that counts draws lets it pass first.
+ */
+export async function atRest() {
+  await new Promise((resolve) => setTimeout(resolve, CPU_SLICE_REST_DELAY_MS));
+  await settle();
 }
 
 /** Values rounded to a thousandth, with no negative zero. */
