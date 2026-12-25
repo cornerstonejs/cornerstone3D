@@ -2476,7 +2476,8 @@ abstract class BaseVolumeViewport extends Viewport {
    * range waits for the middle slice, as before. The reset does the rest at
    * once. When the slice loads, the range, the record, the render and the event
    * follow, unless the viewport was disabled, the volume left it, or a VOI
-   * change or another reset came during the wait: the newer change wins.
+   * change or another reset came during the wait: the newer change wins. A
+   * changed inversion does not wait: it fires its own event at once.
    *
    * The VOI LUT Function and the useVOILUTSequence choice are one value for the
    * whole viewport. Thus the reset drops them only when the viewport holds one
@@ -2507,6 +2508,12 @@ abstract class BaseVolumeViewport extends Viewport {
       return;
     }
 
+    if (invertStateChanged) {
+      // The inversion is back already, and a newer VOI change can cancel the
+      // late event.
+      this._announceVolumeVOIReset(volumeId, invertStateChanged);
+    }
+
     const change = this._countVOIChange(volumeId);
 
     getDefaultVolumeVOI(imageVolume)
@@ -2535,7 +2542,7 @@ abstract class BaseVolumeViewport extends Viewport {
           }
         }
 
-        this._announceVolumeVOIReset(volumeId, invertStateChanged);
+        this._announceVolumeVOIReset(volumeId);
       })
       .catch((error) => log.warn('The reset of the default VOI failed', error));
   }
@@ -2618,7 +2625,7 @@ abstract class BaseVolumeViewport extends Viewport {
 
   private _announceVolumeVOIReset(
     volumeId: string,
-    invertStateChanged: boolean
+    invertStateChanged = false
   ): void {
     const eventDetail: VoiModifiedEventDetail = {
       ...this.getVOIModifiedEventDetail(volumeId),

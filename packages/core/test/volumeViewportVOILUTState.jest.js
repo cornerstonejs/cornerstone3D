@@ -431,14 +431,22 @@ describe('VolumeViewport.resetProperties', () => {
       await viewport.setVolumes([{ volumeId }], false, true);
       const [entry] = viewport.getActors();
       viewport.setProperties({ invert: inverted });
+      viewport.setProperties({ invert: !inverted });
+      const invertStateChanged = [];
+      viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+        invertStateChanged.push(!!evt.detail.invertStateChanged)
+      );
 
       viewport._resetVolumeVOI(entry, volumeId, cache.getVolume(volumeId));
+      // The change of the inversion does not wait for the slice.
+      expect(invertStateChanged).toEqual([true]);
       await new Promise((resolve) => setTimeout(resolve, 0));
 
       const node = [];
       entry.actor.getProperty().getRGBTransferFunction(0).getNodeValue(0, node);
       expect(viewport.volumeVOICurveApplied.get(volumeId)).toBe('sequence');
       expect(node[1]).toBe(inverted ? 1 : 0);
+      expect(invertStateChanged).toEqual([true, false]);
     }
   );
 });
