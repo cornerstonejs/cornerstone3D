@@ -15,6 +15,7 @@ import {
   POSITION_TOLERANCE,
   clearAskedImage,
   getGroupMember,
+  getMemberShowingData,
   getSourceChange,
   getViewportOf,
   isAskedImage,
@@ -713,8 +714,9 @@ function syncPanes(
  *
  * A target or a source of another family (a video, a whole slide, an ECG)
  * takes the view reference of the source and its zoom and pan against the
- * fit. A source that got another size takes those of the target, as between
- * the other families.
+ * fit. A source that was mounted or resized takes those of the first other
+ * viewport of the group in step with it that shows data (`getGroupMember`), as
+ * `zoomPanSyncCallback` does.
  *
  * @param synchronizerInstance - The Instance of the Synchronizer
  * @param sourceViewport - The list of IDs defining the source viewport.
@@ -751,10 +753,27 @@ export default function cameraSyncCallback(
     return;
   }
 
-  const [from, to] =
-    change === 'join' ? [tViewport, sViewport] : [sViewport, tViewport];
+  let [from, to] = [sViewport, tViewport];
+
+  if (change === 'join') {
+    // Not by the event: the answer kept for it is a pane (`getGroupPane`).
+    const group = getGroupMember(
+      synchronizerInstance,
+      sourceViewport,
+      undefined,
+      getMemberShowingData
+    );
+
+    if (!group || viewportKey(group.id) !== viewportKey(targetViewport)) {
+      return;
+    }
+
+    [from, to] = [group.viewport, sViewport];
+  }
 
   to.setViewReference(from.getViewReference());
   applyViewportFraming(to, getViewportFraming(from, ZOOM_PAN_SELECTOR));
   to.render();
+  setInStep(synchronizerInstance, sourceViewport);
+  setInStep(synchronizerInstance, targetViewport);
 }

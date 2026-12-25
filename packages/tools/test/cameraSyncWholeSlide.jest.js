@@ -20,14 +20,19 @@ const ids = (viewportId) => ({ renderingEngineId: 'engine', viewportId });
 describe('cameraSyncCallback with whole slide viewports', () => {
   let source;
   let target;
+  let members;
 
   beforeEach(async () => {
     source = await mountNext(WSIViewport);
     target = await mountNext(WSIViewport);
+    members = { source, target };
     getRenderingEngine.mockReturnValue({
-      getViewport: (id) => (id === 'source' ? source : target).viewport,
+      getViewport: (id) => members[id]?.viewport,
     });
 
+    const synchronizer = {
+      getTargetViewports: () => Object.keys(members).map(ids),
+    };
     let isFiring = false;
 
     // As `Synchronizer.fireEvent`, which hears nothing while it syncs.
@@ -37,17 +42,16 @@ describe('cameraSyncCallback with whole slide viewports', () => {
       }
 
       isFiring = true;
-      cameraSyncCallback(
-        { getTargetViewports: () => [] },
-        ids('source'),
-        ids('target'),
-        event
-      );
+      Object.keys(members)
+        .filter((id) => id !== 'source')
+        .forEach((id) =>
+          cameraSyncCallback(synchronizer, ids('source'), ids(id), event)
+        );
       isFiring = false;
     });
   });
 
-  afterEach(() => [source, target].forEach(unmount));
+  afterEach(() => Object.values(members).forEach(unmount));
 
   function expectInStep(zoom, pan) {
     [source, target].forEach(({ viewport }) => {
@@ -65,11 +69,26 @@ describe('cameraSyncCallback with whole slide viewports', () => {
     expectInStep(3, [12, -8]);
   });
 
-  it('gives a source that got another size those of the target', () => {
-    source.viewport.setViewFraming({ zoom: 3, pan: [12, -8] });
+  function resizeSource() {
     source.element.clientWidth = 300;
     source.element.clientHeight = 200;
     source.viewport.resize();
+  }
+
+  it('gives a source that got another size those of the target', () => {
+    source.viewport.setViewFraming({ zoom: 3, pan: [12, -8] });
+    resizeSource();
+
+    expectInStep(3, [12, -8]);
+  });
+
+  it('leaves a source that got another size as it is next to an empty viewport', async () => {
+    members.empty = await mountNext(WSIViewport);
+    members.empty.viewport.removeDisplaySet(
+      members.empty.viewport.getDisplaySets()[0].displaySetId
+    );
+    source.viewport.setViewFraming({ zoom: 3, pan: [12, -8] });
+    resizeSource();
 
     expectInStep(3, [12, -8]);
   });
