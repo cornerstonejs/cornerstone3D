@@ -713,7 +713,8 @@ function syncPanes(
  *
  * A target or a source of another family (a video, a whole slide, an ECG)
  * takes the view reference of the source and its zoom and pan against the
- * fit.
+ * fit. A source that got another size takes those of the target, as between
+ * the other families.
  *
  * @param synchronizerInstance - The Instance of the Synchronizer
  * @param sourceViewport - The list of IDs defining the source viewport.
@@ -750,10 +751,10 @@ export default function cameraSyncCallback(
     return;
   }
 
-  tViewport.setViewReference(sViewport.getViewReference());
-  applyViewportFraming(
-    tViewport,
-    getViewportFraming(sViewport, ZOOM_PAN_SELECTOR)
-  );
-  tViewport.render();
+  const [from, to] =
+    change === 'join' ? [tViewport, sViewport] : [sViewport, tViewport];
+
+  to.setViewReference(from.getViewReference());
+  applyViewportFraming(to, getViewportFraming(from, ZOOM_PAN_SELECTOR));
+  to.render();
 }
