@@ -9,11 +9,12 @@ summary: Write a segmentation as a DICOM RTSTRUCT file, and show the structures 
 DICOM stores the contours of structures in an RTSTRUCT. The adapters package writes it:
 
 ```bash
-npm install @cornerstonejs/adapters@beta
+npm install @cornerstonejs/adapters@beta @dcmjs-org/legacy
 ```
 
-Install it at the same version as the other packages. With Yarn, add its `@dcmjs-org` packages
-too, see [Save and Load a Segmentation](./save-and-load-a-segmentation.md).
+Give the adapters the same version as the other `@cornerstonejs` packages. The code on this
+page imports `@dcmjs-org/legacy` itself. With Yarn, add `@dcmjs-org/core` and
+`@dcmjs-org/dcmjs` too.
 
 ## Save
 
