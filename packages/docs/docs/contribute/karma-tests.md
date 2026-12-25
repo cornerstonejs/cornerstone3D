@@ -29,7 +29,7 @@ Use the repository wrapper to keep screenshots and a report from each run.
 
 The wrapper runs `npx karma start --single-run`, captures the log, and generates timestamped output under `reports/`.
 
-The transfer syntax decode tests (`packages/dicomImageLoader/test/decoders_test.ts`) have their own Karma run, `karma.decoders.conf.js`, because their wasm codecs need longer timeouts than the main suite. The wrapper runs it after the main suite, except with `--cpu` or when `KARMA_GREP` or `KARMA_PACKAGE` narrows the run. `pnpm test:ci` runs both too, and `pnpm test:decoders` runs the decoders alone.
+The transfer syntax decode tests (`packages/dicomImageLoader/test/decoders_test.ts`) have their own Karma run, `karma.decoders.conf.js`, because their wasm codecs need longer timeouts than the main suite. The wrapper runs it after the main suite, except with `--cpu` or when `KARMA_GREP`, `KARMA_PACKAGE` or `KARMA_FILES` narrows the run. `pnpm test:ci` runs both too, and `pnpm test:decoders` runs the decoders alone.
 
 Examples:
 
@@ -53,7 +53,8 @@ Any other arguments are passed directly to `karma start`, so you can keep using 
 
 Useful environment variables:
 
-- `KARMA_GREP="<pattern>"` filters tests by title.
+- `KARMA_FILES=<file>,<file>` bundles and runs only the named test files.
+- `KARMA_GREP="<pattern>"` filters tests by title. All test files are still bundled first.
 - `KARMA_PACKAGE=core|tools` loads the selected package's tests.
 - `FORCE_CPU_RENDERING=true` sets the same default when running `karma start` directly.
 
@@ -107,7 +108,19 @@ The HTML report also supports filtering by status, and failed tests are rendered
 
 ### Running Only One Karma Test Locally
 
-Use `KARMA_GREP` when you want to keep the wrapper but filter the suite:
+Name the test file with `KARMA_FILES`. Nothing else is bundled, so this is the
+fastest way to run a test again and again. Add `KARMA_GREP` for one test in it:
+
+```bash
+KARMA_FILES=packages/tools/test/utils_test.js npx karma start --single-run
+KARMA_FILES=packages/core/test/a_test.js,packages/core/test/b_test.js npx karma start --single-run
+KARMA_FILES=packages/tools/test/utils_test.js KARMA_GREP="Utilities" ./scripts/run-karma.sh
+```
+
+Compiled files are kept in `node_modules/.cache/karma-babel`, except in CI. A
+changed source or lockfile is compiled again.
+
+Use `KARMA_GREP` alone to look for a test by its title in the whole suite:
 
 ```bash
 KARMA_GREP="flip a stack viewport vertically" ./scripts/run-karma.sh

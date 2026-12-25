@@ -2,6 +2,7 @@
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { createHash } = require('crypto');
 const { execFileSync } = require('child_process');
 const { readShard, split } = require('./scripts/ci/shards/split.cjs');
 
@@ -165,11 +166,60 @@ const grepPattern = process.env.KARMA_GREP;
 const collectCoverage = process.env.COVERAGE === '1';
 
 /**
- * The test files of the run. `KARMA_PACKAGE=core` or `tools` takes those of one
- * package, and `KARMA_SHARD=2/3` the second of three parts that take about the same
- * time.
+ * Where babel-loader keeps the compiled files between two runs. Its key holds
+ * the source and the options of a file, but not the versions of the plugins, so
+ * the folder is named after the lockfile. CI starts without the folder, and
+ * would only pay for writing it.
+ */
+const compiledFiles =
+  !process.env.CI &&
+  path.join(
+    __dirname,
+    'node_modules/.cache/karma-babel',
+    createHash('sha256')
+      .update(fs.readFileSync(path.join(__dirname, 'pnpm-lock.yaml')))
+      .digest('hex')
+      .slice(0, 16)
+  );
+
+/** The files that `KARMA_FILES` names, separated by commas. */
+function getNamedFiles(names) {
+  const files = names
+    .split(',')
+    .map((file) => file.trim())
+    .filter(Boolean)
+    .map((file) => path.relative(__dirname, path.resolve(file)));
+
+  if (files.length === 0) {
+    throw new Error('KARMA_FILES is set, but names no file');
+  }
+
+  for (const file of files) {
+    if (!/^packages[\\/](core|tools)[\\/]test[\\/].*_test\.js$/.test(file)) {
+      throw new Error(
+        `KARMA_FILES: ${file} is no Karma test of core or tools (packages/<package>/test/**/*_test.js)`
+      );
+    }
+    if (!fs.existsSync(path.join(__dirname, file))) {
+      throw new Error(`KARMA_FILES: ${file} does not exist`);
+    }
+  }
+
+  return files;
+}
+
+/**
+ * The test files of the run. `KARMA_FILES` names them, and webpack bundles
+ * nothing else: `KARMA_GREP` only picks which tests run, after webpack has
+ * bundled every file. `KARMA_PACKAGE=core` or `tools` takes those of one
+ * package, and `KARMA_SHARD=2/3` the second of three parts that take about the
+ * same time.
  */
 function getTestFiles() {
+  if (process.env.KARMA_FILES !== undefined) {
+    return getNamedFiles(process.env.KARMA_FILES);
+  }
+
   const files = ['tools', 'core']
     .filter((name) => (process.env.KARMA_PACKAGE ?? name) === name)
     .flatMap((name) =>
@@ -333,6 +383,7 @@ module.exports = function (config) {
               loader: 'babel-loader',
               options: {
                 plugins: collectCoverage ? [['babel-plugin-istanbul', {}]] : [],
+                cacheDirectory: compiledFiles,
               },
             },
           },
