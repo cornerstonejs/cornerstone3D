@@ -1,71 +1,69 @@
 ---
 id: installation
 title: Installation
-summary: Instructions for installing Cornerstone3D packages using npm, yarn, or pnpm, including core, tools, and image loader packages
+summary: Which Cornerstone3D packages there are, what each one is for, and how to install the 6.0 beta or the released version with npm, Yarn or pnpm
 ---
 
 # Installation
 
-For segmentation conversion, install `@cornerstonejs/polymorphic-segmentation`
-and register it as a [tools add-on](./vue-angular-react-vite.md#polyseg).
-The add-on includes `@cornerstonejs/polyseg-wasm`. Only install the latter
-directly if your own code calls its low-level converters.
-
-`@cornerstonejs/metadata` holds the metadata providers. Core, the image loaders
-and your application have to share one copy of it, so it is a peer dependency:
-install it next to core, at the same version.
-
-## NPM
-
-You can install `Cornerstone3D`, `Cornerstone3DTools` and the image loaders using [npm](https://www.npmjs.com/).
-Install only the loaders that you need:
+To show DICOM images with tools, install four packages:
 
 ```bash
-npm install @cornerstonejs/core
-npm install @cornerstonejs/metadata
-npm install @cornerstonejs/tools
-npm install @cornerstonejs/dicom-image-loader
-npm install @cornerstonejs/nifti-volume-loader
-
-# Optional segmentation converters, including their WebAssembly runtime
-npm install @cornerstonejs/polymorphic-segmentation
+npm install @cornerstonejs/core@beta @cornerstonejs/metadata@beta @cornerstonejs/tools@beta @cornerstonejs/dicom-image-loader@beta
 ```
 
-## YARN
+:::note 6.0 is a beta
+`@beta` gives the newest beta of 6.0, which this documentation describes. Without a
+tag, npm gives the latest release, 5.x.
+:::
 
-If you are using [Yarn](https://yarnpkg.com/), you can install the packages by running:
+**Give all `@cornerstonejs` packages one version**, and upgrade them together. Each
+package asks for exactly the same version of the others. npm can write a range such as
+`^6.0.0-beta.35` into `package.json`, so keep the lockfile, or use `--save-exact`.
+
+Then [set up a project](../tutorials/intro.md), or read what
+[your framework and bundler](./vue-angular-react-vite.md) need.
+
+## The packages
+
+| Package                                   | What it is for                                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `@cornerstonejs/core`                     | Viewports, volumes, the cache                                                                             |
+| `@cornerstonejs/metadata`                 | DICOM metadata and display sets. All packages and your application share one copy, so install it yourself |
+| `@cornerstonejs/tools`                    | Zoom, window level, measurements, segmentation                                                            |
+| `@cornerstonejs/dicom-image-loader`       | Loads and decodes DICOM images, from DICOMweb, a web server or files of the user                          |
+| `@cornerstonejs/nifti-volume-loader`      | Loads NIfTI files                                                                                         |
+| `@cornerstonejs/adapters`                 | Reads and writes DICOM SEG, SR and RTSTRUCT                                                               |
+| `@cornerstonejs/polymorphic-segmentation` | [Add-on](./vue-angular-react-vite.md#polyseg): converts between labelmaps, contours and surfaces          |
+| `@cornerstonejs/labelmap-interpolation`   | [Add-on](./vue-angular-react-vite.md#labelmap-interpolation): fills the gap between two drawn slices      |
+| `@cornerstonejs/ai`                       | Runs ONNX models such as SAM in the browser                                                               |
+| `@cornerstonejs/codemods`                 | [Rewrites a 5.x application](../migration-guides/6x/for-agents/index.md) for 6.0                          |
+
+`@cornerstonejs/utils` and `@cornerstonejs/polyseg-wasm` come with the others. Install
+`polyseg-wasm` only if your own code calls its converters.
+
+The packages are ES modules with TypeScript types. For TypeScript, set
+`"moduleResolution": "bundler"`.
+
+## Yarn
 
 ```bash
-yarn add @cornerstonejs/core
-yarn add @cornerstonejs/metadata
-yarn add @cornerstonejs/tools
-yarn add @cornerstonejs/dicom-image-loader
-yarn add @cornerstonejs/nifti-volume-loader
+yarn add @cornerstonejs/core@beta @cornerstonejs/metadata@beta @cornerstonejs/tools@beta @cornerstonejs/dicom-image-loader@beta
 
 # Peer dependencies of @cornerstonejs/metadata, which Yarn does not install
 yarn add @dcmjs-org/core @dcmjs-org/legacy
-
-# Optional segmentation converters, including their WebAssembly runtime
-yarn add @cornerstonejs/polymorphic-segmentation
 ```
 
-## PNPM
+Yarn 1 also warns about peers that are already installed through the packages. You can
+ignore these warnings.
 
-If `pnpm` is not already available in your environment, enable Corepack first:
+## pnpm
 
 ```bash
-corepack enable
+pnpm add @cornerstonejs/core@beta @cornerstonejs/metadata@beta @cornerstonejs/tools@beta @cornerstonejs/dicom-image-loader@beta
 ```
 
-Then install the packages by running:
+## In Node.js
 
-```bash
-pnpm add @cornerstonejs/core
-pnpm add @cornerstonejs/metadata
-pnpm add @cornerstonejs/tools
-pnpm add @cornerstonejs/dicom-image-loader
-pnpm add @cornerstonejs/nifti-volume-loader
-
-# Optional segmentation converters, including their WebAssembly runtime
-pnpm add @cornerstonejs/polymorphic-segmentation
-```
+The packages can be imported in Node.js without a browser, for example by a server that
+renders the page of your application. A viewport needs a browser.
