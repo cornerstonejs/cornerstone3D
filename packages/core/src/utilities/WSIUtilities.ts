@@ -50,6 +50,8 @@ export interface WSIMapViewLike {
   getExtent?(): number[];
   /** The largest resolution of the view, as the OpenLayers view gives it. */
   getMaxResolution?(): number;
+  /** The finest resolution of the view, as the OpenLayers view gives it. */
+  getMinResolution?(): number;
   getProjection(): {
     getExtent(): number[];
   };

@@ -80,7 +80,7 @@ export function withWSIProjectionFraming(
   const hasZoom = hasOwn(framing, 'zoom');
   const hasRotation = hasOwn(framing, 'rotation');
   const hasPan = hasOwn(framing, 'pan') || hasOwn(framing, 'worldPan');
-  const nextZoom = Math.max(framing.zoom ?? snapshot.metrics.zoom ?? 1, 0.001);
+  let nextZoom = Math.max(framing.zoom ?? snapshot.metrics.zoom ?? 1, 0.001);
   const rotation = framing.rotation ?? 0;
   let nextViewState: WSIViewState = {
     ...snapshot.viewState,
@@ -107,6 +107,12 @@ export function withWSIProjectionFraming(
       options.anchorCanvas
     );
     nextViewState = { ...resolvedView.state.viewState };
+
+    // The zoom can stop at a limit of the map view before the one that was
+    // asked for. The pan goes with the zoom that it stops at.
+    if (nextViewState.resolution) {
+      nextZoom = fitResolution / nextViewState.resolution;
+    }
   }
 
   const currentZoom = snapshot.metrics.zoom ?? 1;

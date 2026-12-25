@@ -50,6 +50,23 @@ function expectClose(actual, expected, precision = 3) {
   );
 }
 
+/**
+ * Gives the map view a finest and a coarsest resolution, as `setMaxZoom` and
+ * `setMinZoom` of the OpenLayers view do. The view stops the resolution there,
+ * also for a zoom level, and does not correct the centre for it.
+ */
+function limitResolution(view, finest, coarsest) {
+  const setResolution = view.setResolution;
+  const limit = (resolution) =>
+    Math.min(Math.max(resolution, finest), coarsest);
+
+  view.getMinResolution = () => finest;
+  view.getMaxResolution = () => coarsest;
+  view.getConstrainedResolution = limit;
+  view.setResolution = (resolution) => setResolution(limit(resolution));
+  view.setZoom = (zoom) => view.setResolution(view.getResolutionForZoom(zoom));
+}
+
 const mounted = [];
 
 async function track(promise) {
@@ -122,6 +139,88 @@ describe('The zoom of a direct next whole slide viewport in the projection servi
     expect(view.getResolution()).toBeCloseTo(fitResolution(0.4) / 2, 6);
     expect(zoomPanOf(viewport).zoom).toBeCloseTo(2, 6);
     expectClose(viewport.worldToCanvas(underAnchor), anchor);
+  });
+
+  describe.each([
+    ['finest', 1.5, 1],
+    ['coarsest', 8, -1],
+  ])('past the %s resolution of the map', (_, limit, direction) => {
+    // The first zoom goes past the limit, the others start from it.
+    const factors = [8, 1.1, 1.1].map((factor) => factor ** direction);
+
+    it.each([0, 0.4])(
+      'keeps the point under an anchor, for a slide turned by %d',
+      async (slideRotation) => {
+        const { viewport, view } = await track(
+          mountNext(WSIViewport, slideRotation)
+        );
+        const anchor = [310, 80];
+        const underAnchor = viewport.canvasToWorld(anchor);
+
+        limitResolution(view, 1.5, 8);
+
+        factors.forEach((factor) => {
+          const { zoom } = zoomPanOf(viewport);
+
+          present(viewport, { zoom: zoom * factor }, { anchorCanvas: anchor });
+
+          expect(view.getResolution()).toBe(limit);
+          expectClose(viewport.worldToCanvas(underAnchor), anchor);
+        });
+
+        viewport.setZoom(viewport.getZoom() + direction, anchor);
+
+        expect(view.getResolution()).toBe(limit);
+        expectClose(viewport.worldToCanvas(underAnchor), anchor);
+      }
+    );
+
+    it('pans by canvas pixels of the map', async () => {
+      const { viewport, view } = await track(mountNext(WSIViewport, 0.4));
+
+      limitResolution(view, 1.5, 8);
+
+      [
+        () =>
+          present(viewport, { zoom: zoomPanOf(viewport).zoom * factors[0] }),
+        () => viewport.setZoom(viewport.getZoom() + 3 * direction),
+        () => viewport.setViewState({ resolution: limit / factors[0] }),
+      ].forEach((zoomPastLimit) => {
+        zoomPastLimit();
+
+        const { zoom, pan } = zoomPanOf(viewport);
+        const world = viewport.canvasToWorld([150, 120]);
+
+        present(viewport, { pan: [pan[0] + 40 / zoom, pan[1] - 20 / zoom] });
+
+        expect(view.getResolution()).toBe(limit);
+        expectClose(viewport.worldToCanvas(world), [190, 100]);
+      });
+    });
+
+    it('writes the pan that comes with the zoom', async () => {
+      const { viewport, view } = await track(mountNext(WSIViewport, 0.4));
+
+      limitResolution(view, 1.5, 8);
+
+      [
+        { pan: [10, -5] },
+        { worldPan: [20, -10] },
+        { pan: [10, -5], rotation: 30 },
+      ].forEach((framing) => {
+        present(viewport, {
+          zoom: zoomPanOf(viewport).zoom * factors[0],
+          ...framing,
+        });
+
+        const written = viewport.getViewFraming();
+
+        expect(view.getResolution()).toBe(limit);
+        Object.keys(framing).forEach((key) =>
+          expectClose([written[key]].flat(), [framing[key]].flat())
+        );
+      });
+    });
   });
 
   it('writes a zoom and a pan together: the pan is in canvas pixels divided by the zoom', async () => {
