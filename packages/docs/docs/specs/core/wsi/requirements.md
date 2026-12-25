@@ -38,6 +38,9 @@ change a requirement.
 - **WSI-U-16** When a part of the picture cannot be loaded, the application learns
   which part. The rest of the slide shows. When no part can be loaded, the
   viewport does not say that it shows the slide.
+- **WSI-U-19** When another slide starts to load, the slide before leaves the
+  viewport at once, also when the other one then does not load. The clinician
+  never sees one slide while the viewport is about another one.
 - **WSI-U-4** The viewport shows a small overview of the slide with the part on
   display, a scale bar, and the position of the pointer on the slide. Work with
   the pointer in the overview does not draw on the slide.

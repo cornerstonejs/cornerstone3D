@@ -4208,6 +4208,10 @@ angle.
   await opened;
   ```
 
+- **The slide on display leaves as soon as another one starts to load,** as in
+  5.x: the viewport is empty and `viewportStatus` is `'noData'` until the other
+  one is there, and stays so when it does not load. A planar and a 3D viewport
+  keep the old picture until the new data is ready; a slide and a video do not.
 - **Every slide opens whole and zooms on.** A slide with a `THUMBNAIL` image, or
   with one level alone, opened cut off, stopped at one pixel of the slide for
   one of the screen, and a slide of one level had no zoom at all. Any slide was

@@ -559,6 +559,35 @@ describe('another slide in the same viewport', () => {
     expectClose(slideBox(viewport, [1, 0.5]), [140, 0, 340, 400]);
     await isRendered(viewport);
   });
+
+  test('takes the slide before away as soon as it starts to load', async () => {
+    let deliver: () => void;
+    const held = new Promise<void>((resolve) => {
+      deliver = resolve;
+    });
+
+    registerSlide('slide', [160, 160, 160, 160]);
+    registerSlide('next', [90, 90, 90, 90], {
+      retrieveFrame: async ({ tile }) => held.then(tile),
+    });
+
+    const viewport = await openSlide();
+    const colour = async () => (await readScreen(element))(200, 150);
+
+    await expect.poll(colour).toEqual([160, 160, 160]);
+
+    const opened = viewport.setDisplaySets({ displaySetId: 'next' });
+
+    expect(element.querySelector('.DicomMicroscopyViewer')).toBeNull();
+    expect(viewport.getDisplaySets()).toEqual([]);
+    expect(viewport.viewportStatus).toBe('noData');
+    await opened;
+    // No pixel of it stays while the tiles of the other one are on their way.
+    expect(await colour()).toEqual([0, 0, 0]);
+    expect(viewport.viewportStatus).not.toBe('rendered');
+    deliver();
+    await expect.poll(colour, { timeout: 10000 }).toEqual([90, 90, 90]);
+  });
 });
 
 test('a slide without a readable description is refused, and the next one opens', async () => {

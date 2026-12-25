@@ -70,6 +70,8 @@ work in Safari now.
   slide in a 6.0 beta can look different.
 - **A reset shows the whole slide again,** as on every other viewport. In 5.x it
   did nothing.
+- **Another slide opens whole and straight.** The slide before leaves at once,
+  so the viewport is empty until the new one is there.
 - **Linked viewports follow every move of a slide,** also a zoom with the mouse
   wheel or two fingers, and a drag in the overview.
 - **One gesture does one thing.** If your zoom tool is on the wheel, a slide no

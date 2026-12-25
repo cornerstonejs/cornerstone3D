@@ -11,7 +11,8 @@ import {
 
 /**
  * Another slide in the same viewport opens as it does in a new one: whole and
- * straight. Nothing of the view of the slide before is left.
+ * straight. Nothing of the view of the slide before is left. That slide leaves
+ * as soon as the other one starts to load.
  */
 
 const NEXT_ID = 'wadors:https://server/studies/1/series/2/instances/4';
@@ -130,5 +131,40 @@ describe('Another slide in a whole slide viewport', () => {
       SLIDE_ROTATION + (70 * Math.PI) / 180,
       12
     );
+  });
+});
+
+describe('The slide before', () => {
+  const slidesOn = (viewport) =>
+    viewport.element.querySelectorAll('.DicomMicroscopyViewer').length;
+
+  it('leaves as soon as another slide starts to load', async () => {
+    const viewport = await mountTurned();
+
+    expect(slidesOn(viewport)).toBe(1);
+
+    await withMicroscopyViewer(SLIDE_ROTATION, async () => {
+      const opened = viewport.setDisplaySets({ displaySetId: NEXT_ID });
+
+      expect(slidesOn(viewport)).toBe(0);
+      expect(viewport.getDisplaySets()).toEqual([]);
+      expect(viewport.viewportStatus).toBe('noData');
+      await opened;
+    });
+    expect(slidesOn(viewport)).toBe(1);
+  });
+
+  it('does not come back when the other slide does not load', async () => {
+    const viewport = await mountTurned();
+
+    register('broken', {
+      getDICOMwebMetadata: () => {
+        throw new Error('No description');
+      },
+    });
+    await expect(open(viewport, 'broken')).rejects.toThrow('No description');
+    expect(slidesOn(viewport)).toBe(0);
+    expect(viewport.getDisplaySets()).toEqual([]);
+    expect(viewport.viewportStatus).toBe('noData');
   });
 });
