@@ -49,7 +49,9 @@ change a requirement.
   magnification and rotation, and stops at its edges.
 - **WSI-U-7** The clinician can rotate the slide by any angle, about the centre of
   the viewport. The rotation counts from the orientation of the file, and a
-  reset of the view takes it back to that orientation.
+  reset of the view takes it back to that orientation. A turned slide shows no
+  border, so it can show larger while it is turned. With the turn back it has the
+  size that it had.
 - **WSI-U-8** When the viewport gets another size, the point in the centre stays
   in the centre, and the tissue keeps its size on the screen. In a viewport that
   is larger than the slide, the slide grows to the fit. A viewport that is

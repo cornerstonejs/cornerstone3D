@@ -49,6 +49,8 @@ export interface WSIMapViewLike {
    * 1. `View.fit` snaps its resolution with it.
    */
   getConstrainedResolution?(resolution: number, direction?: number): number;
+  /** The centre that the view allows nearest to a centre. */
+  getConstrainedCenter?(center: [number, number]): [number, number];
   getExtent?(): number[];
   /** The largest resolution of the view, as the OpenLayers view gives it. */
   getMaxResolution?(): number;
@@ -61,6 +63,8 @@ export interface WSIMapViewLike {
   getResolutionForZoom?(zoom: number): number;
   getRotation(): number;
   getZoom(): number;
+  /** The zoom level of a resolution. */
+  getZoomForResolution?(resolution: number): number;
   setCenter(center: [number, number]): void;
   /** Moves the limit of the coarsest resolution to a zoom level. */
   setMinZoom?(zoom: number): void;

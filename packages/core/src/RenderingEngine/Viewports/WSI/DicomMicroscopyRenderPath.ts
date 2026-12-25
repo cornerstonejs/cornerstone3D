@@ -296,40 +296,50 @@ export class DicomMicroscopyRenderPath
   }
 
   /**
-   * Writes the view state to the map view. The rotation of the view state,
-   * in degrees, is on top of the rotation in radians that the microscopy
-   * viewer gave the slide.
+   * Writes the view state to the map view, as far as it differs from what the
+   * map shows. The rotation of the view state, in degrees, is on top of the
+   * rotation in radians that the microscopy viewer gave the slide.
+   *
+   * The map shows no border of a turned slide, so a turn at the fit makes the
+   * slide larger, and near an edge it moves the slide. The map keeps the
+   * resolution and the centre that it was given, and goes back to them with the
+   * turn. So what it shows is not written back as if it had been asked for, and
+   * a centre is kept on the slide before it is written.
    *
    * The zoom level is written only when it is not the level of the resolution
-   * that the map has then: a view state that was read from the map has both,
-   * and the map can give a level that stands for another resolution when it is
-   * written, as a level below 0.
+   * beside it: a view state that was read from the map has both.
    */
   private applyViewState(rendering: WSIRendering, camera: unknown): void {
-    const wsiCamera = camera as WSIViewState;
-    const { map } = rendering;
-    const view = map?.getView?.();
+    const { centerIndex, resolution, rotation, zoom } = camera as WSIViewState;
+    const view = rendering.map?.getView?.();
 
     if (!view) {
       return;
     }
 
-    if (typeof wsiCamera.resolution === 'number') {
-      view.setResolution?.(wsiCamera.resolution);
+    const shownResolution = view.getResolution();
+    const shownCenter = view.getCenter();
+    let level = view.getZoom();
+
+    if (typeof rotation === 'number') {
+      const angle = (rendering.slideRotation ?? 0) + (rotation * Math.PI) / 180;
+
+      if (angle !== view.getRotation()) {
+        view.setRotation(angle);
+      }
+    }
+    if (typeof resolution === 'number' && resolution !== shownResolution) {
+      view.setResolution?.(resolution);
+      level = view.getZoomForResolution?.(resolution) ?? view.getZoom();
+    }
+    if (typeof zoom === 'number' && zoom !== level) {
+      view.setZoom(zoom);
     }
     if (
-      typeof wsiCamera.zoom === 'number' &&
-      wsiCamera.zoom !== view.getZoom()
+      centerIndex &&
+      (centerIndex[0] !== shownCenter[0] || centerIndex[1] !== shownCenter[1])
     ) {
-      view.setZoom(wsiCamera.zoom);
-    }
-    if (wsiCamera.centerIndex) {
-      view.setCenter(wsiCamera.centerIndex);
-    }
-    if (typeof wsiCamera.rotation === 'number') {
-      view.setRotation(
-        (rendering.slideRotation ?? 0) + (wsiCamera.rotation * Math.PI) / 180
-      );
+      view.setCenter(view.getConstrainedCenter?.(centerIndex) ?? centerIndex);
     }
   }
 

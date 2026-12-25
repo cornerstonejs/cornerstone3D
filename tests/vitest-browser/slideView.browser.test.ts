@@ -339,6 +339,13 @@ describe('the view of a slide', () => {
     viewport.setViewFraming({ zoom: 3, rotation: 40 });
     viewport.resetViewState();
     expect(viewport.getRotation()).toBeCloseTo(0, 6);
+
+    // A turned slide has no border, so at the fit it shows larger meanwhile.
+    viewport.setViewFraming({ zoom: 1, pan: [0, 0] });
+    viewport.setViewFraming({ rotation: 45 });
+    expect(viewport.getViewFraming().zoom).toBeGreaterThan(1.4);
+    viewport.resetViewState();
+    expectClose(slideBox(viewport), [40, 0, 440, 400]);
   });
 });
 

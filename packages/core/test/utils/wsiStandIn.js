@@ -31,7 +31,8 @@ const clamp = (value, low, high) =>
  * - a change draws a frame of the map;
  * - with `withinSlide`, as in a real map, the resolution stops at the one that
  *   shows the whole slide, the centre stops where the canvas would show more
- *   than the slide, and a slide smaller than the canvas is centred. It is off
+ *   than the slide, and a slide smaller than the canvas is centred. The map
+ *   remembers what it was given past these limits. It is off
  *   for the tests of the arithmetic of the zoom and the pan, which ask for
  *   views that a real map does not take.
  *
@@ -68,22 +69,26 @@ export function createView(slideRotation = 0, { withinSlide = false } = {}) {
       limits.finest
     );
   };
-  const apply = () => {
-    const before = JSON.stringify(state);
-    const resolution = constrain(target.resolution);
+  const constrainCenter = (center, resolution = state.resolution) => {
     const [width, height] = turnedSize(target.rotation).map(
       (length) => (length * resolution) / 2
     );
 
+    return withinSlide
+      ? [
+          clamp(center[0], EXTENT[0] + width, EXTENT[2] - width),
+          clamp(center[1], EXTENT[1] + height, EXTENT[3] - height),
+        ]
+      : [...center];
+  };
+  const apply = () => {
+    const before = JSON.stringify(state);
+    const resolution = constrain(target.resolution);
+
     Object.assign(state, {
       resolution,
       rotation: target.rotation,
-      center: withinSlide
-        ? [
-            clamp(target.center[0], EXTENT[0] + width, EXTENT[2] - width),
-            clamp(target.center[1], EXTENT[1] + height, EXTENT[3] - height),
-          ]
-        : [...target.center],
+      center: constrainCenter(target.center, resolution),
     });
 
     if (JSON.stringify(state) !== before) {
@@ -103,6 +108,7 @@ export function createView(slideRotation = 0, { withinSlide = false } = {}) {
     setResolution: (resolution) => set({ resolution }),
     ...(withinSlide && {
       getConstrainedResolution: (resolution) => constrain(resolution),
+      getConstrainedCenter: (center) => constrainCenter(center),
     }),
     getMinResolution: () => limits.finest,
     getMaxResolution: () => limits.coarsest,
