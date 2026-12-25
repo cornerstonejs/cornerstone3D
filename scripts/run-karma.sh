@@ -90,9 +90,9 @@ node "$ROOT_DIR/scripts/generate-karma-html-report.js" "$LOG_FILE" "" "$REPORT_N
 
 # The decoder tests have their own karma run, karma.decoders.conf.js. They
 # draw nothing, so the CPU pass skips them, and so does a run narrowed with
-# KARMA_GREP or KARMA_PACKAGE.
+# KARMA_GREP, KARMA_PACKAGE or KARMA_FILES.
 DECODERS_EXIT_CODE=0
-if [[ "$FORCE_CPU_RENDERING" != "true" && -z "${KARMA_GREP:-}" && -z "${KARMA_PACKAGE:-}" ]]; then
+if [[ "$FORCE_CPU_RENDERING" != "true" && -z "${KARMA_GREP:-}" && -z "${KARMA_PACKAGE:-}" && -z "${KARMA_FILES:-}" ]]; then
   echo
   echo "Suite: karma decoders"
   echo

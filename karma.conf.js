@@ -2,6 +2,7 @@
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { createHash } = require('crypto');
 const { execFileSync } = require('child_process');
 
 /**
@@ -158,6 +159,48 @@ const outputPath =
 const forceCpuRendering = process.env.FORCE_CPU_RENDERING === 'true';
 const grepPattern = process.env.KARMA_GREP;
 
+/**
+ * The test files that `KARMA_FILES` names, separated by commas, or undefined.
+ * `KARMA_GREP` only picks which tests run, after webpack has bundled every test
+ * file. With the files named, webpack bundles nothing but them.
+ */
+const testFiles = process.env.KARMA_FILES?.split(',')
+  .map((file) => file.trim())
+  .filter(Boolean)
+  .map((file) => path.relative(__dirname, path.resolve(file)));
+
+if (testFiles?.length === 0) {
+  throw new Error('KARMA_FILES is set, but names no file');
+}
+
+for (const file of testFiles ?? []) {
+  if (!/^packages[\\/](core|tools)[\\/]test[\\/].*_test\.js$/.test(file)) {
+    throw new Error(
+      `KARMA_FILES: ${file} is no Karma test of core or tools (packages/<package>/test/**/*_test.js)`
+    );
+  }
+  if (!fs.existsSync(path.join(__dirname, file))) {
+    throw new Error(`KARMA_FILES: ${file} does not exist`);
+  }
+}
+
+/**
+ * Where babel-loader keeps the compiled files between two runs. Its key holds
+ * the source and the options of a file, but not the versions of the plugins, so
+ * the folder is named after the lockfile. CI starts without the folder, and
+ * would only pay for writing it.
+ */
+const compiledFiles =
+  !process.env.CI &&
+  path.join(
+    __dirname,
+    'node_modules/.cache/karma-babel',
+    createHash('sha256')
+      .update(fs.readFileSync(path.join(__dirname, 'pnpm-lock.yaml')))
+      .digest('hex')
+      .slice(0, 16)
+  );
+
 /** @param {import('karma').Config} config */
 module.exports = function (config) {
   config.set({
@@ -226,12 +269,14 @@ module.exports = function (config) {
             },
           ]
         : []),
-      ...(process.env.KARMA_PACKAGE === 'core'
-        ? []
-        : ['packages/tools/test/**/*_test.js']),
-      ...(process.env.KARMA_PACKAGE === 'tools'
-        ? []
-        : ['packages/core/test/**/*_test.js']),
+      ...(testFiles ?? [
+        ...(process.env.KARMA_PACKAGE === 'core'
+          ? []
+          : ['packages/tools/test/**/*_test.js']),
+        ...(process.env.KARMA_PACKAGE === 'tools'
+          ? []
+          : ['packages/core/test/**/*_test.js']),
+      ]),
       // packages/dicomImageLoader/test/decoders_test.ts has its own karma run,
       // karma.decoders.conf.js, with the long timeouts its wasm codecs need.
       // In this run the browser was sometimes lost in that block.
@@ -309,6 +354,7 @@ module.exports = function (config) {
               loader: 'babel-loader',
               options: {
                 plugins: [['babel-plugin-istanbul', {}]],
+                cacheDirectory: compiledFiles,
               },
             },
           },
