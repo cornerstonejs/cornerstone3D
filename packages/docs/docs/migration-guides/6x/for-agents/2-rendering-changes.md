@@ -4256,6 +4256,18 @@ angle.
   state are the zoom level of the map of the microscopy viewer, which is
   another number: copy a zoom to a viewport of another family through
   `viewportProjection`.
+- **The zoom in ends at 32 CSS pixels for one pixel of the slide,** a
+  `resolution` of 1/32 in the view state. It had no end, also in 5.x: the wheel
+  went on into one flat colour, where the world points, in single precision, no
+  longer matched the picture. The limit holds for the wheel, a trackpad, a
+  pinch, a zoom to a box, the zoom tool, `setZoom()`, `setViewFraming()` and
+  `setViewState()`. A stored view that is further in opens at the limit, at the
+  same place. A linked viewport whose slide has fewer pixels stops at its own
+  limit, while the others go on. A slide with so few pixels that it needs more to
+  fill the viewport ends at the fit. The pixels are CSS pixels, so the limit is
+  the same on a display with a device pixel ratio of 2, where one pixel of the
+  slide then takes 64 pixels of the display. A pinch stops at both ends of the
+  zoom and no longer springs back from beyond them.
 - **A narrower window gives more contrast.** `lower` of `voiRange` is black and
   `upper` is white, and `averageWhite` becomes neutral. 5.x had this
   the wrong way round, on slides and on videos. Drop windows that your

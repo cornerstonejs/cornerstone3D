@@ -55,6 +55,10 @@ export interface WSIMapViewLike {
   /** The centre that the view allows nearest to a centre. */
   getConstrainedCenter?(center: [number, number]): [number, number];
   getExtent?(): number[];
+  /** Whether the view moves by itself, as after a step of the wheel. */
+  getAnimating?(): boolean;
+  /** Whether a gesture of the map is under way. */
+  getInteracting?(): boolean;
   /** The largest resolution of the view, as the OpenLayers view gives it. */
   getMaxResolution?(): number;
   /** The finest resolution of the view, as the OpenLayers view gives it. */
@@ -68,7 +72,14 @@ export interface WSIMapViewLike {
   getZoom(): number;
   /** The zoom level of a resolution. */
   getZoomForResolution?(resolution: number): number;
+  /** Sets a property or an option of the view, as every OpenLayers object. */
+  set?(key: string, value: unknown): void;
   setCenter(center: [number, number]): void;
+  /**
+   * Moves the limit of the finest resolution to a zoom level, a whole number of
+   * levels from the one of `setMinZoom`.
+   */
+  setMaxZoom?(zoom: number): void;
   /** Moves the limit of the coarsest resolution to a zoom level. */
   setMinZoom?(zoom: number): void;
   setResolution?(resolution: number): void;

@@ -59,6 +59,21 @@ describe.each(Object.entries(TURNS))('A turn with %s', (_, turn) => {
     expect(viewOf(viewport)).toEqual(before);
   });
 
+  it('and back leaves a slide at the fit as it was, however long it was turned', async () => {
+    const viewport = await mount({ zoom: 1, pan: [0, 0] });
+    const before = viewOf(viewport);
+    const frame = () => new Promise(requestAnimationFrame);
+
+    turn(viewport, 45);
+    // The map draws the turned slide some times.
+    await frame();
+    await frame();
+    expect(viewport.getViewFraming().zoom).toBeGreaterThan(1.2);
+    turn(viewport, 0);
+    await frame();
+    expect(viewOf(viewport)).toEqual(before);
+  });
+
   it('keeps a zoom that was set on the turned slide', async () => {
     const viewport = await mount({ zoom: 1, pan: [0, 0] });
 

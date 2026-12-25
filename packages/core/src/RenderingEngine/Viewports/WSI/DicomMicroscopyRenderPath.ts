@@ -7,6 +7,7 @@ import {
   getDicomMicroscopyViewer,
   type WSIMapEventLike,
   type WSIMapLike,
+  type WSIMapViewLike,
 } from '../../../utilities/WSIUtilities';
 import type {
   DataAddOptions,
@@ -33,6 +34,13 @@ const EVENT_FRAME_ENDED = 'dicommicroscopyviewer_frame_loading_ended';
 const EVENT_FRAME_ERROR = 'dicommicroscopyviewer_frame_loading_error';
 /** The least zoom level: the whole slide shows in one pixel. */
 const LEAST_LEVEL = -8;
+/**
+ * How many pixels of the screen one pixel of the slide takes along a side at
+ * most. They are CSS pixels, as those of the canvas and of the resolution of
+ * the map: a pixel of the slide then gets as large for the eye on each display,
+ * and a stored view and a linked viewport stop at the same place on each.
+ */
+const MOST_SCREEN_PIXELS = 32;
 /** The map events with which a gesture of the microscopy viewer starts. */
 const GESTURE_EVENTS = ['wheel', 'pointerdown'];
 /** The events with which an interaction starts. */
@@ -96,20 +104,60 @@ function showsViewOf(map: WSIMapLike, event?: WSIMapEventLike): boolean {
 }
 
 /**
- * Lets the map show the whole slide in a pane of any size. Its coarsest
- * resolution shows the longer side of the slide in 256 pixels, so a smaller
- * pane cut the slide off. A lower least level moves that limit and leaves the
- * levels as they are; the map still zooms out no further than the whole slide.
+ * Gives the map the limits of the zoom of a slide.
+ *
+ * Out, it shows the whole slide in a pane of any size. Its coarsest resolution
+ * shows the longer side of the slide in 256 pixels, so a smaller pane cut the
+ * slide off. The map still zooms out no further than the whole slide.
+ *
+ * In, it stops at `MOST_SCREEN_PIXELS`. Past that there is nothing more to see,
+ * and the world points, in single precision, no longer match the picture.
+ *
+ * Both limits are zoom levels, which stay as they are. OpenLayers puts whole
+ * levels between the two, so the least one lies a whole number under the most.
+ *
+ * The limits are hard. The map would let a pinch and a trackpad go past a limit
+ * and spring back, which moves the point under the fingers. A pan in between
+ * would be worked out from a zoom that does not last, and the pan is measured
+ * from the centre of the slide: far in, one per cent of it is many screens.
  */
-function showWholeSlideInSmallPanes(map: WSIMapLike): void {
+function limitZoom(map: WSIMapLike): void {
   const view = map.getView();
 
-  if (!view?.setMinZoom || !view.fit) {
+  if (
+    !view?.setMinZoom ||
+    !view.setMaxZoom ||
+    view.getZoomForResolution === undefined
+  ) {
     return;
   }
 
-  view.setMinZoom(LEAST_LEVEL);
-  view.fit(view.getProjection().getExtent(), { size: map.getSize?.() });
+  const most = view.getZoomForResolution(1 / MOST_SCREEN_PIXELS);
+
+  view.set?.('smoothResolutionConstraint', false);
+  view.setMinZoom(most - Math.ceil(most - LEAST_LEVEL));
+  // Between two whole levels, so that no rounding takes one off.
+  view.setMaxZoom(most + 0.5);
+  view.fit?.(view.getProjection().getExtent(), { size: map.getSize?.() });
+}
+
+/**
+ * Lets the map forget a zoom past its limits. It remembers the resolution that
+ * a gesture or a call asked for and shows the limit, so a slide that was zoomed
+ * out past its fit got smaller with the next smaller size of the pane. Only a
+ * turned slide needs that memory: with the turn back it is as large as before.
+ */
+function forgetZoomPastLimits(
+  view: WSIMapViewLike,
+  slideRotation: number
+): void {
+  if (
+    view.getRotation() === slideRotation &&
+    !view.getInteracting?.() &&
+    !view.getAnimating?.()
+  ) {
+    view.setResolution?.(view.getResolution());
+  }
 }
 
 /** @internal */
@@ -177,7 +225,7 @@ export class DicomMicroscopyRenderPath
 
     const map = viewer.getMap();
 
-    showWholeSlideInSmallPanes(map);
+    limitZoom(map);
     // The controls of the viewer, such as the overview, lie in the viewport.
     // Without this, a drag in the overview also draws on the slide.
     const controls = map.getOverlayContainerStopEvent?.();
@@ -188,6 +236,7 @@ export class DicomMicroscopyRenderPath
     );
     const slideRotation = map.getView()?.getRotation() ?? 0;
     const postrenderHandler = () => {
+      forgetZoomPastLimits(map.getView(), slideRotation);
       ctx.onMapFrame(data.id);
       triggerEvent(ctx.element, EVENTS.IMAGE_RENDERED, {
         element: ctx.element,

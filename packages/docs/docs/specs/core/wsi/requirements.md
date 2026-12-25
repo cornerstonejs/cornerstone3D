@@ -49,6 +49,13 @@ change a requirement.
 
 - **WSI-U-5** The clinician can zoom in from the fit. A zoom at a point keeps that
   point in its place on the screen. The slide gets no smaller than the fit.
+- **WSI-U-20** The zoom in ends where one pixel of the slide is 32 pixels wide on
+  the screen, whichever way the clinician or the application zooms. The point
+  under the pointer stays in its place there too, and a pan keeps the zoom. A
+  slide with so few pixels that it needs more to fill the viewport ends at the
+  fit. The pixels of the screen are those that the application lays its pages
+  out in, not the finer ones of a display with a high density, so a pixel of the
+  slide gets as large for the eye on each display.
 - **WSI-U-6** The clinician can pan. The slide moves with the pointer at each
   magnification and rotation, and stops at its edges.
 - **WSI-U-7** The clinician can rotate the slide by any angle, about the centre of

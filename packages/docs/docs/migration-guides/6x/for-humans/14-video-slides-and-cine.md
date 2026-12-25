@@ -72,6 +72,8 @@ work in Safari now.
   did nothing.
 - **Another slide opens whole and straight.** The slide before leaves at once,
   so the viewport is empty until the new one is there.
+- **The zoom has an end:** one pixel of the slide gets at most 32 pixels wide on
+  the screen. A saved view that is closer opens at that limit.
 - **Linked viewports follow every move of a slide,** also a zoom with the mouse
   wheel or two fingers, and a drag in the overview.
 - **One gesture does one thing.** If your zoom tool is on the wheel, a slide no

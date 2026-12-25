@@ -15,7 +15,6 @@ export const IMAGE_ID = 'wadors:https://server/studies/1/series/2/instances/3';
  * 32, so the fit of the slide, a resolution of 100, is at a level below 0.
  */
 const LEVEL_0_RESOLUTION = 32;
-const EXTENT = [0, -ROWS, COLUMNS, 0];
 
 const clamp = (value, low, high) =>
   low > high ? (low + high) / 2 : Math.min(Math.max(value, low), high);
@@ -27,7 +26,8 @@ const clamp = (value, low, high) =>
  *
  * - the zoom level and the resolution are tied;
  * - the resolution stops at `setMinZoom` and `setMaxZoom`, and the centre is
- *   not corrected for that;
+ *   not corrected for that. There are whole levels between the two, so the
+ *   finest resolution is the one of the last whole level;
  * - a change draws a frame of the map;
  * - with `withinSlide`, as in a real map, the resolution stops at the one that
  *   shows the whole slide, the centre stops where the canvas would show more
@@ -40,7 +40,11 @@ const clamp = (value, low, high) =>
  * several frames, and its pinch goes past the limits and comes back. The tests
  * in `tests/vitest-browser/slideGestures.browser.test.ts` have the real map.
  */
-export function createView(slideRotation = 0, { withinSlide = false } = {}) {
+export function createView(
+  slideRotation = 0,
+  { withinSlide = false, columns = COLUMNS, rows = ROWS } = {}
+) {
+  const extent = [0, -rows, columns, 0];
   const state = {
     center: [1000, -2000],
     resolution: 4,
@@ -61,12 +65,14 @@ export function createView(slideRotation = 0, { withinSlide = false } = {}) {
   const constrain = (resolution, rotation = target.rotation) => {
     const [width, height] = turnedSize(rotation);
     const whole = withinSlide
-      ? Math.max(COLUMNS / width, ROWS / height)
+      ? Math.max(columns / width, rows / height)
       : Infinity;
 
-    return Math.max(
-      Math.min(resolution, whole, limits.coarsest),
-      limits.finest
+    // A slide with few pixels fills the canvas at a resolution under the finest.
+    return Math.min(
+      Math.max(resolution, limits.finest),
+      whole,
+      limits.coarsest
     );
   };
   const constrainCenter = (center, resolution = state.resolution) => {
@@ -76,8 +82,8 @@ export function createView(slideRotation = 0, { withinSlide = false } = {}) {
 
     return withinSlide
       ? [
-          clamp(center[0], EXTENT[0] + width, EXTENT[2] - width),
-          clamp(center[1], EXTENT[1] + height, EXTENT[3] - height),
+          clamp(center[0], extent[0] + width, extent[2] - width),
+          clamp(center[1], extent[1] + height, extent[3] - height),
         ]
       : [...center];
   };
@@ -100,6 +106,21 @@ export function createView(slideRotation = 0, { withinSlide = false } = {}) {
     apply();
   };
   const resolutionOf = (zoom) => LEVEL_0_RESOLUTION / Math.pow(2, zoom);
+  const zoomOf = (resolution) => Math.log2(LEVEL_0_RESOLUTION / resolution);
+  const levels = {};
+  const limitLevels = (part) => {
+    const { least, most } = Object.assign(levels, part);
+
+    if (least !== undefined) {
+      limits.coarsest = resolutionOf(least);
+    }
+    if (most !== undefined) {
+      limits.finest = resolutionOf(
+        (least ?? 0) + Math.floor(most - (least ?? 0))
+      );
+    }
+    apply();
+  };
 
   return {
     getCenter: () => [...state.center],
@@ -112,25 +133,23 @@ export function createView(slideRotation = 0, { withinSlide = false } = {}) {
     }),
     getMinResolution: () => limits.finest,
     getMaxResolution: () => limits.coarsest,
-    setMaxZoom: (zoom) => {
-      limits.finest = resolutionOf(zoom);
-      apply();
-    },
-    setMinZoom: (zoom) => {
-      limits.coarsest = resolutionOf(zoom);
-      apply();
-    },
+    setMaxZoom: (zoom) => limitLevels({ most: zoom }),
+    setMinZoom: (zoom) => limitLevels({ least: zoom }),
     getResolutionForZoom: resolutionOf,
-    getZoom: () => Math.log2(LEVEL_0_RESOLUTION / state.resolution),
+    getZoomForResolution: zoomOf,
+    getZoom: () => zoomOf(state.resolution),
     setZoom: (zoom) => set({ resolution: resolutionOf(zoom) }),
     getRotation: () => state.rotation,
     setRotation: (rotation) => set({ rotation }),
-    getProjection: () => ({ getExtent: () => [...EXTENT] }),
-    /** Called by the map: OpenLayers applies the limits of the new size. */
+    getProjection: () => ({ getExtent: () => [...extent] }),
+    /**
+     * Called by the map: OpenLayers applies the limits of the new size to what
+     * it was asked for, and what it shows then is what it was asked for.
+     */
     setViewportSize: (next) => {
       size = [...next];
-      Object.assign(target, state);
       apply();
+      Object.assign(target, state);
     },
     onChange: (listener) => {
       changed = listener;
@@ -142,14 +161,14 @@ export function createView(slideRotation = 0, { withinSlide = false } = {}) {
  * The DICOMweb metadata of the slide: one volume image with the pixel
  * spacing, the origin and the frame of reference of the constants above.
  */
-function createSlideMetadata() {
+function createSlideMetadata(columns, rows) {
   return {
     NumberOfFrames: 1,
-    TotalPixelMatrixColumns: COLUMNS,
-    TotalPixelMatrixRows: ROWS,
+    TotalPixelMatrixColumns: columns,
+    TotalPixelMatrixRows: rows,
     ImageOrientationSlide: [1, 0, 0, 0, 1, 0],
-    ImagedVolumeWidth: COLUMNS * SPACING,
-    ImagedVolumeHeight: ROWS * SPACING,
+    ImagedVolumeWidth: columns * SPACING,
+    ImagedVolumeHeight: rows * SPACING,
     ImagedVolumeDepth: 1,
     TotalPixelMatrixOriginSequence: [
       {
@@ -164,8 +183,8 @@ function createSlideMetadata() {
 }
 
 /** A stand-in for the DICOMweb client that gives the slide metadata. */
-export function createClient() {
-  return { getDICOMwebMetadata: () => createSlideMetadata() };
+export function createClient(columns = COLUMNS, rows = ROWS) {
+  return { getDICOMwebMetadata: () => createSlideMetadata(columns, rows) };
 }
 
 /**
@@ -341,7 +360,8 @@ export async function withMicroscopyViewer(
  * Mounts the slide on a next WSI viewport class (the direct class or the
  * adapter) through the default data provider and the real microscopy render
  * path, as an application does. Without a web client the data has none, and
- * without a canvas the viewport gets only the element. Gives the viewport,
+ * without a canvas the viewport gets only the element. The slide has the given
+ * `size`, in columns and rows. Gives the viewport,
  * its element, and the view and the map of the slide.
  */
 export async function mountNext(
@@ -351,6 +371,7 @@ export async function mountNext(
     withWebClient = true,
     withCanvas = true,
     withinSlide = false,
+    size: [columns, rows] = [COLUMNS, ROWS],
     defaultOptions,
   } = {}
 ) {
@@ -367,7 +388,7 @@ export async function mountNext(
     imageIds: [IMAGE_ID],
     options: {
       miniNavigationOverlay: false,
-      webClient: withWebClient ? createClient() : undefined,
+      webClient: withWebClient ? createClient(columns, rows) : undefined,
     },
   });
 
@@ -376,7 +397,7 @@ export async function mountNext(
     slideRotation,
     () => viewport.setDisplaySets({ displaySetId: IMAGE_ID }),
     maps,
-    { withinSlide }
+    { withinSlide, columns, rows }
   );
 
   return { viewport, element, view, map: maps[maps.length - 1] };
