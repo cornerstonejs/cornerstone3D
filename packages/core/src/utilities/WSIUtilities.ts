@@ -40,6 +40,8 @@ export interface WSIClientLike {
 }
 
 export interface WSIMapViewLike {
+  /** Shows an extent of the map as large as a size allows. */
+  fit?(extent: number[], options?: { size?: number[] }): void;
   getCenter(): [number, number];
   /**
    * The resolution that the view allows nearest to a resolution, as the
@@ -60,6 +62,8 @@ export interface WSIMapViewLike {
   getRotation(): number;
   getZoom(): number;
   setCenter(center: [number, number]): void;
+  /** Moves the limit of the coarsest resolution to a zoom level. */
+  setMinZoom?(zoom: number): void;
   setResolution?(resolution: number): void;
   setRotation(rotation: number): void;
   setZoom(zoom: number): void;
@@ -124,6 +128,7 @@ export interface DicomMicroscopyViewerLike {
       metadata: WSIImageVolumeLike[];
       controls: string[];
       retrieveRendered: boolean;
+      useTileGridResolutions?: boolean;
       bindings: Record<string, unknown>;
     }) => WSIViewerLike;
   };

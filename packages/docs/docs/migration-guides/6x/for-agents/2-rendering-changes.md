@@ -4186,6 +4186,14 @@ angle.
   square or on a canvas of another size. `getViewState().zoom` is undefined
   until a slide is mounted. A slide mounted in place of another one starts at
   its own fit and keeps the rotation.
+- **Every slide opens whole and zooms on.** A slide with a `THUMBNAIL` image, or
+  with one level alone, opened cut off, stopped at one pixel of the slide for
+  one of the screen, and a slide of one level had no zoom at all. Any slide was
+  cut off in a pane where its longer side has less than 256 pixels. That was so
+  in 5.x too. The zoom levels of `getZoom()` count from the size of the slide
+  now for every slide: for those with a thumbnail and those of one level they
+  were the indices of its images, so a stored level of such a slide means
+  another zoom.
 - **Pan.** `getPan()` and `setPan(pan)` are in canvas pixels on the screen, as
   on every viewport type, and a canvas delta added to `getPan()` moves the
   slide by that delta, also when it is turned. The pan is measured from the

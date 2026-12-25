@@ -6,6 +6,7 @@ import { isGestureTaken } from '../../../utilities/viewerGestureBridge';
 import {
   getDicomMicroscopyViewer,
   type WSIMapEventLike,
+  type WSIMapLike,
 } from '../../../utilities/WSIUtilities';
 import type {
   DataAddOptions,
@@ -30,6 +31,8 @@ const EVENT_RENDERCOMPLETE = 'rendercomplete';
 /** The events of the viewer for a frame that it loaded or failed to load. */
 const EVENT_FRAME_ENDED = 'dicommicroscopyviewer_frame_loading_ended';
 const EVENT_FRAME_ERROR = 'dicommicroscopyviewer_frame_loading_error';
+/** The least zoom level: the whole slide shows in one pixel. */
+const LEAST_LEVEL = -8;
 /** The map events with which a gesture of the microscopy viewer starts. */
 const GESTURE_EVENTS = ['wheel', 'pointerdown'];
 /** The events with which an interaction starts. */
@@ -68,6 +71,23 @@ function reportFailedFrame(
   };
 
   triggerEvent(eventTarget, EVENTS.IMAGE_LOAD_FAILED, detail);
+}
+
+/**
+ * Lets the map show the whole slide in a pane of any size. Its coarsest
+ * resolution shows the longer side of the slide in 256 pixels, so a smaller
+ * pane cut the slide off. A lower least level moves that limit and leaves the
+ * levels as they are; the map still zooms out no further than the whole slide.
+ */
+function showWholeSlideInSmallPanes(map: WSIMapLike): void {
+  const view = map.getView();
+
+  if (!view?.setMinZoom || !view.fit) {
+    return;
+  }
+
+  view.setMinZoom(LEAST_LEVEL);
+  view.fit(view.getProjection().getExtent(), { size: map.getSize?.() });
 }
 
 /** @internal */
@@ -120,6 +140,10 @@ export class DicomMicroscopyRenderPath
       metadata: slide.volumeImages,
       controls: ['overview', 'position'],
       retrieveRendered: false,
+      // The zoom goes on past the levels of the slide. With the list of its
+      // levels a slide with a thumbnail, or with one level, opened cut off and
+      // zoomed no further than one pixel of the slide for one of the screen.
+      useTileGridResolutions: false,
       bindings: {},
     });
 
@@ -130,6 +154,8 @@ export class DicomMicroscopyRenderPath
     viewer.deactivateDragPanInteraction();
 
     const map = viewer.getMap();
+
+    showWholeSlideInSmallPanes(map);
     // The controls of the viewer, such as the overview, lie in the viewport.
     // Without this, a drag in the overview also draws on the slide.
     const controls = map.getOverlayContainerStopEvent?.();

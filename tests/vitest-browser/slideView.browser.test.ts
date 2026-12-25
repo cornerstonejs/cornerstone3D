@@ -23,6 +23,7 @@ import {
   importMicroscopyViewer,
   loadMicroscopyViewer,
   registerSlide,
+  type SlideImage,
 } from './harness/slide';
 
 // How far the view of a slide goes in the real microscopy viewer, and a
@@ -130,6 +131,58 @@ describe('the view of a slide', () => {
 
     viewport.setViewFraming({ zoom: 50 });
     expect(viewport.getViewFraming().zoom).toBeCloseTo(50, 6);
+  });
+
+  // A thumbnail among the images, or one image alone, made the viewer stop at
+  // the levels of the slide: it opened cut off, and zoomed no further than one
+  // pixel of the slide for one of the screen.
+  test.each<[string, SlideImage[]]>([
+    [
+      'with a thumbnail',
+      [
+        { columns: 2048, rows: 2048 },
+        { columns: 1024, rows: 1024 },
+        { columns: 512, rows: 512, flavor: 'THUMBNAIL' },
+      ],
+    ],
+    ['of one level', [{ columns: 1024, rows: 1024 }]],
+    [
+      'with a label and an overview of the glass',
+      [
+        { columns: 300, rows: 600, flavor: 'LABEL' },
+        { columns: 2048, rows: 2048 },
+        { columns: 512, rows: 512 },
+        { columns: 900, rows: 300, flavor: 'OVERVIEW' },
+      ],
+    ],
+  ])(
+    'opens a slide %s on the whole slide, and zooms in on it',
+    async (_, images) => {
+      registerSlide('slide', GREYS, { images });
+
+      const viewport = await openSlide();
+
+      expectClose(slideBox(viewport), [40, 0, 440, 400]);
+      viewport.setViewFraming({ zoom: 30 });
+      expect(viewport.getViewFraming().zoom).toBeCloseTo(30, 6);
+      expect(viewport.getViewState().resolution).toBeLessThan(1);
+    }
+  );
+
+  test('shows the whole slide in a small pane, at the same zoom levels', async () => {
+    const level = (await openSlide()).getZoom();
+
+    engine.disableElement('pane');
+    element.style.width = '120px';
+    element.style.height = '100px';
+
+    const viewport = await openSlide();
+
+    expectClose(slideBox(viewport), [10, 0, 110, 100]);
+    // 100 pixels in place of 400: two levels less.
+    expect(viewport.getZoom()).toBeCloseTo(level - 2, 6);
+    viewport.setZoom(viewport.getZoom());
+    expectClose(slideBox(viewport), [10, 0, 110, 100]);
   });
 
   test('loads more detail for a zoom', async () => {
