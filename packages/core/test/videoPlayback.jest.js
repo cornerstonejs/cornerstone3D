@@ -17,7 +17,16 @@ let video;
 /** The frame numbers that NEW_IMAGE named since the video opened. */
 let shown;
 
-const landed = () => new Promise((resolve) => setTimeout(resolve, 5));
+/**
+ * Lets a pause or a seek of the stand-in and what follows from it end. Each
+ * turn starts after the timers of the turn before, so a machine that stands
+ * still for a moment does not change the order, as it does with a time.
+ */
+const landed = async () => {
+  for (let turn = 0; turn < 8; turn++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+};
 
 beforeEach(async () => {
   pane = createVideoPane();
