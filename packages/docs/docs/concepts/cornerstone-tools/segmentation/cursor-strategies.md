@@ -107,7 +107,7 @@ hexCursorComposition[StrategyCallbacks.RenderCursor] = (
       operationData.centerSegmentIndexInfo.segmentIndex === 0
         ? '1,2'
         : undefined,
-    closed: true,
+    closePath: true,
   });
 };
 ```

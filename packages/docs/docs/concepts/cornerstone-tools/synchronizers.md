@@ -151,6 +151,7 @@ It synchronizes the VOI between the viewports. For instance, if in the 3x3 layou
 
 ```js
 const ctWLSync = synchronizers.createVOISynchronizer('ctWLSync', {
+  syncInvertState: true,
   syncColormap: false,
 });
 
