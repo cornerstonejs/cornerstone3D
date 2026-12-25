@@ -217,6 +217,36 @@ export function Viewer({ displaySetId }) {
 In development React runs each effect twice. That is fine here: the first viewer
 closes before the second one opens.
 
+The parent loads the study, and shows the viewer when the id is there. The `key` gives
+another series a new viewer, without the error of the one before:
+
+```jsx title="src/Study.jsx"
+import { useEffect, useState } from 'react';
+import { loadSeries } from './loadSeries.js';
+import { Viewer } from './Viewer.jsx';
+
+/** `series` has the three values that `createImageIds` takes. */
+export function Study({ series }) {
+  const [displaySetId, setDisplaySetId] = useState(null);
+
+  useEffect(() => {
+    let current = true;
+
+    loadSeries(series)
+      .then((id) => current && setDisplaySetId(id))
+      .catch(console.error);
+
+    return () => {
+      current = false;
+    };
+  }, [series]);
+
+  return (
+    displaySetId && <Viewer key={displaySetId} displaySetId={displaySetId} />
+  );
+}
+```
+
 ### Vue
 
 ```html title="src/Viewer.vue"
@@ -241,6 +271,18 @@ closes before the second one opens.
     @contextmenu.prevent
   ></div>
 </template>
+```
+
+This component opens its viewer once. Give it a `key` where you use it, so that another
+series gets a new viewer. `displaySetId` is a `ref` that takes the result of
+`loadSeries`:
+
+```html
+<Viewer
+  v-if="displaySetId"
+  :key="displaySetId"
+  :display-set-id="displaySetId"
+/>
 ```
 
 Keep viewports, engines and volumes out of `ref()` and `reactive()`. Vue would wrap
