@@ -213,6 +213,9 @@ input.onchange = async () => {
 };
 ```
 
+In TypeScript, name the type of the result, or `instance` has the type `never`: put
+`as NaturalizedInstance` after the call, a type of `@cornerstonejs/metadata`.
+
 The files stay in memory until you let them go. See
 [Close local files](../migration-guides/6x/for-humans/12-loading-and-memory.md#close-local-files).
 
