@@ -96,7 +96,7 @@ export default defineConfig({
   test: {
     include: ['tests/vitest-browser/**/*.browser.test.ts'],
     fileParallelism: false,
-    // `--shard=1/5` splits by the time that the files take.
+    // `--shard=1/4` splits by the time that the files take.
     sequence: { sequencer: TimedSequencer },
     // A wait ends as soon as it is true. One second, the default, is less than a
     // busy machine takes for a first draw, a worker or a decoder.

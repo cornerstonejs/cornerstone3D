@@ -26,7 +26,7 @@ env:
 # suite, change its list and the number after the slash.
 jobs:
   jest:
-    name: Jest (${{ matrix.part }}/3)
+    name: Jest (${{ matrix.part }}/2)
     # The pull request from beta: the push has its own run.
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2]
     steps:
       - name: Checkout code
         uses: actions/checkout@v6.0.3
@@ -51,9 +51,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The compiled sources, which take Jest half of its time. Jest keys them by
+      # The compiled sources, which take Jest half of its time. They are keyed by
       # content, so an old cache is never wrong, only smaller. It is saved once a
-      # week for each part (130 MB), because the repository has 10 GB for all.
+      # week, because the repository has 10 GB for all caches.
       - name: Name the week
         id: week
         run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
@@ -61,7 +61,7 @@ jobs:
       - name: Restore the Jest cache
         uses: actions/cache@v6.1.0
         with:
-          path: .jest-cache
+          path: .jest-cache/every-project
           key: jest-${{ runner.os }}-${{ matrix.part }}-${{ steps.week.outputs.week }}
           restore-keys: |
             jest-${{ runner.os }}-${{ matrix.part }}-
@@ -69,17 +69,17 @@ jobs:
       # The coverage is not measured here, because nothing read it.
       # `pnpm run test:unit` measures it.
       - name: Run Jest
-        run: pnpm exec jest --ci --shard=${{ matrix.part }}/3 --cacheDirectory=.jest-cache
+        run: pnpm exec jest --ci --shard=${{ matrix.part }}/2 --cacheDirectory=.jest-cache
 
   karma:
-    name: Karma (${{ matrix.part }}/3)
+    name: Karma (${{ matrix.part }}/2)
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2]
     steps:
       - name: Checkout code
         uses: actions/checkout@v6.0.3
@@ -99,7 +99,7 @@ jobs:
       - name: Run Karma
         run: pnpm exec karma start --single-run
         env:
-          KARMA_SHARD: ${{ matrix.part }}/3
+          KARMA_SHARD: ${{ matrix.part }}/2
 
       - name: Run the decoder tests
         if: ${{ !cancelled() && matrix.part == 1 }}
@@ -113,7 +113,7 @@ jobs:
           path: ./junit/
 
   browser:
-    name: Vitest in Chromium (${{ matrix.part }}/5)
+    name: Vitest in Chromium (${{ matrix.part }}/4)
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'beta' && github.event.pull_request.head.repo.full_name == github.repository) }}
     # ubuntu-latest is Ubuntu 26.04 now, and Playwright 1.59.1 cannot install
     # its Chromium there. Move on when Playwright is raised to 1.61 or later.
@@ -122,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4]
     steps:
       - name: Checkout code
         uses: actions/checkout@v6.0.3
@@ -143,7 +143,7 @@ jobs:
         run: pnpm exec playwright install --with-deps --only-shell chromium
 
       - name: Run Vitest in Chromium
-        run: pnpm run test:vitest:browser --shard=${{ matrix.part }}/5
+        run: pnpm run test:vitest:browser --shard=${{ matrix.part }}/4
 
   scripts:
     name: CI scripts

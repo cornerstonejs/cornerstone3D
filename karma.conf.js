@@ -166,7 +166,7 @@ const collectCoverage = process.env.COVERAGE === '1';
 
 /**
  * The test files of the run. `KARMA_PACKAGE=core` or `tools` takes those of one
- * package, and `KARMA_SHARD=2/3` one of three parts that take about the same
+ * package, and `KARMA_SHARD=2/3` the second of three parts that take about the same
  * time.
  */
 function getTestFiles() {
