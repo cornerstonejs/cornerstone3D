@@ -23,10 +23,11 @@ DICOM files on a web server work with
 Yes. See [what each bundler needs](./getting-started/vue-angular-react-vite.md) and
 [Open and Close a Viewer](./how-to-guides/open-and-close-a-viewer.md).
 
-### My measurements are gone after I open the page again
+### My measurements do not show after I close and open the viewer
 
-They are stored, but their tool has no mode in the new tool group.
-[Set the tool passive](./concepts/cornerstone-tools/tools.md#tool-modes).
+They are still in memory, but their tool has no mode in the new tool group.
+[Set the tool passive](./concepts/cornerstone-tools/tools.md#tool-modes). A reload of the page removes them, so
+[save them](./concepts/cornerstone-tools/annotation/annotationManager.md) before.
 
 ### The segment statistics fail, but the images show
 
@@ -50,9 +51,8 @@ To keep annotations as plain data, see
 
 ### What is the difference to Cornerstone (legacy)?
 
-Cornerstone (legacy) shows 2D images, with one WebGL canvas for each viewport. Cornerstone3D shows volumes in every
-plane and in 3D. It draws off the screen, and its viewports share the image data, so a layout with ten viewports
-works. See [Legacy to 3D](./migration-guides/legacy-to-3d.md).
+Cornerstone (legacy) shows 2D images only. Cornerstone3D shows volumes in every plane and in 3D. Its viewports share
+the image data, so a layout with ten viewports works. See [Legacy to 3D](./migration-guides/legacy-to-3d.md).
 
 ### How do I upgrade from 5.x to 6.0?
 
