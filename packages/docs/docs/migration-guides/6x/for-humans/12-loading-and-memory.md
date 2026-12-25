@@ -91,6 +91,11 @@ never removes these:
 In 5.x a full cache could remove the mask images of a stack, and the user's
 work with them.
 
+If you made the mask as a volume, with `createAndCacheDerivedLabelmapVolume`, that
+volume stays in the cache after you remove the segmentation, and it keeps its images.
+Remove it too: `cache.removeVolumeLoadObject(maskVolumeId)`. See
+[Open and close a viewer](../../../how-to-guides/open-and-close-a-viewer.md#what-stays-in-memory).
+
 The last row needs your attention. An application that makes derived images
 of its own has to let them go, or they fill the cache:
 

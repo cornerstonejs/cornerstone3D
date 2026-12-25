@@ -124,7 +124,9 @@ Keep the package lock and both reports. Follow the
 [agent guide](./index.md#preview-all-eight-codemods) for the commands
 and [migrate a viewer](./7-display-migration.md) for a worked example.
 
-It reads `.ts`, `.tsx` and JavaScript files. It changes code only where the
+It reads the files with the endings `.ts`, `.mts`, `.cts`, `.tsx`, `.js`, `.jsx`,
+`.mjs` and `.cjs`. **It skips `.vue` and `.svelte` files without a word**, so see
+[Vue and Svelte](./index.md#vue-and-svelte-files). It changes code only where the
 file shows that it is Cornerstone's: a name bound to an import of
 `@cornerstonejs/*`, a viewport got from a rendering engine, an enabled
 element or a Cornerstone type, a viewport input or a configuration that
@@ -1426,7 +1428,7 @@ once more, with the list of
   `setRenderBackend()` does not. Code that ran without `init()` because of
   the old call throws at `new RenderingEngine()`:
   `@cornerstonejs/core is not initialized, run init() first`. Call
-  `await init()` first, as the sample does.
+  `init()` first, as the sample does.
 - Call `setRenderBackend('cpu')` after `init()`, or pass
   `rendering.planar.renderBackend` to `init`. `init(configuration)` starts
   from the default configuration and its argument, so a backend that was set

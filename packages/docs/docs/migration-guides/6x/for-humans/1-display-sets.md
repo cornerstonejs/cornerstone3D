@@ -51,6 +51,9 @@ await viewport.setDisplaySets({ displaySetId: 'ct' });
 `displaySetRegistry` in `@cornerstonejs/metadata` (also exported from
 `@cornerstonejs/core`) is the single store every viewport reads.
 
+[Display Sets](../../../concepts/cornerstone-metadata/display-sets.md#the-split--create--consume-pipeline)
+has `getNaturalizedInstance` and the whole function.
+
 ```ts
 // Group series instances using the default split rules
 splitImageIdsBySplitRules(imageIds, {
