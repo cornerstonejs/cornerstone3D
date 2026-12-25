@@ -111,6 +111,7 @@ module.exports = {
       },
       items: [
         'how-to-guides/open-and-close-a-viewer',
+        'how-to-guides/save-and-load-a-segmentation',
         'how-to-guides/configuration',
         'how-to-guides/custom-tools',
         'how-to-guides/custom-image-loader',
@@ -228,7 +229,6 @@ module.exports = {
                 'concepts/progressive-loading/volumeProgressive',
               ],
             },
-            // 'concepts/progressive-loading/static-wado',
             'concepts/progressive-loading/non-htj2k-progressive',
           ],
         },
