@@ -63,6 +63,17 @@ ignore these warnings.
 pnpm add @cornerstonejs/core@beta @cornerstonejs/metadata@beta @cornerstonejs/tools@beta @cornerstonejs/dicom-image-loader@beta
 ```
 
+A new pnpm leaves out versions that are less than a day old, so `@beta` can give an older
+beta. With the adapters it also stops at a script of `core-js-pure`, which only prints a
+message. These settings solve both:
+
+```yaml title="pnpm-workspace.yaml"
+minimumReleaseAgeExclude:
+  - '@cornerstonejs/*'
+allowBuilds:
+  core-js-pure: false
+```
+
 ## In Node.js
 
 The packages can be imported in Node.js without a browser, for example by a server that

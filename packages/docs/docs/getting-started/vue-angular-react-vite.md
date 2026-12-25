@@ -88,6 +88,9 @@ const nextConfig = {
 export default nextConfig;
 ```
 
+A new application with Tailwind CSS has a `turbopack` entry already. Add `resolveAlias` to it, and
+keep the rest.
+
 Turbopack finds the workers and the WebAssembly files by itself.
 
 - **Client component.** Put the viewer into a component that starts with
