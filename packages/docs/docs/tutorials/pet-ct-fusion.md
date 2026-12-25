@@ -116,10 +116,11 @@ The factor needs these headers:
 
 `GML` values are SUV already, and a Philips PET in counts has its own factor in the file.
 
-If something is missing, **there is no factor and no error**. The pixels keep the values of
-the file, which are often in the thousands, and the tools print `raw` in place of `SUV`. A
-window of 0 to 5 then shows a black or a white picture. So ask first, as above, and let the
-viewport use the window of the file.
+If something is missing, **there is no factor and no error**. The pixels keep the values
+of the file, which are often in the thousands, and the tools print `raw` in place of
+`SUV`, or the unit of the file where a viewport draws the acquired images. A window of 0
+to 5 then shows a black or a white picture. So ask first, as above, and let the viewport
+use the window of the file.
 
 If you know the factor from elsewhere, give it **before** the images load, because the
 image loader applies it:

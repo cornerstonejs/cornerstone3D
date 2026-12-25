@@ -32,7 +32,8 @@ difference in this table is expected.
 | Areas with cutouts                                                    | A hole is subtracted                                                                                                                                                                                |
 | NIfTI values                                                          | The [scale](./12-loading-and-memory.md#nifti-files) of the file is applied                                                                                                                          |
 
-Values of a report that you load stay as they were written.
+Values of a report that you load can be measured again. See
+[Values from a report](./7-measurements.md#values-from-a-report).
 
 ## Code to remove
 
@@ -91,7 +92,8 @@ the old behavior.
 5. Run your model with a preview. Paint while it runs, and see that your
    message appears. Run it again, accept, and undo twice.
 6. Export the segmentation and open the file again.
-7. Open an old report. Its values stay, also beside an MPR.
+7. Open an old report, also beside an MPR, and compare the
+   [values that show](./7-measurements.md#values-from-a-report) with those of the file.
 8. Open a PET/CT, and read an SUV on the PET and on the fusion.
 9. Open a 4D series in two viewports, and step one of them.
 10. Open three large studies one after the other. Go back to the first. Its

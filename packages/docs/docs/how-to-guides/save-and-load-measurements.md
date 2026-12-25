@@ -10,11 +10,12 @@ DICOM stores measurements in a structured report (SR). The adapters package writ
 it:
 
 ```bash
-npm install @cornerstonejs/adapters@beta
+npm install @cornerstonejs/adapters@beta @dcmjs-org/legacy
 ```
 
-Install it at the same version as the other packages. With Yarn, add its `@dcmjs-org` packages
-too, see [Save and Load a Segmentation](./save-and-load-a-segmentation.md).
+Give the adapters the same version as the other `@cornerstonejs` packages. The code on this
+page imports `@dcmjs-org/legacy` itself. With Yarn, add `@dcmjs-org/core` and
+`@dcmjs-org/dcmjs` too.
 
 ## Save
 
@@ -124,15 +125,18 @@ The function returns the ids of the annotations. To see them, each tool has to b
 of the viewport, for example `toolGroup.setToolPassive('Length')`.
 
 **Which values show?** A measurement on an acquired image is measured again from the pixels when
-its image shows. To keep the values that the report states, say that they are up to date, before
-you add the annotation:
+its image shows, and that replaces the values of the report. To keep them, say that they are up
+to date, before you add the annotation:
 
 ```js
 measurement.annotation.invalidated = false;
 ```
 
-They then stay until the user moves the measurement. A measurement in 3D has both values: the
-viewport shows what it measures, and `getMeasurements()` also gives what the report states.
+They then stay until the user moves the measurement. A viewport that draws the acquired images
+shows them. A viewport that cuts its slice from a volume shows what it measures there.
+
+A measurement in 3D keeps the values of the report, and each viewport shows what it measures.
+`getMeasurements()` gives both.
 
 A report of another application can hold measurements that no adapter knows. These are left out,
 with a warning in the console if one cannot be read. The function reads reports with the

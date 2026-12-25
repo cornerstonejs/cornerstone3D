@@ -100,7 +100,8 @@ let its `imagePlaneModule` say `hasPixelSpacing`. A spacing of 1 can mean
 "1 mm" or "unknown", and only you can tell them apart.
 
 **SUV needs a valid factor, and the loader has to use it.** A PET without one keeps
-the unit of its file, such as Bq/mL.
+the values of its file. They have the unit of the file, such as `BQML`, where a viewport draws
+the acquired images, and read `raw` where it draws a volume.
 
 - Register the factor before the images load. One that comes later changes no
   pixel, so the values stay in Bq/mL and say so.
@@ -183,10 +184,23 @@ with gaps, tilted series and coronal or sagittal scans.
 
 ## Values from a report
 
-When you load a report, its values stay as they were written. New pixels do
-not replace them, also when another viewport opens the series as an MPR. They
-are measured again when the user moves the finding or calibrates the image.
-A new label does not change them.
+What you see after you load a report depends on the finding:
+
+| The finding                                  | A viewport shows | The value of the report                                |
+| -------------------------------------------- | ---------------- | ------------------------------------------------------ |
+| Was measured on an acquired image            | What it measures | Is replaced when the image shows                       |
+| Is stored in 3D, for example from a reformat | What it measures | Stays. `getMeasurements()` gives it next to the others |
+
+To keep the value of the first kind, mark the finding as up to date before it is drawn:
+
+```ts
+const imported = annotation.state.getAnnotation(lengthUID);
+if (imported) imported.invalidated = false;
+```
+
+A viewport that draws the acquired images then shows the value of the report. An MPR shows
+what it measures itself, and does not replace that value. It is measured again when the user
+moves the finding or calibrates the image. A new label does not change it.
 
 To measure again on purpose, mark the finding as outdated:
 
