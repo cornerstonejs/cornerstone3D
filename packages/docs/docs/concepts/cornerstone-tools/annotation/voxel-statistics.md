@@ -15,23 +15,9 @@ thickness. Some tools draw a **solid** instead, such as a sphere or a box, and
 the solid holds every voxel inside it. Either way the tool needs the same thing:
 every voxel of that set, exactly once each.
 
-Producing that set is harder than it looks, and Cornerstone3D already contains
-four separate attempts at it:
-
-| tool                    | how it walks the voxels                                                                                         |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `RectangleROITool`      | the index-space bounding box of the two corner handles, and no shape test at all                                |
-| `EllipticalROITool`     | the same bounding box, plus `pointInEllipse` on every voxel in the box                                          |
-| `CircleROITool`         | the same bounding box, plus a sphere test on every voxel in the box                                             |
-| `PlanarFreehandROITool` | the same bounding box, plus `worldToCanvas` on every voxel, and a crossing count that carries state across rows |
-
-Every one of the four is a bounding box paired with a per-voxel test, and every
-one of the four is wrong in a different way. The rectangle omits the test, so it
-is exact for an axis-aligned rectangle and it over-counts the corners of a
-rotated one. The freehand tool works in canvas coordinates, so the answer moves
-when the user zooms. All four build the box from one slice, so all four return a
-sheet one voxel thick. Three failure modes follow, and no choice of sample step
-size reaches any of the three.
+Producing that set is harder than it looks. The obvious way is a bounding box around the
+handles, with a test on each voxel in it. That fails in three ways, and no choice of sample
+step size reaches any of the three.
 
 **A nearest-neighbour sample cannot cover an integer lattice under rotation.**
 At a 45° in-plane oblique angle, samples along `(0.707, 0.707)` in IJK round to
@@ -50,7 +36,7 @@ series at 0.5 mm in the same orientation. The correct CT maximum must examine
 two CT voxels for each in-plane location. Extra in-plane samples never produce
 the second voxel, because every sample lies on the same plane.
 
-The four traversals are also slow, and each one carries its own special cases.
+Such a traversal is also slow.
 The bounding box of a disc holds `4 / π` times as many voxels as the disc, so a
 quarter of the per-voxel tests are wasted before the plane is even oblique. Tilt
 the plane and the box becomes the 3D box around the tilted prism, which holds
@@ -86,9 +72,9 @@ becomes the slice axis, the depth interval resolves to one layer, and the inner
 loop emits runs along `i` for each `j`, in memory order. The general oblique
 case is the same three loops with a depth interval that moves.
 
-Even in that base case the iterator is generally faster than the four
-traversals, because a shape that supplies runs needs no per-voxel test. The
-older code tests every voxel of the bounding box and rejects most of them. The
+Even in that base case the iterator is generally faster than a bounding box with
+a test, because a shape that supplies runs needs no per-voxel test. The
+bounding box tests every voxel and rejects many of them. The
 iterator solves the row once and emits an interval, so the count of shape tests
 falls from the size of the box to zero.
 
