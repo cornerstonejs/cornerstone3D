@@ -273,6 +273,29 @@ describe('the view of a slide', () => {
     expectClose(slideBox(viewport), [40, 0, 440, 400]);
   });
 
+  test('comes back after the browser took its WebGL context away', async () => {
+    registerSlide('slide', [90, 90, 90, 90]);
+
+    const viewport = await openSlide();
+    const colour = async () => (await readScreen(element))(240, 150);
+    // The layer of the drawings of the viewer has a canvas without WebGL.
+    const contexts = [
+      ...element.querySelectorAll<HTMLCanvasElement>('.ol-layers canvas'),
+    ]
+      .map(
+        (canvas) => canvas.getContext('webgl2') ?? canvas.getContext('webgl')
+      )
+      .filter(Boolean)
+      .map((context) => context.getExtension('WEBGL_lose_context'));
+
+    expect(contexts.length).toBeGreaterThan(0);
+    contexts.forEach((context) => context.loseContext());
+    await expect.poll(colour).not.toEqual([90, 90, 90]);
+    contexts.forEach((context) => context.restoreContext());
+    await expect.poll(colour).toEqual([90, 90, 90]);
+    await isRendered(viewport);
+  });
+
   test('stops at the edges of the slide', async () => {
     const viewport = await openSlide();
 

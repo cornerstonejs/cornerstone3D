@@ -225,6 +225,15 @@ export class DicomMicroscopyRenderPath
       slideRotation,
     };
 
+    // The map draws again when its view changes, and not when the browser gives
+    // a lost WebGL context back. The event does not bubble, and it ends with
+    // the element.
+    microscopyElement.addEventListener(
+      'webglcontextrestored',
+      () => this.resize(rendering, ctx),
+      { capture: true }
+    );
+
     return {
       rendering,
       updateAppearance: (props) => {
