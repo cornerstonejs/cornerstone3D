@@ -9,12 +9,11 @@ summary: Write a labelmap segmentation as a DICOM SEG file, and show a DICOM SEG
 DICOM stores a mask as a SEG object. The adapters package writes and reads it:
 
 ```bash
-npm install @cornerstonejs/adapters@beta
+npm install @cornerstonejs/adapters@beta @dcmjs-org/dcmjs @dcmjs-org/legacy
 ```
 
-Install it at the same version as the other packages. npm and pnpm also install the
-`@dcmjs-org` packages that it needs. With Yarn, add `@dcmjs-org/dcmjs`,
-`@dcmjs-org/core` and `@dcmjs-org/legacy` yourself.
+Give the adapters the same version as the other `@cornerstonejs` packages. The code on this
+page imports the two `@dcmjs-org` packages itself. With Yarn, add `@dcmjs-org/core` too.
 
 ## Save
 
@@ -150,8 +149,18 @@ export async function loadSeg(file, sourceImageIds, segmentationId) {
 ```
 
 Every viewport that shows the series, or another one in its frame of reference, now draws
-the segments. The colors are those of the palette. To take over the color of the file, set
-`color` of a segment from `RecommendedDisplayCIELabValue`.
+the segments. The colors are those of the palette.
+
+A SEG can name a color for each segment, as a CIELab value. To show that color, convert it,
+and add it as `color` next to the `label` of the segment:
+
+```js
+import { data } from '@dcmjs-org/dcmjs';
+
+const lab = segment.RecommendedDisplayCIELabValue;
+const color =
+  lab && data.Colors.dicomlab2RGB(lab).map((value) => Math.round(value * 255));
+```
 
 ## Other objects
 
