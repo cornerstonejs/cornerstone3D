@@ -18,9 +18,11 @@ import {
 } from '@cornerstonejs/core';
 import { init as initDicomImageLoader } from '@cornerstonejs/dicom-image-loader';
 
+// Once, when the application starts
+init();
+initDicomImageLoader();
+
 async function showSeries(element: HTMLDivElement, imageIds: string[]) {
-  await init();
-  await initDicomImageLoader();
   displaySetRegistry.add('ct', { imageIds });
 
   const engine = new RenderingEngine('viewer');
@@ -38,4 +40,4 @@ async function showSeries(element: HTMLDivElement, imageIds: string[]) {
 }
 ```
 
-You can find the Cornerstone documentation [on the website](https://cornerstonejs.org/), with a [tutorial](https://www.cornerstonejs.org/docs/tutorials/render-a-series) and [live examples](https://www.cornerstonejs.org/docs/examples).
+[Load Images](https://www.cornerstonejs.org/docs/tutorials/load-images) shows how to get the image ids. You can find the Cornerstone documentation [on the website](https://cornerstonejs.org/), with [tutorials](https://www.cornerstonejs.org/docs/tutorials/intro) and [live examples](https://www.cornerstonejs.org/docs/examples).

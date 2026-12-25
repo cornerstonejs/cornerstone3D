@@ -41,10 +41,11 @@ export interface LoaderOptions {
    * relative path resolves against the decode worker's location.
    *
    * When unset, each decoder resolves its binary relative to its own module
-   * with a bare `@cornerstonejs/codec-...` specifier. Bundlers do not rewrite
-   * bare specifiers inside `new URL(...)`, so bundled applications should set
-   * this option and serve the binaries themselves (copying them at build time
-   * out of the `dist` directory of each `@cornerstonejs/codec-...` package).
+   * with a bare `@cornerstonejs/codec-...` specifier. Vite, webpack, Rspack and
+   * Turbopack find the binary from that. esbuild, and so Angular, does not:
+   * such an application sets this option and serves the binaries itself
+   * (copying them at build time out of the `dist` directory of each
+   * `@cornerstonejs/codec-...` package).
    */
   wasmBasePath?: string;
   decodeConfig?: LoaderDecodeOptions;

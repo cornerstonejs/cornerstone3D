@@ -23,7 +23,7 @@ Register the add-on when initializing Cornerstone Tools.
 import { init } from '@cornerstonejs/tools';
 import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 
-await init({
+init({
   addons: {
     polySeg,
   },
