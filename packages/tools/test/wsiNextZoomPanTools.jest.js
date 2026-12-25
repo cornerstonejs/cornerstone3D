@@ -25,6 +25,7 @@ import {
   mountNext,
   unmount,
 } from '../../core/test/utils/wsiStandIn';
+import Events from '../src/enums/Events';
 import PanTool from '../src/tools/PanTool';
 import ZoomTool from '../src/tools/ZoomTool';
 import BaseTool from '../src/tools/base/BaseTool';
@@ -163,6 +164,67 @@ describe('Zoom and pan tools on a direct next whole slide viewport', () => {
     expect(zoomPanOf(viewport).zoom).toBeCloseTo(zoomAtMount / Math.SQRT2, 6);
     expectClose(viewport.worldToCanvas(underMouse), mouse);
   });
+
+  // The wheel of the microscopy viewer and the calls know nothing of the limits
+  // of the tool, and on a large slide they go further than its 3000.
+  it.each([
+    ['maxZoomScale', 1 / 2, true],
+    ['minZoomScale', 2, false],
+  ])(
+    'does not jump back to its %s from a view that is past it',
+    (limit, share, isIn) => {
+      const start = [200, 150];
+      const zoomAtMount = zoomPanOf(viewport).zoom;
+      const tool = new ZoomTool({
+        configuration: { [limit]: zoomAtMount * share },
+      });
+      const zoomOf = () => zoomPanOf(viewport).zoom;
+      const drag = (by) =>
+        tool.mouseDragCallback({
+          detail: {
+            element,
+            deltaPoints: { world: [1, 1, 0], canvas: [0, by] },
+            startPoints: { canvas: start },
+          },
+        });
+      const pinch = (from, to) => {
+        const pointsAt = (reach) => [
+          { canvas: [start[0] - reach, start[1]] },
+          { canvas: [start[0] + reach, start[1]] },
+        ];
+
+        tool.touchDragCallback({
+          detail: {
+            element,
+            lastPointsList: pointsAt(from),
+            lastPoints: { canvas: start },
+            currentPointsList: pointsAt(to),
+            deltaPoints: { world: [0, 0, 0], canvas: [0, 0] },
+          },
+        });
+        element.dispatchEvent(new CustomEvent(Events.TOUCH_END));
+      };
+
+      // Further on: it stays.
+      drag(isIn ? 12 : -12);
+      expect(zoomOf()).toBeCloseTo(zoomAtMount, 6);
+      wheel(tool, start, isIn);
+      expect(zoomOf()).toBeCloseTo(zoomAtMount, 6);
+      pinch(40, isIn ? 44 : 36);
+      expect(zoomOf()).toBeCloseTo(zoomAtMount, 6);
+
+      // Back: by as much as the movement asks for.
+      const by = isIn ? -12 : 12;
+
+      drag(by);
+
+      const afterDrag = zoomAtMount / (1 - (by * 5) / HEIGHT);
+
+      expect(zoomOf()).toBeCloseTo(afterDrag, 6);
+      pinch(40, isIn ? 36 : 44);
+      expect(zoomOf()).toBeCloseTo(afterDrag * (isIn ? 0.9 : 1.1), 6);
+    }
+  );
 
   it('zooms about the centre of the canvas with zoomToCenter', () => {
     const tool = new ZoomTool({ configuration: { zoomToCenter: true } });

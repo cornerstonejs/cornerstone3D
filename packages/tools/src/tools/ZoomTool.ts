@@ -127,7 +127,7 @@ class ZoomTool extends BaseTool {
             : start.anchor;
         changed = zoomViewportAtCanvasPoint(
           viewport,
-          this.clampZoom(start.zoom * factor),
+          this.clampZoom(start.zoom * factor, start.zoom),
           anchor
         );
       }
@@ -211,15 +211,22 @@ class ZoomTool extends BaseTool {
     const denominator = Math.max(1 - k, 0.01);
     return zoomViewportAtCanvasPoint(
       viewport,
-      this.clampZoom(currentZoom / denominator),
+      this.clampZoom(currentZoom / denominator, currentZoom),
       canvasPoint
     );
   }
 
-  private clampZoom(zoom: number): number {
+  /**
+   * Keeps a zoom inside `minZoomScale` and `maxZoomScale`. A view can be past
+   * one of them already, by a call or by a gesture that is not of this tool, as
+   * the wheel on a large slide. It goes no further then and does not jump back.
+   */
+  private clampZoom(zoom: number, currentZoom: number): number {
+    const { minZoomScale, maxZoomScale } = this.configuration;
+
     return Math.min(
-      Math.max(zoom, this.configuration.minZoomScale),
-      this.configuration.maxZoomScale
+      Math.max(zoom, Math.min(minZoomScale, currentZoom)),
+      Math.max(maxZoomScale, currentZoom)
     );
   }
 }
