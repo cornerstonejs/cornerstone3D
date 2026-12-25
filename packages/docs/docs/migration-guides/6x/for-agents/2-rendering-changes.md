@@ -4197,7 +4197,17 @@ angle.
   one fixed level of the pyramid, which is another view on a slide that is not
   square or on a canvas of another size. `getViewState().zoom` is undefined
   until a slide is mounted. A slide mounted in place of another one starts at
-  its own fit and keeps the rotation.
+  its own fit and straight, as on the legacy viewport; the 6.0 betas up to
+  beta.35 kept the rotation of the slide before. To keep a view, read it before
+  and set it after, or while the slide loads:
+
+  ```ts
+  const { rotation } = viewport.getViewState();
+  const opened = viewport.setDisplaySets({ displaySetId });
+  viewport.setViewState({ rotation });
+  await opened;
+  ```
+
 - **Every slide opens whole and zooms on.** A slide with a `THUMBNAIL` image, or
   with one level alone, opened cut off, stopped at one pixel of the slide for
   one of the screen, and a slide of one level had no zoom at all. Any slide was

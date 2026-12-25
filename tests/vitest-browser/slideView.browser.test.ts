@@ -86,10 +86,10 @@ async function openSlide(viewportId = 'pane', pane = element) {
 }
 
 /** The box of the slide on the canvas: left, top, right and bottom. */
-function slideBox(viewport: WSIViewport) {
+function slideBox(viewport: WSIViewport, size = [1, 1]) {
   const [a, b] = [
     [0, 0, 0],
-    [1, 1, 0],
+    [...size, 0],
   ].map((corner) => viewport.worldToCanvas(corner as Types.Point3));
 
   return [
@@ -537,6 +537,28 @@ test('a length on a slide also shows in another viewport with that slide', async
   } finally {
     other.remove();
   }
+});
+
+describe('another slide in the same viewport', () => {
+  test('opens whole and straight, whatever the view before was', async () => {
+    registerSlide('next', GREYS, {
+      images: [
+        { columns: 2048, rows: 1024 },
+        { columns: 512, rows: 256 },
+      ],
+      size: [1, 0.5],
+    });
+
+    const viewport = await openSlide();
+
+    viewport.setViewFraming({ zoom: 9, pan: [30, 20], rotation: 70 });
+    await viewport.setDisplaySets({ displaySetId: 'next' });
+    expect(viewport.getRotation()).toBeCloseTo(0, 6);
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(1, 6);
+    // The viewer shows the long side of such a slide upright.
+    expectClose(slideBox(viewport, [1, 0.5]), [140, 0, 340, 400]);
+    await isRendered(viewport);
+  });
 });
 
 test('a slide without a readable description is refused, and the next one opens', async () => {

@@ -27,7 +27,8 @@ change a requirement.
 ## Opening and loading
 
 - **WSI-U-1** A slide opens on the fit, in the orientation that its file gives.
-  Another slide in the same viewport opens on its own fit.
+  Another slide in the same viewport does so too: nothing of the zoom, the place
+  and the rotation of the slide before is left.
 - **WSI-U-2** The viewport shows the parts of the slide as they arrive, and loads
   more detail when the clinician zooms in. The application can know when
   everything that belongs to the view is drawn.

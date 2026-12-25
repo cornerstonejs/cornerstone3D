@@ -145,10 +145,11 @@ export default class WSIViewport extends BaseViewport<
   }
 
   /**
-   * Mounts the slides. The microscopy viewer fits each slide to the canvas,
-   * as on the legacy viewport: a slide mounted in place of another one drops
-   * the zoom, the resolution and the centre of the view, and keeps the
-   * rotation. DISPLAY_SETS_CHANGED fires once the slides are mounted; a
+   * Mounts the slides. The slides on display leave at once, with their view,
+   * also when a new one then does not load. The microscopy viewer fits each
+   * slide to the canvas, as on the legacy viewport, so another slide opens
+   * whole and straight. A view that is set while it loads is the view that it
+   * opens with. DISPLAY_SETS_CHANGED fires once the slides are mounted; a
    * newer call stops this one, which then fires nothing. The option
    * `appearance` of an entry is the appearance of the slide from its first
    * draw (its window, average white and opacity), merged over the overrides
@@ -166,13 +167,8 @@ export default class WSIViewport extends BaseViewport<
     }>
   ): Promise<void> {
     const isSuperseded = this.startSetDisplaySets();
-    const hadSlide = Boolean(this.getWSIData());
 
     this.removeAllData();
-
-    if (hadSlide) {
-      this.viewState = { rotation: this.viewState.rotation ?? 0 };
-    }
 
     for (const [index, { displaySetId, options }] of entries.entries()) {
       const bound = await this.mountSlide(
@@ -269,12 +265,22 @@ export default class WSIViewport extends BaseViewport<
     return bound;
   }
 
-  /** An empty viewport has no data, as an empty planar viewport. */
+  /**
+   * An empty viewport has no data, as an empty planar viewport. The last slide
+   * takes its view along: the zoom, the place and the rotation mean nothing on
+   * the slide that comes next.
+   */
   protected override removeDisplaySetBinding(displaySetId: string): void {
+    const isMounted = this.bindings.has(displaySetId);
+
     super.removeDisplaySetBinding(displaySetId);
 
     if (!this.bindings.size) {
       this.viewportStatus = ViewportStatus.NO_DATA;
+
+      if (isMounted) {
+        this.viewState = { rotation: 0 };
+      }
     }
   }
 
