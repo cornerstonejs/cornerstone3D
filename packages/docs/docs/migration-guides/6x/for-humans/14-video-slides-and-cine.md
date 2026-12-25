@@ -80,6 +80,8 @@ work in Safari now.
   longer zooms twice for each step.
 - **A click on a measurement in a list can show it:**
   `viewport.setViewReference(annotation.metadata)` moves the slide there.
+- **The two magnify tools do nothing on a slide.** They threw before. Zoom in on
+  the slide instead, and disable their buttons while a slide is active.
 - **A slide that does not load says so.** `viewportStatus` is `'loadFailed'`, and
   `IMAGE_LOAD_FAILED` names each part that is missing.
 

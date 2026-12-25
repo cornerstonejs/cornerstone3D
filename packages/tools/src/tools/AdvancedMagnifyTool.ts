@@ -55,6 +55,7 @@ import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
 import { getNativeSourceProperties } from '../utilities/viewportToolHelpers';
 import {
+  canMagnify,
   getWorldHeightPerPixel,
   mountLoupeSource,
   syncLoupeWithSource,
@@ -251,6 +252,14 @@ class AdvancedMagnifyTool extends AnnotationTool {
   ) {
     super(toolProps, defaultToolProps);
     this.magnifyViewportManager = AdvancedMagnifyViewportManager.getInstance();
+  }
+
+  /** A glass starts only on a viewport whose content it can show. */
+  public canStartAnnotation(element: HTMLDivElement): boolean {
+    return (
+      canMagnify(getEnabledElement(element)?.viewport) &&
+      super.canStartAnnotation(element)
+    );
   }
 
   /**

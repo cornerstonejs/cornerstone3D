@@ -4,7 +4,7 @@ import type {
   PlanarViewState,
   Types,
 } from '@cornerstonejs/core';
-import { eventTarget, Enums } from '@cornerstonejs/core';
+import { eventTarget, Enums, utilities } from '@cornerstonejs/core';
 import { Events } from '../enums';
 import { restore, snapshot } from '../display/settings';
 import { mountOf } from '../display/mounted';
@@ -14,6 +14,16 @@ import {
   getViewportDrawing,
   hasNoDisplaySet,
 } from '../internal/viewportDrawing';
+
+/**
+ * Whether a loupe can show what a viewport shows. A loupe is a planar viewport
+ * that takes the source display set of the viewport, with its appearance, so
+ * it magnifies a viewport that has those. A whole slide, a video, an ECG and a
+ * 3D viewport show data that a planar viewport does not draw.
+ */
+export function canMagnify(viewport: unknown): boolean {
+  return utilities.viewportSupportsDisplaySetAppearance(viewport);
+}
 
 /**
  * The world distance between two canvas points one pixel apart along the

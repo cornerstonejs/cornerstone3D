@@ -8,6 +8,7 @@ import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import { getNativeSourceProperties } from '../utilities/viewportToolHelpers';
 import {
+  canMagnify,
   getWorldHeightPerPixel,
   mountLoupeSource,
   syncLoupeWithSource,
@@ -55,11 +56,20 @@ class MagnifyTool extends BaseTool {
     return getNativeSourceProperties(viewport).currentImageId;
   }
 
+  /**
+   * Opens the loupe at the pointer. On a viewport whose content a loupe cannot
+   * show (`canMagnify`) the press does nothing here, and goes on to the other
+   * tools.
+   */
   preMouseDownCallback = (evt: EventTypes.InteractionEventType) => {
     const eventDetail = evt.detail;
     const { element, currentPoints } = eventDetail;
     const enabledElement = getEnabledElement(element);
     const { viewport, renderingEngine } = enabledElement;
+
+    if (!canMagnify(viewport)) {
+      return false;
+    }
 
     const referencedImageId = this._getReferencedImageId(viewport);
 

@@ -5488,6 +5488,14 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
 - **`AdvancedMagnifyTool` resets on a stack of images of several sizes.** It
   compares the rows, the columns and the number of components of the image
   of `NEW_IMAGE` with the image before.
+- **The magnify tools do nothing on a slide, a video, an ECG and a 3D
+  viewport.** A loupe is a planar viewport, which does not draw what those
+  show. `MagnifyTool` threw at the press there, and `AdvancedMagnifyTool` left
+  an empty glass and an unhandled rejection. The press goes on to the other
+  tools now, and no event tells of it: disable the button of a magnify tool
+  while such a viewport is the active one. On a planar viewport nothing
+  changes. `utilities.viewportSupportsDisplaySetAppearance(viewport)` is the
+  check that the tools use.
 - **The magnifying glasses show their viewport as it is drawn.** The loupe
   of `MagnifyTool` and each glass of `AdvancedMagnifyTool` are next planar
   viewports with the display sets of their viewport, overlays too, each
