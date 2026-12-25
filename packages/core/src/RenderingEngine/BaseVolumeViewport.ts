@@ -2562,6 +2562,27 @@ abstract class BaseVolumeViewport extends Viewport {
     this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
 
     const defaults = this.getDefaultProperties(volumeId);
+
+    // Without a default colormap or preset, the restored transfer function is
+    // not inverted. The invert flag is one value for the whole viewport, so a
+    // fusion keeps it.
+    if (
+      imageVolumeCount <= 1 &&
+      isImageActor(volumeActor) &&
+      !defaults?.preset &&
+      !defaults?.colormap
+    ) {
+      this.viewportProperties.invert = !!defaults?.invert;
+
+      if (this.viewportProperties.invert) {
+        invertRgbTransferFunction(
+          (volumeActor.actor as ImageActor)
+            .getProperty()
+            .getRGBTransferFunction(0)
+        );
+      }
+    }
+
     const choicesKept =
       this.voiLUTFunctionSetByUser || this.useVOILUTSequence !== undefined;
     const curveInvolved =

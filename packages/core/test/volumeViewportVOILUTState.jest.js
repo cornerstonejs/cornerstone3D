@@ -363,4 +363,43 @@ describe('VolumeViewport.resetProperties', () => {
     expect(viewport.getVOILUTState('MR').voiLUTSequenceApplied).toBe(true);
     expect(transferFunction.getRange()).toEqual([0, 2]);
   });
+
+  it.each([
+    ['a ramp, inverted by default', false, true],
+    ['a ramp, not inverted by default', false, false],
+    ['a curve, inverted by default', true, true],
+    ['a curve, not inverted by default', true, false],
+  ])(
+    'puts the default inversion back on %s',
+    async (_name, curve, inverted) => {
+      jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
+      cache.getVolume.mockImplementation((id) => ({
+        ...cachedVolume(id, !curve && [{ windowWidth: 400, windowCenter: 40 }]),
+        imageIds: curve ? ['fake:1'] : [],
+      }));
+      const viewport = legacyViewport({}, []);
+      await viewport.setVolumes([{ volumeId, curve }], false, true);
+      const [entry] = viewport.getActors();
+      const redOfLowestValue = () => {
+        const node = [];
+        entry.actor
+          .getProperty()
+          .getRGBTransferFunction(0)
+          .getNodeValue(0, node);
+        return node[1];
+      };
+
+      // The first properties become the defaults.
+      viewport.setProperties({ invert: inverted });
+
+      // A reset with nothing changed, and a reset after the user inverts.
+      for (const current of [inverted, !inverted]) {
+        viewport.setProperties({ invert: current });
+        viewport._resetVolumeVOI(entry, volumeId, cache.getVolume(volumeId));
+
+        expect(redOfLowestValue()).toBe(inverted ? 1 : 0);
+        expect(viewport.getProperties().invert).toBe(inverted);
+      }
+    }
+  );
 });
